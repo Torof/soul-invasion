@@ -1491,8 +1491,28 @@
     //   waiting: 3 — the objectives kept waiting beside the active one
     //                (the study: two to four, by the will later); one
     //                more pushes the oldest out.
+    // Second step, thirst through the slot the new way, behind `thirst`
+    // (off: the written way, bit for bit; the vivarium turns it on with
+    // `--objective-thirst`). Water seen is drunk by reflex; else the body
+    // walks to a place where it lived its thirst ceasing ("here my thirst
+    // ceased": nothing is given at birth, a child learns it by drinking);
+    // else it walks on and looks. D30 placeholders:
+    //   thirst: false — the written way stays the default until the tribe
+    //                holds without it;
+    //   water_places: 6 — the places where its thirst ceased it remembers,
+    //                one a chunk, the least lately lived forgotten first;
+    //   give_up_minutes_by_will: [(0, 360), (100, 1440)] — the time, as
+    //                the active objective, after which a thirst unanswered
+    //                is given up: a quarter of a game day for the timid, a
+    //                whole one for the willing ("une timide lâche tôt, une
+    //                volontaire s'acharne"). Given up, it is borne until
+    //                it grows to its next notch (parched); parched, the
+    //                body walks on and looks all the same, a reflex.
     // The section absent: no slot, nothing told.
     objective: (
         waiting: 3,
+        thirst: false,
+        water_places: 6,
+        give_up_minutes_by_will: [(0, 360), (100, 1440)],
     ),
 )

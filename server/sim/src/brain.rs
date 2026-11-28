@@ -98,6 +98,8 @@ mod acting;
 mod handwork;
 mod learning;
 mod objective;
+#[cfg(test)]
+mod objective_tests;
 mod pooling;
 mod problems;
 mod search;
@@ -111,7 +113,7 @@ pub use handwork::{
 };
 pub use learning::{BeliefHeld, Forgot, LearnStep, Learner, TrialEnd};
 pub use objective::{
-    Means, Objective, ObjectiveEnd, ObjectiveStep, Origin, Root, Spot, Thing, Want,
+    Means, Objective, ObjectiveEnd, ObjectiveStep, Origin, Quenched, Root, Spot, Thing, Want,
 };
 pub use problems::{Problem, ProblemAim, ProblemStep};
 pub use search::{Quiet, SearchStep, Stayed, Tie};
@@ -2909,6 +2911,13 @@ impl Mind {
         self.slot.active()
     }
 
+    /// The places where it lived its thirst ceasing (D60, second step),
+    /// and a founder's starting one.
+    #[must_use]
+    pub fn water_memory(&self) -> &[Quenched] {
+        self.slot.quenched()
+    }
+
     /// Its objectives waiting (D60), the oldest first.
     #[must_use]
     pub fn objectives_waiting(&self) -> &[Objective] {
@@ -5018,8 +5027,35 @@ impl Brains {
             }
             mind
         });
-        if let Some(place) = water {
+        // Thirst the new way (D60, second step): nothing is given at
+        // birth.
+        if let Some(place) = water
+            && !rules.needs.objective.as_ref().is_some_and(|o| o.thirst)
+        {
             mind.water.insert(place.stand.chunk(), place);
+        }
+    }
+
+    /// A founding adult's starting memory (D60, second step): "here my
+    /// thirst ceased", for the water its camp was born beside, the same
+    /// record it would have made by drinking there before the world
+    /// began. Nothing without the new way of thirst, or without water by
+    /// its camp. Never called for a child or a newborn: they learn it by
+    /// living it.
+    pub fn start_memory(&mut self, world: &World, rules: &Content, body: BodyId) {
+        if !rules.needs.objective.as_ref().is_some_and(|o| o.thirst) {
+            return;
+        }
+        let Some(mind) = self.minds.get_mut(&body) else {
+            return;
+        };
+        let home = mind.ways.home;
+        let water = *self
+            .camp_water
+            .entry(home)
+            .or_insert_with(|| nearest_drinking_place(world.map(), rules, home));
+        if let Some(place) = water {
+            mind.slot.start_with(place, today_u32(world));
         }
     }
 
@@ -5291,8 +5327,21 @@ impl Brains {
                         }
                     }
                 }
-                Event::BodyDrank { body, .. } => {
+                Event::BodyDrank { body, at } => {
                     if let (Some(mind), Some(b)) = (self.minds.get_mut(body), world.body(*body)) {
+                        // "Here my thirst ceased" (D60, second step): the
+                        // record it makes by living it.
+                        if let Some(slot) = rules.needs.objective.as_ref().filter(|o| o.thirst) {
+                            let place = DrinkingPlace {
+                                stand: b.pos(),
+                                water: *at,
+                            };
+                            mind.slot.quenched_at(
+                                place,
+                                today_u32(world),
+                                slot.water_places as usize,
+                            );
+                        }
                         // Its thirst since its last drink, in per cent of
                         // a day's: a drink at most a day's.
                         let since = now.saturating_sub(std::mem::replace(&mut mind.drank_at, now));
@@ -8572,7 +8621,23 @@ fn decide(
         end_goal(rules, (id, now, day), mind, end, (memory, news));
     }
     let camp = mind.ways.home;
-    if thirsty {
+    // Thirst the new way (D60, second step), behind the content's
+    // `objective.thirst`: on `Turn::Go` it bears its thirst and goes on.
+    let new_thirst = rules.needs.objective.as_ref().filter(|o| o.thirst);
+    if thirsty && let Some(slot) = new_thirst {
+        let comings = food.comings;
+        if let Turn::Decide(decision) = objective::thirst(
+            world,
+            rules,
+            slot,
+            (id, here),
+            mind,
+            (seed, comings),
+            parched,
+        ) {
+            return decision;
+        }
+    } else if thirsty {
         // At a drinking place: drink.
         if let Some(water) = water_by(map, here) {
             mind.doing = Doing::Nothing;

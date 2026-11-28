@@ -670,6 +670,7 @@ impl Report {
                 "passages": s.passages,
                 "learning": s.learning,
                 "learning_act": s.learning_act,
+                "objective_thirst": s.objective_thirst,
                 "search": s.search,
                 "old_illness": s.old_illness,
                 "content": s.content.as_deref().and_then(|p| p.file_name()).and_then(|n| n.to_str()),

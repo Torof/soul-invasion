@@ -235,6 +235,13 @@ pub struct Settings {
     /// `search` section replaced by none: behaviour bit for bit the run's
     /// before the change.
     pub search: bool,
+    /// Thirst through the objective slot the new way (D60, second step,
+    /// `--objective-thirst`): the content's `objective.thirst` set. Water
+    /// seen is drunk by reflex, else a place where its thirst ceased is
+    /// walked to, else it walks on and looks; nobody is born knowing its
+    /// camp's water but the founding adults, as a memory of their own.
+    /// False, the default: the written way, bit for bit.
+    pub objective_thirst: bool,
     /// Where the vivarium's continent is kept between runs
     /// ([`continents`]): `None` for no cache (`--no-continent-cache`),
     /// the continent born at every run. The patch worlds never use it.
@@ -334,6 +341,7 @@ impl Default for Settings {
             learning: true,
             learning_act: true,
             search: true,
+            objective_thirst: false,
             continents: Some(continents::default_dir()),
             lands: Some(lands::default_dir()),
             helpers: 1,
@@ -2327,6 +2335,7 @@ pub fn run_watched(
         || !settings.learning
         || !settings.learning_act
         || !settings.search
+        || settings.objective_thirst
     {
         let mut own = content.clone();
         if settings.fed {
@@ -2366,6 +2375,11 @@ pub fn run_watched(
         }
         if !settings.trips {
             own.needs.trips = sim::content::Trips::default();
+        }
+        if settings.objective_thirst
+            && let Some(objective) = own.needs.objective.as_mut()
+        {
+            objective.thirst = true;
         }
         if !settings.passages {
             own.needs.passages = sim::content::Passages::default();
@@ -2545,6 +2559,12 @@ pub fn run_watched(
             }
             if settings.brain {
                 brains.adopt_at(&world, content, id, camp);
+                // A founding adult's starting memory (D60, second step):
+                // the water its camp was born beside, as if it had drunk
+                // there. Nothing without the new way of thirst.
+                if !infant && age_days >= 18 * per_year {
+                    brains.start_memory(&world, content, id);
+                }
                 if knowers > 0 && !infant && age_days >= 18 * per_year {
                     knowers -= 1;
                     brains.teach_hands(id, sim::brain::container_deeds(content));
@@ -3729,6 +3749,9 @@ pub fn run_watched(
         // the ways in use (D50).
         if tick % per_year == 0 || tick == ticks {
             problems_probe.cycle_end((&world, content), &brains, year);
+            if tick == ticks {
+                objectives_probe.end((&world, content), &brains);
+            }
             settlements.insert(year, settlements_of(&world, &brains, &people));
             let carried = reserves(&world, content, &people);
             for (tribe, &j) in carried.iter().enumerate().take(tribes) {
@@ -7048,6 +7071,7 @@ mod tests {
             learning: true,
             learning_act: true,
             search: true,
+            objective_thirst: false,
             continents: None,
             lands: None,
             helpers: 1,

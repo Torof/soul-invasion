@@ -626,6 +626,7 @@ mod tests {
             learning: true,
             learning_act: true,
             search: true,
+            objective_thirst: false,
             continents: None,
             helpers: 0,
             journal: None,

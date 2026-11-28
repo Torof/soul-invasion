@@ -110,6 +110,14 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            (D56, amended 27 November 2026): nobody notices
                            an absent, nobody goes (the content's search
                            section replaced by none)
+  --objective-thirst       thirst through the objective slot the new way (D60,
+                           second step): water seen is drunk by reflex, else
+                           a place where its thirst ceased is walked to, else
+                           it walks on and looks; nobody is born knowing its
+                           camp's water (the founding adults hold it as a
+                           memory of their own) and nobody walks back to its
+                           camp to find the way to water. Off: the written
+                           way, bit for bit
   --journal FILE           also write the journal: every news of the brains and the
                            world's events of things and lives, a JSON line each
   --no-continent-cache     bear the vivarium's continent anew instead of
@@ -230,6 +238,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--no-learning" => settings.learning = false,
             "--learning-believe-only" => settings.learning_act = false,
             "--no-search" => settings.search = false,
+            "--objective-thirst" => settings.objective_thirst = true,
             "--journal" => settings.journal = Some(PathBuf::from(value(&mut i, "--journal")?)),
             "--no-continent-cache" => settings.continents = None,
             "--no-land-cache" => settings.lands = None,
@@ -535,6 +544,21 @@ mod tests {
         assert!(parse(&args(&[])).unwrap().unwrap().settings.lands.is_some());
         assert!(parse(&args(&["--prepare-land"])).unwrap().unwrap().prepare);
         assert!(!parse(&args(&[])).unwrap().unwrap().prepare);
+        // Thirst through the objective slot the new way: off unless asked.
+        assert!(
+            parse(&args(&["--objective-thirst"]))
+                .unwrap()
+                .unwrap()
+                .settings
+                .objective_thirst
+        );
+        assert!(
+            !parse(&args(&[]))
+                .unwrap()
+                .unwrap()
+                .settings
+                .objective_thirst
+        );
         assert!(
             parse(&args(&["--no-continent-cache"]))
                 .unwrap()

@@ -659,18 +659,56 @@ pub struct ObjectiveSlot {
     /// The objectives a mind keeps waiting beside its active one, at
     /// most: one more pushes the oldest out.
     pub waiting: u32,
+    /// Thirst goes through the slot the new way (D60, second step):
+    /// water seen is drunk by reflex; else the body walks to a place
+    /// where it lived its thirst ceasing; else it walks on and looks.
+    /// Nobody is born knowing its camp's water, and nobody walks back to
+    /// its camp to find the way to water. False: the written way, bit for
+    /// bit as before.
+    #[serde(default)]
+    pub thirst: bool,
+    /// The places where its thirst ceased a mind remembers, at most; the
+    /// least lately lived is forgotten first.
+    #[serde(default)]
+    pub water_places: u32,
+    /// The game minutes after which a thirst unanswered is given up, by
+    /// will: (will, minutes). The time counted is the objective's as the
+    /// active one. Given up, it is borne until it grows to its next
+    /// notch; parched, the body walks on and looks all the same.
+    #[serde(default)]
+    pub give_up_minutes_by_will: Vec<(u32, u32)>,
 }
 
 impl ObjectiveSlot {
     /// The placeholders of `content/needs.ron` (D30).
     #[must_use]
     pub fn placeholders() -> Self {
-        Self { waiting: 3 }
+        Self {
+            waiting: 3,
+            thirst: false,
+            water_places: 6,
+            give_up_minutes_by_will: vec![(0, 360), (100, 1440)],
+        }
+    }
+
+    /// The game minutes after which a body of `will` gives up a thirst
+    /// unanswered.
+    #[must_use]
+    pub fn give_up_minutes(&self, will: u8) -> u64 {
+        along(&self.give_up_minutes_by_will, u64::from(will) * 1000, 1)
     }
 
     fn validate(&self) -> Result<(), ContentError> {
         if self.waiting == 0 || self.waiting > 8 {
             return Err(ContentError::Needs("objective: waiting from 1 to 8"));
+        }
+        if self.thirst && (self.water_places == 0 || self.give_up_minutes_by_will.is_empty()) {
+            return Err(ContentError::Needs(
+                "objective: thirst needs water_places at least 1 and give_up_minutes_by_will",
+            ));
+        }
+        if self.water_places > 64 {
+            return Err(ContentError::Needs("objective: water_places at most 64"));
         }
         Ok(())
     }

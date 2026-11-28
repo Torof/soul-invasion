@@ -28,9 +28,29 @@
 //! the cascade does is a thought written in a person's place, and wears
 //! the label [`Origin::Written`] until it is replaced, one behaviour at
 //! a time.
+//!
+//! **Second step: thirst the new way**, behind the content's
+//! `objective.thirst` (off: the written way, bit for bit). The objective
+//! is born of the thirst felt. Its means, the cheapest door first: the
+//! **reflex** (at the water it drinks; water in its sight, it walks
+//! there); its **own memory** of a place where it lived its thirst
+//! ceasing, written when it drank there and by nothing else (a child
+//! holds none until it drank); else it **walks on and looks**. Nobody is
+//! born knowing its camp's water, and nobody walks back to its camp to
+//! find the way to water. Held from thought to thought, interrupted and
+//! resumed as any objective; **given up by its cost**, the time it was
+//! the active one, sooner for the timid: then it bears its thirst until
+//! it grows to its next notch, and parched it walks on and looks, a
+//! reflex, its memory left aside. Judged by the one judge: the thirst
+//! ceased.
 
-use super::News;
-use crate::{BodyId, Event};
+use super::{
+    Decision, Doing, DrinkingPlace, Mind, News, Turn, Why, far, go_looking, sight_at, water_by,
+    within,
+};
+use crate::content::{Content, ObjectiveSlot};
+use crate::map::Pos;
+use crate::{BodyId, Event, Intention, World};
 
 /// What an objective wants: one of three forms, no more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -116,6 +136,11 @@ pub enum Origin {
     Trial,
     /// A belief it acts on (no means is told apart as such yet).
     Belief,
+    /// Its own memory of what it lived: here this feeling ceased.
+    OwnMemory,
+    /// The same record, held from the start and not lived yet: a
+    /// founder's memory of the water its camp was born beside.
+    StartingMemory,
 }
 
 /// The means a branch of the cascade took.
@@ -133,6 +158,10 @@ pub enum Means {
     CampForWater,
     /// Nothing seen, nothing known: it walks on and looks for water.
     LookForWater,
+    /// It walks to a place where it lived its thirst ceasing.
+    ToRememberedWater,
+    /// It walks to the place of its starting memory, not lived yet.
+    ToStartWater,
     /// It hands the food it holds to a young one seen hungry beside it.
     FeedYoung,
     /// It walks to the young one, or to its hearth's reserve for it.
@@ -196,6 +225,8 @@ impl Means {
         match self {
             M::DrinkHere | M::ToSeenWater | M::LookForWater => (W::Cease, R::Thirst, S::Reflex),
             M::ToKnownWater | M::CampForWater => (W::Cease, R::Thirst, S::Written),
+            M::ToRememberedWater => (W::Cease, R::Thirst, S::OwnMemory),
+            M::ToStartWater => (W::Cease, R::Thirst, S::StartingMemory),
             M::FeedYoung => (W::Cease, R::YoungHungry, S::Reflex),
             M::ToFeedYoung => (W::Cease, R::YoungHungry, S::Written),
             M::EatCarried | M::EatSeen | M::ToFoodSeen | M::LookForFood => {
@@ -256,7 +287,8 @@ pub enum ObjectiveStep {
         /// Where that means comes from.
         source: Origin,
     },
-    /// Another means taken for it.
+    /// Another means taken for it, the first time it is: a means taken
+    /// again later is not told again.
     Means {
         /// The means.
         means: Means,
@@ -300,11 +332,23 @@ pub struct Objective {
     pub means: Means,
     /// The tick it last took the slot.
     from: u64,
+    /// The means it took so far, a bit each: one taken again is not told
+    /// again.
+    taken: u64,
 }
 
 impl Objective {
     fn key(&self) -> (Want, BodyId, Root) {
         (self.want, self.whom, self.root)
+    }
+
+    /// It goes by `means` from now on: whether it is the first time.
+    fn takes(&mut self, means: Means) -> bool {
+        let bit = 1u64 << (means as u8);
+        let first = self.taken & bit == 0;
+        self.taken |= bit;
+        self.means = means;
+        first
     }
 }
 
@@ -360,6 +404,13 @@ pub(super) struct Slot {
     refused: bool,
     /// It sleeps as it wanted: lain down for the night, asleep since.
     abed: bool,
+    /// The places where its thirst ceased (the new way of thirst).
+    quenched: Vec<Quenched>,
+    /// Its thirst given up by its cost: whether it was parched then.
+    /// Only the reflexes answer it until it grows to its next notch.
+    thirst_borne: Option<bool>,
+    /// The thought under way gave its thirst up.
+    gives_up: bool,
     /// The felt things left unanswered on a day: the day, thirst, hunger,
     /// cold.
     borne: (u32, [bool; 3]),
@@ -404,6 +455,9 @@ impl Slot {
         ) {
             self.refuse();
         }
+        if let Event::DrinkRefused { at, .. } = event {
+            self.not_water(*at);
+        }
     }
 
     /// The active objective.
@@ -443,6 +497,23 @@ impl Slot {
             self.borne = (at.day, [false; 3]);
         }
         let refused = std::mem::take(&mut self.refused);
+        if !felt.thirsty {
+            self.thirst_borne = None;
+        }
+        // Given up at this thought, for what it cost.
+        if std::mem::take(&mut self.gives_up) {
+            if let Some(mut o) = self.active.take_if(|o| o.root == Root::Thirst) {
+                o.cost += at.now.saturating_sub(o.from);
+                tell.end(o, ObjectiveEnd::Cost, at.now);
+            }
+            self.waiting.retain(|o| {
+                let other = o.root != Root::Thirst;
+                if !other {
+                    tell.end(*o, ObjectiveEnd::Cost, at.now);
+                }
+                other
+            });
+        }
         // Fallen asleep with no thought, at that tick.
         self.abed &= felt.asleep;
         if let Some(when) = self.dozed.take() {
@@ -509,8 +580,7 @@ impl Slot {
             && o.key() == key
             && !idle
         {
-            if o.means != means {
-                o.means = means;
+            if o.takes(means) {
                 tell.step(o.id, ObjectiveStep::Means { means, source }, now);
             }
             return;
@@ -554,8 +624,7 @@ impl Slot {
             let mut o = self.waiting.remove(i);
             o.from = now;
             tell.step(o.id, ObjectiveStep::Resumed, now);
-            if o.means != means {
-                o.means = means;
+            if o.takes(means) {
                 tell.step(o.id, ObjectiveStep::Means { means, source }, now);
             }
             self.active = Some(o);
@@ -584,6 +653,7 @@ impl Slot {
                 cost: 0,
                 means,
                 from: now,
+                taken: 1 << (means as u8),
             });
         }
         while self.waiting.len() > cap {
@@ -591,6 +661,203 @@ impl Slot {
             tell.end(o, ObjectiveEnd::Replaced, now);
         }
     }
+}
+
+/// A place where a mind's thirst ceased: "here my thirst ceased". The
+/// record a body makes by drinking, and nothing else makes it but a
+/// founder's start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quenched {
+    /// Where it stood, and the water.
+    pub place: DrinkingPlace,
+    /// The times it lived it there.
+    pub times: u16,
+    /// The day it last did (the day its world began, for a starting
+    /// memory not lived yet).
+    pub last_day: u32,
+    /// Held from the start and not lived yet.
+    pub given: bool,
+    /// The day its walk there was last barred: left alone that day.
+    barred_day: Option<u32>,
+}
+
+impl Slot {
+    /// The places where its thirst ceased.
+    pub(super) fn quenched(&self) -> &[Quenched] {
+        &self.quenched
+    }
+
+    /// Its thirst ceased at `place` on `day`: lived, it is its own
+    /// memory. One place a chunk, `cap` places at most, the least lately
+    /// lived forgotten first.
+    pub(super) fn quenched_at(&mut self, place: DrinkingPlace, day: u32, cap: usize) {
+        let chunk = place.stand.chunk();
+        if let Some(q) = self
+            .quenched
+            .iter_mut()
+            .find(|q| q.place.stand.chunk() == chunk)
+        {
+            *q = Quenched {
+                place,
+                times: q.times.saturating_add(1),
+                last_day: day,
+                given: false,
+                barred_day: None,
+            };
+        } else {
+            self.quenched.push(Quenched {
+                place,
+                times: 1,
+                last_day: day,
+                given: false,
+                barred_day: None,
+            });
+        }
+        while self.quenched.len() > cap.max(1) {
+            let oldest = self
+                .quenched
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, q)| (q.last_day, q.place.stand.y, q.place.stand.x))
+                .map_or(0, |(i, _)| i);
+            self.quenched.remove(oldest);
+        }
+    }
+
+    /// A founder's starting memory: "here my thirst ceased", at `place`,
+    /// as if lived before the world began.
+    pub(super) fn start_with(&mut self, place: DrinkingPlace, day: u32) {
+        if self.quenched.iter().all(|q| q.place != place) {
+            self.quenched.push(Quenched {
+                place,
+                times: 0,
+                last_day: day,
+                given: true,
+                barred_day: None,
+            });
+        }
+    }
+
+    /// The water at `water` refused a drink: no place of it is kept.
+    fn not_water(&mut self, water: Pos) {
+        self.quenched.retain(|q| q.place.water != water);
+    }
+
+    /// What its thirst objective cost so far at `now`, in ticks: its time
+    /// as the active one.
+    fn thirst_cost(&self, now: u64) -> u64 {
+        self.active
+            .filter(|o| o.root == Root::Thirst)
+            .map_or(0, |o| o.cost + now.saturating_sub(o.from))
+    }
+}
+
+/// Thirst the new way (D60, second step): what a thirsty body does
+/// (`Turn::Decide`), or `Turn::Go` when it bears its thirst, given up,
+/// and the cascade goes on.
+///
+/// The reflexes first, always: at the water it drinks; water in its
+/// sight, it walks there. Then, unless given up: the nearest place where
+/// it lived its thirst ceasing, not barred today; else it walks on and
+/// looks. Given up, it bears its thirst; parched, it walks on and looks
+/// all the same, a reflex. A walk stopped short of the water forgets the
+/// place seen, and leaves the place remembered for the day.
+pub(super) fn thirst(
+    world: &World,
+    rules: &Content,
+    slot: &ObjectiveSlot,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+    (seed, comings): (u64, u32),
+    parched: bool,
+) -> Turn {
+    let map = world.map();
+    let walk = |target| {
+        Turn::Decide(Some(Decision {
+            intention: Intention::MoveTo { body: id, target },
+            why: Why::Thirst,
+        }))
+    };
+    if let Some(water) = water_by(map, here) {
+        mind.doing = Doing::Nothing;
+        mind.slot.say(Means::DrinkHere);
+        return Turn::Decide(Some(Decision {
+            intention: Intention::Drink {
+                body: id,
+                at: water,
+            },
+            why: Why::Thirst,
+        }));
+    }
+    let day = super::today_u32(world);
+    if let Doing::ToDrink(place) = mind.doing
+        && mind.stopped
+    {
+        // Stopped short of it: the world refused the way.
+        mind.water.retain(|_, p| *p != place);
+        for q in &mut mind.slot.quenched {
+            if q.place == place {
+                q.barred_day = Some(day);
+            }
+        }
+        mind.doing = Doing::Nothing;
+    }
+    let sight = sight_at(map, rules, here);
+    let in_sight = mind
+        .water
+        .values()
+        .filter(|p| within(p.stand, here, sight) && within(p.water, here, sight))
+        .min_by_key(|p| (far(p.stand, here), p.stand.y, p.stand.x))
+        .copied();
+    if let Some(place) = in_sight {
+        mind.doing = Doing::ToDrink(place);
+        mind.slot.say(Means::ToSeenWater);
+        return walk(place.stand);
+    }
+    // Given up, it bears its thirst until it grows to its next notch;
+    // parched, it presses too much to be borne: walking on and looking
+    // is a reflex, whatever it cost.
+    let mut borne = match mind.slot.thirst_borne {
+        Some(was_parched) => was_parched || !parched,
+        None => false,
+    };
+    if !borne {
+        mind.slot.thirst_borne = None;
+        let now = world.tick().0;
+        let limit = slot.give_up_minutes(mind.will) * world.calendar().ticks_per_day() / 1440;
+        if mind.slot.thirst_cost(now) > limit {
+            mind.slot.thirst_borne = Some(parched);
+            mind.slot.gives_up = true;
+            borne = true;
+        }
+    }
+    if borne && !parched {
+        if matches!(
+            mind.doing,
+            Doing::ToDrink(_) | Doing::Exploring(Why::Thirst)
+        ) {
+            mind.doing = Doing::Nothing;
+        }
+        return Turn::Go;
+    }
+    let remembered = mind
+        .slot
+        .quenched
+        .iter()
+        .filter(|q| !borne && q.barred_day != Some(day))
+        .min_by_key(|q| (far(q.place.stand, here), q.place.stand.y, q.place.stand.x))
+        .copied();
+    if let Some(q) = remembered {
+        mind.doing = Doing::ToDrink(q.place);
+        mind.slot.say(if q.given {
+            Means::ToStartWater
+        } else {
+            Means::ToRememberedWater
+        });
+        return walk(q.place.stand);
+    }
+    let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Thirst);
+    Turn::Decide(mind.says(looks, Means::LookForWater))
 }
 
 /// Who tells the steps, and when.

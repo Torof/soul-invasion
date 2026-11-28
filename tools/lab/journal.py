@@ -375,6 +375,8 @@ MEANS = {
     "ToKnownWater": "walks to the nearest water it knows",
     "CampForWater": "walks back to its camp for the way to water",
     "LookForWater": "walks on and looks for water",
+    "ToRememberedWater": "walks to a place where its thirst ceased",
+    "ToStartWater": "walks to the water of its starting memory",
     "FeedYoung": "hands it the food it holds",
     "ToFeedYoung": "walks to it, or to the reserve for it",
     "PutDown": "puts down at the hearth's reserve",

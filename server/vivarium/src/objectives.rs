@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use sim::brain::{Means, News, ObjectiveStep};
+use sim::brain::{Brains, Means, News, ObjectiveStep};
 use sim::content::Content;
 use sim::{BodyId, World};
 
@@ -94,6 +94,26 @@ pub struct ObjectivesProbe {
     thirst: Borne,
     hunger: Borne,
     cold: Borne,
+    /// The water memory at the run's end, with the new way of thirst.
+    water: Option<WaterMemory>,
+}
+
+/// Who holds a place where its thirst ceased, at the run's end (D60,
+/// second step).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct WaterMemory {
+    /// The living, infants aside.
+    living: u32,
+    /// Of them, holding at least one place.
+    holding: u32,
+    /// The places they hold, summed.
+    places: u32,
+    /// Of those places, lived (drunk at) by their holder.
+    lived: u32,
+    /// The living under sixteen, infants aside.
+    children: u32,
+    /// Of them, holding at least one place: learnt by drinking there.
+    children_holding: u32,
 }
 
 /// A name as the JSON spells it: `KeptDeed` gives `kept_deed`, and what
@@ -208,12 +228,36 @@ impl ObjectivesProbe {
         }
     }
 
+    /// The run's last tick: who holds a place where its thirst ceased.
+    pub fn end(&mut self, (world, content): (&World, &Content), brains: &Brains) {
+        if !content.needs.objective.as_ref().is_some_and(|o| o.thirst) {
+            return;
+        }
+        let mut memory = WaterMemory::default();
+        for body in world.bodies() {
+            if world.is_infant(body, content) || body.condition().vitality.points() == 0 {
+                continue;
+            }
+            let places = brains.mind(body.id()).map_or(&[][..], |m| m.water_memory());
+            let child = world.age_milli(body) < 16_000;
+            memory.living += 1;
+            memory.children += u32::from(child);
+            memory.holding += u32::from(!places.is_empty());
+            memory.children_holding += u32::from(child && !places.is_empty());
+            memory.places += u32::try_from(places.len()).unwrap_or(u32::MAX);
+            memory.lived +=
+                u32::try_from(places.iter().filter(|q| !q.given).count()).unwrap_or(u32::MAX);
+        }
+        self.water = Some(memory);
+    }
+
     /// The section as JSON.
     #[must_use]
     pub fn json(&self) -> Value {
         if !self.on {
             return json!({ "on": false });
         }
+        let water = self.water.unwrap_or_default();
         let taken: u64 = self.by_source.values().sum();
         let ours = ["reflex", "written"]
             .iter()
@@ -242,6 +286,15 @@ impl ObjectivesProbe {
             "levels": self.levels.iter().map(|(l, n)| json!({"level": l, "objectives": n})).collect::<Vec<_>>(),
             "deepest_level_by_person": by_person.iter().map(|(l, n)| json!({"level": l, "people": n})).collect::<Vec<_>>(),
             "unlabelled": self.unlabelled,
+            "water_memory": {
+                "on": self.water.is_some(),
+                "living": water.living,
+                "holding": water.holding,
+                "places": water.places,
+                "places_lived": water.lived,
+                "children": water.children,
+                "children_holding": water.children_holding,
+            },
             "unanswered": {
                 "thirst": self.thirst.json(),
                 "hunger": self.hunger.json(),
