@@ -558,7 +558,7 @@ fn pieces(a: &[Agg], map: Map) -> (Vec<u32>, Vec<(i64, V3, usize)>) {
             let p = map.point(x, y);
             // A pixel's area shrinks with the cosine of its latitude
             // (`p[2]` is the sine).
-            let cos = (ONE * ONE - p[2] * p[2]).isqrt();
+            let cos = (ONE * ONE - p[2] * p[2]).max(0).isqrt();
             let px = pixel_m * pixel_m / 1000 * cos / ONE;
             area += px * i64::from(a[i].n_land) / n;
             for c in 0..3 {

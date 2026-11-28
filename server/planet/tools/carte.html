@@ -212,8 +212,8 @@ const VUES = {
       { id: "relief", nom: "Relief et profondeur de la mer", on: true, op: 1,
         leg: [["#191919", "côte"], ["#b0a47c", "cuvette sous le niveau de la mer, sans lien avec l'océan : terre (un lac peut-être)"]], echelle: true },
       { id: "iles", nom: "Îles et petites terres : un anneau par taille", on: false, op: 1, atlas: true, anneau: true,
-        leg: [["#ff4fd8", "100 000 à 1 M km²"], ["#ffb000", "10 000 à 100 000 km²"], ["#40e0ff", "1 000 à 10 000 km²"], ["#ffffff", "moins de 1 000 km²"],
-              ["#00000000", "le premier continent du jeu fait 1,2 M km² ; sous la souris : la taille de la terre survolée"]] },
+        leg: [["#ff4fd8", "100 000 à 1 M km²"], ["#ffb000", "10 000 à 100 000 km²"], ["#40e0ff", "1 000 à 10 000 km²"], ["#ffffff", "100 à 1 000 km²"],
+              ["#00000000", "les îlots de moins de 100 km² ne sont pas entourés · le premier continent du jeu fait 1,2 M km² · sous la souris : la taille de la terre survolée"]] },
       { id: "plaques", nom: "Plaques (une couleur chacune)", on: false, op: 0.4, leg: [] },
       { id: "croute", nom: "Croûte continentale", on: false, op: 0.6,
         leg: [["#f0c86e", "continent (même noyé)"], ["#784614", "bord de la croûte"]] },
@@ -374,7 +374,11 @@ function construire() {
     b.addEventListener("click", () => {
       for (const c of liste) choixDe(etat.vue, c).on = ids.includes(c.id);
       const haut = document.querySelector('.page[data-page="couches"]').scrollTop;
+      // The place looked at is kept.
+      const { s, tx, ty, gz } = etat;
       construire();
+      Object.assign(etat, { s, tx, ty, gz });
+      poser();
       document.querySelector('.page[data-page="couches"]').scrollTop = haut;
     });
     toutes.appendChild(b);
@@ -914,9 +918,10 @@ const DESSIN = {
   iles: { fait: "iles" },
 };
 
-// The sizes of the lands the "iles" layer rings, km²: from, colour, name.
+// The sizes of the lands the "iles" layer rings, km²: from, colour, name
+// (an islet under 100 km² is a few points of the deepest level: no ring).
 const TAILLES = [[1e5, "#ff4fd8", "100 000 à 1 M km²"], [1e4, "#ffb000", "10 000 à 100 000 km²"],
-  [1e3, "#40e0ff", "1 000 à 10 000 km²"], [0, "#ffffff", "moins de 1 000 km²"]];
+  [1e3, "#40e0ff", "1 000 à 10 000 km²"], [100, "#ffffff", "100 à 1 000 km²"]];
 
 // The deepest level of the seed shown when "today" is drawn from the
 // atlas (3: 4,096 points across; 4: 8,192), else 0.
@@ -1234,7 +1239,7 @@ const FAIT = {
     }
   },
 
-  // A ring around each land of less than a million km² in the view, the
+  // A ring around each land of 100 km² to a million in the view, the
   // largest first (500 at most), coloured by its size.
   iles(c, W, H, k, ox, oy, u, peau) {
     const A = window.ATLAS[etat.graine];
@@ -1242,6 +1247,8 @@ const FAIT = {
     let traces = 0;
     for (const [lon, lat, km2, portee] of A.terres) {
       if (km2 >= 1e6) continue;
+      // The list is sorted, the largest first: nothing under 100 km² is ringed.
+      if (km2 < 100) break;
       const x = xMonde(A, lon) * k + ox, y = yMonde(lat) * k + oy;
       if (x < 0 || x > W || y < 0 || y > H) continue;
       const t = TAILLES.findIndex(taille => km2 >= taille[0]);
