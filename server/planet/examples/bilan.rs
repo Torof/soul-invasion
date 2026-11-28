@@ -7,6 +7,10 @@
 //!     --settings monde-defaut.ron --seeds 1-30 --version v10 --out bilan-v10.json
 //! ```
 //!
+//! `--per-seed file.json` also writes each planet's own figures (land,
+//! heights, plates, continents, pieces of land, land by latitude), to
+//! choose seeds by; the table itself does not change.
+//!
 //! The rows: the land/sea flips per step (all, far from the plates'
 //! edges) and their share by cause; whether the rigid pieces of
 //! continent stay unchanged; the plates by size class and the
@@ -459,7 +463,7 @@ impl Count {
 
 /// One planet, counted alone: the planets are made on several threads and
 /// their counts added in the order of the seeds.
-fn planet(seed: u64, settings: &Settings) -> (Count, [(i64, i64); 2], f64) {
+fn planet(seed: u64, settings: &Settings) -> (Count, [(i64, i64); 2], f64, Value) {
     let mut n = Count::default();
     let mut volume = (1000_i64, 1000_i64);
     let mut area = (1000_i64, 1000_i64);
@@ -880,7 +884,8 @@ fn planet(seed: u64, settings: &Settings) -> (Count, [(i64, i64); 2], f64) {
         ],
     ));
     n.real.push(rows);
-    (n, [volume, area], seconds)
+    let card = card(&world);
+    (n, [volume, area], seconds, card)
 }
 
 fn main() {
@@ -911,7 +916,11 @@ fn main() {
     let mut volume = (1000_i64, 1000_i64);
     let mut area = (1000_i64, 1000_i64);
     let mut seconds = Vec::new();
-    for (one, [v, a], s) in par::par_map(&seeds, par::threads(), |&seed| planet(seed, &settings)) {
+    let mut cards = Vec::new();
+    for (one, [v, a], s, card) in
+        par::par_map(&seeds, par::threads(), |&seed| planet(seed, &settings))
+    {
+        cards.push(card);
         n.add(one);
         volume = (volume.0.min(v.0), volume.1.max(v.1));
         area = (area.0.min(a.0), area.1.max(a.1));
@@ -1166,6 +1175,134 @@ fn main() {
     if let Some(path) = arg("--out") {
         std::fs::write(&path, text + "\n").expect("the table written");
     }
+    // `--per-seed file.json`: each planet's own figures, to choose seeds by.
+    if let Some(path) = arg("--per-seed") {
+        let text = serde_json::to_string_pretty(&cards).expect("the cards");
+        std::fs::write(&path, text + "\n").expect("the cards written");
+    }
+}
+
+/// One planet's own figures today (`--per-seed`): what a seed is chosen
+/// by. Nothing of the table reads it.
+fn card(world: &Planet) -> Value {
+    let h = &world.history;
+    let sphere = &world.sphere;
+    let last = h.last();
+    let whole: i64 = sphere.area_km2.iter().map(|&a| i64::from(a)).sum();
+    let km2 = |c: usize| i64::from(sphere.area_km2[c]);
+    let dry = |c: usize| world.elevation[c] > 0;
+    let land: i64 = (0..CELLS).filter(|&c| dry(c)).map(km2).sum();
+    let above = |m: i32| -> i64 {
+        (0..CELLS)
+            .filter(|&c| world.elevation[c] > m)
+            .map(km2)
+            .sum::<i64>()
+            * 1000
+            / land.max(1)
+    };
+    // The plates of today.
+    let mut plates = [0_i64; MAXP];
+    for c in 0..CELLS {
+        plates[h.plate[last][c] as usize] += km2(c);
+    }
+    let mut plates: Vec<i64> = plates
+        .iter()
+        .filter(|&&a| a > 0)
+        .map(|a| a / 1000)
+        .collect();
+    plates.sort_unstable_by(|a, b| b.cmp(a));
+    // The bodies of continental crust, as the table counts them.
+    let mut seen = vec![false; CELLS];
+    let mut bodies: Vec<i64> = Vec::new();
+    for c in 0..CELLS {
+        if seen[c] || h.class[last][c] == OCEAN {
+            continue;
+        }
+        let (mut area, mut todo) = (0_i64, vec![c]);
+        seen[c] = true;
+        while let Some(q) = todo.pop() {
+            area += km2(q);
+            for &(m, _) in &sphere.links[q] {
+                let m = m as usize;
+                if !seen[m] && h.class[last][m] != OCEAN {
+                    seen[m] = true;
+                    todo.push(m);
+                }
+            }
+        }
+        bodies.push(area / 1000);
+    }
+    bodies.sort_unstable_by(|a, b| b.cmp(a));
+    // The land by latitude, six bands of 30 degrees from the north pole,
+    // and each band's own share of land.
+    let mut bands = [[0_i64; 2]; 6];
+    for c in 0..CELLS {
+        let band = ((900 - planet::latitude(sphere.centre[c])) / 300).clamp(0, 5) as usize;
+        bands[band][0] += km2(c);
+        bands[band][1] += if dry(c) { km2(c) } else { 0 };
+    }
+    // High ground near a boundary that closes today (a trench's two
+    // sides, a collision), within 800 km.
+    let closing: Vec<(usize, u32)> = (0..CELLS)
+        .filter(|&c| {
+            world.edge[c].is_some_and(|e| {
+                matches!(
+                    e.kind,
+                    planet::Kind::Trench
+                        | planet::Kind::Arc
+                        | planet::Kind::IslandArc
+                        | planet::Kind::Collision
+                )
+            })
+        })
+        .map(|c| (c, 0))
+        .collect();
+    let (far, _) = sphere.spread(&closing, |_, _| true, 800);
+    let high: i64 = (0..CELLS)
+        .filter(|&c| world.elevation[c] > 2_000)
+        .map(km2)
+        .sum();
+    let high_near: i64 = (0..CELLS)
+        .filter(|&c| world.elevation[c] > 2_000 && far[c] <= 800)
+        .map(km2)
+        .sum();
+    let lands: Vec<Value> = world
+        .lands
+        .iter()
+        .take(12)
+        .map(|l| {
+            json!([
+                l.area_km2 / 1000,
+                planet::latitude(l.centre) / 10,
+                planet::longitude(l.centre) / 10,
+                l.span_km
+            ])
+        })
+        .collect();
+    let count = |from: i64, to: i64| {
+        world
+            .lands
+            .iter()
+            .filter(|l| l.area_km2 >= from && l.area_km2 < to)
+            .count()
+    };
+    json!({
+        "seed": world.seed,
+        "land, per mille of the sphere": land * 1000 / whole,
+        "sea, m": world.sea,
+        "highest point, m": world.elevation.iter().copied().max().unwrap_or(0),
+        "land above 1,000 m, 2,000 m, 4,000 m, per mille of the land's area": [above(1_000), above(2_000), above(4_000)],
+        "land above 2,000 m within 800 km of a trench or a collision of today, per mille of it": high_near * 1000 / high.max(1),
+        "thickest crust, km": h.thick_at[last].iter().copied().max().unwrap_or(0) / 10,
+        "plates, k km2, the largest first": plates,
+        "bodies of continental crust over 1 M km2 (the table's continents)": bodies.iter().filter(|&&b| b >= CRUMB_KM2 / 1000).count(),
+        "bodies of continental crust, k km2, the eight largest": bodies.iter().take(8).collect::<Vec<_>>(),
+        "pieces of dry land: over 1 M km2; 100 k to 1 M km2; 10 k to 100 k km2": [count(1_000_000, i64::MAX), count(100_000, 1_000_000), count(10_000, 100_000)],
+        "pieces of dry land, the twelve largest: k km2, latitude, longitude (degrees), span km": lands,
+        "land by latitude, six bands of 30 degrees from the north pole: per mille of the land": bands.iter().map(|b| b[1] * 1000 / land.max(1)).collect::<Vec<_>>(),
+        "the same bands: land, per mille of the band": bands.iter().map(|b| b[1] * 1000 / b[0].max(1)).collect::<Vec<_>>(),
+        "closed basins (land below the sea's level), k km2": (0..CELLS).filter(|&c| world.basin[c]).map(km2).sum::<i64>() / 1000,
+    })
 }
 
 /// Section 13: what a geologist would measure on the planet, to set

@@ -279,6 +279,8 @@ function echelleHtml() {
 
 // What `tools/page.py` writes: the version, the seeds, the texts.
 const TEXTES = PAGE.textes;
+// A seed's own note (`--notes`): a short label beside its number, a text above its figures.
+const NOTES = PAGE.notes || {};
 const ETAPES = PAGE.etapes, PAS = PAGE.pas;
 document.title = `Monde nouveau, étape 0 v${PAGE.version}`;
 document.getElementById("titre").textContent = `Monde nouveau, étape 0 · version ${PAGE.version}`;
@@ -323,9 +325,9 @@ function construire() {
     b.classList.toggle("actif", b.dataset.vue === etat.vue));
   const sel = document.getElementById("graine");
   sel.innerHTML = v.graines.map(g =>
-    `<option value="${g}"${g === etat.graine ? " selected" : ""}>${g}</option>`).join("");
+    `<option value="${g}"${g === etat.graine ? " selected" : ""}>${g}${NOTES[g] && NOTES[g].label ? " · " + NOTES[g].label : ""}</option>`).join("");
   sel.disabled = v.graines.length < 2;
-  document.getElementById("texte").innerHTML = (TEXTES[etat.vue] || {})[etat.graine] || "";
+  document.getElementById("texte").innerHTML = ((NOTES[etat.graine] || {}).html || "") + ((TEXTES[etat.vue] || {})[etat.graine] || "");
   // Images.
   toile.innerHTML = "";
   const [w, h] = v.taille;
