@@ -1,7 +1,8 @@
 //! The objective slot in the cascade (D60): what a thought tells of its
 //! objective, and thirst the new way (`objective.thirst`): water seen
 //! drunk by reflex, a place where its thirst ceased walked to, walking on
-//! and looking with no memory, a child learning by drinking, the
+//! and looking with no memory, a child learning by walking behind its
+//! mother it sees and drinking, the
 //! objective interrupted and resumed, given up by its cost; and the
 //! switch off, the written way bit for bit.
 
@@ -309,35 +310,107 @@ fn a_founder_starts_with_the_memory_of_its_camps_water_and_makes_it_its_own_by_d
     );
 }
 
-#[test]
-fn a_child_given_nothing_learns_a_water_place_by_drinking_at_its_mothers_side() {
-    // The mother, a founder, and her child of five, three tiles from the
-    // river: the child is given nothing, sees the water, drinks, and
-    // holds the place from then on.
-    let rules = rules(true);
-    let mut world = field(64, 20, Pos::new(17, 5));
-    let mother = world.bodies()[0].id();
-    let child = world.spawn_body(Pos::new(17, 6));
+/// The means `body`'s objectives took, in order.
+fn means_of(ran: &Ran, body: BodyId) -> Vec<(Means, Origin)> {
+    ran.steps(body)
+        .into_iter()
+        .filter_map(|(_, step)| match step {
+            ObjectiveStep::Born { means, source, .. } | ObjectiveStep::Means { means, source } => {
+                Some((means, source))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A founder at the camp, the river of column 150 out of every sight,
+/// and a thirsty child of five beside her: hers when `hers`, a stranger's
+/// otherwise. Both thirsty; she holds her camp's water, the child holds
+/// nothing.
+fn woman_and_child(rules: &Content, hers: bool) -> (World, Brains, BodyId, BodyId) {
+    let mut world = field(200, 150, Pos::new(5, 5));
+    let woman = world.bodies()[0].id();
+    let child = world.spawn_body(Pos::new(5, 6));
     let year = u64::from(world.calendar().days_per_age_year());
     world.set_birth(child, 5 * year, Sex::Female);
-    world.set_parents(child, Some(mother), None);
+    if hers {
+        world.set_parents(child, Some(woman), None);
+    }
+    thirst(&mut world, 0, 60);
     thirst(&mut world, 1, 60);
-    let mut brains = piloted(&world, &rules);
-    brains.start_memory(&world, &rules, mother);
+    let mut brains = piloted(&world, rules);
+    brains.start_memory(&world, rules, woman);
+    (world, brains, woman, child)
+}
+
+/// Runs until `body` drinks, `most` ticks at most: what the run gave, and
+/// the ticks it took (`None`: it did not drink).
+fn until_it_drinks(
+    world: &mut World,
+    rules: &Content,
+    brains: &mut Brains,
+    body: BodyId,
+    most: u64,
+) -> (Ran, Option<u64>) {
+    let mut all = Ran {
+        events: Vec::new(),
+        decided: Vec::new(),
+        news: Vec::new(),
+    };
+    for tick in 1..=most {
+        let ran = run(world, rules, brains, 1);
+        let drank = ran
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::BodyDrank { body: b, .. } if *b == body));
+        all.events.extend(ran.events);
+        all.decided.extend(ran.decided);
+        all.news.extend(ran.news);
+        if drank {
+            return (all, Some(tick));
+        }
+    }
+    (all, None)
+}
+
+#[test]
+fn a_thirsty_child_with_no_memory_walks_behind_its_mother_it_sees_and_learns_the_water() {
+    // The mother walks to the water she remembers, far out of sight. The
+    // child is given nothing and sees no water: it sees its mother walk
+    // away, walks behind her, sees the water she goes to, drinks, and
+    // holds the place as its own from then on.
+    let rules = rules(true);
+    let (mut world, mut brains, mother, child) = woman_and_child(&rules, true);
     assert_eq!(brains.mind(mother).unwrap().water_memory().len(), 1);
     assert_eq!(
         brains.mind(child).unwrap().water_memory(),
         [],
         "nothing is given to a child"
     );
-    let ran = run(&mut world, &rules, &mut brains, 200);
-    assert_eq!(
-        ran.thirsts(child),
-        vec![(0, Means::ToSeenWater, Origin::Reflex)]
+    let (ran, took) = until_it_drinks(&mut world, &rules, &mut brains, child, 6000);
+    let took = took.expect("the child drinks");
+    let means = means_of(&ran, child);
+    assert!(
+        means.contains(&(Means::BehindOwn, Origin::Reflex)),
+        "it walked behind its mother, a reflex: {means:?}"
     );
+    assert!(
+        means.contains(&(Means::ToSeenWater, Origin::Reflex)),
+        "then it saw the water itself: {means:?}"
+    );
+    assert_eq!(ran.thirsts(child).len(), 1, "one objective, born of thirst");
     let learnt = brains.mind(child).unwrap().water_memory().to_vec();
     assert_eq!(learnt.len(), 1, "learnt by living it");
-    assert!(!learnt[0].given && learnt[0].place.water.x == 20);
+    assert!(!learnt[0].given && learnt[0].place.water.x == 150);
+    // The mother is the cause: beside a woman who is not one of its own,
+    // walking to the same water, the same child follows nobody, walks on
+    // and looks, and has not drunk in that time.
+    let (mut world, mut brains, _, child) = woman_and_child(&rules, false);
+    let (ran, drank) = until_it_drinks(&mut world, &rules, &mut brains, child, took);
+    let means = means_of(&ran, child);
+    assert_eq!(means, vec![(Means::LookForWater, Origin::Reflex)]);
+    assert_eq!(drank, None, "alone, it is still looking");
+    assert_eq!(brains.mind(child).unwrap().water_memory(), []);
     // Far from the water later, a place learnt so is walked back to.
     let mut far = field(200, 150, Pos::new(5, 5));
     thirst(&mut far, 0, 60);
@@ -348,6 +421,136 @@ fn a_child_given_nothing_learns_a_water_place_by_drinking_at_its_mothers_side() 
     assert_eq!(
         ran.thirsts(id),
         vec![(0, Means::ToRememberedWater, Origin::OwnMemory)]
+    );
+}
+
+#[test]
+fn a_child_seeing_water_drinks_by_itself_whoever_stands_by() {
+    // Three tiles from the river, the water is in its sight: the reflex
+    // of water seen comes before walking behind anyone.
+    let rules = rules(true);
+    let mut world = field(64, 20, Pos::new(17, 5));
+    let mother = world.bodies()[0].id();
+    let child = world.spawn_body(Pos::new(17, 6));
+    let year = u64::from(world.calendar().days_per_age_year());
+    world.set_birth(child, 5 * year, Sex::Female);
+    world.set_parents(child, Some(mother), None);
+    thirst(&mut world, 1, 60);
+    let mut brains = piloted(&world, &rules);
+    let ran = run(&mut world, &rules, &mut brains, 200);
+    assert_eq!(
+        ran.thirsts(child),
+        vec![(0, Means::ToSeenWater, Origin::Reflex)]
+    );
+    let learnt = brains.mind(child).unwrap().water_memory().to_vec();
+    assert_eq!(learnt.len(), 1, "learnt by living it");
+    assert!(!learnt[0].given && learnt[0].place.water.x == 20);
+}
+
+#[test]
+fn an_adult_walks_behind_its_spouse_seen_leaving_and_not_behind_a_stranger_or_one_unseen() {
+    // Only the thirsty one is piloted; the others are walked by hand.
+    let rules = rules(true);
+    let lives = |spouse_at: Option<Pos>| {
+        let mut world = field(200, 150, Pos::new(5, 5));
+        let id = world.bodies()[0].id();
+        // A stranger beside it, walking away.
+        let stranger = world.spawn_body(Pos::new(6, 5));
+        world.queue(Intention::MoveTo {
+            body: stranger,
+            target: Pos::new(60, 5),
+        });
+        if let Some(at) = spouse_at {
+            let spouse = world.spawn_body(at);
+            world.bodies[0].spouse = Some(spouse);
+            world.bodies[2].spouse = Some(id);
+            world.queue(Intention::MoveTo {
+                body: spouse,
+                target: Pos::new(at.x, 190),
+            });
+        }
+        thirst(&mut world, 0, 60);
+        let mut brains = Brains::new(7);
+        brains.adopt(&world, &rules, id);
+        let ran = run(&mut world, &rules, &mut brains, 20);
+        (means_of(&ran, id), ran.decided)
+    };
+    // Nobody of its own: it walks on and looks.
+    let (means, decided) = lives(None);
+    assert_eq!(means, vec![(Means::LookForWater, Origin::Reflex)]);
+    assert_eq!(decided[0].1.why, Why::Explore, "it goes looking");
+    // Its spouse walking away beyond its sight (sixty tiles on grass):
+    // not seen, not followed.
+    let (means, _) = lives(Some(Pos::new(5, 80)));
+    assert_eq!(means, vec![(Means::LookForWater, Origin::Reflex)]);
+    // Its spouse seen walking away: it walks behind it, to where it sees
+    // it, not to where the spouse is going.
+    let (means, decided) = lives(Some(Pos::new(5, 30)));
+    assert!(
+        means.contains(&(Means::BehindOwn, Origin::Reflex)),
+        "{means:?}"
+    );
+    let behind = decided
+        .iter()
+        .find_map(|(_, d)| match d.intention {
+            Intention::MoveTo { target, .. } if d.why == Why::Thirst => Some(target),
+            _ => None,
+        })
+        .expect("a walk behind");
+    assert!(
+        behind.x == 5 && (30..60).contains(&behind.y),
+        "where the spouse was seen: {behind:?}"
+    );
+}
+
+#[test]
+fn two_of_a_couple_with_no_water_do_not_walk_to_each_other_and_stand_there() {
+    // Both thirsty, neither holds a place, each sees the other: one
+    // coming is not one leaving. They walk on and look, and one may walk
+    // behind the other, never both.
+    let rules = rules(true);
+    let mut world = field(200, 150, Pos::new(5, 5));
+    let a = world.bodies()[0].id();
+    let b = world.spawn_body(Pos::new(8, 5));
+    world.bodies[0].spouse = Some(b);
+    world.bodies[1].spouse = Some(a);
+    thirst(&mut world, 0, 60);
+    thirst(&mut world, 1, 60);
+    let mut brains = piloted(&world, &rules);
+    let ran = run(&mut world, &rules, &mut brains, 1000);
+    let drank = |body: BodyId| {
+        ran.events
+            .iter()
+            .any(|e| matches!(e, Event::BodyDrank { body: b, .. } if *b == body))
+    };
+    assert!(drank(a) && drank(b), "both find the water");
+    let behind = |body: BodyId| {
+        means_of(&ran, body)
+            .iter()
+            .any(|(m, _)| *m == Means::BehindOwn)
+    };
+    assert!(behind(a) != behind(b), "one walks behind the other");
+    // A few steps behind, it lets the other walk on: not a thought a
+    // step.
+    assert!(ran.decided.len() < 100, "{} decisions", ran.decided.len());
+}
+
+#[test]
+fn the_switch_off_nobody_walks_behind_its_own() {
+    // The same mother and child with thirst the written way: the same
+    // life as without the slot, and no walk behind.
+    let lives = |rules: &Content| {
+        let (mut world, mut brains, _, child) = woman_and_child(rules, true);
+        let ran = run(&mut world, rules, &mut brains, 4000);
+        (means_of(&ran, child), ran.events, ran.decided)
+    };
+    let (_, events, decided) = lives(&Content::sample());
+    let (means, events_off, decided_off) = lives(&rules(false));
+    assert_eq!(events, events_off);
+    assert_eq!(decided, decided_off);
+    assert!(
+        !means.iter().any(|(m, _)| *m == Means::BehindOwn),
+        "{means:?}"
     );
 }
 

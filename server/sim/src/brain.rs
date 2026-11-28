@@ -285,6 +285,10 @@ enum Doing {
     /// lying alone, or to the woman it gives it to (D56, amended 27
     /// November 2026).
     Search,
+    /// Thirsty with no water seen and none remembered, walking behind
+    /// one of its own it sees walking away (D60, amended 28 November
+    /// 2026).
+    Behind(BodyId),
 }
 
 /// What a mind watches without a thought (D56, the audit of wakes, step
@@ -299,6 +303,13 @@ enum Glance {
     Members,
     /// A member waiting by its caller: it thinks when the caller sets off.
     Caller(BodyId),
+    /// Thirsty, walking on and looking for water (D60, amended 28
+    /// November 2026): it thinks when it sees its mother, its father or
+    /// its spouse set off.
+    Own,
+    /// A few steps behind one of its own it walks behind (the same): it
+    /// thinks when it sees it farther, stopped, or no more.
+    Lead(BodyId),
 }
 
 /// A tree or plant a body is going to gather from, or gathers from.
@@ -10141,6 +10152,8 @@ fn glance(
                     })
             })
         }
+        Glance::Own => objective::own_sets_off(world, rules, body),
+        Glance::Lead(own) => objective::lead_calls(world, rules, body, own),
     };
     if wake {
         mind.glance = None;

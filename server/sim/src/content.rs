@@ -677,6 +677,12 @@ pub struct ObjectiveSlot {
     /// notch; parched, the body walks on and looks all the same.
     #[serde(default)]
     pub give_up_minutes_by_will: Vec<(u32, u32)>,
+    /// Thirsty with no water seen and none remembered, a body walks
+    /// behind one of its own it sees walking away: the tiles behind it,
+    /// on each axis, within which it lets it walk on some steps before
+    /// walking again, and within which one that stopped is reached.
+    #[serde(default)]
+    pub behind_tiles: u32,
 }
 
 impl ObjectiveSlot {
@@ -688,7 +694,14 @@ impl ObjectiveSlot {
             thirst: false,
             water_places: 6,
             give_up_minutes_by_will: vec![(0, 360), (100, 1440)],
+            behind_tiles: 4,
         }
+    }
+
+    /// `behind_tiles`, as tiles on an axis.
+    #[must_use]
+    pub fn behind(&self) -> i32 {
+        i32::try_from(self.behind_tiles).unwrap_or(i32::MAX)
     }
 
     /// The game minutes after which a body of `will` gives up a thirst
@@ -709,6 +722,11 @@ impl ObjectiveSlot {
         }
         if self.water_places > 64 {
             return Err(ContentError::Needs("objective: water_places at most 64"));
+        }
+        if self.behind_tiles > 64 || (self.thirst && self.behind_tiles == 0) {
+            return Err(ContentError::Needs(
+                "objective: behind_tiles at most 64, and at least 1 with thirst",
+            ));
         }
         Ok(())
     }
