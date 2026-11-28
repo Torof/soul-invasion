@@ -1716,6 +1716,345 @@ fn real(world: &Planet, settings: &Settings) -> Vec<(&'static str, Vec<i64>)> {
             h.folded_km2.iter().sum::<i64>() / 1000,
         ],
     ));
+    rows.extend(plate_edges(world));
+    rows
+}
+
+/// A boundary cell's class for the rows of the plates' edges: 1 a
+/// subduction (either side), 2 a collision, 3 a spreading (ridge or
+/// rift), 4 a transform; 0 no boundary.
+fn edge_class(kind: planet::Kind) -> u8 {
+    use planet::Kind;
+    match kind {
+        Kind::Trench | Kind::Arc | Kind::IslandArc => 1,
+        Kind::Collision => 2,
+        Kind::Ridge | Kind::Rift => 3,
+        Kind::Transform => 4,
+    }
+}
+
+/// A cell's side, km (the grid's mean).
+const CELL_KM: i64 = 92;
+/// A transect across a trench, for the detail stage's rows: its step and
+/// how far it looks on each side of the plates' line, km.
+const TRANSECT_STEP_KM: i64 = 5;
+const TRANSECT_KM: i64 = 300;
+/// Land this near the drawn line, km, on both of its sides at once, is
+/// land astride the trench.
+const ASTRIDE_KM: i64 = 40;
+
+/// How a kind changes along the plates' edges, for one reading of the
+/// kinds (`class`, with each boundary cell's plate across in `other`):
+/// the edges' length, the changes per 1,000 km (all, then by pair of
+/// kinds), and the runs of one kind.
+fn edge_runs(world: &Planet, class: &[u8], other: &[u8]) -> (Vec<i64>, Vec<i64>) {
+    let sphere = &world.sphere;
+    let plate = &world.plate;
+    let same_side = |a: usize, b: usize| plate[a] == plate[b] && other[a] == other[b];
+    // The runs of one kind and the chains (one plate against one other).
+    let components = |by_class: bool| -> Vec<(u8, i64)> {
+        let mut seen = vec![false; CELLS];
+        let mut out = Vec::new();
+        for c0 in 0..CELLS {
+            if class[c0] == 0 || seen[c0] {
+                continue;
+            }
+            seen[c0] = true;
+            let (mut n, mut todo) = (0_i64, vec![c0]);
+            while let Some(c) = todo.pop() {
+                n += 1;
+                for &(m, _) in &sphere.links[c] {
+                    let m = m as usize;
+                    if !seen[m]
+                        && class[m] != 0
+                        && same_side(c, m)
+                        && (!by_class || class[m] == class[c])
+                    {
+                        seen[m] = true;
+                        todo.push(m);
+                    }
+                }
+            }
+            out.push((class[c0], n * CELL_KM));
+        }
+        out
+    };
+    let runs = components(true);
+    let chains = components(false);
+    let cells = class.iter().filter(|&&k| k != 0).count() as i64;
+    let length = cells * CELL_KM;
+    let changes = (runs.len() - chains.len()) as i64;
+    // The changes by pair of kinds, from the neighbours that differ.
+    let mut pairs = [[0_i64; 5]; 5];
+    let mut differ = 0_i64;
+    for c in 0..CELLS {
+        for &(m, _) in &sphere.links[c] {
+            let m = m as usize;
+            if m > c && class[c] != 0 && class[m] != 0 && same_side(c, m) && class[c] != class[m] {
+                let (a, b) = (class[c].min(class[m]), class[c].max(class[m]));
+                pairs[a as usize][b as usize] += 1;
+                differ += 1;
+            }
+        }
+    }
+    let per = |n: i64| n * 1_000_000 / length.max(1);
+    let of = |a: usize, b: usize| per(changes * pairs[a][b] / differ.max(1));
+    let rate = vec![
+        length / 1000,
+        per(changes),
+        of(1, 3),
+        of(1, 4),
+        of(3, 4),
+        of(1, 2) + of(2, 3) + of(2, 4),
+    ];
+    let mut lengths = Vec::new();
+    for k in [1_u8, 3, 4] {
+        let mut v: Vec<i64> = runs.iter().filter(|r| r.0 == k).map(|r| r.1).collect();
+        v.sort_unstable();
+        // By length, not by count: the run a km of edge taken at random
+        // lies in.
+        let total: i64 = v.iter().sum();
+        let at = |share: i64| {
+            let mut acc = 0;
+            v.iter()
+                .find(|&&l| {
+                    acc += l;
+                    acc * 10 >= total * share
+                })
+                .copied()
+                .unwrap_or(0)
+        };
+        lengths.extend([
+            v.get(v.len() / 2).copied().unwrap_or(0),
+            v.get(v.len() / 10).copied().unwrap_or(0),
+            at(5),
+        ]);
+    }
+    (rate, lengths)
+}
+
+/// Version 21's rows: how the kind of a boundary changes along a
+/// plate's edge, and where the land stands beside a trench.
+fn plate_edges(world: &Planet) -> Vec<(&'static str, Vec<i64>)> {
+    let h = &world.history;
+    let sphere = &world.sphere;
+    let last = h.last();
+    let plate = &world.plate;
+    let mut rows: Vec<(&'static str, Vec<i64>)> = Vec::new();
+    // The page's kinds: today's boundaries.
+    let class: Vec<u8> = world
+        .edge
+        .iter()
+        .map(|e| e.map_or(0, |e| edge_class(e.kind)))
+        .collect();
+    let other: Vec<u8> = world
+        .edge
+        .iter()
+        .map(|e| e.map_or(0, |e| e.other))
+        .collect();
+    let (rate, lengths) = edge_runs(world, &class, &other);
+    rows.push((
+        "plate edges of today (the page's kinds), both sides counted: length, k km; changes of kind per 1,000 km, thousandths: all; subduction-spreading; subduction-transform; spreading-transform; collision-other",
+        rate,
+    ));
+    rows.push((
+        "runs of one kind along today's edges, km: subduction (median run, shortest tenth, the run of a km taken at random); the same for spreading; for transform",
+        lengths,
+    ));
+    // The model's own kinds at its last step, the plate across read as
+    // the model reads it (most of the foreign neighbours).
+    let mut m_class = vec![0_u8; CELLS];
+    let mut m_other = vec![0_u8; CELLS];
+    for c in 0..CELLS {
+        let k = h.kind[last][c];
+        if k == 0 {
+            continue;
+        }
+        let mut counts = [0_u8; MAXP];
+        for &(n, _) in &sphere.links[c] {
+            if plate[n as usize] != plate[c] {
+                counts[plate[n as usize] as usize] += 1;
+            }
+        }
+        let Some(best) = (0..MAXP)
+            .filter(|&p| counts[p] > 0)
+            .max_by_key(|&p| (counts[p], std::cmp::Reverse(p)))
+        else {
+            continue;
+        };
+        m_other[c] = best as u8;
+        m_class[c] = match k - 1 {
+            3..=5 => 1,
+            6 => 2,
+            0 | 1 => 3,
+            _ => 4,
+        };
+    }
+    let (rate, lengths) = edge_runs(world, &m_class, &m_other);
+    rows.push((
+        "plate edges in the model's own last step, the same counts: length, k km; changes of kind per 1,000 km, thousandths: all; subduction-spreading; subduction-transform; spreading-transform; collision-other",
+        rate,
+    ));
+    rows.push((
+        "runs of one kind along the model's edges, km: subduction (median run, shortest tenth, the run of a km taken at random); the same for spreading; for transform",
+        lengths,
+    ));
+    // The land beside the trenches: in the cells, then in the detail
+    // stage along a transect across the plates' line as it is drawn.
+    let detail = planet::Detail::new(world);
+    let (mut trench, mut wet_side, mut both_cells) = (0_i64, 0_i64, 0_i64);
+    let (mut crossed, mut astride, mut sink_land, mut no_coast) = (0_i64, 0_i64, 0_i64, 0_i64);
+    let mut coast: Vec<i64> = Vec::new();
+    for c in 0..CELLS {
+        let Some(e) = world.edge[c] else { continue };
+        if e.kind != planet::Kind::Trench {
+            continue;
+        }
+        trench += 1;
+        let mine_dry = world.dry(c)
+            || sphere.links[c]
+                .iter()
+                .any(|&(n, _)| plate[n as usize] == plate[c] && world.dry(n as usize));
+        let theirs_dry = sphere.links[c]
+            .iter()
+            .any(|&(n, _)| plate[n as usize] == e.other && world.dry(n as usize));
+        wet_side += i64::from(mine_dry);
+        both_cells += i64::from(mine_dry && theirs_dry);
+        // The transect: from the sinking side to the riding one.
+        let steps = 2 * TRANSECT_KM / TRANSECT_STEP_KM;
+        let from = planet::step(
+            sphere.centre[c],
+            e.normal.map(|v| -v),
+            TRANSECT_KM - CELL_KM / 2,
+        );
+        let ground: Vec<planet::Ground> = (0..=steps)
+            .map(|k| detail.at(planet::step(from, e.normal, k * TRANSECT_STEP_KM)))
+            .collect();
+        // The line: the last change from the sinking plate to the other
+        // nearest the cell's own edge.
+        let middle = steps / 2;
+        let Some(line) = (1..=steps)
+            .filter(|&k| {
+                ground[k as usize - 1].plate == plate[c] && ground[k as usize].plate == e.other
+            })
+            .min_by_key(|&k| (k - middle).abs())
+        else {
+            continue;
+        };
+        crossed += 1;
+        let near = ASTRIDE_KM / TRANSECT_STEP_KM;
+        let land = |k: i64| (0..=steps).contains(&k) && ground[k as usize].land;
+        let sink_near = (1..=near).any(|d| land(line - d));
+        let ride_near = (0..near).any(|d| land(line + d));
+        astride += i64::from(sink_near && ride_near);
+        sink_land += i64::from((1..=line).any(|d| land(line - d)));
+        match (0..=steps - line).find(|&d| land(line + d)) {
+            Some(d) => coast.push(d * TRANSECT_STEP_KM),
+            None => no_coast += 1,
+        }
+    }
+    // The small plates, and the places where many plates meet.
+    let mut area = [0_i64; MAXP];
+    for c in 0..CELLS {
+        area[plate[c] as usize] += i64::from(sphere.area_km2[c]);
+    }
+    let sized = |from: i64, to: i64| {
+        area.iter()
+            .filter(|&&a| a > 0 && a >= from && a < to)
+            .count() as i64
+    };
+    rows.push((
+        "plates of today: all; under 100 k km2; 100 to 300 k km2; 300 k to 1 M km2; the smallest, k km2",
+        vec![
+            sized(0, i64::MAX),
+            sized(0, 100_000),
+            sized(100_000, 300_000),
+            sized(300_000, 1_000_000),
+            area.iter().filter(|&&a| a > 0).min().copied().unwrap_or(0) / 1000,
+        ],
+    ));
+    // A junction: the cells with so many plates within 150 km of them
+    // (a circle of 300 km), counted as places (cells that touch are one).
+    let reach = planet::cos(150 * planet::ONE / planet::RADIUS_KM);
+    let mut plates_near = vec![0_u8; CELLS];
+    for c in 0..CELLS {
+        if world.edge[c].is_none() {
+            continue;
+        }
+        let mut found: Vec<u8> = vec![plate[c]];
+        for &(n, _) in &sphere.links[c] {
+            for &(m, _) in sphere.links[n as usize]
+                .iter()
+                .chain(std::iter::once(&(n, 0)))
+            {
+                let m = m as usize;
+                if dot(sphere.centre[c], sphere.centre[m]) >= reach && !found.contains(&plate[m]) {
+                    found.push(plate[m]);
+                }
+            }
+        }
+        plates_near[c] = found.len() as u8;
+    }
+    let places = |of: &dyn Fn(u8) -> bool| -> i64 {
+        let mut seen = vec![false; CELLS];
+        let mut count = 0;
+        for c0 in 0..CELLS {
+            if seen[c0] || !of(plates_near[c0]) {
+                continue;
+            }
+            count += 1;
+            seen[c0] = true;
+            let mut todo = vec![c0];
+            while let Some(c) = todo.pop() {
+                for &(m, _) in &sphere.links[c] {
+                    let m = m as usize;
+                    if !seen[m] && of(plates_near[m]) {
+                        seen[m] = true;
+                        todo.push(m);
+                    }
+                }
+            }
+        }
+        count
+    };
+    rows.push((
+        "junctions of today: places where three plates or more meet within a circle of 300 km; where four or more do",
+        vec![places(&|n| n >= 3), places(&|n| n >= 4)],
+    ));
+    // A rift or a ridge on dry land: is its ground lower than its
+    // sides, 200 km back on its own plate?
+    let (mut parting, mut not_lower) = (0_i64, 0_i64);
+    for c in 0..CELLS {
+        let Some(e) = world.edge[c] else { continue };
+        if !matches!(e.kind, planet::Kind::Rift | planet::Kind::Ridge) || !world.dry(c) {
+            continue;
+        }
+        let side = sphere.cell_of(planet::step(sphere.centre[c], e.normal.map(|v| -v), 200));
+        parting += 1;
+        not_lower += i64::from(world.elevation[c] >= world.elevation[side]);
+    }
+    let per = |n: i64, of: i64| n * 1000 / of.max(1);
+    rows.push((
+        "rift and ridge cells of today on dry land: count; per mille whose ground is not lower than the ground 200 km back on their own plate",
+        vec![parting, per(not_lower, parting)],
+    ));
+    rows.push((
+        "trench cells of today: count; per mille with dry land in the cell or beside it on the sinking plate; with dry land on both plates within a cell",
+        vec![trench, per(wet_side, trench), per(both_cells, trench)],
+    ));
+    coast.sort_unstable();
+    let q = |share: usize| coast.get(coast.len() * share / 10).copied().unwrap_or(0);
+    rows.push((
+        "the detail stage across each trench cell (a transect of 300 km each side of the drawn line): per mille with land within 40 km on both sides of the line; with land anywhere on the sinking side; with no land on the riding side; from the line to the first land of the riding side, km: the nearest tenth, the median, the farthest tenth",
+        vec![
+            per(astride, crossed),
+            per(sink_land, crossed),
+            per(no_coast, crossed),
+            q(1),
+            q(5),
+            q(9),
+        ],
+    ));
     rows
 }
 

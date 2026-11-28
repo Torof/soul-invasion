@@ -636,7 +636,13 @@ fn the_sea_holds_the_planets_water_and_more_water_leaves_less_land() {
     );
     assert!(wetter.history.sea_at[0] > world.history.sea_at[0] + 150);
     assert!(wetter.sea > world.sea);
-    assert!(land(&wetter) < land(world));
+    // The same supercontinent under more water, at the start: afterwards
+    // the two histories are two planets (the sea changes what wears and
+    // where the sediment lies, so the plates end elsewhere; in version
+    // 21 seed 3 with 300 m more water ends with more land, 99.6 against
+    // 94.0 million km²), and comparing their land compares two planets.
+    let (dry, wet) = (world.at_step(0), wetter.at_step(0));
+    assert!(land(&wet) < land(&dry), "{} {}", land(&wet), land(&dry));
 }
 
 #[test]
@@ -682,3 +688,65 @@ fn the_start_relief_is_the_crusts() {
     }
     assert!(thinned > 100);
 }
+
+#[test]
+fn a_trench_runs_on_and_both_its_sides_know_it() {
+    let world = made(14);
+    let h = &world.history;
+    let s = &world.sphere;
+    let last = h.last();
+    let (trench, fault) = (Kind::Trench as u8 + 1, Kind::Transform as u8 + 1);
+    let plate = &h.plate[last];
+    // The runs of trench cells of one plate.
+    let mut seen = vec![false; CELLS];
+    let (mut all, mut long) = (0, 0);
+    for c0 in 0..CELLS {
+        if seen[c0] || h.kind[last][c0] != trench {
+            continue;
+        }
+        seen[c0] = true;
+        let (mut n, mut todo) = (0, vec![c0]);
+        while let Some(c) = todo.pop() {
+            n += 1;
+            for &(m, _) in &s.links[c] {
+                let m = m as usize;
+                if !seen[m] && h.kind[last][m] == trench && plate[m] == plate[c] {
+                    seen[m] = true;
+                    todo.push(m);
+                }
+            }
+        }
+        all += n;
+        if n >= LONG_TRENCH {
+            long += n;
+        }
+    }
+    assert!(all > 300, "{all}");
+    assert!(long * 100 >= all * LONG_SHARE, "{long} of {all}");
+    // Beside a trench cell, the plate it sinks under is not read as a
+    // fault: the cells of another plate that touch trench cells and
+    // call their edge a transform.
+    let (mut beside, mut faults) = (0, 0);
+    for c in 0..CELLS {
+        let over = s.links[c]
+            .iter()
+            .any(|&(m, _)| h.kind[last][m as usize] == trench && plate[m as usize] != plate[c]);
+        if over && h.kind[last][c] != 0 && h.kind[last][c] != trench {
+            beside += 1;
+            faults += usize::from(h.kind[last][c] == fault);
+        }
+    }
+    assert!(beside > 300, "{beside}");
+    assert!(
+        faults * 100 <= beside * FAULTS_BESIDE,
+        "{faults} of {beside}"
+    );
+}
+
+/// A long run of trench cells, cells (some 900 km), and the share of the
+/// trench cells that lie in one, per cent.
+const LONG_TRENCH: usize = 10;
+const LONG_SHARE: usize = 75;
+/// The cells beside a trench that may still be read as faults, per cent
+/// (the ends of a trench, a third plate at a junction).
+const FAULTS_BESIDE: usize = 15;

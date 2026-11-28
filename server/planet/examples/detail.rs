@@ -9,7 +9,11 @@
 //! A job is `avant:NAME:LAT:LON:KM:PX` or `apres:NAME:LAT:LON:KM:PX` (a
 //! square window of `KM` km and `PX` pixels centred at `LAT`, `LON` in
 //! tenths of a degree, north up), or `planete:NAME:WIDTH` (the whole
-//! planet, `lisse` in place of `planete` for the first stage alone).
+//! planet, `lisse` in place of `planete` for the first stage alone);
+//! `bords` in place of `apres` draws the plates' boundaries over the
+//! window. `lignes:NAME:LAT:LON:KM` prints the plates' lines within
+//! `KM` km of a point: the plates, and each side's cells by kind with
+//! the motion there.
 //! Each writes `NAME.png` and prints its figures.
 
 #![allow(
@@ -26,7 +30,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use planet::{Detail, Edge, ONE, Planet, RADIUS_KM, V3};
+use planet::{Detail, Edge, ONE, Planet, RADIUS_KM, V3, km_between};
 
 use png::{Rgb, png};
 
@@ -225,10 +229,21 @@ const LIGHT_SOFTER: i64 = 2;
 /// per mille.
 const LINE_WEIGHT: i64 = 2_500;
 
+/// The palette's colours of a ridge and of a transform fault.
+const RIDGE: Rgb = [255, 230, 70];
+const FAULT: Rgb = [60, 230, 120];
+
 /// The plates' boundaries over a picture, thin: a sample whose plate
 /// differs from the next one's is on the line, a pixel takes the line's
 /// colour by the share of its samples on it.
-fn boundaries(world: &Planet, s: &[Sample], (fw, fh, fine): (usize, usize, usize), px: &mut [Rgb]) {
+fn boundaries(
+    world: &Planet,
+    detail: &Detail,
+    s: &[Sample],
+    (fw, fh, fine): (usize, usize, usize),
+    point: &(dyn Fn(usize, usize) -> V3 + Sync),
+    px: &mut [Rgb],
+) {
     let (w, h) = (fw / fine, fh / fine);
     // The page's colours: the two cells' own boundaries; where the
     // smooth line runs through cells that are not on a boundary, their
@@ -239,19 +254,49 @@ fn boundaries(world: &Planet, s: &[Sample], (fw, fh, fine): (usize, usize, usize
             .then(|| world.edge[src as usize])
             .flatten()
     };
-    let colour = |a: u32, b: u32| {
-        let (ea, eb) = (world.edge[a as usize], world.edge[b as usize]);
-        if ea.is_none() && eb.is_none() {
-            boundary_colour(near(a), near(b))
-        } else {
+    // (Only what a cell's edge does against the plate across this very
+    // line: at a junction a cell faces one plate, and its kind says
+    // nothing of its line with a third.)
+    let colour = |a: &Sample, b: &Sample| {
+        // The edge of plate `me` against plate `across` at a cell or
+        // within two cells of it (the drawn line stands off the
+        // grid's by a cell or so).
+        let facing = |cell: u32, me: u8, across: u8| -> Option<Edge> {
+            let sphere = &world.sphere;
+            let is = |c: usize| world.edge[c].filter(|e| world.plate[c] == me && e.other == across);
+            is(cell as usize).or_else(|| {
+                sphere.links[cell as usize].iter().find_map(|&(n, _)| {
+                    is(n as usize).or_else(|| {
+                        sphere.links[n as usize]
+                            .iter()
+                            .find_map(|&(m, _)| is(m as usize))
+                    })
+                })
+            })
+        };
+        let (ea, eb) = (
+            facing(a.cell, a.plate, b.plate),
+            facing(b.cell, b.plate, a.plate),
+        );
+        if ea.is_some() || eb.is_some() {
             boundary_colour(ea, eb)
+        } else {
+            boundary_colour(near(a.cell), near(b.cell))
         }
     };
+    // A sample beside the line is on a transform fault if the end of
+    // its ridge's step is within a sample or two.
+    let look = (km_between(point(fw / 2, fh / 2), point(fw / 2 + 1, fh / 2)) * 2).max(2);
     let mut on: Vec<Option<Rgb>> = vec![None; fw * fh];
     for i in 0..fw * fh {
         for j in [(i / fw) * fw + (i % fw + 1) % fw, (i + fw).min(fw * fh - 1)] {
             if s[i].plate != s[j].plate {
-                let col = colour(s[i].cell, s[j].cell);
+                let mut col = colour(&s[i], &s[j]);
+                // A ridge's steps: the pieces of the line that run
+                // along the motion are its transform faults.
+                if col == RIDGE && detail.on_transform(point(i % fw, i / fw), look) {
+                    col = FAULT;
+                }
                 on[i] = Some(col);
                 on[j] = Some(col);
             }
@@ -344,6 +389,61 @@ fn figures(name: &str, s: &[Sample], fw: usize, fh: usize, km2_1000: i64) {
     );
 }
 
+/// The plates' lines within `km` of a point, for the reader: each
+/// plate's size and crust, then for each side of each pair of plates
+/// the boundary cells by kind, with how fast the side closes on the
+/// other (negative: parts) and slides, mm a year, as the cells' own
+/// normals read them.
+fn lines_of(world: &Planet, centre: V3, km: i64) {
+    let sphere = &world.sphere;
+    let n = world.plates.plates.len();
+    let mut area = vec![0_i64; n];
+    let mut land = vec![0_i64; n];
+    for c in 0..planet::CELLS {
+        area[world.plate[c] as usize] += i64::from(sphere.area_km2[c]);
+        land[world.plate[c] as usize] +=
+            i64::from(world.continental[c]) * i64::from(sphere.area_km2[c]);
+    }
+    let mut rows: std::collections::BTreeMap<(u8, u8, String), (i64, i64, i64)> =
+        std::collections::BTreeMap::new();
+    for c in 0..planet::CELLS {
+        let Some(e) = world.edge[c] else { continue };
+        if km_between(sphere.centre[c], centre) > km {
+            continue;
+        }
+        let (closing, slide) = world.plates.motion(
+            world.plate[c] as usize,
+            e.other as usize,
+            sphere.centre[c],
+            e.normal,
+        );
+        let row = rows
+            .entry((world.plate[c], e.other, format!("{:?}", e.kind)))
+            .or_default();
+        row.0 += 1;
+        row.1 += closing;
+        row.2 += slide;
+    }
+    let mut seen: Vec<u8> = rows.keys().flat_map(|k| [k.0, k.1]).collect();
+    seen.sort_unstable();
+    seen.dedup();
+    for p in seen {
+        let k = p as usize;
+        println!(
+            "plate {p}: {} k km2, {} % continental crust",
+            area[k] / 1000,
+            land[k] * 100 / area[k].max(1)
+        );
+    }
+    for ((a, b, kind), (cells, closing, slide)) in rows {
+        println!(
+            "plate {a} against {b}: {cells} cells {kind}, closing {} mm a year, sliding {}",
+            closing / cells,
+            slide / cells
+        );
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let seed: u64 = args.first().and_then(|a| a.parse().ok()).expect("a seed");
@@ -361,6 +461,10 @@ fn main() {
         let (kind, name) = (part[0], part[1]);
         let num = |k: usize| -> i64 { part[k].parse().expect("a number") };
         let start = Instant::now();
+        if kind == "lignes" {
+            lines_of(&world, planet::from_lat_lon(num(2), num(3)), num(4));
+            continue;
+        }
         let (px, w, h) = if part.len() == 3 {
             let w = num(2) as usize;
             let fine = DETAIL_FINE;
@@ -386,7 +490,14 @@ fn main() {
             );
             let sample_m = 2 * PI * RADIUS_KM * 1000 / ONE / fw as i64;
             let mut px = picture(&s, (fw, fh, fine), sample_m, true);
-            boundaries(&world, &s, (fw, fh, fine), &mut px);
+            boundaries(
+                &world,
+                &detail,
+                &s,
+                (fw, fh, fine),
+                &|x, y| map_point(x, y, fw, fh),
+                &mut px,
+            );
             (px, w, w / 2)
         } else {
             let centre = planet::from_lat_lon(num(2), num(3));
@@ -420,7 +531,19 @@ fn main() {
             );
             figures(name, &s, f, f, sample_m * sample_m / 1000);
             let light = if kind == "avant" { 0 } else { sample_m };
-            (picture(&s, (f, f, fine), light, false), side, side)
+            let mut px = picture(&s, (f, f, fine), light, false);
+            if kind == "bords" {
+                let at = |k: usize| (2 * k as i64 + 1 - f as i64) * km * 500 / f as i64;
+                boundaries(
+                    &world,
+                    &detail,
+                    &s,
+                    (f, f, fine),
+                    &|x, y| window_point(centre, at(x), -at(y)),
+                    &mut px,
+                );
+            }
+            (px, side, side)
         };
         let file = png(w, h, &px);
         println!("{name}: {w} x {h}, {} kB", file.len() / 1000);

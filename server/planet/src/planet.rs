@@ -313,29 +313,33 @@ impl Planet {
         }
         // 3. The plates at this step (today's: the history's last).
         let (plates, plate) = Layout::of_history(seed, settings, &sphere, h, t);
-        // 4. Boundaries.
+        // 4. Boundaries: the history's own reading at this step (version
+        // 21; until then the kinds were read again here from the plates'
+        // motion alone, so a trench the model kept by its slab was drawn
+        // as a fault wherever the plates closed askew). Two plates that
+        // move as one have a line between them and nothing on it: a
+        // fault that does not slide.
+        let facing = history::facing(&sphere, &plate, |_, _| false);
         let mut edge = vec![None; CELLS];
         for c in 0..CELLS {
-            if let Some((other, normal, theirs_cont)) =
-                across(&sphere, &plates, &plate, &continental, c)
-            {
-                let mine = plate[c] as usize;
-                let p = sphere.centre[c];
-                let (closing, slide) = plates.motion(mine, other, p, normal);
-                let up = plates.plates[mine].buoyancy > plates.plates[other].buoyancy;
-                let kind = classify(closing, slide, continental[c], theirs_cont, up);
-                let rate = if matches!(kind, Kind::Transform) {
-                    slide
-                } else {
-                    closing.abs()
-                };
-                edge[c] = Some(Edge {
-                    kind,
-                    other: other as u8,
-                    rate: rate as i32,
-                    normal,
-                });
+            if facing.other[c] == history::NONE {
+                continue;
             }
+            let (mine, other) = (plate[c] as usize, facing.other[c] as usize);
+            let normal = facing.normal[c];
+            let (closing, slide) = plates.motion(mine, other, sphere.centre[c], normal);
+            let kind = Kind::of_code(h.kind[t][c]).unwrap_or(Kind::Transform);
+            let rate = if matches!(kind, Kind::Transform) {
+                slide
+            } else {
+                closing.abs()
+            };
+            edge[c] = Some(Edge {
+                kind,
+                other: other as u8,
+                rate: rate as i32,
+                normal,
+            });
         }
         // Distances.
         let sources: Vec<(usize, u32)> = (0..CELLS)

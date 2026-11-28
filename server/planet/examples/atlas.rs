@@ -88,6 +88,9 @@ const KINDS: [Rgb; 5] = [
     [60, 230, 120],
 ];
 
+const RIDGE: Rgb = KINDS[3];
+const FAULT: Rgb = KINDS[4];
+
 /// What the samples of a pixel add up to.
 #[derive(Clone, Copy, Default)]
 struct Agg {
@@ -212,17 +215,11 @@ fn cellular(world: &Planet, detail: &Detail, p: V3) -> Cellular {
     let h = &world.history;
     let last = h.margin.len() - 1;
     let silt_last = h.last();
-    let (mut plate, mut piece, mut old, mut margin) = (
-        Votes::default(),
-        Votes::default(),
-        Votes::default(),
-        Votes::default(),
-    );
+    let (mut piece, mut old, mut margin) = (Votes::default(), Votes::default(), Votes::default());
     let (mut ws, mut wc, mut wo, mut wsilt) = (0_i64, 0_i64, 0_i64, 0_i64);
     let (mut age, mut floor, mut orogeny, mut silt) = (0_i64, 0_i64, 0_i64, 0_i64);
     let cell = detail.weigh(p, |n, w| {
         ws += w;
-        plate.add(world.plate[n], w);
         if world.continental[n] && h.piece[n] != NONE {
             wc += w;
             piece.add(h.piece[n], w);
@@ -259,7 +256,9 @@ fn cellular(world: &Planet, detail: &Detail, p: V3) -> Cellular {
     });
     Cellular {
         cell: cell as u32,
-        plate: plate.best(world.plate[cell]),
+        // The plates' line as the detail stage draws it (a trench's
+        // axis off its coast, a ridge in steps).
+        plate: detail.plate_at(p),
         piece: piece.best(NONE),
         old_plate: old.best(0),
         old_rank: match world.old_edge[cell] {
@@ -852,6 +851,9 @@ fn main() {
             .flatten()
     };
     let crust = |i: usize| u32::from(aggs[i].n_cont) * 2 >= full && cells[i].piece != NONE;
+    // A pixel beside a ridge's line is on a transform if the end of the
+    // ridge's step is within two pixels.
+    let look = (planet::km_between(map.point(0, h / 2), map.point(1, h / 2)) * 2).max(2);
     let sets = [
         (
             "frontieres",
@@ -862,12 +864,43 @@ fn main() {
                 // The page's colours: the two cells' own boundaries;
                 // where the smooth line runs through cells that are not
                 // on a boundary, their plate's nearest one.
+                // Only what a cell's edge does against the plate across
+                // this very line: a cell at a junction faces one plate,
+                // and its kind says nothing of its line with a third.
                 let (ca, cb) = (cells[a].cell, cells[b].cell);
-                let (ea, eb) = (world.edge[ca as usize], world.edge[cb as usize]);
-                let col = if ea.is_none() && eb.is_none() {
-                    boundary_colour(near(ca), near(cb))
-                } else {
+                // The edge of plate `me` against plate `across` at a cell or
+                // within two cells of it (the drawn line stands off the
+                // grid's by a cell or so).
+                let facing = |cell: u32, me: u8, across: u8| -> Option<Edge> {
+                    let sphere = &world.sphere;
+                    let is = |c: usize| {
+                        world.edge[c].filter(|e| world.plate[c] == me && e.other == across)
+                    };
+                    is(cell as usize).or_else(|| {
+                        sphere.links[cell as usize].iter().find_map(|&(n, _)| {
+                            is(n as usize).or_else(|| {
+                                sphere.links[n as usize]
+                                    .iter()
+                                    .find_map(|&(m, _)| is(m as usize))
+                            })
+                        })
+                    })
+                };
+                let (ea, eb) = (
+                    facing(ca, cells[a].plate, cells[b].plate),
+                    facing(cb, cells[b].plate, cells[a].plate),
+                );
+                let col = if ea.is_some() || eb.is_some() {
                     boundary_colour(ea, eb)
+                } else {
+                    boundary_colour(near(ca), near(cb))
+                };
+                // A ridge's steps: the pieces along the motion are its
+                // transform faults.
+                let col = if col == RIDGE && detail.on_transform(map.point(a % w, a / w), look) {
+                    FAULT
+                } else {
+                    col
                 };
                 KINDS.iter().position(|&k| k == col).map(|k| k as u8)
             }),

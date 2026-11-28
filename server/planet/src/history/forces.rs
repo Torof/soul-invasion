@@ -811,6 +811,138 @@ pub(super) fn drive_from(
     }
 }
 
+/// A plate's edge is read over this many cells each way along it, not
+/// on one cell's sides (version 21): a plate some 100 km thick does not
+/// turn its edge within a few times its thickness, and a cell's own
+/// sides only know the grid's eight directions (a straight edge cut
+/// askew through the grid gave normals that swung by tens of degrees
+/// from a cell to the next, and with them the edge's kind).
+pub(crate) const EDGE_STRETCH: usize = 3;
+
+/// Each boundary cell's plate across and the way to it.
+pub(crate) struct Facing {
+    /// The plate across ([`NONE`]: the cell is on no boundary): the one
+    /// most of its foreign neighbours belong to, ties to the lower.
+    pub(crate) other: Vec<u8>,
+    /// How many of its neighbours are that plate's.
+    pub(crate) count: Vec<u8>,
+    /// The normal toward that plate, read over [`EDGE_STRETCH`] cells of
+    /// the same edge each way.
+    pub(crate) normal: Vec<V3>,
+}
+
+/// The plates' edges on the grid: for each cell beside a plate that
+/// does not move with its own (`one`: two plates that move as one), the
+/// plate across and the edge's normal there.
+pub(crate) fn facing(sphere: &Sphere, plate: &[u8], one: impl Fn(u8, u8) -> bool) -> Facing {
+    let mut other = vec![NONE; CELLS];
+    let mut count = vec![0_u8; CELLS];
+    let mut own = vec![[0_i64; 3]; CELLS];
+    for c in 0..CELLS {
+        let mine = plate[c];
+        let mut tally: [(u8, u8); 8] = [(NONE, 0); 8];
+        for &(n, _) in &sphere.links[c] {
+            let o = plate[n as usize];
+            if o == mine || one(o, mine) {
+                continue;
+            }
+            if let Some(t) = tally.iter_mut().find(|t| t.0 == o || t.0 == NONE) {
+                t.0 = o;
+                t.1 += 1;
+            }
+        }
+        let Some(&(o, n)) = tally
+            .iter()
+            .filter(|t| t.0 != NONE)
+            .max_by_key(|t| (t.1, std::cmp::Reverse(t.0)))
+        else {
+            continue;
+        };
+        other[c] = o;
+        count[c] = n;
+        let x = sphere.centre[c];
+        let mut dir = [0_i64; 3];
+        for &(n, _) in &sphere.links[c] {
+            if plate[n as usize] == o {
+                dir = add(dir, sub(sphere.centre[n as usize], x));
+            }
+        }
+        own[c] = normalize(tangent(x, dir));
+    }
+    let mut normal = vec![[0_i64; 3]; CELLS];
+    let mut reached: Vec<(u32, u8)> = Vec::new();
+    for c in 0..CELLS {
+        if other[c] == NONE {
+            continue;
+        }
+        // The cells of the same edge (this plate against that one)
+        // within the stretch, walking along it.
+        reached.clear();
+        reached.push((c as u32, 0));
+        let mut k = 0;
+        while k < reached.len() {
+            let (q, far) = reached[k];
+            k += 1;
+            if usize::from(far) == EDGE_STRETCH {
+                continue;
+            }
+            for &(n, _) in &sphere.links[q as usize] {
+                let m = n as usize;
+                if plate[m] == plate[c] && other[m] == other[c] && !reached.iter().any(|r| r.0 == n)
+                {
+                    reached.push((n, far + 1));
+                }
+            }
+        }
+        let sum = reached
+            .iter()
+            .fold([0_i64; 3], |s, &(q, _)| add(s, own[q as usize]));
+        let x = sphere.centre[c];
+        let along = tangent(x, sum);
+        // (An edge that closes on itself within the stretch, around a
+        // speck of a plate, has no direction of its own there: the
+        // cell's own sides are all there is.)
+        normal[c] = if 2 * norm(along) >= reached.len() as i64 * ONE {
+            normalize(along)
+        } else {
+            own[c]
+        };
+    }
+    Facing {
+        other,
+        count,
+        normal,
+    }
+}
+
+/// How many cells each cell lies from the nearest slab of plate `mine`
+/// that hung when the slabs were last seen (255: none, or farther).
+fn cells_from_slab(sphere: &Sphere, hung: &[bool], slab_of: &[u8], mine: u8) -> Vec<u8> {
+    let mut far = vec![u8::MAX; CELLS];
+    let mut reached: Vec<u32> = (0..CELLS)
+        .filter(|&q| hung[q] && slab_of[q] == mine)
+        .map(|q| q as u32)
+        .collect();
+    for &q in &reached {
+        far[q as usize] = 0;
+    }
+    let mut k = 0;
+    while k < reached.len() {
+        let q = reached[k] as usize;
+        k += 1;
+        if far[q] == u8::MAX - 1 {
+            continue;
+        }
+        for &(n, _) in &sphere.links[q] {
+            if far[n as usize] == u8::MAX {
+                far[n as usize] = far[q] + 1;
+                reached.push(n);
+            }
+        }
+    }
+    far
+}
+
 /// What the plates do at a step, read from their relative motion: each
 /// cell's boundary kind and margin, the slabs, the ridges and the
 /// collisions' fronts (whose forces drive the next step). Marks the
@@ -868,41 +1000,26 @@ pub(super) fn look(
     let mut ridge = Vec::new();
     let mut front = Vec::new();
     let mut active = vec![false; CELLS];
+    let mut arcs = vec![false; CELLS];
+    let mut ocean_beside = vec![false; CELLS];
+    let edge = facing(sphere, plate, |a, b| group[a as usize] == group[b as usize]);
+    let mut slab_far: Vec<Option<Vec<u8>>> = vec![None; MAXP];
     for c in 0..CELLS {
         let mine = plate[c];
         let x = sphere.centre[c];
-        let mut tally: [(u8, u8); 8] = [(NONE, 0); 8];
-        let mut ocean_near = false;
-        for &(n, _) in &sphere.links[c] {
-            let n = n as usize;
-            ocean_near |= rock[n].class == OCEAN;
-            let o = plate[n];
-            if group[o as usize] == group[mine as usize] {
-                continue;
-            }
-            if let Some(t) = tally.iter_mut().find(|t| t.0 == o || t.0 == NONE) {
-                t.0 = o;
-                t.1 += 1;
-            }
-        }
-        let best = tally
+        let ocean_near = sphere.links[c]
             .iter()
-            .filter(|t| t.0 != NONE)
-            .max_by_key(|t| (t.1, std::cmp::Reverse(t.0)));
+            .any(|&(n, _)| rock[n as usize].class == OCEAN);
         let mine_cont = rock[c].class != OCEAN;
         let mut arc = false;
-        if let Some(&(other, count)) = best {
-            let mut dir = [0_i64; 3];
-            let mut cont = 0_i64;
-            for &(n, _) in &sphere.links[c] {
-                let n = n as usize;
-                if plate[n] == other {
-                    dir = add(dir, sub(sphere.centre[n], x));
-                    cont += i64::from(rock[n].class != OCEAN);
-                }
-            }
-            let count = i64::from(count);
-            let normal = normalize(tangent(x, dir));
+        if edge.other[c] != NONE {
+            let other = edge.other[c];
+            let cont = sphere.links[c]
+                .iter()
+                .filter(|&&(n, _)| plate[n as usize] == other && rock[n as usize].class != OCEAN)
+                .count() as i64;
+            let count = i64::from(edge.count[c]);
+            let normal = edge.normal[c];
             let rel = sub(
                 cross(omega[mine as usize], x),
                 cross(omega[other as usize], x),
@@ -924,9 +1041,23 @@ pub(super) fn look(
                 front.push((c, mine, other, normal, closing));
             }
             let begins = closing >= FORCE_LEAST_UM && 2 * closing >= slide;
-            let goes_on = closing > -FORCE_LEAST_UM
-                && (hung[c] || sphere.links[c].iter().any(|&(n, _)| hung[n as usize]));
-            if !mine_cont && (begins || goes_on) && (theirs_cont || !mine_up) {
+            // The trench is the riding plate's edge and moved with it
+            // since the slabs were last seen: this plate's slab is
+            // looked for as far as that edge has gone (version 21;
+            // until then a cell away only, and a trench that moved
+            // faster lost its slab, to be a fault until a slab began
+            // again).
+            let gone = norm(cross(omega[other as usize], x)) * step_my / 1000 / CELL_KM + 1;
+            let may_sink = !mine_cont && (theirs_cont || !mine_up);
+            let goes_on = may_sink
+                && closing > -FORCE_LEAST_UM
+                && (hung[c]
+                    || sphere.links[c].iter().any(|&(n, _)| hung[n as usize])
+                    || i64::from(
+                        slab_far[mine as usize]
+                            .get_or_insert_with(|| cells_from_slab(sphere, hung, slab_of, mine))[c],
+                    ) <= gone);
+            if may_sink && (begins || goes_on) {
                 hangs[c] = true;
                 if k == Kind::Transform {
                     // A trench the plates hardly close on is a trench.
@@ -966,15 +1097,41 @@ pub(super) fn look(
                 ridge.push((c, mine, normal.map(|v| -v), 1000));
             }
         }
-        if !mine_cont {
+        arcs[c] = arc;
+        ocean_beside[c] = ocean_near;
+    }
+    // The riding side of a trench (version 21): where the floor of the
+    // plate across sinks under a cell's edge, that edge rides over a
+    // slab, however askew the plates close there. A trench is a state
+    // on both of its sides.
+    for c in 0..CELLS {
+        let other = edge.other[c];
+        if other == NONE || kind[c] != Kind::Transform as u8 + 1 {
+            continue;
+        }
+        let over = sphere.links[c].iter().any(|&(n, _)| {
+            let n = n as usize;
+            plate[n] == other && hangs[n] && rock[n].class == OCEAN && edge.other[n] == plate[c]
+        });
+        if over {
+            if rock[c].class == OCEAN {
+                kind[c] = Kind::IslandArc as u8 + 1;
+            } else {
+                kind[c] = Kind::Arc as u8 + 1;
+                arcs[c] = true;
+            }
+        }
+    }
+    for c in 0..CELLS {
+        if rock[c].class == OCEAN {
             continue;
         }
         margin[c] = if event[c] != Margin::Inland as u8 {
             event[c]
-        } else if arc {
+        } else if arcs[c] {
             active[c] = true;
             Margin::Active as u8
-        } else if ocean_near {
+        } else if ocean_beside[c] {
             rock[c].margins |= PASSIVE;
             Margin::Passive as u8
         } else {
@@ -1192,6 +1349,45 @@ pub(super) fn next(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edge_askew_through_the_grid_has_one_direction() {
+        let sphere = Sphere::new();
+        // Two plates parted by a great circle that follows none of the
+        // grid's rows.
+        let axis = normalize([500_000, 866_025, 300_000]);
+        let plate: Vec<u8> = (0..CELLS)
+            .map(|c| u8::from(dot(sphere.centre[c], axis) > 0))
+            .collect();
+        let edge = facing(&sphere, &plate, |_, _| false);
+        let (mut cells, mut worst) = (0, ONE);
+        for c in 0..CELLS {
+            if edge.other[c] == NONE {
+                continue;
+            }
+            assert_eq!(edge.other[c], 1 - plate[c]);
+            let toward = if plate[c] == 0 {
+                axis
+            } else {
+                axis.map(|v| -v)
+            };
+            let truth = normalize(tangent(sphere.centre[c], toward));
+            worst = worst.min(dot(edge.normal[c], truth));
+            cells += 1;
+        }
+        assert!(cells > 800, "{cells}");
+        // Within EDGE_TRUE of the circle's own normal everywhere.
+        assert!(worst >= cos(crate::tenths(EDGE_TRUE)), "{worst}");
+        // Two plates that move as one have no edge between them.
+        let none = facing(&sphere, &plate, |_, _| true);
+        assert!(none.other.iter().all(|&o| o == NONE));
+    }
+
+    /// How far the edge's normal may stray from a great circle's own,
+    /// tenths of a degree (measured 17.7° at the worst cell, by a
+    /// corner of the cube, 28 November 2026; a cell's own sides know
+    /// eight directions, 45° apart).
+    const EDGE_TRUE: i64 = 200;
 
     /// Two plates, each half the sphere, all ocean floor; the forces
     /// turn the second about `pole` (the north pole parts it from the

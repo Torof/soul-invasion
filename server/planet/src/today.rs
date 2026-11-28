@@ -231,10 +231,29 @@ pub enum Kind {
     Collision,
 }
 
+impl Kind {
+    /// The kind the history wrote as `kind as u8 + 1` (0: none).
+    pub(crate) fn of_code(code: u8) -> Option<Self> {
+        Some(match code {
+            1 => Self::Ridge,
+            2 => Self::Rift,
+            3 => Self::Transform,
+            4 => Self::Trench,
+            5 => Self::Arc,
+            6 => Self::IslandArc,
+            7 => Self::Collision,
+            _ => return None,
+        })
+    }
+}
+
 /// Convergence or divergence below this, mm a year, is a transform.
 pub(crate) const LEAST_MOTION_MM: i64 = 8;
 
-/// What a convergent or divergent motion makes, given each side's crust.
+/// What a convergent or divergent motion makes, given each side's crust:
+/// the reading of one step's motion alone. The history adds what a
+/// motion does not tell (`history::forces::look`): a trench holds where
+/// its slab hangs, on both its sides.
 pub fn classify(
     closing: i64,
     slide: i64,

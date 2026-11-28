@@ -62,6 +62,17 @@
 //!    holds, two steps running; that floor is then a plate of its own
 //!    and begins to sink (`trenches::margins_give_way`). A quiet margin
 //!    holds however old it is. An ocean that opened can close.
+//!    **An edge's kind is read on the edge, not on a cell** (version
+//!    21). The normal toward the plate across is read over a stretch of
+//!    the edge (`forces::facing`): a cell's own sides know eight
+//!    directions, and a straight edge askew through the grid changed
+//!    kind from cell to cell (trench, fault, ridge) with them. A trench
+//!    moves with the plate that rides over it: its slab is looked for
+//!    as far as that plate's edge has gone in a step, not one cell
+//!    away. And the riding side of a trench is an arc wherever the
+//!    floor across sinks under it, however askew the plates close: a
+//!    trench is a state on both its sides. Today's map shows these
+//!    kinds, the history's own, and reads none again.
 //! 6. **The break-up only opens.** Plates whose continents touch and have
 //!    not parted move as one while the forces press them together: a
 //!    boundary inside a continent exists only once it opens.
