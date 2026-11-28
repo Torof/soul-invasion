@@ -640,6 +640,40 @@ pub struct Needs {
     /// be. Absent: nobody notices, bit for bit as before.
     #[serde(default, deserialize_with = "present")]
     pub search: Option<Search>,
+    /// The objective slot (D60): each mind holds what it is after, for
+    /// whom and because of what, one objective active and a few waiting,
+    /// and tells when one is born, interrupted, resumed or ended. Absent:
+    /// no slot, nothing told, bit for bit as before.
+    #[serde(default, deserialize_with = "present")]
+    pub objective: Option<ObjectiveSlot>,
+}
+
+/// The objective slot (D60; the project lead, 28 November 2026: "le
+/// principe d'objectif dans une case du cerveau, la case objectif, et
+/// tout le reste rentre dedans"). Its first step sets the slot around the
+/// brain as it is: every decision enters it with its root and where its
+/// means comes from, and nothing is decided by it yet. Every value is a
+/// D30 placeholder, named and explained in `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectiveSlot {
+    /// The objectives a mind keeps waiting beside its active one, at
+    /// most: one more pushes the oldest out.
+    pub waiting: u32,
+}
+
+impl ObjectiveSlot {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self { waiting: 3 }
+    }
+
+    fn validate(&self) -> Result<(), ContentError> {
+        if self.waiting == 0 || self.waiting > 8 {
+            return Err(ContentError::Needs("objective: waiting from 1 to 8"));
+        }
+        Ok(())
+    }
 }
 
 /// The search for an absent kin (D56, amended 27 November 2026; the
@@ -3833,6 +3867,9 @@ impl Needs {
         }
         if let Some(search) = &self.search {
             search.validate()?;
+        }
+        if let Some(objective) = &self.objective {
+            objective.validate()?;
         }
         self.hands.validate()
     }

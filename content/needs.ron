@@ -1480,4 +1480,19 @@
         told_per_fire: 2,
         findings_kept: 4,
     ),
+    // The objective slot (D60; the project lead, 28 November 2026: "la
+    // case objectif, et tout le reste rentre dedans. Et ce sont des
+    // objectifs qui ont été créés par les personnes, non pas par nous").
+    // Each mind holds what it is after, for whom, because of what, since
+    // when and what it cost so far: one objective active and a few
+    // waiting. First step: the slot stands around the brain as it is, each
+    // decision entering it with its root and where its means comes from
+    // (reflex, written by us, kept deed, trial...). D30 placeholder:
+    //   waiting: 3 — the objectives kept waiting beside the active one
+    //                (the study: two to four, by the will later); one
+    //                more pushes the oldest out.
+    // The section absent: no slot, nothing told.
+    objective: (
+        waiting: 3,
+    ),
 )

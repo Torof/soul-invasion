@@ -749,6 +749,38 @@ clock, the only field no seed decides.
 | `search.records[].result_day` | The day of the result | day |
 | `search.records[].found_where` | Found alive, where the absent stood: `at_searcher_camp`, `at_another_camp` (its own home, another hearth), `sleeping_out` (asleep away from both), `awake_out` | name |
 | `search.records[].found_tiles_from_kin_camp` | Found alive: its distance then from the searcher's home | tiles |
+| `objectives.on` | The objective slot (D60, 28 November 2026), its own block, last: whether the content holds an `objective` section (`content/needs.ron`); `false`, and no other key, without it | boolean |
+| `objectives.person_days` | The living counted once a day: the block's denominator | person-days |
+| `objectives.born` | Objectives born: a decision whose want, for whom and root differ from the active one's and match none waiting | count |
+| `objectives.means_taken` | Means taken: the first of each objective, and each change of means within one | count |
+| `objectives.by_source` | The means taken, by where they come from | object |
+| `objectives.by_source.*` | One source: `reflex` (a feeling present, a thing perceived, an act or two), `written` (written by us in the cascade), `kept_deed`, `trial`; later `seen`, `heard`, `belief` | count |
+| `objectives.reflex_or_written_permille` | The share of the means taken that are `reflex` or `written`: **the starting figure, to bring down step by step** | per mille |
+| `objectives.by_means` | The means taken, by means | object |
+| `objectives.by_means.*` | One means of the cascade, by its name (`drink_here`, `to_known_water`, `gather_store`, `go_home`, `sleep`…; `unlabelled`: a decision no branch named) | count |
+| `objectives.by_root` | The objectives born, by the felt thing at their root | object |
+| `objectives.by_root.*` | One root: `thirst`, `hunger`, `fatigue` (fell asleep where it stood), `young_hungry`, `kin_absent`, `refusal` (a problem lived), `none_found` (the decision answers no felt thing of the moment) | count |
+| `objectives.by_want` | The objectives born, by what they want | object |
+| `objectives.by_want.*` | One want: `cease`, `have_food`, `have_hearth_food`, `have_made`, `be_at_camp`, `be_at_bed`, `be_at_new_home`, `be_at_group_place`, `be_at_farther`, `be_at_here` | count |
+| `objectives.ends` | The objectives ended, by how | object |
+| `objectives.ends.*` | One end: `ceased` (the felt thing at the root ceased), `reached` (lying down for the night, it sleeps), `refused` (the world refused and the cascade let it go), `replaced` (pushed out of the waiting ones), `dropped` (let go by the cascade as written, no root to judge it by), `cost` (given up) | count |
+| `objectives.open_at_the_end` | Objectives born and not ended: those of the living at the run's end, and those of the dead | count |
+| `objectives.cost_minutes_by_end` | What the ended ones cost, summed by end: the time each was the active one | object |
+| `objectives.cost_minutes_by_end.*` | One end's sum | game minutes |
+| `objectives.interrupted` | Times an objective was set to wait | count |
+| `objectives.resumed` | Times a waiting one took the slot again | count |
+| `objectives.levels[]` | The objectives born, by level | array |
+| `objectives.levels[].level` | The level: 1 serves no other objective, 2 serves one of level 1… (all 1 until a refusal sets an objective under another) | integer |
+| `objectives.levels[].objectives` | Objectives born at that level | count |
+| `objectives.deepest_level_by_person[]` | The people, by the deepest level any of their objectives reached | array |
+| `objectives.deepest_level_by_person[].level` | That level | integer |
+| `objectives.deepest_level_by_person[].people` | People whose deepest is that level | count |
+| `objectives.unlabelled` | Decisions no branch of the cascade named: holes in the trace, 0 expected | count |
+| `objectives.unanswered` | The felt things left unanswered, by felt thing: `thirst` (thirsty, awake, and not after water), `hunger` (hungry, awake, and after neither food nor water), `cold` (cold to the full, awake or asleep) | object |
+| `objectives.unanswered.*.person_days` | Person-days with a thought that left it unanswered | person-days |
+| `objectives.unanswered.*.again_the_day_after` | Of them, those that followed such a day for the same person: the same ones, day after day | person-days |
+| `objectives.unanswered.*.longest_days_in_a_row` | The longest row of such days for one person | days |
+| `objectives.unanswered.*.people` | People it happened to at least once | count |
 
 ## Beside the data: the lab's series file
 

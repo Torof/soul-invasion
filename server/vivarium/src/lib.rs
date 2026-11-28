@@ -64,6 +64,9 @@ pub mod png;
 // --- the problems (26 November 2026): their own module ---
 pub mod problems;
 // --- end of the problems ---
+// --- the objective slot (28 November 2026): its own module ---
+pub mod objectives;
+// --- end of the objective slot ---
 pub mod pyramid;
 
 /// Where the content is looked for when no directory is given: as the
@@ -2098,6 +2101,8 @@ pub struct Report {
     pub learning: learning::LearningProbe,
     /// The searches for absent kin (D56, amended 27 November 2026).
     pub search: search::SearchProbe,
+    /// The objective slot (D60).
+    pub objectives: objectives::ObjectivesProbe,
     /// The goals held, in the order set (D56, amended 24 November 2026).
     pub goals: Vec<GoalRow>,
     /// The fire's counts by tribe and year (D55).
@@ -2732,6 +2737,7 @@ pub fn run_watched(
     let mut illness_probe = illness::IllnessProbe::new(content);
     let mut learning_probe = learning::LearningProbe::new(content);
     let mut search_probe = search::SearchProbe::new(content);
+    let mut objectives_probe = objectives::ObjectivesProbe::new(content);
     let days_per_age_year = u64::from(calendar.days_per_age_year().max(1));
     let ticks_per_age_year = calendar.ticks_per_day() * days_per_age_year;
     let mut goals: Vec<GoalRow> = Vec::new();
@@ -3204,6 +3210,10 @@ pub fn run_watched(
         // --- the search for an absent kin (27 November 2026) ---
         search_probe.news(&world, &brains, &batch);
         search_probe.tick(&world, &brains);
+        // --- the objective slot (28 November 2026) ---
+        objectives_probe.news(&batch);
+        objectives_probe.tick(&world);
+        // --- end of the objective slot ---
         // --- end of the search for an absent kin ---
         // Who held what from whom this dawn (D55): the sentence of a
         // trial told names those who believed it.
@@ -3527,7 +3537,9 @@ pub fn run_watched(
                 | News::ToolTaken { .. }
                 | News::Problem { .. }
                 | News::Learning { .. }
-                | News::Search { .. } => continue,
+                | News::Search { .. }
+                | News::Objective { .. }
+                | News::Unanswered { .. } => continue,
                 News::Copied {
                     body,
                     from,
@@ -3879,6 +3891,7 @@ pub fn run_watched(
         illness: illness_probe,
         learning: learning_probe,
         search: search_probe,
+        objectives: objectives_probe,
         goals,
         fire: tally.fire,
         seasons: tally.seasons,
