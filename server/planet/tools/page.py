@@ -3,7 +3,7 @@
 
     tools/page.py --out DIR --version 12 [--seeds 14,9] [--settings file.ron]
                   [--changes changes.html] [--previous 11] [--no-run]
-                  [--notes notes.json]
+                  [--notes notes.json] [--atlas]
 
 Runs the `planet` example (release) on the seeds with every layer, puts the
 layers in DIR/couches and the numbers in DIR/donnees-vN, and writes
@@ -19,6 +19,9 @@ plates' events beside the history's slider, the strip of the plates' lives.
             beside the seed's number in the selector, and a text shown
             above its figures (why this seed, its key figures).
 
+--atlas    "today" is drawn from DIR/atlas (`tools/atlas.py`, run before):
+            the detail stage as tiles, for the seeds that have a folder there.
+
 The lead's folder is content/ai-reserve/review/monde-nouveau/etape-0 of the
 main checkout (not in the repository).
 """
@@ -27,6 +30,7 @@ import datetime
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -111,6 +115,7 @@ def main():
     parser.add_argument("--previous")
     parser.add_argument("--no-run", action="store_true")
     parser.add_argument("--notes", type=pathlib.Path)
+    parser.add_argument("--atlas", action="store_true")
     args = parser.parse_args()
     out = args.out.resolve()
     seeds = [int(s) for s in args.seeds.split(",")]
@@ -140,6 +145,13 @@ def main():
     numbers = {seed: json.loads((data / f"graine-{seed}.json").read_text()) for seed in seeds}
     both = {seed: texts(numbers[seed], args.version) for seed in seeds}
     settings = numbers[seeds[0]]["settings"]
+    # Each seed's deepest level in the atlas (3: 4,096 points across, 4: 8,192).
+    atlas = {}
+    if args.atlas:
+        for seed in seeds:
+            index = out / "atlas" / str(seed) / "index.js"
+            if index.exists():
+                atlas[seed] = int(re.search(r'"top":(\d)', index.read_text()[:200]).group(1))
     today = datetime.date.today()
     page = {
         "version": args.version,
@@ -151,6 +163,7 @@ def main():
         "titre_changements": "Ce qui change dans cette version",
         "changements": args.changes.read_text() if args.changes else "",
         "notes": json.loads(args.notes.read_text()) if args.notes else {},
+        "atlas": atlas,
         "textes": {
             "planete": {seed: both[seed][0] for seed in seeds},
             "histoire": {seed: both[seed][1] for seed in seeds},

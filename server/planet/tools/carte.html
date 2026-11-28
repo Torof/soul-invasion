@@ -119,6 +119,12 @@
   #frise .dit { margin-left: 12px; color: var(--texte); }
   #frise .dit b { color: #ff9be4; }
   #frise .dit .pale { color: var(--pale); }
+  #carte { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  #regle { position: absolute; right: 12px; bottom: 44px; background: #000a; padding: 5px 8px 4px; border-radius: 5px;
+    font-size: 12px; pointer-events: none; text-align: right; }
+  #regle i { display: block; height: 7px; margin: 0 0 3px auto; border: 2px solid #fff; border-top: 0; }
+  .compte { margin: 4px 0 0 22px; font-size: 12px; color: var(--texte); }
+  .legende i.anneau { width: 11px; height: 11px; border-radius: 50%; border-width: 2px; border-style: solid; background: none !important; }
   #echelle-txt { position: absolute; right: 12px; bottom: 12px; background: #000a; padding: 4px 8px;
     border-radius: 5px; font-size: 12px; color: var(--pale); pointer-events: none; }
 </style>
@@ -155,6 +161,7 @@
   <div id="droite">
     <div id="scene">
       <div id="toile"></div>
+      <canvas id="carte" hidden></canvas>
       <canvas id="globe" hidden></canvas>
       <div id="outils">
         <button id="moins" title="Dézoomer">−</button>
@@ -164,6 +171,7 @@
       </div>
       <div id="frise" hidden></div>
       <div id="lecture">—</div>
+      <div id="regle" hidden><i></i><span></span></div>
       <div id="echelle-txt"></div>
     </div>
     <div id="temps" hidden>
@@ -198,20 +206,24 @@ const VUES = {
       ["Plaques", ["relief", "plaques", "frontieres", "mouvement"]],
       ["Âge des fonds", ["relief", "fond", "frontieres"]],
       ["Histoire de la croûte", ["relief", "age", "marges"]],
-      ["Montagnes", ["relief", "montagnes"]], ["Sédiments", ["relief", "sediments"]]],
+      ["Montagnes", ["relief", "montagnes"]], ["Sédiments", ["relief", "sediments"]],
+      ["Îles et petites terres", ["relief", "iles"]]],
     couches: [
       { id: "relief", nom: "Relief et profondeur de la mer", on: true, op: 1,
         leg: [["#191919", "côte"], ["#b0a47c", "cuvette sous le niveau de la mer, sans lien avec l'océan : terre (un lac peut-être)"]], echelle: true },
+      { id: "iles", nom: "Îles et petites terres : un anneau par taille", on: false, op: 1, atlas: true, anneau: true,
+        leg: [["#ff4fd8", "100 000 à 1 M km²"], ["#ffb000", "10 000 à 100 000 km²"], ["#40e0ff", "1 000 à 10 000 km²"], ["#ffffff", "moins de 1 000 km²"],
+              ["#00000000", "le premier continent du jeu fait 1,2 M km² ; sous la souris : la taille de la terre survolée"]] },
       { id: "plaques", nom: "Plaques (une couleur chacune)", on: false, op: 0.4, leg: [] },
       { id: "croute", nom: "Croûte continentale", on: false, op: 0.6,
         leg: [["#f0c86e", "continent (même noyé)"], ["#784614", "bord de la croûte"]] },
-      { id: "frontieres", nom: "Frontières des plaques, par type", on: true, op: 0.75,
+      { id: "frontieres", nom: "Frontières des plaques, par type", on: true, op: 0.9,
         leg: L_FRONTIERES_P, trait: true },
       { id: "mouvement", nom: "Mouvement des plaques", on: false, op: 1,
         leg: [["#ffffff", "flèche : sens ; longueur ∝ vitesse (50 mm/an ≈ 1 100 km)"]], trait: true },
       { id: "anciennes", nom: "Vieilles sutures et rifts avortés", on: false, op: 1,
         leg: [["#963cd2", "vieille suture"], ["#f57814", "rift avorté"],
-              ["#787878", "vieille faille"]], trait: true },
+              ["#a0a0a0", "vieille faille"]], trait: true },
       { id: "points-chauds", nom: "Points chauds et leurs chaînes", on: false, op: 1,
         leg: [["#ffffff", "le panache"], ["#fff078", "îles jeunes"], ["#965a28", "vieilles (200 Ma)"]] },
       { id: "grille", nom: "Grille tous les 10°", on: false, op: 0.6,
@@ -321,11 +333,14 @@ function choixDe(vue, c) {
 function construire() {
   const v = VUES[etat.vue];
   if (!v.graines.includes(etat.graine)) etat.graine = v.graines[0];
+  // "Today" from the atlas when the seed has one: its frame, no stacked pictures.
+  const atlas = atlasDe(), liste = couches();
+  if (etat.vue === "planete") v.taille = atlas ? MONDE : [2048, 1024];
   document.querySelectorAll(".vues button").forEach(b =>
     b.classList.toggle("actif", b.dataset.vue === etat.vue));
   const sel = document.getElementById("graine");
   sel.innerHTML = v.graines.map(g =>
-    `<option value="${g}"${g === etat.graine ? " selected" : ""}>${g}${NOTES[g] && NOTES[g].label ? " · " + NOTES[g].label : ""}</option>`).join("");
+    `<option value="${g}"${g === etat.graine ? " selected" : ""}>${g}${NOTES[g] && NOTES[g].label ? " · " + NOTES[g].label : ""}${PAGE.atlas && PAGE.atlas[g] === 4 ? " · zoom fin" : ""}</option>`).join("");
   sel.disabled = v.graines.length < 2;
   document.getElementById("texte").innerHTML = ((NOTES[etat.graine] || {}).html || "") + ((TEXTES[etat.vue] || {})[etat.graine] || "");
   // Images.
@@ -333,7 +348,8 @@ function construire() {
   const [w, h] = v.taille;
   toile.style.width = w + "px";
   toile.style.height = h + "px";
-  for (const c of v.couches) {
+  if (atlas) chargerAtlas();
+  for (const c of atlas ? [] : liste) {
     const img = document.createElement("img");
     img.src = fichier(etat.vue, etat.graine, c.id);
     img.width = w;
@@ -350,12 +366,13 @@ function construire() {
   toutes.className = "toutes-faites";
   toutes.innerHTML = `<div class="aide">Une vue toute faite :</div>`;
   for (const [nom, ids] of v.vues || []) {
+    if (!ids.every(i => liste.some(c => c.id === i))) continue;
     const b = document.createElement("button");
     b.textContent = nom;
-    const montre = v.couches.filter(c => choixDe(etat.vue, c).on).map(c => c.id);
+    const montre = liste.filter(c => choixDe(etat.vue, c).on).map(c => c.id);
     b.classList.toggle("actif", montre.length === ids.length && ids.every(i => montre.includes(i)));
     b.addEventListener("click", () => {
-      for (const c of v.couches) choixDe(etat.vue, c).on = ids.includes(c.id);
+      for (const c of liste) choixDe(etat.vue, c).on = ids.includes(c.id);
       const haut = document.querySelector('.page[data-page="couches"]').scrollTop;
       construire();
       document.querySelector('.page[data-page="couches"]').scrollTop = haut;
@@ -364,7 +381,7 @@ function construire() {
   }
   toutes.insertAdjacentHTML("beforeend", `<div class="aide">ou choisis les couches une à une :</div>`);
   panneau.appendChild(toutes);
-  for (const c of v.couches) {
+  for (const c of liste) {
     const ch = choixDe(etat.vue, c);
     const d = document.createElement("div");
     d.className = "couche";
@@ -373,17 +390,17 @@ function construire() {
       <label for="${idc}">${c.nom}</label>
       <input type="range" min="0" max="100" value="${Math.round(ch.op * 100)}" title="Opacité"></div>
       ${c.echelle ? echelleHtml() : ""}<div class="legende">${c.leg.map(([col, t]) =>
-        `<span><i class="${c.trait ? "trait" : ""}" style="background:${col}"></i>${t}</span>`).join("")}</div>`;
+        `<span><i class="${c.trait ? "trait" : c.anneau ? "anneau" : ""}" style="background:${col};border-color:${col}"></i>${t}</span>`).join("")}</div>${c.id === "iles" ? `<div class="compte" id="iles-compte"></div>` : ""}`;
     const box = d.querySelector("input[type=checkbox]");
     const range = d.querySelector("input[type=range]");
     box.addEventListener("change", () => {
       ch.on = box.checked;
       if (c.groupe && box.checked) {
-        for (const o of v.couches) {
+        for (const o of liste) {
           if (o !== c && o.groupe === c.groupe) choixDe(etat.vue, o).on = false;
         }
         panneau.querySelectorAll(".couche").forEach((el, k) => {
-          el.querySelector("input[type=checkbox]").checked = choixDe(etat.vue, v.couches[k]).on;
+          el.querySelector("input[type=checkbox]").checked = choixDe(etat.vue, liste[k]).on;
         });
       }
       appliquer();
@@ -398,8 +415,10 @@ function construire() {
   document.querySelector('#onglets [data-onglet="evenements"]').hidden = etat.vue !== "histoire";
   montrerOnglet(etat.vue !== "histoire" && etat.onglet === "evenements" ? "couches" : etat.onglet);
   document.querySelectorAll(".projs button").forEach(b => b.classList.toggle("actif", b.dataset.proj === etat.proj));
-  toile.style.visibility = etat.proj === "globe" ? "hidden" : "";
+  toile.style.visibility = etat.proj === "globe" || atlas ? "hidden" : "";
   globe.hidden = etat.proj !== "globe";
+  carte.hidden = !atlas || etat.proj !== "carte";
+  document.getElementById("regle").hidden = carte.hidden;
   document.getElementById("bouton-frise").hidden = etat.vue !== "histoire";
   if (etat.vue !== "histoire") document.getElementById("frise").hidden = true;
   chargerJournal();
@@ -409,6 +428,7 @@ function construire() {
   }
   document.getElementById("echelle-txt").textContent = etat.proj === "globe"
     ? "globe : les tailles sont justes · glisse pour le tourner, molette pour zoomer"
+    : atlas ? ""
     : etat.vue === "planete"
     ? "carte équirectangulaire · 1 point ≈ 19,5 km à l'équateur"
     : etat.vue === "histoire" ? "carte équirectangulaire, centrée comme « Aujourd'hui » · 1 point ≈ 39 km"
@@ -417,12 +437,13 @@ function construire() {
 }
 
 function appliquer() {
-  const v = VUES[etat.vue];
+  const liste = couches();
   toile.querySelectorAll("img").forEach((img, k) => {
-    const ch = choixDe(etat.vue, v.couches[k]);
+    const ch = choixDe(etat.vue, liste[k]);
     img.style.display = ch.on ? "" : "none";
     img.style.opacity = ch.op;
   });
+  demanderCarte();
   demanderGlobe(true);
 }
 
@@ -688,6 +709,11 @@ function demanderGlobe(peauAussi) {
   requestAnimationFrame(dessinerGlobe);
 }
 
+// The width of the globe's skin drawn from the atlas.
+function peauLarge() {
+  return etat.gz < 2.5 ? 2048 : 4096;
+}
+
 // The ball's radius, in the page's points.
 function rayon() {
   const r = scene.getBoundingClientRect();
@@ -698,8 +724,29 @@ function rayon() {
 // the ball keeps its last picture, and the load asks for a new one.
 function composer() {
   const v = VUES[etat.vue];
+  if (atlasDe()) {
+    // The atlas: the whole planet at 2,048 points, at 4,096 when the
+    // ball is seen from near, once every tile of that level is there.
+    if (!window.ATLAS[etat.graine]) return false;
+    const w = peauLarge(), h = w / 2, k = w / MONDE[0];
+    if (!peindreTuiles(null, w, h, k, 0, 0, true)) return false;
+    peau.width = w;
+    peau.height = h;
+    const c = peau.getContext("2d");
+    c.imageSmoothingEnabled = true;
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    peindreTuiles(c, w, h, k, 0, 0, false);
+    // The lines keep about their width on the screen.
+    const u = Math.max(0.6, Math.min(2.2, 1.25 * w / (2 * Math.PI * rayon())));
+    peindreTraits(c, w, h, k, 0, 0, u);
+    peindreDessins(c, w, h, k, 0, 0, u, true);
+    peauSale = false;
+    return true;
+  }
   const imgs = [...toile.querySelectorAll("img")];
-  const montrees = imgs.filter((img, k) => choixDe(etat.vue, v.couches[k]).on);
+  const liste = couches();
+  const montrees = imgs.filter((img, k) => choixDe(etat.vue, liste[k]).on);
   if (montrees.some(img => !img.complete)) return false;
   const w = Math.min(v.taille[0], 2048), h = w / 2;
   peau.width = w;
@@ -707,7 +754,7 @@ function composer() {
   const c = peau.getContext("2d");
   c.imageSmoothingEnabled = false;
   imgs.forEach((img, k) => {
-    const ch = choixDe(etat.vue, v.couches[k]);
+    const ch = choixDe(etat.vue, liste[k]);
     if (!ch.on || !img.naturalWidth) return;
     c.globalAlpha = ch.op;
     c.drawImage(img, 0, 0, w, h);
@@ -825,6 +872,508 @@ function surGlobe(px, py) {
   return [Math.min(w - 1, u * w), Math.min(h - 1, (0.5 - lat / Math.PI) * h)];
 }
 
+// ------------------------------------------------------------ the atlas
+
+// "Today" drawn from the atlas (`tools/atlas.py`): the detail stage as a
+// pyramid of 256-point tiles, level z being the planet 512 << z points
+// across, loaded as the view needs them; the lines drawn as lines, the
+// same width at every zoom; the readout's numbers loaded tile by tile.
+// The map's own frame is 8,192 × 4,096 points whatever the seed's
+// deepest level (`MONDE`); `etat.s` is the screen's points per point of it.
+// A page opened from a file may neither fetch a file nor read a picture
+// back: pictures are only drawn, numbers come as scripts
+// (`ATLAS_BLOC(key, base64)`, their bytes deflated).
+
+const carte = document.getElementById("carte");
+const MONDE = [8192, 4096];
+// Kilometres in a point of the frame, from north to south (and from
+// east to west at the equator).
+const KM_POINT = 40030 / MONDE[0];
+// The game's first continent, km².
+const CONTINENT_DU_JEU = 1.22e6;
+window.ATLAS = window.ATLAS || {};
+
+// How each layer of "today" is drawn: tiles, lines (set, class, colour,
+// width of the dark casing under it) or a drawing of the page's own.
+const DESSIN = {
+  relief: { tuiles: true },
+  plaques: { tuiles: true },
+  croute: { tuiles: true, traits: [["croute", 0, "#784614", 0.6]] },
+  frontieres: { traits: [["frontieres", 4, "#3ce678", 1.3], ["frontieres", 3, "#ffe646", 1.3], ["frontieres", 1, "#ff961e", 1.3],
+    ["frontieres", 2, "#eb2323", 1.3], ["frontieres", 0, "#c83ce6", 1.3]] },
+  mouvement: { fait: "fleches" },
+  anciennes: { traits: [["anciennes", 1, "#a0a0a0", 1], ["anciennes", 2, "#f57814", 1], ["anciennes", 3, "#963cd2", 1]] },
+  "points-chauds": { fait: "chauds" },
+  grille: { fait: "grille" },
+  fragments: { tuiles: true, traits: [["fragments", 0, "#1e1e1e", 0]] },
+  marges: { tuiles: true },
+  montagnes: { tuiles: true },
+  age: { tuiles: true },
+  fond: { tuiles: true },
+  sediments: { tuiles: true },
+  iles: { fait: "iles" },
+};
+
+// The sizes of the lands the "iles" layer rings, km²: from, colour, name.
+const TAILLES = [[1e5, "#ff4fd8", "100 000 à 1 M km²"], [1e4, "#ffb000", "10 000 à 100 000 km²"],
+  [1e3, "#40e0ff", "1 000 à 10 000 km²"], [0, "#ffffff", "moins de 1 000 km²"]];
+
+// The deepest level of the seed shown when "today" is drawn from the
+// atlas (3: 4,096 points across; 4: 8,192), else 0.
+function atlasDe() {
+  return etat.vue === "planete" && PAGE.atlas ? PAGE.atlas[etat.graine] || 0 : 0;
+}
+
+// The layers of the view shown (some exist only with the atlas).
+function couches() {
+  const avec = atlasDe() > 0;
+  return VUES[etat.vue].couches.filter(c => !c.atlas || avec);
+}
+
+function chargerAtlas() {
+  const g = etat.graine;
+  if (window.ATLAS[g] || document.getElementById("a-" + g)) return;
+  const s = document.createElement("script");
+  s.id = "a-" + g;
+  s.src = `atlas/${g}/index.js`;
+  s.onload = () => { demanderCarte(); demanderGlobe(true); };
+  document.head.appendChild(s);
+}
+
+// The tiles' pictures, the most recently used last.
+const TUILES = new Map();
+function tuile(cle) {
+  let t = TUILES.get(cle);
+  if (t) {
+    TUILES.delete(cle);
+    TUILES.set(cle, t);
+    return t;
+  }
+  t = { img: new Image(), pret: false, rate: false };
+  t.img.onload = () => { t.pret = true; demanderCarte(); demanderGlobe(true); };
+  t.img.onerror = () => { t.rate = true; };
+  t.img.src = `atlas/${cle}.png`;
+  TUILES.set(cle, t);
+  if (TUILES.size > 1300) TUILES.delete(TUILES.keys().next().value);
+  return t;
+}
+
+// The numbers that come as scripts: not there yet (undefined), not
+// readable in this browser (null), or read.
+const BLOCS = new Map();
+function bloc(cle) {
+  if (BLOCS.has(cle)) return BLOCS.get(cle);
+  BLOCS.set(cle, undefined);
+  const s = document.createElement("script");
+  s.src = `atlas/${cle}.js`;
+  s.onload = () => s.remove();
+  s.onerror = () => { BLOCS.set(cle, null); s.remove(); };
+  document.head.appendChild(s);
+  if (BLOCS.size > 260) {
+    for (const vieux of BLOCS.keys()) {
+      if (BLOCS.size <= 200) break;
+      if (vieux !== cle && !vieux.endsWith("/v") && BLOCS.get(vieux)) BLOCS.delete(vieux);
+    }
+  }
+  return undefined;
+}
+
+// A tile of the readout (`examples/atlas.rs`, `data_tile`): the areas of
+// its pieces of land, each point's height in steps of 5 m and its piece.
+function lireTuile(o) {
+  const vue = new DataView(o.buffer, o.byteOffset, o.byteLength);
+  const n = vue.getUint16(0, true), N = 65536;
+  const aires = new Uint32Array(n);
+  for (let k = 0; k < n; k++) aires[k] = vue.getUint32(2 + 4 * k, true);
+  const bas = 2 + 4 * n, haut = bas + N, rangs = haut + N;
+  const h = new Int16Array(N);
+  for (let k = 0; k < N; k++) {
+    const avant = k % 256 > 0 ? h[k - 1] : k >= 256 ? h[k - 256] : 0;
+    h[k] = avant + (o[bas + k] | (o[haut + k] << 8));
+  }
+  const rang = n < 255 ? o.slice(rangs, rangs + N) : new Uint16Array(o.slice(rangs, rangs + 2 * N).buffer);
+  return { aires, h, rang };
+}
+
+// The lines (`examples/atlas.rs`, `lines_file`): per set and class, its
+// segments, four numbers each, in half points of the deepest level.
+function lireTraits(o) {
+  const vue = new DataView(o.buffer, o.byteOffset, o.byteLength);
+  const traits = {};
+  let p = 4;
+  for (let k = vue.getUint32(0, true); k > 0; k--) {
+    const l = o[p];
+    const nom = String.fromCharCode(...o.subarray(p + 1, p + 1 + l));
+    p += 1 + l;
+    const classe = o[p], n = vue.getUint32(p + 1, true);
+    p += 5;
+    traits[nom + ":" + classe] = new Uint16Array(o.slice(p, p + 8 * n).buffer);
+    p += 8 * n;
+  }
+  return traits;
+}
+
+function octetsDe(b64) {
+  const texte = atob(b64), o = new Uint8Array(texte.length);
+  for (let k = 0; k < texte.length; k++) o[k] = texte.charCodeAt(k);
+  return o;
+}
+
+window.ATLAS_BLOC = (cle, b64) => {
+  const lu = o => {
+    BLOCS.set(cle, cle.endsWith("/v") ? lireTraits(o) : lireTuile(o));
+    if (cle.endsWith("/v")) { demanderCarte(); demanderGlobe(true); }
+    if (souris) lire(souris);
+  };
+  if (typeof DecompressionStream !== "function") { BLOCS.set(cle, null); return; }
+  new Response(new Blob([octetsDe(b64)]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer()
+    .then(b => lu(new Uint8Array(b)))
+    .catch(() => { BLOCS.set(cle, null); });
+};
+
+// Where a longitude and a latitude (hundredths of a degree) are in the frame.
+function xMonde(A, lon) {
+  return ((((lon / 100 - A.lon0 / 10 + 180) % 360) + 360) % 360) / 360 * MONDE[0];
+}
+function yMonde(lat) {
+  return (90 - lat / 100) / 180 * MONDE[1];
+}
+
+// The level whose tiles are drawn when a point of the frame takes `k`
+// points of the picture: the first with a tile's point no larger than a
+// picture's (a fifth larger is let pass).
+function niveau(k, top) {
+  return Math.max(0, Math.min(top, Math.ceil(4 + Math.log2(k) - 0.25)));
+}
+
+// The layers made of tiles, on a picture W × H where the frame's point
+// (X, Y) lands at (X k + ox, Y k + oy). A tile not loaded yet is asked
+// for, and the part of a coarser one already there stands in for it.
+// `sec`: nothing is drawn, the tiles are only asked for. Says whether
+// every tile wanted was there.
+function peindreTuiles(c, W, H, k, ox, oy, sec) {
+  const A = window.ATLAS[etat.graine];
+  const z = niveau(k, A.top), pas = 256 * 2 ** (4 - z);
+  const tx0 = Math.max(0, Math.floor(-ox / k / pas)), tx1 = Math.min((2 << z) - 1, Math.floor((W - ox) / k / pas));
+  const ty0 = Math.max(0, Math.floor(-oy / k / pas)), ty1 = Math.min((1 << z) - 1, Math.floor((H - oy) / k / pas));
+  let complet = true;
+  for (const co of couches()) {
+    const ch = choixDe("planete", co), d = DESSIN[co.id], la = A.tuiles[co.id];
+    if (!ch.on || !d || !d.tuiles || !la) continue;
+    if (!sec) c.globalAlpha = ch.op;
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        if (la[z][ty * (2 << z) + tx] !== "1") continue;
+        const t = tuile(`${etat.graine}/t/${co.id}-${z}-${tx}-${ty}`);
+        if (t.rate) continue;
+        if (sec) { complet = complet && t.pret; continue; }
+        const x0 = Math.round(tx * pas * k + ox), x1 = Math.round((tx + 1) * pas * k + ox);
+        const y0 = Math.round(ty * pas * k + oy), y1 = Math.round((ty + 1) * pas * k + oy);
+        if (t.pret) { c.drawImage(t.img, x0, y0, x1 - x0, y1 - y0); continue; }
+        complet = false;
+        for (let zz = z - 1; zz >= 0; zz--) {
+          const n = z - zz, ax = tx >> n, ay = ty >> n;
+          if (la[zz][ay * (2 << zz) + ax] !== "1") break;
+          const a = TUILES.get(`${etat.graine}/t/${co.id}-${zz}-${ax}-${ay}`);
+          if (a && a.pret) {
+            const cote = 256 / (1 << n);
+            c.drawImage(a.img, (tx - (ax << n)) * cote, (ty - (ay << n)) * cote, cote, cote, x0, y0, x1 - x0, y1 - y0);
+            break;
+          }
+        }
+      }
+    }
+  }
+  if (!sec) c.globalAlpha = 1;
+  return complet;
+}
+
+// The layers made of lines, `u` points of the picture wide for one of
+// the screen: every dark casing first, then every line over them, so a
+// line shows on any ground and under no other line's casing.
+function peindreTraits(c, W, H, k, ox, oy, u) {
+  const A = window.ATLAS[etat.graine], V = bloc(`${etat.graine}/v`);
+  if (!V) return;
+  // Half points of the deepest level to points of the picture.
+  const kk = k * MONDE[1] / (512 << A.top);
+  const gx0 = -ox / kk - 4, gx1 = (W - ox) / kk + 4, gy0 = -oy / kk - 4, gy1 = (H - oy) / kk + 4;
+  for (const passe of [0, 1]) {
+    for (const co of couches()) {
+      const ch = choixDe("planete", co), d = DESSIN[co.id];
+      if (!ch.on || !d || !d.traits) continue;
+      c.globalAlpha = ch.op;
+      for (const [nom, classe, couleur, gaine] of d.traits) {
+        const s = V[nom + ":" + classe];
+        if (!s || !s.length || (passe === 0 && !gaine)) continue;
+        c.beginPath();
+        for (let i = 0; i < s.length; i += 4) {
+          const ax = s[i], ay = s[i + 1], bx = s[i + 2], by = s[i + 3];
+          if ((ax < gx0 && bx < gx0) || (ax > gx1 && bx > gx1) || (ay < gy0 && by < gy0) || (ay > gy1 && by > gy1)) continue;
+          c.moveTo(ax * kk + ox, ay * kk + oy);
+          c.lineTo(bx * kk + ox, by * kk + oy);
+        }
+        c.lineWidth = passe === 0 ? (1.7 + 2 * gaine) * u : 1.7 * u;
+        c.strokeStyle = passe === 0 ? "#0b0b0d" : couleur;
+        c.stroke();
+      }
+    }
+  }
+  c.globalAlpha = 1;
+}
+
+// The drawings of the page's own. `peau`: on the globe's skin (no words).
+const FAIT = {
+  grille(c, W, H, k, ox, oy, u, peau) {
+    const A = window.ATLAS[etat.graine];
+    const blanc = g => g === 0 ? "rgba(255,255,255,.67)" : "rgba(255,255,255,.35)";
+    const gauche = Math.max(0, ox), droite = Math.min(W, MONDE[0] * k + ox);
+    const haut = Math.max(0, oy), bas = Math.min(H, MONDE[1] * k + oy);
+    const mots = [];
+    c.lineWidth = u;
+    for (let g = -180; g < 180; g += 10) {
+      const x = Math.round(xMonde(A, g * 100) * k + ox) + 0.5;
+      if (x < 0 || x > W) continue;
+      c.strokeStyle = blanc(g);
+      c.beginPath();
+      c.moveTo(x, haut);
+      c.lineTo(x, bas);
+      c.stroke();
+      if (g % 30 === 0 || k * MONDE[0] / 36 > 70 * u) mots.push([g === 0 ? "0°" : `${Math.abs(g)}° ${g > 0 ? "E" : "O"}`, x + 3 * u, haut + 13 * u]);
+    }
+    for (let g = -80; g <= 80; g += 10) {
+      const y = Math.round(yMonde(g * 100) * k + oy) + 0.5;
+      if (y < 0 || y > H) continue;
+      const marque = Math.abs(g) === 40 || Math.abs(g) === 50;
+      c.strokeStyle = marque ? "#3ce6ff" : blanc(g);
+      c.lineWidth = marque ? 2 * u : u;
+      c.setLineDash(marque ? [9 * u, 5 * u] : []);
+      c.beginPath();
+      c.moveTo(gauche, y);
+      c.lineTo(droite, y);
+      c.stroke();
+      mots.push([g === 0 ? "équateur" : `${Math.abs(g)}° ${g > 0 ? "N" : "S"}`, gauche + 4 * u, y - 4 * u]);
+    }
+    c.setLineDash([]);
+    if (peau) return;
+    c.font = `${11 * u}px system-ui, "DejaVu Sans", sans-serif`;
+    c.lineWidth = 3 * u;
+    c.strokeStyle = "rgba(0,0,0,.75)";
+    c.fillStyle = "#ffffff";
+    for (const [mot, x, y] of mots) {
+      c.strokeText(mot, x, y);
+      c.fillText(mot, x, y);
+    }
+  },
+
+  chauds(c, W, H, k, ox, oy, u) {
+    const A = window.ATLAS[etat.graine];
+    // A chain's marks (one per million years): dark under, then the
+    // colour of their age over it.
+    const marques = [];
+    for (const [lon, lat, age] of A.chaines) {
+      const x = xMonde(A, lon) * k + ox, y = yMonde(lat) * k + oy;
+      if (x > -9 && x < W + 9 && y > -9 && y < H + 9) marques.push([x, y, Math.min(1, age / 200)]);
+    }
+    c.fillStyle = "#0b0b0d";
+    c.beginPath();
+    for (const [x, y] of marques) {
+      c.moveTo(x + 3 * u, y);
+      c.arc(x, y, 3 * u, 0, 2 * Math.PI);
+    }
+    c.fill();
+    for (const [x, y, t] of marques) {
+      c.fillStyle = `rgb(${Math.round(255 - 105 * t)},${Math.round(240 - 150 * t)},${Math.round(120 - 80 * t)})`;
+      c.beginPath();
+      c.arc(x, y, 1.9 * u, 0, 2 * Math.PI);
+      c.fill();
+    }
+    for (const [lon, lat] of A.panaches) {
+      const x = xMonde(A, lon) * k + ox, y = yMonde(lat) * k + oy;
+      c.fillStyle = "#ffffff";
+      c.beginPath();
+      c.arc(x, y, 5 * u, 0, 2 * Math.PI);
+      c.fill();
+      c.lineWidth = 2.2 * u;
+      c.strokeStyle = "#c81414";
+      c.beginPath();
+      c.arc(x, y, 6 * u, 0, 2 * Math.PI);
+      c.stroke();
+    }
+  },
+
+  fleches(c, W, H, k, ox, oy, u) {
+    const A = window.ATLAS[etat.graine];
+    const tete = 9 * u, ca = 0.906, sa = 0.423;
+    c.beginPath();
+    const pieds = [];
+    for (const [l0, a0, l1, a1] of A.fleches) {
+      const x0 = xMonde(A, l0) * k + ox, y0 = yMonde(a0) * k + oy;
+      const x1 = xMonde(A, l1) * k + ox, y1 = yMonde(a1) * k + oy;
+      // An arrow across the map's edge is not drawn.
+      if (Math.abs(x1 - x0) > MONDE[0] * k / 4) continue;
+      if (Math.max(x0, x1) < 0 || Math.min(x0, x1) > W || Math.max(y0, y1) < 0 || Math.min(y0, y1) > H) continue;
+      const l = Math.hypot(x1 - x0, y1 - y0) || 1, ux = (x1 - x0) / l, uy = (y1 - y0) / l;
+      c.moveTo(x0, y0);
+      c.lineTo(x1, y1);
+      c.moveTo(x1 - tete * (ux * ca - uy * sa), y1 - tete * (ux * sa + uy * ca));
+      c.lineTo(x1, y1);
+      c.lineTo(x1 - tete * (ux * ca + uy * sa), y1 - tete * (uy * ca - ux * sa));
+      pieds.push([x0, y0]);
+    }
+    c.lineWidth = 4.6 * u;
+    c.strokeStyle = "#0b0b0d";
+    c.stroke();
+    c.lineWidth = 2 * u;
+    c.strokeStyle = "#ffffff";
+    c.stroke();
+    c.fillStyle = "#0b0b0d";
+    for (const [x, y] of pieds) {
+      c.beginPath();
+      c.arc(x, y, 3 * u, 0, 2 * Math.PI);
+      c.fill();
+    }
+  },
+
+  // A ring around each land of less than a million km² in the view, the
+  // largest first (500 at most), coloured by its size.
+  iles(c, W, H, k, ox, oy, u, peau) {
+    const A = window.ATLAS[etat.graine];
+    const compte = TAILLES.map(() => 0), anneaux = TAILLES.map(() => []);
+    let traces = 0;
+    for (const [lon, lat, km2, portee] of A.terres) {
+      if (km2 >= 1e6) continue;
+      const x = xMonde(A, lon) * k + ox, y = yMonde(lat) * k + oy;
+      if (x < 0 || x > W || y < 0 || y > H) continue;
+      const t = TAILLES.findIndex(taille => km2 >= taille[0]);
+      compte[t] += 1;
+      if (traces >= 500) continue;
+      traces += 1;
+      // The land's reach on the map: wider from east to west far from
+      // the equator, as the map itself is.
+      const r = portee / KM_POINT * k;
+      const large = r / Math.max(0.15, Math.cos(lat / 100 * Math.PI / 180));
+      anneaux[t].push([x, y, Math.max(large, 4 * u) + 4 * u, Math.max(r, 4 * u) + 4 * u]);
+    }
+    for (const passe of [0, 1]) {
+      TAILLES.forEach(([, couleur], t) => {
+        c.beginPath();
+        for (const [x, y, rx, ry] of anneaux[t]) {
+          c.moveTo(x + rx, y);
+          c.ellipse(x, y, rx, ry, 0, 0, 2 * Math.PI);
+        }
+        c.lineWidth = passe === 0 ? 3.6 * u : 1.6 * u;
+        c.strokeStyle = passe === 0 ? "#0b0b0d" : couleur;
+        c.stroke();
+      });
+    }
+    if (peau) return;
+    const el = document.getElementById("iles-compte");
+    const dit = "Dans la vue : " + TAILLES.map(([, , nom], t) => `<b>${compte[t]}</b> de ${nom}`).join(" · ")
+      + (compte.reduce((a, b) => a + b, 0) > 500 ? " (les 500 plus grandes sont entourées)" : "");
+    if (el && el.dataset.dit !== dit) { el.dataset.dit = dit; el.innerHTML = dit; }
+  },
+};
+
+function peindreDessins(c, W, H, k, ox, oy, u, peau) {
+  for (const co of couches()) {
+    const ch = choixDe("planete", co), d = DESSIN[co.id];
+    if (!ch.on || !d || !d.fait) continue;
+    c.globalAlpha = ch.op;
+    FAIT[d.fait](c, W, H, k, ox, oy, u, peau);
+  }
+  c.globalAlpha = 1;
+}
+
+let carteDemandee = false;
+function demanderCarte() {
+  if (carteDemandee || !atlasDe() || etat.proj !== "carte") return;
+  carteDemandee = true;
+  requestAnimationFrame(peindreCarte);
+}
+
+function peindreCarte() {
+  carteDemandee = false;
+  if (!atlasDe() || etat.proj !== "carte") return;
+  const r = scene.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
+  if (carte.width !== W || carte.height !== H) { carte.width = W; carte.height = H; }
+  const c = carte.getContext("2d");
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalAlpha = 1;
+  c.fillStyle = "#0c0d10";
+  c.fillRect(0, 0, W, H);
+  if (!window.ATLAS[etat.graine]) return;
+  const k = etat.s * dpr, ox = etat.tx * dpr, oy = etat.ty * dpr;
+  c.imageSmoothingEnabled = true;
+  c.imageSmoothingQuality = "high";
+  c.lineCap = "round";
+  c.lineJoin = "round";
+  peindreTuiles(c, W, H, k, ox, oy, false);
+  peindreTraits(c, W, H, k, ox, oy, dpr);
+  peindreDessins(c, W, H, k, ox, oy, dpr, false);
+  regler(r);
+}
+
+// The scale: a bar of a round number of km, measured from east to west
+// at the latitude of the view's middle (the flat map widens what is far
+// from the equator), and what a point of the screen is from north to south.
+function regler(r) {
+  const lat = Math.max(-80, Math.min(80, 90 - (r.height / 2 - etat.ty) / etat.s / MONDE[1] * 180));
+  const km = KM_POINT / etat.s * Math.cos(lat * Math.PI / 180);
+  let long = 1;
+  for (const n of [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000]) if (n / km <= 160) long = n;
+  const regle = document.getElementById("regle");
+  regle.querySelector("i").style.width = `${(long / km).toFixed(1)}px`;
+  regle.querySelector("span").textContent = `${long.toLocaleString("fr-FR")} km d'est en ouest, à ${deg(lat, "N", "S")}`;
+  const fins = Object.keys(PAGE.atlas).filter(g => PAGE.atlas[g] === 4);
+  const point = KM_POINT / etat.s;
+  document.getElementById("echelle-txt").textContent =
+    `1 point d'écran ≈ ${point >= 10 ? Math.round(point) : point.toFixed(1).replace(".", ",")} km du nord au sud · `
+    + (atlasDe() === 4 ? "zoom fin : jusqu'à 4 km par point"
+      : `zoom jusqu'à 8 km par point${fins.length ? ` (zoom fin : graines ${fins.join(", ")})` : ""}`);
+}
+
+// How large a land is, and beside the game's first continent.
+function direTerre(km2) {
+  const taille = km2 >= 1e6 ? `${(km2 / 1e6).toFixed(1).replace(".", ",")} M km²`
+    : `${(km2 >= 1e4 ? Math.round(km2 / 1000) * 1000 : km2 >= 1000 ? Math.round(km2 / 10) * 10 : km2).toLocaleString("fr-FR")} km²`;
+  const part = km2 / CONTINENT_DU_JEU;
+  const face = part >= 1 ? `${part.toFixed(1).replace(".", ",")} fois le continent du jeu`
+    : part >= 0.01 ? `${Math.round(part * 100)} % du continent du jeu` : "moins de 1 % du continent du jeu";
+  return `terre de ${taille} (${face})`;
+}
+
+// The readout of a point of the frame.
+function lireAtlas(ix, iy) {
+  const A = window.ATLAS[etat.graine];
+  const lat = 90 - iy / MONDE[1] * 180;
+  let lon = (A ? A.lon0 / 10 : 0) + ix / MONDE[0] * 360 - 180;
+  lon = ((lon % 360) + 540) % 360 - 180;
+  let t = `${deg(lat, "N", "S")}, ${deg(lon, "E", "O")}`;
+  if (!A) return t;
+  const L = 512 << A.top;
+  const px = Math.min(L - 1, Math.floor(ix / MONDE[0] * L)), py = Math.min(L / 2 - 1, Math.floor(iy / MONDE[1] * L / 2));
+  const d = bloc(`${etat.graine}/d/${px >> 8}-${py >> 8}`);
+  if (d === null) return t + " · hauteur illisible dans ce navigateur";
+  if (!d) return t + " · …";
+  const k = (py & 255) * 256 + (px & 255), m = d.h[k] * 5, rang = d.rang[k];
+  const nb = n => Math.abs(n).toLocaleString("fr-FR");
+  if (rang > 0) {
+    t += m > 0 ? ` · terre, ≈ ${nb(m)} m` : ` · cuvette sous le niveau de la mer, ≈ −${nb(m)} m`;
+    t += ` · ${direTerre(d.aires[rang - 1])}`;
+  } else {
+    t += ` · mer, ≈ ${nb(Math.min(m, 0))} m de fond`;
+  }
+  // The plate: read in the planet's cells (the line drawn is smoother).
+  const p = window.DONNEES["p" + etat.graine];
+  if (p) {
+    const c = p.plaques[Math.min(p.h - 1, Math.floor(iy / MONDE[1] * p.h)) * p.w + Math.min(p.w - 1, Math.floor(ix / MONDE[0] * p.w))];
+    t += ` · plaque n° ${c.toLowerCase().charCodeAt(0) - 96}`;
+  }
+  return t;
+}
+
 // ------------------------------------------------------------ the panel
 
 function montrerOnglet(nom) {
@@ -846,6 +1395,7 @@ document.querySelectorAll(".projs button").forEach(b =>
 
 function poser() {
   demanderGlobe(false);
+  demanderCarte();
   toile.style.transform = `translate(${etat.tx}px, ${etat.ty}px) scale(${etat.s})`;
 }
 
@@ -872,11 +1422,15 @@ function toutVoir() {
 
 function zoomer(facteur, mx, my) {
   if (etat.proj === "globe") {
+    const large = peauLarge();
     etat.gz = Math.min(Math.max(etat.gz * facteur, 1), 6);
-    demanderGlobe(false);
+    demanderGlobe(atlasDe() > 0 && peauLarge() !== large);
     return;
   }
-  const s = Math.min(Math.max(etat.s * facteur, etat.fit), etat.fit * 8);
+  // With the atlas: down to a point of the deepest level and a quarter more.
+  const atlas = atlasDe();
+  const fond = atlas ? Math.max(etat.fit, 1.25 / 2 ** (4 - atlas)) : etat.fit * 8;
+  const s = Math.min(Math.max(etat.s * facteur, etat.fit), fond);
   const k = s / etat.s;
   etat.tx = mx - (mx - etat.tx) * k;
   etat.ty = my - (my - etat.ty) * k;
@@ -914,7 +1468,7 @@ scene.addEventListener("pointermove", e => {
 const fin = () => { glisse = null; scene.classList.remove("glisse"); };
 scene.addEventListener("pointerup", fin);
 scene.addEventListener("pointercancel", fin);
-scene.addEventListener("pointerleave", () => { lecture.textContent = "—"; });
+scene.addEventListener("pointerleave", () => { souris = null; lecture.textContent = "—"; });
 
 function centre() {
   const r = scene.getBoundingClientRect();
@@ -931,7 +1485,11 @@ function deg(v, pos, neg) {
   return `${Math.abs(v).toFixed(1).replace(".", ",")}° ${v >= 0 ? pos : neg}`;
 }
 
+// Where the mouse is, to read again when the numbers under it arrive.
+let souris = null;
+
 function lire(e) {
+  souris = { clientX: e.clientX, clientY: e.clientY };
   const r = scene.getBoundingClientRect();
   const [w, h] = VUES[etat.vue].taille;
   let ix = (e.clientX - r.left - etat.tx) / etat.s;
@@ -941,6 +1499,7 @@ function lire(e) {
     [ix, iy] = p || [-1, -1];
   }
   if (ix < 0 || iy < 0 || ix >= w || iy >= h) { lecture.textContent = "—"; return; }
+  if (atlasDe()) { lecture.textContent = lireAtlas(ix, iy); return; }
   if (etat.vue === "histoire") {
     const d = window.DONNEES["p" + etat.graine];
     let lon = (d ? d.lon0 / 10 : 0) + ix / w * 360 - 180;

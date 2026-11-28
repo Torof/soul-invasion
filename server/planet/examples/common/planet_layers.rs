@@ -7,10 +7,11 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use planet::history::{self, Margin, NONE};
-use planet::{
-    self, Edge, Kind, Line, OldKind, Planet, Setting, ZOOM_SIDE, Zoom, chamfer, open_sea,
-};
+use planet::{self, Edge, Line, OldKind, Planet, Setting, ZOOM_SIDE, Zoom, chamfer, open_sea};
 
+use super::palette::{
+    self, PLATE_COLOURS, floor_colour, orogeny_colour, piece_colour, silt_colour,
+};
 use super::png::{Rgba, png_rgba};
 use super::{hypsometric, mix, setting_colour};
 
@@ -93,42 +94,8 @@ fn rgba(c: [u8; 3], a: u8) -> Rgba {
     [c[0], c[1], c[2], a]
 }
 
-const PLATE_COLOURS: [[u8; 3]; 16] = [
-    [230, 120, 120],
-    [120, 180, 230],
-    [140, 210, 130],
-    [230, 200, 110],
-    [190, 140, 220],
-    [110, 210, 200],
-    [240, 160, 90],
-    [160, 160, 230],
-    [210, 120, 180],
-    [170, 220, 90],
-    [100, 160, 160],
-    [220, 170, 170],
-    [150, 200, 240],
-    [200, 200, 140],
-    [130, 130, 190],
-    [240, 140, 140],
-];
-
-/// The colour of a plate boundary between two cells, both sides read:
-/// collision, island arc, trench, ridge or rift, transform.
 fn boundary_colour(a: Option<Edge>, b: Option<Edge>) -> Rgba {
-    let kinds: Vec<Kind> = [a, b].into_iter().flatten().map(|e| e.kind).collect();
-    let any = |f: &dyn Fn(Kind) -> bool| kinds.iter().any(|&k| f(k));
-    let c = if any(&|k| k == Kind::Collision) {
-        [200, 60, 230]
-    } else if any(&|k| k == Kind::IslandArc) {
-        [255, 150, 30]
-    } else if any(&|k| matches!(k, Kind::Trench | Kind::Arc)) {
-        [235, 35, 35]
-    } else if any(&|k| matches!(k, Kind::Ridge | Kind::Rift)) {
-        [255, 230, 70]
-    } else {
-        [60, 230, 120]
-    };
-    rgba(c, 255)
+    rgba(palette::boundary_colour(a, b), 255)
 }
 
 fn lat_y(lat_tenths: i64) -> i64 {
@@ -526,71 +493,6 @@ fn lon0_of(zoom: Option<&Zoom>) -> i64 {
     zoom.map_or(0, |z| {
         (planet::longitude(z.frame.centre) + 5).div_euclid(10) * 10
     })
-}
-
-/// A piece's colour: the supercontinent's plates from a wheel, terranes
-/// brown, island arcs olive.
-fn piece_colour(p: u8) -> [u8; 3] {
-    if p >= history::ARC_BASE {
-        [150, 150, 80]
-    } else if p >= history::TERRANE_BASE {
-        [150, 115, 85]
-    } else {
-        PLATE_COLOURS[p as usize % 16]
-    }
-}
-
-/// An ocean floor's age colour: red at the ridge, then orange, yellow,
-/// green, blue, violet past 200 My (the usual map's scale).
-pub fn floor_colour(age: i64) -> [u8; 3] {
-    const STOPS: [(i64, [u8; 3]); 6] = [
-        (0, [200, 30, 40]),
-        (20, [245, 140, 40]),
-        (50, [245, 225, 80]),
-        (90, [110, 200, 110]),
-        (140, [70, 140, 220]),
-        (200, [120, 70, 170]),
-    ];
-    for w in STOPS.windows(2) {
-        let ((a, ca), (b, cb)) = (w[0], w[1]);
-        if age <= b {
-            return mix(ca, cb, (age - a).max(0) * 1000 / (b - a));
-        }
-    }
-    STOPS[5].1
-}
-
-/// A sediment's colour by its thickness, m: pale under 100 m, ochre at
-/// 1 km, brown at 5 km, dark past 12.
-fn silt_colour(m: i64) -> [u8; 3] {
-    const STOPS: [(i64, [u8; 3]); 5] = [
-        (0, [250, 240, 200]),
-        (100, [240, 215, 140]),
-        (1_000, [215, 160, 70]),
-        (5_000, [150, 90, 40]),
-        (12_000, [70, 35, 20]),
-    ];
-    for w in STOPS.windows(2) {
-        let ((a, ca), (b, cb)) = (w[0], w[1]);
-        if m <= b {
-            return mix(ca, cb, (m - a).max(0) * 1000 / (b - a));
-        }
-    }
-    STOPS[4].1
-}
-
-/// A last mountain building's colour: today red, 100 My orange, 200
-/// yellow, older sutures (300–700 My) violet.
-fn orogeny_colour(ago: i64) -> [u8; 3] {
-    match ago {
-        0..=100 => mix([235, 30, 30], [250, 150, 40], ago * 10),
-        101..=250 => mix([250, 150, 40], [245, 230, 90], (ago - 100) * 1000 / 150),
-        _ => mix(
-            [200, 140, 230],
-            [110, 60, 160],
-            ((ago - 250) * 1000 / 450).min(1000),
-        ),
-    }
 }
 
 /// The history view: the planet at one step of its history, drawn as

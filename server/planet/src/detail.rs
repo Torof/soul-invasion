@@ -553,6 +553,22 @@ impl<'a> Detail<'a> {
         Self::ground(&b, c, b.land, (0, 0), 0)
     }
 
+    /// The cells that weigh on a point and their weights, as the
+    /// heights' blend reads them (after the same push): for a map's own
+    /// per-cell values, blended or voted as the plate is. Returns the
+    /// cell the pushed point lies in.
+    pub fn weigh(&self, p: V3, mut each: impl FnMut(usize, i64)) -> usize {
+        let q = self.pushed(p);
+        let c = self.planet.sphere.cell_of(q);
+        for &n in &self.around[c] {
+            let w = weight(dist2(q, self.planet.sphere.centre[n as usize]));
+            if w > 0 {
+                each(n as usize, w);
+            }
+        }
+        c
+    }
+
     /// The ground at a point: its height, land or sea.
     #[must_use]
     pub fn at(&self, p: V3) -> Ground {
@@ -719,6 +735,22 @@ mod tests {
             (smooth - model).abs() * 1000 <= SHARE_DRIFT * n,
             "{model} {smooth}"
         );
+    }
+
+    #[test]
+    fn the_cells_that_weigh_on_a_point_vote_its_plate() {
+        let planet = made(14);
+        let detail = Detail::new(planet);
+        for p in points(2_000) {
+            let mut votes = [0_i64; 256];
+            let c = detail.weigh(p, |n, w| votes[planet.plate[n] as usize] += w);
+            let g = detail.at(p);
+            assert_eq!(g.cell as usize, c);
+            let best = (0..256_usize)
+                .max_by_key(|&k| (votes[k], Reverse(k)))
+                .expect("a plate");
+            assert_eq!(best, g.plate as usize);
+        }
     }
 
     /// How far the land's share may move, per mille of the sphere.

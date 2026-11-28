@@ -49,6 +49,11 @@ mod layers;
 #[path = "common/par.rs"]
 mod par;
 
+#[path = "common/palette.rs"]
+mod palette;
+
+use palette::{hypsometric, mix};
+
 const MAP_W: usize = 1024;
 const MAP_H: usize = 512;
 
@@ -594,53 +599,6 @@ fn lat_rows(z: &Zoom) -> Vec<(usize, i64)> {
         }
     }
     rows
-}
-
-fn mix(a: Rgb, b: Rgb, t: i64) -> Rgb {
-    let f = |x: u8, y: u8| {
-        (i64::from(x) + (i64::from(y) - i64::from(x)) * t / 1000).clamp(0, 255) as u8
-    };
-    [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2])]
-}
-
-/// A colour for a height, m: sea blues, then greens, ochres, greys, snow.
-fn hypsometric(e: i64) -> Rgb {
-    // One scale for every map (28 November 2026): from the trenches'
-    // night blue to the shelves' pale blue, then from the low plains'
-    // deep green through the hills' ochre and the ranges' brown to the
-    // summits' white. The page's legend (`tools/carte.html`, `ECHELLE`)
-    // repeats it.
-    const SEA: [(i64, Rgb); 7] = [
-        (-8000, [6, 12, 40]),
-        (-6000, [12, 26, 70]),
-        (-4500, [22, 48, 104]),
-        (-3000, [34, 74, 138]),
-        (-1500, [56, 108, 170]),
-        (-200, [96, 152, 200]),
-        (0, [150, 196, 224]),
-    ];
-    const LAND: [(i64, Rgb); 9] = [
-        (0, [70, 120, 70]),
-        (200, [110, 155, 85]),
-        (500, [165, 180, 110]),
-        (1000, [200, 180, 115]),
-        (1500, [185, 145, 90]),
-        (2000, [160, 110, 75]),
-        (3000, [140, 105, 95]),
-        (4000, [175, 165, 165]),
-        (5500, [248, 248, 248]),
-    ];
-    let table: &[(i64, Rgb)] = if e <= 0 { &SEA } else { &LAND };
-    if e <= table[0].0 {
-        return table[0].1;
-    }
-    for w in table.windows(2) {
-        if e <= w[1].0 {
-            let t = (e - w[0].0) * 1000 / (w[1].0 - w[0].0).max(1);
-            return mix(w[0].1, w[1].1, t);
-        }
-    }
-    table[table.len() - 1].1
 }
 
 fn kind_colour(k: Kind) -> Rgb {
