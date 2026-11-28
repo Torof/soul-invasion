@@ -353,7 +353,7 @@ pub struct Handwork {
     /// (D57, amended 27 November 2026), the oldest first: "this gives
     /// nothing". A result known, as lasting as [`Handwork::seen`]
     /// (amended 28 November 2026, third round): not drawn nor aimed at
-    /// again, but for the rare chance ([`Again`]). A deed is in one of
+    /// again, but for the rare chance (`Again`). A deed is in one of
     /// the two lists at most; the content's `failures_kept` is a guard
     /// no life reaches.
     pub failed: Vec<Deed>,
@@ -368,8 +368,8 @@ pub struct Handwork {
     /// newer one in a life; the content's `seen_kept` is a guard no life
     /// reaches. Its hands do not practise them, and one seen before the
     /// trial under way is neither drawn nor aimed at again, but for the
-    /// rare chance ([`Again`]); it is done again when a deed it keeps,
-    /// or one its trial is after, needs what it gives ([`wanted`]).
+    /// rare chance (`Again`); it is done again when a deed it keeps,
+    /// or one its trial is after, needs what it gives (`wanted`).
     pub seen: Vec<Deed>,
     /// Of them, and of the deeds it keeps, those that gave a thing in
     /// the trial of its hands under way: what the trial's end may keep.
