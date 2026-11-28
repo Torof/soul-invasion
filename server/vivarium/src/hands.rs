@@ -238,7 +238,7 @@ pub struct HandsProbe {
     /// 2026): begun, till judged, unjudged, or cut short by another.
     pub trying: BTreeSet<BodyId>,
     /// Every gesture ended, in order (28 November 2026): what the round
-    /// "seen is not kept" is judged on ([`HandsProbe::work_json`]).
+    /// "seen is not kept" is judged on (`HandsProbe::work_json`).
     pub done: Vec<Done>,
     /// The deeds seen give a thing in a trial, each once a trial, and
     /// the deeds kept: as a kept trial's own, and left by a trial not
