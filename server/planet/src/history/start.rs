@@ -567,6 +567,7 @@ pub(crate) fn begin<'a>(
         continental_km2,
         shortened_km2,
         folded_km2,
+        sutures_pulled: Vec::new(),
         made_km2,
         omega,
         group,

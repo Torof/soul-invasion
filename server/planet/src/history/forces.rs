@@ -4,6 +4,12 @@
 
 use super::*;
 
+/// A suture's tensions are found in at most this many rounds over its
+/// cells, and a cell that parts slower than this, µm a year, is held:
+/// limits of the arithmetic.
+const STITCH_ROUNDS: usize = 32;
+const STITCH_SLIPS_UM: i64 = 100;
+
 /// A slab younger than this, millions of years, is too light to pull.
 pub const SLAB_YOUNG_MY: i64 = 10;
 /// The most an old slab pulls, per mille of the pull at
@@ -77,9 +83,137 @@ pub(super) fn pile_weight(thick: i64) -> i64 {
 /// a collision.
 type PileFront = ((usize, usize), V3, Vec<(V3, V3)>, bool);
 
-/// The suture between two plates: the pair, each of its cells' place and
-/// normal from the first toward the second, and what its section holds.
-type Seam = ((usize, usize), Vec<(V3, V3)>, i64);
+/// The suture between two plates: the pair, and each of its cells'
+/// place, normal from the first toward the second, and what the crust
+/// holds there.
+type Seam = ((usize, usize), Vec<(V3, V3, i64)>);
+
+/// A suture under the forces of a step ([`stitch`]).
+struct Stitch {
+    /// The torque its crust puts on the first plate (and, reversed, on
+    /// the second), in the torques' units.
+    torque: V3,
+    /// Whether the plates would part at one of its cells at least.
+    pulled: bool,
+    /// Whether one of its cells at least is pulled with all it holds
+    /// and parts all the same: the suture tears there.
+    torn: bool,
+    /// The fastest its cells still close, µm a year.
+    closes: i64,
+    /// The tension over all its cells, and all they hold together.
+    pull: (i64, i64),
+    /// How fast its fastest cell would part with nothing to hold it,
+    /// µm a year.
+    opens: i64,
+}
+
+/// A suture the forces pulled on at a step (version 20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pull {
+    /// What became of it: [`SUTURE_ONE`] or one of the next two.
+    pub what: u8,
+    /// Its cells.
+    pub cells: u32,
+    /// What its cells hold, each, ‰ of what a cell of the strongest
+    /// crust holds (the mean).
+    pub holds: i64,
+    /// The tension it would take to hold it wherever it is pulled, ‰ of
+    /// what all its cells hold together (over 1000 with all cells
+    /// pulled alike: it tears; a suture pulled at one end tears there
+    /// under less).
+    pub needs: i64,
+    /// The drag the two plates share, in cells of ocean floor: about
+    /// the size of the smaller one.
+    pub shared: i64,
+    /// How fast its fastest cell would part with nothing to hold it,
+    /// µm a year.
+    pub opens: i64,
+}
+
+/// What became of a suture under a pull ([`Pull::what`]): it held
+/// and nothing closes along it, the two plates are one.
+pub const SUTURE_ONE: u8 = 0;
+/// See [`SUTURE_ONE`]: it held wherever it was pulled, and the front
+/// goes on closing elsewhere.
+pub const SUTURE_HINGE: u8 = 1;
+/// See [`SUTURE_ONE`]: pulled with more than it holds at one cell at
+/// least, it tears there.
+pub const SUTURE_TORN: u8 = 2;
+
+/// A suture held cell by cell (version 20). At each of its cells the
+/// crust that joins the two plates pulls them together as hard as it
+/// takes for them not to part there, up to what that cell holds
+/// (`strongest` times its [`holds`](super::holds)), and never pushes:
+/// against closing there is the pile. `w`: the turns the other forces
+/// give the two plates; `rs`: their drags; `reach`: what each plate
+/// really does of a turn (the mantle's drag, its last motion). The
+/// tensions are found cell after cell, each on what the others leave
+/// (a few rounds: they share the pull). A front whose one end would
+/// open is held at that end, and its plates can only close about it,
+/// as a door on its hinge: until version 20 the suture held or let go
+/// whole, on the mean along the front, so a front that closed at one
+/// end and opened faster at the other let go, and one that closed more
+/// than it opened held nothing and opened at its end like scissors.
+fn stitch(
+    sides: &[(V3, V3, i64)],
+    w: (V3, V3),
+    rs: (i64, i64),
+    strongest: i64,
+    reach: (&dyn Fn(V3) -> V3, &dyn Fn(V3) -> V3),
+) -> Stitch {
+    let shared = i128::from(rs.0) * i128::from(rs.1) / i128::from((rs.0 + rs.1).max(1));
+    let arm: Vec<V3> = sides.iter().map(|&(x, n, _)| cross(x, n)).collect();
+    let mut pull = vec![0_i64; sides.len()];
+    let mut torque = [0_i64; 3];
+    // How fast the two part at a cell, µm a year, under a torque.
+    let parting = |k: usize, tq: V3| {
+        let wa = reach.0(add(w.0, tq.map(|v| v * 1000 / rs.0.max(1))));
+        let wb = reach.1(sub(w.1, tq.map(|v| v * 1000 / rs.1.max(1))));
+        -dot(
+            sub(cross(wa, sides[k].0), cross(wb, sides[k].0)),
+            sides[k].1,
+        )
+    };
+    let opens = (0..sides.len())
+        .map(|k| parting(k, torque))
+        .max()
+        .unwrap_or(0);
+    let pulled = opens > 0;
+    if pulled {
+        for _ in 0..STITCH_ROUNDS {
+            let mut moved = 0;
+            for k in 0..sides.len() {
+                let most = strongest * sides[k].2 / 100;
+                let more = (i128::from(parting(k, torque)) * shared / 1000) as i64;
+                let now = (pull[k] + more).clamp(0, most);
+                moved = moved.max((now - pull[k]).abs() * 1000 / most.max(1));
+                torque = add(torque, scale(arm[k], now - pull[k]));
+                pull[k] = now;
+            }
+            if moved == 0 {
+                break;
+            }
+        }
+    }
+    let mut torn = false;
+    let mut closes = i64::MIN;
+    for k in 0..sides.len() {
+        let parts = parting(k, torque);
+        torn |= parts > STITCH_SLIPS_UM && pull[k] >= strongest * sides[k].2 / 100;
+        closes = closes.max(-parts);
+    }
+    Stitch {
+        torque,
+        pulled,
+        torn,
+        closes,
+        pull: (
+            pull.iter().sum(),
+            sides.iter().map(|x| strongest * x.2 / 100).sum(),
+        ),
+        opens,
+    }
+}
 
 /// How a pair of plates is held by the crust that still joins them: a
 /// matrix on their relative turn.
@@ -122,6 +256,8 @@ pub(super) struct Drive {
     /// the forces press them together with, or (the third: true) its
     /// suture holds all they would part with; they turn as one.
     pub(super) locked: Vec<(u8, u8, bool)>,
+    /// The sutures the forces pulled on at this step.
+    pub(super) pulls: Vec<Pull>,
 }
 
 /// The forces at the plates' edges, read at the last step: the slabs
@@ -437,26 +573,25 @@ pub(super) fn drive_from(
         }
         (w, rs) = turns(&up);
     }
-    // A suture holds (version 19). Where a collision has closed, the
-    // crust of one continent lies under and on the other's: one crust
-    // joins the two plates across their front, and they part again only
-    // by tearing it, as a continent is torn by a rift. So the measure is
-    // the rifts' own (`parting`, `tension`): each of the two turns as the
-    // forces on it alone would turn it; where they would part, the force
-    // that must cross the suture for them to go on as one is that speed
-    // times the drag they share, and the suture holds what its section
+    // A suture holds (version 19), cell by cell (version 20). Where a
+    // collision has closed, the crust of one continent lies under and
+    // on the other's: one crust joins the two plates across their
+    // front, and they part again only by tearing it, as a continent is
+    // torn by a rift. Each cell of the suture holds what its section
     // holds (`holds`: young, warm, seamed crust, a tenth of a shield's,
-    // by its thickness). While it holds they turn as one, and are one
-    // plate: a long front holds, two continents that touch by a point
-    // tear apart. Nothing holds them against closing: pressed, they go
-    // on closing against their pile. Until version 19 nothing held two
-    // continents that had met: they parted at the first pull, and no
-    // continent was ever made of two.
+    // by its thickness) against parting there, and nothing against
+    // closing: pressed, the plates go on closing against their pile
+    // (`stitch`). A suture that holds wherever it is pulled, along a
+    // front that closes nowhere as fast as a boundary does, joins one
+    // plate: the two turn as one. Else its tensions are forces on the
+    // two plates, with the others (below). Until version 19 nothing
+    // held two continents that had met: they parted at the first pull,
+    // and no continent was ever made of two.
     let piled = up;
-    loop {
+    let seams_of = |up: &[u8; MAXP]| {
         let mut seams: Vec<Seam> = Vec::new();
         for &(c, p, o, normal, holds) in edges.sutures {
-            let (mut a, mut b) = (root(&up, p) as usize, root(&up, o) as usize);
+            let (mut a, mut b) = (root(up, p) as usize, root(up, o) as usize);
             if a == b {
                 continue;
             }
@@ -466,26 +601,83 @@ pub(super) fn drive_from(
                 n = n.map(|v| -v);
             }
             let at = seams.iter().position(|f| f.0 == (a, b)).unwrap_or_else(|| {
-                seams.push(((a, b), Vec::new(), 0));
+                seams.push(((a, b), Vec::new()));
                 seams.len() - 1
             });
-            seams[at].1.push((sphere.centre[c], n));
-            seams[at].2 += holds;
+            seams[at].1.push((sphere.centre[c], n, holds));
         }
+        seams
+    };
+    // What a group does of the turn the forces give it: against the
+    // mantle's drag, with what it keeps of its last motion, no faster
+    // than a plate may go.
+    let last_of = |up: &[u8; MAXP]| {
+        let mut pv = vec![[0_i64; 3]; MAXP];
+        let mut pr = [0_i64; MAXP];
+        if let Some(prev) = prev {
+            for p in 0..MAXP {
+                let r = root(up, p as u8) as usize;
+                pv[r] = add(pv[r], prev[p].map(|v| v * resist[p] / 1000));
+                pr[r] += resist[p];
+            }
+        }
+        let last: Vec<Option<V3>> = (0..MAXP)
+            .map(|r| (prev.is_some() && pr[r] > 0).then(|| pv[r].map(|v| v * 1000 / pr[r])))
+            .collect();
+        last
+    };
+    let reach = |w: V3, last: Option<V3>| {
+        let u = norm(w);
+        let mut x = if u > 0 {
+            w.map(|v| v * dragged(u, v0) / u)
+        } else {
+            w
+        };
+        if let Some(q) = last {
+            x = [0, 1, 2].map(|k| (q[k] * INERTIA + x[k] * (1000 - INERTIA)) / 1000);
+        }
+        let speed = norm(x);
+        if speed > top {
+            x = x.map(|v| v * top / speed);
+        }
+        x
+    };
+    let mut pulls: Vec<Pull> = Vec::new();
+    // The record of a suture under a pull: what it would take to hold
+    // it everywhere is worked out as if its crust held anything.
+    let pull_of = |what: u8, sides: &[(V3, V3, i64)], held: &Stitch, needs: i64, rs: (i64, i64)| {
+        let cells = sides.len() as i64;
+        Pull {
+            what,
+            cells: cells as u32,
+            holds: sides.iter().map(|x| x.2).sum::<i64>() / cells.max(1) / 1000,
+            needs: needs * 1000 / held.pull.1.max(1),
+            shared: rs.0 * rs.1 / (rs.0 + rs.1).max(1) / 1000,
+            opens: held.opens,
+        }
+    };
+    loop {
+        let last = last_of(&up);
         let mut merged = false;
-        for ((a, b), sides, section) in seams {
-            let (wa, wb) = (alone(w[a]), alone(w[b]));
-            let parting = -sides
-                .iter()
-                .map(|&(x, n)| dot(sub(cross(wa, x), cross(wb, x)), n))
-                .sum::<i64>()
-                / sides.len() as i64;
-            let shared =
-                (i128::from(rs[a]) * i128::from(rs[b]) / i128::from((rs[a] + rs[b]).max(1))) as i64;
-            if parting > 0 && tension(parting, shared, section, s.crust_holds) < 1000 {
+        for ((a, b), sides) in seams_of(&up) {
+            let held = stitch(
+                &sides,
+                (w[a], w[b]),
+                (rs[a], rs[b]),
+                s.crust_holds,
+                (&|x| reach(x, last[a]), &|x| reach(x, last[b])),
+            );
+            if held.pulled && !held.torn && held.closes < FORCE_LEAST_UM {
                 let (ra, rb) = (root(&up, a as u8), root(&up, b as u8));
                 if ra != rb {
                     up[ra.max(rb) as usize] = ra.min(rb);
+                    pulls.push(pull_of(
+                        SUTURE_ONE,
+                        &sides,
+                        &held,
+                        held.pull.0,
+                        (rs[a], rs[b]),
+                    ));
                     merged = true;
                 }
             }
@@ -518,6 +710,35 @@ pub(super) fn drive_from(
         let (a, b) = (root(&up, a as u8) as usize, root(&up, b as u8) as usize);
         w[a] = add(w[a], da);
         w[b] = add(w[b], db);
+    }
+    // The sutures that join no single plate hold where they are pulled:
+    // their tensions are forces on the two plates, after the others.
+    let last = last_of(&up);
+    for ((a, b), sides) in seams_of(&up) {
+        let held = stitch(
+            &sides,
+            (w[a], w[b]),
+            (rs[a], rs[b]),
+            s.crust_holds,
+            (&|x| reach(x, last[a]), &|x| reach(x, last[b])),
+        );
+        if held.pulled {
+            let (what, needs) = if held.torn {
+                let whole = stitch(
+                    &sides,
+                    (w[a], w[b]),
+                    (rs[a], rs[b]),
+                    i64::from(i32::MAX),
+                    (&|x| reach(x, last[a]), &|x| reach(x, last[b])),
+                );
+                (SUTURE_TORN, whole.pull.0)
+            } else {
+                (SUTURE_HINGE, held.pull.0)
+            };
+            pulls.push(pull_of(what, &sides, &held, needs, (rs[a], rs[b])));
+            w[a] = add(w[a], held.torque.map(|v| v * 1000 / rs[a].max(1)));
+            w[b] = sub(w[b], held.torque.map(|v| v * 1000 / rs[b].max(1)));
+        }
     }
     // The crust that still joins two plates a rift has cut holds them
     // there: it lets through its weakness' share of their parting at
@@ -573,42 +794,20 @@ pub(super) fn drive_from(
         least[r] = least[r].min(p as u8);
     }
     let group: [u8; MAXP] = std::array::from_fn(|p| least[root(&up, p as u8) as usize]);
-    let mut pv = vec![[0_i64; 3]; MAXP];
-    let mut pr = [0_i64; MAXP];
-    if let Some(prev) = prev {
-        for p in 0..MAXP {
-            let r = root(&up, p as u8) as usize;
-            pv[r] = add(pv[r], prev[p].map(|v| v * resist[p] / 1000));
-            pr[r] += resist[p];
-        }
-    }
     let omega = (0..MAXP)
         .map(|p| {
             if cells[p] == 0 {
                 return [0; 3];
             }
             let r = root(&up, p as u8) as usize;
-            let u = norm(w[r]);
-            let mut x = if u > 0 {
-                w[r].map(|v| v * dragged(u, v0) / u)
-            } else {
-                w[r]
-            };
-            if prev.is_some() && pr[r] > 0 {
-                let q = pv[r].map(|v| v * 1000 / pr[r]);
-                x = [0, 1, 2].map(|k| (q[k] * INERTIA + x[k] * (1000 - INERTIA)) / 1000);
-            }
-            let speed = norm(x);
-            if speed > top {
-                x = x.map(|v| v * top / speed);
-            }
-            x
+            reach(w[r], last[r])
         })
         .collect();
     Drive {
         omega,
         group,
         locked,
+        pulls,
     }
 }
 
@@ -944,6 +1143,7 @@ pub(super) fn next(world: &mut World) {
         *omega = next.omega;
         *group = next.group;
         world.locked = next.locked;
+        world.sutures_pulled.extend(next.pulls);
         // A rift's ocean is open once its two shores touch nowhere.
         for (k, r) in rifts.iter_mut().enumerate() {
             if r.cut_my != NEVER && r.parted_my == NEVER && !world.renamed.contains(&k) {
@@ -994,18 +1194,17 @@ mod tests {
     use super::*;
 
     /// Two plates, each half the sphere, all ocean floor; the forces
-    /// turn the second about the north pole, which parts it from the
+    /// turn the second about `pole` (the north pole parts it from the
     /// first around `(0, 1, 0)` and presses it on the first on the far
-    /// side. A suture of `cells` cells of their boundary there, each
-    /// holding `holds`: do they turn as one?
-    fn joined(cells: usize, holds: i64, turn: i64, far_side: bool) -> (bool, Vec<(u8, u8, bool)>) {
+    /// side). A suture of `cells` cells of their boundary around `place`,
+    /// each holding `holds`: the turns they are given.
+    fn driven(cells: usize, holds: i64, (pole, turn): (V3, i64), place: V3) -> Drive {
         let sphere = Sphere::new();
         let s = Settings::default();
         let plate: Vec<u8> = (0..CELLS)
             .map(|c| u8::from(sphere.centre[c][0] < 0))
             .collect();
         let rock = vec![Rock::plain(OCEAN, OCEAN_THICK); CELLS];
-        let place = [0, if far_side { -ONE } else { ONE }, 0];
         let mut edge: Vec<usize> = (0..CELLS)
             .filter(|&c| {
                 plate[c] == 0 && sphere.links[c].iter().any(|&(n, _)| plate[n as usize] == 1)
@@ -1021,8 +1220,8 @@ mod tests {
             count[p as usize] += 1;
         }
         let mut torque = vec![[0_i64; 3]; MAXP];
-        torque[1] = [0, 0, turn * count[1]];
-        let d = drive_from(
+        torque[1] = scale(pole, turn * count[1]);
+        drive_from(
             &sphere,
             &s,
             &plate,
@@ -1038,8 +1237,49 @@ mod tests {
             None,
             &vec![[false; MAXP]; MAXP],
             (torque, count, [0; MAXP]),
-        );
+        )
+    }
+
+    /// The same, about the north pole: do they turn as one?
+    fn joined(cells: usize, holds: i64, turn: i64, far_side: bool) -> (bool, Vec<(u8, u8, bool)>) {
+        let place = [0, if far_side { -ONE } else { ONE }, 0];
+        let d = driven(cells, holds, ([0, 0, ONE], turn), place);
         (d.group[0] == d.group[1], d.locked)
+    }
+
+    #[test]
+    fn a_suture_holds_the_end_of_a_front_that_would_open_like_scissors() {
+        // The second plate turns about the middle of the suture: the
+        // front closes on one side of it and opens as fast on the
+        // other, and its mean neither closes nor opens.
+        let middle = [0, ONE, 0];
+        let opens = |d: &Drive, z: i64| {
+            let x = normalize([0, ONE, z]);
+            dot(sub(cross(d.omega[0], x), cross(d.omega[1], x)), [ONE, 0, 0])
+        };
+        // With no suture the end opens.
+        let free = driven(0, 1_000_000, (middle, 2_000), middle);
+        let far = ONE / 4;
+        assert!(opens(&free, far).abs() > 200, "{}", opens(&free, far));
+        let side = if opens(&free, far) > 0 { far } else { -far };
+        // Held by its suture, it does not: the two cannot close about
+        // the end that holds either, and are one plate.
+        let held = driven(40, 1_000_000, (middle, 2_000), middle);
+        assert_eq!(held.group[0], held.group[1]);
+        assert_eq!(held.pulls.len(), 1);
+        assert_eq!(held.pulls[0].what, SUTURE_ONE);
+        assert!(held.pulls[0].needs < 1000);
+        // A suture too weak for the pull tears, and still holds back
+        // what it can: the end opens, slower than with none.
+        let torn = driven(40, 20_000, (middle, 2_000), middle);
+        assert_ne!(torn.group[0], torn.group[1]);
+        assert_eq!(torn.pulls[0].what, SUTURE_TORN);
+        assert!(torn.pulls[0].needs > 1000, "{}", torn.pulls[0].needs);
+        assert!(opens(&torn, side) > 0);
+        assert!(opens(&torn, side) < opens(&free, side));
+        // It pulls and never pushes: the end that closes closes no
+        // slower for it.
+        assert!(opens(&torn, -side) <= opens(&free, -side));
     }
 
     #[test]

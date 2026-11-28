@@ -1488,6 +1488,89 @@ fn real(world: &Planet, settings: &Settings) -> Vec<(&'static str, Vec<i64>)> {
         "sediment made, thousandths of a km3 a year (the Earth: some 2,000 over 540 My, 5,000 to 7,000 today)",
         vec![worn / (years * 1_000_000)],
     ));
+    // Version 20: where the wear takes, by the ground's height above
+    // its base level.
+    let bands = history::WEAR_BANDS.len() + 1;
+    let steps = (h.budget.len() as i64 - 1).max(1);
+    let band = |k: usize| -> (i64, i64) {
+        h.budget.iter().fold((0, 0), |sum, b| {
+            (sum.0 + b.bands[k].0, sum.1 + b.bands[k].1)
+        })
+    };
+    rows.push((
+        "dry crust by its height above its base level (under 500 m, 500-1,000, 1,000-2,000, 2,000-4,000, higher), k km2, mean of the steps",
+        (0..bands).map(|k| band(k).0 / steps / 1000).collect(),
+    ));
+    rows.push((
+        "rock the wear takes there, m a My (the Earth, whole catchments: shields 1 to 10, old ranges 5 to 30, the Alps 400, the Bolivian Andes 400 to 500, the whole Himalaya 1,000 to 1,300, Tibet's top 10 to 20)",
+        (0..bands)
+            .map(|k| band(k).1 / (band(k).0.max(1) * world.settings.step_my))
+            .collect(),
+    ));
+    rows.push((
+        "share of the sediment made there, per mille",
+        (0..bands).map(|k| band(k).1 * 1000 / worn.max(1)).collect(),
+    ));
+    // Version 20: do continents that "touch no more" meet again?
+    let big = |c: &history::Collision| c.km2.0.min(c.km2.1) >= CRUMB_KM2;
+    let mut again = [0_i64; 3];
+    let mut meetings: Vec<(u8, u8)> = Vec::new();
+    for (k, c) in h.collisions.iter().enumerate() {
+        if big(c) {
+            meetings.push((c.a.min(c.b), c.a.max(c.b)));
+        }
+        if !big(c) || c.end != history::ENDED_APART {
+            continue;
+        }
+        let next = h.collisions[k + 1..]
+            .iter()
+            .filter(|n| (n.a.min(n.b), n.a.max(n.b)) == (c.a.min(c.b), c.a.max(c.b)))
+            .map(|n| i64::from(c.ended_my) - i64::from(n.from_my))
+            .min();
+        again[match next {
+            Some(my) if my <= 10 => 0,
+            Some(_) => 1,
+            None => 2,
+        }] += 1;
+    }
+    meetings.sort_unstable();
+    meetings.dedup();
+    rows.push((
+        "collisions of two continents that ended because they touch no more, hundredths: the same two plates collide again within 10 My; later; never. Pairs of plates with over 1 M km2 of continent each that collided at all, hundredths",
+        vec![again[0] * 100, again[1] * 100, again[2] * 100, meetings.len() as i64 * 100],
+    ));
+    // Version 20: the sutures under a pull, step by step.
+    let pulled = |what: u8| h.sutures_pulled.iter().filter(move |p| p.what == what);
+    rows.push((
+        "sutures the forces pulled on, summed over the steps: held and made their two plates one; held where pulled while the front closed elsewhere; tore",
+        [history::SUTURE_ONE, history::SUTURE_HINGE, history::SUTURE_TORN]
+            .map(|what| pulled(what).count() as i64)
+            .to_vec(),
+    ));
+    let middle = |of: &dyn Fn(&history::Pull) -> i64| {
+        let mut all: Vec<i64> = pulled(history::SUTURE_TORN).map(of).collect();
+        all.sort_unstable();
+        all.get(all.len() / 2).copied().unwrap_or(0)
+    };
+    rows.push((
+        "of those that tore, each planet's median: the tension to hold it, per mille of what it holds; its cells; what a cell of it holds, per mille of the strongest crust; the smaller plate's drag, cells of floor; how fast its fastest cell would open, mm a year",
+        vec![
+            middle(&|p| p.needs),
+            middle(&|p| i64::from(p.cells)),
+            middle(&|p| p.holds),
+            middle(&|p| p.shared),
+            middle(&|p| p.opens / 1000),
+        ],
+    ));
+    rows.push((
+        "of those that tore: with a smaller plate's drag under 500 cells of floor, 500 to 2,000, more; that would have held with crust ten times as strong",
+        vec![
+            pulled(history::SUTURE_TORN).filter(|p| p.shared < 500).count() as i64,
+            pulled(history::SUTURE_TORN).filter(|p| (500..2_000).contains(&p.shared)).count() as i64,
+            pulled(history::SUTURE_TORN).filter(|p| p.shared >= 2_000).count() as i64,
+            pulled(history::SUTURE_TORN).filter(|p| p.needs < 10_000).count() as i64,
+        ],
+    ));
     // Version 19: the two ways a continent shortens.
     rows.push((
         "continental crust shortened in the history, k km2: run under at a collision or a docking; folded at a continent's edge above a trench",

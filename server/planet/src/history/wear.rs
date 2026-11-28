@@ -18,59 +18,86 @@ use super::*;
 pub(super) const THICK_SPREAD: i64 = 1000;
 pub(super) const SPREAD_PARTS: i64 = 8;
 pub(super) const SPREAD_MOST: i64 = 1000;
-/// Wear (version 18: one law, and it takes crust). Running water cuts
-/// as the water it gathers times the slope it runs down (the stream
-/// power law of river incision; Howard 1994; Whipple and Tucker 1999).
-/// At the grid's scale: ground `x` m above its base level, standing `r`
-/// m above the lowest ground or water beside it (its relief), loses
-/// `x · r / WEAR_M_MY` m of rock from its top a million years. One
-/// number, read off the denudation measured on the Earth: a steep
-/// range's front (5,000 m, 4,000 m of relief) loses some 3,000 m a My
-/// (the Himalaya: 1 to 5 mm a year); an old range (800 m, 500 m) 70 (40
-/// to 100); a shield (500 m, 50 to 100 m) 4 to 8 (2 to 10); and the
-/// rate for each m of relief, `x / WEAR_M_MY`, is the 0.2 to 0.3 m a My
-/// measured in mountains of middling height (Ahnert 1970; Pinet and
-/// Souriau 1988; Montgomery and Brandon 2002). So high, steep ground
-/// wears very fast, a plateau's flat top slowly, a plain hardly:
-/// nothing sets a ceiling on a range but this and the flow of its root.
+/// Wear (version 18: one law, and it takes crust; version 20: the law
+/// is read on what a cell is). A cell is 92 km wide: its height is the
+/// mean of a whole landscape, and what the Earth gives at that scale is
+/// the denudation of whole catchments (cosmogenic ¹⁰Be in river sand,
+/// the rivers' loads), not the cutting of one gorge. Those rates follow
+/// the slope of the ground and not its height (Portenga and Bierman
+/// 2011: of all they tried, a basin's mean slope explains most; the
+/// top of Tibet, 5,000 m up and flat, loses 10 to 20 m a My), gently
+/// on gentle ground and far more than in proportion on steep ground
+/// (Ahnert 1970; Montgomery and Brandon 2002). So ground standing `r`
+/// m above the lowest ground or water beside it (its relief, the only
+/// slope a cell has) loses `r · (r + WEAR_GENTLE_M) / WEAR_M_MY` m of
+/// rock from its top a million years. Two numbers, read off whole
+/// regions, each with the relief its cells would have:
+///
+/// | the Earth | relief, m | measured, m a My | the law |
+/// |---|---|---|---|
+/// | a shield | 50 | 1 to 10 | 2 |
+/// | the top of Tibet | 200 | 10 to 20 | 14 |
+/// | the Appalachians | 300 | 5 to 30 | 26 |
+/// | the Lesser Himalaya | 1,200 | 100 to 500 | 270 |
+/// | the Alps | 1,500 | 410 (median of 375 catchments) | 406 |
+/// | the Bolivian Andes, east | 2,000 | 400 to 500 | 695 |
+/// | the High Himalaya | 3,000 | 1,000 to 2,000 | 1,505 |
+///
+/// (the whole Himalaya, the mean of its two cells: 890 against 1,000
+/// to 1,300 measured). Until version 20 the law was `x · r / 6,000`,
+/// `x` the height above the base level, read off a gorge of the
+/// Himalaya's front (3,000 m a My): on the ranges above it gave much
+/// the same, but high flat ground wore by its height (Tibet's top 160
+/// m a My, ten times what is measured) and no plateau lasted. What the
+/// law leaves out, because the model does not have it yet: the rain.
+/// At the same relief the measured rates spread tenfold with the
+/// climate (the dry western Andes 1 to 10 m a My, the wet eastern
+/// Himalaya's bend 2,000 to 5,000), and ice cuts in its own way. The
+/// two numbers are the middle of ranges under every climate, and wear
+/// is as if it rained the same everywhere.
+///
 /// The rock taken is crust taken ([`Rock::wear`]): the crust floats
 /// back up by all but [`ISOSTASY_M`] of it, so a range has lost several
 /// times its height in rock before it is a plain, and all of that rock
-/// is sediment ([`settle`]). The base level is the sea, and inland a
-/// river's own slope up from it ([`GRADE_M`] a cell: a river at grade
-/// carries, it does not cut); until version 18 it was "300 m above the
-/// sea" everywhere, and wear took height with no crust. A cell is not
-/// cut below the ground beside it in one step: the rate is worked out
-/// on the relief left ([`worn`]).
+/// is sediment ([`settle`]). Nothing wears below its base level: the
+/// sea, and inland a river's own slope up from it ([`GRADE_M`] a cell:
+/// a river at grade carries, it does not cut). A cell is not cut below
+/// the ground beside it in one step: the rate is worked out on the
+/// relief left ([`worn`]).
 ///
 /// Slopes level by [`LEVELLING`] ‰ of a difference of height a step:
 /// rock slides and washes to the lower cell beside it (crust, like the
 /// rest).
-pub(super) const WEAR_M_MY: i64 = 6_000;
+pub(super) const WEAR_M_MY: i64 = 6_500;
+pub(super) const WEAR_GENTLE_M: i64 = 260;
 pub(super) const LEVELLING: i64 = 30;
 
-/// How far `my` million years of wear lower ground `x` m above its base
-/// level with `r` m of relief, m: the law above and the crust floating
-/// back, `dr/dt = −ISOSTASY · x · r / WEAR`, worked out on the relief
-/// at the end of the step.
+/// The rock `my` million years of wear take off the top of ground `x`
+/// m above its base level with `r` m of relief, m: the law above and
+/// the crust floating back (the ground comes down by [`ISOSTASY_M`] of
+/// the rock taken: `dr/dt = −ISOSTASY · r · (r + GENTLE) / WEAR`),
+/// worked out on the relief at the end of the step; never to below the
+/// base level.
 pub(super) fn worn(x: i64, r: i64, my: i64) -> i64 {
     if x <= 0 || r <= 0 {
         return 0;
     }
-    let (k, a) = (1000 * WEAR_M_MY, x * my * ISOSTASY_M);
-    r.min(x) * a / (k + a)
+    let (k, a) = (1000 * WEAR_M_MY, (r + WEAR_GENTLE_M) * my);
+    (r * a * 1000 / (k + a * ISOSTASY_M)).min(x * 1000 / ISOSTASY_M)
 }
 
 /// What is left of a range `x` m above its base level after `my`
 /// million years of wear with nothing building it, its relief being its
-/// height (`dx/dt = −ISOSTASY · x² / WEAR`, exactly).
+/// height: [`worn`], five million years at a time.
 pub(super) fn worn_to(x: i64, my: i64) -> i64 {
-    let k = 1000 * WEAR_M_MY;
-    if x <= 0 {
-        x
-    } else {
-        x * k / (k + x * my * ISOSTASY_M)
+    let mut left = x;
+    let mut past = 0;
+    while past < my && left > 0 {
+        let step = (my - past).min(5);
+        left -= worn(left, left, step) * ISOSTASY_M / 1000;
+        past += step;
     }
+    left
 }
 
 /// A river carries its load on only down a slope: a cell keeps what
@@ -98,7 +125,7 @@ pub(super) fn weather(
     base: &[(i64, i64)],
     grain: &[i16],
     step_my: i64,
-) -> (Vec<i64>, i64) {
+) -> (Vec<i64>, i64, [(i64, i64); WEAR_BANDS.len() + 1]) {
     for c in &mut land.cells {
         let r = &mut c.rock;
         if r.warm > 0 {
@@ -129,6 +156,7 @@ pub(super) fn weather(
     // sea (version 11).
     let mut shed = vec![0_i64; land.cells.len()];
     let mut crust = 0;
+    let mut bands = [(0, 0); WEAR_BANDS.len() + 1];
     for (i, c) in land.cells.iter_mut().enumerate() {
         let km2 = i64::from(c.area).max(1);
         c.rock.thicken(flow[i] / km2, BY_LEVEL);
@@ -138,14 +166,19 @@ pub(super) fn weather(
         let r = &mut c.rock;
         let stands = stands(r.high(), r.thick, r.margins) + i64::from(grain[r.home as usize]);
         let (base, low) = base[c.cell as usize];
-        let lower = worn(stands - base, stands - low, step_my);
-        if lower > 0 {
-            let (loose, hard) = r.wear(lower * 1000 / ISOSTASY_M);
+        let taken = worn(stands - base, stands - low, step_my);
+        if taken > 0 {
+            let (loose, hard) = r.wear(taken);
             shed[i] = (loose + hard) * km2;
             crust += hard * km2;
         }
+        if stands > base {
+            let band = WEAR_BANDS.iter().filter(|&&m| stands - base >= m).count();
+            bands[band].0 += km2;
+            bands[band].1 += shed[i];
+        }
     }
-    (shed, crust)
+    (shed, crust, bands)
 }
 
 /// The sea's level, m above the datum: the level at which the planet's
@@ -509,7 +542,7 @@ pub(super) fn sea_and_weather(world: &mut World) {
                 (world.sea + up, low)
             })
             .collect();
-        let (shed, crust) = weather(
+        let (shed, crust, bands) = weather(
             world.sphere,
             &mut world.land,
             &base,
@@ -520,6 +553,7 @@ pub(super) fn sea_and_weather(world: &mut World) {
         bed = beds(&world.rock, &world.grain, &world.rough, now_my);
         settle(world, &shed, &mut bed);
         world.step.budget.crust = crust;
+        world.step.budget.bands = bands;
     }
     paint(&world.land, &world.top, &mut world.plate, &mut world.rock);
     sync(&mut world.bits, &world.plate, &world.rock, &world.disp);
@@ -530,21 +564,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn high_steep_ground_wears_fast_a_plateau_slowly_and_none_below_its_neighbour() {
-        // A range's front against a plain as high above its base level.
-        assert!(worn(4_000, 3_000, 5) > 20 * worn(500, 100, 5));
-        // A plateau's flat top hardly wears, its edge does.
-        assert!(worn(5_000, 100, 5) * 10 < worn(5_000, 4_000, 5));
+    fn steep_ground_wears_fast_a_plateau_slowly_and_none_below_its_neighbour() {
+        // The rock taken a My, m, on a step short enough to read the
+        // rate: what whole regions of the Earth lose, each within what
+        // is measured there.
+        let rate = |r: i64| worn(10_000, r, 1);
+        for (relief, least, most) in [
+            (50, 1, 10),
+            (200, 10, 20),
+            (300, 5, 30),
+            (1_200, 100, 500),
+            (1_500, 300, 620),
+            (3_000, 1_000, 2_000),
+        ] {
+            assert!((least..=most).contains(&rate(relief)), "{relief}");
+        }
+        // Height alone wears nothing: a plateau's flat top loses what a
+        // plain as flat does, its edge a hundred times more.
+        assert_eq!(worn(5_000, 200, 5), worn(600, 200, 5));
+        assert!(worn(5_000, 200, 5) * 100 < worn(5_000, 4_000, 5));
         // Never below the ground beside it, nor below its base level,
         // however long the step.
-        assert!(worn(8_000, 3_000, 1_000) <= 3_000);
-        assert!(worn(1_000, 3_000, 1_000) <= 1_000);
+        let lowers = |x: i64, r: i64| worn(x, r, 1_000) * ISOSTASY_M / 1000;
+        assert!(lowers(8_000, 3_000) <= 3_000);
+        assert!(lowers(1_000, 3_000) <= 1_000);
         assert_eq!(worn(-10, 500, 5), 0);
         assert_eq!(worn(500, -10, 5), 0);
         // A range left alone: half its height in some 10 My at 4,000 m,
         // and still a few hundred metres after 300 My.
         assert!((1_500..2_500).contains(&worn_to(4_000, 10)));
         assert!((50..400).contains(&worn_to(4_000, 300)));
+        assert_eq!(worn_to(4_000, 0), 4_000);
     }
 
     #[test]

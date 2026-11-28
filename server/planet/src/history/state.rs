@@ -119,6 +119,8 @@ pub(crate) struct World<'a> {
     pub(super) continental_km2: Vec<i64>,
     pub(super) shortened_km2: Vec<i64>,
     pub(super) folded_km2: Vec<i64>,
+    /// The sutures the forces pulled on, each at each step it was.
+    pub(super) sutures_pulled: Vec<Pull>,
     pub(super) made_km2: Vec<i64>,
     /// The journal: the events since the last step was written, the
     /// journal of each step, and each plate's group when the last step

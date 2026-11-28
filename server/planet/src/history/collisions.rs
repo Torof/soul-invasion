@@ -226,6 +226,14 @@ pub(super) fn meet(world: &mut World) {
         land.kill(i);
     }
 }
+/// Whether a collision goes on: its two continents touch along `sides`
+/// sides of cells, and the one that closes fastest closes at `fastest`
+/// µm a year (negative: it parts). It is over once they touch no more,
+/// or part all along their front as fast as a boundary that opens.
+pub(super) fn lasts(sides: i64, fastest: i64) -> bool {
+    sides > 0 && fastest > -FORCE_LEAST_UM
+}
+
 /// Step 19. Collisions begin, last and end; the piles at their fronts,
 /// whose weight pushes back on the plates at the next step, and their
 /// sutures, which hold the two plates together against a pull
@@ -250,12 +258,15 @@ pub(super) fn progress(world: &mut World) {
     // between parted plates, and lasts while their continents touch;
     // how long their contact is, how fast it still closes, where it is,
     // which way it squeezes, and how thick its pile has grown.
-    let mut sum = vec![[0_i64; MAXP]; MAXP];
     let mut cnt = vec![[0_i64; MAXP]; MAXP];
     let mut hit = vec![[false; MAXP]; MAXP];
     let mut mid = vec![[[0_i64; 3]; MAXP]; MAXP];
     let mut way = vec![[[0_i64; 3]; MAXP]; MAXP];
     let mut most = vec![[0_u16; MAXP]; MAXP];
+    // (Version 20, a front read side by side: what closes along it, and
+    // how fast its side that closes fastest does.)
+    let mut closes = vec![[0_i64; MAXP]; MAXP];
+    let mut fastest = vec![[i64::MIN; MAXP]; MAXP];
     for &(_, p, o, _, _) in &seen.front {
         hit[p.min(o) as usize][p.max(o) as usize] = true;
     }
@@ -297,7 +308,8 @@ pub(super) fn progress(world: &mut World) {
             let normal = normalize(tangent(x, sub(sphere.centre[m], x)));
             let rel = sub(cross(omega[pc], x), cross(omega[pm], x));
             let thick = crest(c, (pc, pm)).max(crest(m, (pc, pm)));
-            sum[pc][pm] += dot(rel, normal);
+            closes[pc][pm] += dot(rel, normal).max(0);
+            fastest[pc][pm] = fastest[pc][pm].max(dot(rel, normal));
             cnt[pc][pm] += 1;
             mid[pc][pm] = add(mid[pc][pm], x);
             way[pc][pm] = add(way[pc][pm], normal);
@@ -324,14 +336,18 @@ pub(super) fn progress(world: &mut World) {
     for a in 0..MAXP {
         for b in a + 1..MAXP {
             // A collision ends where the continents touch no more, or
-            // part as fast as any boundary that opens.
+            // part as fast as any boundary that opens: all along their
+            // front (version 20; until then on the mean along it, so a
+            // front that closed at one end and opened faster at the
+            // other ended its collision, and another began at the end
+            // that closed: most collisions lasted one step).
             let on = if contact[a][b] == 0 {
                 hit[a][b] && parted[a][b] && cnt[a][b] > 0
             } else {
-                cnt[a][b] > 0 && sum[a][b] > -FORCE_LEAST_UM * cnt[a][b]
+                lasts(cnt[a][b], fastest[a][b])
             };
             if on {
-                let mean = sum[a][b] / cnt[a][b];
+                let mean = closes[a][b] / cnt[a][b];
                 let at = normalize(mid[a][b]);
                 if contact[a][b] == 0 {
                     contact[a][b] = t + 1;
@@ -409,6 +425,18 @@ pub(super) fn progress(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_collision_lasts_while_one_side_of_its_front_still_closes() {
+        // A front that opens at one end goes on while its other end
+        // closes, however fast the first opens.
+        assert!(lasts(12, 1_000));
+        assert!(lasts(12, 0));
+        // Parting all along it as fast as a boundary that opens, or
+        // touching no more, it is over.
+        assert!(!lasts(12, -FORCE_LEAST_UM));
+        assert!(!lasts(0, 30_000));
+    }
 
     #[test]
     fn piled_crust_fills_the_thinnest_crust_first_and_keeps_its_volume() {

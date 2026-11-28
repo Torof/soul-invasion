@@ -82,7 +82,16 @@ pub struct Budget {
     /// Sediment of the floor that became a shelf: the floor it buried up
     /// to the sea's level is continent from then on.
     pub to_shelf: i64,
+    /// Version 20. Where the wear takes: the dry crust that stands
+    /// under 500 m above its base level, 500 to 1,000, 1,000 to 2,000,
+    /// 2,000 to 4,000 and higher; each band's area, km², and what it
+    /// shed in the step (as `worn`).
+    pub bands: [(i64, i64); WEAR_BANDS.len() + 1],
 }
+
+/// The heights that part the bands of [`Budget::bands`], m above the
+/// base level.
+pub const WEAR_BANDS: [i64; 4] = [500, 1_000, 2_000, 4_000];
 
 /// What happened, in the journal of a step ([`History::journal`]): the
 /// plates born and ended with the rule that made or ended them, the
@@ -466,6 +475,12 @@ pub struct History {
     /// above a trench since the step before, km² (a margin's shortening,
     /// `trenches::margins_fold`; version 19).
     pub folded_km2: Vec<i64>,
+    /// The sutures the forces pulled on (version 20), each at each step
+    /// it was: those that held and made their two plates one
+    /// ([`SUTURE_ONE`]), those that held where they were pulled while
+    /// their front went on closing elsewhere ([`SUTURE_HINGE`]), those
+    /// that tore ([`SUTURE_TORN`]).
+    pub sutures_pulled: Vec<Pull>,
     /// Per step, island-arc crust made since the step before, km².
     pub made_km2: Vec<i64>,
     /// The rifts, in order of their beginning.
@@ -752,6 +767,7 @@ pub(crate) fn finish(world: World) -> History {
         continental_km2,
         shortened_km2,
         folded_km2,
+        sutures_pulled,
         made_km2,
         rifts,
         welds,
@@ -805,6 +821,7 @@ pub(crate) fn finish(world: World) -> History {
         continental_km2,
         shortened_km2,
         folded_km2,
+        sutures_pulled,
         made_km2,
         rifts,
         rifts_at: out_rifts,
