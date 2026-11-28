@@ -61,6 +61,7 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
+mod detail;
 mod hash;
 pub mod history;
 mod math;
@@ -72,7 +73,9 @@ mod sphere;
 mod today;
 mod zoom;
 
-pub use self::{math::*, mosaic::*, noise::*, planet::*, site::*, sphere::*, today::*, zoom::*};
+pub use self::{
+    detail::*, math::*, mosaic::*, noise::*, planet::*, site::*, sphere::*, today::*, zoom::*,
+};
 use hash::hash;
 pub use history::{History, Settings};
 

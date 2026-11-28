@@ -6,7 +6,7 @@ use super::*;
 
 /// The planet of a seed, made once for all the tests that read it (a
 /// planet takes seconds, and thirteen tests read seven of them).
-fn made(seed: u64) -> &'static Planet {
+pub(crate) fn made(seed: u64) -> &'static Planet {
     static MADE: [std::sync::OnceLock<Planet>; 32] = [const { std::sync::OnceLock::new() }; 32];
     MADE[seed as usize].get_or_init(|| Planet::new(seed))
 }
