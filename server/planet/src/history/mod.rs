@@ -138,6 +138,19 @@
 //!    save where no ridge is near), and carries its segment's name: two
 //!    segments' floors meet at a fracture zone. Faults no ridge carries
 //!    are still read from the plates' motion.
+//!    **Lines are torn, not traced** (version 25, the lead's 29
+//!    November: « il faut le régler au début »). Until then the lines
+//!    took their shape from the grid's outline of the plates, which the
+//!    bookkeeping makes (spare bits filling holes, parts given away by
+//!    size, blocks docking along their own outline): a trench born on
+//!    the grid's staircase, run on round a plate's corner into a ring,
+//!    laid again on an outline that moved; a ridge cut at every tooth
+//!    into a maze of short segments. Now a tear runs straight through
+//!    the floor that gave way, as a crack does, bending only where its
+//!    line strays more than a cell (`bounds::trench::taut`); a line runs
+//!    on only ahead of its tip; a hinge the bookkeeping left with no
+//!    edge is lost, not moved. The detail stage draws a ridge by its
+//!    crests near a trench too (it drew the cells' vote there).
 //! 6. **The break-up only opens.** Plates whose continents touch and have
 //!    not parted move as one while the forces press them together: a
 //!    boundary inside a continent exists only once it opens.

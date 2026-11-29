@@ -226,7 +226,9 @@ pub struct TrenchLog {
     /// plates beyond it gave way (version 24: until then a trench ran on
     /// along its edge at no cost, with no force looked at).
     pub ran_on: u32,
-    /// Hinges set again on an edge the plates' bookkeeping had moved.
+    /// Hinges set again on an edge the plates' bookkeeping had moved
+    /// (until version 25: a hinge is not moved by the bookkeeping any
+    /// more, it is lost, so this stays 0).
     pub jumped: u32,
     /// Hinges lost: their plates parted.
     pub parted: u32,
@@ -402,6 +404,130 @@ pub(in crate::history) fn chain(at: &[V3]) -> Vec<usize> {
     out
 }
 
+/// How far the floor that gave way, or opened, lies on either side of
+/// the grid's sides that it gave way at, km (version 25): the cells on
+/// both sides of a side, a cell from its middle.
+pub(in crate::history) const TEAR_ROOM_KM: i64 = CELL_KM;
+
+/// The line a tear takes (version 25, the lead's 29 November: « il faut
+/// le régler au début »). Until then a line was laid on the grid's sides
+/// where it was born and where it lengthened, and copied the plates'
+/// outline cell by cell: a coast's bays, a plate's tongues, a corner it
+/// turned around. A tear through a plate is a crack: it costs work by
+/// its length, and runs straight through rock that holds the same,
+/// turning only where the floor that gave way turns. So the line is the
+/// shortest that stays within the floor that gave way ([`TEAR_ROOM_KM`]
+/// of the sides, `line` in order along it): straight pieces of great
+/// circle, bent only where that floor bends. Each point of `line` is
+/// brought onto its piece; with it, the line's own normal there (the
+/// pole of its piece, on the side of the one in `normals`). `anchor`: a
+/// tip the line runs on from, which stays where it is (not among the
+/// points returned).
+pub(in crate::history) fn taut(
+    line: &[V3],
+    normals: &[V3],
+    anchor: Option<V3>,
+    room_km: i64,
+) -> Vec<(V3, V3)> {
+    let mut pts: Vec<V3> = anchor.into_iter().collect();
+    let skip = pts.len();
+    pts.extend_from_slice(line);
+    let n = pts.len();
+    if n < 2 {
+        return line.iter().copied().zip(normals.iter().copied()).collect();
+    }
+    // How far a point lies from the great circle through two others, km.
+    let off = |a: V3, b: V3, p: V3| {
+        let pole = normalize(cross(a, b));
+        if pole == [0; 3] {
+            km_between(a, p)
+        } else {
+            dot(p, pole).abs() * RADIUS_KM / ONE
+        }
+    };
+    // The knots: from each, the farthest point a straight piece reaches
+    // with every point between within the room.
+    let mut piece = vec![0_usize; n];
+    let mut knots = vec![0_usize];
+    let mut i = 0;
+    while i + 1 < n {
+        let mut j = i + 1;
+        for k in i + 2..n {
+            if (i + 1..k).all(|m| off(pts[i], pts[k], pts[m]) <= room_km) {
+                j = k;
+            } else {
+                break;
+            }
+        }
+        for p in &mut piece[i + 1..=j] {
+            *p = knots.len() - 1;
+        }
+        knots.push(j);
+        i = j;
+    }
+    (skip..n)
+        .map(|k| {
+            let (a, b) = (pts[knots[piece[k]]], pts[knots[piece[k] + 1]]);
+            let pole = normalize(cross(a, b));
+            let given = normals[k - skip];
+            if pole == [0; 3] {
+                return (pts[k], given);
+            }
+            let at = normalize(sub(pts[k], scale(pole, dot(pts[k], pole))));
+            let normal = normalize(tangent(at, pole));
+            let normal = if dot(normal, given) < 0 {
+                normal.map(|v| -v)
+            } else {
+                normal
+            };
+            (at, normal)
+        })
+        .collect()
+}
+
+/// Whether a point lies ahead of a line's tip (version 25): a tear runs
+/// on ahead of its tip, within 45° of the way its line runs out there
+/// (`out`), never back along its own line, beside it, nor round the
+/// corner of a plate. With no way known (a lone point), anywhere.
+pub(in crate::history) fn ahead(tip: V3, out: Option<V3>, x: V3) -> bool {
+    out.is_none_or(|o| {
+        let to = sub(x, tip);
+        let along = dot(to, o);
+        along > 0 && along >= norm(sub(to, scale(o, along)))
+    })
+}
+
+/// Lays hinges along the tear they were born of ([`taut`]): in their
+/// order along the line, run by run where the line breaks
+/// ([`BREAK_KM`]); a run that starts beside `anchor` (a tip the trench
+/// runs on from) runs on from it.
+fn lay_taut(new: &mut [Hinge], anchor: Option<V3>) {
+    let at: Vec<V3> = new.iter().map(|h| h.pos).collect();
+    let mut order = chain(&at);
+    if let Some(a) = anchor
+        && order.len() > 1
+        && km_between(at[order[0]], a) > km_between(at[order[order.len() - 1]], a)
+    {
+        order.reverse();
+    }
+    let mut runs: Vec<Vec<usize>> = vec![Vec::new()];
+    for (i, &k) in order.iter().enumerate() {
+        if i > 0 && km_between(at[order[i - 1]], at[k]) > BREAK_KM {
+            runs.push(Vec::new());
+        }
+        runs.last_mut().expect("a run").push(k);
+    }
+    for (r, run) in runs.iter().enumerate() {
+        let line: Vec<V3> = run.iter().map(|&k| new[k].pos).collect();
+        let normals: Vec<V3> = run.iter().map(|&k| new[k].normal).collect();
+        let from = anchor.filter(|&a| r == 0 && km_between(a, line[0]) <= BREAK_KM);
+        for (&k, (pos, normal)) in run.iter().zip(taut(&line, &normals, from, TEAR_ROOM_KM)) {
+            new[k].pos = pos;
+            new[k].normal = normal;
+        }
+    }
+}
+
 /// Whether a compressive front `length` km long, forced to close by
 /// `forced` km, gives way, with `free` of its two ends held by no trench
 /// of its two plates (version 24). To sink, its floor must be forced
@@ -560,13 +686,14 @@ impl Trenches {
         let edge = facing(sphere, plate, |_, _| false);
         let trench = self.begin(now_my, Birth::Margin);
         self.log.born_margin += 1;
+        let mut new = Vec::new();
         for &c in torn {
             for n in sides(sphere, c) {
                 if rock[n].class == OCEAN || plate[n] == plate[c] {
                     continue;
                 }
                 let (at, normal, m) = side_line(sphere, plate, &edge, c, n);
-                self.hinges.push(Hinge {
+                new.push(Hinge {
                     trench,
                     over: plate[n],
                     under: plate[c],
@@ -580,6 +707,10 @@ impl Trenches {
                 });
             }
         }
+        // (Its line is the tear through the floor at the foot of the
+        // margin, not the coast cell by cell: version 25.)
+        lay_taut(&mut new, None);
+        self.hinges.extend(new);
     }
 
     /// The plates have turned: each hinge with the plate that rides
@@ -770,7 +901,7 @@ impl Trenches {
         };
         let loose = self.seat(w, grow);
         self.thin(sphere);
-        let fronts = self.bear(w, loose, grow);
+        let fronts = self.bear(w, &loose, grow);
         self.feed_new();
         let mut role = vec![0_u8; CELLS];
         let mut slab = Vec::new();
@@ -1046,16 +1177,16 @@ impl Trenches {
     /// Hinges are born on the sides of the grid between two plates where
     /// no hinge stands, only where the compressive front of those two
     /// plates has given way (`born`); a hinge whose edge the plates'
-    /// bookkeeping moved is set again on it. Every other side between
+    /// bookkeeping moved is lost, not set again on that outline
+    /// (version 25), counted with the others lost. Every other side between
     /// two plates with no hinge is a compressive front: its forces are
     /// read (`forces::drive_from`).
-    fn bear(&mut self, w: &View, mut loose: Vec<Hinge>, grow: bool) -> Vec<FrontSide> {
+    fn bear(&mut self, w: &View, loose: &[Hinge], grow: bool) -> Vec<FrontSide> {
         let sphere = w.sphere;
         let mut fronts: Vec<FrontSide> = Vec::new();
         let mut forced = vec![(0_i64, NONE, NONE); CELLS];
         let gives = |a: u8, b: u8| w.gives.contains(&(a.min(b), a.max(b)));
         let hold = |c: usize| holds(w.heat[c], &w.rock[c], w.now_my, w.full_my);
-        let mut set = vec![false; loose.len()];
         let seats = self.seats(sphere);
         let mut fresh: Vec<Side> = Vec::new();
         for c in 0..CELLS {
@@ -1092,55 +1223,6 @@ impl Trenches {
                 );
                 let closing = dot(rel, normal);
                 let slide = norm(sub(rel, scale(normal, closing)));
-                // A loose hinge before or behind this side, along its
-                // way: its edge was moved here. The side is its trench,
-                // with its polarity and its slab.
-                let far = |g: &Hinge| {
-                    (norm(sub(
-                        cross(w.omega[g.under as usize], g.pos),
-                        cross(w.omega[g.over as usize], g.pos),
-                    )) * w.step_my
-                        / 1000
-                        + CELL_KM)
-                        .min(SEEK_MOST * CELL_KM)
-                };
-                let moved = (0..loose.len())
-                    .filter(|&k| {
-                        let g = &loose[k];
-                        let (along, across) = g.offsets(at);
-                        (g.under == mine || g.under == other || g.over == mine || g.over == other)
-                            && along.abs() <= g.m / 2000 + CELL_KM / 2
-                            && across.abs() <= far(g)
-                    })
-                    .min_by_key(|&k| (km_between(loose[k].pos, at), k));
-                if let Some(k) = moved {
-                    let g = loose[k];
-                    let mine_sinks = if g.under == mine || g.under == other {
-                        g.under == mine
-                    } else {
-                        g.over == other
-                    };
-                    let down = if mine_sinks { c } else { n };
-                    // (Between two continents too: the slab that hangs
-                    // from the one that followed its floor down.)
-                    if w.rock[down].class == OCEAN && closing > -FORCE_LEAST_UM {
-                        self.hinges.push(Hinge {
-                            over: if mine_sinks { other } else { mine },
-                            under: if mine_sinks { mine } else { other },
-                            pos: at,
-                            normal: if mine_sinks {
-                                normal.map(|v| -v)
-                            } else {
-                                normal
-                            },
-                            m,
-                            ..g
-                        });
-                        loose[k].fed_km2 = 0;
-                        set[k] = true;
-                        continue;
-                    }
-                }
                 // No trench here: a compressive front wherever the
                 // forces press the two plates on each other
                 // (`forces::drive_from` reads it). It holds what the
@@ -1193,13 +1275,10 @@ impl Trenches {
                 }
             }
         }
-        for done in set {
-            if done {
-                self.log.jumped += 1;
-            } else {
-                self.log.lost += 1;
-            }
-        }
+        // (Version 25: a hinge whose edge the plates' bookkeeping moved
+        // is not laid again on the edge where it now lies: a line is
+        // not drawn again on the grid's outline. It is lost.)
+        self.log.lost += loose.len() as u32;
         if grow {
             self.forced = forced;
         }
@@ -1265,11 +1344,24 @@ impl Trenches {
             }
             runs += 1;
         }
-        // The tips of the trenches as they stand.
-        let tips: Vec<usize> = self
+        // The tips of the trenches as they stand, each with the way its
+        // line runs out there (none for a lone hinge).
+        let way_out = |k: usize, j: usize| {
+            (k != j).then(|| {
+                let x = self.hinges[k].pos;
+                normalize(tangent(x, sub(x, self.hinges[j].pos)))
+            })
+        };
+        let tips: Vec<(usize, Option<V3>)> = self
             .stretches()
             .iter()
-            .flat_map(|r| [r[0], r[r.len() - 1]])
+            .flat_map(|r| {
+                let last = r.len() - 1;
+                [
+                    (r[0], way_out(r[0], r[1.min(last)])),
+                    (r[last], way_out(r[last], r[last.saturating_sub(1)])),
+                ]
+            })
             .collect();
         for r in 0..runs {
             let members: Vec<&Side> = (0..fresh.len())
@@ -1279,9 +1371,9 @@ impl Trenches {
             let (lo, hi) = key(members[0]);
             // The trenches of these two plates whose tip this front
             // touches, and how many of its sides touch each.
-            let mut touched: Vec<(u32, u8, usize)> = Vec::new();
+            let mut touched: Vec<(u32, u8, usize, V3)> = Vec::new();
             let mut ends_held = 0_i64;
-            for &k in &tips {
+            for &(k, out) in &tips {
                 let h = &self.hinges[k];
                 if (h.over.min(h.under), h.over.max(h.under)) != (lo, hi) {
                     continue;
@@ -1290,13 +1382,21 @@ impl Trenches {
                     .iter()
                     .filter(|s| km_between(s.at, h.pos) <= BREAK_KM)
                     .count();
-                if near == 0 {
+                // (Version 25: a tear runs on ahead of its tip, never
+                // back along its own line nor round the corner of a
+                // plate: a front that lies behind the tip is a front of
+                // its own.)
+                let first = members
+                    .iter()
+                    .min_by_key(|s| km_between(s.at, h.pos))
+                    .expect("a side");
+                if near == 0 || !ahead(h.pos, out, first.at) {
                     continue;
                 }
                 ends_held += 1;
                 match touched.iter_mut().find(|t| t.0 == h.trench) {
                     Some(t) => t.2 += near,
-                    None => touched.push((h.trench, h.under, near)),
+                    None => touched.push((h.trench, h.under, near, h.pos)),
                 }
             }
             // To sink, the front's floor must be torn too at each of its
@@ -1390,6 +1490,13 @@ impl Trenches {
                 .map(|t| t.0)
                 .collect();
             on.sort_unstable();
+            // Its line: the tear through the floor that gave way, run
+            // on from the tip it lengthens (version 25).
+            let anchor = on
+                .first()
+                .and_then(|&f| touched.iter().find(|t| t.0 == f))
+                .map(|t| t.3);
+            lay_taut(&mut new, anchor);
             let trench = if let Some(&first) = on.first() {
                 self.log.ran_on += new.len() as u32;
                 for &other in &on[1..] {
@@ -1724,6 +1831,61 @@ mod tests {
         let up = along.windows(2).all(|w| w[1] == w[0] + 1);
         let down = along.windows(2).all(|w| w[1] + 1 == w[0]);
         assert!(up || down, "{along:?}");
+    }
+
+    #[test]
+    fn a_tear_runs_straight_through_the_floor_that_gave_way() {
+        // The grid's sides along an edge askew to it: a staircase, half a
+        // cell either side of a straight line.
+        let teeth: Vec<V3> = (0..24)
+            .map(|k| {
+                let zig = if k % 2 == 0 { 40 } else { -40 };
+                step(step([ONE, 0, 0], [0, ONE, 0], k * 80), [0, 0, ONE], zig)
+            })
+            .collect();
+        let normals = vec![[0, 0, ONE]; teeth.len()];
+        let line = taut(&teeth, &normals, None, TEAR_ROOM_KM);
+        // One straight piece: every point on the great circle through the
+        // two ends, its normal the piece's own, on the side given.
+        let pole = normalize(cross(line[0].0, line[line.len() - 1].0));
+        for (at, normal) in &line {
+            assert!(dot(*at, pole).abs() * RADIUS_KM / ONE <= 2, "{at:?}");
+            assert!(normal[2] > ONE * 99 / 100, "{normal:?}");
+        }
+        // A bend wider than the floor that gave way is kept: two pieces.
+        let bent: Vec<V3> = (0..24)
+            .map(|k| {
+                let up = if k < 12 { 0 } else { (k - 11) * 80 };
+                step(
+                    step([ONE, 0, 0], [0, ONE, 0], k.min(12) * 80),
+                    [0, 0, ONE],
+                    up,
+                )
+            })
+            .collect();
+        let line = taut(&bent, &normals, None, TEAR_ROOM_KM);
+        let pole = normalize(cross(line[0].0, line[line.len() - 1].0));
+        let most = line
+            .iter()
+            .map(|p| dot(p.0, pole).abs() * RADIUS_KM / ONE)
+            .max()
+            .unwrap();
+        assert!(most > 200, "{most} km");
+    }
+
+    #[test]
+    fn a_trench_runs_on_ahead_of_its_tip_never_round_a_corner() {
+        let tip = [ONE, 0, 0];
+        let out = Some([0, ONE, 0]);
+        let at = |east: i64, north: i64| step(step(tip, [0, ONE, 0], east), [0, 0, ONE], north);
+        assert!(ahead(tip, out, at(100, 30)));
+        assert!(ahead(tip, out, at(100, -90)));
+        // Beside the tip, behind it, round the corner: no.
+        assert!(!ahead(tip, out, at(30, 100)));
+        assert!(!ahead(tip, out, at(-100, 0)));
+        assert!(!ahead(tip, out, at(0, 100)));
+        // A lone hinge has no way: anywhere.
+        assert!(ahead(tip, None, at(-100, 0)));
     }
 
     #[test]

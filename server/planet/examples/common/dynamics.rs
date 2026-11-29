@@ -926,6 +926,7 @@ pub fn dynamics(world: &Planet, s: &Settings, frames: Option<&str>) -> Value {
         "collisions": collisions,
         "fosses": trenches,
         "dorsales": ridge_lives(h),
+        "formes_des_lignes": line_shapes(h),
         "bords_par_paire": {
             "familles": FAMILIES,
             "transitions (ligne: avant, colonne: apres; 5e: absent)": transitions,
@@ -933,6 +934,192 @@ pub fn dynamics(world: &Planet, s: &Settings, frames: Option<&str>) -> Value {
             "dorsales_nees: au depart; avec un rift ou une ouverture; sans; par changement de nature": ridge_births,
         },
         "plancher_fabrique_par_paire (a, b, km2 pour a, km2 pour b)": asym,
+    })
+}
+
+/// Km between two unit vectors along the sphere.
+fn arc_km(a: F3, b: F3) -> f64 {
+    dot(a, b).clamp(-1.0, 1.0).acos() * RADIUS_KM as f64
+}
+
+/// Points of a line in their order along it (as `bounds::chain`: from
+/// the point farthest from the first, each put in where it lengthens
+/// the line least), cut into runs where two neighbours lie more than two
+/// cells apart.
+fn runs_of(pts: &[F3]) -> Vec<Vec<F3>> {
+    let n = pts.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let d = |i: usize, j: usize| arc_km(pts[i], pts[j]);
+    let end = (0..n)
+        .max_by(|&i, &j| d(i, 0).total_cmp(&d(j, 0)))
+        .unwrap_or(0);
+    let mut rest: Vec<usize> = (0..n).filter(|&i| i != end).collect();
+    rest.sort_by(|&i, &j| d(i, end).total_cmp(&d(j, end)));
+    let mut out = vec![end];
+    for i in rest {
+        let mut best = (d(i, out[0]), 0);
+        let last = out[out.len() - 1];
+        if d(last, i) < best.0 {
+            best = (d(last, i), out.len());
+        }
+        for j in 1..out.len() {
+            let cost = d(out[j - 1], i) + d(i, out[j]) - d(out[j - 1], out[j]);
+            if cost < best.0 {
+                best = (cost, j);
+            }
+        }
+        out.insert(best.1, i);
+    }
+    let mut runs = vec![vec![pts[out[0]]]];
+    for w in out.windows(2) {
+        if d(w[0], w[1]) > 2.0 * CELL_KM as f64 {
+            runs.push(Vec::new());
+        }
+        runs.last_mut().expect("a run").push(pts[w[1]]);
+    }
+    runs
+}
+
+fn median(mut v: Vec<f64>) -> f64 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(f64::total_cmp);
+    v[v.len() / 2]
+}
+
+/// The shape of the lines the model keeps (study of 29 November, version
+/// 25), over the last three readings five steps apart (today, 25 and 50
+/// My before for 5 My steps): how a trench winds (its length over its
+/// chord on 1,000 km of line, and how much it turns per 1,000 km); a
+/// ridge's segments (their length, how far their crests stray from the
+/// straight line through their ends) and its transform faults (their
+/// angle to the relative motion of their two plates).
+fn line_shapes(h: &planet::History) -> Value {
+    let last = h.last();
+    let steps: Vec<usize> = [10, 5, 0]
+        .iter()
+        .filter(|&&k| k <= last)
+        .map(|k| last - k)
+        .collect();
+    let (mut wind, mut turn_k, mut km) = (Vec::new(), Vec::new(), 0.0);
+    let (mut seg_km, mut stray, mut angle) = (Vec::new(), Vec::new(), Vec::new());
+    for &t in &steps {
+        let mut by: HashMap<u32, Vec<F3>> = HashMap::new();
+        for p in &h.trenches_at[t] {
+            by.entry(p.trench).or_default().push(f(p.at));
+        }
+        for pts in by.values() {
+            for q in runs_of(pts) {
+                if q.len() < 2 {
+                    continue;
+                }
+                let cum: Vec<f64> = std::iter::once(0.0)
+                    .chain(q.windows(2).scan(0.0, |a, w| {
+                        *a += arc_km(w[0], w[1]);
+                        Some(*a)
+                    }))
+                    .collect();
+                let path = cum[cum.len() - 1];
+                km += path;
+                if path < 600.0 {
+                    continue;
+                }
+                let mut j = 0;
+                for i in 0..q.len() {
+                    while j + 1 < q.len() && cum[j] - cum[i] < 1000.0 {
+                        j += 1;
+                    }
+                    if cum[j] - cum[i] >= 900.0 {
+                        wind.push((cum[j] - cum[i]) / arc_km(q[i], q[j]).max(1.0));
+                    }
+                }
+                let mut turned = 0.0;
+                for i in 1..q.len() - 1 {
+                    let a = tangent(q[i], sub(q[i], q[i - 1]));
+                    let b = tangent(q[i], sub(q[i + 1], q[i]));
+                    if len(a) > 0.0 && len(b) > 0.0 {
+                        turned += (dot(a, b) / len(a) / len(b))
+                            .clamp(-1.0, 1.0)
+                            .acos()
+                            .to_degrees();
+                    }
+                }
+                turn_k.push(turned / path * 1000.0);
+            }
+        }
+        let mut segs: HashMap<(u32, u32), Vec<F3>> = HashMap::new();
+        let mut steps_of: HashMap<(u32, u32), (Vec<F3>, u8, u8)> = HashMap::new();
+        for c in &h.ridges_at[t] {
+            if c.step {
+                steps_of
+                    .entry((c.ridge, c.seg))
+                    .or_insert_with(|| (Vec::new(), c.a, c.b))
+                    .0
+                    .push(f(c.at));
+            } else {
+                segs.entry((c.ridge, c.seg)).or_default().push(f(c.at));
+            }
+        }
+        for pts in segs.values() {
+            let q = runs_of(pts)
+                .into_iter()
+                .max_by_key(Vec::len)
+                .unwrap_or_default();
+            let path: f64 = q.windows(2).map(|w| arc_km(w[0], w[1])).sum();
+            // (A crest stands for half a cell on each side.)
+            seg_km.push(path + CELL_KM as f64 / 2.0);
+            if q.len() >= 3 {
+                let pole = unit(cross(q[0], q[q.len() - 1]));
+                let most = q.iter().map(|&x| dot(x, pole).abs()).fold(0.0, f64::max);
+                stray.push(most.asin() * RADIUS_KM as f64);
+            }
+        }
+        for (pts, a, b) in steps_of.values() {
+            let q = runs_of(pts)
+                .into_iter()
+                .max_by_key(Vec::len)
+                .unwrap_or_default();
+            if q.len() < 2 {
+                continue;
+            }
+            let x = q[q.len() / 2];
+            let along = tangent(x, sub(q[q.len() - 1], q[0]));
+            let rel = sub(
+                turn(h.motion[t][*b as usize].omega),
+                turn(h.motion[t][*a as usize].omega),
+            );
+            let v = tangent(x, cross(rel, x));
+            if len(along) > 0.0 && len(v) > 0.0 {
+                angle.push(
+                    (dot(along, v).abs() / len(along) / len(v))
+                        .clamp(0.0, 1.0)
+                        .acos()
+                        .to_degrees(),
+                );
+            }
+        }
+    }
+    let n = steps.len().max(1) as f64;
+    let share = |v: &[f64], cut: f64| {
+        if v.is_empty() {
+            0.0
+        } else {
+            v.iter().filter(|&&x| x > cut).count() as f64 / v.len() as f64
+        }
+    };
+    json!({
+        "fosse_km_par_lecture": r1(km / n),
+        "fosse_sinuosite_1000km_mediane": (median(wind.clone()) * 1000.0).round() / 1000.0,
+        "fosse_sinuosite_part_au_dela_de_1_3": (share(&wind, 1.3) * 1000.0).round() / 1000.0,
+        "fosse_virage_degres_par_1000km_median": r1(median(turn_k)),
+        "dorsale_segment_km_median": r1(median(seg_km.clone())),
+        "dorsale_segments_de_100km_au_plus": ((1.0 - share(&seg_km, 100.0)) * 1000.0).round() / 1000.0,
+        "dorsale_segment_ecart_a_la_droite_km_median": r1(median(stray)),
+        "faille_angle_au_mouvement_degres_median": r1(median(angle.clone())),
+        "faille_angle_au_dela_de_20_degres": (share(&angle, 20.0) * 1000.0).round() / 1000.0,
     })
 }
 
@@ -954,6 +1141,8 @@ fn write_frames(world: &Planet, dir: &str) {
     }
     std::fs::write(format!("{dir}/raster.bin"), raster).expect("the raster");
     let mut hinges = Vec::new();
+    let mut crests = Vec::new();
+    let mut events = Vec::new();
     for t in 0..=last {
         let mut layer: Vec<u8> = Vec::with_capacity(CELLS * 9);
         layer.extend_from_slice(&h.plate[t]);
@@ -989,6 +1178,36 @@ fn write_frames(world: &Planet, dir: &str) {
             })
             .collect();
         hinges.push(Value::Array(here));
+        // The ridges' crests (version 24): segments and steps.
+        let here: Vec<Value> = h.ridges_at[t]
+            .iter()
+            .map(|r| {
+                json!([
+                    latitude(r.at),
+                    longitude(r.at),
+                    r.ridge,
+                    r.seg,
+                    u8::from(r.step),
+                    r.a,
+                    r.b,
+                    format!("{:?}", r.birth),
+                ])
+            })
+            .collect();
+        crests.push(Value::Array(here));
+        let here: Vec<Value> = h.journal[t]
+            .iter()
+            .map(|e| {
+                json!([
+                    format!("{:?}", e.what),
+                    e.plate,
+                    e.other,
+                    latitude(e.at),
+                    longitude(e.at)
+                ])
+            })
+            .collect();
+        events.push(Value::Array(here));
     }
     let motion: Vec<Value> = (0..=last)
         .map(|t| {
@@ -1008,7 +1227,7 @@ fn write_frames(world: &Planet, dir: &str) {
     std::fs::write(
         format!("{dir}/lignes.json"),
         serde_json::to_string(
-            &json!({"charnieres": hinges, "tours": motion, "centres": centres, "cases": CELLS}),
+            &json!({"charnieres": hinges, "cretes": crests, "evenements": events, "tours": motion, "centres": centres, "cases": CELLS}),
         )
         .expect("json"),
     )

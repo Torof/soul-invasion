@@ -22,9 +22,10 @@
 //!   open, a front or a dead trench pulled apart, a new pair after a
 //!   third plate moved off), with what the edge was;
 //! - **written once, in segments and steps**: where it is born the line
-//!   is read along the parting; a segment runs square to it and keeps on
-//!   while the line stays within half a cell of it (the grid knows
-//!   nothing finer); where it leaves that band a step begins: a
+//!   is read along the parting, pulled taut first as a crack runs
+//!   (`taut`, version 25: the grid's teeth are not the tear's); a
+//!   segment runs square to the parting and keeps on while the line
+//!   stays within a cell of it; where it leaves that band a step begins: a
 //!   **transform fault**, along the parting, to the next segment. Each
 //!   segment has its own name, for good, and each bit of floor born of
 //!   it carries that name: the line between two segments' floors is a
@@ -42,7 +43,7 @@
 //! ridge carries is still read at each step from the plates' motion, as
 //! before: only the transform faults of ridges are objects so far.
 
-use super::trench::{BREAK_KM, chain, side_line, sides};
+use super::trench::{BREAK_KM, TEAR_ROOM_KM, ahead, chain, side_line, sides, taut};
 use super::*;
 
 /// The grid's view of a crest: the edge cell is a ridge's segment, or a
@@ -258,8 +259,9 @@ impl Ridges {
     }
 
     /// The plate whose new floor an empty cell `q` is, by the side of
-    /// the nearest segment of a ridge whose plates are both among
-    /// `around` (the plates beside it), and the segment's name.
+    /// the nearest crest (a segment's, or a transform step's: version
+    /// 25) of a ridge whose plates are both among `around` (the plates
+    /// beside it), and the segment's name.
     pub(in crate::history) fn owner(
         &self,
         sphere: &Sphere,
@@ -271,7 +273,7 @@ impl Ridges {
         let k = Self::around(sphere, seats, q)
             .filter(|&k| {
                 let c = &self.crests[k];
-                !c.step && (around.contains(&c.a) || around.contains(&c.b))
+                around.contains(&c.a) || around.contains(&c.b)
             })
             .min_by_key(|&k| (km_between(self.crests[k].pos, x), k))?;
         let c = &self.crests[k];
@@ -302,9 +304,10 @@ impl Ridges {
         out
     }
 
-    /// A tear line written as a ridge's crests (version 24): read along
-    /// the parting of its two plates, a segment square to it keeps on
-    /// while the line stays within half a cell of it; beyond, a step (a
+    /// A tear line written as a ridge's crests (version 24): pulled taut
+    /// (version 25), then read along the parting of its two plates, a
+    /// segment square to it keeps on while the line stays within
+    /// [`TEAR_ROOM_KM`] of it; beyond, a step (a
     /// transform fault, along the parting) leads to the next segment.
     /// `line`: the points in order; `from`: a crest the line runs on
     /// from (a tip), whose segment it continues while it can.
@@ -326,8 +329,16 @@ impl Ridges {
                 normalize(tangent(x, w))
             }
         };
+        // (Version 25: the line is the tear's, the shortest within the
+        // floor that opened, not the grid's sides one by one: `taut`.)
+        let pulled = taut(
+            line,
+            &vec![[0; 3]; line.len()],
+            from.map(|f| f.pos),
+            TEAR_ROOM_KM,
+        );
         let mut pts: Vec<V3> = from.iter().map(|f| f.pos).collect();
-        pts.extend_from_slice(line);
+        pts.extend(pulled.iter().map(|p| p.0));
         // How far along the parting each point lies from the first,
         // km: summed step by step, as the line runs.
         let mut off = vec![0_i64; pts.len()];
@@ -335,22 +346,14 @@ impl Ridges {
             let d = sub(pts[i], pts[i - 1]);
             off[i] = off[i - 1] + dot(d, way(pts[i - 1])) * RADIUS_KM / ONE;
         }
-        // The grid's edge zigzags by about half a cell: the line's
-        // place along the parting is read over its neighbours (two on
-        // each side), so the staircase follows the line's trend and not
-        // the grid's teeth.
-        let raw = off.clone();
-        for (i, o) in off.iter_mut().enumerate() {
-            let (lo, hi) = (i.saturating_sub(2), (i + 2).min(raw.len() - 1));
-            *o = raw[lo..=hi].iter().sum::<i64>() / (hi - lo + 1) as i64;
-        }
-        // The segments: runs of points within half a cell of their
-        // first's place along the parting.
+        // The segments: runs of points within the floor that opened
+        // ([`TEAR_ROOM_KM`]: version 25; half a cell until then, read on
+        // the grid's sides) of their first's place along the parting.
         let mut seg_of = vec![0_usize; pts.len()];
         let mut first = 0;
         let mut segs = 1;
         for i in 1..pts.len() {
-            if (off[i] - off[first]).abs() > CELL_KM / 2 {
+            if (off[i] - off[first]).abs() > TEAR_ROOM_KM {
                 first = i;
                 segs += 1;
             }
@@ -570,11 +573,26 @@ impl Ridges {
     fn bear(&mut self, w: &RidgeView) {
         let sphere = w.sphere;
         let seats = self.seats(sphere);
-        let tips: Vec<usize> = self
+        // The tips, each with the way its line runs out there (none for
+        // a lone crest).
+        let way_out = |k: usize, j: usize| {
+            (k != j).then(|| {
+                let x = self.crests[k].pos;
+                normalize(tangent(x, sub(x, self.crests[j].pos)))
+            })
+        };
+        let ends: Vec<(usize, Option<V3>)> = self
             .stretches()
             .iter()
-            .flat_map(|r| [r[0], r[r.len() - 1]])
+            .flat_map(|r| {
+                let last = r.len() - 1;
+                [
+                    (r[0], way_out(r[0], r[1.min(last)])),
+                    (r[last], way_out(r[last], r[last.saturating_sub(1)])),
+                ]
+            })
             .collect();
+        let tips: Vec<usize> = ends.iter().map(|e| e.0).collect();
         let mut tip = vec![false; self.crests.len()];
         for &k in &tips {
             tip[k] = true;
@@ -716,14 +734,21 @@ impl Ridges {
                         .iter()
                         .any(|l| reached.contains(&(l.0 as usize)))
             };
-            let tip = tips
+            let tip = ends
                 .iter()
-                .copied()
-                .filter(|&k| {
+                .filter(|&&(k, out)| {
                     let c = &self.crests[k];
+                    // (Version 25: a ridge runs on ahead of its tip,
+                    // never back along its own line.)
+                    let first = at
+                        .iter()
+                        .min_by_key(|&&x| km_between(x, c.pos))
+                        .expect("a side");
                     (c.a.min(c.b), c.a.max(c.b)) == (lo, hi)
+                        && ahead(c.pos, out, *first)
                         && (at.iter().any(|&x| km_between(x, c.pos) <= BREAK_KM) || on_edge(c.pos))
                 })
+                .map(|e| e.0)
                 .min_by_key(|&k| {
                     let c = &self.crests[k];
                     (
@@ -995,5 +1020,27 @@ mod tests {
             // Its normal is across the parting (along y).
             assert!(c.normal[1].abs() > ONE * 9 / 10, "{:?}", c.normal);
         }
+    }
+
+    #[test]
+    fn a_line_square_to_the_parting_is_one_straight_segment_whatever_the_grids_teeth() {
+        let t = two(20);
+        let mut r = Ridges::default();
+        // Square to the parting (along y, the plates part along x near
+        // z = 1), with the grid's teeth: half a cell to and fro along x.
+        let line: Vec<V3> = (-8..=8)
+            .map(|k| {
+                let zig = if k % 2 == 0 { 40 } else { -40 };
+                step(normalize([0, k * ONE / 40, ONE]), [ONE, 0, 0], zig)
+            })
+            .collect();
+        let out = r.write(&line, (0, 1), &t.omega, 0, None);
+        let segs: std::collections::BTreeSet<u32> =
+            out.iter().filter(|c| !c.step).map(|c| c.seg).collect();
+        assert_eq!(segs.len(), 1, "{segs:?}");
+        assert!(out.iter().all(|c| !c.step));
+        let along: Vec<i64> = out.iter().map(|c| c.pos[0] * RADIUS_KM / ONE).collect();
+        let (lo, hi) = (along.iter().min().unwrap(), along.iter().max().unwrap());
+        assert!(hi - lo <= 5, "{lo}..{hi} km");
     }
 }

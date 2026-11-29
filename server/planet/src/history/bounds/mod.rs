@@ -34,12 +34,20 @@
 //! floor is born at their line, and the detail stage draws their steps
 //! as the model wrote them.
 //!
-//! What is still the grid's bookkeeping and not a cause: a hinge whose
-//! edge was moved under it (a block docked on the riding plate along
-//! its own outline, a part of a plate given to its neighbour by a size
-//! threshold) is set again on that edge, or lost (`TrenchLog::loose`
-//! counts each case). The jump of a jammed trench behind its block and
-//! the small plates' causes are the next steps of the same work.
+//! **The grid outlines a plate, it does not draw its lines** (version
+//! 25). Until then every line took its shape from the grid's outline
+//! of its plates: born on the sides of the grid (a staircase where the
+//! edge is askew), run on at its tips along that outline (round the
+//! corners of a plate, into rings), set again where the bookkeeping
+//! moved the outline (a docked block, a part given away by a size
+//! threshold), its ridge segments cut where the staircase strayed half
+//! a cell. Now a tear runs as a crack does, straight through the floor
+//! that gave way (`trench::taut`, within a cell: what the grid knows),
+//! a trench or a ridge runs on only ahead of its tip (`trench::ahead`),
+//! and a hinge whose edge the bookkeeping moved is lost, not laid again
+//! on the moved outline (`TrenchLog::loose` still counts each case).
+//! The jump of a jammed trench behind its block and the small plates'
+//! causes are the next steps of the same work.
 
 use super::*;
 

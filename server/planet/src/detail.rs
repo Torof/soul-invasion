@@ -620,9 +620,14 @@ impl<'a> Detail<'a> {
             .max_by_key(|v| (v.1, Reverse(v.0)))
             .map_or(self.planet.plate[cell], |v| v.0);
         // Beside a ridge, its side of the nearest crest (where the
-        // cells vote one of its two plates).
+        // cells vote one of its two plates). Near a trench too (version
+        // 25: until then a ridge within a trench's reach, 400 km, was
+        // drawn from the cells' vote, a smooth curve with none of the
+        // steps the model wrote), save the trench's own two plates.
+        let trench_pair =
+            |r: &RidgePoint| (r.a, r.b) == (pair.0, pair.1) || (r.a, r.b) == (pair.1, pair.0);
         let plate = match self.crest(q, c) {
-            Some((r, _)) if pair.0 == NO_PLATE && (plate == r.a || plate == r.b) => {
+            Some((r, _)) if !trench_pair(r) && (plate == r.a || plate == r.b) => {
                 if dot(sub(q, r.at), r.normal) > 0 {
                     r.b
                 } else {
