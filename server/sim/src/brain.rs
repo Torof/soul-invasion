@@ -3126,7 +3126,7 @@ impl Mind {
 
     /// How it would fare living at the place of `at` (else the grove of
     /// `at`) by its notes of this season, and in that grade what the
-    /// trips to water cost ([`fare_parts`]; D53, amended 29 November
+    /// trips to water cost (`fare_parts`; D53, amended 29 November
     /// 2026), both in per mille of a day of need: `None` with no note of
     /// it. A measure.
     #[must_use]
