@@ -213,6 +213,7 @@ use crate::{
     quantile, random_unit, scale, sin, step, sub, warp,
 };
 
+mod sonde;
 mod bounds;
 mod collisions;
 mod crust;
@@ -303,6 +304,7 @@ pub(crate) fn advance(world: &mut World, t: usize) {
         }
     }
     forces::look_at(world);
+    sonde::state(world);
     heat::warm_step(world);
     wear::sea_and_weather(world);
     collisions::progress(world);

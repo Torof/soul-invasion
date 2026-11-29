@@ -46,6 +46,44 @@ pub(super) fn holes_and_gaps(world: &mut World) {
     // the riding plate's, `behind`, and takes that plate's floor.)
     // 6. A cell the floor's sampling left empty inside a plate
     // shows a bit of floor not shown nearby (none is copied).
+    // (Version 26: beside a ridge's segment, the hole is floor of the
+    // plate on its side of the crest, as new floor is: the line, not
+    // the nearest free bit of any plate, decides whose floor it is.)
+    let side = {
+        let seats = ridges.seats(sphere);
+        (0..CELLS)
+            .map(|q| {
+                if !pending[q] {
+                    return NONE;
+                }
+                let around: Vec<u8> = sphere.links[q]
+                    .iter()
+                    .map(|&(m, _)| m as usize)
+                    .chain(std::iter::once(q))
+                    .flat_map(|m| [plate[m], old_plate[m]])
+                    .collect();
+                ridges.owner(sphere, &seats, q, &around).map_or(NONE, |o| o.0)
+            })
+            .collect::<Vec<u8>>()
+    };
+    // (Version 26: a hole with one plate's floor all around is a hole of
+    // that plate's sampling: a rigid plate has no other plate's floor
+    // inside it, and that is what a lone cell of another plate there,
+    // given back by `plates::specks`, was.)
+    let inside: Vec<u8> = (0..CELLS)
+        .map(|q| {
+            if !pending[q] || side[q] != NONE || behind[q] != NONE {
+                return NONE;
+            }
+            let mut around = sphere.links[q]
+                .iter()
+                .map(|&(m, _)| m as usize)
+                .filter(|&m| !pending[m])
+                .map(|m| plate[m]);
+            let first = around.next().unwrap_or(NONE);
+            if around.all(|p| p == first) { first } else { NONE }
+        })
+        .collect();
     let mut used = vec![false; n];
     for (pass, reach) in HOLE_KM.iter().enumerate() {
         for q in 0..CELLS {
@@ -66,6 +104,8 @@ pub(super) fn holes_and_gaps(world: &mut World) {
                     if used[j as usize]
                         || dead[j as usize]
                         || behind[q] != NONE && bits[j as usize].plate != behind[q]
+                        || side[q] != NONE && bits[j as usize].plate != side[q]
+                        || inside[q] != NONE && bits[j as usize].plate != inside[q]
                     {
                         continue;
                     }

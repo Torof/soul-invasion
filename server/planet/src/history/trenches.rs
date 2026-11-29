@@ -683,6 +683,8 @@ pub(super) fn draw_floor(world: &mut World) {
     let rock = &mut world.rock;
     let next_bit = &mut world.next_bit;
     let trenches = &mut world.trenches;
+    let ridges = &world.ridges;
+    let crest_seats = ridges.seats(sphere);
     let now_my = world.step.now_my;
     let reach = &world.step.reach;
     let moved = &world.step.moved;
@@ -785,8 +787,20 @@ pub(super) fn draw_floor(world: &mut World) {
         let mut plates: Vec<u8> = here.iter().map(|&i| bits[i as usize].plate).collect();
         plates.sort_unstable();
         plates.dedup();
+        // (Version 26: where the floors of a ridge's two plates lie on
+        // one another beside its crest, each shows on its side of the
+        // crest, as at a trench each shows on its side of the hinge.)
+        let by_crest = if plates.len() == 2 && reach.of_pair(plates[0], plates[1], q).is_none() {
+            ridges
+                .owner(sphere, &crest_seats, q, &plates)
+                .filter(|o| plates.contains(&o.0))
+        } else {
+            None
+        };
         let pw = if plates.len() == 1 {
             plates[0]
+        } else if let Some((p, _)) = by_crest {
+            p
         } else {
             trenches.rides(reach, (q, x), &plates, first)
         };
@@ -804,7 +818,7 @@ pub(super) fn draw_floor(world: &mut World) {
                 continue;
             }
             let p = bits[j as usize].plate;
-            if p == pw || !trenches.swallow(reach, (q, x), (pw, p), area(q)) {
+            if p == pw || by_crest.is_some() || !trenches.swallow(reach, (q, x), (pw, p), area(q)) {
                 spare[q].push(j);
             } else {
                 dead[j as usize] = true;

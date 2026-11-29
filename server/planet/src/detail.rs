@@ -40,7 +40,7 @@
 //! model), not simulated: no river cut these valleys. Rivers, lakes and
 //! climate are not here.
 
-use crate::history::RidgePoint;
+use crate::history::{RidgePoint, TrenchPoint};
 use crate::*;
 
 /// Draw purpose of the detail stage.
@@ -247,6 +247,10 @@ pub struct Detail<'a> {
     /// [`RIDGE_REACH_KM`] of it.
     crests: Vec<RidgePoint>,
     crests_near: Vec<Vec<u32>>,
+    /// The trenches' hinges the model laid (version 26), and for each
+    /// cell those within [`RIDGE_REACH_KM`] of it.
+    hinges: Vec<TrenchPoint>,
+    hinges_near: Vec<Vec<u32>>,
     /// Whether any cell that weighs on a point of the cell moves the
     /// plates' line.
     moved: Vec<bool>,
@@ -403,6 +407,8 @@ impl<'a> Detail<'a> {
             forearc: vec![0; CELLS],
             crests: Vec::new(),
             crests_near: vec![Vec::new(); CELLS],
+            hinges: Vec::new(),
+            hinges_near: vec![Vec::new(); CELLS],
             moved: vec![false; CELLS],
             lead: Vec::new(),
         };
@@ -535,6 +541,38 @@ impl<'a> Detail<'a> {
                 self.crests_near[n as usize].push(k as u32);
             }
         }
+        self.hinges = planet.history.trenches_at[planet.step]
+            .iter()
+            .filter_map(|h| {
+                let (over, under) = (dense[h.over as usize], dense[h.under as usize]);
+                (over != NO_PLATE && under != NO_PLATE).then_some(TrenchPoint { over, under, ..*h })
+            })
+            .collect();
+        for (k, h) in self.hinges.iter().enumerate() {
+            let q = sphere.cell_of(h.at);
+            for n in within(sphere, q, h.at, units(RIDGE_REACH_KM + CREST_CELL_KM)) {
+                self.hinges_near[n as usize].push(k as u32);
+            }
+        }
+    }
+
+    /// The hinge of a trench a point of cell `c` lies beside (version
+    /// 26): of the hinges within [`RIDGE_REACH_KM`], the nearest of
+    /// those it lies abreast of (within the stretch of line each stands
+    /// for), else the nearest.
+    fn hinge(&self, q: V3, c: usize) -> Option<&TrenchPoint> {
+        self.hinges_near[c]
+            .iter()
+            .map(|&k| &self.hinges[k as usize])
+            .map(|h| (km_between(h.at, q), h))
+            .filter(|x| x.0 <= RIDGE_REACH_KM)
+            .filter(|(_, h)| {
+                let strike = cross(h.at, h.normal);
+                let along = dot(sub(q, h.at), strike).abs() * RADIUS_KM / ONE;
+                along <= (i64::from(h.km) / 2).max(CREST_CELL_KM / 2)
+            })
+            .min_by_key(|(km, h)| (*km, h.trench))
+            .map(|(_, h)| h)
     }
 
     /// The segment of a ridge a point of cell `c` lies beside: of the
@@ -637,6 +675,20 @@ impl<'a> Detail<'a> {
             _ => plate,
         };
         let of = |p: u8| votes.iter().find(|v| v.0 == p).map_or(0, |v| v.1);
+        // Beside a trench, its side of the line the model laid, where the
+        // cells around see both its plates (version 26: until then the
+        // cells' outline pushed seaward, in the grid's steps): the point
+        // as pushed to the axis, on the side of the nearest hinge.
+        let plate = match self.hinge(q, c) {
+            Some(h) if (plate == h.over || plate == h.under) && of(h.over) > 0 && of(h.under) > 0 => {
+                if dot(sub(at, h.at), h.normal) > 0 {
+                    h.under
+                } else {
+                    h.over
+                }
+            }
+            _ => plate,
+        };
         let (sink, ride) = (of(pair.0), of(pair.1));
         if pair.0 == NO_PLATE || sink + ride == 0 {
             return (plate, None);
