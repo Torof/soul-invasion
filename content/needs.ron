@@ -1307,7 +1307,9 @@
     //                      fact alone, its absence the next time its
     //                      occasion comes (a gathering stopped full that
     //                      finds it carrying more than its arms; thirst
-    //                      come again and drunk where it stood); then
+    //                      come as far from every drinking place the body
+    //                      knows as thirst_walk_tiles, and drunk where it
+    //                      stood); then
     //                      whatever it did that was new in the trial is
     //                      kept, an answer or not.
     problems: (

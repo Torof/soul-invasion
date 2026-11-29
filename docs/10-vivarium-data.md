@@ -867,7 +867,7 @@ clock, the only field no seed decides.
 | `water.thirst_problem.trials_begun` | Trials of the hands begun from it | count |
 | `water.thirst_problem.trials_begun_later` | Of them, those begun at a later free moment, not where it was lived | count |
 | `water.thirst_problem.trials_begun_on_a_tale` | Of them, those aimed first at deeds told at the fire with the same problem | count |
-| `water.thirst_problem.kept` | Trials from it kept: thirst came again and the body drank where it stood, of water its own hands had put in a thing during the trial; with `--judge-on-outcome` (D57, amended 29 November 2026), drank where it stood, at a bank or from any hollow, after the trial did something new (what it kept: `problems.judge`) | count |
+| `water.thirst_problem.kept` | Trials from it kept: thirst came again and the body drank where it stood, of water its own hands had put in a thing during the trial; with `--judge-on-outcome` (D57, amended 29 November 2026), thirst came `problems.thirst_walk_tiles` or farther from every drinking place the body knows and it drank where it stood (from a hollow), after the trial did something new (what it kept: `problems.judge`) | count |
 | `water.thirst_problem.given_up_walked_again` | Trials from it given up: their time out, the body walked to drink again and nothing of the trial served | count |
 | `water.thirst_problem.unjudged_nothing_new_tried` | Trials from it ended unjudged: no new gesture was made | count |
 | `water.thirst_problem.unjudged_never_walked_again` | Trials from it ended unjudged: their time out, the problem never lived again | count |
