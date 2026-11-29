@@ -1543,7 +1543,8 @@ fn fetch(
 }
 
 /// What its hands no longer know is let go, one thing a thought: a
-/// trial given up leaves what it brought. Food, the things a deed it
+/// trial given up leaves what it brought. Water in a hollow is not
+/// such a thing: it goes where its hollow goes. Food, the things a deed it
 /// keeps uses or gives, those of the deeds it remembers that feed them
 /// ([`wanted`]), and the kinds that served it stay.
 fn let_go(
@@ -1560,9 +1561,15 @@ fn let_go(
     let keep = used(rules, &known);
     let food = |m: u16| stuff(rules, m).is_some_and(|m| m.food.is_some());
     let served = &mind.handwork;
-    let &(item, _) = have
-        .iter()
-        .find(|(_, m)| !food(*m) && !keep.contains(m) && !served.served(*m))?;
+    // Water lying in a hollow is no thing its hands hold (amended 29
+    // November 2026, third amendment): it is never let go for itself.
+    // Before, the water of a hollow just filled was a thing "its hands
+    // no longer know", poured out at the next thought outside a trial,
+    // and a kept put-in of water filled the hollow again without end
+    // (the run of seed 50: 15,711 fills, 51,546 litres spilt).
+    let &(item, _) = have.iter().find(|(_, m)| {
+        !food(*m) && !is_water(rules, *m) && !keep.contains(m) && !served.served(*m)
+    })?;
     mind.handwork.to = None;
     Some(Decision {
         intention: Intention::Drop { body: id, item },
@@ -3504,6 +3511,58 @@ mod tests {
         assert!(mind.ways.hands.add(fill));
         assert_eq!(todo(mind, here, calm), Some((target, fill)));
         assert_eq!(todo(mind, away, calm), None);
+    }
+
+    #[test]
+    fn a_hollow_filled_by_a_kept_put_in_stays_filled_and_the_hands_have_done() {
+        let rules = crate::crops::tests::content();
+        let mut map = crate::map::Map::filled(32, 8, crate::map::Terrain::Grass);
+        for y in 0..8 {
+            map.set(Pos::new(2, y), crate::map::Terrain::Water);
+        }
+        let mut world = World::empty(Calendar::new(1, 1440).unwrap(), map);
+        let here = Pos::new(1, 1);
+        let id = world.spawn_body(here);
+        let mut brains = Brains::new(7);
+        brains.adopt(&world, &rules, id);
+        let bark = world.spawn_hollow("birch_bark", 200, here, &rules);
+        world.queue(Intention::PickUp {
+            body: id,
+            item: bark,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        let fill = Deed {
+            gesture: Gesture::PutIn,
+            on: material(&rules, "water"),
+            with: material(&rules, "birch_bark") | HOLLOW,
+        };
+        assert!(brains.minds.get_mut(&id).unwrap().ways.hands.add(fill));
+        // Thought after thought at the bank, no trial under way: it
+        // fills its hollow once, and then its hands have nothing to do.
+        // (Before, the water was let go at the next thought and the
+        // hollow filled again, without end.)
+        let (mut fills, mut free) = (0, 0);
+        for _ in 0..12 {
+            let mind = brains.minds.get_mut(&id).unwrap();
+            let mut news = Vec::new();
+            match hands_think(&world, &rules, (id, here), mind, (7, &mut news)) {
+                HandsTurn::Decide(Some(decision)) => {
+                    assert!(
+                        matches!(decision.intention, Intention::PutWater { .. }),
+                        "{:?}",
+                        decision.intention
+                    );
+                    fills += 1;
+                    world.queue(decision.intention);
+                }
+                HandsTurn::Decide(None) => {}
+                HandsTurn::Free => free += 1,
+            }
+            world.advance(11, &rules, &mut Vec::new());
+        }
+        assert_eq!(fills, 1);
+        assert!(free > 0);
+        assert_eq!(world.water_ml(bark, &rules), 3555);
     }
 
     #[test]
