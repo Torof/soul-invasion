@@ -545,6 +545,9 @@ impl Report {
         // --- end of illness as episodes ---
         // --- learning causes (27 November 2026) ---
         value["learning"] = self.learning.json();
+        // --- water held in a hollow (29 November 2026) ---
+        value["water"] = self.water.json(self.ticks_per_day());
+        // --- end of water held in a hollow ---
         // --- end of learning causes ---
         // --- the search for an absent kin (27 November 2026) ---
         value["search"] = self.search.json();
@@ -634,6 +637,10 @@ impl Report {
         out.push_str(",\n  \"objectives\": ");
         layout(&value["objectives"], 1, &mut out);
         // --- end of the objective slot ---
+        // --- water held in a hollow (29 November 2026): last ---
+        out.push_str(",\n  \"water\": ");
+        layout(&value["water"], 1, &mut out);
+        // --- end of water held in a hollow ---
         out.push_str("\n}\n");
         out
     }
@@ -673,6 +680,7 @@ impl Report {
                 "objective_thirst": s.objective_thirst,
                 "search": s.search,
                 "old_illness": s.old_illness,
+                "water_held": s.water_held,
                 "content": s.content.as_deref().and_then(|p| p.file_name()).and_then(|n| n.to_str()),
             },
             "map_tiles": [self.map_side.0, self.map_side.1],

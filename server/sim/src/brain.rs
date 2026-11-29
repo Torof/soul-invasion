@@ -8055,6 +8055,38 @@ fn water_by(map: &Map, pos: Pos) -> Option<Pos> {
         .find(|p| map.get(*p).is_some_and(Terrain::is_drinkable))
 }
 
+/// What a thirsty body does about the water held in a hollow (D57,
+/// amended 29 November 2026: the evident, water seen is water): it
+/// drinks from a hollow it carries that holds some; else from one lying
+/// within its reach; else it walks to the nearest one lying in its sight
+/// (the content's `hands.water.seen_tiles`) when that is nearer than
+/// `known`, the drinking place it would go to. `None` when no hollow
+/// holds water there, or the drinking place is as near: it goes on as
+/// before. Whether the water is good, it does not see.
+fn hollow_to_drink(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    known: Option<DrinkingPlace>,
+) -> Option<Intention> {
+    let water = rules.water()?;
+    if let Some(&hollow) = world.water_carried(id, rules).first() {
+        return Some(Intention::DrinkFrom { body: id, hollow });
+    }
+    let sight = i32::try_from(water.seen_tiles).unwrap_or(1);
+    let &(hollow, at) = world.water_lying_near(here, sight, rules).first()?;
+    if (at.x - here.x).abs() <= 1 && (at.y - here.y).abs() <= 1 {
+        return Some(Intention::DrinkFrom { body: id, hollow });
+    }
+    if known.is_some_and(|place| far(place.stand, here) <= far(at, here)) {
+        return None;
+    }
+    Some(Intention::MoveTo {
+        body: id,
+        target: at,
+    })
+}
+
 /// The drinking place nearest `from`: the squares around it, growing a
 /// tile at a time, up to [`CAMP_WATER_TILES`]; on a square, the nearest
 /// tile first, ties in reading order.
@@ -8666,6 +8698,13 @@ fn decide(
             .values()
             .min_by_key(|place| (far(place.stand, here), place.stand.y, place.stand.x))
             .copied();
+        // Water in a hollow is water (D57, amended 29 November 2026): in
+        // one it carries, it drinks; in one lying in its sight, nearer
+        // than the drinking place it knows, it walks to it and drinks.
+        if let Some(intention) = hollow_to_drink(world, rules, (id, here), nearest) {
+            mind.doing = Doing::Nothing;
+            return decision(intention, Why::Thirst);
+        }
         if let Some(place) = nearest {
             let at_camp =
                 (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES;
@@ -14843,6 +14882,133 @@ mod tests {
             decided.iter().any(|(_, d)| d.why == Why::Hunger),
             "it goes on eating for hunger: {decided:?}"
         );
+    }
+
+    /// The repository's materials with the water's placeholders, the
+    /// hands off: what the tests of water held in a hollow run under.
+    fn wet_rules() -> Content {
+        let mut rules = Content::from_ron(
+            include_str!("../../../content/materials.ron"),
+            crate::content::SAMPLE_SPAWNS,
+            crate::content::SAMPLE_MOVEMENT,
+            crate::content::SAMPLE_NEEDS,
+        )
+        .unwrap();
+        rules.needs.hands.water = Some(crate::content::Water::placeholders());
+        rules
+    }
+
+    #[test]
+    fn water_in_a_hollow_carried_or_lying_in_sight_is_water_to_a_thirsty_body() {
+        let rules = wet_rules();
+        let mut world = field(64, 40, Pos::new(5, 5));
+        let id = BodyId(1);
+        let here = Pos::new(5, 5);
+        let river = DrinkingPlace {
+            stand: Pos::new(39, 5),
+            water: Pos::new(40, 5),
+        };
+        // No hollow: nothing to say; it goes to the river as before.
+        assert_eq!(
+            hollow_to_drink(&world, &rules, (id, here), Some(river)),
+            None
+        );
+        // An empty hollow lying beside it is no water.
+        let bark = world.spawn_hollow("birch_bark", 200, Pos::new(9, 5), &rules);
+        assert_eq!(
+            hollow_to_drink(&world, &rules, (id, here), Some(river)),
+            None
+        );
+        // With water, four tiles off, nearer than the river: it walks to it.
+        world.pour_now(bark, 2000, &rules);
+        assert_eq!(
+            hollow_to_drink(&world, &rules, (id, here), Some(river)),
+            Some(Intention::MoveTo {
+                body: id,
+                target: Pos::new(9, 5)
+            })
+        );
+        // The river nearer than the hollow: the river, as before. Past its
+        // sight of such things: not seen.
+        let near = DrinkingPlace {
+            stand: Pos::new(6, 5),
+            water: Pos::new(6, 6),
+        };
+        assert_eq!(
+            hollow_to_drink(&world, &rules, (id, here), Some(near)),
+            None
+        );
+        assert_eq!(
+            hollow_to_drink(&world, &rules, (id, Pos::new(1, 5)), Some(river)),
+            None
+        );
+        // Within its reach: it drinks from it, whoever laid it there.
+        assert_eq!(
+            hollow_to_drink(&world, &rules, (id, Pos::new(8, 5)), Some(river)),
+            Some(Intention::DrinkFrom {
+                body: id,
+                hollow: bark
+            })
+        );
+        // One it carries comes first.
+        let own = world.spawn_hollow("birch_bark", 200, here, &rules);
+        world.queue(Intention::PickUp {
+            body: id,
+            item: own,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        world.pour_now(own, 500, &rules);
+        assert_eq!(
+            hollow_to_drink(&world, &rules, (id, Pos::new(8, 5)), Some(river)),
+            Some(Intention::DrinkFrom {
+                body: id,
+                hollow: own
+            })
+        );
+        // Where water is no thing, nothing of this.
+        let mut dry = rules.clone();
+        dry.needs.hands.water = None;
+        assert_eq!(hollow_to_drink(&world, &dry, (id, here), Some(river)), None);
+    }
+
+    #[test]
+    fn a_thirsty_body_drinks_from_the_hollow_at_its_camp_rather_than_walk_to_the_river() {
+        let rules = wet_rules();
+        let mut world = field(64, 40, Pos::new(5, 5));
+        let bark = world.spawn_hollow("birch_bark", 200, Pos::new(8, 6), &rules);
+        world.pour_now(bark, 3000, &rules);
+        thirst(&mut world, 60);
+        let mut brains = Brains::new(7);
+        brains.adopt(&world, &rules, BodyId(1));
+        let (mut all, mut events) = (Vec::new(), Vec::new());
+        for _ in 0..200 {
+            events.clear();
+            world.step(&rules, &mut events);
+            for (_, decision) in brains.think(&world, &rules, &events) {
+                world.queue(decision.intention.clone());
+            }
+            all.extend(events.iter().cloned());
+        }
+        let drank: Vec<u32> = all
+            .iter()
+            .filter_map(|e| match e {
+                Event::DrankFrom {
+                    hollow,
+                    ml,
+                    carried: false,
+                    ..
+                } if *hollow == bark => Some(*ml),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(drank.len(), 1, "one drink from the hollow: {drank:?}");
+        assert!(world.bodies[0].condition.thirst.points() < THIRSTY);
+        assert!(
+            world.bodies[0].pos().x < 12,
+            "it did not walk to the river: {:?}",
+            world.bodies[0].pos()
+        );
+        assert_eq!(world.water_ml(bark, &rules), 3000 - drank[0]);
     }
 
     #[test]

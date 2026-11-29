@@ -738,6 +738,7 @@ mod tests {
             learning_act: true,
             search: true,
             objective_thirst: false,
+            water_held: true,
             continents: None,
             helpers: 0,
             journal: None,

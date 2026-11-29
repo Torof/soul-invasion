@@ -39,7 +39,7 @@ use sim::{CHUNK_SIZE, ChunkPos, Content, Pos, World};
 
 /// Version of the serialized `World` inside a snapshot. Bump on any change
 /// to `World`'s shape, and add a migration in `decode_world`.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 21;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 22;
 
 /// Version of a chunk's changes as stored (`encode_changes`). Bump on any
 /// change to their bytes, and read the old ones in `decode_changes`.
@@ -916,6 +916,7 @@ fn decode_world(format_version: u32, data: &str, content: &Content) -> Result<Wo
             18 => migrate_v18_to_v19(data),
             19 => migrate_v19_to_v20(&data, content)?,
             20 => migrate_v20_to_v21(data),
+            21 => migrate_v21_to_v22(data),
             _ => return Err(unsupported()),
         };
         version += 1;
@@ -1219,6 +1220,16 @@ fn migrate_v18_to_v19(data: String) -> String {
 /// food beyond its arms beside a hollow holds it all in its arms again,
 /// and takes no more till they have room.
 fn migrate_v20_to_v21(data: String) -> String {
+    data
+}
+
+/// v22: water is a thing in a hollow (D57, amended 29 November 2026). A
+/// put-in under way may name the drinking place whose `water` it puts
+/// in; an item may be of the content's liquid, lying `within` its hollow
+/// (the field of v21). A world saved before holds no water and no such
+/// gesture, which is what the field reads as when absent: the data is
+/// the same.
+fn migrate_v21_to_v22(data: String) -> String {
     data
 }
 
@@ -2239,6 +2250,41 @@ mod tests {
             .unwrap();
         let back = storage.latest_world().unwrap().unwrap();
         assert_eq!(back.item(item).expect("the item kept").within(), None);
+    }
+
+    #[test]
+    fn a_v21_world_holds_no_water_and_a_put_in_of_water_under_way_comes_back() {
+        let content = content();
+        let mut world = World::with_valley(Calendar::new(2, 3).unwrap(), &content, 256);
+        let material = content.materials[0].id.clone();
+        let item = world.spawn_item(&material, 200, sim::Pos::new(3, 3));
+        let old = serde_json::to_string(&world).unwrap();
+        assert!(!old.contains("\"water\""), "absent when no water is put in");
+        let mut storage = Sqlite::in_memory(content.clone()).unwrap();
+        storage
+            .conn
+            .execute(
+                "INSERT INTO snapshots (tick, format_version, data) VALUES (0, 21, ?1)",
+                [old],
+            )
+            .unwrap();
+        let back = storage.latest_world().unwrap().unwrap();
+        assert!(back.item(item).is_some(), "the item kept");
+        // A gesture under way that names its water is read back as it
+        // was written.
+        let making = sim::hands::Making {
+            gesture: sim::hands::Gesture::PutIn,
+            item,
+            into: Some(item),
+            tree: None,
+            part: sim::hands::Part::Trunk,
+            water: Some(sim::Pos::new(4, 3)),
+            until: sim::Tick(9),
+        };
+        let written = serde_json::to_string(&making).unwrap();
+        assert!(written.contains("\"water\""));
+        let read: sim::hands::Making = serde_json::from_str(&written).unwrap();
+        assert_eq!(read, making);
     }
 
     #[test]

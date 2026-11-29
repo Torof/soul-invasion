@@ -52,6 +52,9 @@ pub mod learning;
 // --- end of learning causes ---
 // --- the search for an absent kin (27 November 2026): its own module ---
 pub mod search;
+// --- water held in a hollow (29 November 2026) ---
+pub mod water;
+// --- end of water held in a hollow ---
 // --- end of the search for an absent kin ---
 pub mod journal;
 pub mod json;
@@ -242,6 +245,11 @@ pub struct Settings {
     /// camp's water but the founding adults, as a memory of their own.
     /// False, the default: the written way, bit for bit.
     pub objective_thirst: bool,
+    /// Water held in a hollow (D57, amended 29 November 2026): false is
+    /// the control run without it (`--no-water-held`), the content's
+    /// `hands.water` replaced by none: nothing is filled nor drunk from a
+    /// hollow.
+    pub water_held: bool,
     /// Where the vivarium's continent is kept between runs
     /// ([`continents`]): `None` for no cache (`--no-continent-cache`),
     /// the continent born at every run. The patch worlds never use it.
@@ -342,6 +350,7 @@ impl Default for Settings {
             learning_act: true,
             search: true,
             objective_thirst: false,
+            water_held: true,
             continents: Some(continents::default_dir()),
             lands: Some(lands::default_dir()),
             helpers: 1,
@@ -2107,6 +2116,9 @@ pub struct Report {
     pub illness: illness::IllnessProbe,
     /// Learning causes, believe without acting (D59).
     pub learning: learning::LearningProbe,
+    /// Water: the trips to drink, the drinks, the hollows (D57, amended
+    /// 29 November 2026).
+    pub water: water::WaterProbe,
     /// The searches for absent kin (D56, amended 27 November 2026).
     pub search: search::SearchProbe,
     /// The objective slot (D60).
@@ -2336,6 +2348,7 @@ pub fn run_watched(
         || !settings.learning_act
         || !settings.search
         || settings.objective_thirst
+        || !settings.water_held
     {
         let mut own = content.clone();
         if settings.fed {
@@ -2380,6 +2393,9 @@ pub fn run_watched(
             && let Some(objective) = own.needs.objective.as_mut()
         {
             objective.thirst = true;
+        }
+        if !settings.water_held {
+            own.needs.hands.water = None;
         }
         if !settings.passages {
             own.needs.passages = sim::content::Passages::default();
@@ -2758,6 +2774,7 @@ pub fn run_watched(
     let mut learning_probe = learning::LearningProbe::new(content);
     let mut search_probe = search::SearchProbe::new(content);
     let mut objectives_probe = objectives::ObjectivesProbe::new(content);
+    let mut water_probe = water::WaterProbe::new(content);
     let days_per_age_year = u64::from(calendar.days_per_age_year().max(1));
     let ticks_per_age_year = calendar.ticks_per_day() * days_per_age_year;
     let mut goals: Vec<GoalRow> = Vec::new();
@@ -2851,6 +2868,7 @@ pub fn run_watched(
         pooling.tick((&world, &brains, content), &events, day);
         problems_probe.tick(&world);
         illness_probe.tick((&world, content), &events);
+        water_probe.tick((&world, &brains, content), &events);
         // --- end of the hearth's pooling ---
         // --- the food carried home (25 November 2026) ---
         carried.tick((&world, &brains, content), &events, &people);
@@ -3190,6 +3208,7 @@ pub fn run_watched(
             }
         }
         let decisions = brains.think(&world, content, &events);
+        water_probe.thoughts(&world, &decisions);
         // The trials (D50): what the brains tried, judged and copied, in
         // the chronicle, on the person's page and in the counters.
         let batch = brains.news();
@@ -3915,6 +3934,7 @@ pub fn run_watched(
         learning: learning_probe,
         search: search_probe,
         objectives: objectives_probe,
+        water: water_probe,
         goals,
         fire: tally.fire,
         seasons: tally.seasons,
@@ -7072,6 +7092,7 @@ mod tests {
             learning_act: true,
             search: true,
             objective_thirst: false,
+            water_held: true,
             continents: None,
             lands: None,
             helpers: 1,
