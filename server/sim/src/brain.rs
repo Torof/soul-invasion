@@ -2580,10 +2580,11 @@ pub struct Mind {
     /// What it last saw of its hearth's reserve (D58, the audit of wakes,
     /// step 4): with `pooling.hearth_look`, its share is read from this.
     hearth_seen: Option<pooling::HearthSeen>,
-    /// The tick it chose to eat of what it carried for its hearth, its
-    /// hunger giving way (D58, amended 25 November 2026, the hunger bar):
-    /// eaten, its `hearth_carried_kj` is lowered to what it holds.
-    hearth_bar_meal: Option<u64>,
+    /// The tick it chose, hungry, to eat of what it carried while some of
+    /// it was its hearth's (D58, amended 29 November 2026: it eats before
+    /// it lays): eaten, its `hearth_carried_kj` is lowered to what it
+    /// holds, and what it ate it owes its hearth again.
+    hearth_meal: Option<u64>,
     /// The day it could not reach its hearth's reserve: not again that
     /// day (D58).
     hearth_barred: Option<u64>,
@@ -2820,7 +2821,7 @@ impl Mind {
             hearth_put_kj: 0,
             hearth_carried_kj: 0,
             hearth_seen: None,
-            hearth_bar_meal: None,
+            hearth_meal: None,
             hearth_barred: None,
             walks: 0,
             walks_day: 0,
@@ -8883,11 +8884,33 @@ fn decide(
         }
         return Some(decision);
     }
+    // Hungry at its camp, it eats from its hearth's reserve before its
+    // own, the young first (D58).
+    if hungry
+        && let Some(decision) =
+            pooling::eat_at_hearth(world, rules, (reserves, news), (id, body, here), mind, seed)
+    {
+        mind.slot.say(Means::EatAtHearth);
+        return Some(decision);
+    }
+    // Hungry, it eats from what it carries before it lays anything down,
+    // its hearth's share too, a mouthful a thought while its hunger lasts
+    // (D58, amended 29 November 2026; the project lead: "en général, on
+    // met dans son ventre avant de mettre dans la réserve"). The rest goes
+    // to its hearth; what it ate of its hearth's it owes again.
+    if hungry && let Some(item) = carried_food(world, rules, id) {
+        if mind.hearth_carried_kj > 0 {
+            mind.hearth_meal = Some(now);
+        }
+        mind.doing = Doing::Nothing;
+        mind.slot.say(Means::EatCarried);
+        return decision(Intention::Eat { body: id, item }, Why::Hunger);
+    }
     // A child fed by its hearth does not gather alone (D58).
     let fed = pooling::fed_by_hearth(world, rules, reserves, body);
-    // Back at its camp (home from the day, or at night), it first puts
-    // down at its hearth's reserve what it carries beyond what it keeps
-    // (D58), then eats if hungry.
+    // Back at its camp (home from the day, or at night), its hunger met
+    // first, it puts down at its hearth's reserve what it carries beyond
+    // what it keeps (D58).
     let at_home = (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES;
     if at_home
         && (night
@@ -8899,40 +8922,6 @@ fn decide(
     {
         mind.slot.say(Means::PutDown);
         return Some(decision);
-    }
-    // Hungry at its camp, it eats from its hearth's reserve before its
-    // own, the young first (D58).
-    if hungry
-        && let Some(decision) =
-            pooling::eat_at_hearth(world, rules, (reserves, news), (id, body, here), mind, seed)
-    {
-        mind.slot.say(Means::EatAtHearth);
-        return Some(decision);
-    }
-    // What it carries for its hearth is not its own to eat (D58), unless
-    // its hunger gives way (the hunger bar, amended 25 November 2026).
-    if hungry {
-        let gives = if pooling::holds_only_hearth_food(world, rules, id, mind) {
-            pooling::gives_way(world, rules, body, mind, seed).map(Some)
-        } else {
-            Some(None)
-        };
-        if let Some(tier) = gives
-            && let Some(item) = carried_food(world, rules, id)
-        {
-            if let Some(tier) = tier {
-                news.push(News::HungerBar {
-                    body: id,
-                    starving: tier == crate::content::HungerTier::Starving,
-                    reserve: false,
-                    at: now,
-                });
-                mind.hearth_bar_meal = Some(now);
-            }
-            mind.doing = Doing::Nothing;
-            mind.slot.say(Means::EatCarried);
-            return decision(Intention::Eat { body: id, item }, Why::Hunger);
-        }
     }
     // Hungry by night, it sleeps on it unless its reserve is weak: the
     // night's gathering gave crumbs and cost the sleep.
@@ -11404,14 +11393,14 @@ fn turn_due(
 
 /// Whether the body sees food around it (D53, amended 25 November 2026):
 /// a place it knows bearing now within its sight of plants, food lying
-/// it saw there, or food it carries that is its own to eat (D58), or
-/// its hearth's that its hunger would eat (the hunger bar).
+/// it saw there, or food it carries: hungry, it eats what it carries,
+/// its hearth's share too (D58, amended 29 November 2026).
 fn sees_food(
     world: &World,
     rules: &Content,
-    (id, body, here): (BodyId, &Body, Pos),
+    (id, here): (BodyId, Pos),
     mind: &Mind,
-    (food, seed): (&Food, u64),
+    food: &Food,
 ) -> bool {
     let sight = plant_sight_at(world.map(), rules, here);
     let side = place_side(rules);
@@ -11420,8 +11409,7 @@ fn sees_food(
             && place.bearing(food).is_some()
             && within(place_centre(*key, side), here, sight)
     }) || mind.food.values().any(|&p| within(p, here, sight))
-        || (pooling::may_eat_carried(world, rules, (id, body), mind, seed)
-            && carried_food(world, rules, id).is_some())
+        || carried_food(world, rules, id).is_some()
 }
 
 /// The point of no return and the mornings away (D53, D56, amended 25
@@ -11479,7 +11467,7 @@ fn trip_turn(
         }
     };
     mind.turn_at = None;
-    let sighted = sees_food(world, rules, (id, body, here), mind, (food, seed));
+    let sighted = sees_food(world, rules, (id, here), mind, food);
     let child = rules.needs.pooling.on() && rules.needs.pooling.fed(world.age_milli(body));
     let chance = if child || (hungry && !sighted) {
         0

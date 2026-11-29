@@ -882,33 +882,6 @@ pub(super) fn store_short(
             < mind.ways.stock_kj + mind.hearth_owed()
 }
 
-/// Whether all a body carries is carried for its hearth (D58): hungry,
-/// it eats only what is beyond it.
-pub(super) fn holds_only_hearth_food(
-    world: &World,
-    rules: &Content,
-    id: BodyId,
-    mind: &Mind,
-) -> bool {
-    on(rules)
-        && mind.hearth_carried_kj > 0
-        && super::carried_kj(world, rules, id) <= mind.hearth_carried_kj
-}
-
-/// Whether a hungry body may eat from what it carries (D58): what is
-/// beyond what it carries for its hearth, or that too when its hunger
-/// gives way ([`gives_way`]).
-pub(super) fn may_eat_carried(
-    world: &World,
-    rules: &Content,
-    (id, body): (BodyId, &Body),
-    mind: &Mind,
-    seed: u64,
-) -> bool {
-    !holds_only_hearth_food(world, rules, id, mind)
-        || gives_way(world, rules, body, mind, seed).is_some()
-}
-
 /// The share of its fat reserve `body` has left, in per cent: what is
 /// left of it (`Condition::reserve_left_j`) against its whole reserve
 /// (`Condition::reserve_j`, the content's to its size). 100 with no
@@ -1167,14 +1140,14 @@ impl Brains {
                             at,
                         });
                     } else if let Some(mind) = self.minds.get_mut(body)
-                        && mind.hearth_bar_meal.is_some()
+                        && mind.hearth_meal.is_some()
                     {
-                        // Its hunger gave way (the hunger bar): what it ate
-                        // was its hearth's, and it carries for its hearth
-                        // no more than it holds now; the rest it still
-                        // owes. Only then, so that without the bar nothing
-                        // changes.
-                        mind.hearth_bar_meal = None;
+                        // Hungry, it ate of what it carried for its hearth
+                        // too (amended 29 November 2026, it eats before it
+                        // lays): it carries for its hearth no more than it
+                        // holds now, its own eaten first; the rest it
+                        // still owes.
+                        mind.hearth_meal = None;
                         mind.hearth_carried_kj = mind
                             .hearth_carried_kj
                             .min(super::carried_kj(world, rules, *body));
@@ -1819,40 +1792,94 @@ mod tests {
     }
 
     #[test]
-    fn what_it_gathers_for_its_own_is_carried_for_them_not_eaten() {
+    fn what_it_gathers_for_its_own_is_carried_for_them() {
         // Owing its hearth as much as its store: half of each gather.
         assert_eq!(for_hearth(1000, 30_000, 30_000), 500);
         // Never more than it still owes.
         assert_eq!(for_hearth(100_000, 30_000, 2_000), 2_000);
         assert_eq!(for_hearth(1000, 30_000, 0), 0);
-        let rules = pooled();
+    }
+
+    /// A grown body at its camp carrying two handfuls of berries, 1500 kJ,
+    /// all of it for its hearth, home from its day, `points` hungry.
+    fn home_with_its_hearth_s_food(rules: &Content, points: u32) -> (World, Brains, BodyId) {
         let at = Pos::new(5, 5);
-        let (mut world, mut brains, ids) = field(&rules, &[(at, 30)]);
+        let (mut world, mut brains, ids) = field(rules, &[(at, 30)]);
         let id = ids[0];
-        let item = world.spawn_item("berries", 400, at);
-        world.queue(Intention::PickUp { body: id, item });
-        world.step(&rules, &mut Vec::new());
-        hungry(&mut world, &rules, id, 70);
+        for _ in 0..2 {
+            let item = world.spawn_item("berries", 300, at);
+            world.queue(Intention::PickUp { body: id, item });
+            world.step(rules, &mut Vec::new());
+        }
+        hungry(&mut world, rules, id, points);
         let mind = brains.minds.get_mut(&id).unwrap();
-        mind.hearth_carried_kj = 1000;
+        mind.ways.stock_kj = 0;
+        mind.hearth_extra_kj = 1500;
+        mind.hearth_carried_kj = 1500;
+        mind.doing = Doing::Home;
+        (world, brains, id)
+    }
+
+    /// Thinks and acts, home from its day, until the body lays nothing
+    /// more nor eats (twelve thoughts at most): the gestures it chose, in
+    /// order, `e` an eating, `k` a heap laid.
+    fn eat_or_lay(
+        world: &mut World,
+        rules: &Content,
+        brains: &mut Brains,
+        id: BodyId,
+    ) -> Vec<char> {
+        let mut done = Vec::new();
+        for _ in 0..12 {
+            let Some(decision) = think(world, rules, brains, id) else {
+                break;
+            };
+            match decision.intention {
+                Intention::Eat { .. } => done.push('e'),
+                Intention::Keep { .. } => done.push('k'),
+                _ => break,
+            }
+            let mut events = Vec::new();
+            world.queue(decision.intention);
+            world.step(rules, &mut events);
+            brains.hearth_events(&events, world, rules);
+            brains.minds.get_mut(&id).unwrap().doing = Doing::Home;
+        }
+        done
+    }
+
+    #[test]
+    fn hungry_at_its_camp_it_eats_what_it_carries_before_it_lays_the_rest() {
+        let rules = pooled();
+        let (mut world, mut brains, id) = home_with_its_hearth_s_food(&rules, 60);
+        let done = eat_or_lay(&mut world, &rules, &mut brains, id);
+        assert_eq!(done.first(), Some(&'e'), "it eats first: {done:?}");
+        assert!(done.contains(&'k'), "then it lays the rest: {done:?}");
+        let k = done.iter().position(|&g| g == 'k').unwrap();
         assert!(
-            !may_eat_carried(&world, &rules, (id, world.body(id).unwrap()), mind, 7),
-            "all of it is its own's"
+            done[k..].iter().all(|&g| g == 'k'),
+            "no meal after: {done:?}"
         );
-        mind.hearth_carried_kj = 500;
-        assert!(may_eat_carried(
-            &world,
-            &rules,
-            (id, world.body(id).unwrap()),
-            mind,
-            7
-        ));
-        mind.hearth_carried_kj = 1000;
-        let decision = think(&world, &rules, &mut brains, id);
-        assert!(
-            !decision.is_some_and(|d| matches!(d.intention, Intention::Eat { .. })),
-            "hungry, it leaves its own's share alone"
-        );
+        // Fed, it laid all it still held; what it ate it owes again.
+        let held = super::super::carried_kj(&world, &rules, id);
+        let camp = camp_of(&rules, Pos::new(5, 5));
+        let laid = brains.reserves.kj(&world, &rules, camp);
+        assert_eq!(held, 0, "nothing kept");
+        assert!(laid > 0 && laid < 1500, "laid what was left: {laid}");
+        assert!(world.body(id).unwrap().condition().hunger.points() < HUNGRY);
+        assert_eq!(brains.minds[&id].hearth_owed(), 1500 - laid);
+    }
+
+    #[test]
+    fn fed_at_its_camp_it_lays_all_it_carries_for_its_hearth() {
+        let rules = pooled();
+        let (mut world, mut brains, id) = home_with_its_hearth_s_food(&rules, 10);
+        let done = eat_or_lay(&mut world, &rules, &mut brains, id);
+        assert_eq!(done, vec!['k', 'k'], "it lays both, eats none");
+        let camp = camp_of(&rules, Pos::new(5, 5));
+        assert_eq!(brains.reserves.kj(&world, &rules, camp), 1500);
+        assert_eq!(super::super::carried_kj(&world, &rules, id), 0);
+        assert_eq!(brains.minds[&id].hearth_owed(), 0);
     }
 
     #[test]
@@ -2256,25 +2283,13 @@ mod tests {
     }
 
     #[test]
-    fn hungry_it_carries_its_hearth_s_food_home() {
+    fn hungry_away_it_eats_its_hearth_s_food_and_owes_it_again() {
         let rules = barred();
-        let (world, mut brains, id) = carrying_home(&rules, 60, 0);
-        let (decision, news) = think_told(&world, &rules, &mut brains, id);
-        assert!(!eats(decision.as_ref()), "hungry, it carries it home");
-        assert_eq!(bar_told(&news), None);
-    }
-
-    #[test]
-    fn very_hungry_it_eats_its_hearth_s_food_or_carries_it_by_its_will() {
-        let rules = barred();
-        let (world, mut brains, id) = carrying_home(&rules, 40, 100);
-        let decision = think(&world, &rules, &mut brains, id);
-        assert!(!eats(decision.as_ref()), "a strong will carries it home");
-        let (mut world, mut brains, id) = carrying_home(&rules, 40, 0);
+        let (mut world, mut brains, id) = carrying_home(&rules, 60, 100);
         let (decision, news) = think_told(&world, &rules, &mut brains, id);
         let decision = decision.unwrap();
-        assert!(eats(Some(&decision)), "no will, it eats: {decision:?}");
-        assert_eq!(bar_told(&news), Some((false, false)));
+        assert!(eats(Some(&decision)), "hungry, it eats: {decision:?}");
+        assert_eq!(bar_told(&news), None, "no bar: its own hunger");
         // Eaten, it carries for its hearth no more than it holds.
         let mut events = Vec::new();
         world.queue(decision.intention);
@@ -2283,8 +2298,20 @@ mod tests {
         let held = super::super::carried_kj(&world, &rules, id);
         assert!(held < 1000, "it ate: {held}");
         assert_eq!(brains.minds[&id].hearth_carried_kj, held);
-        // The placeholders' draw is made once a game day: a will of 50
-        // does not change its mind from one tick to the next.
+    }
+
+    #[test]
+    fn very_hungry_or_starving_it_eats_its_hearth_s_food_whatever_its_will() {
+        let rules = barred();
+        for (left, will) in [(40, 100), (40, 0), (22, 100)] {
+            let (world, mut brains, id) = carrying_home(&rules, left, will);
+            let (decision, news) = think_told(&world, &rules, &mut brains, id);
+            assert!(eats(decision.as_ref()), "{left} % fat, will {will}");
+            assert_eq!(bar_told(&news), None);
+        }
+        // The bar's draw, still read for the reserve, is made once a game
+        // day: a will of 50 does not change its mind from one tick to the
+        // next.
         let rules = pooled();
         let (mut world, mut brains, id) = carrying_home(&rules, 40, 50);
         let first = gives_way(
@@ -2302,15 +2329,6 @@ mod tests {
                 first
             );
         }
-    }
-
-    #[test]
-    fn starving_it_always_eats_its_hearth_s_food() {
-        let rules = barred();
-        let (world, mut brains, id) = carrying_home(&rules, 22, 100);
-        let (decision, news) = think_told(&world, &rules, &mut brains, id);
-        assert!(eats(decision.as_ref()), "starving, even a strong will eats");
-        assert_eq!(bar_told(&news), Some((true, false)));
     }
 
     /// A grown body and a hungry child of five at the camp, the reserve
