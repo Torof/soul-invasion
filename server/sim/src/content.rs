@@ -2117,7 +2117,7 @@ impl Problems {
             fades_seasons: 2,
             mind_slots: 3,
             thirst_walk_tiles: 16,
-            judge_on_outcome: false,
+            judge_on_outcome: true,
         }
     }
 

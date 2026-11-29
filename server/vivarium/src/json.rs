@@ -683,7 +683,7 @@ impl Report {
                 "water_held": s.water_held,
                 "thirst_problem": s.thirst_problem,
                 "water_trips": s.water_trips,
-                "judge_on_outcome": s.judge_on_outcome,
+                "written_judge": s.written_judge,
                 "content": s.content.as_deref().and_then(|p| p.file_name()).and_then(|n| n.to_str()),
             },
             "map_tiles": [self.map_side.0, self.map_side.1],

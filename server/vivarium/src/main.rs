@@ -131,13 +131,12 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            2026): one round trip to water in a place's
                            grade, and only a place of surprises is called a
                            move to (the content's moving.water_trips off)
-  --judge-on-outcome       the judge names no gesture (D57, amended 29
-                           November 2026): a trial from a lived problem aims
-                           at nothing in particular, and is kept with
-                           whatever it did that was new when the problem's
-                           occasion comes again and the problem is not
-                           there (content problems.judge_on_outcome). Off:
-                           the written way, bit for bit
+  --written-judge          the control run of the judge that names no
+                           gesture (D57, amended 29 November 2026, on by
+                           default since that evening): the code names the
+                           deed that answers each problem again, the
+                           written way (content problems.written_judge
+                           off)
   --journal FILE           also write the journal: every news of the brains and the
                            world's events of things and lives, a JSON line each
   --no-continent-cache     bear the vivarium's continent anew instead of
@@ -262,7 +261,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--no-water-held" => settings.water_held = false,
             "--no-thirst-problem" => settings.thirst_problem = false,
             "--no-water-trips" => settings.water_trips = false,
-            "--judge-on-outcome" => settings.judge_on_outcome = true,
+            "--written-judge" => settings.written_judge = true,
             "--journal" => settings.journal = Some(PathBuf::from(value(&mut i, "--journal")?)),
             "--no-continent-cache" => settings.continents = None,
             "--no-land-cache" => settings.lands = None,
@@ -583,21 +582,15 @@ mod tests {
                 .settings
                 .objective_thirst
         );
-        // The judge on the outcome: off unless asked.
+        // The written judge: only when asked.
         assert!(
-            parse(&args(&["--judge-on-outcome"]))
+            parse(&args(&["--written-judge"]))
                 .unwrap()
                 .unwrap()
                 .settings
-                .judge_on_outcome
+                .written_judge
         );
-        assert!(
-            !parse(&args(&[]))
-                .unwrap()
-                .unwrap()
-                .settings
-                .judge_on_outcome
-        );
+        assert!(!parse(&args(&[])).unwrap().unwrap().settings.written_judge);
         assert!(
             parse(&args(&["--no-continent-cache"]))
                 .unwrap()
