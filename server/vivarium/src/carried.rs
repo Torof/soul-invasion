@@ -739,6 +739,8 @@ mod tests {
             search: true,
             objective_thirst: false,
             water_held: true,
+            thirst_problem: true,
+            water_trips: true,
             continents: None,
             helpers: 0,
             journal: None,

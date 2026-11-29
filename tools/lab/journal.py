@@ -26,7 +26,9 @@
         of a run's JSON, not from a journal: the trips to drink a
         person-journée by age band with their game minutes and metres,
         the drinks by source, the hollows filled, the litres, the stale
-        water and the gut, the camps' distance to water. Several runs are
+        water and the gut, the camps' distance to water, thirst lived as
+        a problem (lived, tried, kept or not and why, the keepers' trips
+        before and after). Several runs are
         set side by side (a run without water held in a hollow reads the
         same: its trips, bank drinks and distances are counted too).
     journal.py FILE water
@@ -41,6 +43,7 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
+from functools import reduce
 
 QUIET = (
     "Told", "Heard", "Company", "SawHearth", "Dispelled", "Learning", "Habit",
@@ -701,6 +704,7 @@ def water(paths):
         [
             ("fills", lambda w: w["fills"]["all"]),
             ("in a trial of the hands", lambda w: w["fills"]["in_a_trial_of_the_hands"]),
+            ("outside a trial (a deed kept, done again)", lambda w: w["fills"].get("outside_a_trial")),
             ("people who filled one", lambda w: w["fills"]["people"]),
         ],
     )
@@ -728,12 +732,75 @@ def water(paths):
             ("episodes of the gut, all", lambda w: w["stale"]["gut_episodes_all"]),
         ],
     )
+    # The homes changed and the water trips in each grade (29 November 2026).
+    def moves(w, key):
+        return (w.get("moves") or {}).get(key)
+
+    def share(w, side):
+        """The trips' cost over the grade, the rows with notes summed."""
+        rows = [r for r in moves(w, "rows") or [] if r[f"{side}_grade"]]
+        grade = sum(r[f"{side}_grade"] for r in rows)
+        return sum(r[f"{side}_water_trips_cost"] for r in rows) / grade if grade > 0 else None
+
+    def mean(w, key):
+        vals = [r[key] for r in moves(w, "rows") or [] if r[key] is not None]
+        return sum(vals) / len(vals) if vals else None
+
+    table(
+        "homes changed, and the trips to water in a place's grade",
+        [
+            ("moves called from its own notes", lambda w: moves(w, "calls")),
+            ("  to a bank it drank at, no surprise there", lambda w: moves(w, "calls_to_a_place_of_no_surprise")),
+            ("homes changed", lambda w: moves(w, "homes_changed")),
+            ("trips to water a day, the movers' mean", lambda w: milli(mean(w, "trips_a_day_milli"))),
+            ("metres to water, home left (mean)", lambda w: mean(w, "from_water_m")),
+            ("metres to water, new home (mean)", lambda w: mean(w, "to_water_m")),
+            ("trips' cost, home left (mean, per mille)", lambda w: mean(w, "from_water_trips_cost")),
+            ("trips' cost, new home (mean, per mille)", lambda w: mean(w, "to_water_trips_cost")),
+            ("grade, home left (mean, per mille)", lambda w: mean(w, "from_grade")),
+            ("grade, new home (mean, per mille)", lambda w: mean(w, "to_grade")),
+            ("trips' cost over the grade, home left", lambda w: share(w, "from")),
+            ("trips' cost over the grade, new home", lambda w: share(w, "to")),
+        ],
+    )
+    # Thirst lived as a problem (29 November 2026): absent from older runs.
+    def thirst(w, *path):
+        return reduce(lambda v, k: None if v is None else v.get(k), path, w.get("thirst_problem"))
+
+    table(
+        "thirst lived as a problem (a walk to drink remembered)",
+        [
+            ("on", lambda w: thirst(w, "on")),
+            ("times lived", lambda w: thirst(w, "lived")),
+            ("people who lived it", lambda w: thirst(w, "people")),
+            ("meant to try, could not begin then", lambda w: thirst(w, "waited")),
+            ("trials begun from it", lambda w: thirst(w, "trials_begun")),
+            ("  at a later free moment", lambda w: thirst(w, "trials_begun_later")),
+            ("  on a tale told with it", lambda w: thirst(w, "trials_begun_on_a_tale")),
+            ("kept (drank where it stood, of its own water)", lambda w: thirst(w, "kept")),
+            ("given up (walked again, nothing served)", lambda w: thirst(w, "given_up_walked_again")),
+            ("unjudged: nothing new tried", lambda w: thirst(w, "unjudged_nothing_new_tried")),
+            ("unjudged: never walked again", lambda w: thirst(w, "unjudged_never_walked_again")),
+            ("keepers: trips a journée before", lambda w: milli(thirst(w, "keepers", "trips_per_person_day_milli_before"))),
+            ("keepers: trips a journée after", lambda w: milli(thirst(w, "keepers", "trips_per_person_day_milli_after"))),
+        ],
+    )
     keys = [k for k in runs[0][1]["camp_to_water"] if k != "person_days"]
     table(
         "the camp's distance to water (share of person-journées)",
         [(k[: -len("_milli")].replace("_", " "), lambda w, k=k: milli(w["camp_to_water"][k])) for k in keys],
     )
     if len(runs) == 1:
+        changed = moves(runs[0][1], "rows") or []
+        if changed:
+            print("\nthe homes changed (the first 200): water at, grade, of which the trips to water")
+        for r in changed:
+            print(
+                f"  journée {r['day']:>4} person {r['body']:>3}: {r['from_water_m']:>4} m -> {r['to_water_m']:>4} m, "
+                f"grade {show(r['from_grade'])} ({show(r['from_water_trips_cost'])}) -> "
+                f"{show(r['to_grade'])} ({show(r['to_water_trips_cost'])}), "
+                f"{show(milli(r['trips_a_day_milli']))} trips a journée"
+            )
         rows = runs[0][1]["fills"]["rows"]
         if rows:
             print("\nthe fills (the first 200)")

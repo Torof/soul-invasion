@@ -391,6 +391,11 @@ pub struct Handwork {
     /// The things that held its food while it carried more than its arms
     /// alone hold, in the trial under way: what really served.
     pub(super) served_things: Vec<ItemId>,
+    /// The things it drank from where it stood when thirst came, of
+    /// water its own hands put in them in the trial under way, begun
+    /// from the thirst it had to walk for (D57, amended 29 November
+    /// 2026): what really served that problem.
+    pub(super) quenched: Vec<ItemId>,
     /// The deeds a trial's end just left kept, and whether as its own
     /// kept trial (always so since 28 November 2026: one verdict): said
     /// in the news at its hands' next thought.
@@ -637,6 +642,7 @@ impl Handwork {
         self.trial_seen.clear();
         self.thread.clear();
         self.served_things.clear();
+        self.quenched.clear();
         self.sought = None;
         self.clearing = None;
     }
@@ -1203,6 +1209,35 @@ pub(super) fn note_served(world: &World, rules: &Content, id: BodyId, mind: &mut
     }
 }
 
+/// Thirst came and `mind` drank from `hollow` where it stood, in its
+/// trial begun from the thirst it had to walk for (D57, amended 29
+/// November 2026): when its own hands put that water there in this
+/// trial (a step of its thread), the thing served that problem, and
+/// `true`. Water another put there, or put before the trial, is drunk
+/// all the same and judges nothing.
+pub(super) fn note_quenched(
+    world: &World,
+    rules: &Content,
+    mind: &mut Mind,
+    hollow: ItemId,
+) -> bool {
+    let hands = &mut mind.handwork;
+    if !hands
+        .thread
+        .iter()
+        .any(|m| quenches(rules, m.deed) && m.used[1] == Some(hollow))
+    {
+        return false;
+    }
+    if !hands.quenched.contains(&hollow) && hands.quenched.len() < THREAD {
+        hands.quenched.push(hollow);
+    }
+    if let Some(kind) = world.item(hollow).and_then(|t| kind_of(rules, t)) {
+        hands.serve(kind);
+    }
+    true
+}
+
 /// Whether a thing of the kind `kind` is loose food, as the arms hold
 /// it.
 fn loose_food(rules: &Content, kind: u16) -> bool {
@@ -1406,8 +1441,7 @@ fn hands_think(
     let found = if deeds.is_empty() {
         None
     } else {
-        let problem = trying && mind.trial.is_some_and(|t| t.problem.is_some());
-        let ends = ends(rules, mind, (trying, problem));
+        let ends = ends(rules, mind, After::of(rules, mind, trying));
         needed(
             world,
             rules,
@@ -1509,7 +1543,8 @@ fn fetch(
 }
 
 /// What its hands no longer know is let go, one thing a thought: a
-/// trial given up leaves what it brought. Food, the things a deed it
+/// trial given up leaves what it brought. Water in a hollow is not
+/// such a thing: it goes where its hollow goes. Food, the things a deed it
 /// keeps uses or gives, those of the deeds it remembers that feed them
 /// ([`wanted`]), and the kinds that served it stay.
 fn let_go(
@@ -1526,9 +1561,15 @@ fn let_go(
     let keep = used(rules, &known);
     let food = |m: u16| stuff(rules, m).is_some_and(|m| m.food.is_some());
     let served = &mind.handwork;
-    let &(item, _) = have
-        .iter()
-        .find(|(_, m)| !food(*m) && !keep.contains(m) && !served.served(*m))?;
+    // Water lying in a hollow is no thing its hands hold (amended 29
+    // November 2026, third amendment): it is never let go for itself.
+    // Before, the water of a hollow just filled was a thing "its hands
+    // no longer know", poured out at the next thought outside a trial,
+    // and a kept put-in of water filled the hollow again without end
+    // (the run of seed 50: 15,711 fills, 51,546 litres spilt).
+    let &(item, _) = have.iter().find(|(_, m)| {
+        !food(*m) && !is_water(rules, *m) && !keep.contains(m) && !served.served(*m)
+    })?;
     mind.handwork.to = None;
     Some(Decision {
         intention: Intention::Drop { body: id, item },
@@ -2321,7 +2362,7 @@ pub(super) fn something_new(
     rules: &Content,
     (id, here): (BodyId, Pos),
     mind: &Mind,
-    again: Again,
+    (again, thirst): (Again, bool),
 ) -> bool {
     let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
     let have = at_hand(world, rules, here, mind, carried(world, rules, id));
@@ -2339,9 +2380,14 @@ pub(super) fn something_new(
     {
         return true;
     }
-    mind.handwork.seen.iter().any(|d| answers(rules, *d)) && {
-        let deeds = wanted_in(rules, mind, (true, true));
-        let ends = ends(rules, mind, (true, true));
+    let after = After {
+        trying: true,
+        problem: true,
+        thirst,
+    };
+    mind.handwork.seen.iter().any(|d| after.answers(rules, *d)) && {
+        let deeds = wanted_in(rules, mind, after);
+        let ends = ends(rules, mind, after);
         needed(
             world,
             rules,
@@ -2382,6 +2428,42 @@ fn answers(rules: &Content, deed: Deed) -> bool {
     deed.gesture == Gesture::PutIn && loose_food(rules, deed.on)
 }
 
+/// Whether `deed` is one that answers the thirst a body had to walk for
+/// (D57, amended 29 November 2026): a put-in of water in a thing, the
+/// one deed [`keep_what_served`] keeps a chain from for that problem.
+fn quenches(rules: &Content, deed: Deed) -> bool {
+    deed.gesture == Gesture::PutIn && is_water(rules, deed.on)
+}
+
+/// What the hands are after ([`wanted`], [`ends`]): in a trial of the
+/// hands or not, begun from a lived problem or not, and from the thirst
+/// it had to walk for or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct After {
+    trying: bool,
+    problem: bool,
+    thirst: bool,
+}
+
+impl After {
+    /// By `mind`'s trial under way, `trying` given.
+    fn of(rules: &Content, mind: &Mind, trying: bool) -> Self {
+        let aim = mind.trial.filter(|_| trying).and_then(|t| t.problem);
+        Self {
+            trying,
+            problem: aim.is_some(),
+            thirst: aim.is_some_and(|a| rules.needs.problems.kind_of("thirst") == Some(a.kind)),
+        }
+    }
+
+    /// Whether `deed` answers a problem these hands may be after: the
+    /// full arms in any trial, the thirst walked for in a trial begun
+    /// from it.
+    fn answers(self, rules: &Content, deed: Deed) -> bool {
+        answers(rules, deed) || (self.thirst && quenches(rules, deed))
+    }
+}
+
 /// The deeds `mind` does again when it lacks what they give (D57,
 /// amended 28 November 2026, the project lead: "a success they want to
 /// keep, they keep and redo again and again... humans are lazy"):
@@ -2404,13 +2486,15 @@ fn answers(rules: &Content, deed: Deed) -> bool {
 /// cuts of 9,678 were a cut once seen done again for chips that fall to
 /// the ground).
 fn wanted(rules: &Content, mind: &Mind, trying: bool) -> Vec<Deed> {
-    let problem = trying && mind.trial.is_some_and(|t| t.problem.is_some());
-    wanted_in(rules, mind, (trying, problem))
+    wanted_in(rules, mind, After::of(rules, mind, trying))
 }
 
 /// [`wanted`], in a trial of its hands or not (`trying`), begun from a
 /// lived problem or not (`problem`).
-fn wanted_in(rules: &Content, mind: &Mind, (trying, problem): (bool, bool)) -> Vec<Deed> {
+fn wanted_in(rules: &Content, mind: &Mind, after: After) -> Vec<Deed> {
+    let After {
+        trying, problem, ..
+    } = after;
     let hands = &mind.handwork;
     let mut out: Vec<Deed> = mind.ways.hands.iter().collect();
     let mut left: Vec<Deed> = hands.seen.clone();
@@ -2422,10 +2506,15 @@ fn wanted_in(rules: &Content, mind: &Mind, (trying, problem): (bool, bool)) -> V
                 out.push(deed);
             }
         }
-        out.extend(hands.trial_seen.iter().filter(|d| answers(rules, **d)));
+        out.extend(
+            hands
+                .trial_seen
+                .iter()
+                .filter(|d| after.answers(rules, **d)),
+        );
     }
     if problem {
-        out.extend(hands.seen.iter().filter(|d| answers(rules, **d)));
+        out.extend(hands.seen.iter().filter(|d| after.answers(rules, **d)));
     }
     left.retain(|d| !out.contains(d));
     out.sort_unstable();
@@ -2450,7 +2539,10 @@ fn wanted_in(rules: &Content, mind: &Mind, (trying, problem): (bool, bool)) -> V
 /// remembered. The others of [`wanted`] are only ways to what these
 /// lack. A put-in first, then the fold, the cut, the blow, the taking
 /// up.
-fn ends(rules: &Content, mind: &Mind, (trying, problem): (bool, bool)) -> Vec<Deed> {
+fn ends(rules: &Content, mind: &Mind, after: After) -> Vec<Deed> {
+    let After {
+        trying, problem, ..
+    } = after;
     let hands = &mind.handwork;
     let kept: Vec<Deed> = mind.ways.hands.iter().collect();
     let mut out: Vec<Deed> = kept
@@ -2460,10 +2552,15 @@ fn ends(rules: &Content, mind: &Mind, (trying, problem): (bool, bool)) -> Vec<De
         .collect();
     if trying {
         out.extend(hands.aim.iter().filter(|d| !hands.trial_seen.contains(d)));
-        out.extend(hands.trial_seen.iter().filter(|d| answers(rules, **d)));
+        out.extend(
+            hands
+                .trial_seen
+                .iter()
+                .filter(|d| after.answers(rules, **d)),
+        );
     }
     if problem {
-        out.extend(hands.seen.iter().filter(|d| answers(rules, **d)));
+        out.extend(hands.seen.iter().filter(|d| after.answers(rules, **d)));
     }
     let rank = |d: &Deed| match d.gesture {
         Gesture::PutIn => 0,
@@ -2529,6 +2626,10 @@ fn needed(
             // A put-in of another thing, heard and not yet tried: the
             // thing it puts in and the thing put, then the put-in.
             Gesture::PutIn if !mind.ways.hands.contains(end) => chain.deed(end),
+            // A put-in of water it keeps (amended 29 November 2026):
+            // done again where the water is, when the thing it fills
+            // has room; nothing sends it to water for it.
+            Gesture::PutIn if is_water(rules, end.on) => chain.deed(end),
             Gesture::PutIn | Gesture::TakeOut => Step::Cannot,
             Gesture::PickUp | Gesture::Cut | Gesture::Fold | Gesture::Strike => {
                 let lacked = product(rules, end).is_some_and(|p| {
@@ -3077,28 +3178,41 @@ pub(super) fn keep_what_served(rules: &Content, mind: &mut Mind) -> bool {
     // its arms: the put-in of food into such a thing, the gesture that
     // gave that thing, the things that gesture was done on and with, the
     // gestures that gave those. A taking out gives back a thing put in:
-    // it made nothing that served.
-    let mut useful: Vec<ItemId> = mind.handwork.served_things.clone();
+    // it made nothing that served. Then the same from the things it
+    // drank from where it stood, by the put-in of water (amended 29
+    // November 2026).
+    let hands = &mind.handwork;
     let mut served: Vec<Deed> = Vec::new();
-    for step in mind.handwork.thread.iter().rev() {
-        let took_part = match step.deed.gesture {
-            Gesture::TakeOut => false,
-            Gesture::PutIn => {
-                answers(rules, step.deed) && step.used[1].is_some_and(|into| useful.contains(&into))
-            }
-            Gesture::PickUp | Gesture::Cut | Gesture::Fold | Gesture::Strike => {
-                useful.contains(&step.gave)
-            }
-        };
-        if !took_part {
+    for (seeds, water) in [(&hands.served_things, false), (&hands.quenched, true)] {
+        let mut useful: Vec<ItemId> = seeds.clone();
+        if useful.is_empty() {
             continue;
         }
-        if !served.contains(&step.deed) {
-            served.push(step.deed);
-        }
-        for thing in step.used.into_iter().flatten() {
-            if !useful.contains(&thing) {
-                useful.push(thing);
+        for step in hands.thread.iter().rev() {
+            let took_part = match step.deed.gesture {
+                Gesture::TakeOut => false,
+                Gesture::PutIn => {
+                    let answer = if water {
+                        quenches(rules, step.deed)
+                    } else {
+                        answers(rules, step.deed)
+                    };
+                    answer && step.used[1].is_some_and(|into| useful.contains(&into))
+                }
+                Gesture::PickUp | Gesture::Cut | Gesture::Fold | Gesture::Strike => {
+                    useful.contains(&step.gave)
+                }
+            };
+            if !took_part {
+                continue;
+            }
+            if !served.contains(&step.deed) {
+                served.push(step.deed);
+            }
+            for thing in step.used.into_iter().flatten() {
+                if !useful.contains(&thing) {
+                    useful.push(thing);
+                }
             }
         }
     }
@@ -3334,6 +3448,121 @@ mod tests {
         world.queue(Intention::PickUp { body: id, item });
         world.advance(1, rules, &mut events);
         item
+    }
+
+    #[test]
+    fn a_put_in_of_water_kept_is_done_again_at_a_bank_and_one_only_seen_in_a_trial_from_thirst() {
+        let rules = crate::crops::tests::content();
+        let mut map = crate::map::Map::filled(32, 8, crate::map::Terrain::Grass);
+        for y in 0..8 {
+            map.set(Pos::new(2, y), crate::map::Terrain::Water);
+        }
+        let mut world = World::empty(Calendar::new(1, 1440).unwrap(), map);
+        let (here, away) = (Pos::new(1, 1), Pos::new(9, 1));
+        let id = world.spawn_body(here);
+        let mut brains = Brains::new(7);
+        brains.adopt(&world, &rules, id);
+        let bark = world.spawn_hollow("birch_bark", 200, here, &rules);
+        world.queue(Intention::PickUp {
+            body: id,
+            item: bark,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        let fill = Deed {
+            gesture: Gesture::PutIn,
+            on: material(&rules, "water"),
+            with: material(&rules, "birch_bark") | HOLLOW,
+        };
+        let have = carried(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let todo = |mind: &Mind, at: Pos, after: After| {
+            let deeds = wanted_in(&rules, mind, after);
+            let ends = ends(&rules, mind, after);
+            needed(&world, &rules, (id, at), (&deeds, &ends), (&have, 4), mind).map(|(t, _)| t)
+        };
+        let calm = After {
+            trying: false,
+            problem: false,
+            thirst: false,
+        };
+        let target = HandTarget::PutWater {
+            from: Pos::new(2, 1),
+            into: bark,
+        };
+        // Only seen (a result it knows): nothing redoes it, nor in a
+        // trial from its full arms; in a trial from its thirst, it is
+        // what the trial is after.
+        mind.handwork.see(fill, 32);
+        let arms = After {
+            trying: true,
+            problem: true,
+            thirst: false,
+        };
+        let thirst = After {
+            thirst: true,
+            ..arms
+        };
+        assert_eq!(todo(mind, here, calm), None);
+        assert_eq!(todo(mind, here, arms), None);
+        assert_eq!(todo(mind, here, thirst), Some((target, fill)));
+        // Kept: done again where the water is, and only there (nothing
+        // sends it to water for it).
+        mind.handwork.seen.clear();
+        assert!(mind.ways.hands.add(fill));
+        assert_eq!(todo(mind, here, calm), Some((target, fill)));
+        assert_eq!(todo(mind, away, calm), None);
+    }
+
+    #[test]
+    fn a_hollow_filled_by_a_kept_put_in_stays_filled_and_the_hands_have_done() {
+        let rules = crate::crops::tests::content();
+        let mut map = crate::map::Map::filled(32, 8, crate::map::Terrain::Grass);
+        for y in 0..8 {
+            map.set(Pos::new(2, y), crate::map::Terrain::Water);
+        }
+        let mut world = World::empty(Calendar::new(1, 1440).unwrap(), map);
+        let here = Pos::new(1, 1);
+        let id = world.spawn_body(here);
+        let mut brains = Brains::new(7);
+        brains.adopt(&world, &rules, id);
+        let bark = world.spawn_hollow("birch_bark", 200, here, &rules);
+        world.queue(Intention::PickUp {
+            body: id,
+            item: bark,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        let fill = Deed {
+            gesture: Gesture::PutIn,
+            on: material(&rules, "water"),
+            with: material(&rules, "birch_bark") | HOLLOW,
+        };
+        assert!(brains.minds.get_mut(&id).unwrap().ways.hands.add(fill));
+        // Thought after thought at the bank, no trial under way: it
+        // fills its hollow once, and then its hands have nothing to do.
+        // (Before, the water was let go at the next thought and the
+        // hollow filled again, without end.)
+        let (mut fills, mut free) = (0, 0);
+        for _ in 0..12 {
+            let mind = brains.minds.get_mut(&id).unwrap();
+            let mut news = Vec::new();
+            match hands_think(&world, &rules, (id, here), mind, (7, &mut news)) {
+                HandsTurn::Decide(Some(decision)) => {
+                    assert!(
+                        matches!(decision.intention, Intention::PutWater { .. }),
+                        "{:?}",
+                        decision.intention
+                    );
+                    fills += 1;
+                    world.queue(decision.intention);
+                }
+                HandsTurn::Decide(None) => {}
+                HandsTurn::Free => free += 1,
+            }
+            world.advance(11, &rules, &mut Vec::new());
+        }
+        assert_eq!(fills, 1);
+        assert!(free > 0);
+        assert_eq!(world.water_ml(bark, &rules), 3555);
     }
 
     #[test]
