@@ -115,6 +115,31 @@ fn family(kind: u8) -> Option<usize> {
 }
 
 /// One planet's dynamics.
+/// Each ridge object's life (birth, first and last step), and each of
+/// its transform faults' (named by the ridge and the segment it leaves).
+fn ridge_lives(h: &planet::History) -> Value {
+    let mut ridges: std::collections::BTreeMap<u32, (String, usize, usize)> =
+        std::collections::BTreeMap::new();
+    let mut faults: std::collections::BTreeMap<(u32, u32), (usize, usize)> =
+        std::collections::BTreeMap::new();
+    for (t, crests) in h.ridges_at.iter().enumerate() {
+        for c in crests {
+            let r = ridges
+                .entry(c.ridge)
+                .or_insert_with(|| (format!("{:?}", c.birth), t, t));
+            r.2 = t;
+            if c.step {
+                let f = faults.entry((c.ridge, c.seg)).or_insert((t, t));
+                f.1 = t;
+            }
+        }
+    }
+    json!({
+        "objets": ridges.iter().map(|(k, v)| json!([k, v.0, v.1, v.2])).collect::<Vec<_>>(),
+        "failles": faults.values().map(|v| json!([v.0, v.1])).collect::<Vec<_>>(),
+    })
+}
+
 pub fn dynamics(world: &Planet, s: &Settings, frames: Option<&str>) -> Value {
     let h: &History = &world.history;
     let sphere = &world.sphere;
@@ -837,6 +862,17 @@ pub fn dynamics(world: &Planet, s: &Settings, frames: Option<&str>) -> Value {
                 "perdues": log.lost, "bloquees": log.jammed, "cassees": log.broke,
                 "doublons": log.doubled, "jeunes": log.young, "front_km": log.fronts_km,
             },
+            "volume_croute_km3": h.crust_volume[t].map(|v| v / 1000),
+            "dorsales_modele": {
+                "nees_depart_rift_bord": h.ridge_log[t].born, "bord_faille_rien_fosse_collision": h.ridge_log[t].born_was,
+                "crêtes_allongees": h.ridge_log[t].lengthened, "fermees": h.ridge_log[t].closed,
+                "cretes_avalees": h.ridge_log[t].swallowed, "cretes_perdues": h.ridge_log[t].lost,
+                "cases_par_la_ligne": h.ridge_log[t].by_line, "cases_par_vote": h.ridge_log[t].by_vote,
+                "segments_ecrits": h.ridge_log[t].segments, "failles_ecrites": h.ridge_log[t].steps,
+                "dorsales_vivantes": h.ridges_at[t].iter().map(|c| c.ridge).collect::<std::collections::BTreeSet<u32>>().len(),
+                "cretes_segment": h.ridges_at[t].iter().filter(|c| !c.step).count(),
+                "cretes_faille": h.ridges_at[t].iter().filter(|c| c.step).count(),
+            },
             "jonctions_triples": triples, "jonctions_quadruples": fours,
             "marge_sur_fosse": {
                 "cases": fold[0], "avance_reelle_plus_de_10": fold[1],
@@ -889,6 +925,7 @@ pub fn dynamics(world: &Planet, s: &Settings, frames: Option<&str>) -> Value {
         "plaques": plates,
         "collisions": collisions,
         "fosses": trenches,
+        "dorsales": ridge_lives(h),
         "bords_par_paire": {
             "familles": FAMILIES,
             "transitions (ligne: avant, colonne: apres; 5e: absent)": transitions,

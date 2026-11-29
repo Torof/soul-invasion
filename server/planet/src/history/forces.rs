@@ -1041,14 +1041,17 @@ pub(super) struct Look {
     pub(super) fronts: Vec<FrontSide>,
 }
 
-/// What the motion of two plates makes of an edge that is no trench:
-/// the reading of one step's motion alone, as until version 21, for the
-/// boundaries that are not objects yet (`bounds`). Two edges that close
-/// with no trench between them are a collision's front if both carry a
-/// continent; else nothing sinks there, and they read as a fault.
+/// What the motion of two plates makes of an edge that is no trench and
+/// no ridge: the reading of one step's motion alone, as until version
+/// 21, for the boundaries that are not objects yet (`bounds`). Two edges
+/// that close with no trench between them are a collision's front if
+/// both carry a continent; else nothing sinks there, and they read as a
+/// fault. Two that part with no ridge between them read as a fault too
+/// (version 24): a ridge is born where they part (`Ridges::read`), and
+/// is read on its crests.
 fn read_motion(closing: i64, slide: i64, mine_cont: bool, theirs_cont: bool) -> Kind {
     match classify(closing, slide, mine_cont, theirs_cont) {
-        Kind::Trench | Kind::Arc => Kind::Transform,
+        Kind::Trench | Kind::Arc | Kind::Ridge | Kind::Rift => Kind::Transform,
         k => k,
     }
 }
@@ -1089,6 +1092,7 @@ pub(super) fn look(
     omega: &[V3],
     event: &[u8],
     (trenches, grow, gives): (&mut Trenches, bool, &[(u8, u8)]),
+    (ridges, last_kind, rifted, first): (&mut Ridges, &[u8], &[(u8, u8)], bool),
     (now_my, full_my, step_my): (u16, i64, i64),
 ) -> Look {
     let mut kind = vec![0_u8; CELLS];
@@ -1116,6 +1120,19 @@ pub(super) fn look(
         },
         grow,
     );
+    let crest = ridges.read(&RidgeView {
+        sphere,
+        plate,
+        group,
+        omega,
+        edge: &edge,
+        alias,
+        trench: &role,
+        last_kind,
+        rifted,
+        first,
+        now_my,
+    });
     for c in 0..CELLS {
         let mine = plate[c];
         let x = sphere.centre[c];
@@ -1139,9 +1156,12 @@ pub(super) fn look(
             let closing = dot(rel, normal);
             let slide = norm(sub(rel, scale(normal, closing)));
             let theirs_cont = 2 * cont >= count;
-            let k = match role[c] {
-                SINKS if !(mine_cont && theirs_cont) => Kind::Trench,
-                RIDES if !(mine_cont && theirs_cont) => Kind::Arc,
+            let k = match (role[c], crest[c]) {
+                (SINKS, _) if !(mine_cont && theirs_cont) => Kind::Trench,
+                (RIDES, _) if !(mine_cont && theirs_cont) => Kind::Arc,
+                (_, SEGMENT) if mine_cont => Kind::Rift,
+                (_, SEGMENT) => Kind::Ridge,
+                (_, STEP) => Kind::Transform,
                 _ => read_motion(closing / 1000, slide / 1000, mine_cont, theirs_cont),
             };
             kind[c] = k as u8 + 1;
@@ -1149,7 +1169,8 @@ pub(super) fn look(
             if k == Kind::Collision {
                 front.push((c, mine, other, normal, closing));
             }
-            if !mine_cont && closing <= -FORCE_LEAST_UM && -2 * closing >= slide {
+            // A ridge's young floor stands high and slides off it.
+            if k == Kind::Ridge {
                 ridge.push((c, mine, normal.map(|v| -v), 1000));
             }
         }
@@ -1229,6 +1250,19 @@ pub(super) fn look_at(world: &mut World) {
     // The fronts the forces overwhelm (version 24: where they have
     // been forced long enough, they give way, `Trenches::bear`; until
     // then, at two steps running whatever the rate).
+    // The pairs a rift has cut apart.
+    let rifted: Vec<(u8, u8)> = world
+        .rifts
+        .iter()
+        .filter(|r| r.cut_my != NEVER)
+        .map(|r| {
+            let (a, b) = (
+                alias_of(&world.alias, r.plate),
+                alias_of(&world.alias, r.new),
+            );
+            (a.min(b), a.max(b))
+        })
+        .collect();
     let gives: Vec<(u8, u8)> = world
         .pressed
         .iter()
@@ -1243,6 +1277,12 @@ pub(super) fn look_at(world: &mut World) {
         &*omega,
         &*event,
         (&mut world.trenches, world.step.t > 0, &gives),
+        (
+            &mut world.ridges,
+            &world.last_kind,
+            &rifted,
+            world.step.t <= 1,
+        ),
         (now_my, s.slab_age_my, s.step_my),
     );
     // Each cell of crust's margin: what the view saw where it draws

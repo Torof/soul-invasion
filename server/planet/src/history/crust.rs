@@ -63,7 +63,13 @@ pub(super) struct Bit {
     pub(super) seen: bool,
     /// Its name, for good.
     pub(super) id: u32,
+    /// The ridge's segment it was born at ([`NO_SEG`]: none, or the
+    /// start's floor): floor of two segments meets at a fracture zone.
+    pub(super) seg: u32,
 }
+
+/// A bit of floor born of no ridge's segment.
+pub const NO_SEG: u32 = u32::MAX;
 
 /// Where a hotspot stood under the crust, carried with what it marked: a
 /// bit of ocean floor, or (`land`) a cell of a continent's piece.
@@ -388,6 +394,7 @@ pub(super) fn turn(world: &mut World) {
     // The trenches turn with the plates that ride over them, and decide
     // at this step as far as their plates have gone.
     world.trenches.turn(&turn);
+    world.ridges.turn(&turn);
     world.step.reach = world.trenches.reach(sphere, &*moved, s.step_my);
     world.step.behind = vec![NONE; CELLS];
     *dead = vec![false; n];

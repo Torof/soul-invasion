@@ -176,6 +176,27 @@ def resume(path):
             fam[i]: [sorted(dur[i])[len(dur[i]) // 2] if dur[i] else 0, round(mean(dur[i]), 1), round(len(dur[i]) / n, 1)] for i in range(4)},
         "dorsales nees par planete: au depart; avec un rift; paire nouvelle sans rift; par changement de nature": [round(x, 1) for x in births_r],
     }
+    # The crust's volume as the pieces hold it (version 24).
+    if all("volume_croute_km3" in g["pas"][0] for g in data.values()):
+        ch = lambda i: mean(100 * (g["pas"][-1]["volume_croute_km3"][i] / max(g["pas"][0]["volume_croute_km3"][i], 1) - 1) for g in data.values())
+        out["volume de croute dans les pieces, variation du depart a aujourd'hui, %: continents, iles et arcs accretes"] = [round(ch(0), 1), round(ch(1), 1)]
+    # The ridges as objects (version 24).
+    if all("dorsales" in g for g in data.values()):
+        rsum = lambda key: mean(sum(s["dorsales_modele"][key] for s in g["pas"][1:]) for g in data.values())
+        rvec = lambda key, i: mean(sum(s["dorsales_modele"][key][i] for s in g["pas"][1:]) for g in data.values())
+        lives = sorted(o[3] - o[2] + 1 for g in data.values() for o in g["dorsales"]["objets"])
+        flives = sorted(f[1] - f[0] + 1 for g in data.values() for f in g["dorsales"]["failles"])
+        out["dorsales comme objets (v24), par planete"] = {
+            "nees: au depart, d'un rift, le long d'un bord": [round(rvec("nees_depart_rift_bord", i), 1) for i in range(3)],
+            "nees le long d'un bord qui etait: faille, rien (front, paire nouvelle), fosse, collision": [round(rvec("bord_faille_rien_fosse_collision", i), 1) for i in range(4)],
+            "mortes: leurs plaques se rapprochent": round(rsum("fermees"), 1),
+            "cretes avalees par une fosse, perdues (tenue de comptes)": [round(rsum("cretes_avalees")), round(rsum("cretes_perdues"))],
+            "cretes ajoutees au bout": round(rsum("crêtes_allongees")),
+            "cases de plancher neuf: par la ligne, par vote": [round(rsum("cases_par_la_ligne")), round(rsum("cases_par_vote"))],
+            "vie d'une dorsale, pas: mediane, 9e decile": [lives[len(lives) // 2], lives[9 * len(lives) // 10]] if lives else [],
+            "vie d'une faille de dorsale, pas: mediane, 9e decile, nombre": [flives[len(flives) // 2], flives[9 * len(flives) // 10], round(len(flives) / n, 1)] if flives else [],
+            "dorsales vivantes, cretes de segment, cretes de faille, moyenne des pas": [round(mean(mean(s["dorsales_modele"][k] for s in g["pas"]) for g in data.values()), 1) for k in ["dorsales_vivantes", "cretes_segment", "cretes_faille"]],
+        }
     asym = []
     for g in data.values():
         key = [k for k in g if k.startswith("plancher_fabrique_par_paire")][0]

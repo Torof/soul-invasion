@@ -468,6 +468,10 @@ pub struct History {
     pub turned_at: Vec<Vec<V3>>,
     /// Per step, the continental crust's area, km².
     pub continental_km2: Vec<i64>,
+    /// Per step, the live crust's volume as the pieces hold it (not the
+    /// grid's view of them), m of crust times km²: the continents', and
+    /// the accreted islands' and arcs'.
+    pub crust_volume: Vec<[i64; 2]>,
     /// Per step, continental crust lost to collisions since the step
     /// before, km² (shortening).
     pub shortened_km2: Vec<i64>,
@@ -495,6 +499,15 @@ pub struct History {
     /// Per step, what happened to the trenches: births and deaths, by
     /// cause.
     pub trench_log: Vec<TrenchLog>,
+    /// Per step, the ridges' crests (version 24): their segments and
+    /// transform faults, as the model keeps them.
+    pub ridges_at: Vec<Vec<RidgePoint>>,
+    /// Per step, what happened to the ridges.
+    pub ridge_log: Vec<RidgeLog>,
+    /// Per step, each cell's ridge segment its floor was born at
+    /// ([`NO_SEG`]: none, a continent, the start's floor): two
+    /// segments' floors meet at a fracture zone.
+    pub seg_at: Vec<Vec<u32>>,
     /// The welds, in order.
     pub welds: Vec<Weld>,
     /// The accretions, in order.
@@ -647,6 +660,20 @@ pub(super) fn write(world: &mut World) {
         .push(world.trenches.record(world.s.slab_age_my));
     world.out_trench_log.push(world.trenches.log);
     world.trenches.log = TrenchLog::default();
+    world.out_ridges.push(world.ridges.record());
+    world.out_ridge_log.push(world.ridges.log);
+    world.ridges.log = RidgeLog::default();
+    world.out_seg.push(
+        (0..CELLS)
+            .map(|q| {
+                if top[q] == NO_BIT && disp[q] != NO_BIT {
+                    bits[disp[q] as usize].seg
+                } else {
+                    NO_SEG
+                }
+            })
+            .collect(),
+    );
     out_rifts.push(
         troughs
             .iter()
@@ -676,6 +703,16 @@ pub(super) fn write(world: &mut World) {
             .collect::<Vec<Motion>>(),
     );
     continental_km2.push(land.weight().iter().sum());
+    world
+        .crust_volume
+        .push(land.cells.iter().filter(|x| !x.dead).fold([0, 0], |v, x| {
+            let m = x.rock.crust_m() * i64::from(x.area);
+            if x.rock.class == CONTINENT {
+                [v[0] + m, v[1]]
+            } else {
+                [v[0], v[1] + m]
+            }
+        }));
     // The journal: the plates that began or stopped moving as one with
     // others since the last step was written, the plates left with no
     // cell, and the islands of the step added by trench.
@@ -777,7 +814,11 @@ pub(crate) fn finish(world: World) -> History {
         out_rifts,
         out_trenches,
         out_trench_log,
+        out_ridges,
+        out_ridge_log,
+        out_seg,
         continental_km2,
+        crust_volume,
         shortened_km2,
         folded_km2,
         sutures_pulled,
@@ -832,6 +873,7 @@ pub(crate) fn finish(world: World) -> History {
         motion: out_motion,
         turned_at: out_turned,
         continental_km2,
+        crust_volume,
         shortened_km2,
         folded_km2,
         sutures_pulled,
@@ -840,6 +882,9 @@ pub(crate) fn finish(world: World) -> History {
         rifts_at: out_rifts,
         trenches_at: out_trenches,
         trench_log: out_trench_log,
+        ridges_at: out_ridges,
+        ridge_log: out_ridge_log,
+        seg_at: out_seg,
         welds,
         accretions,
         collisions,

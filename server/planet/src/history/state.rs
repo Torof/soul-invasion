@@ -28,6 +28,7 @@ pub(crate) struct World<'a> {
     /// hinge carries its polarity and its slab; until then three layers
     /// of the grid stood for them, read again at each step.
     pub(super) trenches: Trenches,
+    pub(super) ridges: Ridges,
     pub(super) hotspots: Vec<V3>,
     pub(super) plumes: Vec<V3>,
     pub(super) spent: Vec<bool>,
@@ -118,7 +119,11 @@ pub(crate) struct World<'a> {
     pub(super) out_rifts: Vec<Vec<(V3, u16, bool)>>,
     pub(super) out_trenches: Vec<Vec<TrenchPoint>>,
     pub(super) out_trench_log: Vec<TrenchLog>,
+    pub(super) out_ridges: Vec<Vec<RidgePoint>>,
+    pub(super) out_ridge_log: Vec<RidgeLog>,
+    pub(super) out_seg: Vec<Vec<u32>>,
     pub(super) continental_km2: Vec<i64>,
+    pub(super) crust_volume: Vec<[i64; 2]>,
     pub(super) shortened_km2: Vec<i64>,
     pub(super) folded_km2: Vec<i64>,
     /// The sutures the forces pulled on, each at each step it was.
@@ -163,6 +168,7 @@ impl World<'_> {
             let heir = alias_of(&self.alias, p as u8);
             let gone = heir as usize == p;
             self.trenches.rename(p as u8, (!gone).then_some(heir));
+            self.ridges.rename(p as u8, (!gone).then_some(heir));
             for (k, r) in self.rifts.iter_mut().enumerate() {
                 for name in [&mut r.plate, &mut r.new] {
                     if *name as usize == p && !gone {

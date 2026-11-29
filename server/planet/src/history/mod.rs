@@ -94,7 +94,9 @@
 //!    for trenches the lines command and the grid watches (the kind of
 //!    a cell beside a hinge is the hinge's word); ridges, faults and
 //!    collisions are still read at each step from the plates' motion
-//!    (`forces::look`), and that reading never says "trench" any more.
+//!    (`forces::look`), and that reading never says "trench" any more
+//!    (until version 24, when ridges and their faults became objects
+//!    too: see below).
 //!    **A trench is born and dies for a cause** (version 23). Until
 //!    then a trench was born at once wherever two plates closed at 2 mm
 //!    a year on a floor that could sink, with nothing to resist. Now an
@@ -121,6 +123,21 @@
 //!    set again there), and the plates' bookkeeping (`plates`) still
 //!    gives parts of plates to their neighbours by size: `TrenchLog`
 //!    counts the hinges each of these costs.
+//!    **One line for one front, and ridges as objects** (version 24).
+//!    A trench is born whole of the front that gives way (forced
+//!    convergence piled up per cell to the slab a trench begins with,
+//!    and an easier tear at a free end), lengthens only at its tips
+//!    where the front beyond gave way, and is never filled in nor run on
+//!    for free. A ridge is an object too (`bounds::ridge`): born of the
+//!    start's edges, of a rift, or where plates part along an edge and
+//!    new floor truly opens; written once from the line it tore along
+//!    as a staircase of segments square to the parting and transform
+//!    faults along it, which keep their names; it dies when its plates
+//!    close across it. New floor is made at its line and belongs to the
+//!    plate on its side of the nearest segment (no neighbours' vote,
+//!    save where no ridge is near), and carries its segment's name: two
+//!    segments' floors meet at a fracture zone. Faults no ridge carries
+//!    are still read from the plates' motion.
 //! 6. **The break-up only opens.** Plates whose continents touch and have
 //!    not parted move as one while the forces press them together: a
 //!    boundary inside a continent exists only once it opens.
@@ -194,7 +211,7 @@ mod wear;
 
 use self::{bounds::*, heat::*, plates::*, rifts::*, start::*, state::*};
 pub use self::{
-    bounds::{Birth, SLAB_FULL_KM, TrenchLog, TrenchPoint},
+    bounds::{Birth, RidgeBirth, RidgeLog, RidgePoint, SLAB_FULL_KM, TrenchLog, TrenchPoint},
     crust::*,
     forces::*,
     pieces::*,

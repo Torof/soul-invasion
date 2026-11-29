@@ -40,6 +40,7 @@
 //! model), not simulated: no river cut these valleys. Rivers, lakes and
 //! climate are not here.
 
+use crate::history::RidgePoint;
 use crate::*;
 
 /// Draw purpose of the detail stage.
@@ -149,16 +150,13 @@ const OUTER_WALL_KM: i64 = 120;
 /// hold that far for the line to move whole).
 const MARGIN_REACH_KM: (u32, u32) = (200, 400);
 
-/// A spreading segment's mean length along a ridge, km: some 50 km on
-/// a slow ridge, up to a few hundred between the great transforms of a
-/// fast one. Drawn from a fifth to nearly twice this.
-const RIDGE_SEGMENT_KM: i64 = 70;
-/// How far from a ridge its steps offset the plates' line, km: wholly,
-/// then fading (a fracture zone dies out away from its ridge).
-const RIDGE_REACH_KM: (u32, u32) = (200, 500);
-/// No plate across, no pole.
+/// How far from a ridge's crests the line between its plates is drawn
+/// from them, km (beyond, both its plates' cells agree anyway).
+const RIDGE_REACH_KM: i64 = 200;
+/// A cell's size, km (the steps' crests are half this apart).
+const CREST_CELL_KM: i64 = 92;
+/// No plate across.
 const NO_PLATE: u8 = u8::MAX;
-const NO_POLE: u16 = u16::MAX;
 
 /// Kilometres in the sphere's units.
 const fn units(km: i64) -> i64 {
@@ -244,11 +242,11 @@ pub struct Detail<'a> {
     /// Near a trench: from its axis to where the riding plate's toe
     /// reaches the sea's level, km.
     forearc: Vec<i32>,
-    /// Near a ridge: how much of its steps the line takes, per mille,
-    /// and the pole its two plates part about (an index in `poles`).
-    stepped: Vec<i32>,
-    pole: Vec<u16>,
-    poles: Vec<V3>,
+    /// The ridges' crests the model wrote (segments and the transform
+    /// faults' steps between them), and for each cell those within
+    /// [`RIDGE_REACH_KM`] of it.
+    crests: Vec<RidgePoint>,
+    crests_near: Vec<Vec<u32>>,
     /// Whether any cell that weighs on a point of the cell moves the
     /// plates' line.
     moved: Vec<bool>,
@@ -403,9 +401,8 @@ impl<'a> Detail<'a> {
             margin: vec![(NO_PLATE, NO_PLATE); CELLS],
             pull: vec![[0; 3]; CELLS],
             forearc: vec![0; CELLS],
-            stepped: vec![0; CELLS],
-            pole: vec![NO_POLE; CELLS],
-            poles: Vec::new(),
+            crests: Vec::new(),
+            crests_near: vec![Vec::new(); CELLS],
             moved: vec![false; CELLS],
             lead: Vec::new(),
         };
@@ -417,9 +414,9 @@ impl<'a> Detail<'a> {
         detail.ridges();
         detail.moved = (0..CELLS)
             .map(|c| {
-                detail.around[c]
-                    .iter()
-                    .any(|&n| detail.pull[n as usize] != [0; 3] || detail.stepped[n as usize] > 0)
+                detail.around[c].iter().any(|&n| {
+                    detail.pull[n as usize] != [0; 3] || !detail.crests_near[n as usize].is_empty()
+                })
             })
             .collect();
         // Two plates' votes across a straight line: the weights beyond a
@@ -507,110 +504,69 @@ impl<'a> Detail<'a> {
         }
     }
 
-    /// Step 6's ridges (version 21). Two plates part along small
+    /// Step 6's ridges (version 24). Two plates part along small
     /// circles about the pole of their relative turn: a ridge is a
-    /// staircase of spreading segments across the motion (on great
-    /// circles through that pole) joined by transform faults along it.
-    /// The model's cells cannot hold steps of tens of km: near a ridge
-    /// the plates' line is drawn in bands of distance from the pole
-    /// ([`RIDGE_SEGMENT_KM`]), in each band where the line stands at the
-    /// band's middle. A ridge square to the motion stays as it is; the
-    /// more askew, the longer its transforms.
+    /// staircase of spreading segments across the motion joined by
+    /// transform faults along it. The model writes that staircase once,
+    /// from the line its plates tore along, and keeps it (its crests,
+    /// `History::ridges_at`): near a ridge, the plates' line is drawn
+    /// from them, each point on its side of the nearest crest. (Until
+    /// version 23 the steps were drawn here, at random, in bands of
+    /// distance from the pole.)
     fn ridges(&mut self) {
         let planet = self.planet;
         let sphere = &planet.sphere;
-        let sources: Vec<(usize, u32)> = (0..CELLS)
-            .filter(|&c| planet.edge[c].is_some_and(|e| e.kind == Kind::Ridge))
-            .map(|c| (c, c as u32))
+        // The history's names of plates, as today's are numbered.
+        let raw = &planet.history.plate[planet.step];
+        let mut dense = [NO_PLATE; 256];
+        for c in 0..CELLS {
+            dense[raw[c] as usize] = planet.plate[c];
+        }
+        self.crests = planet.history.ridges_at[planet.step]
+            .iter()
+            .filter_map(|r| {
+                let (a, b) = (dense[r.a as usize], dense[r.b as usize]);
+                (a != NO_PLATE && b != NO_PLATE).then_some(RidgePoint { a, b, ..*r })
+            })
             .collect();
-        let (far, from) = sphere.spread(
-            &sources,
-            |a, b| planet.plate[a] == planet.plate[b],
-            RIDGE_REACH_KM.1,
-        );
-        let turn = |k: u8| {
-            let p = &planet.plates.plates[k as usize];
-            scale(p.pole, p.speed * ONE)
-        };
-        let mut pairs: Vec<(u8, u8)> = Vec::new();
-        let mut steps = vec![0_i32; CELLS];
-        for c in 0..CELLS {
-            if far[c] >= RIDGE_REACH_KM.1 || planet.continental[c] {
-                continue;
+        for (k, c) in self.crests.iter().enumerate() {
+            let q = sphere.cell_of(c.at);
+            for n in within(sphere, q, c.at, units(RIDGE_REACH_KM + CREST_CELL_KM)) {
+                self.crests_near[n as usize].push(k as u32);
             }
-            let other = planet.edge[from[c] as usize].expect("a source").other;
-            let mine = planet.plate[c];
-            let pair = (mine.min(other), mine.max(other));
-            let relative = sub(turn(pair.0), turn(pair.1));
-            if norm(relative) == 0 {
-                continue;
-            }
-            let id = pairs.iter().position(|&p| p == pair).unwrap_or_else(|| {
-                pairs.push(pair);
-                self.poles.push(normalize(relative));
-                pairs.len() - 1
-            });
-            self.pole[c] = id as u16;
-            steps[c] = (i64::from(RIDGE_REACH_KM.1 - far[c].max(RIDGE_REACH_KM.0)) * 1000
-                / i64::from(RIDGE_REACH_KM.1 - RIDGE_REACH_KM.0)) as i32;
-        }
-        // Where two ridges meet, each has its own pole: neither's steps
-        // hold there.
-        for c in 0..CELLS {
-            let alone = self.around[c].iter().all(|&n| {
-                let p = self.pole[n as usize];
-                p == NO_POLE || p == self.pole[c]
-            });
-            self.stepped[c] = if alone { steps[c] } else { 0 };
         }
     }
 
-    /// A point near a ridge among the bands of distance from the pole
-    /// `id`: its distance from the pole and its band's two ends, m along
-    /// the sphere, and the same point at another distance.
-    fn band(&self, q: V3, id: u16) -> Option<(i64, i64, i64, impl Fn(i64) -> V3)> {
-        let pole = self.poles[id as usize];
-        let z = dot(q, pole);
-        let flat = sub(q, scale(pole, z));
-        if norm(flat) < ONE / 1000 {
-            return None;
-        }
-        // The angle from the pole, millionths of a radian: a coarse
-        // value, then Newton's steps on its cosine.
-        let mut psi = tenths(angle_of(z, norm(flat)));
-        for _ in 0..3 {
-            psi += (cos(psi) - z) * ONE / sin(psi).max(ONE / 1000);
-        }
-        let s = psi * RADIUS_KM / 1000;
-        let seg = RIDGE_SEGMENT_KM * 1000;
-        let seed = self.seed ^ 0x71;
-        let node = |k: i64| {
-            let jitter = lattice(seed, i64::from(id), k, 0) % (seg as u64 * 8 / 10);
-            k * seg + jitter as i64 - seg * 4 / 10
-        };
-        let k = s.div_euclid(seg);
-        let (lo, hi) = if s < node(k) {
-            (node(k - 1), node(k))
-        } else if s >= node(k + 1) {
-            (node(k + 1), node(k + 2))
-        } else {
-            (node(k), node(k + 1))
-        };
-        let out = normalize(flat);
-        let at = move |m: i64| {
-            let psi = m * 1000 / RADIUS_KM;
-            normalize(add(scale(pole, cos(psi)), scale(out, sin(psi))))
-        };
-        Some((s, lo, hi, at))
+    /// The segment of a ridge a point of cell `c` lies beside: of the
+    /// segments' crests within [`RIDGE_REACH_KM`], the nearest of those
+    /// it lies abreast of (within half a cell along their line), else
+    /// the nearest along its line: the segments' ends meet on lines
+    /// along the parting, the transform faults. With its distance, km.
+    fn crest(&self, q: V3, c: usize) -> Option<(&RidgePoint, i64)> {
+        self.crests_near[c]
+            .iter()
+            .map(|&k| &self.crests[k as usize])
+            .filter(|r| !r.step)
+            .map(|r| (km_between(r.at, q), r))
+            .filter(|x| x.0 <= RIDGE_REACH_KM)
+            .min_by_key(|(km, r)| {
+                let strike = cross(r.at, r.normal);
+                let along = dot(sub(q, r.at), strike).abs() * RADIUS_KM / ONE;
+                let abreast = along <= CREST_CELL_KM / 2;
+                (!abreast, if abreast { *km } else { along }, r.seg)
+            })
+            .map(|(km, r)| (r, km))
     }
 
-    /// A point near a ridge moved to the middle of its band, `share`
-    /// per mille of the way.
-    fn step_of(&self, q: V3, id: u16, share: i64) -> V3 {
-        match self.band(q, id) {
-            Some((s, lo, hi, at)) => at(s + (i64::midpoint(lo, hi) - s) * share / 1000),
-            None => q,
-        }
+    /// The crest of a transform fault's step nearest a point of cell
+    /// `c`, with its distance, km.
+    fn step_near(&self, q: V3, c: usize) -> Option<i64> {
+        self.crests_near[c]
+            .iter()
+            .map(|&k| &self.crests[k as usize])
+            .filter(|r| r.step)
+            .map(|r| km_between(r.at, q))
+            .min()
     }
 
     /// Step 6: the plate of a pushed point `q` of cell `c`, and near a
@@ -623,7 +579,7 @@ impl<'a> Detail<'a> {
         let mut forearc = 0;
         if self.moved[c] {
             let (mut ws, mut wm) = (0_i64, 0_i64);
-            let (mut pull, mut steps, mut wide) = ([0_i64; 3], 0_i64, 0_i64);
+            let (mut pull, mut wide) = ([0_i64; 3], 0_i64);
             for &n in &self.around[c] {
                 let n = n as usize;
                 let w = weight(dist2(q, sphere.centre[n]));
@@ -631,7 +587,6 @@ impl<'a> Detail<'a> {
                     continue;
                 }
                 ws += w;
-                steps += w * i64::from(self.stepped[n]);
                 if self.margin[n].0 != NO_PLATE {
                     wm += w;
                     wide += w * i64::from(self.forearc[n]);
@@ -639,9 +594,6 @@ impl<'a> Detail<'a> {
                 }
             }
             let ws = ws.max(1);
-            if self.pole[c] != NO_POLE && steps > 0 {
-                at = self.step_of(at, self.pole[c], steps / ws);
-            }
             if wm > 0 {
                 at = normalize(add(at, pull.map(|v| v * 65_536 / ws)));
                 pair = self.margin[c];
@@ -667,6 +619,18 @@ impl<'a> Detail<'a> {
             .filter(|v| v.0 != NO_PLATE)
             .max_by_key(|v| (v.1, Reverse(v.0)))
             .map_or(self.planet.plate[cell], |v| v.0);
+        // Beside a ridge, its side of the nearest crest (where the
+        // cells vote one of its two plates).
+        let plate = match self.crest(q, c) {
+            Some((r, _)) if pair.0 == NO_PLATE && (plate == r.a || plate == r.b) => {
+                if dot(sub(q, r.at), r.normal) > 0 {
+                    r.b
+                } else {
+                    r.a
+                }
+            }
+            _ => plate,
+        };
         let of = |p: u8| votes.iter().find(|v| v.0 == p).map_or(0, |v| v.1);
         let (sink, ride) = (of(pair.0), of(pair.1));
         if pair.0 == NO_PLATE || sink + ride == 0 {
@@ -687,40 +651,14 @@ impl<'a> Detail<'a> {
     }
 
     /// Whether the plates' line beside `p` is a ridge's transform fault:
-    /// `p` lies within `reach` km of the end of its band, the plate
-    /// just across that end is another (the line runs along the band's
-    /// end, which is along the motion) and the line does not cross the
-    /// motion within `reach` of `p`.
+    /// a step's crest lies within `reach` km (or half a cell: the
+    /// spacing of the steps' crests).
     #[must_use]
     pub fn on_transform(&self, p: V3, reach: i64) -> bool {
         let q = self.pushed(p);
-        let sphere = &self.planet.sphere;
-        let c = sphere.cell_of(q);
-        if self.pole[c] == NO_POLE || !self.around[c].iter().any(|&n| self.stepped[n as usize] > 0)
-        {
-            return false;
-        }
-        let Some((s, lo, hi, at)) = self.band(q, self.pole[c]) else {
-            return false;
-        };
-        let end = if s - lo < hi - s { lo } else { hi };
-        if (s - end).abs() > reach * 1000 {
-            return false;
-        }
-        // The same point a km beyond the band's end.
-        let beyond = at(end + (end - s).signum() * 1000 + (end - s));
-        if self.line(q, c).0 == self.line(beyond, sphere.cell_of(beyond)).0 {
-            return false;
-        }
-        // And the line does not cross the motion here (a spreading
-        // segment's end, beside the corner of a step): the same plate on
-        // both sides of the point along the motion.
-        let way = normalize(cross(self.poles[self.pole[c] as usize], q));
-        let side = |k: i64| {
-            let x = normalize(add(q, scale(way, k * units(reach))));
-            self.line(x, sphere.cell_of(x)).0
-        };
-        side(1) == side(-1)
+        let c = self.planet.sphere.cell_of(q);
+        self.step_near(q, c)
+            .is_some_and(|km| km <= reach.max(CREST_CELL_KM / 2))
     }
 
     /// `target` sharpened among the cells of `mask`: values whose blend,
@@ -1219,45 +1157,41 @@ mod tests {
     const SHORE_BACK: usize = 90;
 
     #[test]
-    fn a_ridge_is_drawn_in_steps_about_its_plates_pole() {
+    fn a_ridge_is_drawn_as_the_model_wrote_its_steps() {
         let planet = made(14);
         let detail = Detail::new(planet);
-        let sphere = &planet.sphere;
-        assert!(detail.poles.len() > 2, "{}", detail.poles.len());
-        let (mut flat, mut faults, mut spreads) = (0, 0, 0);
-        for c in 0..CELLS {
-            if detail.pole[c] == NO_POLE || detail.stepped[c] < 1000 {
+        let crests = &detail.crests;
+        let steps = crests.iter().filter(|r| r.step).count();
+        assert!(
+            steps > 20 && crests.len() > 2 * steps,
+            "{steps} {}",
+            crests.len()
+        );
+        // Either side of a segment's crest lie its two plates (away from
+        // its ends and from a trench), and on a step's crest the line is
+        // a transform fault.
+        let (mut sided, mut inner, mut faults) = (0, 0, 0);
+        for r in crests {
+            if r.step {
+                faults += usize::from(detail.on_transform(r.at, 4));
                 continue;
             }
-            let q = sphere.centre[c];
-            let Some((s, lo, hi, at)) = detail.band(q, detail.pole[c]) else {
+            let cell = planet.sphere.cell_of(r.at);
+            let apart = crests
+                .iter()
+                .filter(|o| o.seg != r.seg || o.step)
+                .all(|o| km_between(o.at, r.at) > 60);
+            if !apart || detail.margin[cell].0 != NO_PLATE {
                 continue;
-            };
-            assert!(lo <= s && s < hi, "{lo} {s} {hi}");
-            assert!(hi - lo >= RIDGE_SEGMENT_KM * 200 && hi - lo <= RIDGE_SEGMENT_KM * 1800);
-            // Every point of a band is read at the band's middle: the
-            // line is one great circle through the pole there.
-            let other = at(lo + (hi - lo) / 4);
-            let (a, b) = (
-                detail.step_of(q, detail.pole[c], 1000),
-                detail.step_of(other, detail.pole[c], 1000),
-            );
-            assert!(km_between(a, b) <= 1, "{a:?} {b:?}");
-            flat += 1;
-            // Along the ridge's own cells, both kinds of piece show.
-            if planet.edge[c].is_some_and(|e| e.kind == Kind::Ridge) {
-                for k in -9..=9 {
-                    let p = step(q, planet.edge[c].expect("an edge").normal, k * 10);
-                    if detail.on_transform(p, 4) {
-                        faults += 1;
-                    } else {
-                        spreads += 1;
-                    }
-                }
             }
+            inner += 1;
+            let (b, a) = (step(r.at, r.normal, 20), step(r.at, r.normal, -20));
+            // (Read before the warp `plate_at` gives every line.)
+            let side = |x: V3| detail.line(x, planet.sphere.cell_of(x)).0;
+            sided += usize::from(side(b) == r.b && side(a) == r.a);
         }
-        assert!(flat > 500, "{flat}");
-        assert!(faults > 20 && spreads > 10 * faults, "{faults} {spreads}");
+        assert!(inner > 500 && sided * 10 >= inner * 9, "{sided} of {inner}");
+        assert!(faults * 10 >= steps * 8, "{faults} of {steps}");
     }
 
     /// How far the land's share may move, per mille of the sphere.

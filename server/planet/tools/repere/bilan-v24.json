@@ -1,0 +1,1823 @@
+{
+  "1 land/sea flips, % of crust cells per step": {
+    "all": 1.79,
+    "far from the plates' edges (over 1000 km)": 0.992,
+    "share by cause far from edges, % of flips there": {
+      "a collision's pile rose": 0.0,
+      "a hollow's link to the ocean changed": 2.686,
+      "a pile spread or wore down": 0.0,
+      "a plume lifted it": 0.083,
+      "a rift stretched it": 3.864,
+      "a stretched margin cooled": 18.205,
+      "a terrane docked": 0.0,
+      "an arc built": 0.0,
+      "flood basalt": 0.0,
+      "height changed with no event": 0.0,
+      "it came out from under another piece": 0.0,
+      "it levelled with its neighbours": 1.462,
+      "it wore down": 0.093,
+      "new crust (silt, an arc's island)": 0.434,
+      "sediment filled it": 42.264,
+      "the sea level alone": 30.909
+    },
+    "share by cause, % of flips": {
+      "a collision's pile rose": 0.155,
+      "a hollow's link to the ocean changed": 6.111,
+      "a pile spread or wore down": 0.151,
+      "a plume lifted it": 0.033,
+      "a rift stretched it": 11.111,
+      "a stretched margin cooled": 22.821,
+      "a terrane docked": 1.728,
+      "an arc built": 3.302,
+      "flood basalt": 0.208,
+      "height changed with no event": 0.0,
+      "it came out from under another piece": 0.0,
+      "it levelled with its neighbours": 1.043,
+      "it wore down": 0.2,
+      "new crust (silt, an arc's island)": 3.017,
+      "sediment filled it": 32.796,
+      "the sea level alone": 17.324
+    }
+  },
+  "10 the engine": {
+    "cells of ridge at the same steps, per planet": [
+      1045.667,
+      1310.833,
+      1564.667,
+      1901.167,
+      2161.833
+    ],
+    "cells of trench (the side that sinks) at the same steps, per planet": [
+      603.833,
+      732.833,
+      833.333,
+      902.167,
+      882.333
+    ],
+    "cells of trench per step, through the history": 807.963,
+    "floor that began to sink at those births, M km2 per planet": 11.167,
+    "mean speed, mm a year, at steps 0, 1/4, 1/2, 3/4 of the history and today: mean of the planets": [
+      30.167,
+      38.167,
+      46.667,
+      49.333,
+      43.833
+    ],
+    "planets where that is step 16 or later": 0,
+    "plates not born for lack of a name (must be 0)": 0,
+    "step at which the plates' mean speed (weighted by area) first reaches 10 mm a year: least, median, most": [
+      0,
+      0,
+      0
+    ],
+    "the step a trench is born at: least, median, most": [
+      28,
+      35,
+      38
+    ],
+    "today's ocean floor older than 200 My, per mille of the floor: least, median, most": [
+      32,
+      123,
+      177
+    ],
+    "today's oldest ocean floor, My: least, median, most": [
+      380,
+      380,
+      380
+    ],
+    "trenches born at a passive margin (its old floor gave way), per planet": 0.5
+  },
+  "11 relief and sea": {
+    "continental crust under water, % of its cells: at the start, through the history, today": [
+      1.114,
+      9.337,
+      17.166
+    ],
+    "the oldest range still standing (crust thicker than 45 km today): My since it was last squeezed, 0 none: least, median, most": [
+      50,
+      60,
+      80
+    ],
+    "today's highest point, m: least, median, most": [
+      2685,
+      3823,
+      4448
+    ],
+    "today's land above 2,000 m, per mille of the land: least, median, most": [
+      10,
+      18,
+      22
+    ],
+    "today's land above 4,000 m, per mille of the land: least, median, most": [
+      0,
+      0,
+      1
+    ],
+    "today's thickest crust, km: least, median, most": [
+      50,
+      57,
+      60
+    ]
+  },
+  "12 the sea and the sediment": {
+    "a planet's highest sea: least, median, most": [
+      -226,
+      -97,
+      -54
+    ],
+    "a planet's lowest sea: least, median, most": [
+      -580,
+      -554,
+      -441
+    ],
+    "cells of crust that carry sediment today, per mille: least, median, most": [
+      439,
+      484,
+      520
+    ],
+    "crust below the sea's level and reached by the sea, % of the crust's cells: at the start, through the history, today": [
+      1.114,
+      9.337,
+      17.166
+    ],
+    "crust below the sea's level in a closed basin (not sea), % of the crust's cells: the same three": [
+      2.086,
+      0.584,
+      0.424
+    ],
+    "its thickness there, m, each planet's median: least, median, most": [
+      435,
+      623,
+      719
+    ],
+    "laid on crust under the sea (shelves, inland seas), % of the worn": 18.259,
+    "laid on dry land (hollows, plains), % of the worn": 5.463,
+    "laid on the ocean floor, % of the worn": 74.585,
+    "laid or waiting to be laid, per mille of the worn (must be 1000)": 1000.0,
+    "land today: least, median, most": [
+      198,
+      212,
+      220
+    ],
+    "land, per mille of the sphere, at the start: least, median, most": [
+      237,
+      239,
+      240
+    ],
+    "land, the mean of a planet's steps: least, median, most": [
+      220,
+      222,
+      228
+    ],
+    "of the sediment laid on the ocean floor: % still on it today, % become shelf (floor buried to the sea's level), the rest gone with the floor (sunk at a trench, or covered)": [
+      16.514,
+      4.605
+    ],
+    "sediment on the continents today, k km3 per planet": 135053.5,
+    "shelves built out, k km2 per planet": 1272.167,
+    "the least land a planet had in its history: least, median, most": [
+      198,
+      206,
+      220
+    ],
+    "the most land a planet had in its history: least, median, most": [
+      237,
+      239,
+      240
+    ],
+    "the ocean floor's share of the sphere, per mille, at the same steps: each least, median, most": [
+      [
+        758,
+        758,
+        758
+      ],
+      [
+        753,
+        757,
+        758
+      ],
+      [
+        752,
+        755,
+        758
+      ],
+      [
+        745,
+        752,
+        755
+      ],
+      [
+        743,
+        748,
+        750
+      ]
+    ],
+    "the planet's water, m over the whole sphere (a setting)": 3650,
+    "the sea's level, m above the datum, at steps 0, 1/4, 1/2, 3/4 of the history and today: each least, median, most": [
+      [
+        -554,
+        -460,
+        -378
+      ],
+      [
+        -562,
+        -517,
+        -441
+      ],
+      [
+        -459,
+        -348,
+        -245
+      ],
+      [
+        -333,
+        -171,
+        -58
+      ],
+      [
+        -240,
+        -153,
+        -54
+      ]
+    ],
+    "the shelf's width today, km (from a dry shore to the ocean's floor, each planet's median): least, median, most": [
+      140,
+      223,
+      328
+    ],
+    "the thickest sediment on a continent today, m: least, median, most": [
+      18054,
+      18677,
+      18903
+    ],
+    "the thickest sediment on the ocean floor today, m: least, median, most": [
+      18313,
+      18560,
+      19090
+    ],
+    "the water the map holds today, m over the whole sphere (the trenches' deeps and the hotspots' chains are drawn, not counted): least, median, most": [
+      3648,
+      3658,
+      3669
+    ],
+    "today: closed basins, k km2 per planet": 545.333,
+    "today: inland water the sea reaches (over 300 km from the ocean's floor), k km2 per planet": 3841.0,
+    "what moves it. How far the ocean floor has sunk below a ridge's crest on average, m, at the same steps: each least, median, most": [
+      [
+        2864,
+        3047,
+        3113
+      ],
+      [
+        2952,
+        3090,
+        3117
+      ],
+      [
+        2685,
+        2860,
+        2986
+      ],
+      [
+        2413,
+        2709,
+        2820
+      ],
+      [
+        2462,
+        2599,
+        2700
+      ]
+    ],
+    "worn off the continents, k km3 per step and planet": 14869.425
+  },
+  "13 compared with the real": {
+    "boundary cells at the start: ridge, rift, transform, trench (the sinking side), continental arc, island arc, collision": {
+      "least": [
+        956,
+        72,
+        458,
+        464,
+        454,
+        0,
+        0
+      ],
+      "mean": [
+        1045,
+        136,
+        608,
+        603,
+        595,
+        0,
+        0
+      ],
+      "most": [
+        1308,
+        211,
+        864,
+        814,
+        811,
+        0,
+        0
+      ]
+    },
+    "boundary cells today: the same seven": {
+      "least": [
+        1921,
+        34,
+        445,
+        723,
+        706,
+        0,
+        0
+      ],
+      "mean": [
+        2161,
+        115,
+        612,
+        882,
+        877,
+        13,
+        0
+      ],
+      "most": [
+        2395,
+        187,
+        731,
+        1107,
+        1082,
+        60,
+        0
+      ]
+    },
+    "cells riding over a sinking ocean floor (an island arc's edge), summed over the steps of each quarter": {
+      "least": [
+        7,
+        20,
+        6,
+        18
+      ],
+      "mean": [
+        47,
+        93,
+        46,
+        130
+      ],
+      "most": [
+        174,
+        241,
+        143,
+        377
+      ]
+    },
+    "collisions of two continents that ended because they touch no more, hundredths: the same two plates collide again within 10 My; later; never. Pairs of plates with over 1 M km2 of continent each that collided at all, hundredths": {
+      "least": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "mean": [
+        0,
+        16,
+        100,
+        116
+      ],
+      "most": [
+        0,
+        100,
+        200,
+        200
+      ]
+    },
+    "continental crust shortened in the history, k km2: run under at a collision or a docking; folded at a continent's edge above a trench": {
+      "least": [
+        1151,
+        2328
+      ],
+      "mean": [
+        3318,
+        3895
+      ],
+      "most": [
+        5115,
+        4666
+      ]
+    },
+    "continental crust today by thickness, per mille of its area: under 20 km, 20-30, 30-34, 34-36, 36-45, 45-60, over 60": {
+      "least": [
+        98,
+        68,
+        171,
+        350,
+        98,
+        11,
+        0
+      ],
+      "mean": [
+        142,
+        108,
+        200,
+        420,
+        110,
+        13,
+        0
+      ],
+      "most": [
+        172,
+        136,
+        226,
+        537,
+        129,
+        17,
+        0
+      ]
+    },
+    "crust with a root (40 km or thicker) today, by My since it was last worked (under 25, 25-50, 50-100, 100-200, older or never): cells": {
+      "least": [
+        667,
+        28,
+        29,
+        3,
+        0
+      ],
+      "mean": [
+        757,
+        73,
+        66,
+        17,
+        0
+      ],
+      "most": [
+        862,
+        119,
+        123,
+        69,
+        2
+      ]
+    },
+    "dry crust by its height above its base level (under 500 m, 500-1,000, 1,000-2,000, 2,000-4,000, higher), k km2, mean of the steps": {
+      "least": [
+        46068,
+        33969,
+        8642,
+        1922,
+        11
+      ],
+      "mean": [
+        53326,
+        44044,
+        9933,
+        2495,
+        59
+      ],
+      "most": [
+        60623,
+        49637,
+        10488,
+        3596,
+        148
+      ]
+    },
+    "each planet: seed; land today, per mille of the sphere; sea today, m; thickest crust, km; highest point, m; continental area and volume today, per mille of the start": [
+      [
+        44,
+        214,
+        -169,
+        54,
+        3561,
+        1097,
+        1037
+      ],
+      [
+        31,
+        206,
+        -240,
+        57,
+        3966,
+        1125,
+        1018
+      ],
+      [
+        32,
+        212,
+        -153,
+        52,
+        3823,
+        1116,
+        1032
+      ],
+      [
+        36,
+        198,
+        -54,
+        58,
+        3653,
+        1117,
+        1040
+      ],
+      [
+        6,
+        209,
+        -229,
+        60,
+        4448,
+        1138,
+        1034
+      ],
+      [
+        14,
+        220,
+        -97,
+        50,
+        2685,
+        1086,
+        1043
+      ]
+    ],
+    "hypsometry today, per mille of the sphere, by height m: under -6000, to -5000, -4000, -3000, -2000, -1000, -200, 0, 500, 1000, 2000, 3000, 4000, 5000, over 5000": {
+      "least": [
+        96,
+        192,
+        176,
+        124,
+        50,
+        8,
+        8,
+        6,
+        105,
+        20,
+        14,
+        2,
+        0,
+        0,
+        0
+      ],
+      "mean": [
+        135,
+        230,
+        190,
+        134,
+        58,
+        15,
+        12,
+        10,
+        140,
+        46,
+        16,
+        3,
+        0,
+        0,
+        0
+      ],
+      "most": [
+        168,
+        281,
+        211,
+        141,
+        64,
+        23,
+        16,
+        20,
+        167,
+        76,
+        20,
+        4,
+        0,
+        0,
+        0
+      ]
+    },
+    "island arcs born, k km2, in each quarter of the history": {
+      "least": [
+        49,
+        422,
+        687,
+        754
+      ],
+      "mean": [
+        430,
+        698,
+        986,
+        954
+      ],
+      "most": [
+        806,
+        1061,
+        1288,
+        1341
+      ]
+    },
+    "junctions of today: places where three plates or more meet within a circle of 300 km; where four or more do": {
+      "least": [
+        14,
+        0
+      ],
+      "mean": [
+        17,
+        0
+      ],
+      "most": [
+        22,
+        1
+      ]
+    },
+    "land today: mean height, median height, m; the sea: mean depth of all of it, of the ocean floor only, m": {
+      "least": [
+        413,
+        320,
+        4574,
+        4802
+      ],
+      "mean": [
+        488,
+        417,
+        4634,
+        4825
+      ],
+      "most": [
+        532,
+        490,
+        4706,
+        4863
+      ]
+    },
+    "new ocean floor, thousandths of a km2 a year, in the step ending at 1/4, 1/2, 3/4 and today": {
+      "least": [
+        1921,
+        2392,
+        2795,
+        3067
+      ],
+      "mean": [
+        2201,
+        2865,
+        3440,
+        3503
+      ],
+      "most": [
+        2749,
+        3347,
+        4500,
+        4398
+      ]
+    },
+    "ocean floor gone (sunk or covered), thousandths of a km2 a year, in the same steps": {
+      "least": [
+        1897,
+        2463,
+        2875,
+        3138
+      ],
+      "mean": [
+        2311,
+        2872,
+        3468,
+        3547
+      ],
+      "most": [
+        2983,
+        3403,
+        4525,
+        4395
+      ]
+    },
+    "ocean floor's age today, per mille of the floor, by 20 My: 0-20, ..., 180-200, over 200": {
+      "least": [
+        156,
+        139,
+        118,
+        104,
+        85,
+        73,
+        61,
+        22,
+        14,
+        12,
+        32
+      ],
+      "mean": [
+        183,
+        153,
+        134,
+        115,
+        93,
+        78,
+        67,
+        33,
+        20,
+        17,
+        96
+      ],
+      "most": [
+        217,
+        169,
+        154,
+        132,
+        102,
+        87,
+        72,
+        40,
+        32,
+        27,
+        177
+      ]
+    },
+    "ocean floor's mean age, My, at steps 0, 1/4, 1/2, 3/4 and today": {
+      "least": [
+        88,
+        103,
+        89,
+        69,
+        68
+      ],
+      "mean": [
+        96,
+        114,
+        111,
+        95,
+        82
+      ],
+      "most": [
+        106,
+        122,
+        128,
+        123,
+        104
+      ]
+    },
+    "of those that tore, each planet's median: the tension to hold it, per mille of what it holds; its cells; what a cell of it holds, per mille of the strongest crust; the smaller plate's drag, cells of floor; how fast its fastest cell would open, mm a year": {
+      "least": [
+        3694,
+        5,
+        118,
+        2872,
+        17
+      ],
+      "mean": [
+        100307,
+        12,
+        262,
+        7304,
+        42
+      ],
+      "most": [
+        379422,
+        22,
+        521,
+        10081,
+        72
+      ]
+    },
+    "of those that tore: with a smaller plate's drag under 500 cells of floor, 500 to 2,000, more; that would have held with crust ten times as strong": {
+      "least": [
+        0,
+        0,
+        1,
+        0
+      ],
+      "mean": [
+        0,
+        0,
+        4,
+        2
+      ],
+      "most": [
+        3,
+        2,
+        10,
+        8
+      ]
+    },
+    "plate edges in the model's own last step, the same counts: length, k km; changes of kind per 1,000 km, thousandths: all; subduction-spreading; subduction-transform; spreading-transform; collision-other": {
+      "least": [
+        394,
+        700,
+        55,
+        212,
+        372,
+        0
+      ],
+      "mean": [
+        428,
+        797,
+        86,
+        274,
+        432,
+        0
+      ],
+      "most": [
+        497,
+        960,
+        132,
+        401,
+        507,
+        0
+      ]
+    },
+    "plate edges of today (the page's kinds), both sides counted: length, k km; changes of kind per 1,000 km, thousandths: all; subduction-spreading; subduction-transform; spreading-transform; collision-other": {
+      "least": [
+        394,
+        700,
+        55,
+        212,
+        372,
+        0
+      ],
+      "mean": [
+        428,
+        791,
+        85,
+        270,
+        431,
+        0
+      ],
+      "most": [
+        497,
+        934,
+        128,
+        381,
+        507,
+        0
+      ]
+    },
+    "plates at steps 0, 1/4, 1/2, 3/4 and today": {
+      "least": [
+        4,
+        5,
+        6,
+        7,
+        9
+      ],
+      "mean": [
+        4,
+        6,
+        6,
+        8,
+        10
+      ],
+      "most": [
+        6,
+        7,
+        7,
+        10,
+        12
+      ]
+    },
+    "plates born cut off from their plate, in each quarter of the history": {
+      "least": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "mean": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "most": [
+        1,
+        0,
+        1,
+        2
+      ]
+    },
+    "plates born of a rift, in each quarter of the history": {
+      "least": [
+        1,
+        0,
+        1,
+        0
+      ],
+      "mean": [
+        1,
+        0,
+        1,
+        1
+      ],
+      "most": [
+        2,
+        2,
+        3,
+        3
+      ]
+    },
+    "plates ended otherwise (a crumb, enclosed, no cell left), in each quarter of the history": {
+      "least": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "mean": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "most": [
+        0,
+        1,
+        2,
+        1
+      ]
+    },
+    "plates made one by a stopped collision, in each quarter of the history": {
+      "least": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "mean": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "most": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "plates of today: all; under 100 k km2; 100 to 300 k km2; 300 k to 1 M km2; the smallest, k km2": {
+      "least": [
+        9,
+        0,
+        0,
+        0,
+        119
+      ],
+      "mean": [
+        10,
+        0,
+        0,
+        0,
+        3120
+      ],
+      "most": [
+        12,
+        0,
+        1,
+        1,
+        10838
+      ]
+    },
+    "plates today, per mille of the sphere, the largest first (twelve of them)": {
+      "least": [
+        188,
+        141,
+        98,
+        96,
+        46,
+        46,
+        40,
+        13,
+        3,
+        0,
+        0,
+        0
+      ],
+      "mean": [
+        306,
+        187,
+        130,
+        111,
+        84,
+        74,
+        56,
+        30,
+        11,
+        2,
+        0,
+        0
+      ],
+      "most": [
+        392,
+        226,
+        182,
+        128,
+        122,
+        90,
+        68,
+        60,
+        26,
+        14,
+        5,
+        5
+      ]
+    },
+    "plates' speed today, mm a year (mean over a plate's area; -1 none): all; plates over half continent; under a tenth continent; plates with a trench of 20 cells or more; with none; the fastest and the slowest plate over 2 M km2": {
+      "least": [
+        26,
+        17,
+        32,
+        32,
+        -1,
+        78,
+        4
+      ],
+      "mean": [
+        37,
+        25,
+        48,
+        45,
+        25,
+        86,
+        9
+      ],
+      "most": [
+        47,
+        37,
+        63,
+        54,
+        52,
+        104,
+        14
+      ]
+    },
+    "rift and ridge cells of today on dry land: count; per mille whose ground is not lower than the ground 200 km back on their own plate": {
+      "least": [
+        5,
+        318
+      ],
+      "mean": [
+        22,
+        486
+      ],
+      "most": [
+        48,
+        1000
+      ]
+    },
+    "rock the wear takes there, m a My (the Earth, whole catchments: shields 1 to 10, old ranges 5 to 30, the Alps 400, the Bolivian Andes 400 to 500, the whole Himalaya 1,000 to 1,300, Tibet's top 10 to 20)": {
+      "least": [
+        4,
+        10,
+        110,
+        279,
+        577
+      ],
+      "mean": [
+        5,
+        12,
+        122,
+        313,
+        1877
+      ],
+      "most": [
+        7,
+        16,
+        138,
+        355,
+        2456
+      ]
+    },
+    "runs of one kind along the model's edges, km: subduction (median run, shortest tenth, the run of a km taken at random); the same for spreading; for transform": {
+      "least": [
+        552,
+        92,
+        5060,
+        460,
+        92,
+        4232,
+        92,
+        92,
+        276
+      ],
+      "mean": [
+        828,
+        153,
+        6378,
+        659,
+        92,
+        6210,
+        92,
+        92,
+        490
+      ],
+      "most": [
+        1196,
+        276,
+        8280,
+        920,
+        92,
+        9936,
+        92,
+        92,
+        828
+      ]
+    },
+    "runs of one kind along today's edges, km: subduction (median run, shortest tenth, the run of a km taken at random); the same for spreading; for transform": {
+      "least": [
+        552,
+        92,
+        5060,
+        460,
+        92,
+        4232,
+        92,
+        92,
+        276
+      ],
+      "mean": [
+        812,
+        168,
+        6378,
+        659,
+        92,
+        6210,
+        92,
+        92,
+        506
+      ],
+      "most": [
+        1196,
+        276,
+        8280,
+        920,
+        92,
+        9936,
+        92,
+        92,
+        828
+      ]
+    },
+    "sediment made in the history, k km3: in all; of which crust taken off the continents; of which sediment taken up again; the continents' crust at the start, k km3": {
+      "least": [
+        500667,
+        482054,
+        18613,
+        4233458
+      ],
+      "mean": [
+        594776,
+        569706,
+        25069,
+        4261005
+      ],
+      "most": [
+        669729,
+        637446,
+        32282,
+        4279258
+      ]
+    },
+    "sediment made, thousandths of a km3 a year (the Earth: some 2,000 over 540 My, 5,000 to 7,000 today)": {
+      "least": [
+        2503
+      ],
+      "mean": [
+        2973
+      ],
+      "most": [
+        3348
+      ]
+    },
+    "share of the sediment made there, per mille": {
+      "least": [
+        96,
+        164,
+        367,
+        208,
+        9
+      ],
+      "mean": [
+        107,
+        191,
+        410,
+        260,
+        27
+      ],
+      "most": [
+        117,
+        217,
+        440,
+        332,
+        62
+      ]
+    },
+    "sutures the forces pulled on, summed over the steps: held and made their two plates one; held where pulled while the front closed elsewhere; tore": {
+      "least": [
+        0,
+        0,
+        1
+      ],
+      "mean": [
+        0,
+        0,
+        5
+      ],
+      "most": [
+        0,
+        0,
+        12
+      ]
+    },
+    "the detail stage across each trench cell (a transect of 300 km each side of the drawn line): per mille with land within 40 km on both sides of the line; with land anywhere on the sinking side; with no land on the riding side; from the line to the first land of the riding side, km: the nearest tenth, the median, the farthest tenth": {
+      "least": [
+        0,
+        1,
+        202,
+        60,
+        125,
+        210
+      ],
+      "mean": [
+        0,
+        8,
+        290,
+        69,
+        135,
+        230
+      ],
+      "most": [
+        0,
+        19,
+        414,
+        80,
+        145,
+        245
+      ]
+    },
+    "the same: highest, m": {
+      "least": [
+        2685,
+        1766,
+        1955,
+        1406,
+        0
+      ],
+      "mean": [
+        3550,
+        2260,
+        2346,
+        1650,
+        614
+      ],
+      "most": [
+        4448,
+        2937,
+        2667,
+        1866,
+        1344
+      ]
+    },
+    "the same: sum of the cells' heights above the sea, m (over the cells: the mean)": {
+      "least": [
+        1218627,
+        39365,
+        42881,
+        4228,
+        0
+      ],
+      "mean": [
+        1323393,
+        116027,
+        97204,
+        23778,
+        977
+      ],
+      "most": [
+        1496904,
+        203333,
+        181725,
+        95118,
+        2356
+      ]
+    },
+    "the same: sum of the cells' thickness, km": {
+      "least": [
+        28983,
+        1154,
+        1192,
+        121,
+        0
+      ],
+      "mean": [
+        32777,
+        3078,
+        2734,
+        718,
+        33
+      ],
+      "most": [
+        37194,
+        5084,
+        5095,
+        2852,
+        81
+      ]
+    },
+    "today's land on the crust of a terrane or an island arc, per mille of the land; today's arc and terrane crust that is dry, per mille of it": {
+      "least": [
+        8,
+        476
+      ],
+      "mean": [
+        13,
+        581
+      ],
+      "most": [
+        22,
+        660
+      ]
+    },
+    "trench cells of today: count; per mille with dry land in the cell or beside it on the sinking plate; with dry land on both plates within a cell": {
+      "least": [
+        723,
+        2,
+        0
+      ],
+      "mean": [
+        882,
+        10,
+        2
+      ],
+      "most": [
+        1107,
+        20,
+        8
+      ]
+    },
+    "trenches born at a passive margin, in each quarter of the history": {
+      "least": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "mean": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "most": [
+        0,
+        0,
+        1,
+        1
+      ]
+    }
+  },
+  "14 the plates' lives and their edges' jumps, per planet": {
+    "bookkeeping's edges: per mille of the edge seen that appeared beyond 0, 200, 500 km": [
+      1.1,
+      0.0,
+      0.0
+    ],
+    "bookkeeping's edges: their mean jump, km": 55,
+    "born, by cause: under 0.3 M km2, 0.3 to 1, 1 to 5, 5 or more": {
+      "a margin gave way (its floor is a plate that sinks)": [
+        0.0,
+        0.0,
+        0.0,
+        0.5
+      ],
+      "a part cut off on the grid, 2 M km2 or more (no cause)": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "a rift cut its plate": [
+        0.0,
+        0.333,
+        0.0,
+        4.0
+      ],
+      "it moves alone again (it moved as one with others)": [
+        0.0,
+        0.0,
+        0.667,
+        0.833
+      ],
+      "no event names it": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "born, by place: all, under 1 M km2": {
+      "at a continent's margin": [
+        1.667,
+        0.0
+      ],
+      "in the open ocean (no continental crust on it or beside it)": [
+        0.5,
+        0.0
+      ],
+      "it carries a continent (a tenth of its area or more)": [
+        4.167,
+        0.333
+      ]
+    },
+    "dead most of whose crust lies on one other plate (joined, given)": 0.167,
+    "dead whose crust sank (under a third of it left on any plate)": 0.833,
+    "dead, by cause: the same four sizes": {
+      "it moves as one with another again": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "no cell left (its floor sank, its cells were taken)": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "no event names it": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "under 100,000 km2, given to a neighbour (a size threshold)": [
+        0.5,
+        0.167,
+        0.0,
+        0.0
+      ],
+      "under 5 M km2 inside one plate, given to it (a size threshold)": [
+        0.0,
+        0.333,
+        0.0,
+        0.0
+      ],
+      "welded to another after their collision": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "dead, by life": {
+      "1 step": 0.0,
+      "10-19 steps": 0.167,
+      "2-3 steps": 0.167,
+      "20 steps or more": 0.667,
+      "4-9 steps": 0.0
+    },
+    "dead, by place: all, under 1 M km2": {
+      "at a continent's margin": [
+        0.667,
+        0.667
+      ],
+      "in the open ocean (no continental crust on it or beside it)": [
+        0.167,
+        0.167
+      ],
+      "it carries a continent (a tenth of its area or more)": [
+        0.167,
+        0.167
+      ]
+    },
+    "edge seen, km per planet (all steps after the first)": 14055545.333,
+    "edges that appeared away from where their plates carried them": {
+      "between plates that were there, for no cause (bookkeeping), the same": [
+        16330.0,
+        705.333,
+        0.0
+      ],
+      "for a cause (a rift cut a plate, a margin gave way), km of edge beyond 0, 200 and 500 km": [
+        117499.333,
+        108008.0,
+        96124.667
+      ],
+      "plates that begin or stop moving as one, the same": [
+        2238.667,
+        230.0,
+        0.0
+      ]
+    },
+    "edges that vanished from where their plates carried them": {
+      "between plates that were there, for no cause (bookkeeping), the same": [
+        79334.667,
+        33886.667,
+        14904.0
+      ],
+      "for a cause (a rift cut a plate, a margin gave way), km of edge beyond 0, 200 and 500 km": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "plates that begin or stop moving as one, the same": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "km of trench line, and of compressive front (plates pressed on each other, nothing sinks), mean of the steps": [
+      55626,
+      8195
+    ],
+    "of which under 1 M km2 at birth": 0.333,
+    "of which under 1 M km2 at death": 1.0,
+    "parts of a plate given to a neighbour by the size threshold: per planet, M km2 per planet": [
+      108.667,
+      13.126833000000001
+    ],
+    "plates born, per planet": 6.333,
+    "plates carried on under another name (a change of colour on the page), per planet": 0.167,
+    "plates carried on whose colour changed on the page of version 22 and before (the colour was the rank by area), per planet": 32.167,
+    "plates dead, per planet": 1.0,
+    "the trenches' hinges, per planet": {
+      "hinges added at a trench's tip, the front beyond it having given way (until v23: at no cost)": 1125,
+      "hinges alive, per step": 737,
+      "hinges lost: crust that cannot sink stands before them (jammed)": 51,
+      "hinges lost: light crust dragged down broke the slab off": 24,
+      "hinges lost: no edge of their plates near them any more (memory lost)": 558,
+      "hinges lost: the floor at the hinge too young to carry the slab": 485,
+      "hinges lost: their plates part": 470,
+      "hinges lost: two on one stretch of line": 65,
+      "hinges set again on an edge the plates' bookkeeping moved (memory kept)": 159,
+      "hinges with no edge under them: their two plates move as one": 4,
+      "the same: a third plate is there": 38,
+      "the same: only the plate that rides is there (crust added before it, or the other plate gone)": 177,
+      "the same: only the plate that sank is there (the riding plate's cells were given to it)": 195,
+      "the same: their two plates are there, the edge farther or turned": 301,
+      "trenches born of a compressive front that gave way": 90,
+      "trenches born of a margin that gave way": 0,
+      "two trenches of the same plates and polarity linked end to end by a front that gave way (until v23: hinges added inside a line, which no longer happens)": 26
+    }
+  },
+  "2 rigid pieces (30 cells or more)": {
+    "followed, and with no cell gained or lost, over 1 step": [
+      851,
+      189
+    ],
+    "kept cells that changed place in their piece (must be 0)": 0,
+    "over 20 steps": [
+      311,
+      0
+    ],
+    "over 5 steps": [
+      721,
+      62
+    ],
+    "worst offset of a kept cell, km (must be 0)": 0
+  },
+  "3 plates": {
+    "at the start, per planet": 4.667,
+    "ended, per planet, by life": {
+      "1 step": 0.0,
+      "10 steps or more": 0.833,
+      "2-3 steps": 0.167,
+      "4-9 steps": 0.0
+    },
+    "through the history, per step": {
+      "large over 20 M": 5.809,
+      "medium 2-20 M": 0.915,
+      "micro under 0.5 M km2": 0.114,
+      "small 0.5-2 M": 0.142
+    },
+    "today, per planet": {
+      "large over 20 M": 7.333,
+      "medium 2-20 M": 2.0,
+      "micro under 0.5 M km2": 0.167,
+      "small 0.5-2 M": 0.5
+    }
+  },
+  "4 continental crust kept, per mille of the start": {
+    "area not under another piece, lowest and highest": [
+      1000,
+      1138
+    ],
+    "volume, lowest and highest": [
+      1000,
+      1043
+    ]
+  },
+  "5 ground below the sea's level inside the continents": {
+    "ground back above the sea's level, in a hollow under 200 k km2": {
+      "% a plume lifted it": 0.122,
+      "% a rift stretched it": 4.569,
+      "% a terrane docked": 0.458,
+      "% an arc built": 2.604,
+      "% flood basalt": 1.389,
+      "% it levelled with its neighbours": 0.061,
+      "% sediment filled it": 84.243,
+      "% the sea level alone": 6.555,
+      "k km2 per step and planet": 58.296
+    },
+    "ground back above the sea's level, in a larger hollow": {
+      "% a plume lifted it": 0.103,
+      "% a rift stretched it": 10.561,
+      "% a terrane docked": 0.812,
+      "% an arc built": 0.912,
+      "% flood basalt": 17.253,
+      "% it levelled with its neighbours": 0.241,
+      "% sediment filled it": 58.733,
+      "% the sea level alone": 11.383,
+      "k km2 per step and planet": 102.688
+    },
+    "ground back above the sea's level, in linked inland water": {
+      "% a plume lifted it": 0.145,
+      "% a rift stretched it": 3.746,
+      "% a terrane docked": 0.932,
+      "% an arc built": 0.717,
+      "% flood basalt": 2.056,
+      "% sediment filled it": 90.351,
+      "% the sea level alone": 2.052,
+      "k km2 per step and planet": 230.379
+    },
+    "ground gone below the sea's level, in a hollow under 200 k km2": {
+      "% a rift stretched it": 66.384,
+      "% a stretched margin cooled": 12.188,
+      "% it levelled with its neighbours": 0.16,
+      "% it wore down": 2.18,
+      "% the sea level alone": 19.088,
+      "k km2 per step and planet": 67.296
+    },
+    "ground gone below the sea's level, in a larger hollow": {
+      "% a pile spread or wore down": 0.062,
+      "% a rift stretched it": 77.785,
+      "% a stretched margin cooled": 16.661,
+      "% it levelled with its neighbours": 0.025,
+      "% it wore down": 0.107,
+      "% the sea level alone": 5.361,
+      "k km2 per step and planet": 142.446
+    },
+    "ground gone below the sea's level, in linked inland water": {
+      "% a rift stretched it": 12.527,
+      "% a stretched margin cooled": 33.846,
+      "% it levelled with its neighbours": 1.273,
+      "% it wore down": 0.189,
+      "% the sea level alone": 52.165,
+      "k km2 per step and planet": 310.213
+    },
+    "hollow reached by the sea, k km2 per step and planet": 140.021,
+    "hollows with no path to the ocean, per step and planet": {
+      "200 k-1 M km2": 1.167,
+      "50-200 k km2": 0.951,
+      "over 1 M km2": 0.061,
+      "under 50 k km2": 2.427
+    },
+    "hollows, k km2 per step": 732.122,
+    "inland water cut from the sea, k km2 per step and planet": 30.7,
+    "inland water linked to the ocean (over 300 km from its floor), k km2 per step": 1227.114,
+    "of which the model paints as sea, %": 0.0
+  },
+  "6 does a continent move with its plate": {
+    "cells of crust that changed plate, % per step": 1.959,
+    "cells of crust that slid on their plate (over 2 km off its turn), % per step": 0.0,
+    "share by cause, % of changes": {
+      "block escaping a collision (no such thing since v15)": 0.0,
+      "crumb or enclosed small plate taken whole": 0.004,
+      "large part cut off: its own plate, same motion": 0.179,
+      "lone cell on the grid's view": 0.081,
+      "rift": 97.896,
+      "small part cut off, taken by the plate beside": 1.461,
+      "terrane or arc docking": 0.379,
+      "unnamed": 0.0,
+      "weld after a collision": 0.0
+    },
+    "worst slide, km": 0
+  },
+  "7 rifts, per planet": {
+    "begun on a plate with under 1 M km2 of continent, % of the troughs": 2.439,
+    "belts' width at the start, km (each planet's median along the axes): least, median, most": [
+      460,
+      596,
+      654
+    ],
+    "cut through (the crust gave way, the plate is two)": 5.0,
+    "failed (abandoned trough)": 5.333,
+    "from first trough to abandon, My: least, median, most": [
+      5,
+      25,
+      55
+    ],
+    "from first trough to the cut, My: least, median, most": [
+      15,
+      35,
+      105
+    ],
+    "from the cut to shores that touch nowhere, My: least, median, most": [
+      0,
+      30,
+      70
+    ],
+    "how far the first cut strays from the straight line through its ends, at most, per mille of that line's length: least, median, most": [
+      63,
+      101,
+      213
+    ],
+    "of which an open ocean (shores touch nowhere)": 3.0,
+    "share of every cut's path that lies in a belt, per mille: least, median, most": [
+      200,
+      885,
+      1000
+    ],
+    "share of the first cut's path that lies in a belt of the mosaic, per mille: least, median, most": [
+      281,
+      743,
+      1000
+    ],
+    "share of the supercontinent's crust that lies in a belt at the start, per mille (what a path blind to the crust would cross): least, median, most": [
+      288,
+      320,
+      362
+    ],
+    "sinuosity of the cut, per mille (length along the trough over the straight distance between its ends; troughs over 1000 km): least, median, most": [
+      1010,
+      1142,
+      1538
+    ],
+    "sinuosity of the planet's first cut (the supercontinent's), per mille: least, median, most": [
+      1062,
+      1259,
+      1426
+    ],
+    "started (a trough)": 13.667,
+    "still a trough at the end": 3.333,
+    "the pull at a trough's start, per mille of what its crust holds: least, median, most": [
+      1039,
+      2958,
+      164549
+    ],
+    "trough's greatest length, cells of about 92 km: least, median, most": [
+      1,
+      14,
+      160
+    ]
+  },
+  "8 seconds per planet": {
+    "median": 15.868,
+    "most": 23.873
+  },
+  "9 collisions of continents, per planet": {
+    "begun": 5.833,
+    "between two plates with over 1 M km2 of continent each: begun, one step only, stopped by their pile": [
+      1.333,
+      0.333,
+      0.0
+    ],
+    "between two plates with over 1 M km2 of continent each: made one plate by their suture, going on today": [
+      0.0,
+      0.167
+    ],
+    "continents today (bodies of continental crust over 1 M km2): least, median, most": [
+      3,
+      4,
+      4
+    ],
+    "ended because their pile stopped them (the two plates are one)": 0.0,
+    "ended because their suture held against a pull (the two plates are one)": 0.0,
+    "how long a collision lasts, My: least, median, most": [
+      5,
+      5,
+      140
+    ],
+    "how long those last, My: least, median, most": [
+      5,
+      25,
+      45
+    ],
+    "of which a front of 40 cells or more (about 3,700 km)": 0.833,
+    "of which lasted one step only": 4.0,
+    "still going on today": 0.333,
+    "that welded their two plates": 0.0,
+    "the largest continent today, M km2: least, median, most": [
+      45,
+      52,
+      84
+    ],
+    "the most continent a stopped collision made one plate of, M km2, each planet's: least, median, most": [
+      0,
+      0,
+      0
+    ],
+    "the same three, of those of one step only": [
+      0.0,
+      0.333,
+      0.0
+    ],
+    "the same, ended otherwise: the plates parted along their front, their continents touch no more (one run under whole, or slid past), a plate taken by another or cut by a rift": [
+      0.0,
+      1.167,
+      0.0
+    ],
+    "the same, of those of more than a step": [
+      10,
+      25,
+      140
+    ],
+    "the thickest crust a pile reached, km, each planet's: least, median, most": [
+      42,
+      59,
+      75
+    ]
+  },
+  "planets": 6,
+  "seeds": "44,31,32,36,6,14",
+  "steps per planet": 40,
+  "version": "v24"
+}

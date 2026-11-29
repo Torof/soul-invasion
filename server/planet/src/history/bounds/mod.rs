@@ -28,7 +28,11 @@
 //! the front that gives way (forced by the slab a trench begins with,
 //! and torn at its free ends), lengthens only at its tips where the
 //! front beyond gave way, and never in gaps nor along a third plate's
-//! edge (`trench`).
+//! edge (`trench`). **Ridges and their transform faults are objects**
+//! (version 24, `ridge`): the grid watches them as it watches the
+//! trenches (a cell beside a crest is a ridge's segment or a step), new
+//! floor is born at their line, and the detail stage draws their steps
+//! as the model wrote them.
 //!
 //! What is still the grid's bookkeeping and not a cause: a hinge whose
 //! edge was moved under it (a block docked on the riding plate along
@@ -39,7 +43,10 @@
 
 use super::*;
 
+mod ridge;
 mod trench;
 
+pub use self::ridge::{RidgeBirth, RidgeLog, RidgePoint};
+pub(super) use self::ridge::{RidgeView, Ridges, SEGMENT, STEP};
 pub(super) use self::trench::{ARC_BEHIND_KM, RIDES, Reach, SINKS, Trenches, View};
 pub use self::trench::{Birth, SLAB_FULL_KM, TrenchLog, TrenchPoint};

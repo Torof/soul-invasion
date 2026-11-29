@@ -37,6 +37,7 @@ pub(super) fn holes_and_gaps(world: &mut World) {
     let spare = &mut world.step.spare;
     let pending = &mut world.step.pending;
     let behind = &world.step.behind;
+    let ridges = &mut world.ridges;
     let weight = world.step.weight;
     let key = move |p: u8, class: u8| precedence(&weight, p, class);
     // (A sinking plate's floor showing through a hole of the sampling of
@@ -344,9 +345,43 @@ pub(super) fn holes_and_gaps(world: &mut World) {
         disp[q] = NO_BIT;
         pending[q] = false;
     }
-    // 7. Gaps: new ocean floor, filled from both sides at once.
+    // 7. Gaps: new ocean floor. **It is born at a ridge's line**
+    // (version 24): a gap beside a ridge is the new floor of the plate
+    // on whose side of the nearest segment it lies, and it carries that
+    // segment's name. Until then any gap was given to the plate most
+    // of its neighbours belonged to (a vote), which still stands where
+    // no ridge is near (counted, `RidgeLog::by_vote`).
     let mut open: Vec<usize> = (0..CELLS).filter(|&q| pending[q]).collect();
     let born: Vec<usize> = open.clone();
+    let mut seg_of = vec![NO_SEG; CELLS];
+    {
+        let seats = ridges.seats(sphere);
+        let mut by_line = Vec::new();
+        for &q in &open {
+            let around: Vec<u8> = sphere.links[q]
+                .iter()
+                .map(|&(m, _)| m as usize)
+                .chain(std::iter::once(q))
+                .flat_map(|m| [plate[m], old_plate[m]])
+                .collect();
+            if let Some((p, seg)) = ridges.owner(sphere, &seats, q, &around) {
+                by_line.push((q, p, seg));
+            }
+        }
+        ridges.log.by_line += by_line.len() as u32;
+        for (q, p, seg) in by_line {
+            pending[q] = false;
+            plate[q] = p;
+            rock[q] = ocean_rock(q);
+            seg_of[q] = seg;
+        }
+        open.retain(|&q| pending[q]);
+        ridges.log.by_vote += open.len() as u32;
+        ridges.opened = vec![false; CELLS];
+        for &q in &open {
+            ridges.opened[q] = true;
+        }
+    }
     while !open.is_empty() {
         let mut set = Vec::new();
         let mut next = Vec::new();
@@ -396,6 +431,7 @@ pub(super) fn holes_and_gaps(world: &mut World) {
             rock: rock[q],
             seen: true,
             id: *next_bit,
+            seg: seg_of[q],
         });
         *next_bit += 1;
     }

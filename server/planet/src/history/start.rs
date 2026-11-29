@@ -386,6 +386,7 @@ pub(crate) fn begin<'a>(
                 rock: rock[c],
                 seen: true,
                 id: c as u32,
+                seg: NO_SEG,
             });
         } else {
             top[c] = land.add(sphere, (frame0, c as u32), plate[c], rock[c], c as u32) as u32;
@@ -447,6 +448,7 @@ pub(crate) fn begin<'a>(
         &first.omega,
         &vec![Margin::Inland as u8; CELLS],
         (&mut trenches.clone(), false, &[]),
+        (&mut Ridges::default(), &vec![0; CELLS], &[], false),
         (total_my as u16, s.slab_age_my, s.step_my),
     );
     let first = drive(
@@ -509,6 +511,7 @@ pub(crate) fn begin<'a>(
         deep,
         heat,
         trenches,
+        ridges: Ridges::default(),
         hotspots: hotspots.to_vec(),
         plumes,
         spent,
@@ -571,7 +574,11 @@ pub(crate) fn begin<'a>(
         out_rifts,
         out_trenches: Vec::with_capacity(s.steps + 1),
         out_trench_log: Vec::with_capacity(s.steps + 1),
+        out_ridges: Vec::with_capacity(s.steps + 1),
+        out_ridge_log: Vec::with_capacity(s.steps + 1),
+        out_seg: Vec::with_capacity(s.steps + 1),
         continental_km2,
+        crust_volume: Vec::with_capacity(s.steps + 1),
         shortened_km2,
         folded_km2,
         sutures_pulled: Vec::new(),

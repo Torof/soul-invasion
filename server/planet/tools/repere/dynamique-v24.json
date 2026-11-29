@@ -1,0 +1,625 @@
+{
+ "budget, M km2 par planete sur 200 Ma": {
+  "plancher fabrique (age 0)": 565.0,
+  "ocean sorti de la vue": 838.2,
+  "ocean remontre (cache puis montre)": 240.9,
+  "ocean detruit net": 597.3,
+  "englouti d'apres les lignes de fosse (vitesse x longueur)": 537.8,
+  "continent sorti de la vue": 364.4,
+  "continent remontre": 352.4,
+  "continent net (remontre - sorti)": -12.0,
+  "cases redessinees sans nom, net": 26.8,
+  "loin des fosses (plus de 550 km): ocean sorti, remontre": [
+   228.7,
+   197.2
+  ],
+  "croute qui change de plaque, par cause": {
+   "un rift coupe la plaque": 125.9,
+   "une marge cede": 9.6,
+   "plaques qui bougent ensemble ou se separent (nom)": 8.7,
+   "seuils de taille (morceau coupe, miette, enclave)": 6.1,
+   "aucun evenement (relecture du bord)": 3.4,
+   "bloc accoste": 0.5
+  },
+  "plisse au-dessus d'une fosse": 3.9,
+  "passe dessous (collision, accostage)": 3.32
+ },
+ "part du mouvement par force, % (dans le sens du mouvement reel, pondere par la surface)": {
+  "toutes": {
+   "traction": 72.7,
+   "succion": 12.5,
+   "dorsales": 6.0,
+   "manteau": 8.8
+  },
+  "plus de moitie continent": {
+   "traction": 0.3,
+   "succion": 50.8,
+   "dorsales": 6.4,
+   "manteau": 42.5
+  },
+  "moins d'un dixieme continent": {
+   "traction": 92.7,
+   "succion": 1.6,
+   "dorsales": 5.7,
+   "manteau": 0.1
+  }
+ },
+ "accord entre le mouvement refait par l'outil et le mouvement reel (1 = meme sens), ecart moyen mm/an": [
+  0.986,
+  4.4
+ ],
+ "vitesse vers sa fosse, mm/an (moyenne ponderee par la longueur de fosse)": 45.2,
+ "incoherences, pas-plaques par planete": {
+  "pas-plaques (plus de 1 M km2)": 278.7,
+  "sans dorsale": 0.7,
+  "sans dorsale et grandit de plus de 1 % par pas": 0.5,
+  "plonge quelque part": 184.3,
+  "s'eloigne de sa propre fosse": 14.7,
+  "tractions opposees (moins de 0,5)": 3.8,
+  "tractions opposees et grandit": 3.0,
+  "chevauche et recule (s'eloigne de la fosse qu'elle chevauche)": 17.2,
+  "plonge sur plus du tiers de son tour": 93.7,
+  "sans aucune force motrice (moins de 2 mm/an) mais bouge a plus de 10": 0.0
+ },
+ "fosses": {
+  "km de fosse, moyenne des pas": 55626,
+  "troncons separes (charnieres qui se touchent), moyenne des pas": 47.3,
+  "numeros de fosse vivants, moyenne des pas": 12.7,
+  "fosses nees par planete, par cause": {
+   "Front": 90.3,
+   "Rim": 3.3,
+   "Margin": 0.5
+  },
+  "vie d'un numero de fosse, pas: mediane, 9e decile, max": [
+   3,
+   13,
+   41
+  ],
+  "numeros vus un seul pas, %": 30.6,
+  "fosses qui se rejoignent (deux numeros separes au pas d'avant), par planete": 26.7,
+  "km de fosse doublee (une autre a 150-400 km en travers), moyenne des pas": 6224,
+  "charnieres ajoutees au bout d'une fosse (prolongees), par planete": 1126,
+  "charnieres nees d'un front, fosses": 90,
+  "recul de la charniere vers la plaque qui plonge, mm/an, moyenne": 16.1,
+  "part de la fosse qui avance vers la plaque du dessus, %": 16.3,
+  "age du plancher englouti, Ma, moyenne": 138.1,
+  "front serre, km, moyenne des pas": 8196
+ },
+ "bords par paire de plaques (nature dominante)": {
+  "familles": [
+   "ecartement",
+   "coulissage",
+   "subduction",
+   "collision",
+   "absent"
+  ],
+  "passages par planete (ligne avant, colonne apres)": [
+   [
+    269.7,
+    3.0,
+    4.0,
+    0.0,
+    5.8
+   ],
+   [
+    8.3,
+    18.5,
+    3.0,
+    0.0,
+    1.2
+   ],
+   [
+    4.2,
+    2.7,
+    245.8,
+    0.3,
+    4.3
+   ],
+   [
+    0.0,
+    0.2,
+    0.2,
+    1.3,
+    0.2
+   ],
+   [
+    12.8,
+    7.8,
+    13.3,
+    0.3,
+    0.0
+   ]
+  ],
+  "duree d'un episode, pas: mediane, moyenne, nombre par planete": {
+   "ecartement": [
+    8,
+    11.6,
+    25.3
+   ],
+   "coulissage": [
+    1,
+    2.4,
+    13.7
+   ],
+   "subduction": [
+    10,
+    13.0,
+    20.5
+   ],
+   "collision": [
+    3,
+    3.0,
+    0.7
+   ]
+  },
+  "dorsales nees par planete: au depart; avec un rift; paire nouvelle sans rift; par changement de nature": [
+   3.7,
+   4.2,
+   5.0,
+   12.5
+  ]
+ },
+ "volume de croute dans les pieces, variation du depart a aujourd'hui, %: continents, iles et arcs accretes": [
+  -1.4,
+  459.9
+ ],
+ "dorsales comme objets (v24), par planete": {
+  "nees: au depart, d'un rift, le long d'un bord": [
+   0.7,
+   9.8,
+   29.7
+  ],
+  "nees le long d'un bord qui etait: faille, rien (front, paire nouvelle), fosse, collision": [
+   11.7,
+   7.2,
+   10.8,
+   0.0
+  ],
+  "mortes: leurs plaques se rapprochent": 10.5,
+  "cretes avalees par une fosse, perdues (tenue de comptes)": [
+   938,
+   604
+  ],
+  "cretes ajoutees au bout": 970,
+  "cases de plancher neuf: par la ligne, par vote": [
+   63646,
+   2820
+  ],
+  "vie d'une dorsale, pas: mediane, 9e decile": [
+   5,
+   32
+  ],
+  "vie d'une faille de dorsale, pas: mediane, 9e decile, nombre": [
+   15,
+   40,
+   565.2
+  ],
+  "dorsales vivantes, cretes de segment, cretes de faille, moyenne des pas": [
+   14.5,
+   770.0,
+   283.1
+  ]
+ },
+ "dorsales: partage du plancher neuf entre les deux plaques, ecart |a-b|/(a+b): mediane, 9e decile, paires": [
+  0.03,
+  0.2,
+  142
+ ],
+ "jonctions triples, moyenne des pas; quadruples": [
+  11.1,
+  0.2
+ ],
+ "marge de continent au-dessus d'une fosse, cases par pas": {
+  "toutes": 311,
+  "avance reelle > 10 mm/an": 147,
+  "poussee hors succion > 10 mm/an": 94,
+  "les deux (elle plisse)": 80,
+  "raccourcissement du, mm/an, moyenne sur toutes": 0.91,
+  "croute de plus de 45 km, cases aujourd'hui": 230,
+  "croute de plus de 60 km, cases aujourd'hui": 0.2
+ },
+ "collisions": {
+  "commencees par planete": 5.8,
+  "entre deux vrais continents": 1.3,
+  "par fin": {
+   "en cours": 0.3,
+   "les continents ne se touchent plus (l'un passe dessous en entier, ou glisse)": 1.5,
+   "les continents ne se touchent plus (l'un passe dessous en entier, ou glisse) (1 pas)": 4.0
+  },
+  "rapprochement total, km: mediane, max": [
+   258,
+   2522
+  ],
+  "front, cases: mediane, max": [
+   4,
+   83
+  ],
+  "detail": [
+   [
+    124270,
+    485,
+    170,
+    165,
+    1,
+    2,
+    37.5,
+    173,
+    1
+   ],
+   [
+    125020,
+    1117,
+    165,
+    140,
+    5,
+    2,
+    42.7,
+    524,
+    59
+   ],
+   [
+    83764,
+    149,
+    160,
+    150,
+    2,
+    2,
+    24.5,
+    17,
+    6
+   ],
+   [
+    122612,
+    93,
+    175,
+    170,
+    1,
+    2,
+    36.5,
+    330,
+    4
+   ],
+   [
+    123526,
+    2609,
+    160,
+    120,
+    8,
+    2,
+    59.4,
+    1187,
+    54
+   ],
+   [
+    17,
+    55910,
+    150,
+    145,
+    1,
+    2,
+    42.2,
+    334,
+    3
+   ],
+   [
+    69344,
+    291,
+    140,
+    null,
+    2,
+    0,
+    56.5,
+    417,
+    25
+   ],
+   [
+    1010,
+    19488,
+    100,
+    90,
+    2,
+    2,
+    49.5,
+    863,
+    23
+   ],
+   [
+    17841,
+    18,
+    10,
+    5,
+    1,
+    2,
+    49.4,
+    197,
+    4
+   ],
+   [
+    3575,
+    49413,
+    115,
+    70,
+    9,
+    2,
+    75.1,
+    2522,
+    83
+   ],
+   [
+    77561,
+    182,
+    105,
+    100,
+    1,
+    2,
+    42.9,
+    284,
+    2
+   ],
+   [
+    77697,
+    136,
+    100,
+    95,
+    1,
+    2,
+    46.5,
+    108,
+    3
+   ],
+   [
+    1371,
+    75,
+    95,
+    90,
+    1,
+    2,
+    27.1,
+    241,
+    3
+   ],
+   [
+    204,
+    18270,
+    80,
+    75,
+    1,
+    2,
+    41.8,
+    174,
+    7
+   ],
+   [
+    59,
+    19521,
+    55,
+    50,
+    1,
+    2,
+    45.9,
+    440,
+    7
+   ],
+   [
+    8,
+    10302,
+    40,
+    35,
+    1,
+    2,
+    47.9,
+    262,
+    4
+   ],
+   [
+    123560,
+    451,
+    190,
+    180,
+    2,
+    2,
+    40.4,
+    543,
+    10
+   ],
+   [
+    123780,
+    263,
+    185,
+    180,
+    1,
+    2,
+    35.9,
+    127,
+    10
+   ],
+   [
+    124758,
+    753,
+    170,
+    165,
+    1,
+    2,
+    38.0,
+    258,
+    7
+   ],
+   [
+    1147,
+    32721,
+    80,
+    75,
+    1,
+    2,
+    42.1,
+    344,
+    2
+   ],
+   [
+    1348,
+    33694,
+    45,
+    40,
+    1,
+    2,
+    39.8,
+    170,
+    1
+   ],
+   [
+    232,
+    59637,
+    155,
+    145,
+    2,
+    2,
+    41.7,
+    497,
+    4
+   ],
+   [
+    170,
+    15594,
+    100,
+    95,
+    1,
+    2,
+    48.3,
+    247,
+    4
+   ],
+   [
+    47571,
+    156,
+    25,
+    20,
+    1,
+    2,
+    39.6,
+    181,
+    24
+   ],
+   [
+    47901,
+    417,
+    5,
+    0,
+    1,
+    2,
+    15.9,
+    65,
+    2
+   ],
+   [
+    348,
+    61149,
+    150,
+    145,
+    1,
+    2,
+    42.0,
+    185,
+    7
+   ],
+   [
+    693,
+    61909,
+    140,
+    115,
+    5,
+    2,
+    45.3,
+    935,
+    38
+   ],
+   [
+    67772,
+    371,
+    120,
+    115,
+    1,
+    2,
+    43.0,
+    0,
+    2
+   ],
+   [
+    118,
+    62011,
+    110,
+    105,
+    1,
+    2,
+    49.9,
+    260,
+    3
+   ],
+   [
+    272,
+    15216,
+    100,
+    95,
+    1,
+    2,
+    44.7,
+    481,
+    2
+   ],
+   [
+    53361,
+    200,
+    90,
+    85,
+    1,
+    2,
+    42.8,
+    99,
+    2
+   ],
+   [
+    271,
+    62629,
+    85,
+    80,
+    1,
+    2,
+    36.9,
+    136,
+    3
+   ],
+   [
+    47366,
+    16214,
+    55,
+    20,
+    7,
+    2,
+    52.0,
+    693,
+    65
+   ],
+   [
+    17,
+    11060,
+    20,
+    15,
+    1,
+    2,
+    47.9,
+    255,
+    7
+   ],
+   [
+    14988,
+    11060,
+    20,
+    null,
+    5,
+    0,
+    60.6,
+    243,
+    72
+   ]
+  ]
+ }
+}

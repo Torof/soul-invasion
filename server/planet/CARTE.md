@@ -33,7 +33,7 @@ and under `soul-cap`.
 | **Final**: the identity proof | `planet/tools/preuve.py` | 3 min (planets with layers 1 min, bilan 2 min) |
 | The page for seeds 14 and 9 | `planet/tools/page.py --out DIR --version 12 --previous 11` | 70 s |
 | A sheet of 12 steps | `planet/tools/planche.py DIR 14 1 out.png` | 1 s |
-| The edges' shapes on six seeds, against the baseline in `tools/repere/` | `planet/tools/bilan.sh --shapes v23 OUT_DIR` | 3 min |
+| The edges' shapes on six seeds, against the baseline in `tools/repere/` | `planet/tools/bilan.sh --shapes v24 OUT_DIR` | 3 min |
 | A seed's history as a strip of frames, plates coloured, read without a browser | `planet/tools/histoire.py DIR SEED OUT.png [--every 1 --from A --to B --crop ...]` | seconds |
 | A close-up of the page's "today" view as a picture (no browser) | `planet/tools/gros_plan.py DIR 44 7 12 3000 out.png` | 5 s |
 
@@ -58,7 +58,7 @@ seconds a planet takes.
 | `math.rs`, `noise.rs`, `hash.rs` | Fixed-point trigonometry and vectors; seeded draws and noise. |
 | `sphere.rs` | The grid: `FACE`² × 6 cells of one area, neighbours, `cell_of`, `spread`, `quantile`. The cell count is a constant (`CELLS`). |
 | `history/` | **The model**: the plates' history, one mechanism a module (below). |
-| `history/bounds/` | **The plates' boundaries as objects** (versions 22 and 23). `trench.rs`: a trench is a line of hinges that keeps its polarity and its slab, born of a compressive front or a margin that gave way and dead for a cause (`Trenches`, `Hinge`, `TrenchLog`); the module's header says where the seam with the boundaries still read on the grid lies. |
+| `history/bounds/` | **The plates' boundaries as objects** (versions 22 to 24). `trench.rs`: a trench is a line of hinges that keeps its polarity and its slab, born whole of a compressive front that gives way (or a margin), lengthened only at its tips, dead for a cause (`Trenches`, `Hinge`, `TrenchLog`). `ridge.rs` (version 24): a ridge is a staircase of segments and transform faults written once from the line it tore along, born of the start, a rift or plates that part with a gap, dead when its plates close; new floor is made at its line (`Ridges`, `RidgePoint`, `RidgeLog`). The module's header says where the seam with the boundaries still read on the grid lies. |
 | `today.rs` | Today's plates and the kinds of their boundaries (`Layout`, `Kind`, `classify`). Subduction is one kind with a polarity (version 22): `Kind::Trench` the side that sinks, `Kind::Arc` the side that rides, whatever its crust. |
 | `mosaic.rs` | What the supercontinent's crust is made of at the start (`Mosaic`, version 13): old cores of many sizes (30 to 46 older plates over the sphere, borders warped by `CORE_WARP`) welded by belts 200 to 900 km wide; a belt's crust is youngest on its axis and grades to its cores' age at its edges. `start.rs` reads it (ages, old ranges and troughs); nothing else does. |
 | `detail.rs` | **The detail stage** (first trial, 28 Nov 2026, not wired into the page): `Detail::at(point)` gives the height and land or sea of any point a few km fine, a pure function of the seed and the point, from the cells around it (their heights blended smoothly, the coast cut, relief finer than a cell, hotspot volcanoes). `Detail::smooth` is its first stage alone. Drawn by `examples/detail.rs` (windows and the whole planet; `tools/comparaison.py` sets two windows side by side with a scale). What is simulated and what is drawn by rule: the module's head. |
