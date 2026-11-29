@@ -2037,13 +2037,21 @@ pub struct Problems {
     /// The things to think about a body keeps, at most (the project
     /// lead's design): a full list lets its oldest drop off.
     pub mind_slots: u32,
+    /// The refusal `thirst` (D57, amended 29 November 2026): a drink is
+    /// a walk thirst cost when it was taken at least this many tiles
+    /// from where thirst called the body; nearer, it drank where it
+    /// stood. Read only with a kind `thirst`.
+    #[serde(default)]
+    pub thirst_walk_tiles: u32,
 }
 
 /// One kind of problem (D50, amended 26 November 2026).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProblemKind {
     /// The refusal of the world, in the simulation's own word: `full`
-    /// (a gathering stopped with all it could carry, [`crate::WorkEnd::Full`]).
+    /// (a gathering stopped with all it could carry, [`crate::WorkEnd::Full`]),
+    /// `thirst` (thirst called and the body had to walk to drink; D57,
+    /// amended 29 November 2026), `ill_gut` and `ill_chest` (D59).
     pub refusal: String,
     /// The trials a body begins from this problem in a season, at most.
     pub trials_per_season: u32,
@@ -2074,7 +2082,7 @@ impl ProblemKind {
 }
 
 /// The refusals a problem may name (D50, amended 26 November 2026).
-const PROBLEM_REFUSALS: [&str; 3] = ["full", "ill_gut", "ill_chest"];
+const PROBLEM_REFUSALS: [&str; 4] = ["full", "ill_gut", "ill_chest", "thirst"];
 
 impl Problems {
     /// The placeholders of `content/needs.ron` (D30).
@@ -2089,9 +2097,17 @@ impl Problems {
                 },
                 ProblemKind::felt("ill_gut"),
                 ProblemKind::felt("ill_chest"),
+                // The last: the kinds before it keep their index with
+                // or without it (the control run `--no-thirst-problem`).
+                ProblemKind {
+                    refusal: "thirst".to_owned(),
+                    trials_per_season: 1,
+                    gives_up_seasons: 1,
+                },
             ],
             fades_seasons: 2,
             mind_slots: 3,
+            thirst_walk_tiles: 16,
         }
     }
 
@@ -2137,6 +2153,7 @@ impl Problems {
             || !unique
             || self.fades_seasons == 0
             || !(1..=255).contains(&self.mind_slots)
+            || (self.kind_of("thirst").is_some() && self.thirst_walk_tiles == 0)
             || !self
                 .kinds
                 .iter()
@@ -2144,7 +2161,8 @@ impl Problems {
         {
             return Err(ContentError::Needs(
                 "problems: each refusal once, one the simulation knows \
-                 (full, ill_gut, ill_chest), gives_up_seasons and fades_seasons at least 1, mind_slots 1 to 255",
+                 (full, ill_gut, ill_chest, thirst), gives_up_seasons and fades_seasons at least 1, mind_slots 1 to 255, \
+                 thirst_walk_tiles at least 1 with a kind thirst",
             ));
         }
         Ok(())

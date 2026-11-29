@@ -1268,6 +1268,22 @@
     //                      or the chest, lived by the body itself, pushed by
     //                      the `learning` section below; trials_per_season
     //                      0 — nothing is tried from it in this first step.
+    // thirst (D57, amended 29 November 2026; the project lead: "on est
+    //                      en train de régler la source du problème… plus
+    //                      près de l'eau, je peux être plus paresseux"):
+    //                      thirst called and the body had to walk to drink.
+    //                      Lived where it drinks, at the end of that walk;
+    //                      tried like `full`, with whatever its hands can
+    //                      do there, nothing favoured; its limit moved when
+    //                      thirst comes again and it drinks where it
+    //                      stands, of water its own hands put in a thing
+    //                      during the trial. Thirst itself stays the
+    //                      reflex it was. The last of the list: without it
+    //                      (the control run) the others keep their index.
+    // thirst_walk_tiles:  16 — a drink taken this far or farther from
+    //                      where thirst called is a walk thirst cost (a
+    //                      game minute of walking); nearer, the body drank
+    //                      where it stood. A D30 placeholder.
     problems: (
         kinds: [
             (
@@ -1285,9 +1301,15 @@
                 trials_per_season: 0,
                 gives_up_seasons: 1,
             ),
+            (
+                refusal: "thirst",
+                trials_per_season: 1,
+                gives_up_seasons: 1,
+            ),
         ],
         fades_seasons: 2,
         mind_slots: 3,
+        thirst_walk_tiles: 16,
     ),
     // The point of no return and the trips (D53, D56, amended 25 November
     // 2026; the project lead: "réfléchir à faire demi-tour, quand c'est

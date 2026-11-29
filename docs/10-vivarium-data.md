@@ -67,6 +67,7 @@ clock, the only field no seed decides.
 | `meta.settings.search` | The search for an absent kin (D56, amended 27 November 2026); `false`: the control run, `--no-search`, the content's `search` section replaced by none: behaviour bit for bit the run's before the change | boolean |
 | `meta.settings.objective_thirst` | Thirst through the objective slot the new way (D60, second step, 28 November 2026); `true`: `--objective-thirst`, the content's `objective.thirst` set: water seen is drunk by reflex, else a place where its thirst ceased is walked to, else it walks on and looks; nobody is born knowing its camp's water (the founding adults hold it as a memory of their own) and nobody walks back to its camp to find the way to water. `false`, the default: the written way, bit for bit | boolean |
 | `meta.settings.water_held` | Water held in a hollow (D57, amended 29 November 2026); `false`: the control run, `--no-water-held`, the content's `hands.water` replaced by none: nothing is filled nor drunk from a hollow, behaviour bit for bit the run's before the change | boolean |
+| `meta.settings.thirst_problem` | Thirst lived as a problem (D57, amended 29 November 2026, second amendment of the day); `false`: the control run, `--no-thirst-problem`, the kind `thirst` taken out of the content's problems: a walk to drink is remembered by nobody, behaviour bit for bit the run's before the change | boolean |
 | `meta.settings.old_illness` | The control run of illness as episodes (`--old-illness`, D49, amended 26 November 2026): the old rule, a background death by age alone, the content's `illness` section replaced by none; a run without the key is of the old rule when its content had no such section | bool |
 | `meta.settings.content` | The content directory given, its last component; `null` when found from the working directory | string |
 | `meta.map_tiles` | The world's size | `[width, height]` tiles |
@@ -814,6 +815,7 @@ clock, the only field no seed decides.
 | `water.drinks_from_a_hollow_filled_by_another` | Of the drinks from a hollow, those from one last filled by another body than the drinker | count |
 | `water.fills.all` | Put-ins of water that filled a hollow (`Event::WaterFilled`) | count |
 | `water.fills.in_a_trial_of_the_hands` | Of them, those made by a body then in a trial of its hands | count |
+| `water.fills.outside_a_trial` | Of them, those made by a body in no trial of its hands: a deed it keeps, done again at a bank | count |
 | `water.fills.people` | The people who filled a hollow at least once | count |
 | `water.fills.rows[].day` | The fills, the first 200, in order: the journée | day |
 | `water.fills.rows[].body` | Who | body id |
@@ -839,6 +841,26 @@ clock, the only field no seed decides.
 | `water.camp_to_water.within_100_m_milli` | The share of them whose home lay within 100 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
 | `water.camp_to_water.within_200_m_milli` | The share of them whose home lay within 200 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
 | `water.camp_to_water.within_300_m_milli` | The share of them whose home lay within 300 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
+| `water.thirst_problem.on` | Thirst lived as a problem (D57, amended 29 November 2026): the content's problems hold the kind `thirst` (`false` under `--no-thirst-problem` or `--no-problems`). Counted from the brain's news of that kind | boolean |
+| `water.thirst_problem.lived` | Times the problem was lived: thirst called a body and it drank `problems.thirst_walk_tiles` or farther from where it was called | count |
+| `water.thirst_problem.people` | The people who lived it at least once | count |
+| `water.thirst_problem.waited` | Times its will made a body mean to try it and it could not begin there and then | count |
+| `water.thirst_problem.trials_begun` | Trials of the hands begun from it | count |
+| `water.thirst_problem.trials_begun_later` | Of them, those begun at a later free moment, not where it was lived | count |
+| `water.thirst_problem.trials_begun_on_a_tale` | Of them, those aimed first at deeds told at the fire with the same problem | count |
+| `water.thirst_problem.kept` | Trials from it kept: thirst came again and the body drank where it stood, of water its own hands had put in a thing during the trial | count |
+| `water.thirst_problem.given_up_walked_again` | Trials from it given up: their time out, the body walked to drink again and nothing of the trial served | count |
+| `water.thirst_problem.unjudged_nothing_new_tried` | Trials from it ended unjudged: no new gesture was made | count |
+| `water.thirst_problem.unjudged_never_walked_again` | Trials from it ended unjudged: their time out, the problem never lived again | count |
+| `water.thirst_problem.keepers.people` | The trials kept, one row each (`rows`) | count |
+| `water.thirst_problem.keepers.trips_per_person_day_milli_before` | The keepers' trips to drink a journée until their trial was kept, all keepers summed; `null` with none | thousandths, or null |
+| `water.thirst_problem.keepers.trips_per_person_day_milli_after` | The same from then to the run's end or their death | thousandths, or null |
+| `water.thirst_problem.keepers.rows[].body` | Who | body id |
+| `water.thirst_problem.keepers.rows[].day` | The journée its trial was kept | day |
+| `water.thirst_problem.keepers.rows[].trips_before` | Its trips to drink until then | count |
+| `water.thirst_problem.keepers.rows[].days_before` | Its dawns until then | days |
+| `water.thirst_problem.keepers.rows[].trips_after` | Its trips to drink since | count |
+| `water.thirst_problem.keepers.rows[].days_after` | Its dawns since | days |
 
 ## Beside the data: the lab's series file
 

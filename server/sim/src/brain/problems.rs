@@ -8,6 +8,12 @@
 //! `problems`): `full`, a gathering stopped with the arms full while the
 //! plant still bears. Nothing names what would answer it (the label that
 //! tied it to a property of the materials is gone, 27 November 2026).
+//! A second kind since 29 November 2026 (D57 amended; the project lead:
+//! "on est en train de régler la source du problème"), `thirst`: thirst
+//! called and the body had to walk to drink ([`drank_thirsty`]). Lived
+//! where it drinks, tried as the full arms are, judged on itself: the
+//! next time thirst came, did it drink where it stood, of water its own
+//! hands had put in a thing?
 //!
 //! **The things to think about** (the project lead's design, for
 //! lightness): each body keeps a short list of the problems it lived, at
@@ -123,31 +129,103 @@ impl Brains {
     /// The problems the tick's events make lived, and the trials they
     /// judge or begin (D50, amended 26 November 2026).
     pub(super) fn live_problems(&mut self, events: &[Event], world: &World, rules: &Content) {
-        let Some(kind) = rules.needs.problems.kind_of("full") else {
+        let kinds = &rules.needs.problems;
+        let (full, thirst) = (kinds.kind_of("full"), kinds.kind_of("thirst"));
+        if full.is_none() && thirst.is_none() {
             return;
-        };
-        for event in events {
-            let Event::WorkStopped {
-                body: id,
-                why: WorkEnd::Full,
-                ..
-            } = event
-            else {
+        }
+        for (index, event) in events.iter().enumerate() {
+            let (id, kind, drank) = match (event, full, thirst) {
+                (
+                    Event::WorkStopped {
+                        body,
+                        why: WorkEnd::Full,
+                        ..
+                    },
+                    Some(kind),
+                    _,
+                ) => (*body, kind, None),
+                (Event::BodyDrank { body, .. }, _, Some(kind)) => {
+                    // A drink from a hollow is told again by the event
+                    // that follows.
+                    let hollow = match events.get(index + 1) {
+                        Some(Event::DrankFrom {
+                            body: who, hollow, ..
+                        }) if who == body => Some(*hollow),
+                        _ => None,
+                    };
+                    (*body, kind, Some(hollow))
+                }
+                _ => continue,
+            };
+            let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
                 continue;
             };
-            let (Some(mind), Some(body)) = (self.minds.get_mut(id), world.body(*id)) else {
-                continue;
+            let within = (&self.memory, self.seed);
+            let news = match drank {
+                None => stopped_full(world, rules, within, (id, body, kind), mind),
+                Some(hollow) => drank_thirsty(world, rules, within, (id, body, kind), hollow, mind),
             };
-            let news = stopped_full(
-                world,
-                rules,
-                (&self.memory, self.seed),
-                (*id, body, kind),
-                mind,
-            );
             self.news.extend(news);
         }
     }
+}
+
+/// Thirst called `mind` where it stands (D57, amended 29 November 2026):
+/// it remembers where the first time, until it drinks; a walk decided
+/// for anything else and its thirst waits, the place forgotten. What
+/// tells a walk thirst cost from a drink where it stood
+/// ([`drank_thirsty`]).
+pub(super) fn thirst_called(mind: &mut Mind, here: Pos, decision: &super::Decision) {
+    if decision.why == super::Why::Thirst {
+        mind.drinks.called_at.get_or_insert(here);
+    } else if matches!(decision.intention, crate::Intention::MoveTo { .. }) {
+        mind.drinks.called_at = None;
+    }
+}
+
+/// `id` drank, called by its thirst (D57, amended 29 November 2026; the
+/// project lead: "plus près de l'eau, je peux être plus paresseux. J'ai
+/// moins soif et c'est moins long"): from `hollow`, or at a bank. The
+/// problem is lived when it drank `thirst_walk_tiles` or farther from
+/// where thirst called it: thirst pulled it off what it was doing and
+/// it had to walk. Its trial from that problem is kept when it drank
+/// where it stood of water its own hands put in a thing in that trial
+/// ([`handwork::note_quenched`]); a return is counted when it walked
+/// again. Lived, the problem is pushed and may be tried there and then,
+/// as the full arms are ([`lived`]). Thirst itself stays the reflex it
+/// is: nothing here decides a drink or a walk. The news.
+fn drank_thirsty(
+    world: &World,
+    rules: &Content,
+    within: (&Store, u64),
+    (id, body, kind): (BodyId, &Body, u8),
+    hollow: Option<crate::ItemId>,
+    mind: &mut Mind,
+) -> Vec<News> {
+    let Some(from) = mind.drinks.called_at.take() else {
+        return Vec::new();
+    };
+    let line = i64::from(rules.needs.problems.thirst_walk_tiles);
+    let walked = super::far(from, body.pos()) >= line * line;
+    let (day, now) = (today(world), world.tick().0);
+    let mut news = Vec::new();
+    if let Some(trial) = mind
+        .trial
+        .filter(|t| t.problem.is_some_and(|a| a.kind == kind))
+    {
+        if walked {
+            if let Some(aim) = mind.trial.as_mut().and_then(|t| t.problem.as_mut()) {
+                aim.returns += 1;
+            }
+        } else if hollow.is_some_and(|h| handwork::note_quenched(world, rules, mind, h)) {
+            news.extend(judge(rules, (id, day, now), mind, &trial, true));
+        }
+    }
+    if walked {
+        lived(world, rules, within, (id, body, kind), mind, &mut news);
+    }
+    news
 }
 
 /// `id`'s gathering stopped full (D50, amended 26 November 2026): its
@@ -168,7 +246,7 @@ fn stopped_full(
     // The limit moved: it carries more than its arms alone hold.
     let beyond = body.food_g() > arms;
     // Lived: nothing it carries lies in a hollow, and its arms are full.
-    let lived = body.stowed_g() == 0 && body.food_g() >= arms;
+    let lived_now = body.stowed_g() == 0 && body.food_g() >= arms;
     let (day, now) = (today(world), world.tick().0);
     let mut news = Vec::new();
     if let Some(trial) = mind
@@ -179,13 +257,37 @@ fn stopped_full(
             // It lives it now: what holds its food served it.
             handwork::note_served(world, rules, id, mind);
             news.extend(judge(rules, (id, day, now), mind, &trial, true));
-        } else if lived && let Some(aim) = mind.trial.as_mut().and_then(|t| t.problem.as_mut()) {
+        } else if lived_now && let Some(aim) = mind.trial.as_mut().and_then(|t| t.problem.as_mut())
+        {
             aim.returns += 1;
         }
     }
-    if !lived {
-        return news;
+    if lived_now {
+        lived(
+            world,
+            rules,
+            (memory, seed),
+            (id, body, kind),
+            mind,
+            &mut news,
+        );
     }
+    news
+}
+
+/// `id` lives the problem `kind` where it stands (D50, amended 26
+/// November 2026): pushed on its things to think about, and, by the
+/// chance of its will, a trial begun there and then if it is free and
+/// something new lies around. Its news added to `news`.
+fn lived(
+    world: &World,
+    rules: &Content,
+    (memory, seed): (&Store, u64),
+    (id, body, kind): (BodyId, &Body, u8),
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) {
+    let (day, now) = (today(world), world.tick().0);
     push(world, rules, mind, kind, (body.pos(), day));
     news.push(News::Problem {
         body: id,
@@ -194,7 +296,7 @@ fn stopped_full(
         at: now,
     });
     if !may_begin(world, rules, kind, mind) {
-        return news;
+        return;
     }
     let minded = mind.problems.first().is_some_and(|p| p.minded);
     if !minded {
@@ -204,7 +306,7 @@ fn stopped_full(
             &[u64::from(id.0), now, u64::from(kind)],
         );
         if roll % 1000 >= handwork::will_chance(rules, mind) {
-            return news;
+            return;
         }
         if let Some(p) = mind.problems.first_mut() {
             p.minded = true;
@@ -212,7 +314,9 @@ fn stopped_full(
         }
     }
     let again = handwork::Again::of(rules, seed, id, day);
-    if free(body) && handwork::something_new(world, rules, (id, body.pos()), mind, again) {
+    let thirst = is_thirst(rules, kind);
+    if free(body) && handwork::something_new(world, rules, (id, body.pos()), mind, (again, thirst))
+    {
         news.extend(begin(
             world,
             rules,
@@ -230,7 +334,11 @@ fn stopped_full(
             at: now,
         });
     }
-    news
+}
+
+/// Whether `kind` is the thirst a body had to walk for.
+fn is_thirst(rules: &Content, kind: u8) -> bool {
+    rules.needs.problems.kind_of("thirst") == Some(kind)
 }
 
 /// Free of an urgent need (D50, amended 26 November 2026): its hunger and
@@ -327,7 +435,8 @@ pub(super) fn free_moment(
         return Vec::new();
     }
     let again = handwork::Again::of(rules, seed, id, day);
-    if handwork::something_new(world, rules, (id, here), mind, again) {
+    let thirst = is_thirst(rules, p.kind);
+    if handwork::something_new(world, rules, (id, here), mind, (again, thirst)) {
         return begin(
             world,
             rules,
@@ -1235,5 +1344,174 @@ mod tests {
 
     fn rules_of() -> Content {
         valley().0
+    }
+
+    fn thirst_kind(rules: &Content) -> u8 {
+        rules.needs.problems.kind_of("thirst").unwrap()
+    }
+
+    fn put_water(rules: &Content) -> Deed {
+        Deed {
+            on: u16::try_from(
+                rules
+                    .materials
+                    .iter()
+                    .position(|m| m.id == "water")
+                    .unwrap(),
+            )
+            .unwrap(),
+            ..put_berries(rules)
+        }
+    }
+
+    /// Thirst called it `tiles` from where it stands and it drank there:
+    /// at a bank, or from `hollow`.
+    fn drank(
+        world: &World,
+        rules: &Content,
+        brains: &mut Brains,
+        id: BodyId,
+        tiles: i32,
+        hollow: Option<crate::ItemId>,
+    ) {
+        let at = world.body(id).unwrap().pos();
+        brains.minds.get_mut(&id).unwrap().drinks.called_at = Some(Pos::new(at.x + tiles, at.y));
+        let mut events = vec![Event::BodyDrank { body: id, at }];
+        events.extend(hollow.map(|hollow| Event::DrankFrom {
+            body: id,
+            hollow,
+            at,
+            ml: 500,
+            carried: true,
+            stale: false,
+        }));
+        brains.live_problems(&events, world, rules);
+    }
+
+    #[test]
+    fn thirst_that_cost_a_walk_is_lived_as_a_problem_and_a_drink_where_it_stood_is_not() {
+        let (mut rules, world, mut brains, id) = valley();
+        let kind = thirst_kind(&rules);
+        let line = i32::try_from(rules.needs.problems.thirst_walk_tiles).unwrap();
+        willing(&mut brains, id, 0);
+        // It drank where thirst called it, or a few steps from there.
+        drank(&world, &rules, &mut brains, id, 0, None);
+        drank(&world, &rules, &mut brains, id, line - 1, None);
+        assert!(!brains.minds[&id].carries(kind));
+        // A drink nothing called (no thirst remembered): nothing.
+        let at = world.body(id).unwrap().pos();
+        brains.live_problems(&[Event::BodyDrank { body: id, at }], &world, &rules);
+        assert!(!brains.minds[&id].carries(kind));
+        // Thirst pulled it off and it walked to the bank: lived there.
+        drank(&world, &rules, &mut brains, id, line, None);
+        let mind = &brains.minds[&id];
+        assert_eq!(mind.problems.len(), 1);
+        assert_eq!((mind.problems[0].kind, mind.problems[0].at), (kind, at));
+        assert_eq!(mind.drinks.called_at, None, "its drink ends the call");
+        assert_eq!(steps(&brains.news()), [ProblemStep::Lived]);
+        // Without the kind, nothing is remembered of it.
+        rules.needs.problems.kinds.retain(|k| k.refusal != "thirst");
+        let (_, world, mut brains, id) = valley();
+        drank(&world, &rules, &mut brains, id, line, None);
+        assert_eq!(brains.minds[&id].problems, []);
+    }
+
+    #[test]
+    fn where_thirst_first_called_is_remembered_until_it_drinks_or_walks_for_something_else() {
+        let (_, _, mut brains, id) = valley();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let (a, b) = (Pos::new(3, 3), Pos::new(30, 3));
+        let walk = |why| super::super::Decision {
+            intention: Intention::MoveTo {
+                body: id,
+                target: b,
+            },
+            why,
+        };
+        thirst_called(mind, a, &walk(super::super::Why::Thirst));
+        thirst_called(mind, b, &walk(super::super::Why::Thirst));
+        assert_eq!(mind.drinks.called_at, Some(a), "the first place");
+        thirst_called(mind, b, &walk(super::super::Why::Hunger));
+        assert_eq!(mind.drinks.called_at, None, "a walk for something else");
+    }
+
+    #[test]
+    fn a_trial_from_thirst_is_kept_when_it_next_drinks_where_it_stands_of_water_it_put_in() {
+        let (rules, mut world, mut brains, id) = valley();
+        let kind = thirst_kind(&rules);
+        willing(&mut brains, id, 100);
+        flint_here(&mut world, id);
+        drank(&world, &rules, &mut brains, id, 40, None);
+        assert_eq!(
+            steps(&brains.news()),
+            [
+                ProblemStep::Lived,
+                ProblemStep::Began {
+                    heard: false,
+                    later: false
+                }
+            ]
+        );
+        let (fold, fill) = (fold_bark(&rules), put_water(&rules));
+        let other = take_hollow(&mut world, &rules, id);
+        let hollow = take_hollow(&mut world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.gestured = true;
+        for seen in [fold, fill] {
+            mind.handwork.see(seen, 32);
+        }
+        mind.handwork.made(fold, [Some(hollow), None], hollow);
+        mind.handwork.made(fill, [None, Some(hollow)], hollow);
+        // Thirst again, and a walk again: the limit has not moved.
+        drank(&world, &rules, &mut brains, id, 40, None);
+        let returns = |brains: &Brains| {
+            brains.minds[&id]
+                .trial
+                .and_then(|t| t.problem)
+                .map(|a| a.returns)
+        };
+        assert_eq!(returns(&brains), Some(1));
+        // Water another put in a hollow, drunk where it stands: its
+        // trial judges nothing of it.
+        drank(&world, &rules, &mut brains, id, 0, Some(other));
+        assert_eq!(returns(&brains), Some(1));
+        let _ = brains.news();
+        // The water its own hands put in, drunk where it stands: kept,
+        // with the fold that gave the hollow.
+        drank(&world, &rules, &mut brains, id, 0, Some(hollow));
+        let mind = &brains.minds[&id];
+        assert!(mind.trial.is_none());
+        assert!(mind.ways.hands.contains(fill) && mind.ways.hands.contains(fold));
+        assert_eq!(mind.handwork.kept, [fill, fold]);
+        assert!(
+            mind.judged
+                .is_some_and(|j| j.kept && j.problem == Some(kind))
+        );
+        assert_eq!(steps(&brains.news()), [ProblemStep::Kept]);
+    }
+
+    #[test]
+    fn a_trial_from_thirst_is_given_up_when_it_walked_again_and_nothing_served() {
+        let (rules, mut world, mut brains, id) = valley();
+        willing(&mut brains, id, 100);
+        flint_here(&mut world, id);
+        drank(&world, &rules, &mut brains, id, 40, None);
+        let fill = put_water(&rules);
+        let hollow = take_hollow(&mut world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.gestured = true;
+        mind.handwork.see(fill, 32);
+        mind.handwork.made(fill, [None, Some(hollow)], hollow);
+        // The hollow held its food beyond its arms: that is not what
+        // this trial is judged on.
+        mind.handwork.served_things.push(hollow);
+        drank(&world, &rules, &mut brains, id, 40, None);
+        let until = brains.minds[&id].trial.unwrap().problem.unwrap().until;
+        let _ = brains.news();
+        let news = night(&world, &mut brains, &rules, id, until);
+        let mind = &brains.minds[&id];
+        assert!(mind.trial.is_none());
+        assert!(!mind.ways.hands.contains(fill) && mind.handwork.saw(fill));
+        assert_eq!(steps(&news), [ProblemStep::Abandoned]);
     }
 }

@@ -681,6 +681,7 @@ impl Report {
                 "search": s.search,
                 "old_illness": s.old_illness,
                 "water_held": s.water_held,
+                "thirst_problem": s.thirst_problem,
                 "content": s.content.as_deref().and_then(|p| p.file_name()).and_then(|n| n.to_str()),
             },
             "map_tiles": [self.map_side.0, self.map_side.1],

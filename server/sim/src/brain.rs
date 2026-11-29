@@ -1351,6 +1351,19 @@ fn push_of(recent: &Usual, usual: &Usual, walk: Walk) -> u64 {
     u64::try_from((cost(harvest) + cost(drink) + nights).max(0)).unwrap_or(u64::MAX)
 }
 
+/// What a mind keeps of its drinks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Drinks {
+    /// The fewest tiles from home it had walked when it drank today.
+    from_home: Option<u64>,
+    /// The same, of its last day closed: `None` when it did not drink.
+    last_from_home: Option<u64>,
+    /// Where its thirst first called it since its last drink (D57,
+    /// amended 29 November 2026): what tells a walk thirst cost from a
+    /// drink where it stood ([`problems::thirst_called`]).
+    called_at: Option<Pos>,
+}
+
 /// A body's last day as it lay down (amended 24 November 2026, the
 /// surprise): what it gathered, and where it gathered most, for the fire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2366,10 +2379,8 @@ pub struct Mind {
     lived: Vec<Lived>,
     /// The season of its last nightfall, 0 (spring) to 3 (winter).
     season: u8,
-    /// The fewest tiles from home it had walked when it drank today.
-    drink_from_home: Option<u64>,
-    /// The same, of its last day closed: `None` when it did not drink.
-    drank_from_home: Option<u64>,
+    /// What it keeps of its drinks.
+    drinks: Drinks,
     /// Its recent days (amended 24 November 2026, the push).
     recent: Usual,
     /// Its usual days, season by season.
@@ -2776,8 +2787,7 @@ impl Mind {
             night: None,
             lived: Vec::new(),
             season: 0,
-            drink_from_home: None,
-            drank_from_home: None,
+            drinks: Drinks::default(),
             recent: Usual::default(),
             usual: [Usual::default(); 4],
             push: 0,
@@ -3097,7 +3107,7 @@ impl Mind {
     /// did not drink. A measure.
     #[must_use]
     pub fn drank_from_home(&self) -> Option<u64> {
-        self.drank_from_home
+        self.drinks.last_from_home
     }
 
     /// How it grades its own home by its notebook (D53, amended 24
@@ -5275,6 +5285,7 @@ impl Brains {
                 land.news,
             );
             if let Some(decision) = decision {
+                problems::thirst_called(mind, body.pos(), &decision);
                 if decision.why == Why::Night
                     && matches!(decision.intention, Intention::Sleep { .. })
                 {
@@ -5359,8 +5370,9 @@ impl Brains {
                         let mut gains = [0; SENSES];
                         gains[Sense::Water as usize] = (since * 1000 / per_day).min(1000);
                         let saved = walk_permille(rules, b, mind.from_home * 2);
-                        mind.drink_from_home = Some(
-                            mind.drink_from_home
+                        mind.drinks.from_home = Some(
+                            mind.drinks
+                                .from_home
                                 .map_or(mind.from_home, |d| d.min(mind.from_home)),
                         );
                         let spot = place_of(b.pos(), side);
@@ -9674,8 +9686,8 @@ fn night_of(
     let (sum, days) = mind.gathered;
     mind.gathered = (sum * keep / 1000 + got * 1000, days * keep / 1000 + 1000);
     let tiles = std::mem::take(&mut mind.walked_today);
-    mind.drank_from_home = mind.drink_from_home.take();
-    let drink = mind.drank_from_home.unwrap_or(0);
+    mind.drinks.last_from_home = mind.drinks.from_home.take();
+    let drink = mind.drinks.last_from_home.unwrap_or(0);
     mind.season = season;
     let moving = &rules.needs.moving;
     if moving.on() {
