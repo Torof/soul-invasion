@@ -138,6 +138,7 @@ const NOT_LAND_SOURCES: &[&str] = &[
     "lru.rs",
     "memory.rs",
     "time.rs",
+    "water.rs",
 ];
 
 /// The sources of `sim` under these folders make neither: the brain.

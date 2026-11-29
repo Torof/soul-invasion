@@ -118,6 +118,10 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            memory of their own) and nobody walks back to its
                            camp to find the way to water. Off: the written
                            way, bit for bit
+  --no-water-held          the control run of water held in a hollow (D57,
+                           amended 29 November 2026): nothing is filled
+                           nor drunk from a hollow (the content's
+                           hands.water replaced by none)
   --journal FILE           also write the journal: every news of the brains and the
                            world's events of things and lives, a JSON line each
   --no-continent-cache     bear the vivarium's continent anew instead of
@@ -239,6 +243,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--learning-believe-only" => settings.learning_act = false,
             "--no-search" => settings.search = false,
             "--objective-thirst" => settings.objective_thirst = true,
+            "--no-water-held" => settings.water_held = false,
             "--journal" => settings.journal = Some(PathBuf::from(value(&mut i, "--journal")?)),
             "--no-continent-cache" => settings.continents = None,
             "--no-land-cache" => settings.lands = None,

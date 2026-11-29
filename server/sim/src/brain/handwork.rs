@@ -237,6 +237,14 @@ pub(super) enum HandTarget {
         /// The thing taken out.
         item: ItemId,
     },
+    /// The water of the drinking place `from`, put in the thing `into`
+    /// (amended 29 November 2026).
+    PutWater {
+        /// The tile of water.
+        from: Pos,
+        /// The thing it is put in.
+        into: ItemId,
+    },
 }
 
 /// A thing it could not reach or work today: left alone till tomorrow.
@@ -254,7 +262,7 @@ impl HandTarget {
     /// folded, struck or taken out, the hollow put into.
     fn thing(self) -> Barred {
         match self {
-            HandTarget::Put { into, .. } => Barred::Item(into),
+            HandTarget::Put { into, .. } | HandTarget::PutWater { into, .. } => Barred::Item(into),
             other => other.barred(),
         }
     }
@@ -264,7 +272,8 @@ impl HandTarget {
             HandTarget::Item(item, _)
             | HandTarget::Put { item, .. }
             | HandTarget::Strike { item, .. }
-            | HandTarget::Take { item } => Barred::Item(item),
+            | HandTarget::Take { item }
+            | HandTarget::PutWater { into: item, .. } => Barred::Item(item),
             HandTarget::Tree { chunk, key, .. } => Barred::Tree(chunk, key),
         }
     }
@@ -519,6 +528,7 @@ impl Handwork {
         let used = match self.last {
             Some(HandTarget::Item(item, _) | HandTarget::Take { item }) => [Some(item), None],
             Some(HandTarget::Put { item, into }) => [Some(item), Some(into)],
+            Some(HandTarget::PutWater { into, .. }) => [None, Some(into)],
             Some(HandTarget::Strike { item, with }) => [Some(item), Some(with)],
             Some(HandTarget::Tree { with, .. }) => [Some(with), None],
             None => [None, None],
@@ -1013,12 +1023,14 @@ fn kind_of(rules: &Content, thing: &crate::Item) -> Option<u16> {
 /// material.
 fn things_near<'w>(
     world: &'w World,
-    here: Pos,
-    near: i32,
+    (here, near): (Pos, i32),
     mind: &Mind,
+    wet: Option<&str>,
 ) -> Vec<(ItemId, Pos, &'w str)> {
+    // Water lying in a hollow is no thing to take up (amended 29
+    // November 2026): the hands hold none.
     let mut out: Vec<(ItemId, Pos, &str)> = world
-        .things_near(here, near, |_| true)
+        .things_near(here, near, |m| Some(m) != wet)
         .into_iter()
         .filter(|&(id, _, _)| !mind.handwork.barred(Barred::Item(id)))
         .collect();
@@ -1037,9 +1049,11 @@ fn nearest_kinds(
     mind: &Mind,
     kinds: &[u16],
 ) -> Vec<(u16, ItemId, Pos)> {
+    let wet = rules.water().map(|w| w.material.as_str());
     let names: Vec<&str> = kinds
         .iter()
         .filter_map(|&k| Some(rules.materials.get(kind_material(k))?.id.as_str()))
+        .filter(|name| Some(*name) != wet)
         .collect();
     let mut best: Vec<(u16, (i64, ItemId), Pos)> = Vec::new();
     for (id, p, _) in world.things_near(here, near, |m| names.contains(&m)) {
@@ -2068,6 +2082,8 @@ impl Plausible {
                 }
             }
         }
+        out.puts
+            .extend(water_puts(world, rules, here, have, &mut remembered));
         out.strikes = strikes(world, rules, have, &mut remembered);
         out.takes = takes_out(world, have, &mut remembered);
         let failed = aside.iter().filter(|d| mind.handwork.failed(**d)).count();
@@ -2076,6 +2092,66 @@ impl Plausible {
         out.again = back;
         out
     }
+}
+
+/// The put-ins of water a body sees as plausible (amended 29 November
+/// 2026): the water of a drinking place within its reach is a thing at
+/// hand like those it carries, put in any thing carried that looks like
+/// it holds, with no chance of its own; those `remembered` set aside.
+/// Whether the thing keeps it, the world answers.
+fn water_puts(
+    world: &World,
+    rules: &Content,
+    here: Pos,
+    have: &[(ItemId, u16)],
+    remembered: &mut impl FnMut(Deed) -> bool,
+) -> Vec<(HandTarget, Deed)> {
+    let mut out = Vec::new();
+    let Some((on, from)) = water_at_hand(world, rules, here) else {
+        return out;
+    };
+    for &(into, with) in have.iter().filter(|&&(_, m)| holds_to_the_eye(rules, m)) {
+        // A hollow that shows no room is not tried.
+        if kind_hollow(with) && world.water_room_ml(into, rules) == 0 {
+            continue;
+        }
+        let deed = Deed {
+            gesture: Gesture::PutIn,
+            on,
+            with,
+        };
+        if !remembered(deed) {
+            out.push((HandTarget::PutWater { from, into }, deed));
+        }
+    }
+    out
+}
+
+/// The world's put-in of the water at `from` in `into`, as [`act_on`]
+/// asks for it: the intention, the gesture's own things, the thing the
+/// deed is pending on.
+fn put_water(id: BodyId, from: Pos, into: ItemId) -> (Intention, Vec<ItemId>, ItemId) {
+    let intention = Intention::PutWater {
+        body: id,
+        from,
+        into,
+    };
+    (intention, vec![into], into)
+}
+
+/// The water at hand at `here` (amended 29 November 2026): its kind, as
+/// the hands name it, and the tile of the drinking place on `here` or
+/// next to it. `None` away from water, or where water is no thing.
+fn water_at_hand(world: &World, rules: &Content, here: Pos) -> Option<(u16, Pos)> {
+    let on = material_index(rules, &rules.water()?.material)?;
+    Some((on, super::water_by(world.map(), here)?))
+}
+
+/// Whether the kind `kind` is the water the drinking places give.
+fn is_water(rules: &Content, kind: u16) -> bool {
+    rules.water().is_some_and(|w| {
+        !kind_hollow(kind) && stuff(rules, kind).is_some_and(|m| m.id == w.material)
+    })
 }
 
 /// Whether a thing of the kind `kind` looks like it could cut: it shows
@@ -2134,7 +2210,8 @@ fn picks(
     remembered: &mut impl FnMut(Deed) -> bool,
 ) -> Vec<(HandTarget, Deed)> {
     let mut out = Vec::new();
-    for (thing, pos, material) in things_near(world, here, near, mind) {
+    let wet = rules.water().map(|w| w.material.as_str());
+    for (thing, pos, material) in things_near(world, (here, near), mind, wet) {
         // What it laid at its feet is at hand already: no thing to take.
         if mind
             .handwork
@@ -2572,6 +2649,28 @@ impl Chain<'_> {
         let (world, mind, have) = (self.world, self.mind, self.have);
         match deed.gesture {
             Gesture::TakeOut => Step::Cannot,
+            Gesture::PutIn if is_water(self.rules, deed.on) => {
+                // Water is put in where it is: at a drinking place
+                // within reach (amended 29 November 2026). Elsewhere the
+                // deed cannot be done; nothing sends the body to water
+                // for it.
+                let Some((_, from)) = water_at_hand(world, self.rules, self.here) else {
+                    return Step::Cannot;
+                };
+                match self.thing(deed.with, false) {
+                    Step::Have => {}
+                    step => return step,
+                }
+                have.iter()
+                    .find(|&&(i, k)| {
+                        k == deed.with
+                            && world.water_room_ml(i, self.rules) > 0
+                            && !mind.handwork.amiss(deed, Barred::Item(i))
+                    })
+                    .map_or(Step::Cannot, |&(into, _)| {
+                        Step::Do((HandTarget::PutWater { from, into }, deed), false)
+                    })
+            }
             Gesture::PutIn => {
                 for kind in [deed.with, deed.on] {
                     match self.thing(kind, false) {
@@ -2687,7 +2786,10 @@ fn go_do(
         return decision;
     }
     let to = match target {
-        HandTarget::Put { .. } | HandTarget::Take { .. } | HandTarget::Strike { .. } => here,
+        HandTarget::Put { .. }
+        | HandTarget::Take { .. }
+        | HandTarget::Strike { .. }
+        | HandTarget::PutWater { .. } => here,
         HandTarget::Item(_, pos) => pos,
         HandTarget::Tree { at, .. } => {
             // A trunk takes its tile: it stands beside it.
@@ -2752,6 +2854,7 @@ fn act_on(
             vec![item, with],
             item,
         ),
+        HandTarget::PutWater { from, into } => put_water(id, from, into),
         HandTarget::Take { item } => (
             Intention::TakeOut { body: id, item },
             std::iter::once(item)
@@ -3231,6 +3334,94 @@ mod tests {
         world.queue(Intention::PickUp { body: id, item });
         world.advance(1, rules, &mut events);
         item
+    }
+
+    #[test]
+    fn at_a_bank_the_water_is_a_thing_to_put_in_what_looks_like_it_holds_and_never_to_take_up() {
+        let rules = crate::crops::tests::content();
+        assert!(rules.water().is_some(), "the content has the water's rules");
+        let mut map = crate::map::Map::filled(32, 8, crate::map::Terrain::Grass);
+        for y in 0..8 {
+            map.set(Pos::new(2, y), crate::map::Terrain::Water);
+        }
+        let mut world = World::empty(Calendar::new(1, 1440).unwrap(), map);
+        let id = world.spawn_body(Pos::new(1, 1));
+        let mut brains = Brains::new(7);
+        brains.adopt(&world, &rules, id);
+        let bark = world.spawn_hollow("birch_bark", 200, Pos::new(1, 1), &rules);
+        world.queue(Intention::PickUp {
+            body: id,
+            item: bark,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        let (water, hollow) = (
+            material(&rules, "water"),
+            material(&rules, "birch_bark") | HOLLOW,
+        );
+        let fill = Deed {
+            gesture: Gesture::PutIn,
+            on: water,
+            with: hollow,
+        };
+        let have = carried(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        // Beside the river, one put-in more among the plausible: the
+        // river's water in the hollow it carries.
+        let here = Pos::new(1, 1);
+        let seen = Plausible::seen(&world, &rules, here, mind, (&have, 4), Again::never());
+        let target = HandTarget::PutWater {
+            from: Pos::new(2, 1),
+            into: bark,
+        };
+        assert_eq!(seen.puts, vec![(target, fill)]);
+        // Away from it, none; nor where water is no thing.
+        let away = Plausible::seen(
+            &world,
+            &rules,
+            Pos::new(9, 1),
+            mind,
+            (&have, 4),
+            Again::never(),
+        );
+        assert_eq!(away.puts, []);
+        let mut dry = rules.clone();
+        dry.needs.hands.water = None;
+        let none = Plausible::seen(&world, &dry, here, mind, (&have, 4), Again::never());
+        assert_eq!(none.puts, []);
+        // The gesture is the world's put-in of water.
+        let mut news = Vec::new();
+        let decision = act_on(&world, &rules, (id, here), (target, fill), mind, &mut news).unwrap();
+        assert_eq!(
+            decision.intention,
+            Intention::PutWater {
+                body: id,
+                from: Pos::new(2, 1),
+                into: bark
+            }
+        );
+        world.queue(decision.intention);
+        world.advance(11, &rules, &mut Vec::new());
+        assert_eq!(world.water_ml(bark, &rules), 3555);
+        // Full, it shows no room: not tried again. The water it carries
+        // is no thing to put elsewhere; laid down in its hollow, it is
+        // no thing to take up.
+        let have = carried(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let seen = Plausible::seen(&world, &rules, here, mind, (&have, 4), Again::never());
+        assert_eq!(seen.puts, []);
+        world.queue(Intention::Drop {
+            body: id,
+            item: bark,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let seen = Plausible::seen(&world, &rules, here, mind, (&[], 4), Again::never());
+        assert!(seen.picks.iter().all(|(_, d)| d.on != water));
+        assert!(
+            seen.picks
+                .iter()
+                .any(|(t, _)| *t == HandTarget::Item(bark, here))
+        );
     }
 
     /// The three deeds of the bark: take a flint, cut a birch with it,

@@ -21,6 +21,17 @@
         same ones several days in a row), the holes of the trace, the
         rare ones. With --person: the readable tree of one person's
         objectives over the span
+    journal.py RUN.json water [OTHER.json ...]
+        water (D57, amended 29 November 2026), read from the `water` block
+        of a run's JSON, not from a journal: the trips to drink a
+        person-journée by age band with their game minutes and metres,
+        the drinks by source, the hollows filled, the litres, the stale
+        water and the gut, the camps' distance to water. Several runs are
+        set side by side (a run without water held in a hollow reads the
+        same: its trips, bank drinks and distances are counted too).
+    journal.py FILE water
+        on a journal: who filled a hollow, who drank from one, the water
+        lost, in order
 
 The story leaves out the news of every evening (told, heard, company)
 unless --all is given. Kept small on purpose: one reader, improved as
@@ -616,7 +627,128 @@ def objectives(path, who, first, last):
         print(f"  {ROOTS.get(root, root)}: {WANTS.get(want, want)} -> " + " -> ".join(MEANS.get(s, s) for s in steps) + f"  (person {who_has})")
 
 
+def water_story(path):
+    """The fills, the drinks from a hollow and the water lost of a journal."""
+    kinds = ("water_filled", "drank_from", "water_lost", "water_stale")
+    n = Counter()
+    for line in lines(path):
+        w = line.get("w")
+        if line.get("k") != "event" or not isinstance(w, dict) or w.get("type") not in kinds:
+            continue
+        n[w["type"]] += 1
+        rest = ", ".join(f"{k} {v}" for k, v in w.items() if k not in ("type", "body"))
+        who = f"person {w['body']:>3}" if "body" in w else " " * 10
+        print(f"journée {line['d']:>4} tick {line['t']:>8} {who} {w['type']:<12} {rest}")
+    print("\n" + ", ".join(f"{k} {n[k]}" for k in kinds))
+
+
+def water(paths):
+    """The `water` block of one or several runs' JSON, side by side."""
+    with open(paths[0], encoding="utf-8") as first:
+        head = first.read(1)
+        if head == "{" and '"k"' in first.readline():
+            return water_story(paths[0])
+    runs = []
+    for path in paths:
+        with open(path, encoding="utf-8") as f:
+            run = json.load(f)
+        if "water" not in run:
+            print(f"{path}: no `water` block (a run made before 29 November 2026)")
+            return 1
+        runs.append((path.rsplit("/", 1)[-1], run["water"]))
+
+    def show(v):
+        if v is None:
+            return "-"
+        return f"{v:.2f}" if isinstance(v, float) else str(v)
+
+    def milli(v):
+        """Thousandths, or millilitres, as a number with decimals."""
+        return None if v is None else v / 1000
+
+    def table(title, rows):
+        print(f"\n{title}")
+        width = max(len(r[0]) for r in rows)
+        for label, pick in rows:
+            print(f"  {label:<{width}}  " + "  ".join(f"{show(pick(w)):>12}" for _, w in runs))
+
+    print(" " * 44 + "  ".join(f"{name[-12:]:>12}" for name, _ in runs))
+    table("water held in a hollow", [("on", lambda w: w["on"])])
+    bands = [b["band"] for b in runs[0][1]["bands"]]
+    for i, band in enumerate(bands):
+        table(
+            f"{band}",
+            [
+                ("person-journées", lambda w: w["bands"][i]["person_days"]),
+                ("trips to drink a person-journée", lambda w: milli(w["bands"][i]["trips_per_person_day_milli"])),
+                ("game minutes a trip", lambda w: milli(w["bands"][i]["minutes_per_trip_milli"])),
+                ("metres a trip (one way)", lambda w: milli(w["bands"][i]["metres_per_trip_milli"])),
+                ("game minutes a person-journée", lambda w: milli(w["bands"][i]["minutes_per_person_day_milli"])),
+                ("metres a person-journée", lambda w: milli(w["bands"][i]["metres_per_person_day_milli"])),
+                ("trips given up", lambda w: w["bands"][i]["trips_given_up"]),
+                ("drinks a person-journée", lambda w: milli(w["bands"][i]["drinks_per_person_day_milli"])),
+                ("drinks from a hollow", lambda w: w["bands"][i]["drinks"] - w["bands"][i]["drinks_by_source"]["bank"]),
+            ],
+        )
+    sources = list(runs[0][1]["drinks_by_source"])
+    table(
+        "drinks by source",
+        [(s, lambda w, s=s: w["drinks_by_source"][s]) for s in sources]
+        + [("of which from a hollow filled by another", lambda w: w["drinks_from_a_hollow_filled_by_another"])],
+    )
+    table(
+        "hollows filled",
+        [
+            ("fills", lambda w: w["fills"]["all"]),
+            ("in a trial of the hands", lambda w: w["fills"]["in_a_trial_of_the_hands"]),
+            ("people who filled one", lambda w: w["fills"]["people"]),
+        ],
+    )
+    table(
+        "litres",
+        [
+            ("filled", lambda w: milli(w["ml"]["filled"])),
+            ("drunk from hollows", lambda w: milli(w["ml"]["drunk_from_hollows"])),
+            ("leaked", lambda w: milli(w["ml"]["lost"]["leaked"])),
+            ("spilt", lambda w: milli(w["ml"]["lost"]["spilt"])),
+            ("gone with a torn hollow", lambda w: milli(w["ml"]["lost"]["torn"])),
+            ("gone stale", lambda w: milli(w["ml"]["gone_stale"])),
+            ("in the arms, mean at dawn", lambda w: milli(w["ml"]["carried_mean_at_dawn"])),
+            ("lying, mean at dawn", lambda w: milli(w["ml"]["kept_lying_mean_at_dawn"])),
+            ("in the arms, mean at nightfall", lambda w: milli(w["ml"]["carried_mean_at_nightfall"])),
+            ("lying, mean at nightfall", lambda w: milli(w["ml"]["kept_lying_mean_at_nightfall"])),
+        ],
+    )
+    table(
+        "stale water and the gut",
+        [
+            ("drinks of stale water", lambda w: w["stale"]["drinks"]),
+            ("people who drank some", lambda w: w["stale"]["people"]),
+            ("followed by the gut (that journée or the next)", lambda w: w["stale"]["followed_by_the_gut"]),
+            ("episodes of the gut, all", lambda w: w["stale"]["gut_episodes_all"]),
+        ],
+    )
+    keys = [k for k in runs[0][1]["camp_to_water"] if k != "person_days"]
+    table(
+        "the camp's distance to water (share of person-journées)",
+        [(k[: -len("_milli")].replace("_", " "), lambda w, k=k: milli(w["camp_to_water"][k])) for k in keys],
+    )
+    if len(runs) == 1:
+        rows = runs[0][1]["fills"]["rows"]
+        if rows:
+            print("\nthe fills (the first 200)")
+        for r in rows:
+            print(
+                f"  journée {r['day']:>4} person {r['body']:>3} aged {r['age']:>2}: {r['ml'] / 1000:.2f} l, "
+                f"hollow {'carried' if r['hollow_carried'] else 'lying'}, "
+                f"{'in a trial' if r['in_a_trial'] else 'outside a trial'}"
+            )
+    return 0
+
+
 def main(argv):
+    if len(argv) >= 3 and argv[2] == "water":
+        return water([argv[1]] + argv[3:])
     if len(argv) >= 3 and argv[2] == "objectives":
         opts = argv[3:]
         pick = lambda flag, default: int(opts[opts.index(flag) + 1]) if flag in opts else default

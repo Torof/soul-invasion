@@ -1062,6 +1062,53 @@
         laid_kept: 32,
         edge_seen: 3,
         supple_seen: 5,
+        // Water held in a hollow (D57, amended 29 November 2026; the
+        // project lead: carry, keep, serve). Physics only: nothing says
+        // what a hollow of water is for, and nobody is told to fill one.
+        // Absent, water is no thing: nothing is filled nor drunk from a
+        // hollow.
+        //   material:     the liquid of materials.ron the drinking places
+        //                 give to the gesture "put in".
+        //   fold_seam:    1 — the points of tightness a fold costs a
+        //                 sheet (materials.ron, tightness): its pleats
+        //                 seep. A birch bark of 9 folds into a hollow of
+        //                 8, a big leaf of 5 into one of 4; a hollow of 0
+        //                 keeps no water at all.
+        //   leak_permille_per_day: 40 — the thousandths of its water a
+        //                 hollow loses a journée for each point its
+        //                 tightness lacks of 10: a folded birch bark 8 %,
+        //                 a folded leaf 24 % (and it tears within the
+        //                 journée).
+        //   fill_percent: 75 — how full an open hollow is filled and
+        //                 carried, in hundredths of its volume: a shallow
+        //                 open box brim-full spills at the first step. A
+        //                 birch bark of 16 dm2 (a hollow of 4.74 litres)
+        //                 takes 3.55 litres, a big leaf 1.5.
+        //   ml_per_thirst_point: 25 — the millilitres a grown body
+        //                 drinks for a point of thirst, to its size: a
+        //                 whole journée's thirst is 2.5 litres, a drink
+        //                 at the thirst that sends a body to water (50
+        //                 points) 1.25 litres. At a bank a body drinks
+        //                 its fill, uncounted.
+        //   stale_days:   2 — the journées after which water kept is
+        //                 stale; nothing shows it to who drinks. Water
+        //                 poured on older water is as old as the older.
+        //   stale_gut_percent: 300 — a body's chance to fall ill of the
+        //                 gut on the draws of the journée it drank stale
+        //                 water and of the next, in hundredths of what
+        //                 it would be (illness, above).
+        //   seen_tiles:   6 — how far a body sees that a hollow lying
+        //                 about holds water, in tiles on each axis.
+        water: Some((
+            material: "water",
+            fold_seam: 1,
+            leak_permille_per_day: 40,
+            fill_percent: 75,
+            ml_per_thirst_point: 25,
+            stale_days: 2,
+            stale_gut_percent: 300,
+            seen_tiles: 6,
+        )),
         // A standing tree in parts (D57, amended 27 November 2026): a
         // trunk of a thickness, living branches, living wood under the
         // bark. Physics only: what the world answers to a cut on a part;

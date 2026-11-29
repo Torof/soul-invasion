@@ -66,6 +66,7 @@ clock, the only field no seed decides.
 | `meta.settings.learning_act` | Learning causes, acting (D59, amended 27 November 2026); `false`: `--learning-believe-only`, the content's `learning.acting` replaced by none: beliefs come to, told and taken, no lever, no weight on moves, no trial | boolean |
 | `meta.settings.search` | The search for an absent kin (D56, amended 27 November 2026); `false`: the control run, `--no-search`, the content's `search` section replaced by none: behaviour bit for bit the run's before the change | boolean |
 | `meta.settings.objective_thirst` | Thirst through the objective slot the new way (D60, second step, 28 November 2026); `true`: `--objective-thirst`, the content's `objective.thirst` set: water seen is drunk by reflex, else a place where its thirst ceased is walked to, else it walks on and looks; nobody is born knowing its camp's water (the founding adults hold it as a memory of their own) and nobody walks back to its camp to find the way to water. `false`, the default: the written way, bit for bit | boolean |
+| `meta.settings.water_held` | Water held in a hollow (D57, amended 29 November 2026); `false`: the control run, `--no-water-held`, the content's `hands.water` replaced by none: nothing is filled nor drunk from a hollow, behaviour bit for bit the run's before the change | boolean |
 | `meta.settings.old_illness` | The control run of illness as episodes (`--old-illness`, D49, amended 26 November 2026): the old rule, a background death by age alone, the content's `illness` section replaced by none; a run without the key is of the old rule when its content had no such section | bool |
 | `meta.settings.content` | The content directory given, its last component; `null` when found from the working directory | string |
 | `meta.map_tiles` | The world's size | `[width, height]` tiles |
@@ -790,6 +791,54 @@ clock, the only field no seed decides.
 | `objectives.unanswered.*.again_the_day_after` | Of them, those that followed such a day for the same person: the same ones, day after day | person-days |
 | `objectives.unanswered.*.longest_days_in_a_row` | The longest row of such days for one person | days |
 | `objectives.unanswered.*.people` | People it happened to at least once | count |
+| `water.on` | Water (D57, amended 29 November 2026), its own block, last; read by `tools/lab/journal.py RUN.json water`, several runs side by side. Whether water is a thing in this run: the content holds `hands.water` (`false` under `--no-water-held`). The trips, the drinks at a bank and the camps' distance to water are counted in every run; ratios are in thousandths and volumes in millilitres, whole numbers | boolean |
+| `water.bands[].band` | The age band: `under_4`, `4_to_7`, `8_to_15`, `adults` (16 to 54), `elders` (55 and more), by the age at the moment counted; an infant carried is in none | string |
+| `water.bands[].person_days` | The living of the band, counted each dawn, summed: its person-journées | body-days |
+| `water.bands[].trips` | Trips to drink ended by a drink. A trip runs from the first walk a body decides for its thirst to its drink, one way: the walk back is not counted. A drink with no walk before it is no trip | count |
+| `water.bands[].trips_per_person_day_milli` | `trips` a person-journée; `null` with no person-journée | thousandths, or null |
+| `water.bands[].trips_given_up` | Trips that ended without a drink: a walk decided for something else, or its death (a death is counted with the adults) | count |
+| `water.bands[].minutes_per_trip_milli` | The game minutes of a trip, its mean; `null` with no trip | thousandths of a game minute, or null |
+| `water.bands[].metres_per_trip_milli` | The metres its feet covered in a trip, its mean; `null` with no trip | thousandths of a metre, or null |
+| `water.bands[].minutes_per_person_day_milli` | The game minutes of the trips, a person-journée | thousandths of a game minute, or null |
+| `water.bands[].metres_per_person_day_milli` | The metres of the trips, a person-journée | thousandths of a metre, or null |
+| `water.bands[].drinks` | Drinks, whatever the source, with a trip before or not | count |
+| `water.bands[].drinks_per_person_day_milli` | `drinks` a person-journée | thousandths, or null |
+| `water.bands[].drinks_by_source.bank` | The band's drinks taken at running water (a river, a ford, a brook) | count |
+| `water.bands[].drinks_by_source.hollow_held` | The band's drinks taken from a hollow in the drinker's arms | count |
+| `water.bands[].drinks_by_source.hollow_at_hearth` | The band's drinks taken from a hollow lying in the place of the drinker's hearth (the square of `thought.place_tiles` its home lies in) | count |
+| `water.bands[].drinks_by_source.hollow_lying_elsewhere` | The band's drinks taken from a hollow lying anywhere else | count |
+| `water.drinks_by_source.bank` | Drinks of all ages taken at running water (a river, a ford, a brook) | count |
+| `water.drinks_by_source.hollow_held` | Drinks of all ages taken from a hollow in the drinker's arms | count |
+| `water.drinks_by_source.hollow_at_hearth` | Drinks of all ages taken from a hollow lying in the place of the drinker's hearth (the square of `thought.place_tiles` its home lies in) | count |
+| `water.drinks_by_source.hollow_lying_elsewhere` | Drinks of all ages taken from a hollow lying anywhere else | count |
+| `water.drinks_from_a_hollow_filled_by_another` | Of the drinks from a hollow, those from one last filled by another body than the drinker | count |
+| `water.fills.all` | Put-ins of water that filled a hollow (`Event::WaterFilled`) | count |
+| `water.fills.in_a_trial_of_the_hands` | Of them, those made by a body then in a trial of its hands | count |
+| `water.fills.people` | The people who filled a hollow at least once | count |
+| `water.fills.rows[].day` | The fills, the first 200, in order: the journée | day |
+| `water.fills.rows[].body` | Who | body id |
+| `water.fills.rows[].age` | Its age | age-years |
+| `water.fills.rows[].ml` | What went in | millilitres |
+| `water.fills.rows[].hollow_carried` | Whether it carried the hollow; `false`: the hollow lay within its reach | boolean |
+| `water.fills.rows[].in_a_trial` | Whether it was in a trial of its hands | boolean |
+| `water.ml.filled` | Water put in hollows over the run | millilitres |
+| `water.ml.drunk_from_hollows` | Water drunk from hollows | millilitres |
+| `water.ml.lost.leaked` | Water that seeped out of its hollow, journée after journée, by the hollow's tightness | millilitres |
+| `water.ml.lost.spilt` | Water poured out, or run out at its carrier's death | millilitres |
+| `water.ml.lost.torn` | Water gone with a hollow torn, or taken apart from it | millilitres |
+| `water.ml.gone_stale` | Water told stale at the start of the first journée that found it kept past `hands.water.stale_days`, as it then was | millilitres |
+| `water.ml.carried_mean_at_dawn` | Water in the hollows carried, at dawn, its mean over the dawns; `null` before the first dawn | millilitres, or null |
+| `water.ml.kept_lying_mean_at_dawn` | Water in the hollows lying on the ground, at dawn, its mean | millilitres, or null |
+| `water.ml.carried_mean_at_nightfall` | Water in the hollows carried, at nightfall, its sum over the nightfalls divided by the dawns counted | millilitres, or null |
+| `water.ml.kept_lying_mean_at_nightfall` | The same for the hollows lying on the ground | millilitres, or null |
+| `water.stale.drinks` | Drinks of stale water (the world knows; nothing showed it to the drinker) | count |
+| `water.stale.people` | The people who took one at least | count |
+| `water.stale.followed_by_the_gut` | Episodes of the gut begun the journée of a stale drink of that body or the next | count |
+| `water.stale.gut_episodes_all` | Episodes of the gut begun in the run, whatever was drunk: the yardstick | count |
+| `water.camp_to_water.person_days` | Person-journées counted for the distance: each dawn, each body with a home (infants carried left out) | body-days |
+| `water.camp_to_water.within_100_m_milli` | The share of them whose home lay within 100 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
+| `water.camp_to_water.within_200_m_milli` | The share of them whose home lay within 200 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
+| `water.camp_to_water.within_300_m_milli` | The share of them whose home lay within 300 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
 
 ## Beside the data: the lab's series file
 

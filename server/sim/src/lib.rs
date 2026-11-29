@@ -37,6 +37,7 @@ pub mod plan;
 pub mod relief;
 pub mod time;
 pub mod trees;
+pub mod water;
 pub mod woods;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -742,9 +743,13 @@ impl Body {
         self.making.as_ref()
     }
 
-    /// What weighs on its walk, in grams: its load and the infants it
-    /// carries.
-    fn burden_g(&self) -> u32 {
+    /// What weighs on its walk, in grams: its load (the water in the
+    /// hollows it carries with the rest, a gram a millilitre) and the
+    /// infants it carries. Today it slows the pace only; an effort that
+    /// tires by the weight carried (the next round, not built: the
+    /// project lead, 29 November 2026) reads the mass here.
+    #[must_use]
+    pub fn burden_g(&self) -> u32 {
         self.load_g.saturating_add(self.carrying_g)
     }
 }
@@ -1147,6 +1152,26 @@ pub enum Intention {
         /// The item it is struck with.
         with: ItemId,
     },
+    /// Put the water of the drinking place `from`, on the body's tile
+    /// or next to it, in the thing `into`, carried or lying within reach
+    /// (D57, amended 29 November 2026): the gesture "put in", done with
+    /// water.
+    PutWater {
+        /// Who.
+        body: BodyId,
+        /// The tile of water.
+        from: Pos,
+        /// The thing the water is put in.
+        into: ItemId,
+    },
+    /// Drink from the hollow `hollow`, carried or lying within reach
+    /// (amended 29 November 2026).
+    DrinkFrom {
+        /// Who.
+        body: BodyId,
+        /// The hollow drunk from.
+        hollow: ItemId,
+    },
 }
 
 impl Intention {
@@ -1189,7 +1214,9 @@ impl Intention {
             | Intention::Fold { body, .. }
             | Intention::PutIn { body, .. }
             | Intention::TakeOut { body, .. }
-            | Intention::Strike { body, .. } => body,
+            | Intention::Strike { body, .. }
+            | Intention::PutWater { body, .. }
+            | Intention::DrinkFrom { body, .. } => body,
         }
     }
 }
@@ -1300,12 +1327,57 @@ pub enum Event {
         /// Kilojoules they gave.
         energy_kj: u32,
     },
-    /// A body drank its fill: its thirst is gone.
+    /// A body drank: its fill at running water, its thirst gone; or
+    /// from a hollow, as far as the hollow held (amended 29 November
+    /// 2026; [`Event::DrankFrom`] follows and says how much).
     BodyDrank {
         /// Who.
         body: BodyId,
-        /// The tile of water.
+        /// The tile of water, or the tile of the hollow.
         at: Pos,
+    },
+    /// A body drank from a hollow (amended 29 November 2026), after the
+    /// [`Event::BodyDrank`] of the same drink.
+    DrankFrom {
+        /// Who.
+        body: BodyId,
+        /// The hollow.
+        hollow: ItemId,
+        /// Where the hollow was.
+        at: Pos,
+        /// The millilitres drunk.
+        ml: u32,
+        /// The body carried the hollow; else it lay within its reach.
+        carried: bool,
+        /// The water was stale: nothing showed it to the body.
+        stale: bool,
+    },
+    /// A put-in of water filled a hollow (amended 29 November 2026),
+    /// before the [`Event::Gestured`] of the same gesture.
+    WaterFilled {
+        /// Who.
+        body: BodyId,
+        /// The hollow.
+        hollow: ItemId,
+        /// The millilitres that went in.
+        ml: u32,
+        /// The body carried the hollow; else it lay within its reach.
+        carried: bool,
+    },
+    /// Water held in a hollow was lost (amended 29 November 2026).
+    WaterLost {
+        /// The millilitres gone.
+        ml: u32,
+        /// How.
+        why: water::Lost,
+    },
+    /// Water kept in a hollow went stale this journée (amended 29
+    /// November 2026): told to no body, for the vivarium's count.
+    WaterStale {
+        /// The hollow.
+        hollow: ItemId,
+        /// The millilitres it holds.
+        ml: u32,
     },
     /// A drink was refused: the tile is out of reach, or no running water.
     DrinkRefused {
@@ -1809,6 +1881,10 @@ pub struct World {
     /// Never persisted: counted again.
     #[serde(skip)]
     hearths: illness::Hearths,
+    /// Who drank stale water, and the journée (D49, amended 29 November
+    /// 2026). Never persisted, as the cold nights.
+    #[serde(skip)]
+    drank_stale: water::DrankStale,
     /// The content's kinds of tree, the trees of a chunk are placed with
     /// ([`World::trees_in`]); set by [`World::take_content`]. Never
     /// persisted: the trees are placed again, the same, from the map.
@@ -1932,6 +2008,7 @@ impl<'de> serde::Deserialize<'de> for World {
                 .map(|(x, y, f)| ((x, y), f))
                 .collect(),
             hearths: illness::Hearths::default(),
+            drank_stale: water::DrankStale::new(),
             species: Vec::new(),
             geology: geology::Geology::default(),
             open_ground: open_ground::OpenGround::default(),
@@ -2052,6 +2129,7 @@ impl World {
             homes: BTreeMap::new(),
             fouling: BTreeMap::new(),
             hearths: illness::Hearths::default(),
+            drank_stale: water::DrankStale::new(),
             species: Vec::new(),
             geology: geology::Geology::default(),
             open_ground: open_ground::OpenGround::default(),
@@ -3074,6 +3152,7 @@ impl World {
         if now.is_day_start() {
             events.push(Event::DayStarted { day: now.day });
             self.spoil(rules, events);
+            self.water_day(rules, events);
         }
         if now.is_season_start() {
             events.push(Event::SeasonStarted {
@@ -3516,6 +3595,16 @@ impl World {
         // A widower whose second wife lives takes her as his own (D49).
         self.first_wife_again(widowed);
         for item in body.inventory().collect::<Vec<_>>() {
+            // The water it carried runs out (amended 29 November 2026).
+            if self.is_liquid(item, rules) {
+                if let Some(gone) = self.items.remove(&item) {
+                    events.push(Event::WaterLost {
+                        ml: gone.mass_g,
+                        why: water::Lost::Spilt,
+                    });
+                }
+                continue;
+            }
             let Some(dropped) = self.items.get_mut(&item) else {
                 continue;
             };
@@ -3634,6 +3723,9 @@ impl World {
             Intention::Fold { body: id, item } => self.fold(id, item, rules, events),
             Intention::PutIn { .. } | Intention::TakeOut { .. } | Intention::Strike { .. } => {
                 self.on_carried(intention, rules, events);
+            }
+            Intention::PutWater { .. } | Intention::DrinkFrom { .. } => {
+                self.on_water(intention, rules, events);
             }
             Intention::Sleep { body: id } => {
                 if let Some(index) = self.index_of(id) {
@@ -4141,7 +4233,7 @@ impl World {
                     if let Some(index) = self.index_of(body) {
                         // A hollow torn lets fall what it held (D57,
                         // amended 27 November 2026).
-                        self.spill(index, id, events);
+                        self.spill(index, id, rules, events);
                         let was_held = self.bodies[index].held == Some(id);
                         self.bodies[index].let_go(id);
                         self.inventory_changed(index, rules, events);
@@ -4344,6 +4436,11 @@ impl World {
             }
             Err(reason) => return Self::refuse(events, id, ItemAct::PickUp, item, reason),
         };
+        // The hands hold no water (amended 29 November 2026): it is taken
+        // with its hollow, or not at all.
+        if self.is_liquid(item, rules) {
+            return Self::refuse(events, id, ItemAct::PickUp, item, Refusal::Unknown);
+        }
         // A hollow lying with things in it is taken up with them (D57,
         // amended 28 November 2026): one thing to take, as heavy as all
         // of it.
@@ -4447,6 +4544,13 @@ impl World {
             return Self::refuse(events, id, ItemAct::Drop, item, reason);
         }
         self.wake(index, events);
+        // Water let go is poured out: it is gone (amended 29 November
+        // 2026).
+        if self.is_liquid(item, rules) {
+            self.run_out(item, water::Lost::Spilt, events);
+            self.inventory_changed(index, rules, events);
+            return;
+        }
         // What a hollow holds is laid down with it, still in it (D57,
         // amended 28 November 2026: a thing laid at one's feet is set
         // down, not thrown; before, what it held fell out of it).
@@ -4558,6 +4662,9 @@ impl World {
             let reason = self.not_had(item);
             return Self::refuse(events, id, ItemAct::Drop, item, reason);
         }
+        if self.is_liquid(item, rules) {
+            return Self::refuse(events, id, ItemAct::Drop, item, Refusal::Unknown);
+        }
         self.wake(index, events);
         let at = self.bodies[index].pos();
         let was_held = self.bodies[index].held == Some(item);
@@ -4616,6 +4723,10 @@ impl World {
         if !self.bodies[index].carried.contains(&item) {
             let reason = self.not_had(item);
             return Self::refuse(events, id, ItemAct::Hold, item, reason);
+        }
+        // The hands hold no water (amended 29 November 2026).
+        if self.is_liquid(item, rules) {
+            return Self::refuse(events, id, ItemAct::Hold, item, Refusal::Unknown);
         }
         // Taken in hand, it is out of the hollow it lay in (D57).
         if let Some(taken) = self.items.get_mut(&item) {

@@ -31,6 +31,8 @@ pub enum MaterialKind {
     Plant,
     /// From an animal: hide, bone, meat.
     Animal,
+    /// A liquid: water (D57, amended 29 November 2026).
+    Liquid,
 }
 
 /// What eating a material gives, when it is food.
@@ -148,6 +150,13 @@ impl Material {
         self.food.is_some() || self.form == Form::Bits
     }
 
+    /// Whether it is a liquid (D57, amended 29 November 2026): a thing
+    /// only in a hollow, that the hands do not hold.
+    #[must_use]
+    pub fn liquid(&self) -> bool {
+        self.form == Form::Liquid
+    }
+
     /// The days after it was made that it tears, in a cycle of
     /// `days_per_cycle` days: its `wears_seasons` in whole days when set,
     /// else its `wears_days`; 0 when it never wears.
@@ -193,6 +202,10 @@ pub struct Material {
     /// (falls apart) to 10 (D57).
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub toughness: u8,
+    /// How well the stuff itself keeps water in, 0 (not at all) to 10
+    /// (D57, amended 29 November 2026).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub tightness: u8,
     /// The shape of a piece (D57).
     #[serde(default, skip_serializing_if = "Form::is_block")]
     pub form: Form,
@@ -242,6 +255,9 @@ pub enum Form {
     Strand,
     /// Many small things together: berries, nuts, small leaves.
     Bits,
+    /// No shape of its own (D57, amended 29 November 2026): water. It
+    /// exists as a thing only in a hollow; out of one, it is gone.
+    Liquid,
 }
 
 impl Form {
@@ -1607,6 +1623,103 @@ pub struct Hands {
     /// its bark only, has no branch to take and never falls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trees: Option<TreeParts>,
+    /// Water held in a hollow (amended 29 November 2026); absent, water
+    /// is no thing: nothing is filled, carried nor drunk from a hollow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<Water>,
+}
+
+/// Water as a thing in a hollow (D57, amended 29 November 2026): what
+/// fills, how full, how fast it is lost, what a drink is, when it goes
+/// stale. D30 placeholders, named and explained in `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Water {
+    /// The material drinking places give: a liquid of the content.
+    pub material: String,
+    /// The points of tightness a fold costs a sheet: its pleats seep.
+    pub fold_seam: u8,
+    /// The thousandths of its water a hollow loses a journée for each
+    /// point its tightness lacks of 10.
+    pub leak_permille_per_day: u32,
+    /// How full an open hollow is filled and carried, in hundredths of
+    /// its volume.
+    pub fill_percent: u32,
+    /// The millilitres a grown body drinks for a point of thirst.
+    pub ml_per_thirst_point: u32,
+    /// The journées after which water kept is stale.
+    pub stale_days: u32,
+    /// A body's chance to fall ill of the gut on the journée after it
+    /// drank stale water, in hundredths of what it would be.
+    pub stale_gut_percent: u32,
+    /// How far a body sees that a hollow lying about holds water, in
+    /// tiles on each axis.
+    pub seen_tiles: u32,
+}
+
+impl Water {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            material: "water".to_owned(),
+            fold_seam: 1,
+            leak_permille_per_day: 40,
+            fill_percent: 75,
+            ml_per_thirst_point: 25,
+            stale_days: 2,
+            stale_gut_percent: 300,
+            seen_tiles: 6,
+        }
+    }
+
+    /// The millilitres of water a hollow of `hollow_ml` takes: its
+    /// volume to the content's fill.
+    #[must_use]
+    pub fn fills_ml(&self, hollow_ml: u32) -> u32 {
+        u32::try_from(u64::from(hollow_ml) * u64::from(self.fill_percent) / 100).unwrap_or(u32::MAX)
+    }
+
+    /// How tight a hollow folded of a stuff of `tightness` is: the
+    /// stuff's own, less the fold's seam.
+    #[must_use]
+    pub fn folded_tightness(&self, tightness: u8) -> u8 {
+        tightness.saturating_sub(self.fold_seam)
+    }
+
+    /// The thousandths of its water a hollow of `tightness` loses a
+    /// journée; all of it when it is not tight at all.
+    #[must_use]
+    pub fn leak_permille(&self, tightness: u8) -> u32 {
+        if tightness == 0 {
+            return 1000;
+        }
+        (u32::from(10_u8.saturating_sub(tightness)) * self.leak_permille_per_day).min(1000)
+    }
+
+    /// The millilitres a body of `size_permille` drinks to quench
+    /// `points` of thirst.
+    #[must_use]
+    pub fn drink_ml(&self, points: u32, size_permille: u32) -> u32 {
+        let ml = u64::from(points) * u64::from(self.ml_per_thirst_point) * u64::from(size_permille)
+            / 1000;
+        u32::try_from(ml).unwrap_or(u32::MAX)
+    }
+
+    fn validate(&self) -> Result<(), ContentError> {
+        if self.fold_seam > 10
+            || self.leak_permille_per_day > 1000
+            || !(1..=100).contains(&self.fill_percent)
+            || !(1..=1000).contains(&self.ml_per_thirst_point)
+            || !(1..=1000).contains(&self.stale_days)
+            || !(100..=10_000).contains(&self.stale_gut_percent)
+            || !(1..=16).contains(&self.seen_tiles)
+        {
+            return Err(ContentError::Needs(
+                "hands.water: fold_seam 0 to 10, leak_permille_per_day at most 1000, fill_percent 1 to 100, ml_per_thirst_point and stale_days 1 to 1000, stale_gut_percent 100 to 10000, seen_tiles 1 to 16",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// A standing tree in parts (D57, amended 27 November 2026): a trunk of a
@@ -1820,6 +1933,7 @@ impl Hands {
             edge_seen: Self::default_edge_seen(),
             supple_seen: Self::default_supple_seen(),
             trees: None,
+            water: None,
         }
     }
 
@@ -1894,6 +2008,9 @@ impl Hands {
         }
         if let Some(trees) = &self.trees {
             trees.validate()?;
+        }
+        if let Some(water) = &self.water {
+            water.validate()?;
         }
         Ok(())
     }
@@ -4404,13 +4521,32 @@ impl Content {
                 "hands.trees: wood, chips and log name materials",
             ));
         }
+        if let Some(water) = &self.needs.hands.water
+            && !self
+                .materials
+                .iter()
+                .any(|m| m.id == water.material && m.liquid())
+        {
+            return Err(ContentError::Needs(
+                "hands.water: material names a liquid material",
+            ));
+        }
         for material in &self.materials {
             let invalid = |what| ContentError::InvalidValue {
                 id: material.id.clone(),
                 what,
             };
-            if material.edge > 10 || material.suppleness > 10 || material.toughness > 10 {
-                return Err(invalid("edge, suppleness and toughness are 0 to 10"));
+            if material.edge > 10
+                || material.suppleness > 10
+                || material.toughness > 10
+                || material.tightness > 10
+            {
+                return Err(invalid(
+                    "edge, suppleness, toughness and tightness are 0 to 10",
+                ));
+            }
+            if material.liquid() && material.food.is_some() {
+                return Err(invalid("a liquid is no food"));
             }
             if (material.form == Form::Sheet) != (material.area_dm2 > 0) || material.area_dm2 > 400
             {
@@ -4853,6 +4989,19 @@ impl Content {
     /// A material by id.
     pub fn material(&self, id: &str) -> Option<&Material> {
         self.materials.iter().find(|m| m.id == id)
+    }
+
+    /// The rules of water held in a hollow (D57, amended 29 November
+    /// 2026), when the content has them.
+    #[must_use]
+    pub fn water(&self) -> Option<&Water> {
+        self.needs.hands.water.as_ref()
+    }
+
+    /// Whether `material` is a liquid: a thing only in a hollow.
+    #[must_use]
+    pub fn is_liquid(&self, material: &str) -> bool {
+        self.material(material).is_some_and(Material::liquid)
     }
 
     /// What a cut of a part of a tree of `species` gives with a piece of

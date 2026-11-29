@@ -157,6 +157,10 @@ pub struct Making {
     /// 2026): the trunk when not said, as every cut of before.
     #[serde(default, skip_serializing_if = "Part::is_trunk")]
     pub part: Part,
+    /// The drinking place whose water it puts in `into`, when it puts
+    /// water (amended 29 November 2026).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<Pos>,
     /// When it is done.
     pub until: Tick,
 }
@@ -308,7 +312,7 @@ impl World {
     }
 
     /// The ticks of a gesture: the content's minutes.
-    fn gesture_ticks(&self, rules: &Content) -> u64 {
+    pub(crate) fn gesture_ticks(&self, rules: &Content) -> u64 {
         (self.calendar.ticks_per_day() * u64::from(rules.needs.hands.gesture_minutes) / (24 * 60))
             .max(1)
     }
@@ -321,7 +325,7 @@ impl World {
     }
 
     /// Begins a gesture: the work it was at stops, its walk too.
-    fn begin(&mut self, index: usize, making: Making, events: &mut Vec<Event>) {
+    pub(crate) fn begin(&mut self, index: usize, making: Making, events: &mut Vec<Event>) {
         self.wake(index, events);
         let body = &mut self.bodies[index];
         body.forget_way();
@@ -390,6 +394,7 @@ impl World {
                 into: None,
                 tree: Some((chunk, tree)),
                 part,
+                water: None,
                 until,
             },
             events,
@@ -430,6 +435,7 @@ impl World {
                 into: None,
                 tree: None,
                 part: Part::Trunk,
+                water: None,
                 until,
             },
             events,
@@ -470,6 +476,7 @@ impl World {
                 into: Some(into),
                 tree: None,
                 part: Part::Trunk,
+                water: None,
                 until,
             },
             events,
@@ -529,6 +536,7 @@ impl World {
                 into: Some(with),
                 tree: None,
                 part: Part::Trunk,
+                water: None,
                 until,
             },
             events,
@@ -630,6 +638,7 @@ impl World {
                 into,
                 tree: None,
                 part: Part::Trunk,
+                water: None,
                 until,
             },
             events,
@@ -652,6 +661,10 @@ impl World {
         }
         let thing = self.item(item)?;
         thing.within?;
+        // The hands hold no water (amended 29 November 2026).
+        if rules.is_liquid(&thing.material) {
+            return None;
+        }
         let food = rules
             .material(&thing.material)
             .is_some_and(|m| m.food.is_some());
@@ -708,11 +721,20 @@ impl World {
                 .filter(|i| i.within == Some(hollow))
                 .fold(0, |sum, i| sum.saturating_add(i.mass_g))
         });
+        // Water lying in it takes its room too (amended 29 November
+        // 2026), a litre for a litre.
+        let (inside, wet) = if rules.water().is_some() {
+            let wet = self.water_ml(hollow, rules);
+            (inside.saturating_sub(wet), self.water_room_g(hollow, rules))
+        } else {
+            (inside, 0)
+        };
         rules
             .needs
             .hands
             .holds_g(thing.hollow_ml)
             .saturating_sub(inside)
+            .saturating_sub(wet)
     }
 
     /// What a put-in gives ([`Gesture::PutIn`]), by what the two things
@@ -897,7 +919,25 @@ impl World {
     /// at its feet (D57, amended 27 November 2026): the hollow is let go
     /// or torn, and nothing holds by itself. The caller weighs the load
     /// again.
-    pub(crate) fn spill(&mut self, index: usize, hollow: ItemId, events: &mut Vec<Event>) {
+    pub(crate) fn spill(
+        &mut self,
+        index: usize,
+        hollow: ItemId,
+        rules: &Content,
+        events: &mut Vec<Event>,
+    ) {
+        // Water does not lie on the ground (amended 29 November 2026):
+        // out of its hollow, it is gone.
+        let wet: Vec<ItemId> = self.bodies[index]
+            .inventory()
+            .filter(|i| {
+                self.item(*i)
+                    .is_some_and(|i| i.within == Some(hollow) && rules.is_liquid(&i.material))
+            })
+            .collect();
+        for water in wet {
+            self.run_out(water, crate::water::Lost::Torn, events);
+        }
         self.fall(index, hollow, false, events);
     }
 
@@ -955,6 +995,9 @@ impl World {
                     let species = self.trees_in(chunk).iter().find(|t| t.key == key)?.species;
                     Some(self.species.get(species)?.id.clone())
                 }),
+                Gesture::PutIn if making.water.is_some() => {
+                    rules.water().map(|w| w.material.clone())
+                }
                 Gesture::Fold
                 | Gesture::PickUp
                 | Gesture::PutIn
@@ -966,9 +1009,15 @@ impl World {
                 Gesture::Cut => (self.cut_gives(index, &making, rules, events), false),
                 Gesture::Fold => self.fold_gives(index, making.item, rules, events),
                 Gesture::PutIn => (
-                    making
-                        .into
-                        .and_then(|into| self.put_gives(index, (making.item, into), rules, events)),
+                    match (making.water, making.into) {
+                        (Some(from), Some(into)) => {
+                            self.water_gives(index, (from, into), rules, events)
+                        }
+                        (None, Some(into)) => {
+                            self.put_gives(index, (making.item, into), rules, events)
+                        }
+                        (_, None) => None,
+                    },
                     false,
                 ),
                 Gesture::TakeOut => (self.take_gives(index, making.item, rules, events), false),

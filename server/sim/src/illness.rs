@@ -330,7 +330,13 @@ impl World {
                     } else {
                         100
                     };
-                    base * fouled / 1000 * u64::from(nursed) / 100
+                    // Stale water drunk yesterday or today (amended 29
+                    // November 2026).
+                    let stale = match rules.water() {
+                        Some(water) if self.drank_stale(body.id) => water.stale_gut_percent,
+                        _ => 100,
+                    };
+                    base * fouled / 1000 * u64::from(nursed) / 100 * u64::from(stale) / 100
                 }
                 Ailment::Chest => {
                     let reference = illness.crowd_reference;
@@ -520,6 +526,58 @@ mod tests {
         // 5,874 thousandths fading to 958 a dawn: under one after 42.
         assert_eq!(dawns, 42);
         assert_eq!(w.fouled_places().count(), 0);
+    }
+
+    #[test]
+    fn stale_water_drunk_raises_the_gut_alone_for_that_journee_and_the_next() {
+        let mut rules = rules();
+        rules.materials = Content::from_ron(
+            include_str!("../../../content/materials.ron"),
+            crate::content::SAMPLE_SPAWNS,
+            crate::content::SAMPLE_MOVEMENT,
+            crate::content::SAMPLE_NEEDS,
+        )
+        .unwrap()
+        .materials;
+        let water = rules
+            .water()
+            .expect("needs.ron has the water's rules")
+            .clone();
+        let mut w = world_in(0);
+        let id = person(&mut w, 5, 30);
+        let clean = chances(&mut w, &rules, id);
+        // A hollow of water kept past its journées, drunk from.
+        let bark = w.spawn_hollow("birch_bark", 200, Pos::new(5, 5), &rules);
+        w.pour_now(bark, 2000, &rules);
+        let day = w.calendar().ticks_per_day();
+        w.tick = Tick(w.tick.0 + u64::from(water.stale_days) * day);
+        assert!(w.water_is_stale(bark, &rules));
+        let i = index(&w, id);
+        w.bodies[i].condition.thirst = Gauge::at(40);
+        let mut events = Vec::new();
+        w.drink_from(id, bark, &rules, &mut events);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::DrankFrom { stale: true, .. }))
+        );
+        let after = chances(&mut w, &rules, id);
+        let times = u64::from(water.stale_gut_percent);
+        assert_eq!(after[0].0, clean[0].0 * times / 100, "the gut, three times");
+        assert_eq!(after[1], clean[1], "not the chest");
+        // The next journée still; the one after, no more.
+        w.tick = Tick(w.tick.0 + day);
+        assert_eq!(chances(&mut w, &rules, id)[0].0, clean[0].0 * times / 100);
+        w.tick = Tick(w.tick.0 + day);
+        assert!(!w.drank_stale(id));
+        // Fresh water does nothing to it (the season has turned: the
+        // gut's chance is that day's own).
+        let before = chances(&mut w, &rules, id);
+        let fresh = w.spawn_hollow("birch_bark", 200, Pos::new(5, 5), &rules);
+        w.pour_now(fresh, 2000, &rules);
+        w.bodies[i].condition.thirst = Gauge::at(40);
+        w.drink_from(id, fresh, &rules, &mut Vec::new());
+        assert_eq!(chances(&mut w, &rules, id), before);
     }
 
     #[test]

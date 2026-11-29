@@ -1744,6 +1744,12 @@ pub(super) mod tests {
             concat!("contagion", "_permille"),
             concat!("hearths", "_for_today"),
             concat!("illness", "_day("),
+            // Whether water kept is stale is the world's to know (D57,
+            // amended 29 November 2026): nothing shows it to who drinks.
+            concat!("water_is", "_stale"),
+            concat!("drank", "_stale"),
+            concat!("stale", "_days"),
+            concat!("stale", "_gut"),
         ];
         for source in sources {
             // Its code, the tests apart (the proof above sets a fouling).

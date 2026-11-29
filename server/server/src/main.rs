@@ -539,7 +539,14 @@ fn publish(shared: &Shared, world: &World, rules: &Content, event: &Event) {
         // The gestures of the hands are the brains' alone for now (D57):
         // what they give goes as an inventory changed, told already.
         | Event::Gestured { .. }
-        | Event::GestureRefused { .. } => {}
+        | Event::GestureRefused { .. }
+        // Water held in a hollow (D57, amended 29 November 2026): the
+        // protocol says nothing of it yet; a drink from a hollow reaches
+        // the clients as the `BodyDrank` it comes with.
+        | Event::DrankFrom { .. }
+        | Event::WaterFilled { .. }
+        | Event::WaterLost { .. }
+        | Event::WaterStale { .. } => {}
         Event::DrinkRefused { body, at, reason } => {
             shared.tell_pilot(*body, drink_refused_view(*body, *at, *reason));
         }

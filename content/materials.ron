@@ -3,7 +3,7 @@
 // id:          snake_case, unique; the name objects and rules refer to.
 // name:        shown to players.
 // description: one sentence shown to players, what it is and what it is for.
-// kind:        stone | wood | plant | animal.
+// kind:        stone | wood | plant | animal | liquid.
 // mass_kg:     one piece as the ground drops it; an item then keeps its own
 //              grams, split and merged (D35).
 // hardness:    0 (soft) to 10 (hardest); knapping and cutting compare it.
@@ -33,9 +33,21 @@
 // suppleness:  how far it bends before it breaks, 0 (not at all) to 10.
 // toughness:   how it holds together against an edge, a tear, a
 //              crumbling, 0 (falls apart) to 10.
+// tightness:   how well the stuff itself keeps water in, 0 (water runs
+//              through it, or it soaks and softens) to 10 (D57, amended
+//              29 November 2026). A hollow folded of it is less tight by
+//              the fold's seam (needs.ron, hands.water.fold_seam), and
+//              loses each journée the share of its water its tightness
+//              lacks (hands.water.leak_permille_per_day). Birch bark is
+//              waterproof in itself, and was folded into pails and
+//              cooking vessels: what seeps is the pleat of the fold, not
+//              the bark (sealing a seam with pitch is a later craft). A
+//              big leaf sheds water but is limp: it sags and drips.
 // form:        the shape of a piece: block (a lump, the default) | sheet
 //              (flat and wide) | stick (long and stiff) | strand (long
-//              and limp) | bits (many small things together).
+//              and limp) | bits (many small things together) | liquid
+//              (no shape of its own: it is a thing only in a hollow, a
+//              gram a millilitre, and is gone when it runs out of one).
 // area_dm2:    a sheet's face, in square decimetres. Folded, a sheet
 //              supple enough (needs.ron, hands.fold_suppleness) takes a
 //              hollow, the open box a square of that face folds into
@@ -175,7 +187,8 @@
      flammable: false, food: Some((energy_kj_per_kg: 1400, keeps_days: 2)), look: (colour: "#9a9a8a")),
     (id: "hide", name: "Hide",
      description: "The skin of an animal; warm once worked.",
-     kind: animal, mass_kg: 3.0, hardness: 2, suppleness: 8, toughness: 8, form: sheet, area_dm2: 100,
+     kind: animal, mass_kg: 3.0, hardness: 2, suppleness: 8, toughness: 8, tightness: 4,
+     form: sheet, area_dm2: 100,
      flammable: false, food: None, look: (colour: "#a67c52")),
     (id: "meat", name: "Meat",
      description: "Raw meat. Filling, and quick to spoil.",
@@ -304,17 +317,17 @@
     (id: "birch_bark", name: "Birch bark",
      description: "A sheet of bark cut from a birch, thin, supple and waterproof.",
      kind: plant, mass_kg: 0.2, hardness: 1, suppleness: 7, toughness: 5,
-     form: sheet, area_dm2: 16, wears_seasons: 2,
+     tightness: 9, form: sheet, area_dm2: 16, wears_seasons: 2,
      flammable: true, food: None, look: (colour: "#e8e2d0")),
     (id: "oak_bark", name: "Oak bark",
      description: "A thick slab of bark cut from an oak, rough, hard and stiff.",
      kind: plant, mass_kg: 0.8, hardness: 3, suppleness: 1, toughness: 6,
-     form: sheet, area_dm2: 16,
+     tightness: 5, form: sheet, area_dm2: 16,
      flammable: true, food: None, look: (colour: "#6a5a48")),
     (id: "pine_outer_bark", name: "Pine bark",
      description: "A plate of the scaly outer bark of a pine, light and crumbly.",
      kind: plant, mass_kg: 0.4, hardness: 2, suppleness: 1, toughness: 2,
-     form: sheet, area_dm2: 9,
+     tightness: 2, form: sheet, area_dm2: 9,
      flammable: true, food: None, look: (colour: "#8a5a3a")),
     // A big leaf (27 November 2026): butterbur grows on the banks, its
     // leaves as wide as a forearm is long. Limp and thin, it tears within
@@ -322,7 +335,7 @@
     (id: "butterbur_leaf", name: "Butterbur leaf",
      description: "A very big, limp leaf from the river bank, thin and soon torn.",
      kind: plant, mass_kg: 0.05, hardness: 0, suppleness: 9, toughness: 1,
-     form: sheet, area_dm2: 9, wears_days: 1,
+     tightness: 5, form: sheet, area_dm2: 9, wears_days: 1,
      flammable: false, food: None, look: (colour: "#5a8a4a")),
     // The flint as the ground gives it (D57, amended 27 November 2026): a
     // rounded nodule in its chalky rind, with no edge to speak of. Struck
@@ -346,4 +359,12 @@
      description: "Chips of fresh wood fallen from a cut trunk.",
      kind: wood, mass_kg: 0.05, hardness: 2, form: bits,
      flammable: true, food: None, look: (colour: "#d8c8a0")),
+    // Water as a thing (D57, amended 29 November 2026): it weighs a
+    // kilogram a litre and is an item only in a hollow; the drinking
+    // places give it to the gesture "put in". Last in the list, so that
+    // every other material keeps its index.
+    (id: "water", name: "Water",
+     description: "Water, held in something that keeps it in.",
+     kind: liquid, mass_kg: 1.0, hardness: 0, form: liquid,
+     flammable: false, food: None, look: (colour: "#6a9ac8")),
 ]

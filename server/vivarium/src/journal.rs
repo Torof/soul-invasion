@@ -56,6 +56,10 @@ fn told(event: &Event) -> bool {
             | Event::IllnessEnded { .. }
             | Event::Coupled { .. }
             | Event::Parted { .. }
+            | Event::DrankFrom { .. }
+            | Event::WaterFilled { .. }
+            | Event::WaterLost { .. }
+            | Event::WaterStale { .. }
     )
 }
 
