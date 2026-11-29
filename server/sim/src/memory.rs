@@ -508,9 +508,11 @@ impl Store {
 /// A listener's credit in what a teller told it, 1 to 100, judged once
 /// the night it heard it and never again: a perception, a function of
 /// the seed, the listener (its will: a strong will believes others
-/// less), the teller (its will: prestige, D50), the record's age that
-/// night and the night itself (a jitter of twenty). Never stored: an
-/// access gives the same credit each time it is asked.
+/// less), the teller's standing with the listener (what the listener has
+/// seen of the teller's worth, its reputation 0 to 100; amended 29
+/// November 2026: before, the teller's hidden will), the record's age
+/// that night and the night itself (a jitter of twenty). Never stored:
+/// an access gives the same credit each time it is asked.
 #[must_use]
 pub fn credit(
     seed: u64,
@@ -545,7 +547,7 @@ pub const TRUST_DAYS: u32 = 10;
 pub fn credit_lasting(
     seed: u64,
     (listener, listener_will): (BodyId, u8),
-    (teller, teller_will): (BodyId, u8),
+    (teller, standing): (BodyId, u8),
     (record_day, heard_day, today): (u32, u32, u32),
     lasting_days: u32,
 ) -> u8 {
@@ -562,7 +564,7 @@ pub fn credit_lasting(
             u64::from(heard_day),
         ],
     ) % 21;
-    let base = 50 + u64::from(teller_will) / 2 + jitter;
+    let base = 50 + u64::from(standing) / 2 + jitter;
     let lasting = u64::from(lasting_days.max(1));
     let less = u64::from(listener_will) / 4 + age.min(lasting) * 50 / lasting;
     u8::try_from(base.saturating_sub(less).clamp(1, 100)).expect("under 101")
