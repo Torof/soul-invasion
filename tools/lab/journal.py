@@ -34,6 +34,16 @@
     journal.py FILE water
         on a journal: who filled a hollow, who drank from one, the water
         lost, in order
+    journal.py RUN.json judge [OTHER.json ...]
+        the judge of the trials from a problem (D57, amended 29 November
+        2026), read from `problems.judge` and `problems.kinds` of a run's
+        JSON: by kind, the trials begun, kept, given up, and of the kept
+        ones the true answers (the deed the written way names, or its
+        chain) and the superstitions, the keeps from a tale; by tribe, the
+        journées from the first problem lived to the first true keep; the
+        deeds kept done again and what the superstitions cost; with one
+        run, what each kept trial kept. Several runs side by side (the
+        written way and the judge on the outcome)
 
 The story leaves out the news of every evening (told, heard, company)
 unless --all is given. Kept small on purpose: one reader, improved as
@@ -777,7 +787,7 @@ def water(paths):
             ("trials begun from it", lambda w: thirst(w, "trials_begun")),
             ("  at a later free moment", lambda w: thirst(w, "trials_begun_later")),
             ("  on a tale told with it", lambda w: thirst(w, "trials_begun_on_a_tale")),
-            ("kept (drank where it stood, of its own water)", lambda w: thirst(w, "kept")),
+            ("kept (drank where it stood; written way: of its own water)", lambda w: thirst(w, "kept")),
             ("given up (walked again, nothing served)", lambda w: thirst(w, "given_up_walked_again")),
             ("unjudged: nothing new tried", lambda w: thirst(w, "unjudged_nothing_new_tried")),
             ("unjudged: never walked again", lambda w: thirst(w, "unjudged_never_walked_again")),
@@ -813,9 +823,106 @@ def water(paths):
     return 0
 
 
+def judge(paths):
+    """`problems.judge` and the trials of `problems.kinds`, side by side."""
+    runs = []
+    for path in paths:
+        with open(path, encoding="utf-8") as f:
+            problems = json.load(f).get("problems", {})
+        if "judge" not in problems:
+            print(f"{path}: no `problems.judge` (a run made before 29 November 2026)")
+            return 1
+        runs.append((path.rsplit("/", 1)[-1], problems))
+    show = lambda v: "-" if v is None else str(v)
+
+    def table(title, rows):
+        print(f"\n{title}")
+        width = max(len(r[0]) for r in rows)
+        for label, pick in rows:
+            print(f"  {label:<{width}}  " + "  ".join(f"{show(pick(p)):>12}" for _, p in runs))
+
+    def kind(p, refusal, key):
+        rows = [k for k in p["judge"]["kinds"] if k["refusal"] == refusal]
+        return rows[0][key] if rows else 0
+
+    def trials(p, refusal, key):
+        rows = [k for k in p["kinds"] if k["refusal"] == refusal]
+        return rows[0]["trials"][key] if rows else None
+
+    print(" " * 40 + "  ".join(f"{name[-12:]:>12}" for name, _ in runs))
+    table("the judge", [("names no gesture (on the outcome)", lambda p: p["judge"]["on_outcome"])])
+    refusals = []
+    for _, p in runs:
+        for k in p["kinds"] + p["judge"]["kinds"]:
+            if k["refusal"] not in refusals and not k["refusal"].startswith("ill_"):
+                refusals.append(k["refusal"])
+    for r in refusals:
+        table(
+            f"trials from `{r}`",
+            [
+                ("lived", lambda p: next((k["lived"] for k in p["kinds"] if k["refusal"] == r), None)),
+                ("begun", lambda p: trials(p, r, "began")),
+                ("kept", lambda p: trials(p, r, "kept")),
+                ("given up", lambda p: trials(p, r, "abandoned")),
+                ("unjudged (nothing tried, or never back)",
+                 lambda p: None if trials(p, r, "untried") is None
+                 else trials(p, r, "untried") + trials(p, r, "lapsed")),
+                ("kept trials, by their deeds' news", lambda p: kind(p, r, "kept_trials")),
+                ("  with a true answer", lambda p: kind(p, r, "true_keeps")),
+                ("  superstitions only", lambda p: kind(p, r, "superstitions_only")),
+                ("  begun on a tale", lambda p: kind(p, r, "kept_from_a_tale")),
+                ("deeds kept", lambda p: kind(p, r, "deeds_kept")),
+                ("  of them superstitions", lambda p: kind(p, r, "superstitions_kept")),
+            ],
+        )
+    firsts = []
+    for _, p in runs:
+        for f in p["judge"]["first_true_keep"]:
+            key = (f["tribe"], f["refusal"])
+            if key not in firsts and not f["refusal"].startswith("ill_"):
+                firsts.append(key)
+
+    def first(p, key):
+        rows = [f for f in p["judge"]["first_true_keep"] if (f["tribe"], f["refusal"]) == key]
+        if not rows:
+            return None
+        f = rows[0]
+        return f"{f['journees']} (j{f['first_lived_day']})" if f["journees"] is not None else f"none (j{f['first_lived_day']})"
+    table(
+        "journées from the first problem lived to the first true keep (day first lived)",
+        [(f"tribe {'AB'[t] if t < 2 else t}, `{r}`", lambda p, k=(t, r): first(p, k)) for t, r in firsts],
+    )
+    red = lambda key: lambda p: p["judge"]["redone"][key]
+    table(
+        "the deeds kept, done again",
+        [
+            ("keepers", red("keepers")),
+            ("keeper-journées", red("keeper_journees")),
+            ("true answers done again", red("true")),
+            ("superstitions done again", red("superstitions")),
+            ("all, per 1000 keeper-journées", red("per_1000_keeper_journees")),
+            ("superstitions' share, per mille", red("superstition_permille")),
+            ("game minutes, true answers", red("true_minutes")),
+            ("game minutes, superstitions", red("superstition_minutes")),
+            ("  per 1000 person-journées", red("superstition_minutes_per_1000_person_journees")),
+        ],
+    )
+    if len(runs) == 1:
+        kept = runs[0][1]["judge"]["kept_trials"]
+        if kept:
+            print("\nwhat each kept trial kept (* a superstition)")
+        for k in kept:
+            deeds = ", ".join(("*" if d["superstition"] else "") + d["deed"] for d in k["deeds"])
+            tale = ", on a tale" if k["from_a_tale"] else ""
+            print(f"  journée {k['day']:>4} person {k['body']:>3} tribe {k['tribe']} `{k['refusal']}`{tale}: {deeds}")
+    return 0
+
+
 def main(argv):
     if len(argv) >= 3 and argv[2] == "water":
         return water([argv[1]] + argv[3:])
+    if len(argv) >= 3 and argv[2] == "judge":
+        return judge([argv[1]] + argv[3:])
     if len(argv) >= 3 and argv[2] == "objectives":
         opts = argv[3:]
         pick = lambda flag, default: int(opts[opts.index(flag) + 1]) if flag in opts else default

@@ -4,15 +4,23 @@
 //! beside them: the first container, the carriers and the mean will
 //! cycle by cycle, the free draws of the hands. Section `problems` of the
 //! JSON (`docs/10`), new keys only.
+//!
+//! Since 29 November 2026 (D57 amended, the judge names no gesture), its
+//! object `judge`: what each kept trial kept, whether it is the deed the
+//! written way names for its problem or another (a superstition), how
+//! long each tribe took to keep a true answer, how often the deeds kept
+//! are done again and what the superstitions cost.
 
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use sim::World;
-use sim::brain::{Brains, HUNGRY, News, ProblemStep};
+use sim::brain::{Brains, Deed, HUNGRY, News, ProblemStep};
 use sim::content::Content;
+use sim::hands::Gesture;
+use sim::{BodyId, World};
 
-use crate::hands::{HandsProbe, carries_container};
+use crate::Person;
+use crate::hands::{HandsProbe, carries_container, deed_name};
 
 /// One kind's counts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -66,6 +74,260 @@ pub struct ProblemsProbe {
     pub cycles: BTreeMap<u64, CycleRow>,
     /// The content's kinds, each its refusal: none when off.
     pub names: Vec<String>,
+    /// What the judge kept and what it costs (D57, amended 29 November
+    /// 2026).
+    pub judge: JudgeProbe,
+}
+
+/// One kept trial's deeds, as its hands said them (`News::DeedKept`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptTrial {
+    /// The day.
+    pub day: u64,
+    /// Who.
+    pub body: BodyId,
+    /// Its tribe.
+    pub tribe: u8,
+    /// The kind of problem its trial was begun from.
+    pub kind: Option<u8>,
+    /// Its trial began aimed at deeds told with the same problem.
+    pub heard: bool,
+    /// Each deed kept, named, and whether it is a superstition.
+    pub deeds: Vec<(String, bool)>,
+    /// The tick of its news: its deeds are said together.
+    at: u64,
+}
+
+/// What the judge kept and what it costs (D57, amended 29 November 2026).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JudgeProbe {
+    /// The run's judge: `problems.judge_on_outcome`.
+    pub on_outcome: bool,
+    /// The game minutes of a gesture but a taking up (`hands.gesture_minutes`).
+    gesture_minutes: u64,
+    /// The trials kept, in order.
+    pub kept: Vec<KeptTrial>,
+    /// The last trial begun by each body from each kind: on a tale or not.
+    began_heard: BTreeMap<(BodyId, u8), bool>,
+    /// By (tribe, kind): the first day the problem was lived, and the
+    /// first day a true answer was kept.
+    pub first: BTreeMap<(u8, u8), (u64, Option<u64>)>,
+    /// Each deed kept by each body: a superstition or not, and the times
+    /// its hands had done it when last counted.
+    tracked: BTreeMap<(BodyId, Deed), (bool, u32)>,
+    /// The days counted.
+    last_day: u64,
+    /// The living keepers counted each day.
+    pub keeper_days: u64,
+    /// Gestures of deeds kept done again, true answers and their chains.
+    pub redone_true: u64,
+    /// Of them, superstitions.
+    pub redone_superstition: u64,
+    /// Game minutes of the gestures of true answers done again.
+    pub minutes_true: u64,
+    /// Game minutes of the superstitions done again.
+    pub minutes_superstition: u64,
+}
+
+impl JudgeProbe {
+    /// The brain's news of a turn: the problems lived, the trials begun,
+    /// the deeds kept.
+    fn news(
+        &mut self,
+        (world, brains, content): (&World, &Brains, &Content),
+        people: &BTreeMap<BodyId, Person>,
+        batch: &[News],
+    ) {
+        let day = world.time().day;
+        let tribe = |id: BodyId| people.get(&id).map_or(0, |p| p.tribe);
+        for news in batch {
+            match news {
+                News::Problem {
+                    body,
+                    kind,
+                    step: ProblemStep::Lived,
+                    ..
+                } => {
+                    self.first
+                        .entry((tribe(*body), *kind))
+                        .or_insert((day, None));
+                }
+                News::Problem {
+                    body,
+                    kind,
+                    step: ProblemStep::Began { heard, .. },
+                    ..
+                } => {
+                    self.began_heard.insert((*body, *kind), *heard);
+                }
+                News::DeedKept {
+                    body,
+                    deed,
+                    problem,
+                    superstition,
+                    at,
+                    ..
+                } => {
+                    let done = brains
+                        .mind(*body)
+                        .map_or(0, |m| m.handwork().practised(*deed));
+                    self.tracked.insert((*body, *deed), (*superstition, done));
+                    let name = (deed_name(content, *deed), *superstition);
+                    match self.kept.last_mut() {
+                        Some(k) if k.body == *body && k.at == *at => k.deeds.push(name),
+                        _ => self.kept.push(KeptTrial {
+                            day,
+                            body: *body,
+                            tribe: tribe(*body),
+                            kind: *problem,
+                            heard: problem.is_some_and(|k| {
+                                self.began_heard.get(&(*body, k)).copied().unwrap_or(false)
+                            }),
+                            deeds: vec![name],
+                            at: *at,
+                        }),
+                    }
+                    if let Some(k) = problem
+                        && !*superstition
+                        && let Some(first) = self.first.get_mut(&(tribe(*body), *k))
+                    {
+                        first.1.get_or_insert(day);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A tick: once a day, the gestures of the deeds kept done again since
+    /// the day before, and the living keepers.
+    fn tick(&mut self, world: &World, brains: &Brains) {
+        let day = world.time().day;
+        if day == self.last_day || self.tracked.is_empty() {
+            self.last_day = day;
+            return;
+        }
+        self.last_day = day;
+        let mut keeper = None;
+        for ((body, deed), (superstition, last)) in &mut self.tracked {
+            let alive = world
+                .body(*body)
+                .is_some_and(|b| b.condition().vitality.points() > 0);
+            if !alive {
+                continue;
+            }
+            if keeper != Some(*body) {
+                keeper = Some(*body);
+                self.keeper_days += 1;
+            }
+            let done = brains
+                .mind(*body)
+                .map_or(*last, |m| m.handwork().practised(*deed));
+            let again = u64::from(done.saturating_sub(*last));
+            *last = done;
+            let minutes = if deed.gesture == Gesture::PickUp {
+                0
+            } else {
+                again * self.gesture_minutes
+            };
+            if *superstition {
+                self.redone_superstition += again;
+                self.minutes_superstition += minutes;
+            } else {
+                self.redone_true += again;
+                self.minutes_true += minutes;
+            }
+        }
+    }
+
+    /// The object `judge` of the section, the kinds named by `names`, the
+    /// person-days of the run given.
+    fn json(&self, names: &[String], person_days: u64) -> Value {
+        let refusal = |kind: Option<u8>| {
+            kind.and_then(|k| names.get(usize::from(k)))
+                .map_or_else(|| "none".to_owned(), Clone::clone)
+        };
+        let mut by_kind: BTreeMap<String, [u64; 6]> = BTreeMap::new();
+        for k in &self.kept {
+            let row = by_kind.entry(refusal(k.kind)).or_default();
+            let superstitions = k.deeds.iter().filter(|(_, s)| *s).count() as u64;
+            let true_keep = k.deeds.iter().any(|(_, s)| !*s);
+            row[0] += 1;
+            row[1] += u64::from(true_keep);
+            row[2] += u64::from(!true_keep);
+            row[3] += u64::from(k.heard);
+            row[4] += k.deeds.len() as u64;
+            row[5] += superstitions;
+        }
+        let kinds: Vec<Value> = by_kind
+            .iter()
+            .map(|(refusal, r)| {
+                json!({
+                    "refusal": refusal,
+                    "kept_trials": r[0],
+                    "true_keeps": r[1],
+                    "superstitions_only": r[2],
+                    "kept_from_a_tale": r[3],
+                    "deeds_kept": r[4],
+                    "superstitions_kept": r[5],
+                })
+            })
+            .collect();
+        let first: Vec<Value> = self
+            .first
+            .iter()
+            .map(|(&(tribe, kind), &(lived, kept))| {
+                json!({
+                    "tribe": tribe,
+                    "refusal": refusal(Some(kind)),
+                    "first_lived_day": lived,
+                    "first_true_keep_day": kept,
+                    "journees": kept.map(|k| k.saturating_sub(lived)),
+                })
+            })
+            .collect();
+        let kept: Vec<Value> = self
+            .kept
+            .iter()
+            .map(|k| {
+                json!({
+                    "day": k.day,
+                    "body": k.body.0,
+                    "tribe": k.tribe,
+                    "refusal": refusal(k.kind),
+                    "from_a_tale": k.heard,
+                    "deeds": k.deeds.iter().map(|(d, s)| json!({
+                        "deed": d,
+                        "superstition": s,
+                    })).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        let redone = self.redone_true + self.redone_superstition;
+        let keepers = {
+            let mut bodies: Vec<BodyId> = self.tracked.keys().map(|(b, _)| *b).collect();
+            bodies.dedup();
+            bodies.len()
+        };
+        json!({
+            "on_outcome": self.on_outcome,
+            "kinds": kinds,
+            "first_true_keep": first,
+            "kept_trials": kept,
+            "redone": {
+                "keepers": keepers,
+                "keeper_journees": self.keeper_days,
+                "true": self.redone_true,
+                "superstitions": self.redone_superstition,
+                "per_1000_keeper_journees": redone.saturating_mul(1000) / self.keeper_days.max(1),
+                "superstition_permille": self.redone_superstition.saturating_mul(1000) / redone.max(1),
+                "true_minutes": self.minutes_true,
+                "superstition_minutes": self.minutes_superstition,
+                "superstition_minutes_per_1000_person_journees":
+                    self.minutes_superstition.saturating_mul(1000) / person_days.max(1),
+            },
+        })
+    }
 }
 
 impl ProblemsProbe {
@@ -80,8 +342,25 @@ impl ProblemsProbe {
                 .iter()
                 .map(|k| k.refusal.clone())
                 .collect(),
+            judge: JudgeProbe {
+                on_outcome: content.needs.problems.judge_on_outcome,
+                gesture_minutes: u64::from(content.needs.hands.gesture_minutes),
+                ..JudgeProbe::default()
+            },
             ..Self::default()
         }
+    }
+
+    /// The judge's measures of a turn (D57, amended 29 November 2026):
+    /// its news, and once a day the deeds kept done again.
+    pub fn judge(
+        &mut self,
+        (world, brains, content): (&World, &Brains, &Content),
+        people: &BTreeMap<BodyId, Person>,
+        batch: &[News],
+    ) {
+        self.judge.news((world, brains, content), people, batch);
+        self.judge.tick(world, brains);
     }
 
     /// A tick: the living counted once a day.
@@ -211,6 +490,7 @@ impl ProblemsProbe {
             "drew_free": free,
             "drew_heard": heard,
             "cycles": cycles,
+            "judge": self.judge.json(&self.names, self.person_days),
         })
     }
 }

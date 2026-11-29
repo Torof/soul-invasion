@@ -308,6 +308,21 @@ pub(super) struct Made {
 /// guard, a trial makes a few dozen things.
 const THREAD: usize = 256;
 
+/// A deed a trial's end just left kept ([`Handwork::kept_news`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct KeptNow {
+    /// The deed.
+    pub(super) deed: Deed,
+    /// As its own kept trial (always so since 28 November 2026: one
+    /// verdict).
+    pub(super) own: bool,
+    /// The kind of problem its trial was begun from.
+    pub(super) problem: Option<u8>,
+    /// For the measures only, never read by a decision: not on the chain
+    /// of the deed the written way names for that problem ([`named`]).
+    pub(super) superstition: bool,
+}
+
 /// The hands' part of a mind (D57).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Handwork {
@@ -396,10 +411,9 @@ pub struct Handwork {
     /// from the thirst it had to walk for (D57, amended 29 November
     /// 2026): what really served that problem.
     pub(super) quenched: Vec<ItemId>,
-    /// The deeds a trial's end just left kept, and whether as its own
-    /// kept trial (always so since 28 November 2026: one verdict): said
-    /// in the news at its hands' next thought.
-    pub(super) kept_news: Vec<(Deed, bool)>,
+    /// The deeds a trial's end just left kept: said in the news at its
+    /// hands' next thought.
+    pub(super) kept_news: Vec<KeptNow>,
     /// The deed it set out to do for what it gives, and on what thing
     /// (D57, amended 28 November 2026): never a gesture drawn.
     pub(super) sought: Option<(Deed, Barred)>,
@@ -1388,11 +1402,13 @@ fn hands_think(
         return HandsTurn::Decide(None);
     }
     let now = world.tick().0;
-    for (deed, own) in std::mem::take(&mut mind.handwork.kept_news) {
+    for kept in std::mem::take(&mut mind.handwork.kept_news) {
         news.push(News::DeedKept {
             body: id,
-            deed,
-            own,
+            deed: kept.deed,
+            own: kept.own,
+            problem: kept.problem,
+            superstition: kept.superstition,
             at: now,
         });
     }
@@ -2383,21 +2399,23 @@ pub(super) fn something_new(
     let after = After {
         trying: true,
         problem: true,
-        thirst,
+        named: Named::of(rules, true, thirst),
     };
-    mind.handwork.seen.iter().any(|d| after.answers(rules, *d)) && {
-        let deeds = wanted_in(rules, mind, after);
-        let ends = ends(rules, mind, after);
-        needed(
-            world,
-            rules,
-            (id, here),
-            (&deeds, &ends),
-            (&have, near),
-            mind,
-        )
-        .is_some()
-    }
+    after.named != Named::Nothing
+        && mind.handwork.seen.iter().any(|d| after.answers(rules, *d))
+        && {
+            let deeds = wanted_in(rules, mind, after);
+            let ends = ends(rules, mind, after);
+            needed(
+                world,
+                rules,
+                (id, here),
+                (&deeds, &ends),
+                (&have, near),
+                mind,
+            )
+            .is_some()
+        }
 }
 
 /// Whether what `deed` gives is what one of `wanted` is done on, with or
@@ -2436,31 +2454,65 @@ fn quenches(rules: &Content, deed: Deed) -> bool {
 }
 
 /// What the hands are after ([`wanted`], [`ends`]): in a trial of the
-/// hands or not, begun from a lived problem or not, and from the thirst
-/// it had to walk for or not.
+/// hands or not, begun from a lived problem or not, and which of the
+/// code's answers to the problems it may be after.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct After {
     trying: bool,
     problem: bool,
-    thirst: bool,
+    named: Named,
+}
+
+/// Which deeds the code names as answers to a problem a trial may be
+/// after ([`After::answers`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Named {
+    /// The full arms' answer ([`answers`]), in any trial.
+    Arms,
+    /// That one and, in a trial begun from the thirst it had to walk
+    /// for, thirst's ([`quenches`]).
+    ArmsAndThirst,
+    /// None: in a trial begun from a lived problem when the judge names
+    /// no gesture (`problems.judge_on_outcome`; D57, amended 29 November
+    /// 2026), such a trial aims at nothing in particular.
+    Nothing,
+}
+
+impl Named {
+    /// In a trial begun from a lived problem or not (`problem`), that
+    /// problem the thirst walked for or not.
+    fn of(rules: &Content, problem: bool, thirst: bool) -> Self {
+        if problem && rules.needs.problems.judge_on_outcome {
+            Self::Nothing
+        } else if thirst {
+            Self::ArmsAndThirst
+        } else {
+            Self::Arms
+        }
+    }
 }
 
 impl After {
     /// By `mind`'s trial under way, `trying` given.
     fn of(rules: &Content, mind: &Mind, trying: bool) -> Self {
         let aim = mind.trial.filter(|_| trying).and_then(|t| t.problem);
+        let thirst = aim.is_some_and(|a| rules.needs.problems.kind_of("thirst") == Some(a.kind));
         Self {
             trying,
             problem: aim.is_some(),
-            thirst: aim.is_some_and(|a| rules.needs.problems.kind_of("thirst") == Some(a.kind)),
+            named: Named::of(rules, aim.is_some(), thirst),
         }
     }
 
     /// Whether `deed` answers a problem these hands may be after: the
     /// full arms in any trial, the thirst walked for in a trial begun
-    /// from it.
+    /// from it; none when the code names no answer.
     fn answers(self, rules: &Content, deed: Deed) -> bool {
-        answers(rules, deed) || (self.thirst && quenches(rules, deed))
+        match self.named {
+            Named::Arms => answers(rules, deed),
+            Named::ArmsAndThirst => answers(rules, deed) || quenches(rules, deed),
+            Named::Nothing => false,
+        }
     }
 }
 
@@ -3086,7 +3138,7 @@ pub(super) fn judge_trial(
 ) -> (bool, super::Judged) {
     let (mut kept, mut judged) = super::judge(rules, per_year, body, mind, trial);
     if trial.way == Way::Hands {
-        kept = keep_what_served(rules, mind);
+        kept = keep_what_served(rules, mind, trial.problem.map(|a| a.kind));
         judged.kept = kept;
         judged.after.hands = mind.ways.hands;
         mind.handwork.drop_aim();
@@ -3121,7 +3173,11 @@ pub(super) fn cut_short(
         leave_not_kept(mind, trial);
         return None;
     }
-    let kept = keep_what_served(rules, mind);
+    // A trial judged on its problem's outcome is judged only when the
+    // problem's occasion comes (D57, amended 29 November 2026): cut short
+    // before, it is not kept.
+    let kept =
+        !on_outcome(rules, trial) && keep_what_served(rules, mind, trial.problem.map(|a| a.kind));
     mind.handwork.drop_aim();
     if !kept {
         return None;
@@ -3173,7 +3229,7 @@ pub(super) fn cut_short(
 /// this kept the chain at every ending; person 57 of the run of seed 42
 /// filled a hollow beyond its arms 43 times and its trial was told as a
 /// failure.
-pub(super) fn keep_what_served(rules: &Content, mind: &mut Mind) -> bool {
+pub(super) fn keep_what_served(rules: &Content, mind: &mut Mind, problem: Option<u8>) -> bool {
     // Back along the thread, from the things that held its food beyond
     // its arms: the put-in of food into such a thing, the gesture that
     // gave that thing, the things that gesture was done on and with, the
@@ -3183,42 +3239,67 @@ pub(super) fn keep_what_served(rules: &Content, mind: &mut Mind) -> bool {
     // November 2026).
     let hands = &mind.handwork;
     let mut served: Vec<Deed> = Vec::new();
-    for (seeds, water) in [(&hands.served_things, false), (&hands.quenched, true)] {
-        let mut useful: Vec<ItemId> = seeds.clone();
-        if useful.is_empty() {
-            continue;
-        }
-        for step in hands.thread.iter().rev() {
-            let took_part = match step.deed.gesture {
-                Gesture::TakeOut => false,
-                Gesture::PutIn => {
-                    let answer = if water {
-                        quenches(rules, step.deed)
-                    } else {
-                        answers(rules, step.deed)
-                    };
-                    answer && step.used[1].is_some_and(|into| useful.contains(&into))
-                }
-                Gesture::PickUp | Gesture::Cut | Gesture::Fold | Gesture::Strike => {
-                    useful.contains(&step.gave)
-                }
-            };
-            if !took_part {
-                continue;
-            }
-            if !served.contains(&step.deed) {
-                served.push(step.deed);
-            }
-            for thing in step.used.into_iter().flatten() {
-                if !useful.contains(&thing) {
-                    useful.push(thing);
-                }
-            }
+    back_from(
+        &hands.thread,
+        &hands.served_things,
+        |d| answers(rules, d),
+        &mut served,
+    );
+    back_from(
+        &hands.thread,
+        &hands.quenched,
+        |d| quenches(rules, d),
+        &mut served,
+    );
+    keep(rules, mind, &served, problem)
+}
+
+/// The judge naming no gesture (D57, amended 29 November 2026, the
+/// project lead: "ce qu'on voudrait idéalement, c'est effectivement
+/// qu'ils trouvent le geste en réponse à un problème"): whether
+/// `trial` is one begun from a lived problem with
+/// `problems.judge_on_outcome` set. Its judge is then the problem's
+/// lived fact alone ([`keep_what_was_new`]), never [`keep_what_served`].
+pub(super) fn on_outcome(rules: &Content, trial: &super::Trial) -> bool {
+    rules.needs.problems.judge_on_outcome && trial.problem.is_some()
+}
+
+/// Whether `mind`'s trial under way did something new: a gesture of its
+/// thread that gave a thing and that its hands do not keep.
+pub(super) fn anything_new(mind: &Mind) -> bool {
+    mind.handwork
+        .thread
+        .iter()
+        .any(|m| !mind.ways.hands.contains(m.deed))
+}
+
+/// The problem `kind` came again and was not there (D57, amended 29
+/// November 2026: the judge names no gesture): what `mind` did that was
+/// new in its trial from it is kept, whatever it is, with the chain that
+/// led to it. "New": each gesture of the trial's thread (a gesture that
+/// gave a thing, or a put-in that held, in the trial's days) whose deed
+/// its hands did not keep; the chain is in that thread, the deeds that
+/// gave the things those were done on and with being themselves either
+/// new, and kept with them, or kept already. Nothing tells a gesture that
+/// caused the relief from one that did not: a person may keep a gesture
+/// unrelated to the outcome, as people do. True when anything was kept.
+pub(super) fn keep_what_was_new(rules: &Content, mind: &mut Mind, kind: u8) -> bool {
+    let mut new: Vec<Deed> = Vec::new();
+    for step in &mind.handwork.thread {
+        if !mind.ways.hands.contains(step.deed) && !new.contains(&step.deed) {
+            new.push(step.deed);
         }
     }
+    keep(rules, mind, &new, Some(kind))
+}
+
+/// `deeds` become deeds its hands keep, in that order (D57): forgotten as
+/// only seen, the tool of a kept cut served, said in the news at its
+/// hands' next thought. True when any was not kept before.
+fn keep(rules: &Content, mind: &mut Mind, deeds: &[Deed], problem: Option<u8>) -> bool {
+    let named = named(rules, &mind.handwork.thread, problem);
     let mut any = false;
-    // From the answer back, as the chain was walked.
-    for &deed in &served {
+    for &deed in deeds {
         if !mind.ways.hands.add(deed) {
             continue;
         }
@@ -3230,9 +3311,77 @@ pub(super) fn keep_what_served(rules: &Content, mind: &mut Mind) -> bool {
         if !mind.handwork.kept.contains(&deed) {
             mind.handwork.kept.push(deed);
         }
-        mind.handwork.kept_news.push((deed, true));
+        mind.handwork.kept_news.push(KeptNow {
+            deed,
+            own: true,
+            problem,
+            superstition: problem.is_some() && !named.contains(&deed),
+        });
     }
     any
+}
+
+/// Back along `thread`, from the things of `seeds`: each put-in that
+/// `answer` names into one of them, each other gesture that gave one,
+/// and then the same from the things those were done on and with,
+/// added to `out` in that order when not there yet. A taking out gives
+/// back a thing put in: it made nothing.
+fn back_from(
+    thread: &[Made],
+    seeds: &[ItemId],
+    answer: impl Fn(Deed) -> bool,
+    out: &mut Vec<Deed>,
+) {
+    if seeds.is_empty() {
+        return;
+    }
+    let mut useful: Vec<ItemId> = seeds.to_vec();
+    for step in thread.iter().rev() {
+        let took_part = match step.deed.gesture {
+            Gesture::TakeOut => false,
+            Gesture::PutIn => {
+                answer(step.deed) && step.used[1].is_some_and(|into| useful.contains(&into))
+            }
+            Gesture::PickUp | Gesture::Cut | Gesture::Fold | Gesture::Strike => {
+                useful.contains(&step.gave)
+            }
+        };
+        if !took_part {
+            continue;
+        }
+        if !out.contains(&step.deed) {
+            out.push(step.deed);
+        }
+        for thing in step.used.into_iter().flatten() {
+            if !useful.contains(&thing) {
+                useful.push(thing);
+            }
+        }
+    }
+}
+
+/// For the measures only, read by no decision: the deeds of `thread` on
+/// the chain of a deed the written way names for the problem `problem`
+/// (a put-in of loose food for `full`, [`answers`]; of water for
+/// `thirst`, [`quenches`]; none for any other kind), whether or not it
+/// served. A kept deed not among them is counted a superstition.
+fn named(rules: &Content, thread: &[Made], problem: Option<u8>) -> Vec<Deed> {
+    let refusal = problem
+        .and_then(|k| rules.needs.problems.kind(k))
+        .map(|k| k.refusal.as_str());
+    let names = |d: Deed| match refusal {
+        Some("full") => answers(rules, d),
+        Some("thirst") => quenches(rules, d),
+        _ => false,
+    };
+    let seeds: Vec<ItemId> = thread
+        .iter()
+        .filter(|m| m.deed.gesture == Gesture::PutIn && names(m.deed))
+        .filter_map(|m| m.used[1])
+        .collect();
+    let mut out = Vec::new();
+    back_from(thread, &seeds, names, &mut out);
+    out
 }
 
 /// What came of the deed it was doing (D57). In a trial of its hands, a
@@ -3483,7 +3632,7 @@ mod tests {
         let calm = After {
             trying: false,
             problem: false,
-            thirst: false,
+            named: Named::Arms,
         };
         let target = HandTarget::PutWater {
             from: Pos::new(2, 1),
@@ -3496,15 +3645,22 @@ mod tests {
         let arms = After {
             trying: true,
             problem: true,
-            thirst: false,
+            named: Named::Arms,
         };
         let thirst = After {
-            thirst: true,
+            named: Named::ArmsAndThirst,
             ..arms
         };
         assert_eq!(todo(mind, here, calm), None);
         assert_eq!(todo(mind, here, arms), None);
         assert_eq!(todo(mind, here, thirst), Some((target, fill)));
+        // The judge naming no gesture (D57, amended 29 November 2026): a
+        // trial from its thirst is after nothing in particular.
+        let unnamed = After {
+            named: Named::Nothing,
+            ..thirst
+        };
+        assert_eq!(todo(mind, here, unnamed), None);
         // Kept: done again where the water is, and only there (nothing
         // sends it to water for it).
         mind.handwork.seen.clear();
@@ -4424,7 +4580,7 @@ mod tests {
         // may be drawn again.
         let now = Plausible::seen(&world, &rules, here, mind, (&have, 4), Again::never());
         assert!(now.cuts.iter().any(|(_, d)| *d == cut) && now.known == 0);
-        assert!(!keep_what_served(&rules, mind) && mind.handwork.saw(cut));
+        assert!(!keep_what_served(&rules, mind, None) && mind.handwork.saw(cut));
         mind.handwork.drop_aim();
         mind.trial = None;
         // A later trial: none of the three is drawn, true of the taking
@@ -4827,6 +4983,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_trial_from_a_problem_is_after_nothing_when_the_judge_names_no_gesture() {
+        // The same memory, the judge on the outcome (D57, amended 29
+        // November 2026): the code no longer says that a put-in answers
+        // the full arms, so a trial from them is after nothing it saw.
+        let (mut rules, mut world, mut brains, id, birch) = by_a_birch();
+        rules.needs.problems.judge_on_outcome = true;
+        let _flint = picked(&mut world, &rules, id, "flint");
+        let bark = material(&rules, "birch_bark");
+        let cut = Deed {
+            gesture: Gesture::Cut,
+            on: birch,
+            with: material(&rules, "flint"),
+        };
+        let fold = Deed {
+            gesture: Gesture::Fold,
+            on: bark,
+            with: NOTHING,
+        };
+        let put = Deed {
+            gesture: Gesture::PutIn,
+            on: material(&rules, "berries"),
+            with: bark | HOLLOW,
+        };
+        let day = today(&world);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        for deed in [cut, fold, put] {
+            mind.handwork.see(deed, rules.needs.hands.seen_kept);
+        }
+        mind.handwork.drop_aim();
+        in_a_trial_of_full_arms(&rules, mind, day, 16);
+        // Seen again in this very trial, still after nothing.
+        mind.handwork.see(put, rules.needs.hands.seen_kept);
+        let deeds = wanted(&rules, mind, true);
+        assert!(
+            [cut, fold, put].iter().all(|d| !deeds.contains(d)),
+            "{deeds:?}"
+        );
+        assert_eq!(ends(&rules, mind, After::of(&rules, mind, true)), []);
+    }
+
     /// Carries a birch bark folded into a hollow: the hollow.
     fn with_a_hollow(world: &mut World, rules: &Content, id: BodyId) -> ItemId {
         let here = world.body(id).unwrap().pos();
@@ -5202,7 +5399,7 @@ mod tests {
             .made(take_out, [Some(ItemId(960)), None], ItemId(960));
         // Nothing served: its hands keep nothing, and it remembers all
         // of it as seen.
-        keep_what_served(&rules, mind);
+        keep_what_served(&rules, mind, None);
         assert!(mind.ways.hands.is_empty() && mind.handwork.kept.is_empty());
         assert_eq!(mind.handwork.seen.len(), 8);
         assert!(!mind.handwork.served(flint), "a flint that only cut");
@@ -5214,9 +5411,9 @@ mod tests {
         // the food, would keep none of this.
         let mut other = mind.clone();
         other.handwork.served_things.push(ItemId(999));
-        assert!(!keep_what_served(&rules, &mut other) && other.ways.hands.is_empty());
+        assert!(!keep_what_served(&rules, &mut other, None) && other.ways.hands.is_empty());
         mind.handwork.served_things.push(hollow);
-        keep_what_served(&rules, mind);
+        keep_what_served(&rules, mind, None);
         let mut served = bark_deeds(&rules, birch);
         served.add(put);
         assert_eq!(mind.ways.hands, served);
@@ -5231,7 +5428,7 @@ mod tests {
         // What it kept before the trial is not judged again.
         mind.handwork.seen.clear();
         mind.ways.hands.add(cut_oak);
-        keep_what_served(&rules, mind);
+        keep_what_served(&rules, mind, None);
         assert!(mind.ways.hands.contains(cut_oak));
         assert!(
             !mind.handwork.kept.contains(&cut_oak),
@@ -5278,7 +5475,7 @@ mod tests {
         assert_eq!(mind.ways.hands, served);
         assert_eq!(mind.handwork.kept.len(), 4, "its own");
         assert!(mind.handwork.served(flint));
-        assert!(mind.handwork.kept_news.iter().all(|(_, own)| *own));
+        assert!(mind.handwork.kept_news.iter().all(|k| k.own));
     }
 
     #[test]
