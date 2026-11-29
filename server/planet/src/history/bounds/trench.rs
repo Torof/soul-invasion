@@ -77,6 +77,24 @@
 //!   polarity they are one line from then on ([`TrenchLog::linked`]).
 //!   A trench never runs on along the edge of a third plate: that edge
 //!   is another front, with its own test.
+//!
+//! **The edge beside a trench is that trench's** (version 26). Two plates
+//! have one edge. Where a trench stands on it, its slab takes their
+//! closing: the floor that comes sinks there. Until then the grid's
+//! sampling, which shows a few cells of one plate before the line or of
+//! the other behind it, made a second edge of the same two plates
+//! beside the line; it was a front, it resisted, it inherited the
+//! closing its neighbours had piled up, and it gave way: a second trench
+//! parallel to the first, a strip of plate between (43 % of the trenches
+//! born in version 25 lay parallel to another, 100 to 450 km across). Now
+//! the edge of two plates beside the stretch of line a hinge of theirs
+//! stands for, within its domain across (as far as the two plates go in
+//! a step and two cells: where it decides what sinks, [`Trenches::reach`])
+//! is no front: it neither resists nor gives way
+//! ([`TrenchLog::beside_km`]). Past a trench's tips the edge is a front
+//! still, where the tear may run on. Two fronts of the same two plates
+//! that give way at one step: the longer is born first, and the other,
+//! beside it, is in its domain.
 
 use super::*;
 
@@ -217,6 +235,10 @@ pub struct TrenchLog {
     /// The compressive fronts at this step, km of edge: where two
     /// plates are pressed on each other and nothing sinks.
     pub fronts_km: u32,
+    /// The edge of two plates the grid shows beside the line of a
+    /// trench of theirs, km (version 26): the same edge, no front of its
+    /// own (its slab takes their closing there).
+    pub beside_km: u32,
     /// Hinges lost: the floor at the hinge is too young and thin to
     /// carry the slab (a ridge has come to the trench).
     pub young: u32,
@@ -286,6 +308,10 @@ impl Reach {
         (field[q] != u32::MAX).then(|| field[q] as usize)
     }
 }
+
+/// For each pair of plates (lower name first), its hinges and how far
+/// across its line each takes the two plates' closing (`Trenches::domain`).
+type Domain = std::collections::HashMap<(u8, u8), Vec<(usize, i64)>>;
 
 /// What a step's reading of the trenches needs of the world.
 pub(in crate::history) struct View<'a> {
@@ -1174,6 +1200,44 @@ impl Trenches {
         }
     }
 
+    /// For each pair of plates, its trenches' hinges, each with how far
+    /// across its line it takes the two plates' closing: as far as they
+    /// go in a step, and two cells more (the reach where a hinge decides
+    /// what sinks, [`Trenches::reach`]).
+    fn domain(&self, w: &View, from: usize) -> Domain {
+        let mut out: Domain = std::collections::HashMap::new();
+        for (k, h) in self.hinges.iter().enumerate().skip(from) {
+            let far = (norm(cross(w.omega[h.over as usize], h.pos))
+                + norm(cross(w.omega[h.under as usize], h.pos)))
+                * w.step_my
+                / 1000
+                + 2 * CELL_KM;
+            out.entry((h.over.min(h.under), h.over.max(h.under)))
+                .or_default()
+                .push((k, far));
+        }
+        out
+    }
+
+    /// Whether a piece of edge between plates `a` and `b` at `at` is
+    /// the edge of a trench of the same two plates, shown by the grid
+    /// aside of its line (version 26): beside the stretch of line a hinge
+    /// stands for, within the hinge's domain across it, whichever way it
+    /// faces (an island of one plate's cells across the line has both).
+    /// Two plates have one edge: where a trench stands on it, its slab
+    /// takes their closing, and nothing there is a front of its own.
+    /// Past a trench's tip the edge is a front still, where the tear may
+    /// run on.
+    fn beside(&self, domain: &Domain, (a, b): (u8, u8), at: V3) -> bool {
+        domain.get(&(a.min(b), a.max(b))).is_some_and(|hs| {
+            hs.iter().any(|&(k, far)| {
+                let h = &self.hinges[k];
+                let (along, across) = h.offsets(at);
+                along.abs() <= h.m / 2000 + CELL_KM / 2 && across.abs() <= far
+            })
+        })
+    }
+
     /// Hinges are born on the sides of the grid between two plates where
     /// no hinge stands, only where the compressive front of those two
     /// plates has given way (`born`); a hinge whose edge the plates'
@@ -1188,6 +1252,7 @@ impl Trenches {
         let gives = |a: u8, b: u8| w.gives.contains(&(a.min(b), a.max(b)));
         let hold = |c: usize| holds(w.heat[c], &w.rock[c], w.now_my, w.full_my);
         let seats = self.seats(sphere);
+        let domain = self.domain(w, 0);
         let mut fresh: Vec<Side> = Vec::new();
         for c in 0..CELLS {
             let other = w.edge.other[c];
@@ -1215,6 +1280,14 @@ impl Trenches {
                 });
                 let (mine_cont, theirs_cont) = (w.rock[c].class != OCEAN, w.rock[n].class != OCEAN);
                 if held || mine_cont && theirs_cont {
+                    continue;
+                }
+                // The same edge as a trench of these two plates, which
+                // the grid shows a few cells aside of its line: that
+                // trench's slab takes the two plates' closing there. No
+                // front: it neither resists nor gives way (version 26).
+                if self.beside(&domain, (mine, other), at) {
+                    self.log.beside_km += (m / 1000) as u32;
                     continue;
                 }
                 let rel = sub(
@@ -1363,11 +1436,30 @@ impl Trenches {
                 ]
             })
             .collect();
-        for r in 0..runs {
+        // The longest front gives way first: a front of the same two
+        // plates beside the trench it bore is in that trench's domain
+        // (`beside`), the slab born there takes their closing.
+        let mut order: Vec<(i64, usize)> = (0..runs)
+            .map(|r| {
+                let km: i64 = (0..fresh.len())
+                    .filter(|&i| run[i] == r)
+                    .map(|i| fresh[i].m)
+                    .sum();
+                (-km, r)
+            })
+            .collect();
+        order.sort_unstable();
+        let first_born = self.hinges.len();
+        for (_, r) in order {
+            let born_here = self.domain(w, first_born);
             let members: Vec<&Side> = (0..fresh.len())
                 .filter(|&i| run[i] == r)
                 .map(|i| &fresh[i])
+                .filter(|s| !self.beside(&born_here, (w.plate[s.c], w.plate[s.n]), s.at))
                 .collect();
+            if members.is_empty() {
+                continue;
+            }
             let (lo, hi) = key(members[0]);
             // The trenches of these two plates whose tip this front
             // touches, and how many of its sides touch each.
@@ -1728,6 +1820,57 @@ mod tests {
         assert!(young.hinges.iter().all(|h| h.under == 1));
         let (younger, _) = closing(&[(0, 1)], 0);
         assert!(younger.hinges.iter().all(|h| h.under == 1));
+    }
+
+    #[test]
+    fn the_edge_beside_a_trench_of_the_same_plates_is_no_front_of_its_own() {
+        // A trench is born where two plates close (as above)...
+        let sphere = Sphere::new();
+        let (mut trenches, _) = closing(&[(0, 1)], 150);
+        assert_eq!(trenches.known.len(), 1);
+        // ...and the grid then shows a strip of the riding plate's
+        // floor 100 to 190 km before its line: a second edge of the
+        // same two plates, parallel to the first (version 25 bore a
+        // second trench on it, and a strip of plate between the two).
+        let x = |c: usize| sphere.centre[c][0];
+        let plate: Vec<u8> = (0..CELLS)
+            .map(|c| u8::from(x(c) < 0 && !(-30_000..-15_000).contains(&x(c))))
+            .collect();
+        let mut rock = vec![Rock::plain(OCEAN, OCEAN_THICK); CELLS];
+        for (c, r) in rock.iter_mut().enumerate() {
+            r.born_my = 150 + 20 * u16::from(plate[c]);
+        }
+        let group: [u8; MAXP] = std::array::from_fn(|p| p as u8);
+        let mut omega = vec![[0_i64; 3]; MAXP];
+        omega[1] = [0, 0, 20_000];
+        let edge = facing(&sphere, &plate, |_, _| false);
+        let mut fronts = Vec::new();
+        for _ in 0..2 {
+            (.., fronts) = trenches.read(
+                &View {
+                    sphere: &sphere,
+                    plate: &plate,
+                    group: &group,
+                    rock: &rock,
+                    omega: &omega,
+                    edge: &edge,
+                    alias: &group,
+                    heat: &vec![0; CELLS],
+                    gives: &[(0, 1)],
+                    now_my: 0,
+                    full_my: 80,
+                    step_my: 5,
+                },
+                true,
+            );
+        }
+        // The trench's slab takes the two plates' closing there: the
+        // strip's edges neither resist nor give way.
+        let closing_strip = |c: usize| x(c) < -10_000 && sphere.centre[c][1] < -300_000;
+        assert!(fronts.iter().all(|f| !closing_strip(f.0)));
+        assert!(trenches.log.beside_km > 1_000, "{}", trenches.log.beside_km);
+        assert_eq!(trenches.known.len(), 1);
+        assert!(trenches.hinges.iter().all(|h| h.trench == 0));
     }
 
     #[test]

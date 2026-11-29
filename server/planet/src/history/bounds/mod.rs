@@ -48,6 +48,12 @@
 //! on the moved outline (`TrenchLog::loose` still counts each case).
 //! The jump of a jammed trench behind its block and the small plates'
 //! causes are the next steps of the same work.
+//!
+//! **The edge beside a trench is that trench's** (version 26): the edge
+//! of two plates the grid shows beside the line of a trench of theirs,
+//! within the hinge's domain, is no front and gives no trench of its own
+//! (`trench`): its slab takes their closing there. A trench is born only
+//! where two plates' front stands clear of any trench of theirs.
 
 use super::*;
 

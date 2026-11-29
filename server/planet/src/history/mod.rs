@@ -151,6 +151,13 @@
 //!    on only ahead of its tip; a hinge the bookkeeping left with no
 //!    edge is lost, not moved. The detail stage draws a ridge by its
 //!    crests near a trench too (it drew the cells' vote there).
+//!    **A trench is born only clear of a trench of the same plates**
+//!    (version 26). Two plates have one edge, and where a trench stands
+//!    on it its slab takes their closing. The second edge of the same
+//!    two plates the grid's sampling shows beside a trench's line is
+//!    that trench's edge, not a front: it neither resists nor gives way
+//!    (`bounds::trench`). Until then it gave way into a second trench
+//!    parallel to the first, a strip of plate between.
 //! 6. **The break-up only opens.** Plates whose continents touch and have
 //!    not parted move as one while the forces press them together: a
 //!    boundary inside a continent exists only once it opens.
