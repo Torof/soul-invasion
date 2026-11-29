@@ -750,3 +750,76 @@ const LONG_SHARE: usize = 75;
 /// The cells beside a trench that may still be read as faults, per cent
 /// (the ends of a trench, a third plate at a junction).
 const FAULTS_BESIDE: usize = 15;
+
+#[test]
+fn a_trench_keeps_its_polarity_where_the_plates_mean_ages_would_turn_it() {
+    for seed in [9, 14] {
+        let h = &made(seed).history;
+        // Until version 22 the plate whose ocean floor was older on the
+        // whole sank, read anew at each step. A trench now keeps the
+        // side it was born with: the steps where that reading would
+        // have turned one over are counted, and none is turned.
+        // (A trench that dies and is born again the other way within a
+        // step, or the end of a neighbour of the other polarity, still
+        // reads as turned: a few per cent.)
+        let (mut held, mut against, mut turned) = (0, 0, 0);
+        for s in 1..=h.last() {
+            let mut sum = [(0_i64, 0_i64); history::MAXP];
+            for c in 0..CELLS {
+                if h.class[s][c] == history::OCEAN {
+                    let of = &mut sum[h.plate[s][c] as usize];
+                    *of = (of.0 + i64::from(h.age[s][c]), of.1 + 1);
+                }
+            }
+            let mean = |p: u8| sum[p as usize].0 / sum[p as usize].1.max(1);
+            for now in &h.trenches_at[s] {
+                held += 1;
+                against += usize::from(mean(now.under) < mean(now.over));
+                turned += usize::from(h.trenches_at[s - 1].iter().any(|b| {
+                    (b.over, b.under) == (now.under, now.over)
+                        && math::km_between(b.at, now.at) < 100
+                }));
+            }
+        }
+        assert!(held > 10_000, "seed {seed}: {held}");
+        assert!(against * 20 > held, "seed {seed}: {against} of {held}");
+        println!("seed {seed}: {held} hinge-steps, {against} against, {turned} turned");
+        assert!(turned * 10 < against, "seed {seed}: {turned} for {against}");
+        assert!(turned * 40 < held, "seed {seed}: {turned} of {held}");
+    }
+}
+
+#[test]
+fn subduction_is_one_kind_with_a_polarity() {
+    let world = made(14);
+    let h = &world.history;
+    let last = h.last();
+    let (trench, arc) = (Kind::Trench as u8 + 1, Kind::Arc as u8 + 1);
+    // The riding side reads the same on a continent and on ocean floor.
+    let rides = |class: u8| {
+        (0..CELLS)
+            .filter(|&c| h.kind[last][c] == arc && h.class[last][c] == class)
+            .count()
+    };
+    assert!(rides(history::CONTINENT) > 50 && rides(history::OCEAN) > 50);
+    assert!(
+        h.kind
+            .iter()
+            .flatten()
+            .all(|&k| k <= Kind::Collision as u8 + 1)
+    );
+    // The model's line says which side sinks: a hinge has the cells of
+    // its sinking plate before it and of its riding plate behind.
+    let (mut right, mut all) = (0, 0);
+    for p in &h.trenches_at[last] {
+        let side = |km: i64| {
+            let c = world.sphere.cell_of(math::step(p.at, p.normal, km));
+            (h.plate[last][c], h.kind[last][c])
+        };
+        all += 1;
+        right += usize::from(side(50) == (p.under, trench) && side(-50) == (p.over, arc));
+    }
+    assert!(all > 300, "{all}");
+    println!("{right} of {all}");
+    assert!(right * 100 >= all * 75, "{right} of {all}");
+}

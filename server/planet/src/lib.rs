@@ -24,9 +24,13 @@
 //! 3. **Today's plates**: the plates of the history's last step, turning
 //!    as they last turned.
 //! 4. **Boundaries.** Each boundary cell is classified by the relative
-//!    motion of the two plates: convergent (collision, continental arc,
-//!    island arc, or the trench of the plate that sinks), divergent
-//!    (ridge in the ocean, rift in a continent), or transform.
+//!    motion of the two plates: a collision, divergent (ridge in the
+//!    ocean, rift in a continent), or transform. A trench is not read
+//!    from the motion (version 22): it is an object of the history, a
+//!    line that keeps which side sinks and the slab that hangs from it
+//!    (`history::bounds`); its two sides are the trench of the plate
+//!    that sinks and the arc of the plate that rides, whatever its
+//!    crust.
 //! 5. **Hotspots.** Fixed plumes under moving plates leave chains, older
 //!    the farther they run in the plate's direction of motion.
 //! 6. **Height and the sea.** A continent's height is carried by its

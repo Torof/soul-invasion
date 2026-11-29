@@ -79,7 +79,10 @@ const PI: i64 = 3_141_593;
 const HEIGHT_STEP: i64 = 5;
 
 /// The colours of the plates' boundaries, in the order of the lines'
-/// classes (collision, island arc, trench, ridge or rift, transform).
+/// classes (collision, none since version 22, trench, ridge or rift,
+/// transform). The second was the trench whose riding side is ocean
+/// floor: a trench is one kind now, and its line carries teeth on the
+/// side that rides (`teeth`).
 const KINDS: [Rgb; 5] = [
     [200, 60, 230],
     [255, 150, 30],
@@ -510,6 +513,29 @@ fn lines(
     out
 }
 
+/// The teeth of the trenches' line: for each side between two pixels
+/// the trench runs through (`rides`: whether the first of the two is on
+/// the plate that rides, `None` where no trench runs or its polarity is
+/// not known), the side's middle and the centre of the riding pixel, in
+/// half pixels as [`lines`]. The page draws a tooth at some of them,
+/// by its zoom.
+fn teeth(w: usize, h: usize, rides: impl Fn(usize, usize) -> Option<bool>) -> Vec<[u16; 4]> {
+    let mut out = Vec::new();
+    for j in 0..h - 1 {
+        for i in 0..w - 1 {
+            let p = j * w + i;
+            let (x, y) = ((2 * i + 1) as u16, (2 * j + 1) as u16);
+            if let Some(first) = rides(p, p + 1) {
+                out.push([x + 1, y, if first { x } else { x + 2 }, y]);
+            }
+            if let Some(first) = rides(p, p + w) {
+                out.push([x, y + 1, x, if first { y } else { y + 2 }]);
+            }
+        }
+    }
+    out
+}
+
 /// The lines' file: the number of sets (u32), then per set its name
 /// (a byte of length, the bytes), its class (a byte), the number of its
 /// segments (u32) and the segments (four u16 each). Little-endian.
@@ -854,10 +880,11 @@ fn main() {
     // A pixel beside a ridge's line is on a transform if the end of the
     // ridge's step is within two pixels.
     let look = (planet::km_between(map.point(0, h / 2), map.point(1, h / 2)) * 2).max(2);
-    let sets = [
-        (
-            "frontieres",
-            lines(w, h, 5, |a, b| {
+    // The class of the plates' line between two pixels, and on a trench
+    // whether the first pixel is on the plate that rides.
+    let between = |a: usize, b: usize| -> Option<(u8, Option<bool>)> {
+        {
+            {
                 if cells[a].plate == cells[b].plate {
                     return None;
                 }
@@ -902,8 +929,26 @@ fn main() {
                 } else {
                     col
                 };
-                KINDS.iter().position(|&k| k == col).map(|k| k as u8)
-            }),
+                let rides = match (ea.map(|e| e.kind), eb.map(|e| e.kind)) {
+                    (Some(planet::Kind::Arc), _) | (_, Some(planet::Kind::Trench)) => Some(true),
+                    (Some(planet::Kind::Trench), _) | (_, Some(planet::Kind::Arc)) => Some(false),
+                    _ => None,
+                };
+                KINDS
+                    .iter()
+                    .position(|&k| k == col)
+                    .map(|k| (k as u8, rides.filter(|_| k == 2)))
+            }
+        }
+    };
+    let sets = [
+        (
+            "frontieres",
+            lines(w, h, 5, |a, b| between(a, b).map(|k| k.0)),
+        ),
+        (
+            "dents",
+            vec![teeth(w, h, |a, b| between(a, b).and_then(|k| k.1))],
         ),
         (
             "anciennes",

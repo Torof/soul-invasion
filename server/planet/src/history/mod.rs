@@ -31,8 +31,9 @@
 //!    stripes.
 //! 5. **Convergent boundaries.** Where two plates claim a cell, oceanic
 //!    crust sinks and is destroyed: always under a continent, and the
-//!    older, denser one under the younger; the riding edge of an ocean
-//!    grows an island arc. Continental crust never sinks: continent
+//!    older, denser one under the younger (decided where the trench is
+//!    born, version 22, below); the riding edge of an ocean grows an
+//!    island arc. Continental crust never sinks: continent
 //!    against continent is a collision, a process: the crust run under
 //!    piles up, thicker and higher, and its weight pushes back on the two
 //!    plates, harder as it thickens (version 15); they slow, and once the
@@ -73,6 +74,30 @@
 //!    floor across sinks under it, however askew the plates close: a
 //!    trench is a state on both its sides. Today's map shows these
 //!    kinds, the history's own, and reads none again.
+//!    **A trench is an object, a line that remembers** (version 22,
+//!    the lead's 29 November: an edge is a consequence that is born,
+//!    lives and dies for a named cause, never guessed again at each
+//!    step from the plates' motion). [`bounds`] holds the trenches: a
+//!    trench is a line of hinges, rigid in the frame of the plate that
+//!    rides. Each hinge keeps its two plates and which one sinks,
+//!    decided once at its birth by the floor there (ocean under
+//!    continent, of two floors the older) and carried since: the old
+//!    reading (the plate whose floor is older on the whole sinks, asked
+//!    again at each step) is gone. Each hinge keeps its slab: the
+//!    length that went down, which pulls the more the longer it hangs,
+//!    down to the base of the upper mantle (660 km), and the floor's
+//!    age. The pull is counted by km of line, not by cell: a trench
+//!    askew through the grid pulls as a straight one. The floor that
+//!    passes the line is swallowed there, and the arc is fed on a line
+//!    behind the hinge. Subduction is one kind with a polarity: the
+//!    side that rides is `Kind::Arc` whatever its crust. **The seam**:
+//!    for trenches the lines command and the grid watches (the kind of
+//!    a cell beside a hinge is the hinge's word); ridges, faults and
+//!    collisions are still read at each step from the plates' motion
+//!    (`forces::look`), and that reading never says "trench" any more.
+//!    When a trench is born and when it dies is still the old rule
+//!    (born where two plates close on a floor that can sink, lost where
+//!    they part): the causes are the next step.
 //! 6. **The break-up only opens.** Plates whose continents touch and have
 //!    not parted move as one while the forces press them together: a
 //!    boundary inside a continent exists only once it opens.
@@ -128,6 +153,7 @@ use crate::{
     quantile, random_unit, scale, sin, step, sub, warp,
 };
 
+mod bounds;
 mod collisions;
 mod crust;
 mod floor;
@@ -143,8 +169,16 @@ mod state;
 mod trenches;
 mod wear;
 
-pub use self::{crust::*, forces::*, pieces::*, record::*, settings::*, state::Scene};
-use self::{heat::*, plates::*, rifts::*, start::*, state::*};
+use self::{bounds::*, heat::*, plates::*, rifts::*, start::*, state::*};
+pub use self::{
+    bounds::{Birth, SLAB_FULL_KM, TrenchLog, TrenchPoint},
+    crust::*,
+    forces::*,
+    pieces::*,
+    record::*,
+    settings::*,
+    state::Scene,
+};
 
 // The draws' purposes.
 pub(super) const P_UP: u64 = 0x0c50_0101;

@@ -489,6 +489,12 @@ pub struct History {
     /// rift (an index into [`History::rifts`]), and whether it is
     /// abandoned.
     pub rifts_at: Vec<Vec<(V3, u16, bool)>>,
+    /// Per step, the trenches' hinges (version 22): the lines the model
+    /// keeps, with their polarity and their slabs.
+    pub trenches_at: Vec<Vec<TrenchPoint>>,
+    /// Per step, what happened to the trenches: births and deaths, by
+    /// cause.
+    pub trench_log: Vec<TrenchLog>,
     /// The welds, in order.
     pub welds: Vec<Weld>,
     /// The accretions, in order.
@@ -635,7 +641,12 @@ pub(super) fn write(world: &mut World) {
             })
             .collect::<Vec<u32>>(),
     );
-    out_pieces.push(land.pieces(&*group, &floor_born(&*plate, &*rock)));
+    out_pieces.push(land.pieces(&*group));
+    world
+        .out_trenches
+        .push(world.trenches.record(world.s.slab_age_my));
+    world.out_trench_log.push(world.trenches.log);
+    world.trenches.log = TrenchLog::default();
     out_rifts.push(
         troughs
             .iter()
@@ -764,6 +775,8 @@ pub(crate) fn finish(world: World) -> History {
         out_pieces,
         out_turned,
         out_rifts,
+        out_trenches,
+        out_trench_log,
         continental_km2,
         shortened_km2,
         folded_km2,
@@ -825,6 +838,8 @@ pub(crate) fn finish(world: World) -> History {
         made_km2,
         rifts,
         rifts_at: out_rifts,
+        trenches_at: out_trenches,
+        trench_log: out_trench_log,
         welds,
         accretions,
         collisions,

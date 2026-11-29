@@ -31,49 +31,18 @@ pub(super) fn holes_and_gaps(world: &mut World) {
     let now_my = world.step.now_my;
     let moved = &mut world.step.moved;
     let n = world.step.n;
-    let start = &mut world.step.start;
-    let order = &mut world.step.order;
     let old_plate = &mut world.step.old_plate;
     let old_rock = &mut world.step.old_rock;
     let dead = &mut world.step.dead;
     let spare = &mut world.step.spare;
     let pending = &mut world.step.pending;
-    let (weight, floor) = (world.step.weight, world.step.floor);
-    let key = move |p: u8, class: u8| precedence(&weight, &floor, p, class);
-    // A lower plate's floor showing through a hole of the sampling
-    // of the plates riding over it has sunk under them: the cell is
-    // a hole of theirs.
-    let over: Vec<(i64, i64, i64)> = (0..CELLS)
-        .map(|q| {
-            if pending[q] {
-                (i64::MIN, 0, 0)
-            } else {
-                key(plate[q], rock[q].class)
-            }
-        })
-        .collect();
-    let through: Vec<usize> = (0..CELLS)
-        .filter(|&q| {
-            !pending[q]
-                && rock[q].class == OCEAN
-                && sphere.links[q]
-                    .iter()
-                    .filter(|&&(m, _)| {
-                        let m = m as usize;
-                        group[plate[m] as usize] != group[plate[q] as usize] && over[m] > over[q]
-                    })
-                    .count()
-                    >= HOLE_AROUND
-        })
-        .collect();
-    for q in through {
-        for &i in &order[start[q] as usize..start[q + 1] as usize] {
-            dead[i as usize] = true;
-        }
-        spare[q].clear();
-        pending[q] = true;
-        disp[q] = NO_BIT;
-    }
+    let behind = &world.step.behind;
+    let weight = world.step.weight;
+    let key = move |p: u8, class: u8| precedence(&weight, p, class);
+    // (A sinking plate's floor showing through a hole of the sampling of
+    // the plate that rides over it has sunk at its trench's line, when
+    // the floor was drawn: `Trenches::behind`. Its cell is a hole of
+    // the riding plate's, `behind`, and takes that plate's floor.)
     // 6. A cell the floor's sampling left empty inside a plate
     // shows a bit of floor not shown nearby (none is copied).
     let mut used = vec![false; n];
@@ -93,7 +62,10 @@ pub(super) fn holes_and_gaps(world: &mut World) {
             let mut best: Option<(bool, i64, u32)> = None;
             for &m in &ring {
                 for &j in &spare[m] {
-                    if used[j as usize] || dead[j as usize] {
+                    if used[j as usize]
+                        || dead[j as usize]
+                        || behind[q] != NONE && bits[j as usize].plate != behind[q]
+                    {
                         continue;
                     }
                     let d = km_between(bits[j as usize].pos, x);
@@ -152,6 +124,28 @@ pub(super) fn holes_and_gaps(world: &mut World) {
             ocean_rock(q)
         }
     };
+    // Behind a trench's line the riding plate has no gap: it draws the
+    // floor beside it again.
+    let mut drawn_again = Vec::new();
+    for q in 0..CELLS {
+        if !pending[q] || behind[q] == NONE {
+            continue;
+        }
+        let from = sphere.links[q]
+            .iter()
+            .filter(|&&(m, _)| !pending[m as usize])
+            .map(|&(m, km)| (plate[m as usize] != behind[q], km, m as usize))
+            .min();
+        if let Some((_, _, m)) = from {
+            drawn_again.push((q, behind[q], again(q, m, &*rock, &*pending)));
+        }
+    }
+    for (q, p, r) in drawn_again {
+        plate[q] = p;
+        rock[q] = r;
+        disp[q] = NO_BIT;
+        pending[q] = false;
+    }
     let mut inner = vec![false; CELLS];
     let mut seen_hole = vec![false; CELLS];
     for q0 in 0..CELLS {

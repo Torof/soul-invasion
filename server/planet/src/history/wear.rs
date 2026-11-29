@@ -375,8 +375,8 @@ pub(super) fn piles_and_silt(world: &mut World) {
     let now_my = world.step.now_my;
     let built = &mut world.step.built;
     let to_shelf = &mut world.step.budget.to_shelf;
-    let (weight, floor) = (world.step.weight, world.step.floor);
-    let key = move |p: u8, class: u8| precedence(&weight, &floor, p, class);
+    let weight = world.step.weight;
+    let key = move |p: u8, class: u8| precedence(&weight, p, class);
     // Piles spread: what stands above a continent's thickness flows
     // toward any thinner crust that touches it, of its piece or of
     // another lying against it (version 18; in its own piece only until

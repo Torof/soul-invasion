@@ -613,7 +613,6 @@ impl Planet {
             Kind::Transform,
             Kind::Trench,
             Kind::Arc,
-            Kind::IslandArc,
             Kind::Collision,
         ];
         kinds

@@ -287,7 +287,8 @@ pub(crate) fn begin<'a>(
     // The trenches at the start (version 14): a supercontinent was
     // gathered by the oceans that closed between its parts, and the ocean
     // left around it has gone on sinking under its rim ever since. Where
-    // the floor of another plate meets the supercontinent a slab hangs.
+    // the floor of another plate meets the supercontinent a slab hangs
+    // (`Trenches::rim`), and the mantle is cold around it.
     let hung: Vec<bool> = (0..CELLS)
         .map(|c| {
             rock[c].class == OCEAN
@@ -434,14 +435,17 @@ pub(crate) fn begin<'a>(
         &held(&parted, &[[false; MAXP]; MAXP]),
     );
     // The slabs that hang at the start pull from the start.
+    // (Only the rim's: what this first reading would bear is left to
+    // the first step, which reads the plates as the slabs turn them.)
+    let trenches = Trenches::rim(sphere, &plate, &rock, total_my as u16);
     let seen = look(
         sphere,
         &plate,
-        &first.group,
+        (&first.group, &std::array::from_fn(|p| p as u8)),
         &mut rock.clone(),
         &first.omega,
         &vec![Margin::Inland as u8; CELLS],
-        (&hung, &vec![NONE; CELLS], &vec![0; CELLS]),
+        (&mut trenches.clone(), false),
         (total_my as u16, s.slab_age_my, s.step_my),
     );
     let first = drive(
@@ -502,9 +506,7 @@ pub(crate) fn begin<'a>(
         grain,
         deep,
         heat,
-        hung,
-        slab_of: seen.slab_of.clone(),
-        slab_left: seen.slab_left.clone(),
+        trenches,
         hotspots: hotspots.to_vec(),
         plumes,
         spent,
@@ -564,6 +566,8 @@ pub(crate) fn begin<'a>(
         out_pieces,
         out_turned,
         out_rifts,
+        out_trenches: Vec::with_capacity(s.steps + 1),
+        out_trench_log: Vec::with_capacity(s.steps + 1),
         continental_km2,
         shortened_km2,
         folded_km2,

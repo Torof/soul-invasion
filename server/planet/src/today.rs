@@ -223,10 +223,13 @@ pub enum Kind {
     Transform,
     /// This side sinks under the other: a trench.
     Trench,
-    /// This continental side rides over a sinking ocean: a volcanic range.
+    /// This side rides over a sinking floor, whatever its crust: the
+    /// trench's other side (version 22: one kind of subduction, with a
+    /// polarity; the arc is the riding plate's relief, a volcanic range
+    /// on a continent, islands on an ocean's floor, not a kind of
+    /// boundary. Until then a riding ocean floor was a kind of its own,
+    /// and the same trench changed kind wherever an island stood).
     Arc,
-    /// This oceanic side rides over a sinking ocean: an island arc.
-    IslandArc,
     /// Two continents meet: a wide high range.
     Collision,
 }
@@ -240,7 +243,6 @@ impl Kind {
             3 => Self::Transform,
             4 => Self::Trench,
             5 => Self::Arc,
-            6 => Self::IslandArc,
             7 => Self::Collision,
             _ => return None,
         })
@@ -251,28 +253,16 @@ impl Kind {
 pub(crate) const LEAST_MOTION_MM: i64 = 8;
 
 /// What a convergent or divergent motion makes, given each side's crust:
-/// the reading of one step's motion alone. The history adds what a
-/// motion does not tell (`history::forces::look`): a trench holds where
-/// its slab hangs, on both its sides.
-pub fn classify(
-    closing: i64,
-    slide: i64,
-    mine_cont: bool,
-    theirs_cont: bool,
-    mine_up: bool,
-) -> Kind {
+/// the reading of one step's motion alone. A motion does not tell which
+/// of two ocean floors sinks (a trench does, and remembers it:
+/// `history::bounds`): two floors that close read as a trench from
+/// either side. The history reads no trench from the motion.
+pub fn classify(closing: i64, slide: i64, mine_cont: bool, theirs_cont: bool) -> Kind {
     if closing >= LEAST_MOTION_MM && 2 * closing >= slide {
         match (mine_cont, theirs_cont) {
             (true, true) => Kind::Collision,
             (true, false) => Kind::Arc,
-            (false, true) => Kind::Trench,
-            (false, false) => {
-                if mine_up {
-                    Kind::IslandArc
-                } else {
-                    Kind::Trench
-                }
-            }
+            (false, _) => Kind::Trench,
         }
     } else if closing <= -LEAST_MOTION_MM && -2 * closing >= slide {
         if mine_cont { Kind::Rift } else { Kind::Ridge }

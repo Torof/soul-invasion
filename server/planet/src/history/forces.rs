@@ -915,38 +915,9 @@ pub(crate) fn facing(sphere: &Sphere, plate: &[u8], one: impl Fn(u8, u8) -> bool
     }
 }
 
-/// How many cells each cell lies from the nearest slab of plate `mine`
-/// that hung when the slabs were last seen (255: none, or farther).
-fn cells_from_slab(sphere: &Sphere, hung: &[bool], slab_of: &[u8], mine: u8) -> Vec<u8> {
-    let mut far = vec![u8::MAX; CELLS];
-    let mut reached: Vec<u32> = (0..CELLS)
-        .filter(|&q| hung[q] && slab_of[q] == mine)
-        .map(|q| q as u32)
-        .collect();
-    for &q in &reached {
-        far[q as usize] = 0;
-    }
-    let mut k = 0;
-    while k < reached.len() {
-        let q = reached[k] as usize;
-        k += 1;
-        if far[q] == u8::MAX - 1 {
-            continue;
-        }
-        for &(n, _) in &sphere.links[q] {
-            if far[n as usize] == u8::MAX {
-                far[n as usize] = far[q] + 1;
-                reached.push(n);
-            }
-        }
-    }
-    far
-}
-
-/// What the plates do at a step, read from their relative motion: each
-/// cell's boundary kind and margin, the slabs, the ridges and the
-/// collisions' fronts (whose forces drive the next step). Marks the
-/// margins the crust takes.
+/// What the plates do at a step: each cell's boundary kind and margin,
+/// the slabs, the ridges and the collisions' fronts (whose forces drive
+/// the next step). Marks the margins the crust takes.
 pub(super) struct Look {
     pub(super) kind: Vec<u8>,
     pub(super) margin: Vec<u8>,
@@ -954,18 +925,28 @@ pub(super) struct Look {
     pub(super) suction: Vec<Spot>,
     pub(super) ridge: Vec<Spot>,
     pub(super) front: Vec<Front>,
-    /// The cells of floor that sink now: a slab hangs under each.
-    pub(super) hung: Vec<bool>,
-    /// Whose slab hangs under each of them, and how hard it pulls, ‰.
-    pub(super) slab_of: Vec<u8>,
-    pub(super) slab_left: Vec<i16>,
 }
 
-/// `hung`: the cells under which a slab hung at the step before (version
-/// 14). A trench is a state, not only a motion: where a slab hangs, or
-/// hung a cell away (the trench moved, or the tear runs on along the
-/// boundary), the floor goes on sinking and its slab pulls by its weight
-/// however slowly the plates close; the slab is lost where they part.
+/// What the motion of two plates makes of an edge that is no trench:
+/// the reading of one step's motion alone, as until version 21, for the
+/// boundaries that are not objects yet (`bounds`). Two edges that close
+/// with no trench between them are a collision's front if both carry a
+/// continent; else nothing sinks there, and they read as a fault.
+fn read_motion(closing: i64, slide: i64, mine_cont: bool, theirs_cont: bool) -> Kind {
+    match classify(closing, slide, mine_cont, theirs_cont) {
+        Kind::Trench | Kind::Arc => Kind::Transform,
+        k => k,
+    }
+}
+
+/// **The trenches are read on their hinges** (version 22,
+/// `bounds::trench`): which side sinks, how hard its slab pulls. A
+/// trench is a state, not only a motion (version 14): where a slab
+/// hangs it pulls by its weight however slowly the plates close, and is
+/// lost where they part. The edge cells beside a hinge are the trench's
+/// two sides, [`Kind::Trench`] where the floor sinks and [`Kind::Arc`]
+/// where a plate rides over it, however askew the plates close there
+/// (version 21) and whatever crust rides.
 ///
 /// **A slab does not let go when the continents meet** (version 18;
 /// until then the pull ended with the last cell of floor, so nothing
@@ -978,32 +959,47 @@ pub(super) struct Look {
 /// buoyancy of the crust dragged under since the continents met; when
 /// nothing is left the slab has broken off (Davies and von Blanckenburg
 /// 1995), and only the other forces on the two plates press them on,
-/// against their pile.
+/// against their pile. The hinge carries that crust (`Hinge::light_km2`);
+/// the edge itself reads as a collision's front.
+///
+/// **Every other boundary is read from the motion**, as before: ridges,
+/// faults, collisions' fronts (`read_motion`).
+///
+/// `grow`: the plates have turned since the trenches were last read
+/// (their slabs are longer by what went down).
 pub(super) fn look(
     sphere: &Sphere,
     plate: &[u8],
-    group: &[u8; MAXP],
+    (group, alias): (&[u8; MAXP], &[u8; MAXP]),
     rock: &mut [Rock],
     omega: &[V3],
     event: &[u8],
-    (hung, slab_of, slab_left): (&[bool], &[u8], &[i16]),
+    (trenches, grow): (&mut Trenches, bool),
     (now_my, full_my, step_my): (u16, i64, i64),
 ) -> Look {
-    let mut hangs = vec![false; CELLS];
-    let mut hangs_of = vec![NONE; CELLS];
-    let mut left = vec![0_i16; CELLS];
-    let floor = floor_born(plate, rock);
     let mut kind = vec![0_u8; CELLS];
     let mut margin = vec![Margin::Inland as u8; CELLS];
-    let mut slab = Vec::new();
-    let mut suction = Vec::new();
     let mut ridge = Vec::new();
     let mut front = Vec::new();
     let mut active = vec![false; CELLS];
     let mut arcs = vec![false; CELLS];
     let mut ocean_beside = vec![false; CELLS];
     let edge = facing(sphere, plate, |a, b| group[a as usize] == group[b as usize]);
-    let mut slab_far: Vec<Option<Vec<u8>>> = vec![None; MAXP];
+    let (role, slab, suction) = trenches.read(
+        &View {
+            sphere,
+            plate,
+            group,
+            rock: &*rock,
+            omega,
+            edge: &edge,
+            alias,
+            now_my,
+            full_my,
+            step_my,
+        },
+        grow,
+    );
     for c in 0..CELLS {
         let mine = plate[c];
         let x = sphere.centre[c];
@@ -1027,71 +1023,15 @@ pub(super) fn look(
             let closing = dot(rel, normal);
             let slide = norm(sub(rel, scale(normal, closing)));
             let theirs_cont = 2 * cont >= count;
-            let mine_up = (floor[mine as usize], mine) < (floor[other as usize], other);
-            let k = classify(
-                closing / 1000,
-                slide / 1000,
-                mine_cont,
-                theirs_cont,
-                mine_up,
-            );
+            let k = match role[c] {
+                SINKS if !(mine_cont && theirs_cont) => Kind::Trench,
+                RIDES if !(mine_cont && theirs_cont) => Kind::Arc,
+                _ => read_motion(closing / 1000, slide / 1000, mine_cont, theirs_cont),
+            };
             kind[c] = k as u8 + 1;
-            arc = k == Kind::Arc;
+            arc = k == Kind::Arc && mine_cont;
             if k == Kind::Collision {
                 front.push((c, mine, other, normal, closing));
-            }
-            let begins = closing >= FORCE_LEAST_UM && 2 * closing >= slide;
-            // The trench is the riding plate's edge and moved with it
-            // since the slabs were last seen: this plate's slab is
-            // looked for as far as that edge has gone (version 21;
-            // until then a cell away only, and a trench that moved
-            // faster lost its slab, to be a fault until a slab began
-            // again).
-            let gone = norm(cross(omega[other as usize], x)) * step_my / 1000 / CELL_KM + 1;
-            let may_sink = !mine_cont && (theirs_cont || !mine_up);
-            let goes_on = may_sink
-                && closing > -FORCE_LEAST_UM
-                && (hung[c]
-                    || sphere.links[c].iter().any(|&(n, _)| hung[n as usize])
-                    || i64::from(
-                        slab_far[mine as usize]
-                            .get_or_insert_with(|| cells_from_slab(sphere, hung, slab_of, mine))[c],
-                    ) <= gone);
-            if may_sink && (begins || goes_on) {
-                hangs[c] = true;
-                if k == Kind::Transform {
-                    // A trench the plates hardly close on is a trench.
-                    kind[c] = Kind::Trench as u8 + 1;
-                }
-                // An old slab is heavy: it pulls its plate, and draws the
-                // plate riding over it toward the trench.
-                let age = i64::from(rock[c].born_my.saturating_sub(now_my));
-                let weight = slab_weight(age, full_my);
-                hangs_of[c] = mine;
-                left[c] = weight as i16;
-                if weight > 0 {
-                    slab.push((c, mine, normal, weight));
-                    suction.push((c, other, normal.map(|v| -v), weight));
-                }
-            }
-            if mine_cont && theirs_cont && closing > -FORCE_LEAST_UM {
-                // The slab of this plate that hung here, or a cell
-                // away, still hangs from this continent's edge: less the
-                // crust it drags under in this step.
-                let had = std::iter::once(c)
-                    .chain(sphere.links[c].iter().map(|&(n, _)| n as usize))
-                    .filter(|&n| hung[n] && slab_of[n] == mine)
-                    .map(|n| i64::from(slab_left[n]))
-                    .max();
-                let under = closing.max(0) * step_my / 1000 * i64::from(rock[c].thick) / 10;
-                let weight = had.map_or(0, |w| w - 1000 * under / CRUST_FLOATS_KM2);
-                if weight > 0 {
-                    hangs[c] = true;
-                    hangs_of[c] = mine;
-                    left[c] = weight as i16;
-                    slab.push((c, mine, normal, weight));
-                    suction.push((c, other, normal.map(|v| -v), weight));
-                }
             }
             if !mine_cont && closing <= -FORCE_LEAST_UM && -2 * closing >= slide {
                 ridge.push((c, mine, normal.map(|v| -v), 1000));
@@ -1099,28 +1039,6 @@ pub(super) fn look(
         }
         arcs[c] = arc;
         ocean_beside[c] = ocean_near;
-    }
-    // The riding side of a trench (version 21): where the floor of the
-    // plate across sinks under a cell's edge, that edge rides over a
-    // slab, however askew the plates close there. A trench is a state
-    // on both of its sides.
-    for c in 0..CELLS {
-        let other = edge.other[c];
-        if other == NONE || kind[c] != Kind::Transform as u8 + 1 {
-            continue;
-        }
-        let over = sphere.links[c].iter().any(|&(n, _)| {
-            let n = n as usize;
-            plate[n] == other && hangs[n] && rock[n].class == OCEAN && edge.other[n] == plate[c]
-        });
-        if over {
-            if rock[c].class == OCEAN {
-                kind[c] = Kind::IslandArc as u8 + 1;
-            } else {
-                kind[c] = Kind::Arc as u8 + 1;
-                arcs[c] = true;
-            }
-        }
     }
     for c in 0..CELLS {
         if rock[c].class == OCEAN {
@@ -1150,9 +1068,6 @@ pub(super) fn look(
         suction,
         ridge,
         front,
-        hung: hangs,
-        slab_of: hangs_of,
-        slab_left: left,
     }
 }
 
@@ -1197,16 +1112,13 @@ pub(super) fn look_at(world: &mut World) {
     *seen = look(
         sphere,
         &*plate,
-        &*group,
+        (&*group, &world.alias),
         &mut *rock,
         &*omega,
         &*event,
-        (&world.hung, &world.slab_of, &world.slab_left),
+        (&mut world.trenches, world.step.t > 0),
         (now_my, s.slab_age_my, s.step_my),
     );
-    world.hung.clone_from(&seen.hung);
-    world.slab_of.clone_from(&seen.slab_of);
-    world.slab_left.clone_from(&seen.slab_left);
     // Each cell of crust's margin: what the view saw where it draws
     // it; a cell the view does not draw has its piece's margin there.
     *margin_of = vec![u8::MAX; land.cells.len()];

@@ -147,8 +147,8 @@ pub(super) fn hotspots_mark(world: &mut World) {
     let marks = &mut world.marks;
     let now_my = world.step.now_my;
     let moved = &mut world.step.moved;
-    let (weight, floor) = (world.step.weight, world.step.floor);
-    let key = move |p: u8, class: u8| precedence(&weight, &floor, p, class);
+    let weight = world.step.weight;
+    let key = move |p: u8, class: u8| precedence(&weight, p, class);
     // 10. The hotspots mark the crust passing over them, a mark a
     // million years, carried with it from then on.
     for (k, &hp) in hotspots.iter().enumerate() {

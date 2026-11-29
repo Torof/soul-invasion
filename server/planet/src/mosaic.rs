@@ -69,7 +69,7 @@ impl Mosaic {
                 across(sphere, &old, &core, &all, c).map(|(other, normal, _)| {
                     let (closing, slide) =
                         old.motion(core[c] as usize, other, sphere.centre[c], normal);
-                    let kind = match classify(closing, slide, true, true, false) {
+                    let kind = match classify(closing, slide, true, true) {
                         Kind::Collision => OldKind::Suture,
                         Kind::Rift => OldKind::FailedRift,
                         _ => OldKind::OldFault,

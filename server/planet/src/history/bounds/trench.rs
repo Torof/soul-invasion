@@ -1,0 +1,1218 @@
+//! The trench: a line that remembers (version 22).
+//!
+//! Until version 21 a trench was read again at each step: which of two
+//! floors sank was decided anew from the mean age of each plate's whole
+//! floor (it turned over some 25 times a planet, mostly within 10 My),
+//! and a slab pulled with all its weight from its first step, once for
+//! each cell of the grid its edge crossed.
+//!
+//! A trench is now a set of **hinges**: points of the line where a plate
+//! bends and goes down, each standing for a length of that line. A hinge
+//! carries:
+//!
+//! - **its place and its way** (`pos`, `normal`: toward the plate that
+//!   sinks), in the frame of the plate that rides over it: it turns with
+//!   that plate, exactly, as a continent's piece does, and nothing draws
+//!   it again;
+//! - **its polarity**: which side sinks. Decided once, where it is born,
+//!   by the floor there (ocean floor under a continent or an arc; of two
+//!   floors the older one at that place), and carried: it is its way;
+//! - **its slab**: the length that hangs, km, which grows by what goes
+//!   down at each step up to the base of the upper mantle
+//!   ([`SLAB_FULL_KM`]), the age of the floor that went down (its
+//!   weight), and the light crust dragged down with it since two
+//!   continents met there (which floats against it).
+//!
+//! **The hinges command, the grid watches.** The floor of the sinking
+//! plate dies at the line: where it lies over the riding plate's floor,
+//! and where it shows past the line through a hole of the riding
+//! plate's sampling (`Trenches::behind`). The pull is read on the
+//! hinges, by km of line and by the slab's length (`Trenches::read`):
+//! a line askew through the grid, which crosses more cells than a
+//! straight one, pulls no harder. The floor swallowed feeds the arc on
+//! a line behind the hinge ([`ARC_BEHIND_KM`]). The grid's kinds are a
+//! view of the hinges: the side that sinks ([`SINKS`], `Kind::Trench`)
+//! and the side that rides ([`RIDES`], `Kind::Arc`, whatever its
+//! crust: one kind of subduction, with a polarity).
+//!
+//! **What is not a cause yet** (kept as it was, counted in
+//! [`TrenchLog`]): a hinge is born wherever an edge closes on a floor
+//! that can sink, with no resistance; it dies where its plates part; it
+//! is set again on its edge when the plates' bookkeeping has moved that
+//! edge under it.
+
+use super::*;
+
+/// The base of the upper mantle, km: a slab pulls by the length of it
+/// that hangs, up to this (below, the mantle carries it).
+pub const SLAB_FULL_KM: i64 = 660;
+/// The arc's line behind the hinge, km: where a slab dipping 45° is
+/// deep enough to melt the mantle above it.
+pub(in crate::history) const ARC_BEHIND_KM: i64 = 150;
+/// The slab a trench born of a margin that gave way begins with, km:
+/// the convergence it took to force it (`trenches::PRESSED_MOST`'s 100
+/// to 150 km, Gurnis, Hall and Lavier 2004).
+pub(in crate::history) const FORCED_KM: i64 = 125;
+/// A hinge decides for the cells before and behind its stretch of line,
+/// no farther along the line than this, km (the hinge found for a cell
+/// is the nearest by the grid's steps, which may be the next one along).
+const ALONG_KM: i64 = 2 * CELL_KM;
+/// A hinge looks for its edge no farther than this many cells.
+const SEEK_MOST: i64 = 12;
+
+/// The grid's view of a hinge: the edge cell sinks, or rides.
+pub(in crate::history) const SINKS: u8 = 1;
+pub(in crate::history) const RIDES: u8 = 2;
+
+/// Why a trench was born.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Birth {
+    /// The old ocean around the supercontinent, sinking under its rim
+    /// when the history begins.
+    Rim,
+    /// Two plates closed on an edge (no cause yet: the rule of version
+    /// 14, to be replaced by a front that gives way).
+    Closing,
+    /// A passive margin gave way under the plates' push (version 17).
+    Margin,
+}
+
+/// A point of a trench's line.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::history) struct Hinge {
+    /// Its trench.
+    pub(in crate::history) trench: u32,
+    /// The plate that rides, and the plate that sinks.
+    pub(in crate::history) over: u8,
+    pub(in crate::history) under: u8,
+    pub(in crate::history) pos: V3,
+    /// Along the surface, toward the plate that sinks.
+    pub(in crate::history) normal: V3,
+    /// The length of line it stands for, m.
+    pub(in crate::history) m: i64,
+    /// The length of slab that hangs, km.
+    pub(in crate::history) slab_km: i64,
+    /// The mean age of the floor that hangs, millions of years.
+    pub(in crate::history) age_my: i64,
+    /// The section of light crust dragged down, km² (for each km of
+    /// line): it floats against the slab (`forces::CRUST_FLOATS_KM2`).
+    pub(in crate::history) light_km2: i64,
+    /// The floor swallowed here and not yet given to the arc, km².
+    pub(in crate::history) fed_km2: i64,
+}
+
+impl Hinge {
+    /// How far a point lies from the hinge, km: along its line, and
+    /// across it (positive on the side that sinks).
+    pub(in crate::history) fn offsets(&self, y: V3) -> (i64, i64) {
+        let d = sub(y, self.pos);
+        let along = cross(self.pos, self.normal);
+        (
+            dot(d, along) * RADIUS_KM / ONE,
+            dot(d, self.normal) * RADIUS_KM / ONE,
+        )
+    }
+
+    /// How hard its slab pulls, ‰ of a whole slab of full age, for a
+    /// cell's length of line: the floor's weight by its age, by the
+    /// length that hangs, less the light crust it drags.
+    pub(in crate::history) fn pull(&self, full_my: i64) -> i64 {
+        let whole =
+            slab_weight(self.age_my, full_my) * self.slab_km.min(SLAB_FULL_KM) / SLAB_FULL_KM;
+        (whole - 1000 * self.light_km2 / CRUST_FLOATS_KM2).max(0) * self.m / (CELL_KM * 1000)
+    }
+
+    /// `km` more of a floor of this age went down: the slab is longer,
+    /// up to the base of the upper mantle (what went deeper is carried).
+    pub(in crate::history) fn sink(&mut self, km: i64, age: i64) {
+        let new = km.clamp(0, SLAB_FULL_KM);
+        let old = self.slab_km.min(SLAB_FULL_KM - new);
+        if old + new > 0 {
+            self.age_my = (self.age_my * old + age * new) / (old + new);
+        }
+        self.slab_km = old + new;
+    }
+}
+
+/// What a trench is, beyond its hinges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::history) struct Trench {
+    pub(in crate::history) born_my: u16,
+    pub(in crate::history) birth: Birth,
+}
+
+/// A hinge as the history keeps it at a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrenchPoint {
+    /// Its trench's number.
+    pub trench: u32,
+    /// Why that trench was born.
+    pub birth: Birth,
+    /// When it was born, millions of years before today.
+    pub born_my: u16,
+    /// The plate that rides (the model's plate, not its group).
+    pub over: u8,
+    /// The plate that sinks.
+    pub under: u8,
+    /// Where it stands.
+    pub at: V3,
+    /// Along the surface, toward the plate that sinks.
+    pub normal: V3,
+    /// The length of line it stands for, km.
+    pub km: u16,
+    /// The length of slab that hangs under it, km.
+    pub slab_km: u16,
+    /// Its pull, ‰ of a whole slab of full age on a cell's length.
+    pub pull: u16,
+}
+
+/// What happened to the trenches at a step: births and deaths, each by
+/// its cause or by the rule that still stands in for one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TrenchLog {
+    /// Trenches born where two plates closed (no cause yet).
+    pub born_closing: u32,
+    /// Trenches born of a margin that gave way.
+    pub born_margin: u32,
+    /// Hinges added at the end of a trench that ran on along its edge.
+    pub ran_on: u32,
+    /// Hinges set again on an edge the plates' bookkeeping had moved.
+    pub jumped: u32,
+    /// Hinges lost: their plates parted.
+    pub parted: u32,
+    /// Hinges lost: no edge of their plates near them any more (the two
+    /// are one plate, or another plate took the place).
+    pub lost: u32,
+    /// Hinges lost: crust that cannot sink stands on the side that sank,
+    /// before ocean floor.
+    pub jammed: u32,
+    /// Hinges lost: the light crust dragged down broke the slab off.
+    pub broke: u32,
+    /// Hinges lost: two stood for the same stretch of line.
+    pub doubled: u32,
+}
+
+/// For each cell, the hinge that decides there: the nearest of a pair
+/// of plates, and the nearest of each plate that sinks.
+#[derive(Default)]
+pub(in crate::history) struct Reach {
+    pair: Vec<((u8, u8), Vec<u32>)>,
+    under: Vec<(u8, Vec<u32>)>,
+    any: Vec<u32>,
+}
+
+impl Reach {
+    /// The hinge between these two plates that decides at cell `q`.
+    pub(in crate::history) fn of_pair(&self, a: u8, b: u8, q: usize) -> Option<usize> {
+        let key = (a.min(b), a.max(b));
+        let field = &self.pair.iter().find(|f| f.0 == key)?.1;
+        (field[q] != u32::MAX).then(|| field[q] as usize)
+    }
+
+    /// The nearest hinge of all, if one decides at cell `q`.
+    pub(in crate::history) fn of_any(&self, q: usize) -> Option<usize> {
+        self.any
+            .get(q)
+            .filter(|&&k| k != u32::MAX)
+            .map(|&k| k as usize)
+    }
+
+    /// The hinge under which plate `p` sinks that decides at cell `q`.
+    pub(in crate::history) fn of_under(&self, p: u8, q: usize) -> Option<usize> {
+        let field = &self.under.iter().find(|f| f.0 == p)?.1;
+        (field[q] != u32::MAX).then(|| field[q] as usize)
+    }
+}
+
+/// What a step's reading of the trenches needs of the world.
+pub(in crate::history) struct View<'a> {
+    pub(in crate::history) sphere: &'a Sphere,
+    pub(in crate::history) plate: &'a [u8],
+    pub(in crate::history) group: &'a [u8; MAXP],
+    pub(in crate::history) rock: &'a [Rock],
+    pub(in crate::history) omega: &'a [V3],
+    pub(in crate::history) edge: &'a Facing,
+    pub(in crate::history) alias: &'a [u8; MAXP],
+    pub(in crate::history) now_my: u16,
+    pub(in crate::history) full_my: i64,
+    pub(in crate::history) step_my: i64,
+}
+
+/// A side of the grid between two plates where a hinge may be born.
+struct Side {
+    /// The cell this side, the cell across.
+    c: usize,
+    n: usize,
+    at: V3,
+    /// The edge's normal there, from `c` toward `n`.
+    normal: V3,
+    m: i64,
+    /// Whether `c`'s plate must sink (`Some(true)`), must ride, or
+    /// either may (two ocean floors).
+    sinks: Option<bool>,
+}
+
+/// The trenches of a planet.
+#[derive(Default, Clone)]
+pub(in crate::history) struct Trenches {
+    pub(in crate::history) hinges: Vec<Hinge>,
+    pub(in crate::history) known: Vec<Trench>,
+    /// Floor that sank where no trench stood yet, at this step: where,
+    /// under which plate, of which plate, km².
+    pub(in crate::history) unfed: Vec<(V3, u8, u8, i64)>,
+    /// What the step's reading saw.
+    pub(in crate::history) log: TrenchLog,
+}
+
+/// The cells that share a side with cell `c` (four of its up to eight
+/// neighbours; the others touch it by a corner): on its face of the
+/// cube those of its row and of its column, and across an edge of the
+/// cube the nearest ones of the other faces. (Not "the nearest four":
+/// the cells have the same area, not the same shape, and near a corner
+/// of the cube a cell's diagonal neighbour is nearer than its side
+/// neighbour.)
+pub(in crate::history) fn sides(sphere: &Sphere, c: usize) -> impl Iterator<Item = usize> + '_ {
+    const FACE: usize = crate::sphere::FACE;
+    let place = |x: usize| (x / (FACE * FACE), x % FACE, x / FACE % FACE);
+    let (f, i, j) = place(c);
+    let inside = move |x: usize| {
+        let (g, a, b) = place(x);
+        (g == f).then(|| a.abs_diff(i) + b.abs_diff(j))
+    };
+    let on_face = sphere.links[c]
+        .iter()
+        .filter(|l| inside(l.0 as usize) == Some(1))
+        .count();
+    let mut across: Vec<(u32, u32)> = sphere.links[c]
+        .iter()
+        .filter(|l| inside(l.0 as usize).is_none())
+        .map(|l| (l.1, l.0))
+        .collect();
+    across.sort_unstable();
+    across.truncate(4_usize.saturating_sub(on_face));
+    sphere.links[c]
+        .iter()
+        .map(|l| l.0 as usize)
+        .filter(move |&x| inside(x) == Some(1) || across.iter().any(|a| a.1 as usize == x))
+}
+
+/// The cell at `km` from a point along a way.
+fn cell_at(sphere: &Sphere, x: V3, way: V3, km: i64) -> usize {
+    sphere.cell_of(step(x, way, km))
+}
+
+/// The side between cell `c` and its neighbour `n` of another plate, as
+/// a piece of the edge between the two plates: its middle, the edge's
+/// normal there from `c` toward `n` (read along the edge,
+/// `forces::facing`), and the length of edge it stands for, m. A side
+/// askew to the edge stands for less than its own length: the sum over
+/// the sides of an edge is the edge's length, however the grid cuts it.
+fn side_line(sphere: &Sphere, plate: &[u8], edge: &Facing, c: usize, n: usize) -> (V3, V3, i64) {
+    let at = normalize(add(sphere.centre[c], sphere.centre[n]));
+    let across = normalize(tangent(at, sub(sphere.centre[n], sphere.centre[c])));
+    let mut read = if edge.other[c] == plate[n] {
+        edge.normal[c]
+    } else {
+        across
+    };
+    if edge.other[n] == plate[c] {
+        read = sub(read, edge.normal[n]);
+    }
+    let mut normal = normalize(tangent(at, read));
+    if dot(normal, across) <= 0 {
+        normal = across;
+    }
+    // The side itself runs as the grid's other lines do there: from
+    // one to the other of the two cells that touch `c` by its other
+    // sides (not `n`, nor the one opposite), half of that. What it
+    // stands for is its length along the edge.
+    let mut others: Vec<(i64, usize)> = sides(sphere, c)
+        .filter(|&x| x != n)
+        .map(|x| (km_between(sphere.centre[x], sphere.centre[n]), x))
+        .collect();
+    others.sort_unstable();
+    let side = match others[..] {
+        [(_, p), (_, q), _] => sub(sphere.centre[p], sphere.centre[q]),
+        _ => [0; 3],
+    };
+    let along = cross(at, normal);
+    (
+        at,
+        normal,
+        dot(side, along).abs() * RADIUS_KM / (2 * ONE / 1000),
+    )
+}
+
+impl Trenches {
+    /// A new trench.
+    fn begin(&mut self, born_my: u16, birth: Birth) -> u32 {
+        self.known.push(Trench { born_my, birth });
+        (self.known.len() - 1) as u32
+    }
+
+    /// The hinges in each cell.
+    fn seats(&self, sphere: &Sphere) -> Vec<Vec<u32>> {
+        let mut at = vec![Vec::new(); CELLS];
+        for (k, h) in self.hinges.iter().enumerate() {
+            at[sphere.cell_of(h.pos)].push(k as u32);
+        }
+        at
+    }
+
+    /// The hinges in a cell, around it and around those.
+    fn around<'a>(
+        sphere: &'a Sphere,
+        seats: &'a [Vec<u32>],
+        q: usize,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let mut cells = vec![q];
+        for &(m, _) in &sphere.links[q] {
+            cells.push(m as usize);
+            cells.extend(sphere.links[m as usize].iter().map(|l| l.0 as usize));
+        }
+        cells.sort_unstable();
+        cells.dedup();
+        cells
+            .into_iter()
+            .flat_map(move |m| seats[m].iter().map(|&k| k as usize))
+    }
+
+    /// The trenches at the start: the old ocean sinks under the
+    /// supercontinent's rim, and has for long (a whole slab hangs).
+    pub(in crate::history) fn rim(
+        sphere: &Sphere,
+        plate: &[u8],
+        rock: &[Rock],
+        now_my: u16,
+    ) -> Self {
+        let mut out = Self::default();
+        let edge = facing(sphere, plate, |_, _| false);
+        let mut of_pair: Vec<((u8, u8), u32)> = Vec::new();
+        for c in 0..CELLS {
+            if rock[c].class != OCEAN {
+                continue;
+            }
+            for n in sides(sphere, c) {
+                if rock[n].class != CONTINENT || plate[n] == plate[c] {
+                    continue;
+                }
+                let (at, normal, m) = side_line(sphere, plate, &edge, c, n);
+                let key = (plate[n], plate[c]);
+                let trench = if let Some(f) = of_pair.iter().find(|f| f.0 == key) {
+                    f.1
+                } else {
+                    let id = out.begin(now_my, Birth::Rim);
+                    of_pair.push((key, id));
+                    id
+                };
+                out.hinges.push(Hinge {
+                    trench,
+                    over: plate[n],
+                    under: plate[c],
+                    pos: at,
+                    normal: normal.map(|v| -v),
+                    m,
+                    slab_km: SLAB_FULL_KM,
+                    age_my: i64::from(rock[c].born_my.saturating_sub(now_my)),
+                    light_km2: 0,
+                    fed_km2: 0,
+                });
+            }
+        }
+        out
+    }
+
+    /// A margin gave way (`trenches::margins_give_way`): the floor
+    /// `torn`, now a plate of its own, begins to sink under the shore it
+    /// was part of.
+    pub(in crate::history) fn give_way(
+        &mut self,
+        sphere: &Sphere,
+        plate: &[u8],
+        rock: &[Rock],
+        torn: &[usize],
+        now_my: u16,
+    ) {
+        let edge = facing(sphere, plate, |_, _| false);
+        let trench = self.begin(now_my, Birth::Margin);
+        self.log.born_margin += 1;
+        for &c in torn {
+            for n in sides(sphere, c) {
+                if rock[n].class == OCEAN || plate[n] == plate[c] {
+                    continue;
+                }
+                let (at, normal, m) = side_line(sphere, plate, &edge, c, n);
+                self.hinges.push(Hinge {
+                    trench,
+                    over: plate[n],
+                    under: plate[c],
+                    pos: at,
+                    normal: normal.map(|v| -v),
+                    m,
+                    slab_km: FORCED_KM,
+                    age_my: i64::from(rock[c].born_my.saturating_sub(now_my)),
+                    light_km2: 0,
+                    fed_km2: 0,
+                });
+            }
+        }
+    }
+
+    /// The plates have turned: each hinge with the plate that rides
+    /// over it, exactly.
+    pub(in crate::history) fn turn(&mut self, turn: &[M3]) {
+        for h in &mut self.hinges {
+            let by = &turn[h.over as usize];
+            h.pos = normalize(apply(by, h.pos));
+            h.normal = normalize(tangent(h.pos, apply(by, h.normal)));
+        }
+    }
+
+    /// A plate's name is gone (`World::free_names`): its hinges pass to
+    /// the plate that took it in, or go with it.
+    pub(in crate::history) fn rename(&mut self, p: u8, heir: Option<u8>) {
+        match heir {
+            Some(heir) => {
+                for h in &mut self.hinges {
+                    if h.over == p {
+                        h.over = heir;
+                    }
+                    if h.under == p {
+                        h.under = heir;
+                    }
+                }
+            }
+            None => self.hinges.retain(|h| h.over != p && h.under != p),
+        }
+    }
+
+    /// Where each hinge decides, for the step that begins: as far as its
+    /// two plates go in a step, and two cells more.
+    pub(in crate::history) fn reach(&self, sphere: &Sphere, omega: &[V3], step_my: i64) -> Reach {
+        // (Key, the hinges' cells, how far they decide.)
+        type Sources<K> = Vec<(K, Vec<(usize, u32)>, i64)>;
+        let mut pair: Sources<(u8, u8)> = Vec::new();
+        let mut under: Sources<u8> = Vec::new();
+        for (k, h) in self.hinges.iter().enumerate() {
+            let far = (norm(cross(omega[h.over as usize], h.pos))
+                + norm(cross(omega[h.under as usize], h.pos)))
+                * step_my
+                / 1000
+                + 2 * CELL_KM;
+            let source = (sphere.cell_of(h.pos), k as u32);
+            let key = (h.over.min(h.under), h.over.max(h.under));
+            let at = pair.iter().position(|f| f.0 == key).unwrap_or_else(|| {
+                pair.push((key, Vec::new(), 0));
+                pair.len() - 1
+            });
+            pair[at].1.push(source);
+            pair[at].2 = pair[at].2.max(far);
+            let at = under
+                .iter()
+                .position(|f| f.0 == h.under)
+                .unwrap_or_else(|| {
+                    under.push((h.under, Vec::new(), 0));
+                    under.len() - 1
+                });
+            under[at].1.push(source);
+            under[at].2 = under[at].2.max(far);
+        }
+        let field =
+            |sources: &[(usize, u32)], far: i64| sphere.spread(sources, |_, _| true, far as u32).1;
+        let all: Vec<(usize, u32)> = pair.iter().flat_map(|f| f.1.iter().copied()).collect();
+        let most = pair.iter().map(|f| f.2).max().unwrap_or(0);
+        Reach {
+            pair: pair.iter().map(|f| (f.0, field(&f.1, f.2))).collect(),
+            under: under.iter().map(|f| (f.0, field(&f.1, f.2))).collect(),
+            any: field(&all, most),
+        }
+    }
+
+    /// The plate an empty cell belongs to by a trench's line (a hole of
+    /// the floor's sampling beside a trench): the plate that rides,
+    /// behind the line as far as it has come; the plate that sinks,
+    /// before it. No floor is born at a trench.
+    pub(in crate::history) fn owner(
+        &self,
+        reach: &Reach,
+        sphere: &Sphere,
+        (q, was): (usize, u8),
+        moved: &[V3],
+        step_my: i64,
+    ) -> Option<u8> {
+        let h = &self.hinges[reach.of_any(q)?];
+        let (along, across) = h.offsets(sphere.centre[q]);
+        let come = norm(cross(moved[h.over as usize], h.pos)) * step_my / 1000 + CELL_KM;
+        if along.abs() > ALONG_KM {
+            None
+        } else if across < 0 {
+            (was == h.over || -across <= come).then_some(h.over)
+        } else {
+            (across <= 3 * CELL_KM / 2).then_some(h.under)
+        }
+    }
+
+    /// The hinge past whose line the floor of plate `p` in cell `q` has
+    /// sunk, if any: the cell lies behind the line (more than half a
+    /// cell, within a cell of the hinge along the line), where the
+    /// riding plate's floor was at the step before or has come since
+    /// (`was`: the cell's plate before the turn; `moved`: the turns).
+    /// A sinking plate's floor does not show through a hole of the
+    /// sampling of the plate that rides over it.
+    pub(in crate::history) fn behind(
+        &self,
+        reach: &Reach,
+        sphere: &Sphere,
+        (q, p, was): (usize, u8, u8),
+        moved: &[V3],
+        step_my: i64,
+    ) -> Option<usize> {
+        let k = reach.of_under(p, q)?;
+        let h = &self.hinges[k];
+        let (along, across) = h.offsets(sphere.centre[q]);
+        let come = norm(cross(moved[h.over as usize], h.pos)) * step_my / 1000 + CELL_KM;
+        (across < 0 && along.abs() <= ALONG_KM && (was == h.over || -across <= come)).then_some(k)
+    }
+
+    /// Which of the plates whose floors lie in cell `q` shows there.
+    /// Between two of them a trench decides (the nearest hinge of the
+    /// two): behind its line the plate that rides, before it the plate
+    /// that sinks (the cell is its side of the line: a bit of the
+    /// riding plate's floor that the grid's sampling puts before the
+    /// line is not drawn there). Where no trench stands yet, `first`
+    /// says which of the two sinks (`first(a, b)`: `a` under `b`).
+    pub(in crate::history) fn rides(
+        &self,
+        reach: &Reach,
+        (q, at): (usize, V3),
+        plates: &[u8],
+        first: impl Fn(u8, u8) -> bool,
+    ) -> u8 {
+        let sinks = |a: u8, b: u8| match reach.of_pair(a, b, q) {
+            Some(k) => {
+                let h = &self.hinges[k];
+                (h.under == a) == (h.offsets(at).1 < 0)
+            }
+            None => first(a, b),
+        };
+        *plates
+            .iter()
+            .max_by_key(|&&a| {
+                (
+                    plates.iter().filter(|&&b| b != a && sinks(b, a)).count(),
+                    std::cmp::Reverse(a),
+                )
+            })
+            .expect("a plate")
+    }
+
+    /// A bit of floor of plate `hidden` lies in cell `q` under the
+    /// floor of plate `shown`. Where it has sunk (it is the plate that
+    /// sinks at the trench that decides there, or no trench stands yet):
+    /// true, and `km2` more for that trench's arc, or kept for the
+    /// trench about to be born. A bit of the riding plate hidden before
+    /// its own trench's line has not sunk.
+    pub(in crate::history) fn swallow(
+        &mut self,
+        reach: &Reach,
+        (q, at): (usize, V3),
+        (shown, hidden): (u8, u8),
+        km2: i64,
+    ) -> bool {
+        match reach.of_pair(shown, hidden, q) {
+            Some(k) if self.hinges[k].under == hidden => self.hinges[k].fed_km2 += km2,
+            Some(_) => return false,
+            None => self.unfed.push((at, shown, hidden, km2)),
+        }
+        true
+    }
+
+    /// The trenches at a step (`forces::look`): each hinge finds its two
+    /// plates on the grid, its slab grows by what went down (`grow`:
+    /// the plates have turned since the last reading), the hinges whose
+    /// cause is gone die, hinges are born on the edges that close with
+    /// none. Gives the grid's view of them (each edge cell: 0,
+    /// [`SINKS`] or [`RIDES`]) and their forces: the slabs' pull on the
+    /// plates that sink and their suction on the plates that ride.
+    pub(in crate::history) fn read(
+        &mut self,
+        w: &View,
+        grow: bool,
+    ) -> (Vec<u8>, Vec<Spot>, Vec<Spot>) {
+        let sphere = w.sphere;
+        self.log = TrenchLog {
+            born_margin: self.log.born_margin,
+            ..TrenchLog::default()
+        };
+        let loose = self.seat(w, grow);
+        self.thin(sphere);
+        self.bear(w, loose);
+        self.feed_new();
+        let mut role = vec![0_u8; CELLS];
+        let mut slab = Vec::new();
+        let mut suction = Vec::new();
+        for h in &self.hinges {
+            let pull = h.pull(w.full_my);
+            if pull > 0 {
+                let down = cell_at(sphere, h.pos, h.normal, CELL_KM / 2);
+                let up = cell_at(sphere, h.pos, h.normal, -CELL_KM / 2);
+                slab.push((down, h.under, h.normal.map(|v| -v), pull));
+                suction.push((up, h.over, h.normal, pull));
+            }
+            let q = sphere.cell_of(h.pos);
+            let mut mark = |c: usize| {
+                if w.edge.other[c] == NONE {
+                    return;
+                }
+                let (along, across) = h.offsets(sphere.centre[c]);
+                if along.abs() > h.m / 2000 + CELL_KM / 2 || across.abs() > 3 * CELL_KM / 2 {
+                    return;
+                }
+                if w.plate[c] == h.under && w.edge.other[c] == h.over {
+                    role[c] = SINKS;
+                } else if w.plate[c] == h.over && w.edge.other[c] == h.under && role[c] == 0 {
+                    role[c] = RIDES;
+                }
+            };
+            mark(q);
+            for &(m, _) in &sphere.links[q] {
+                mark(m as usize);
+                for &(k, _) in &sphere.links[m as usize] {
+                    mark(k as usize);
+                }
+            }
+        }
+        (role, slab, suction)
+    }
+
+    /// Each hinge finds its two plates on the grid, a cell either side
+    /// of its line, and lives or dies.
+    fn seat(&mut self, w: &View, grow: bool) -> Vec<Hinge> {
+        let sphere = w.sphere;
+        let solid =
+            |r: &Rock| r.class == CONTINENT || r.class == TERRANE && r.margins & ACCRETED != 0;
+        let mut kept = Vec::with_capacity(self.hinges.len());
+        let mut loose = Vec::new();
+        for mut h in std::mem::take(&mut self.hinges) {
+            h.over = alias_of(w.alias, h.over);
+            h.under = alias_of(w.alias, h.under);
+            let x = h.pos;
+            // Its edge: the nearest side of the grid it holds (as a
+            // side is held, `bear`) between a cell of the plate that
+            // rides, behind, and a cell of the plate that sinks, before
+            // (one of the two at least as it knew them: a plate cut in
+            // two keeps its trench). Where the plates' bookkeeping has
+            // moved the edge away (a block docked before it, new crust
+            // built out, a part of a plate given to its neighbour), the
+            // hinge is loose: `bear` sets it again on the sides of the
+            // edge as it now lies.
+            let mut cells = vec![sphere.cell_of(x)];
+            for &(m, _) in &sphere.links[cells[0]] {
+                cells.push(m as usize);
+                cells.extend(sphere.links[m as usize].iter().map(|l| l.0 as usize));
+            }
+            cells.sort_unstable();
+            cells.dedup();
+            let held = cells
+                .iter()
+                .flat_map(|&c| sides(sphere, c).map(move |n| (c, n)))
+                .filter(|&(c, n)| {
+                    let (o, u) = (w.plate[c], w.plate[n]);
+                    o != u
+                        && w.group[o as usize] != w.group[u as usize]
+                        && (o == h.over || u == h.under)
+                        && o != h.under
+                        && u != h.over
+                        && dot(sub(sphere.centre[n], sphere.centre[c]), h.normal) > 0
+                })
+                .filter_map(|(c, n)| {
+                    let at = normalize(add(sphere.centre[c], sphere.centre[n]));
+                    let (along, across) = h.offsets(at);
+                    (along.abs() <= h.m / 2000 + CELL_KM / 4 && across.abs() <= 3 * CELL_KM / 2)
+                        .then_some((along.abs() + across.abs(), c, n))
+                })
+                .min();
+            let Some((_, up, down)) = held else {
+                loose.push(h);
+                continue;
+            };
+            (h.over, h.under) = (w.plate[up], w.plate[down]);
+            // Crust that cannot sink stands where the floor sank, before
+            // ocean floor: it will ride over that floor, and nothing
+            // sinks this way any more.
+            if solid(&w.rock[down]) && w.rock[up].class == OCEAN {
+                self.log.jammed += 1;
+                continue;
+            }
+            let closing = -dot(
+                sub(
+                    cross(w.omega[h.under as usize], h.pos),
+                    cross(w.omega[h.over as usize], h.pos),
+                ),
+                h.normal,
+            );
+            if closing <= -FORCE_LEAST_UM {
+                self.log.parted += 1;
+                continue;
+            }
+            if grow {
+                let sunk = closing.max(0) * w.step_my / 1000;
+                let r = &w.rock[down];
+                if r.class == OCEAN {
+                    h.sink(sunk, i64::from(r.born_my.saturating_sub(w.now_my)));
+                } else if w.rock[up].class != OCEAN {
+                    // Two continents have met: the slab hangs from the
+                    // edge of the one that followed its floor down, and
+                    // drags its crust (version 18).
+                    h.light_km2 += sunk * i64::from(r.thick) / 10;
+                }
+            }
+            if h.light_km2 > 0
+                && slab_weight(h.age_my, w.full_my) * h.slab_km.min(SLAB_FULL_KM) / SLAB_FULL_KM
+                    <= 1000 * h.light_km2 / CRUST_FLOATS_KM2
+            {
+                self.log.broke += 1;
+                continue;
+            }
+            kept.push(h);
+        }
+        self.hinges = kept;
+        loose
+    }
+
+    /// Two hinges of the same plates on the same stretch of line (their
+    /// edge was moved onto one place) are one: the first stays.
+    fn thin(&mut self, sphere: &Sphere) {
+        let seats = self.seats(sphere);
+        let mut gone = vec![false; self.hinges.len()];
+        for k in 0..self.hinges.len() {
+            let h = self.hinges[k];
+            let twin = Self::around(sphere, &seats, sphere.cell_of(h.pos)).any(|j| {
+                let o = &self.hinges[j];
+                let (along, across) = o.offsets(h.pos);
+                j < k
+                    && !gone[j]
+                    && (o.over, o.under) == (h.over, h.under)
+                    && along.abs() < o.m / 4000
+                    && across.abs() < CELL_KM / 2
+            });
+            if twin {
+                gone[k] = true;
+                self.log.doubled += 1;
+            }
+        }
+        let mut k = 0;
+        self.hinges.retain(|_| {
+            k += 1;
+            !gone[k - 1]
+        });
+    }
+
+    /// Hinges are born on the sides of the grid between two plates where
+    /// no hinge stands: at the end of a trench that runs on along its
+    /// edge (its slab tears the floor on), and where the plates close on
+    /// a floor that can sink (the rule that stands in for a cause).
+    fn bear(&mut self, w: &View, mut loose: Vec<Hinge>) {
+        let sphere = w.sphere;
+        let mut set = vec![false; loose.len()];
+        let seats = self.seats(sphere);
+        let before = self.hinges.len();
+        let mut fresh: Vec<Side> = Vec::new();
+        for c in 0..CELLS {
+            let other = w.edge.other[c];
+            if other == NONE {
+                continue;
+            }
+            let mine = w.plate[c];
+            for n in sides(sphere, c) {
+                if w.plate[n] != other || (w.edge.other[n] == mine && n < c) {
+                    continue;
+                }
+                let (at, normal, m) = side_line(sphere, w.plate, w.edge, c, n);
+                if m < 1000 {
+                    continue;
+                }
+                let pair = |h: &Hinge| {
+                    (h.over, h.under) == (mine, other) || (h.over, h.under) == (other, mine)
+                };
+                let held = Self::around(sphere, &seats, c).any(|k| {
+                    let h = &self.hinges[k];
+                    let (along, across) = h.offsets(at);
+                    pair(h)
+                        && along.abs() <= h.m / 2000 + CELL_KM / 4
+                        && across.abs() <= 3 * CELL_KM / 2
+                });
+                let (mine_cont, theirs_cont) = (w.rock[c].class != OCEAN, w.rock[n].class != OCEAN);
+                if held || mine_cont && theirs_cont {
+                    continue;
+                }
+                let rel = sub(
+                    cross(w.omega[mine as usize], at),
+                    cross(w.omega[other as usize], at),
+                );
+                let closing = dot(rel, normal);
+                let slide = norm(sub(rel, scale(normal, closing)));
+                // A loose hinge before or behind this side, along its
+                // way: its edge was moved here. The side is its trench,
+                // with its polarity and its slab.
+                let far = |g: &Hinge| {
+                    (norm(sub(
+                        cross(w.omega[g.under as usize], g.pos),
+                        cross(w.omega[g.over as usize], g.pos),
+                    )) * w.step_my
+                        / 1000
+                        + CELL_KM)
+                        .min(SEEK_MOST * CELL_KM)
+                };
+                let moved = (0..loose.len())
+                    .filter(|&k| {
+                        let g = &loose[k];
+                        let (along, across) = g.offsets(at);
+                        (g.under == mine || g.under == other || g.over == mine || g.over == other)
+                            && along.abs() <= g.m / 2000 + CELL_KM / 2
+                            && across.abs() <= far(g)
+                    })
+                    .min_by_key(|&k| (km_between(loose[k].pos, at), k));
+                if let Some(k) = moved {
+                    let g = loose[k];
+                    let mine_sinks = if g.under == mine || g.under == other {
+                        g.under == mine
+                    } else {
+                        g.over == other
+                    };
+                    let down = if mine_sinks { c } else { n };
+                    // (Between two continents too: the slab that hangs
+                    // from the one that followed its floor down.)
+                    if w.rock[down].class == OCEAN && closing > -FORCE_LEAST_UM {
+                        self.hinges.push(Hinge {
+                            over: if mine_sinks { other } else { mine },
+                            under: if mine_sinks { mine } else { other },
+                            pos: at,
+                            normal: if mine_sinks {
+                                normal.map(|v| -v)
+                            } else {
+                                normal
+                            },
+                            m,
+                            ..g
+                        });
+                        loose[k].fed_km2 = 0;
+                        set[k] = true;
+                        continue;
+                    }
+                }
+                // A trench beside this side, whose slab is one of these
+                // two plates': the tear runs on, the same plate sinks.
+                let beside = Self::around(sphere, &seats, c)
+                    .filter(|&k| {
+                        let h = &self.hinges[k];
+                        let (along, across) = h.offsets(at);
+                        k < before
+                            && (h.under == mine || h.under == other)
+                            && along.abs() <= h.m / 2000 + 3 * CELL_KM / 2
+                            && across.abs() <= 3 * CELL_KM / 2
+                    })
+                    .min_by_key(|&k| {
+                        let h = &self.hinges[k];
+                        (!pair(h), km_between(h.pos, at), k)
+                    });
+                if let Some(k) = beside {
+                    let h = self.hinges[k];
+                    let mine_sinks = h.under == mine;
+                    let down = if mine_sinks { c } else { n };
+                    if w.rock[down].class == OCEAN && closing > -FORCE_LEAST_UM {
+                        self.hinges.push(Hinge {
+                            trench: h.trench,
+                            over: if mine_sinks { other } else { mine },
+                            under: h.under,
+                            pos: at,
+                            normal: if mine_sinks {
+                                normal.map(|v| -v)
+                            } else {
+                                normal
+                            },
+                            m,
+                            slab_km: 0,
+                            age_my: i64::from(w.rock[down].born_my.saturating_sub(w.now_my)),
+                            light_km2: 0,
+                            fed_km2: 0,
+                        });
+                        self.log.ran_on += 1;
+                    }
+                    continue;
+                }
+                if closing >= FORCE_LEAST_UM && 2 * closing >= slide {
+                    fresh.push(Side {
+                        c,
+                        n,
+                        at,
+                        normal,
+                        m,
+                        sinks: if mine_cont {
+                            Some(false)
+                        } else if theirs_cont {
+                            Some(true)
+                        } else {
+                            None
+                        },
+                    });
+                }
+            }
+        }
+        for done in set {
+            if done {
+                self.log.jumped += 1;
+            } else {
+                self.log.lost += 1;
+            }
+        }
+        self.born(w, &fresh);
+    }
+
+    /// The sides where the plates close with no trench: those that
+    /// touch, between the same two plates, are one new trench, and its
+    /// polarity is decided once: ocean floor sinks under a continent or
+    /// an arc; of two floors the older one, on the mean of the floor
+    /// along the new trench (and where this step's floor has already
+    /// sunk one way there, that way).
+    fn born(&mut self, w: &View, fresh: &[Side]) {
+        let sphere = w.sphere;
+        let mut at_cell: std::collections::HashMap<usize, Vec<usize>> =
+            std::collections::HashMap::new();
+        for (i, s) in fresh.iter().enumerate() {
+            at_cell.entry(s.c).or_default().push(i);
+            at_cell.entry(s.n).or_default().push(i);
+        }
+        let key = |s: &Side| {
+            let (a, b) = (w.plate[s.c], w.plate[s.n]);
+            (a.min(b), a.max(b))
+        };
+        let mut run = vec![usize::MAX; fresh.len()];
+        let mut runs = 0;
+        for i0 in 0..fresh.len() {
+            if run[i0] != usize::MAX {
+                continue;
+            }
+            run[i0] = runs;
+            let mut todo = vec![i0];
+            while let Some(i) = todo.pop() {
+                for cell in [fresh[i].c, fresh[i].n] {
+                    let near = std::iter::once(cell)
+                        .chain(sphere.links[cell].iter().map(|l| l.0 as usize));
+                    for m in near {
+                        for &j in at_cell.get(&m).map_or(&[][..], Vec::as_slice) {
+                            if run[j] == usize::MAX && key(&fresh[j]) == key(&fresh[i]) {
+                                run[j] = runs;
+                                todo.push(j);
+                            }
+                        }
+                    }
+                }
+            }
+            runs += 1;
+        }
+        for r in 0..runs {
+            let members: Vec<&Side> = (0..fresh.len())
+                .filter(|&i| run[i] == r)
+                .map(|i| &fresh[i])
+                .collect();
+            let (lo, hi) = key(members[0]);
+            // Whether the lower-named plate sinks where either may.
+            let already: i64 = self
+                .unfed
+                .iter()
+                .filter(|u| (u.1.min(u.2), u.1.max(u.2)) == (lo, hi))
+                .filter(|u| members.iter().any(|s| km_between(s.at, u.0) <= 3 * CELL_KM))
+                .map(|u| if u.2 == lo { u.3 } else { -u.3 })
+                .sum();
+            let mut ages = [(0_i64, 0_i64); 2];
+            for s in members.iter().filter(|s| s.sinks.is_none()) {
+                for cell in [s.c, s.n] {
+                    let side = usize::from(w.plate[cell] == hi);
+                    ages[side].0 += i64::from(w.rock[cell].born_my.saturating_sub(w.now_my));
+                    ages[side].1 += 1;
+                }
+            }
+            let mean = |k: usize| ages[k].0 * 1000 / ages[k].1.max(1);
+            let lo_sinks = if already == 0 {
+                mean(0) > mean(1)
+            } else {
+                already > 0
+            };
+            let mut ids: [Option<u32>; 2] = [None; 2];
+            for s in members {
+                let mine = w.plate[s.c];
+                let mine_sinks = s.sinks.unwrap_or((mine == lo) == lo_sinks);
+                let down = if mine_sinks { s.c } else { s.n };
+                let k = usize::from(mine_sinks == (mine == lo));
+                let trench = *ids[k].get_or_insert_with(|| {
+                    self.log.born_closing += 1;
+                    self.known.push(Trench {
+                        born_my: w.now_my,
+                        birth: Birth::Closing,
+                    });
+                    (self.known.len() - 1) as u32
+                });
+                self.hinges.push(Hinge {
+                    trench,
+                    over: w.plate[if mine_sinks { s.n } else { s.c }],
+                    under: w.plate[down],
+                    pos: s.at,
+                    normal: if mine_sinks {
+                        s.normal.map(|v| -v)
+                    } else {
+                        s.normal
+                    },
+                    m: s.m,
+                    slab_km: 0,
+                    age_my: i64::from(w.rock[down].born_my.saturating_sub(w.now_my)),
+                    light_km2: 0,
+                    fed_km2: 0,
+                });
+            }
+        }
+    }
+
+    /// The floor that sank at this step where no trench stood yet feeds
+    /// the arc of the trench born there since, if it sank that way.
+    fn feed_new(&mut self) {
+        for (at, over, under, km2) in std::mem::take(&mut self.unfed) {
+            let near = (0..self.hinges.len())
+                .filter(|&k| (self.hinges[k].over, self.hinges[k].under) == (over, under))
+                .map(|k| (km_between(self.hinges[k].pos, at), k))
+                .min();
+            if let Some((km, k)) = near
+                && km <= SEEK_MOST * CELL_KM
+            {
+                self.hinges[k].fed_km2 += km2;
+            }
+        }
+    }
+
+    /// The hinges as the history keeps them.
+    pub(in crate::history) fn record(&self, full_my: i64) -> Vec<TrenchPoint> {
+        self.hinges
+            .iter()
+            .map(|h| {
+                let of = self.known[h.trench as usize];
+                TrenchPoint {
+                    trench: h.trench,
+                    birth: of.birth,
+                    born_my: of.born_my,
+                    over: h.over,
+                    under: h.under,
+                    at: h.pos,
+                    normal: h.normal,
+                    km: (h.m / 1000) as u16,
+                    slab_km: h.slab_km as u16,
+                    pull: h.pull(full_my).min(i64::from(u16::MAX)) as u16,
+                }
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hinge with a slab of this length, of old floor.
+    fn hinge(slab_km: i64) -> Hinge {
+        Hinge {
+            trench: 0,
+            over: 0,
+            under: 1,
+            pos: [ONE, 0, 0],
+            normal: [0, ONE, 0],
+            m: CELL_KM * 1000,
+            slab_km,
+            age_my: 120,
+            light_km2: 0,
+            fed_km2: 0,
+        }
+    }
+
+    #[test]
+    fn a_slab_pulls_more_as_it_lengthens_down_to_the_base_of_the_upper_mantle() {
+        let full_my = 100;
+        let pulls: Vec<i64> = [0, 110, 330, 550, 660, 1500]
+            .iter()
+            .map(|&km| hinge(km).pull(full_my))
+            .collect();
+        assert_eq!(pulls[0], 0, "no slab, no pull");
+        assert!(pulls.windows(2).take(4).all(|w| w[0] < w[1]), "{pulls:?}");
+        assert_eq!(pulls[2] * 2, pulls[4], "half a slab pulls half: {pulls:?}");
+        assert_eq!(pulls[4], pulls[5], "deeper than 660 km is carried");
+        // What goes down lengthens it, and no further than the base.
+        let mut h = hinge(0);
+        h.sink(200, 80);
+        assert_eq!((h.slab_km, h.age_my), (200, 80));
+        h.sink(200, 40);
+        assert_eq!((h.slab_km, h.age_my), (400, 60));
+        h.sink(5000, 40);
+        assert_eq!((h.slab_km, h.age_my), (SLAB_FULL_KM, 40));
+        // The light crust it drags takes from the pull.
+        let mut dragged = hinge(SLAB_FULL_KM);
+        dragged.light_km2 = CRUST_FLOATS_KM2 / 2;
+        assert!(dragged.pull(full_my) < pulls[4]);
+    }
+
+    /// A continent on one side of a great circle, ocean floor on the
+    /// other: the trench around it, and its whole pull.
+    fn ring(sphere: &Sphere, pole: V3) -> (i64, i64) {
+        let pole = normalize(pole);
+        let plate: Vec<u8> = (0..CELLS)
+            .map(|c| u8::from(dot(sphere.centre[c], pole) < 0))
+            .collect();
+        let rock: Vec<Rock> = plate
+            .iter()
+            .map(|&p| Rock::plain(if p == 0 { CONTINENT } else { OCEAN }, 70))
+            .collect();
+        let trenches = Trenches::rim(sphere, &plate, &rock, 0);
+        assert!(trenches.hinges.iter().all(|h| (h.over, h.under) == (0, 1)));
+        (
+            trenches.hinges.iter().map(|h| h.m).sum::<i64>() / 1000,
+            trenches
+                .hinges
+                .iter()
+                .map(|h| Hinge { age_my: 120, ..*h }.pull(100))
+                .sum(),
+        )
+    }
+
+    #[test]
+    fn a_trench_pulls_by_its_length_however_the_grid_cuts_it() {
+        let sphere = Sphere::new();
+        // Along the grid's lines (a face's middle), then askew: on the
+        // grid the second is a staircase of half as many cells again.
+        let (straight_km, straight) = ring(&sphere, [0, 0, ONE]);
+        let around = 2 * 314_159 * RADIUS_KM / 100_000;
+        for pole in [[0, ONE, ONE], [300_000, 500_000, ONE], [ONE, ONE, ONE]] {
+            let (km, pull) = ring(&sphere, pole);
+            assert!(
+                (km - around).abs() * 100 <= around * 3,
+                "{pole:?}: {km} km of trench for a great circle of {around}"
+            );
+            assert!(
+                (pull - straight).abs() * 100 <= straight * 3,
+                "{pole:?}: pull {pull}, straight {straight}"
+            );
+        }
+        assert!(
+            (straight_km - around).abs() * 100 <= around * 3,
+            "{straight_km} km for {around}"
+        );
+    }
+
+    #[test]
+    fn a_cell_has_four_sides() {
+        let sphere = Sphere::new();
+        for c in 0..CELLS {
+            assert_eq!(sides(&sphere, c).count(), 4, "cell {c}");
+            assert!(
+                sides(&sphere, c).all(|n| sides(&sphere, n).any(|b| b == c)),
+                "cell {c}"
+            );
+        }
+    }
+}

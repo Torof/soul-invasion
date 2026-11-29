@@ -88,10 +88,11 @@ const EDGE_REACH: usize = 3;
 ///
 /// Either way the floor must be heavy enough to sink ([`slab_weight`]).
 /// Then, as before: the floor of that ocean, as far as it is one plate
-/// with the continent, is a plate of its own, and a slab hangs where it
-/// gave way; the slab pulls like any slab, the floor sinks under the
-/// continent like any floor, and the tear runs on along the margin as
-/// the floor moves (`forces::look`).
+/// with the continent, is a plate of its own, and a trench is born where
+/// it gave way (`Trenches::give_way`), with the slab the push forced
+/// down (`bounds::FORCED_KM`); the slab pulls like any slab, the floor sinks
+/// under the continent like any floor, and the tear runs on along the
+/// margin as the floor moves (`Trenches::read`).
 pub(super) fn margins_give_way(world: &mut World) {
     let s = world.s;
     let sphere = world.sphere;
@@ -101,7 +102,7 @@ pub(super) fn margins_give_way(world: &mut World) {
     let bits = &mut world.bits;
     let plate = &mut world.plate;
     let rock = &mut world.rock;
-    let hung = &mut world.hung;
+    let trenches = &mut world.trenches;
     let heat = &world.heat;
     let (t, now_my) = (world.step.t, world.step.now_my);
     paint(&*land, top, &mut *plate, &mut *rock);
@@ -335,9 +336,7 @@ pub(super) fn margins_give_way(world: &mut World) {
             }
         }
         let torn: Vec<usize> = gave.iter().copied().filter(|&q| part[q]).collect();
-        for &q in &torn {
-            hung[q] = true;
-        }
+        trenches.give_way(sphere, &*plate, &*rock, &torn, now_my);
         let (o, w) = (old as usize, new as usize);
         for p in 0..MAXP {
             world.parted[w][p] = world.parted[o][p];
@@ -528,14 +527,22 @@ pub(super) fn sink_and_dock(world: &mut World) {
     let at = &mut world.step.at;
     let dead = &mut world.step.dead;
     let accrete = &mut world.step.accrete;
-    let (weight, floor) = (world.step.weight, world.step.floor);
-    let key = move |p: u8, class: u8| precedence(&weight, &floor, p, class);
-    let ride = |p: u8| (-floor[p as usize], -i64::from(p));
+    let weight = world.step.weight;
+    let key = move |p: u8, class: u8| precedence(&weight, p, class);
+    let (trenches, reach) = (&world.trenches, &world.step.reach);
+    // Whether plate `a` sinks under plate `b` at cell `q`: a trench
+    // between the two says so there.
+    let sinks = |a: u8, b: u8, q: usize| {
+        reach
+            .of_pair(a, b, q)
+            .is_some_and(|k| trenches.hinges[k].under == a)
+    };
     let mut fed: Vec<(usize, i64)> = Vec::new();
     // The ocean floor under a continent: a bit of floor whose
     // place a piece of another plate covers has sunk under it (an
-    // active margin); a terrane carried onto a floor that rides
-    // higher docks on that floor's plate.
+    // active margin); a terrane carried to a trench by the plate
+    // that sinks there docks on the plate that rides (until version
+    // 21: on any floor of a plate whose floor was younger on average).
     for i in 0..n {
         let b = bits[i];
         let q = at[i] as usize;
@@ -551,10 +558,7 @@ pub(super) fn sink_and_dock(world: &mut World) {
             // New crust was built over it (silt, an arc).
             continue;
         }
-        if c.rock.class == TERRANE
-            && c.rock.margins & ACCRETED == 0
-            && ride(b.plate) > ride(c.plate)
-        {
+        if c.rock.class == TERRANE && c.rock.margins & ACCRETED == 0 && sinks(c.plate, b.plate, q) {
             accrete.push((j, b.plate));
             continue;
         }
@@ -656,11 +660,18 @@ fn arcs_grow(sphere: &Sphere, land: &mut Land, mut fed: Vec<(usize, i64)>) {
     }
 }
 /// Step 5 (the view). The grid's view of the crust; each cell of open
-/// ocean shows its winning bit of floor, the older sinks under the
-/// younger, and the riding edge grows an island arc.
+/// ocean shows its winning bit of floor. Where the floors of two plates
+/// lie in one cell a trench decides which has sunk (`Trenches::rides`),
+/// and the floor of a sinking plate past its trench's line has sunk too
+/// (`Trenches::behind`): a sunk bit is gone, and feeds its trench's arc.
+/// **The arc is fed on a line** behind the hinge ([`ARC_BEHIND_KM`];
+/// until version 22 each cell where a bit sank thickened by its own
+/// bit, a band as wide as the plates closed in a step, some 1 km a
+/// step: an island took 40 My under one polarity).
 pub(super) fn draw_floor(world: &mut World) {
     let journal = &mut world.journal;
     let sphere = world.sphere;
+    let step_my = world.s.step_my;
     let (grain, rough) = (&world.grain, &world.rough);
     let land = &mut world.land;
     let bits = &mut world.bits;
@@ -669,7 +680,12 @@ pub(super) fn draw_floor(world: &mut World) {
     let plate = &mut world.plate;
     let rock = &mut world.rock;
     let next_bit = &mut world.next_bit;
+    let trenches = &mut world.trenches;
     let now_my = world.step.now_my;
+    let reach = &world.step.reach;
+    let moved = &world.step.moved;
+    let old_plate = &world.step.old_plate;
+    let behind = &mut world.step.behind;
     let start = &mut world.step.start;
     let order = &mut world.step.order;
     let dead = &mut world.step.dead;
@@ -677,8 +693,8 @@ pub(super) fn draw_floor(world: &mut World) {
     let pending = &mut world.step.pending;
     let made = &mut world.step.made;
     let area = |c: usize| i64::from(sphere.area_km2[c]);
-    let (weight, floor) = (world.step.weight, world.step.floor);
-    let key = move |p: u8, class: u8| precedence(&weight, &floor, p, class);
+    let weight = world.step.weight;
+    let key = move |p: u8, class: u8| precedence(&weight, p, class);
     // The view: each cell of the grid shows the crust over its
     // centre, if any.
     for q in 0..CELLS {
@@ -689,13 +705,51 @@ pub(super) fn draw_floor(world: &mut World) {
                 .map_or(NO_BIT, |j| j as u32)
         };
     }
-    // Elsewhere each cell shows its winning bit of floor: the
-    // older ocean sinks under the younger, and a sunk bit is gone.
-    // The riding edge of an ocean grows an island arc: new crust,
-    // in the lattice of the arc beside it if there is one.
-    let mut birth: [u32; MAXP] = [NO_BIT; MAXP];
+    // Where the floors of two plates meet with no trench between them
+    // yet, the older floor sinks: decided once for the two plates, on
+    // the mean of each one's oldest floor over the cells where they
+    // meet (ties: the higher name sinks), not cell by cell.
+    let mut meet: Vec<((u8, u8), [i64; 2], i64)> = Vec::new();
     for q in 0..CELLS {
-        let here: Vec<u32> = order[start[q] as usize..start[q + 1] as usize]
+        if top[q] != NO_BIT {
+            continue;
+        }
+        let here = &order[start[q] as usize..start[q + 1] as usize];
+        let mut oldest: Vec<(u8, u16)> = Vec::new();
+        for &i in here.iter().filter(|&&i| !dead[i as usize]) {
+            let b = &bits[i as usize];
+            match oldest.iter_mut().find(|o| o.0 == b.plate) {
+                Some(o) => o.1 = o.1.max(b.rock.born_my),
+                None => oldest.push((b.plate, b.rock.born_my)),
+            }
+        }
+        oldest.sort_unstable();
+        for (k, &(a, age_a)) in oldest.iter().enumerate() {
+            for &(b, age_b) in &oldest[k + 1..] {
+                if reach.of_pair(a, b, q).is_some() {
+                    continue;
+                }
+                let at = meet.iter().position(|m| m.0 == (a, b)).unwrap_or_else(|| {
+                    meet.push(((a, b), [0; 2], 0));
+                    meet.len() - 1
+                });
+                meet[at].1[0] += i64::from(age_a);
+                meet[at].1[1] += i64::from(age_b);
+                meet[at].2 += 1;
+            }
+        }
+    }
+    let first = |a: u8, b: u8| {
+        let key = (a.min(b), a.max(b));
+        let lo_sinks = meet
+            .iter()
+            .find(|m| m.0 == key)
+            .is_some_and(|m| m.1[0] > m.1[1]);
+        (a == key.0) == lo_sinks
+    };
+    // Elsewhere each cell shows its winning bit of floor.
+    for q in 0..CELLS {
+        let mut here: Vec<u32> = order[start[q] as usize..start[q + 1] as usize]
             .iter()
             .copied()
             .filter(|&i| !dead[i as usize])
@@ -707,17 +761,33 @@ pub(super) fn draw_floor(world: &mut World) {
             spare[q] = here;
             continue;
         }
+        let x = sphere.centre[q];
+        // The floor past its trench's line has sunk.
+        here.retain(|&i| {
+            let p = bits[i as usize].plate;
+            let Some(k) = trenches.behind(reach, sphere, (q, p, old_plate[q]), moved, step_my)
+            else {
+                return true;
+            };
+            dead[i as usize] = true;
+            trenches.hinges[k].fed_km2 += area(q);
+            behind[q] = trenches.hinges[k].over;
+            false
+        });
         if here.is_empty() {
             pending[q] = true;
             disp[q] = NO_BIT;
             continue;
         }
-        let x = sphere.centre[q];
-        let pw = here
-            .iter()
-            .map(|&i| bits[i as usize].plate)
-            .max_by_key(|&p| key(p, OCEAN))
-            .expect("a bit");
+        behind[q] = NONE;
+        let mut plates: Vec<u8> = here.iter().map(|&i| bits[i as usize].plate).collect();
+        plates.sort_unstable();
+        plates.dedup();
+        let pw = if plates.len() == 1 {
+            plates[0]
+        } else {
+            trenches.rides(reach, (q, x), &plates, first)
+        };
         let iw = here
             .iter()
             .copied()
@@ -727,86 +797,118 @@ pub(super) fn draw_floor(world: &mut World) {
                 (b.seen, dot(b.pos, x), std::cmp::Reverse(i))
             })
             .expect("the winner's bit");
-        let mut r = bits[iw as usize].rock;
-        let mut over_ocean = 0_u16;
         for &j in &here {
             if j == iw {
                 continue;
             }
-            if bits[j as usize].plate == pw {
+            let p = bits[j as usize].plate;
+            if p == pw || !trenches.swallow(reach, (q, x), (pw, p), area(q)) {
                 spare[q].push(j);
             } else {
                 dead[j as usize] = true;
-                over_ocean += 1;
             }
         }
         plate[q] = pw;
-        if over_ocean > 0 {
-            // The floor swallowed here (a bit a cell) feeds an arc: the
-            // riding floor thickens, and is an arc's crust once it is
-            // too thick to sink.
-            r.thick = r
-                .thick
-                .saturating_add(over_ocean * (ARC_ADD_M / 100) as u16);
-            if r.thick >= ARC_CRUST_THICK {
-                let sinking = here
-                    .iter()
-                    .map(|&j| bits[j as usize].plate)
-                    .find(|&p| p != pw)
-                    .unwrap_or(NONE);
-                journal.push(Event::plates(
-                    What::IslandsRisen,
-                    (pw as usize, sinking as usize),
-                    x,
-                    area(q),
-                ));
-                // It stands where the thickened floor stood, on the
-                // heat of the floor it is made of.
-                let bed = floor_bed(
-                    i64::from(r.born_my.saturating_sub(now_my)),
-                    i64::from(r.silt),
-                    r.thick,
-                    i64::from(rough[q]),
-                );
-                r.class = TERRANE;
-                r.piece = ARC_BASE + pw;
-                r.born_my = now_my;
-                r.margins |= ACTIVE;
-                r.orogeny = now_my;
-                r.fine = 0;
-                r.pressed = 0;
-                r.stand_at(bed - i64::from(grain[r.home as usize]));
-                r.why = [0; CAUSES];
-                *made += area(q);
-                // The floor there is crust now.
-                dead[iw as usize] = true;
-                let beside = sphere.links[q]
-                    .iter()
-                    .filter(|&&(m, _)| top[m as usize] != NO_BIT)
-                    .map(|&(m, _)| land.cells[top[m as usize] as usize])
-                    .filter(|c| c.plate == pw)
-                    .map(|c| {
-                        let back = &land.back[c.frame as usize];
-                        (c.frame, sphere.cell_of(normalize(apply(back, x))) as u32)
-                    })
-                    .find(|&(f, a)| land.get(f, a).is_none());
-                let place = beside.unwrap_or_else(|| {
-                    if birth[pw as usize] == NO_BIT {
-                        birth[pw as usize] = land.frame(IDENTITY);
-                    }
-                    (birth[pw as usize], q as u32)
-                });
-                top[q] = land.add(sphere, place, pw, r, *next_bit) as u32;
-                *next_bit += 1;
-                rock[q] = r;
-                disp[q] = NO_BIT;
-                continue;
-            }
-        }
-        rock[q] = r;
+        rock[q] = bits[iw as usize].rock;
         disp[q] = iw;
         bits[iw as usize].plate = pw;
-        bits[iw as usize].rock = r;
+    }
+    // An empty cell beside a trench's line is a hole of the sampling of
+    // the plate whose side it lies on.
+    for q in 0..CELLS {
+        if pending[q] && behind[q] == NONE {
+            behind[q] = trenches
+                .owner(reach, sphere, (q, old_plate[q]), moved, step_my)
+                .unwrap_or(NONE);
+        }
+    }
+    // The arcs: the floor each hinge swallowed adds crust on the plate
+    // that rides, on the arc's line behind it. On a continent or an arc
+    // it thickens that crust; on bare floor it thickens the floor, which
+    // is an arc's crust once it is too thick to sink (an island arc's:
+    // new crust, in the lattice of the arc beside it if there is one).
+    let mut birth: [u32; MAXP] = [NO_BIT; MAXP];
+    for k in 0..trenches.hinges.len() {
+        let h = trenches.hinges[k];
+        if h.fed_km2 == 0 {
+            continue;
+        }
+        let x = step(h.pos, h.normal, -ARC_BEHIND_KM);
+        let q = sphere.cell_of(x);
+        let add = h.fed_km2 * ARC_ADD_M / area(q);
+        if top[q] != NO_BIT {
+            let c = &mut land.cells[top[q] as usize];
+            if c.plate != h.over || c.dead {
+                continue;
+            }
+            c.rock.thicken(add, BY_ARC);
+            c.rock.margins |= ACTIVE;
+            c.rock.orogeny = now_my;
+            trenches.hinges[k].fed_km2 = 0;
+            continue;
+        }
+        if disp[q] == NO_BIT || plate[q] != h.over || pending[q] {
+            continue;
+        }
+        let iw = disp[q];
+        let mut r = bits[iw as usize].rock;
+        r.thick = r.thick.saturating_add((add / 100) as u16);
+        trenches.hinges[k].fed_km2 = add % 100 * area(q) / ARC_ADD_M;
+        if r.thick < ARC_CRUST_THICK {
+            rock[q] = r;
+            bits[iw as usize].rock = r;
+            continue;
+        }
+        let pw = h.over;
+        journal.push(Event::plates(
+            What::IslandsRisen,
+            (pw as usize, h.under as usize),
+            sphere.centre[q],
+            area(q),
+        ));
+        // It stands where the thickened floor stood, on the
+        // heat of the floor it is made of.
+        let bed = floor_bed(
+            i64::from(r.born_my.saturating_sub(now_my)),
+            i64::from(r.silt),
+            r.thick,
+            i64::from(rough[q]),
+        );
+        r.class = TERRANE;
+        r.piece = ARC_BASE + pw;
+        r.born_my = now_my;
+        r.margins |= ACTIVE;
+        r.orogeny = now_my;
+        r.fine = 0;
+        r.pressed = 0;
+        r.stand_at(bed - i64::from(grain[r.home as usize]));
+        r.why = [0; CAUSES];
+        *made += area(q);
+        // The floor there is crust now.
+        dead[iw as usize] = true;
+        let beside = sphere.links[q]
+            .iter()
+            .filter(|&&(m, _)| top[m as usize] != NO_BIT)
+            .map(|&(m, _)| land.cells[top[m as usize] as usize])
+            .filter(|c| c.plate == pw)
+            .map(|c| {
+                let back = &land.back[c.frame as usize];
+                (
+                    c.frame,
+                    sphere.cell_of(normalize(apply(back, sphere.centre[q]))) as u32,
+                )
+            })
+            .find(|&(f, a)| land.get(f, a).is_none());
+        let place = beside.unwrap_or_else(|| {
+            if birth[pw as usize] == NO_BIT {
+                birth[pw as usize] = land.frame(IDENTITY);
+            }
+            (birth[pw as usize], q as u32)
+        });
+        top[q] = land.add(sphere, place, pw, r, *next_bit) as u32;
+        *next_bit += 1;
+        rock[q] = r;
+        disp[q] = NO_BIT;
     }
     paint(&*land, &*top, &mut *plate, &mut *rock);
 }

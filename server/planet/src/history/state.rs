@@ -24,14 +24,10 @@ pub(crate) struct World<'a> {
     // The mantle.
     pub(super) deep: Vec<i32>,
     pub(super) heat: Vec<i32>,
-    /// The cells under which a slab of ocean floor hangs in the mantle:
-    /// the trenches as they stood at the last step (`forces::look`).
-    pub(super) hung: Vec<bool>,
-    /// Under a collision's front, the plate whose slab still hangs
-    /// there and the pull it has left, ‰ (`forces::look`,
-    /// [`CRUST_FLOATS_KM2`]); for a trench, its plate and its weight.
-    pub(super) slab_of: Vec<u8>,
-    pub(super) slab_left: Vec<i16>,
+    /// The trenches: lines that remember (version 22, `bounds`). Each
+    /// hinge carries its polarity and its slab; until then three layers
+    /// of the grid stood for them, read again at each step.
+    pub(super) trenches: Trenches,
     pub(super) hotspots: Vec<V3>,
     pub(super) plumes: Vec<V3>,
     pub(super) spent: Vec<bool>,
@@ -116,6 +112,8 @@ pub(crate) struct World<'a> {
     pub(super) out_pieces: Vec<Vec<Piece>>,
     pub(super) out_turned: Vec<Vec<V3>>,
     pub(super) out_rifts: Vec<Vec<(V3, u16, bool)>>,
+    pub(super) out_trenches: Vec<Vec<TrenchPoint>>,
+    pub(super) out_trench_log: Vec<TrenchLog>,
     pub(super) continental_km2: Vec<i64>,
     pub(super) shortened_km2: Vec<i64>,
     pub(super) folded_km2: Vec<i64>,
@@ -160,6 +158,7 @@ impl World<'_> {
             }
             let heir = alias_of(&self.alias, p as u8);
             let gone = heir as usize == p;
+            self.trenches.rename(p as u8, (!gone).then_some(heir));
             for (k, r) in self.rifts.iter_mut().enumerate() {
                 for name in [&mut r.plate, &mut r.new] {
                     if *name as usize == p && !gone {
@@ -237,9 +236,13 @@ pub(super) struct Step {
     // The grid's view before the turn.
     pub(super) old_plate: Vec<u8>,
     pub(super) old_rock: Vec<Rock>,
-    // Who rides over whom (`precedence`).
-    pub(super) floor: [i64; MAXP],
+    /// Which continent rides over which (`precedence`).
     pub(super) weight: [i64; MAXP],
+    /// Where each trench decides at this step (`Trenches::reach`).
+    pub(super) reach: Reach,
+    /// The cells left empty beside a trench's line: the plate whose
+    /// side of the line they lie on ([`NONE`]: no such cell).
+    pub(super) behind: Vec<u8>,
     /// Bits of floor gone at this step.
     pub(super) dead: Vec<bool>,
     /// Cells at or beside a collision's front of the last step.
@@ -279,8 +282,9 @@ impl Step {
             order: Vec::new(),
             old_plate: Vec::new(),
             old_rock: Vec::new(),
-            floor: [0; MAXP],
             weight: [0; MAXP],
+            reach: Reach::default(),
+            behind: Vec::new(),
             dead: Vec::new(),
             pressed: Vec::new(),
             spare: Vec::new(),
@@ -299,9 +303,6 @@ impl Step {
                 suction: Vec::new(),
                 ridge: Vec::new(),
                 front: Vec::new(),
-                hung: Vec::new(),
-                slab_of: Vec::new(),
-                slab_left: Vec::new(),
             },
             margin_of: Vec::new(),
             piles: Vec::new(),

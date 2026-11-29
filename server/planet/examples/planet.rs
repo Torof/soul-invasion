@@ -605,7 +605,7 @@ fn kind_colour(k: Kind) -> Rgb {
     match k {
         Kind::Ridge | Kind::Rift => [255, 200, 40],
         Kind::Transform => [60, 230, 120],
-        Kind::Trench | Kind::Arc | Kind::IslandArc => [235, 40, 40],
+        Kind::Trench | Kind::Arc => [235, 40, 40],
         Kind::Collision => [200, 40, 200],
     }
 }

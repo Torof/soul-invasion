@@ -196,7 +196,7 @@ const ZONES = {
   m: "terre basse et plate (marais à venir)", "?": "—"
 };
 
-const L_FRONTIERES_P = [["#eb2323", "fosse ; bord de continent au-dessus (volcans, et plis s'il est poussé)"], ["#ff961e", "arc d'îles"],
+const L_FRONTIERES_P = [["#eb2323", "fosse : un plancher d'océan plonge sous l'autre plaque. Les dents du trait sont du côté de la plaque qui reste au-dessus (là où poussent les volcans : une chaîne sur un continent, des îles sur un océan)"],
   ["#c83ce6", "collision"], ["#ffe646", "dorsale ou rift"], ["#3ce678", "faille transformante"]];
 
 const VUES = {
@@ -903,8 +903,8 @@ const DESSIN = {
   relief: { tuiles: true },
   plaques: { tuiles: true },
   croute: { tuiles: true, traits: [["croute", 0, "#784614", 0.6]] },
-  frontieres: { traits: [["frontieres", 4, "#3ce678", 1.3], ["frontieres", 3, "#ffe646", 1.3], ["frontieres", 1, "#ff961e", 1.3],
-    ["frontieres", 2, "#eb2323", 1.3], ["frontieres", 0, "#c83ce6", 1.3]] },
+  frontieres: { traits: [["frontieres", 4, "#3ce678", 1.3], ["frontieres", 3, "#ffe646", 1.3],
+    ["frontieres", 2, "#eb2323", 1.3], ["frontieres", 0, "#c83ce6", 1.3]], dents: ["dents", 0, "#eb2323"] },
   mouvement: { fait: "fleches" },
   anciennes: { traits: [["anciennes", 1, "#a0a0a0", 1], ["anciennes", 2, "#f57814", 1], ["anciennes", 3, "#963cd2", 1]] },
   "points-chauds": { fait: "chauds" },
@@ -1120,6 +1120,29 @@ function peindreTraits(c, W, H, k, ox, oy, u) {
         c.lineWidth = passe === 0 ? (1.7 + 2 * gaine) * u : 1.7 * u;
         c.strokeStyle = passe === 0 ? "#0b0b0d" : couleur;
         c.stroke();
+      }
+      // A trench's teeth, on the side of the plate that rides: one
+      // where the line crosses a lattice some 26 points of the screen
+      // wide, whatever the zoom.
+      const s = d.dents && V[d.dents[0] + ":" + d.dents[1]];
+      if (s && s.length) {
+        const pas = 2 ** Math.max(1, Math.ceil(Math.log2(26 * u / kk)));
+        const t = 5.5 * u, e = passe === 0 ? 1.6 * u : 0;
+        c.beginPath();
+        for (let i = 0; i < s.length; i += 4) {
+          const ax = s[i], ay = s[i + 1], bx = s[i + 2], by = s[i + 3];
+          if (ax < gx0 || ax > gx1 || ay < gy0 || ay > gy1) continue;
+          // (A side between two pixels side by side has an even x, one
+          // between two pixels one above the other an even y.)
+          if (ay === by ? (ay - 1) % pas : (ax - 1) % pas) continue;
+          const x = ax * kk + ox, y = ay * kk + oy, dx = bx - ax, dy = by - ay;
+          c.moveTo(x - dy * (t + e) - dx * e, y + dx * (t + e) - dy * e);
+          c.lineTo(x + dy * (t + e) - dx * e, y - dx * (t + e) - dy * e);
+          c.lineTo(x + dx * (1.5 * t + e), y + dy * (1.5 * t + e));
+          c.closePath();
+        }
+        c.fillStyle = passe === 0 ? "#0b0b0d" : d.dents[2];
+        c.fill();
       }
     }
   }

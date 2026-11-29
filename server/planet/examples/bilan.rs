@@ -1278,10 +1278,7 @@ fn card(world: &Planet) -> Value {
             world.edge[c].is_some_and(|e| {
                 matches!(
                     e.kind,
-                    planet::Kind::Trench
-                        | planet::Kind::Arc
-                        | planet::Kind::IslandArc
-                        | planet::Kind::Collision
+                    planet::Kind::Trench | planet::Kind::Arc | planet::Kind::Collision
                 )
             })
         })
@@ -1756,7 +1753,7 @@ fn real(world: &Planet, settings: &Settings) -> Vec<(&'static str, Vec<i64>)> {
 fn edge_class(kind: planet::Kind) -> u8 {
     use planet::Kind;
     match kind {
-        Kind::Trench | Kind::Arc | Kind::IslandArc => 1,
+        Kind::Trench | Kind::Arc => 1,
         Kind::Collision => 2,
         Kind::Ridge | Kind::Rift => 3,
         Kind::Transform => 4,

@@ -273,24 +273,6 @@ impl Rock {
     }
 }
 
-/// Each plate's mean ocean floor birth, millions of years ago (older
-/// floor is denser: of two oceanic plates, the older one sinks).
-pub(super) fn floor_born(plate: &[u8], rock: &[Rock]) -> [i64; MAXP] {
-    let mut sum = [0_i64; MAXP];
-    let mut n = [0_i64; MAXP];
-    for (c, r) in rock.iter().enumerate() {
-        if r.class == OCEAN {
-            sum[plate[c] as usize] += i64::from(r.born_my);
-            n[plate[c] as usize] += 1;
-        }
-    }
-    let mut out = [0_i64; MAXP];
-    for p in 0..MAXP {
-        out[p] = if n[p] > 0 { sum[p] / n[p] } else { 0 };
-    }
-    out
-}
-
 /// The shown floor and its plates written back to their bits (the
 /// continents are not on the grid: nothing is written back to them).
 pub(super) fn sync(bits: &mut [Bit], plate: &[u8], rock: &[Rock], disp: &[u32]) {
@@ -402,8 +384,12 @@ pub(super) fn turn(world: &mut World) {
     }
     old_plate.clone_from(plate);
     old_rock.clone_from(rock);
-    world.step.floor = floor_born(&*old_plate, &*old_rock);
     world.step.weight = *cont_of;
+    // The trenches turn with the plates that ride over them, and decide
+    // at this step as far as their plates have gone.
+    world.trenches.turn(&turn);
+    world.step.reach = world.trenches.reach(sphere, &*moved, s.step_my);
+    world.step.behind = vec![NONE; CELLS];
     *dead = vec![false; n];
     // Where continents collide (a collision's front last step, or
     // next to it), a continent run under the other is a suture.

@@ -582,9 +582,8 @@ impl Land {
         out
     }
 
-    /// The pieces as the history keeps them at a step (`floor`: each
-    /// plate's mean floor birth, for the precedence).
-    pub(super) fn pieces(&self, group: &[u8; MAXP], floor: &[i64; MAXP]) -> Vec<Piece> {
+    /// The pieces as the history keeps them at a step.
+    pub(super) fn pieces(&self, group: &[u8; MAXP]) -> Vec<Piece> {
         let weight = self.weight();
         let mut index = vec![usize::MAX; self.rot.len()];
         let mut out: Vec<Piece> = Vec::new();
@@ -613,7 +612,7 @@ impl Land {
                 home: c.rock.home,
                 area_km2: c.area,
                 why: c.rock.why,
-                rank: precedence(&weight, floor, c.plate, c.rock.class),
+                rank: precedence(&weight, c.plate, c.rock.class),
             });
         }
         out
@@ -684,12 +683,15 @@ pub(super) fn seats(land: &Land, top: &[u32]) -> Vec<u32> {
 }
 
 /// The precedence of crust of a class on a plate: continental crust never
-/// sinks, the heavier continent rides; of two ocean floors the younger.
-pub(super) fn precedence(cont_of: &[i64; MAXP], floor: &[i64; MAXP], p: u8, class: u8) -> Rank {
+/// sinks, the heavier continent rides. (Which of two ocean floors sinks
+/// is not a precedence between plates: a trench decides it, where it
+/// stands, `bounds`; until version 21 the plate whose whole floor was
+/// younger on average rode everywhere.)
+pub(super) fn precedence(cont_of: &[i64; MAXP], p: u8, class: u8) -> Rank {
     let q = i64::from(p);
     match class {
         CONTINENT => (3, cont_of[p as usize], -q),
         TERRANE => (2, cont_of[p as usize], -q),
-        _ => (1, -floor[p as usize], -q),
+        _ => (1, 0, -q),
     }
 }

@@ -472,7 +472,7 @@ impl<'a> Detail<'a> {
                     self.margin[c] = (mine, e.other);
                     own[c] = scale(e.normal, units(width[c]));
                 }
-                Kind::Arc | Kind::IslandArc => {
+                Kind::Arc => {
                     // As wide as the trench cells it rides over.
                     let (mut sum, mut n) = (0_i64, 0_i64);
                     for &(m, _) in &sphere.links[c] {

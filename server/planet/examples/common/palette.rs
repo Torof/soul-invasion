@@ -56,14 +56,12 @@ pub fn hypsometric(e: i64) -> Rgb {
 }
 
 /// The colour of a plate boundary between two cells, both sides read:
-/// collision, island arc, trench, ridge or rift, transform.
+/// collision, trench, ridge or rift, transform.
 pub fn boundary_colour(a: Option<Edge>, b: Option<Edge>) -> Rgb {
     let kinds: Vec<Kind> = [a, b].into_iter().flatten().map(|e| e.kind).collect();
     let any = |f: &dyn Fn(Kind) -> bool| kinds.iter().any(|&k| f(k));
     if any(&|k| k == Kind::Collision) {
         [200, 60, 230]
-    } else if any(&|k| k == Kind::IslandArc) {
-        [255, 150, 30]
     } else if any(&|k| matches!(k, Kind::Trench | Kind::Arc)) {
         [235, 35, 35]
     } else if any(&|k| matches!(k, Kind::Ridge | Kind::Rift)) {

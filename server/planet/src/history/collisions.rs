@@ -171,8 +171,8 @@ pub(super) fn meet(world: &mut World) {
     let pressed = &mut world.step.pressed;
     let accrete = &mut world.step.accrete;
     let shortened = &mut world.step.shortened;
-    let (weight, floor) = (world.step.weight, world.step.floor);
-    let key = move |p: u8, class: u8| precedence(&weight, &floor, p, class);
+    let weight = world.step.weight;
+    let key = move |p: u8, class: u8| precedence(&weight, p, class);
     // 5. Pieces that meet: continental crust never sinks. A cell
     // of crust whose place lies under another piece's crust (the
     // heavier continent rides) is run under it. A terrane or an

@@ -726,9 +726,9 @@ fn page_class(
     let any = |f: &dyn Fn(Kind) -> bool| kinds.iter().any(|&k| f(k));
     if any(&|k| k == Kind::Collision) {
         0
-    } else if any(&|k| k == Kind::IslandArc) {
-        1
     } else if any(&|k| matches!(k, Kind::Trench | Kind::Arc)) {
+        // (Class 1, the riding ocean floor drawn orange until version
+        // 21, is no kind of boundary any more: a trench is one kind.)
         2
     } else if any(&|k| matches!(k, Kind::Ridge | Kind::Rift)) {
         let look = (std::f64::consts::PI * R_KM / r.h as f64 * 2.0).max(2.0) as i64;
@@ -792,7 +792,7 @@ pub fn planet_shapes(
     let (mut island_arc, mut arc_terrane, mut arc_cont, mut arc_dry, mut ia_dry) = (0, 0, 0, 0, 0);
     for c in 0..CELLS {
         match world.edge[c].map(|e| e.kind) {
-            Some(Kind::IslandArc) => {
+            Some(Kind::Arc) if h.class[last][c] == history::OCEAN => {
                 island_arc += 1;
                 ia_dry += i32::from(world.dry(c));
             }
@@ -808,8 +808,51 @@ pub fn planet_shapes(
         }
     }
     out.insert(
-        "cases du cote qui chevauche: IslandArc (plancher nu); dont a sec; Arc sur croute d'arc ou de terrane; Arc sur continent; Arc a sec".into(),
+        "cases du cote qui chevauche: sur plancher nu (IslandArc avant la version 22); dont a sec; Arc sur croute d'arc ou de terrane; Arc sur continent; Arc a sec".into(),
         json!([island_arc, ia_dry, arc_terrane, arc_cont, arc_dry]),
+    );
+    // The trenches as the model keeps them (version 22): today's hinges
+    // and what happened to them through the history.
+    let today = &h.trenches_at[last];
+    let line_km: u64 = today.iter().map(|p| u64::from(p.km)).sum();
+    let slab_km: u64 = today
+        .iter()
+        .map(|p| u64::from(p.km) * u64::from(p.slab_km))
+        .sum();
+    let whole: u64 = today
+        .iter()
+        .filter(|p| i64::from(p.slab_km) >= history::SLAB_FULL_KM)
+        .map(|p| u64::from(p.km))
+        .sum();
+    let mut ids: Vec<u32> = today.iter().map(|p| p.trench).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut log = [0_u32; 9];
+    for l in &h.trench_log {
+        for (k, v) in [
+            l.born_closing,
+            l.born_margin,
+            l.ran_on,
+            l.jumped,
+            l.parted,
+            l.lost,
+            l.jammed,
+            l.broke,
+            l.doubled,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            log[k] += v;
+        }
+    }
+    out.insert(
+        "fosses du modele aujourd'hui: lignes; points; km de ligne; longueur moyenne du morceau qui pend, km; km de ligne ou il pend en entier".into(),
+        json!([ids.len(), today.len(), line_km, slab_km / line_km.max(1), whole]),
+    );
+    out.insert(
+        "fosses du modele, histoire: nees d'un rapprochement; nees d'une marge qui cede; points ajoutes au bout; points recales sur leur bord; points perdus: plaques qui s'ecartent; bord disparu; croute qui ne plonge pas; morceau casse; doublons".into(),
+        json!(log),
     );
     // Which of two ocean plates sinks, step after step: a pair's
     // polarity is the side that holds 70 % or more of the pair's trench

@@ -281,7 +281,7 @@ impl Zoom {
                     } else {
                         let (closing, slide) =
                             planet.plates.motion(a as usize, b as usize, points[i], dir);
-                        line[i] = match classify(closing, slide, false, false, true) {
+                        line[i] = match classify(closing, slide, false, false) {
                             Kind::Ridge | Kind::Rift => Line::Divergent,
                             Kind::Transform => Line::Transform,
                             _ => Line::Convergent,
@@ -292,7 +292,7 @@ impl Zoom {
                 if a != b && line[i] == Line::None {
                     let (closing, slide) =
                         planet.old.motion(a as usize, b as usize, points[i], dir);
-                    match classify(closing, slide, true, true, false) {
+                    match classify(closing, slide, true, true) {
                         Kind::Collision => {
                             sutures[i] = true;
                             line[i] = Line::Suture;

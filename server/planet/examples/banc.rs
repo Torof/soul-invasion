@@ -412,7 +412,7 @@ fn sheet(path: &Path, sphere: &Sphere, h: &History, ((lat0, lon0), half): ((i64,
                 [0, 0, 0]
             } else if is(Kind::Collision) {
                 [200, 60, 230]
-            } else if is(Kind::Trench) || is(Kind::Arc) || is(Kind::IslandArc) {
+            } else if is(Kind::Trench) || is(Kind::Arc) {
                 [235, 35, 35]
             } else if is(Kind::Ridge) || is(Kind::Rift) {
                 [255, 230, 70]
