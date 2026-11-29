@@ -56,6 +56,8 @@ use std::collections::HashMap;
 
 #[path = "common/census.rs"]
 mod census;
+#[path = "common/dynamics.rs"]
+mod dynamics;
 #[path = "common/edge_shapes.rs"]
 mod edge_shapes;
 #[path = "common/par.rs"]
@@ -953,6 +955,27 @@ fn main() {
             serde_json::to_string_pretty(&Value::Object(all)).expect("json"),
         )
         .expect("the shapes");
+        return;
+    }
+    // `--dynamics file.json`: the plates' dynamics (the audit of 29
+    // November): the surface's budget, each plate's sides and forces
+    // through its life. `--frames DIR`: the first seed's steps as flat
+    // layers for `tools/dynamique.py`.
+    if let Some(path) = arg("--dynamics") {
+        let frames = arg("--frames");
+        let all: Map<String, Value> = par::par_map(&seeds, par::threads(), |&seed| {
+            let world = Planet::with(seed, &settings);
+            let dir = frames.as_deref().filter(|_| seed == seeds[0]);
+            (seed, dynamics::dynamics(&world, &settings, dir))
+        })
+        .into_iter()
+        .map(|(seed, v)| (format!("graine {seed}"), v))
+        .collect();
+        std::fs::write(
+            path,
+            serde_json::to_string(&Value::Object(all)).expect("json"),
+        )
+        .expect("the dynamics");
         return;
     }
     let mut n = Count::default();
