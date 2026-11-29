@@ -2242,6 +2242,14 @@ pub struct Moving {
     /// The chance, in per cent by will, that a listener who believes a
     /// surprise told at the fire goes and sees it the next day.
     pub see_percent_by_will: Vec<(u32, u32)>,
+    /// A place is judged on the water trips really made (D53, amended
+    /// 29 November 2026): in a place's grade the walk to water counts
+    /// as many times a day as the body really drinks at a bank, and a
+    /// place where it drank at a bank on as many days as its will asks
+    /// may be called a move to. `false` or absent: one round trip a
+    /// day, and only a place of surprises.
+    #[serde(default)]
+    pub water_trips: bool,
 }
 
 impl Default for Moving {
@@ -2255,6 +2263,7 @@ impl Default for Moving {
             usual_keep_permille: 950,
             spouse_day_percent: 100,
             see_percent_by_will: vec![(0, 0)],
+            water_trips: false,
         }
     }
 }
@@ -2271,6 +2280,7 @@ impl Moving {
             usual_keep_permille: 950,
             spouse_day_percent: 80,
             see_percent_by_will: vec![(0, 20), (100, 80)],
+            water_trips: true,
         }
     }
 

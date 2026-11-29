@@ -126,6 +126,11 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            amended 29 November 2026): a walk to drink is
                            remembered by nobody (the kind thirst taken out
                            of the content's problems)
+  --no-water-trips         the control run of a place judged on the water
+                           trips really made (D53, amended 29 November
+                           2026): one round trip to water in a place's
+                           grade, and only a place of surprises is called a
+                           move to (the content's moving.water_trips off)
   --journal FILE           also write the journal: every news of the brains and the
                            world's events of things and lives, a JSON line each
   --no-continent-cache     bear the vivarium's continent anew instead of
@@ -249,6 +254,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--objective-thirst" => settings.objective_thirst = true,
             "--no-water-held" => settings.water_held = false,
             "--no-thirst-problem" => settings.thirst_problem = false,
+            "--no-water-trips" => settings.water_trips = false,
             "--journal" => settings.journal = Some(PathBuf::from(value(&mut i, "--journal")?)),
             "--no-continent-cache" => settings.continents = None,
             "--no-land-cache" => settings.lands = None,

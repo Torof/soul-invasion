@@ -138,6 +138,22 @@ struct Keeper {
     days_before: u64,
 }
 
+/// A home changed (D53, amended 29 November 2026): what the trips to
+/// water weigh in the grade of each place, by the mover's own notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Move {
+    day: u64,
+    body: BodyId,
+    /// The metres from each home to the nearest water.
+    metres: (u32, u32),
+    /// The grade of each place and the trips' cost in it, when it has
+    /// notes of it.
+    from: Option<(i64, u64)>,
+    to: Option<(i64, u64)>,
+    /// The trips to water a day asks of the mover, in thousandths.
+    trips: Option<u64>,
+}
+
 /// The probe.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaterProbe {
@@ -178,6 +194,13 @@ pub struct WaterProbe {
     camp_water: [u64; 4],
     /// The distance from a home to the nearest water, in metres.
     home_water: BTreeMap<Pos, u32>,
+    /// The homes changed: all counted, the first rows kept.
+    moves: Vec<Move>,
+    moves_all: u64,
+    /// The moves called, and of them those to a place with no surprise
+    /// lived there: a bank the caller drank at.
+    calls: u64,
+    calls_no_surprise: u64,
     /// Thirst lived as a problem.
     thirst: Thirst,
     /// Each body's trips to drink and its journées (its dawns).
@@ -226,14 +249,47 @@ impl WaterProbe {
 
     /// The brain's news of a turn: thirst lived as a problem, its
     /// trials and their ends.
-    pub fn news(&mut self, world: &World, batch: &[News]) {
-        let Some(thirst) = self.thirst.kind else {
-            return;
-        };
+    pub fn news(&mut self, (world, brains, content): (&World, &Brains, &Content), batch: &[News]) {
         for news in batch {
-            let News::Problem {
-                body, kind, step, ..
-            } = news
+            match news {
+                News::MoveFelt { surprise, .. } => {
+                    self.calls += 1;
+                    self.calls_no_surprise += u64::from(*surprise == 0);
+                }
+                News::Trying {
+                    body,
+                    way: Way::Home,
+                    before,
+                    after,
+                    ..
+                } => {
+                    self.moves_all += 1;
+                    if let (true, Some(mind)) = (self.moves.len() < ROWS, brains.mind(*body)) {
+                        let (from, to) = (before.home, after.home);
+                        let mut metres = |home| {
+                            *self
+                                .home_water
+                                .entry(home)
+                                .or_insert_with(|| water_from(world, home))
+                        };
+                        self.moves.push(Move {
+                            day: world.time().day,
+                            body: *body,
+                            metres: (metres(from), metres(to)),
+                            from: mind.water_in_grade(content, from),
+                            to: mind.water_in_grade(content, to),
+                            trips: mind.water_trips_milli(content),
+                        });
+                    }
+                }
+                _ => {}
+            }
+            let (
+                Some(thirst),
+                News::Problem {
+                    body, kind, step, ..
+                },
+            ) = (self.thirst.kind, news)
             else {
                 continue;
             };
@@ -268,6 +324,39 @@ impl WaterProbe {
                 ProblemStep::Lapsed => t.lapsed += 1,
             }
         }
+    }
+
+    /// The block `moves` of the water's JSON.
+    fn moves_json(&self) -> Value {
+        let part = |g: Option<(i64, u64)>, i: usize| {
+            g.map_or(
+                Value::Null,
+                |g| if i == 0 { json!(g.0) } else { json!(g.1) },
+            )
+        };
+        let rows: Vec<Value> = self
+            .moves
+            .iter()
+            .map(|m| {
+                json!({
+                    "day": m.day,
+                    "body": m.body.0,
+                    "from_water_m": m.metres.0,
+                    "to_water_m": m.metres.1,
+                    "trips_a_day_milli": m.trips,
+                    "from_grade": part(m.from, 0),
+                    "from_water_trips_cost": part(m.from, 1),
+                    "to_grade": part(m.to, 0),
+                    "to_water_trips_cost": part(m.to, 1),
+                })
+            })
+            .collect();
+        json!({
+            "calls": self.calls,
+            "calls_to_a_place_of_no_surprise": self.calls_no_surprise,
+            "homes_changed": self.moves_all,
+            "rows": rows,
+        })
     }
 
     /// The block `thirst_problem` of the water's JSON.
@@ -573,6 +662,7 @@ impl WaterProbe {
                 "gut_episodes_all": self.gut,
             },
             "camp_to_water": camp,
+            "moves": self.moves_json(),
             "thirst_problem": self.thirst_json(),
         })
     }

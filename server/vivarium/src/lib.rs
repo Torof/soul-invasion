@@ -255,6 +255,12 @@ pub struct Settings {
     /// `thirst` taken out of the content's problems: a walk to drink is
     /// remembered by nobody.
     pub thirst_problem: bool,
+    /// A place judged on the water trips really made (D53, amended 29
+    /// November 2026): false is the control run without it
+    /// (`--no-water-trips`), the content's `moving.water_trips` off: one
+    /// round trip to water in a place's grade, and only a place of
+    /// surprises called a move to.
+    pub water_trips: bool,
     /// Where the vivarium's continent is kept between runs
     /// ([`continents`]): `None` for no cache (`--no-continent-cache`),
     /// the continent born at every run. The patch worlds never use it.
@@ -357,6 +363,7 @@ impl Default for Settings {
             objective_thirst: false,
             water_held: true,
             thirst_problem: true,
+            water_trips: true,
             continents: Some(continents::default_dir()),
             lands: Some(lands::default_dir()),
             helpers: 1,
@@ -2356,6 +2363,7 @@ pub fn run_watched(
         || settings.objective_thirst
         || !settings.water_held
         || !settings.thirst_problem
+        || !settings.water_trips
     {
         let mut own = content.clone();
         if settings.fed {
@@ -2406,6 +2414,9 @@ pub fn run_watched(
         }
         if !settings.thirst_problem {
             own.needs.problems.kinds.retain(|k| k.refusal != "thirst");
+        }
+        if !settings.water_trips {
+            own.needs.moving.water_trips = false;
         }
         if !settings.passages {
             own.needs.passages = sim::content::Passages::default();
@@ -3252,7 +3263,7 @@ pub fn run_watched(
         // --- end of the hearth's pooling ---
         hands.news(&brains, (&world, content), &people, &batch, (day, age_year));
         problems_probe.news(&world, &batch);
-        water_probe.news(&world, &batch);
+        water_probe.news((&world, &brains, content), &batch);
         // --- learning causes (27 November 2026) ---
         learning_probe.news(&brains, &batch);
         learning_probe.tick(&world, &brains);
@@ -7105,6 +7116,7 @@ mod tests {
             objective_thirst: false,
             water_held: true,
             thirst_problem: true,
+            water_trips: true,
             continents: None,
             lands: None,
             helpers: 1,

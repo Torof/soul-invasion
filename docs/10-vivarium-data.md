@@ -68,6 +68,7 @@ clock, the only field no seed decides.
 | `meta.settings.objective_thirst` | Thirst through the objective slot the new way (D60, second step, 28 November 2026); `true`: `--objective-thirst`, the content's `objective.thirst` set: water seen is drunk by reflex, else a place where its thirst ceased is walked to, else it walks on and looks; nobody is born knowing its camp's water (the founding adults hold it as a memory of their own) and nobody walks back to its camp to find the way to water. `false`, the default: the written way, bit for bit | boolean |
 | `meta.settings.water_held` | Water held in a hollow (D57, amended 29 November 2026); `false`: the control run, `--no-water-held`, the content's `hands.water` replaced by none: nothing is filled nor drunk from a hollow, behaviour bit for bit the run's before the change | boolean |
 | `meta.settings.thirst_problem` | Thirst lived as a problem (D57, amended 29 November 2026, second amendment of the day); `false`: the control run, `--no-thirst-problem`, the kind `thirst` taken out of the content's problems: a walk to drink is remembered by nobody, behaviour bit for bit the run's before the change | boolean |
+| `meta.settings.water_trips` | A place judged on the water trips really made (D53, amended 29 November 2026); `false`: the control run, `--no-water-trips`, the content's `moving.water_trips` off: one round trip to water in a place's grade, and only a place of surprises called a move to, behaviour bit for bit the run's before the change | boolean |
 | `meta.settings.old_illness` | The control run of illness as episodes (`--old-illness`, D49, amended 26 November 2026): the old rule, a background death by age alone, the content's `illness` section replaced by none; a run without the key is of the old rule when its content had no such section | bool |
 | `meta.settings.content` | The content directory given, its last component; `null` when found from the working directory | string |
 | `meta.map_tiles` | The world's size | `[width, height]` tiles |
@@ -841,6 +842,18 @@ clock, the only field no seed decides.
 | `water.camp_to_water.within_100_m_milli` | The share of them whose home lay within 100 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
 | `water.camp_to_water.within_200_m_milli` | The share of them whose home lay within 200 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
 | `water.camp_to_water.within_300_m_milli` | The share of them whose home lay within 300 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
+| `water.moves.calls` | Moves a body felt and called from its own notes (`News::MoveFelt`: the push and a place that repays, or a huge surprise), whatever the run's settings | count |
+| `water.moves.calls_to_a_place_of_no_surprise` | Of them, those to a place where the caller lived no surprise: a place where it drank at a bank (D53, amended 29 November 2026; none under `--no-water-trips`) | count |
+| `water.moves.homes_changed` | Homes changed, whoever called and why (`News::Trying` of the way home: the caller, each one who followed, a move on a belief) | count |
+| `water.moves.rows[].day` | The homes changed, the first 200, in order: the journée | day |
+| `water.moves.rows[].body` | Who | body id |
+| `water.moves.rows[].from_water_m` | The metres from the home left to the nearest drinkable tile, straight line | metres |
+| `water.moves.rows[].to_water_m` | The same from the new home | metres |
+| `water.moves.rows[].trips_a_day_milli` | The trips to water a day asks of the mover: the drinks it really takes at a bank a day, faded as its notes; `null` when a place's grade counts one round trip (`--no-water-trips`, or no night lived yet) | thousandths, or null |
+| `water.moves.rows[].from_grade` | The grade of the home left by the mover's own notes of this season (`fare`), in per mille of a day of need; `null` with no note of it | per mille of a day of need, or null |
+| `water.moves.rows[].from_water_trips_cost` | In that grade, what the trips to water cost: the walk to the drinking place it counts and back, energy and time, times the trips a day; the same unit | per mille of a day of need, or null |
+| `water.moves.rows[].to_grade` | The grade of the new home, likewise | per mille of a day of need, or null |
+| `water.moves.rows[].to_water_trips_cost` | The trips' cost in it | per mille of a day of need, or null |
 | `water.thirst_problem.on` | Thirst lived as a problem (D57, amended 29 November 2026): the content's problems hold the kind `thirst` (`false` under `--no-thirst-problem` or `--no-problems`). Counted from the brain's news of that kind | boolean |
 | `water.thirst_problem.lived` | Times the problem was lived: thirst called a body and it drank `problems.thirst_walk_tiles` or farther from where it was called | count |
 | `water.thirst_problem.people` | The people who lived it at least once | count |

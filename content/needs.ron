@@ -806,6 +806,16 @@
     //                    (a fifth for the timid, four fifths for the bold);
     //                    a listener with notes of its own there trusts them
     //                    and does not go on the tale.
+    // water_trips:      true — a place is judged on the water trips really
+    //                    made (D53, amended 29 November 2026): in a place's
+    //                    grade the walk to water and back counts as many
+    //                    times a day as the body really drinks at a bank
+    //                    (its own drinks, faded as its notes), not once;
+    //                    and a place where it drank at a bank, on as many
+    //                    days as its will asks (home_nights_by_will), may
+    //                    be called a move to, as a place of surprises may. Nothing
+    //                    weighs water more: the same walk, the same price.
+    //                    false or absent: one round trip, as before.
     moving: (
         surprise_permille: 250,
         huge_times: 4,
@@ -814,6 +824,7 @@
         usual_keep_permille: 950,
         spouse_day_percent: 80,
         see_percent_by_will: [(0, 20), (100, 80)],
+        water_trips: true,
     ),
     // The family when a move is called at the fire (D56, amended 24
     // November 2026; the project lead: "un poids de la famille à part de

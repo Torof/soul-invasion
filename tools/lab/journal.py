@@ -732,6 +732,37 @@ def water(paths):
             ("episodes of the gut, all", lambda w: w["stale"]["gut_episodes_all"]),
         ],
     )
+    # The homes changed and the water trips in each grade (29 November 2026).
+    def moves(w, key):
+        return (w.get("moves") or {}).get(key)
+
+    def share(w, side):
+        """The trips' cost over the grade, the rows with notes summed."""
+        rows = [r for r in moves(w, "rows") or [] if r[f"{side}_grade"]]
+        grade = sum(r[f"{side}_grade"] for r in rows)
+        return sum(r[f"{side}_water_trips_cost"] for r in rows) / grade if grade > 0 else None
+
+    def mean(w, key):
+        vals = [r[key] for r in moves(w, "rows") or [] if r[key] is not None]
+        return sum(vals) / len(vals) if vals else None
+
+    table(
+        "homes changed, and the trips to water in a place's grade",
+        [
+            ("moves called from its own notes", lambda w: moves(w, "calls")),
+            ("  to a bank it drank at, no surprise there", lambda w: moves(w, "calls_to_a_place_of_no_surprise")),
+            ("homes changed", lambda w: moves(w, "homes_changed")),
+            ("trips to water a day, the movers' mean", lambda w: milli(mean(w, "trips_a_day_milli"))),
+            ("metres to water, home left (mean)", lambda w: mean(w, "from_water_m")),
+            ("metres to water, new home (mean)", lambda w: mean(w, "to_water_m")),
+            ("trips' cost, home left (mean, per mille)", lambda w: mean(w, "from_water_trips_cost")),
+            ("trips' cost, new home (mean, per mille)", lambda w: mean(w, "to_water_trips_cost")),
+            ("grade, home left (mean, per mille)", lambda w: mean(w, "from_grade")),
+            ("grade, new home (mean, per mille)", lambda w: mean(w, "to_grade")),
+            ("trips' cost over the grade, home left", lambda w: share(w, "from")),
+            ("trips' cost over the grade, new home", lambda w: share(w, "to")),
+        ],
+    )
     # Thirst lived as a problem (29 November 2026): absent from older runs.
     def thirst(w, *path):
         return reduce(lambda v, k: None if v is None else v.get(k), path, w.get("thirst_problem"))
@@ -760,6 +791,16 @@ def water(paths):
         [(k[: -len("_milli")].replace("_", " "), lambda w, k=k: milli(w["camp_to_water"][k])) for k in keys],
     )
     if len(runs) == 1:
+        changed = moves(runs[0][1], "rows") or []
+        if changed:
+            print("\nthe homes changed (the first 200): water at, grade, of which the trips to water")
+        for r in changed:
+            print(
+                f"  journée {r['day']:>4} person {r['body']:>3}: {r['from_water_m']:>4} m -> {r['to_water_m']:>4} m, "
+                f"grade {show(r['from_grade'])} ({show(r['from_water_trips_cost'])}) -> "
+                f"{show(r['to_grade'])} ({show(r['to_water_trips_cost'])}), "
+                f"{show(milli(r['trips_a_day_milli']))} trips a journée"
+            )
         rows = runs[0][1]["fills"]["rows"]
         if rows:
             print("\nthe fills (the first 200)")

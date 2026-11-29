@@ -1255,6 +1255,10 @@ struct Lived {
     /// What walking there from home and back cost, in per mille of a day's
     /// food: what living there would have saved.
     saved: u64,
+    /// The days it drank there at a bank, standing at running water
+    /// (D53, amended 29 November 2026), in hundredths of a day as the
+    /// days of surprise are: a drink from a hollow is none.
+    bank_days: u32,
 }
 
 impl Lived {
@@ -1362,6 +1366,10 @@ struct Drinks {
     /// amended 29 November 2026): what tells a walk thirst cost from a
     /// drink where it stood ([`problems::thirst_called`]).
     called_at: Option<Pos>,
+    /// The drinks it took at a bank its last days, and the days, both
+    /// faded as its notes and in thousandths (D53, amended 29 November
+    /// 2026): the trips to water a day really asks of it.
+    at_banks: (u64, u64),
 }
 
 /// A body's last day as it lay down (amended 24 November 2026, the
@@ -1395,6 +1403,11 @@ struct Walk {
     /// What a day of light is worth to it: what it gathers in one, in per
     /// mille of a day of need.
     day_worth: u64,
+    /// The trips to water a day asks of it, in thousandths (D53, amended
+    /// 29 November 2026): the drinks it really takes at a bank a day.
+    /// `None`: one round trip, as before (the content's
+    /// `moving.water_trips` off, or no day lived yet).
+    water_trips: Option<u64>,
 }
 
 impl Walk {
@@ -1427,6 +1440,8 @@ struct DayAct {
     saved: u64,
     /// What it got there, by [`Sense`].
     gains: [u64; SENSES],
+    /// The drinks it took there at a bank.
+    banks: u64,
 }
 
 /// A night to note at the next dawn, where the body lies.
@@ -3081,6 +3096,12 @@ impl Mind {
                 .is_some_and(|(d, c)| d == day && c != TripChoice::Home)
     }
 
+    /// The trips to water a day asks of it, in thousandths ([`Walk`]).
+    fn water_trips(&self, rules: &Content) -> Option<u64> {
+        let (drinks, days) = self.drinks.at_banks;
+        (rules.needs.moving.water_trips && days > 0).then(|| drinks * 1000 / days)
+    }
+
     fn walk(&self, rules: &Content) -> Walk {
         let (sum, days) = self.gathered;
         Walk {
@@ -3091,6 +3112,7 @@ impl Mind {
             } else {
                 u64::from(rules.needs.trials.idle_day_permille)
             },
+            water_trips: self.water_trips(rules),
         }
     }
 
@@ -3100,6 +3122,42 @@ impl Mind {
     #[must_use]
     pub fn push(&self) -> u64 {
         self.push
+    }
+
+    /// How it would fare living at the place of `at` (else the grove of
+    /// `at`) by its notes of this season, and in that grade what the
+    /// trips to water cost ([`fare_parts`]; D53, amended 29 November
+    /// 2026), both in per mille of a day of need: `None` with no note of
+    /// it. A measure.
+    #[must_use]
+    pub fn water_in_grade(&self, rules: &Content, at: Pos) -> Option<(i64, u64)> {
+        let sides = (place_side(rules), grove_side(rules));
+        let home = (place_of(self.ways.home, sides.0), self.season);
+        let walk = self.walk(rules);
+        grade_parts_at(
+            &self.lived,
+            (place_of(at, sides.0), false),
+            home,
+            sides,
+            walk,
+        )
+        .or_else(|| {
+            grade_parts_at(
+                &self.lived,
+                (place_of(at, sides.1), true),
+                home,
+                sides,
+                walk,
+            )
+        })
+    }
+
+    /// The trips to water a day asks of it, in thousandths: the drinks
+    /// it really takes at a bank a day, faded; `None` when a place's
+    /// grade counts one round trip. A measure.
+    #[must_use]
+    pub fn water_trips_milli(&self, rules: &Content) -> Option<u64> {
+        self.water_trips(rules)
     }
 
     /// The fewest tiles from home it had walked when it drank on its last
@@ -3256,6 +3314,7 @@ fn season_view(notes: &[Lived], season: Option<u8>) -> Vec<Lived> {
             m.days += l.days;
             m.walk += l.walk;
             m.saved += l.saved;
+            m.bank_days += l.bank_days;
             m.surprised += l.surprised;
             m.surprise_max = m.surprise_max.max(l.surprise_max);
             for (a, b) in m.gains.iter_mut().zip(l.gains) {
@@ -3279,11 +3338,23 @@ fn season_view(notes: &[Lived], season: Option<u8>) -> Vec<Lived> {
 /// with no note of `at` at all.
 fn grade_at(
     notes: &[Lived],
+    at: (PlaceKey, bool),
+    home: (PlaceKey, u8),
+    sides: (i32, i32),
+    walk: Walk,
+) -> Option<i64> {
+    grade_parts_at(notes, at, home, sides, walk).map(|g| g.0)
+}
+
+/// [`grade_at`], and in it what the trips to water cost
+/// ([`fare_parts`]).
+fn grade_parts_at(
+    notes: &[Lived],
     (at, grove): (PlaceKey, bool),
     (home, season): (PlaceKey, u8),
     sides: (i32, i32),
     walk: Walk,
-) -> Option<i64> {
+) -> Option<(i64, u64)> {
     let has = |view: &[Lived]| {
         view.iter()
             .any(|l| l.place == at && l.grove == grove && l.lived() > 0)
@@ -3299,7 +3370,7 @@ fn grade_at(
             .copied()
     };
     let nights = home_of(&view).or_else(|| home_of(&season_view(notes, None)));
-    Some(fare(&l, &view, sides, nights.as_ref(), walk))
+    Some(fare_parts(&l, &view, sides, nights.as_ref(), walk))
 }
 
 /// The grades of the old home `old` and of `new` (a place or a grove),
@@ -3766,6 +3837,7 @@ impl Mind {
                 spot,
                 saved,
                 gains,
+                banks: 0,
             });
         }
     }
@@ -3817,6 +3889,7 @@ impl Mind {
                 l.days += 1000;
             }
             l.saved += act.saved * 1000;
+            l.bank_days += if act.banks > 0 { 100 } else { 0 };
             for (sum, g) in l.gains.iter_mut().zip(act.gains) {
                 *sum += g * 1000;
             }
@@ -5323,7 +5396,7 @@ impl Brains {
         let grove = grove_side(rules);
         let now = world.tick().0;
         let per_day = world.calendar().ticks_per_day().max(1);
-        for event in events {
+        for (index, event) in events.iter().enumerate() {
             match event {
                 Event::NightFell { .. } => self.dusk = true,
                 Event::DayStarted { .. } => self.dawn = true,
@@ -5377,6 +5450,21 @@ impl Brains {
                         );
                         let spot = place_of(b.pos(), side);
                         mind.acted_at((spot, false, spot), saved, gains);
+                        // At a bank (D53, amended 29 November 2026): a
+                        // drink from a hollow is told again by the event
+                        // that follows.
+                        let hollow = matches!(
+                            events.get(index + 1),
+                            Some(Event::DrankFrom { body: who, .. }) if who == body
+                        );
+                        if !hollow
+                            && let Some(act) = mind
+                                .day_places
+                                .iter_mut()
+                                .find(|a| a.place == spot && !a.grove)
+                        {
+                            act.banks += 1;
+                        }
                     }
                 }
                 Event::WorkStopped {
@@ -9686,6 +9774,12 @@ fn night_of(
     let (sum, days) = mind.gathered;
     mind.gathered = (sum * keep / 1000 + got * 1000, days * keep / 1000 + 1000);
     let tiles = std::mem::take(&mut mind.walked_today);
+    let banks: u64 = mind.day_places.iter().map(|a| a.banks).sum();
+    let (drinks, days) = mind.drinks.at_banks;
+    mind.drinks.at_banks = (
+        drinks * keep / 1000 + banks * 1000,
+        days * keep / 1000 + 1000,
+    );
     mind.drinks.last_from_home = mind.drinks.from_home.take();
     let drink = mind.drinks.last_from_home.unwrap_or(0);
     mind.season = season;
@@ -12018,7 +12112,9 @@ fn grove_side(rules: &Content) -> i32 {
 /// worth of it there less what walking from `l` there and back costs
 /// (`walk`, its body's cost of a thousand tiles), the positive ones only:
 /// food from all the groves, the best first, water from the best
-/// drinking place, each capped at a day. Then the senses felt at night
+/// drinking place, each capped at a day; the walk to water counted as
+/// many times a day as the body really drinks at a bank (amended 29
+/// November 2026: before, once). Then the senses felt at night
 /// (the cold, the company), from its own nights there, else from the
 /// home's (`home`). Hunger and thirst at nightfall do not count: what is
 /// within reach does. Nothing says water or a grove is good: only what
@@ -12026,37 +12122,59 @@ fn grove_side(rules: &Content) -> i32 {
 /// lead, 24 November 2026: what matters is being near water and plenty of
 /// fruits and plants; the cold is the same everywhere until fire and
 /// caves come.
-fn fare(
+#[cfg(test)]
+fn fare(l: &Lived, notes: &[Lived], sides: (i32, i32), home: Option<&Lived>, walk: Walk) -> i64 {
+    fare_parts(l, notes, sides, home, walk).0
+}
+
+/// [`fare`], and in it what the trips to water cost: the walk from `l`
+/// to the drinking place it counts and back, as many times a day as the
+/// body really drinks at a bank (`walk.water_trips`; D53, amended 29
+/// November 2026), in the same per mille of a day of need. 0 with no
+/// water within reach.
+fn fare_parts(
     l: &Lived,
     notes: &[Lived],
     (side, grove): (i32, i32),
     home: Option<&Lived>,
     walk: Walk,
-) -> i64 {
+) -> (i64, u64) {
     let centre = |n: &Lived| place_centre(n.place, if n.grove { grove } else { side });
     let here = centre(l);
     let mut grade: i64 = 0;
+    let mut water_cost = 0;
     for sense in Sense::ALL {
         let Some(reach) = sense.reach() else {
             continue;
         };
         let s = sense as usize;
-        let mut got: Vec<u64> = notes
+        let mut got: Vec<(u64, u64)> = notes
             .iter()
             .filter(|n| n.gains[s] > 0)
             .filter_map(|n| {
                 let tiles = u64::try_from(far(here, centre(n)).isqrt()).unwrap_or(u64::MAX);
-                let cost = walk.round_trip(tiles);
-                n.per_day(n.gains[s]).checked_sub(cost).filter(|&v| v > 0)
+                let mut cost = walk.round_trip(tiles);
+                // Water is walked to as many times a day as it is drunk
+                // at a bank, not once (amended 29 November 2026).
+                if let (Sense::Water, Some(trips)) = (sense, walk.water_trips) {
+                    cost = cost.saturating_mul(trips) / 1000;
+                }
+                n.per_day(n.gains[s])
+                    .checked_sub(cost)
+                    .filter(|&v| v > 0)
+                    .map(|v| (v, cost))
             })
             .collect();
-        got.sort_unstable_by(|a, b| b.cmp(a));
+        got.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         // Food adds up from every grove, no longer capped at a day, so
         // that abundance shows (amended 24 November 2026); water is drunk
         // at one place, a day's worth at most.
         let day = match reach {
-            Reach::All => got.iter().sum::<u64>(),
-            Reach::Best => got.first().copied().unwrap_or(0).min(1000),
+            Reach::All => got.iter().map(|g| g.0).sum::<u64>(),
+            Reach::Best => {
+                water_cost = got.first().map_or(0, |g| g.1);
+                got.first().map_or(0, |g| g.0).min(1000)
+            }
         };
         grade += i64::try_from(day).unwrap_or(i64::MAX);
     }
@@ -12068,7 +12186,7 @@ fn fare(
             .map(|&s| n.per_night(n.losses[s as usize]))
             .sum()
     });
-    grade - i64::try_from(lost).unwrap_or(i64::MAX)
+    (grade - i64::try_from(lost).unwrap_or(i64::MAX), water_cost)
 }
 
 /// Whether `id` calls a move tonight (D50, D56, amended 24 November
@@ -12488,7 +12606,9 @@ struct Candidate {
 
 /// The best place `mind` could call a move to (D50, D56, amended 24
 /// November 2026: a move is a consequence): only a place or grove where
-/// it lived surprises on as many days as its will asks
+/// it lived surprises, or a place where it drank at a bank (amended 29
+/// November 2026, the content's `moving.water_trips`), on as many days
+/// as its will asks
 /// (`trials.home_nights_by_will`: three for the timid, one for the bold;
 /// a spouse's days counting by `moving.spouse_day_percent`), never a
 /// place it only heard of. Graded season against season with its home
@@ -12530,7 +12650,13 @@ fn lived_best(world: &World, rules: &Content, mind: &Mind) -> Option<Candidate> 
     let merged = season_view(notes, None);
     let ranked = merged
         .iter()
-        .filter(|l| (l.grove || l.place != home) && l.surprised >= days)
+        .filter(|l| {
+            // A place of surprises, or one where it drank at a bank
+            // (amended 29 November 2026), on as many days as its will
+            // asks either way.
+            let bank = rules.needs.moving.water_trips && !l.grove && l.bank_days >= days;
+            (l.grove || l.place != home) && (l.surprised >= days || bank)
+        })
         .filter_map(|l| {
             let (old, new) = season_grades(notes, (l.place, l.grove), home, sides, walk)?;
             let side = if l.grove { sides.1 } else { sides.0 };
@@ -20642,6 +20768,7 @@ mod tests {
             spot: place,
             saved,
             gains: [0, drunk, 0, 0],
+            banks: 0,
         }
     }
 
@@ -20653,6 +20780,7 @@ mod tests {
             spot: grove,
             saved,
             gains: [gathered, 0, 0, 0],
+            banks: 0,
         }
     }
 
@@ -20794,6 +20922,7 @@ mod tests {
             kilotile: 13,
             day_tiles: 0,
             day_worth: 1000,
+            water_trips: None,
         };
         assert!(gap(energy) < 30, "{}", gap(energy));
         // Its time too: a day's light walks 6000 tiles, a day gathers a
@@ -20847,6 +20976,98 @@ mod tests {
         // (amended 24 November 2026).
         assert!((1950..=2000).contains(&grade), "{grade}");
         assert_eq!(home_fare(&rules, &mind), Some(grade));
+    }
+
+    #[test]
+    fn a_place_is_graded_on_the_trips_to_water_a_day_really_asks() {
+        // Water 320 tiles from the place, a day's worth drunk there; a
+        // grove as far. A walk there and back costs 8 of energy and 100
+        // of time: 108 thousandths of a day of need.
+        let here = Lived {
+            nights: 1000,
+            ..Lived::default()
+        };
+        let water = Lived {
+            place: (20, 0),
+            days: 1000,
+            gains: [0, 1_000_000, 0, 0],
+            ..Lived::default()
+        };
+        let grove = Lived {
+            place: (5, 0),
+            grove: true,
+            days: 1000,
+            gains: [2_000_000, 0, 0, 0],
+            ..Lived::default()
+        };
+        let walk = |water_trips| Walk {
+            kilotile: 13,
+            day_tiles: 6400,
+            day_worth: 1000,
+            water_trips,
+        };
+        assert_eq!(walk(None).round_trip(320), 108);
+        let parts = |notes: &[Lived], trips| fare_parts(&here, notes, (16, 64), None, walk(trips));
+        // One round trip, as before; then as many as it really makes,
+        // at the same price each: nothing weighs water more than the
+        // walk it is.
+        assert_eq!(parts(&[here, water], None), (892, 108));
+        assert_eq!(parts(&[here, water], Some(1000)), (892, 108));
+        assert_eq!(parts(&[here, water], Some(2100)), (774, 226));
+        assert_eq!(parts(&[here, water], Some(0)), (1000, 0));
+        // Food is counted as it was, whatever the trips to water.
+        let food = parts(&[here, grove], None);
+        assert_eq!(food, (1885, 0));
+        assert_eq!(parts(&[here, grove], Some(2100)), food);
+        assert_eq!(parts(&[here, grove, water], Some(2100)).0, 1885 + 774);
+    }
+
+    #[test]
+    fn a_place_where_it_drank_at_a_bank_may_be_called_a_move_to() {
+        let mut rules = rules();
+        rules.needs.trials.home_nights_by_will = vec![(0, 1)];
+        rules.needs.moving.water_trips = true;
+        let world = field(256, 250, Pos::new(5, 5));
+        let mut mind = Mind::new(Pos::new(5, 5));
+        mind.walk_kilotile = 1000;
+        // Its food in its home's grove, its water some 180 tiles away,
+        // drunk there twice a day: no surprise lived anywhere.
+        let day = |banks| {
+            vec![
+                picked((0, 0), 20, 600),
+                DayAct {
+                    banks,
+                    ..drank((8, 8), 50, 1000)
+                },
+            ]
+        };
+        lived_at(&mut mind, (0, 0), 2, &night_with(COLD, 0, day(2)), 1000);
+        assert_eq!(mind.lived.iter().map(|l| l.bank_days).max(), Some(200));
+        let to = |rules: &Content, mind: &Mind| {
+            lived_best(&world, rules, mind).map(|c| (place_of(c.at, 16), c.surprise_max))
+        };
+        // The bank it stood at is a place it may call a move to, with
+        // no surprise there: only a push here makes it call.
+        assert_eq!(to(&rules, &mind), Some(((8, 8), 0)));
+        // Measured: its grade there, the trips to water costing nothing
+        // in it, against two walks a day in its home's.
+        let there = lived_best(&world, &rules, &mind).unwrap().at;
+        let trips = |at| mind.water_in_grade(&rules, at).map(|g| g.1);
+        assert_eq!(trips(there), Some(0));
+        assert!(trips(Pos::new(5, 5)) > Some(0));
+        // The timid ask for more days of it, as of a surprise.
+        rules.needs.trials.home_nights_by_will = vec![(0, 3)];
+        assert_eq!(to(&rules, &mind), None);
+        rules.needs.trials.home_nights_by_will = vec![(0, 1)];
+        // Water drunk there from a hollow is no bank stood at.
+        let mut held = Mind::new(Pos::new(5, 5));
+        held.walk_kilotile = 1000;
+        lived_at(&mut held, (0, 0), 2, &night_with(COLD, 0, day(0)), 1000);
+        assert_eq!(to(&rules, &held), None);
+        // Without the content's `moving.water_trips`: a place of
+        // surprises only, as before.
+        rules.needs.moving.water_trips = false;
+        assert_eq!(to(&rules, &mind), None);
     }
 
     #[test]
@@ -21158,13 +21379,43 @@ mod tests {
             50 * 130 * 1000 / body.condition().need_j_per_day(&rules.needs)
         );
         let mind = brains.minds.get_mut(&me).unwrap();
-        assert_eq!(mind.day_places, vec![drank(here, saved, 500)]);
+        // A drink at a bank (D53, amended 29 November 2026).
+        let at_bank = |banks| DayAct {
+            banks,
+            ..drank(here, saved, 500)
+        };
+        assert_eq!(mind.day_places, vec![at_bank(1)]);
         // Again at once: nothing more. A day or more since: a day's.
         mind.acted_at((here, false, here), saved, [0; SENSES]);
         mind.drank_at = 0;
         brains.count_gathers(std::slice::from_ref(&drink), &world, &rules);
         let mind = brains.minds.get_mut(&me).unwrap();
         assert_eq!(mind.day_places[0].gains, [0, 1500, 0, 0]);
+        assert_eq!(mind.day_places[0].banks, 2);
+        // A drink from a hollow is no drink at a bank: the event that
+        // follows says so.
+        let from_hollow = Event::DrankFrom {
+            body: me,
+            hollow: ItemId(9),
+            at: Pos::new(40, 25),
+            ml: 500,
+            carried: true,
+            stale: false,
+        };
+        brains.count_gathers(&[drink.clone(), from_hollow], &world, &rules);
+        let mind = brains.minds.get_mut(&me).unwrap();
+        assert_eq!(mind.day_places[0].banks, 2);
+        // The night folds the day's drinks at a bank into the trips a
+        // day asks of it: two a day here; unknown before its first
+        // night, and with the content's `moving.water_trips` off.
+        let mut on = rules.clone();
+        on.needs.moving.water_trips = true;
+        assert_eq!(mind.water_trips_milli(&on), None);
+        let mut days = mind.clone();
+        night_of(&world, &rules, (body, 0, 0), &mut days);
+        assert_eq!(days.water_trips_milli(&on), Some(2000));
+        on.needs.moving.water_trips = false;
+        assert_eq!(days.water_trips_milli(&on), None);
         // At most eight places a day; the night takes them, and the walk.
         for k in 0..20 {
             mind.acted_at(((k, 3), true, (k, 3)), 0, [1, 0, 0, 0]);
@@ -21639,6 +21890,7 @@ mod tests {
             kilotile: 1000,
             day_tiles: 0,
             day_worth: 0,
+            water_trips: None,
         };
         let day = |gathered, tiles, drink, nights| Usual {
             gathered,
