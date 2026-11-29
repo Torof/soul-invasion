@@ -13,6 +13,14 @@
         became of them; the deeds "not as told"; the trials kept by their
         one verdict; the people who worked most; what the kept trials did
         afterwards
+    journal.py FILE objectives [--person N] [--from DAY] [--to DAY]
+        the objective slot (D60). For the run: where the means come from
+        (reflex, written by us, kept deed, trial...), the objectives by
+        root, how they end and what they cost, their levels by person,
+        the felt things left unanswered (how many person-days, and the
+        same ones several days in a row), the holes of the trace, the
+        rare ones. With --person: the readable tree of one person's
+        objectives over the span
 
 The story leaves out the news of every evening (told, heard, company)
 unless --all is given. Kept small on purpose: one reader, improved as
@@ -23,7 +31,10 @@ import re
 import sys
 from collections import Counter, defaultdict
 
-QUIET = ("Told", "Heard", "Company", "SawHearth", "Dispelled", "Learning", "Habit")
+QUIET = (
+    "Told", "Heard", "Company", "SawHearth", "Dispelled", "Learning", "Habit",
+    "Objective", "Unanswered",
+)
 BODY = re.compile(r"BodyId\((\d+)\)")
 
 
@@ -356,8 +367,261 @@ def gestures(path, top):
         print(f"person {body:>3}: kept at tick {kept[0]:>8}, full stops after {len(after):>4}, with food in a hollow {stowed:>4}, food put-ins {puts:>4}, trials begun after {again}")
 
 
+# What each means of the cascade reads as (`Means` in
+# server/sim/src/brain/objective.rs); a name not listed is shown as it is.
+MEANS = {
+    "DrinkHere": "drinks at the water",
+    "ToSeenWater": "walks to water in sight",
+    "ToKnownWater": "walks to the nearest water it knows",
+    "CampForWater": "walks back to its camp for the way to water",
+    "LookForWater": "walks on and looks for water",
+    "BehindOwn": "walks behind one of its own seen walking away",
+    "ToRememberedWater": "walks to a place where its thirst ceased",
+    "ToStartWater": "walks to the water of its starting memory",
+    "FeedYoung": "hands it the food it holds",
+    "ToFeedYoung": "walks to it, or to the reserve for it",
+    "PutDown": "puts down at the hearth's reserve",
+    "EatAtHearth": "eats at the hearth's reserve",
+    "EatCarried": "eats what it carries",
+    "EatSeen": "eats food lying beside it",
+    "ToFoodSeen": "walks to food seen lying",
+    "GatherHungry": "goes to gather where its reckoning says",
+    "LookForFood": "walks on and looks for food",
+    "SearchKin": "looks for the absent one",
+    "HandsProblem": "a gesture of a trial begun from a problem",
+    "HandsTrial": "a gesture of a trial of its hands",
+    "HandsKept": "a deed its hands keep",
+    "Move": "walks to its new home",
+    "Group": "its turn in the day's group",
+    "LookOut": "goes to look at the country",
+    "GatherStore": "gathers for its store and its hearth",
+    "TripOn": "goes on looking farther",
+    "StayOut": "stays out where it stands",
+    "Sleep": "lies down for the night",
+    "GoHome": "walks home",
+    "FellAsleep": "falls asleep where it stands",
+    "Unlabelled": "A DECISION NO BRANCH NAMED (a hole in the trace)",
+}
+WANTS = {
+    "Cease": "that it cease",
+    "Have(Food)": "food on it",
+    "Have(HearthFood)": "food at the hearth's reserve",
+    "Have(Made)": "what a deed gives",
+    "BeAt(Camp)": "to be at its camp",
+    "BeAt(Bed)": "to lie down for the night",
+    "BeAt(NewHome)": "to be at its new home",
+    "BeAt(GroupPlace)": "to be where its group goes",
+    "BeAt(Farther)": "to see farther",
+    "BeAt(Here)": "to stay where it is",
+    "BeAt(Unnamed)": "?",
+}
+ROOTS = {
+    "Thirst": "thirst", "Hunger": "hunger", "Fatigue": "fatigue",
+    "YoungHungry": "a young one seen hungry", "KinAbsent": "a close one absent",
+    "Refusal": "a refusal lived", "NoneFound": "no felt thing found",
+}
+SOURCES = {
+    "Reflex": "reflex", "Written": "written by us", "KeptDeed": "kept deed",
+    "Seen": "seen", "Heard": "heard", "Trial": "trial", "Belief": "belief",
+    "OwnMemory": "own memory", "StartingMemory": "starting memory",
+}
+ENDS = {
+    "Ceased": "root ceased", "Cost": "given up by cost",
+    "Replaced": "replaced by something more pressing", "Refused": "refused by the world",
+    "Dropped": "let go by the written cascade", "Reached": "reached",
+}
+OBJECTIVE = re.compile(r"Objective \{ body: BodyId\((\d+)\), id: (\d+), step: (\w+)(?: \{ (.*?) \})?, at: (\d+) \}")
+UNANSWERED = re.compile(
+    r"Unanswered \{ body: BodyId\((\d+)\), day: (\d+), thirst: (\w+), hunger: (\w+), cold: (\w+)"
+)
+FIELD = re.compile(r"(\w+): ((?:\w+\([^)]*\))|\w+)")
+
+
+def hours(minutes):
+    """Game minutes as hours and minutes."""
+    return f"{minutes // 60} h {minutes % 60:02}" if minutes >= 60 else f"{minutes} min"
+
+
+def table(title, counts, names=None, total=None):
+    """A table of counts, the largest first, with their share."""
+    total = total if total is not None else sum(counts.values())
+    print(f"\n{title}")
+    for key, n in sorted(counts.items(), key=lambda kv: -kv[1]):
+        name = (names or {}).get(key, key)
+        print(f"  {n:>8}  {100 * n / max(total, 1):5.1f} %  {name}")
+    if not counts:
+        print("         none")
+
+
+def objectives(path, who, first, last):
+    """The objective slot: a person's tree, or the run's tables."""
+    per_day = 0
+    with open(path, "rb") as file:
+        file.seek(max(0, file.seek(0, 2) - 400))
+        tail = file.read().decode("utf-8", "replace").strip().splitlines()
+        if tail and '"k":"end"' in tail[-1]:
+            per_day = json.loads(tail[-1]).get("ticks_per_day", 0)
+
+    def when(day, tick):
+        # The tick is the step's own; its line may come later (a body
+        # fallen asleep is noticed at its next thought).
+        if not per_day:
+            return f"day {day:>3} t{tick}"
+        minute = (tick % per_day) * 1440 // per_day
+        return f"day {tick // per_day + 1:>3} {minute // 60:02}:{minute % 60:02}"
+
+    lives = {}  # (body, id) -> the objective's story
+    order = []
+    borne = defaultdict(lambda: defaultdict(list))  # feeling -> body -> days
+    tried, born_dead = Counter(), Counter()
+    wanted = ("Objective {", "Unanswered {", "Tried {", "body_born", "body_died")
+    for line in lines(path, wanted):
+        what = line["w"]
+        if line["k"] == "event":
+            born_dead[what["type"]] += first <= line["d"] <= last
+            continue
+        if line["k"] != "news":
+            continue
+        if what.startswith("Tried"):
+            tried["kept" if "kept: true" in what else "not kept"] += first <= line["d"] <= last
+            continue
+        if found := UNANSWERED.match(what):
+            body, day = int(found[1]), int(found[2]) + 1
+            if first <= day <= last and (who is None or body == who):
+                for felt, yes in zip(("thirst", "hunger", "cold"), found.groups()[2:]):
+                    if yes == "true":
+                        borne[felt][body].append(day)
+            continue
+        found = OBJECTIVE.match(what)
+        if not found or (who is not None and int(found[1]) != who):
+            continue
+        body, number, step, at = int(found[1]), int(found[2]), found[3], int(found[5])
+        fields = dict(FIELD.findall(found[4] or ""))
+        key = (body, number)
+        if step == "Born":
+            lives[key] = {
+                "body": body, "id": number, "at": at, "fields": fields,
+                "day": at // per_day + 1 if per_day else line["d"],
+                "means": [(fields["means"], fields["source"])], "interrupted": 0,
+                "resumed": 0, "end": None, "cost": None, "end_day": None,
+                "parent": None if fields["parent"] == "None" else int(fields["parent"][5:-1]),
+            }
+            order.append(key)
+            continue
+        life = lives.get(key)
+        if life is None:
+            continue
+        if step == "Means":
+            life["means"].append((fields["means"], fields["source"]))
+        elif step == "Resumed":
+            life["resumed"] += 1
+        elif step == "Interrupted":
+            life["interrupted"] += 1
+        elif step == "Ended":
+            life["end"], life["cost"] = fields["how"], int(fields["cost_minutes"])
+            life["end_day"], life["end_at"] = line["d"], at
+    span = [lives[k] for k in order if first <= lives[k]["day"] <= last]
+    levels = {}
+    for life in span:
+        parent = lives.get((life["body"], life["parent"])) if life["parent"] is not None else None
+        life["level"] = (parent or {}).get("level", 0) + 1
+    if who is not None:
+        print(f"person {who}: {len(span)} objectives born from day {first} to day {min(last, 10**6)}")
+        for life in span:
+            f = life["fields"]
+            whom = "" if f["whom"] == f"BodyId({who})" else f", for {f['whom'][7:-1]}"
+            steps, seen = [], None
+            for means, source in life["means"]:
+                if (means, source) != seen:
+                    steps.append(f"{MEANS.get(means, means)} [{SOURCES.get(source, source)}]")
+                seen = (means, source)
+            if len(steps) > 6:
+                steps = steps[:3] + [f"... {len(steps) - 5} more ..."] + steps[-2:]
+            waits = f" Set to wait {life['interrupted']} times." if life["interrupted"] else ""
+            end = (
+                f"End: {ENDS.get(life['end'], life['end'])}, {when(life['end_day'], life['end_at'])}. Cost: {hours(life['cost'])}."
+                if life["end"]
+                else "Still open."
+            )
+            pad = "    " * (life["level"] - 1)
+            print(
+                f"{pad}{when(life['day'], life['at'])} — {ROOTS.get(f['root'], f['root'])}: "
+                f"{WANTS.get(f['want'], f['want'])}{whom} -> " + " -> ".join(steps) + f".{waits} {end}"
+            )
+        for felt, days in borne.items():
+            print(f"left unanswered, {felt}: days {', '.join(map(str, days[who]))}")
+        return
+    sources, means, roots, ends, cost = Counter(), Counter(), Counter(), Counter(), Counter()
+    deepest, by_level = Counter(), Counter()
+    chains = defaultdict(set)
+    for life in span:
+        f = life["fields"]
+        roots[f["root"]] += 1
+        by_level[life["level"]] += 1
+        deepest[life["body"]] = max(deepest[life["body"]], life["level"])
+        for name, source in life["means"]:
+            sources[source] += 1
+            means[f"{MEANS.get(name, name)} [{SOURCES.get(source, source)}]"] += 1
+        ends[life["end"] or "open"] += 1
+        cost[life["end"] or "open"] += life["cost"] or 0
+        steps = tuple(dict.fromkeys(m for m, _ in life["means"]))
+        chains[(f["root"], f["want"], steps)].add(life["body"])
+    people = len({life["body"] for life in span})
+    print(f"{len(span)} objectives born from day {first} to day {min(last, 10**6)}, {people} people")
+    table("Where the means come from (each means taken)", sources, SOURCES)
+    ours = sources["Reflex"] + sources["Written"]
+    print(f"  reflex or written by us: {100 * ours / max(sum(sources.values()), 1):.1f} % (the figure to bring down)")
+    table("The means taken", means)
+    table("Objectives by root", roots, ROOTS)
+    print("\nHow they end (count, mean cost)")
+    for how, n in sorted(ends.items(), key=lambda kv: -kv[1]):
+        print(f"  {n:>8}  {ENDS.get(how, 'still open')}, {hours(cost[how] // max(n, 1))}")
+    print("\nLevels (an objective set to serve another is one level deeper)")
+    for level, n in sorted(by_level.items()):
+        print(f"  level {level}: {n} objectives")
+    spread = Counter(deepest.values())
+    print("  deepest level by person: " + ", ".join(f"{n} people at {l}" for l, n in sorted(spread.items())))
+    print("\nFelt things left unanswered (awake and after something else; the cold, always)")
+    for felt in ("thirst", "hunger", "cold"):
+        rows = borne[felt]
+        days = sum(len(d) for d in rows.values())
+        again, longest, stuck = 0, 0, []
+        for body, ds in rows.items():
+            run = best = 1 if ds else 0
+            for a, b in zip(ds, ds[1:]):
+                run = run + 1 if b == a + 1 else 1
+                again += b == a + 1
+                best = max(best, run)
+            longest = max(longest, best)
+            if best >= 3:
+                stuck.append((best, body))
+        worst = ", ".join(f"{b} ({n} days)" for n, b in sorted(stuck, reverse=True)[:8])
+        print(
+            f"  {felt:<7} {days:>6} person-days, {len(rows)} people; the same the day after: {again}; "
+            f"longest row: {longest} days" + (f"; three days or more in a row: {worst}" if worst else "")
+        )
+    print(
+        f"\nBeside them, to read 'calm because satisfied, or stuck': trials judged {sum(tried.values())} "
+        f"(kept {tried['kept']}), births {born_dead['body_born']}, deaths {born_dead['body_died']}.\n"
+        "  few unanswered, nothing new kept: the plateau, they are satisfied; many, and new things kept:\n"
+        "  adapting; many, trials but nothing kept: stuck by the world; many, no trial: stuck by the\n"
+        "  brain; many and the population falls: too hard, too fast."
+    )
+    holes = sum(n for key, n in means.items() if key.startswith(MEANS["Unlabelled"]))
+    print(f"\nHoles in the trace (a decision no branch named): {holes}")
+    rare = sorted((len(b), k) for k, b in chains.items() if len(b) < 3)
+    print(f"\nRare ones: {len(rare)} suites (root, want, means in order) held by fewer than three people")
+    for n, (root, want, steps) in rare[:20]:
+        who_has = ", ".join(map(str, sorted(chains[(root, want, steps)])))
+        print(f"  {ROOTS.get(root, root)}: {WANTS.get(want, want)} -> " + " -> ".join(MEANS.get(s, s) for s in steps) + f"  (person {who_has})")
+
+
 def main(argv):
-    if len(argv) >= 4 and argv[2] == "person":
+    if len(argv) >= 3 and argv[2] == "objectives":
+        opts = argv[3:]
+        pick = lambda flag, default: int(opts[opts.index(flag) + 1]) if flag in opts else default
+        objectives(argv[1], pick("--person", None), pick("--from", 0), pick("--to", 10**9))
+    elif len(argv) >= 4 and argv[2] == "person":
         opts = argv[4:]
         first = int(opts[opts.index("--from") + 1]) if "--from" in opts else 0
         last = int(opts[opts.index("--to") + 1]) if "--to" in opts else 10**9

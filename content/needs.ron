@@ -1480,4 +1480,46 @@
         told_per_fire: 2,
         findings_kept: 4,
     ),
+    // The objective slot (D60; the project lead, 28 November 2026: "la
+    // case objectif, et tout le reste rentre dedans. Et ce sont des
+    // objectifs qui ont été créés par les personnes, non pas par nous").
+    // Each mind holds what it is after, for whom, because of what, since
+    // when and what it cost so far: one objective active and a few
+    // waiting. First step: the slot stands around the brain as it is, each
+    // decision entering it with its root and where its means comes from
+    // (reflex, written by us, kept deed, trial...). D30 placeholder:
+    //   waiting: 3 — the objectives kept waiting beside the active one
+    //                (the study: two to four, by the will later); one
+    //                more pushes the oldest out.
+    // Second step, thirst through the slot the new way, behind `thirst`
+    // (off: the written way, bit for bit; the vivarium turns it on with
+    // `--objective-thirst`). Water seen is drunk by reflex; else the body
+    // walks to a place where it lived its thirst ceasing ("here my thirst
+    // ceased": nothing is given at birth, a child learns it by drinking);
+    // else, seeing one of its own walk away (mother, father, spouse,
+    // child, sister or brother), it walks behind it, a reflex; else it
+    // walks on and looks. D30 placeholders:
+    //   thirst: false — the written way stays the default until the tribe
+    //                holds without it;
+    //   water_places: 6 — the places where its thirst ceased it remembers,
+    //                one a chunk, the least lately lived forgotten first;
+    //   give_up_minutes_by_will: [(0, 360), (100, 1440)] — the time, as
+    //                the active objective, after which a thirst unanswered
+    //                is given up: a quarter of a game day for the timid, a
+    //                whole one for the willing ("une timide lâche tôt, une
+    //                volontaire s'acharne"). Given up, it is borne until
+    //                it grows to its next notch (parched); parched, the
+    //                body walks on and looks all the same, a reflex;
+    //   behind_tiles: 4 — walking behind one of its own, the tiles behind
+    //                it within which it lets it walk on some steps before
+    //                walking again (a thought each step otherwise), and
+    //                within which one that stopped is reached.
+    // The section absent: no slot, nothing told.
+    objective: (
+        waiting: 3,
+        thirst: false,
+        water_places: 6,
+        give_up_minutes_by_will: [(0, 360), (100, 1440)],
+        behind_tiles: 4,
+    ),
 )

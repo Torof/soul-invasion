@@ -548,6 +548,9 @@ impl Report {
         // --- end of learning causes ---
         // --- the search for an absent kin (27 November 2026) ---
         value["search"] = self.search.json();
+        // --- the objective slot (28 November 2026) ---
+        value["objectives"] = self.objectives.json();
+        // --- end of the objective slot ---
         // --- end of the search for an absent kin ---
         value
     }
@@ -627,6 +630,10 @@ impl Report {
         out.push_str(",\n  \"search\": ");
         layout(&value["search"], 1, &mut out);
         // --- end of the search for an absent kin ---
+        // --- the objective slot (28 November 2026): last ---
+        out.push_str(",\n  \"objectives\": ");
+        layout(&value["objectives"], 1, &mut out);
+        // --- end of the objective slot ---
         out.push_str("\n}\n");
         out
     }
@@ -663,6 +670,7 @@ impl Report {
                 "passages": s.passages,
                 "learning": s.learning,
                 "learning_act": s.learning_act,
+                "objective_thirst": s.objective_thirst,
                 "search": s.search,
                 "old_illness": s.old_illness,
                 "content": s.content.as_deref().and_then(|p| p.file_name()).and_then(|n| n.to_str()),

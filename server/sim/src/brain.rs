@@ -97,6 +97,9 @@ use crate::{Blockage, Body, BodyId, Event, GATHER_REACH_MM, Intention, ItemId, W
 mod acting;
 mod handwork;
 mod learning;
+mod objective;
+#[cfg(test)]
+mod objective_tests;
 mod pooling;
 mod problems;
 mod search;
@@ -109,6 +112,9 @@ pub use handwork::{
     kind_hollow, kind_material,
 };
 pub use learning::{BeliefHeld, Forgot, LearnStep, Learner, TrialEnd};
+pub use objective::{
+    Means, Objective, ObjectiveEnd, ObjectiveStep, Origin, Quenched, Root, Spot, Thing, Want,
+};
 pub use problems::{Problem, ProblemAim, ProblemStep};
 pub use search::{Quiet, SearchStep, Stayed, Tie};
 
@@ -279,6 +285,10 @@ enum Doing {
     /// lying alone, or to the woman it gives it to (D56, amended 27
     /// November 2026).
     Search,
+    /// Thirsty with no water seen and none remembered, walking behind
+    /// one of its own it sees walking away (D60, amended 28 November
+    /// 2026).
+    Behind(BodyId),
 }
 
 /// What a mind watches without a thought (D56, the audit of wakes, step
@@ -293,6 +303,13 @@ enum Glance {
     Members,
     /// A member waiting by its caller: it thinks when the caller sets off.
     Caller(BodyId),
+    /// Thirsty, walking on and looking for water (D60, amended 28
+    /// November 2026): it thinks when it sees its mother, its father or
+    /// its spouse set off.
+    Own,
+    /// A few steps behind one of its own it walks behind (the same): it
+    /// thinks when it sees it farther, stopped, or no more.
+    Lead(BodyId),
 }
 
 /// A tree or plant a body is going to gather from, or gathers from.
@@ -1849,6 +1866,35 @@ pub enum News {
         /// The tick.
         at: u64,
     },
+    /// A step of an objective of `body` (D60): born, another means
+    /// taken, interrupted, resumed, ended. Told on change only.
+    Objective {
+        /// Who.
+        body: BodyId,
+        /// The objective: its number in its mind's life.
+        id: u32,
+        /// What happened of it.
+        step: ObjectiveStep,
+        /// The tick.
+        at: u64,
+    },
+    /// The felt things `body` had on `day` at a thought that answered
+    /// them by nothing (D60): borne, or with no means found. Told once a
+    /// day at most, at its first thought of a later day.
+    Unanswered {
+        /// Who.
+        body: BodyId,
+        /// The day.
+        day: u32,
+        /// Thirsty, and not after water.
+        thirst: bool,
+        /// Hungry, and after neither food nor water.
+        hunger: bool,
+        /// Cold to the full: nothing in the world warms.
+        cold: bool,
+        /// The tick.
+        at: u64,
+    },
     /// A problem of `body` (D50, amended 26 November 2026): lived, or a
     /// trial of its hands begun from it, kept, given up or ended unjudged.
     Problem {
@@ -2548,6 +2594,8 @@ pub struct Mind {
     search: Option<search::Search>,
     /// What its searches found, to tell at its next fire.
     findings: Vec<search::Finding>,
+    /// Its objective slot (D60): the active one, those waiting.
+    slot: objective::Slot,
 }
 
 /// A confidence moved by the four rules of temperance (D50 amended,
@@ -2758,6 +2806,7 @@ impl Mind {
             handwork: Handwork::default(),
             problems: Vec::new(),
             learner: Learner::default(),
+            slot: objective::Slot::default(),
             kin: BTreeMap::new(),
             search: None,
             findings: Vec::new(),
@@ -2865,6 +2914,33 @@ impl Mind {
     /// Its will, 0 to 100 (D50).
     pub fn will(&self) -> u8 {
         self.will
+    }
+
+    /// Its active objective (D60), if it has one.
+    #[must_use]
+    pub fn objective(&self) -> Option<&Objective> {
+        self.slot.active()
+    }
+
+    /// The places where it lived its thirst ceasing (D60, second step),
+    /// and a founder's starting one.
+    #[must_use]
+    pub fn water_memory(&self) -> &[Quenched] {
+        self.slot.quenched()
+    }
+
+    /// Its objectives waiting (D60), the oldest first.
+    #[must_use]
+    pub fn objectives_waiting(&self) -> &[Objective] {
+        self.slot.waiting()
+    }
+
+    /// The thought under way took `means` (D60), if it decided.
+    fn says(&mut self, decision: Option<Decision>, means: Means) -> Option<Decision> {
+        if decision.is_some() {
+            self.slot.say(means);
+        }
+        decision
     }
 
     /// The problems it lived and remembers (D50, amended 26 November
@@ -4962,8 +5038,35 @@ impl Brains {
             }
             mind
         });
-        if let Some(place) = water {
+        // Thirst the new way (D60, second step): nothing is given at
+        // birth.
+        if let Some(place) = water
+            && !rules.needs.objective.as_ref().is_some_and(|o| o.thirst)
+        {
             mind.water.insert(place.stand.chunk(), place);
+        }
+    }
+
+    /// A founding adult's starting memory (D60, second step): "here my
+    /// thirst ceased", for the water its camp was born beside, the same
+    /// record it would have made by drinking there before the world
+    /// began. Nothing without the new way of thirst, or without water by
+    /// its camp. Never called for a child or a newborn: they learn it by
+    /// living it.
+    pub fn start_memory(&mut self, world: &World, rules: &Content, body: BodyId) {
+        if !rules.needs.objective.as_ref().is_some_and(|o| o.thirst) {
+            return;
+        }
+        let Some(mind) = self.minds.get_mut(&body) else {
+            return;
+        };
+        let home = mind.ways.home;
+        let water = *self
+            .camp_water
+            .entry(home)
+            .or_insert_with(|| nearest_drinking_place(world.map(), rules, home));
+        if let Some(place) = water {
+            mind.slot.start_with(place, today_u32(world));
         }
     }
 
@@ -5058,6 +5161,7 @@ impl Brains {
                     mind.doing = Doing::Nothing;
                     mind.stopped = false;
                     mind.blocked = None;
+                    mind.slot.asleep(now);
                 }
             }
             if mind.wake_at.is_some_and(|tick| now >= tick) {
@@ -5160,7 +5264,17 @@ impl Brains {
                 pending.push(id);
             }
             mind.handwork.idle = false;
-            if let Some(decision) = decide(world, rules, &mut land, id, mind, self.seed) {
+            mind.slot.begin();
+            let decision = decide(world, rules, &mut land, id, mind, self.seed);
+            settle_objective(
+                world,
+                rules,
+                (id, body),
+                mind,
+                decision.is_some(),
+                land.news,
+            );
+            if let Some(decision) = decision {
                 if decision.why == Why::Night
                     && matches!(decision.intention, Intention::Sleep { .. })
                 {
@@ -5224,8 +5338,21 @@ impl Brains {
                         }
                     }
                 }
-                Event::BodyDrank { body, .. } => {
+                Event::BodyDrank { body, at } => {
                     if let (Some(mind), Some(b)) = (self.minds.get_mut(body), world.body(*body)) {
+                        // "Here my thirst ceased" (D60, second step): the
+                        // record it makes by living it.
+                        if let Some(slot) = rules.needs.objective.as_ref().filter(|o| o.thirst) {
+                            let place = DrinkingPlace {
+                                stand: b.pos(),
+                                water: *at,
+                            };
+                            mind.slot.quenched_at(
+                                place,
+                                today_u32(world),
+                                slot.water_places as usize,
+                            );
+                        }
                         // Its thirst since its last drink, in per cent of
                         // a day's: a drink at most a day's.
                         let since = now.saturating_sub(std::mem::replace(&mut mind.drank_at, now));
@@ -7825,6 +7952,7 @@ impl Brains {
                 if let Event::DrinkRefused { at, .. } = event {
                     mind.water.retain(|_, place| place.water != *at);
                 }
+                mind.slot.hears(event);
                 match event {
                     Event::Gestured { gave, .. } => mind.handwork.came(*gave),
                     Event::GestureRefused { .. }
@@ -8325,6 +8453,35 @@ fn remember_places(
     trim_places(food, rules, mind, memory);
 }
 
+/// What a thought said is set in its mind's objective slot (D60): told,
+/// nothing decided. Nothing without the content's `objective` section.
+fn settle_objective(
+    world: &World,
+    rules: &Content,
+    (id, body): (BodyId, &Body),
+    mind: &mut Mind,
+    decided: bool,
+    news: &mut Vec<News>,
+) {
+    let Some(slot) = &rules.needs.objective else {
+        return;
+    };
+    let c = body.condition();
+    let felt = objective::Felt {
+        thirsty: mind.past.0,
+        hungry: mind.past.2,
+        asleep: c.asleep,
+        cold: c.cold.is_full(),
+    };
+    let at = objective::Moment {
+        now: world.tick().0,
+        day: today_u32(world),
+        per_day: world.calendar().ticks_per_day(),
+    };
+    mind.slot
+        .settle(id, (felt, decided), slot.waiting as usize, at, news);
+}
+
 /// The minds' shared land, borrowed for a turn: the plants placed, the
 /// places to drink found, what each kind bears now.
 struct Land<'a> {
@@ -8465,6 +8622,7 @@ fn decide(
     // would wake it for a tick and lay it down again.
     if asleep && (!parched || collapsed) {
         mind.doing = Doing::Nothing;
+        mind.slot.asleep(now);
         return None;
     }
     // A goal held (D56, amended 24 November 2026): got there, or the
@@ -8474,10 +8632,27 @@ fn decide(
         end_goal(rules, (id, now, day), mind, end, (memory, news));
     }
     let camp = mind.ways.home;
-    if thirsty {
+    // Thirst the new way (D60, second step), behind the content's
+    // `objective.thirst`: on `Turn::Go` it bears its thirst and goes on.
+    let new_thirst = rules.needs.objective.as_ref().filter(|o| o.thirst);
+    if thirsty && let Some(slot) = new_thirst {
+        let comings = food.comings;
+        if let Turn::Decide(decision) = objective::thirst(
+            world,
+            rules,
+            slot,
+            (id, here),
+            mind,
+            (seed, comings),
+            parched,
+        ) {
+            return decision;
+        }
+    } else if thirsty {
         // At a drinking place: drink.
         if let Some(water) = water_by(map, here) {
             mind.doing = Doing::Nothing;
+            mind.slot.say(Means::DrinkHere);
             return decision(
                 Intention::Drink {
                     body: id,
@@ -8505,6 +8680,7 @@ fn decide(
                 // Stopped short far from its camp: the way it knows to the
                 // water starts at the camp. It goes back there first.
                 mind.doing = Doing::Home;
+                mind.slot.say(Means::CampForWater);
                 return decision(
                     Intention::MoveTo {
                         body: id,
@@ -8518,6 +8694,16 @@ fn decide(
                 return None;
             }
             mind.doing = Doing::ToDrink(place);
+            // In its sight, the walk is a reflex; out of it, the place is
+            // one it knows (D60).
+            let sight = sight_at(map, rules, here);
+            mind.slot.say(
+                if within(place.stand, here, sight) && within(place.water, here, sight) {
+                    Means::ToSeenWater
+                } else {
+                    Means::ToKnownWater
+                },
+            );
             return decision(
                 Intention::MoveTo {
                     body: id,
@@ -8526,7 +8712,7 @@ fn decide(
                 Why::Thirst,
             );
         }
-        return go_looking(
+        let looks = go_looking(
             world,
             rules,
             id,
@@ -8535,12 +8721,20 @@ fn decide(
             (seed, food.comings),
             Why::Thirst,
         );
+        return mind.says(looks, Means::LookForWater);
     }
     // A young one of its hearth seen hungry near it: it feeds it (D58,
     // the audit of wakes, step 5).
     if let Some(decision) =
         pooling::feed_young(world, rules, reserves, (id, body, here), mind, seed)
     {
+        match (&decision.intention, mind.doing) {
+            (Intention::Feed { young, .. }, _) => {
+                mind.slot.say_for(Means::FeedYoung, Some(*young));
+            }
+            (_, Doing::ToFeed(young)) => mind.slot.say_for(Means::ToFeedYoung, Some(young)),
+            _ => mind.slot.say(Means::ToFeedYoung),
+        }
         return Some(decision);
     }
     // A child fed by its hearth does not gather alone (D58).
@@ -8557,6 +8751,7 @@ fn decide(
         && let Some(decision) =
             pooling::put_down(world, rules, reserves, (id, body, night), mind, news)
     {
+        mind.slot.say(Means::PutDown);
         return Some(decision);
     }
     // Hungry at its camp, it eats from its hearth's reserve before its
@@ -8565,6 +8760,7 @@ fn decide(
         && let Some(decision) =
             pooling::eat_at_hearth(world, rules, (reserves, news), (id, body, here), mind, seed)
     {
+        mind.slot.say(Means::EatAtHearth);
         return Some(decision);
     }
     // What it carries for its hearth is not its own to eat (D58), unless
@@ -8588,6 +8784,7 @@ fn decide(
                 mind.hearth_bar_meal = Some(now);
             }
             mind.doing = Doing::Nothing;
+            mind.slot.say(Means::EatCarried);
             return decision(Intention::Eat { body: id, item }, Why::Hunger);
         }
     }
@@ -8602,6 +8799,7 @@ fn decide(
         if let Some((item, pos)) = nearest {
             if (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1 {
                 mind.doing = Doing::Nothing;
+                mind.slot.say(Means::EatSeen);
                 return decision(Intention::Eat { body: id, item }, Why::Hunger);
             }
             if mind.doing == Doing::ToEat(item, pos) && mind.stopped {
@@ -8610,6 +8808,7 @@ fn decide(
                 return None;
             }
             mind.doing = Doing::ToEat(item, pos);
+            mind.slot.say(Means::ToFoodSeen);
             return decision(
                 Intention::MoveTo {
                     body: id,
@@ -8628,14 +8827,15 @@ fn decide(
                 mind.chose_at = Some(now);
             }
             let decision = go_for(world, rules, (id, here), mind, goal, (Why::Hunger, news));
-            return follow_or_wait(world, rules, groups, id, mind, decision, now);
+            let decision = follow_or_wait(world, rules, groups, id, mind, decision, now);
+            return mind.says(decision, Means::GatherHungry);
         }
         // It knows the seasons: it goes looking by day, and only when
         // something is ripe somewhere. Out of season it bears its hunger
         // by its camp.
         let ripe_somewhere = food.now.iter().any(Option::is_some);
         if !night && !fed && !going_home && ripe_somewhere {
-            return go_looking(
+            let looks = go_looking(
                 world,
                 rules,
                 id,
@@ -8644,12 +8844,13 @@ fn decide(
                 (seed, food.comings),
                 Why::Hunger,
             );
+            return mind.says(looks, Means::LookForFood);
         }
     }
     // Its search for an absent kin (D56, amended 27 November 2026).
     if let Turn::Decide(decision) = search::turn(world, rules, (id, body, here), mind, night, news)
     {
-        return decision;
+        return mind.says(decision, Means::SearchKin);
     }
     // A calm thought its hands reach is a free moment for its things to
     // think about (D50, amended 26 November 2026): read only when not
@@ -8667,12 +8868,19 @@ fn decide(
     }
     // Its hands (D57): a deed it knows and lacks what it gives, or a
     // gesture of a trial of its hands, on what lies around it.
+    // Where its hands' means comes from (D60): a trial, begun from a
+    // problem it lived or not, or a deed it keeps.
+    let hands_means = match mind.trial.filter(|t| t.way == Way::Hands) {
+        Some(trial) if trial.problem.is_some() => Means::HandsProblem,
+        Some(_) => Means::HandsTrial,
+        None => Means::HandsKept,
+    };
     if !night
         && !going_home
         && let handwork::HandsTurn::Decide(decision) =
             handwork::hands_turn(world, rules, (id, here), mind, (seed, news))
     {
-        return decision;
+        return mind.says(decision, hands_means);
     }
     // The day's plan said at the fire (D56): a group's turn, a look out.
     // Its store, and what it saw its hearth needs of it (D58).
@@ -8687,7 +8895,7 @@ fn decide(
     let mut group_home = false;
     if !night {
         if let Turn::Decide(decision) = move_turn(world, rules, groups, (id, here), mind, now) {
-            return decision;
+            return mind.says(decision, Means::Move);
         }
         if !fed && !going_home {
             match group_turn(world, rules, groups, (id, here), mind, full, now) {
@@ -8696,11 +8904,11 @@ fn decide(
                     gathers = false;
                     group_home = true;
                 }
-                Turn::Decide(decision) => return decision,
+                Turn::Decide(decision) => return mind.says(decision, Means::Group),
             }
         }
         if gathers && let Turn::Decide(decision) = look_out(world, rules, id, here, mind) {
-            return decision;
+            return mind.says(decision, Means::LookOut);
         }
     }
     if gathers && let (Some(goal), fresh) = to_gather(mind, bearers, groups) {
@@ -8708,7 +8916,8 @@ fn decide(
             mind.chose_at = Some(now);
         }
         let decision = go_for(world, rules, (id, here), mind, goal, (Why::Gather, news));
-        return follow_or_wait(world, rules, groups, id, mind, decision, now);
+        let decision = follow_or_wait(world, rules, groups, id, mind, decision, now);
+        return mind.says(decision, Means::GatherStore);
     }
     let home = (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES;
     // Out by its choice by day (amended 25 November 2026), it does not
@@ -8728,10 +8937,12 @@ fn decide(
                 (seed, food.comings),
                 Why::Explore,
             ) {
+                mind.slot.say(Means::TripOn);
                 return Some(decision);
             }
         }
         mind.doing = Doing::Nothing;
+        mind.slot.say(Means::StayOut);
         if body.is_walking() || body.is_pausing() {
             // Walking (home, or to a place gone): it stops where it is.
             return decision(
@@ -8759,7 +8970,12 @@ fn decide(
     if home || (night && (lies_out || mind.goal.is_some() || search::halts_at_night(mind))) {
         mind.doing = Doing::Nothing;
         if night && !c.asleep {
+            mind.slot.say(Means::Sleep);
             return decision(Intention::Sleep { body: id }, Why::Night);
+        }
+        // Nothing to do: by night it sleeps on, by day it stays there.
+        if !c.asleep {
+            mind.slot.say(Means::Idle);
         }
         return None;
     }
@@ -8779,6 +8995,7 @@ fn decide(
             mind.trail.pop();
         }
         // Its way all walked back: home from there.
+        mind.slot.say(Means::GoHome);
         if walked_back_to.is_some() && mind.trail.is_empty() {
             return decision(
                 Intention::MoveTo {
@@ -8803,12 +9020,18 @@ fn decide(
         // it lies down there rather than stand awake till dawn.
         mind.doing = Doing::Nothing;
         if night && !c.asleep {
+            mind.slot.say(Means::Sleep);
             return decision(Intention::Sleep { body: id }, Why::Night);
+        }
+        // Nothing to do: by night it sleeps on, by day it stays there.
+        if !c.asleep {
+            mind.slot.say(Means::Idle);
         }
         return None;
     }
     mind.doing = Doing::Home;
     mind.back_to = None;
+    mind.slot.say(Means::GoHome);
     if mind.stop.is_none() {
         let reason = if night {
             STOP_NIGHT
@@ -9929,6 +10152,8 @@ fn glance(
                     })
             })
         }
+        Glance::Own => objective::own_sets_off(world, rules, body),
+        Glance::Lead(own) => objective::lead_calls(world, rules, body, own),
     };
     if wake {
         mind.glance = None;

@@ -8,7 +8,8 @@
 //! A line: `{"t": tick, "d": day, "k": "news" | "event", "b": body or
 //! null, "w": what}`. A news' `w` is its name and fields as the brain
 //! prints them; an event's is its JSON. The last line tells how many
-//! lines were written and the seconds it took. A gathering stopped also
+//! lines were written, the seconds it took and the ticks of a day (28
+//! November 2026: the reader of the objectives tells the hour by it). A gathering stopped also
 //! writes a `"k": "carry"` line: the grams of food the body carries,
 //! those of them in a hollow, what its arms hold, and the things on it
 //! that are not food. A plant picked bare is not written.
@@ -29,6 +30,7 @@ pub struct Journal {
     out: Option<BufWriter<File>>,
     lines: u64,
     spent: Duration,
+    ticks_per_day: u64,
 }
 
 /// Whether `event` tells of a thing or a life: the steps, the looks and
@@ -88,6 +90,7 @@ impl Journal {
             out,
             lines: 0,
             spent: Duration::ZERO,
+            ticks_per_day: 0,
         })
     }
 
@@ -103,6 +106,7 @@ impl Journal {
             return;
         };
         let start = Instant::now();
+        self.ticks_per_day = world.calendar().ticks_per_day();
         // A plant picked bare is the commonest line and tells nothing of
         // a thing or a life: left out.
         let bare = |e: &Event| {
@@ -155,8 +159,12 @@ impl Journal {
 impl Drop for Journal {
     fn drop(&mut self) {
         if let Some(out) = self.out.as_mut() {
-            let line =
-                json!({"k": "end", "lines": self.lines, "journal_s": self.spent.as_secs_f64()});
+            let line = json!({
+                "k": "end",
+                "lines": self.lines,
+                "journal_s": self.spent.as_secs_f64(),
+                "ticks_per_day": self.ticks_per_day,
+            });
             let _ = writeln!(out, "{line}");
             let _ = out.flush();
         }

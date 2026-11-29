@@ -64,6 +64,9 @@ pub mod png;
 // --- the problems (26 November 2026): their own module ---
 pub mod problems;
 // --- end of the problems ---
+// --- the objective slot (28 November 2026): its own module ---
+pub mod objectives;
+// --- end of the objective slot ---
 pub mod pyramid;
 
 /// Where the content is looked for when no directory is given: as the
@@ -232,6 +235,13 @@ pub struct Settings {
     /// `search` section replaced by none: behaviour bit for bit the run's
     /// before the change.
     pub search: bool,
+    /// Thirst through the objective slot the new way (D60, second step,
+    /// `--objective-thirst`): the content's `objective.thirst` set. Water
+    /// seen is drunk by reflex, else a place where its thirst ceased is
+    /// walked to, else it walks on and looks; nobody is born knowing its
+    /// camp's water but the founding adults, as a memory of their own.
+    /// False, the default: the written way, bit for bit.
+    pub objective_thirst: bool,
     /// Where the vivarium's continent is kept between runs
     /// ([`continents`]): `None` for no cache (`--no-continent-cache`),
     /// the continent born at every run. The patch worlds never use it.
@@ -331,6 +341,7 @@ impl Default for Settings {
             learning: true,
             learning_act: true,
             search: true,
+            objective_thirst: false,
             continents: Some(continents::default_dir()),
             lands: Some(lands::default_dir()),
             helpers: 1,
@@ -2098,6 +2109,8 @@ pub struct Report {
     pub learning: learning::LearningProbe,
     /// The searches for absent kin (D56, amended 27 November 2026).
     pub search: search::SearchProbe,
+    /// The objective slot (D60).
+    pub objectives: objectives::ObjectivesProbe,
     /// The goals held, in the order set (D56, amended 24 November 2026).
     pub goals: Vec<GoalRow>,
     /// The fire's counts by tribe and year (D55).
@@ -2322,6 +2335,7 @@ pub fn run_watched(
         || !settings.learning
         || !settings.learning_act
         || !settings.search
+        || settings.objective_thirst
     {
         let mut own = content.clone();
         if settings.fed {
@@ -2361,6 +2375,11 @@ pub fn run_watched(
         }
         if !settings.trips {
             own.needs.trips = sim::content::Trips::default();
+        }
+        if settings.objective_thirst
+            && let Some(objective) = own.needs.objective.as_mut()
+        {
+            objective.thirst = true;
         }
         if !settings.passages {
             own.needs.passages = sim::content::Passages::default();
@@ -2540,6 +2559,12 @@ pub fn run_watched(
             }
             if settings.brain {
                 brains.adopt_at(&world, content, id, camp);
+                // A founding adult's starting memory (D60, second step):
+                // the water its camp was born beside, as if it had drunk
+                // there. Nothing without the new way of thirst.
+                if !infant && age_days >= 18 * per_year {
+                    brains.start_memory(&world, content, id);
+                }
                 if knowers > 0 && !infant && age_days >= 18 * per_year {
                     knowers -= 1;
                     brains.teach_hands(id, sim::brain::container_deeds(content));
@@ -2732,6 +2757,7 @@ pub fn run_watched(
     let mut illness_probe = illness::IllnessProbe::new(content);
     let mut learning_probe = learning::LearningProbe::new(content);
     let mut search_probe = search::SearchProbe::new(content);
+    let mut objectives_probe = objectives::ObjectivesProbe::new(content);
     let days_per_age_year = u64::from(calendar.days_per_age_year().max(1));
     let ticks_per_age_year = calendar.ticks_per_day() * days_per_age_year;
     let mut goals: Vec<GoalRow> = Vec::new();
@@ -3204,6 +3230,10 @@ pub fn run_watched(
         // --- the search for an absent kin (27 November 2026) ---
         search_probe.news(&world, &brains, &batch);
         search_probe.tick(&world, &brains);
+        // --- the objective slot (28 November 2026) ---
+        objectives_probe.news(&batch);
+        objectives_probe.tick(&world);
+        // --- end of the objective slot ---
         // --- end of the search for an absent kin ---
         // Who held what from whom this dawn (D55): the sentence of a
         // trial told names those who believed it.
@@ -3527,7 +3557,9 @@ pub fn run_watched(
                 | News::ToolTaken { .. }
                 | News::Problem { .. }
                 | News::Learning { .. }
-                | News::Search { .. } => continue,
+                | News::Search { .. }
+                | News::Objective { .. }
+                | News::Unanswered { .. } => continue,
                 News::Copied {
                     body,
                     from,
@@ -3717,6 +3749,9 @@ pub fn run_watched(
         // the ways in use (D50).
         if tick % per_year == 0 || tick == ticks {
             problems_probe.cycle_end((&world, content), &brains, year);
+            if tick == ticks {
+                objectives_probe.end((&world, content), &brains);
+            }
             settlements.insert(year, settlements_of(&world, &brains, &people));
             let carried = reserves(&world, content, &people);
             for (tribe, &j) in carried.iter().enumerate().take(tribes) {
@@ -3879,6 +3914,7 @@ pub fn run_watched(
         illness: illness_probe,
         learning: learning_probe,
         search: search_probe,
+        objectives: objectives_probe,
         goals,
         fire: tally.fire,
         seasons: tally.seasons,
@@ -7035,6 +7071,7 @@ mod tests {
             learning: true,
             learning_act: true,
             search: true,
+            objective_thirst: false,
             continents: None,
             lands: None,
             helpers: 1,
