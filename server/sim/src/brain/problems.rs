@@ -1026,7 +1026,9 @@ mod tests {
 
     #[test]
     fn a_trial_from_a_problem_is_kept_when_it_carries_more_than_its_arms_next_time() {
-        let (rules, mut world, mut brains, id) = valley();
+        let (mut rules, mut world, mut brains, id) = valley();
+        // The written way, kept as the control run (D57, amended 29 November 2026).
+        rules.needs.problems.judge_on_outcome = false;
         willing(&mut brains, id, 100);
         flint_here(&mut world, id);
         arms_full(&mut world, &rules, id);
@@ -1409,7 +1411,9 @@ mod tests {
         // trial of its own.
         let put = put_berries(&rules_of());
         for returns in [0, 3] {
-            let (rules, mut world, mut brains, id) = valley();
+            let (mut rules, mut world, mut brains, id) = valley();
+            // The written way, kept as the control run (D57, amended 29 November 2026).
+            rules.needs.problems.judge_on_outcome = false;
             willing(&mut brains, id, 100);
             flint_here(&mut world, id);
             arms_full(&mut world, &rules, id);
@@ -1540,7 +1544,9 @@ mod tests {
 
     #[test]
     fn a_trial_from_thirst_is_kept_when_it_next_drinks_where_it_stands_of_water_it_put_in() {
-        let (rules, mut world, mut brains, id) = valley();
+        let (mut rules, mut world, mut brains, id) = valley();
+        // The written way, kept as the control run (D57, amended 29 November 2026).
+        rules.needs.problems.judge_on_outcome = false;
         let kind = thirst_kind(&rules);
         willing(&mut brains, id, 100);
         flint_here(&mut world, id);

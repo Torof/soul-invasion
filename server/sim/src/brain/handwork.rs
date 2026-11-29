@@ -4932,7 +4932,9 @@ mod tests {
         // the bark, at a time its arms were not full, so nothing was
         // kept. Its arms full one day, its trial does not wait for a
         // draw: it remembers.
-        let (rules, mut world, mut brains, id, birch) = by_a_birch();
+        let (mut rules, mut world, mut brains, id, birch) = by_a_birch();
+        // The written way, kept as the control run (D57, amended 29 November 2026).
+        rules.needs.problems.judge_on_outcome = false;
         let _flint = picked(&mut world, &rules, id, "flint");
         let bark = material(&rules, "birch_bark");
         let cut = Deed {
@@ -6145,7 +6147,9 @@ mod tests {
         // fold it, put food in it. Each deed is only seen until the
         // hollow has carried food beyond the arms; then the whole chain
         // is kept, and nothing else.
-        let (rules, mut world, mut brains, id, birch) = by_a_birch();
+        let (mut rules, mut world, mut brains, id, birch) = by_a_birch();
+        // The written way, kept as the control run (D57, amended 29 November 2026).
+        rules.needs.problems.judge_on_outcome = false;
         let here = world.body(id).unwrap().pos();
         let (flint_m, bark_m) = (material(&rules, "flint"), material(&rules, "birch_bark"));
         let hammer = hammer(&rules);
