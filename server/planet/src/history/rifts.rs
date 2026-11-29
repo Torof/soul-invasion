@@ -453,6 +453,7 @@ pub(super) fn troughs(world: &mut World) {
             piles: &[],
             sutures: &[],
             bridges: &[],
+            fronts: &[],
         },
     );
     let mut loads: Vec<Vec<Load>> = vec![Vec::new(); MAXP];

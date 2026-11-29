@@ -1365,6 +1365,166 @@
       ]
     }
   },
+  "14 the plates' lives and their edges' jumps, per planet": {
+    "bookkeeping's edges: per mille of the edge seen that appeared beyond 0, 200, 500 km": [
+      2.0,
+      0.0,
+      0.0
+    ],
+    "bookkeeping's edges: their mean jump, km": 53,
+    "born, by cause: under 0.3 M km2, 0.3 to 1, 1 to 5, 5 or more": {
+      "a margin gave way (its floor is a plate that sinks)": [
+        0.0,
+        0.0,
+        0.0,
+        1.333
+      ],
+      "a part cut off on the grid, 2 M km2 or more (no cause)": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "a rift cut its plate": [
+        0.167,
+        0.333,
+        0.167,
+        4.5
+      ],
+      "it moves alone again (it moved as one with others)": [
+        0.0,
+        0.0,
+        1.167,
+        0.667
+      ],
+      "no event names it": [
+        0.333,
+        0.167,
+        0.0,
+        0.0
+      ]
+    },
+    "born, by place: all, under 1 M km2": {
+      "at a continent's margin": [
+        2.667,
+        0.167
+      ],
+      "in the open ocean (no continental crust on it or beside it)": [
+        0.833,
+        0.333
+      ],
+      "it carries a continent (a tenth of its area or more)": [
+        5.333,
+        0.5
+      ]
+    },
+    "dead most of whose crust lies on one other plate (joined, given)": 0.167,
+    "dead whose crust sank (under a third of it left on any plate)": 2.167,
+    "dead, by cause: the same four sizes": {
+      "it moves as one with another again": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "no cell left (its floor sank, its cells were taken)": [
+        0.167,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "no event names it": [
+        0.333,
+        0.0,
+        0.167,
+        0.0
+      ],
+      "under 100,000 km2, given to a neighbour (a size threshold)": [
+        0.833,
+        0.333,
+        0.0,
+        0.0
+      ],
+      "under 5 M km2 inside one plate, given to it (a size threshold)": [
+        0.167,
+        0.333,
+        0.0,
+        0.0
+      ],
+      "welded to another after their collision": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "dead, by life": {
+      "1 step": 0.333,
+      "10-19 steps": 0.333,
+      "2-3 steps": 0.333,
+      "20 steps or more": 0.833,
+      "4-9 steps": 0.5
+    },
+    "dead, by place: all, under 1 M km2": {
+      "at a continent's margin": [
+        1.833,
+        1.667
+      ],
+      "in the open ocean (no continental crust on it or beside it)": [
+        0.333,
+        0.333
+      ],
+      "it carries a continent (a tenth of its area or more)": [
+        0.167,
+        0.167
+      ]
+    },
+    "edge seen, km per planet (all steps after the first)": 14524576.667,
+    "edges that appeared away from where their plates carried them": {
+      "between plates that were there, for no cause (bookkeeping), the same": [
+        29670.0,
+        828.0,
+        0.0
+      ],
+      "for a cause (a rift cut a plate, a margin gave way), km of edge beyond 0, 200 and 500 km": [
+        141848.667,
+        128370.667,
+        112163.333
+      ],
+      "plates that begin or stop moving as one, the same": [
+        1870.667,
+        30.667,
+        0.0
+      ]
+    },
+    "edges that vanished from where their plates carried them": {
+      "between plates that were there, for no cause (bookkeeping), the same": [
+        154299.333,
+        60766.0,
+        27370.0
+      ],
+      "for a cause (a rift cut a plate, a margin gave way), km of edge beyond 0, 200 and 500 km": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "plates that begin or stop moving as one, the same": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "of which under 1 M km2 at birth": 1.0,
+    "of which under 1 M km2 at death": 2.167,
+    "parts of a plate given to a neighbour by the size threshold: per planet, M km2 per planet": [
+      207.167,
+      21.273667
+    ],
+    "plates born, per planet": 8.833,
+    "plates carried on under another name (a change of colour on the page), per planet": 0.333,
+    "plates carried on whose colour changed on the page of version 22 and before (the colour was the rank by area), per planet": 36.0,
+    "plates dead, per planet": 2.333
+  },
   "2 rigid pieces (30 cells or more)": {
     "followed, and with no cell gained or lost, over 1 step": [
       874,
@@ -1567,8 +1727,8 @@
     ]
   },
   "8 seconds per planet": {
-    "median": 9.258,
-    "most": 14.007
+    "median": 8.122,
+    "most": 11.88
   },
   "9 collisions of continents, per planet": {
     "begun": 7.5,

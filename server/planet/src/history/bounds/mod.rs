@@ -1,4 +1,4 @@
-//! The plates' boundaries as objects (version 22, the lead's 29
+//! The plates' boundaries as objects (versions 22 and 23, the lead's 29
 //! November: a boundary is a consequence, born, living and dying for a
 //! named cause, never guessed again at each step).
 //!
@@ -15,13 +15,21 @@
 //! ridges, rifts' openings, faults, collisions' fronts. A rift's trough
 //! has been an object of its own since version 11 (`rifts`).
 //!
-//! What is still a rule of the grid and not yet a cause, for the trench
-//! itself (the next step of the same work): a trench is born wherever
-//! two plates close on an edge with a floor that can sink, at once and
-//! without resistance; it dies where they part; and a hinge whose edge
-//! the plates' bookkeeping has moved (a block docked, a part of a plate
-//! given to its neighbour) is set again on that edge (`TrenchLog`
-//! counts each of these).
+//! **Born and dead for a cause** (version 23). A trench is born of a
+//! compressive front that gave way (an edge the forces press harder
+//! than its floor holds, two steps running: `forces::drive_from`,
+//! `Trenches::bear`), of a margin that gave way (version 17), or runs
+//! on along its edge onto floor heavy enough to sink. It dies where its
+//! plates are torn apart, where the floor at its hinge is too young to
+//! carry its slab, where light crust broke the slab off, where crust
+//! that cannot sink jams it. The free trench at 2 mm a year is gone.
+//!
+//! What is still the grid's bookkeeping and not a cause: a hinge whose
+//! edge was moved under it (a block docked on the riding plate along
+//! its own outline, a part of a plate given to its neighbour by a size
+//! threshold) is set again on that edge, or lost (`TrenchLog::loose`
+//! counts each case). The jump of a jammed trench behind its block and
+//! the small plates' causes are the next steps of the same work.
 
 use super::*;
 

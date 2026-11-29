@@ -1,4 +1,5 @@
-//! The trench: a line that remembers (version 22).
+//! The trench: a line that remembers (version 22), born and dead for a
+//! cause (version 23).
 //!
 //! Until version 21 a trench was read again at each step: which of two
 //! floors sank was decided anew from the mean age of each plate's whole
@@ -35,11 +36,21 @@
 //! and the side that rides ([`RIDES`], `Kind::Arc`, whatever its
 //! crust: one kind of subduction, with a polarity).
 //!
-//! **What is not a cause yet** (kept as it was, counted in
-//! [`TrenchLog`]): a hinge is born wherever an edge closes on a floor
-//! that can sink, with no resistance; it dies where its plates part; it
-//! is set again on its edge when the plates' bookkeeping has moved that
-//! edge under it.
+//! **Born and dead for a cause** (version 23; until then a hinge was
+//! born wherever an edge closed at 2 mm a year on a floor that could
+//! sink, with no resistance, and was tied to a side of the grid). A
+//! hinge is born where a compressive front gave way ([`Birth::Front`]:
+//! the forces pressed its two plates harder than its floor holds, two
+//! steps running), where a margin gave way, or at the end of a trench
+//! that runs on onto floor heavy enough to sink. It dies where its
+//! plates are torn apart, where the floor that comes to it is too young
+//! to carry its slab, where the light crust it drags breaks the slab
+//! off, where crust that cannot sink jams it. **It stands on its line,
+//! not on a side of the grid**: it lives while its edge passes within
+//! half a cell of it along the line, two hinges on one side are one,
+//! and a side inside a line takes the slab of the hinge beside it.
+//! What the plates' bookkeeping still moves under a hinge is counted
+//! ([`TrenchLog::loose`]).
 
 use super::*;
 
@@ -70,9 +81,10 @@ pub enum Birth {
     /// The old ocean around the supercontinent, sinking under its rim
     /// when the history begins.
     Rim,
-    /// Two plates closed on an edge (no cause yet: the rule of version
-    /// 14, to be replaced by a front that gives way).
-    Closing,
+    /// A compressive front gave way (version 23): two plates were
+    /// pushed on each other harder than the floor between them holds,
+    /// two steps running.
+    Front,
     /// A passive margin gave way under the plates' push (version 17).
     Margin,
 }
@@ -170,8 +182,14 @@ pub struct TrenchPoint {
 /// its cause or by the rule that still stands in for one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TrenchLog {
-    /// Trenches born where two plates closed (no cause yet).
-    pub born_closing: u32,
+    /// Trenches born of a compressive front that gave way.
+    pub born_front: u32,
+    /// The compressive fronts at this step, km of edge: where two
+    /// plates are pressed on each other and nothing sinks.
+    pub fronts_km: u32,
+    /// Hinges lost: the floor at the hinge is too young and thin to
+    /// carry the slab (a ridge has come to the trench).
+    pub young: u32,
     /// Trenches born of a margin that gave way.
     pub born_margin: u32,
     /// Hinges added at the end of a trench that ran on along its edge.
@@ -190,6 +208,17 @@ pub struct TrenchLog {
     pub broke: u32,
     /// Hinges lost: two stood for the same stretch of line.
     pub doubled: u32,
+    /// What a hinge with no edge under it (`jumped` or `lost`) stands
+    /// in: its two plates move as one; the plate that rides alone
+    /// (crust was added before it, or the other plate is gone there);
+    /// the plate that sank alone (cells of the riding plate were
+    /// given to it); a third plate; its own two plates still, their
+    /// edge farther than it looks or turned another way.
+    pub loose: [u32; 5],
+    /// Hinges added inside a line, between two of its hinges, where
+    /// the grid cuts the edge otherwise than at the step before: they
+    /// take the slab of the hinge beside them (the same line).
+    pub filled: u32,
 }
 
 /// For each cell, the hinge that decides there: the nearest of a pair
@@ -233,6 +262,11 @@ pub(in crate::history) struct View<'a> {
     pub(in crate::history) omega: &'a [V3],
     pub(in crate::history) edge: &'a Facing,
     pub(in crate::history) alias: &'a [u8; MAXP],
+    /// The mantle's heat under each cell (what a floor holds).
+    pub(in crate::history) heat: &'a [i32],
+    /// The pairs of plates whose compressive front the forces have
+    /// overwhelmed at this step and the one before: it gives way.
+    pub(in crate::history) gives: &'a [(u8, u8)],
     pub(in crate::history) now_my: u16,
     pub(in crate::history) full_my: i64,
     pub(in crate::history) step_my: i64,
@@ -638,7 +672,7 @@ impl Trenches {
         &mut self,
         w: &View,
         grow: bool,
-    ) -> (Vec<u8>, Vec<Spot>, Vec<Spot>) {
+    ) -> (Vec<u8>, Vec<Spot>, Vec<Spot>, Vec<FrontSide>) {
         let sphere = w.sphere;
         self.log = TrenchLog {
             born_margin: self.log.born_margin,
@@ -646,7 +680,7 @@ impl Trenches {
         };
         let loose = self.seat(w, grow);
         self.thin(sphere);
-        self.bear(w, loose);
+        let fronts = self.bear(w, loose);
         self.feed_new();
         let mut role = vec![0_u8; CELLS];
         let mut slab = Vec::new();
@@ -682,7 +716,7 @@ impl Trenches {
                 }
             }
         }
-        (role, slab, suction)
+        (role, slab, suction, fronts)
     }
 
     /// Each hinge finds its two plates on the grid, a cell either side
@@ -691,7 +725,8 @@ impl Trenches {
         let sphere = w.sphere;
         let solid =
             |r: &Rock| r.class == CONTINENT || r.class == TERRANE && r.margins & ACCRETED != 0;
-        let mut kept = Vec::with_capacity(self.hinges.len());
+        let mut kept: Vec<Hinge> = Vec::with_capacity(self.hinges.len());
+        let mut seated: Vec<(usize, usize, i64, usize)> = Vec::new();
         let mut loose = Vec::new();
         for mut h in std::mem::take(&mut self.hinges) {
             h.over = alias_of(w.alias, h.over);
@@ -728,11 +763,29 @@ impl Trenches {
                 .filter_map(|(c, n)| {
                     let at = normalize(add(sphere.centre[c], sphere.centre[n]));
                     let (along, across) = h.offsets(at);
-                    (along.abs() <= h.m / 2000 + CELL_KM / 4 && across.abs() <= 3 * CELL_KM / 2)
+                    // (Along the line as far as half a cell: the grid
+                    // cuts a moving edge otherwise at each step, and
+                    // the line is where it was whatever sides it has.)
+                    (along.abs() <= (h.m / 2000).max(CELL_KM / 2) + CELL_KM / 4
+                        && across.abs() <= 3 * CELL_KM / 2)
                         .then_some((along.abs() + across.abs(), c, n))
                 })
                 .min();
-            let Some((_, up, down)) = held else {
+            let Some((off, up, down)) = held else {
+                let here: Vec<u8> = cells.iter().map(|&c| w.plate[c]).collect();
+                let (over, under) = (here.contains(&h.over), here.contains(&h.under));
+                let why = if w.group[h.over as usize] == w.group[h.under as usize] {
+                    0
+                } else if over && under {
+                    4
+                } else if over {
+                    1
+                } else if under {
+                    2
+                } else {
+                    3
+                };
+                self.log.loose[why] += 1;
                 loose.push(h);
                 continue;
             };
@@ -755,6 +808,22 @@ impl Trenches {
                 self.log.parted += 1;
                 continue;
             }
+            // The floor at the hinge is too young and thin to carry the
+            // slab: it breaks (a ridge has come to the trench).
+            // (Read on the oldest floor of the plate that sinks within
+            // two cells before the line: a hole of the floor's
+            // sampling beside a trench is filled with new floor.)
+            let coming = [1, 3, 5]
+                .iter()
+                .map(|&k| cell_at(sphere, h.pos, h.normal, k * CELL_KM / 2))
+                .chain(std::iter::once(down))
+                .filter(|&c| w.plate[c] == h.under && w.rock[c].class == OCEAN)
+                .map(|c| i64::from(w.rock[c].born_my.saturating_sub(w.now_my)))
+                .max();
+            if coming.is_some_and(|age| age < SLAB_YOUNG_MY) && h.slab_km > 0 {
+                self.log.young += 1;
+                continue;
+            }
             if grow {
                 let sunk = closing.max(0) * w.step_my / 1000;
                 let r = &w.rock[down];
@@ -774,8 +843,32 @@ impl Trenches {
                 self.log.broke += 1;
                 continue;
             }
+            seated.push((up, down, off, kept.len()));
             kept.push(h);
         }
+        // Two hinges on one side of the grid are one stretch of the
+        // same line: the nearer stays, and stands for the side.
+        seated.sort_unstable();
+        let mut gone = vec![false; kept.len()];
+        for pair in seated.windows(2) {
+            if (pair[0].0, pair[0].1) == (pair[1].0, pair[1].1) {
+                let (first, next) = (pair[0].3, pair[1].3);
+                kept[first].slab_km = kept[first].slab_km.max(kept[next].slab_km);
+                kept[first].fed_km2 += kept[next].fed_km2;
+                gone[next] = true;
+                self.log.doubled += 1;
+            }
+        }
+        for &(up, down, _, k) in &seated {
+            if !gone[k] {
+                kept[k].m = side_line(sphere, w.plate, w.edge, up, down).2.max(1000);
+            }
+        }
+        let mut k = 0;
+        kept.retain(|_| {
+            k += 1;
+            !gone[k - 1]
+        });
         self.hinges = kept;
         loose
     }
@@ -812,8 +905,11 @@ impl Trenches {
     /// no hinge stands: at the end of a trench that runs on along its
     /// edge (its slab tears the floor on), and where the plates close on
     /// a floor that can sink (the rule that stands in for a cause).
-    fn bear(&mut self, w: &View, mut loose: Vec<Hinge>) {
+    fn bear(&mut self, w: &View, mut loose: Vec<Hinge>) -> Vec<FrontSide> {
         let sphere = w.sphere;
+        let mut fronts: Vec<FrontSide> = Vec::new();
+        let gives = |a: u8, b: u8| w.gives.contains(&(a.min(b), a.max(b)));
+        let hold = |c: usize| holds(w.heat[c], &w.rock[c], w.now_my, w.full_my);
         let mut set = vec![false; loose.len()];
         let seats = self.seats(sphere);
         let before = self.hinges.len();
@@ -920,7 +1016,41 @@ impl Trenches {
                     let h = self.hinges[k];
                     let mine_sinks = h.under == mine;
                     let down = if mine_sinks { c } else { n };
-                    if w.rock[down].class == OCEAN && closing > -FORCE_LEAST_UM {
+                    // (The floor must be heavy enough to sink, as
+                    // where a margin gives way.)
+                    let heavy = slab_weight(
+                        i64::from(w.rock[down].born_my.saturating_sub(w.now_my)),
+                        w.full_my,
+                    ) > 0;
+                    // Hinges of these two plates on both sides of this
+                    // one along the line: it is inside their line, cut
+                    // otherwise by the grid, not a tear that runs on.
+                    let way = cross(at, normal);
+                    let mut both = [false; 2];
+                    for j in Self::around(sphere, &seats, c) {
+                        let o = &self.hinges[j];
+                        if j < before && pair(o) && o.offsets(at).1.abs() <= 3 * CELL_KM / 2 {
+                            both[usize::from(dot(sub(o.pos, at), way) > 0)] = true;
+                        }
+                    }
+                    if pair(&h) && both == [true; 2] && w.rock[down].class == OCEAN {
+                        self.hinges.push(Hinge {
+                            over: if mine_sinks { other } else { mine },
+                            under: h.under,
+                            pos: at,
+                            normal: if mine_sinks {
+                                normal.map(|v| -v)
+                            } else {
+                                normal
+                            },
+                            m,
+                            fed_km2: 0,
+                            ..h
+                        });
+                        self.log.filled += 1;
+                        continue;
+                    }
+                    if w.rock[down].class == OCEAN && heavy && closing > -FORCE_LEAST_UM {
                         self.hinges.push(Hinge {
                             trench: h.trench,
                             over: if mine_sinks { other } else { mine },
@@ -941,7 +1071,15 @@ impl Trenches {
                     }
                     continue;
                 }
-                if closing >= FORCE_LEAST_UM && 2 * closing >= slide {
+                // No trench here: a compressive front wherever the
+                // forces press the two plates on each other
+                // (`forces::drive_from` reads it). It holds what the
+                // weaker of its two sides holds.
+                fronts.push((c, mine, other, normal, hold(c).min(hold(n))));
+                if closing > 0 && 2 * closing >= slide {
+                    self.log.fronts_km += (m / 1000) as u32;
+                }
+                if gives(mine, other) && closing > 0 && 2 * closing >= slide {
                     fresh.push(Side {
                         c,
                         n,
@@ -967,6 +1105,7 @@ impl Trenches {
             }
         }
         self.born(w, &fresh);
+        fronts
     }
 
     /// The sides where the plates close with no trench: those that
@@ -1044,12 +1183,18 @@ impl Trenches {
                 let mine = w.plate[s.c];
                 let mine_sinks = s.sinks.unwrap_or((mine == lo) == lo_sinks);
                 let down = if mine_sinks { s.c } else { s.n };
+                // The floor must be heavy enough to sink (as at a
+                // margin that gives way).
+                let age = i64::from(w.rock[down].born_my.saturating_sub(w.now_my));
+                if slab_weight(age, w.full_my) == 0 {
+                    continue;
+                }
                 let k = usize::from(mine_sinks == (mine == lo));
                 let trench = *ids[k].get_or_insert_with(|| {
-                    self.log.born_closing += 1;
+                    self.log.born_front += 1;
                     self.known.push(Trench {
                         born_my: w.now_my,
-                        birth: Birth::Closing,
+                        birth: Birth::Front,
                     });
                     (self.known.len() - 1) as u32
                 });
@@ -1064,7 +1209,7 @@ impl Trenches {
                         s.normal
                     },
                     m: s.m,
-                    slab_km: 0,
+                    slab_km: FORCED_KM,
                     age_my: i64::from(w.rock[down].born_my.saturating_sub(w.now_my)),
                     light_km2: 0,
                     fed_km2: 0,
@@ -1201,6 +1346,130 @@ mod tests {
         assert!(
             (straight_km - around).abs() * 100 <= around * 3,
             "{straight_km} km for {around}"
+        );
+    }
+
+    /// Two plates of old ocean floor, each half the sphere, the second
+    /// closing on the first at 20 mm a year around `(0, -1, 0)`: the
+    /// trenches read with these fronts given way.
+    fn closing(gives: &[(u8, u8)], floor_my: u16) -> (Trenches, Vec<FrontSide>) {
+        let sphere = Sphere::new();
+        let plate: Vec<u8> = (0..CELLS)
+            .map(|c| u8::from(sphere.centre[c][0] < 0))
+            .collect();
+        let mut rock = vec![Rock::plain(OCEAN, OCEAN_THICK); CELLS];
+        for (c, r) in rock.iter_mut().enumerate() {
+            // The second plate's floor is the older.
+            r.born_my = floor_my + 20 * u16::from(plate[c]);
+        }
+        let group: [u8; MAXP] = std::array::from_fn(|p| p as u8);
+        let mut omega = vec![[0_i64; 3]; MAXP];
+        omega[1] = [0, 0, 20_000];
+        let edge = facing(&sphere, &plate, |_, _| false);
+        let mut trenches = Trenches::default();
+        let (.., fronts) = trenches.read(
+            &View {
+                sphere: &sphere,
+                plate: &plate,
+                group: &group,
+                rock: &rock,
+                omega: &omega,
+                edge: &edge,
+                alias: &group,
+                heat: &vec![0; CELLS],
+                gives,
+                now_my: 0,
+                full_my: 80,
+                step_my: 5,
+            },
+            true,
+        );
+        (trenches, fronts)
+    }
+
+    #[test]
+    fn no_trench_is_born_where_plates_close_until_their_front_gives_way() {
+        // Two plates close at 20 mm a year: until version 22 a trench
+        // was born at once. Now their edge is a front, and holds.
+        let (held, fronts) = closing(&[], 150);
+        assert_eq!(held.hinges.len(), 0);
+        assert_eq!(held.log.born_front, 0);
+        assert!(fronts.len() > 300, "{}", fronts.len());
+        assert!(fronts.iter().all(|f| f.4 > 0));
+        assert!(held.log.fronts_km > 5_000, "{}", held.log.fronts_km);
+        // The front has given way: a trench is born where they close,
+        // the older floor sinks, with the slab the push forced down.
+        let (born, _) = closing(&[(0, 1)], 150);
+        assert!(born.log.born_front >= 1);
+        assert!(born.hinges.len() > 100, "{}", born.hinges.len());
+        assert!(born.hinges.iter().all(|h| (h.over, h.under) == (0, 1)));
+        assert!(born.hinges.iter().all(|h| h.slab_km == FORCED_KM));
+        assert!(born.known.iter().all(|t| t.birth == Birth::Front));
+        // Nowhere where they part (the far side of the sphere).
+        assert!(born.hinges.iter().all(|h| h.pos[1] < 0));
+        // A floor too young to sink does not: the front gives way
+        // onto nothing.
+        let (young, _) = closing(&[(0, 1)], 5);
+        assert!(young.hinges.iter().all(|h| h.under == 1));
+        let (younger, _) = closing(&[(0, 1)], 0);
+        assert!(younger.hinges.iter().all(|h| h.under == 1));
+    }
+
+    #[test]
+    fn a_trench_dies_where_the_floor_that_comes_is_too_young_to_carry_its_slab() {
+        // A trench born on old floor lives at the next reading...
+        let sphere = Sphere::new();
+        let (mut trenches, _) = closing(&[(0, 1)], 150);
+        let alive = trenches.hinges.len();
+        assert!(alive > 100);
+        let plate: Vec<u8> = (0..CELLS)
+            .map(|c| u8::from(sphere.centre[c][0] < 0))
+            .collect();
+        let group: [u8; MAXP] = std::array::from_fn(|p| p as u8);
+        let mut omega = vec![[0_i64; 3]; MAXP];
+        omega[1] = [0, 0, 20_000];
+        let edge = facing(&sphere, &plate, |_, _| false);
+        let read = |trenches: &mut Trenches, floor_my: u16| {
+            let mut rock = vec![Rock::plain(OCEAN, OCEAN_THICK); CELLS];
+            for r in &mut rock {
+                r.born_my = floor_my;
+            }
+            trenches.read(
+                &View {
+                    sphere: &sphere,
+                    plate: &plate,
+                    group: &group,
+                    rock: &rock,
+                    omega: &omega,
+                    edge: &edge,
+                    alias: &group,
+                    heat: &vec![0; CELLS],
+                    gives: &[],
+                    now_my: 0,
+                    full_my: 80,
+                    step_my: 5,
+                },
+                true,
+            );
+        };
+        read(&mut trenches, 150);
+        assert_eq!(trenches.log.young, 0);
+        assert!(
+            trenches.hinges.len() * 10 >= alive * 9,
+            "{}",
+            trenches.hinges.len()
+        );
+        // ... and dies once the floor at its hinge is a ridge's.
+        read(&mut trenches, 3);
+        assert!(
+            trenches.log.young as usize * 10 >= alive * 9,
+            "{}",
+            trenches.log.young
+        );
+        assert!(
+            trenches.hinges.len() * 10 <= alive,
+            "{}",
+            trenches.hinges.len()
         );
     }
 

@@ -58,6 +58,11 @@ pub(super) type Front = (usize, u8, u8, V3, i64);
 /// their pile, and stay two).
 pub(super) type Pile = (usize, u8, u8, V3, i64, bool);
 
+/// A side of a compressive front (version 23): a cell on an edge with no
+/// trench, its plate, the plate across, the normal toward it, and what
+/// the floor holds there ([`holds`], the weaker of its two sides).
+pub(crate) type FrontSide = (usize, u8, u8, V3, i64);
+
 /// A cell on a suture, the front of a collision that has closed: the
 /// cell, its plate, the plate it is joined to, the normal toward it, and
 /// what the section of crust that joins them there holds of a pull
@@ -258,6 +263,10 @@ pub(super) struct Drive {
     pub(super) locked: Vec<(u8, u8, bool)>,
     /// The sutures the forces pulled on at this step.
     pub(super) pulls: Vec<Pull>,
+    /// The pairs of plates (the lower name first) whose compressive
+    /// front the forces press harder than it holds: they go on
+    /// closing against it.
+    pub(super) overwhelmed: Vec<(u8, u8)>,
 }
 
 /// The forces at the plates' edges, read at the last step: the slabs
@@ -271,6 +280,9 @@ pub(super) struct Edges<'a> {
     pub(super) piles: &'a [Pile],
     pub(super) sutures: &'a [Suture],
     pub(super) bridges: &'a [Bridge],
+    /// The edges with no trench: compressive fronts where the forces
+    /// press their two plates on each other.
+    pub(super) fronts: &'a [FrontSide],
 }
 
 /// The plates' turns from the forces on them. Plates whose continents
@@ -740,6 +752,104 @@ pub(super) fn drive_from(
             w[b] = sub(w[b], held.torque.map(|v| v * 1000 / rs[b].max(1)));
         }
     }
+    // A compressive front resists (version 23; until then a trench was
+    // born at once wherever two plates closed at 2 mm a year, with
+    // nothing to resist: twice the Earth's length of trench). Where
+    // the forces press two plates on each other along an edge with no
+    // trench, the floor there pushes back as hard as it takes for
+    // them not to close, up to what it holds (`holds`, as a suture
+    // holds a pull and a margin a push): nothing sinks, the two
+    // plates are held, and slow. Pressed with more than it holds, it
+    // pushes back all it holds and they go on closing: overwhelmed.
+    // A front overwhelmed two steps running gives way, and a trench
+    // is born there (`Trenches::bear`).
+    let mut overwhelmed: Vec<(u8, u8)> = Vec::new();
+    {
+        // (The pair of groups, each side's place, normal and hold, the
+        // plates' own pairs.)
+        type Pressed = ((usize, usize), Vec<(V3, V3, i64)>, Vec<(u8, u8)>);
+        let mut fronts: Vec<Pressed> = Vec::new();
+        for &(c, p, o, normal, holds) in edges.fronts {
+            let (mut a, mut b) = (root(&up, p) as usize, root(&up, o) as usize);
+            if a == b {
+                continue;
+            }
+            let mut n = normal;
+            if a > b {
+                (a, b) = (b, a);
+                n = n.map(|v| -v);
+            }
+            let at = fronts
+                .iter()
+                .position(|f| f.0 == (a, b))
+                .unwrap_or_else(|| {
+                    fronts.push(((a, b), Vec::new(), Vec::new()));
+                    fronts.len() - 1
+                });
+            fronts[at]
+                .1
+                .push((sphere.centre[c], n, s.crust_holds * holds / 100));
+            let pair = (p.min(o), p.max(o));
+            if !fronts[at].2.contains(&pair) {
+                fronts[at].2.push(pair);
+            }
+        }
+        for ((a, b), sides, pairs) in fronts {
+            let closes = |k: usize, wa: V3, wb: V3| {
+                dot(
+                    sub(cross(wa, sides[k].0), cross(wb, sides[k].0)),
+                    sides[k].1,
+                )
+            };
+            let (wa, wb) = (alone(w[a]), alone(w[b]));
+            let pressed: Vec<usize> = (0..sides.len())
+                .filter(|&k| closes(k, wa, wb) >= FORCE_LEAST_UM)
+                .collect();
+            if pressed.is_empty() {
+                continue;
+            }
+            let tq = pressed.iter().fold([0_i64; 3], |tq, &k| {
+                add(tq, cross(sides[k].0, scale(sides[k].1, sides[k].2)))
+            });
+            let da = tq.map(|v| -v * 1000 / rs[a].max(1));
+            let db = tq.map(|v| v * 1000 / rs[b].max(1));
+            let before: i64 = pressed.iter().map(|&k| closes(k, wa, wb)).sum();
+            let (ha, hb) = (alone(add(w[a], da)), alone(add(w[b], db)));
+            let left: i64 = pressed.iter().map(|&k| closes(k, ha, hb)).sum();
+            if before <= left {
+                continue;
+            }
+            if left > 0 {
+                w[a] = add(w[a], da);
+                w[b] = add(w[b], db);
+                overwhelmed.extend(pairs);
+            } else {
+                // It pushes back as hard as it takes for them not to
+                // close, no more (the share of its hold is found by
+                // halving: the mantle's drag is not a straight line).
+                let part = |d: V3, share: i64| {
+                    d.map(|v| ((i128::from(v) * i128::from(share)) >> 40) as i64)
+                };
+                let (mut low, mut high) = (0_i64, 1_i64 << 40);
+                while high - low > 1 {
+                    let mid = i64::midpoint(low, high);
+                    let (ma, mb) = (
+                        alone(add(w[a], part(da, mid))),
+                        alone(add(w[b], part(db, mid))),
+                    );
+                    if pressed.iter().map(|&k| closes(k, ma, mb)).sum::<i64>() > 0 {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                w[a] = add(w[a], part(da, low));
+                w[b] = add(w[b], part(db, low));
+            }
+        }
+        overwhelmed.sort_unstable();
+        overwhelmed.dedup();
+    }
     // The crust that still joins two plates a rift has cut holds them
     // there: it lets through its weakness' share of their parting at
     // each of its cells, and leaves them free to turn about it (the
@@ -808,6 +918,7 @@ pub(super) fn drive_from(
         group,
         locked,
         pulls,
+        overwhelmed,
     }
 }
 
@@ -925,6 +1036,8 @@ pub(super) struct Look {
     pub(super) suction: Vec<Spot>,
     pub(super) ridge: Vec<Spot>,
     pub(super) front: Vec<Front>,
+    /// The edges with no trench (`Edges::fronts`).
+    pub(super) fronts: Vec<FrontSide>,
 }
 
 /// What the motion of two plates makes of an edge that is no trench:
@@ -971,10 +1084,10 @@ pub(super) fn look(
     sphere: &Sphere,
     plate: &[u8],
     (group, alias): (&[u8; MAXP], &[u8; MAXP]),
-    rock: &mut [Rock],
+    (rock, heat): (&mut [Rock], &[i32]),
     omega: &[V3],
     event: &[u8],
-    (trenches, grow): (&mut Trenches, bool),
+    (trenches, grow, gives): (&mut Trenches, bool, &[(u8, u8)]),
     (now_my, full_my, step_my): (u16, i64, i64),
 ) -> Look {
     let mut kind = vec![0_u8; CELLS];
@@ -985,7 +1098,7 @@ pub(super) fn look(
     let mut arcs = vec![false; CELLS];
     let mut ocean_beside = vec![false; CELLS];
     let edge = facing(sphere, plate, |a, b| group[a as usize] == group[b as usize]);
-    let (role, slab, suction) = trenches.read(
+    let (role, slab, suction, fronts) = trenches.read(
         &View {
             sphere,
             plate,
@@ -994,6 +1107,8 @@ pub(super) fn look(
             omega,
             edge: &edge,
             alias,
+            heat,
+            gives,
             now_my,
             full_my,
             step_my,
@@ -1068,6 +1183,7 @@ pub(super) fn look(
         suction,
         ridge,
         front,
+        fronts,
     }
 }
 
@@ -1109,14 +1225,21 @@ pub(super) fn look_at(world: &mut World) {
             land.cells[top[q] as usize].event
         };
     }
+    // The fronts that give way: overwhelmed at the last two steps.
+    let gives: Vec<(u8, u8)> = world
+        .pressed
+        .iter()
+        .filter(|f| f.2 >= 2)
+        .map(|f| (f.0, f.1))
+        .collect();
     *seen = look(
         sphere,
         &*plate,
         (&*group, &world.alias),
-        &mut *rock,
+        (&mut *rock, &world.heat),
         &*omega,
         &*event,
-        (&mut world.trenches, world.step.t > 0),
+        (&mut world.trenches, world.step.t > 0, &gives),
         (now_my, s.slab_age_my, s.step_my),
     );
     // Each cell of crust's margin: what the view saw where it draws
@@ -1205,6 +1328,7 @@ pub(super) fn next(world: &mut World) {
                 piles: &*piles,
                 sutures: &world.step.sutures,
                 bridges: &bridges,
+                fronts: &seen.fronts,
             },
             Some(&*omega),
             &held(&*parted, &*broken),
@@ -1212,6 +1336,19 @@ pub(super) fn next(world: &mut World) {
         *omega = next.omega;
         *group = next.group;
         world.locked = next.locked;
+        // A front overwhelmed step after step: how many running.
+        world.pressed = next
+            .overwhelmed
+            .iter()
+            .map(|&(a, b)| {
+                let before = world
+                    .pressed
+                    .iter()
+                    .find(|f| (f.0, f.1) == (a, b))
+                    .map_or(0, |f| f.2);
+                (a, b, before.saturating_add(1))
+            })
+            .collect();
         world.sutures_pulled.extend(next.pulls);
         // A rift's ocean is open once its two shores touch nowhere.
         for (k, r) in rifts.iter_mut().enumerate() {
@@ -1341,6 +1478,7 @@ mod tests {
                 piles: &[],
                 sutures: &sutures,
                 bridges: &[],
+                fronts: &[],
             },
             None,
             &vec![[false; MAXP]; MAXP],
@@ -1408,6 +1546,92 @@ mod tests {
         // Nothing holds two continents against closing: pressed on each
         // other they go on closing (against their pile).
         assert_eq!(joined(40, 1_000_000, 20_000, true), (false, vec![]));
+    }
+
+    /// Two plates, each half the sphere, all ocean floor, the second
+    /// turned by the forces about the north pole (it is pressed on the
+    /// first around `(0, -1, 0)`); a compressive front of `cells` cells
+    /// of their edge there, each holding `holds`.
+    fn pressed(cells: usize, holds: i64, turn: i64) -> (Drive, i64) {
+        let sphere = Sphere::new();
+        let s = Settings::default();
+        let plate: Vec<u8> = (0..CELLS)
+            .map(|c| u8::from(sphere.centre[c][0] < 0))
+            .collect();
+        let rock = vec![Rock::plain(OCEAN, OCEAN_THICK); CELLS];
+        let place = [0, -ONE, 0];
+        let mut edge: Vec<usize> = (0..CELLS)
+            .filter(|&c| {
+                plate[c] == 0 && sphere.links[c].iter().any(|&(n, _)| plate[n as usize] == 1)
+            })
+            .collect();
+        edge.sort_by_key(|&c| (km_between(sphere.centre[c], place), c));
+        let fronts: Vec<FrontSide> = edge[..cells]
+            .iter()
+            .map(|&c| (c, 0, 1, [-ONE, 0, 0], holds))
+            .collect();
+        let mut count = [0_i64; MAXP];
+        for &p in &plate {
+            count[p as usize] += 1;
+        }
+        let mut torque = vec![[0_i64; 3]; MAXP];
+        torque[1] = scale([0, 0, ONE], turn * count[1]);
+        let d = drive_from(
+            &sphere,
+            &s,
+            &plate,
+            &rock,
+            Edges {
+                slab: &[],
+                suction: &[],
+                ridge: &[],
+                piles: &[],
+                sutures: &[],
+                bridges: &[],
+                fronts: &fronts,
+            },
+            None,
+            &vec![[false; MAXP]; MAXP],
+            (torque, count, [0; MAXP]),
+        );
+        let closes = dot(
+            sub(cross(d.omega[0], place), cross(d.omega[1], place)),
+            [-ONE, 0, 0],
+        );
+        (d, closes)
+    }
+
+    #[test]
+    fn a_compressive_front_holds_a_push_its_floor_can_hold_and_is_overwhelmed_by_more() {
+        // With no front the two plates close.
+        let (free, free_closing) = pressed(0, 1_000_000, 100_000);
+        assert!(free_closing > 3_000, "{free_closing}");
+        assert_eq!(free.overwhelmed, vec![]);
+        // A front that holds more than the forces press with: the
+        // plates do not close there, they stay two plates, and nothing
+        // gives way.
+        let (held, closing) = pressed(120, 1_000_000_000, 100_000);
+        assert_eq!(held.overwhelmed, vec![]);
+        assert_ne!(held.group[0], held.group[1]);
+        assert!((0..free_closing / 20).contains(&closing), "{closing}");
+        // The same length of front of plain old floor holds less than
+        // that push: it pushes back all it holds, the plates close
+        // slower than with none, and it is overwhelmed (two steps of
+        // it and it gives way).
+        let (broken, slowed) = pressed(120, 1_000_000, 100_000);
+        assert_eq!(broken.overwhelmed, vec![(0, 1)]);
+        assert!(
+            slowed > 0 && slowed < free_closing,
+            "{slowed} {free_closing}"
+        );
+        // Young, thin floor holds less still.
+        let (young, faster) = pressed(120, 20_000, 100_000);
+        assert_eq!(young.overwhelmed, vec![(0, 1)]);
+        assert!(faster > slowed, "{faster} {slowed}");
+        // A front never pulls: plates that part are not held.
+        let (parting, closing) = pressed(120, 1_000_000_000, -100_000);
+        assert_eq!(parting.overwhelmed, vec![]);
+        assert!(closing < -3_000, "{closing}");
     }
 
     #[test]

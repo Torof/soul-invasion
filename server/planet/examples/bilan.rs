@@ -22,7 +22,11 @@
 //! mosaic); the collisions of continents; the engine (when the plates
 //! start to move, the trenches and ridges through time, the ocean
 //! floor's age); the relief and the sea (high ground, the crust under
-//! water); the plates' names; the seconds a planet takes.
+//! water); the plates' names; the seconds a planet takes; the census of
+//! the plates' lives (born and dead by cause, size and place, followed
+//! by their crust and not by their names), of their edges' jumps and of
+//! the trenches' hinges (`common/census.rs`, version 23: the history is
+//! what is judged, not only today's map).
 //!
 //! The planets are made on every core (`PLANET_THREADS` to change it),
 //! each counted alone, and their counts added in the order of the seeds:
@@ -50,6 +54,8 @@ use planet::{CELLS, Planet, Settings, V3, dot, km_between, normalize};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
+#[path = "common/census.rs"]
+mod census;
 #[path = "common/edge_shapes.rs"]
 mod edge_shapes;
 #[path = "common/par.rs"]
@@ -236,6 +242,8 @@ struct Count {
     lists: [Vec<i64>; 28],
     // Section 13, compared with the real: each planet's rows ([`real`]).
     real: Vec<Vec<(&'static str, Vec<i64>)>>,
+    // Section 14: the plates' lives and their edges' jumps.
+    census: census::Census,
 }
 
 /// [`Count::tally`]: collisions their pile stopped, collisions still
@@ -392,7 +400,9 @@ impl Count {
             born_km2,
             built,
             causes,
+            census,
         } = o;
+        self.census.add(&census);
         self.built += built;
         for (mine, theirs) in self.causes.iter_mut().zip(causes) {
             mine.extend(theirs);
@@ -886,7 +896,10 @@ fn planet(seed: u64, settings: &Settings) -> (Count, [(i64, i64); 2], f64, Value
         ],
     ));
     n.real.push(rows);
-    let card = card(&world);
+    let mut card = card(&world);
+    let (lives, events) = census::census(&world, settings.step_my);
+    n.census = lives;
+    card["the plates' births and deaths"] = Value::Array(events);
     (n, [volume, area], seconds, card)
 }
 
@@ -1195,6 +1208,7 @@ fn main() {
             "belts' width at the start, km (each planet's median along the axes): least, median, most": spread(&mut n.belt_wide),
         },
         "13 compared with the real": real_table(&n.real),
+        "14 the plates' lives and their edges' jumps, per planet": n.census.table(n.planets, CELL_KM),
         "8 seconds per planet": {
             "median": round(seconds[seconds.len() / 2]),
             "most": round(seconds[seconds.len() - 1]),

@@ -753,6 +753,13 @@ fn main() {
         index.push(format!("\"relief\":[{}]", list.join(",")));
     }
 
+    // A plate's colour is its name in the history (version 23; until
+    // then its rank by area, which two plates swap as one outgrows the
+    // other: the same plate changed colour through the history).
+    let mut named = [0_usize; planet::history::MAXP];
+    for c in 0..planet::CELLS {
+        named[world.plate[c] as usize] = world.history.plate[world.history.last()][c] as usize;
+    }
     // The layers read in the cells, smooth: the continental ones stop
     // where the detail's crust does, the ocean floor's where it begins.
     let full = (FINE * FINE) as u32;
@@ -770,7 +777,7 @@ fn main() {
         "plaques",
         top,
         layer(&|i| {
-            let c = PLATE_COLOURS[cells[i].plate as usize % 16];
+            let c = PLATE_COLOURS[named[cells[i].plate as usize] % 16];
             [c[0], c[1], c[2], 255]
         }),
         w,

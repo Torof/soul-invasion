@@ -189,6 +189,7 @@ pub(super) fn margins_give_way(world: &mut World) {
                 piles: &[],
                 sutures: &[],
                 bridges: &[],
+                fronts: &[],
             },
         );
         let mut whole_tq = vec![[0_i64; 3]; MAXP];
@@ -426,6 +427,7 @@ pub(super) fn margins_fold(world: &mut World) {
             piles: &[],
             sutures: &[],
             bridges: &[],
+            fronts: &[],
         },
     );
     let mut pushed = vec![[0_i64; 3]; MAXP];

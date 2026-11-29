@@ -213,10 +213,14 @@ pub fn planet_layers(dir: &Path, world: &Planet, zoom: Option<&Zoom>) {
     // pieces of continent.
     let (l, crust) = fine_layers(world, PW, PH, lon0);
     l.write(dir, &format!("p{seed}-relief.png"));
-    // Plates.
+    // Plates: a plate's colour is its name in the history (version 23;
+    // until then its rank by area at each step, which two plates swap
+    // as one outgrows the other: a plate changed colour through the
+    // history, and read as one that died and another born).
+    let named = &world.history.plate[world.step];
     let mut l = Layer::new(PW, PH);
     for (i, &c) in cell.iter().enumerate() {
-        l.px[i] = rgba(PLATE_COLOURS[world.plate[c] as usize % 16], 255);
+        l.px[i] = rgba(PLATE_COLOURS[named[c] as usize % 16], 255);
     }
     l.write(dir, &format!("p{seed}-plaques.png"));
     // Boundaries.
@@ -526,10 +530,11 @@ pub fn step_layers(dir: &Path, world: &Planet, zoom: Option<&Zoom>) {
     // pieces of continent.
     let (l, crust) = fine_layers(world, w, hgt, lon0);
     l.write(dir, &name("relief"));
-    // Plates.
+    // Plates, coloured by their names in the history (see
+    // `planet_layers`).
     let mut l = Layer::new(w, hgt);
     for (i, &c) in cell.iter().enumerate() {
-        l.px[i] = rgba(PLATE_COLOURS[world.plate[c] as usize % 16], 255);
+        l.px[i] = rgba(PLATE_COLOURS[h.plate[t][c] as usize % 16], 255);
     }
     l.write(dir, &name("plaques"));
     crust.write(dir, &name("croute"));

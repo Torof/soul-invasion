@@ -830,7 +830,7 @@ pub fn planet_shapes(
     let mut log = [0_u32; 9];
     for l in &h.trench_log {
         for (k, v) in [
-            l.born_closing,
+            l.born_front,
             l.born_margin,
             l.ran_on,
             l.jumped,

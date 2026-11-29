@@ -1365,6 +1365,189 @@
       ]
     }
   },
+  "14 the plates' lives and their edges' jumps, per planet": {
+    "bookkeeping's edges: per mille of the edge seen that appeared beyond 0, 200, 500 km": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "bookkeeping's edges: their mean jump, km": 42,
+    "born, by cause: under 0.3 M km2, 0.3 to 1, 1 to 5, 5 or more": {
+      "a margin gave way (its floor is a plate that sinks)": [
+        0.0,
+        0.167,
+        2.0,
+        3.0
+      ],
+      "a part cut off on the grid, 2 M km2 or more (no cause)": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "a rift cut its plate": [
+        0.333,
+        0.0,
+        0.667,
+        5.5
+      ],
+      "it moves alone again (it moved as one with others)": [
+        0.0,
+        0.0,
+        1.167,
+        0.667
+      ],
+      "no event names it": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "born, by place: all, under 1 M km2": {
+      "at a continent's margin": [
+        3.667,
+        0.0
+      ],
+      "in the open ocean (no continental crust on it or beside it)": [
+        2.167,
+        0.167
+      ],
+      "it carries a continent (a tenth of its area or more)": [
+        7.667,
+        0.333
+      ]
+    },
+    "dead most of whose crust lies on one other plate (joined, given)": 1.833,
+    "dead whose crust sank (under a third of it left on any plate)": 1.667,
+    "dead, by cause: the same four sizes": {
+      "it moves as one with another again": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "no cell left (its floor sank, its cells were taken)": [
+        0.333,
+        0.333,
+        0.167,
+        0.0
+      ],
+      "no event names it": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "under 100,000 km2, given to a neighbour (a size threshold)": [
+        0.0,
+        0.0,
+        0.167,
+        0.0
+      ],
+      "under 5 M km2 inside one plate, given to it (a size threshold)": [
+        0.333,
+        1.0,
+        1.167,
+        0.0
+      ],
+      "welded to another after their collision": [
+        0.0,
+        0.0,
+        0.167,
+        0.0
+      ]
+    },
+    "dead, by life": {
+      "1 step": 1.5,
+      "10-19 steps": 0.5,
+      "2-3 steps": 0.833,
+      "20 steps or more": 0.333,
+      "4-9 steps": 0.5
+    },
+    "dead, by place: all, under 1 M km2": {
+      "at a continent's margin": [
+        1.667,
+        1.167
+      ],
+      "in the open ocean (no continental crust on it or beside it)": [
+        1.5,
+        0.5
+      ],
+      "it carries a continent (a tenth of its area or more)": [
+        0.5,
+        0.333
+      ]
+    },
+    "edge seen, km per planet (all steps after the first)": 15189706.0,
+    "edges that appeared away from where their plates carried them": {
+      "between plates that were there, for no cause (bookkeeping), the same": [
+        16222.667,
+        245.333,
+        0.0
+      ],
+      "for a cause (a rift cut a plate, a margin gave way), km of edge beyond 0, 200 and 500 km": [
+        180964.0,
+        158010.0,
+        131038.667
+      ],
+      "plates that begin or stop moving as one, the same": [
+        2054.667,
+        138.0,
+        0.0
+      ]
+    },
+    "edges that vanished from where their plates carried them": {
+      "between plates that were there, for no cause (bookkeeping), the same": [
+        132142.667,
+        56028.0,
+        24640.667
+      ],
+      "for a cause (a rift cut a plate, a margin gave way), km of edge beyond 0, 200 and 500 km": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "plates that begin or stop moving as one, the same": [
+        1901.333,
+        1548.667,
+        1027.333
+      ]
+    },
+    "km of trench line, and of compressive front (plates pressed on each other, nothing sinks), mean of the steps": [
+      0,
+      0
+    ],
+    "of which under 1 M km2 at birth": 0.5,
+    "of which under 1 M km2 at death": 2.0,
+    "parts of a plate given to a neighbour by the size threshold: per planet, M km2 per planet": [
+      185.333,
+      13.216166999999999
+    ],
+    "plates born, per planet": 13.5,
+    "plates carried on under another name (a change of colour on the page), per planet": 2.833,
+    "plates carried on whose colour changed on the page of version 22 and before (the colour was the rank by area), per planet": 73.333,
+    "plates dead, per planet": 3.667,
+    "the trenches' hinges, per planet": {
+      "hinges added at the end of a trench that ran on along its edge": 0,
+      "hinges added inside a line the grid cut otherwise (they take their neighbour's slab)": 0,
+      "hinges alive, per step": 0,
+      "hinges lost: crust that cannot sink stands before them (jammed)": 0,
+      "hinges lost: light crust dragged down broke the slab off": 0,
+      "hinges lost: no edge of their plates near them any more (memory lost)": 0,
+      "hinges lost: the floor at the hinge too young to carry the slab": 0,
+      "hinges lost: their plates part": 0,
+      "hinges lost: two on one stretch of line": 0,
+      "hinges set again on an edge the plates' bookkeeping moved (memory kept)": 0,
+      "hinges with no edge under them: their two plates move as one": 0,
+      "the same: a third plate is there": 0,
+      "the same: only the plate that rides is there (crust added before it, or the other plate gone)": 0,
+      "the same: only the plate that sank is there (the riding plate's cells were given to it)": 0,
+      "the same: their two plates are there, the edge farther or turned": 0,
+      "trenches born of a compressive front that gave way": 0,
+      "trenches born of a margin that gave way": 0
+    }
+  },
   "2 rigid pieces (30 cells or more)": {
     "followed, and with no cell gained or lost, over 1 step": [
       1104,
@@ -1573,8 +1756,8 @@
     ]
   },
   "8 seconds per planet": {
-    "median": 5.702,
-    "most": 9.7
+    "median": 15.051,
+    "most": 20.781
   },
   "9 collisions of continents, per planet": {
     "begun": 23.333,

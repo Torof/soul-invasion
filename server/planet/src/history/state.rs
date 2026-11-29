@@ -67,6 +67,10 @@ pub(crate) struct World<'a> {
     /// The pairs of plates a collision's pile has stopped, from the
     /// forces of the last step (`forces::drive_from`).
     pub(super) locked: Vec<(u8, u8, bool)>,
+    /// The pairs of plates whose compressive front the forces
+    /// overwhelmed at the last step, and for how many steps running
+    /// (`forces::drive_from`): at two it gives way.
+    pub(super) pressed: Vec<(u8, u8, u8)>,
     // Rifts in progress, arcs, silt.
     pub(super) troughs: Vec<Trough>,
     /// The tension across each plate's most pulled line at the last step,
@@ -303,6 +307,7 @@ impl Step {
                 suction: Vec::new(),
                 ridge: Vec::new(),
                 front: Vec::new(),
+                fronts: Vec::new(),
             },
             margin_of: Vec::new(),
             piles: Vec::new(),

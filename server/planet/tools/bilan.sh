@@ -8,9 +8,11 @@
 # The shape of the plates' edges, on the six seeds of the study of 29
 # November (44, 31, 32, 36, 6, 14), with the bilan of those six:
 #
-#     tools/bilan.sh --shapes v22 OUT_DIR [settings.ron]
+#     tools/bilan.sh --shapes v23 OUT_DIR [settings.ron]
 #
-# writes OUT_DIR/formes-v22.json and OUT_DIR/bilan-v22.json, and prints
+# writes OUT_DIR/formes-v23.json and OUT_DIR/bilan-v23.json (whose last
+# section is the census of the plates' lives, of their edges' jumps and of
+# the trenches' hinges through the history), and prints
 # the table that compares them with the baseline kept in tools/repere/
 # (version 21, the last before the edges became objects).
 set -eu

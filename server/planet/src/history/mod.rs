@@ -95,9 +95,32 @@
 //!    a cell beside a hinge is the hinge's word); ridges, faults and
 //!    collisions are still read at each step from the plates' motion
 //!    (`forces::look`), and that reading never says "trench" any more.
-//!    When a trench is born and when it dies is still the old rule
-//!    (born where two plates close on a floor that can sink, lost where
-//!    they part): the causes are the next step.
+//!    **A trench is born and dies for a cause** (version 23). Until
+//!    then a trench was born at once wherever two plates closed at 2 mm
+//!    a year on a floor that could sink, with nothing to resist. Now an
+//!    edge with no trench where the forces press two plates on each
+//!    other is a **compressive front**: its floor pushes back as hard
+//!    as it takes for them not to close, up to what it holds (the
+//!    measure of a rift's tension and of a margin's push,
+//!    `Settings::crust_holds`); nothing sinks, and the two plates slow
+//!    (`forces::drive_from`). Pressed with more than it holds at two
+//!    steps running, it gives way: a trench is born where the plates
+//!    close, the older floor sinks, with the slab the push forced down
+//!    (`Birth::Front`). A trench runs on along its edge only onto floor
+//!    heavy enough to sink. It dies where the floor that comes to its
+//!    hinge is too young and thin to carry its slab (a ridge has come
+//!    to the trench), where the light crust it drags breaks the slab
+//!    off (version 18), where its plates are torn apart, where crust
+//!    that cannot sink jams it. **The hinge stands on its line, not on
+//!    a side of the grid**: the grid cuts a moving edge otherwise at
+//!    each step, and a hinge lives while its edge passes within half a
+//!    cell of it along the line; a side of the grid inside a line takes
+//!    the slab of the hinge beside it. What is not built yet: a jammed
+//!    trench does not jump behind the block that jams it (a docking
+//!    still moves the edge to the block's outline, and the hinges are
+//!    set again there), and the plates' bookkeeping (`plates`) still
+//!    gives parts of plates to their neighbours by size: `TrenchLog`
+//!    counts the hinges each of these costs.
 //! 6. **The break-up only opens.** Plates whose continents touch and have
 //!    not parted move as one while the forces press them together: a
 //!    boundary inside a continent exists only once it opens.
