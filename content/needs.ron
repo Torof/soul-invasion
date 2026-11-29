@@ -1295,6 +1295,23 @@
     //                      where thirst called is a walk thirst cost (a
     //                      game minute of walking); nearer, the body drank
     //                      where it stood. A D30 placeholder.
+    // judge_on_outcome:   false — the written way: the code names the deed
+    //                      that answers each problem (a put-in of loose
+    //                      food for `full`, of water for `thirst`), a trial
+    //                      from a problem is after it, and keeps its chain.
+    //                      True (D57, amended 29 November 2026; the project
+    //                      lead: "qu'ils trouvent le geste en réponse à un
+    //                      problème"; the vivarium's --judge-on-outcome): a
+    //                      trial from a problem aims at nothing in
+    //                      particular, and is judged on the problem's lived
+    //                      fact alone, its absence the next time its
+    //                      occasion comes (a gathering stopped full that
+    //                      finds it carrying more than its arms; thirst
+    //                      come as far from every drinking place the body
+    //                      knows as thirst_walk_tiles, and drunk where it
+    //                      stood); then
+    //                      whatever it did that was new in the trial is
+    //                      kept, an answer or not.
     problems: (
         kinds: [
             (
@@ -1321,6 +1338,7 @@
         fades_seasons: 2,
         mind_slots: 3,
         thirst_walk_tiles: 16,
+        judge_on_outcome: false,
     ),
     // The point of no return and the trips (D53, D56, amended 25 November
     // 2026; the project lead: "réfléchir à faire demi-tour, quand c'est

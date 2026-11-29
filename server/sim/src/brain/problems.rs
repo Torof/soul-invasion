@@ -15,6 +15,14 @@
 //! next time thirst came, did it drink where it stood, of water its own
 //! hands had put in a thing?
 //!
+//! **The judge naming no gesture** (D57, amended 29 November 2026, behind
+//! the content's `problems.judge_on_outcome`; the project lead: "je vois
+//! un problème, je trouve une solution; et si je crois à quelque chose,
+//! je continue de le faire"): a trial from a problem aims at nothing in
+//! particular, and one judge serves every kind ([`came_again`]): the
+//! problem's occasion came and the problem was not there, and what the
+//! trial did that was new is kept, whatever it is.
+//!
 //! **The things to think about** (the project lead's design, for
 //! lightness): each body keeps a short list of the problems it lived, at
 //! most `mind_slots`, the last lived on top. A problem lived is pushed on
@@ -106,8 +114,9 @@ pub enum ProblemStep {
         /// Begun at a later free moment.
         later: bool,
     },
-    /// Its trial kept: a gathering stopped full found the body carrying
-    /// more than its arms.
+    /// Its trial kept: its problem's occasion came and the problem was
+    /// relieved (the written way), or not there (the judge on the
+    /// outcome, D57 amended 29 November 2026).
     Kept,
     /// Its trial given up: its time out, the problem lived again unmoved.
     Abandoned,
@@ -210,7 +219,15 @@ fn drank_thirsty(
     let walked = super::far(from, body.pos()) >= line * line;
     let (day, now) = (today(world), world.tick().0);
     let mut news = Vec::new();
-    if let Some(trial) = mind
+    if rules.needs.problems.judge_on_outcome {
+        // Its occasion: thirst came where the problem is lived, as far
+        // from every drinking place it knows as a walk; drunk where it
+        // stood there, the problem was not there (D57, amended 29
+        // November 2026). Thirst come near water judges nothing.
+        if far_from_water(rules, mind, from) {
+            news.extend(came_again(rules, (id, day, now), (kind, !walked), mind));
+        }
+    } else if let Some(trial) = mind
         .trial
         .filter(|t| t.problem.is_some_and(|a| a.kind == kind))
     {
@@ -219,7 +236,7 @@ fn drank_thirsty(
                 aim.returns += 1;
             }
         } else if hollow.is_some_and(|h| handwork::note_quenched(world, rules, mind, h)) {
-            news.extend(judge(rules, (id, day, now), mind, &trial, true));
+            news.extend(judge(rules, (id, day, now), mind, &trial, Came::Absent));
         }
     }
     if walked {
@@ -249,14 +266,21 @@ fn stopped_full(
     let lived_now = body.stowed_g() == 0 && body.food_g() >= arms;
     let (day, now) = (today(world), world.tick().0);
     let mut news = Vec::new();
-    if let Some(trial) = mind
+    if rules.needs.problems.judge_on_outcome {
+        // Its occasion: a gathering stopped full. Carrying more than its
+        // arms, the problem was not there; its arms alone full, it was
+        // (D57, amended 29 November 2026).
+        if beyond || lived_now {
+            news.extend(came_again(rules, (id, day, now), (kind, beyond), mind));
+        }
+    } else if let Some(trial) = mind
         .trial
         .filter(|t| t.problem.is_some_and(|a| a.kind == kind))
     {
         if beyond {
             // It lives it now: what holds its food served it.
             handwork::note_served(world, rules, id, mind);
-            news.extend(judge(rules, (id, day, now), mind, &trial, true));
+            news.extend(judge(rules, (id, day, now), mind, &trial, Came::Absent));
         } else if lived_now && let Some(aim) = mind.trial.as_mut().and_then(|t| t.problem.as_mut())
         {
             aim.returns += 1;
@@ -273,6 +297,51 @@ fn stopped_full(
         );
     }
     news
+}
+
+/// How a trial from a problem stands when it is judged ([`judge`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Came {
+    /// The problem's occasion came and the problem was not there.
+    Absent,
+    /// Its time out, the problem lived again in it.
+    Back,
+    /// Its time out, the problem never lived again.
+    Never,
+}
+
+/// The occasion of the problem `kind` came to `id` again, and the
+/// problem was there or, `absent`, not (D57, amended 29 November 2026:
+/// the judge names no gesture; the project lead: "je vois un problème,
+/// je trouve une solution; et si je crois à quelque chose, je continue
+/// de le faire"). The one judge of every kind on its outcome: a kind
+/// states only its lived fact and this test, no gesture. In `id`'s
+/// trial from that problem: lived again, a return is counted; absent
+/// after it did something new ([`handwork::anything_new`]), the trial
+/// is kept with what was new ([`handwork::keep_what_was_new`]); absent
+/// before, nothing is judged yet. The news.
+fn came_again(
+    rules: &Content,
+    (id, day, now): (BodyId, u64, u64),
+    (kind, absent): (u8, bool),
+    mind: &mut Mind,
+) -> Vec<News> {
+    let Some(trial) = mind
+        .trial
+        .filter(|t| t.problem.is_some_and(|a| a.kind == kind))
+    else {
+        return Vec::new();
+    };
+    if !absent {
+        if let Some(aim) = mind.trial.as_mut().and_then(|t| t.problem.as_mut()) {
+            aim.returns += 1;
+        }
+        return Vec::new();
+    }
+    if !handwork::anything_new(mind) {
+        return Vec::new();
+    }
+    judge(rules, (id, day, now), mind, &trial, Came::Absent)
 }
 
 /// `id` lives the problem `kind` where it stands (D50, amended 26
@@ -334,6 +403,18 @@ fn lived(
             at: now,
         });
     }
+}
+
+/// Whether `at` lies `problems.thirst_walk_tiles` or farther from every
+/// drinking place `mind` knows, none known being far (D57, amended 29
+/// November 2026, the occasion of thirst on the outcome; the lead's
+/// delegation): where thirst, come, would cost the walk the problem is.
+/// Only its own memory of water, read when it drinks.
+fn far_from_water(rules: &Content, mind: &Mind, at: Pos) -> bool {
+    let line = i64::from(rules.needs.problems.thirst_walk_tiles);
+    mind.water
+        .values()
+        .all(|w| super::far(w.stand, at) >= line * line)
 }
 
 /// Whether `kind` is the thirst a body had to walk for.
@@ -575,13 +656,17 @@ fn told_with(memory: &Store, mind: &Mind, kind: u8) -> Vec<(super::Deed, u32)> {
 /// success with its problem. Not kept and `judged` (the problem came
 /// back unmoved in its time), it is given up: its will learns a failure,
 /// told with its problem. Not kept and never judged by its problem, it
-/// lapses: nothing told, its will as it was. The news.
+/// lapses: nothing told, its will as it was. A trial judged on its
+/// problem's outcome ([`handwork::on_outcome`]; D57, amended 29 November
+/// 2026) is kept only when the problem came and was not there
+/// ([`Came::Absent`]), with what it did that was new; at its time out it
+/// is given up or lapses the same way. The news.
 fn judge(
     rules: &Content,
     (id, day, now): (BodyId, u64, u64),
     mind: &mut Mind,
     trial: &Trial,
-    judged: bool,
+    came: Came,
 ) -> Vec<News> {
     let Some(kind) = trial.problem.map(|a| a.kind) else {
         return Vec::new();
@@ -597,7 +682,20 @@ fn judge(
             },
         ];
     }
-    let kept = handwork::keep_what_served(rules, mind);
+    let outcome = handwork::on_outcome(rules, trial);
+    let kept = if outcome {
+        came == Came::Absent && handwork::keep_what_was_new(rules, mind, kind)
+    } else {
+        handwork::keep_what_served(rules, mind, Some(kind))
+    };
+    // Judged by its problem: lived again in its time, or, the written
+    // way, its occasion come. On the outcome, an absence that kept
+    // nothing (its hands full of deeds) is no failure.
+    let judged = match came {
+        Came::Never => false,
+        Came::Back => true,
+        Came::Absent => kept || !outcome,
+    };
     mind.handwork.drop_aim();
     mind.trial = None;
     if !kept && !judged {
@@ -666,7 +764,12 @@ pub(super) fn nightfall(
     if let Some(aim) = trial.problem {
         let over = day >= aim.until;
         if over {
-            news.extend(judge(rules, (id, day, now), mind, &trial, aim.returns > 0));
+            let came = if aim.returns > 0 {
+                Came::Back
+            } else {
+                Came::Never
+            };
+            news.extend(judge(rules, (id, day, now), mind, &trial, came));
         }
         return (None, over);
     }
@@ -1513,5 +1616,185 @@ mod tests {
         assert!(mind.trial.is_none());
         assert!(!mind.ways.hands.contains(fill) && mind.handwork.saw(fill));
         assert_eq!(steps(&news), [ProblemStep::Abandoned]);
+    }
+
+    /// The deed "pick up a pebble".
+    fn pebble(rules: &Content) -> Deed {
+        Deed {
+            gesture: Gesture::PickUp,
+            on: u16::try_from(
+                rules
+                    .materials
+                    .iter()
+                    .position(|m| m.id == "pebble")
+                    .unwrap(),
+            )
+            .unwrap(),
+            with: NOTHING,
+        }
+    }
+
+    /// What its hands just kept: each deed, and whether it is counted a
+    /// superstition.
+    fn kept_now(brains: &Brains, id: BodyId) -> Vec<(Deed, bool)> {
+        brains.minds[&id]
+            .handwork
+            .kept_news
+            .iter()
+            .map(|k| (k.deed, k.superstition))
+            .collect()
+    }
+
+    /// The one drinking place `id` knows: where it stands, shifted by
+    /// `tiles` to the south.
+    fn knows_water(world: &World, brains: &mut Brains, id: BodyId, tiles: i32) {
+        let at = world.body(id).unwrap().pos();
+        let stand = Pos::new(at.x, at.y + tiles);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.water.clear();
+        mind.water.insert(
+            stand.chunk(),
+            super::super::DrinkingPlace {
+                stand,
+                water: stand,
+            },
+        );
+    }
+
+    #[test]
+    fn on_the_outcome_thirst_come_far_from_water_and_drunk_where_it_stood_keeps_what_was_new() {
+        // The judge names no gesture (D57, amended 29 November 2026): the
+        // occasion of thirst is thirst come as far from every drinking
+        // place it knows as a walk. Come at the bank, it judges nothing;
+        // come far and drunk where it stood (from a hollow), what it did
+        // that was new is kept, a pebble taken up included, though no
+        // water was ever put in anything.
+        let (mut rules, mut world, mut brains, id) = valley();
+        rules.needs.problems.judge_on_outcome = true;
+        let kind = thirst_kind(&rules);
+        willing(&mut brains, id, 100);
+        flint_here(&mut world, id);
+        let hollow = take_hollow(&mut world, &rules, id);
+        // It knows the bank where it stands: thirst called it 40 tiles
+        // off, and it walked here.
+        knows_water(&world, &mut brains, id, 0);
+        drank(&world, &rules, &mut brains, id, 40, None);
+        assert!(brains.minds[&id].trial.is_some());
+        let stone = pebble(&rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.gestured = true;
+        mind.handwork.made(stone, [None, None], crate::ItemId(900));
+        let _ = brains.news();
+        // Thirst come at the bank, drunk there: no occasion, nothing
+        // judged, the trial goes on.
+        drank(&world, &rules, &mut brains, id, 0, None);
+        drank(&world, &rules, &mut brains, id, 0, Some(hollow));
+        let aim = brains.minds[&id].trial.and_then(|t| t.problem).unwrap();
+        assert_eq!(aim.returns, 0);
+        assert_eq!(steps(&brains.news()), []);
+        // Thirst come far, and a walk again: a return.
+        drank(&world, &rules, &mut brains, id, 40, None);
+        let aim = brains.minds[&id].trial.and_then(|t| t.problem).unwrap();
+        assert_eq!(aim.returns, 1);
+        let _ = brains.news();
+        // Thirst come far from the water it knows, drunk where it stood
+        // from its hollow: the problem was not there.
+        knows_water(&world, &mut brains, id, 40);
+        drank(&world, &rules, &mut brains, id, 0, Some(hollow));
+        let mind = &brains.minds[&id];
+        assert!(mind.trial.is_none());
+        assert!(mind.ways.hands.contains(stone), "kept, whatever it is");
+        assert_eq!(kept_now(&brains, id), [(stone, true)], "a superstition");
+        assert!(
+            mind.judged
+                .is_some_and(|j| j.kept && j.problem == Some(kind))
+        );
+        assert_eq!(steps(&brains.news()), [ProblemStep::Kept]);
+    }
+
+    #[test]
+    fn on_the_outcome_an_absence_before_anything_new_judges_nothing() {
+        let (mut rules, mut world, mut brains, id) = valley();
+        rules.needs.problems.judge_on_outcome = true;
+        willing(&mut brains, id, 100);
+        flint_here(&mut world, id);
+        let hollow = take_hollow(&mut world, &rules, id);
+        drank(&world, &rules, &mut brains, id, 40, None);
+        let _ = brains.news();
+        // Far from any water it knows (none), drunk where it stood: the
+        // trial did nothing new yet, so nothing is judged.
+        drank(&world, &rules, &mut brains, id, 0, Some(hollow));
+        assert!(brains.minds[&id].trial.is_some());
+        assert_eq!(steps(&brains.news()), []);
+    }
+
+    #[test]
+    fn on_the_outcome_the_full_arms_keep_the_chain_and_the_rest_carried_beyond_the_arms() {
+        let (mut rules, mut world, mut brains, id) = valley();
+        rules.needs.problems.judge_on_outcome = true;
+        willing(&mut brains, id, 100);
+        flint_here(&mut world, id);
+        arms_full(&mut world, &rules, id);
+        stopped(&mut world, &rules, &mut brains, id);
+        assert!(brains.minds[&id].trial.is_some());
+        let (fold, put, stone) = (fold_bark(&rules), put_berries(&rules), pebble(&rules));
+        let hollow = take_hollow(&mut world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.gestured = true;
+        mind.handwork.made(stone, [None, None], crate::ItemId(900));
+        mind.handwork.made(fold, [Some(hollow), None], hollow);
+        mind.handwork.made(put, [None, Some(hollow)], hollow);
+        let _ = brains.news();
+        // Its arms alone full again: a return.
+        stopped(&mut world, &rules, &mut brains, id);
+        let aim = brains.minds[&id].trial.and_then(|t| t.problem).unwrap();
+        assert_eq!(aim.returns, 1);
+        // Carrying more than its arms: kept, the three.
+        stow(&mut world, &rules, id, hollow);
+        take(&mut world, &rules, id, "berries", 1000);
+        stopped(&mut world, &rules, &mut brains, id);
+        let mind = &brains.minds[&id];
+        assert!(mind.trial.is_none());
+        for deed in [stone, fold, put] {
+            assert!(mind.ways.hands.contains(deed), "{deed:?}");
+        }
+        let mut kept = kept_now(&brains, id);
+        kept.sort_unstable();
+        let mut want = vec![(stone, true), (fold, false), (put, false)];
+        want.sort_unstable();
+        assert_eq!(kept, want, "the written way's answer and its chain");
+    }
+
+    #[test]
+    fn on_the_outcome_a_problem_back_and_never_absent_is_given_up_and_a_trial_cut_short_keeps_nothing()
+     {
+        let (mut rules, mut world, mut brains, id) = valley();
+        rules.needs.problems.judge_on_outcome = true;
+        willing(&mut brains, id, 100);
+        flint_here(&mut world, id);
+        drank(&world, &rules, &mut brains, id, 40, None);
+        let (fill, stone) = (put_water(&rules), pebble(&rules));
+        let hollow = take_hollow(&mut world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.gestured = true;
+        mind.handwork.made(fill, [None, Some(hollow)], hollow);
+        let mut cut = mind.clone();
+        // Even its own water drunk does not judge it: only thirst come
+        // again does. Walked again, then its time out: given up.
+        drank(&world, &rules, &mut brains, id, 40, None);
+        let until = brains.minds[&id].trial.unwrap().problem.unwrap().until;
+        let _ = brains.news();
+        let news = night(&world, &mut brains, &rules, id, until);
+        let mind = &brains.minds[&id];
+        assert!(mind.trial.is_none() && !mind.ways.hands.contains(fill));
+        assert_eq!(steps(&news), [ProblemStep::Abandoned]);
+        // Cut short (a move followed), though water it put in held and
+        // was drunk where it stood: not judged on its problem, nothing
+        // kept.
+        cut.handwork.quenched.push(hollow);
+        cut.handwork.made(stone, [None, None], crate::ItemId(901));
+        let trial = cut.trial.unwrap();
+        let told = handwork::cut_short(&rules, (id, 1, 0), &mut cut, &trial);
+        assert!(told.is_none() && cut.ways.hands.is_empty());
     }
 }

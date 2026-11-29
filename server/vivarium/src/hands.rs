@@ -1097,7 +1097,7 @@ impl HandsProbe {
 /// (`cut birch with flint`, `pick up flint`, `fold birch_bark`), or what
 /// it is put in (`put berries in hollow birch_bark`); a thing folded into
 /// a hollow is named `hollow` and its material.
-fn deed_name(content: &Content, deed: Deed) -> String {
+pub(crate) fn deed_name(content: &Content, deed: Deed) -> String {
     let material = |m: u16| {
         let id = content
             .materials

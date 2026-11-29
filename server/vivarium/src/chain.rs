@@ -630,6 +630,7 @@ mod tests {
             water_held: true,
             thirst_problem: true,
             water_trips: true,
+            judge_on_outcome: false,
             continents: None,
             helpers: 0,
             journal: None,

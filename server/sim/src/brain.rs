@@ -1967,6 +1967,13 @@ pub enum News {
         deed: Deed,
         /// Kept as its own kept trial; else left by a trial not kept.
         own: bool,
+        /// The kind of problem its trial was begun from, if any.
+        problem: Option<u8>,
+        /// For the measures only (D57, amended 29 November 2026): kept
+        /// off the chain of the deed the written way names for that
+        /// problem, by a judge that names none. Always false for a
+        /// trial from no problem.
+        superstition: bool,
         /// The tick.
         at: u64,
     },

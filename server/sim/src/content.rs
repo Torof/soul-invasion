@@ -2043,6 +2043,15 @@ pub struct Problems {
     /// stood. Read only with a kind `thirst`.
     #[serde(default)]
     pub thirst_walk_tiles: u32,
+    /// The judge names no gesture (D57, amended 29 November 2026; the
+    /// project lead: "qu'ils trouvent le geste en réponse à un
+    /// problème"): a trial begun from a lived problem aims at nothing in
+    /// particular, and is judged on the problem's lived fact alone, its
+    /// absence the next time its occasion comes; then whatever it did
+    /// that was new is kept. False, the default: the written way, where
+    /// the code names the deed that answers each problem.
+    #[serde(default)]
+    pub judge_on_outcome: bool,
 }
 
 /// One kind of problem (D50, amended 26 November 2026).
@@ -2108,6 +2117,7 @@ impl Problems {
             fades_seasons: 2,
             mind_slots: 3,
             thirst_walk_tiles: 16,
+            judge_on_outcome: false,
         }
     }
 

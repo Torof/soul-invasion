@@ -261,6 +261,13 @@ pub struct Settings {
     /// round trip to water in a place's grade, and only a place of
     /// surprises called a move to.
     pub water_trips: bool,
+    /// The judge names no gesture (D57, amended 29 November 2026,
+    /// `--judge-on-outcome`): the content's `problems.judge_on_outcome`
+    /// set. A trial from a lived problem aims at nothing in particular
+    /// and is judged on the problem's absence the next time its occasion
+    /// comes, keeping whatever it did that was new. False, the default:
+    /// the written way, bit for bit.
+    pub judge_on_outcome: bool,
     /// Where the vivarium's continent is kept between runs
     /// ([`continents`]): `None` for no cache (`--no-continent-cache`),
     /// the continent born at every run. The patch worlds never use it.
@@ -364,6 +371,7 @@ impl Default for Settings {
             water_held: true,
             thirst_problem: true,
             water_trips: true,
+            judge_on_outcome: false,
             continents: Some(continents::default_dir()),
             lands: Some(lands::default_dir()),
             helpers: 1,
@@ -2364,6 +2372,7 @@ pub fn run_watched(
         || !settings.water_held
         || !settings.thirst_problem
         || !settings.water_trips
+        || settings.judge_on_outcome
     {
         let mut own = content.clone();
         if settings.fed {
@@ -2417,6 +2426,9 @@ pub fn run_watched(
         }
         if !settings.water_trips {
             own.needs.moving.water_trips = false;
+        }
+        if settings.judge_on_outcome {
+            own.needs.problems.judge_on_outcome = true;
         }
         if !settings.passages {
             own.needs.passages = sim::content::Passages::default();
@@ -3263,6 +3275,7 @@ pub fn run_watched(
         // --- end of the hearth's pooling ---
         hands.news(&brains, (&world, content), &people, &batch, (day, age_year));
         problems_probe.news(&world, &batch);
+        problems_probe.judge((&world, &brains, content), &people, &batch);
         water_probe.news((&world, &brains, content), &batch);
         // --- learning causes (27 November 2026) ---
         learning_probe.news(&brains, &batch);
@@ -7117,6 +7130,7 @@ mod tests {
             water_held: true,
             thirst_problem: true,
             water_trips: true,
+            judge_on_outcome: false,
             continents: None,
             lands: None,
             helpers: 1,
