@@ -50,6 +50,8 @@ use planet::{CELLS, Planet, Settings, V3, dot, km_between, normalize};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
+#[path = "common/edge_shapes.rs"]
+mod edge_shapes;
 #[path = "common/par.rs"]
 mod par;
 
@@ -912,6 +914,34 @@ fn main() {
         })
         .collect();
     let version = arg("--version").unwrap_or_else(|| "work".to_owned());
+    // `--shapes file.json`: only the shape of the plates' edges (the
+    // study of 29 November), one planet at a time (each uses every core).
+    if let Some(path) = arg("--shapes") {
+        let width: usize = arg("--shape-width").map_or(8192, |w| w.parse().expect("a width"));
+        let place = arg("--place").map(|p| {
+            let v: Vec<f64> = p.split(':').map(|x| x.parse().expect("a number")).collect();
+            (v[0] as u64, (v[1], v[2], v[3]))
+        });
+        let mut all = Map::new();
+        if let Some(file) = arg("--earth") {
+            all.insert("Terre".to_owned(), edge_shapes::earth(&file));
+        }
+        for &seed in &seeds {
+            let here = place.filter(|p| p.0 == seed).map(|p| p.1);
+            let (shapes, at) = edge_shapes::planet_shapes(seed, &settings, width, here);
+            all.insert(format!("graine {seed}"), shapes);
+            if let (Some(at), Some(out)) = (at, arg("--place-out")) {
+                std::fs::write(out, serde_json::to_string(&at).expect("json")).expect("the place");
+            }
+            eprintln!("graine {seed} mesuree");
+        }
+        std::fs::write(
+            path,
+            serde_json::to_string_pretty(&Value::Object(all)).expect("json"),
+        )
+        .expect("the shapes");
+        return;
+    }
     let mut n = Count::default();
     let mut volume = (1000_i64, 1000_i64);
     let mut area = (1000_i64, 1000_i64);
