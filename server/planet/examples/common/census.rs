@@ -118,7 +118,7 @@ pub struct Census {
 pub const TRENCH_LOG: [&str; 17] = [
     "trenches born of a compressive front that gave way",
     "trenches born of a margin that gave way",
-    "hinges added at the end of a trench that ran on along its edge",
+    "hinges added at a trench's tip, the front beyond it having given way (until v23: at no cost)",
     "hinges set again on an edge the plates' bookkeeping moved (memory kept)",
     "hinges lost: their plates part",
     "hinges lost: no edge of their plates near them any more (memory lost)",
@@ -132,7 +132,7 @@ pub const TRENCH_LOG: [&str; 17] = [
     "the same: only the plate that sank is there (the riding plate's cells were given to it)",
     "the same: a third plate is there",
     "the same: their two plates are there, the edge farther or turned",
-    "hinges added inside a line the grid cut otherwise (they take their neighbour's slab)",
+    "two trenches of the same plates and polarity linked end to end by a front that gave way (until v23: hinges added inside a line, which no longer happens)",
 ];
 
 impl Census {
@@ -300,7 +300,7 @@ pub fn census(world: &Planet, step_my: i64) -> (Census, Vec<Value>) {
             l.loose[2],
             l.loose[3],
             l.loose[4],
-            l.filled,
+            l.linked,
         ]
         .into_iter()
         .enumerate()

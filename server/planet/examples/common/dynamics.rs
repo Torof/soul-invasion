@@ -833,7 +833,7 @@ pub fn dynamics(world: &Planet, s: &Settings, frames: Option<&str>) -> Value {
             "fosses_qui_se_rejoignent": merged, "fosse_doublee_km": doubled_km,
             "charnieres": {
                 "nees_front": log.born_front, "nees_marge": log.born_margin, "prolongees": log.ran_on,
-                "comblees": log.filled, "recalees": log.jumped, "ecartees": log.parted,
+                "reliees": log.linked, "recalees": log.jumped, "ecartees": log.parted,
                 "perdues": log.lost, "bloquees": log.jammed, "cassees": log.broke,
                 "doublons": log.doubled, "jeunes": log.young, "front_km": log.fronts_km,
             },

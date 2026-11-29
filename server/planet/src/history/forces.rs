@@ -761,8 +761,9 @@ pub(super) fn drive_from(
     // holds a pull and a margin a push): nothing sinks, the two
     // plates are held, and slow. Pressed with more than it holds, it
     // pushes back all it holds and they go on closing: overwhelmed.
-    // A front overwhelmed two steps running gives way, and a trench
-    // is born there (`Trenches::bear`).
+    // Where an overwhelmed front has been forced to close by the slab
+    // a trench begins with, it gives way, and a trench is born there
+    // (`Trenches::bear`).
     let mut overwhelmed: Vec<(u8, u8)> = Vec::new();
     {
         // (The pair of groups, each side's place, normal and hold, the
@@ -1225,11 +1226,13 @@ pub(super) fn look_at(world: &mut World) {
             land.cells[top[q] as usize].event
         };
     }
-    // The fronts that give way: overwhelmed at the last two steps.
+    // The fronts the forces overwhelm (version 24: where they have
+    // been forced long enough, they give way, `Trenches::bear`; until
+    // then, at two steps running whatever the rate).
     let gives: Vec<(u8, u8)> = world
         .pressed
         .iter()
-        .filter(|f| f.2 >= 2)
+        .filter(|f| f.2 >= 1)
         .map(|f| (f.0, f.1))
         .collect();
     *seen = look(

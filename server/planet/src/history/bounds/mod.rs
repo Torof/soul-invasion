@@ -24,6 +24,12 @@
 //! carry its slab, where light crust broke the slab off, where crust
 //! that cannot sink jams it. The free trench at 2 mm a year is gone.
 //!
+//! **One line for one front** (version 24): a trench is born whole of
+//! the front that gives way (forced by the slab a trench begins with,
+//! and torn at its free ends), lengthens only at its tips where the
+//! front beyond gave way, and never in gaps nor along a third plate's
+//! edge (`trench`).
+//!
 //! What is still the grid's bookkeeping and not a cause: a hinge whose
 //! edge was moved under it (a block docked on the riding plate along
 //! its own outline, a part of a plate given to its neighbour by a size
