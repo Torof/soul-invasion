@@ -275,6 +275,10 @@ pub struct Log {
     pub odd_cells: u32,
     /// Cells whose plate carried nothing at their centre, summed.
     pub empty_cells: u32,
+    /// Gaps filled with new floor (a part each plate took).
+    pub gaps_filled: u32,
+    /// Ridges born across a gap, where its two plates part.
+    pub ridges_born_in_gaps: u32,
 }
 
 /// The history of the planet born from `seed`, by the rigid model.

@@ -111,11 +111,36 @@ fn tidy(net: &mut Net) {
         .retain(|l| l.v.len() >= 2 && l.v.windows(2).any(|s| s[0].p != s[1].p));
 }
 
+/// Whether two pieces leave one node along one same direction: a strip
+/// of no width (a sliver of plate whose two edges were laid onto each
+/// other, two lines thinned onto one same arc). It crosses nothing, yet
+/// its claims contradict each other on either side: the faces are read.
+fn doubled(net: &Net) -> bool {
+    let mut first: std::collections::BTreeMap<u32, Vec<V3>> = std::collections::BTreeMap::new();
+    for l in &net.lines {
+        let m = l.v.len();
+        let (o, p) = (l.v[0].p, l.v[1].p);
+        let (oe, pe) = (l.v[m - 1].p, l.v[m - 2].p);
+        for (node, o, p) in [(l.a, o, p), (l.b, oe, pe)] {
+            let d = sub(p, o);
+            let list = first.entry(node).or_default();
+            if list
+                .iter()
+                .any(|&e| det(o, add(o, e), add(o, d)) == 0 && dot_exact(e, d) > 0)
+            {
+                return true;
+            }
+            list.push(d);
+        }
+    }
+    false
+}
+
 pub(crate) fn mend(w: &mut Rigid) {
     tidy(&mut w.net);
     let mut all = w.net.crossings();
     let check = std::env::var_os("X_TOPO_CHECK").is_some();
-    if all.is_empty() && !check {
+    if all.is_empty() && !check && !doubled(&w.net) {
         return;
     }
     w.log.mends += 1;
@@ -303,6 +328,8 @@ pub(crate) fn mend(w: &mut Rigid) {
         .as_ref()
         .map(|(of, _)| held(w, net, of, &region, &faces, &mixed));
     let mut plate_of = vec![NONE; faces.len()];
+    // The faces no plate's ground covers: gaps.
+    let mut gap = vec![false; faces.len()];
     // How many cells each region holds.
     let mut size = vec![0_u32; faces.len()];
     if let Some((of, _)) = of.as_ref() {
@@ -322,6 +349,30 @@ pub(crate) fn mend(w: &mut Rigid) {
         if cycle.iter().all(|&h| claim(h).0 == first) && (!ground || first as usize == top) {
             plate_of[f] = first;
             continue;
+        }
+        gap[f] = !ground;
+        if !ground && std::env::var_os("RIGID_GAPS").is_some() {
+            // The outer plates in runs along the cycle.
+            let outs: Vec<u8> = cycle.iter().map(|&h| claim(h ^ 1).0).collect();
+            let runs = (0..outs.len())
+                .filter(|&i| outs[i] != outs[(i + 1) % outs.len()])
+                .count();
+            let ins: Vec<u8> = cycle.iter().map(|&h| claim(h).0).collect();
+            let mut o = outs.clone();
+            o.sort_unstable();
+            o.dedup();
+            let mut is = ins.clone();
+            is.sort_unstable();
+            is.dedup();
+            let km: i64 = cycle.iter().map(|&h| net.lines[h / 2].km()).sum();
+            eprintln!(
+                "  gapface cells {cells} pieces {} km {km} outer {o:?} runs {runs} inner {is:?} cover {:?}",
+                cycle.len(),
+                (0..MAXP)
+                    .filter(|&p| cover[p] > 0)
+                    .map(|p| (p, cover[p]))
+                    .collect::<Vec<_>>()
+            );
         }
         // Claims that disagree. The plates on either side of the face's
         // pieces whose own ground, moved with them this step, covers most
@@ -369,14 +420,147 @@ pub(crate) fn mend(w: &mut Rigid) {
         };
         plate_of[f] = best.map_or(first, |b| b.1);
     }
+    // Gaps: faces no plate's ground covered, opened as the plates around
+    // them moved apart. New floor fills each, dated at its opening: split
+    // between the two plates that part, along a line halfway between
+    // them, which is a ridge where they part across it.
+    let mut over = vec![NONE; 2 * n];
+    let mut fills: Vec<Fill> = Vec::new();
+    let mut new_lines: Vec<NewLine> = Vec::new();
+    for f in (0..faces.len()).filter(|&f| gap[f] && region[f] == f) {
+        if (0..faces.len()).any(|g| g != f && region[g] == f) {
+            // A gap around an island of lines: a ring, not a polygon; its
+            // plate's ground stays as the claims give it.
+            continue;
+        }
+        let cycle = &faces[f];
+        let outs: Vec<u8> = cycle.iter().map(|&h| claim(h ^ 1).0).collect();
+        let m = cycle.len();
+        // The runs of the plates around, from a change of plate.
+        let start = (0..m).find(|&i| outs[i] != outs[(i + m - 1) % m]);
+        let runs: Vec<(u8, Vec<usize>)> = match start {
+            None => Vec::new(),
+            Some(s0) => {
+                let mut runs: Vec<(u8, Vec<usize>)> = Vec::new();
+                for j in 0..m {
+                    let i = (s0 + j) % m;
+                    match runs.last_mut() {
+                        Some((p, hs)) if *p == outs[i] => hs.push(cycle[i]),
+                        _ => runs.push((outs[i], vec![cycle[i]])),
+                    }
+                }
+                runs
+            }
+        };
+        let chain = |hs: &[usize]| -> Vec<V3> {
+            let mut pts: Vec<V3> = Vec::new();
+            for &h in hs {
+                for p in along_of(h) {
+                    if pts.last() != Some(&p) {
+                        pts.push(p);
+                    }
+                }
+            }
+            pts
+        };
+        let two = runs.len() == 2 && runs[0].0 != NONE && runs[1].0 != NONE;
+        let (a_pts, b_pts) = if two {
+            (chain(&runs[0].1), chain(&runs[1].1))
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        if two && a_pts.len() >= 2 && b_pts.len() >= 2 && a_pts[0] != b_pts[0] {
+            // The A run goes from j1 to j2 with the gap on its left, the B
+            // run back from j2 to j1. The spreading line pairs them point
+            // by point, halfway.
+            let (pa, pb) = (runs[0].0, runs[1].0);
+            let (j1, j2) = (from(runs[0].1[0]), from(runs[1].1[0]));
+            let back: Vec<V3> = b_pts.iter().rev().copied().collect();
+            let k = a_pts.len().max(back.len());
+            let (ea, eb) = (
+                super::motion::paired(&a_pts, k),
+                super::motion::paired(&back, k),
+            );
+            let mut ridge: Vec<V3> = (0..k).map(|i| mid(ea[i], eb[i])).collect();
+            ridge[0] = a_pts[0];
+            ridge[k - 1] = b_pts[0];
+            ridge.dedup();
+            if ridge.len() >= 2 {
+                // A's part: its edge, then the spreading line back.
+                let mut poly_a: Vec<(V3, bool)> = a_pts.iter().map(|&p| (p, true)).collect();
+                poly_a.extend(ridge[1..ridge.len() - 1].iter().rev().map(|&p| (p, false)));
+                let mut poly_b: Vec<(V3, bool)> = b_pts.iter().map(|&p| (p, true)).collect();
+                poly_b.extend(ridge[1..ridge.len() - 1].iter().map(|&p| (p, false)));
+                fills.push(Fill {
+                    plate: pa,
+                    poly: poly_a,
+                });
+                fills.push(Fill {
+                    plate: pb,
+                    poly: poly_b,
+                });
+                for &h in &runs[0].1 {
+                    over[h] = pa;
+                }
+                for &h in &runs[1].1 {
+                    over[h] = pb;
+                }
+                new_lines.push(NewLine {
+                    pts: ridge,
+                    left: pb,
+                    right: pa,
+                    a: j1,
+                    b: j2,
+                });
+                continue;
+            }
+        }
+        // No two plates around to share it: it is the plate's the claims
+        // gave it, all new floor.
+        let p = plate_of[f];
+        if p != NONE {
+            let pts = chain(cycle);
+            fills.push(Fill {
+                plate: p,
+                poly: pts.iter().map(|&x| (x, false)).collect(),
+            });
+        }
+    }
     let plate_of: Vec<u8> = (0..faces.len()).map(|f| plate_of[region[f]]).collect();
     // The pieces take the plates of their faces; a piece with one plate
     // on both sides is gone.
     for k in 0..n {
-        let (l, r) = (plate_of[face[2 * k]], plate_of[face[2 * k + 1]]);
+        let side = |h: usize| {
+            if over[h] == NONE {
+                plate_of[face[h]]
+            } else {
+                over[h]
+            }
+        };
+        let (l, r) = (side(2 * k), side(2 * k + 1));
         let line = &mut w.net.lines[k];
         line.left = l;
         line.right = r;
+    }
+    for fill in &fills {
+        accrete(w, fill);
+    }
+    w.log.gaps_filled += fills.len() as u32;
+    for nl in new_lines {
+        let v: Vec<Vx> = nl.pts.iter().map(|&p| Vx::at(p)).collect();
+        let k = w
+            .net
+            .add(LineKind::Ridge, (nl.left, nl.right), (nl.a, nl.b), v, w.t);
+        // A ridge where its plates part across it, else a front.
+        let l = &w.net.lines[k];
+        let closing: i64 = (0..l.v.len())
+            .map(|i| super::events::closing(w, l, i))
+            .sum();
+        if closing >= 0 {
+            w.net.lines[k].kind = LineKind::Front;
+        } else {
+            w.log.ridges_born_in_gaps += 1;
+        }
     }
     w.net.lines.retain(|l| l.left != l.right);
     w.net.prune();
@@ -394,6 +578,93 @@ pub(crate) fn mend(w: &mut Rigid) {
             w.log.plates_swallowed += 1;
         }
     }
+}
+
+/// New floor to lay in a gap: a polygon (its inside on the left of each
+/// edge), each corner marked if it lies on the plate's edge (the floor
+/// there is as old as the tick) or on the spreading line (born now).
+struct Fill {
+    plate: u8,
+    poly: Vec<(V3, bool)>,
+}
+
+/// A line born across a gap.
+struct NewLine {
+    pts: Vec<V3>,
+    left: u8,
+    right: u8,
+    a: u32,
+    b: u32,
+}
+
+/// A gap's floor laid in its plate's frame, as triangles cut from the
+/// polygon by its ears, dated like a ribbon's: born at this tick, its
+/// corners on the plate's edge older by the tick.
+fn accrete(w: &mut Rigid, fill: &Fill) {
+    let pts: Vec<V3> = fill.poly.iter().map(|x| x.0).collect();
+    let home = w.plates[fill.plate as usize].home;
+    let back = w.carried.frames[home as usize].back;
+    for [i, j, k] in ears(&pts) {
+        let tri = [pts[i], pts[j], pts[k]];
+        // Under a km² is a sliver of rounding (as for a ribbon).
+        if det(tri[0], tri[1], tri[2]).abs() < 49_000_000_000 {
+            continue;
+        }
+        w.carried.tris.push(Tri {
+            frame: home,
+            p: tri.map(|x| apply(&back, x)),
+            old: [fill.poly[i].1, fill.poly[j].1, fill.poly[k].1],
+            born: w.tick,
+            alive: true,
+            unseen: 0,
+            span: w.tick_my as u32,
+        });
+    }
+}
+
+/// A simple polygon on the sphere, its inside on the left of each edge,
+/// cut into triangles: an ear (a corner that turns left, no other corner
+/// in it) is cut off, again and again.
+fn ears(poly: &[V3]) -> Vec<[usize; 3]> {
+    let mut idx: Vec<usize> = (0..poly.len()).collect();
+    idx.dedup_by(|x, y| poly[*x] == poly[*y]);
+    while idx.len() > 1 && poly[idx[0]] == poly[idx[idx.len() - 1]] {
+        idx.pop();
+    }
+    let mut out = Vec::new();
+    while idx.len() > 3 {
+        let m = idx.len();
+        let corner = |i: usize| (idx[(i + m - 1) % m], idx[i], idx[(i + 1) % m]);
+        let ear = (0..m).find(|&i| {
+            let (a, b, c) = corner(i);
+            let (pa, pb, pc) = (poly[a], poly[b], poly[c]);
+            det(pa, pb, pc) > 0
+                && idx.iter().all(|&j| {
+                    let x = poly[j];
+                    x == pa || x == pb || x == pc || !in_triangle(pa, pb, pc, x)
+                })
+        });
+        if let Some(i) = ear {
+            let (a, b, c) = corner(i);
+            out.push([a, b, c]);
+            idx.remove(i);
+            continue;
+        }
+        // A corner on a straight run is no corner.
+        match (0..m).find(|&i| {
+            let (a, b, c) = corner(i);
+            det(poly[a], poly[b], poly[c]) == 0
+        }) {
+            Some(i) => {
+                idx.remove(i);
+            }
+            None => break,
+        }
+    }
+    if idx.len() == 3 && det(poly[idx[0]], poly[idx[1]], poly[idx[2]]) > 0 {
+        out.push([idx[0], idx[1], idx[2]]);
+    }
+    out
 }
 
 /// Each cell's face, read by walking the grid from cell to cell crossing
@@ -421,11 +692,9 @@ fn walk(w: &Rigid, net: &Net, face: &[usize]) -> (Vec<usize>, Vec<(usize, usize)
         best.map(|b| b.1)
     };
     let mut of = vec![usize::MAX; CELLS];
-    let l = &net.lines[0];
-    let (a, b) = (l.v[0].p, l.v[1].p);
-    let q = step(mid(a, b), left_normal(a, b), 3);
+    let (k0, q) = start_point(net).unwrap_or((0, net.lines[0].v[0].p));
     let c0 = w.sphere.cell_of(q);
-    of[c0] = across(&[c0], q, w.sphere.centre[c0]).unwrap_or(face[0]);
+    of[c0] = across(&[c0], q, w.sphere.centre[c0]).unwrap_or(face[2 * k0]);
     let mut votes = std::collections::BTreeSet::new();
     let mut queue = std::collections::VecDeque::from([c0]);
     while let Some(c) = queue.pop_front() {
@@ -578,5 +847,54 @@ fn cut(net: &mut Net, all: &[Cross]) {
             piece.name = net.next_name;
         }
         net.lines.push(piece);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::from_lat_lon;
+
+    fn at(lat: i64, lon: i64) -> V3 {
+        from_lat_lon(lat * 10, lon * 10)
+    }
+
+    #[test]
+    fn a_gap_is_cut_into_ears_that_cover_it_once() {
+        // An L, its inside on the left of each edge; the notch is outside.
+        let poly = [
+            at(0, 0),
+            at(0, 20),
+            at(10, 20),
+            at(10, 10),
+            at(20, 10),
+            at(20, 0),
+        ];
+        let tris = ears(&poly);
+        assert_eq!(tris.len(), poly.len() - 2);
+        let hits = |x: V3| {
+            tris.iter()
+                .filter(|t| in_triangle(poly[t[0]], poly[t[1]], poly[t[2]], x))
+                .count()
+        };
+        for x in [at(5, 5), at(5, 15), at(15, 5), at(3, 18)] {
+            assert_eq!(hits(x), 1, "inside, once");
+        }
+        assert_eq!(hits(at(15, 15)), 0, "the notch is not the gap's");
+    }
+
+    #[test]
+    fn two_pieces_laid_on_one_arc_are_read() {
+        let mut net = Net::default();
+        let (a, b) = (net.node(at(0, 0)), net.node(at(0, 1)));
+        let v = vec![Vx::at(at(0, 0)), Vx::at(at(0, 1))];
+        net.add(LineKind::Trench, (1, 2), (a, b), v.clone(), 0);
+        assert!(!doubled(&net));
+        let mut bent = v.clone();
+        bent.insert(1, Vx::at(from_lat_lon(1, 5)));
+        net.add(LineKind::Front, (2, 1), (a, b), bent, 0);
+        assert!(!doubled(&net), "a lens is no strip");
+        net.add(LineKind::Front, (2, 1), (a, b), v, 0);
+        assert!(doubled(&net), "a strip of no width");
     }
 }

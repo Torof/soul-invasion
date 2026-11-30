@@ -72,15 +72,43 @@ impl Index {
     }
 }
 
+/// Where a walk over the grid starts: a point on the left of one line,
+/// with that line. The point a step left of a segment lies in the
+/// segment's left face only if no other line passes between them (a
+/// segment shorter than the step, at a junction, did not hold): so the
+/// longest segment is taken, the step a tenth of it, and the path from
+/// the point back to the segment checked exactly against every other
+/// segment.
+pub(crate) fn start_point(net: &Net) -> Option<(usize, V3)> {
+    let mut segs: Vec<(i64, usize, usize)> = net
+        .lines
+        .iter()
+        .enumerate()
+        .flat_map(|(k, l)| (0..l.v.len() - 1).map(move |i| (arc_km(l.v[i].p, l.v[i + 1].p), k, i)))
+        .collect();
+    segs.sort_unstable_by_key(|&(km, k, i)| (std::cmp::Reverse(km), k, i));
+    segs.iter().find_map(|&(km, k, i)| {
+        let l = &net.lines[k];
+        let (a, b) = (l.v[i].p, l.v[i + 1].p);
+        let m = mid(a, b);
+        let q = step(m, left_normal(a, b), (km / 10).max(1));
+        let clear = det(a, b, q) > 0
+            && net.lines.iter().enumerate().all(|(k2, l2)| {
+                (0..l2.v.len() - 1)
+                    .all(|i2| (k2, i2) == (k, i) || !crosses(q, m, l2.v[i2].p, l2.v[i2 + 1].p))
+            });
+        clear.then_some((k, q))
+    })
+}
+
 /// Each cell's plate, and how many pairs of neighbouring cells the lines
 /// do not separate consistently (a broken network: should be 0).
 pub(crate) fn label(net: &Net, sphere: &Sphere, index: &Index) -> (Vec<u8>, u32) {
     let mut plate = vec![NONE; CELLS];
-    let Some(l) = net.lines.iter().find(|l| l.v.len() >= 2) else {
+    let Some((k, q)) = start_point(net) else {
         return (vec![0; CELLS], 0);
     };
-    let (a, b) = (l.v[0].p, l.v[1].p);
-    let q = step(mid(a, b), left_normal(a, b), 3);
+    let l = &net.lines[k];
     let c0 = sphere.cell_of(q);
     plate[c0] = index
         .last_crossing(net, &[c0], q, sphere.centre[c0])
@@ -124,4 +152,51 @@ pub(crate) fn plate_at(sphere: &Sphere, net: &Net, index: &Index, plate: &[u8], 
     index
         .last_crossing(net, &[c], sphere.centre[c], x)
         .unwrap_or(plate[c])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::from_lat_lon;
+
+    #[test]
+    fn a_walk_starts_on_the_left_of_its_line() {
+        // The first line's first segment is 2 km long, at a junction where
+        // another line leaves at a narrow angle on its left: a step of
+        // 3 km left of it lay across the other line.
+        let mut net = Net::default();
+        let o = from_lat_lon(0, 0);
+        let near = step(o, [0, ONE, 0], 2);
+        let far = from_lat_lon(0, 50);
+        let (a, b, c) = (net.node(o), net.node(far), net.node(from_lat_lon(1, 50)));
+        net.add(
+            LineKind::Ridge,
+            (1, 2),
+            (a, b),
+            vec![Vx::at(o), Vx::at(near), Vx::at(far)],
+            0,
+        );
+        net.add(
+            LineKind::Ridge,
+            (3, 1),
+            (a, c),
+            vec![Vx::at(o), Vx::at(from_lat_lon(1, 50))],
+            0,
+        );
+        let (k, q) = start_point(&net).expect("a start");
+        let l = &net.lines[k];
+        let seg = (0..l.v.len() - 1)
+            .max_by_key(|&i| arc_km(l.v[i].p, l.v[i + 1].p))
+            .expect("a segment");
+        assert!(det(l.v[seg].p, l.v[seg + 1].p, q) > 0, "on its left");
+        let m = mid(l.v[seg].p, l.v[seg + 1].p);
+        for (k2, l2) in net.lines.iter().enumerate() {
+            for i in 0..l2.v.len() - 1 {
+                assert!(
+                    (k2, i) == (k, seg) || !crosses(q, m, l2.v[i].p, l2.v[i + 1].p),
+                    "no line between"
+                );
+            }
+        }
+    }
 }
