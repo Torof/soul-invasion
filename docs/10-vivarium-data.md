@@ -698,9 +698,9 @@ clock, the only field no seed decides.
 | `learning.acting.waited` | Times one meant to leave and knew no such place | count |
 | `learning.acting.stayed` | Calls from a belief dropped: the caller stayed (its spouse would not go and its own balance said no) | count |
 | `learning.acting.lessons_told` | Beliefs told at a fire as a lesson: a trial from them was kept | count |
-| `learning.acting.mourned` | Episodes held at their gravest by a kin when their sick died of it | count |
+| `learning.acting.mourned` | Episodes held at their gravest by a kin when it learnt that their sick died of it (seeing the body, or told at the fire; since 29 November 2026, no longer at the death itself) | count |
 | `learning.acting.trials.belief.*` | Trials from a belief's call: `begun`, then their end, `kept` (the ills its holder perceived in the season after at most `keep_percent` of the season before), `abandoned` (not fewer: its belief countered), `unjudged` (fewer than `judge_nights` dawns away, no ill before, or a new move ended it) | count |
-| `learning.acting.trials.chance.*` | The same for trials by chance: a move for another reason by one carrying an ill problem; kept, it leaves a belief of the camp left | count |
+| `learning.acting.trials.chance.*` | The same for trials by chance: a move for another reason by one carrying an ill problem; kept, it leaves a belief of what the body noticed in its own episodes before it left (since 29 November 2026; before, the camp left and its age, named by the code), none when it noticed nothing | count |
 | `learning.acting.moves.belief` | Moves home by grown bodies (their home's place changed) from a belief's call, the caller's or one followed | count |
 | `learning.acting.moves.other` | Moves home by grown bodies for any other reason | count |
 | `learning.acting.seasons[].day` | Each season's first day (from 0) | day |

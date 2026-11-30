@@ -46,6 +46,7 @@ use std::collections::BTreeMap;
 
 use super::learning::{
     Ctx, GRAVE_DEATH, GRAVE_OWN, GRAVE_SEEN, Held, carries_fresh, hold_own, perceive,
+    suspects_before,
 };
 use super::{
     Brains, Calling, HeardDays, LearnStep, Mind, News, Trial, TrialEnd, Way, grove_side, move_cost,
@@ -83,9 +84,8 @@ struct Trying {
     /// Its first day, and the day it is judged.
     began: u32,
     until: u32,
-    /// The place left, and its camp age then.
+    /// The place left.
     from: PlaceKey,
-    from_age: u8,
     /// The ills perceived the season before.
     before: u32,
     /// The belief it tries; `None` by chance.
@@ -403,17 +403,16 @@ fn elsewhere(
 impl Brains {
     /// A kin of `dead` died of `kind` (D59, amended 27 November 2026):
     /// who holds its episode holds it at its gravest, its belief of the
-    /// problem strengthened when the episode agrees with it.
+    /// problem strengthened when the episode agrees with it. No telepathy
+    /// (amended 29 November 2026): a kin grieves when it learns the death,
+    /// by seeing the body lying, by finding it, or by being told it at
+    /// the fire ([`Brains::mourn_known`]); until then it is only noted.
     pub(super) fn mourn(&mut self, world: &World, learning: &Learning, dead: BodyId, kind: u8) {
         if learning.acting.is_none() {
             return;
         }
-        let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
-        let cycle = world.calendar().days_per_cycle();
-        let now = world.tick().0;
-        let lived = strength_of(learning, GRAVE_DEATH);
         let dead_body = world.body(dead);
-        for (&id, mind) in &mut self.minds {
+        for (&id, mind) in &self.minds {
             if id == dead {
                 continue;
             }
@@ -425,34 +424,59 @@ impl Brains {
                         || me.father() == Some(dead)
                 }),
             };
-            if !kin {
+            if kin && holds_episode_of(mind, dead, kind) {
+                self.unmourned.push((id, dead, kind));
+            }
+        }
+    }
+
+    /// Each kin who has not learnt a death yet (D59, amended 29 November
+    /// 2026: no telepathy) learns it now if it sees the body lying within
+    /// its sight, awake, or if it found it or was told it at the fire
+    /// ([`Brains::told_dead`]); then it grieves. One who no longer holds an
+    /// episode of the dead has nothing left to grieve.
+    pub(super) fn mourn_known(&mut self, world: &World, rules: &Content) {
+        let told_dead = std::mem::take(&mut self.told_dead);
+        if self.unmourned.is_empty() {
+            return;
+        }
+        let Some(learning) = rules.needs.learning.as_ref() else {
+            self.unmourned.clear();
+            return;
+        };
+        let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
+        let cycle = world.calendar().days_per_cycle();
+        let now = world.tick().0;
+        let lived = strength_of(learning, GRAVE_DEATH);
+        let pending = std::mem::take(&mut self.unmourned);
+        for (id, dead, kind) in pending {
+            let (Some(mind), Some(me)) = (self.minds.get_mut(&id), world.body(id)) else {
+                continue;
+            };
+            if !holds_episode_of(mind, dead, kind) {
                 continue;
             }
-            let Some(queue) = mind.learner.queues.iter_mut().find(|q| q.kind == kind) else {
+            let told = told_dead.contains(&(id, dead));
+            let seen = !me.condition().asleep
+                && self
+                    .corpses
+                    .get(&dead)
+                    .and_then(|c| world.item(*c))
+                    .is_some_and(|item| {
+                        matches!(item.place(), crate::Place::Ground { pos }
+                            if super::within(pos, me.pos(), super::sight_at(world.map(), rules, me.pos())))
+                    });
+            if !(told || seen) {
+                self.unmourned.push((id, dead, kind));
                 continue;
-            };
-            let Some(episode) = queue.episodes.iter_mut().rev().find(|(a, _)| a.by == dead) else {
-                continue;
-            };
-            episode.1 = GRAVE_DEATH;
-            let record = episode.0.record;
-            let clues: &[Clue] = match self.memory.get(record) {
-                Some(Record::Episode { clues, .. }) => clues,
-                _ => &[],
-            };
-            if let Some(held) = mind.learner.beliefs.iter_mut().find(|h| h.kind == kind)
-                && matches!(self.memory.get(held.access.record),
-                    Some(Record::Belief { suspects, .. })
-                        if suspects.iter().all(|s| clues.contains(&s.clue)))
-            {
-                held.strength = held.strength_on(learning, day, cycle).max(lived);
             }
-            self.news.push(News::Learning {
-                body: id,
-                will: mind.will,
-                step: LearnStep::Mourned { kind },
-                at: now,
-            });
+            grieve(
+                (&self.memory, &mut self.news),
+                learning,
+                (id, mind),
+                (dead, kind),
+                (day, cycle, now, lived),
+            );
         }
     }
 
@@ -528,7 +552,6 @@ impl Brains {
                     if acting.is_some() {
                         said.extend(begin(
                             rules,
-                            learning,
                             (dawn, dawn32, season, cycle),
                             mind,
                             (was, call.filter(|_| own)),
@@ -550,7 +573,7 @@ impl Brains {
                 said.extend(judge(
                     learning,
                     acting,
-                    (id, dawn32, cycle),
+                    (id, dawn32, cycle, self.seed),
                     mind,
                     &mut self.memory,
                 ));
@@ -566,13 +589,59 @@ impl Brains {
     }
 }
 
+/// Whether `mind` holds an episode of `dead`'s problem `kind`: what it
+/// saw of it ill, the only thing a death can make graver.
+fn holds_episode_of(mind: &Mind, dead: BodyId, kind: u8) -> bool {
+    mind.learner
+        .queues
+        .iter()
+        .find(|q| q.kind == kind)
+        .is_some_and(|q| q.episodes.iter().any(|(a, _)| a.by == dead))
+}
+
+/// `id` learnt the death of `dead` of `kind` (D59): the episode it holds
+/// of it at its gravest, its belief of the problem strengthened when the
+/// episode agrees with it.
+fn grieve(
+    (memory, news): (&Store, &mut Vec<News>),
+    learning: &Learning,
+    (id, mind): (BodyId, &mut Mind),
+    (dead, kind): (BodyId, u8),
+    (day, cycle, now, lived): (u32, u32, u64, u8),
+) {
+    let Some(queue) = mind.learner.queues.iter_mut().find(|q| q.kind == kind) else {
+        return;
+    };
+    let Some(episode) = queue.episodes.iter_mut().rev().find(|(a, _)| a.by == dead) else {
+        return;
+    };
+    episode.1 = GRAVE_DEATH;
+    let record = episode.0.record;
+    let clues: &[Clue] = match memory.get(record) {
+        Some(Record::Episode { clues, .. }) => clues,
+        _ => &[],
+    };
+    if let Some(held) = mind.learner.beliefs.iter_mut().find(|h| h.kind == kind)
+        && matches!(memory.get(held.access.record),
+            Some(Record::Belief { suspects, .. })
+                if suspects.iter().all(|s| clues.contains(&s.clue)))
+    {
+        held.strength = held.strength_on(learning, day, cycle).max(lived);
+    }
+    news.push(News::Learning {
+        body: id,
+        will: mind.will,
+        step: LearnStep::Mourned { kind },
+        at: now,
+    });
+}
+
 /// `mind` moved home away from `was` (D59, amended 27 November 2026): a
 /// trial of a season begins, of its belief's problem when its call made
 /// it, else by chance of the first problem it carries; the one under way
 /// ends unjudged. Its steps.
 fn begin(
     rules: &Content,
-    learning: &Learning,
     (dawn, dawn32, season, cycle): (u64, u32, u32, u32),
     mind: &mut Mind,
     (was, call): (PlaceKey, Option<(RecordId, u8, PlaceKey, Pos)>),
@@ -599,14 +668,12 @@ fn begin(
             end: TrialEnd::Unjudged,
         });
     }
-    let from_age = mind.learner.camp_age(learning, from, cycle);
     let act = &mut mind.learner.act;
     act.trial = Some(Trying {
         kind,
         began: dawn32,
         until: dawn32.saturating_add(season),
         from,
-        from_age,
         before: ills(act, kind, (dawn32.saturating_sub(season), dawn32)),
         record,
         away: 0,
@@ -623,7 +690,7 @@ fn begin(
 fn judge(
     learning: &Learning,
     acting: &Acting,
-    (id, dawn32, cycle): (BodyId, u32, u32),
+    (id, dawn32, cycle, seed): (BodyId, u32, u32, u64),
     mind: &mut Mind,
     memory: &mut Store,
 ) -> Vec<LearnStep> {
@@ -654,17 +721,19 @@ fn judge(
             }
         }
         (TrialEnd::Kept, None) => {
-            // By chance, a belief of the place left: what it found there
-            // and no more.
-            let suspect = |clue: Clue| Suspect {
-                clue,
-                kind: learning.kind_of(clue.name()).unwrap_or(u8::MAX),
-            };
-            let mut suspects = vec![
-                suspect(Clue::Camp(t.from)),
-                suspect(Clue::CampAge(t.from_age)),
-            ];
-            suspects.sort_unstable();
+            // By chance, a belief of what it noticed each time it fell ill
+            // before it left (amended 29 November 2026: nothing
+            // whispered): its own episodes, true or false, never the camp
+            // and its age named by the code. Nothing noticed, no belief.
+            let suspects = suspects_before(
+                (learning, seed, u64::from(dawn32)),
+                (id, mind),
+                (t.kind, t.began),
+                memory,
+            );
+            if suspects.is_empty() {
+                return steps;
+            }
             let gravest = mind
                 .learner
                 .queue(t.kind)
@@ -1096,8 +1165,54 @@ mod tests {
         let Some(Record::Belief { suspects, .. }) = brains.memory.get(held.access.record) else {
             panic!("a belief");
         };
-        assert!(suspects.iter().any(|s| s.clue == Clue::Camp(home)));
+        assert_ne!(suspects.len(), 0);
+        // Nothing whispered (29 November 2026): each suspect is a clue of
+        // its own episode before it left.
+        let episode = brains.minds[&id].learner.queue(kind).unwrap().episodes[0].0;
+        let Some(Record::Episode { clues, .. }) = brains.memory.get(episode.record) else {
+            panic!("its episode");
+        };
+        assert!(suspects.iter().all(|s| clues.contains(&s.clue)));
         assert!(held.lesson && held.strength == 60, "its own illness");
+    }
+
+    #[test]
+    fn a_chance_trial_kept_accuses_nothing_it_did_not_notice_before() {
+        let (mut rules, mut world, mut brains, ids) = valley(1);
+        let id = ids[0];
+        let kind = gut(&rules);
+        learning_mut(&mut rules).notice_percent_by_will = vec![(0, 0)];
+        let season = u64::from(Acting::trial_days(world.calendar().days_per_cycle()));
+        ill(&mut world, &mut brains, &rules, id, season);
+        let _ = brains.news();
+        // Its episodes forgotten: it noticed nothing it could accuse.
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let queue = mind
+            .learner
+            .queues
+            .iter_mut()
+            .find(|q| q.kind == kind)
+            .unwrap();
+        let gone = std::mem::take(&mut queue.episodes);
+        for (access, _) in gone {
+            brains.memory.release(access.record);
+        }
+        let home = here(&rules, &brains, id);
+        let news = move_and_wait(
+            (&rules, &mut world, &mut brains),
+            id,
+            (home, (home.0 + 1, home.1), None),
+            (20, 0),
+        );
+        assert!(news.contains(&LearnStep::TrialEnded {
+            kind,
+            chance: true,
+            end: TrialEnd::Kept
+        }));
+        assert!(
+            brains.minds[&id].learner.beliefs.is_empty(),
+            "no camp, no camp age named by the code"
+        );
     }
 
     #[test]
@@ -1129,10 +1244,67 @@ mod tests {
         let _ = brains.news();
         let learning = rules.needs.learning.clone().unwrap();
         brains.mourn(&world, &learning, child, kind);
+        // No telepathy (29 November 2026): nobody knows it yet.
+        brains.mourn_known(&world, &rules);
+        assert_eq!(steps(&mut brains), [], "not known yet");
+        // Told it at the fire, the mother grieves; the stranger, no kin,
+        // never.
+        brains.told_dead.push((mother, child));
+        brains.told_dead.push((stranger, child));
+        brains.mourn_known(&world, &rules);
         let news = steps(&mut brains);
         assert_eq!(news, [LearnStep::Mourned { kind }], "the mother alone");
         let mind = &brains.minds[&mother];
         assert_eq!(mind.learner.queue(kind).unwrap().episodes[0].1, GRAVE_DEATH);
         assert_eq!(mind.learner.beliefs[0].strength, 100);
+        assert_eq!(brains.unmourned, Vec::new());
+    }
+
+    #[test]
+    fn a_kin_learns_a_death_by_seeing_the_body_lying_not_before() {
+        let (rules, mut world, mut brains, ids) = valley(2);
+        let (child, mother) = (ids[0], ids[1]);
+        let kind = gut(&rules);
+        let years = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(child, 8 * years, Sex::Male);
+        world.set_parents(child, Some(mother), None);
+        ill(&mut world, &mut brains, &rules, child, 1);
+        let episode = brains.minds[&child].learner.queue(kind).unwrap().episodes[0].0;
+        brains.memory.hold(episode.record);
+        brains
+            .minds
+            .get_mut(&mother)
+            .unwrap()
+            .learner
+            .queues
+            .push(super::super::learning::Queue {
+                kind,
+                episodes: vec![(episode, GRAVE_SEEN)],
+            });
+        let _ = brains.news();
+        let learning = rules.needs.learning.clone().unwrap();
+        brains.mourn(&world, &learning, child, kind);
+        // The mother away, out of sight; the child dies where it stands.
+        let at = world.body(child).unwrap().pos();
+        let sight = super::super::sight_at(world.map(), &rules, at);
+        let away = (1..300)
+            .flat_map(|k| {
+                [
+                    Pos::new(at.x + sight + k, at.y),
+                    Pos::new(at.x, at.y + sight + k),
+                ]
+            })
+            .find(|&q| world.map().is_passable(q))
+            .unwrap();
+        world.teleport(mother, away, &rules, &mut Vec::new());
+        let mut events = Vec::new();
+        world.die(child, crate::Death::Dehydrated, &rules, &mut events);
+        brains.search_events(&events, &rules);
+        brains.mourn_known(&world, &rules);
+        assert_eq!(steps(&mut brains), [], "away, she does not know");
+        // Back by the body lying there: she sees it.
+        world.teleport(mother, at, &rules, &mut Vec::new());
+        brains.mourn_known(&world, &rules);
+        assert_eq!(steps(&mut brains), [LearnStep::Mourned { kind }]);
     }
 }

@@ -654,15 +654,37 @@ fn gravest(learning: &Learning, mind: &Mind, kind: u8) -> u8 {
 /// `all_but_one_from` or more), at most `suspects_max` drawn among more,
 /// each with its kind; none when nothing was.
 fn suspects_of(ctx: &Ctx, (id, mind): (BodyId, &Mind), kind: u8, memory: &Store) -> Vec<Suspect> {
-    let learning = ctx.learning;
+    suspects_before(
+        (ctx.learning, ctx.seed, ctx.day),
+        (id, mind),
+        (kind, u32::MAX),
+        memory,
+    )
+}
+
+/// [`suspects_of`] among its episodes kept before `before` alone (D59,
+/// amended 29 November 2026: what a kept chance trial accuses is what the
+/// body itself noticed each time it fell ill before it left, true or
+/// false, never a suspect the code names).
+pub(super) fn suspects_before(
+    (learning, seed, day): (&Learning, u64, u64),
+    (id, mind): (BodyId, &Mind),
+    (kind, before): (u8, u32),
+    memory: &Store,
+) -> Vec<Suspect> {
     let Some(queue) = mind.learner.queue(kind) else {
         return Vec::new();
     };
     let depth = usize::try_from(learning.depth(mind.will)).unwrap_or(usize::MAX);
-    let from = queue.episodes.len().saturating_sub(depth);
+    let kept: Vec<&(Access, u8)> = queue
+        .episodes
+        .iter()
+        .filter(|(a, _)| a.day < before)
+        .collect();
+    let from = kept.len().saturating_sub(depth);
     let mut counts: Vec<(Clue, u32)> = Vec::new();
     let mut looked = 0_u32;
-    for (access, _) in &queue.episodes[from..] {
+    for (access, _) in kept[from..].iter().copied() {
         let Some(Record::Episode { clues, .. }) = memory.get(access.record) else {
             continue;
         };
@@ -695,9 +717,9 @@ fn suspects_of(ctx: &Ctx, (id, mind): (BodyId, &Mind), kind: u8, memory: &Store)
             0
         } else {
             let roll = scatter::roll(
-                ctx.seed,
+                seed,
                 purpose::LEARN_SUSPECT,
-                &[u64::from(id.0), ctx.day, u64::from(kind), draw],
+                &[u64::from(id.0), day, u64::from(kind), draw],
             );
             draw += 1;
             usize::try_from(roll % candidates.len() as u64).unwrap_or(0)
@@ -1081,7 +1103,7 @@ impl Brains {
                     self.hear_belief(
                         world,
                         (rules, learning),
-                        (id, teller, teller_will),
+                        (id, teller),
                         (told, rec_day, &suspects, half),
                     );
                 }
@@ -1097,7 +1119,7 @@ impl Brains {
         &mut self,
         world: &World,
         (rules, learning): (&Content, &Learning),
-        (id, teller, teller_will): (BodyId, BodyId, u8),
+        (id, teller): (BodyId, BodyId),
         (told, rec_day, suspects, half): (Held, u32, &[Suspect], bool),
     ) {
         let dawn = today(world);
@@ -1113,10 +1135,13 @@ impl Brains {
         if !carries && !child {
             return;
         }
+        // On what it has seen of the teller, never the teller's will (no
+        // telepathy, amended 29 November 2026).
+        let standing = mind.standing_of(&self.memory, &rules.needs.reputation, teller, dawn32);
         let mut credit = memory::credit(
             self.seed,
             (id, mind.will),
-            (teller, teller_will),
+            (teller, standing),
             rec_day,
             dawn32.saturating_sub(1),
         );

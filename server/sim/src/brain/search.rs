@@ -304,10 +304,10 @@ fn nurse_seen(world: &World, rules: &Content, me: BodyId, here: Pos) -> Option<B
 impl Brains {
     /// The dead of this tick: each one's corpse, known as its own by who
     /// sees it lying.
-    pub(super) fn search_events(&mut self, events: &[Event], rules: &Content) {
-        if rules.needs.search.is_none() {
-            return;
-        }
+    ///
+    /// Recorded with or without the search: a kin learns a death by
+    /// seeing the body lying (D59, amended 29 November 2026).
+    pub(super) fn search_events(&mut self, events: &[Event], _rules: &Content) {
         let started = Instant::now();
         for event in events {
             if let Event::BodyDied { body, corpse, .. } = event {
@@ -488,6 +488,7 @@ impl Brains {
                     };
                     if dead {
                         mind.kin.remove(&finding.who);
+                        self.told_dead.push((listener, finding.who));
                     }
                     self.news.push(News::Search {
                         body: listener,

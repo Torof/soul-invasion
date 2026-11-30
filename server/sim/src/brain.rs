@@ -3711,6 +3711,22 @@ impl Mind {
         }
     }
 
+    /// What it has seen of `who`'s worth (amended 29 November 2026: no
+    /// telepathy, a teller's credit no longer reads the teller's hidden
+    /// will): its highest credit today in `who` among the activities it
+    /// believes `who` best at, from what it saw `who` bring back and what
+    /// it was told of it and found true; 0 for one it holds nothing of.
+    fn standing_of(&self, memory: &Store, rep: &Reputation, who: BodyId, today: u32) -> u8 {
+        self.reputed
+            .iter()
+            .filter(|b| {
+                matches!(memory.get(b.access.record), Some(Record::Reputed { who: w, .. }) if *w == who)
+            })
+            .map(|b| Self::credit_today(b, memory, rep, today))
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Its credit today in `belief` (D56, PR 1 ter): its credit on the
     /// record's day, less the content's `fade_per_day` a day since.
     fn credit_today(belief: &Belief, memory: &Store, rep: &Reputation, today: u32) -> u8 {
@@ -4689,10 +4705,6 @@ pub struct Brains {
     /// Each camp's hearth: the nights of its last `fire.hearth_seasons`
     /// ([`Fire::hearth_nights`]), the oldest first.
     hearths: BTreeMap<Pos, Vec<RecordId>>,
-    /// The will of each body gone, as it was when it died: what its news
-    /// is still weighed by (its prestige, D50), as a trial record carries
-    /// its teller's.
-    gone_wills: BTreeMap<BodyId, u8>,
     /// Who lay down at each camp tonight, by the place of their home at
     /// dusk (`place_tiles`, D55 amended 24 November 2026): the fire's
     /// circle, neighbours a few metres apart sharing one.
@@ -4717,6 +4729,11 @@ pub struct Brains {
     /// The corpse of each body dead, known as its own by who sees it
     /// (D56, amended 27 November 2026); empty without the search.
     corpses: BTreeMap<BodyId, ItemId>,
+    /// The kin who have not learnt a death yet (D59, amended 29 November
+    /// 2026: no telepathy): (kin, dead, its problem).
+    unmourned: Vec<(BodyId, BodyId, u8)>,
+    /// The deaths told at the fire this turn: (listener, dead).
+    told_dead: Vec<(BodyId, BodyId)>,
     /// The minds on a search.
     searching: BTreeSet<BodyId>,
     /// The wall time the search took, in nanoseconds: a measure.
@@ -4724,8 +4741,10 @@ pub struct Brains {
 }
 
 /// A group's return, told at the next fire (D56, PR 1 ter): its caller,
-/// its members, how many came back fed, how many empty.
-type Account = (BodyId, Vec<BodyId>, u32, u32);
+/// its members, and of the members its caller saw back at nightfall
+/// (amended 29 November 2026: no telepathy), how many, how many fed, how
+/// many empty.
+type Account = (BodyId, Vec<BodyId>, (u32, u32, u32));
 
 /// The content's kinds of trees and plants bearing food, numbered, and
 /// what each bears at one tick: a thought weighs hundreds of plants, and
@@ -5046,7 +5065,6 @@ impl Brains {
             dawn: false,
             memory: Store::new(),
             hearths: BTreeMap::new(),
-            gone_wills: BTreeMap::new(),
             at_fire: BTreeMap::new(),
             groups: BTreeMap::new(),
             accounts: Vec::new(),
@@ -5055,6 +5073,8 @@ impl Brains {
             carried: BTreeMap::new(),
             learning_nanos: 0,
             corpses: BTreeMap::new(),
+            unmourned: Vec::new(),
+            told_dead: Vec::new(),
             searching: BTreeSet::new(),
             search_nanos: 0,
         }
@@ -5074,6 +5094,27 @@ impl Brains {
     /// placed now, not at the first turn (2.5 to 3.5 ms a chunk, some
     /// twenty-five chunks).
     pub fn adopt_at(&mut self, world: &World, rules: &Content, body: BodyId, home: Pos) {
+        self.adopt_with(world, rules, body, home, true);
+    }
+
+    /// A newborn of `mother` (D41 and D60, amended 29 November 2026: no
+    /// telepathy): its home is its mother's (the camp she lives at, not
+    /// her tribe's first one), and it is given no drinking place. It
+    /// knows the place it is born in by looking, and learns more by being
+    /// carried and seeing, or by being told at the fire. Without a mind
+    /// for its mother, its home is where it is born.
+    pub fn adopt_born(&mut self, world: &World, rules: &Content, body: BodyId, mother: BodyId) {
+        let home = self
+            .minds
+            .get(&mother)
+            .map(|m| m.ways.home)
+            .or_else(|| world.body(body).map(crate::Body::pos))
+            .unwrap_or_else(|| world.map().camp());
+        self.adopt_with(world, rules, body, home, false);
+    }
+
+    /// [`Brains::adopt_at`], with the camp's water given (`given`) or not.
+    fn adopt_with(&mut self, world: &World, rules: &Content, body: BodyId, home: Pos, given: bool) {
         self.food.ready(rules);
         let stands = world.body(body).map(crate::Body::pos);
         for from in std::iter::once(home).chain(stands) {
@@ -5086,10 +5127,14 @@ impl Brains {
                 }
             }
         }
-        let water = *self
-            .camp_water
-            .entry(home)
-            .or_insert_with(|| nearest_drinking_place(world.map(), rules, home));
+        let water = if given {
+            *self
+                .camp_water
+                .entry(home)
+                .or_insert_with(|| nearest_drinking_place(world.map(), rules, home))
+        } else {
+            None
+        };
         let now = world.tick().0;
         let first = now + u64::from(body.0) % wake_spread(world);
         let run_seed = self.seed;
@@ -5220,7 +5265,7 @@ impl Brains {
         let spread = wake_spread(world);
         let wake_asleep = rules.needs.thought.wake_asleep;
         let mut due: Vec<BodyId> = Vec::new();
-        let (memory, gone_wills) = (&mut self.memory, &mut self.gone_wills);
+        let memory = &mut self.memory;
         let groups = &self.groups;
         // Bodies and minds both by id: one walk through each.
         let (bodies, mut at) = (world.bodies(), 0);
@@ -5231,7 +5276,6 @@ impl Brains {
                 .filter(|b| b.id() == id && b.condition().vitality.points() > 0);
             let Some(body) = body else {
                 mind.forget_all(memory);
-                gone_wills.insert(id, mind.will);
                 return false;
             };
             if body.condition().cold.is_full() {
@@ -5299,6 +5343,7 @@ impl Brains {
         self.live_problems(events, world, rules);
         self.learn_events(events, world, rules);
         self.search_events(events, rules);
+        self.mourn_known(world, rules);
         self.watch_searches(world, rules);
         let now = world.tick().0;
         self.bearers.left = cold_chunks_at(world, now);
@@ -5857,13 +5902,24 @@ impl Brains {
         }
         let mut accounts = Vec::new();
         for (&leader, g) in self.groups.iter().filter(|(_, g)| g.moves.is_none()) {
-            let mut fed = 0;
-            let mut empty = 0;
+            let (mut seen, mut fed, mut empty) = (0, 0, 0);
             let mut facts = Vec::new();
+            // What the caller knows of each member's day is what it sees
+            // of it at nightfall, back by it with what it brought (no
+            // telepathy, amended 29 November 2026): a member out of its
+            // sight is not judged.
+            let Some(at) = world.body(leader).map(Body::pos) else {
+                continue;
+            };
+            let sight = sight_at(world.map(), rules, at);
             for &m in g.members.iter().skip(1) {
                 let (Some(body), Some(&gathered)) = (world.body(m), gathered.get(&m)) else {
                     continue;
                 };
+                if !within(body.pos(), at, sight) {
+                    continue;
+                }
+                seen += 1;
                 let little = gathered < need_kj_per_day(rules, body);
                 fed += u32::from(!little);
                 empty += u32::from(gathered == 0);
@@ -5888,7 +5944,7 @@ impl Brains {
                 }
             }
             let members = g.members.iter().skip(1).copied().collect();
-            accounts.push((leader, members, fed, empty));
+            accounts.push((leader, members, (seen, fed, empty)));
         }
         if rep.on() {
             self.accounts = accounts;
@@ -6212,9 +6268,10 @@ impl Brains {
         let grown = |id: BodyId| world.body(id).is_some_and(|b| world.age_milli(b) >= 16_000);
         let grove = grove_side(rules);
         let side = place_side(rules);
-        let Some(teller_will) = self.minds.get(&teller).map(|m| m.will) else {
+        if !self.minds.contains_key(&teller) {
             return;
-        };
+        }
+        let rep = &rules.needs.reputation;
         let told = self
             .minds
             .get(&teller)
@@ -6238,7 +6295,8 @@ impl Brains {
             if own || mind.to_see.is_some_and(|t| t.0 == today) {
                 continue;
             }
-            let credit = memory::credit(seed, (id, mind.will), (teller, teller_will), day, day);
+            let standing = mind.standing_of(&self.memory, rep, teller, day);
+            let credit = memory::credit(seed, (id, mind.will), (teller, standing), day, day);
             if gain * u64::from(credit) / 100 < threshold
                 || scatter::roll(
                     seed,
@@ -6285,13 +6343,14 @@ impl Brains {
         let seed = self.seed;
         let today = u32::try_from(today(world)).unwrap_or(u32::MAX);
         self.food.refresh(world, rules);
-        let mut wills = self.gone_wills.clone();
-        wills.extend(self.minds.iter().map(|(id, m)| (*id, m.will)));
         let (memory, food) = (&self.memory, &self.food);
+        let rep = &rules.needs.reputation;
         // A record's lasting, once a dawn: many hold the same.
         let mut lasting: BTreeMap<RecordId, u32> = BTreeMap::new();
         for (&id, mind) in &mut self.minds {
             let will = mind.will;
+            // What it has seen of each teller, not the teller's will.
+            let reputed = mind.reputed(memory, rep, today);
             for place in mind.places.values_mut() {
                 let Some(access) = place.access.filter(|a| !a.is_own(id)) else {
                     continue;
@@ -6306,7 +6365,7 @@ impl Brains {
                 let credit = memory::credit_lasting(
                     seed,
                     (id, will),
-                    (access.by, wills.get(&access.by).copied().unwrap_or(0)),
+                    (access.by, standing_in(&reputed, access.by)),
                     (*day, access.day, today),
                     days,
                 );
@@ -6441,7 +6500,6 @@ impl Brains {
             else {
                 continue;
             };
-            let teller_will = self.minds.get(&teller).map_or(0, |m| m.will);
             for &id in present {
                 let Some(mind) = self.minds.get_mut(&id) else {
                     continue;
@@ -6449,10 +6507,12 @@ impl Brains {
                 if id == teller || mind.places.get(&key).is_none_or(|p| p.access.is_none()) {
                     continue;
                 }
+                let standing =
+                    mind.standing_of(&self.memory, &rules.needs.reputation, teller, dawn);
                 let credit = memory::credit_lasting(
                     seed,
                     (id, mind.will),
-                    (teller, teller_will),
+                    (teller, standing),
                     (rec_day, day, dawn),
                     memory::TRUST_DAYS,
                 );
@@ -6605,8 +6665,8 @@ impl Brains {
 
     /// Each present hears the others, by its id ([`Mind::hear`]): it
     /// keeps the first `heard_by_age` things told by its credit in them
-    /// (judged now and never again, [`memory::credit`], the teller's will
-    /// read where the teller stands), the younger record next; in trial,
+    /// (judged now and never again, [`memory::credit`], on what it has
+    /// seen of the teller, never its will), the younger record next; in trial,
     /// it adds the days told by the mates who changed nothing.
     fn fire_hear(
         &mut self,
@@ -6630,7 +6690,9 @@ impl Brains {
                 continue;
             };
             let keep = usize::try_from(fire.heard_at(world.age_milli(body))).unwrap_or(usize::MAX);
-            let own_will = self.minds.get(&id).expect("present").will;
+            let listener = self.minds.get(&id).expect("present");
+            let own_will = listener.will;
+            let reputed = listener.reputed(&self.memory, &rules.needs.reputation, dawn);
             let mut heard: Vec<(
                 std::cmp::Reverse<u8>,
                 std::cmp::Reverse<u32>,
@@ -6641,11 +6703,10 @@ impl Brains {
                 .filter(|(_, teller)| *teller != id)
                 .filter_map(|&(record, teller)| {
                     let rec_day = self.memory.get(record)?.day();
-                    let teller_will = self.minds.get(&teller).map_or(0, |m| m.will);
                     let credit = memory::credit_lasting(
                         seed,
                         (id, own_will),
-                        (teller, teller_will),
+                        (teller, standing_in(&reputed, teller)),
                         (rec_day, day, dawn),
                         lasting[&record],
                     );
@@ -6751,11 +6812,11 @@ impl Brains {
                 );
             }
         }
-        for (leader, members, fed, empty) in accounts {
-            if !present.contains(leader) || members.is_empty() {
+        for (leader, members, (n, fed, empty)) in accounts {
+            if !present.contains(leader) || *n == 0 {
                 continue;
             }
-            let n = u32::try_from(members.len()).unwrap_or(u32::MAX);
+            let n = *n;
             let delta = if fed * 2 >= n {
                 heard
             } else if *empty == n {
@@ -7711,8 +7772,9 @@ impl Brains {
     /// among the kept ways it holds an access to that differ from its own,
     /// the one whose teller fared best during its trial (the fewest days
     /// of distress, gathered a day breaking ties, [`Lately::fared`]), its
-    /// credit next; the chance is `imitate_percent` scaled by that
-    /// teller's will; with `imitate_loss_percent` a numeric way lands
+    /// credit next; the chance is `imitate_percent` scaled by its credit
+    /// in what it heard (amended 29 November 2026: no telepathy, before
+    /// by the teller's hidden will); with `imitate_loss_percent` a numeric way lands
     /// halfway between its own and the teller's. It copies what it heard
     /// said, never what it did not hear: nobody reads another's mind. A
     /// body under a trial copies nothing: the world is judging it.
@@ -7720,6 +7782,8 @@ impl Brains {
     fn imitate(&mut self, world: &World, rules: &Content, id: BodyId) {
         let trials = &rules.needs.trials;
         let day = today(world);
+        let today32 = u32::try_from(day).unwrap_or(u32::MAX);
+        let rep = &rules.needs.reputation;
         let seed = self.seed;
         let Some(mind) = self.minds.get(&id) else {
             return;
@@ -7736,7 +7800,6 @@ impl Brains {
                     way,
                     after,
                     kept: true,
-                    will,
                     during,
                     day: rec_day,
                     ..
@@ -7751,16 +7814,17 @@ impl Brains {
                 if way.same(&mind.ways, after) || matches!(*way, Way::Home | Way::Hands) {
                     return None;
                 }
+                let standing = mind.standing_of(&self.memory, rep, *teller, today32);
                 let credit = memory::credit(
                     seed,
                     (id, mind.will),
-                    (*teller, *will),
+                    (*teller, standing),
                     *rec_day,
                     access.day,
                 );
                 Some((
                     (during.fared(), credit, std::cmp::Reverse(access.record)),
-                    (*teller, *will),
+                    (*teller, credit),
                     *way,
                     *after,
                 ))
@@ -8978,8 +9042,10 @@ fn decide(
         }
         // It knows the seasons: it goes looking by day, and only when
         // something is ripe somewhere. Out of season it bears its hunger
-        // by its camp.
-        let ripe_somewhere = food.now.iter().any(Option::is_some);
+        // by its camp. The seasons it knows are those of the kinds in its
+        // notes (amended 29 November 2026: before, every kind of the
+        // calendar, seen or not); knowing none, nothing tells it to wait.
+        let ripe_somewhere = ripe_known(food, mind);
         if !night && !fed && !going_home && ripe_somewhere {
             let looks = go_looking(
                 world,
@@ -9037,7 +9103,8 @@ fn decide(
     let full = !can_carry
         || carried >= store
         || carried + pooling::known_share_kj(world, rules, reserves, mind) >= store;
-    let mut gathers = !night && !fed && !going_home && (!full || on_the_way(world, groups, mind));
+    let mut gathers =
+        !night && !fed && !going_home && (!full || on_the_way(world, groups, id, mind));
     let mut group_home = false;
     if !night {
         if let Turn::Decide(decision) = move_turn(world, rules, groups, (id, here), mind, now) {
@@ -9569,10 +9636,19 @@ fn planned<'a>(
         return None;
     }
     if at_place(here, key, side) {
+        // The plants its mates in sight are at or going to (no
+        // telepathy, amended 29 November 2026): a mate out of sight is
+        // not known to be on a bush.
+        let sight = plant_sight_at(world.map(), rules, here);
         let taken: Vec<(ChunkPos, Source)> = group.as_deref().map_or_else(Vec::new, |g| {
             g.taken
                 .iter()
-                .filter(|(m, _)| **m != id)
+                .filter(|(m, _)| {
+                    **m != id
+                        && world
+                            .body(**m)
+                            .is_some_and(|b| within(b.pos(), here, sight))
+                })
                 .map(|(_, k)| *k)
                 .collect()
         });
@@ -9691,7 +9767,14 @@ fn follow_or_wait(
             why: d.why,
         });
     }
-    if early && !lead.is_walking() {
+    // The caller is gone to stand by only when seen (no telepathy,
+    // amended 29 November 2026): out of its sight, it walks as decided.
+    let seen = within(
+        lead.pos(),
+        body.pos(),
+        sight_at(world.map(), rules, body.pos()),
+    );
+    if early && !lead.is_walking() && seen {
         if near {
             // The caller has not set off (or still sleeps): it waits by it.
             mind.doing = Doing::Nothing;
@@ -10145,14 +10228,39 @@ fn count_u32<T>(items: impl Iterator<Item = T>) -> u32 {
     u32::try_from(items.count()).unwrap_or(u32::MAX)
 }
 
+/// The standing of `who` among a mind's reputed ([`Mind::reputed`]):
+/// its best credit in `who` today, 0 for one it holds nothing of (no
+/// telepathy, amended 29 November 2026: never the teller's will).
+fn standing_in(reputed: &[(u8, BodyId, u8)], who: BodyId) -> u8 {
+    reputed
+        .iter()
+        .filter(|r| r.1 == who)
+        .map(|r| r.2)
+        .max()
+        .unwrap_or(0)
+}
+
+/// Whether something it knows is ripe now (amended 29 November 2026): a
+/// kind in its notes in season; knowing none, nothing tells it to wait.
+fn ripe_known(food: &Food, mind: &Mind) -> bool {
+    let mut known = mind.places.values().flat_map(|p| p.kinds.iter()).peekable();
+    known.peek().is_none() || known.any(|seen| food.now(seen.kind).is_some())
+}
+
 /// Whether its group's caller has not reached the group's place yet
 /// (D56): until then a member goes on, full or not.
-fn on_the_way(world: &World, groups: &BTreeMap<BodyId, Group>, mind: &Mind) -> bool {
+///
+/// No telepathy (amended 29 November 2026): a member is on the way until
+/// it stands at the place itself; what its caller does out of its sight
+/// it does not know ([`group_turn`] reads what it sees).
+fn on_the_way(world: &World, groups: &BTreeMap<BodyId, Group>, id: BodyId, mind: &Mind) -> bool {
     plan_today(world, mind)
         .filter(|p| matches!(p.act, Act::Called | Act::Joined) && !p.moving)
         .and_then(|p| p.leader)
         .and_then(|l| groups.get(&l))
-        .is_some_and(|g| g.ended.is_none() && !g.home && !g.arrived.contains_key(&g.members[0]))
+        .is_some_and(|g| {
+            !g.arrived.contains_key(&id) && (g.members[0] != id || (g.ended.is_none() && !g.home))
+        })
 }
 
 /// Ticks in `minutes` game minutes: a game minute is a 1,440th of the
@@ -10350,25 +10458,54 @@ fn group_turn(
     let lead = world
         .body(leader)
         .filter(|b| b.condition().vitality.points() > 0);
-    if lead.is_none() && g.ended.is_none() {
-        g.ended = Some(GroupEnd::Night);
-    }
+    // No telepathy (amended 29 November 2026): a member knows of its
+    // group what it sees of its caller. Out of its sight, the caller's
+    // call home, its end or its death are not known: the member goes on
+    // as it last saw. The night is seen by all.
+    let sight = sight_at(world.map(), rules, here);
+    let in_sight = |at: Pos| within(at, here, sight);
+    let seen = id == leader || lead.is_some_and(|b| in_sight(b.pos()));
     if full {
         g.full.insert(id);
     }
-    // On the way the group goes on: one full before it is there has
-    // still promised its place, or followed its caller to it.
-    if !g.arrived.contains_key(&leader) && g.ended.is_none() && !g.home {
+    // On the way the group goes on: one full before it is there itself
+    // has still promised its place, or followed its caller to it.
+    let (home, ended) = if seen {
+        (g.home, g.ended)
+    } else {
+        (false, None)
+    };
+    if !g.arrived.contains_key(&id) && ended.is_none() && !home {
         return Turn::Go;
     }
     if id == leader && !g.home && g.ended.is_none() {
-        let with = g.members.len().saturating_sub(g.left.len()).max(1);
+        // The caller counts the members it sees, and the full among them
+        // (one laden standing by, an evident state), never one out of
+        // its sight.
+        let around: Vec<BodyId> = g
+            .members
+            .iter()
+            .skip(1)
+            .copied()
+            .filter(|m| {
+                world
+                    .body(*m)
+                    .is_some_and(|b| b.condition().vitality.points() > 0 && in_sight(b.pos()))
+            })
+            .collect();
+        let with = around.len() + 1;
+        let laden = around.iter().filter(|m| g.full.contains(m)).count();
         let percent = usize::try_from(rules.needs.decisions.home_when_full_percent).unwrap_or(100);
-        if full || g.full.len() * 100 >= with * percent {
+        if full || laden * 100 >= with * percent {
             g.home = true;
         }
     }
-    if g.home || g.ended.is_some() {
+    let (home, ended) = if seen {
+        (g.home, g.ended)
+    } else {
+        (home, ended)
+    };
+    if home || ended.is_some() {
         plan_done(mind);
         if id != leader
             && let Some(lead) = lead
@@ -11844,27 +11981,30 @@ fn start_trial(
     // Not a tale of the hands whose every deed it knows the result of
     // (D57, amended 28 November 2026): that one opens no trial, and its
     // will draws a way as if it had heard nothing.
-    let heard = heard_candidate(memory, seed, id, mind).filter(|(way, theirs)| {
-        if *way != Way::Hands {
-            return true;
-        }
-        let told: Vec<(Deed, u32)> = theirs
-            .hands
-            .iter()
-            .filter(|d| !mind.ways.hands.contains(*d))
-            .map(|d| (d, 1))
-            .collect();
-        let sifted = handwork::sift(mind, handwork::Again::of(rules, seed, id, day), &told);
-        if !told.is_empty() && sifted.new.is_empty() {
-            news.push(News::TaleKnown {
-                body: id,
-                deeds: sifted.known,
-                at: world.tick().0,
-            });
-            return false;
-        }
-        true
-    });
+    let today = u32::try_from(day).unwrap_or(u32::MAX);
+    let heard = heard_candidate(memory, (seed, &rules.needs.reputation, today), id, mind).filter(
+        |(way, theirs)| {
+            if *way != Way::Hands {
+                return true;
+            }
+            let told: Vec<(Deed, u32)> = theirs
+                .hands
+                .iter()
+                .filter(|d| !mind.ways.hands.contains(*d))
+                .map(|d| (d, 1))
+                .collect();
+            let sifted = handwork::sift(mind, handwork::Again::of(rules, seed, id, day), &told);
+            if !told.is_empty() && sifted.new.is_empty() {
+                news.push(News::TaleKnown {
+                    body: id,
+                    deeds: sifted.known,
+                    at: world.tick().0,
+                });
+                return false;
+            }
+            true
+        },
+    );
     if let Some((way, theirs)) = heard {
         // A short trial waits for a season that can hold its days (D50,
         // amended 25 November 2026).
@@ -12061,7 +12201,15 @@ fn lessons(
 /// lived surprise, and a move is never drawn), the one whose teller fared
 /// best during its trial, its credit next, the smaller record at a tie:
 /// the way and the teller's ways to take it from.
-fn heard_candidate(memory: &Store, seed: u64, id: BodyId, mind: &Mind) -> Option<(Way, Ways)> {
+///
+/// Its credit rests on what it has seen of the teller, never the
+/// teller's will (amended 29 November 2026: no telepathy).
+fn heard_candidate(
+    memory: &Store,
+    (seed, rep, today): (u64, &Reputation, u32),
+    id: BodyId,
+    mind: &Mind,
+) -> Option<(Way, Ways)> {
     mind.heard_ways
         .iter()
         .filter_map(|access| {
@@ -12070,7 +12218,6 @@ fn heard_candidate(memory: &Store, seed: u64, id: BodyId, mind: &Mind) -> Option
                 way,
                 after,
                 kept: true,
-                will,
                 during,
                 day: rec_day,
                 problem,
@@ -12088,10 +12235,11 @@ fn heard_candidate(memory: &Store, seed: u64, id: BodyId, mind: &Mind) -> Option
             {
                 return None;
             }
+            let standing = mind.standing_of(memory, rep, *teller, today);
             let credit = memory::credit(
                 seed,
                 (id, mind.will),
-                (*teller, *will),
+                (*teller, standing),
                 *rec_day,
                 access.day,
             );
@@ -18353,7 +18501,7 @@ mod tests {
             }],
             "it waited for it; it came back fed"
         );
-        assert_eq!(brains.accounts, [(lead, vec![member], 1, 0)]);
+        assert_eq!(brains.accounts, [(lead, vec![member], (1, 1, 0))]);
     }
 
     #[test]
@@ -19732,10 +19880,11 @@ mod tests {
             })
             .collect();
         assert_eq!(heard.len(), 1);
+        // A stranger's standing is 0: its will is never read.
         let again = memory::credit_lasting(
             brains.seed,
             (listener, brains.mind(listener).unwrap().will()),
-            (from, brains.mind(from).unwrap().will()),
+            (from, 0),
             (1, 1, 2),
             record_days(&world, &rules, &brains.food, brains.memory.get(record)),
         );
@@ -19870,11 +20019,24 @@ mod tests {
     fn a_strong_credit_is_kept_before_a_weak_one_and_a_child_keeps_fewer() {
         let mut rules = fire_rules();
         rules.needs.fire.heard_max = 1;
+        rules.needs.reputation = crate::content::Reputation::placeholders();
         let (mut world, mut brains) = camp_of(3, &rules);
         let (strong, weak, listener) = (BodyId(1), BodyId(2), BodyId(3));
         let kind = brains.food.numbers["bramble"];
-        brains.minds.get_mut(&strong).unwrap().will = 100;
-        brains.minds.get_mut(&weak).unwrap().will = 0;
+        // The strong is the one the listener saw come back fed (amended
+        // 29 November 2026: its standing, never its will, which is
+        // the weak one's greater here).
+        brains.minds.get_mut(&strong).unwrap().will = 0;
+        brains.minds.get_mut(&weak).unwrap().will = 100;
+        let day32 = u32::try_from(today(&world)).unwrap();
+        let rep = rules.needs.reputation.clone();
+        let mind = brains.minds.get_mut(&listener).unwrap();
+        mind.believe(
+            (listener, listener),
+            (activity_index("gather"), strong),
+            100,
+            (&mut brains.memory, &rep, day32),
+        );
         saw_place(&world, &rules, &mut brains, strong, (2, 2), kind, 5);
         saw_place(&world, &rules, &mut brains, weak, (3, 3), kind, 5);
         night(&mut world, &rules, &mut brains, &[strong, weak, listener]);
@@ -19882,7 +20044,7 @@ mod tests {
         assert_eq!(believes.len(), 1);
         assert_eq!(
             believes[0].1.by, strong,
-            "one thing kept: the strong will's"
+            "one thing kept: the one it has seen worth believing"
         );
         // A two-year-old keeps `heard_by_age` things and not one more.
         let mut rules = fire_rules();
@@ -20041,9 +20203,23 @@ mod tests {
 
     #[test]
     fn imitate_copies_a_way_heard_said_and_nothing_unheard() {
-        let rules = fire_rules();
+        let mut rules = fire_rules();
+        rules.needs.reputation = crate::content::Reputation::placeholders();
         let (world, mut brains) = camp_of(2, &rules);
         let (me, mate) = (BodyId(1), BodyId(2));
+        // It saw the mate come back fed (amended 29 November 2026: the
+        // credit, and the chance to copy, rest on that, never on the
+        // mate's will).
+        let rep = rules.needs.reputation.clone();
+        let day32 = u32::try_from(today(&world)).unwrap();
+        let mind = brains.minds.get_mut(&me).unwrap();
+        mind.will = 0;
+        mind.believe(
+            (me, me),
+            (activity_index("gather"), mate),
+            100,
+            (&mut brains.memory, &rep, day32),
+        );
         // The mate fares best and sleeps out, but said nothing: no copy.
         let m = brains.minds.get_mut(&mate).unwrap();
         m.days = vec![Day {
@@ -20066,8 +20242,8 @@ mod tests {
         );
         assert!(brains.mind(me).unwrap().ways().sleep_out);
         // A home heard is not copied (D56, amended 24 November 2026: a
-        // move is called at the fire, each weighs it); a teller of will 0
-        // is never copied; under a trial it copies nothing.
+        // move is called at the fire, each weighs it); under a trial it
+        // copies nothing.
         let mut home = theirs;
         home.home = Pos::new(9, 9);
         let before = brains.mind(me).unwrap().home();
@@ -20077,12 +20253,6 @@ mod tests {
         assert_eq!(brains.news(), Vec::new());
         let mut wide = theirs;
         wide.worth_half_minutes = WORTH_HALF_MINUTES * 2;
-        heard_kept(&mut brains, (me, mate, 3), Way::WorthHalfMinutes, wide, 0);
-        brains.imitate(&world, &rules, me);
-        assert_eq!(
-            brains.mind(me).unwrap().ways().worth_half_minutes,
-            WORTH_HALF_MINUTES
-        );
         // A lost step lands halfway.
         let rules = {
             let mut r = fire_rules();
@@ -22014,5 +22184,320 @@ mod tests {
         let own = own_gain(&rules, &mind, to).unwrap();
         assert!(own > MARGIN_PERMILLE, "{own}");
         assert_eq!(own_gain(&rules, &mind, place_centre((9, 9), 16)), None);
+    }
+
+    // No telepathy (29 November 2026): a body knows what it sees, what it
+    // remembers and what it is told, nothing else.
+
+    /// A passable tile out of the sight of who stands at `at`.
+    fn out_of_sight(world: &World, rules: &Content, at: Pos) -> Pos {
+        let sight = sight_at(world.map(), rules, at);
+        (1..200)
+            .flat_map(|k| {
+                [
+                    Pos::new(at.x + sight + k, at.y),
+                    Pos::new(at.x - sight - k, at.y),
+                ]
+            })
+            .find(|&q| {
+                world.map().is_passable(q) && sight_at(world.map(), rules, q) < far_tiles(q, at)
+            })
+            .expect("a tile out of sight")
+    }
+
+    fn far_tiles(a: Pos, b: Pos) -> i32 {
+        (a.x - b.x).abs().max((a.y - b.y).abs())
+    }
+
+    /// A group of `lead` and `member` at `p` today, both arrived, the
+    /// member joined.
+    fn group_today(
+        world: &World,
+        brains: &mut Brains,
+        (lead, member): (BodyId, BodyId),
+        p: PlaceKey,
+    ) {
+        let day32 = u32::try_from(today(world)).unwrap();
+        let plan = |act| Plan {
+            day: day32,
+            act,
+            place: Some(p),
+            leader: Some(lead),
+            octant: 0,
+            legs: 0,
+            done: false,
+            asked: None,
+            moving: false,
+        };
+        brains.minds.get_mut(&member).unwrap().plan = Some(plan(Act::Joined));
+        brains.minds.get_mut(&lead).unwrap().plan = Some(plan(Act::Called));
+        brains.groups.insert(
+            lead,
+            Group {
+                day: day32,
+                called: p,
+                place: p,
+                members: vec![lead, member],
+                taken: BTreeMap::new(),
+                full: BTreeSet::new(),
+                followed: BTreeSet::new(),
+                left: BTreeSet::new(),
+                arrived: BTreeMap::from([(lead, 0), (member, 0)]),
+                dawn: 0,
+                home: false,
+                ended: None,
+                held: false,
+                waited: 0,
+                started: true,
+                waited_for: BTreeSet::new(),
+                moves: None,
+            },
+        );
+    }
+
+    /// `id`'s group turn where it stands.
+    fn turn_of(
+        world: &World,
+        rules: &Content,
+        brains: &mut Brains,
+        id: BodyId,
+        full: bool,
+    ) -> Turn {
+        let here = world.body(id).unwrap().pos();
+        let mut mind = brains.minds.remove(&id).unwrap();
+        let turn = group_turn(
+            world,
+            rules,
+            &mut brains.groups,
+            (id, here),
+            &mut mind,
+            full,
+            world.tick().0,
+        );
+        brains.minds.insert(id, mind);
+        turn
+    }
+
+    #[test]
+    fn a_member_out_of_its_callers_sight_does_not_know_the_call_home() {
+        let (mut world, rules, mut brains, _, camp) = deciding(2);
+        let (lead, member) = (BodyId(1), BodyId(2));
+        let p = place_of(camp, place_side(&rules));
+        group_today(&world, &mut brains, (lead, member), p);
+        brains.groups.get_mut(&lead).unwrap().home = true;
+        let at = world.body(lead).unwrap().pos();
+        let away = out_of_sight(&world, &rules, at);
+        world.teleport(member, away, &rules, &mut Vec::new());
+        assert!(
+            matches!(
+                turn_of(&world, &rules, &mut brains, member, false),
+                Turn::Go
+            ),
+            "out of sight it goes on as it last saw"
+        );
+        assert!(!brains.minds[&member].plan.unwrap().done);
+        // Its caller in sight: it sees it go home.
+        world.teleport(member, Pos::new(at.x + 1, at.y), &rules, &mut Vec::new());
+        assert!(!matches!(
+            turn_of(&world, &rules, &mut brains, member, false),
+            Turn::Go
+        ));
+        assert!(brains.minds[&member].plan.unwrap().done);
+    }
+
+    #[test]
+    fn a_caller_counts_full_only_the_members_it_sees() {
+        let (mut world, rules, mut brains, _, camp) = deciding(2);
+        let (lead, member) = (BodyId(1), BodyId(2));
+        let p = place_of(camp, place_side(&rules));
+        group_today(&world, &mut brains, (lead, member), p);
+        // The member full, out of its caller's sight.
+        brains.groups.get_mut(&lead).unwrap().full.insert(member);
+        let at = world.body(lead).unwrap().pos();
+        let away = out_of_sight(&world, &rules, at);
+        world.teleport(member, away, &rules, &mut Vec::new());
+        assert!(matches!(
+            turn_of(&world, &rules, &mut brains, lead, false),
+            Turn::Go
+        ));
+        assert!(
+            !brains.groups[&lead].home,
+            "it does not know the member is full"
+        );
+        // Laden by it: it sees it, and calls the group home.
+        world.teleport(member, Pos::new(at.x + 1, at.y), &rules, &mut Vec::new());
+        let _ = turn_of(&world, &rules, &mut brains, lead, false);
+        assert!(brains.groups[&lead].home);
+    }
+
+    #[test]
+    fn a_member_out_of_sight_is_on_the_way_until_it_stands_at_the_place() {
+        let (world, rules, mut brains, _, camp) = deciding(2);
+        let (lead, member) = (BodyId(1), BodyId(2));
+        let p = place_of(camp, place_side(&rules));
+        group_today(&world, &mut brains, (lead, member), p);
+        let g = brains.groups.get_mut(&lead).unwrap();
+        g.arrived.remove(&member);
+        // Its caller there and calling home, unseen: the member still goes.
+        g.home = true;
+        assert!(on_the_way(
+            &world,
+            &brains.groups,
+            member,
+            &brains.minds[&member]
+        ));
+        assert!(!on_the_way(
+            &world,
+            &brains.groups,
+            lead,
+            &brains.minds[&lead]
+        ));
+        brains
+            .groups
+            .get_mut(&lead)
+            .unwrap()
+            .arrived
+            .insert(member, 0);
+        assert!(!on_the_way(
+            &world,
+            &brains.groups,
+            member,
+            &brains.minds[&member]
+        ));
+    }
+
+    #[test]
+    fn at_nightfall_the_caller_judges_only_the_members_it_sees() {
+        let (mut world, rules, mut brains, p, _) = reviewing();
+        let (member, lead) = (BodyId(1), BodyId(3));
+        group_today(&world, &mut brains, (lead, member), p);
+        brains
+            .groups
+            .get_mut(&lead)
+            .unwrap()
+            .waited_for
+            .insert(member);
+        let day = today(&world);
+        let gathered = BTreeMap::from([(member, 0), (lead, 0)]);
+        let at = world.body(lead).unwrap().pos();
+        let away = out_of_sight(&world, &rules, at);
+        world.teleport(member, away, &rules, &mut Vec::new());
+        let mut out = brains.clone();
+        out.review_day(&world, &rules, day, (&[], &gathered));
+        assert!(out.minds[&lead].companions.is_empty(), "unseen, not judged");
+        assert_eq!(out.accounts, [(lead, vec![member], (0, 0, 0))]);
+        // Back by its caller at nightfall: seen, it is judged.
+        world.teleport(member, Pos::new(at.x + 1, at.y), &rules, &mut Vec::new());
+        brains.review_day(&world, &rules, day, (&[], &gathered));
+        assert_eq!(brains.minds[&lead].companions.len(), 1);
+        assert_eq!(brains.accounts, [(lead, vec![member], (1, 0, 1))]);
+    }
+
+    #[test]
+    fn a_newborn_is_given_no_water_and_lives_at_its_mothers_home() {
+        // Its mother lives by the river at (150, 150), far from the first
+        // camp at (5, 5); the river runs down column 100.
+        let mut world = field(200, 100, Pos::new(150, 150));
+        let rules = rules();
+        let mut brains = Brains::new(7);
+        brains.adopt_at(&world, &rules, BodyId(1), Pos::new(150, 150));
+        assert_eq!(brains.mind(BodyId(1)).unwrap().drinking_places().count(), 1);
+        let born = world.spawn_body(Pos::new(150, 150));
+        brains.adopt_born(&world, &rules, born, BodyId(1));
+        let mind = brains.mind(born).unwrap();
+        assert_eq!(mind.home(), Pos::new(150, 150), "its mother's home");
+        assert_eq!(mind.drinking_places().count(), 0, "nothing given at birth");
+        // Carried to the bank, it sees the water there.
+        world.teleport(born, Pos::new(102, 150), &rules, &mut Vec::new());
+        let mut mind = brains.minds.remove(&born).unwrap();
+        let mut land = Land {
+            groups: &mut brains.groups,
+            bearers: &mut brains.bearers,
+            shores: &mut brains.shores,
+            food: &mut brains.food,
+            memory: &mut brains.memory,
+            news: &mut Vec::new(),
+            reserves: &mut pooling::Reserves::default(),
+        };
+        look(
+            &world,
+            &rules,
+            born,
+            Pos::new(102, 150),
+            &mut mind,
+            &mut land,
+        );
+        assert!(mind.drinking_places().count() > 0, "seen, known");
+    }
+
+    #[test]
+    fn a_tellers_credit_rests_on_what_the_listener_saw_of_it_never_its_will() {
+        let rules = {
+            let mut r = rules();
+            r.needs.reputation = crate::content::Reputation::placeholders();
+            r
+        };
+        let rep = &rules.needs.reputation;
+        let (me, teller) = (BodyId(1), BodyId(2));
+        let mut memory = Store::new();
+        let mut mind = Mind::new(Pos::new(5, 5));
+        assert_eq!(mind.standing_of(&memory, rep, teller, 3), 0, "a stranger");
+        mind.believe(
+            (me, me),
+            (activity_index("gather"), teller),
+            40,
+            (&mut memory, rep, 3),
+        );
+        let standing = mind.standing_of(&memory, rep, teller, 3);
+        assert!(standing > 0, "seen back fed");
+        let credit = |s| memory::credit(7, (me, 20), (teller, s), 3, 3);
+        assert!(credit(standing) > credit(0));
+    }
+
+    #[test]
+    fn the_seasons_it_knows_are_those_of_the_kinds_in_its_notes() {
+        let (world, rules, brains, bramble, _) = deciding(1);
+        let mut food = brains.food.clone();
+        food.refresh(&world, &rules);
+        assert!(food.now(bramble).is_some(), "the bramble is ripe");
+        let mut mind = Mind::new(Pos::new(5, 5));
+        assert!(
+            ripe_known(&food, &mind),
+            "knowing none, nothing tells it to wait"
+        );
+        let mut place = place_with(&food, bramble, 4);
+        // A kind it knows that bears nothing now.
+        let other = u16::try_from(food.now.len()).unwrap();
+        for seen in &mut place.kinds {
+            seen.kind = other;
+        }
+        mind.places.insert((0, 0), place);
+        assert!(!ripe_known(&food, &mind), "what it knows is out of season");
+        mind.places.insert((1, 0), place_with(&food, bramble, 4));
+        assert!(ripe_known(&food, &mind), "the bramble it knows is ripe");
+    }
+
+    #[test]
+    fn no_line_of_the_brain_reads_another_minds_will_or_names_a_suspect() {
+        let sources = [
+            include_str!("brain.rs"),
+            include_str!("brain/learning.rs"),
+            include_str!("brain/acting.rs"),
+            include_str!("brain/search.rs"),
+            include_str!("memory.rs"),
+        ];
+        // Spelt in pieces, so that this test does not name them itself.
+        let hidden = [
+            concat!("gone", "_wills"),
+            concat!("teller_will", ")"),
+            concat!("Clue::Camp(t.", "from)"),
+            concat!("CampAge(t.", "from_age)"),
+        ];
+        for source in sources {
+            let code = source.split("\n#[cfg(test)]\nmod tests").next().unwrap();
+            for word in hidden {
+                assert!(!code.contains(word), "the brain reads {word}");
+            }
+        }
     }
 }
