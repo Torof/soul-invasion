@@ -203,8 +203,15 @@ impl Sphere {
         let [n, r, u] = AXES[face];
         let raw = |w: [i64; 3]| -> i128 { (0..3).map(|k| i128::from(v[k] * w[k])).sum() };
         let dn = raw(n).max(1);
-        let s = (raw(r) * i128::from(ONE) / dn) as i64;
-        let t = (raw(u) * i128::from(ONE) / dn) as i64;
+        let (s, t) = if v.iter().all(|x| x.unsigned_abs() <= 1_000_000_000) {
+            let dn = dn as i64;
+            ((raw(r) as i64) * ONE / dn, (raw(u) as i64) * ONE / dn)
+        } else {
+            (
+                (raw(r) * i128::from(ONE) / dn) as i64,
+                (raw(u) * i128::from(ONE) / dn) as i64,
+            )
+        };
         let inner = &self.edges[1..FACE];
         let i = inner.partition_point(|&e| e <= s);
         let j = inner.partition_point(|&e| e <= t);

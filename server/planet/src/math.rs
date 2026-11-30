@@ -63,11 +63,29 @@ pub(crate) fn scale(a: V3, k: i64) -> V3 {
 
 /// The dot product, scaled by [`ONE`].
 pub fn dot(a: V3, b: V3) -> i64 {
+    // The same sum in 64 bits when it fits.
+    if a.iter()
+        .chain(b.iter())
+        .all(|v| v.unsigned_abs() <= 1_000_000_000)
+    {
+        return (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / ONE;
+    }
     let s: i128 = (0..3).map(|i| i128::from(a[i]) * i128::from(b[i])).sum();
     (s / i128::from(ONE)) as i64
 }
 
 pub(crate) fn cross(a: V3, b: V3) -> V3 {
+    if a.iter()
+        .chain(b.iter())
+        .all(|v| v.unsigned_abs() <= 1_000_000_000)
+    {
+        let c = |x: i64, y: i64, z: i64, w: i64| (x * y - z * w) / ONE;
+        return [
+            c(a[1], b[2], a[2], b[1]),
+            c(a[2], b[0], a[0], b[2]),
+            c(a[0], b[1], a[1], b[0]),
+        ];
+    }
     let c = |x: i64, y: i64, z: i64, w: i64| {
         ((i128::from(x) * i128::from(y) - i128::from(z) * i128::from(w)) / i128::from(ONE)) as i64
     };
@@ -79,6 +97,11 @@ pub(crate) fn cross(a: V3, b: V3) -> V3 {
 }
 
 pub(crate) fn norm(a: V3) -> i64 {
+    // The same sum in 64 bits when it fits (the usual unit vectors).
+    if a.iter().all(|v| v.unsigned_abs() < 1_500_000_000) {
+        let s: i64 = a.iter().map(|&v| v * v).sum();
+        return s.cast_unsigned().isqrt() as i64;
+    }
     let s: i128 = a.iter().map(|&v| i128::from(v) * i128::from(v)).sum();
     s.cast_unsigned().isqrt() as i64
 }
@@ -88,6 +111,10 @@ pub fn normalize(a: V3) -> V3 {
     let n = norm(a);
     if n == 0 {
         return a;
+    }
+    if a.iter().all(|v| v.unsigned_abs() < 9_000_000_000_000) {
+        let f = |v: i64| v * ONE / n;
+        return [f(a[0]), f(a[1]), f(a[2])];
     }
     let f = |v: i64| (i128::from(v) * i128::from(ONE) / i128::from(n)) as i64;
     [f(a[0]), f(a[1]), f(a[2])]

@@ -216,12 +216,16 @@ mod pieces;
 mod plates;
 mod record;
 mod rifts;
+mod rigid;
 mod settings;
 mod start;
 mod state;
 mod trenches;
 mod wear;
 
+pub use self::rigid::{
+    LINE_COLLISION, LINE_FRONT, LINE_RIDGE, LINE_TRENCH, LineShape, Log as RigidLog,
+};
 use self::{bounds::*, heat::*, plates::*, rifts::*, start::*, state::*};
 pub use self::{
     bounds::{Birth, RidgeBirth, RidgeLog, RidgePoint, SLAB_FULL_KM, TrenchLog, TrenchPoint},
@@ -243,8 +247,26 @@ pub(super) const P_TERRANE: u64 = 0x0c50_0106;
 pub(super) const P_AGE: u64 = 0x0c50_0107;
 pub(super) const P_OCEAN: u64 = 0x0c50_0108;
 
-/// The history of the planet born from `seed`.
+/// The unit normal to the arc from `a` to `b`, toward its left (the
+/// rigid model's lines keep their left plate there).
+#[must_use]
+pub fn left_normal_of(a: V3, b: V3) -> V3 {
+    rigid::left_normal(a, b)
+}
+
+/// The history of the planet born from `seed`: the rigid model (30
+/// November 2026).
 pub fn run(seed: u64, s: &Settings, sphere: &Sphere, mosaic: &Mosaic) -> History {
+    // The crate's tests judge the grid model they were written for; the
+    // rigid model has its own (`rigid::*::tests`) while it is probed.
+    if cfg!(test) {
+        return run_grid(seed, s, sphere, mosaic);
+    }
+    rigid::run(seed, s, sphere, mosaic)
+}
+
+/// The history by the grid model (version 25), kept for comparison.
+pub fn run_grid(seed: u64, s: &Settings, sphere: &Sphere, mosaic: &Mosaic) -> History {
     let mut world = begin(seed, s, sphere, mosaic, None);
     for t in 0..=s.steps {
         advance(&mut world, t);

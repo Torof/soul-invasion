@@ -555,6 +555,11 @@ pub struct History {
     pub crust: Vec<i64>,
     /// The threshold of the supercontinent's crust.
     pub crust_cut: i64,
+    /// Per step, the plates' edges as the rigid model holds them
+    /// (30 November 2026): its lines, exactly (empty for the grid model).
+    pub lines_at: Vec<Vec<LineShape>>,
+    /// Per step, what the rigid model counted so far.
+    pub rigid_log: Vec<RigidLog>,
 }
 
 impl History {
@@ -904,5 +909,7 @@ pub(crate) fn finish(world: World) -> History {
         crust,
         field,
         crust_cut,
+        lines_at: Vec::new(),
+        rigid_log: Vec::new(),
     }
 }

@@ -1,0 +1,515 @@
+//! What the forces and the motion cause (the rigid model): fronts that
+//! give way and become trenches, trenches and ridges that die, ridges
+//! laid square to their parting; continental crust that reaches a line it
+//! cannot pass piles up or is scraped off; slabs that break; plates that
+//! weld or vanish.
+
+use super::*;
+
+/// How fast two plates close across line `l` at its point `i`, µm a
+/// year (the right plate toward the left; negative: they part).
+pub(crate) fn closing(w: &Rigid, l: &Line, i: usize) -> i64 {
+    let x = l.v[i].p;
+    let rel = sub(
+        w.plates[l.right as usize].omega,
+        w.plates[l.left as usize].omega,
+    );
+    dot(velocity(rel, x), l.normal_at(i))
+}
+
+/// A change (a front giving way, a line dying) must hold this long, My.
+const HOLDS_MY: i64 = 10;
+
+/// A front gives way once this much of it fails, km (or half of it).
+const FAILS_KM: i64 = 300;
+
+/// A trench's line is born taut: straight through the floor that gave
+/// way, bending only where the front bends more than this, km.
+const TRENCH_TAUT_KM: i64 = 100;
+
+/// A trench whose slab pulls less than this, ‰ of a whole old slab, on
+/// the whole of its length, two steps running, dies.
+const TRENCH_DIES: i64 = 100;
+
+/// Plates part (or close) across a ridge (or a front) faster than this,
+/// µm a year, two steps running, for it to change.
+const PARTS_UM: i64 = 2_000;
+
+/// Cut line `k` into runs where `flag` changes (a flag a point, for the
+/// piece after it); returns the lines and their flags.
+fn runs(w: &mut Rigid, k: usize, flag: &[bool]) -> Vec<(usize, bool)> {
+    let n = flag.len();
+    let mut cuts: Vec<usize> = (1..n - 1).filter(|&i| flag[i] != flag[i - 1]).collect();
+    // A run of one piece at an end is not worth a node.
+    cuts.retain(|&i| i >= 2 && i + 2 < n);
+    let mut out = Vec::new();
+    let mut first_flags = flag[0];
+    for &i in cuts.iter().rev() {
+        let (_, second) = w.net.split(k, i);
+        out.push((second, flag[i]));
+        first_flags = flag[0];
+    }
+    out.push((k, first_flags));
+    out
+}
+
+pub(crate) fn before_motion(w: &mut Rigid) {
+    let s = w.s;
+    // Fronts pushed harder than they hold, two steps running, give way.
+    for l in &mut w.net.lines {
+        if l.kind != LineKind::Front {
+            continue;
+        }
+        for v in &mut l.v {
+            v.pressed = if v.load > 1000 {
+                v.pressed.saturating_add(1)
+            } else {
+                0
+            };
+        }
+    }
+    let count = w.net.lines.len();
+    for k in 0..count {
+        if w.net.lines[k].kind != LineKind::Front {
+            continue;
+        }
+        // The whole front gives way once a stretch of it fails: a
+        // trench is born whole, between the front's two ends.
+        let l = &w.net.lines[k];
+        let failing: i64 = (0..l.v.len() - 1)
+            .filter(|&i| i64::from(l.v[i].pressed) * w.tick_my >= HOLDS_MY * 10)
+            .map(|i| arc_km(l.v[i].p, l.v[i + 1].p))
+            .sum();
+        if failing >= FAILS_KM.min(l.km() / 2) {
+            born_of_front(w, k);
+        }
+    }
+    // Trenches die where their plates part, or where the floor that comes
+    // to them is too young to sink; ridges where their plates close
+    // across them; fronts that open become ridges.
+    for k in 0..w.net.lines.len() {
+        let l = &w.net.lines[k];
+        let n = l.v.len();
+        let mean: i64 = (0..n).map(|i| closing(w, l, i)).sum::<i64>() / n as i64;
+        let dying = match l.kind {
+            // A trench lives while its slab pulls: it dies when its slab
+            // has sunk away, broken off, or grown too young to sink.
+            LineKind::Trench => {
+                let pull: i64 =
+                    l.v.iter()
+                        .map(|v| {
+                            forces::slab_weight(s, i64::from(v.slab_age))
+                                * i64::from(v.slab_km).min(SLAB_FULL_KM)
+                                / SLAB_FULL_KM
+                        })
+                        .sum::<i64>()
+                        / n as i64;
+                pull < TRENCH_DIES
+            }
+            LineKind::Ridge => mean > PARTS_UM,
+            LineKind::Front => mean < -PARTS_UM,
+            LineKind::Collision => false,
+        };
+        let l = &mut w.net.lines[k];
+        l.dying = if dying { l.dying.saturating_add(1) } else { 0 };
+        if i64::from(l.dying) * w.tick_my >= HOLDS_MY * 10 {
+            l.dying = 0;
+            match l.kind {
+                LineKind::Trench => {
+                    l.kind = LineKind::Front;
+                    w.log.trenches_died_parted += 1;
+                }
+                LineKind::Ridge => {
+                    l.kind = LineKind::Front;
+                    w.log.ridges_died += 1;
+                }
+                LineKind::Front => {
+                    l.kind = LineKind::Ridge;
+                    l.squared = false;
+                    w.log.ridges_born += 1;
+                }
+                LineKind::Collision => {}
+            }
+            for v in &mut l.v {
+                v.pressed = 0;
+                v.corner = false;
+                v.transform = false;
+            }
+        }
+    }
+    // Ridges laid square to their parting.
+    for k in 0..w.net.lines.len() {
+        let l = &w.net.lines[k];
+        if l.kind != LineKind::Ridge || l.squared || std::env::var_os("X_NOSQ").is_some() {
+            continue;
+        }
+        let rel = sub(
+            w.plates[l.left as usize].omega,
+            w.plates[l.right as usize].omega,
+        );
+        if norm(rel) < 3 * PARTS_UM / 2 {
+            continue;
+        }
+        let pts: Vec<V3> = l.v.iter().map(|v| v.p).collect();
+        let v = square::squared(&pts, normalize(rel));
+        motion::reshape(w, k, v);
+        w.net.lines[k].squared = true;
+        w.log.ridges_squared += 1;
+    }
+    w.net.thin();
+    w.net.join();
+    let _ = s;
+}
+
+/// A front's run gave way: a trench is born along it, whole, the older
+/// floor sinking (an ocean under a continent), its line taut.
+fn born_of_front(w: &mut Rigid, k: usize) {
+    let l = &w.net.lines[k];
+    let mid_i = l.v.len() / 2;
+    let x = l.v[mid_i].p;
+    let n = l.normal_at(mid_i);
+    let (lc, la) = w.crust_at(l.left, step(x, n, 40));
+    let (rc, ra) = w.crust_at(l.right, step(x, scale(n, -ONE), 40));
+    let sinks_left = match (lc == OCEAN, rc == OCEAN) {
+        (false, false) => return,
+        (true, false) => true,
+        (false, true) => false,
+        (true, true) => la >= ra,
+    };
+    let age = if sinks_left { la } else { ra };
+    if age < SLAB_YOUNG_MY {
+        return;
+    }
+    let pts: Vec<V3> = l.v.iter().map(|v| v.p).collect();
+    let keep = square::taut(&pts, TRENCH_TAUT_KM);
+    let v: Vec<Vx> = keep.iter().map(|&i| Vx::at(pts[i])).collect();
+    motion::reshape(w, k, v);
+    let l = &mut w.net.lines[k];
+    l.kind = LineKind::Trench;
+    l.sinks_left = sinks_left;
+    l.born = w.t;
+    l.dying = 0;
+    for v in &mut l.v {
+        // The edge hangs as long as the plate is thick.
+        v.slab_km = (forces::plate_m(age) / 1000) as i32;
+        v.slab_age = age as i32;
+        v.pressed = 0;
+    }
+    w.log.trenches_born_front += 1;
+}
+
+/// Continental crust swallowed past a hinge breaks its slab off beyond
+/// this, km² a km of trench (version 18 of the grid model: 400 km of a
+/// whole crust).
+const CRUST_FLOATS: i64 = super::super::forces::CRUST_FLOATS_KM2;
+
+/// A pile of crust thicker than this flows out at its base, tenths of a
+/// km (60 km: twice a continent's crust and more).
+const FLOWS: u16 = 600;
+
+pub(crate) fn after_motion(w: &mut Rigid) {
+    w.relabel();
+    let sphere = w.sphere;
+    // Columns that left their plate's face.
+    let now_ago = ((w.s.steps - w.t) as i64 * w.s.step_my) as u16;
+    let mut moved: Vec<(usize, u8, V3)> = Vec::new();
+    for (i, c) in w.carried.cols.iter().enumerate() {
+        if !c.alive {
+            continue;
+        }
+        let f = &w.carried.frames[c.frame as usize];
+        let x = normalize(apply(&f.rot, sphere.centre[c.at as usize]));
+        // Far from any line (its cell and the cells around all its
+        // plate's) a column has not left its face.
+        let cell = sphere.cell_of(x);
+        if w.plate[cell] == f.plate
+            && sphere.links[cell]
+                .iter()
+                .all(|&(n, _)| w.plate[n as usize] == f.plate)
+        {
+            continue;
+        }
+        let q = plate_at(sphere, &w.net, &w.index, &w.plate, x);
+        if q == f.plate {
+            continue;
+        }
+        // A column stands for its whole cell: it has left only when no
+        // part of its cell (halfway to each neighbour) is on its plate.
+        let part_in = sphere.links[c.at as usize].iter().any(|&(n, _)| {
+            let y = normalize(apply(
+                &f.rot,
+                mid(sphere.centre[c.at as usize], sphere.centre[n as usize]),
+            ));
+            plate_at(sphere, &w.net, &w.index, &w.plate, y) == f.plate
+        });
+        if !part_in {
+            moved.push((i, q, x));
+        }
+    }
+    for (i, q, x) in moved {
+        let col = w.carried.cols[i];
+        w.carried.kill_col(i);
+        if col.rock.class == OCEAN || q == NONE {
+            continue;
+        }
+        // Crust that cannot sink: on the trench it reached, it counts
+        // against the slab; it piles on the crust across, or is scraped
+        // onto the plate across.
+        let thick_crust = col.rock.class == CONTINENT && col.rock.thick >= 250;
+        if thick_crust {
+            hinge_takes(w, col.frame, q, x, i64::from(col.area));
+        }
+        let near = nearest_col(w, q, x, 250);
+        if let Some(j) = near {
+            let add = i64::from(col.rock.thick) * i64::from(col.area)
+                / i64::from(w.carried.cols[j].area.max(1));
+            let r = &mut w.carried.cols[j].rock;
+            r.thick = (i64::from(r.thick) + add).min(i64::from(u16::MAX)) as u16;
+            r.orogeny = now_ago;
+            r.margins |= SUTURE;
+            w.log.piled_cols += 1;
+        } else {
+            let home = w.plates[q as usize].home;
+            let y = apply(&w.carried.frames[home as usize].back, x);
+            let mut rock = col.rock;
+            rock.margins |= ACCRETED;
+            w.carried.add_col(Col {
+                frame: home,
+                at: sphere.cell_of(y) as u32,
+                rock,
+                stamp: w.tick,
+                formed: col.formed,
+                id: 0,
+                area: col.area,
+                alive: true,
+            });
+            w.log.accreted_cols += 1;
+        }
+    }
+    // Trench points that took continental crust are a collision.
+    let count = w.net.lines.len();
+    for k in 0..count {
+        if w.net.lines[k].kind != LineKind::Trench {
+            continue;
+        }
+        let flag: Vec<bool> = w.net.lines[k].v.iter().map(|v| v.crust_in > 0).collect();
+        if !flag.iter().any(|&f| f) {
+            continue;
+        }
+        for (j, hit) in runs(w, k, &flag) {
+            if hit {
+                w.net.lines[j].kind = LineKind::Collision;
+                w.log.collisions += 1;
+            }
+        }
+    }
+    flow(w);
+    let lines = w.net.lines.len();
+    welds(w);
+    vanish(w);
+    let changed = w.net.lines.len() != lines;
+    prune(w);
+    w.net.join();
+    w.relabel();
+    let _ = changed;
+}
+
+/// The trench between the column's plate and `q` nearest `x` takes the
+/// crust: past what floats, its slab breaks off.
+fn hinge_takes(w: &mut Rigid, frame: u32, q: u8, x: V3, km2: i64) {
+    let p = w.carried.frames[frame as usize].plate;
+    let mut best: Option<(i64, usize, usize)> = None;
+    for (k, l) in w.net.lines.iter().enumerate() {
+        if !matches!(l.kind, LineKind::Trench | LineKind::Collision) || !l.has(p) || !l.has(q) {
+            continue;
+        }
+        for (i, v) in l.v.iter().enumerate() {
+            let d = arc_km(v.p, x);
+            if d < 300 && best.is_none_or(|(b, _, _)| d < b) {
+                best = Some((d, k, i));
+            }
+        }
+    }
+    if let Some((_, k, i)) = best {
+        let v = &mut w.net.lines[k].v[i];
+        v.crust_in += (km2 / SEG_MAX_KM) as i32;
+        if i64::from(v.crust_in) > CRUST_FLOATS && v.slab_km > 0 {
+            v.slab_km = 0;
+            w.log.slabs_broken += 1;
+        }
+    }
+}
+
+/// The continental column of plate `q` nearest `x`, within `reach` km.
+fn nearest_col(w: &Rigid, q: u8, x: V3, reach: i64) -> Option<usize> {
+    let sphere = w.sphere;
+    let mut best: Option<(i64, usize)> = None;
+    for &f in &w.carried.of_plate[q as usize] {
+        let fr = &w.carried.frames[f as usize];
+        let y = apply(&fr.back, x);
+        let c = sphere.cell_of(y);
+        for &n in &w.rings[c] {
+            if let Some(&i) = w.carried.slot.get(&slot_key(f, n)) {
+                let col = &w.carried.cols[i as usize];
+                if !col.alive || col.rock.class == OCEAN {
+                    continue;
+                }
+                let d = km_between(sphere.centre[n as usize], y);
+                if d <= reach && best.is_none_or(|(b, _)| d < b) {
+                    best = Some((d, i as usize));
+                }
+            }
+        }
+    }
+    best.map(|(_, i)| i)
+}
+
+/// A pile thicker than [`FLOWS`] spreads a quarter of its excess to the
+/// crust around it in its frame.
+fn flow(w: &mut Rigid) {
+    let sphere = w.sphere;
+    let thick: Vec<usize> = (0..w.carried.cols.len())
+        .filter(|&i| {
+            w.carried.cols[i].alive
+                && w.carried.cols[i].rock.class != OCEAN
+                && w.carried.cols[i].rock.thick > FLOWS
+        })
+        .collect();
+    for i in thick {
+        let (f, at) = (w.carried.cols[i].frame, w.carried.cols[i].at);
+        let around: Vec<usize> = sphere.links[at as usize]
+            .iter()
+            .filter_map(|&(n, _)| w.carried.slot.get(&slot_key(f, n)).map(|&j| j as usize))
+            .filter(|&j| w.carried.cols[j].alive && w.carried.cols[j].rock.class != OCEAN)
+            .collect();
+        if around.is_empty() {
+            continue;
+        }
+        let excess = w.carried.cols[i].rock.thick - FLOWS;
+        let give = excess / 4;
+        let each = give / around.len() as u16;
+        if each == 0 {
+            continue;
+        }
+        w.carried.cols[i].rock.thick -= each * around.len() as u16;
+        for j in around {
+            let r = &mut w.carried.cols[j].rock;
+            r.thick = r.thick.saturating_add(each);
+        }
+    }
+}
+
+/// Weld two plates into one: `gone`'s lines and frames go to `keep`,
+/// the lines between them become a suture inside `keep`.
+pub(crate) fn weld(w: &mut Rigid, keep: u8, gone: u8) {
+    for f in &mut w.carried.frames {
+        if f.plate == gone {
+            f.plate = keep;
+        }
+    }
+    w.net.rename(gone, keep);
+    w.net.prune();
+    let pl = &mut w.plates[gone as usize];
+    pl.alive = false;
+    pl.died = w.t;
+    pl.km2 = 0;
+}
+
+/// Two plates whose only meeting is a collision that has stopped weld.
+fn welds(w: &mut Rigid) {
+    let mut pairs: Vec<(u8, u8)> = Vec::new();
+    for l in &w.net.lines {
+        if l.kind == LineKind::Collision {
+            let pair = (l.left.min(l.right), l.left.max(l.right));
+            if !pairs.contains(&pair) {
+                pairs.push(pair);
+            }
+        }
+    }
+    for (a, b) in pairs {
+        let between: Vec<&Line> = w
+            .net
+            .lines
+            .iter()
+            .filter(|l| l.has(a) && l.has(b))
+            .collect();
+        let all_stopped = between.iter().all(|l| {
+            l.kind == LineKind::Collision
+                && l.v.iter().all(|v| v.slab_km == 0)
+                && (0..l.v.len()).all(|i| closing(w, l, i).abs() < 1_000)
+        });
+        if all_stopped {
+            let (keep, gone) = if w.plates[a as usize].km2 >= w.plates[b as usize].km2 {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            weld(w, keep, gone);
+            w.log.welds += 1;
+        }
+    }
+}
+
+/// A plate whose face has no area left has sunk whole: the plate it sank
+/// under takes its place.
+fn vanish(w: &mut Rigid) {
+    let mut km2 = [0_i64; MAXP];
+    for c in 0..CELLS {
+        if w.plate[c] != NONE {
+            km2[w.plate[c] as usize] += i64::from(w.sphere.area_km2[c]);
+        }
+    }
+    for p in 0..MAXP {
+        if !w.plates[p].alive || km2[p] > 0 {
+            continue;
+        }
+        let p = p as u8;
+        // The neighbour it sinks under, else the one it shares most line with.
+        let mut by: [i64; MAXP] = [0; MAXP];
+        for l in &w.net.lines {
+            if !l.has(p) {
+                continue;
+            }
+            let other = if l.left == p { l.right } else { l.left };
+            let weight = if matches!(l.kind, LineKind::Trench) && l.sinking() == p {
+                10
+            } else {
+                1
+            };
+            by[other as usize] += l.km() * weight;
+        }
+        if let Some(q) = (0..MAXP).filter(|&q| by[q] > 0).max_by_key(|&q| (by[q], q)) {
+            weld(w, q as u8, p);
+            w.log.plates_swallowed += 1;
+        }
+    }
+}
+
+/// Forget what no plate shows any more.
+fn prune(w: &mut Rigid) {
+    let sphere = w.sphere;
+    for k in 0..w.carried.tris.len() {
+        let t = w.carried.tris[k];
+        if !t.alive {
+            continue;
+        }
+        let f = &w.carried.frames[t.frame as usize];
+        let seen = t.p.iter().any(|&y| {
+            let x = normalize(apply(&f.rot, y));
+            w.plate[sphere.cell_of(x)] == f.plate
+        });
+        let tri = &mut w.carried.tris[k];
+        tri.unseen = if seen { 0 } else { tri.unseen + 1 };
+        if tri.unseen >= 3 {
+            tri.alive = false;
+        }
+    }
+    w.carried.tris.retain(|t| t.alive);
+    if w.carried.cols.iter().filter(|c| !c.alive).count() * 4 > w.carried.cols.len() {
+        w.carried.cols.retain(|c| c.alive);
+        w.carried.slot.clear();
+        for (i, c) in w.carried.cols.iter().enumerate() {
+            w.carried.slot.insert(slot_key(c.frame, c.at), i as u32);
+        }
+    }
+}

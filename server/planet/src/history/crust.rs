@@ -508,9 +508,8 @@ pub(super) fn compact(world: &mut World) {
     made_km2.push(*made);
 }
 
-#[cfg(test)]
 impl Rock {
-    /// A plain crust of a class and a thickness, for the tests.
+    /// A plain crust of a class and a thickness.
     pub(super) fn plain(class: u8, thick: u16) -> Rock {
         Rock {
             class,

@@ -134,6 +134,13 @@ pub(super) type M3 = [[i64; 3]; 3];
 pub(super) const IDENTITY: M3 = [[ONE, 0, 0], [0, ONE, 0], [0, 0, ONE]];
 
 pub(super) fn apply(m: &M3, v: V3) -> V3 {
+    // The same products in 64 bits when they fit.
+    if v.iter().all(|x| x.unsigned_abs() <= 2_000_000)
+        && m.iter().flatten().all(|x| x.unsigned_abs() <= 2_000_000)
+    {
+        let r = |row: &[i64; 3]| (row[0] * v[0] + row[1] * v[1] + row[2] * v[2]) / ONE;
+        return [r(&m[0]), r(&m[1]), r(&m[2])];
+    }
     let r = |row: &[i64; 3]| {
         ((0..3)
             .map(|k| i128::from(row[k]) * i128::from(v[k]))
