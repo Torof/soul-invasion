@@ -12399,18 +12399,8 @@ fn decide_with_arms(
         body.arms_g(&rules.movement),
         body.capacity_g(&rules.movement),
     );
-    // Sitting to rest (D61): it stays sat until its rest is over, unless
-    // thirst, hunger or the night call.
-    if let Some(until) = mind.resting {
-        let c = body.condition();
-        let pressing = c.asleep
-            || world.is_night(rules)
-            || c.thirst.points() >= THIRSTY
-            || c.hunger.points() >= HUNGRY;
-        if world.tick().0 < until && !pressing {
-            return None;
-        }
-        mind.resting = None;
+    if still_resting(world, rules, body, mind) {
+        return None;
     }
     let decision = decide(world, rules, land, id, mind, seed);
     if decision
@@ -12420,6 +12410,22 @@ fn decide_with_arms(
         mind.full_armful = None;
     }
     rest_or_walk(world, rules, (id, body), mind, decision, land.news)
+}
+
+/// Sat to rest (D61), the body stays sat until its rest is over, or
+/// until it falls asleep or the night falls. Hunger and thirst do not
+/// cut it short: the rest was chosen because it brings the body sooner
+/// to where it goes, food and water included; cut short, the same
+/// weighing would sit it down again at once, every think.
+fn still_resting(world: &World, rules: &Content, body: &Body, mind: &mut Mind) -> bool {
+    let Some(until) = mind.resting else {
+        return false;
+    };
+    if world.tick().0 < until && !body.condition().asleep && !world.is_night(rules) {
+        return true;
+    }
+    mind.resting = None;
+    false
 }
 
 /// A walk weighed against a rest (D61): walking now, or walking on, the

@@ -360,7 +360,7 @@ fn a_tired_body_rests_when_it_arrives_sooner_so_and_never_by_a_threshold() {
 }
 
 #[test]
-fn sat_to_rest_it_stays_until_its_rest_is_over_or_thirst_calls() {
+fn sat_to_rest_it_stays_until_its_rest_is_over_hungry_and_thirsty_too() {
     let rules = rules(30, Worth::placeholders());
     let map = Map::filled(1000, 1000, Terrain::Grass).with_camp(5, 5);
     let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
@@ -383,4 +383,13 @@ fn sat_to_rest_it_stays_until_its_rest_is_over_or_thirst_calls() {
     let until = mind.resting.expect("resting");
     assert!(until > world.tick().0 && mind.wake_at == Some(until));
     assert!(matches!(news[..], [News::Rested { tired: 85, .. }]));
+    // Hungry and thirsty, it stays sat: cut short, it would sit again
+    // at once, every think.
+    world.bodies[0].condition.hunger = Gauge::at(super::HUNGRY);
+    world.bodies[0].condition.thirst = Gauge::at(super::THIRSTY);
+    let body = world.bodies[0].clone();
+    assert!(super::still_resting(&world, &rules, &body, &mut mind));
+    world.tick = crate::Tick(until);
+    assert!(!super::still_resting(&world, &rules, &body, &mut mind));
+    assert_eq!(mind.resting, None);
 }
