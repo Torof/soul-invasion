@@ -282,15 +282,39 @@ pub(crate) fn advance(w: &mut Rigid) {
         let old: Vec<V3> = l.v.iter().map(|x| x.p).collect();
         let mut new = Vec::with_capacity(old.len());
         let mut us = Vec::with_capacity(old.len());
+        // Within a tick's reach of a node, a line bends from its own motion
+        // to its node's, so that the lines that meet there move as one
+        // junction and do not sweep over each other.
+        let mut from_a = vec![0_i64; old.len()];
+        for i in 1..old.len() {
+            from_a[i] = from_a[i - 1] + arc_km(old[i - 1], old[i]);
+        }
+        let total = from_a[old.len() - 1];
         for (i, &x) in old.iter().enumerate() {
             let (v, u) = rule(w, l, i, x);
             us.push(u);
+            let wa = (TICK_KM - from_a[i]).max(0);
+            let wb = (TICK_KM - (total - from_a[i])).max(0);
+            let (wa, wb) = if wa + wb > TICK_KM {
+                (wa * TICK_KM / (wa + wb), wb * TICK_KM / (wa + wb))
+            } else {
+                (wa, wb)
+            };
+            let blend = |p: V3, q: V3, r: V3| -> V3 {
+                std::array::from_fn(|d| {
+                    (p[d] * (TICK_KM - wa - wb) + q[d] * wa + r[d] * wb) / TICK_KM
+                })
+            };
             new.push(if i == 0 {
                 moved(x, node_v[l.a as usize], step_my)
             } else if i + 1 == old.len() {
                 moved(x, node_v[l.b as usize], step_my)
             } else {
-                moved(x, v, step_my)
+                moved(
+                    x,
+                    blend(v, node_v[l.a as usize], node_v[l.b as usize]),
+                    step_my,
+                )
             });
         }
         olds.push(old);
