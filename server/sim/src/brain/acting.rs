@@ -425,7 +425,10 @@ fn elsewhere(
     let home = place_of(mind.ways.home, sides.0);
     let walk = mind.walk(rules);
     let floor = -i64::from(worse);
-    let merged = season_view(&mind.lived, None);
+    // Its notes as it knows the land now, as every choice of a home
+    // (amended 30 November 2026).
+    let known = mind.known(rules);
+    let merged = season_view(&known, None);
     let (_, gain, centre) = merged
         .iter()
         .filter(|l| l.lived() >= 1000)
@@ -436,7 +439,7 @@ fn elsewhere(
             if key == home || feared.contains(&key) {
                 return None;
             }
-            let (old, new) = season_grades(&mind.lived, (l.place, l.grove), home, sides, walk)?;
+            let (old, new) = season_grades(&known, (l.place, l.grove), home, sides, walk)?;
             let gain = new - old;
             (gain >= floor).then(|| {
                 let net = gain - move_cost(world, rules, mind, (mind.ways.home, there));
@@ -1070,7 +1073,8 @@ mod tests {
         let home = here(&rules, &brains, id);
         let (old, clean) = ((home.0 + 1, home.1), (home.0, home.1 + 1));
         // Two places lived three days each, walking dear enough that each
-        // counts only its own food: the old camp gives more.
+        // counts only its own food, both under a day's need: the old camp
+        // gives more.
         let lived = |place: PlaceKey, food: u64| Lived {
             place,
             days: 3000,
@@ -1081,7 +1085,7 @@ mod tests {
             let mind = brains.minds.get_mut(&id).unwrap();
             mind.will = 90;
             mind.walk_kilotile = 100_000;
-            mind.lived = vec![lived(old, 2000), lived(clean, 1800)];
+            mind.lived = vec![lived(old, 900), lived(clean, 800)];
         }
         let side = place_side(&rules);
         let best = |brains: &Brains| {

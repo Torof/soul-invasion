@@ -83,6 +83,7 @@
 //! section `trials` holds every number ([`crate::content::Trials`]);
 //! absent, nobody tries anything.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -1093,14 +1094,19 @@ struct Bare {
 }
 
 impl Bare {
+    /// Nothing known bare around `home`, with `comings` crops come on.
+    fn fresh(home: Pos, comings: u32) -> Self {
+        Bare {
+            home,
+            comings,
+            tiles: [0; 8],
+        }
+    }
+
     /// Forgotten when the camp is another, or a crop came on since.
     fn fade(&mut self, home: Pos, comings: u32) {
         if self.home != home || self.comings != comings {
-            *self = Bare {
-                home,
-                comings,
-                tiles: [0; 8],
-            };
+            *self = Bare::fresh(home, comings);
         }
     }
 
@@ -1386,6 +1392,13 @@ struct Yesterday {
     near: bool,
 }
 
+/// The food a place counts for at most, in per mille of a day of need
+/// (D53, amended 30 November 2026; the project lead: "la nourriture
+/// compte jusqu'au besoin, pas au-delà"): a day's need. A place that feeds
+/// the body fully scores as a richer one on food; water, company and
+/// family decide between them.
+const FOOD_CAP_PERMILLE: u64 = 1000;
+
 /// What walking costs a body, as it felt it at its last nightfall (D53,
 /// amended 24 November 2026): its energy, and its time, "an hour walking
 /// is an hour not gathering".
@@ -1405,9 +1418,9 @@ struct Walk {
     /// `moving.water_trips` off, or no day lived yet).
     water_trips: Option<u64>,
     /// The most food a day of a place counts for, in per mille of a day
-    /// of need (amended 30 November 2026): what its body can make use of,
-    /// a day's need and the food it gathers before it rests
-    /// ([`Ways::stock_kj`]). `None`: no need felt yet, no ceiling.
+    /// of need (amended 30 November 2026): a day's need, nothing more
+    /// ([`FOOD_CAP_PERMILLE`]). `None`: no ceiling (the tests of the
+    /// grade's other parts).
     food_cap: Option<u64>,
 }
 
@@ -2518,10 +2531,6 @@ pub struct Mind {
     /// of need, as it felt it at its last nightfall: its notebook counts
     /// the walk to what a place gives with it.
     walk_kilotile: u64,
-    /// Its need of a day, in kilojoules, as it felt it at its last
-    /// nightfall (amended 30 November 2026): what the food of a place
-    /// counts up to ([`Walk::food_cap`]). 0 before its first.
-    need_kj: u64,
     /// How many tiles it walks through a day's light at its pace on the
     /// ground it lay on, as it felt it at its last nightfall: the time a
     /// walk takes (D53, amended 24 November 2026).
@@ -2603,6 +2612,15 @@ pub struct Mind {
     walks_day: u64,
     /// The land it found bare around its camp (amended 25 November 2026).
     bare: Bare,
+    /// The land it found bare around the camp it left last (amended 30
+    /// November 2026): what it knows of it while no crop came on, so the
+    /// old home of a move is judged as it was chosen ([`Mind::known`]).
+    bare_left: Option<Bare>,
+    /// What it weighed beside the place when it joined a move (amended 30
+    /// November 2026): the company and the family of its balance
+    /// ([`weigh_move`]), added to the new home's grade when its trial is
+    /// judged.
+    joined_ties: i64,
     /// Its last leg looking for food, until it looks again.
     leg: Option<Leg>,
     /// What it chose away from its camp today, and the day (amended 25
@@ -2796,7 +2814,6 @@ impl Mind {
             calling: None,
             kept_call: None,
             walk_kilotile: 0,
-            need_kj: 0,
             day_tiles: 0,
             tile_umin: REFERENCE_TILE_UMIN,
             forgotten: (0, 0),
@@ -2831,11 +2848,9 @@ impl Mind {
             hearth_barred: None,
             walks: 0,
             walks_day: 0,
-            bare: Bare {
-                home,
-                comings: 0,
-                tiles: [0; 8],
-            },
+            bare: Bare::fresh(home, 0),
+            bare_left: None,
+            joined_ties: 0,
             leg: None,
             out: None,
             trip_from: None,
@@ -3116,6 +3131,56 @@ impl Mind {
         (rules.needs.moving.water_trips && days > 0).then(|| drinks * 1000 / days)
     }
 
+    /// Its notes as it knows the land now (D53, amended 25 November 2026;
+    /// one reading for choosing and judging a home, amended 30 November
+    /// 2026): the food of a place or grove lying in the land it found bare
+    /// around its camp, or around the camp it left last, counts nothing,
+    /// what it noted there being no longer there to gather.
+    fn known(&self, rules: &Content) -> Cow<'_, [Lived]> {
+        let bares: Vec<&Bare> = std::iter::once(&self.bare)
+            .chain(self.bare_left.as_ref())
+            .filter(|b| b.any())
+            .collect();
+        if bares.is_empty() {
+            return Cow::Borrowed(&self.lived);
+        }
+        let sides = (place_side(rules), grove_side(rules));
+        Cow::Owned(
+            self.lived
+                .iter()
+                .map(|l| {
+                    let at = place_centre(l.place, if l.grove { sides.1 } else { sides.0 });
+                    let mut l = *l;
+                    if bares.iter().any(|b| b.holds(at)) {
+                        l.gains[Sense::Food as usize] = 0;
+                    }
+                    l
+                })
+                .collect(),
+        )
+    }
+
+    /// What it knows bare, at the camp `home` with `comings` crops come
+    /// on (amended 30 November 2026): the land of the camp it leaves is
+    /// kept as the camp left last, and given back if it comes home there;
+    /// both forgotten once a crop came on.
+    fn fade_bare(&mut self, home: Pos, comings: u32) {
+        if self.bare_left.is_some_and(|b| b.comings != comings) {
+            self.bare_left = None;
+        }
+        if self.bare.home != home && self.bare.comings == comings {
+            let left = self.bare_left.take();
+            if self.bare.any() {
+                self.bare_left = Some(self.bare);
+            }
+            if let Some(back) = left.filter(|b| b.home == home) {
+                self.bare = back;
+                return;
+            }
+        }
+        self.bare.fade(home, comings);
+    }
+
     fn walk(&self, rules: &Content) -> Walk {
         let (sum, days) = self.gathered;
         Walk {
@@ -3127,8 +3192,7 @@ impl Mind {
                 u64::from(rules.needs.trials.idle_day_permille)
             },
             water_trips: self.water_trips(rules),
-            food_cap: (self.need_kj > 0)
-                .then(|| 1000 + self.ways.stock_kj.saturating_mul(1000) / self.need_kj),
+            food_cap: Some(FOOD_CAP_PERMILLE),
         }
     }
 
@@ -3293,9 +3357,12 @@ fn judge(
 /// after its season, the grade ([`fare`]) of the new home by the body's
 /// own nights and days there, against the old home's by its notes of the
 /// same seasons ([`season_grades`]: winter here against winter there), the
-/// same grade that chose it, kept above the margin: the two grades.
-/// `None`, given up: never slept at the new home, or it is the old one's
-/// place. No notes left of the old one, it counts nothing.
+/// same grade that chose it, kept above the margin: the two grades
+/// (amended 30 November 2026: both read as the body knows the land,
+/// [`Mind::known`]; a joiner's new home with the company and family it
+/// weighed when it joined, [`Mind::joined_ties`]). `None`, given up: never
+/// slept at the new home, or it is the old one's place. No notes left of
+/// the old one, it counts nothing.
 fn home_grades(rules: &Content, mind: &Mind, trial: &Trial) -> Option<(i64, i64)> {
     let sides = (place_side(rules), grove_side(rules));
     let (new, old) = (
@@ -3311,7 +3378,24 @@ fn home_grades(rules: &Content, mind: &Mind, trial: &Trial) -> Option<(i64, i64)
     if slept < 1000 || new == old {
         return None;
     }
-    season_grades(&mind.lived, (new, false), old, sides, mind.walk(rules))
+    // The same notes that chose the move, the land known bare counting
+    // nothing (amended 30 November 2026: before, the choice read them
+    // and the judge the full notes, so the gain foreseen was more than
+    // the one found); a joiner's ties beside the place, as it weighed
+    // them when it joined ([`Mind::joined_ties`]).
+    let (old_grade, new_grade) = season_grades(
+        &mind.known(rules),
+        (new, false),
+        old,
+        sides,
+        mind.walk(rules),
+    )?;
+    let ties = if trial.caller.is_some() {
+        mind.joined_ties
+    } else {
+        0
+    };
+    Some((old_grade, new_grade + ties))
 }
 
 /// The notes of `season`, or every season's summed place by place when
@@ -5657,7 +5741,7 @@ impl Brains {
                 self.news.push(news);
             } else if !lapsed && mind.trial.is_none() && mind.calling.is_none() {
                 // What it knows bare holds while no crop came on.
-                mind.bare.fade(mind.ways.home, self.food.comings);
+                mind.fade_bare(mind.ways.home, self.food.comings);
                 let grown = world.age_milli(body) >= 16_000;
                 let news = change_or_move(
                     world,
@@ -7338,7 +7422,20 @@ impl Brains {
                 at: now,
             });
         }
-        self.start_move(world, rules, today64, &said, (&moves_to, &followed));
+        // What each who joined weighed beside the place, its company and
+        // its family: its trial is judged with them (amended 30 November
+        // 2026).
+        let ties: BTreeMap<BodyId, i64> = call
+            .iter()
+            .flat_map(|c| c.3.iter())
+            .chain(retold.iter().flat_map(|n| match n {
+                News::MoveCalled { weighed, .. } => weighed.as_slice(),
+                _ => &[],
+            }))
+            .filter(|w| w.joined)
+            .map(|w| (w.body, w.balance - w.worth))
+            .collect();
+        self.start_move(world, rules, today64, &said, (&moves_to, &followed), &ties);
         self.news.extend(retold);
         if let Some((caller, to, gain, weighed)) = call {
             self.news.push(News::MoveCalled {
@@ -7408,8 +7505,9 @@ impl Brains {
     /// the caller's home trial, drawn at nightfall, begins; each who went
     /// on another's word (`followed`: the caller, or the spouse who told a
     /// call it kept) opens its own home trial toward the same home, judged
-    /// alone like any, so each can come back; one under a trial (a spouse)
-    /// ends it unjudged first. A child under the content's
+    /// alone like any, so each can come back, with the company and family
+    /// it weighed (`ties`, amended 30 November 2026); one under a trial
+    /// (a spouse) ends it unjudged first. A child under the content's
     /// `follows_mother_years` walks with its mother and takes her home.
     /// Each farther than a day's walk holds the goal.
     fn start_move(
@@ -7419,6 +7517,7 @@ impl Brains {
         today: u64,
         said: &Said,
         (moves_to, followed): (&BTreeMap<BodyId, Pos>, &BTreeMap<BodyId, BodyId>),
+        ties: &BTreeMap<BodyId, i64>,
     ) {
         let trials = &rules.needs.trials;
         let per_year = world.calendar().days_per_cycle();
@@ -7459,6 +7558,7 @@ impl Brains {
                     caller: Some(by),
                     problem: None,
                 });
+                mind.joined_ties = ties.get(&id).copied().unwrap_or(0);
                 mind.changed_day = Some(today);
                 self.news.push(News::Trying {
                     body: id,
@@ -9895,7 +9995,6 @@ fn night_of(
     losses[Sense::Food as usize] = u64::from(c.hunger.points()) * 10;
     losses[Sense::Water as usize] = u64::from(c.thirst.points()) * 10;
     mind.walk_kilotile = walk_permille(rules, body, 1000);
-    mind.need_kj = need_kj_per_day(rules, body);
     let ground = world
         .map()
         .get(body.pos())
@@ -11762,7 +11861,7 @@ fn explore(
     let camp = mind.ways.home;
     let for_food = matches!(need, Why::Hunger | Why::Explore);
     if for_food {
-        mind.bare.fade(camp, comings);
+        mind.fade_bare(camp, comings);
         if let Some(leg) = mind.leg.take()
             && matches!(mind.doing, Doing::Exploring(Why::Hunger | Why::Explore))
             && within(here, leg.to, reach)
@@ -12313,8 +12412,8 @@ fn grove_side(rules: &Content) -> i32 {
 /// [`Sense`] got by day ([`Sense::reach`]), each note that gave it, a day's
 /// worth of it there less what walking from `l` there and back costs
 /// (`walk`, its body's cost of a thousand tiles), the positive ones only:
-/// food from all the groves, the best first, up to what the body can
-/// make use of ([`Walk::food_cap`], amended 30 November 2026), water
+/// food from all the groves, the best first, up to a day's need
+/// ([`Walk::food_cap`], amended 30 November 2026), water
 /// from the best drinking place, capped at a day; the walk to water counted as
 /// many times a day as the body really drinks at a bank (amended 29
 /// November 2026: before, once). Then the senses felt at night
@@ -12370,11 +12469,9 @@ fn fare_parts(
             .collect();
         got.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         // Food adds up from every grove, no longer capped at a day, so
-        // that abundance shows (amended 24 November 2026), up to what the
-        // body can make use of (amended 30 November 2026: a day's need
-        // and what it gathers before it rests; beyond, a surplus it can
-        // neither carry nor eat counts nothing); water is drunk at one
-        // place, a day's worth at most.
+        // that abundance shows (amended 24 November 2026), up to a day's
+        // need (amended 30 November 2026: beyond, a surplus counts
+        // nothing); water is drunk at one place, a day's worth at most.
         let day = match reach {
             Reach::All => {
                 let food = got.iter().map(|g| g.0).sum::<u64>();
@@ -12729,7 +12826,7 @@ fn own_gain(rules: &Content, mind: &Mind, to: Pos) -> Option<i64> {
             .sum::<u64>()
             >= 1000
     })
-    .find_map(|at| season_grades(&mind.lived, at, home, sides, walk))
+    .find_map(|at| season_grades(&mind.known(rules), at, home, sides, walk))
     .map(|(old, new)| new - old)
 }
 
@@ -12794,7 +12891,7 @@ fn home_fare(rules: &Content, mind: &Mind) -> Option<i64> {
         return None;
     }
     grade_at(
-        &mind.lived,
+        &mind.known(rules),
         (home, false),
         (home, mind.season),
         sides,
@@ -12836,28 +12933,9 @@ fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Op
     // Days and nights lived, in thousandths as the notes count them.
     let days = u64::from(rules.needs.trials.home_nights(mind.will)).saturating_mul(1000);
     let walk = mind.walk(rules);
-    // The land it found bare now around its camp gives nothing (amended
-    // 25 November 2026): what it noted there in the season is not there
-    // to gather, so a camp whose surroundings are known bare weighs less,
-    // and so does a place among them.
-    let bare_now: Vec<Lived>;
-    let notes: &[Lived] = if mind.bare.any() && mind.bare.home == mind.ways.home {
-        bare_now = mind
-            .lived
-            .iter()
-            .map(|l| {
-                let side = if l.grove { sides.1 } else { sides.0 };
-                let mut l = *l;
-                if mind.bare.holds(place_centre(l.place, side)) {
-                    l.gains[Sense::Food as usize] = 0;
-                }
-                l
-            })
-            .collect();
-        &bare_now
-    } else {
-        &mind.lived
-    };
+    // Its notes as it knows the land now ([`Mind::known`]).
+    let known = mind.known(rules);
+    let notes: &[Lived] = &known;
     let merged = season_view(notes, None);
     let ranked = merged
         .iter()
@@ -18988,6 +19066,9 @@ mod tests {
             assert!(w.joined, "{w:?}");
             assert_eq!(w.balance, w.worth + spouse, "its spouse goes: it pulls");
             assert_eq!(brains.minds[&BodyId(b)].ways.home, to);
+            // Its trial will be judged with what it weighed beside the
+            // place (amended 30 November 2026).
+            assert_eq!(brains.minds[&BodyId(b)].joined_ties, spouse);
         }
     }
 
@@ -21294,10 +21375,11 @@ mod tests {
             .copied()
             .unwrap();
         let grade = fare(&home, &mind.lived, sides, Some(&home), mind.walk(&rules));
-        // The groves around, no longer capped at a day, the water at home,
-        // less the company of its nights; the cold does not count
-        // (amended 24 November 2026).
-        assert!((1950..=2000).contains(&grade), "{grade}");
+        // The groves around, adding up to a day's need (amended 30
+        // November 2026: no further), the water at home, less the company
+        // of its nights; the cold does not count (amended 24 November
+        // 2026).
+        assert_eq!(grade, 1800);
         assert_eq!(home_fare(&rules, &mind), Some(grade));
     }
 
@@ -21347,7 +21429,7 @@ mod tests {
     }
 
     #[test]
-    fn food_beyond_what_the_body_can_use_adds_nothing_and_company_decides() {
+    fn food_beyond_a_days_need_adds_nothing_and_company_decides() {
         // Two places far apart (each counts only its own food): one gives
         // three and a half days of need of food a day and lonely nights,
         // the other two days and nights in company; water alike.
@@ -21373,22 +21455,107 @@ mod tests {
         let grade = |l: &Lived, cap| fare(l, &notes, (16, 64), None, walk(cap));
         // No ceiling: the surplus outweighs the company.
         assert_eq!((grade(&rich, None), grade(&together, None)), (3500, 3000));
-        // Up to its need and the food it gathers before it rests (a day
-        // and a half here): the surplus counts nothing, company decides
-        // (amended 30 November 2026).
-        assert_eq!(
-            (grade(&rich, Some(1500)), grade(&together, Some(1500))),
-            (1500, 2500)
-        );
-        // Under the ceiling, scarcity counts whole.
-        let poor = place((0, 0), 1200, [0; SENSES]);
-        assert_eq!(fare(&poor, &[poor], (16, 64), None, walk(Some(1500))), 2200);
-        // Its ceiling: a day's need and its stock, by its own body.
+        // Up to a day's need (amended 30 November 2026): both feed it
+        // fully, the surplus counts nothing, company decides.
+        let cap = Some(FOOD_CAP_PERMILLE);
+        assert_eq!((grade(&rich, cap), grade(&together, cap)), (1000, 2000));
+        // Under the need, scarcity counts whole.
+        let poor = place((0, 0), 600, [0; SENSES]);
+        assert_eq!(fare(&poor, &[poor], (16, 64), None, walk(cap)), 1600);
+        // Every body's grade has the ceiling.
+        let mind = Mind::new(Pos::new(5, 5));
+        assert_eq!(mind.walk(&rules()).food_cap, Some(1000));
+    }
+
+    /// A home trial toward `to` begun from `mind`'s home, joined after
+    /// `caller` if given.
+    fn home_trial(mind: &mut Mind, to: Pos, caller: Option<BodyId>) -> Trial {
+        let trial = Trial {
+            way: Way::Home,
+            before: mind.ways,
+            started_day: 0,
+            before_days: Lately::default(),
+            heard: HeardDays::default(),
+            caller,
+            problem: None,
+        };
+        mind.ways.home = to;
+        mind.trial = Some(trial);
+        trial
+    }
+
+    #[test]
+    fn the_old_home_is_judged_with_the_land_known_bare_as_it_was_chosen() {
+        let mut rules = rules();
+        rules.needs.trials.home_nights_by_will = vec![(0, 1)];
+        let world = field(256, 250, Pos::new(5, 5));
         let mut mind = Mind::new(Pos::new(5, 5));
-        assert_eq!(mind.walk(&rules()).food_cap, None, "no need felt yet");
-        mind.need_kj = 10_000;
-        mind.ways.stock_kj = 30_000;
-        assert_eq!(mind.walk(&rules()).food_cap, Some(4000));
+        mind.walk_kilotile = 1000;
+        // Home (0, 0) fed by its grove; (8, 8), slept at twice, feeds a
+        // little more with its water at hand.
+        let home_day = vec![picked((0, 0), 0, 800), drank((0, 0), 0, 1000)];
+        lived_at(&mut mind, (0, 0), 3, &night_with(COLD, 0, home_day), 1000);
+        let there = DayAct {
+            gains: [900, 1000, 0, 0],
+            ..drank((8, 8), 0, 0)
+        };
+        lived_at(
+            &mut mind,
+            (8, 8),
+            2,
+            &night_with(COLD, 0, vec![there]),
+            1000,
+        );
+        // The land around the camp seen bare: its grove gives nothing now.
+        mind.bare.tiles = [60; 8];
+        let chosen = lived_best(&world, &rules, &Store::new(), &mind).expect("a move");
+        assert_eq!(place_of(chosen.at, 16), (8, 8));
+        // It moves; what it knew bare around the camp it left goes with it.
+        let trial = home_trial(&mut mind, chosen.at, None);
+        mind.fade_bare(chosen.at, 0);
+        assert!(mind.bare_left.is_some() && !mind.bare.any());
+        // Judged on the same notes it chose by (amended 30 November 2026:
+        // before, the judge read the old grove whole and found less).
+        let (old, new) = home_grades(&rules, &mind, &trial).unwrap();
+        assert_eq!(new - old, chosen.gain);
+        let mut forgot = mind.clone();
+        forgot.bare_left = None;
+        let (old_whole, _) = home_grades(&rules, &forgot, &trial).unwrap();
+        assert!(old_whole > old, "{old_whole} > {old}");
+        // Back home, it knows its land bare again; a crop come on, it
+        // forgets both.
+        mind.fade_bare(Pos::new(5, 5), 0);
+        assert!(mind.bare.any() && mind.bare_left.is_none());
+        mind.fade_bare(chosen.at, 0);
+        mind.fade_bare(chosen.at, 1);
+        assert!(!mind.bare.any() && mind.bare_left.is_none());
+    }
+
+    #[test]
+    fn a_joiners_trial_is_judged_with_the_company_and_family_it_weighed() {
+        let rules = rules();
+        let mut mind = Mind::new(Pos::new(5, 5));
+        mind.walk_kilotile = 1000;
+        let home_day = vec![picked((0, 0), 0, 800), drank((0, 0), 0, 1000)];
+        lived_at(&mut mind, (0, 0), 3, &night_with(COLD, 0, home_day), 1000);
+        let to = place_centre((8, 8), 16);
+        mind.joined_ties = 250;
+        // A joiner: the ties it weighed are added to the new home.
+        let trial = home_trial(&mut mind, to, Some(BodyId(9)));
+        let day = vec![DayAct {
+            gains: [700, 1000, 0, 0],
+            ..drank((8, 8), 0, 0)
+        }];
+        lived_at(&mut mind, (8, 8), 3, &night_with(COLD, 0, day), 1000);
+        let (old, new) = home_grades(&rules, &mind, &trial).unwrap();
+        // A caller's own trial: no ties added.
+        let own = Trial {
+            caller: None,
+            ..trial
+        };
+        let (old_own, new_own) = home_grades(&rules, &mind, &own).unwrap();
+        assert_eq!((old, new), (old_own, new_own + 250));
+        assert!(new_own - old_own <= MARGIN_PERMILLE && new - old > MARGIN_PERMILLE);
     }
 
     #[test]
@@ -21450,7 +21617,7 @@ mod tests {
         // Little food in its home's grove; a rich grove some 200 tiles
         // off, gathered every day; no surprise lived anywhere (before 30
         // November 2026, never a candidate).
-        let day = vec![picked((0, 0), 20, 300), picked((2, 2), 400, 3000)];
+        let day = vec![picked((0, 0), 20, 300), picked((2, 2), 400, 950)];
         let grove = |mind: &Mind| {
             lived_best(&world, &rules, &Store::new(), mind).map(|c| place_of(c.at, 64))
         };
