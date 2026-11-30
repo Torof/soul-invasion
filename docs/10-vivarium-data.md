@@ -274,7 +274,9 @@ clock, the only field no seed decides.
 | `people[].trials[].untried_day` | A trial of the hands ended unjudged (25 November 2026): the day, its hands having found nothing new to try within reach; `null` otherwise | day |
 | `people[].trials[].will` | Its will when it started the trial; `null` for a mind not read then | 0 to 100 |
 | `people[].trials[].heard` | Whether the step was a kept way heard at the fire (D55) | boolean |
-| `people[].trials[].grades_permille` | A home trial judged (D50, amended 24 November 2026): the old home's grade and the new one's by the body's notes, `[old, new]`, kept when the new beats the old by a hundredth of a day; `null` otherwise | per mille of a day of need |
+| `people[].trials[].grades_permille` | A home trial judged (D50, amended 24 November 2026): the old home's grade and the new one's by the body's notes, `[old, new]`, the new one less what its company and family lacked it a day more than before (D50, amended 30 November 2026), kept when the new beats the old by a hundredth of a day; `null` otherwise | per mille of a day of need |
+| `people[].trials[].ties_permille` | A trial judged (D50, amended 30 November 2026): what its company and its family lacked it a night, by the weights a move is chosen with (the company too few others left it lacking, by its sociability, its spouse there counting `company.spouse_counts`; `family.spouse_permille` for its spouse lying apart, `family.child_permille` for each child under 16 lying apart), over its days before and over the trial's, `[before, during]`; `null` while not judged | per mille of a day of need |
+| `people[].trials[].turned_by_ties` | Its company and its family turned the verdict its days alone gave; `null` while not judged | boolean |
 | `people[].copied` | Ways it copied from camp-mates | count |
 | `people[].thin_hours` | Hours its fat reserve was under half | person-hours |
 | `people[].weak_hours` | Hours it was under a fifth | person-hours |
@@ -889,6 +891,11 @@ clock, the only field no seed decides.
 | `trials.held_at_once.mean_x100` | The trials held a mind a dawn, every mind counted | hundredths |
 | `trials.held_at_once.mean_of_holding_x100` | The same over the minds holding one at least | hundredths |
 | `trials.held_at_once.max` | The most trials one mind held at one dawn | count |
+| `trials.ties.judged` | Trials judged, every way (D50, amended 30 November 2026: the judge counts the company and the family lived) | count |
+| `trials.ties.lacked_more` | Of them, those whose nights lacked it more company and family than its days before | count |
+| `trials.ties.lacked_less` | Of them, those whose nights lacked it less | count |
+| `trials.ties.turned_given_back` | Given back, its food alone would have kept it | count |
+| `trials.ties.turned_kept` | Kept, its food alone would have given it back | count |
 
 ## Beside the data: the lab's series file
 

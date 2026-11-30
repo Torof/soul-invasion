@@ -743,6 +743,7 @@ fn judge(
         during: mind.lately(rules.needs.trials.trial_days),
         grades: None,
         problem: Some(kind),
+        turned: false,
     });
     mind.learn_will(rules, kept);
     if kept {
@@ -756,6 +757,11 @@ fn judge(
             heard_days: trial.heard.days,
             heard_nights: trial.heard.nights,
             grades: None,
+            ties: (
+                trial.before_days.ties_per_day,
+                mind.lately(rules.needs.trials.trial_days).ties_per_day,
+            ),
+            turned: false,
             at: now,
         },
         News::Problem {

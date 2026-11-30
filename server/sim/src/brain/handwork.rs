@@ -3262,6 +3262,8 @@ pub(super) fn judge_trial(
     if trial.way == Way::Hands {
         kept = keep_what_served(rules, mind, trial.problem.map(|a| a.kind));
         judged.kept = kept;
+        // Its verdict is the chain that served: its days do not judge it.
+        judged.turned = false;
         judged.after.hands = mind.ways.hands;
         mind.handwork.drop_aim();
     }

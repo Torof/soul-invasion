@@ -133,6 +133,8 @@ fn trial(t: &TrialLine) -> Value {
         "will": t.will,
         "heard": t.heard,
         "grades_permille": t.grades.map(|(old, new)| [old, new]),
+        "ties_permille": t.ties.map(|((before, during), _)| [before, during]),
+        "turned_by_ties": t.ties.map(|(_, turned)| turned),
     })
 }
 
@@ -562,11 +564,32 @@ impl Report {
     }
 
     /// The trials held at once (D50, amended 30 November 2026): the
-    /// minds looked at every dawn.
+    /// minds looked at every dawn; and the judged trials whose company
+    /// and family weighed in, from the trial lines.
     fn trials_json(&self) -> Value {
         let h = &self.trials_held;
         let per = |n: u64, of: u64| n * 100 / of.max(1);
+        let (mut judged, mut lacked_more, mut lacked_less) = (0u32, 0u32, 0u32);
+        let (mut turned_back, mut turned_kept) = (0u32, 0u32);
+        for line in self.people.values().flat_map(|p| &p.trials) {
+            let (Some((_, kept)), Some(((before, during), turned))) = (line.judged, line.ties)
+            else {
+                continue;
+            };
+            judged += 1;
+            lacked_more += u32::from(during > before);
+            lacked_less += u32::from(during < before);
+            turned_back += u32::from(turned && !kept);
+            turned_kept += u32::from(turned && kept);
+        }
         json!({
+            "ties": {
+                "judged": judged,
+                "lacked_more": lacked_more,
+                "lacked_less": lacked_less,
+                "turned_given_back": turned_back,
+                "turned_kept": turned_kept,
+            },
             "held_at_once": {
                 "dawns": h.dawns,
                 "holding": h.holding,

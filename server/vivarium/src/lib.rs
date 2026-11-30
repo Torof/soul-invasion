@@ -626,6 +626,10 @@ pub struct TrialLine {
     pub heard: bool,
     /// A home's trial judged: the old home's grade and the new one's.
     pub grades: Option<(i64, i64)>,
+    /// Judged: what its company and its family lacked it a night over its
+    /// days before and over the trial's, and whether they turned the
+    /// verdict its days alone gave (D50, amended 30 November 2026).
+    pub ties: Option<((u64, u64), bool)>,
 }
 
 /// What a trial or a copy did, for the counters per year (D50).
@@ -3569,6 +3573,7 @@ pub fn run_watched(
                         will,
                         heard,
                         grades: None,
+                        ties: None,
                     });
                     (
                         *body,
@@ -3583,6 +3588,8 @@ pub fn run_watched(
                     way,
                     kept,
                     grades,
+                    ties,
+                    turned,
                     ..
                 } => {
                     let person = people.entry(*body).or_default();
@@ -3596,6 +3603,7 @@ pub fn run_watched(
                             |t| {
                                 t.judged = Some((day, *kept));
                                 t.grades = *grades;
+                                t.ties = Some((*ties, *turned));
                                 (t.step.clone(), t.kind)
                             },
                         );
