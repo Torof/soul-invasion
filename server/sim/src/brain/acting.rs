@@ -235,7 +235,9 @@ pub(super) fn after_mark(
 /// What `mind`'s beliefs weigh on its going to `to` (D59, amended 27
 /// November 2026), in per mille of a day of need: each belief of a place
 /// its strength times its sign's factor, for leaving here when here is as
-/// it accuses, against going where it names. 0 without acting.
+/// it accuses, against going there when it remembers there as it accuses
+/// ([`there_weight`]; amended 30 November 2026: before, only when the
+/// belief named that very camp). 0 without acting.
 pub(super) fn move_weight(
     world: &World,
     rules: &Content,
@@ -243,11 +245,58 @@ pub(super) fn move_weight(
     mind: &Mind,
     to: Pos,
 ) -> i64 {
+    let (here, there) = weights(world, rules, memory, mind, to);
+    here - there
+}
+
+/// What `mind`'s beliefs of a place weigh against going to `to` (D59,
+/// amended 30 November 2026), in per mille of a day of need, a fear
+/// positive and a reward negative: each belief whose suspects `to` holds
+/// as the body remembers it. The camp it names is `to` itself; its other
+/// circumstances of a place (the camp's age, the crowd at its fire) are
+/// those of the body's own latest episode at `to`, lived there, never
+/// told (no telepathy: "j'y ai dormi, le camp y était vieux"); with none,
+/// it remembers nothing there to fear. Its circumstances not of a place
+/// (the season, what it ate) go with it: as it perceives them now. 0
+/// without acting.
+pub(super) fn there_weight(
+    world: &World,
+    rules: &Content,
+    memory: &Store,
+    mind: &Mind,
+    to: Pos,
+) -> i64 {
+    weights(world, rules, memory, mind, to).1
+}
+
+/// The clues of `mind`'s own latest episode at the camp `there`: what it
+/// remembers of the place (amended 30 November 2026). Empty with none.
+fn remembered_at(memory: &Store, mind: &Mind, there: PlaceKey) -> Vec<Clue> {
+    mind.learner
+        .queues
+        .iter()
+        .flat_map(|q| q.episodes.iter())
+        .filter(|(_, grave)| *grave == GRAVE_OWN)
+        .filter_map(|(access, _)| match memory.get(access.record) {
+            Some(Record::Episode { day, clues, .. }) if clues.contains(&Clue::Camp(there)) => {
+                Some((*day, access.record, clues))
+            }
+            _ => None,
+        })
+        .max_by_key(|&(day, record, _)| (day, record))
+        .map(|(.., clues)| clues.clone())
+        .unwrap_or_default()
+}
+
+/// What `mind`'s beliefs of a place weigh here and at `to`, each a fear
+/// positive: here as it perceives now, `to` as it remembers it
+/// ([`there_weight`]).
+fn weights(world: &World, rules: &Content, memory: &Store, mind: &Mind, to: Pos) -> (i64, i64) {
     let Some((learning, acting)) = acting(rules) else {
-        return 0;
+        return (0, 0);
     };
     if mind.learner.beliefs.is_empty() {
-        return 0;
+        return (0, 0);
     }
     let day = today(world);
     let day32 = u32::try_from(day).unwrap_or(u32::MAX);
@@ -255,7 +304,8 @@ pub(super) fn move_weight(
     let side = place_side(rules);
     let there = place_of(to, side);
     let mut now: Option<Vec<Clue>> = None;
-    let mut weight = 0_i64;
+    let mut remembered: Option<Vec<Clue>> = None;
+    let (mut here_sum, mut there_sum) = (0_i64, 0_i64);
     for held in &mind.learner.beliefs {
         let Some(Record::Belief { sign, suspects, .. }) = memory.get(held.access.record) else {
             continue;
@@ -268,16 +318,25 @@ pub(super) fn move_weight(
             Sign::Reward => acting.reward_tenths,
         };
         let w = i64::from(held.strength_on(learning, day32, cycle)) * i64::from(tenths) / 10;
-        let clues = now.get_or_insert_with(|| perceive(world, rules, learning, mind, day));
-        let here = i64::from(suspects.iter().all(|s| clues.contains(&s.clue)));
-        let named = i64::from(camps_of(suspects).any(|k| k == there));
-        let push = (here - named) * w;
-        weight += match sign {
-            Sign::Fear => push,
-            Sign::Reward => -push,
+        let w = match sign {
+            Sign::Fear => w,
+            Sign::Reward => -w,
         };
+        let clues = now.get_or_insert_with(|| perceive(world, rules, learning, mind, day));
+        if suspects.iter().all(|s| clues.contains(&s.clue)) {
+            here_sum += w;
+        }
+        let at = remembered.get_or_insert_with(|| remembered_at(memory, mind, there));
+        let holds = |s: &Suspect| match s.clue {
+            Clue::Camp(key) => key == there,
+            clue if acting.lever_of(s.kind) == Some(leave()) => at.contains(&clue),
+            clue => clues.contains(&clue),
+        };
+        if suspects.iter().all(holds) {
+            there_sum += w;
+        }
     }
-    weight
+    (here_sum, there_sum)
 }
 
 /// `id`, free at nightfall on `day`, acts on the belief it means to act
@@ -366,7 +425,10 @@ fn elsewhere(
     let home = place_of(mind.ways.home, sides.0);
     let walk = mind.walk(rules);
     let floor = -i64::from(worse);
-    let merged = season_view(&mind.lived, None);
+    // Its notes as it knows the land now, as every choice of a home
+    // (amended 30 November 2026).
+    let known = mind.known(rules);
+    let merged = season_view(&known, None);
     let (_, gain, centre) = merged
         .iter()
         .filter(|l| l.lived() >= 1000)
@@ -377,7 +439,7 @@ fn elsewhere(
             if key == home || feared.contains(&key) {
                 return None;
             }
-            let (old, new) = season_grades(&mind.lived, (l.place, l.grove), home, sides, walk)?;
+            let (old, new) = season_grades(&known, (l.place, l.grove), home, sides, walk)?;
             let gain = new - old;
             (gain >= floor).then(|| {
                 let net = gain - move_cost(world, rules, mind, (mind.ways.home, there));
@@ -926,6 +988,127 @@ mod tests {
         believe(&mut brains, id, (kind, Sign::Fear), &[Clue::Camp(home)], 60);
         learning_mut(&mut rules).acting = None;
         assert_eq!(weight(&world, &rules, &brains, id, other), 0);
+    }
+
+    /// `id` keeps an episode of `kind` that perceived `clues`, of
+    /// `grave`, on `day`.
+    fn episode(brains: &mut Brains, id: BodyId, (kind, grave, day): (u8, u8, u32), clues: &[Clue]) {
+        let (record, _) = brains.memory.intern(Record::Episode {
+            body: id,
+            day,
+            kind,
+            clues: clues.to_vec(),
+        });
+        let access = Access {
+            record,
+            by: id,
+            day,
+        };
+        let learner = &mut brains.minds.get_mut(&id).unwrap().learner;
+        if let Some(q) = learner.queues.iter_mut().find(|q| q.kind == kind) {
+            q.episodes.push((access, grave));
+        } else {
+            learner.queues.push(super::super::learning::Queue {
+                kind,
+                episodes: vec![(access, grave)],
+            });
+        }
+    }
+
+    #[test]
+    fn a_camp_remembered_as_its_belief_accuses_is_feared_and_never_one_unknown() {
+        let (rules, world, mut brains, ids) = valley(1);
+        let id = ids[0];
+        let kind = gut(&rules);
+        let home = here(&rules, &brains, id);
+        let (old, clean) = ((home.0 + 1, home.1), (home.0, home.1 + 1));
+        // "The gut is caught at an old camp", no camp named (before 30
+        // November 2026 it weighed on no destination at all).
+        believe(&mut brains, id, (kind, Sign::Fear), &[Clue::CampAge(2)], 60);
+        assert_eq!(weight(&world, &rules, &brains, id, old), 0);
+        // It fell ill itself at `old` when the camp there was old: it
+        // remembers it so, and going there is held back by the belief.
+        episode(
+            &mut brains,
+            id,
+            (kind, GRAVE_OWN, 0),
+            &[Clue::Camp(old), Clue::CampAge(2)],
+        );
+        assert_eq!(weight(&world, &rules, &brains, id, old), -300, "60 × 5");
+        let at = |to: PlaceKey| place_centre(to, place_side(&rules));
+        let mind = &brains.minds[&id];
+        assert_eq!(
+            there_weight(&world, &rules, &brains.memory, mind, at(old)),
+            300
+        );
+        // A place it remembers nothing of: nothing to fear there.
+        assert_eq!(weight(&world, &rules, &brains, id, clean), 0);
+        // Its latest episode there found the camp new: the old one no
+        // longer weighs.
+        episode(
+            &mut brains,
+            id,
+            (kind, GRAVE_OWN, 1),
+            &[Clue::Camp(old), Clue::CampAge(0)],
+        );
+        assert_eq!(weight(&world, &rules, &brains, id, old), 0);
+        // A sick kin seen there is not its own memory of the place.
+        let (rules, world, mut brains, ids) = valley(1);
+        let id = ids[0];
+        believe(&mut brains, id, (kind, Sign::Fear), &[Clue::CampAge(2)], 60);
+        episode(
+            &mut brains,
+            id,
+            (kind, GRAVE_SEEN, 0),
+            &[Clue::Camp(old), Clue::CampAge(2)],
+        );
+        assert_eq!(weight(&world, &rules, &brains, id, old), 0);
+    }
+
+    #[test]
+    fn a_fouled_camp_remembered_is_graded_down_when_choosing_a_home() {
+        let (rules, world, mut brains, ids) = valley(1);
+        let id = ids[0];
+        let kind = gut(&rules);
+        let home = here(&rules, &brains, id);
+        let (old, clean) = ((home.0 + 1, home.1), (home.0, home.1 + 1));
+        // Two places lived three days each, walking dear enough that each
+        // counts only its own food, both under a day's need: the old camp
+        // gives more.
+        let lived = |place: PlaceKey, food: u64| Lived {
+            place,
+            days: 3000,
+            gains: [food * 3000, 0, 0, 0],
+            ..Lived::default()
+        };
+        {
+            let mind = brains.minds.get_mut(&id).unwrap();
+            mind.will = 90;
+            mind.walk_kilotile = 100_000;
+            mind.lived = vec![lived(old, 900), lived(clean, 800)];
+        }
+        let side = place_side(&rules);
+        let best = |brains: &Brains| {
+            super::super::lived_best(&world, &rules, &brains.memory, &brains.minds[&id])
+                .map(|c| place_of(c.at, side))
+        };
+        assert_eq!(best(&brains), Some(old));
+        // It believes the gut is caught at an old camp, and fell ill
+        // itself at `old` when it was old: the clean place wins.
+        believe(
+            &mut brains,
+            id,
+            (kind, Sign::Fear),
+            &[Clue::CampAge(2)],
+            100,
+        );
+        episode(
+            &mut brains,
+            id,
+            (kind, GRAVE_OWN, 0),
+            &[Clue::Camp(old), Clue::CampAge(2)],
+        );
+        assert_eq!(best(&brains), Some(clean));
     }
 
     #[test]

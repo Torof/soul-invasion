@@ -6353,7 +6353,14 @@ mod tests {
         let mut idle = brains.clone();
         let will = |m: &Mind| (m.will, m.will_rest, m.will_failures);
         let before = will(&idle.minds[&id]);
-        idle.start_move(&world, &rules, 3, &said, (&moves, &followed));
+        idle.start_move(
+            &world,
+            &rules,
+            3,
+            &said,
+            (&moves, &followed),
+            &BTreeMap::new(),
+        );
         let mind = &idle.minds[&id];
         assert!(mind.trial.is_some_and(|t| t.way == Way::Home), "it follows");
         assert!(mind.ways.hands.is_empty() && mind.judged.is_none());
@@ -6372,7 +6379,14 @@ mod tests {
         mind.handwork.served_things.push(hollow);
         let mut taught = mind.clone();
         taught.learn_will(&rules, true);
-        brains.start_move(&world, &rules, 3, &said, (&moves, &followed));
+        brains.start_move(
+            &world,
+            &rules,
+            3,
+            &said,
+            (&moves, &followed),
+            &BTreeMap::new(),
+        );
         let mind = &brains.minds[&id];
         assert!(mind.trial.is_some_and(|t| t.way == Way::Home), "it follows");
         let mut served = bark_deeds(&rules, birch);
