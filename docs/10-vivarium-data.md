@@ -886,6 +886,24 @@ clock, the only field no seed decides.
 | `water.thirst_problem.keepers.rows[].days_before` | Its dawns until then | days |
 | `water.thirst_problem.keepers.rows[].trips_after` | Its trips to drink since | count |
 | `water.thirst_problem.keepers.rows[].days_after` | Its dawns since | days |
+| `fatigue.noon.bodies` | Fatigue (D61), its own block, last: the grown bodies (16 years and more, alive) counted each noon, summed | body-days |
+| `fatigue.noon.sleep_x10` | Their mean need for sleep at noon (`fatigue`, 0 to 100), in tenths of a point; `null` with none counted | tenths |
+| `fatigue.noon.tired_x10` | Their mean tiredness from effort at noon (`tiredness`, 0 to 100), in tenths of a point | tenths |
+| `fatigue.noon.worn_permille` | The share of them at 80 points of tiredness or more | thousandths, or null |
+| `fatigue.dusk.bodies` | As `fatigue.noon.bodies`, at each nightfall | body-days |
+| `fatigue.dusk.sleep_x10` | As `fatigue.noon.sleep_x10`, at nightfall | tenths |
+| `fatigue.dusk.tired_x10` | As `fatigue.noon.tired_x10`, at nightfall | tenths |
+| `fatigue.dusk.worn_permille` | As `fatigue.noon.worn_permille`, at nightfall | thousandths, or null |
+| `fatigue.collapses` | Bodies laid down asleep by a full need for sleep, wherever they stood: counted once each, until the need falls | count |
+| `fatigue.turns.home.count` | The trip choices (D53, D61) to go home | count |
+| `fatigue.turns.home.balance_mean` | The mean of what staying out was worth against going home, at those choices, per mille of a day of need: 0 with the frame off or at zero | per mille, or null |
+| `fatigue.turns.home.felt_mean` | The mean fatigue felt at those choices (0 to 100) | points, or null |
+| `fatigue.turns.stay.count` | As `fatigue.turns.home.count`, to stay out where it sees food | count |
+| `fatigue.turns.stay.balance_mean` | As `fatigue.turns.home.balance_mean` | per mille, or null |
+| `fatigue.turns.stay.felt_mean` | As `fatigue.turns.home.felt_mean` | points, or null |
+| `fatigue.turns.on.count` | As `fatigue.turns.home.count`, to go on with its trip | count |
+| `fatigue.turns.on.balance_mean` | As `fatigue.turns.home.balance_mean` | per mille, or null |
+| `fatigue.turns.on.felt_mean` | As `fatigue.turns.home.felt_mean` | points, or null |
 
 ## Beside the data: the lab's series file
 

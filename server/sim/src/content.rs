@@ -629,6 +629,19 @@ pub struct Needs {
     /// gathers until night and walks home in the dark, as before.
     #[serde(default)]
     pub trips: Trips,
+    /// The body's tiredness from effort (D61): walking, carrying,
+    /// gathering and working with the hands tire the body, rest lowers it,
+    /// awake slower than asleep, and a body worn out walks slower. Beside
+    /// the need for sleep (`fatigue_per_day_awake`), which time awake
+    /// raises whatever the effort. Absent: no tiredness, as before.
+    #[serde(default, deserialize_with = "present")]
+    pub tiredness: Option<Tiredness>,
+    /// What a choice is worth (D61): the gain hoped, less the cost, less
+    /// the risk, in per mille of a day of need, weighed at the trip's
+    /// choice and by the judge of a trial with the same weights. Absent,
+    /// or every weight at zero: the choices are as before.
+    #[serde(default)]
+    pub worth: Worth,
     /// The passages remembered and told (D53, amended 26 November 2026):
     /// a body that reached a place across water or rock keeps the point of
     /// its way through which it did, tells it at the fire with the place,
@@ -1083,6 +1096,242 @@ pub struct Trips {
     /// 2026: nobody sleeps out half an hour from the hearth).
     #[serde(default)]
     pub choice_beyond_minutes: u32,
+}
+
+/// The body's tiredness from effort (D61; the project lead, 30 November
+/// 2026: "la fatigue monte avec l'effort et redescend avec le repos").
+/// The real law is two processes: the need for sleep, raised by the time
+/// awake whatever the effort (`Needs::fatigue_per_day_awake`, as before),
+/// and the tiredness of the muscles, raised by effort and lowered by rest,
+/// awake as well as asleep, slower awake. This is the second, a gauge of
+/// its own (0 to 100), so that resting awake lowers it and not the need
+/// for sleep. Rates in points a game day of the effort or rest lasting
+/// all day. D30 placeholders, named and explained in `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tiredness {
+    /// Walking, a day of it, unloaded.
+    pub walk_per_day: u32,
+    /// What a full load (the carry capacity) adds to the walk, in per cent
+    /// of it; in proportion below.
+    pub load_percent: u32,
+    /// Gathering, a day of it.
+    pub gather_per_day: u32,
+    /// Working with the hands (a gesture, D57), a day of it.
+    pub hands_per_day: u32,
+    /// Resting awake (no effort), a day of it.
+    pub rest_awake_per_day: u32,
+    /// Asleep, a day of it.
+    pub rest_asleep_per_day: u32,
+    /// Its pace, walking and working, in per cent by its tiredness:
+    /// (tiredness, per cent), in a straight line between, rising
+    /// tiredness. Empty: tiredness never slows it.
+    pub pace_percent_by_tiredness: Vec<(u32, u32)>,
+}
+
+impl Tiredness {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            walk_per_day: 180,
+            load_percent: 100,
+            gather_per_day: 96,
+            hands_per_day: 72,
+            rest_awake_per_day: 96,
+            rest_asleep_per_day: 240,
+            pace_percent_by_tiredness: vec![(0, 100), (80, 100), (100, 70)],
+        }
+    }
+
+    /// Its pace in per cent at `tiredness` points.
+    #[must_use]
+    pub fn pace_percent(&self, tiredness: u32) -> u32 {
+        if self.pace_percent_by_tiredness.is_empty() {
+            return 100;
+        }
+        u32::try_from(along(
+            &self.pace_percent_by_tiredness,
+            u64::from(tiredness) * 1000,
+            1,
+        ))
+        .unwrap_or(100)
+    }
+
+    /// What a day of effort raises it by: walking (`walking`, carrying
+    /// `load_g` of `capacity_g`), else gathering, else working with the
+    /// hands; `None` at rest.
+    #[must_use]
+    pub fn effort_per_day(
+        &self,
+        (walking, gathering, hands): (bool, bool, bool),
+        (load_g, capacity_g): (u32, u32),
+    ) -> Option<u32> {
+        if walking {
+            let load = u64::from(load_g.min(capacity_g)) * u64::from(self.load_percent)
+                / u64::from(capacity_g.max(1));
+            Some(
+                u32::try_from(u64::from(self.walk_per_day) * (100 + load) / 100)
+                    .unwrap_or(u32::MAX),
+            )
+        } else if gathering {
+            Some(self.gather_per_day)
+        } else if hands {
+            Some(self.hands_per_day)
+        } else {
+            None
+        }
+    }
+
+    fn validate(&self) -> Result<(), ContentError> {
+        let curve = &self.pace_percent_by_tiredness;
+        if !curve.windows(2).all(|p| p[0].0 < p[1].0)
+            || curve.iter().any(|p| p.0 > 100 || p.1 == 0 || p.1 > 100)
+            || self.load_percent > 1000
+            || self.rest_asleep_per_day < self.rest_awake_per_day
+        {
+            return Err(ContentError::Needs(
+                "tiredness: pace_percent_by_tiredness's tiredness rising, at most 100, its \
+                 pace 1 to 100; load_percent at most 1000; rest_asleep_per_day at least \
+                 rest_awake_per_day",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// What a choice is worth (D61; the project lead, 30 November 2026: before
+/// acting, each one weighs what it hopes to gain, what it will cost and
+/// what it risks, by what it wants now and in the state it is in, tired or
+/// afraid; afterwards it judges with the same weights). In per mille of a
+/// day of need, the unit of the family and company weights. Each weight at
+/// zero leaves its part out; every weight at zero leaves every choice as
+/// before (the will's chance alone). The risk has no weight yet: it comes
+/// with fear (the next piece). D30 placeholders, named and explained in
+/// `content/needs.ron`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worth {
+    /// How a choice's balance (its worth less going home's, per mille of a
+    /// day of need) moves the will's chance, in per cent points:
+    /// (balance, points), in a straight line between, rising balance,
+    /// through (0, 0). Empty: the frame is off.
+    #[serde(default)]
+    pub shift_percent_by_permille: Vec<(i32, i32)>,
+    /// What an hour of walking costs a rested body, per mille of a day of
+    /// need.
+    #[serde(default)]
+    pub walk_permille_per_hour: u32,
+    /// What an hour of walking costs more at full fatigue felt, per mille
+    /// of a day of need; in proportion below.
+    #[serde(default)]
+    pub tired_permille_per_hour: u32,
+    /// The need for sleep is felt from this many points (to 100 at
+    /// collapse, where it is felt whole): below, the time awake weighs
+    /// nothing on a walk. Absent: 100, never felt.
+    #[serde(default = "hundred")]
+    pub drowsy_from: u32,
+    /// The food seen around it weighs this per cent of an hour of the best
+    /// plant it sees (the objective's piece, later).
+    #[serde(default)]
+    pub food_percent: u32,
+    /// The family weights (`family`) weigh this per cent in a choice and
+    /// in the judge.
+    #[serde(default)]
+    pub family_percent: u32,
+    /// The company weights (`company`, by the body's sociability) weigh
+    /// this per cent in a choice and in the judge.
+    #[serde(default)]
+    pub company_percent: u32,
+}
+
+fn hundred() -> u32 {
+    100
+}
+
+impl Worth {
+    /// The placeholders of `content/needs.ron` (D30): the frame on, with
+    /// the fatigue's weight only.
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            shift_percent_by_permille: vec![(-1000, -60), (0, 0), (1000, 60)],
+            walk_permille_per_hour: 0,
+            tired_permille_per_hour: 60,
+            drowsy_from: 80,
+            food_percent: 0,
+            family_percent: 0,
+            company_percent: 0,
+        }
+    }
+
+    /// Whether the frame weighs the trip's choice.
+    #[must_use]
+    pub fn on(&self) -> bool {
+        !self.shift_percent_by_permille.is_empty()
+    }
+
+    /// Whether the judge weighs anything beside the belly.
+    #[must_use]
+    pub fn judges(&self) -> bool {
+        self.on()
+            && (self.walk_permille_per_hour > 0
+                || self.tired_permille_per_hour > 0
+                || self.family_percent > 0
+                || self.company_percent > 0)
+    }
+
+    /// The fatigue a body feels, 0 to 100: its tiredness, or its need for
+    /// sleep past `drowsy_from`, stretched to 100, the greater.
+    #[must_use]
+    pub fn felt(&self, sleep_points: u32, tired_points: u32) -> u32 {
+        let from = self.drowsy_from.min(100);
+        let drowsy = if from >= 100 || sleep_points <= from {
+            0
+        } else {
+            (sleep_points.min(100) - from) * 100 / (100 - from)
+        };
+        drowsy.max(tired_points.min(100))
+    }
+
+    /// The per cent points a balance of `permille` moves the chance by.
+    #[must_use]
+    pub fn shift_percent(&self, permille: i64) -> i64 {
+        let curve = &self.shift_percent_by_permille;
+        let (Some(first), Some(last)) = (curve.first(), curve.last()) else {
+            return 0;
+        };
+        if permille <= i64::from(first.0) {
+            return i64::from(first.1);
+        }
+        for pair in curve.windows(2) {
+            let ((a, va), (b, vb)) = (pair[0], pair[1]);
+            let (a, va, b, vb) = (i64::from(a), i64::from(va), i64::from(b), i64::from(vb));
+            if (a..b).contains(&permille) {
+                return va + (vb - va) * (permille - a) / (b - a);
+            }
+        }
+        i64::from(last.1)
+    }
+
+    fn validate(&self) -> Result<(), ContentError> {
+        let curve = &self.shift_percent_by_permille;
+        if !curve.windows(2).all(|p| p[0].0 < p[1].0)
+            || curve.iter().any(|p| p.1.abs() > 100)
+            || (!curve.is_empty() && self.shift_percent(0) != 0)
+            || self.drowsy_from > 100
+            || self.walk_permille_per_hour > 1000
+            || self.tired_permille_per_hour > 1000
+            || self.food_percent > 1000
+            || self.family_percent > 1000
+            || self.company_percent > 1000
+        {
+            return Err(ContentError::Needs(
+                "worth: shift_percent_by_permille's balance rising, its points within 100 \
+                 either way, through (0, 0); drowsy_from at most 100; every weight at most \
+                 1000",
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Trips {
@@ -4057,6 +4306,10 @@ impl Needs {
         self.family.validate()?;
         self.pooling.validate()?;
         self.trips.validate()?;
+        if let Some(tiredness) = &self.tiredness {
+            tiredness.validate()?;
+        }
+        self.worth.validate()?;
         self.problems.validate()?;
         self.passages.validate()?;
         if let Some(illness) = &self.illness {

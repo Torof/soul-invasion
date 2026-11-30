@@ -55,6 +55,9 @@ pub mod search;
 // --- water held in a hollow (29 November 2026) ---
 pub mod water;
 // --- end of water held in a hollow ---
+// --- gain, cost and risk: fatigue (30 November 2026) ---
+pub mod fatigue;
+// --- end of gain, cost and risk ---
 // --- end of the search for an absent kin ---
 pub mod journal;
 pub mod json;
@@ -2150,6 +2153,9 @@ pub struct Report {
     /// Water: the trips to drink, the drinks, the hollows (D57, amended
     /// 29 November 2026).
     pub water: water::WaterProbe,
+    /// Fatigue (D61): the gauges at noon and nightfall, the collapses,
+    /// the trip choices with what the frame weighed.
+    pub fatigue: fatigue::FatigueProbe,
     /// The searches for absent kin (D56, amended 27 November 2026).
     pub search: search::SearchProbe,
     /// The objective slot (D60).
@@ -2826,6 +2832,7 @@ pub fn run_watched(
     let mut search_probe = search::SearchProbe::new(content);
     let mut objectives_probe = objectives::ObjectivesProbe::new(content);
     let mut water_probe = water::WaterProbe::new(content);
+    let mut fatigue_probe = fatigue::FatigueProbe::default();
     let days_per_age_year = u64::from(calendar.days_per_age_year().max(1));
     let ticks_per_age_year = calendar.ticks_per_day() * days_per_age_year;
     let mut goals: Vec<GoalRow> = Vec::new();
@@ -2920,6 +2927,7 @@ pub fn run_watched(
         problems_probe.tick(&world);
         illness_probe.tick((&world, content), &events);
         water_probe.tick((&world, &brains, content), &events);
+        fatigue_probe.tick((&world, content), &events);
         // --- end of the hearth's pooling ---
         // --- the food carried home (25 November 2026) ---
         carried.tick((&world, &brains, content), &events, &people);
@@ -3299,6 +3307,7 @@ pub fn run_watched(
         problems_probe.news(&world, &batch);
         problems_probe.judge((&world, &brains, content), &people, &batch);
         water_probe.news((&world, &brains, content), &batch);
+        fatigue_probe.news(&batch);
         // --- learning causes (27 November 2026) ---
         learning_probe.news(&brains, &batch);
         learning_probe.tick(&world, &brains);
@@ -3776,6 +3785,7 @@ pub fn run_watched(
                     .collect(),
             ));
             positions.push((day, standing));
+            fatigue_probe.noon(&world, content);
             // The stored food at noon (D55): what the tribe's living carry.
             let carried = reserves(&world, content, &people);
             for (tribe, &j) in carried.iter().enumerate().take(tribes) {
@@ -3996,6 +4006,7 @@ pub fn run_watched(
         search: search_probe,
         objectives: objectives_probe,
         water: water_probe,
+        fatigue: fatigue_probe,
         goals,
         fire: tally.fire,
         seasons: tally.seasons,
@@ -8368,6 +8379,51 @@ mod tests {
     /// The plan's small trial on the real world: two tribes of five, either
     /// side of the river, ten days. Run by hand: the continent is born
     /// first, some fifteen seconds in release.
+    #[test]
+    #[ignore = "the vivarium's world takes some 15 s to be born; run by hand: cargo test --release -p vivarium -- --ignored"]
+    fn the_worth_frame_at_zero_gives_the_same_run_as_without_it() {
+        // D61: the frame built once reproduces the behaviour before it;
+        // its pieces are switched on one by one afterwards.
+        let settings = Settings {
+            world: WorldKind::Vivarium,
+            tribes: 2,
+            days: 8,
+            ..small()
+        };
+        let mut off = content().clone();
+        off.needs.worth = sim::content::Worth::default();
+        let mut zero = off.clone();
+        zero.needs.worth = sim::content::Worth {
+            shift_percent_by_permille: sim::content::Worth::placeholders()
+                .shift_percent_by_permille,
+            drowsy_from: 80,
+            ..sim::content::Worth::default()
+        };
+        let a = run_with(&settings, &off).unwrap();
+        let b = run_with(&settings, &zero).unwrap();
+        let json = b.fatigue.json();
+        let turns = &json["turns"];
+        let made: u64 = ["home", "stay", "on"]
+            .iter()
+            .map(|k| turns[*k]["count"].as_u64().unwrap())
+            .sum();
+        assert!(made > 0, "the trips' choice was made");
+        assert_eq!(a.fixed(), b.fixed());
+        assert_eq!(a.chronicle, b.chronicle);
+        assert_eq!(a.samples, b.samples);
+        // The same gauges and choices; the fatigue felt is told only with
+        // the frame on.
+        let was = a.fatigue.json();
+        for key in ["noon", "dusk", "collapses"] {
+            assert_eq!(was[key], json[key], "{key}");
+        }
+        for kind in ["home", "stay", "on"] {
+            for key in ["count", "balance_mean"] {
+                assert_eq!(was["turns"][kind][key], turns[kind][key], "{kind} {key}");
+            }
+        }
+    }
+
     #[test]
     #[ignore = "the vivarium's world takes some 15 s to be born; run by hand: cargo test --release -p vivarium -- --ignored"]
     fn two_tribes_of_five_live_ten_days_either_side_of_the_river() {

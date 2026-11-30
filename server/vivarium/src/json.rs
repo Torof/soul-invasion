@@ -548,6 +548,7 @@ impl Report {
         // --- water held in a hollow (29 November 2026) ---
         value["water"] = self.water.json(self.ticks_per_day());
         // --- end of water held in a hollow ---
+        value["fatigue"] = self.fatigue.json();
         // --- end of learning causes ---
         // --- the search for an absent kin (27 November 2026) ---
         value["search"] = self.search.json();
@@ -641,6 +642,9 @@ impl Report {
         out.push_str(",\n  \"water\": ");
         layout(&value["water"], 1, &mut out);
         // --- end of water held in a hollow ---
+        // --- gain, cost and risk: fatigue (30 November 2026): last ---
+        out.push_str(",\n  \"fatigue\": ");
+        layout(&value["fatigue"], 1, &mut out);
         out.push_str("\n}\n");
         out
     }

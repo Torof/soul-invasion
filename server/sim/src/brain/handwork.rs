@@ -3308,6 +3308,8 @@ pub(super) fn cut_short(
         during: mind.lately(rules.needs.trials.trial_days),
         grades: None,
         problem: trial.problem.map(|a| a.kind),
+        lost: 0,
+        turned: false,
     });
     mind.learn_will(rules, true);
     mind.changed_day = Some(day);
@@ -3318,6 +3320,8 @@ pub(super) fn cut_short(
         heard_days: trial.heard.days,
         heard_nights: trial.heard.nights,
         grades: None,
+        lost: 0,
+        turned: false,
         at: now,
     })
 }

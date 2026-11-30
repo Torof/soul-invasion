@@ -1373,6 +1373,48 @@
         sleep_out_percent: 90,
         choice_beyond_minutes: 30,
     ),
+    // What a choice is worth (D61; the project lead, 30 November 2026:
+    // "avant d'agir, chacun compare ce qu'il espère y gagner, ce que ça lui
+    // coûtera et ce qu'il risque, selon ce qu'il veut à ce moment-là et dans
+    // l'état où il est, fatigué ou effrayé. Après coup, il juge avec les
+    // mêmes poids"). At the trip's choice above, staying out tonight is
+    // weighed against going home: the walk home now in the state the body
+    // is in, or after a night's rest; the company and the family it would
+    // sleep with here (whom it sees) or at home (who slept at its fire the
+    // last night it slept there); the food in sight. The balance, in per
+    // mille of a day of need (the unit of `company` and `family`), moves the
+    // will's chance by the curve; each body keeps its inclination. The judge
+    // of a trial takes from its days the same costs and lacks, lived. Every
+    // weight at zero: every choice and every verdict as before. The risk has
+    // no weight yet: it comes with fear. Every value is a D30 placeholder.
+    // shift_percent_by_permille: [(-1000, -60), (0, 0), (1000, 60)] — the
+    //                        per cent points a balance moves the chance by:
+    //                        a day of need's worth of difference, 60 points;
+    //                        through (0, 0);
+    // walk_permille_per_hour: 0 — an hour's walk to a rested body (off: the
+    //                        day's other work is taken as the same whatever
+    //                        it chooses, and the walk itself is the same
+    //                        now or tomorrow);
+    // tired_permille_per_hour: 0 — an hour's walk more at full fatigue felt,
+    //                        in proportion below;
+    // drowsy_from: 80 — the need for sleep is felt on a walk from this many
+    //                        points (to 100, a collapse, where it is felt
+    //                        whole): before it, time awake costs nothing;
+    // food_percent: 0 — the food in sight, an hour of the best plant seen
+    //                        (the objective's piece, later);
+    // family_percent: 0 — the `family` weights (a spouse, each young child
+    //                        apart), in per cent;
+    // company_percent: 0 — the `company` weights (too few others, by
+    //                        sociability), in per cent.
+    worth: (
+        shift_percent_by_permille: [(-1000, -60), (0, 0), (1000, 60)],
+        walk_permille_per_hour: 0,
+        tired_permille_per_hour: 0,
+        drowsy_from: 80,
+        food_percent: 0,
+        family_percent: 0,
+        company_percent: 0,
+    ),
     // The passages remembered and told (D53, amended 26 November 2026; the
     // project lead, 24 November 2026: "Une personne qui trouve le chemin
     // vient le dire"). A body standing on a place it remembers that a

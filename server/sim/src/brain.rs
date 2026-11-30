@@ -108,6 +108,9 @@ mod search;
 mod search_tests;
 #[cfg(test)]
 mod wake_tests;
+mod worth;
+#[cfg(test)]
+mod worth_tests;
 pub use handwork::{
     BRANCH, DEEDS, Deed, Deeds, HOLLOW, Handwork, NOTHING, container_deeds, cut_part, cut_species,
     kind_hollow, kind_material,
@@ -996,6 +999,9 @@ impl HeardDays {
             thirsty_days: per(self.thirsty),
             cold_days: per(self.cold),
             distress_days: 0,
+            // Their nights and their effort are not heard.
+            ties_per_day: 0,
+            toil_per_day: 0,
         })
     }
 }
@@ -1017,6 +1023,12 @@ struct Judged {
     /// The problem the trial was begun from (D50, amended 26 November
     /// 2026): told with it.
     problem: Option<u8>,
+    /// What its effort and its nights lacked it a day more over the trial
+    /// than before, in per mille of a day of need (D61): taken from what
+    /// its days gave.
+    lost: i64,
+    /// That loss turned the verdict its days alone gave (D61).
+    turned: bool,
 }
 
 /// The direction of a step of `way` from `before` to `after`: wider or
@@ -1057,6 +1069,8 @@ fn judge_due(
         heard_days: trial.heard.days,
         heard_nights: trial.heard.nights,
         grades: judged.grades,
+        lost: judged.lost,
+        turned: judged.turned,
         at: now,
     });
     if trial.way == Way::Home && !kept {
@@ -1084,6 +1098,12 @@ struct Day {
     hungry: bool,
     /// Nothing gathered at all.
     bare: bool,
+    /// What its company and its family lacked it the night before, in
+    /// per mille of a day of need ([`worth::night_ties`], D61).
+    ties: u64,
+    /// What its effort cost it over the day, in per mille of a day of
+    /// need ([`worth::toil_of`], D61).
+    toil: u64,
 }
 
 /// The most places a body keeps in its notes of the nights (D53, amended
@@ -1628,6 +1648,11 @@ pub struct Lately {
     pub cold_days: u32,
     /// Days of distress of any kind (thin, thirsty, cold, hungry, bare).
     pub distress_days: u32,
+    /// What its company and its family lacked it a night, in per mille
+    /// of a day of need (D61).
+    pub ties_per_day: u64,
+    /// What its effort cost it a day, in per mille of a day of need (D61).
+    pub toil_per_day: u64,
 }
 
 impl Lately {
@@ -1661,6 +1686,8 @@ impl Lately {
             thirsty_days: per(self.thirsty_days),
             cold_days: per(self.cold_days),
             distress_days: per(self.distress_days),
+            ties_per_day: self.ties_per_day,
+            toil_per_day: self.toil_per_day,
         }
     }
 
@@ -1955,6 +1982,14 @@ pub enum News {
         tiles: u32,
         /// The nights its trip held already.
         nights: u32,
+        /// What staying out was worth against going home, in per mille
+        /// of a day of need (D61): 0 with the frame off.
+        balance: i64,
+        /// The fatigue it felt, 0 to 100 (D61).
+        felt: u32,
+        /// The chance it had of not going home, in per cent, after the
+        /// frame (D61).
+        chance: u32,
         /// When.
         at: u64,
     },
@@ -2094,6 +2129,11 @@ pub enum News {
         /// A home's trial: the old home's grade and the new one's, by its
         /// notes, on which it was judged (D50, amended 24 November 2026).
         grades: Option<(i64, i64)>,
+        /// What its effort and its nights lacked it a day more over the
+        /// trial than before, per mille of a day of need (D61).
+        lost: i64,
+        /// That loss turned the verdict its days alone gave (D61).
+        turned: bool,
         /// The tick.
         at: u64,
     },
@@ -2593,6 +2633,13 @@ pub struct Mind {
     /// drawn from the seed and its id at adoption, never inherited, fixed
     /// for life; how much company it needs at night.
     sociable: u8,
+    /// What its company and its family lacked it the night it last woke
+    /// from ([`worth::night_ties`], D61), felt at dawn, kept at nightfall
+    /// in its day.
+    ties_night: u64,
+    /// Who it slept with the last night it slept at home, as it saw them
+    /// at dawn (D61): what it expects of a night at home.
+    home_night: Option<worth::Night>,
     /// Thousandths of a point of will beyond `will`, and its failures in
     /// a row (D50, amended: the will tempered).
     will_rest: u16,
@@ -2993,6 +3040,8 @@ impl Mind {
             will: 0,
             innate: 0,
             sociable: 0,
+            ties_night: 0,
+            home_night: None,
             will_rest: 0,
             will_failures: 0,
             confidence: Vec::new(),
@@ -3509,11 +3558,16 @@ impl Mind {
         }
         let last = &self.days[self.days.len() - n..];
         let kj: u64 = last.iter().map(|d| d.gathered_kj).sum();
+        let ties: u64 = last.iter().map(|d| d.ties).sum();
+        let toil: u64 = last.iter().map(|d| d.toil).sum();
         let count = |f: fn(&Day) -> bool| {
             u32::try_from(last.iter().filter(|d| f(d)).count()).unwrap_or(u32::MAX)
         };
+        let n = u64::try_from(n).expect("fits");
         Lately {
-            kj_per_day: kj / u64::try_from(n).expect("fits"),
+            kj_per_day: kj / n,
+            ties_per_day: ties / n,
+            toil_per_day: toil / n,
             thin_days: count(|d| d.thin),
             thirsty_days: count(|d| d.thirsty),
             cold_days: count(|d| d.cold),
@@ -3543,24 +3597,41 @@ fn judge(
     let trials = &rules.needs.trials;
     let days = trials.days_for(trial.way.key(), per_year);
     let during = mind.lately(days);
-    let grades = (trial.way == Way::Home)
-        .then(|| home_grades(rules, mind, trial))
-        .flatten();
-    let kept = if trial.way == Way::Home {
-        grades.is_some_and(|(old, new)| new - old > MARGIN_PERMILLE)
-    } else {
-        match trial.heard.mean(days) {
-            Some(theirs) => {
-                let need = need_kj_per_day(rules, body);
+    // What its effort and its nights lacked it a day more during than
+    // before (D61): the same weights the choice weighed, taken from what
+    // its days gave on the choice's own grade.
+    let signed = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+    let lost = signed(during.ties_per_day + during.toil_per_day)
+        - signed(trial.before_days.ties_per_day + trial.before_days.toil_per_day);
+    let verdict = |lost: i64| {
+        let grades = (trial.way == Way::Home)
+            .then(|| home_grades(rules, mind, trial, lost))
+            .flatten();
+        let kept = if trial.way == Way::Home {
+            grades.is_some_and(|(old, new)| new - old > MARGIN_PERMILLE)
+        } else {
+            let need = need_kj_per_day(rules, body).max(1);
+            let less = |of: i64, by: i64| u64::try_from(of.saturating_sub(by)).unwrap_or(0);
+            if let Some(theirs) = trial.heard.mean(days) {
+                // In per cent of its need: the loss in per mille, by ten.
+                let percent = signed(during.kj_per_day * 100 / need);
                 let own = Lately {
-                    kj_per_day: during.kj_per_day * 100 / need.max(1),
+                    kj_per_day: less(percent, lost / 10),
                     ..during
                 };
                 own.better_than(&theirs)
+            } else {
+                let own = Lately {
+                    kj_per_day: less(signed(during.kj_per_day), lost * signed(need) / 1000),
+                    ..during
+                };
+                own.better_than(&trial.before_days)
             }
-            None => during.better_than(&trial.before_days),
-        }
+        };
+        (kept, grades)
     };
+    let (kept, grades) = verdict(lost);
+    let turned = lost != 0 && verdict(0).0 != kept;
     (
         kept,
         Judged {
@@ -3572,6 +3643,8 @@ fn judge(
             during,
             grades,
             problem: None,
+            lost,
+            turned,
         },
     )
 }
@@ -3587,7 +3660,7 @@ fn judge(
 /// weighed when it joined, [`Mind::joined_ties`]). `None`, given up: never
 /// slept at the new home, or it is the old one's place. No notes left of
 /// the old one, it counts nothing.
-fn home_grades(rules: &Content, mind: &Mind, trial: &Trial) -> Option<(i64, i64)> {
+fn home_grades(rules: &Content, mind: &Mind, trial: &Trial, lost: i64) -> Option<(i64, i64)> {
     let sides = (place_side(rules), grove_side(rules));
     let (new, old) = (
         place_of(mind.ways.home, sides.0),
@@ -3619,7 +3692,8 @@ fn home_grades(rules: &Content, mind: &Mind, trial: &Trial) -> Option<(i64, i64)
     } else {
         0
     };
-    Some((old_grade, new_grade + ties))
+    // Less what its effort and its nights lacked it more (D61).
+    Some((old_grade, new_grade + ties - lost))
 }
 
 /// The notes of `season`, or every season's summed place by place when
@@ -6021,6 +6095,10 @@ impl Brains {
     /// take their mother's home (their father's without one), the carried
     /// infants their carrier's, and each mind notes its home for the
     /// night's camp-mates.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "each body's day closed in order: kept, told, judged or changed"
+    )]
     fn close_day(&mut self, world: &World, rules: &Content) {
         let trials = &rules.needs.trials;
         let per_year = world.calendar().days_per_cycle();
@@ -6057,6 +6135,7 @@ impl Brains {
                 (body, gathered_kj, season_of_day(world, day)),
                 mind,
             ));
+            let ties = std::mem::take(&mut mind.ties_night);
             mind.keep_day(
                 trials,
                 per_year,
@@ -6067,6 +6146,12 @@ impl Brains {
                     cold,
                     hungry,
                     bare: gathered_kj == 0,
+                    ties,
+                    toil: if rules.needs.worth.judges() {
+                        worth::toil_of(world, rules, world.effort_today(id))
+                    } else {
+                        0
+                    },
                 },
             );
             let (day_of, kin_of) = (
@@ -6154,6 +6239,21 @@ impl Brains {
             }
         }
         let mut at: BTreeMap<BodyId, u32> = BTreeMap::new();
+        // What its night lacked it in company and family by the frame's
+        // weights (D61): with whom it sees at dawn, at its fire or within
+        // the fire's reach of where it lay.
+        let ties_on = worth::weighs_ties(rules);
+        let mut nights: BTreeMap<BodyId, worth::Night> = BTreeMap::new();
+        let mut young_of: BTreeMap<BodyId, Vec<&Body>> = BTreeMap::new();
+        if ties_on {
+            for child in world.bodies() {
+                if child.condition().vitality.points() > 0 && world.age_milli(child) < 16_000 {
+                    for parent in [child.mother(), child.father()].into_iter().flatten() {
+                        young_of.entry(parent).or_default().push(child);
+                    }
+                }
+            }
+        }
         for b in world.bodies() {
             let (id, here) = (b.id(), b.pos());
             let circle = circle_of.get(&id).copied().unwrap_or(&[]);
@@ -6161,8 +6261,34 @@ impl Brains {
                 .iter()
                 .filter(|&&(o, p)| o != id && !circle.contains(&o) && within(p, here, reach))
                 .count();
-            let others = circle.len().saturating_sub(1) + near;
-            at.insert(id, u32::try_from(others).unwrap_or(u32::MAX));
+            let others = u32::try_from(circle.len().saturating_sub(1) + near).unwrap_or(u32::MAX);
+            at.insert(id, others);
+            if ties_on {
+                let with = |o: &Body| circle.contains(&o.id()) || within(o.pos(), here, reach);
+                let spouse = b
+                    .spouse()
+                    .and_then(|s| world.body(s))
+                    .filter(|s| s.condition().vitality.points() > 0);
+                let children = young_of.get(&id).map_or(&[][..], Vec::as_slice);
+                let spouse_here = spouse.is_some_and(|s| {
+                    circle.contains(&s.id())
+                        || lying
+                            .iter()
+                            .any(|&(o, p)| o == s.id() && within(p, here, reach))
+                });
+                nights.insert(
+                    id,
+                    worth::Night {
+                        others,
+                        spouse_here,
+                        apart: worth::Apart {
+                            spouse: spouse.is_some_and(|s| !with(s)),
+                            children: u32::try_from(children.iter().filter(|c| !with(c)).count())
+                                .unwrap_or(u32::MAX),
+                        },
+                    },
+                );
+            }
         }
         for (&id, mind) in &mut self.minds {
             let Some(night) = mind.night.as_mut() else {
@@ -6176,6 +6302,12 @@ impl Brains {
             }
             let others = at.get(&id).copied().unwrap_or(0);
             night.losses[Sense::Company as usize] = company.lacking_permille(mind.sociable, others);
+            if let Some(&lived) = nights.get(&id) {
+                mind.ties_night = worth::night_ties(rules, mind.sociable, lived);
+                if within(body.pos(), mind.ways.home, reach) {
+                    mind.home_night = Some(lived);
+                }
+            }
             self.news.push(News::Company {
                 body: id,
                 day,
@@ -12448,6 +12580,31 @@ fn trip_turn(
     } else {
         trips.go_on_percent(mind.will, mind.ways.sleep_out)
     };
+    // What staying out is worth against going home moves the will's
+    // chance (D61): the same chance with every weight at zero.
+    let tiles = far(here, home).isqrt();
+    let weighed = (rules.needs.worth.on() && !child && (sighted || !hungry)).then(|| {
+        let food_kj = (rules.needs.worth.food_percent > 0 && sighted)
+            .then(|| best_in_sight_kj(world, rules, here, mind, food))
+            .flatten();
+        worth::trip_worth(
+            world,
+            rules,
+            (id, body, here),
+            mind,
+            (u64::try_from(tiles).unwrap_or(u64::MAX), food_kj),
+        )
+    });
+    let balance = weighed.map_or(0, worth::TripWorth::balance);
+    let chance = if weighed.is_some() {
+        u64::try_from(
+            (i64::try_from(chance).unwrap_or(100) + rules.needs.worth.shift_percent(balance))
+                .clamp(0, 100),
+        )
+        .unwrap_or(0)
+    } else {
+        chance
+    };
     let roll = scatter::roll(seed, purpose::TRIP_TURN, &[u64::from(id.0), day]) % 100;
     let choice = match (roll < chance, sighted) {
         (false, _) => TripChoice::Home,
@@ -12467,10 +12624,32 @@ fn trip_turn(
         when,
         hungry,
         sees_food: sighted,
-        tiles: u32::try_from(far(here, home).isqrt()).unwrap_or(u32::MAX),
+        tiles: u32::try_from(tiles).unwrap_or(u32::MAX),
         nights,
+        balance,
+        felt: weighed.map_or(0, |w| w.felt),
+        chance: u32::try_from(chance).unwrap_or(100),
         at: world.tick().0,
     });
+}
+
+/// What an hour of the best plant it sees bearing within its sight of
+/// plants gives, in kilojoules, by its memory of it (D61): the food a
+/// stay hopes for.
+fn best_in_sight_kj(
+    world: &World,
+    rules: &Content,
+    here: Pos,
+    mind: &Mind,
+    food: &Food,
+) -> Option<u64> {
+    let sight = plant_sight_at(world.map(), rules, here);
+    let side = place_side(rules);
+    mind.places
+        .iter()
+        .filter(|(key, place)| !place.is_barred() && within(place_centre(**key, side), here, sight))
+        .filter_map(|(_, place)| place.bearing(food).map(|seen| seen.best_kj))
+        .max()
 }
 
 /// The body goes looking for what it needs ([`explore`]), unless its
@@ -13841,6 +14020,8 @@ fn end_goal(
         heard_days: trial.heard.days,
         heard_nights: trial.heard.nights,
         grades: None,
+        lost: 0,
+        turned: false,
         at: now,
     });
 }
@@ -18271,6 +18452,7 @@ mod tests {
                 thirsty_days: 1,
                 cold_days: 0,
                 distress_days: 2,
+                ..Lately::default()
             }
         );
     }
@@ -21735,6 +21917,8 @@ mod tests {
             during: Lately::default(),
             grades: None,
             problem: None,
+            lost: 0,
+            turned: false,
         });
         let news = night(&mut world, &rules, &mut brains, &[teller, listener]);
         let told: Vec<RecordId> = news
@@ -22461,11 +22645,11 @@ mod tests {
         assert!(mind.bare_left.is_some() && !mind.bare.any());
         // Judged on the same notes it chose by (amended 30 November 2026:
         // before, the judge read the old grove whole and found less).
-        let (old, new) = home_grades(&rules, &mind, &trial).unwrap();
+        let (old, new) = home_grades(&rules, &mind, &trial, 0).unwrap();
         assert_eq!(new - old, chosen.gain);
         let mut forgot = mind.clone();
         forgot.bare_left = None;
-        let (old_whole, _) = home_grades(&rules, &forgot, &trial).unwrap();
+        let (old_whole, _) = home_grades(&rules, &forgot, &trial, 0).unwrap();
         assert!(old_whole > old, "{old_whole} > {old}");
         // Back home, it knows its land bare again; a crop come on, it
         // forgets both.
@@ -22492,13 +22676,13 @@ mod tests {
             ..drank((8, 8), 0, 0)
         }];
         lived_at(&mut mind, (8, 8), 3, &night_with(COLD, 0, day), 1000);
-        let (old, new) = home_grades(&rules, &mind, &trial).unwrap();
+        let (old, new) = home_grades(&rules, &mind, &trial, 0).unwrap();
         // A caller's own trial: no ties added.
         let own = Trial {
             caller: None,
             ..trial
         };
-        let (old_own, new_own) = home_grades(&rules, &mind, &own).unwrap();
+        let (old_own, new_own) = home_grades(&rules, &mind, &own, 0).unwrap();
         assert_eq!((old, new), (old_own, new_own + 250));
         assert!(new_own - old_own <= MARGIN_PERMILLE && new - old > MARGIN_PERMILLE);
     }
@@ -23397,12 +23581,12 @@ mod tests {
         // Last winter at the old home is in its notes: winter against
         // winter, the new home is better.
         let (mind, trial) = notes(true);
-        let (was, is) = home_grades(&rules, &mind, &trial).unwrap();
+        let (was, is) = home_grades(&rules, &mind, &trial, 0).unwrap();
         assert!(is - was > MARGIN_PERMILLE, "{was} {is}");
         assert!(judge(&rules, 50, &world_body(), &mind, &trial).0);
         // Against the old home's summer it would have lost.
         let (mind, trial) = notes(false);
-        let (was, is) = home_grades(&rules, &mind, &trial).unwrap();
+        let (was, is) = home_grades(&rules, &mind, &trial, 0).unwrap();
         assert!(is < was, "{was} {is}");
     }
 
