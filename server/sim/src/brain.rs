@@ -244,6 +244,8 @@ pub enum Why {
     /// It looks for a close one absent from the fire, or carries home
     /// the infant it found (D56, amended 27 November 2026).
     Search,
+    /// Tired on a walk, it sits a while: it arrives sooner rested (D61).
+    Rest,
 }
 
 /// A thought: what a body was asked, and why.
@@ -1964,6 +1966,22 @@ pub enum News {
         /// When.
         at: u64,
     },
+    /// `body`, tired on a walk, sat to rest `minutes` game minutes: it
+    /// arrives sooner so than walking on slowed (D61).
+    Rested {
+        /// Who.
+        body: BodyId,
+        /// How long it means to rest, in game minutes.
+        minutes: u32,
+        /// Its tiredness when it sat, 0 to 100.
+        tired: u32,
+        /// The walk it had left, in game minutes at its rested pace.
+        walk_minutes: u32,
+        /// How far from its home it sat, in tiles.
+        home_tiles: u32,
+        /// When.
+        at: u64,
+    },
     /// `body`, away from its camp, chose (D53, D56, amended 25 November
     /// 2026): at its point of no return or on a morning away, `tiles`
     /// from its camp in a straight line, `nights` slept out on its trip.
@@ -2640,6 +2658,9 @@ pub struct Mind {
     /// Who it slept with the last night it slept at home, as it saw them
     /// at dawn (D61): what it expects of a night at home.
     home_night: Option<worth::Night>,
+    /// Sitting to rest from a walk until this tick (D61), unless thirst,
+    /// hunger or the night call before.
+    resting: Option<u64>,
     /// Thousandths of a point of will beyond `will`, and its failures in
     /// a row (D50, amended: the will tempered).
     will_rest: u16,
@@ -3042,6 +3063,7 @@ impl Mind {
             sociable: 0,
             ties_night: 0,
             home_night: None,
+            resting: None,
             will_rest: 0,
             will_failures: 0,
             confidence: Vec::new(),
@@ -12377,6 +12399,19 @@ fn decide_with_arms(
         body.arms_g(&rules.movement),
         body.capacity_g(&rules.movement),
     );
+    // Sitting to rest (D61): it stays sat until its rest is over, unless
+    // thirst, hunger or the night call.
+    if let Some(until) = mind.resting {
+        let c = body.condition();
+        let pressing = c.asleep
+            || world.is_night(rules)
+            || c.thirst.points() >= THIRSTY
+            || c.hunger.points() >= HUNGRY;
+        if world.tick().0 < until && !pressing {
+            return None;
+        }
+        mind.resting = None;
+    }
     let decision = decide(world, rules, land, id, mind, seed);
     if decision
         .as_ref()
@@ -12384,7 +12419,74 @@ fn decide_with_arms(
     {
         mind.full_armful = None;
     }
-    decision
+    rest_or_walk(world, rules, (id, body), mind, decision, land.news)
+}
+
+/// A walk weighed against a rest (D61): walking now, or walking on, the
+/// body weighs going on at its slowed pace against sitting a while then
+/// going on faster ([`worth::pause_or_walk`]), and rests when it arrives
+/// sooner so; walking on, it looks again where a rest would first win.
+/// Not asleep, not at night (the night's sleep is its rest).
+fn rest_or_walk(
+    world: &World,
+    rules: &Content,
+    (id, body): (BodyId, &Body),
+    mind: &mut Mind,
+    decision: Option<Decision>,
+    news: &mut Vec<News>,
+) -> Option<Decision> {
+    if rules.needs.tiredness.is_none() || body.condition().asleep || world.is_night(rules) {
+        return decision;
+    }
+    let to = match &decision {
+        Some(Decision {
+            intention: Intention::MoveTo { target, .. },
+            ..
+        }) => Some(*target),
+        None => body.walk_end(),
+        Some(_) => None,
+    };
+    let here = body.pos();
+    let Some(to) = to.filter(|&to| !within(to, here, 1)) else {
+        return decision;
+    };
+    let tiles = u64::try_from(far(here, to).isqrt()).unwrap_or(u64::MAX);
+    let rested_cm = u64::from(rules.movement.walk_speed_cm_per_s)
+        * u64::from(body.condition().pace_at(&rules.needs, 0))
+        / 100;
+    let full = tiles.saturating_mul(tile_umin(world, rested_cm)) / 1_000_000;
+    let now = world.tick().0;
+    let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
+    match worth::pause_or_walk(rules, body, full) {
+        worth::Pause::Rest { minutes } => {
+            let until = now + minutes * per_minute;
+            mind.resting = Some(until);
+            mind.wake_at = Some(mind.wake_at.map_or(until, |w| w.min(until)));
+            mind.doing = Doing::Nothing;
+            news.push(News::Rested {
+                body: id,
+                minutes: u32::try_from(minutes).unwrap_or(u32::MAX),
+                tired: body.condition().tiredness.points(),
+                walk_minutes: u32::try_from(full).unwrap_or(u32::MAX),
+                home_tiles: u32::try_from(far(here, mind.ways.home).isqrt()).unwrap_or(u32::MAX),
+                at: now,
+            });
+            Some(Decision {
+                intention: Intention::MoveTo {
+                    body: id,
+                    target: here,
+                },
+                why: Why::Rest,
+            })
+        }
+        worth::Pause::Walk { again_in } => {
+            if let Some(m) = again_in {
+                let at = now + m * per_minute;
+                mind.wake_at = Some(mind.wake_at.map_or(at, |w| w.min(at)));
+            }
+            decision
+        }
+    }
 }
 
 /// Whether `intention` takes something out of the arms by another way

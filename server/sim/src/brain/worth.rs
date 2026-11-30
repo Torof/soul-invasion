@@ -261,10 +261,113 @@ pub(super) fn trip_worth(
 /// What a day's effort cost, in per mille of a day of need (D61): the
 /// same weights as a walk's ([`walk_cost`]) over its ticks of effort and
 /// the fatigue felt over them ([`World::effort_today`]).
-pub(super) fn toil_of(world: &World, rules: &Content, (ticks, felt): (u32, u64)) -> u64 {
+pub(super) fn toil_of(world: &World, rules: &Content, effort: crate::Effort) -> u64 {
+    let (ticks, felt) = (effort.ticks, effort.felt);
     let worth = &rules.needs.worth;
     let per_day = world.calendar().ticks_per_day().max(1);
     let hours_x100 = u64::from(worth.walk_permille_per_hour) * 100 * u64::from(ticks)
         + u64::from(worth.tired_permille_per_hour) * felt;
     hours_x100 * 24 / per_day / 100
+}
+
+/// The game minutes of a step of the walk, looked at for a rest (D61).
+const STEP_MINUTES: u64 = 15;
+
+/// The minutes a rest is weighed by, and the longest weighed.
+const REST_STEP_MINUTES: u64 = 10;
+
+/// What a tired body on a walk weighs (D61; the project lead, 1 December
+/// 2026: the tiredness "doit fluctuer et être un danger rapidement, mais
+/// aussi très facilement redescendre avec le sommeil et le repos").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pause {
+    /// Sitting `minutes` now, then walking, takes less time than walking
+    /// on slowed: it rests.
+    Rest {
+        /// How long it rests, in game minutes.
+        minutes: u64,
+    },
+    /// Walking on takes no longer; looked at again after `again_in` game
+    /// minutes of walk, when a rest would win, if ever before it arrives.
+    Walk {
+        /// When to look again, in game minutes of walk.
+        again_in: Option<u64>,
+    },
+}
+
+/// The rest, in game minutes, that makes a walk of `full` rested minutes
+/// from `tired` points shortest, rest and walk counted together (0: none
+/// shortens it), and that total. As the project lead put it (1 December
+/// 2026): going on now at its slowed pace, against sitting a while then
+/// going on at the pace it has once rested; neither counts the tiredness
+/// the walk will bring back (both alike: no foresight).
+fn best_rest(pace: &dyn Fn(u32) -> u64, resting: u64, tired: u32, full: u64) -> (u64, u64) {
+    let walk = |t: u32| (full * 100).div_ceil(pace(t).max(1));
+    let mut best = (0, walk(tired));
+    if resting == 0 {
+        return best;
+    }
+    // Rested to nothing in this many minutes: no use resting longer.
+    let to_zero = (u64::from(tired) * 1_440).div_ceil(resting);
+    let mut rest = REST_STEP_MINUTES;
+    while rest < to_zero + REST_STEP_MINUTES {
+        let after = u64::from(tired).saturating_sub(resting * rest / 1_440);
+        let total = rest + walk(u32::try_from(after).unwrap_or(0));
+        if total < best.1 {
+            best = (rest, total);
+        }
+        rest += REST_STEP_MINUTES;
+    }
+    best
+}
+
+/// Whether `body`, with `full` game minutes of walk left at its rested
+/// pace and carrying `load_g`, rests now or walks on (D61): the frame's
+/// cost in time, two options, the same arrival. Going on now at its
+/// slowed pace, its tiredness rising as it walks; or sitting a while,
+/// its tiredness falling at rest awake, then going on faster. It rests
+/// when that arrives sooner. No threshold: a pause, a halt halfway or
+/// none come of the comparison. Walking on, it looks again at the first
+/// point of its walk where a rest would win.
+pub(super) fn pause_or_walk(rules: &Content, body: &Body, full: u64) -> Pause {
+    let Some(tiredness) = &rules.needs.tiredness else {
+        return Pause::Walk { again_in: None };
+    };
+    let c = body.condition();
+    let rested = u64::from(c.pace_at(&rules.needs, 0)).max(1);
+    let pace = |t: u32| u64::from(c.pace_at(&rules.needs, t)) * 100 / rested;
+    let walking = u64::from(
+        tiredness
+            .effort_per_day(
+                (true, false, false),
+                (body.load_g(), rules.movement.carry_capacity_g),
+            )
+            .unwrap_or(0),
+    );
+    let resting = u64::from(tiredness.rest_awake_per_day);
+    let tired = c.tiredness.points();
+    let (rest, _) = best_rest(&pace, resting, tired, full);
+    if rest > 0 {
+        return Pause::Rest { minutes: rest };
+    }
+    // Where along the walk would a rest first win? Looked at every
+    // quarter of an hour of walk.
+    let mut walked = 0;
+    let mut t = tired;
+    let mut left = full;
+    while left > 0 {
+        let step = STEP_MINUTES;
+        // The rested minutes a quarter of an hour covers from `t`, and the
+        // tiredness it adds.
+        let covered = (pace(t) * step / 100).clamp(1, left);
+        walked += step;
+        left -= covered;
+        t = u32::try_from((u64::from(t) + walking * step / 1_440).min(100)).unwrap_or(100);
+        if left > 0 && best_rest(&pace, resting, t, left).0 > 0 {
+            return Pause::Walk {
+                again_in: Some(walked),
+            };
+        }
+    }
+    Pause::Walk { again_in: None }
 }

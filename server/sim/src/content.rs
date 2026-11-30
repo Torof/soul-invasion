@@ -1133,13 +1133,13 @@ impl Tiredness {
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
-            walk_per_day: 180,
-            load_percent: 100,
-            gather_per_day: 96,
-            hands_per_day: 72,
-            rest_awake_per_day: 96,
-            rest_asleep_per_day: 240,
-            pace_percent_by_tiredness: vec![(0, 100), (80, 100), (100, 70)],
+            walk_per_day: 480,
+            load_percent: 50,
+            gather_per_day: 240,
+            hands_per_day: 192,
+            rest_awake_per_day: 1440,
+            rest_asleep_per_day: 2400,
+            pace_percent_by_tiredness: vec![(0, 100), (50, 100), (100, 50)],
         }
     }
 

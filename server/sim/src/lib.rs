@@ -237,6 +237,29 @@ fn permille_1000() -> u32 {
     1000
 }
 
+/// What a body does this tick, for its tiredness (D61): whether it
+/// toils (walks, gathers or works with its hands), whether it walks, and
+/// what its toil raises its tiredness by a day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Toil {
+    toiling: bool,
+    walking: bool,
+    per_day: Option<u32>,
+}
+
+/// A body's effort since the day began (D61; [`World::effort_today`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Effort {
+    /// Its ticks of toil awake.
+    pub ticks: u32,
+    /// The fatigue it felt over them, summed, in points.
+    pub felt: u64,
+    /// Of them, the ticks it walked.
+    pub walking: u32,
+    /// Of those, the ticks it walked slowed by its tiredness.
+    pub slowed: u32,
+}
+
 fn rested() -> Gauge {
     Gauge::at(0)
 }
@@ -259,21 +282,16 @@ impl Condition {
     /// tiredness by a day ([`Body::toil`]). Effort tires, rest rests,
     /// awake slower than asleep. A tick of toil awake gives the fatigue it
     /// felt, to be counted in its day. `per_day`: the ticks of a day.
-    fn tire(
-        &mut self,
-        needs: &content::Needs,
-        toil: (bool, Option<u32>),
-        per_day: u64,
-    ) -> Option<u32> {
+    fn tire(&mut self, needs: &content::Needs, toil: Toil, per_day: u64) -> Option<u32> {
         let step = |rate_per_day: u32| u64::from(rate_per_day) * GAUGE_SCALE / per_day;
         if let Some(tiredness) = &needs.tiredness {
-            match toil.1 {
+            match toil.per_day {
                 Some(per_day) if !self.asleep => self.tiredness.raise(step(per_day)),
                 _ if self.asleep => self.tiredness.lower(step(tiredness.rest_asleep_per_day)),
                 _ => self.tiredness.lower(step(tiredness.rest_awake_per_day)),
             }
         }
-        (toil.0 && !self.asleep).then(|| {
+        (toil.toiling && !self.asleep).then(|| {
             needs
                 .worth
                 .felt(self.fatigue.points(), self.tiredness.points())
@@ -348,6 +366,13 @@ impl Condition {
     /// weak or sick (the slower of the two), slower young or old.
     #[must_use]
     pub fn pace_percent(&self, needs: &content::Needs) -> u32 {
+        self.pace_at(needs, self.tiredness.points())
+    }
+
+    /// Its pace as [`Condition::pace_percent`], were its tiredness
+    /// `tired` points (D61): rested at 0.
+    #[must_use]
+    pub fn pace_at(&self, needs: &content::Needs, tired: u32) -> u32 {
         let weak = if self.is_weak(needs) {
             needs.weak_pace_percent
         } else {
@@ -360,7 +385,7 @@ impl Condition {
         let tired = needs
             .tiredness
             .as_ref()
-            .map_or(100, |t| t.pace_percent(self.tiredness.points()));
+            .map_or(100, |t| t.pace_percent(tired));
         weak.min(sick).min(tired) * self.age_pace_percent / 100
     }
 
@@ -599,7 +624,7 @@ impl Body {
     /// Whether it toils now (walks, gathers or works with its hands, D61)
     /// and what its toil raises its tiredness by a day, a load walked
     /// tiring more; `None` at rest or with no tiredness in the content.
-    fn toil(&self, rules: &Content) -> (bool, Option<u32>) {
+    fn toil(&self, rules: &Content) -> Toil {
         let (walking, gathering, hands) = (
             !self.route.is_empty(),
             self.work.is_some(),
@@ -611,7 +636,21 @@ impl Body {
                 (self.load_g, rules.movement.carry_capacity_g),
             )
         });
-        (walking || gathering || hands, per_day)
+        Toil {
+            toiling: walking || gathering || hands,
+            walking,
+            per_day,
+        }
+    }
+
+    /// Where it is walking to, if it walks (D61): the end of its route,
+    /// else the target it walks straight to.
+    #[must_use]
+    pub fn walk_end(&self) -> Option<Pos> {
+        self.route
+            .back()
+            .map(|p| p.tile())
+            .or_else(|| self.goal.map(|g| g.target))
     }
 
     /// Forgets the order it was walking on: its goal, what it skirted and
@@ -1898,7 +1937,7 @@ pub struct World {
     /// cost, read by its mind at nightfall ([`World::effort_today`]).
     /// Never stored: a world loaded mid-day counts from then.
     #[serde(skip)]
-    effort: BTreeMap<BodyId, (u32, u64)>,
+    effort: BTreeMap<BodyId, Effort>,
     /// The records of `kept` by chunk, to find the heap a laid item joins
     /// (`World::keep`). Derived from `kept`.
     #[serde(skip)]
@@ -3137,7 +3176,7 @@ impl World {
     /// The ticks `id` toiled since the day began and the fatigue it felt
     /// over them, summed, in points (D61).
     #[must_use]
-    pub fn effort_today(&self, id: BodyId) -> (u32, u64) {
+    pub fn effort_today(&self, id: BodyId) -> Effort {
         self.effort.get(&id).copied().unwrap_or_default()
     }
 
@@ -3606,9 +3645,12 @@ impl World {
                 c.eaten_today_j = 0;
             }
             if let Some(felt) = c.tire(needs, toil, per_day) {
+                let slowed = toil.walking && c.pace_percent(needs) < c.pace_at(needs, 0);
                 let day = self.effort.entry(body.id).or_default();
-                day.0 = day.0.saturating_add(1);
-                day.1 += u64::from(felt);
+                day.ticks = day.ticks.saturating_add(1);
+                day.felt += u64::from(felt);
+                day.walking += u32::from(toil.walking);
+                day.slowed += u32::from(slowed);
             }
             c.set_appetite(needs);
             c.thirst.raise(thirst_raise(needs, season, effort, per_day));

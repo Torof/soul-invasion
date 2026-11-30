@@ -265,14 +265,15 @@ fn effort_tires_a_load_more_and_rest_rests_awake_slower_than_asleep() {
         (walk / 20 - 1..=walk / 20 + 1).contains(&walked),
         "{walked} after a twentieth of a day's walk"
     );
-    let (ticks, felt) = world.effort_today(id);
+    let effort = world.effort_today(id);
+    let (ticks, felt) = (effort.ticks, effort.felt);
     assert!(ticks >= 350 && felt > 0, "{ticks} {felt}");
-    // Rest awake: down at its rate.
+    // Rest awake: down at its rate, an eightieth of a day.
     world.bodies[0].route.clear();
     world.bodies[0].goal = None;
-    world.advance(360, &rules, &mut events);
+    world.advance(90, &rules, &mut events);
     let rested = world.bodies[0].condition.tiredness.points();
-    let awake = Tiredness::placeholders().rest_awake_per_day / 20;
+    let awake = Tiredness::placeholders().rest_awake_per_day / 80;
     assert!(
         (awake - 1..=awake + 1).contains(&(walked - rested)),
         "{walked} then {rested}"
@@ -283,7 +284,7 @@ fn effort_tires_a_load_more_and_rest_rests_awake_slower_than_asleep() {
     let loaded = t
         .effort_per_day((true, false, false), (10_000, 20_000))
         .unwrap();
-    assert_eq!((unloaded, loaded), (180, 270));
+    assert_eq!((unloaded, loaded), (480, 600));
     assert_eq!(t.effort_per_day((false, false, false), (0, 20_000)), None);
     assert!(t.rest_asleep_per_day > t.rest_awake_per_day);
 }
@@ -293,8 +294,93 @@ fn worn_out_a_body_walks_slower() {
     let rules = rules(30, Worth::placeholders());
     let mut c = crate::Condition::healthy();
     assert_eq!(c.pace_percent(&rules.needs), 100);
-    c.tiredness = Gauge::at(80);
+    c.tiredness = Gauge::at(50);
     assert_eq!(c.pace_percent(&rules.needs), 100);
-    c.tiredness = Gauge::at(100);
+    c.tiredness = Gauge::at(80);
     assert_eq!(c.pace_percent(&rules.needs), 70);
+    c.tiredness = Gauge::at(100);
+    assert_eq!(c.pace_percent(&rules.needs), 50);
+    assert_eq!(c.pace_at(&rules.needs, 0), 100);
+}
+
+#[test]
+fn the_tiredness_rises_fast_walking_and_falls_fast_at_rest_and_asleep() {
+    // The project lead, 1 December 2026: "elle doit fluctuer et être un
+    // danger rapidement, mais aussi très facilement redescendre avec le
+    // sommeil et le repos". Four game hours of walk: about 80; under an
+    // hour and a half sat: back to nothing; an hour asleep clears it.
+    let t = Tiredness::placeholders();
+    let hour = |per_day: u32| per_day / 24;
+    assert_eq!(4 * hour(t.walk_per_day), 80);
+    assert!(hour(t.gather_per_day) < hour(t.walk_per_day));
+    assert!(hour(t.hands_per_day) < hour(t.walk_per_day));
+    assert!(80 / hour(t.rest_awake_per_day) <= 2);
+    assert!(hour(t.rest_asleep_per_day) >= 80);
+}
+
+/// A body of `world` at `tired` points with `full` rested minutes to walk.
+fn weighs(world: &mut World, rules: &Content, tired: u32, full: u64) -> worth::Pause {
+    world.bodies[0].condition.tiredness = Gauge::at(tired);
+    worth::pause_or_walk(rules, &world.bodies[0], full)
+}
+
+#[test]
+fn a_tired_body_rests_when_it_arrives_sooner_so_and_never_by_a_threshold() {
+    // D61, the project lead, 1 December 2026: three hours of walk at 70 %
+    // cost more than an hour sat and three at full pace.
+    let rules = rules(30, Worth::placeholders());
+    let mut world = far_out(&rules, 50);
+    assert!(matches!(
+        weighs(&mut world, &rules, 80, 180),
+        worth::Pause::Rest { minutes } if (10..=90).contains(&minutes)
+    ));
+    // Tired but nearly there: it walks on, whatever its tiredness.
+    assert_eq!(
+        weighs(&mut world, &rules, 90, 10),
+        worth::Pause::Walk { again_in: None }
+    );
+    // Rested on a short walk: nothing to weigh, ever.
+    assert_eq!(
+        weighs(&mut world, &rules, 0, 60),
+        worth::Pause::Walk { again_in: None }
+    );
+    // Rested on a long walk: it sets off, and a halt will come on the way,
+    // before it is worn out.
+    match weighs(&mut world, &rules, 0, 600) {
+        worth::Pause::Walk { again_in: Some(m) } => assert!((60..=300).contains(&m), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    // No tiredness in the content: never a rest.
+    let mut off = rules.clone();
+    off.needs.tiredness = None;
+    assert_eq!(
+        weighs(&mut world, &off, 100, 600),
+        worth::Pause::Walk { again_in: None }
+    );
+}
+
+#[test]
+fn sat_to_rest_it_stays_until_its_rest_is_over_or_thirst_calls() {
+    let rules = rules(30, Worth::placeholders());
+    let map = Map::filled(1000, 1000, Terrain::Grass).with_camp(5, 5);
+    let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+    let id = world.spawn_body(Pos::new(10, 10));
+    world.bodies[0].condition.tiredness = Gauge::at(85);
+    let mut mind = Mind::new(Pos::new(5, 5));
+    let mut news = Vec::new();
+    let walk = Some(super::Decision {
+        intention: Intention::MoveTo {
+            body: id,
+            target: Pos::new(900, 10),
+        },
+        why: super::Why::Home,
+    });
+    let body = world.bodies[0].clone();
+    let sat = super::rest_or_walk(&world, &rules, (id, &body), &mut mind, walk, &mut news);
+    let sat = sat.expect("a decision");
+    assert_eq!(sat.why, super::Why::Rest);
+    assert!(matches!(sat.intention, Intention::MoveTo { target, .. } if target == body.pos()));
+    let until = mind.resting.expect("resting");
+    assert!(until > world.tick().0 && mind.wake_at == Some(until));
+    assert!(matches!(news[..], [News::Rested { tired: 85, .. }]));
 }

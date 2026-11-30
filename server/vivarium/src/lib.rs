@@ -3307,7 +3307,7 @@ pub fn run_watched(
         problems_probe.news(&world, &batch);
         problems_probe.judge((&world, &brains, content), &people, &batch);
         water_probe.news((&world, &brains, content), &batch);
-        fatigue_probe.news(&batch);
+        fatigue_probe.news(content, &batch);
         // --- learning causes (27 November 2026) ---
         learning_probe.news(&brains, &batch);
         learning_probe.tick(&world, &brains);
@@ -3628,6 +3628,7 @@ pub fn run_watched(
                 | News::SawHearth { .. }
                 | News::HungerBar { .. }
                 | News::Turned { .. }
+                | News::Rested { .. }
                 | News::Untried { .. }
                 | News::Drew { .. }
                 | News::DeedSeen { .. }
@@ -4160,6 +4161,7 @@ fn thought(intention: &Intention, why: Why) -> String {
         Why::Gather => "by day, short of a store",
         Why::Hands => "by day, something for its hands here",
         Why::Search => "a close one absent from the fire",
+        Why::Rest => "tired on a walk, it sits a while",
     };
     let act = match intention {
         Intention::MoveTo { target, .. } => format!("walks to ({}, {})", target.x, target.y),

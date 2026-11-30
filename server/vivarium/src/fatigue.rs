@@ -77,6 +77,12 @@ pub struct FatigueProbe {
     down: BTreeSet<BodyId>,
     /// The trip choices by kind: home, stay, on.
     choices: [Choices; 3],
+    /// The rests taken on a walk (D61), near home (within the fire's
+    /// reach of it) and away: how many, their minutes summed.
+    rests: [(u64, u64); 2],
+    /// The grown bodies' ticks walked over the days, and of them slowed by
+    /// tiredness, counted at each nightfall.
+    walked: (u64, u64),
 }
 
 impl FatigueProbe {
@@ -94,7 +100,16 @@ impl FatigueProbe {
                         self.down.remove(body);
                     }
                 }
-                Event::NightFell { .. } => self.dusk.add(world, content),
+                Event::NightFell { .. } => {
+                    self.dusk.add(world, content);
+                    for b in world.bodies() {
+                        if world.age_milli(b) >= 16_000 && !world.is_infant(b, content) {
+                            let e = world.effort_today(b.id());
+                            self.walked.0 += u64::from(e.walking);
+                            self.walked.1 += u64::from(e.slowed);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -105,9 +120,20 @@ impl FatigueProbe {
         self.noon.add(world, content);
     }
 
-    /// The brain's news: the trip choices.
-    pub fn news(&mut self, news: &[News]) {
+    /// The brain's news: the trip choices and the rests.
+    pub fn news(&mut self, content: &Content, news: &[News]) {
+        let reach = content.needs.trials.imitate_tiles;
         for n in news {
+            if let News::Rested {
+                minutes,
+                home_tiles,
+                ..
+            } = n
+            {
+                let r = &mut self.rests[usize::from(*home_tiles > reach)];
+                r.0 += 1;
+                r.1 += u64::from(*minutes);
+            }
             if let News::Turned {
                 choice,
                 balance,
@@ -141,6 +167,14 @@ impl FatigueProbe {
             "noon": self.noon.json(),
             "dusk": self.dusk.json(),
             "collapses": self.collapses,
+            "rests": {
+                "near_home": self.rests[0].0,
+                "near_home_minutes_mean": self.rests[0].1.checked_div(self.rests[0].0),
+                "away": self.rests[1].0,
+                "away_minutes_mean": self.rests[1].1.checked_div(self.rests[1].0),
+            },
+            "walked_ticks": self.walked.0,
+            "walked_slowed_permille": (self.walked.1 * 1000).checked_div(self.walked.0),
             "turns": {
                 "home": choice(&self.choices[0]),
                 "stay": choice(&self.choices[1]),

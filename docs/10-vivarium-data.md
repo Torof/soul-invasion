@@ -895,6 +895,12 @@ clock, the only field no seed decides.
 | `fatigue.dusk.tired_x10` | As `fatigue.noon.tired_x10`, at nightfall | tenths |
 | `fatigue.dusk.worn_permille` | As `fatigue.noon.worn_permille`, at nightfall | thousandths, or null |
 | `fatigue.collapses` | Bodies laid down asleep by a full need for sleep, wherever they stood: counted once each, until the need falls | count |
+| `fatigue.rests.near_home` | Rests taken on a walk (D61: a tired body sits when it arrives sooner so than walking on slowed), the body within the fire's reach (`trials.imitate_tiles`) of its home | count |
+| `fatigue.rests.near_home_minutes_mean` | Their mean length meant, in game minutes; `null` with none | minutes, or null |
+| `fatigue.rests.away` | As `fatigue.rests.near_home`, the body farther from its home | count |
+| `fatigue.rests.away_minutes_mean` | As `fatigue.rests.near_home_minutes_mean` | minutes, or null |
+| `fatigue.walked_ticks` | The grown bodies' ticks walking awake, summed at each nightfall over the day | ticks |
+| `fatigue.walked_slowed_permille` | Of them, the share walked slower for tiredness | thousandths, or null |
 | `fatigue.turns.home.count` | The trip choices (D53, D61) to go home | count |
 | `fatigue.turns.home.balance_mean` | The mean of what staying out was worth against going home, at those choices, per mille of a day of need: 0 with the frame off or at zero | per mille, or null |
 | `fatigue.turns.home.felt_mean` | The mean fatigue felt at those choices (0 to 100) | points, or null |
