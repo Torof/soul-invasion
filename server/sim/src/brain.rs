@@ -3543,6 +3543,36 @@ fn move_cost(world: &World, rules: &Content, mind: &Mind, (from, to): (Pos, Pos)
 
 /// Sets `way` in `mind` to its value in `theirs` (D50): with
 /// `imitate_loss_percent` a numeric way lands halfway. Whether it lost.
+/// A copy as a trial of the copier's own (probe of #404's first fix).
+fn copy_as_trial(
+    world: &World,
+    trials: &Trials,
+    mind: &mut Mind,
+    (way, theirs): (Way, &Ways),
+    (seed, keys, day): (u64, &[u64], u64),
+) -> Option<bool> {
+    if !trial_fits(world, trials, way, day) {
+        return None;
+    }
+    let before = mind.ways;
+    let before_days = before_trial(world, trials, mind, way, day);
+    let lost = copy_way(mind, way, theirs, seed, keys, trials);
+    if mind.ways == before {
+        return None;
+    }
+    mind.trial = Some(Trial {
+        way,
+        before,
+        started_day: day,
+        before_days,
+        heard: HeardDays::default(),
+        caller: None,
+        problem: None,
+    });
+    Some(lost)
+}
+
+
 fn copy_way(
     mind: &mut Mind,
     way: Way,
@@ -8075,7 +8105,10 @@ impl Brains {
         {
             return;
         }
-        let lost = copy_way(mind, way, &theirs, seed, &keys, trials);
+        let Some(lost) = copy_as_trial(world, trials, mind, (way, &theirs), (seed, &keys, day))
+        else {
+            return;
+        };
         mind.changed_day = Some(day);
         self.news.push(News::Copied {
             body: id,
@@ -8159,7 +8192,10 @@ impl Brains {
             .unwrap_or(0)
             % differ.len();
         let way = differ[pick];
-        let lost = copy_way(mind, way, &theirs, seed, &keys, trials);
+        let Some(lost) = copy_as_trial(world, trials, mind, (way, &theirs), (seed, &keys, day))
+        else {
+            return;
+        };
         mind.changed_day = Some(day);
         self.news.push(News::Copied {
             body: id,
