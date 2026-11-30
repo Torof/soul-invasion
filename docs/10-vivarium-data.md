@@ -120,9 +120,7 @@ clock, the only field no seed decides.
 | `years[].fertile_women.without_spouse` | Of them, without a living spouse and without a man of the tribe they could take | count |
 | `years[].trials` | Trials started in the year (D50) | count |
 | `years[].kept` | Trials judged in the year and kept | count |
-| `years[].copied` | Ways copied from camp-mates in the year; each copy is a trial of the copier's own (D50, amended 30 November 2026) | count |
-| `years[].copies_kept` | Copied ways judged in the year on the copier's own days and kept (D50, amended 30 November 2026) | count |
-| `years[].copies_given_back` | Copied ways judged in the year and given back: the copier's way before returns | count |
+| `years[].copied` | Ways copied from camp-mates in the year | count |
 | `years[].homes_moved` | Homes moved in the year, by a trial or a copy | count |
 | `years[].couples.parted` | The tribe's couples parted in the year, apart too long, each counted once (D49, amended 24 November 2026) | count |
 | `years[].couples.taken_again` | The spouses its members took in the year after their first, widowed or parted | count |
@@ -178,9 +176,10 @@ clock, the only field no seed decides.
 | `years[].decisions.groups.left_home_full` | Of `left`, those who went home full alone, out of their caller's sight (since 30 November 2026) | count |
 | `years[].decisions.groups.ended.*` | How the groups ended: `home` (the caller called them home), `bare` (the place bare and nothing to go on to), `night` (night came first, or the caller died), `blocked` (the caller could not walk to the place: seen, not reached, D53 amended 24 November 2026; told as `bare` before) | count |
 | `years[].decisions.barred.*` | Marks of seen, not reached (D53, amended 24 November 2026): `made` (a walk barred by water or rock), `heard` (at the fire), `cleared_stood` (the body stood on the place itself: nothing else clears a mark) | count |
-| `years[].decisions.homes_barred` | Homes found barred by water or rock on the walk there, with no way left the body knew (D53, amended 30 November 2026): it holds that home barred from where it stood (within a day's walk) and stops asking the walk from there | count |
 | `years[].decisions.barred.held` | Marks of seen, not reached held by the tribe's living at the year's end (the last year's is the run's end) | count |
 | `years[].decisions.barred.causes.*` | What barred the walks that made a mark in the year: `water` or `rock` (the cliff or other ground no body enters); a walk stopped with no way in sight makes no mark | count |
+| `years[].decisions.ways_remembered` | Walks home set off by the way the body walked itself between that home and the home it left (D53, amended 30 November 2026): its last point first, then point by point, rather than straight | count |
+| `years[].decisions.home_walks_stopped.*` | Walks home (or to a move's new home) stopped short with no way left the body knew (D53, amended 30 November 2026), by what stopped them: `water` or `rock` seen ahead, `none_seen`; `by_remembered_way`, those of them that had set off by a remembered way. The body tries again at the next change | count |
 | `years[].decisions.groups.moved_on` | Groups that found their place bare and went on to the caller's next | count |
 | `years[].decisions.groups.stretch_ticks.mean` | The stretch of a group: from its caller's arrival at the place to its last member's; the mean over the groups where both arrived; `null` without one | ticks |
 | `years[].decisions.groups.stretch_ticks.max` | The longest | ticks |
@@ -224,8 +223,6 @@ clock, the only field no seed decides.
 | `found[].tried.*` | Trials started over the run, by the kind of the step: `wider`, `narrower`, `sleep_out`, `sleep_home`, `store_more`, `store_less`, `home_moved` | count |
 | `found[].kept.*` | Trials judged and kept, by kind | count |
 | `found[].copied.*` | Ways copied from camp-mates, by kind | count |
-| `found[].copies_kept.*` | Copied ways judged on the copier's own days and kept, by kind (D50, amended 30 November 2026) | count |
-| `found[].copies_given_back.*` | Copied ways judged and given back, by kind | count |
 | `found[].heard.trials` | Trials whose step was a kept way heard at the fire (D55) | count |
 | `found[].heard.copies` | Ways copied by hearsay: with the fire lit every copy, without it none (the control copies by proximity) | count |
 | `found[].heard.dispelled` | Rumours dispelled over the run, every one: the sum of the tribe's `years[].fire.dispelled` (before 23 November 2026 it counted only the rumours kept in `rumours[]`, at most 1,000) | count |
@@ -582,7 +579,7 @@ clock, the only field no seed decides.
 | `problems.judge.first_true_keep[].*` | By tribe and kind lived: `tribe`, `refusal`, `first_lived_day` (the first day someone of the tribe lived it), `first_true_keep_day` (the first day someone of the tribe kept a true answer to it; `null` when none), `journees` (the one less the other; `null` when none) | day from 1, journées |
 | `problems.judge.kept_trials[].*` | Each kept trial, in order: `day`, `body`, `tribe`, `refusal`, `from_a_tale`, `deeds[]` (`deed`, its name as in `hands`, and `superstition`). The hands say their kept deeds at their next thought after the verdict: a trial kept in the run's last journée or two may not have said them yet, and is then counted in `problems.kinds[].trials.kept` but not here | day, id |
 | `problems.judge.redone.*` | The deeds kept done again since they were kept, counted once a day from each keeper's own count of the times its hands did a deed with something coming of it (a gesture that gave nothing is not counted): `keepers` (bodies that kept a deed in the run), `keeper_journees` (their living days, from the day of their first keep), `true` and `superstitions` (gestures done again, by the class the deed was kept with), `per_1000_keeper_journees` (all of them), `superstition_permille` (the superstitions' share), `true_minutes` and `superstition_minutes` (their game minutes: `hands.gesture_minutes` each, a taking up counted 0), `superstition_minutes_per_1000_person_journees` (the superstitions' noise cost over `problems.person_days`) | gestures, game minutes |
-| `goals[]` | Each goal held over several days (D56, amended 24 November 2026): `body`, `tribe`, `day` set, `to`, `tiles`, `load_kj` carried then, `end` (`arrived`, `load`, `hunger`, `thirst`, `dropped`, `barred` (the walk barred by water or rock seen ahead: the home held barred from there, D53, amended 30 November 2026), `null` while held at the end), `end_day` | |
+| `goals[]` | Each goal held over several days (D56, amended 24 November 2026): `body`, `tribe`, `day` set, `to`, `tiles`, `load_kj` carried then, `end` (`arrived`, `load`, `hunger`, `thirst`, `dropped`, `null` while held at the end), `end_day` | |
 | `map.data_uri` | The page's picture of the map at the run's end, the same PNG: the terrain, the camps red, the living white, the dead black | `"data:image/png;base64,…"` |
 | `map.tiles_per_pixel` | The scale: one pixel is so many tiles a side (5 on the vivarium's world) | tiles |
 | `map.tiles` | The world's size | `[width, height]` tiles |
