@@ -849,7 +849,7 @@ clock, the only field no seed decides.
 | `water.camp_to_water.within_200_m_milli` | The share of them whose home lay within 200 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
 | `water.camp_to_water.within_300_m_milli` | The share of them whose home lay within 300 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
 | `water.moves.calls` | Moves a body felt and called from its own notes (`News::MoveFelt`: the push and a place that repays, or a huge surprise), whatever the run's settings | count |
-| `water.moves.calls_to_a_place_of_no_surprise` | Of them, those to a place where the caller lived no surprise: a place where it drank at a bank (D53, amended 29 November 2026; none under `--no-water-trips`) | count |
+| `water.moves.calls_to_a_place_of_no_surprise` | Of them, those to a place where the caller lived no surprise: from 29 November 2026 a place where it drank at a bank (none under `--no-water-trips`); from 30 November 2026 any place lived on as many days as its will asks, whatever it did there (D50, amended that day), so under `--no-water-trips` too | count |
 | `water.moves.homes_changed` | Homes changed, whoever called and why (`News::Trying` of the way home: the caller, each one who followed, a move on a belief) | count |
 | `water.moves.rows[].day` | The homes changed, the first 200, in order: the journée | day |
 | `water.moves.rows[].body` | Who | body id |

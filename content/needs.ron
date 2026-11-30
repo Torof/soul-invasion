@@ -335,9 +335,11 @@
     //                    apporte quelque chose").
     // home_nights_by_will: a trial of the home sets it at the place or
     //                    grove of its notebook where its own body would
-    //                    fare best (what it drank and gathered there, each
-    //                    up to a day's worth, less the hunger, thirst and
-    //                    cold its nights left and what walking cost, all
+    //                    fare best (what it drank there, up to a day's
+    //                    worth, and gathered around, up to its need and
+    //                    its stock_kj since 30 November 2026, less the
+    //                    hunger, thirst and cold its nights left and what
+    //                    walking cost, all
     //                    in a day of each need, counted alike; the
     //                    project lead, 23 November 2026: "ils
     //                    doivent se souvenir des endroits où vivre et
@@ -776,17 +778,17 @@
     // conséquence, pas une cause"; the synthesis
     // content/ai-reserve/review/vivarium/lot-5/synthese-penseurs-demenager-2026-11-24.md).
     // Nobody draws a move by chance any more. A body calls a move only when
-    // it feels it is not going well here (the push) and it lived, itself or
-    // through its spouse, days clearly better somewhere than the camp-mates
-    // who stayed near home that same day (the surprise). Every value is a
-    // D30 placeholder.
+    // it feels it is not going well here (the push), or it lived a huge
+    // surprise somewhere (a day clearly better than the camp-mates who
+    // stayed near home that same day), and its notes grade a place it lived
+    // in better than its home (amended 30 November 2026: any place lived on
+    // home_nights_by_will days, faded, whatever it did there; before, only
+    // a place of surprises or a bank). Every value is a D30 placeholder.
     // surprise_permille: 250 — a day at a place is a surprise when the food
     //                    gathered there passes by a quarter of a day of need
     //                    what the camp-mates who stayed near home gathered
-    //                    the same day, as heard at the fire; the days it
-    //                    must be felt on are home_nights_by_will (three for
-    //                    the timid, one for the bold); 0: nobody is ever
-    //                    surprised, nobody moves home;
+    //                    the same day, as heard at the fire; 0: nobody is
+    //                    ever surprised, nobody moves home;
     // huge_times:          4 — a surprise four times that (a day of need)
     //                    calls a move without any push;
     // push_permille:     100 — the push: its recent days a tenth of a day
@@ -810,11 +812,11 @@
     //                    made (D53, amended 29 November 2026): in a place's
     //                    grade the walk to water and back counts as many
     //                    times a day as the body really drinks at a bank
-    //                    (its own drinks, faded as its notes), not once;
-    //                    and a place where it drank at a bank, on as many
-    //                    days as its will asks (home_nights_by_will), may
-    //                    be called a move to, as a place of surprises may. Nothing
-    //                    weighs water more: the same walk, the same price.
+    //                    (its own drinks, faded as its notes), not once.
+    //                    Nothing weighs water more: the same walk, the same
+    //                    price. (Until 30 November 2026 a bank drunk at on
+    //                    home_nights_by_will days could also be called a
+    //                    move to; now any place lived that long can be.)
     //                    false or absent: one round trip, as before.
     moving: (
         surprise_permille: 250,

@@ -2254,10 +2254,9 @@ pub struct Moving {
     pub see_percent_by_will: Vec<(u32, u32)>,
     /// A place is judged on the water trips really made (D53, amended
     /// 29 November 2026): in a place's grade the walk to water counts
-    /// as many times a day as the body really drinks at a bank, and a
-    /// place where it drank at a bank on as many days as its will asks
-    /// may be called a move to. `false` or absent: one round trip a
-    /// day, and only a place of surprises.
+    /// as many times a day as the body really drinks at a bank. `false`
+    /// or absent: one round trip a day. (Until 30 November 2026 it also
+    /// opened a bank drunk at as a home; any place lived now may be.)
     #[serde(default)]
     pub water_trips: bool,
 }
