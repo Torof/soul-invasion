@@ -1334,6 +1334,8 @@ fn decisions_json(dec: &DecisionYear) -> Value {
             "followed": dec.followed,
             "full": dec.full,
             "left": dec.left,
+            "left_lost": dec.left.saturating_sub(dec.left_home_full),
+            "left_home_full": dec.left_home_full,
             "ended": {"home": dec.ended[0], "bare": dec.ended[1], "night": dec.ended[2], "blocked": dec.ended[3]},
             "moved_on": dec.moved_on,
             "stretch_ticks": {"mean": mean(dec.stretch.0, dec.stretch.1), "max": dec.stretch.2, "groups": dec.stretch.1},

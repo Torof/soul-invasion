@@ -473,7 +473,10 @@ impl Brains {
         if learning.acting.is_none() {
             return;
         }
-        let dead_body = world.body(dead);
+        // Its kin read on the body as it was when it died (amended 30
+        // November 2026): the world has already taken it when its death
+        // is learnt, and its parents and its spouse went unmourned.
+        let dead_body = world.body(dead).or_else(|| world.fallen(dead));
         for (&id, mind) in &self.minds {
             if id == dead {
                 continue;
@@ -1489,5 +1492,47 @@ mod tests {
         world.teleport(mother, at, &rules, &mut Vec::new());
         brains.mourn_known(&world, &rules);
         assert_eq!(steps(&mut brains), [LearnStep::Mourned { kind }]);
+    }
+
+    #[test]
+    fn a_parent_mourns_a_child_the_world_took_before_its_death_was_learnt() {
+        // 30 November 2026: the death is learnt after the world took the
+        // body; its parents were not found kin and never mourned it.
+        let (rules, mut world, mut brains, ids) = valley(3);
+        let (child, mother, stranger) = (ids[0], ids[1], ids[2]);
+        let kind = gut(&rules);
+        let years = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(child, 8 * years, Sex::Male);
+        world.set_parents(child, Some(mother), None);
+        ill(&mut world, &mut brains, &rules, child, 1);
+        let episode = brains.minds[&child].learner.queue(kind).unwrap().episodes[0].0;
+        for seer in [mother, stranger] {
+            brains.memory.hold(episode.record);
+            brains.minds.get_mut(&seer).unwrap().learner.queues.push(
+                super::super::learning::Queue {
+                    kind,
+                    episodes: vec![(episode, GRAVE_SEEN)],
+                },
+            );
+        }
+        let _ = brains.news();
+        let mut events = Vec::new();
+        world.die(child, crate::Death::Dehydrated, &rules, &mut events);
+        assert!(world.body(child).is_none(), "the world took it");
+        assert_eq!(
+            world.fallen(child).and_then(crate::Body::mother),
+            Some(mother)
+        );
+        let learning = rules.needs.learning.clone().unwrap();
+        brains.search_events(&events, &rules);
+        brains.mourn(&world, &learning, child, kind);
+        brains.told_dead.push((mother, child));
+        brains.told_dead.push((stranger, child));
+        brains.mourn_known(&world, &rules);
+        assert_eq!(
+            steps(&mut brains),
+            [LearnStep::Mourned { kind }],
+            "the mother, never the stranger"
+        );
     }
 }

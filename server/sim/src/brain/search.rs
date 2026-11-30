@@ -312,6 +312,11 @@ impl Brains {
         for event in events {
             if let Event::BodyDied { body, corpse, .. } = event {
                 self.corpses.insert(*body, *corpse);
+                // A group's caller dead: its corpse lies where its members
+                // may see it (amended 30 November 2026).
+                if let Some(g) = self.groups.get_mut(body) {
+                    g.corpse = Some(*corpse);
+                }
             }
         }
         self.search_nanos += elapsed_nanos(started);

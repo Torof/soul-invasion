@@ -1227,6 +1227,10 @@ impl Intention {
 /// not set off at all.
 const BLOCKAGE_REACH_MM: i64 = 1500;
 
+/// How many of the last bodies dead the world keeps as they were
+/// ([`World::fallen`]): more than ever die in one tick.
+pub const FALLEN_KEPT: usize = 64;
+
 /// How far from the asked tile a teleport looks for walkable ground.
 pub const TELEPORT_REACH: i32 = 64;
 
@@ -1868,6 +1872,12 @@ pub struct World {
     /// amended 24 November 2026). Never persisted.
     #[serde(skip)]
     homes: BTreeMap<BodyId, Pos>,
+    /// The last bodies dead, as they were when they died, the latest last,
+    /// [`FALLEN_KEPT`] at most: who they were kin of is read after they
+    /// left the world ([`World::fallen`], amended 30 November 2026). Never
+    /// persisted.
+    #[serde(skip)]
+    fallen: VecDeque<Body>,
     /// The body-nights slept at each place, in thousandths, fading day by
     /// day (D49, amended 26 November 2026: a camp long slept at fouls).
     /// Only places worth a body-night are kept: never the whole map.
@@ -2002,6 +2012,7 @@ impl<'de> serde::Deserialize<'de> for World {
             searches: Searches::default(),
             piloted: BTreeSet::new(),
             homes: BTreeMap::new(),
+            fallen: VecDeque::new(),
             fouling: stored
                 .fouling
                 .into_iter()
@@ -2127,6 +2138,7 @@ impl World {
             searches: Searches::default(),
             piloted: BTreeSet::new(),
             homes: BTreeMap::new(),
+            fallen: VecDeque::new(),
             fouling: BTreeMap::new(),
             hearths: illness::Hearths::default(),
             drank_stale: water::DrankStale::new(),
@@ -2548,6 +2560,14 @@ impl World {
     /// A body by id.
     pub fn body(&self, id: BodyId) -> Option<&Body> {
         self.index_of(id).map(|index| &self.bodies[index])
+    }
+
+    /// A body lately dead, as it was when it died: its parents, its
+    /// spouse, its birth ([`FALLEN_KEPT`] of the latest, never persisted).
+    /// Its kin know who it was to them after it left the world (D59,
+    /// amended 30 November 2026).
+    pub fn fallen(&self, id: BodyId) -> Option<&Body> {
+        self.fallen.iter().rev().find(|b| b.id == id)
     }
 
     /// The rest of a body's walk, as it will go if nothing changes: the
@@ -3578,6 +3598,10 @@ impl World {
             return;
         };
         let body = self.bodies.remove(index);
+        if self.fallen.len() >= FALLEN_KEPT {
+            self.fallen.pop_front();
+        }
+        self.fallen.push_back(body.clone());
         self.grow_due = true;
         let at = body.pos();
         self.leave_chunk(id, at.chunk());

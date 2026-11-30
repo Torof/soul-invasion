@@ -171,7 +171,9 @@ clock, the only field no seed decides.
 | `years[].decisions.groups.members` | Their members, the callers counted | count |
 | `years[].decisions.groups.followed` | Members who walked behind their caller at least once that day (`Follow`, on the way there or home) | count |
 | `years[].decisions.groups.full` | Members who carried what they wanted before the group went home | count |
-| `years[].decisions.groups.left` | Members who left their group on the way (lost sight of the caller, or the place out of reach) | count |
+| `years[].decisions.groups.left` | Members who left their group on the way (lost sight of the caller, the place out of reach, or went home full alone); the sum of the two next keys | count |
+| `years[].decisions.groups.left_lost` | Of `left`, those who lost sight of their caller when it moved the group on, or could not reach the place (since 30 November 2026) | count |
+| `years[].decisions.groups.left_home_full` | Of `left`, those who went home full alone, out of their caller's sight (since 30 November 2026) | count |
 | `years[].decisions.groups.ended.*` | How the groups ended: `home` (the caller called them home), `bare` (the place bare and nothing to go on to), `night` (night came first, or the caller died), `blocked` (the caller could not walk to the place: seen, not reached, D53 amended 24 November 2026; told as `bare` before) | count |
 | `years[].decisions.barred.*` | Marks of seen, not reached (D53, amended 24 November 2026): `made` (a walk barred by water or rock), `heard` (at the fire), `cleared_stood` (the body stood on the place itself: nothing else clears a mark) | count |
 | `years[].decisions.barred.held` | Marks of seen, not reached held by the tribe's living at the year's end (the last year's is the run's end) | count |
