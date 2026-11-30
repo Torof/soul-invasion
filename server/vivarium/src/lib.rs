@@ -821,6 +821,9 @@ pub struct DecisionYear {
     pub full: u32,
     /// Members who left their group, summed.
     pub left: u32,
+    /// Of `left`, those who went home full alone, out of their caller's
+    /// sight (amended 30 November 2026).
+    pub left_home_full: u32,
     /// Groups ended home, bare, at night, blocked (the place seen, not
     /// reached).
     pub ended: [u32; 4],
@@ -5037,6 +5040,7 @@ fn decision_news(
             followed,
             full,
             left,
+            left_home_full,
             end,
             stretch_ticks,
             together,
@@ -5052,6 +5056,7 @@ fn decision_news(
             counts.followed += followed;
             counts.full += full;
             counts.left += left;
+            counts.left_home_full += left_home_full;
             counts.ended[ended_index(*end)] += 1;
             counts.moved_on += u32::from(place != last_place);
             counts.together += together;

@@ -880,8 +880,19 @@ struct Group {
     full: BTreeSet<BodyId>,
     /// Who walked behind the caller's way at least once.
     followed: BTreeSet<BodyId>,
-    /// Who left it on the way.
+    /// Who left it on the way: lost sight of the caller, or the place
+    /// out of reach, or went home full alone ([`Group::home_full`]).
     left: BTreeSet<BodyId>,
+    /// Of `left`, who went home full alone, out of the caller's sight
+    /// (amended 30 November 2026: a count of its own).
+    home_full: BTreeSet<BodyId>,
+    /// The members seen busy at their last thought: eating, drinking,
+    /// laying down or taking up, their hands at work (amended 30 November
+    /// 2026). Read by the caller only for one it sees, as `taken`.
+    busy: BTreeSet<BodyId>,
+    /// The caller's corpse, once it died: read by a member only when it
+    /// sees it lying (amended 30 November 2026).
+    corpse: Option<ItemId>,
     /// When each member first stood at the place.
     arrived: BTreeMap<BodyId, u64>,
     /// The tick of the fire that formed it: its members wait for the
@@ -2277,6 +2288,10 @@ pub enum News {
         full: u32,
         /// How many left it on the way (thirst, hunger, out of sight).
         left: u32,
+        /// Of `left`, how many went home full alone, out of the caller's
+        /// sight (amended 30 November 2026); the rest lost sight of the
+        /// caller or could not reach the place.
+        left_home_full: u32,
         /// How it ended.
         end: GroupEnd,
         /// Ticks between the caller's arrival at the place and the last
@@ -3556,9 +3571,12 @@ fn copy_way(
 /// by lot 5a): `fire.told_days_per_hour` for each hour of work one of its
 /// plants holds in a usual cycle (its crop's grams of a cycle,
 /// [`crops::cycle_grams`], over `per_hour_g`),
-/// at most `fire.told_days_max` and the days its crop has left in its
-/// season, at least one. A kind bearing nothing now is old news.
-fn told_days(world: &World, rules: &Content, food: &Food, kind: u16) -> u32 {
+/// at most `fire.told_days_max` and, for a listener who `knows` the kind
+/// (it saw it itself), the days its crop has left in its season, at least
+/// one. A kind bearing nothing now is old news. No telepathy (amended 30
+/// November 2026): the end of the season of a kind it never saw is not
+/// known to it.
+fn told_days(world: &World, rules: &Content, food: &Food, kind: u16, knows: bool) -> u32 {
     let fire = &rules.needs.fire;
     let Some(bears) = food.now(kind) else {
         return 1;
@@ -3567,23 +3585,52 @@ fn told_days(world: &World, rules: &Content, food: &Food, kind: u16) -> u32 {
     let usual = crops::cycle_grams(crop, world.calendar()).1;
     let held_milli = u64::from(usual) * 1000 / u64::from(crop.per_hour_g.max(1));
     let days = held_milli * u64::from(fire.told_days_per_hour) / 1000;
-    let left = crops::days_left(crop, world.calendar(), world.tick()).unwrap_or(0);
+    let left = if knows {
+        crops::days_left(crop, world.calendar(), world.tick()).unwrap_or(0)
+    } else {
+        u64::MAX
+    };
     u32::try_from(days.min(u64::from(fire.told_days_max)).min(left).max(1)).unwrap_or(1)
 }
 
-/// How many days the record `record` is worth believing: a place, as long
-/// as the longest-lasting kind it tells bearing ([`told_days`]); anything
-/// else, [`memory::TRUST_DAYS`].
-fn record_days(world: &World, rules: &Content, food: &Food, record: Option<&Record>) -> u32 {
+/// The days of [`told_days`] by kind and by whether the listener knows
+/// it, asked once a turn: many hear the same kinds.
+type KindDays = BTreeMap<(u16, bool), u32>;
+
+/// How many days the record `record` is worth believing to a listener who
+/// saw itself the kinds `seen`: a place, as long as the longest-lasting
+/// kind it tells bearing ([`told_days`]); anything else,
+/// [`memory::TRUST_DAYS`].
+fn record_days(
+    (world, rules, food): (&World, &Content, &Food),
+    record: Option<&Record>,
+    seen: &BTreeSet<u16>,
+    cache: &mut KindDays,
+) -> u32 {
     match record {
         Some(Record::Place { states, .. }) => states
             .iter()
             .filter(|&&(_, bucket)| bucket > 0)
-            .map(|&(kind, _)| told_days(world, rules, food, kind))
+            .map(|&(kind, _)| {
+                let knows = seen.contains(&kind);
+                *cache
+                    .entry((kind, knows))
+                    .or_insert_with(|| told_days(world, rules, food, kind, knows))
+            })
             .max()
             .unwrap_or(memory::TRUST_DAYS),
         _ => memory::TRUST_DAYS,
     }
+}
+
+/// The kinds `id` saw itself at a place of its notes, not only heard of
+/// (amended 30 November 2026): those whose seasons it knows.
+fn kinds_seen(id: BodyId, mind: &Mind) -> BTreeSet<u16> {
+    mind.places
+        .values()
+        .filter(|p| p.looked_day.is_some() || p.access.is_none_or(|a| a.is_own(id)))
+        .flat_map(|p| p.kinds.iter().map(|k| k.kind))
+        .collect()
 }
 
 /// What a listener takes a told state of a kind to be worth an hour: the
@@ -5498,6 +5545,7 @@ impl Brains {
             mind.handwork.idle = false;
             mind.slot.begin();
             let decision = decide_with_arms(world, rules, &mut land, (id, body), mind, self.seed);
+            note_busy(world, land.groups, id, mind, decision.as_ref());
             settle_objective(
                 world,
                 rules,
@@ -6439,10 +6487,11 @@ impl Brains {
         self.food.refresh(world, rules);
         let (memory, food) = (&self.memory, &self.food);
         let rep = &rules.needs.reputation;
-        // A record's lasting, once a dawn: many hold the same.
-        let mut lasting: BTreeMap<RecordId, u32> = BTreeMap::new();
+        // A kind's lasting, once a dawn: many hold the same.
+        let mut lasting = KindDays::new();
         for (&id, mind) in &mut self.minds {
             let will = mind.will;
+            let own_kinds = kinds_seen(id, mind);
             // What it has seen of each teller, not the teller's will.
             let reputed = mind.reputed(memory, rep, today);
             for place in mind.places.values_mut() {
@@ -6453,9 +6502,8 @@ impl Brains {
                 else {
                     continue;
                 };
-                let days = *lasting
-                    .entry(access.record)
-                    .or_insert_with(|| record_days(world, rules, food, Some(record)));
+                let days =
+                    record_days((world, rules, food), Some(record), &own_kinds, &mut lasting);
                 let credit = memory::credit_lasting(
                     seed,
                     (id, will),
@@ -6740,28 +6788,15 @@ impl Brains {
         }
     }
 
-    /// How long each thing told is worth believing, in days: by what it
-    /// bears (lot 5a, D55).
-    fn told_lasting(
-        &mut self,
-        world: &World,
-        rules: &Content,
-        told: &[(RecordId, BodyId)],
-    ) -> BTreeMap<RecordId, u32> {
-        self.food.refresh(world, rules);
-        told.iter()
-            .map(|&(record, _)| {
-                let days = record_days(world, rules, &self.food, self.memory.get(record));
-                (record, days)
-            })
-            .collect()
-    }
-
     /// Each present hears the others, by its id ([`Mind::hear`]): it
     /// keeps the first `heard_by_age` things told by its credit in them
     /// (judged now and never again, [`memory::credit`], on what it has
     /// seen of the teller, never its will), the younger record next; in trial,
     /// it adds the days told by the mates who changed nothing.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one hearing of one fire, listener after listener"
+    )]
     fn fire_hear(
         &mut self,
         world: &World,
@@ -6777,7 +6812,11 @@ impl Brains {
         let seed = self.seed;
         // Its age counted to this dawn, the day the listener acts on it.
         let dawn = u32::try_from(today(world)).unwrap_or(u32::MAX);
-        let lasting = self.told_lasting(world, rules, told);
+        // How long each thing told is worth believing, in days: by what
+        // it bears (lot 5a, D55), and by what the listener saw itself
+        // (amended 30 November 2026).
+        self.food.refresh(world, rules);
+        let mut lasting = KindDays::new();
         let mut found: BTreeSet<(BodyId, RecordId)> = BTreeSet::new();
         for &id in present {
             let Some(body) = world.body(id) else {
@@ -6786,6 +6825,7 @@ impl Brains {
             let keep = usize::try_from(fire.heard_at(world.age_milli(body))).unwrap_or(usize::MAX);
             let listener = self.minds.get(&id).expect("present");
             let own_will = listener.will;
+            let own_kinds = kinds_seen(id, listener);
             let reputed = listener.reputed(&self.memory, &rules.needs.reputation, dawn);
             let mut heard: Vec<(
                 std::cmp::Reverse<u8>,
@@ -6802,7 +6842,12 @@ impl Brains {
                         (id, own_will),
                         (teller, standing_in(&reputed, teller)),
                         (rec_day, day, dawn),
-                        lasting[&record],
+                        record_days(
+                            (world, rules, &self.food),
+                            self.memory.get(record),
+                            &own_kinds,
+                            &mut lasting,
+                        ),
                     );
                     Some((
                         std::cmp::Reverse(credit),
@@ -7405,6 +7450,9 @@ impl Brains {
                     full: BTreeSet::new(),
                     followed: BTreeSet::new(),
                     left: BTreeSet::new(),
+                    home_full: BTreeSet::new(),
+                    busy: BTreeSet::new(),
+                    corpse: None,
                     arrived: BTreeMap::new(),
                     dawn: now,
                     home: false,
@@ -9741,6 +9789,27 @@ fn clear_line(map: &Map, a: Pos, b: Pos) -> bool {
     crate::map::line_clear(a.centre(), b.centre(), |p| map.is_passable(p))
 }
 
+/// Where a body looked from, each with how far it saw from there: the
+/// points of its way `trail` and where it stood, `stood` (its camp, where
+/// it stands now): the land it saw ([`seen_clear`]).
+fn eyes_of(map: &Map, rules: &Content, trail: &[Pos], stood: [Pos; 2]) -> Vec<(Pos, i32)> {
+    stood
+        .iter()
+        .chain(trail)
+        .map(|&p| (p, sight_at(map, rules, p)))
+        .collect()
+}
+
+/// Whether the straight line from `a` to `b` crosses no water nor rock
+/// that a body saw (amended 30 November 2026): a tile within its sight
+/// of where it looked from (`eyes`, [`eyes_of`]). A tile it never saw is
+/// not known to bar the way.
+fn seen_clear(map: &Map, eyes: &[(Pos, i32)], (a, b): (Pos, Pos)) -> bool {
+    crate::map::line_clear(a.centre(), b.centre(), |p| {
+        map.is_passable(p) || !eyes.iter().any(|&(at, sight)| within(p, at, sight))
+    })
+}
+
 /// Whether `a` and `b` stand within `tiles` of each other on each axis.
 fn within(a: Pos, b: Pos, tiles: i32) -> bool {
     (a.x - b.x).abs() <= tiles && (a.y - b.y).abs() <= tiles
@@ -9753,7 +9822,11 @@ fn within(a: Pos, b: Pos, tiles: i32) -> bool {
 /// the caller moves the group on to the best place it knows from there,
 /// or the group ends; anyone else is done with its plan. `None`: no plan
 /// for this, its own choice ([`goal`]).
-#[allow(clippy::too_many_arguments, reason = "one reading of one plan")]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one reading of one plan"
+)]
 fn planned<'a>(
     world: &World,
     rules: &'a Content,
@@ -9770,7 +9843,14 @@ fn planned<'a>(
     let day = today(world);
     let mut group = plan.leader.and_then(|leader| groups.get_mut(&leader));
     if let Some(g) = group.as_deref_mut() {
-        if g.home || g.ended.is_some() {
+        // Its caller's call home or end is known only when it sees the
+        // caller (no telepathy, amended 30 November 2026).
+        let leader = g.members[0];
+        let sees_caller = id == leader
+            || world
+                .body(leader)
+                .is_some_and(|b| within(b.pos(), here, sight_at(world.map(), rules, here)));
+        if sees_caller && (g.home || g.ended.is_some()) {
             return None;
         }
         if g.place != key {
@@ -9873,8 +9953,8 @@ fn planned<'a>(
 }
 
 /// What a member of a group does on its way to the group's place (D56):
-/// it walks behind its caller ([`Intention::Follow`]) when the caller
-/// walks within reach; it waits by the caller, an hour after the fire at
+/// it walks behind its caller ([`Intention::Follow`]) while it sees the
+/// caller walking (amended 30 November 2026); it waits by the caller, an hour after the fire at
 /// most, while the caller has not set off; otherwise it walks as decided.
 fn follow_or_wait(
     world: &World,
@@ -9909,7 +9989,7 @@ fn follow_or_wait(
     if leader == id {
         // The caller waits, an hour after dawn at most, while a member
         // still sleeps or has not come within reach of it.
-        let waits = early && !g.started && members_away(world, g, body);
+        let waits = early && !g.started && members_away(world, rules, g, body);
         if waits {
             mind.doing = Doing::Nothing;
             if rules.needs.decisions.behind_glance {
@@ -9930,17 +10010,6 @@ fn follow_or_wait(
         return Some(d);
     }
     let near = within(lead.pos(), body.pos(), crate::FOLLOW_TILES);
-    if near && lead.is_walking() && !lead.condition().asleep {
-        g.followed.insert(id);
-        return Some(Decision {
-            intention: Intention::Follow {
-                body: id,
-                leader,
-                target,
-            },
-            why: d.why,
-        });
-    }
     // The caller is gone to stand by only when seen (no telepathy,
     // amended 29 November 2026): out of its sight, it walks as decided.
     let seen = within(
@@ -9948,6 +10017,24 @@ fn follow_or_wait(
         body.pos(),
         sight_at(world.map(), rules, body.pos()),
     );
+    // It follows its caller as long as it sees it walking (amended 30
+    // November 2026: before, only within FOLLOW_TILES at its own thought,
+    // some eight seconds of the caller's walk): near, it takes its way
+    // whole; farther, it walks to where it sees it, and the caller, seeing
+    // it walk behind, waits for it ([`behind_of`]).
+    if seen && lead.is_walking() && !lead.condition().asleep {
+        if near {
+            g.followed.insert(id);
+        }
+        return Some(Decision {
+            intention: Intention::Follow {
+                body: id,
+                leader,
+                target: if near { target } else { lead.pos() },
+            },
+            why: d.why,
+        });
+    }
     if early && !lead.is_walking() && seen {
         if near {
             // The caller has not set off (or still sleeps): it waits by it.
@@ -10375,6 +10462,7 @@ impl Group {
             followed: count(&self.followed),
             full: count(&self.full),
             left: count(&self.left),
+            left_home_full: count(&self.home_full),
             end: self.ended.unwrap_or(if self.home {
                 GroupEnd::Home
             } else {
@@ -10499,7 +10587,9 @@ fn look_behind(
 
 /// The members of `g` its caller `body` sees walking behind it, not yet
 /// there, farther than `behind_tiles` (D56): those it waits for. One it
-/// does not see, or that stands still, it cannot wait for.
+/// does not see, or that stands still, it cannot wait for. No telepathy
+/// (amended 30 November 2026): one that left the group out of its sight
+/// is not known to have left; seen walking behind, it is waited for.
 fn behind_of(world: &World, rules: &Content, g: &Group, body: &Body) -> Vec<BodyId> {
     let reach = i32::try_from(rules.needs.decisions.behind_tiles).unwrap_or(i32::MAX);
     let sight = sight_at(world.map(), rules, body.pos());
@@ -10507,8 +10597,7 @@ fn behind_of(world: &World, rules: &Content, g: &Group, body: &Body) -> Vec<Body
         .iter()
         .skip(1)
         .filter(|m| {
-            !g.left.contains(m)
-                && !g.arrived.contains_key(m)
+            !g.arrived.contains_key(m)
                 && world.body(**m).is_some_and(|b| {
                     b.is_walking()
                         && within(b.pos(), body.pos(), sight)
@@ -10520,14 +10609,64 @@ fn behind_of(world: &World, rules: &Content, g: &Group, body: &Body) -> Vec<Body
 }
 
 /// Whether a member of `g` its caller `body` waits for at dawn still
-/// sleeps or stands out of its reach (D56).
-fn members_away(world: &World, g: &Group, body: &Body) -> bool {
+/// sleeps, stands out of its reach, or is seen busy (D56, amended 30
+/// November 2026): eating, drinking, laying down or taking up, its hands
+/// at work, as it sees one asleep. No telepathy: what it knows of one is
+/// what it sees.
+fn members_away(world: &World, rules: &Content, g: &Group, body: &Body) -> bool {
+    let sight = sight_at(world.map(), rules, body.pos());
     g.members.iter().skip(1).any(|m| {
-        !g.left.contains(m)
-            && world.body(*m).is_some_and(|b| {
-                b.condition().asleep || !within(b.pos(), body.pos(), crate::FOLLOW_TILES)
-            })
+        world.body(*m).is_some_and(|b| {
+            b.condition().asleep
+                || !within(b.pos(), body.pos(), crate::FOLLOW_TILES)
+                || (within(b.pos(), body.pos(), sight) && seen_busy(g, b))
+        })
     })
+}
+
+/// Whether `b`, a member of `g` in sight, is seen busy (amended 30
+/// November 2026): at an act of its mouth or hands at its last thought,
+/// gathering, or its hands at a making. Evident states.
+fn seen_busy(g: &Group, b: &Body) -> bool {
+    g.busy.contains(&b.id()) || b.work().is_some() || b.making().is_some()
+}
+
+/// Whether `intention` is an act a body does where it stands, its mouth
+/// or its hands busy (amended 30 November 2026): not a walk, a sleep or
+/// a wake.
+fn at_an_act(intention: &Intention) -> bool {
+    !matches!(
+        intention,
+        Intention::MoveTo { .. }
+            | Intention::Follow { .. }
+            | Intention::Teleport { .. }
+            | Intention::Sleep { .. }
+            | Intention::Wake { .. }
+    )
+}
+
+/// A member of a group just thought (amended 30 November 2026): seen busy
+/// while what it decided is an act where it stands, free otherwise
+/// ([`members_away`]).
+fn note_busy(
+    world: &World,
+    groups: &mut BTreeMap<BodyId, Group>,
+    id: BodyId,
+    mind: &Mind,
+    decision: Option<&Decision>,
+) {
+    let Some(g) = plan_today(world, mind)
+        .and_then(|p| p.leader)
+        .filter(|&l| l != id)
+        .and_then(|l| groups.get_mut(&l))
+    else {
+        return;
+    };
+    if decision.is_some_and(|d| at_an_act(&d.intention)) {
+        g.busy.insert(id);
+    } else {
+        g.busy.remove(&id);
+    }
 }
 
 /// The caller on its way looks behind again in [`GROUP_WAIT_SECONDS`]:
@@ -10575,7 +10714,7 @@ fn glance(
         }
         Glance::Members => groups
             .get(&id)
-            .is_none_or(|g| g.started || !members_away(world, g, body)),
+            .is_none_or(|g| g.started || !members_away(world, rules, g, body)),
         Glance::Caller(leader) => {
             let lead = world.body(leader);
             groups.get(&leader).is_none_or(|g| {
@@ -10639,6 +10778,12 @@ fn group_turn(
     let sight = sight_at(world.map(), rules, here);
     let in_sight = |at: Pos| within(at, here, sight);
     let seen = id == leader || lead.is_some_and(|b| in_sight(b.pos()));
+    // Its caller's corpse seen lying ends the group for it (amended 30
+    // November 2026: before, a member went on as if it lived).
+    let corpse_seen = id != leader
+        && g.corpse.and_then(|c| world.item(c)).is_some_and(
+            |item| matches!(item.place(), crate::Place::Ground { pos } if in_sight(pos)),
+        );
     if full {
         g.full.insert(id);
     }
@@ -10646,6 +10791,8 @@ fn group_turn(
     // has still promised its place, or followed its caller to it.
     let (home, ended) = if seen {
         (g.home, g.ended)
+    } else if corpse_seen {
+        (false, Some(GroupEnd::Night))
     } else {
         (false, None)
     };
@@ -10711,6 +10858,7 @@ fn group_turn(
             return Turn::Decide(None);
         }
         g.left.insert(id);
+        g.home_full.insert(id);
         plan_done(mind);
         return Turn::Home;
     }
@@ -10888,6 +11036,8 @@ struct PlaceRead {
     bearing: Vec<(u16, Bears, u16, u64)>,
     /// A plant of the place is left alone for now.
     left_alone: bool,
+    /// A mate of its group stands at a plant of the place.
+    mate_at: bool,
 }
 
 /// Standing at the place `key` (`side` tiles wide) at the tick `now`, the
@@ -10913,6 +11063,7 @@ fn read_place(
         patched: Vec::new(),
         bearing: Vec::new(),
         left_alone: false,
+        mate_at: false,
     };
     let held = bearers.held(world, food, chunk);
     let changes = world.changes_in(chunk);
@@ -10931,7 +11082,12 @@ fn read_place(
             continue;
         }
         if taken.contains(&k) {
-            // A mate of its group is at that one (D56): it sees it there.
+            // A mate of its group is at that one (D56): it sees it there,
+            // and leaves it to the mate for now, as a plant it was refused
+            // (amended 30 November 2026: before, a place whose every bush
+            // had a mate at it read as nothing in season and was spent for
+            // the crop's year).
+            read.mate_at |= inside;
             continue;
         }
         if !inside && (reach == 0 || !near_place(tile, corner, side, reach)) {
@@ -10983,7 +11139,8 @@ type PickRank = (
 /// bare, the next choice here takes the next, so it picks the patch
 /// plant after plant. The look refreshes what the place is remembered to hold
 /// ([`Place::saw`]). Nothing worth a step: the place is left alone an
-/// hour if a plant of it was, or its crop still ripens (D48: more
+/// hour if a plant of it was, or had a mate of its group at it (amended
+/// 30 November 2026), or its crop still ripens (D48: more
 /// comes); else found bare for the year, by kind.
 #[allow(
     clippy::too_many_arguments,
@@ -11010,6 +11167,7 @@ fn pick_in_place<'a>(
         mut patched,
         mut bearing,
         left_alone,
+        mate_at,
     } = read_place(world, rules, (food, bearers), mind, taken, (key, now))?;
     let alone: Vec<Option<u64>> = picks
         .iter()
@@ -11071,6 +11229,12 @@ fn pick_in_place<'a>(
     }
     // Nothing worth a step here.
     let later = now + RETRY_HOURS * hour(world);
+    if mate_at {
+        // Its mates are at what bears here: nothing is spent, nothing
+        // found bare; it comes back later (amended 30 November 2026).
+        place.not_before = Some(later);
+        return None;
+    }
     if left_alone {
         place.not_before = Some(later);
     }
@@ -11225,7 +11389,9 @@ fn go_for(
 /// not seeing `stand` on a clear line from `here`, it walks through the
 /// passage, an elbow after the other, from the last it sees on a clear
 /// line, then to `stand`; each leg is an ordinary walk, with the same
-/// sight. Seeing no elbow (they were found from the camp), with no passage,
+/// sight. To see is within its sight (amended 30 November 2026); at its
+/// camp, seeing none, it takes the first elbow, found from there. Seeing
+/// no elbow away from its camp (they were found from the camp), with no passage,
 /// or with the passages off, straight to `stand`, as before; the passage
 /// stays known.
 fn via_target(
@@ -11255,9 +11421,18 @@ fn via_target(
             // seeing none, it walks straight as without them, the passage
             // still known (the project lead, 26 November 2026, on the
             // audit of the passages: the walk "à l'aveugle" removed).
-            let from = held(mind)
-                .filter(|_| !clear_line(map, here, stand))
-                .and_then(|via| via.iter().rposition(|&e| clear_line(map, here, e)));
+            // Seen on a clear line: within its sight (amended 30 November
+            // 2026: before, the line was tested on tiles it never saw).
+            // At its camp, where the elbows were found from, it takes the
+            // first when it sees none, as it was told.
+            let sight = sight_at(map, rules, here);
+            let sees = |to: Pos| within(here, to, sight) && clear_line(map, here, to);
+            let at_camp = within(here, mind.ways.home, HOME_TILES);
+            let from = held(mind).filter(|_| !sees(stand)).and_then(|via| {
+                via.iter()
+                    .rposition(|&e| sees(e))
+                    .or((at_camp && !via.is_empty()).then_some(0))
+            });
             let next = match from {
                 Some(from) => {
                     let begun = Some((key, today_u32(world)));
@@ -11479,7 +11654,14 @@ fn reached(
         });
     }
     let map = world.map();
-    if !first || at_place(home, key, place_side(rules)) || clear_line(map, home, here) {
+    if !first
+        || at_place(home, key, place_side(rules))
+        || seen_clear(
+            map,
+            &eyes_of(map, rules, &mind.trail, [home, here]),
+            (home, here),
+        )
+    {
         return;
     }
     news.push(News::Passage {
@@ -18676,6 +18858,9 @@ mod tests {
                 full: BTreeSet::new(),
                 followed: BTreeSet::new(),
                 left: BTreeSet::new(),
+                home_full: BTreeSet::new(),
+                busy: BTreeSet::new(),
+                corpse: None,
                 arrived: BTreeMap::new(),
                 dawn: 0,
                 home: false,
@@ -20191,7 +20376,12 @@ mod tests {
             (listener, brains.mind(listener).unwrap().will()),
             (from, 0),
             (1, 1, 2),
-            record_days(&world, &rules, &brains.food, brains.memory.get(record)),
+            record_days(
+                (&world, &rules, &brains.food),
+                brains.memory.get(record),
+                &kinds_seen(listener, brains.mind(listener).unwrap()),
+                &mut KindDays::new(),
+            ),
         );
         assert_eq!(heard[0], again);
         // The tellers hold their own record, the listener its access, and
@@ -20208,8 +20398,8 @@ mod tests {
         let leaves = brains.food.numbers["dandelion"];
         let roots = brains.food.numbers["cattail"];
         brains.food.refresh(&world, &rules);
-        let quick = told_days(&world, &rules, &brains.food, leaves);
-        let slow = told_days(&world, &rules, &brains.food, roots);
+        let quick = told_days(&world, &rules, &brains.food, leaves, true);
+        let slow = told_days(&world, &rules, &brains.food, roots, true);
         assert!(
             quick < slow,
             "leaves picked in minutes are old news before roots: {quick} {slow} days"
@@ -22728,6 +22918,9 @@ mod tests {
                 full: BTreeSet::new(),
                 followed: BTreeSet::new(),
                 left: BTreeSet::new(),
+                home_full: BTreeSet::new(),
+                busy: BTreeSet::new(),
+                corpse: None,
                 arrived: BTreeMap::from([(lead, 0), (member, 0)]),
                 dawn: 0,
                 home: false,
@@ -22985,5 +23178,287 @@ mod tests {
                 assert!(!code.contains(word), "the brain reads {word}");
             }
         }
+    }
+
+    #[test]
+    fn a_bush_with_a_mate_at_it_is_left_for_later_never_spent() {
+        // 30 November 2026: every bush taken by a mate read as nothing in
+        // season, and the place was spent for the crop's year.
+        let (world, rules, id, mut brains) = by_a_ripe_bramble(0);
+        let here = world.body(id).unwrap().pos();
+        let key = place_of(here, place_side(&rules));
+        let food = food_now(&world, &rules);
+        let bramble = food.numbers["bramble"];
+        let year = food.now(bramble).unwrap().year;
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.places.insert(key, place_with(&food, bramble, 1));
+        // A mate at each bush of the place, one after the other.
+        let mut taken = Vec::new();
+        while let Some((target, _)) = pick_in_place(
+            &world,
+            &rules,
+            &food,
+            &mut brains.bearers,
+            mind,
+            &taken,
+            key,
+            here,
+            0,
+        ) {
+            taken.push(target.aim.key);
+            assert!(taken.len() < 1000);
+        }
+        assert!(!taken.is_empty(), "a bush to share");
+        let place = &mind.places[&key];
+        assert!(!place.is_spent(bramble, year), "never spent for the year");
+        assert_eq!(
+            place.not_before,
+            Some(RETRY_HOURS * hour(&world)),
+            "left for later"
+        );
+        assert_eq!(mind.bare_today, 0, "not found bare");
+    }
+
+    #[test]
+    fn the_caller_waits_for_a_member_it_sees_busy_as_for_a_sleeper() {
+        let (world, rules, mut brains, _, camp) = deciding(2);
+        let (lead, member) = (BodyId(1), BodyId(2));
+        let p = place_of(camp, place_side(&rules));
+        group_today(&world, &mut brains, (lead, member), p);
+        let g = brains.groups.get_mut(&lead).unwrap();
+        (g.started, g.arrived) = (false, BTreeMap::new());
+        let lead_body = world.body(lead).unwrap();
+        assert!(!members_away(
+            &world,
+            &rules,
+            &brains.groups[&lead],
+            lead_body
+        ));
+        // The member drinks by it: busy, it is not ready.
+        let at = world.body(member).unwrap().pos();
+        let drink = Decision {
+            intention: Intention::Drink { body: member, at },
+            why: Why::Thirst,
+        };
+        let mind = brains.minds[&member].clone();
+        note_busy(&world, &mut brains.groups, member, &mind, Some(&drink));
+        assert!(members_away(
+            &world,
+            &rules,
+            &brains.groups[&lead],
+            lead_body
+        ));
+        // Its drink done, it stands free: ready.
+        note_busy(&world, &mut brains.groups, member, &mind, None);
+        assert!(!members_away(
+            &world,
+            &rules,
+            &brains.groups[&lead],
+            lead_body
+        ));
+    }
+
+    #[test]
+    fn a_member_follows_its_caller_as_long_as_it_sees_it_walking() {
+        let (mut world, rules, mut brains, bramble, camp) = deciding(2);
+        let side = place_side(&rules);
+        let here = place_of(camp, side);
+        let p = (here.0 + 3, here.1);
+        let food = brains.food.clone();
+        for mind in brains.minds.values_mut() {
+            mind.places.insert(p, place_with(&food, bramble, 4));
+        }
+        brains.minds.get_mut(&BodyId(1)).unwrap().will = 50;
+        let mut rules = rules;
+        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        decide_evening(&world, &rules, &mut brains, camp, &[BodyId(1), BodyId(2)]);
+        let decide_now = |world: &World, brains: &mut Brains, id: BodyId| {
+            let mut mind = brains.minds.remove(&id).unwrap();
+            let mut news = Vec::new();
+            let mut land = Land {
+                groups: &mut brains.groups,
+                bearers: &mut brains.bearers,
+                shores: &mut brains.shores,
+                food: &mut brains.food,
+                memory: &mut brains.memory,
+                news: &mut news,
+                reserves: &mut pooling::Reserves::default(),
+            };
+            let decision = decide(world, &rules, &mut land, id, &mut mind, 7);
+            brains.minds.insert(id, mind);
+            decision
+        };
+        let lead = decide_now(&world, &mut brains, BodyId(1)).expect("it goes");
+        world.queue(lead.intention);
+        let mut events = Vec::new();
+        world.advance(2, &rules, &mut events);
+        assert!(world.body(BodyId(1)).unwrap().is_walking());
+        // The member some thirty tiles off, beyond FOLLOW_TILES, in sight.
+        let at = world.body(BodyId(1)).unwrap().pos();
+        let sight = sight_at(world.map(), &rules, at);
+        let off = (20..sight)
+            .map(|k| Pos::new(at.x - k, at.y))
+            .find(|&q| {
+                world.map().is_passable(q)
+                    && far_tiles(q, at) > crate::FOLLOW_TILES
+                    && far_tiles(q, at) < sight_at(world.map(), &rules, q)
+            })
+            .expect("a tile in sight beyond reach");
+        world.teleport(BodyId(2), off, &rules, &mut events);
+        let walk = decide_now(&world, &mut brains, BodyId(2)).expect("it goes");
+        assert!(
+            matches!(
+                walk.intention,
+                Intention::Follow { leader: BodyId(1), target, .. } if target == at
+            ),
+            "it walks to where it sees its caller: {walk:?}"
+        );
+        assert!(
+            !brains.groups[&BodyId(1)].followed.contains(&BodyId(2)),
+            "not yet on its way"
+        );
+    }
+
+    #[test]
+    fn a_member_gone_home_full_alone_is_counted_apart_from_one_lost() {
+        let (mut world, rules, mut brains, _, camp) = deciding(2);
+        let (lead, member) = (BodyId(1), BodyId(2));
+        let p = place_of(camp, place_side(&rules));
+        group_today(&world, &mut brains, (lead, member), p);
+        let at = world.body(lead).unwrap().pos();
+        let away = out_of_sight(&world, &rules, at);
+        world.teleport(member, away, &rules, &mut Vec::new());
+        assert!(matches!(
+            turn_of(&world, &rules, &mut brains, member, true),
+            Turn::Home
+        ));
+        let g = &brains.groups[&lead];
+        assert!(g.left.contains(&member) && g.home_full.contains(&member));
+        let News::GroupEnded {
+            left,
+            left_home_full,
+            ..
+        } = g.ended_news(lead, 0, 0)
+        else {
+            panic!("the group's end");
+        };
+        assert_eq!((left, left_home_full), (1, 1));
+    }
+
+    #[test]
+    fn a_caller_waits_for_a_member_it_sees_walking_behind_even_one_that_left() {
+        let (mut world, rules, mut brains, _, camp) = deciding(2);
+        let (lead, member) = (BodyId(1), BodyId(2));
+        let p = place_of(camp, place_side(&rules));
+        group_today(&world, &mut brains, (lead, member), p);
+        let at = world.body(lead).unwrap().pos();
+        let reach = i32::try_from(rules.needs.decisions.behind_tiles).unwrap();
+        let back = (reach + 4..reach + 30)
+            .flat_map(|k| {
+                [
+                    Pos::new(at.x - k, at.y),
+                    Pos::new(at.x + k, at.y),
+                    Pos::new(at.x, at.y + k),
+                    Pos::new(at.x, at.y - k),
+                ]
+            })
+            .find(|&q| {
+                world.map().is_passable(q) && far_tiles(q, at) < sight_at(world.map(), &rules, at)
+            })
+            .expect("a tile behind in sight");
+        let mut events = Vec::new();
+        world.teleport(member, back, &rules, &mut events);
+        world.queue(Intention::MoveTo {
+            body: member,
+            target: at,
+        });
+        world.advance(1, &rules, &mut events);
+        assert!(world.body(member).unwrap().is_walking());
+        let g = brains.groups.get_mut(&lead).unwrap();
+        g.arrived.remove(&member);
+        // It left the group out of its caller's sight: the caller does not
+        // know it.
+        g.left.insert(member);
+        let g = &brains.groups[&lead];
+        assert_eq!(
+            behind_of(&world, &rules, g, world.body(lead).unwrap()),
+            vec![member]
+        );
+    }
+
+    #[test]
+    fn a_member_seeing_its_callers_corpse_ends_its_group() {
+        let (mut world, rules, mut brains, _, camp) = deciding(2);
+        let (lead, member) = (BodyId(1), BodyId(2));
+        let p = place_of(camp, place_side(&rules));
+        group_today(&world, &mut brains, (lead, member), p);
+        let at = world.body(lead).unwrap().pos();
+        let away = out_of_sight(&world, &rules, at);
+        world.teleport(member, away, &rules, &mut Vec::new());
+        let mut events = Vec::new();
+        world.die(lead, crate::Death::Dehydrated, &rules, &mut events);
+        brains.search_events(&events, &rules);
+        assert!(brains.groups[&lead].corpse.is_some());
+        assert!(
+            matches!(
+                turn_of(&world, &rules, &mut brains, member, false),
+                Turn::Go
+            ),
+            "out of sight, it goes on"
+        );
+        assert!(!brains.minds[&member].plan.unwrap().done);
+        world.teleport(member, Pos::new(at.x + 1, at.y), &rules, &mut Vec::new());
+        assert!(matches!(
+            turn_of(&world, &rules, &mut brains, member, false),
+            Turn::Home
+        ));
+        assert!(brains.minds[&member].plan.unwrap().done);
+    }
+
+    #[test]
+    fn a_line_is_barred_only_by_water_the_body_saw() {
+        let rules = Content::sample();
+        let mut map = Map::filled(300, 20, Terrain::Grass);
+        for y in 0..20 {
+            map.set(Pos::new(150, y), Terrain::Water);
+        }
+        let (a, b) = (Pos::new(5, 10), Pos::new(295, 10));
+        assert!(!clear_line(&map, a, b), "the river is there");
+        assert!(
+            seen_clear(&map, &eyes_of(&map, &rules, &[], [a, b]), (a, b)),
+            "never seen, it is not known to bar the way"
+        );
+        let trail = [Pos::new(140, 10)];
+        assert!(
+            !seen_clear(&map, &eyes_of(&map, &rules, &trail, [a, b]), (a, b)),
+            "seen on its way"
+        );
+    }
+
+    #[test]
+    fn a_heard_place_lasts_to_its_seasons_end_only_for_one_who_saw_the_kind() {
+        let rules = fire_rules();
+        let (mut world, mut brains) = camp_of(2, &rules);
+        let (teller, listener) = (BodyId(1), BodyId(2));
+        let roots = brains.food.numbers["cattail"];
+        brains.food.refresh(&world, &rules);
+        saw_place(&world, &rules, &mut brains, teller, (3, 3), roots, 5);
+        night(&mut world, &rules, &mut brains, &[teller, listener]);
+        assert!(kinds_seen(teller, &brains.minds[&teller]).contains(&roots));
+        assert!(
+            !kinds_seen(listener, &brains.minds[&listener]).contains(&roots),
+            "only heard of"
+        );
+        brains.food.refresh(&world, &rules);
+        let crop = &rules.crops[brains.food.now(roots).unwrap().crop];
+        let left = crops::days_left(crop, world.calendar(), world.tick()).unwrap();
+        let unknown = told_days(&world, &rules, &brains.food, roots, false);
+        let known = told_days(&world, &rules, &brains.food, roots, true);
+        assert_eq!(
+            u64::from(known),
+            u64::from(unknown).min(left).max(1),
+            "the season's end, known"
+        );
+        assert!(unknown >= known);
     }
 }
