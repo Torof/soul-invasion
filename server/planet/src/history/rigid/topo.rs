@@ -294,15 +294,13 @@ pub(crate) fn mend(w: &mut Rigid) {
     let cycle_of = |r: usize| -> &Vec<usize> { &cycles[r] };
     let mixed: Vec<bool> = (0..faces.len())
         .map(|r| {
-            region[r] == r && {
-                let c = cycle_of(r);
-                c.iter().any(|&h| claim(h).0 != claim(c[0]).0)
-            }
+            // Every face's ground is read: the lines' claims can be
+            // stale where a face was merged, and the ground decides.
+            region[r] == r
         })
         .collect();
     let held = of
         .as_ref()
-        .filter(|_| mixed.iter().any(|&m| m))
         .map(|(of, _)| held(w, net, of, &region, &faces, &mixed));
     let mut plate_of = vec![NONE; faces.len()];
     // How many cells each region holds.
@@ -315,7 +313,13 @@ pub(crate) fn mend(w: &mut Rigid) {
     for f in (0..faces.len()).filter(|&f| region[f] == f) {
         let cycle = cycle_of(f).clone();
         let first = claim(cycle[0]).0;
-        if cycle.iter().all(|&h| claim(h).0 == first) {
+        let (cells, cover) = held.as_ref().map_or((0, [0; MAXP]), |h| (h.0[f], h.1[f]));
+        let covered: i64 = cover.iter().map(|&c| i64::from(c)).sum();
+        let ground = cells > 0 && 2 * covered > i64::from(cells);
+        let top = (0..MAXP)
+            .max_by_key(|&p| (cover[p], std::cmp::Reverse(p)))
+            .unwrap_or(0);
+        if cycle.iter().all(|&h| claim(h).0 == first) && (!ground || first as usize == top) {
             plate_of[f] = first;
             continue;
         }
@@ -325,9 +329,9 @@ pub(crate) fn mend(w: &mut Rigid) {
         // each side weighed by how strongly it holds (the plate that
         // rides a trench over the one that sinks). If none covers it (a
         // gap), the plate its pieces' inner sides claim most strongly.
-        let (cells, cover) = held.as_ref().map_or((0, [0; MAXP]), |h| (h.0[f], h.1[f]));
         let mut inner = [0_i64; MAXP];
         let mut both = [0_i64; MAXP];
+        let mut outer = [0_i64; MAXP];
         for &h in &cycle {
             let km = net.lines[h / 2].km() + 1;
             let (p, s) = claim(h);
@@ -338,14 +342,25 @@ pub(crate) fn mend(w: &mut Rigid) {
             }
             if q != NONE {
                 both[q as usize] += t * km;
+                outer[q as usize] += km;
             }
         }
-        let covers = |p: usize| cells > 0 && 2 * cover[p] > cells;
-        let best = if (0..MAXP).any(covers) {
+        // Ground stands where a plate's moved ground covers it: the face
+        // is the plate's that covers most of it, as soon as moved ground
+        // covers most of the face. Only a face most of which no ground
+        // covers is a gap: plates moved apart there, and it is theirs,
+        // the plates around it (its pieces' outer sides), never a rider's
+        // across a trench (no ring of slabs can face inward).
+        let best = if ground {
             (0..MAXP)
-                .filter(|&p| covers(p))
-                .max_by_key(|&p| (both[p], std::cmp::Reverse(p)))
+                .filter(|&p| cover[p] > 0)
+                .max_by_key(|&p| (cover[p], both[p], std::cmp::Reverse(p)))
                 .map(|p| (both[p], p as u8))
+        } else if (0..MAXP).any(|p| outer[p] > 0) {
+            (0..MAXP)
+                .filter(|&p| outer[p] > 0)
+                .max_by_key(|&p| (outer[p], std::cmp::Reverse(p)))
+                .map(|p| (outer[p], p as u8))
         } else {
             (0..MAXP)
                 .filter(|&p| inner[p] > 0)

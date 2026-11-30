@@ -53,6 +53,10 @@ const ECLOGITE_KG: i64 = 150;
 /// mantle melts more, leaves a thicker light residue, and its plates
 /// sink less readily).
 const DEPLETED_KG: i64 = 132;
+/// A plate's bending at its trench resists, ‰ of a whole old slab's
+/// pull, at this speed, µm a year (Conrad and Hager 1999).
+const BEND_SHARE: i64 = 400;
+const BEND_AT_UM: i64 = 50_000;
 
 /// What a slab of floor `age_my` old hanging `hang_km` weighs beyond the
 /// mantle it displaces, kg a m of trench, over a mantle `excess_k` hotter
@@ -186,6 +190,10 @@ pub(crate) fn solve(w: &mut Rigid) {
     let (viscosity, strength, x_k) = (w.viscosity(), w.strength(), w.excess_k());
     let full = slab_full(s);
     let whole = slab_kg_m(s.slab_age_my, SLAB_FULL_KM, 0);
+    // The depth at which the rising mantle starts to melt, m: its
+    // potential temperature over a solidus of 1,100 °C at the surface
+    // rising 3.5 K a km faster than the adiabat (71 km today).
+    let melt_m = (MANTLE_K + x_k - 1_100).max(0) * 1000 * 2 / 7;
     for c in 0..CELLS {
         let p = w.plate[c];
         if p == NONE {
@@ -294,8 +302,20 @@ pub(crate) fn solve(w: &mut Rigid) {
                         / i128::from(motion::SLAB_DRAIN_UM);
                     let k_wedge =
                         k_slab * i128::from(s.slab_suction) / i128::from(s.slab_pull.max(1));
+                    // The plate bends into its trench against its own
+                    // stiffness (Conrad and Hager 1999: dissipation as
+                    // η_l u² (h/R)³, some 40 % of an old slab's pull at
+                    // 50 mm a year). Its stiff lid is as thick as its
+                    // cold or as the mantle melted dry under its ridge,
+                    // whichever is more (Korenaga 2006).
+                    let h = i128::from(plate_m(i64::from(v.slab_age)).max(melt_m));
+                    let h0 = i128::from(plate_m(s.slab_age_my).max(1));
+                    let k_bend =
+                        i128::from(full) * i128::from(BEND_SHARE) / 1000 * h * h / h0 * h / h0 / h0
+                            * i128::from(km)
+                            / i128::from(BEND_AT_UM);
                     let m = cross(x, n);
-                    slabs.push((l.sinking(), m, k_slab));
+                    slabs.push((l.sinking(), m, k_slab + k_bend));
                     slabs.push((l.riding(), m, k_wedge));
                     add_force(l.riding(), scale(into_rider, -draw));
                     if l.kind == LineKind::Collision {
