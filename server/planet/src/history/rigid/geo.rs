@@ -49,6 +49,34 @@ pub(crate) fn crossing_at(a: V3, b: V3, c: V3, d: V3) -> i64 {
     (da * 1000 / den).clamp(0, 1000) as i64
 }
 
+/// Where along `a`–`b` the arc `c`–`d` crosses it, in billionths (fine
+/// enough to order many crossings on one segment).
+pub(crate) fn crossing_fine(a: V3, b: V3, c: V3, d: V3) -> i64 {
+    let da = det(c, d, a);
+    let db = det(c, d, b);
+    let den = da - db;
+    if den == 0 {
+        return 500_000_000;
+    }
+    (da * 1_000_000_000 / den).clamp(0, 1_000_000_000) as i64
+}
+
+/// The point where the arc `c`–`d` crosses `a`–`b`: the point of `a`–`b`
+/// on the plane of `c`–`d`, worked in 128 bits.
+pub(crate) fn crossing_point(a: V3, b: V3, c: V3, d: V3) -> V3 {
+    let da = det(c, d, a);
+    let db = det(c, d, b);
+    let (wa, wb) = if da >= 0 { (-db, da) } else { (db, -da) };
+    let x: [i128; 3] = std::array::from_fn(|i| i128::from(a[i]) * wa + i128::from(b[i]) * wb);
+    let big = x.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
+    let mut shift = 0;
+    while (big >> shift) > 1_000_000_000_000 {
+        shift += 1;
+    }
+    let p = normalize(std::array::from_fn(|i| (x[i] >> shift) as i64));
+    if p == [0, 0, 0] { mid(a, b) } else { p }
+}
+
 /// Whether `x` lies in the triangle `a`, `b`, `c` (either winding).
 pub(crate) fn in_triangle(a: V3, b: V3, c: V3, x: V3) -> bool {
     if dot_exact(a, x) <= 0 {

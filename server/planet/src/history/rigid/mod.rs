@@ -38,6 +38,7 @@ mod rift;
 mod sample;
 mod square;
 mod start;
+mod topo;
 
 pub use self::record::{LINE_COLLISION, LINE_FRONT, LINE_RIDGE, LINE_TRENCH, LineShape};
 
@@ -184,6 +185,8 @@ pub struct Log {
     pub ridges_squared: u32,
     /// Plates torn in two.
     pub rifts: u32,
+    /// Ticks whose lines crossed and were mended (see `topo`).
+    pub mends: u32,
     /// Pairs of plates welded.
     pub welds: u32,
     /// Plates that vanished.
@@ -257,10 +260,29 @@ impl Rigid<'_> {
             self.see();
             if std::env::var_os("RIGID_TIME").is_some() {
                 eprintln!(
-                    "  tick d{d} fastest {} advance {} ms look {} ms",
+                    "  tick d{d} fastest {} advance {} ms look {} ms empty {} lines {} plates {} cols {}",
                     fastest / 1000,
                     (t1 - t0).as_millis(),
-                    t1.elapsed().as_millis()
+                    t1.elapsed().as_millis(),
+                    self.empty.iter().filter(|&&e| e).count(),
+                    self.net.lines.len(),
+                    self.plates.iter().filter(|p| p.alive).count(),
+                    self.carried.cols.iter().filter(|c| c.alive).count()
+                );
+                let mut kinds = [[0_usize; 3]; 4];
+                for l in &self.net.lines {
+                    let k = l.kind as usize;
+                    let km = l.km();
+                    kinds[k][usize::from(km >= 100) + usize::from(km >= 1000)] += 1;
+                }
+                eprintln!(
+                    "   lines by kind (<100, <1000, more km): {kinds:?} log {:?}",
+                    (
+                        self.log.rifts,
+                        self.log.plates_swallowed,
+                        self.log.ridges_squared,
+                        self.log.mends
+                    )
                 );
             }
         }
@@ -463,6 +485,32 @@ impl Rigid<'_> {
                 );
             }
         }
+        // Where the trenches open a basin behind them (the plate that
+        // rides goes slower toward the slab than the hinge rolls back).
+        let (mut open_km, mut all_km, mut open_sum) = (0_i64, 0_i64, 0_i64);
+        for l in &self.net.lines {
+            if l.kind != LineKind::Trench {
+                continue;
+            }
+            for i in 0..l.v.len() - 1 {
+                let x = l.v[i].p;
+                let n = l.normal_at(i);
+                let n = if l.sinks_left { n } else { scale(n, -ONE) };
+                let vn = dot(velocity(self.plates[l.riding() as usize].omega, x), n);
+                let back = motion::hinge_back(self, l, i, x, n);
+                let km = arc_km(x, l.v[i + 1].p);
+                all_km += km;
+                if vn < back {
+                    open_km += km;
+                    open_sum += (back - vn) * km;
+                }
+            }
+        }
+        eprintln!(
+            "  backarc: {} ‰ of trenches open, at {} mm/yr on average",
+            open_km * 1000 / all_km.max(1),
+            open_sum / open_km.max(1) / 1000
+        );
         // Lines that cross each other (a broken network).
         let mut crossings = 0;
         let mut first: Option<(usize, usize, V3)> = None;

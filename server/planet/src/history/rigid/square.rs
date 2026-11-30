@@ -13,6 +13,9 @@ pub(crate) const TAUT_KM: i64 = 50;
 /// A staircase strays at most this far from the line it replaces, km
 /// (decided by us: it sets how far apart transform faults stand).
 const STAIR_KM: i64 = 100;
+/// A ridge laid square again is first straightened past its old
+/// staircase, km.
+pub(crate) const RESQUARE_KM: i64 = STAIR_KM + 20;
 /// A piece within this angle of square spreads obliquely: cos 30°, ‰.
 const OBLIQUE_COS: i64 = 866;
 /// A piece within this angle of the parting is a transform fault: sin
@@ -69,8 +72,8 @@ fn horizontal(pole: V3, x: V3) -> V3 {
 }
 
 /// The line `pts` laid square to a parting about `pole`.
-pub(crate) fn squared(pts: &[V3], pole: V3) -> Vec<Vx> {
-    let keys = taut(pts, TAUT_KM);
+pub(crate) fn squared(pts: &[V3], pole: V3, tol: i64) -> Vec<Vx> {
+    let keys = taut(pts, tol);
     let mut out: Vec<Vx> = vec![Vx::at(pts[0])];
     out[0].corner = true;
     let push = |p: V3, transform_before: bool, out: &mut Vec<Vx>| {
@@ -100,7 +103,12 @@ pub(crate) fn squared(pts: &[V3], pole: V3) -> Vec<Vx> {
             continue;
         }
         let sin = ((1_000_000 - along_meridian * along_meridian) as i64).isqrt();
-        let k = ((len * sin / 1000 + 2 * STAIR_KM - 1) / (2 * STAIR_KM)).max(2);
+        // A piece that strays less than a step from square stays oblique.
+        let k = (len * sin / 1000 + STAIR_KM) / (2 * STAIR_KM);
+        if k < 2 {
+            push(b, false, &mut out);
+            continue;
+        }
         let (ua, ub) = (dot(a, pole), dot(b, pole));
         let (ha, hb) = (horizontal(pole, a), horizontal(pole, b));
         let h = |j: i64| normalize(add(scale(ha, (k - 1 - j) * 1000), scale(hb, j * 1000)));
@@ -130,7 +138,7 @@ mod tests {
         // east–west. A line from (0°, 0°) to (10°, 10°), 45° askew.
         let pole = [0, 0, ONE];
         let pts: Vec<V3> = (0..=20).map(|k| from_lat_lon(5 * k, 5 * k)).collect();
-        let v = squared(&pts, pole);
+        let v = squared(&pts, pole, TAUT_KM);
         assert!(v.len() > 4, "{}", v.len());
         for w in v.windows(2) {
             let (a, b) = (w[0].p, w[1].p);
@@ -139,7 +147,11 @@ mod tests {
             if w[0].transform {
                 assert!((la - lb).abs() <= 1, "a fault runs along the parting");
             } else {
-                assert!((oa - ob).abs() <= 1, "a segment runs square to it");
+                // Square to it, or a piece too short to step, left askew.
+                assert!(
+                    (oa - ob).abs() <= 1 || arc_km(a, b) < 2 * STAIR_KM,
+                    "a segment runs square to it"
+                );
             }
         }
     }

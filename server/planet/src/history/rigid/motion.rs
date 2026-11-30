@@ -16,7 +16,19 @@ pub(crate) const ROLLBACK_UM: i64 = 15_000;
 /// that time.
 pub(crate) const SLAB_DRAIN_UM: i64 = 50_000;
 
-/// How far a hinge rolls back, µm a year, from what hangs from it.
+/// How fast a hinge rolls back, µm a year across the trench toward the
+/// plate that sinks: the slab sinks of its own weight, and what the plate
+/// behind it does not feed by moving toward the trench, the hinge gives by
+/// retreating (a plate that runs into its trench feeds its slab and holds
+/// the hinge).
+pub(crate) fn hinge_back(w: &Rigid, l: &Line, i: usize, x: V3, n: V3) -> i64 {
+    let vs = velocity(w.plates[l.sinking() as usize].omega, x);
+    let feed = (-dot(vs, n)).max(0);
+    (rollback(w, &l.v[i]) - feed).max(0)
+}
+
+/// How fast a slab sinks back from its hinge, µm a year, from what hangs
+/// from it.
 pub(crate) fn rollback(w: &Rigid, v: &Vx) -> i64 {
     let s = w.s;
     ROLLBACK_UM * w.buoyed() / 1000 * forces::slab_weight(s, i64::from(v.slab_age)) / 1000
@@ -103,7 +115,7 @@ pub(crate) fn rule(w: &Rigid, l: &Line, i: usize, x: V3) -> (V3, i64) {
             let n = if l.sinks_left { n } else { scale(n, -ONE) };
             let vo = velocity(om(l.riding()), x);
             let vn = dot(vo, n);
-            let back = rollback(w, &l.v[i]);
+            let back = hinge_back(w, l, i, x, n);
             // The plate that rides pushes on the hinge: half of what it
             // overruns moves the hinge, half shortens its edge.
             let u = if vn > back {
@@ -246,6 +258,10 @@ pub(crate) fn reshape(w: &mut Rigid, k: usize, v: Vec<Vx>) {
 
 /// The step's motion.
 pub(crate) fn advance(w: &mut Rigid) {
+    if std::env::var_os("X_TOPO_CHECK").is_some() {
+        eprintln!(" before motion:");
+        topo::mend(w);
+    }
     let step_my = w.tick_my;
     // Nodes.
     let star = w.net.star();
@@ -356,33 +372,12 @@ pub(crate) fn advance(w: &mut Rigid) {
         for (i, x) in news[k].iter().enumerate() {
             w.net.lines[k].v[i].p = *x;
         }
-        // A piece turned back on itself (a bend swept past by the line's
-        // motion) is cut out.
-        let n = news[k].len();
-        let mut drop = vec![false; n];
-        for i in 0..n - 1 {
-            let (od, nd) = (
-                sub(olds[k][i + 1], olds[k][i]),
-                sub(news[k][i + 1], news[k][i]),
-            );
-            if dot_exact(od, nd) < 0 {
-                drop[i] = i > 0;
-                drop[i + 1] = i + 1 < n - 1;
-            }
-        }
-        if drop.iter().any(|&d| d) && std::env::var_os("X_NOFOLD").is_none() {
-            let v = std::mem::take(&mut w.net.lines[k].v);
-            w.net.lines[k].v = v
-                .into_iter()
-                .zip(drop)
-                .filter(|(_, d)| !d)
-                .map(|(x, _)| x)
-                .collect();
-        }
     }
     w.net.thin();
     w.net.melt_short();
-    w.net.untangle();
-    w.net.melt_short();
+    if std::env::var_os("X_TOPO_CHECK").is_some() {
+        eprintln!(" after motion:");
+    }
+    topo::mend(w);
     w.net.join();
 }

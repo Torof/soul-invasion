@@ -20,6 +20,10 @@ pub(crate) fn closing(w: &Rigid, l: &Line, i: usize) -> i64 {
 /// A change (a front giving way, a line dying) must hold this long, My.
 const HOLDS_MY: i64 = 10;
 
+/// A ridge is laid square again when its parting's pole has turned more
+/// than 10° (cos, at [`ONE`]).
+const TURNED_COS: i64 = 984_808;
+
 /// A front gives way once this much of it fails, km (or half of it).
 const FAILS_KM: i64 = 300;
 
@@ -140,7 +144,7 @@ pub(crate) fn before_motion(w: &mut Rigid) {
     // Ridges laid square to their parting.
     for k in 0..w.net.lines.len() {
         let l = &w.net.lines[k];
-        if l.kind != LineKind::Ridge || l.squared || std::env::var_os("X_NOSQ").is_some() {
+        if l.kind != LineKind::Ridge {
             continue;
         }
         let rel = sub(
@@ -150,10 +154,24 @@ pub(crate) fn before_motion(w: &mut Rigid) {
         if norm(rel) < 3 * PARTS_UM / 2 {
             continue;
         }
+        // Laid again when the parting has turned (a ridge reorganises by
+        // small jumps as its plates' motion changes).
+        let pole = normalize(rel);
+        if l.squared && dot(pole, l.pole) >= TURNED_COS {
+            continue;
+        }
+        // A staircase already laid is straightened past its steps first,
+        // never stepped again.
+        let tol = if l.squared || l.v.iter().any(|v| v.transform) {
+            square::RESQUARE_KM
+        } else {
+            square::TAUT_KM
+        };
         let pts: Vec<V3> = l.v.iter().map(|v| v.p).collect();
-        let v = square::squared(&pts, normalize(rel));
+        let v = square::squared(&pts, pole, tol);
         motion::reshape(w, k, v);
         w.net.lines[k].squared = true;
+        w.net.lines[k].pole = pole;
         w.log.ridges_squared += 1;
     }
     w.net.thin();

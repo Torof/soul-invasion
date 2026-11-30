@@ -255,5 +255,8 @@ pub(crate) fn begin<'a>(
             v.slab_age = age as i32;
         }
     }
+    if std::env::var_os("X_TOPO_CHECK").is_some() {
+        topo::mend(&mut w);
+    }
     w
 }
