@@ -250,7 +250,10 @@ fn drank_thirsty(
 /// return counted when its arms alone are full again; the problem then
 /// pushed on its things to think about, and, by the chance of its will,
 /// a trial begun there and then if it is free and something new lies
-/// around. The news.
+/// around. Lived once an armful (amended 30 November 2026): arms filled
+/// again after it only ate from them are the armful it lived full, no
+/// new occasion; the next one is new once anything left its arms by
+/// another way than its mouth. The news.
 fn stopped_full(
     world: &World,
     rules: &Content,
@@ -262,8 +265,9 @@ fn stopped_full(
     let arms = body.arms_g(movement);
     // The limit moved: it carries more than its arms alone hold.
     let beyond = body.food_g() > arms;
-    // Lived: nothing it carries lies in a hollow, and its arms are full.
-    let lived_now = body.stowed_g() == 0 && body.food_g() >= arms;
+    // Lived: nothing it carries lies in a hollow, and its arms are full,
+    // with an armful it did not live full already.
+    let lived_now = body.stowed_g() == 0 && body.food_g() >= arms && mind.full_armful.is_none();
     let (day, now) = (today(world), world.tick().0);
     let mut news = Vec::new();
     if rules.needs.problems.judge_on_outcome {
@@ -287,6 +291,7 @@ fn stopped_full(
         }
     }
     if lived_now {
+        mind.full_armful = Some(now);
         lived(
             world,
             rules,
@@ -907,8 +912,18 @@ mod tests {
         assert_eq!(body.food_g(), arms, "its arms full");
     }
 
-    /// A gathering stopped full, a tick later.
+    /// A gathering stopped full, a tick later, a new armful: it laid the
+    /// last one down.
     fn stopped(world: &mut World, rules: &Content, brains: &mut Brains, id: BodyId) {
+        if let Some(mind) = brains.minds.get_mut(&id) {
+            mind.full_armful = None;
+        }
+        filled_again(world, rules, brains, id);
+    }
+
+    /// A gathering stopped full, a tick later, its armful the same: it
+    /// only ate from it since it last lived it full.
+    fn filled_again(world: &mut World, rules: &Content, brains: &mut Brains, id: BodyId) {
         world.advance(1, rules, &mut Vec::new());
         let event = Event::WorkStopped {
             body: id,
@@ -965,6 +980,38 @@ mod tests {
         assert!(mind.carries(0));
         fade(&rules, cycle, keep, mind);
         assert!(!mind.carries(0));
+    }
+
+    #[test]
+    fn arms_filled_again_after_a_meal_from_them_are_the_armful_lived_full() {
+        // 29 November 2026: "full arms" lived 67,753 times for 18 trials
+        // kept, most of it a body eating from its full arms at the bush
+        // and filling them again, each fill a new problem. Now one
+        // armful, one problem; the next is new once something left its
+        // arms by another way than its mouth.
+        let (rules, mut world, mut brains, id) = valley();
+        willing(&mut brains, id, 0);
+        arms_full(&mut world, &rules, id);
+        stopped(&mut world, &rules, &mut brains, id);
+        // It eats from its arms and fills them again, twice.
+        filled_again(&mut world, &rules, &mut brains, id);
+        filled_again(&mut world, &rules, &mut brains, id);
+        assert_eq!(steps(&brains.news()), [ProblemStep::Lived]);
+        assert_eq!(brains.minds[&id].problems[0].count, 1);
+        // Eating or gathering leaves the armful the same; laying, keeping,
+        // giving, stowing or putting in makes the next one new.
+        let item = crate::ItemId(1);
+        let body = id;
+        assert!(!super::super::lightens_arms(&Intention::Eat { body, item }));
+        for lays in [
+            Intention::Drop { body, item },
+            Intention::Keep { body, item },
+        ] {
+            assert!(super::super::lightens_arms(&lays));
+        }
+        stopped(&mut world, &rules, &mut brains, id);
+        assert_eq!(steps(&brains.news()), [ProblemStep::Lived]);
+        assert_eq!(brains.minds[&id].problems[0].count, 2);
     }
 
     #[test]

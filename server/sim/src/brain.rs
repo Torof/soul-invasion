@@ -2417,6 +2417,12 @@ pub struct Mind {
     season: u8,
     /// What it keeps of its drinks.
     drinks: Drinks,
+    /// Its arms lived full, and what they hold is still that armful: it
+    /// has only eaten from it since (D50, amended 30 November 2026). A
+    /// gathering that fills them again lives no new problem; laying,
+    /// keeping, stowing or giving any of it makes the next armful new.
+    /// The tick it lived them full.
+    full_armful: Option<u64>,
     /// Its recent days (amended 24 November 2026, the push).
     recent: Usual,
     /// Its usual days, season by season.
@@ -2834,6 +2840,7 @@ impl Mind {
             lived: Vec::new(),
             season: 0,
             drinks: Drinks::default(),
+            full_armful: None,
             recent: Usual::default(),
             usual: [Usual::default(); 4],
             push: 0,
@@ -5490,7 +5497,7 @@ impl Brains {
             }
             mind.handwork.idle = false;
             mind.slot.begin();
-            let decision = decide(world, rules, &mut land, id, mind, self.seed);
+            let decision = decide_with_arms(world, rules, &mut land, (id, body), mind, self.seed);
             settle_objective(
                 world,
                 rules,
@@ -6938,8 +6945,12 @@ impl Brains {
     /// over. A place's room is what holds there by its memory, divided by
     /// `plants_per_gatherer`, between 1 and `group_max`. A child under
     /// `follows_mother_years` whose mother is present takes her decision.
-    /// One who called and nobody joined goes alone. Nothing here reads the
-    /// world: each speaks from its memory and its body.
+    /// A small child its hearth feeds (under the pooling's
+    /// `fed_until_years`) says nothing and joins no group: it stays by
+    /// the hearth, or goes with its mother when she moves home (amended
+    /// 30 November 2026). One who called and nobody joined goes alone.
+    /// Nothing here reads the world: each speaks from its memory and its
+    /// body.
     #[allow(clippy::too_many_lines, reason = "one evening's speech, in order")]
     fn fire_decide(
         &mut self,
@@ -6957,6 +6968,13 @@ impl Brains {
         let today = day + 1;
         let today64 = u64::from(today);
         let child_years = u64::from(dec.follows_mother_years) * 1000;
+        // A small child its hearth feeds: no plan of its own, no group.
+        let small = |id: BodyId| {
+            pooling::on(rules)
+                && world
+                    .body(id)
+                    .is_some_and(|b| rules.needs.pooling.fed(world.age_milli(b)))
+        };
         let mother_of = |id: BodyId| -> Option<BodyId> {
             let body = world.body(id)?;
             if world.age_milli(body) >= child_years {
@@ -6966,7 +6984,7 @@ impl Brains {
         };
         let mut speakers: Vec<(std::cmp::Reverse<u8>, BodyId)> = present
             .iter()
-            .filter(|&&id| mother_of(id).is_none())
+            .filter(|&&id| mother_of(id).is_none() && !small(id))
             .map(|&id| {
                 (
                     std::cmp::Reverse(self.minds.get(&id).map_or(0, |m| m.will)),
@@ -7300,12 +7318,21 @@ impl Brains {
         if let Some(mind) = stays.and_then(|id| self.minds.get_mut(&id)) {
             mind.calling = None;
         }
-        // The children take their mother's decision.
+        // The children take their mother's decision; a small child only
+        // her move home, and says nothing else (amended 30 November 2026).
         for &id in present {
-            let Some(mother) = mother_of(id) else {
+            let mother = mother_of(id);
+            let is_small = small(id);
+            if mother.is_none() && !is_small {
                 continue;
-            };
-            let choice = match said.get(&mother).copied() {
+            }
+            let choice = match mother.and_then(|m| said.get(&m).copied()) {
+                Some((Act::Called | Act::Joined | Act::Moves, None, Some(leader), _))
+                    if moves_to.contains_key(&leader) =>
+                {
+                    (Act::Joined, None, Some(leader), 0)
+                }
+                _ if is_small => (Act::Nothing, None, None, 0),
                 Some((Act::Called | Act::Joined | Act::Moves, place, leader, _)) => {
                     (Act::Joined, place, leader, 0)
                 }
@@ -8289,7 +8316,7 @@ impl Brains {
                     | Event::ActRefused {
                         act: crate::ItemAct::PickUp,
                         ..
-                    } => mind.handwork.refused(today(world)),
+                    } => handwork::refused(world, rules, (body, event), mind),
                     _ => {}
                 }
                 if let (Event::GatherRefused { .. }, Doing::Gathering(aim)) = (event, mind.doing) {
@@ -11592,6 +11619,46 @@ fn carried_food(world: &World, rules: &Content, id: BodyId) -> Option<ItemId> {
         })
         .min()
         .map(|(_, item)| item)
+}
+
+/// [`decide`], with what its arms tell it (D50 and D57, amended 30
+/// November 2026): its own strength felt before, a thing too heavy for
+/// weaker arms to be tried again; and after, anything leaving its arms
+/// by another way than its mouth makes its next armful a new one.
+fn decide_with_arms(
+    world: &World,
+    rules: &Content,
+    land: &mut Land<'_>,
+    (id, body): (BodyId, &Body),
+    mind: &mut Mind,
+    seed: u64,
+) -> Option<Decision> {
+    mind.handwork.feel_strength(
+        body.arms_g(&rules.movement),
+        body.capacity_g(&rules.movement),
+    );
+    let decision = decide(world, rules, land, id, mind, seed);
+    if decision
+        .as_ref()
+        .is_some_and(|d| lightens_arms(&d.intention))
+    {
+        mind.full_armful = None;
+    }
+    decision
+}
+
+/// Whether `intention` takes something out of the arms by another way
+/// than the mouth (D50, amended 30 November 2026): laid down, kept at a
+/// reserve, given to a young one, stowed or put in a thing.
+fn lightens_arms(intention: &Intention) -> bool {
+    matches!(
+        intention,
+        Intention::Drop { .. }
+            | Intention::Keep { .. }
+            | Intention::Feed { .. }
+            | Intention::Stow { .. }
+            | Intention::PutIn { .. }
+    )
 }
 
 /// The energy of the food the body carries, not spoiled, in kilojoules.
@@ -18732,7 +18799,7 @@ mod tests {
 
     #[test]
     fn a_child_takes_its_mothers_decision() {
-        let (mut world, rules, mut brains, bramble, camp) = deciding(3);
+        let (mut world, rules, mut brains, bramble, camp) = deciding(5);
         let side = place_side(&rules);
         let here = place_of(camp, side);
         let p = (here.0 + 1, here.1);
@@ -18740,24 +18807,37 @@ mod tests {
         for mind in brains.minds.values_mut() {
             mind.places.insert(p, place_with(&food, bramble, 4));
         }
-        // 3 is a child of five whose mother is 2; 1 speaks first.
-        world.set_birth(BodyId(3), 5 * 50, crate::Sex::Female);
-        world
-            .bodies
-            .iter_mut()
-            .find(|b| b.id() == BodyId(3))
-            .unwrap()
-            .mother = Some(BodyId(2));
+        // 3 is a child of ten whose mother is 2, 4 one of five, 5 one of
+        // six whose mother is away; 1 speaks first.
+        for (child, years, mother) in [(3, 10, Some(2)), (4, 5, Some(2)), (5, 6, Some(9))] {
+            world.set_birth(BodyId(child), years * 50, crate::Sex::Female);
+            world
+                .bodies
+                .iter_mut()
+                .find(|b| b.id() == BodyId(child))
+                .unwrap()
+                .mother = mother.map(BodyId);
+        }
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 50;
+        brains.minds.get_mut(&BodyId(5)).unwrap().will = 100;
         let mut rules = rules;
         rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        rules.needs.pooling = crate::content::Pooling::placeholders();
         decide_evening(
             &world,
             &rules,
             &mut brains,
             camp,
-            &[BodyId(1), BodyId(2), BodyId(3)],
+            &[BodyId(1), BodyId(2), BodyId(3), BodyId(4), BodyId(5)],
         );
+        // 29 November 2026: children under eight took 16 % of the fire's
+        // choices, gathered nothing in any, and a toddler called a group
+        // 28 times. A child its hearth feeds says nothing, its mother
+        // there or not, and is no member of a group (amended 30 November
+        // 2026).
+        for small in [BodyId(4), BodyId(5)] {
+            assert_eq!(act_of(&brains, small), (Act::Nothing, None, None));
+        }
         assert_eq!(
             act_of(&brains, BodyId(1)),
             (Act::Called, Some(p), Some(BodyId(1)))
