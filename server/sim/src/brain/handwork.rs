@@ -1325,7 +1325,7 @@ pub(super) fn note_served(world: &World, rules: &Content, id: BodyId, mind: &mut
     };
     if body.food_g() > body.arms_g(&rules.movement) {
         let have = carried(world, rules, id);
-        let trying = mind.trial.is_some_and(|t| t.way == Way::Hands);
+        let trying = mind.trials.of(Way::Hands).is_some();
         for (thing, kind) in holding(world, rules, body, &have) {
             mind.handwork.serve(kind);
             // In a trial of its hands: this very thing served (amended
@@ -1540,7 +1540,7 @@ fn hands_think(
     if mind.handwork.barred.0 != day {
         mind.handwork.barred = (day, Vec::new());
     }
-    let trying = mind.trial.is_some_and(|t| t.way == Way::Hands);
+    let trying = mind.trials.of(Way::Hands).is_some();
     let in_arms = carried(world, rules, id);
     note_served(world, rules, id, mind);
     let near = i32::try_from(hands.near_tiles).unwrap_or(4);
@@ -2028,7 +2028,7 @@ pub(super) fn leave_with(
         return;
     }
     let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
-    let trying = mind.trial.is_some_and(|t| t.way == Way::Hands);
+    let trying = mind.trials.of(Way::Hands).is_some();
     let choice = laid_choice(world, rules, (id, here), mind, (trying, near));
     let_be(id, mind, &choice.let_be, world.tick().0, news);
     mind.handwork.taking.clone_from(&choice.take);
@@ -2612,7 +2612,11 @@ impl Named {
 impl After {
     /// By `mind`'s trial under way, `trying` given.
     fn of(rules: &Content, mind: &Mind, trying: bool) -> Self {
-        let aim = mind.trial.filter(|_| trying).and_then(|t| t.problem);
+        let aim = mind
+            .trials
+            .of(Way::Hands)
+            .filter(|_| trying)
+            .and_then(|t| t.problem);
         let thirst = aim.is_some_and(|a| rules.needs.problems.kind_of("thirst") == Some(a.kind));
         Self {
             trying,
@@ -3208,8 +3212,9 @@ fn begin(mind: &mut Mind, deed: Deed, item: ItemId) {
     mind.handwork.done = None;
     mind.handwork.gave = None;
     if mind
-        .trial
-        .is_some_and(|t| t.way == Way::Hands && !t.before.hands.contains(deed))
+        .trials
+        .of(Way::Hands)
+        .is_some_and(|t| !t.before.hands.contains(deed))
     {
         mind.handwork.gestured = true;
     }
@@ -3236,7 +3241,7 @@ pub(super) fn end_untried(
     }
     trial.way.copy(&mut mind.ways, &trial.before);
     mind.handwork.drop_aim();
-    mind.trial = None;
+    mind.trials.end(trial.way);
     Some(News::Untried { body: id, at: now })
 }
 
@@ -3270,56 +3275,6 @@ pub(super) fn leave_not_kept(mind: &mut Mind, trial: &super::Trial) {
     if trial.way != Way::Hands {
         trial.way.copy(&mut mind.ways, &trial.before);
     }
-}
-
-/// A trial of `mind` cut short, by a move followed or by another trial
-/// begun (D50 and D57, amended 28 November 2026, one verdict): any other
-/// way goes back as before, unjudged. A trial of the hands ends as every
-/// trial of the hands does: kept if and only if a chain of it served its
-/// lived problem, and then its will learns a success, the deeds are its
-/// own and the tale told at the fire is a success, its news returned;
-/// else unjudged, its will as it was, nothing told. What it was after is
-/// dropped either way.
-pub(super) fn cut_short(
-    rules: &Content,
-    (id, day, now): (BodyId, u64, u64),
-    mind: &mut Mind,
-    trial: &super::Trial,
-) -> Option<News> {
-    if trial.way != Way::Hands {
-        leave_not_kept(mind, trial);
-        return None;
-    }
-    // A trial judged on its problem's outcome is judged only when the
-    // problem's occasion comes (D57, amended 29 November 2026): cut short
-    // before, it is not kept.
-    let kept =
-        !on_outcome(rules, trial) && keep_what_served(rules, mind, trial.problem.map(|a| a.kind));
-    mind.handwork.drop_aim();
-    if !kept {
-        return None;
-    }
-    mind.judged = Some(super::Judged {
-        way: Way::Hands,
-        after: mind.ways,
-        up: true,
-        kept: true,
-        before: trial.before_days,
-        during: mind.lately(rules.needs.trials.trial_days),
-        grades: None,
-        problem: trial.problem.map(|a| a.kind),
-    });
-    mind.learn_will(rules, true);
-    mind.changed_day = Some(day);
-    Some(News::Tried {
-        body: id,
-        way: Way::Hands,
-        kept: true,
-        heard_days: trial.heard.days,
-        heard_nights: trial.heard.nights,
-        grades: None,
-        at: now,
-    })
 }
 
 /// Of the deeds that gave a thing in `mind`'s trial of the hands, those
@@ -3583,7 +3538,7 @@ fn resolve(
     // In a trial of its hands, the thread: this gesture, the very things
     // it was done on and with, the very thing that came (amended 28
     // November 2026, fourth round): what the trial's end walks back.
-    if mind.trial.is_some_and(|t| t.way == Way::Hands) {
+    if mind.trials.of(Way::Hands).is_some() {
         let gave = if deed.gesture == Gesture::PickUp {
             Some(item)
         } else {
@@ -3617,7 +3572,7 @@ fn resolve(
         Some((_, n)) => *n += 1,
         None => mind.handwork.practised.push((deed, 1)),
     }
-    if let Some(trial) = mind.trial.as_mut().filter(|t| t.way == Way::Hands)
+    if let Some(trial) = mind.trials.of_mut(Way::Hands)
         && !mind.ways.hands.contains(deed)
         && mind.handwork.see(deed, rules.needs.hands.seen_kept)
     {
@@ -3646,7 +3601,9 @@ fn resolve(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Act, Brains, HeardDays, Lately, News, Said, Trial, Ways, start_trial};
+    use super::super::{
+        Act, Brains, HeardDays, Lately, News, Said, Trial, Underway, Ways, start_trial,
+    };
     use super::*;
     use crate::Event;
     use crate::memory::{Access, Record};
@@ -4763,7 +4720,7 @@ mod tests {
         assert!(now.cuts.iter().any(|(_, d)| *d == cut) && now.known == 0);
         assert!(!keep_what_served(&rules, mind, None) && mind.handwork.saw(cut));
         mind.handwork.drop_aim();
-        mind.trial = None;
+        mind.trials = Underway::default();
         // A later trial: none of the three is drawn, true of the taking
         // up as of the cuts, and the draw says what it set aside.
         in_a_trial(mind, &[], day);
@@ -4831,7 +4788,7 @@ mod tests {
             matches!(news[..], [News::TaleKnown { body, deeds: 1, .. }] if body == id),
             "{news:?}"
         );
-        assert!(mind.trial.is_none() && mind.handwork.aim.is_empty());
+        assert!(mind.trials.is_empty() && mind.handwork.aim.is_empty());
         assert_eq!(heard_deeds(&brains.memory, mind), Vec::new());
         // Told again with something new to it, the fold: a trial, aimed
         // at the fold alone.
@@ -4936,7 +4893,7 @@ mod tests {
         );
         assert!(mind.handwork.aim.contains(cut));
         mind.handwork.drop_aim();
-        mind.trial = None;
+        mind.trials = Underway::default();
         // Drawn in a trial: with the chance at one in two for the test,
         // the cut is drawn for some seeds, each time said in the news,
         // and never on a seed whose chance says no.
@@ -5014,7 +4971,7 @@ mod tests {
         // No trial, no tale, nothing it keeps: beside the birch, its
         // flint in hand, there is nothing its hands would do. Nobody
         // works for a thing that leads nowhere.
-        assert!(mind.trial.is_none() && mind.heard_ways.is_empty());
+        assert!(mind.trials.is_empty() && mind.heard_ways.is_empty());
         assert_eq!(wanted(&rules, mind, false), []);
         // Much later a deed it keeps needs bark: the fold. It remembers
         // what gives bark, and goes and cuts, with no tale and no trial;
@@ -5039,7 +4996,7 @@ mod tests {
             "{decision:?}"
         );
         let mind = &brains.minds[&id];
-        assert!(mind.trial.is_none() && mind.handwork.saw(cut));
+        assert!(mind.trials.is_empty() && mind.handwork.saw(cut));
         assert!(!mind.ways.hands.contains(cut), "seen, not kept");
         let _ = here;
     }
@@ -5497,7 +5454,7 @@ mod tests {
             matches!(heard.intention, Intention::PutIn { item, into, .. } if item == nuts && into == hollow)
         );
         let mind = brains.minds.get_mut(&id).unwrap();
-        mind.trial = None;
+        mind.trials = Underway::default();
         mind.handwork.drop_aim();
         // It knows it, no trial under way: its arms not full, it does
         // nothing; full, it puts what they hold in the hollow, though the
@@ -5528,7 +5485,7 @@ mod tests {
         assert!(world.item(more).unwrap().within().is_none());
         assert_eq!(turn(&mut world, &mut brains), HandsTurn::Free);
         assert_eq!(brains.minds[&id].handwork.practised(known), 1);
-        assert!(brains.minds[&id].trial.is_none(), "no trial for it");
+        assert!(brains.minds[&id].trials.is_empty(), "no trial for it");
     }
 
     #[test]
@@ -5637,7 +5594,7 @@ mod tests {
         let body = world.body(id).unwrap().clone();
         let mind = brains.minds.get_mut(&id).unwrap();
         in_a_trial(mind, &[], 0);
-        let trial = mind.trial.expect("in a trial");
+        let trial = mind.trials.first().expect("in a trial");
         let hollow = mind
             .handwork
             .threaded(bark_deeds(&rules, birch).iter().chain([put]), 900);
@@ -5684,7 +5641,7 @@ mod tests {
             HandsTurn::Free,
             "out of a trial it only does what it knows, and holds the flint"
         );
-        mind.trial = Some(Trial {
+        mind.trials.begin(Trial {
             way: Way::Hands,
             before: mind.ways,
             started_day: day,
@@ -5723,7 +5680,7 @@ mod tests {
     fn in_a_trial(mind: &mut Mind, heard: &[Deed], day: u64) {
         let heard: Vec<(Deed, u32)> = heard.iter().map(|&d| (d, 1)).collect();
         aim_at(mind, &heard, day);
-        mind.trial = Some(Trial {
+        mind.trials.begin(Trial {
             way: Way::Hands,
             before: mind.ways,
             started_day: day,
@@ -5852,13 +5809,13 @@ mod tests {
         assert!(mind.ways.hands.add(take));
         in_a_trial(mind, &[], day);
         begin(mind, take, flint);
-        let trial = mind.trial.unwrap();
+        let trial = mind.trials.first().unwrap();
         assert!(untried(mind, &trial), "known before the trial");
         mind.ways.hands = Deeds::default();
         in_a_trial(mind, &[], day);
         assert!(!mind.handwork.gestured, "a new trial starts afresh");
         begin(mind, take, flint);
-        let trial = mind.trial.unwrap();
+        let trial = mind.trials.first().unwrap();
         assert!(!untried(mind, &trial), "new to its hands");
     }
 
@@ -5956,7 +5913,7 @@ mod tests {
     fn a_trial_of_the_hands_sees_what_came_to_something_and_keeps_none_of_it_yet() {
         let (rules, world, mut brains, id, birch) = by_a_birch();
         let mind = brains.minds.get_mut(&id).unwrap();
-        mind.trial = Some(Trial {
+        mind.trials.begin(Trial {
             way: Way::Hands,
             before: mind.ways,
             started_day: 0,
@@ -5997,9 +5954,74 @@ mod tests {
         );
         assert_eq!(mind.handwork.practised(fold), 1);
         assert_eq!(
-            mind.trial.unwrap().started_day,
+            mind.trials.first().unwrap().started_day,
             today(&world),
             "judged on the days with the new thing"
+        );
+    }
+
+    #[test]
+    fn a_trial_of_another_way_does_not_keep_the_hands_from_one() {
+        // D50, amended 30 November 2026: one trial per way; a trial of
+        // the hands begins beside a trial of sleeping out, and both are
+        // held at once.
+        let (rules, world, mut brains, id, birch) = by_a_birch();
+        let mut mind = brains.minds.get(&id).unwrap().clone();
+        let before = mind.ways;
+        mind.ways.sleep_out = true;
+        let out = super::super::Trial {
+            way: Way::SleepOut,
+            before,
+            started_day: 2,
+            before_days: Lately::default(),
+            heard: super::super::HeardDays::default(),
+            caller: None,
+            problem: None,
+        };
+        mind.trials.begin(out);
+        // A tale of the hands heard: tried beside the other.
+        let mut theirs = Ways::at(Pos::new(5, 5));
+        theirs.hands = bark_deeds(&rules, birch);
+        let (record, _) = brains.memory.intern(Record::Trial {
+            body: BodyId(99),
+            day: 1,
+            way: Way::Hands,
+            after: theirs,
+            up: true,
+            kept: true,
+            will: 50,
+            before: Lately::default(),
+            during: Lately::default(),
+            problem: None,
+        });
+        mind.heard_ways.push(Access {
+            record,
+            by: BodyId(99),
+            day: 1,
+        });
+        let news = start_trial(
+            &world,
+            &rules,
+            (&brains.memory, 7),
+            id,
+            &mut mind,
+            (2, &mut Vec::new()),
+        );
+        assert!(
+            matches!(
+                news,
+                Some(News::Trying {
+                    way: Way::Hands,
+                    ..
+                })
+            ),
+            "{news:?}"
+        );
+        assert_eq!(mind.trials.len(), 2);
+        assert_eq!(
+            mind.trials.of(Way::SleepOut),
+            Some(&out),
+            "the other goes on"
         );
     }
 
@@ -6047,7 +6069,7 @@ mod tests {
         );
         assert!(mind.ways.hands.is_empty(), "hearing does not make able");
         assert_eq!(mind.handwork.aim, theirs.hands, "it tries what it heard");
-        assert_eq!(mind.trial.map(|t| t.way), Some(Way::Hands));
+        assert_eq!(mind.trials.first().map(|t| t.way), Some(Way::Hands));
     }
 
     #[test]
@@ -6115,7 +6137,7 @@ mod tests {
     fn in_a_trial_of_full_arms(rules: &Content, mind: &mut Mind, day: u64, span: u64) {
         in_a_trial(mind, &[], day);
         let days = u64::from(rules.needs.trials.trial_days);
-        if let Some(trial) = mind.trial.as_mut() {
+        if let Some(trial) = mind.trials.of_mut(Way::Hands) {
             trial.problem = Some(super::super::problems::ProblemAim {
                 kind: 0,
                 returns: 0,
@@ -6474,7 +6496,7 @@ mod tests {
         assert!(body.food_g() > arms && body.stowed_g() > 0);
         stopped_full(&world, &rules, &mut brains, id);
         let mind = &brains.minds[&id];
-        assert!(mind.trial.is_none(), "judged");
+        assert!(mind.trials.is_empty(), "judged");
         let mut chain = Deeds::default();
         for deed in [strike, cut, fold, put] {
             chain.add(deed);
@@ -6485,6 +6507,7 @@ mod tests {
         assert!(mind.handwork.served(flint_m), "the tool of a chain kept");
         assert!(
             mind.judged
+                .last()
                 .is_some_and(|j| j.kept && j.after.hands == chain)
         );
         let mut news = Vec::new();
@@ -6498,14 +6521,11 @@ mod tests {
     }
 
     #[test]
-    fn a_trial_of_the_hands_cut_short_by_a_move_followed_ends_by_its_one_verdict() {
-        // Defect of the audit of 28 November 2026: following a move put
-        // the hands back as before the trial (a hollow that had served
-        // was lost) and left the deeds heard as its aim with no trial
-        // (done again without end, twelve bark cuts in eleven days for
-        // one person of the run of seed 40). One verdict, the same day:
-        // cut short, the trial whose chain served is kept, a success
-        // learnt and told; the one that served nothing ends unjudged.
+    fn a_trial_of_the_hands_goes_on_when_a_move_is_followed() {
+        // D50, amended 30 November 2026 (several trials at once, one per
+        // way): following a move begins a home trial and cuts short only
+        // a home trial. Before, it cut the trial of the hands short too,
+        // by its one verdict (audit of 28 November 2026).
         let (rules, world, mut brains, id, birch) = by_a_birch();
         let flint = material(&rules, "flint");
         let hollow_m = material(&rules, "birch_bark") | HOLLOW;
@@ -6522,44 +6542,17 @@ mod tests {
         let caller = BodyId(u32::MAX);
         let mind = brains.minds.get_mut(&id).unwrap();
         in_a_trial(mind, &[cut_oak], 0);
-        let hollow = mind
+        let _ = mind
             .handwork
             .threaded(bark_deeds(&rules, birch).iter().chain([put]), 900);
+        let hands = *mind.trials.of(Way::Hands).unwrap();
+        let aim = mind.handwork.aim;
         let to = Pos::new(mind.ways.home.x + 40, mind.ways.home.y);
         let said: Said = [(id, (Act::Joined, None, Some(caller), 0))].into();
         let moves: BTreeMap<BodyId, Pos> = [(caller, to)].into();
         let followed: BTreeMap<BodyId, BodyId> = [(id, caller)].into();
-        // Nothing served: unjudged, nothing told, its will as it was,
-        // its hands as before, what it was after dropped.
-        let mut idle = brains.clone();
         let will = |m: &Mind| (m.will, m.will_rest, m.will_failures);
-        let before = will(&idle.minds[&id]);
-        idle.start_move(
-            &world,
-            &rules,
-            3,
-            &said,
-            (&moves, &followed),
-            &BTreeMap::new(),
-        );
-        let mind = &idle.minds[&id];
-        assert!(mind.trial.is_some_and(|t| t.way == Way::Home), "it follows");
-        assert!(mind.ways.hands.is_empty() && mind.judged.is_none());
-        assert_eq!(will(mind), before);
-        assert!(mind.handwork.aim.is_empty(), "what it was after is dropped");
-        assert!(!idle.news().iter().any(|n| matches!(
-            n,
-            News::Tried {
-                way: Way::Hands,
-                ..
-            }
-        )));
-        // The hollow held food beyond its arms: kept, the chain its own,
-        // its will taught a success, the tale a success.
-        let mind = brains.minds.get_mut(&id).unwrap();
-        mind.handwork.served_things.push(hollow);
-        let mut taught = mind.clone();
-        taught.learn_will(&rules, true);
+        let before = will(&brains.minds[&id]);
         brains.start_move(
             &world,
             &rules,
@@ -6569,30 +6562,23 @@ mod tests {
             &BTreeMap::new(),
         );
         let mind = &brains.minds[&id];
-        assert!(mind.trial.is_some_and(|t| t.way == Way::Home), "it follows");
-        let mut served = bark_deeds(&rules, birch);
-        served.add(put);
-        assert_eq!(mind.ways.hands, served, "what served is kept");
-        assert_eq!(mind.handwork.kept.len(), 4, "its own");
-        assert_eq!(will(mind), will(&taught), "a success learnt");
         assert!(
-            mind.judged
-                .is_some_and(|j| j.kept && j.way == Way::Hands && j.after.hands == served),
-            "told as a success"
+            mind.trials
+                .of(Way::Home)
+                .is_some_and(|t| t.caller == Some(caller)),
+            "it follows"
         );
-        assert!(mind.handwork.aim.is_empty(), "what it was after is dropped");
-        assert_eq!(mind.handwork.trial_seen, []);
-        // With no trial and no aim, the cut it heard is not among what
-        // its hands do again.
-        assert!(!wanted(&rules, mind, false).contains(&cut_oak));
-        assert!(brains.news().iter().any(|n| matches!(
-            n,
-            News::Tried {
-                way: Way::Hands,
-                kept: true,
-                ..
-            }
-        )));
+        assert_eq!(mind.trials.of(Way::Hands), Some(&hands), "its hands go on");
+        assert_eq!(mind.trials.len(), 2);
+        assert_eq!(mind.handwork.aim, aim, "still after what it heard");
+        assert_eq!(mind.judged, []);
+        assert_eq!(will(mind), before);
+        assert!(
+            !brains
+                .news()
+                .iter()
+                .any(|n| matches!(n, News::Tried { .. } | News::Untried { .. }))
+        );
     }
 
     #[test]
@@ -6605,7 +6591,15 @@ mod tests {
         let days = u64::from(rules.needs.trials.trial_days);
         let mind = brains.minds.get_mut(&id).unwrap();
         in_a_trial_of_full_arms(&rules, mind, 0, 1);
-        let until = |brains: &Brains| brains.minds[&id].trial.unwrap().problem.unwrap().until;
+        let until = |brains: &Brains| {
+            brains.minds[&id]
+                .trials
+                .first()
+                .unwrap()
+                .problem
+                .unwrap()
+                .until
+        };
         assert_eq!(until(&brains), 1);
         for n in 1..=3_u16 {
             world.advance(1440, &rules, &mut Vec::new());

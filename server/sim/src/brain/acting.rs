@@ -398,7 +398,7 @@ pub(super) fn belief_call(
         mind.calling = Some(Calling { to, gain, trial });
     } else {
         mind.ways.home = to;
-        mind.trial = Some(trial);
+        mind.trials.begin(trial);
         news.push(News::Trying {
             body: id,
             way: Way::Home,
@@ -605,7 +605,8 @@ impl Brains {
                     let nights = camp.filter(|&(k, _)| k == was).map_or(0, |(_, n)| n);
                     let own = call.is_some_and(|(.., to)| place_of(to, side) == home);
                     let followed = mind
-                        .trial
+                        .trials
+                        .of(Way::Home)
                         .is_some_and(|t| t.caller.is_some_and(|c| callers.contains(&c)));
                     said.push(LearnStep::Moved {
                         belief: own || followed,

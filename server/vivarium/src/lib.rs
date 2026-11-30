@@ -1303,6 +1303,41 @@ struct WhyProbe {
     nights: Vec<NightsApart>,
     /// The grown bodies' dawns, at home or away, by age-year.
     out: Vec<NightsOut>,
+    /// The trials held at once (D50, amended 30 November 2026).
+    held: TrialsHeld,
+}
+
+/// The trials the living minds held at once, looked at every dawn (D50,
+/// amended 30 November 2026: several at once, one per way).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TrialsHeld {
+    /// Minds looked at, a dawn each.
+    pub dawns: u64,
+    /// Of them, minds holding a trial at least.
+    pub holding: u64,
+    /// The trials they held, summed.
+    pub trials: u64,
+    /// The most one mind held at one dawn.
+    pub max: u32,
+}
+
+impl TrialsHeld {
+    /// The living minds at this dawn.
+    fn look(&mut self, world: &World, brains: &Brains) {
+        for body in world.bodies() {
+            if body.condition().vitality.points() == 0 {
+                continue;
+            }
+            let Some(mind) = brains.mind(body.id()) else {
+                continue;
+            };
+            let n = u32::try_from(mind.trials().len()).unwrap_or(u32::MAX);
+            self.dawns += 1;
+            self.holding += u64::from(n > 0);
+            self.trials += u64::from(n);
+            self.max = self.max.max(n);
+        }
+    }
 }
 
 /// The tiles between two tiles on the longer axis.
@@ -1392,7 +1427,7 @@ impl WhyProbe {
                 &mut night.goal
             } else if away
                 .iter()
-                .any(|m| m.trial().is_some_and(|t| t.way == sim::brain::Way::Home))
+                .any(|m| m.trials().of(sim::brain::Way::Home).is_some())
             {
                 &mut night.home_trial
             } else {
@@ -1401,6 +1436,7 @@ impl WhyProbe {
             *cause += 1;
         }
         self.nights_out_at_dawn(world, brains, content, year);
+        self.held.look(world, brains);
         if self.nights.len() <= year {
             self.nights.resize(year + 1, NightsApart::default());
         }
@@ -2198,6 +2234,8 @@ pub struct Report {
     /// The grown bodies' dawns, at home or away, by age-year from the
     /// first (25 November 2026).
     pub nights_out: Vec<NightsOut>,
+    /// The trials held at once (D50, amended 30 November 2026).
+    pub trials_held: TrialsHeld,
     /// The rumours dispelled, in order (D55).
     pub rumours: Vec<Rumour>,
     /// The nights the hearths still hold at the end (D55).
@@ -3997,6 +4035,7 @@ pub fn run_watched(
         home_changes: why.changes,
         nights_apart: why.nights,
         nights_out: why.out,
+        trials_held: why.held,
         // --- the scarcity chain (24 November 2026) ---
         chain,
         // --- end of the scarcity chain ---

@@ -555,7 +555,26 @@ impl Report {
         value["objectives"] = self.objectives.json();
         // --- end of the objective slot ---
         // --- end of the search for an absent kin ---
+        // --- several trials at once (30 November 2026) ---
+        value["trials"] = self.trials_json();
+        // --- end of several trials at once ---
         value
+    }
+
+    /// The trials held at once (D50, amended 30 November 2026): the
+    /// minds looked at every dawn.
+    fn trials_json(&self) -> Value {
+        let h = &self.trials_held;
+        let per = |n: u64, of: u64| n * 100 / of.max(1);
+        json!({
+            "held_at_once": {
+                "dawns": h.dawns,
+                "holding": h.holding,
+                "mean_x100": per(h.trials, h.dawns),
+                "mean_of_holding_x100": per(h.trials, h.holding),
+                "max": h.max,
+            },
+        })
     }
 
     /// The whole file: [`Report::json_value`] with `meta.timing` (the wall
@@ -641,6 +660,10 @@ impl Report {
         out.push_str(",\n  \"water\": ");
         layout(&value["water"], 1, &mut out);
         // --- end of water held in a hollow ---
+        // --- several trials at once (30 November 2026): last ---
+        out.push_str(",\n  \"trials\": ");
+        layout(&value["trials"], 1, &mut out);
+        // --- end of several trials at once ---
         out.push_str("\n}\n");
         out
     }

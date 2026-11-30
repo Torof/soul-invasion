@@ -228,11 +228,17 @@ fn drank_thirsty(
             news.extend(came_again(rules, (id, day, now), (kind, !walked), mind));
         }
     } else if let Some(trial) = mind
-        .trial
+        .trials
+        .of(Way::Hands)
+        .copied()
         .filter(|t| t.problem.is_some_and(|a| a.kind == kind))
     {
         if walked {
-            if let Some(aim) = mind.trial.as_mut().and_then(|t| t.problem.as_mut()) {
+            if let Some(aim) = mind
+                .trials
+                .of_mut(Way::Hands)
+                .and_then(|t| t.problem.as_mut())
+            {
                 aim.returns += 1;
             }
         } else if hollow.is_some_and(|h| handwork::note_quenched(world, rules, mind, h)) {
@@ -278,14 +284,20 @@ fn stopped_full(
             news.extend(came_again(rules, (id, day, now), (kind, beyond), mind));
         }
     } else if let Some(trial) = mind
-        .trial
+        .trials
+        .of(Way::Hands)
+        .copied()
         .filter(|t| t.problem.is_some_and(|a| a.kind == kind))
     {
         if beyond {
             // It lives it now: what holds its food served it.
             handwork::note_served(world, rules, id, mind);
             news.extend(judge(rules, (id, day, now), mind, &trial, Came::Absent));
-        } else if lived_now && let Some(aim) = mind.trial.as_mut().and_then(|t| t.problem.as_mut())
+        } else if lived_now
+            && let Some(aim) = mind
+                .trials
+                .of_mut(Way::Hands)
+                .and_then(|t| t.problem.as_mut())
         {
             aim.returns += 1;
         }
@@ -332,13 +344,19 @@ fn came_again(
     mind: &mut Mind,
 ) -> Vec<News> {
     let Some(trial) = mind
-        .trial
+        .trials
+        .of(Way::Hands)
+        .copied()
         .filter(|t| t.problem.is_some_and(|a| a.kind == kind))
     else {
         return Vec::new();
     };
     if !absent {
-        if let Some(aim) = mind.trial.as_mut().and_then(|t| t.problem.as_mut()) {
+        if let Some(aim) = mind
+            .trials
+            .of_mut(Way::Hands)
+            .and_then(|t| t.problem.as_mut())
+        {
             aim.returns += 1;
         }
         return Vec::new();
@@ -436,13 +454,15 @@ fn free(body: &Body) -> bool {
 }
 
 /// Whether a trial from the problem `kind` may begin now: the hands able
-/// to try, no trial nor call under way, the season's trials from it not
-/// spent.
+/// to try, no trial of the hands under way, the season's trials from it
+/// not spent. A trial of another way, or a move called, does not keep it
+/// from it (D50, amended 30 November 2026: several at once, one per
+/// way).
 fn may_begin(world: &World, rules: &Content, kind: u8, mind: &Mind) -> bool {
     let Some(per_season) = rules.needs.problems.kind(kind).map(|k| k.trials_per_season) else {
         return false;
     };
-    if !rules.needs.hands.on() || mind.trial.is_some() || mind.calling.is_some() {
+    if !rules.needs.hands.on() || mind.trials.of(Way::Hands).is_some() {
         return false;
     }
     let (first, _) = season_bounds(world, today(world));
@@ -580,7 +600,7 @@ fn begin(
         handwork::aim_at(mind, &sifted.new, day);
     }
     handwork::note_heard(mind, &told, day);
-    mind.trial = Some(Trial {
+    mind.trials.begin(Trial {
         way: Way::Hands,
         before,
         started_day: day,
@@ -702,7 +722,7 @@ fn judge(
         Came::Absent => kept || !outcome,
     };
     mind.handwork.drop_aim();
-    mind.trial = None;
+    mind.trials.end(Way::Hands);
     if !kept && !judged {
         return vec![
             News::Untried { body: id, at: now },
@@ -714,7 +734,7 @@ fn judge(
             },
         ];
     }
-    mind.judged = Some(Judged {
+    mind.judged.push(Judged {
         way: Way::Hands,
         after: mind.ways,
         up: true,
@@ -755,34 +775,39 @@ fn judge(
 /// problem whose time is out ends ([`judge`]): kept when a chain of it
 /// served, else given up when the problem came back unmoved in it, else
 /// lapsed unjudged; its news in `news` and `true` then: nothing else
-/// changes that night, as after any trial ended; any other trial under
-/// way is due, returned, when its days are over.
+/// changes that night, as after any trial ended; every other trial
+/// under way whose days are over is due, returned, each by its own days
+/// (D50, amended 30 November 2026: several at once, one per way).
 pub(super) fn nightfall(
     rules: &Content,
     (id, day, now, per_year): (BodyId, u64, u64, u32),
     mind: &mut Mind,
     news: &mut Vec<News>,
-) -> (Option<Trial>, bool) {
-    let Some(trial) = mind.trial else {
-        return (None, false);
-    };
-    if let Some(aim) = trial.problem {
-        let over = day >= aim.until;
-        if over {
-            let came = if aim.returns > 0 {
-                Came::Back
-            } else {
-                Came::Never
-            };
-            news.extend(judge(rules, (id, day, now), mind, &trial, came));
-        }
-        return (None, over);
+) -> (Vec<Trial>, bool) {
+    let mut lapsed = false;
+    if let Some(trial) = mind.trials.of(Way::Hands).copied()
+        && let Some(aim) = trial.problem
+        && day >= aim.until
+    {
+        let came = if aim.returns > 0 {
+            Came::Back
+        } else {
+            Came::Never
+        };
+        news.extend(judge(rules, (id, day, now), mind, &trial, came));
+        lapsed = true;
     }
-    let days = rules.needs.trials.days_for(trial.way.key(), per_year);
-    (
-        (day >= trial.started_day + u64::from(days)).then_some(trial),
-        false,
-    )
+    let due = mind
+        .trials
+        .iter()
+        .filter(|t| t.problem.is_none())
+        .filter(|t| {
+            let days = rules.needs.trials.days_for(t.way.key(), per_year);
+            day >= t.started_day + u64::from(days)
+        })
+        .copied()
+        .collect();
+    (due, lapsed)
 }
 
 /// The problems among `mind`'s things to think about not lived for the
@@ -1040,7 +1065,7 @@ mod tests {
         arms_full(&mut world, &rules, id);
         stopped(&mut world, &rules, &mut brains, id);
         assert_eq!(brains.minds[&id].problems.len(), 0);
-        assert!(brains.minds[&id].trial.is_none());
+        assert!(brains.minds[&id].trials.is_empty());
         assert_eq!(brains.news().len(), 0);
     }
 
@@ -1053,10 +1078,13 @@ mod tests {
         for _ in 0..30 {
             stopped(&mut world, &rules, &mut brains, id);
         }
-        assert!(brains.minds[&id].trial.is_none(), "a will of 0 never tries");
+        assert!(
+            brains.minds[&id].trials.is_empty(),
+            "a will of 0 never tries"
+        );
         willing(&mut brains, id, 100);
         stopped(&mut world, &rules, &mut brains, id);
-        let trial = brains.minds[&id].trial.expect("the willing tries");
+        let trial = brains.minds[&id].trials.first().expect("the willing tries");
         assert_eq!(trial.way, Way::Hands);
         let aim = trial.problem.expect("from its problem");
         assert_eq!((aim.kind, aim.returns), (0, 0));
@@ -1082,7 +1110,7 @@ mod tests {
         stopped(&mut world, &rules, &mut brains, id);
         let deed = fold_bark(&rules);
         let mind = brains.minds.get_mut(&id).unwrap();
-        assert!(mind.trial.is_some());
+        assert!(mind.trials.first().is_some());
         // In its trial it folded the bark and put its berries in it,
         // gestures new to its hands; it also took a pebble, of which
         // nothing came that served.
@@ -1117,7 +1145,8 @@ mod tests {
         stopped(&mut world, &rules, &mut brains, id);
         assert_eq!(
             brains.minds[&id]
-                .trial
+                .trials
+                .first()
                 .and_then(|t| t.problem)
                 .map(|a| a.returns),
             Some(1)
@@ -1127,7 +1156,7 @@ mod tests {
         take(&mut world, &rules, id, "berries", 1000);
         stopped(&mut world, &rules, &mut brains, id);
         let mind = &brains.minds[&id];
-        assert!(mind.trial.is_none());
+        assert!(mind.trials.is_empty());
         assert!(mind.ways.hands.contains(deed), "what served is kept");
         assert!(mind.ways.hands.contains(put));
         assert!(
@@ -1139,7 +1168,7 @@ mod tests {
             [put, deed],
             "its own, from a kept trial"
         );
-        let judged = mind.judged.expect("told tonight");
+        let judged = mind.judged.last().copied().expect("told tonight");
         assert!(judged.kept);
         assert_eq!(judged.problem, Some(0), "told with its problem");
         let news = brains.news();
@@ -1172,19 +1201,26 @@ mod tests {
         // The problem comes back unmoved, again and again: it waits.
         for back in 1..=5 {
             stopped(&mut world, &rules, &mut brains, id);
-            let aim = brains.minds[&id].trial.and_then(|t| t.problem);
+            let aim = brains.minds[&id].trials.first().and_then(|t| t.problem);
             assert_eq!(aim.map(|a| a.returns), Some(back));
         }
         assert_eq!(night(&world, &mut brains, &rules, id, span - 1).len(), 0);
-        assert!(brains.minds[&id].trial.is_some(), "not before its season");
+        assert!(
+            brains.minds[&id].trials.first().is_some(),
+            "not before its season"
+        );
         let news = night(&world, &mut brains, &rules, id, span);
         let mind = &brains.minds[&id];
-        assert!(mind.trial.is_none());
+        assert!(mind.trials.is_empty());
         assert!(
             !mind.ways.hands.contains(deed),
             "given up, its ways as before"
         );
-        assert!(mind.judged.is_some_and(|j| !j.kept && j.problem == Some(0)));
+        assert!(
+            mind.judged
+                .last()
+                .is_some_and(|j| !j.kept && j.problem == Some(0))
+        );
         assert_eq!(steps(&news), [ProblemStep::Abandoned]);
         // A trial in which nothing new was tried is not judged.
         let (rules, mut world, mut brains, id) = valley();
@@ -1195,7 +1231,7 @@ mod tests {
         stopped(&mut world, &rules, &mut brains, id);
         let news = night(&world, &mut brains, &rules, id, span);
         let mind = &brains.minds[&id];
-        assert!(mind.trial.is_none() && mind.judged.is_none());
+        assert!(mind.trials.is_empty() && mind.judged.is_empty());
         assert_eq!(steps(&news), [ProblemStep::Untried]);
     }
 
@@ -1207,11 +1243,17 @@ mod tests {
         flint_here(&mut world, id);
         arms_full(&mut world, &rules, id);
         stopped(&mut world, &rules, &mut brains, id);
-        assert!(brains.minds[&id].trial.is_some());
+        assert!(brains.minds[&id].trials.first().is_some());
         // Ended (here unjudged), within the problem's memory.
-        let until = brains.minds[&id].trial.unwrap().problem.unwrap().until;
+        let until = brains.minds[&id]
+            .trials
+            .first()
+            .unwrap()
+            .problem
+            .unwrap()
+            .until;
         let _ = night(&world, &mut brains, &rules, id, until);
-        assert!(brains.minds[&id].trial.is_none());
+        assert!(brains.minds[&id].trials.is_empty());
         for _ in 0..20 {
             stopped(&mut world, &rules, &mut brains, id);
         }
@@ -1224,7 +1266,7 @@ mod tests {
             mind,
         );
         assert_eq!(news.len(), 0);
-        assert!(brains.minds[&id].trial.is_none(), "one a season");
+        assert!(brains.minds[&id].trials.is_empty(), "one a season");
         let began = |news: &[News]| {
             steps(news)
                 .iter()
@@ -1235,7 +1277,7 @@ mod tests {
         // Another season: it may begin again.
         brains.minds.get_mut(&id).unwrap().problems[0].tried.0 = u64::MAX;
         stopped(&mut world, &rules, &mut brains, id);
-        assert!(brains.minds[&id].trial.is_some());
+        assert!(brains.minds[&id].trials.first().is_some());
         assert_eq!(began(&brains.news()), 1);
     }
 
@@ -1248,7 +1290,7 @@ mod tests {
         hunger(&mut world, &rules, id, HUNGRY + 5);
         flint_here(&mut world, id);
         stopped(&mut world, &rules, &mut brains, id);
-        assert!(brains.minds[&id].trial.is_none());
+        assert!(brains.minds[&id].trials.is_empty());
         assert_eq!(brains.minds[&id].problems.len(), 1);
         assert_eq!(
             steps(&brains.news()),
@@ -1282,7 +1324,12 @@ mod tests {
                 later: true
             }]
         );
-        assert!(brains.minds[&id].trial.is_some_and(|t| t.problem.is_some()));
+        assert!(
+            brains.minds[&id]
+                .trials
+                .first()
+                .is_some_and(|t| t.problem.is_some())
+        );
         // An empty list costs nothing.
         let (rules, world, mut brains, id) = valley();
         willing(&mut brains, id, 100);
@@ -1295,7 +1342,7 @@ mod tests {
             mind,
         );
         assert_eq!(news.len(), 0);
-        assert!(brains.minds[&id].trial.is_none());
+        assert!(brains.minds[&id].trials.is_empty());
     }
 
     #[test]
@@ -1322,7 +1369,7 @@ mod tests {
             });
         }
         stopped(&mut world, &rules, &mut brains, id);
-        assert!(brains.minds[&id].trial.is_none(), "not spent untried");
+        assert!(brains.minds[&id].trials.is_empty(), "not spent untried");
         assert_eq!(
             steps(&brains.news()),
             [ProblemStep::Lived, ProblemStep::Waited]
@@ -1422,7 +1469,7 @@ mod tests {
         willing(&mut brains, id, 100);
         stopped(&mut world, &rules, &mut brains, id);
         let mind = &brains.minds[&id];
-        assert!(mind.trial.is_some_and(|t| t.problem.is_some()));
+        assert!(mind.trials.first().is_some_and(|t| t.problem.is_some()));
         assert!(mind.handwork.aim.contains(deed), "the deed told, first");
         assert!(steps(&brains.news()).contains(&ProblemStep::Began {
             heard: true,
@@ -1437,13 +1484,19 @@ mod tests {
         flint_here(&mut world, id);
         arms_full(&mut world, &rules, id);
         stopped(&mut world, &rules, &mut brains, id);
-        let until = brains.minds[&id].trial.unwrap().problem.unwrap().until;
+        let until = brains.minds[&id]
+            .trials
+            .first()
+            .unwrap()
+            .problem
+            .unwrap()
+            .until;
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.handwork.gestured = true;
         mind.handwork.see(fold_bark(&rules), 32);
         let news = night(&world, &mut brains, &rules, id, until);
         let mind = &brains.minds[&id];
-        assert!(mind.trial.is_none() && mind.judged.is_none());
+        assert!(mind.trials.is_empty() && mind.judged.is_empty());
         assert!(mind.ways.hands.is_empty(), "its ways as before");
         assert_eq!(steps(&news), [ProblemStep::Lapsed]);
     }
@@ -1468,7 +1521,13 @@ mod tests {
             for _ in 0..returns {
                 stopped(&mut world, &rules, &mut brains, id);
             }
-            let until = brains.minds[&id].trial.unwrap().problem.unwrap().until;
+            let until = brains.minds[&id]
+                .trials
+                .first()
+                .unwrap()
+                .problem
+                .unwrap()
+                .until;
             let mind = brains.minds.get_mut(&id).unwrap();
             mind.handwork.gestured = true;
             let hollow = mind.handwork.threaded([put], 900);
@@ -1479,10 +1538,14 @@ mod tests {
             let _ = brains.news();
             let news = night(&world, &mut brains, &rules, id, until);
             let mind = &brains.minds[&id];
-            assert!(mind.trial.is_none());
+            assert!(mind.trials.is_empty());
             assert!(mind.ways.hands.contains(put), "returns {returns}");
             assert_eq!(mind.handwork.kept, [put], "its own");
-            assert!(mind.judged.is_some_and(|j| j.kept && j.problem == Some(0)));
+            assert!(
+                mind.judged
+                    .last()
+                    .is_some_and(|j| j.kept && j.problem == Some(0))
+            );
             assert_eq!(
                 (mind.will, mind.will_rest, mind.will_failures),
                 (taught.will, taught.will_rest, taught.will_failures),
@@ -1622,7 +1685,8 @@ mod tests {
         drank(&world, &rules, &mut brains, id, 40, None);
         let returns = |brains: &Brains| {
             brains.minds[&id]
-                .trial
+                .trials
+                .first()
                 .and_then(|t| t.problem)
                 .map(|a| a.returns)
         };
@@ -1636,11 +1700,12 @@ mod tests {
         // with the fold that gave the hollow.
         drank(&world, &rules, &mut brains, id, 0, Some(hollow));
         let mind = &brains.minds[&id];
-        assert!(mind.trial.is_none());
+        assert!(mind.trials.is_empty());
         assert!(mind.ways.hands.contains(fill) && mind.ways.hands.contains(fold));
         assert_eq!(mind.handwork.kept, [fill, fold]);
         assert!(
             mind.judged
+                .last()
                 .is_some_and(|j| j.kept && j.problem == Some(kind))
         );
         assert_eq!(steps(&brains.news()), [ProblemStep::Kept]);
@@ -1662,11 +1727,17 @@ mod tests {
         // this trial is judged on.
         mind.handwork.served_things.push(hollow);
         drank(&world, &rules, &mut brains, id, 40, None);
-        let until = brains.minds[&id].trial.unwrap().problem.unwrap().until;
+        let until = brains.minds[&id]
+            .trials
+            .first()
+            .unwrap()
+            .problem
+            .unwrap()
+            .until;
         let _ = brains.news();
         let news = night(&world, &mut brains, &rules, id, until);
         let mind = &brains.minds[&id];
-        assert!(mind.trial.is_none());
+        assert!(mind.trials.is_empty());
         assert!(!mind.ways.hands.contains(fill) && mind.handwork.saw(fill));
         assert_eq!(steps(&news), [ProblemStep::Abandoned]);
     }
@@ -1732,7 +1803,7 @@ mod tests {
         // off, and it walked here.
         knows_water(&world, &mut brains, id, 0);
         drank(&world, &rules, &mut brains, id, 40, None);
-        assert!(brains.minds[&id].trial.is_some());
+        assert!(brains.minds[&id].trials.first().is_some());
         let stone = pebble(&rules);
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.handwork.gestured = true;
@@ -1742,12 +1813,20 @@ mod tests {
         // judged, the trial goes on.
         drank(&world, &rules, &mut brains, id, 0, None);
         drank(&world, &rules, &mut brains, id, 0, Some(hollow));
-        let aim = brains.minds[&id].trial.and_then(|t| t.problem).unwrap();
+        let aim = brains.minds[&id]
+            .trials
+            .first()
+            .and_then(|t| t.problem)
+            .unwrap();
         assert_eq!(aim.returns, 0);
         assert_eq!(steps(&brains.news()), []);
         // Thirst come far, and a walk again: a return.
         drank(&world, &rules, &mut brains, id, 40, None);
-        let aim = brains.minds[&id].trial.and_then(|t| t.problem).unwrap();
+        let aim = brains.minds[&id]
+            .trials
+            .first()
+            .and_then(|t| t.problem)
+            .unwrap();
         assert_eq!(aim.returns, 1);
         let _ = brains.news();
         // Thirst come far from the water it knows, drunk where it stood
@@ -1755,11 +1834,12 @@ mod tests {
         knows_water(&world, &mut brains, id, 40);
         drank(&world, &rules, &mut brains, id, 0, Some(hollow));
         let mind = &brains.minds[&id];
-        assert!(mind.trial.is_none());
+        assert!(mind.trials.is_empty());
         assert!(mind.ways.hands.contains(stone), "kept, whatever it is");
         assert_eq!(kept_now(&brains, id), [(stone, true)], "a superstition");
         assert!(
             mind.judged
+                .last()
                 .is_some_and(|j| j.kept && j.problem == Some(kind))
         );
         assert_eq!(steps(&brains.news()), [ProblemStep::Kept]);
@@ -1777,7 +1857,7 @@ mod tests {
         // Far from any water it knows (none), drunk where it stood: the
         // trial did nothing new yet, so nothing is judged.
         drank(&world, &rules, &mut brains, id, 0, Some(hollow));
-        assert!(brains.minds[&id].trial.is_some());
+        assert!(brains.minds[&id].trials.first().is_some());
         assert_eq!(steps(&brains.news()), []);
     }
 
@@ -1789,7 +1869,7 @@ mod tests {
         flint_here(&mut world, id);
         arms_full(&mut world, &rules, id);
         stopped(&mut world, &rules, &mut brains, id);
-        assert!(brains.minds[&id].trial.is_some());
+        assert!(brains.minds[&id].trials.first().is_some());
         let (fold, put, stone) = (fold_bark(&rules), put_berries(&rules), pebble(&rules));
         let hollow = take_hollow(&mut world, &rules, id);
         let mind = brains.minds.get_mut(&id).unwrap();
@@ -1800,14 +1880,18 @@ mod tests {
         let _ = brains.news();
         // Its arms alone full again: a return.
         stopped(&mut world, &rules, &mut brains, id);
-        let aim = brains.minds[&id].trial.and_then(|t| t.problem).unwrap();
+        let aim = brains.minds[&id]
+            .trials
+            .first()
+            .and_then(|t| t.problem)
+            .unwrap();
         assert_eq!(aim.returns, 1);
         // Carrying more than its arms: kept, the three.
         stow(&mut world, &rules, id, hollow);
         take(&mut world, &rules, id, "berries", 1000);
         stopped(&mut world, &rules, &mut brains, id);
         let mind = &brains.minds[&id];
-        assert!(mind.trial.is_none());
+        assert!(mind.trials.is_empty());
         for deed in [stone, fold, put] {
             assert!(mind.ways.hands.contains(deed), "{deed:?}");
         }
@@ -1819,35 +1903,31 @@ mod tests {
     }
 
     #[test]
-    fn on_the_outcome_a_problem_back_and_never_absent_is_given_up_and_a_trial_cut_short_keeps_nothing()
-     {
+    fn on_the_outcome_a_problem_back_and_never_absent_is_given_up() {
         let (mut rules, mut world, mut brains, id) = valley();
         rules.needs.problems.judge_on_outcome = true;
         willing(&mut brains, id, 100);
         flint_here(&mut world, id);
         drank(&world, &rules, &mut brains, id, 40, None);
-        let (fill, stone) = (put_water(&rules), pebble(&rules));
+        let fill = put_water(&rules);
         let hollow = take_hollow(&mut world, &rules, id);
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.handwork.gestured = true;
         mind.handwork.made(fill, [None, Some(hollow)], hollow);
-        let mut cut = mind.clone();
         // Even its own water drunk does not judge it: only thirst come
         // again does. Walked again, then its time out: given up.
         drank(&world, &rules, &mut brains, id, 40, None);
-        let until = brains.minds[&id].trial.unwrap().problem.unwrap().until;
+        let until = brains.minds[&id]
+            .trials
+            .first()
+            .unwrap()
+            .problem
+            .unwrap()
+            .until;
         let _ = brains.news();
         let news = night(&world, &mut brains, &rules, id, until);
         let mind = &brains.minds[&id];
-        assert!(mind.trial.is_none() && !mind.ways.hands.contains(fill));
+        assert!(mind.trials.is_empty() && !mind.ways.hands.contains(fill));
         assert_eq!(steps(&news), [ProblemStep::Abandoned]);
-        // Cut short (a move followed), though water it put in held and
-        // was drunk where it stood: not judged on its problem, nothing
-        // kept.
-        cut.handwork.quenched.push(hollow);
-        cut.handwork.made(stone, [None, None], crate::ItemId(901));
-        let trial = cut.trial.unwrap();
-        let told = handwork::cut_short(&rules, (id, 1, 0), &mut cut, &trial);
-        assert!(told.is_none() && cut.ways.hands.is_empty());
     }
 }

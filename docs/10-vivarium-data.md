@@ -884,6 +884,11 @@ clock, the only field no seed decides.
 | `water.thirst_problem.keepers.rows[].days_before` | Its dawns until then | days |
 | `water.thirst_problem.keepers.rows[].trips_after` | Its trips to drink since | count |
 | `water.thirst_problem.keepers.rows[].days_after` | Its dawns since | days |
+| `trials.held_at_once.dawns` | The living minds looked at, one each dawn (D50, amended 30 November 2026: several trials at once, one per way) | mind-dawns |
+| `trials.held_at_once.holding` | Of them, minds holding one trial at least | mind-dawns |
+| `trials.held_at_once.mean_x100` | The trials held a mind a dawn, every mind counted | hundredths |
+| `trials.held_at_once.mean_of_holding_x100` | The same over the minds holding one at least | hundredths |
+| `trials.held_at_once.max` | The most trials one mind held at one dawn | count |
 
 ## Beside the data: the lab's series file
 

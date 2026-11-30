@@ -642,6 +642,17 @@ impl Way {
         }
     }
 
+    /// Its place in [`Way::ALL`].
+    const fn index(self) -> usize {
+        match self {
+            Way::WorthHalfMinutes => 0,
+            Way::SleepOut => 1,
+            Way::StockKj => 2,
+            Way::Home => 3,
+            Way::Hands => 4,
+        }
+    }
+
     /// Its name in the content ([`crate::content::TRIAL_WAYS`]).
     #[must_use]
     pub fn key(self) -> &'static str {
@@ -831,7 +842,7 @@ pub enum Unheard {
     Before,
     /// Its spouse was not at the fire: it keeps the call until it is.
     SpouseAway,
-    /// Under a trial: the world is judging it.
+    /// Under a home trial: the world is judging its home.
     Trial,
     /// Under sixteen: its home is its mother's.
     Child,
@@ -940,6 +951,67 @@ pub struct Trial {
     pub problem: Option<ProblemAim>,
 }
 
+/// The trials a body holds at once (D50, amended 30 November 2026; the
+/// project lead: one tries several things at once, and often misjudges
+/// which one helped, which is where superstition comes from): one per
+/// kind of way, each judged by its own rules and days on the same lived
+/// days, nothing untangling their causes. One home at a time: a body
+/// lives in one place. No count limits them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Underway([Option<Trial>; Way::ALL.len()]);
+
+impl Underway {
+    /// The trial of `way` under way, if any.
+    #[must_use]
+    pub fn of(&self, way: Way) -> Option<&Trial> {
+        self.0[way.index()].as_ref()
+    }
+
+    /// The trial of `way` under way, to change.
+    fn of_mut(&mut self, way: Way) -> Option<&mut Trial> {
+        self.0[way.index()].as_mut()
+    }
+
+    /// `trial` begun: it takes its way's place.
+    fn begin(&mut self, trial: Trial) {
+        self.0[trial.way.index()] = Some(trial);
+    }
+
+    /// The trial of `way` ended: its place is free.
+    fn end(&mut self, way: Way) -> Option<Trial> {
+        self.0[way.index()].take()
+    }
+
+    /// Whether it holds none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(Option::is_none)
+    }
+
+    /// How many it holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.iter().flatten().count()
+    }
+
+    /// Those it holds, in the order of [`Way::ALL`].
+    pub fn iter(&self) -> impl Iterator<Item = &Trial> {
+        self.0.iter().flatten()
+    }
+
+    /// Those it holds, to change.
+    fn iter_mut(&mut self) -> impl Iterator<Item = &mut Trial> {
+        self.0.iter_mut().flatten()
+    }
+
+    /// The first it holds in the order of [`Way::ALL`] (tests holding
+    /// one).
+    #[cfg(test)]
+    fn first(&self) -> Option<Trial> {
+        self.iter().next().copied()
+    }
+}
+
 /// The days a body in trial heard at the fire from camp-mates who changed
 /// nothing, summed night after night: the relative judge's other side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1034,8 +1106,8 @@ fn judge_due(
     } else {
         handwork::leave_not_kept(mind, trial);
     }
-    mind.trial = None;
-    mind.judged = Some(judged);
+    mind.trials.end(trial.way);
+    mind.judged.push(judged);
     news.push(News::Tried {
         body: id,
         way: trial.way,
@@ -1048,6 +1120,35 @@ fn judge_due(
     if trial.way == Way::Home && !kept {
         news.extend(go_back(world, rules, id, mind));
     }
+}
+
+/// At nightfall, every trial of `mind` whose days are over ends, judged
+/// on the same lived days, each by its own rules and days (D50, amended
+/// 30 November 2026): nothing tells the body which change made those
+/// days, so two trials overlapping a good stretch both look good. Its
+/// news in `news`; whether any trial ended tonight (nothing else then
+/// changes that night).
+fn judge_ended(
+    (world, rules): (&World, &Content),
+    (id, day, now, per_year): (BodyId, u64, u64, u32),
+    (body, mind, memory): (&crate::Body, &mut Mind, &mut Store),
+    news: &mut Vec<News>,
+) -> bool {
+    let (due, lapsed) = problems::nightfall(rules, (id, day, now, per_year), mind, news);
+    let ended = lapsed || !due.is_empty();
+    for trial in due {
+        if let Some(told) = handwork::end_untried(mind, &trial, (id, now)) {
+            news.push(told);
+            continue;
+        }
+        judge_due(
+            (world, rules),
+            (id, day, now, per_year),
+            (body, mind, memory),
+            (&trial, news),
+        );
+    }
+    ended
 }
 
 /// One day as a mind closed it at nightfall (D50): what it gathered, and
@@ -2524,8 +2625,9 @@ pub struct Mind {
     days: Vec<Day>,
     /// Its cold was full since the last nightfall: the night froze it.
     cold_night: bool,
-    /// The trial under way, if any.
-    trial: Option<Trial>,
+    /// The trials under way, one per kind of way (D50, amended 30
+    /// November 2026).
+    trials: Underway,
     /// Its home as it was at the last nightfall, not a second home: the
     /// fire it lies down for tonight, kept while the vigil at dawn may
     /// move the home ([`Ways::home`]). The fire's circle is the place of
@@ -2534,8 +2636,8 @@ pub struct Mind {
     /// The kept ways it heard at the fire (D55): accesses to trial
     /// records, the oldest first; at most the content's `fire.heard_max`.
     heard_ways: Vec<Access>,
-    /// Its way judged today, to tell at the fire tonight.
-    judged: Option<Judged>,
+    /// Its ways judged today, to tell at the fire tonight.
+    judged: Vec<Judged>,
     /// The chunks whose drinking place it found today, to tell tonight.
     water_found: Vec<ChunkPos>,
     /// The places it found bare where a record said food since its last
@@ -2872,10 +2974,10 @@ impl Mind {
             distress_days: 0,
             days: Vec::new(),
             cold_night: false,
-            trial: None,
+            trials: Underway::default(),
             home_at_dusk: home,
             heard_ways: Vec::new(),
-            judged: None,
+            judged: Vec::new(),
             water_found: Vec::new(),
             denials: Vec::new(),
             changed_day: None,
@@ -3350,9 +3452,11 @@ impl Mind {
         home_fare(rules, self)
     }
 
-    /// The trial under way, if any (D50).
-    pub fn trial(&self) -> Option<&Trial> {
-        self.trial.as_ref()
+    /// The trials under way, one per kind of way at most (D50, amended
+    /// 30 November 2026).
+    #[must_use]
+    pub fn trials(&self) -> &Underway {
+        &self.trials
     }
 
     /// Whether it holds a goal beyond a day (D56): at night it lies down
@@ -3836,7 +3940,7 @@ impl Mind {
     /// It changed its ways within `trial_days` of `day`, or is under a
     /// trial: the relative judge leaves its days out.
     fn changed_lately(&self, rules: &Content, day: u64) -> bool {
-        self.trial.is_some()
+        !self.trials.is_empty()
             || self
                 .changed_day
                 .is_some_and(|c| day < c + u64::from(rules.needs.trials.trial_days))
@@ -4163,7 +4267,7 @@ impl Mind {
                 e.1 += l.lived();
             }
             let mut kept = vec![place_of(self.ways.home, side)];
-            if let Some(t) = self.trial.filter(|t| t.way == Way::Home) {
+            if let Some(t) = self.trials.of(Way::Home).copied() {
                 kept.push(place_of(t.before.home, side));
             }
             if !places.contains_key(&(place, grove))
@@ -4393,12 +4497,13 @@ impl Mind {
         }
     }
 
-    /// What `me` lived and tells first at a fire (D55, D57): its way
-    /// judged today, kept or given up, then the novelties of its hands,
-    /// told before any judgment (25 November 2026).
+    /// What `me` lived and tells first at a fire (D55, D57): its ways
+    /// judged today, kept or given up (several the same day, amended 30
+    /// November 2026), then the novelties of its hands, told before any
+    /// judgment (25 November 2026).
     fn tell_own(&mut self, me: BodyId, day: u32, memory: &mut Store) -> Vec<RecordId> {
         let mut own = Vec::new();
-        if let Some(judged) = self.judged.take() {
+        for judged in std::mem::take(&mut self.judged) {
             let (id, _) = memory.intern(Record::Trial {
                 body: me,
                 day,
@@ -5853,19 +5958,13 @@ impl Brains {
                 &mut self.news,
             );
             mind.distressed(hungry || thirsty || gathered_kj == 0);
-            let (due, lapsed) =
-                problems::nightfall(rules, (id, day, now, per_year), mind, &mut self.news);
-            if let Some(news) = due.and_then(|t| handwork::end_untried(mind, &t, (id, now))) {
-                self.news.push(news);
-            } else if let Some(trial) = due {
-                let memory = &mut self.memory;
-                judge_due(
-                    (world, rules),
-                    (id, day, now, per_year),
-                    (body, mind, memory),
-                    (&trial, &mut self.news),
-                );
-            } else if !lapsed && mind.trial.is_none() && mind.calling.is_none() {
+            let ended = judge_ended(
+                (world, rules),
+                (id, day, now, per_year),
+                (body, mind, &mut self.memory),
+                &mut self.news,
+            );
+            if !ended {
                 // What it knows bare holds while no crop came on.
                 mind.fade_bare(mind.ways.home, self.food.comings);
                 let grown = world.age_milli(body) >= 16_000;
@@ -6957,7 +7056,9 @@ impl Brains {
                     });
                 }
             }
-            if let Some(trial) = mind.trial.as_mut() {
+            // Each trial under way hears the same days (D50, amended 30
+            // November 2026).
+            for trial in mind.trials.iter_mut() {
                 let mut any = false;
                 for &(mate, day_told) in fared {
                     if mate != id && !day_told.changed {
@@ -7241,7 +7342,7 @@ impl Brains {
                         continue;
                     }
                 } else {
-                    let why = if mind.trial.is_some() {
+                    let why = if mind.trials.of(Way::Home).is_some() {
                         Unheard::Trial
                     } else {
                         Unheard::Child
@@ -7680,22 +7781,16 @@ impl Brains {
             };
             if let Some(&by) = followed.get(&id) {
                 mind.calling = None;
-                if let Some(t) = mind.trial.take() {
-                    // Ended unjudged: no lesson, no credit moved. A
-                    // trial of the hands ends by its one verdict
-                    // (amended 28 November 2026): kept if a chain of it
-                    // served, a success learnt and told; else unjudged,
-                    // and what it was after is dropped. Before, the
-                    // deeds heard stayed its aim with no trial, done
-                    // again without end, and a hollow that had served
-                    // was lost.
-                    if let Some(news) = handwork::cut_short(rules, (id, today, now), mind, &t) {
-                        self.news.push(news);
-                    }
+                // Its home trial ends unjudged: no lesson, no credit
+                // moved. Its other trials go on (D50, amended 30
+                // November 2026: one home at a time, the rest is not
+                // cut short by a move).
+                if let Some(t) = mind.trials.end(Way::Home) {
+                    handwork::leave_not_kept(mind, &t);
                 }
                 let before = mind.ways;
                 mind.ways.home = to;
-                mind.trial = Some(Trial {
+                mind.trials.begin(Trial {
                     way: Way::Home,
                     before,
                     started_day: today,
@@ -7717,9 +7812,7 @@ impl Brains {
             } else if child {
                 // A child takes its mother's home, as every nightfall.
                 mind.ways.home = to;
-            } else if let Some((_, news)) =
-                go_to_live(rules, id, mind, (today, now), &mut self.news)
-            {
+            } else if let Some((_, news)) = go_to_live(id, mind, now) {
                 self.news.push(news);
             }
             if let Some(news) = set_goal(world, rules, id, mind, to) {
@@ -7934,8 +8027,7 @@ impl Brains {
             return;
         }
         let now = world.tick().0;
-        if let Some((to, tried)) = go_to_live(rules, id, mind, (today(world), now), &mut self.news)
-        {
+        if let Some((to, tried)) = go_to_live(id, mind, now) {
             self.news.push(tried);
             if let Some(news) = set_goal(world, rules, id, mind, to) {
                 self.news.push(news);
@@ -8082,8 +8174,10 @@ impl Brains {
     /// by the teller's hidden will); with `imitate_loss_percent` a numeric way lands
     /// halfway between its own and the teller's. It copies what it heard
     /// said, never what it did not hear: nobody reads another's mind. A
-    /// body under a trial copies nothing: the world is judging it.
-    /// Copying the home moves the body's home: that is how a camp moves.
+    /// way it is trying is not copied: the world is judging it; any
+    /// other may be (D50, amended 30 November 2026), copied as before,
+    /// not judged. Copying the home moves the body's home: that is how a
+    /// camp moves.
     fn imitate(&mut self, world: &World, rules: &Content, id: BodyId) {
         let trials = &rules.needs.trials;
         let day = today(world);
@@ -8093,9 +8187,6 @@ impl Brains {
         let Some(mind) = self.minds.get(&id) else {
             return;
         };
-        if mind.trial.is_some() {
-            return;
-        }
         let best = mind
             .heard_ways
             .iter()
@@ -8116,7 +8207,10 @@ impl Brains {
                 // 24 November 2026): a move is called at the fire and
                 // each decides at its own balance. Nor the hands (D57):
                 // hearing does not make them able, they are tried.
-                if way.same(&mind.ways, after) || matches!(*way, Way::Home | Way::Hands) {
+                if way.same(&mind.ways, after)
+                    || matches!(*way, Way::Home | Way::Hands)
+                    || mind.trials.of(*way).is_some()
+                {
                     return None;
                 }
                 let standing = mind.standing_of(&self.memory, rep, *teller, today32);
@@ -8171,10 +8265,10 @@ impl Brains {
     /// [`Lately::fared`]), better than it did; the chance is
     /// `imitate_percent` scaled by that mate's will. The way is drawn
     /// among those that differ; with `imitate_loss_percent` a numeric way
-    /// lands halfway between its own and the mate's. A body under a trial
-    /// copies nothing: the world is judging it. Copying the home moves the
-    /// body's home: that is how a camp moves. It reads the mate's mind,
-    /// which the fire never does.
+    /// lands halfway between its own and the mate's. A way it is trying
+    /// is not copied, nor its home while it calls a move (D50, amended 30
+    /// November 2026); the copy is not judged. Copying the home moves the
+    /// body's home: that is how a camp moves. It reads the mate's mind, which the fire never does.
     fn imitate_at_camp(&mut self, world: &World, rules: &Content, id: BodyId) {
         let trials = &rules.needs.trials;
         let day = today(world);
@@ -8185,7 +8279,7 @@ impl Brains {
         let Some(mind) = self.minds.get(&id) else {
             return;
         };
-        if mind.copied_night == Some(day) || mind.trial.is_some() {
+        if mind.copied_night == Some(day) {
             return;
         }
         let camp = mind.ways.home;
@@ -8222,6 +8316,8 @@ impl Brains {
         let differ: Vec<Way> = Way::ALL
             .into_iter()
             .filter(|way| *way != Way::Hands && !way.same(&mind.ways, &theirs))
+            .filter(|way| mind.trials.of(*way).is_none())
+            .filter(|way| *way != Way::Home || mind.calling.is_none())
             .collect();
         if differ.is_empty() {
             return;
@@ -9385,7 +9481,7 @@ fn decide(
     // gesture of a trial of its hands, on what lies around it.
     // Where its hands' means comes from (D60): a trial, begun from a
     // problem it lived or not, or a deed it keeps.
-    let hands_means = match mind.trial.filter(|t| t.way == Way::Hands) {
+    let hands_means = match mind.trials.of(Way::Hands).copied() {
         Some(trial) if trial.problem.is_some() => Means::HandsProblem,
         Some(_) => Means::HandsTrial,
         None => Means::HandsKept,
@@ -12415,10 +12511,14 @@ const DIRECTIONS: [(i32, i32); 8] = [
     (1, -1),
 ];
 
-/// At nightfall, `id` under no trial nor call may change (D50, amended 24
-/// November 2026): a move first, as a consequence of what it lived
-/// ([`call_move`]; a child takes its mother's home), else a trial by the
-/// chance of its will ([`wants_to_try`], [`start_trial`]). The news.
+/// At nightfall, `id` may change (D50, amended 24 November 2026): a move
+/// first, as a consequence of what it lived ([`call_move`]; a child
+/// takes its mother's home), then a trial by the chance of its will
+/// ([`wants_to_try`], [`start_trial`]). Several at once (amended 30
+/// November 2026): each change takes only its own way's place, a move
+/// only with no home trial nor call under way, a trial only of a way it
+/// is not trying; a move called or a trial begun no longer keeps the
+/// others from their own chance the same night. The news.
 fn change_or_move(
     world: &World,
     rules: &Content,
@@ -12427,41 +12527,41 @@ fn change_or_move(
     grown: bool,
     mind: &mut Mind,
 ) -> Vec<News> {
-    let called = if grown {
-        call_move(world, rules, memory, (id, day, now), mind)
-    } else {
-        Vec::new()
-    };
-    if !called.is_empty() {
-        mind.changed_day = Some(day);
-        return called;
-    }
-    // A move called from a belief it means to act on (D59, amended 27
-    // November 2026).
-    if grown {
-        let called = acting::belief_call(world, rules, memory, (id, day, now), mind);
-        if mind.calling.is_some() || mind.trial.is_some() {
+    let mut news = Vec::new();
+    if grown && mind.calling.is_none() && mind.trials.of(Way::Home).is_none() {
+        let called = call_move(world, rules, memory, (id, day, now), mind);
+        if called.is_empty() {
+            // A move called from a belief it means to act on (D59,
+            // amended 27 November 2026).
+            let called = acting::belief_call(world, rules, memory, (id, day, now), mind);
+            let moved = mind.calling.is_some() || mind.trials.of(Way::Home).is_some();
+            if moved {
+                mind.changed_day = Some(day);
+            } else if !called.is_empty() {
+                return called;
+            }
+            news.extend(called);
+        } else {
             mind.changed_day = Some(day);
-            return called;
-        }
-        if !called.is_empty() {
-            return called;
+            news.extend(called);
         }
     }
     // A free moment for its things to think about (D50, amended 26
     // November 2026, the project lead's design): its top problem, tried
     // when something new lies around.
     let here = world.body(id).map_or(mind.ways.home, Body::pos);
-    let mut news = problems::free_moment(world, rules, (memory, seed), (id, here, day, now), mind);
-    if mind.trial.is_some() {
-        return news;
-    }
+    news.extend(problems::free_moment(
+        world,
+        rules,
+        (memory, seed),
+        (id, here, day, now),
+        mind,
+    ));
     if wants_to_try(&rules.needs.trials, seed, (id, day), mind)
         && let Some(begun) = start_trial(world, rules, (memory, seed), id, mind, (day, &mut news))
     {
         mind.changed_day = Some(day);
         news.push(begun);
-        return news;
     }
     // A deed heard is tried more readily than an invention (D57, the
     // project lead, 25 November 2026): an extra chance, by its will and
@@ -12469,7 +12569,7 @@ fn change_or_move(
     // and that brought it nothing, is not tried again for being told
     // again (amended 28 November 2026): a tale with nothing new to it
     // opens no trial, one with something new is tried for that.
-    if rules.needs.hands.on() {
+    if rules.needs.hands.on() && mind.trials.of(Way::Hands).is_none() {
         let heard = handwork::heard_deeds(memory, mind);
         let chance = handwork::heard_chance(rules, mind, &heard);
         if chance > 0
@@ -12541,7 +12641,7 @@ fn start_heard_deeds(
     let before = mind.ways;
     handwork::aim_at(mind, heard, day);
     let trials = &rules.needs.trials;
-    mind.trial = Some(Trial {
+    mind.trials.begin(Trial {
         way: Way::Hands,
         before,
         started_day: day,
@@ -12637,7 +12737,7 @@ fn start_trial(
             copy_way(mind, way, &theirs, seed, &[u64::from(id.0), day], trials);
         }
         if mind.ways != before || way == Way::Hands {
-            mind.trial = Some(Trial {
+            mind.trials.begin(Trial {
                 way,
                 before,
                 started_day: day,
@@ -12659,12 +12759,18 @@ fn start_trial(
     // The candidates, each weighed by the lessons it heard (D50,
     // amended): a weight, never a ban.
     let r = scatter::roll(seed, purpose::TRIAL_WAY, &[u64::from(id.0), day]);
-    let candidates = lessons(
+    let mut candidates = lessons(
         (rules, world.calendar().days_per_cycle()),
         memory,
         mind,
         day,
     );
+    // A way it is trying is not drawn again (D50, amended 30 November
+    // 2026): its place is taken.
+    candidates.retain(|c| mind.trials.of(c.0).is_none());
+    if candidates.is_empty() {
+        return None;
+    }
     let draw = |candidates: &[(Way, bool, u64)], r: u64| {
         let total: u64 = candidates.iter().map(|c| c.2).sum();
         let mut at = r % total.max(1);
@@ -12709,7 +12815,7 @@ fn start_trial(
         // Nothing moved (a step that stays, at 1): no trial.
         return None;
     }
-    mind.trial = Some(Trial {
+    mind.trials.begin(Trial {
         way,
         before,
         started_day: day,
@@ -12804,7 +12910,8 @@ fn lessons(
 /// The kept way `id` heard that it would try first (D55): among the
 /// trial records it holds an access to, kept and differing from its own
 /// ways, never a home (amended 24 November 2026: a home heard is not a
-/// lived surprise, and a move is never drawn), the one whose teller fared
+/// lived surprise, and a move is never drawn), nor a way it is trying
+/// (amended 30 November 2026), the one whose teller fared
 /// best during its trial, its credit next, the smaller record at a tie:
 /// the way and the teller's ways to take it from.
 ///
@@ -12837,6 +12944,7 @@ fn heard_candidate(
             if problem.is_some_and(|k| !mind.carries(k))
                 || way.same(&mind.ways, after)
                 || *way == Way::Home
+                || mind.trials.of(*way).is_some()
                 || (*way == Way::Hands && after.hands.within(&mind.ways.hands))
             {
                 return None;
@@ -13011,7 +13119,7 @@ fn call_move(
         });
     } else {
         mind.ways.home = c.at;
-        mind.trial = Some(trial);
+        mind.trials.begin(trial);
         news.push(News::Trying {
             body: id,
             way: Way::Home,
@@ -13055,23 +13163,18 @@ fn believe_caller(
 /// `id` goes to live at the home it called (D56, amended 24 November
 /// 2026): its home trial begins. The home, and the news of the trial, if
 /// it held a call.
-fn go_to_live(
-    rules: &Content,
-    id: BodyId,
-    mind: &mut Mind,
-    (day, now): (u64, u64),
-    news: &mut Vec<News>,
-) -> Option<(Pos, News)> {
+fn go_to_live(id: BodyId, mind: &mut Mind, now: u64) -> Option<(Pos, News)> {
     let c = mind.calling.take()?;
-    // A trial under way is cut short by the one that begins (amended 28
-    // November 2026): one of the hands ends by its one verdict.
-    if let Some(t) = mind.trial.take() {
-        news.extend(handwork::cut_short(rules, (id, day, now), mind, &t));
+    // A home trial under way is cut short, unjudged, by the one that
+    // begins: one home at a time (D50, amended 30 November 2026); its
+    // other trials go on.
+    if let Some(t) = mind.trials.end(Way::Home) {
+        handwork::leave_not_kept(mind, &t);
     }
     let mut trial = c.trial;
     trial.before = mind.ways;
     mind.ways.home = c.to;
-    mind.trial = Some(trial);
+    mind.trials.begin(trial);
     Some((
         c.to,
         News::Trying {
@@ -13193,8 +13296,8 @@ fn weigh_in_rounds(
 /// day from its own home ([`move_cost`]). It joins above a hundredth of
 /// a day ([`MARGIN_PERMILLE`]). `there_before`: those who said they go
 /// when a kept call was called, in hundredths of a body. `None`: it does
-/// not weigh it: a child (its home is its mother's), or under a trial
-/// (the world is judging it) unless it has a spouse.
+/// not weigh it: a child (its home is its mother's), or under a home
+/// trial (the world is judging it) unless it has a spouse.
 fn weigh_move(
     world: &World,
     rules: &Content,
@@ -13209,10 +13312,13 @@ fn weigh_move(
             .body(*s)
             .is_some_and(|b| b.condition().vitality.points() > 0)
     });
-    // Under a trial, only a spouse hears it (the project lead, 24 November
-    // 2026): if it joins, its trial ends unjudged. The caller weighs its
-    // own going whatever (amended 30 November 2026).
-    if (mind.trial.is_some() && spouse.is_none() && caller != id) || world.age_milli(body) < 16_000
+    // Under a home trial, only a spouse hears it (the project lead, 24
+    // November 2026): if it joins, its home trial ends unjudged. Its
+    // other trials go on whether it joins or not (D50, amended 30
+    // November 2026): they no longer keep it from hearing. The caller
+    // weighs its own going whatever (amended 30 November 2026).
+    if (mind.trials.of(Way::Home).is_some() && spouse.is_none() && caller != id)
+        || world.age_milli(body) < 16_000
     {
         return None;
     }
@@ -13596,13 +13702,15 @@ fn end_goal(
     }
     let GoalTo::Home(to) = goal.to;
     let Some(trial) = mind
-        .trial
-        .filter(|t| t.way == Way::Home && mind.ways.home == to)
+        .trials
+        .of(Way::Home)
+        .copied()
+        .filter(|_| mind.ways.home == to)
     else {
         return;
     };
     trial.way.copy(&mut mind.ways, &trial.before);
-    mind.trial = None;
+    mind.trials.end(Way::Home);
     mind.learn_will(rules, false);
     if let Some(caller) = trial.caller {
         let rep = &rules.needs.reputation;
@@ -17626,7 +17734,7 @@ mod tests {
         }
         let news = brains.news();
         assert!(news.is_empty(), "{news:?}");
-        assert!(brains.minds.values().all(|m| m.trial.is_none()));
+        assert!(brains.minds.values().all(|m| m.trials.is_empty()));
         assert_eq!(
             brains.minds.values().map(|m| m.ways).collect::<Vec<_>>(),
             before
@@ -17664,7 +17772,7 @@ mod tests {
             assert_eq!(*before, Ways::at(Pos::new(5, 5)));
             let mind = brains.mind(*body).unwrap();
             assert_eq!(*mind.ways(), *after);
-            let trial = mind.trial().unwrap();
+            let trial = mind.trials().first().unwrap();
             assert_eq!((trial.way, trial.before), (*way, *before));
             assert_eq!(trial.started_day, 0);
             assert_eq!(
@@ -17678,9 +17786,18 @@ mod tests {
             *ways_tried.entry(*way).or_insert(0) += 1;
         }
         assert!(ways_tried.len() >= 3, "the draws spread: {ways_tried:?}");
-        // Under a trial, no second one.
+        // Under a trial, a second one of another way (D50, amended 30
+        // November 2026), never a second of the same way.
         let news = nightfall(&world, &rules, &mut brains);
-        assert!(news.is_empty(), "{news:?}");
+        assert_eq!(news.len(), brains.minds.len(), "{news:?}");
+        for n in &news {
+            let News::Trying { body, way, .. } = n else {
+                panic!("{n:?}");
+            };
+            let held = brains.mind(*body).unwrap().trials();
+            assert_eq!(held.len(), 2);
+            assert_eq!(held.iter().filter(|t| t.way == *way).count(), 1);
+        }
         // With the chance at nought, nobody tries.
         let never = trials_at(0, 0);
         let mut brains = piloted(&world);
@@ -17720,7 +17837,7 @@ mod tests {
         let mind = brains.minds.get_mut(&id).unwrap();
         let ways = *mind.ways();
         mind.ways.worth_half_minutes *= 2;
-        mind.trial = Some(Trial {
+        mind.trials.begin(Trial {
             way: Way::WorthHalfMinutes,
             before: ways,
             started_day: 0,
@@ -17734,7 +17851,7 @@ mod tests {
         mind.cold_night = cold;
         let news = nightfall(&world, &rules, &mut brains);
         let mind = brains.mind(id).unwrap();
-        assert!(mind.trial().is_none(), "judged");
+        assert!(mind.trials().first().is_none(), "judged");
         let kept = match news[..] {
             [
                 News::Tried {
@@ -17766,7 +17883,7 @@ mod tests {
         let mind = brains.minds.get_mut(&id).unwrap();
         let ways = *mind.ways();
         mind.ways.stock_kj *= 2;
-        mind.trial = Some(Trial {
+        mind.trials.begin(Trial {
             way: Way::StockKj,
             before: ways,
             started_day: today - 2,
@@ -17781,7 +17898,7 @@ mod tests {
             "two days of a season of four: not judged yet, {news:?}"
         );
         let mind = brains.minds.get_mut(&id).unwrap();
-        let trial = mind.trial.as_mut().expect("still under trial");
+        let trial = mind.trials.iter_mut().next().expect("still under trial");
         trial.started_day = today - 4;
         let news = nightfall(&world, &rules, &mut brains);
         assert!(
@@ -17794,7 +17911,158 @@ mod tests {
             ),
             "judged on its fourth day: {news:?}"
         );
-        assert!(brains.mind(id).unwrap().trial().is_none());
+        assert!(brains.mind(id).unwrap().trials().first().is_none());
+    }
+
+    /// A body at day 2 holding a trial of its worth distance and one of
+    /// its store, both begun on day 0 against `before` (the worth's,
+    /// the store's), its second day gathered `kj`: the news of the
+    /// nightfall and its mind.
+    fn two_trials(before: (Lately, Lately), kj: u64) -> (Vec<News>, Mind) {
+        let rules = trials_at(0, 0);
+        let id = BodyId(1);
+        let mut world = World::empty(
+            Calendar::new(1, 7200).unwrap(),
+            Map::filled(64, 64, Terrain::Grass).with_camp(5, 5),
+        );
+        let mut events = Vec::new();
+        world.advance(2 * world.calendar().ticks_per_day(), &rules, &mut events);
+        world.spawn_body(Pos::new(5, 5));
+        let mut brains = piloted(&world);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let ways = *mind.ways();
+        mind.ways.worth_half_minutes *= 2;
+        mind.trials.begin(Trial {
+            way: Way::WorthHalfMinutes,
+            before: ways,
+            started_day: 0,
+            before_days: before.0,
+            heard: HeardDays::default(),
+            caller: None,
+            problem: None,
+        });
+        let both = mind.ways;
+        mind.ways.stock_kj *= 2;
+        mind.trials.begin(Trial {
+            way: Way::StockKj,
+            before: both,
+            started_day: 0,
+            before_days: before.1,
+            heard: HeardDays::default(),
+            caller: None,
+            problem: None,
+        });
+        mind.days = vec![Day {
+            gathered_kj: kj,
+            ..Day::default()
+        }];
+        mind.gathered_today_kj = kj;
+        let news = nightfall(&world, &rules, &mut brains);
+        (news, brains.minds[&id].clone())
+    }
+
+    /// The trials of `news`, judged: each way and whether it was kept.
+    fn verdicts(news: &[News]) -> Vec<(Way, bool)> {
+        news.iter()
+            .filter_map(|n| match n {
+                News::Tried { way, kept, .. } => Some((*way, *kept)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn two_trials_of_two_ways_run_together_and_are_judged_on_the_same_days() {
+        // D50, amended 30 November 2026: several trials at once, one per
+        // way, each judged by its own rules on the same lived days; the
+        // judge untangles nothing: a good stretch makes both look good.
+        let (news, mind) = two_trials((Lately::default(), Lately::default()), 5000);
+        assert_eq!(
+            verdicts(&news),
+            [(Way::WorthHalfMinutes, true), (Way::StockKj, true)],
+            "{news:?}"
+        );
+        assert!(mind.trials.is_empty());
+        assert_eq!(mind.judged.len(), 2, "both told at the fire");
+        assert_eq!(
+            mind.judged[0].during, mind.judged[1].during,
+            "the same days"
+        );
+        assert_eq!(mind.ways.worth_half_minutes, WORTH_HALF_MINUTES * 2);
+        assert_eq!(mind.ways.stock_kj, STOCK_KJ * 2);
+        // Against its own before, each: the store's before was better, it
+        // goes back alone; the worth distance is kept on the same days.
+        let rich = Lately {
+            kj_per_day: 100_000,
+            ..Lately::default()
+        };
+        let (news, mind) = two_trials((Lately::default(), rich), 5000);
+        assert_eq!(
+            verdicts(&news),
+            [(Way::WorthHalfMinutes, true), (Way::StockKj, false)],
+            "{news:?}"
+        );
+        assert_eq!(mind.ways.worth_half_minutes, WORTH_HALF_MINUTES * 2);
+        assert_eq!(mind.ways.stock_kj, STOCK_KJ, "only its own way goes back");
+    }
+
+    #[test]
+    fn a_second_home_trial_never_starts_and_another_way_never_keeps_a_move_from_being_called() {
+        // D50, amended 30 November 2026: one home at a time, a body lives
+        // in one place; a trial of another way does not keep it from a
+        // move, nor a move from its other trials.
+        let rules = moving_rules();
+        let world = field(256, 250, Pos::new(5, 5));
+        let trial = |way: Way, ways: Ways| Trial {
+            way,
+            before: ways,
+            started_day: 0,
+            before_days: Lately::default(),
+            heard: HeardDays::default(),
+            caller: None,
+            problem: None,
+        };
+        let moved = |news: &[News]| {
+            news.iter().any(|n| {
+                matches!(
+                    n,
+                    News::MoveFelt { .. } | News::Trying { way: Way::Home, .. }
+                )
+            })
+        };
+        let mut mind = better_next_door();
+        surprised_at_next_door(&mut mind, 1000);
+        let home = mind.ways.home;
+        mind.trials.begin(trial(Way::Home, mind.ways));
+        let news = change_or_move(
+            &world,
+            &rules,
+            (&Store::new(), 7),
+            (BodyId(1), 3, 0),
+            true,
+            &mut mind,
+        );
+        assert!(!moved(&news), "{news:?}");
+        assert!(mind.calling.is_none());
+        assert_eq!(mind.ways.home, home);
+        // Under a trial of its store, the same move is called, and once
+        // it goes the store's trial goes on beside the home's.
+        let mut mind = better_next_door();
+        surprised_at_next_door(&mut mind, 1000);
+        mind.trials.begin(trial(Way::StockKj, mind.ways));
+        let news = change_or_move(
+            &world,
+            &rules,
+            (&Store::new(), 7),
+            (BodyId(1), 3, 0),
+            true,
+            &mut mind,
+        );
+        assert!(moved(&news), "{news:?}");
+        assert!(mind.calling.is_some());
+        assert!(go_to_live(BodyId(1), &mut mind, 0).is_some());
+        assert!(mind.trials.of(Way::Home).is_some());
+        assert!(mind.trials.of(Way::StockKj).is_some());
     }
 
     /// Four bodies in a cycle of sixteen days (seasons of four), short
@@ -17846,21 +18114,32 @@ mod tests {
         // their trial taken in their own season only (day 4, bare),
         // scaled to the trial's two days, not day 3's gather of autumn.
         assert_eq!(nights[2].len(), 4, "day 4: {:?}", nights[2]);
-        for n in &nights[2] {
-            let News::Trying { body, .. } = n else {
+        let first: BTreeMap<BodyId, Way> = nights[2]
+            .iter()
+            .map(|n| match n {
+                News::Trying { body, way, .. } => (*body, *way),
+                _ => panic!("{n:?}"),
+            })
+            .collect();
+        // Several at once (D50, amended 30 November 2026): on day 5 each
+        // begins a second trial, of another way, whole in chance as it
+        // is; on day 6, two days on, the first are judged as before, and
+        // the second go on.
+        assert_eq!(nights[3].len(), 4, "day 5: {:?}", nights[3]);
+        for n in &nights[3] {
+            let News::Trying { body, way, .. } = n else {
                 panic!("{n:?}");
             };
-            let tried = brains.minds[body].trial.is_none();
-            assert!(tried, "judged on day 6 since");
+            assert_ne!(first[body], *way, "another way");
         }
-        // Within the season, judged as before: on day 6, two days on.
-        assert!(nights[3].is_empty(), "day 5: {:?}", nights[3]);
         assert_eq!(nights[4].len(), 4, "day 6: {:?}", nights[4]);
-        assert!(
-            nights[4].iter().all(|n| matches!(n, News::Tried { .. })),
-            "{:?}",
-            nights[4]
-        );
+        for n in &nights[4] {
+            let News::Tried { body, way, .. } = n else {
+                panic!("{n:?}");
+            };
+            assert_eq!(first[body], *way, "the first, judged");
+            assert_eq!(brains.minds[body].trials.len(), 1, "the second goes on");
+        }
     }
 
     #[test]
@@ -18202,7 +18481,7 @@ mod tests {
         brains.minds.get_mut(&mate).unwrap().will = 100;
         brains.minds.get_mut(&mate).unwrap().ways.sleep_out = true;
         let mind = brains.minds.get_mut(&me).unwrap();
-        mind.trial = Some(Trial {
+        mind.trials.begin(Trial {
             way: Way::StockKj,
             before: mind.ways,
             started_day: 0,
@@ -18211,8 +18490,30 @@ mod tests {
             caller: None,
             problem: None,
         });
+        // Under a trial of another way, it copies (D50, amended 30
+        // November 2026), as before: the copy is no trial, not judged.
+        let mut other = brains.clone();
+        other.imitate_at_camp(&world, &rules, me);
+        assert!(other.mind(me).unwrap().ways().sleep_out);
+        assert!(other.mind(me).unwrap().trials().of(Way::SleepOut).is_none());
+        assert_eq!(other.mind(me).unwrap().trials().len(), 1);
+        // Under a trial of that very way, it copies nothing.
+        let mind = brains.minds.get_mut(&me).unwrap();
+        mind.trials.begin(Trial {
+            way: Way::SleepOut,
+            before: mind.ways,
+            started_day: 0,
+            before_days: Lately::default(),
+            heard: HeardDays::default(),
+            caller: None,
+            problem: None,
+        });
+        mind.trials.end(Way::StockKj);
         brains.imitate_at_camp(&world, &rules, me);
-        assert!(brains.news().is_empty(), "under a trial, it copies nothing");
+        assert!(
+            brains.news().is_empty(),
+            "under that trial, it copies nothing"
+        );
         // With the fire lit, lying down joins the fire and copies nothing
         // by itself: the mate's mind is not read.
         let mut lit = trials_at(100, 0);
@@ -18548,7 +18849,7 @@ mod tests {
             let minds: Vec<_> = brains
                 .minds
                 .values()
-                .map(|m| (m.ways, m.plan, m.trial.map(|t| t.way)))
+                .map(|m| (m.ways, m.plan, m.trials.first().map(|t| t.way)))
                 .collect();
             let notes: Vec<_> = brains.minds.values().map(|m| m.lived.clone()).collect();
             (news, minds, notes)
@@ -19550,12 +19851,12 @@ mod tests {
             let mind = &brains.minds[&id];
             assert_eq!(mind.ways.home, to);
             assert!(mind.calling.is_none());
-            let trial = mind.trial.expect("its trial");
+            let trial = mind.trials.first().expect("its trial");
             assert_eq!((trial.way, trial.before.home), (Way::Home, camp));
             assert!(mind.plan.unwrap().moving);
         }
         assert_eq!(
-            brains.minds[&BodyId(2)].trial.unwrap().caller,
+            brains.minds[&BodyId(2)].trials.first().unwrap().caller,
             Some(BodyId(1))
         );
         let group = &brains.groups[&BodyId(1)];
@@ -19583,7 +19884,7 @@ mod tests {
             "{third:?}"
         );
         assert_eq!(brains.minds[&BodyId(3)].ways.home, camp);
-        assert!(brains.minds[&BodyId(3)].trial.is_none());
+        assert!(brains.minds[&BodyId(3)].trials.is_empty());
         // With nobody to join it, the caller weighs its own going as a
         // listener would (amended 30 November 2026; before, it went alone
         // whatever): a loner goes alone, the sociable stays and forgets.
@@ -19648,13 +19949,14 @@ mod tests {
         assert_eq!(weighed.len(), 2, "everyone present but the caller");
     }
 
-    /// `ids` are busy with a trial of their own: they do not weigh a call
-    /// (D56), they stay where they are.
+    /// `ids` are busy with a home trial of their own: they do not weigh a
+    /// call (D56; D50, amended 30 November 2026: only a home trial keeps
+    /// one from it), they stay where they are.
     fn busy(brains: &mut Brains, ids: impl IntoIterator<Item = u32>) {
         for id in ids {
             let mind = brains.minds.get_mut(&BodyId(id)).unwrap();
-            mind.trial = Some(Trial {
-                way: Way::StockKj,
+            mind.trials.begin(Trial {
+                way: Way::Home,
                 before: mind.ways,
                 started_day: 0,
                 before_days: Lately::default(),
@@ -19868,7 +20170,7 @@ mod tests {
             (
                 mind.ways.home,
                 mind.calling.is_some(),
-                mind.trial.is_some(),
+                mind.trials.first().is_some(),
                 camp,
                 west,
             )
@@ -19899,7 +20201,7 @@ mod tests {
         // begun long enough ago, is given up at nightfall; the caller's,
         // begun today, goes on.
         let joined = brains.minds.get_mut(&BodyId(2)).unwrap();
-        let trial = joined.trial.as_mut().unwrap();
+        let trial = joined.trials.of_mut(Way::Home).unwrap();
         trial.started_day = 0;
         trial.before_days = Lately {
             kj_per_day: 5000,
@@ -19921,7 +20223,7 @@ mod tests {
         );
         assert_eq!(brains.minds[&BodyId(2)].ways.home, camp, "it comes back");
         assert_eq!(brains.minds[&BodyId(1)].ways.home, to);
-        assert!(brains.minds[&BodyId(1)].trial.is_some());
+        assert!(brains.minds[&BodyId(1)].trials.first().is_some());
     }
 
     #[test]
@@ -19979,7 +20281,7 @@ mod tests {
         );
         let before = mind.ways;
         mind.ways.home = to;
-        mind.trial = Some(Trial {
+        mind.trials.begin(Trial {
             way: Way::Home,
             before,
             started_day: 0,
@@ -20053,7 +20355,7 @@ mod tests {
         };
         decide(&world, &rules, &mut land, id, mind, 7);
         assert!(mind.goal.is_none());
-        assert_eq!((mind.ways.home, mind.trial), (camp, None));
+        assert_eq!((mind.ways.home, mind.trials.first()), (camp, None));
         assert!(news.iter().any(|n| matches!(
             n,
             News::GoalEnded {
@@ -20108,7 +20410,7 @@ mod tests {
             caller: None,
             problem: None,
         };
-        mind.trial = Some(trial);
+        mind.trials.begin(trial);
         // Never slept at the new home: given up; the old home is three
         // days off, the way back a journey with a goal.
         let mut news = Vec::new();
@@ -20148,7 +20450,7 @@ mod tests {
     }
 
     #[test]
-    fn a_spouse_under_a_trial_hears_the_call_and_joining_ends_its_trial_unjudged() {
+    fn a_spouse_under_a_home_trial_hears_the_call_and_joining_ends_that_trial_unjudged() {
         let (mut world, mut rules, mut brains, _, camp) = deciding(4);
         rules.needs.company = crate::content::Company::placeholders();
         let to = Pos::new(camp.x + 40, camp.y);
@@ -20157,10 +20459,23 @@ mod tests {
             mind.sociable = 0;
             mind.will = if id == BodyId(1) { 90 } else { 10 };
             if id == BodyId(2) || id == BodyId(4) {
-                // Under a trial of its worth distance.
+                // Under a home trial (D50, amended 30 November 2026: only
+                // a home trial keeps one from a call).
+                mind.trials.begin(Trial {
+                    way: Way::Home,
+                    before: mind.ways,
+                    started_day: 0,
+                    before_days: Lately::default(),
+                    heard: HeardDays::default(),
+                    caller: None,
+                    problem: None,
+                });
+            }
+            if id == BodyId(2) {
+                // And of its worth distance, which goes on.
                 let before = mind.ways;
                 mind.ways.worth_half_minutes *= 2;
-                mind.trial = Some(Trial {
+                mind.trials.begin(Trial {
                     way: Way::WorthHalfMinutes,
                     before,
                     started_day: 0,
@@ -20175,8 +20490,8 @@ mod tests {
         let present: Vec<BodyId> = (1..=4).map(BodyId).collect();
         let news = decide_evening(&world, &rules, &mut brains, camp, &present);
         let weighed = weighed_of(&news);
-        // The spouse under a trial weighed it and joined; one under a trial
-        // with no spouse did not hear it.
+        // The spouse under a trial weighed it and joined; one under a home
+        // trial with no spouse did not hear it.
         assert!(
             weighed.iter().any(|w| w.body == BodyId(2) && w.joined),
             "{weighed:?}"
@@ -20187,16 +20502,15 @@ mod tests {
             _ => None,
         });
         assert_eq!(unheard, Some(vec![(BodyId(4), Unheard::Trial)]));
-        // Its trial ended unjudged: the way back, the will as it was, its
-        // home trial toward the call begun.
+        // Its home trial ended unjudged, the will as it was, its home
+        // trial toward the call begun; its trial of the worth distance
+        // goes on.
         let mind = &brains.minds[&BodyId(2)];
-        assert_eq!(mind.ways.worth_half_minutes, WORTH_HALF_MINUTES);
+        assert_eq!(mind.ways.worth_half_minutes, WORTH_HALF_MINUTES * 2);
+        assert!(mind.trials.of(Way::WorthHalfMinutes).is_some());
         assert_eq!(mind.will, 10);
-        let trial = mind.trial.unwrap();
-        assert_eq!(
-            (trial.way, trial.caller, mind.ways.home),
-            (Way::Home, Some(BodyId(1)), to)
-        );
+        let trial = mind.trials.of(Way::Home).unwrap();
+        assert_eq!((trial.caller, mind.ways.home), (Some(BodyId(1)), to));
         assert!(!news.iter().any(|n| matches!(n, News::Tried { .. })));
     }
 
@@ -20273,7 +20587,7 @@ mod tests {
         for (id, by) in [(BodyId(2), BodyId(1)), (BodyId(4), BodyId(2))] {
             let mind = &brains.minds[&id];
             assert_eq!(mind.ways.home, to);
-            assert_eq!(mind.trial.unwrap().caller, Some(by));
+            assert_eq!(mind.trials.first().unwrap().caller, Some(by));
         }
         assert!(brains.minds[&BodyId(2)].kept_call.is_none());
         assert_eq!(brains.groups[&BodyId(2)].moves, Some(to));
@@ -20403,7 +20717,7 @@ mod tests {
             let mind = &brains.minds[&BodyId(b)];
             assert_eq!(act_of(&brains, BodyId(b)).0, Act::Nothing);
             assert_eq!(mind.ways.home, camp);
-            assert!(mind.trial.is_none());
+            assert!(mind.trials.is_empty());
         }
         assert!(brains.minds[&BodyId(1)].calling.is_none(), "it forgets");
         assert!(!brains.groups.contains_key(&BodyId(1)));
@@ -20433,7 +20747,7 @@ mod tests {
             News::MoveCalled { own: Some(w), .. } if !w.joined
         )));
         assert!(brains.minds[&BodyId(1)].calling.is_none());
-        assert!(brains.minds[&BodyId(1)].trial.is_none());
+        assert!(brains.minds[&BodyId(1)].trials.is_empty());
         // The next evening it tells nothing of it: no call.
         let news = decide_evening(&world, &rules, &mut brains, camp, &present);
         assert!(!news.iter().any(|n| matches!(n, News::MoveCalled { .. })));
@@ -21183,17 +21497,39 @@ mod tests {
         );
         let mind = brains.minds.get_mut(&me).unwrap();
         mind.ways.worth_half_minutes = WORTH_HALF_MINUTES;
-        mind.trial = Some(Trial {
-            way: Way::StockKj,
+        let trial = |way| Trial {
+            way,
             before: mind.ways,
             started_day: 0,
             before_days: Lately::default(),
             heard: HeardDays::default(),
             caller: None,
             problem: None,
-        });
+        };
+        let (stock, worth) = (trial(Way::StockKj), trial(Way::WorthHalfMinutes));
+        // Under a trial of another way it copies (D50, amended 30
+        // November 2026), as before: no trial, not judged.
+        let mut other = brains.clone();
+        other.minds.get_mut(&me).unwrap().trials.begin(stock);
+        other.imitate(&world, &rules, me);
+        assert!(
+            matches!(
+                other.news()[..],
+                [News::Copied {
+                    way: Way::WorthHalfMinutes,
+                    ..
+                }]
+            ),
+            "a way it is not trying is copied"
+        );
+        assert_eq!(other.mind(me).unwrap().trials().len(), 1);
+        // Under a trial of that very way, nothing.
+        brains.minds.get_mut(&me).unwrap().trials.begin(worth);
         brains.imitate(&world, &rules, me);
-        assert!(brains.news().is_empty(), "under a trial, it copies nothing");
+        assert!(
+            brains.news().is_empty(),
+            "under that trial, it copies nothing"
+        );
     }
 
     /// The brain's daily draws (D50, amended 24 November 2026) come from
@@ -21216,7 +21552,7 @@ mod tests {
                         &mut mind,
                         (day, &mut Vec::new()),
                     )
-                    .and(mind.trial.map(|t| t.way))
+                    .and(mind.trials.first().map(|t| t.way))
                 })
                 .collect()
         };
@@ -21249,7 +21585,7 @@ mod tests {
             matches!(news, Some(News::Trying { way: Way::StockKj, after, .. }) if after.stock_kj == STOCK_KJ * 2),
             "{news:?}"
         );
-        assert_eq!(mind.trial.unwrap().way, Way::StockKj);
+        assert_eq!(mind.trials.first().unwrap().way, Way::StockKj);
         // A moved home heard is never tried (amended 24 November 2026: a
         // move is a consequence): a way of its own.
         let mut mind = Mind::new(Pos::new(5, 5));
@@ -21346,7 +21682,7 @@ mod tests {
         let mind = brains.minds.get_mut(&me).unwrap();
         let ways = mind.ways;
         mind.ways.worth_half_minutes *= 2;
-        mind.trial = Some(Trial {
+        mind.trials.begin(Trial {
             way: Way::WorthHalfMinutes,
             before: ways,
             started_day: 0,
@@ -21435,7 +21771,7 @@ mod tests {
         };
         let mind = brains.minds.get_mut(&me).unwrap();
         mind.days = vec![day(100)];
-        mind.trial = Some(Trial {
+        mind.trials.begin(Trial {
             way: Way::StockKj,
             before: mind.ways,
             started_day: 1,
@@ -21449,7 +21785,7 @@ mod tests {
         m.days = vec![day(9000)];
         m.changed_day = Some(1);
         night(&mut world, &rules, &mut brains, &[me, steady, changed]);
-        let heard = brains.mind(me).unwrap().trial().unwrap().heard;
+        let heard = brains.mind(me).unwrap().trials().first().unwrap().heard;
         assert_eq!(
             (heard.days, heard.nights, heard.thin),
             (1, 1, 1),
@@ -21470,7 +21806,7 @@ mod tests {
             saw_place(&world, &rules, &mut brains, teller, (2 + k, 2), kind, 5);
         }
         let mind = brains.minds.get_mut(&teller).unwrap();
-        mind.judged = Some(Judged {
+        mind.judged.push(Judged {
             way: Way::StockKj,
             after: mind.ways,
             up: true,
@@ -21613,7 +21949,7 @@ mod tests {
             mind.will = will;
             let ways = mind.ways;
             mind.ways.worth_half_minutes *= 2;
-            mind.trial = Some(Trial {
+            mind.trials.begin(Trial {
                 way: Way::WorthHalfMinutes,
                 before: ways,
                 started_day: 0,
@@ -21661,7 +21997,7 @@ mod tests {
             let mut brains = piloted_with(&world, &rules);
             let mind = brains.minds.get_mut(&BodyId(1)).unwrap();
             mind.will = 50;
-            mind.trial = Some(Trial {
+            mind.trials.begin(Trial {
                 way: Way::Hands,
                 before: mind.ways,
                 started_day: 0,
@@ -21673,8 +22009,8 @@ mod tests {
             mind.handwork.gestured = gestured;
             let news = nightfall(&world, &rules, &mut brains);
             let mind = brains.mind(BodyId(1)).unwrap();
-            assert!(mind.trial.is_none(), "the trial is over either way");
-            (news, mind.will(), mind.judged.is_some())
+            assert!(mind.trials.is_empty(), "the trial is over either way");
+            (news, mind.will(), mind.judged.last().is_some())
         };
         // Nothing new begun in its days: not judged, nothing to tell, the
         // will as it was, no failure counted.
@@ -22169,7 +22505,7 @@ mod tests {
             problem: None,
         };
         mind.ways.home = to;
-        mind.trial = Some(trial);
+        mind.trials.begin(trial);
         trial
     }
 
@@ -22883,7 +23219,7 @@ mod tests {
             [News::MoveFelt { .. }, News::Trying { way: Way::Home, .. }]
         ));
         assert_eq!(place_of(mind.ways.home, 16), (1, 0));
-        assert!(mind.trial.is_some());
+        assert!(mind.trials.first().is_some());
     }
 
     /// Each of `days` (id, near, gathered, at the grove (0, 0) standing at

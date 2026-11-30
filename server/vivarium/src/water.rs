@@ -484,8 +484,7 @@ impl WaterProbe {
                     self.filled_by.insert(hollow, body);
                     let trial = brains
                         .mind(body)
-                        .and_then(sim::brain::Mind::trial)
-                        .is_some_and(|t| t.way == Way::Hands);
+                        .is_some_and(|m| m.trials().of(Way::Hands).is_some());
                     self.fills_all += 1;
                     self.fills_in_trial += u64::from(trial);
                     if !self.fillers.contains(&body) {
