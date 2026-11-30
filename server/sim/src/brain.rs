@@ -781,10 +781,10 @@ pub enum GoalTo {
 /// the project lead: "on veut qu'ils prennent naturellement des
 /// décisions"): its walk there was barred by water or rock, which it saw
 /// ahead, with no way left it knew. It holds from where it stood, within
-/// half an hour's walk of it ([`choice_tiles`], the trips' distance to
-/// choose): from there it does not ask the same walk again, and that home
-/// is not graded above where it lives. Farther off, it may try again.
-/// Cleared when it stands at that home. Its own failure, never told: no
+/// the day's walk it had then ([`day_walk_tiles`]): from there it does
+/// not ask the same walk again, and that home is not graded above where
+/// it lives. Farther off, it may try again. Cleared when it stands at
+/// that home. Its own failure, never told: no
 /// way round it did not see.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BarredHome {
@@ -792,7 +792,7 @@ pub struct BarredHome {
     pub home: Pos,
     /// Where it stood when the walk was barred.
     pub from: Pos,
-    /// Half an hour's walk then, in tiles: how far "from here" reaches.
+    /// Its day's walk then, in tiles: how far "from here" reaches.
     pub reach: i64,
     /// The day it was barred.
     pub day: u32,
@@ -13546,9 +13546,7 @@ fn bar_home(
         mind.barred_home = Some(BarredHome {
             home,
             from: here,
-            reach: i64::try_from(choice_tiles(world, rules, body))
-                .unwrap_or(i64::MAX)
-                .max(i64::from(HOME_TILES)),
+            reach: day_walk_tiles(world, rules, body),
             day: day32,
         });
         news.push(News::HomeBarred {
