@@ -9,9 +9,10 @@
 
 use super::*;
 
-/// The start's ocean floor spread from its ridges at this rate, km a
-/// million years, and is this old at a ridge (the grid model's start).
-const START_KM_MY: i64 = 25;
+/// The start's ocean floor spread from its ridges at the mean of the
+/// first motions drawn ([`FIRST_UM`]), km a million years, and is this
+/// old at a ridge.
+const START_KM_MY: i64 = FIRST_UM / 2_000;
 const START_MY: i64 = 5;
 
 /// The convex hull's faces of points (each a direction, any length):
@@ -228,8 +229,10 @@ pub(crate) fn begin<'a>(
         parts: Vec::new(),
         t: 0,
         tick: 0,
-        tick_my: TICK_MY * 10,
+        tick_my: TICK_MY * TICKS_MY,
         history_my: HISTORY_MY,
+        excess_mk: START_EXCESS_K * 1000,
+        heat_flow: [0; 4],
         log: Log::default(),
         out: record::Out::default(),
     };
@@ -251,7 +254,9 @@ pub(crate) fn begin<'a>(
             let x = step(w.net.lines[k].v[i].p, n, 60);
             let (_, age) = w.crust_at(sink, x);
             let v = &mut w.net.lines[k].v[i];
-            v.slab_km = SLAB_FULL_KM as i32;
+            // A new trench: only its edge, bent as deep as the plate is
+            // thick, hangs.
+            v.slab_km = (forces::plate_m(age) / 1000) as i32;
             v.slab_age = age as i32;
         }
     }

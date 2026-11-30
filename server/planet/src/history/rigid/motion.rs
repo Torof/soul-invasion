@@ -28,12 +28,17 @@ pub(crate) fn hinge_back(w: &Rigid, l: &Line, i: usize, x: V3, n: V3) -> i64 {
 }
 
 /// How fast a slab sinks back from its hinge, µm a year, from what hangs
-/// from it.
+/// from it and the mantle it sinks through.
 pub(crate) fn rollback(w: &Rigid, v: &Vx) -> i64 {
-    let s = w.s;
-    ROLLBACK_UM * w.buoyed() / 1000 * forces::slab_weight(s, i64::from(v.slab_age)) / 1000
-        * i64::from(v.slab_km).min(SLAB_FULL_KM)
-        / SLAB_FULL_KM
+    // A body sinks through a viscous mantle as its weight over the
+    // viscosity (Stokes).
+    let net = forces::slab_net(
+        w.s,
+        i64::from(v.slab_age),
+        i64::from(v.slab_km),
+        w.excess_k(),
+    );
+    ROLLBACK_UM * net / 1000 * 1000 / w.viscosity().max(1)
 }
 
 fn mean_omega(a: V3, b: V3) -> V3 {
@@ -62,7 +67,7 @@ fn arc(w: &mut Rigid, p: u8, x: V3, km3: i64) {
     let at = w
         .sphere
         .cell_of(apply(&w.carried.frames[home as usize].back, x)) as u32;
-    let now = i64::from(w.tick) / 10;
+    let now = i64::from(w.tick) / TICKS_MY;
     let add = |r: &mut Rock, area: u32| {
         let tenths = km3 * 10 / i64::from(area.max(1));
         r.thick = (i64::from(r.thick) + tenths).min(i64::from(u16::MAX)) as u16;
@@ -327,6 +332,8 @@ pub(crate) fn advance(w: &mut Rigid) {
         }
     }
     // The slabs fed (read before anything turns).
+    // A slab no longer fed sinks away as Stokes says.
+    let drain = SLAB_DRAIN_UM * 1000 / w.viscosity().max(1);
     for k in 0..w.net.lines.len() {
         let kind = w.net.lines[k].kind;
         if matches!(kind, LineKind::Trench | LineKind::Collision) {
@@ -341,7 +348,7 @@ pub(crate) fn advance(w: &mut Rigid) {
                     scale(n, -ONE)
                 };
                 let feed = -dot(velocity(vs_omega, x), n) + hinge[k][i];
-                let km = feed * step_my / 10_000;
+                let km = feed * step_my / (1000 * TICKS_MY);
                 let (class, age) = w.crust_at(sink, step(x, n, 40));
                 let v = &mut w.net.lines[k].v[i];
                 if km > 0 && class == OCEAN {
@@ -363,7 +370,7 @@ pub(crate) fn advance(w: &mut Rigid) {
                         / total.max(1)) as i32;
                     v.slab_km = total.min(SLAB_FULL_KM) as i32;
                 } else if km <= 0 {
-                    let drained = i64::from(v.slab_km) - SLAB_DRAIN_UM * step_my / 10_000;
+                    let drained = i64::from(v.slab_km) - drain * step_my / (1000 * TICKS_MY);
                     v.slab_km = drained.max(0) as i32;
                 }
             }

@@ -41,7 +41,7 @@ pub(crate) struct Tri {
     pub(crate) frame: u32,
     pub(crate) p: [V3; 3],
     pub(crate) old: [bool; 3],
-    /// Its birth (its new edge's), and the tick it took, tenths of a My.
+    /// Its birth (its new edge's), and the ticks it took ([`TICKS_MY`] a My).
     pub(crate) born: u32,
     pub(crate) span: u32,
     pub(crate) alive: bool,
@@ -206,7 +206,7 @@ impl Carried {
                 let sum = wt.iter().sum::<i64>().max(1);
                 let old: i64 =
                     (0..3).filter(|&i| t.old[i]).map(|i| wt[i]).sum::<i64>() * 1000 / sum;
-                let formed = (i64::from(t.born) - old * i64::from(t.span) / 1000) / 10;
+                let formed = (i64::from(t.born) - old * i64::from(t.span) / 1000) / TICKS_MY;
                 let e = best.entry((t.frame, n)).or_insert((inside, t.born, formed));
                 if (inside, t.born) > (e.0, e.1) {
                     *e = (inside, t.born, formed);
@@ -260,7 +260,7 @@ impl Carried {
             }
             let wt = weights(w[0], w[1], w[2], x);
             let old: i64 = (0..3).filter(|&i| tri.old[i]).map(|i| wt[i]).sum();
-            let age = (i64::from(t - tri.born) + old * i64::from(tri.span) / 1000) / 10;
+            let age = (i64::from(t - tri.born) + old * i64::from(tri.span) / 1000) / TICKS_MY;
             best = Some((tri.born, Shown::Tri(k as usize, age)));
         }
         for &f in &self.of_plate[p as usize] {

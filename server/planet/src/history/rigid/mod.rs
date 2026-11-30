@@ -49,33 +49,100 @@ pub(crate) const P_RIGID_OCEAN: u64 = 0x0c50_0201;
 /// tick, so a junction or a line that meets another moves little at a
 /// time).
 pub(crate) const TICK_MY: i64 = 1;
+/// The clock's grain: ticks a million years (a thousand years each).
+pub(crate) const TICKS_MY: i64 = 1_000;
 
 /// The plates' history lasts this long, My (decided by us: plates since
 /// some 3.6 billion years ago, the oldest ocean floor's traces), the last
 /// `steps × step_my` of it recorded.
 pub(crate) const HISTORY_MY: i64 = 3_600;
-/// The mantle at the start is this much hotter than today's, K, and cools
-/// this much a billion years (Herzberg et al. 2010: +200 to 250 K in the
-/// Archean, 50 to 100 K a billion years).
+/// The mantle at the start is this much hotter than today's, K
+/// (Herzberg et al. 2010: +200 to 250 K in the Archean). From there it
+/// cools or warms by its own heat budget ([`Rigid::cool`]).
 pub(crate) const START_EXCESS_K: i64 = 200;
-pub(crate) const COOLING_K_GY: i64 = 60;
-/// The mantle's viscosity falls by e for each this many K (decided by us:
-/// an activation energy of some 300 kJ/mol near 1600 K).
-pub(crate) const VISCOUS_K: i64 = 70;
-/// Each km of crust above today's takes this off a slab's weight, ‰
-/// (decided by us: an old slab's pull is undone by some 25 km more crust).
-pub(crate) const CRUST_LIFTS: i64 = 40;
+/// Today's mantle, K above the surface: a potential temperature of
+/// 1,350 °C (`McKenzie` and Bickle 1988), and in kelvin.
+pub(crate) const MANTLE_K: i64 = 1_350;
+pub(crate) const MANTLE_ABS_K: i64 = 1_623;
+/// The mantle's creep, Arrhenius: E / R, K (E = 300 kJ/mol, diffusion
+/// creep of dry olivine, Karato and Wu 1993).
+pub(crate) const ACTIVATION_K: i64 = 36_084;
+/// The lithosphere is strong down to this isotherm, °C (`McKenzie`, Jackson
+/// and Priestley 2005).
+pub(crate) const MECHANICAL_C: i64 = 600;
+/// The ocean's crust, m, over today's mantle, and m more for each K of
+/// excess (melting under a ridge: 7 km today, some 20 km at +200 K,
+/// `McKenzie` and Bickle 1988, Herzberg et al. 2010).
+pub(crate) const CRUST_M: i64 = 7_000;
+pub(crate) const CRUST_M_PER_K: i64 = 65;
+/// The mantle's heat budget (Turcotte and Schubert 2014, ch. 4;
+/// Jaupart et al. 2015): the whole silicate Earth's radioactive heat
+/// today, kW, what the continents' crust holds of it, mW a m², the
+/// core's heat into the mantle, kW, the mantle's heat capacity, kJ a K
+/// (4.0 × 10²⁴ kg at 1,250 J/kg/K), the rock's conductivity, mW/m/K,
+/// and the continents' root, m.
+const BSE_KW: i64 = 20_000_000_000;
+const CRUST_HEAT_MW: i64 = 33;
+const CORE_KW: i64 = 10_000_000_000;
+const MANTLE_KJ_K: i128 = 5_000_000_000_000_000_000_000_000;
+const CONDUCTIVITY_MW: i64 = 3_300;
+const ROOT_M: i64 = 200_000;
+/// The heat sources (U-238, U-235, Th-232, K-40): share of today's heat,
+/// ‰, and decay constant, a thousandth of a Gy⁻¹.
+const ISOTOPES: [(i64, i64); 4] = [(377, 155), (17, 985), (414, 49), (192, 554)];
 /// A tick lasts as long as the fastest plate takes to go this far, km,
 /// between a tenth of a million years and a million.
 pub(crate) const TICK_KM: i64 = 100;
 
-/// `1000 × e^(−k / per)`.
-pub(crate) fn efold(k: i64, per: i64) -> i64 {
-    let mut v: i64 = 1_000_000;
-    for _ in 0..k.max(0) {
-        v -= v / per.max(1);
+/// `1000 × e^(x / 1000)`, |x| up to 30,000: halved until small, a
+/// Taylor series, squared back.
+pub(crate) fn exp_milli(x: i64) -> i64 {
+    let one: i128 = 1_000_000_000;
+    let mut y = i128::from(x.clamp(-30_000, 30_000)) * 1_000_000;
+    let mut halvings = 0;
+    while y.abs() > one / 16 {
+        y /= 2;
+        halvings += 1;
     }
-    v / 1000
+    let (mut term, mut sum) = (one, one);
+    for k in 1..7 {
+        term = term * y / one / k;
+        sum += term;
+    }
+    for _ in 0..halvings {
+        sum = sum * sum / one;
+    }
+    (sum / 1_000_000) as i64
+}
+
+/// `10⁶ × erf(x / 10⁶)`, its series (x up to 3).
+pub(crate) fn erf_micro(x: i64) -> i64 {
+    let one: i128 = 1_000_000_000_000;
+    let x = i128::from(x.clamp(0, 3_000_000)) * 1_000_000;
+    let x2 = x * x / one;
+    let (mut power, mut sum) = (x, 0_i128);
+    let mut n: i128 = 0;
+    while power.abs() > 0 && n < 80 {
+        sum += power / (2 * n + 1);
+        n += 1;
+        power = -power * x2 / one / n;
+    }
+    // 2 / √π = 1.128379167.
+    (sum * 1_128_379_167 / 1_000_000_000 / 1_000_000) as i64
+}
+
+/// `10⁶ × erf⁻¹(y / 10⁶)`, by halving.
+pub(crate) fn erfinv_micro(y: i64) -> i64 {
+    let (mut lo, mut hi) = (0_i64, 3_000_000_i64);
+    while hi - lo > 1 {
+        let m = i64::midpoint(lo, hi);
+        if erf_micro(m) < y {
+            lo = m;
+        } else {
+            hi = m;
+        }
+    }
+    lo
 }
 
 /// New floor older than this, My, is laid on its frame's lattice (see
@@ -154,12 +221,17 @@ pub(crate) struct Rigid<'a> {
     /// (torques): what each side of a plate would do if it were cut.
     pub(crate) parts: Vec<(u8, V3, [i128; 3])>,
     pub(crate) t: usize,
-    /// The clock since the start and the length of this tick, tenths of
+    /// The clock since the start and the length of this tick, thousandths of
     /// a million years.
     pub(crate) tick: u32,
     pub(crate) tick_my: i64,
     /// How long the whole history lasts, My.
     pub(crate) history_my: i64,
+    /// The mantle's heat above today's, mK, and its last budget, kW
+    /// (radioactive, from the core, out through the ocean's floor, out
+    /// through the continents).
+    pub(crate) excess_mk: i64,
+    pub(crate) heat_flow: [i64; 4],
     pub(crate) log: Log,
     pub(crate) out: record::Out,
 }
@@ -216,10 +288,18 @@ pub fn run(seed: u64, s: &Settings, sphere: &Sphere, mosaic: &Mosaic) -> History
         .unwrap_or(HISTORY_MY)
         .max(window);
     w.history_my = total;
+    // A probe's override of the start's mantle (measuring speeds at a
+    // given heat).
+    if let Some(k) = std::env::var("RIGID_EXCESS_K")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+    {
+        w.excess_mk = k * 1000;
+    }
     // Before the recorded window: the plates go on, nothing is kept.
-    while i64::from(w.tick) < (total - window) * 10 {
+    while i64::from(w.tick) < (total - window) * TICKS_MY {
         w.five_my();
-        if std::env::var_os("RIGID_DEBUG").is_some() && w.tick.is_multiple_of(50) {
+        if std::env::var_os("RIGID_DEBUG").is_some() && w.tick.is_multiple_of(5 * TICKS_MY as u32) {
             w.debug();
         }
     }
@@ -241,7 +321,7 @@ impl Rigid<'_> {
     /// its lattice.
     fn five_my(&mut self) {
         forces::warm(self);
-        let mut left = 50;
+        let mut left = 5 * TICKS_MY;
         while left > 0 {
             // A tick: the fastest plate moves about a cell.
             let fastest = (0..MAXP)
@@ -250,7 +330,9 @@ impl Rigid<'_> {
                 .max()
                 .unwrap_or(0)
                 .max(1);
-            let d = (TICK_KM * 10_000 / fastest).clamp(1, 10).min(left);
+            let d = (TICK_KM * 1000 * TICKS_MY / fastest)
+                .clamp(1, TICKS_MY)
+                .min(left);
             self.tick_my = d;
             self.tick += d as u32;
             left -= d;
@@ -258,6 +340,8 @@ impl Rigid<'_> {
             self.advance();
             let t1 = std::time::Instant::now();
             self.see();
+            self.cool();
+            super::RIGID_LINES.store(self.net.lines.len(), std::sync::atomic::Ordering::Relaxed);
             if std::env::var_os("RIGID_TIME").is_some() {
                 eprintln!(
                     "  tick d{d} fastest {} advance {} ms look {} ms empty {} lines {} plates {} cols {}",
@@ -286,41 +370,196 @@ impl Rigid<'_> {
                 );
             }
         }
+        if std::env::var_os("RIGID_LINES_WHY").is_some() {
+            let star = self.net.star();
+            let mut deg = [0_usize; 6];
+            let mut why = [0_usize; 4];
+            let mut kp = [[0_usize; 4]; 4];
+            let mut kp_short = 0;
+            for at in &star {
+                deg[at.len().min(5)] += 1;
+                if at.len() == 2 {
+                    let (a, b) = (&self.net.lines[at[0].0], &self.net.lines[at[1].0]);
+                    let same_pair = (a.left, a.right) == (b.left, b.right)
+                        || (a.left, a.right) == (b.right, b.left);
+                    why[if at[0].0 == at[1].0 {
+                        0
+                    } else if a.kind != b.kind {
+                        let (x, y) = (a.kind as usize, b.kind as usize);
+                        kp[x.min(y)][x.max(y)] += 1;
+                        if a.km() < 300 || b.km() < 300 {
+                            kp_short += 1;
+                        }
+                        1
+                    } else if !same_pair {
+                        2
+                    } else {
+                        3
+                    }] += 1;
+                }
+            }
+            let mut pairs: Vec<(u8, u8)> = self
+                .net
+                .lines
+                .iter()
+                .map(|l| (l.left.min(l.right), l.left.max(l.right)))
+                .collect();
+            pairs.sort_unstable();
+            pairs.dedup();
+            let small: usize = self
+                .net
+                .lines
+                .iter()
+                .filter(|l| {
+                    let ends = [l.a as usize, l.b as usize];
+                    l.km() < 100 && ends.iter().any(|&e| star[e].len() == 1)
+                })
+                .count();
+            // The plates' pieces on the grid: connected cells of a plate.
+            let mut seen = vec![false; CELLS];
+            let (mut pieces, mut small_pieces, mut small_cells) = (0, 0, 0);
+            let mut empty_in_small = 0;
+            let mut biggest = vec![0_usize; MAXP];
+            let mut sizes: Vec<(u8, usize)> = Vec::new();
+            for c0 in 0..CELLS {
+                if seen[c0] || self.plate[c0] == NONE {
+                    continue;
+                }
+                let p = self.plate[c0];
+                let mut todo = vec![c0];
+                seen[c0] = true;
+                let mut size = 0;
+                let mut members = Vec::new();
+                while let Some(c) = todo.pop() {
+                    size += 1;
+                    members.push(c);
+                    for &(n, _) in &self.sphere.links[c] {
+                        let n = n as usize;
+                        if !seen[n] && self.plate[n] == p {
+                            seen[n] = true;
+                            todo.push(n);
+                        }
+                    }
+                }
+                pieces += 1;
+                if size < 50 {
+                    small_pieces += 1;
+                    small_cells += size;
+                    empty_in_small += members.iter().filter(|&&c| self.empty[c]).count();
+                } else {
+                    biggest[p as usize] = biggest[p as usize].max(size);
+                    sizes.push((p, size));
+                }
+            }
+            eprintln!(
+                "pieces {pieces} under-50-cells {small_pieces} ({small_cells} cells, {empty_in_small} empty of {}) second-big-pieces {:?} plates {}",
+                self.empty.iter().filter(|&&e| e).count(),
+                sizes
+                    .iter()
+                    .filter(|(p, z)| *z < biggest[*p as usize])
+                    .map(|x| x.1)
+                    .collect::<Vec<_>>(),
+                self.plates.iter().filter(|p| p.alive).count()
+            );
+            eprintln!(
+                "why my {} lines {} pairs {} deg(0..5+) {deg:?} deg2(loop,kind,pair,other) {why:?} short-dangling {small} kindpairs {kp:?} one<300km {kp_short}",
+                i64::from(self.tick) / TICKS_MY,
+                self.net.lines.len(),
+                pairs.len()
+            );
+        }
+        if std::env::var_os("RIGID_HEAT").is_some() {
+            let (mut sum, mut area, mut top) = (0_i64, 0_i64, 0_i64);
+            for p in self.plates.iter().filter(|p| p.alive) {
+                let v = norm(p.omega) / 1000;
+                sum += v * p.km2;
+                area += p.km2;
+                top = top.max(v);
+            }
+            let h = self.heat_flow.map(|kw| kw / 1_000_000_000);
+            eprintln!(
+                "heat my {} excess {} visc {} strength {} crust {} speed mean {} top {} lines {} empty {} tw {h:?}",
+                i64::from(self.tick) / TICKS_MY,
+                self.excess_mk / 1000,
+                self.viscosity(),
+                self.strength(),
+                self.crust_m(),
+                sum / area.max(1),
+                top,
+                self.net.lines.len(),
+                self.empty.iter().filter(|&&e| e).count(),
+            );
+        }
         rift::rifts(self);
         let tick = self.tick;
         self.carried
-            .fossilize(self.sphere, tick, (FOSSIL_MY * 10) as u32);
+            .fossilize(self.sphere, tick, (FOSSIL_MY * TICKS_MY) as u32);
         self.look();
     }
 
-    /// The mantle's heat above today's, K: it cools from
-    /// [`START_EXCESS_K`] by [`COOLING_K_GY`].
+    /// The mantle's heat above today's, K.
     pub(crate) fn excess_k(&self) -> i64 {
-        let gone_my = i64::from(self.tick) / 10;
-        let left_my = (self.history_my - gone_my).max(0);
-        // Counted back from the end of the history (today's mantle).
-        (left_my * COOLING_K_GY / 1000).min(START_EXCESS_K)
+        self.excess_mk / 1000
     }
 
-    /// The mantle's viscosity, ‰ of today's: an e-fold each
-    /// [`VISCOUS_K`] of excess heat.
+    /// The mantle's viscosity, ‰ of today's (Arrhenius:
+    /// e^(E/R (1/T − 1/T₀))).
     pub(crate) fn viscosity(&self) -> i64 {
-        efold(self.excess_k(), VISCOUS_K)
+        let x = self.excess_k();
+        exp_milli(-ACTIVATION_K * x * 1000 / (MANTLE_ABS_K * (MANTLE_ABS_K + x)).max(1))
     }
 
-    /// How much a slab's weight is left over its crust's buoyancy, ‰:
-    /// a hotter mantle makes a thicker crust (7 km today, 20 at +200 K,
-    /// Herzberg et al. 2010), and each km more of it takes [`CRUST_LIFTS`]
-    /// ‰ off.
-    pub(crate) fn buoyed(&self) -> i64 {
-        let extra_km = 13 * self.excess_k() / 200;
-        (1000 - extra_km * CRUST_LIFTS).max(0)
-    }
-
-    /// What the lithosphere holds, ‰ of today's: weaker over a hotter
-    /// mantle (an e-fold each 2 × [`VISCOUS_K`]).
+    /// What the lithosphere holds, ‰ of today's: as deep as its
+    /// [`MECHANICAL_C`] isotherm lies in floor of the same age (the
+    /// half-space: z = 2 √(κt) erf⁻¹(T / ΔT)).
     pub(crate) fn strength(&self) -> i64 {
-        efold(self.excess_k(), 2 * VISCOUS_K)
+        let deep = |dt: i64| erfinv_micro(MECHANICAL_C * 1_000_000 / dt.max(MECHANICAL_C + 1));
+        deep(MANTLE_K + self.excess_k()) * 1000 / deep(MANTLE_K).max(1)
+    }
+
+    /// One tick of the mantle's heat budget: what decays in it and what
+    /// the core gives, less what leaves through the ocean's floor (a
+    /// half-space cooling at its age, q = kΔT / √(πκt)) and through the
+    /// continents' roots.
+    pub(crate) fn cool(&mut self) {
+        let dt = MANTLE_K + self.excess_k();
+        let before_my = (self.history_my - i64::from(self.tick) / TICKS_MY).max(0);
+        let decay: i64 = ISOTOPES
+            .iter()
+            .map(|&(share, lambda)| share * exp_milli(lambda * before_my / 1000) / 1000)
+            .sum();
+        let (mut ocean_kw, mut land_kw, mut land_km2) = (0_i64, 0_i64, 0_i64);
+        let one_my = |a: i64| (a.max(0) * 1_000_000).isqrt();
+        for c in 0..CELLS {
+            if self.plate[c] == NONE || self.empty[c] {
+                continue;
+            }
+            let area = i64::from(self.sphere.area_km2[c]);
+            if self.class[c] == OCEAN {
+                // A cell of age a holds floor of a to a + 1 My: the mean
+                // of 1/√t over it, 2 (√(a+1) − √a), with √(πκ · 1 My) =
+                // 9,957 m.
+                let a = self.age[c];
+                let ds = one_my(a + 1) - one_my(a);
+                ocean_kw += area * (2 * CONDUCTIVITY_MW * dt / 1000 * ds / 9_957);
+            } else {
+                land_kw += area * CONDUCTIVITY_MW * dt / ROOT_M;
+                land_km2 += area;
+            }
+        }
+        let heat_kw = (BSE_KW - CRUST_HEAT_MW * land_km2) / 1000 * decay;
+        let net = i128::from(heat_kw + CORE_KW - ocean_kw - land_kw);
+        // kW × s / (kJ a K) → K, × 1000 → mK.
+        let d = net * i128::from(self.tick_my) * 31_560_000_000_000_000
+            / i128::from(TICKS_MY)
+            / MANTLE_KJ_K;
+        self.excess_mk += d as i64;
+        self.heat_flow = [heat_kw, CORE_KW, ocean_kw, land_kw];
+    }
+
+    /// The ocean's crust over the mantle as it is, m.
+    pub(crate) fn crust_m(&self) -> i64 {
+        (CRUST_M + CRUST_M_PER_K * self.excess_k()).max(0)
     }
 
     /// Where the plates are: each cell's plate, from the lines.
@@ -341,7 +580,7 @@ impl Rigid<'_> {
     pub(crate) fn see(&mut self) {
         self.carried.place(self.sphere, &self.rings);
         let t = self.tick;
-        let now = i64::from(self.tick) / 10;
+        let now = i64::from(self.tick) / TICKS_MY;
         let mut empty = 0;
         self.empty = vec![false; CELLS];
         self.shown = (0..CELLS)
@@ -426,7 +665,7 @@ impl Rigid<'_> {
 
     /// The floor's age and crust class seen at a point on plate `p`.
     pub(crate) fn crust_at(&self, p: u8, x: V3) -> (u8, i64) {
-        let now = i64::from(self.tick) / 10;
+        let now = i64::from(self.tick) / TICKS_MY;
         match self.carried.at(self.sphere, p, x, self.tick) {
             Shown::Col(i) => {
                 let col = &self.carried.cols[i];

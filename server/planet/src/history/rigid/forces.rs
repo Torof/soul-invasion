@@ -41,15 +41,51 @@ pub(crate) fn plate_m(age_my: i64) -> i64 {
     (13_034 * (age_my.max(0) * 1_000_000).isqrt() / 1000).min(125_000)
 }
 
-/// How much a slab of floor this old weighs in the mantle, ‰ of a slab
-/// of [`Settings::slab_age_my`]: as its thickness (its cold); nothing
-/// under [`SLAB_YOUNG_MY`].
-pub(crate) fn slab_weight(s: &Settings, age_my: i64) -> i64 {
-    if age_my < SLAB_YOUNG_MY {
-        return 0;
-    }
-    plate_m(age_my) * 1000 / plate_m(s.slab_age_my).max(1)
+/// A slab's crust is basalt, lighter than the mantle by this much,
+/// kg/m³, down to this depth, km, and eclogite below it, heavier by
+/// this much (Hacker et al. 2003; Ringwood 1975).
+const BASALT_KG: i64 = 400;
+const ECLOGITE_KM: i64 = 60;
+const ECLOGITE_KG: i64 = 150;
+
+/// What a slab of floor `age_my` old hanging `hang_km` weighs beyond the
+/// mantle it displaces, kg a m of trench, over a mantle `excess_k` hotter
+/// than today's: its cold, ρα ΔT 2√(κt/π) a m² (the half-space, as
+/// thick as the plate model lets it grow: [`plate_m`] × 0.486; ρ = 3,300,
+/// α = 3 × 10⁻⁵), and its crust, buoyant above [`ECLOGITE_KM`] and
+/// heavy below, as thick as the mantle melted it.
+pub(crate) fn slab_kg_m(age_my: i64, hang_km: i64, excess_k: i64) -> i64 {
+    let dt = MANTLE_K + excess_k;
+    let cold = 4_815 * dt / 1000 * plate_m(age_my) / 100 * hang_km;
+    let crust_m = (CRUST_M + CRUST_M_PER_K * excess_k).max(0);
+    let crust = crust_m
+        * (ECLOGITE_KG * (hang_km - ECLOGITE_KM).max(0) - BASALT_KG * hang_km.min(ECLOGITE_KM));
+    (cold + crust) * 1000
 }
+
+/// What a slab pulls with, ‰ of a whole slab of floor
+/// [`Settings::slab_age_my`] old over today's mantle; nothing if its
+/// crust holds it up.
+pub(crate) fn slab_net(s: &Settings, age_my: i64, hang_km: i64, excess_k: i64) -> i64 {
+    let whole = slab_kg_m(s.slab_age_my, SLAB_FULL_KM, 0);
+    let me = i128::from(slab_kg_m(age_my, hang_km.min(SLAB_FULL_KM), excess_k));
+    (me * 1000 / i128::from(whole.max(1))).max(0) as i64
+}
+
+/// The ridge's push on floor `age_my` old over a mantle `excess_k`
+/// hotter than today's, kg a m (the force over g): ρα ΔT κt (1 +
+/// 2ρα ΔT / (π (ρ − `ρ_w`))) (Turcotte and Schubert 2014, 6.405), no more
+/// past the age at which the plate stops thickening.
+pub(crate) fn ridge_kg_m(age_my: i64, excess_k: i64) -> i64 {
+    let dt = MANTLE_K + excess_k;
+    let t = age_my.clamp(0, FLAT_MY);
+    // ρα κ · 1 My = 3,300 × 3 × 10⁻⁵ × 3.156 × 10⁷ m²; 2ρα / (π 2,300).
+    3_124 * dt * t * (1_000_000 + 27 * dt) / 1_000_000
+}
+
+/// The age, My, at which the plate model's lithosphere stops
+/// thickening ([`plate_m`] reaches 125 km).
+pub(crate) const FLAT_MY: i64 = 92;
 
 /// What a compressive front's floor holds, per km, in the forces' units,
 /// ‰ of a whole slab's pull for floor of [`Settings::slab_age_my`] on
@@ -67,8 +103,8 @@ pub(crate) fn holds(s: &Settings, age_my: i64, heat: i32) -> i64 {
 
 /// The weight of a floor's edge that has nothing hanging yet: a slab as
 /// long as the plate is thick (variant C of the collapse).
-pub(crate) fn edge_weight(s: &Settings, age_my: i64) -> i64 {
-    slab_full(s) / 1000 * slab_weight(s, age_my) * plate_m(age_my) / (SLAB_FULL_KM * 1000)
+pub(crate) fn edge_weight(s: &Settings, age_my: i64, excess_k: i64) -> i64 {
+    slab_full(s) / 1000 * slab_net(s, age_my, plate_m(age_my) / 1000, excess_k)
 }
 
 /// A front's stiffness: it closes at 1 mm a year when it bears what it
@@ -136,7 +172,9 @@ pub(crate) fn solve(w: &mut Rigid) {
     let mut drag = vec![[[0_i128; 3]; 3]; MAXP];
     let mut tq = vec![[0_i128; 3]; MAXP];
     let mut parts: Vec<(u8, V3, [i128; 3])> = Vec::new();
-    let (viscosity, buoyed, strength) = (w.viscosity(), w.buoyed(), w.strength());
+    let (viscosity, strength, x_k) = (w.viscosity(), w.strength(), w.excess_k());
+    let full = slab_full(s);
+    let whole = slab_kg_m(s.slab_age_my, SLAB_FULL_KM, 0);
     for c in 0..CELLS {
         let p = w.plate[c];
         if p == NONE {
@@ -152,6 +190,36 @@ pub(crate) fn solve(w: &mut Rigid) {
                 let d = if i == j { one * one } else { 0 };
                 drag[p as usize][i][j] +=
                     a * (d - i128::from(x[i]) * i128::from(x[j])) / (one * one);
+            }
+        }
+        // Ridge push, a body force: each column of floor is pushed toward
+        // older floor by the slope of what the lithosphere's thickening
+        // weighs (the integral of it is the ridge's push at the plate's
+        // age), within its plate.
+        if w.class[c] == OCEAN && !w.empty[c] {
+            let mine = ridge_kg_m(w.age[c], x_k);
+            let mut g = [0_i64; 3];
+            let mut k = 0_i64;
+            for &(n, km) in &sphere.links[c] {
+                let n = n as usize;
+                if w.plate[n] != p || w.class[n] != OCEAN || w.empty[n] {
+                    continue;
+                }
+                let df = ridge_kg_m(w.age[n], x_k) - mine;
+                let dir = normalize(tangent(x, sub(sphere.centre[n], x)));
+                g = add(g, scale(dir, df * 1000 / i64::from(km).max(1)));
+                k += 1;
+            }
+            if k > 0 {
+                // The gradient, kg/m a km: 2 / k of the sum over the links.
+                let slope = norm(g) * 2 / k / 1000;
+                let mag = (i128::from(full) * i128::from(slope) * i128::from(sphere.area_km2[c])
+                    / i128::from(whole)) as i64;
+                let t = torque(x, scale(normalize(g), mag));
+                for i in 0..3 {
+                    tq[p as usize][i] += t[i];
+                }
+                parts.push((p, x, t));
             }
         }
         // The mantle's heat carries the continents down its slope.
@@ -176,10 +244,9 @@ pub(crate) fn solve(w: &mut Rigid) {
         }
     }
     // The lines' forces.
-    let full = slab_full(s);
     let suction = s.slab_suction * 1000 * CELL_KM2 / CELL_KM;
-    let push = s.ridge_push * 1000 * CELL_KM2 / CELL_KM;
     let mut couples: Vec<Couple> = Vec::new();
+    let mut slabs: Vec<(u8, V3, i128)> = Vec::new();
     for (k, l) in w.net.lines.iter().enumerate() {
         for i in 0..l.v.len() - 1 {
             let (a, b) = (l.v[i].p, l.v[i + 1].p);
@@ -196,19 +263,29 @@ pub(crate) fn solve(w: &mut Rigid) {
             match l.kind {
                 LineKind::Trench | LineKind::Collision => {
                     let v = &l.v[i];
-                    let hang = i64::from(v.slab_km).min(SLAB_FULL_KM);
-                    let pull = full * slab_weight(s, i64::from(v.slab_age)) / 1000 * hang
-                        / SLAB_FULL_KM
-                        * buoyed
-                        / 1000;
+                    let net = slab_net(s, i64::from(v.slab_age), i64::from(v.slab_km), x_k);
+                    let pull = full / 1000 * net;
                     // Toward the plate that rides, on the plate that sinks;
                     // toward the trench, on the plate that rides.
                     let into_rider = if l.sinks_left { scale(n, -ONE) } else { n };
                     add_force(l.sinking(), scale(into_rider, pull));
-                    let draw = suction * slab_weight(s, i64::from(v.slab_age)) / 1000 * hang
-                        / SLAB_FULL_KM
-                        * buoyed
-                        / 1000;
+                    let draw = suction / 1000 * net;
+                    // The slab sinks through the mantle against its drag
+                    // (Stokes: as the viscosity, the slab's length and its
+                    // speed; a whole slab sinks free at
+                    // [`motion::SLAB_DRAIN_UM`] under today's mantle), and
+                    // the wedge's flow draws the rider at most as fast:
+                    // each holds its plate's motion across the trench.
+                    let hang = i64::from(v.slab_km).min(SLAB_FULL_KM);
+                    let k_slab = i128::from(full) * i128::from(viscosity) / 1000 * i128::from(hang)
+                        / i128::from(SLAB_FULL_KM)
+                        * i128::from(km)
+                        / i128::from(motion::SLAB_DRAIN_UM);
+                    let k_wedge =
+                        k_slab * i128::from(s.slab_suction) / i128::from(s.slab_pull.max(1));
+                    let m = cross(x, n);
+                    slabs.push((l.sinking(), m, k_slab));
+                    slabs.push((l.riding(), m, k_wedge));
                     add_force(l.riding(), scale(into_rider, -draw));
                     if l.kind == LineKind::Collision {
                         couples.push(Couple {
@@ -223,13 +300,10 @@ pub(crate) fn solve(w: &mut Rigid) {
                         });
                     }
                 }
-                LineKind::Ridge => {
-                    add_force(l.left, scale(n, push));
-                    add_force(l.right, scale(n, -push));
-                }
+                LineKind::Ridge => {}
                 LineKind::Front => {
                     let (hold, extra) = front_hold(w, l, x, n);
-                    let (hold, extra) = (hold * strength / 1000, extra * buoyed / 1000);
+                    let (hold, extra) = (hold * strength / 1000, extra);
                     couples.push(Couple {
                         left: l.left,
                         right: l.right,
@@ -245,20 +319,26 @@ pub(crate) fn solve(w: &mut Rigid) {
         }
     }
     w.parts = parts;
+    let one = i128::from(ONE);
+    for (p, m, k) in slabs {
+        let mm = m.map(i128::from);
+        for i in 0..3 {
+            for j in 0..3 {
+                drag[p as usize][i][j] += k * mm[i] * mm[j] / (one * one);
+            }
+        }
+    }
     // The joint solve, round after round: each plate against its drag and
     // its couples, the others' turns as they last were.
     let alive: Vec<usize> = (0..MAXP)
         .filter(|&p| w.plates[p].alive && w.plates[p].km2 > 0)
         .collect();
     let mut omega: Vec<V3> = (0..MAXP).map(|p| w.plates[p].omega).collect();
-    let v0 = s.mantle_drag_mm * 1000;
     let stiff = |c: &Couple| i128::from(c.holds) * i128::from(c.km) / i128::from(STIFF_UM);
     for _ in 0..ROUNDS {
         for &p in &alive {
-            // Drag that grows with speed (doubled at `mantle_drag_mm`).
-            let speed = i128::from(norm(omega[p]));
-            let mut m: [[i128; 3]; 3] =
-                drag[p].map(|r| r.map(|v| v * (i128::from(v0) + speed) / i128::from(v0)));
+            // The mantle's drag, Newtonian: as the speed.
+            let mut m = drag[p];
             let mut r = tq[p];
             for c in &couples {
                 let (me, other, sign) = if c.right as usize == p {
@@ -331,16 +411,17 @@ fn front_hold(w: &Rigid, l: &Line, x: V3, n: V3) -> (i64, i64) {
     let (lc, la) = w.crust_at(l.left, step(x, n, 40));
     let (rc, ra) = w.crust_at(l.right, step(x, scale(n, -ONE), 40));
     let heat = w.heat[w.sphere.cell_of(x)];
+    let x_k = w.excess_k();
     match (lc == OCEAN, rc == OCEAN) {
         // Two continents: nothing can sink; it piles.
         (false, false) => (3 * slab_full(s), 0),
-        (true, false) => (holds(s, la, heat), edge_weight(s, la)),
-        (false, true) => (holds(s, ra, heat), edge_weight(s, ra)),
+        (true, false) => (holds(s, la, heat), edge_weight(s, la, x_k)),
+        (false, true) => (holds(s, ra, heat), edge_weight(s, ra, x_k)),
         (true, true) => {
             let (old, young) = if la >= ra { (la, ra) } else { (ra, la) };
             (
                 holds(s, old, heat),
-                (edge_weight(s, old) - edge_weight(s, young)).max(0),
+                (edge_weight(s, old, x_k) - edge_weight(s, young, x_k)).max(0),
             )
         }
     }

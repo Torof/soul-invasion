@@ -201,10 +201,13 @@ pub(crate) fn write(w: &mut Rigid) {
                     normal: if l.sinks_left { nl } else { scale(nl, -ONE) },
                     km: SEG_MAX_KM as u16,
                     slab_km: l.v[i].slab_km.clamp(0, i32::from(u16::MAX)) as u16,
-                    pull: (forces::slab_weight(s, i64::from(l.v[i].slab_age))
-                        * i64::from(l.v[i].slab_km).min(SLAB_FULL_KM)
-                        / SLAB_FULL_KM)
-                        .clamp(0, i64::from(u16::MAX)) as u16,
+                    pull: (forces::slab_net(
+                        s,
+                        i64::from(l.v[i].slab_age),
+                        i64::from(l.v[i].slab_km),
+                        w.excess_k(),
+                    ))
+                    .clamp(0, i64::from(u16::MAX)) as u16,
                 }),
                 LineKind::Ridge => ridges.push(RidgePoint {
                     ridge: l.name,

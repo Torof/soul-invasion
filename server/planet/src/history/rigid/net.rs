@@ -51,8 +51,9 @@ pub(crate) struct Vx {
     /// Light crust gone down here, km² per km of line: past
     /// [`CRUST_FLOATS_KM2`] the slab breaks off.
     pub(crate) crust_in: i32,
-    /// Front: the steps running its floor was pushed harder than it holds.
-    pub(crate) pressed: u8,
+    /// Front: how long its floor has been pushed harder than it holds,
+    /// ticks.
+    pub(crate) pressed: u32,
     /// Front: the push across it at the last step, ‰ of what it holds.
     pub(crate) load: i32,
 }
@@ -107,9 +108,9 @@ pub(crate) struct Line {
     pub(crate) squared: bool,
     /// The pole of the parting it was last laid square to.
     pub(crate) pole: V3,
-    /// Steps running it has been dying (a ridge closing, a trench
+    /// How long it has been dying, ticks (a ridge closing, a trench
     /// parting).
-    pub(crate) dying: u8,
+    pub(crate) dying: u32,
 }
 
 impl Line {

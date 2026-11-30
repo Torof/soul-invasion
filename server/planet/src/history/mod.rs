@@ -206,6 +206,10 @@ use crate::{
     quantile, random_unit, scale, sin, step, sub, warp,
 };
 
+/// The rigid model's lines at its last tick: read by a probe's runner to
+/// stop a run that goes wrong (it changes nothing in the model).
+pub static RIGID_LINES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 mod bounds;
 mod collisions;
 mod crust;

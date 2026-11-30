@@ -123,17 +123,20 @@ pub(crate) fn left_normal(a: V3, b: V3) -> V3 {
 }
 
 /// The turn a plate turning by `omega` (µm a year, a vector along its
-/// pole) makes in `d` tenths of a million years.
+/// pole) makes in `d` ticks ([`TICKS_MY`] a million years).
 pub(crate) fn stage(omega: V3, d: i64) -> M3 {
     let speed = norm(omega);
     if speed == 0 {
         return IDENTITY;
     }
-    rotation(normalize(omega), speed * d * ONE / (10_000 * RADIUS_KM))
+    rotation(
+        normalize(omega),
+        speed * d * ONE / (1000 * TICKS_MY * RADIUS_KM),
+    )
 }
 
 /// A point moved by a velocity `v` (µm a year, tangent at `x`) for
-/// `d` tenths of a million years, along its great circle.
+/// `d` ticks, along its great circle.
 pub(crate) fn moved(x: V3, v: V3, d: i64) -> V3 {
     let speed = norm(v);
     if speed == 0 {
@@ -141,7 +144,7 @@ pub(crate) fn moved(x: V3, v: V3, d: i64) -> V3 {
     }
     let axis = normalize(cross(x, v));
     normalize(apply(
-        &rotation(axis, speed * d * ONE / (10_000 * RADIUS_KM)),
+        &rotation(axis, speed * d * ONE / (1000 * TICKS_MY * RADIUS_KM)),
         x,
     ))
 }
@@ -230,11 +233,11 @@ mod tests {
         // 100 mm a year for 5 My: 500 km along the equator.
         let omega = [0, 0, 100_000];
         let x = from_lat_lon(0, 0);
-        let y = apply(&stage(omega, 50), x);
+        let y = apply(&stage(omega, 5 * TICKS_MY), x);
         let km = arc_km(x, y);
         assert!((495..=505).contains(&km), "{km}");
         let v = velocity(omega, x);
-        let z = moved(x, v, 50);
+        let z = moved(x, v, 5 * TICKS_MY);
         assert!(km_between(y, z) < 2);
     }
 

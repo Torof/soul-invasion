@@ -128,6 +128,26 @@ fn main() {
             px: arg("--px").map_or(3.0, |s| s.parse().expect("a number")),
         },
     };
+    // The probe's guard (not the model's): a run whose lines pass 5,000
+    // or whose memory passes 4 GB is stopped and said.
+    std::thread::spawn(|| {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let lines = planet::history::RIGID_LINES.load(std::sync::atomic::Ordering::Relaxed);
+            let rss_kb: u64 = std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|s| {
+                    s.lines()
+                        .find(|l| l.starts_with("VmRSS:"))
+                        .and_then(|l| l.split_whitespace().nth(1)?.parse().ok())
+                })
+                .unwrap_or(0);
+            if lines > 5_000 || rss_kb > 4_000_000 {
+                eprintln!("GUARD: stopped, {lines} lines, {} MB", rss_kb / 1000);
+                std::process::exit(3);
+            }
+        }
+    });
     let sphere = Sphere::new();
     let start = std::time::Instant::now();
     let world = planet::Planet::with(seed, &settings);

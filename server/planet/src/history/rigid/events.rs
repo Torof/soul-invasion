@@ -66,7 +66,7 @@ pub(crate) fn before_motion(w: &mut Rigid) {
         }
         for v in &mut l.v {
             v.pressed = if v.load > 1000 {
-                v.pressed.saturating_add(1)
+                v.pressed.saturating_add(w.tick_my as u32)
             } else {
                 0
             };
@@ -81,7 +81,7 @@ pub(crate) fn before_motion(w: &mut Rigid) {
         // trench is born whole, between the front's two ends.
         let l = &w.net.lines[k];
         let failing: i64 = (0..l.v.len() - 1)
-            .filter(|&i| i64::from(l.v[i].pressed) * w.tick_my >= HOLDS_MY * 10)
+            .filter(|&i| i64::from(l.v[i].pressed) >= HOLDS_MY * TICKS_MY)
             .map(|i| arc_km(l.v[i].p, l.v[i + 1].p))
             .sum();
         if failing >= FAILS_KM.min(l.km() / 2) {
@@ -91,6 +91,7 @@ pub(crate) fn before_motion(w: &mut Rigid) {
     // Trenches die where their plates part, or where the floor that comes
     // to them is too young to sink; ridges where their plates close
     // across them; fronts that open become ridges.
+    let x_k = w.excess_k();
     for k in 0..w.net.lines.len() {
         let l = &w.net.lines[k];
         let n = l.v.len();
@@ -99,15 +100,12 @@ pub(crate) fn before_motion(w: &mut Rigid) {
             // A trench lives while its slab pulls: it dies when its slab
             // has sunk away, broken off, or grown too young to sink.
             LineKind::Trench => {
-                let pull: i64 =
-                    l.v.iter()
-                        .map(|v| {
-                            forces::slab_weight(s, i64::from(v.slab_age))
-                                * i64::from(v.slab_km).min(SLAB_FULL_KM)
-                                / SLAB_FULL_KM
-                        })
-                        .sum::<i64>()
-                        / n as i64;
+                let pull: i64 = l
+                    .v
+                    .iter()
+                    .map(|v| forces::slab_net(s, i64::from(v.slab_age), i64::from(v.slab_km), x_k))
+                    .sum::<i64>()
+                    / n as i64;
                 pull < TRENCH_DIES
             }
             LineKind::Ridge => mean > PARTS_UM,
@@ -115,8 +113,19 @@ pub(crate) fn before_motion(w: &mut Rigid) {
             LineKind::Collision => false,
         };
         let l = &mut w.net.lines[k];
-        l.dying = if dying { l.dying.saturating_add(1) } else { 0 };
-        if i64::from(l.dying) * w.tick_my >= HOLDS_MY * 10 {
+        l.dying = if dying {
+            l.dying.saturating_add(w.tick_my as u32)
+        } else {
+            0
+        };
+        // A ridge is one while its plates part, a front while they do not:
+        // the motion decides at once. A trench lives on its slab.
+        let holds = if l.kind == LineKind::Trench {
+            HOLDS_MY * TICKS_MY
+        } else {
+            1
+        };
+        if i64::from(l.dying) >= holds {
             l.dying = 0;
             match l.kind {
                 LineKind::Trench => {
@@ -195,7 +204,9 @@ fn born_of_front(w: &mut Rigid, k: usize) {
         (true, true) => la >= ra,
     };
     let age = if sinks_left { la } else { ra };
-    if age < SLAB_YOUNG_MY {
+    // Floor sinks where its edge, bent as deep as the plate is thick,
+    // weighs more than its crust floats.
+    if forces::slab_kg_m(age, forces::plate_m(age) / 1000, w.excess_k()) <= 0 {
         return;
     }
     let pts: Vec<V3> = l.v.iter().map(|v| v.p).collect();
