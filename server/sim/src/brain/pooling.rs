@@ -459,14 +459,15 @@ pub(super) fn at_camp(rules: &Content, here: Pos, mind: &Mind) -> bool {
 /// of the hearth; for a young one past `fed_until_years`, the younger fed
 /// by the hearth; for those, nobody.
 ///
-/// With `pooling.young_seen` (step 5 of the audit of wakes), the stomach
-/// of the young it sees at its camp only; for the others, a day of their
-/// need less what was seen eaten at the camp since dawn.
+/// With `pooling.young_seen` (step 5 of the audit of wakes; amended 29
+/// November 2026: no stomach read, even of the young at its camp), for
+/// each a day of its need less what was seen eaten at the camp since
+/// dawn; without, their stomachs (the control).
 fn young_ahead(
     world: &World,
     rules: &Content,
     reserves: &Reserves,
-    (camp, body, mind): (Pos, &Body, &Mind),
+    (camp, body): (Pos, &Body),
 ) -> u64 {
     let age = world.age_milli(body);
     if rules.needs.pooling.fed(age) {
@@ -481,11 +482,15 @@ fn young_ahead(
             .filter_map(|&(y, _)| world.body(y))
             .filter(|y| y.condition().vitality.points() > 0)
             .map(|y| {
-                if !seen || at_camp(rules, y.pos(), mind) {
-                    y.condition().room_j(&rules.needs) / 1000
-                } else {
+                // Seen, a young one's stomach is not read, at the camp or
+                // away (D58: "on voit les jeunes, pas leur estomac";
+                // amended 29 November 2026, before read exactly at the
+                // camp): a day's need less what it was seen to eat.
+                if seen {
                     let ate = reserves.young_ate.get(&y.id()).copied().unwrap_or(0);
                     need_kj_per_day(rules, y).saturating_sub(ate)
+                } else {
+                    y.condition().room_j(&rules.needs) / 1000
                 }
             })
             .sum()
@@ -729,7 +734,7 @@ pub(super) fn eat_at_hearth(
         return None;
     }
     // The young first, unless its hunger gives way.
-    let despite = if holds <= young_ahead(world, rules, reserves, (camp, body, mind)) {
+    let despite = if holds <= young_ahead(world, rules, reserves, (camp, body)) {
         Some(gives_way(world, rules, body, mind, seed)?)
     } else {
         None
@@ -1900,7 +1905,7 @@ mod tests {
     }
 
     #[test]
-    fn what_the_reserve_keeps_for_the_young_reads_the_stomach_of_those_seen() {
+    fn what_the_reserve_keeps_for_the_young_reads_no_stomach_of_those_seen() {
         let at = Pos::new(5, 5);
         for seen in [false, true] {
             let mut rules = pooled();
@@ -1915,16 +1920,15 @@ mod tests {
             let room = |id| world.body(id).unwrap().condition().room_j(&rules.needs) / 1000;
             let need = need_kj_per_day(&rules, world.body(ids[2]).unwrap());
             let grown = world.body(ids[0]).unwrap();
-            let ahead = young_ahead(
-                &world,
-                &rules,
-                &brains.reserves,
-                (camp, grown, &brains.minds[&ids[0]]),
-            );
-            // The one away: its stomach read from afar before; a day of its
-            // need, nothing seen eaten, now.
-            let far = if seen { need } else { room(ids[2]) };
-            assert_eq!(ahead, room(ids[1]) + far, "young_seen {seen}");
+            let ahead = young_ahead(&world, &rules, &brains.reserves, (camp, grown));
+            // Seen, no stomach is read, at the camp or away (amended 29
+            // November 2026): a day of its need each, nothing seen eaten.
+            let expected = if seen {
+                need_kj_per_day(&rules, world.body(ids[1]).unwrap()) + need
+            } else {
+                room(ids[1]) + room(ids[2])
+            };
+            assert_eq!(ahead, expected, "young_seen {seen}");
         }
     }
 

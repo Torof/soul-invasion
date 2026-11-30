@@ -3157,7 +3157,7 @@ pub fn run_watched(
                     };
                     chronicle.push(entry.clone());
                     if settings.brain {
-                        brains.adopt_at(&world, content, *body, camps[usize::from(tribe)]);
+                        brains.adopt_born(&world, content, *body, *mother);
                     }
                     let child = people.entry(*body).or_default();
                     child.tribe = tribe;
