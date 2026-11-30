@@ -73,7 +73,7 @@ use crate::hands::{Gesture, Part};
 use crate::map::{ChunkPos, FinePos, Pos};
 use crate::memory::{Record, Store};
 use crate::trees::TreeKey;
-use crate::{BodyId, GATHER_REACH_MM, Intention, ItemId, World};
+use crate::{BodyId, Event, GATHER_REACH_MM, Intention, ItemId, World};
 
 use super::{AROUND, Decision, Doing, Mind, News, Way, Why, today, walkable};
 
@@ -279,6 +279,22 @@ impl HandTarget {
     }
 }
 
+/// A thing too heavy for its arms when it tried to take it up (D57,
+/// amended 30 November 2026): what it weighed, and what its arms could
+/// take of such a thing then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Heavy {
+    /// The thing.
+    item: ItemId,
+    /// Its weight then, in grams: the thing seen, an evident state.
+    mass_g: u32,
+    /// What its arms could take of it then, in grams: food in its arms,
+    /// anything else its whole strength.
+    strength_g: u32,
+    /// Whether it is food.
+    food: bool,
+}
+
 /// A thing a body laid at its feet to free its hands (D57, amended 28
 /// November 2026).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -423,6 +439,12 @@ pub struct Handwork {
     /// `amiss_kept`: the deed is not done again on that thing while
     /// remembered; elsewhere it may be.
     pub(super) amiss: Vec<(Deed, Barred)>,
+    /// The things it failed to take up for their weight (D57, amended 30
+    /// November 2026: "too heavy for me" is a failure its hands remember,
+    /// as any other), the oldest first, at most the content's
+    /// `amiss_kept`: not tried again while they weigh what they weighed
+    /// and its arms can take no more than they could.
+    pub(super) heavy: Vec<Heavy>,
     /// The things it laid at its feet to free its hands and has not taken
     /// up again (D57, amended 28 November 2026), the oldest first, at
     /// most the content's `laid_kept`: its own memory of where it put
@@ -537,6 +559,24 @@ impl Handwork {
         if self.amiss.len() > most {
             let over = self.amiss.len() - most;
             self.amiss.drain(..over);
+        }
+    }
+
+    /// Whether it remembers `item`, weighing `mass_g` now, as too heavy
+    /// for it: a thing grown lighter is tried again.
+    pub(super) fn too_heavy(&self, item: ItemId, mass_g: u32) -> bool {
+        self.heavy
+            .iter()
+            .any(|h| h.item == item && mass_g >= h.mass_g)
+    }
+
+    /// Its arms can take `arms_g` of food and `strength_g` of anything
+    /// now (D57, amended 30 November 2026): the things it failed to lift
+    /// with less are forgotten as too heavy, to be tried again.
+    pub(super) fn feel_strength(&mut self, arms_g: u32, strength_g: u32) {
+        if !self.heavy.is_empty() {
+            self.heavy
+                .retain(|h| (if h.food { arms_g } else { strength_g }) <= h.strength_g);
         }
     }
 
@@ -1052,10 +1092,87 @@ fn things_near<'w>(
     let mut out: Vec<(ItemId, Pos, &str)> = world
         .things_near(here, near, |m| Some(m) != wet)
         .into_iter()
-        .filter(|&(id, _, _)| !mind.handwork.barred(Barred::Item(id)))
+        .filter(|&(id, _, _)| !mind.handwork.barred(Barred::Item(id)) && !heavy(world, mind, id))
         .collect();
     out.sort_by_key(|&(id, p, _)| (super::far(p, here), id));
     out
+}
+
+/// Whether `mind` remembers the thing `id` as too heavy for it, as it
+/// weighs now (D57, amended 30 November 2026).
+fn heavy(world: &World, mind: &Mind, id: ItemId) -> bool {
+    !mind.handwork.heavy.is_empty()
+        && mind
+            .handwork
+            .too_heavy(id, world.item(id).map_or(0, crate::Item::mass_g))
+}
+
+/// Its taking up or gesture told by `event` was refused (D57): its last
+/// thing set to work on left alone today; and a thing it could not take
+/// up for its weight, lying on the ground heavier than all its arms can
+/// take of it (food in its arms, anything with its whole strength), is
+/// remembered as too heavy for it (amended 30 November 2026). A thing it
+/// could have taken with freer arms is only left alone today.
+pub(super) fn refused(
+    world: &World,
+    rules: &Content,
+    (id, event): (BodyId, &Event),
+    mind: &mut Mind,
+) {
+    if let Event::ActRefused {
+        item,
+        reason: crate::Refusal::TooHeavy,
+        ..
+    } = event
+        && let Some(body) = world.body(id)
+    {
+        felt_too_heavy(world, rules, body, *item, mind);
+    }
+    mind.handwork.refused(today(world));
+}
+
+fn felt_too_heavy(
+    world: &World,
+    rules: &Content,
+    body: &crate::Body,
+    item: ItemId,
+    mind: &mut Mind,
+) {
+    let Some(thing) = world.item(item) else {
+        return;
+    };
+    if !matches!(thing.place(), crate::Place::Ground { .. }) {
+        return;
+    }
+    let food = rules
+        .material(thing.material())
+        .is_some_and(|m| m.food.is_some());
+    let strength_g = if food {
+        body.arms_g(&rules.movement)
+    } else {
+        body.capacity_g(&rules.movement)
+    };
+    let mass_g = thing.mass_g();
+    if mass_g <= strength_g {
+        return;
+    }
+    let hands = &mut mind.handwork;
+    match hands.heavy.iter_mut().find(|h| h.item == item) {
+        Some(h) => (h.mass_g, h.strength_g) = (mass_g, h.strength_g.max(strength_g)),
+        None => hands.heavy.push(Heavy {
+            item,
+            mass_g,
+            strength_g,
+            food,
+        }),
+    }
+    let most = usize::try_from(rules.needs.hands.amiss_kept)
+        .unwrap_or(usize::MAX)
+        .max(1);
+    if hands.heavy.len() > most {
+        let over = hands.heavy.len() - most;
+        hands.heavy.drain(..over);
+    }
 }
 
 /// Of the things lying within `near` tiles of `here` that it could reach
@@ -1077,7 +1194,7 @@ fn nearest_kinds(
         .collect();
     let mut best: Vec<(u16, (i64, ItemId), Pos)> = Vec::new();
     for (id, p, _) in world.things_near(here, near, |m| names.contains(&m)) {
-        if mind.handwork.barred(Barred::Item(id)) {
+        if mind.handwork.barred(Barred::Item(id)) || heavy(world, mind, id) {
             continue;
         }
         let Some(kind) = world.item(id).and_then(|t| kind_of(rules, t)) else {
@@ -3597,6 +3714,70 @@ mod tests {
         world.queue(Intention::PickUp { body: id, item });
         world.advance(1, rules, &mut events);
         item
+    }
+
+    #[test]
+    fn a_thing_too_heavy_to_lift_is_remembered_until_it_is_lighter_or_the_arms_stronger() {
+        // 29 November 2026: 5,552 tries to lift 52 corpses, 395 on one; a
+        // mother tried her dead daughter's body. A refusal for weight was
+        // left alone a day, then drawn again as any thing lying there.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let here = world.body(id).unwrap().pos();
+        let body = world.body(id).unwrap();
+        let (arms, strength) = (
+            body.arms_g(&rules.movement),
+            body.capacity_g(&rules.movement),
+        );
+        let log = world.spawn_item("log", strength + 1000, here);
+        let mut events = Vec::new();
+        world.queue(Intention::PickUp {
+            body: id,
+            item: log,
+        });
+        world.advance(1, &rules, &mut events);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::ActRefused {
+                reason: crate::Refusal::TooHeavy,
+                ..
+            }
+        )));
+        brains.notice(&events, &world, &rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        assert!(heavy(&world, mind, log), "too heavy for it, remembered");
+        // Days later, the day's bar gone: not a thing it sees to take up.
+        mind.handwork.barred = (u64::MAX, Vec::new());
+        let seen = things_near(&world, (here, 4), mind, None);
+        assert!(!seen.iter().any(|&(i, ..)| i == log));
+        // Lighter, it is tried again; as heavy, not.
+        assert!(!mind.handwork.too_heavy(log, strength + 999));
+        assert!(mind.handwork.too_heavy(log, strength + 1000));
+        // Its arms no stronger: still remembered; stronger: tried again.
+        mind.handwork.feel_strength(arms, strength);
+        assert!(heavy(&world, mind, log));
+        mind.handwork.feel_strength(arms, strength + 1);
+        assert!(!heavy(&world, mind, log));
+        // A thing refused only because its arms were loaded is left alone
+        // the day, never remembered as too heavy.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let here = world.body(id).unwrap().pos();
+        let load = world.spawn_item("log", strength - 500, here);
+        let stone = world.spawn_item("log", 1000, here);
+        let mut events = Vec::new();
+        for item in [load, stone] {
+            world.queue(Intention::PickUp { body: id, item });
+            world.advance(1, &rules, &mut events);
+        }
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::ActRefused {
+                item,
+                reason: crate::Refusal::TooHeavy,
+                ..
+            } if *item == stone
+        )));
+        brains.notice(&events, &world, &rules);
+        assert_eq!(brains.minds[&id].handwork.heavy, []);
     }
 
     #[test]
