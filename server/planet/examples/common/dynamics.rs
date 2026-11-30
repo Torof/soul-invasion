@@ -1178,7 +1178,8 @@ fn write_frames(world: &Planet, dir: &str) {
             })
             .collect();
         hinges.push(Value::Array(here));
-        // The ridges' crests (version 24): segments and steps.
+        // The ridges' crests (version 24): segments and steps (version
+        // 26: last, the point 80 km along the normal, toward `b`).
         let here: Vec<Value> = h.ridges_at[t]
             .iter()
             .map(|r| {
@@ -1191,6 +1192,8 @@ fn write_frames(world: &Planet, dir: &str) {
                     r.a,
                     r.b,
                     format!("{:?}", r.birth),
+                    latitude(step(r.at, r.normal, 80)),
+                    longitude(step(r.at, r.normal, 80)),
                 ])
             })
             .collect();

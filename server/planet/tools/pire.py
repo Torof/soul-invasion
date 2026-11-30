@@ -8,7 +8,9 @@ the page draws are chained end to end, by kind: a trench (red), a ridge
 with its transform faults (green and yellow). Along each chain, every
 window KM long is weighed by its path over its chord; the worst windows
 (no two within KM of each other) are printed with their place, to frame
-close-ups with `tools/gros_plan.py`. As JSON on the standard output:
+close-ups with `tools/gros_plan.py` (`--typique`: from the median
+window on, a typical place; `--stats`: the median and the share of
+windows over 1.3 and over 2, by kind). As JSON on the standard output:
 {"fosse": [[ratio, lat, lon], ...], "dorsale": [...]}.
 
 The drawn picture is what is judged here, not the model's lines.
@@ -66,6 +68,8 @@ def main():
     parser.add_argument("seed")
     parser.add_argument("--km", type=float, default=1000)
     parser.add_argument("--top", type=int, default=3)
+    parser.add_argument("--typique", action="store_true", help="the window at the median instead of the worst (a typical place)")
+    parser.add_argument("--stats", action="store_true", help="the windows' median and share over 1.3 and over 2, by kind")
     args = parser.parse_args()
     folder = args.dir / "atlas" / args.seed
     index = json.loads(re.search(r"=(\{.*\});?\s*$", (folder / "index.js").read_text(), re.S).group(1))
@@ -105,6 +109,18 @@ def main():
                 mid = line[(i + j) // 2]
                 found.append((ratio, mid))
         found.sort(reverse=True)
+        if args.stats:
+            rs = [r for r, _ in found]
+            n = max(len(rs), 1)
+            result[name] = {
+                "fenetres": len(rs),
+                "mediane": round(rs[len(rs) // 2], 3) if rs else None,
+                "part au-dela de 1,3": round(sum(r > 1.3 for r in rs) / n, 3),
+                "part au-dela de 2": round(sum(r > 2 for r in rs) / n, 3),
+            }
+            continue
+        if args.typique and found:
+            found = found[len(found) // 2:] + found[:len(found) // 2]
         kept = []
         for ratio, mid in found:
             if all(km(xyz(mid), xyz(m)) > args.km for _, m in kept):

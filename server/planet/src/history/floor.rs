@@ -62,7 +62,9 @@ pub(super) fn holes_and_gaps(world: &mut World) {
                     .chain(std::iter::once(q))
                     .flat_map(|m| [plate[m], old_plate[m]])
                     .collect();
-                ridges.owner(sphere, &seats, q, &around).map_or(NONE, |o| o.0)
+                ridges
+                    .owner(sphere, &seats, q, &around)
+                    .map_or(NONE, |o| o.0)
             })
             .collect::<Vec<u8>>()
     };
@@ -81,7 +83,11 @@ pub(super) fn holes_and_gaps(world: &mut World) {
                 .filter(|&m| !pending[m])
                 .map(|m| plate[m]);
             let first = around.next().unwrap_or(NONE);
-            if around.all(|p| p == first) { first } else { NONE }
+            if around.all(|p| p == first) {
+                first
+            } else {
+                NONE
+            }
         })
         .collect();
     let mut used = vec![false; n];

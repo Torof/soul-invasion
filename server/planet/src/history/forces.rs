@@ -1117,6 +1117,7 @@ pub(super) fn look(
             now_my,
             full_my,
             step_my,
+            crests: &ridges.crests,
         },
         grow,
     );

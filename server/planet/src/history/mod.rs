@@ -157,7 +157,18 @@
 //!    two plates the grid's sampling shows beside a trench's line is
 //!    that trench's edge, not a front: it neither resists nor gives way
 //!    (`bounds::trench`). Until then it gave way into a second trench
-//!    parallel to the first, a strip of plate between.
+//!    parallel to the first, a strip of plate between. The same holds
+//!    at a ridge: the edge of its two plates within a crest's reach is
+//!    the ridge's edge, which opens or slides along its transforms, and
+//!    no front; it is a front again once the ridge has died (until then
+//!    a bit of it that closed gave way into a trench laid on the ridge,
+//!    which died at once on floor too young to carry its slab). And the
+//!    floor's holes beside a ridge are floor of the plate on their side
+//!    of its crest, a hole with one plate's floor all around is that
+//!    plate's, and where two plates' floors lie on one another beside a
+//!    crest each shows on its side of it (`floor`, `trenches`): the
+//!    line, not the nearest free bit of any plate, says whose floor lies
+//!    there.
 //! 6. **The break-up only opens.** Plates whose continents touch and have
 //!    not parted move as one while the forces press them together: a
 //!    boundary inside a continent exists only once it opens.
@@ -213,7 +224,6 @@ use crate::{
     quantile, random_unit, scale, sin, step, sub, warp,
 };
 
-mod sonde;
 mod bounds;
 mod collisions;
 mod crust;
@@ -304,7 +314,6 @@ pub(crate) fn advance(world: &mut World, t: usize) {
         }
     }
     forces::look_at(world);
-    sonde::state(world);
     heat::warm_step(world);
     wear::sea_and_weather(world);
     collisions::progress(world);

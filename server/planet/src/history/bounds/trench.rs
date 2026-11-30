@@ -96,6 +96,7 @@
 //! that give way at one step: the longer is born first, and the other,
 //! beside it, is in its domain.
 
+use super::ridge::Crest;
 use super::*;
 
 /// The base of the upper mantle, km: a slab pulls by the length of it
@@ -239,6 +240,9 @@ pub struct TrenchLog {
     /// trench of theirs, km (version 26): the same edge, no front of its
     /// own (its slab takes their closing there).
     pub beside_km: u32,
+    /// Edge between two plates within a crest's reach of a ridge of
+    /// theirs, km (version 26): the ridge's edge, no front of its own.
+    pub ridge_km: u32,
     /// Hinges lost: the floor at the hinge is too young and thin to
     /// carry the slab (a ridge has come to the trench).
     pub young: u32,
@@ -330,6 +334,8 @@ pub(in crate::history) struct View<'a> {
     pub(in crate::history) now_my: u16,
     pub(in crate::history) full_my: i64,
     pub(in crate::history) step_my: i64,
+    /// The ridges' crests as they stand (version 26).
+    pub(in crate::history) crests: &'a [Crest],
 }
 
 /// A side of the grid between two plates where a hinge may be born.
@@ -577,6 +583,26 @@ fn cell_at(sphere: &Sphere, x: V3, way: V3, km: i64) -> usize {
 /// `forces::facing`), and the length of edge it stands for, m. A side
 /// askew to the edge stands for less than its own length: the sum over
 /// the sides of an edge is the edge's length, however the grid cuts it.
+/// Whether a piece of edge between plates `a` and `b` at `at` is a
+/// ridge's (version 26): a crest of a ridge of these two plates stands
+/// within [`RIDGE_EDGE_KM`] of it.
+fn ridge_edge(sphere: &Sphere, w: &View, crest_at: &[Vec<u32>], (a, b): (u8, u8), at: V3) -> bool {
+    let q = sphere.cell_of(at);
+    std::iter::once(q)
+        .chain(sphere.links[q].iter().map(|l| l.0 as usize))
+        .flat_map(|m| crest_at[m].iter())
+        .map(|&k| &w.crests[k as usize])
+        .any(|r| {
+            let (ra, rb) = (alias_of(w.alias, r.a), alias_of(w.alias, r.b));
+            (ra.min(rb), ra.max(rb)) == (a.min(b), a.max(b))
+                && km_between(r.pos, at) <= RIDGE_EDGE_KM
+        })
+}
+
+/// How far from a crest the edge of its two plates is its ridge's, km:
+/// a cell and a half, the reach a crest has on its edge.
+const RIDGE_EDGE_KM: i64 = 3 * CELL_KM / 2;
+
 pub(in crate::history) fn side_line(
     sphere: &Sphere,
     plate: &[u8],
@@ -1253,6 +1279,10 @@ impl Trenches {
         let hold = |c: usize| holds(w.heat[c], &w.rock[c], w.now_my, w.full_my);
         let seats = self.seats(sphere);
         let domain = self.domain(w, 0);
+        let mut crest_at: Vec<Vec<u32>> = vec![Vec::new(); CELLS];
+        for (k, r) in w.crests.iter().enumerate() {
+            crest_at[sphere.cell_of(r.pos)].push(k as u32);
+        }
         let mut fresh: Vec<Side> = Vec::new();
         for c in 0..CELLS {
             let other = w.edge.other[c];
@@ -1280,6 +1310,17 @@ impl Trenches {
                 });
                 let (mine_cont, theirs_cont) = (w.rock[c].class != OCEAN, w.rock[n].class != OCEAN);
                 if held || mine_cont && theirs_cont {
+                    continue;
+                }
+                // The edge of a ridge of these two plates, within a
+                // crest's reach of it (version 26): it opens there, or
+                // slides along its transform faults, and the grid's
+                // outline wanders a cell about its line. Two plates have
+                // one edge, and where a ridge stands on it nothing there
+                // is a front of its own; the ridge dies when its plates
+                // close across it, and its edge is a front from then on.
+                if ridge_edge(sphere, w, &crest_at, (mine, other), at) {
+                    self.log.ridge_km += (m / 1000) as u32;
                     continue;
                 }
                 // The same edge as a trench of these two plates, which
@@ -1783,6 +1824,7 @@ mod tests {
                     now_my: 0,
                     full_my: 80,
                     step_my: 5,
+                    crests: &[],
                 },
                 true,
             );
@@ -1860,6 +1902,7 @@ mod tests {
                     now_my: 0,
                     full_my: 80,
                     step_my: 5,
+                    crests: &[],
                 },
                 true,
             );
@@ -1871,6 +1914,64 @@ mod tests {
         assert!(trenches.log.beside_km > 1_000, "{}", trenches.log.beside_km);
         assert_eq!(trenches.known.len(), 1);
         assert!(trenches.hinges.iter().all(|h| h.trench == 0));
+    }
+
+    #[test]
+    fn the_edge_of_a_ridge_of_the_same_plates_is_no_front() {
+        // Two plates close along their edge (as above), but a ridge of
+        // theirs stands on it (its crests on the edge): the edge is the
+        // ridge's, and neither resists nor gives way (version 26; until
+        // then a trench was born on the ridge).
+        let sphere = Sphere::new();
+        let plate: Vec<u8> = (0..CELLS)
+            .map(|c| u8::from(sphere.centre[c][0] < 0))
+            .collect();
+        let mut rock = vec![Rock::plain(OCEAN, OCEAN_THICK); CELLS];
+        for (c, r) in rock.iter_mut().enumerate() {
+            r.born_my = 150 + 20 * u16::from(plate[c]);
+        }
+        let group: [u8; MAXP] = std::array::from_fn(|p| p as u8);
+        let mut omega = vec![[0_i64; 3]; MAXP];
+        omega[1] = [0, 0, 20_000];
+        let edge = facing(&sphere, &plate, |_, _| false);
+        let crests: Vec<Crest> = (0..CELLS)
+            .filter(|&c| plate[c] == 0 && sides(&sphere, c).any(|n| plate[n] == 1))
+            .map(|c| Crest {
+                ridge: 0,
+                a: 0,
+                b: 1,
+                pos: sphere.centre[c],
+                normal: [-ONE, 0, 0],
+                seg: 0,
+                step: false,
+            })
+            .collect();
+        let mut trenches = Trenches::default();
+        let mut fronts = Vec::new();
+        for _ in 0..2 {
+            (.., fronts) = trenches.read(
+                &View {
+                    sphere: &sphere,
+                    plate: &plate,
+                    group: &group,
+                    rock: &rock,
+                    omega: &omega,
+                    edge: &edge,
+                    alias: &group,
+                    heat: &vec![0; CELLS],
+                    gives: &[(0, 1)],
+                    now_my: 0,
+                    full_my: 80,
+                    step_my: 5,
+                    crests: &crests,
+                },
+                true,
+            );
+        }
+        assert!(fronts.is_empty(), "{}", fronts.len());
+        assert_eq!(trenches.log.born_front, 0);
+        assert!(trenches.hinges.is_empty());
+        assert!(trenches.log.ridge_km > 5_000, "{}", trenches.log.ridge_km);
     }
 
     #[test]
@@ -1906,6 +2007,7 @@ mod tests {
                     now_my: 0,
                     full_my: 80,
                     step_my: 5,
+                    crests: &[],
                 },
                 true,
             );
