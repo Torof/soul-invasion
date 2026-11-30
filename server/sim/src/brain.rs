@@ -777,27 +777,28 @@ pub enum GoalTo {
     Home(Pos),
 }
 
-/// A home farther than a day's walk a body failed to reach (D53, D56,
-/// amended 30 November 2026; the project lead: "on veut qu'ils prennent
-/// naturellement des décisions"): its walk there was barred by water or
-/// rock, which it saw ahead. It holds from where it stood, within the
-/// day's walk it had then: from there it does not ask the same walk
-/// again, and that home is not graded above where it lives. Cleared when
-/// it stands at that home. Its own failure, never told: no way round it
-/// did not see.
+/// A home a body failed to reach (D53, D56, amended 30 November 2026;
+/// the project lead: "on veut qu'ils prennent naturellement des
+/// décisions"): its walk there was barred by water or rock, which it saw
+/// ahead, with no way left it knew. It holds from where it stood, within
+/// half an hour's walk of it ([`choice_tiles`], the trips' distance to
+/// choose): from there it does not ask the same walk again, and that home
+/// is not graded above where it lives. Farther off, it may try again.
+/// Cleared when it stands at that home. Its own failure, never told: no
+/// way round it did not see.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FarBarred {
+pub struct BarredHome {
     /// The home it failed to reach.
     pub home: Pos,
     /// Where it stood when the walk was barred.
     pub from: Pos,
-    /// Its day's walk then, in tiles: how far "from here" reaches.
+    /// Half an hour's walk then, in tiles: how far "from here" reaches.
     pub reach: i64,
     /// The day it was barred.
     pub day: u32,
 }
 
-impl FarBarred {
+impl BarredHome {
     /// Whether it holds `home` barred, standing at `here`.
     fn holds(&self, home: Pos, here: Pos) -> bool {
         self.home == home && far(self.from, here) <= self.reach.saturating_mul(self.reach)
@@ -820,7 +821,7 @@ pub enum GoalEnd {
     Dropped,
     /// The world barred its walk there by water or rock, seen ahead
     /// (amended 30 November 2026): it holds the home barred from there
-    /// ([`FarBarred`]).
+    /// ([`BarredHome`]).
     Barred,
 }
 
@@ -1861,9 +1862,9 @@ pub enum News {
         /// When.
         at: u64,
     },
-    /// `body`'s walk to its home `home`, farther than a day's walk,
-    /// `tiles` away, was barred by `cause`, seen ahead: it holds that home
-    /// barred from where it stands ([`FarBarred`], amended 30 November
+    /// `body`'s walk to its home `home`, `tiles` away, was barred by
+    /// `cause`, seen ahead, with no way left it knew: it holds that home
+    /// barred from where it stands ([`BarredHome`], amended 30 November
     /// 2026).
     HomeBarred {
         /// Who.
@@ -2594,10 +2595,10 @@ pub struct Mind {
     /// The goal it holds over several days, if any (D56, amended 24
     /// November 2026).
     goal: Option<HeldGoal>,
-    /// A home farther than a day's walk it failed to reach, barred by
-    /// water or rock (D53, amended 30 November 2026): a lived failure,
-    /// from where it stood.
-    far_barred: Option<FarBarred>,
+    /// A home it failed to reach, barred by water or rock with no way
+    /// left it knew (D53, amended 30 November 2026): a lived failure, from
+    /// where it stood.
+    barred_home: Option<BarredHome>,
     /// The home trial drawn at nightfall, held for the dawn's fire.
     calling: Option<Calling>,
     /// A move it heard with its spouse away, kept until a fire where its
@@ -2887,7 +2888,7 @@ impl Mind {
             chose_at: None,
             plan: None,
             goal: None,
-            far_barred: None,
+            barred_home: None,
             calling: None,
             kept_call: None,
             walk_kilotile: 0,
@@ -3399,10 +3400,10 @@ fn judge(
     let during = mind.lately(days);
     // The old home held barred from where it stands (amended 30 November
     // 2026): not graded above the new one, and not given back to, since
-    // it lived that it cannot get there ([`FarBarred`]).
+    // it lived that it cannot get there ([`BarredHome`]).
     let barred = trial.way == Way::Home
         && mind
-            .far_barred
+            .barred_home
             .is_some_and(|b| b.holds(trial.before.home, body.pos()));
     let grades = (trial.way == Way::Home)
         .then(|| home_grades(rules, mind, trial))
@@ -9102,9 +9103,9 @@ fn decide(
         search::see_kin(world, rules, here, mind);
         search::homeward(world, here, mind);
     }
-    // Its walk to a home beyond a day barred by what it saw ahead
+    // Its walk home barred by what it saw ahead, no way left it knows
     // (amended 30 November 2026): it holds that home barred from here.
-    bar_far_home(world, rules, (id, body, here), mind, (memory, news));
+    bar_home(world, rules, (id, body, here), mind, (memory, news));
     // Away from its camp, once a day, it chooses: home, stay or go on
     // (amended 25 November 2026).
     if !asleep {
@@ -11734,10 +11735,10 @@ fn stand_on(
 ) {
     // At the home it held barred: it got there after all.
     if mind
-        .far_barred
+        .barred_home
         .is_some_and(|b| within(here, b.home, HOME_TILES))
     {
-        mind.far_barred = None;
+        mind.barred_home = None;
     }
     let key = place_of(here, place_side(rules));
     let Some(place) = mind.places.get_mut(&key) else {
@@ -13335,7 +13336,7 @@ fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Op
 
 /// [`lived_best`] for `mind` standing at `here`: a home it holds barred
 /// from there is graded no higher than where it lives, and is no place
-/// to move to (amended 30 November 2026, [`FarBarred`]).
+/// to move to (amended 30 November 2026, [`BarredHome`]).
 fn lived_best_at(
     world: &World,
     rules: &Content,
@@ -13490,23 +13491,23 @@ fn go_back(world: &World, rules: &Content, id: BodyId, mind: &mut Mind) -> Optio
 }
 
 /// Whether `mind`, standing at `here`, holds its home barred
-/// ([`FarBarred`]).
+/// ([`BarredHome`]).
 fn home_barred(mind: &Mind, here: Pos) -> bool {
-    mind.far_barred
+    mind.barred_home
         .is_some_and(|b| b.holds(mind.ways.home, here))
 }
 
-/// `id`'s walk home was stopped by water or rock it saw ahead, its home
-/// farther than a day's walk (D53, D56, amended 30 November 2026; the
-/// project lead: "on ne veut pas souffler, on veut qu'ils prennent
-/// naturellement des décisions"): a lived failure, as the hands remember
-/// theirs. It holds the home barred from where it stands
-/// ([`FarBarred`]), drops a goal that led there, and does not ask the
-/// same walk again from there: away from home, it chooses its day again
-/// as on a trip, home not among its choices ([`trip_turn`]). No way round
-/// it did not see is known to it. A home within a day keeps the way
-/// back it walked ([`decide`]). Whether it was barred.
-fn bar_far_home(
+/// `id`'s walk home was stopped by water or rock it saw ahead, with no
+/// way left it knows: its way back walked point by point to its end, or
+/// a journey's goal (D53, D56, amended 30 November 2026; the project
+/// lead: "on ne veut pas souffler, on veut qu'ils prennent naturellement
+/// des décisions"): a lived failure, as the hands remember theirs. It
+/// holds the home barred from where it stands ([`BarredHome`]), drops a
+/// goal that led there, and does not ask the same walk again from there:
+/// away from home, it chooses its day again as on a trip, home not among
+/// its choices ([`trip_turn`]). No way round it did not see is known to
+/// it. Whether it was barred.
+fn bar_home(
     world: &World,
     rules: &Content,
     (id, body, here): (BodyId, &Body, Pos),
@@ -13517,10 +13518,13 @@ fn bar_far_home(
     let Some(cause @ (Blockage::Water | Blockage::Rock)) = mind.blocked else {
         return false;
     };
+    // Its way back point by point comes first ([`decide`]): only with
+    // none left, or on a journey's goal, is the walk barred.
     if mind.doing != Doing::Home
         || !mind.stopped
         || mind.back_to.is_some()
-        || !beyond_a_day(world, rules, body, here, home)
+        || (mind.goal.is_none() && !mind.trail.is_empty())
+        || within(here, home, HOME_TILES)
     {
         return false;
     }
@@ -13539,10 +13543,12 @@ fn bar_far_home(
     mind.out = None;
     mind.trip_from.get_or_insert(day);
     if !home_barred(mind, here) {
-        mind.far_barred = Some(FarBarred {
+        mind.barred_home = Some(BarredHome {
             home,
             from: here,
-            reach: day_walk_tiles(world, rules, body),
+            reach: i64::try_from(choice_tiles(world, rules, body))
+                .unwrap_or(i64::MAX)
+                .max(i64::from(HOME_TILES)),
             day: day32,
         });
         news.push(News::HomeBarred {
@@ -13562,7 +13568,7 @@ fn bar_far_home(
 /// does not hold `old` barred. It lived that it cannot get there: that
 /// home is not graded above where it lives while it stays barred.
 fn barred_cap(rules: &Content, mind: &Mind, (old, here): (Pos, Pos)) -> Option<i64> {
-    if !mind.far_barred.is_some_and(|b| b.holds(old, here)) {
+    if !mind.barred_home.is_some_and(|b| b.holds(old, here)) {
         return None;
     }
     let sides = (place_side(rules), grove_side(rules));
@@ -13579,10 +13585,10 @@ fn barred_cap(rules: &Content, mind: &Mind, (old, here): (Pos, Pos)) -> Option<i
     )
 }
 
-/// The place of a home `mind` holds barred from `here` ([`FarBarred`]),
+/// The place of a home `mind` holds barred from `here` ([`BarredHome`]),
 /// its own or one it left: not a place it would move to while barred.
 fn barred_place(rules: &Content, mind: &Mind, here: Pos) -> Option<PlaceKey> {
-    mind.far_barred
+    mind.barred_home
         .filter(|b| b.holds(b.home, here))
         .map(|b| place_of(b.home, place_side(rules)))
 }
@@ -13710,7 +13716,7 @@ fn move_turn(
     };
     // A home it holds barred from here (amended 30 November 2026): it
     // does not ask the walk again; it lives its day where it stands.
-    if mind.far_barred.is_some_and(|b| b.holds(to, here)) {
+    if mind.barred_home.is_some_and(|b| b.holds(to, here)) {
         if plan.is_some() {
             plan_done(mind);
         }
@@ -20081,7 +20087,7 @@ mod tests {
         assert!(mind.goal.is_none(), "the goal dropped");
         let here = world.body(id).unwrap().pos();
         assert_eq!(
-            mind.far_barred.map(|b| (b.home, b.from)),
+            mind.barred_home.map(|b| (b.home, b.from)),
             Some((old, here)),
             "held barred from where it stands"
         );
@@ -20117,7 +20123,49 @@ mod tests {
             mind,
             (&mut memory, &mut Vec::new()),
         );
-        assert_eq!(mind.far_barred, None);
+        assert_eq!(mind.barred_home, None);
+    }
+
+    #[test]
+    fn a_walk_home_barred_holds_the_home_barred_only_once_no_way_back_is_left() {
+        // A home within a day (the diagnosis's 930 tiles): the way back
+        // point by point comes first; with none left, the walk barred by
+        // water seen ahead is a lived failure.
+        let rules = trips_rules(0);
+        let world = field(256, 250, Pos::new(60, 5));
+        let id = world.bodies[0].id();
+        let mut brains = piloted_with(&world, &rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let home = mind.ways.home;
+        let body = world.body(id).unwrap();
+        assert!(!beyond_a_day(&world, &rules, body, body.pos(), home));
+        let barred_walk = |mind: &mut Mind, trail: Vec<Pos>| {
+            mind.doing = Doing::Home;
+            mind.trail = trail;
+            mind.back_to = None;
+            (mind.stopped, mind.blocked) = (true, Some(Blockage::Water));
+            decide_alone(&world, &rules, id, mind)
+        };
+        // A way back it knows: it walks it, nothing barred.
+        barred_walk(mind, vec![Pos::new(30, 5)]);
+        assert_eq!(mind.barred_home, None);
+        // None left: barred from where it stands, the walk not asked again.
+        let next = barred_walk(mind, Vec::new());
+        assert_eq!(
+            mind.barred_home.map(|b| (b.home, b.from)),
+            Some((home, Pos::new(60, 5)))
+        );
+        assert!(
+            !matches!(next, Some(Decision { intention: Intention::MoveTo { target, .. }, .. }) if target == home),
+            "{next:?}"
+        );
+        (mind.stopped, mind.blocked) = (false, None);
+        mind.due = true;
+        let again = decide_alone(&world, &rules, id, mind);
+        assert!(
+            !matches!(again, Some(Decision { intention: Intention::MoveTo { target, .. }, .. }) if target == home),
+            "{again:?}"
+        );
     }
 
     #[test]
@@ -20163,7 +20211,7 @@ mod tests {
         // The old home held barred from where it stands: it lived that it
         // cannot get there; not graded above the new one, nothing to give
         // it back to.
-        mind.far_barred = Some(FarBarred {
+        mind.barred_home = Some(BarredHome {
             home: before.home,
             from: body.pos(),
             reach: 60,
@@ -20173,7 +20221,7 @@ mod tests {
         assert!(kept);
         assert_eq!(judged.grades, Some((old.min(new), new)));
         // Out of the reach it held it barred from, it is graded as before.
-        mind.far_barred = Some(FarBarred {
+        mind.barred_home = Some(BarredHome {
             home: before.home,
             from: Pos::new(200, 200),
             reach: 60,
