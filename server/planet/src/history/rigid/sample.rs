@@ -61,7 +61,7 @@ impl Index {
                 if !crosses(from, to, a, b) {
                     continue;
                 }
-                let t = crossing_at(from, to, a, b);
+                let t = crossing_fine(from, to, a, b);
                 let plate = if left_of(a, b, to) { l.left } else { l.right };
                 if best.is_none_or(|(bt, _)| t > bt) {
                     best = Some((t, plate));
