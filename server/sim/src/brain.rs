@@ -777,6 +777,33 @@ pub enum GoalTo {
     Home(Pos),
 }
 
+/// A home farther than a day's walk a body failed to reach (D53, D56,
+/// amended 30 November 2026; the project lead: "on veut qu'ils prennent
+/// naturellement des décisions"): its walk there was barred by water or
+/// rock, which it saw ahead. It holds from where it stood, within the
+/// day's walk it had then: from there it does not ask the same walk
+/// again, and that home is not graded above where it lives. Cleared when
+/// it stands at that home. Its own failure, never told: no way round it
+/// did not see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FarBarred {
+    /// The home it failed to reach.
+    pub home: Pos,
+    /// Where it stood when the walk was barred.
+    pub from: Pos,
+    /// Its day's walk then, in tiles: how far "from here" reaches.
+    pub reach: i64,
+    /// The day it was barred.
+    pub day: u32,
+}
+
+impl FarBarred {
+    /// Whether it holds `home` barred, standing at `here`.
+    fn holds(&self, home: Pos, here: Pos) -> bool {
+        self.home == home && far(self.from, here) <= self.reach.saturating_mul(self.reach)
+    }
+}
+
 /// How a held goal ended (D56, amended 24 November 2026).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum GoalEnd {
@@ -791,6 +818,10 @@ pub enum GoalEnd {
     /// What it walked to is no longer its aim: its home went back (the
     /// trial judged given up), or moved again.
     Dropped,
+    /// The world barred its walk there by water or rock, seen ahead
+    /// (amended 30 November 2026): it holds the home barred from there
+    /// ([`FarBarred`]).
+    Barred,
 }
 
 /// A home trial drawn at nightfall from its own notebook (D56, amended
@@ -1018,13 +1049,14 @@ fn step_up(way: Way, before: &Ways, after: &Ways) -> bool {
 
 /// `trial`, its days over, judged (D50): the will learns, the caller is
 /// believed or worn, the way kept or put back, the judgement held for the
-/// fire; the news.
+/// fire; the news. A home given up beyond a day's walk: the way back is
+/// a journey ([`go_back`], amended 30 November 2026).
 fn judge_due(
-    rules: &Content,
+    (world, rules): (&World, &Content),
     (id, day, now, per_year): (BodyId, u64, u64, u32),
     (body, mind, memory): (&crate::Body, &mut Mind, &mut Store),
-    trial: &Trial,
-) -> News {
+    (trial, news): (&Trial, &mut Vec<News>),
+) {
     let (kept, judged) = handwork::judge_trial(rules, per_year, body, mind, trial);
     mind.learn_will(rules, kept);
     believe_caller(rules, (id, day), mind, (trial, kept), memory);
@@ -1035,7 +1067,7 @@ fn judge_due(
     }
     mind.trial = None;
     mind.judged = Some(judged);
-    News::Tried {
+    news.push(News::Tried {
         body: id,
         way: trial.way,
         kept,
@@ -1043,6 +1075,9 @@ fn judge_due(
         heard_nights: trial.heard.nights,
         grades: judged.grades,
         at: now,
+    });
+    if trial.way == Way::Home && !kept {
+        news.extend(go_back(world, rules, id, mind));
     }
 }
 
@@ -1826,6 +1861,22 @@ pub enum News {
         /// When.
         at: u64,
     },
+    /// `body`'s walk to its home `home`, farther than a day's walk,
+    /// `tiles` away, was barred by `cause`, seen ahead: it holds that home
+    /// barred from where it stands ([`FarBarred`], amended 30 November
+    /// 2026).
+    HomeBarred {
+        /// Who.
+        body: BodyId,
+        /// The home it failed to reach.
+        home: Pos,
+        /// What barred its walk.
+        cause: Blockage,
+        /// How far, in tiles.
+        tiles: u32,
+        /// When.
+        at: u64,
+    },
     /// `body`'s night (D53, amended 24 November 2026): `others` at its
     /// fire the night of `day`, 0 at no fire; its sociability.
     Company {
@@ -2543,6 +2594,10 @@ pub struct Mind {
     /// The goal it holds over several days, if any (D56, amended 24
     /// November 2026).
     goal: Option<HeldGoal>,
+    /// A home farther than a day's walk it failed to reach, barred by
+    /// water or rock (D53, amended 30 November 2026): a lived failure,
+    /// from where it stood.
+    far_barred: Option<FarBarred>,
     /// The home trial drawn at nightfall, held for the dawn's fire.
     calling: Option<Calling>,
     /// A move it heard with its spouse away, kept until a fire where its
@@ -2832,6 +2887,7 @@ impl Mind {
             chose_at: None,
             plan: None,
             goal: None,
+            far_barred: None,
             calling: None,
             kept_call: None,
             walk_kilotile: 0,
@@ -3341,11 +3397,25 @@ fn judge(
     let trials = &rules.needs.trials;
     let days = trials.days_for(trial.way.key(), per_year);
     let during = mind.lately(days);
+    // The old home held barred from where it stands (amended 30 November
+    // 2026): not graded above the new one, and not given back to, since
+    // it lived that it cannot get there ([`FarBarred`]).
+    let barred = trial.way == Way::Home
+        && mind
+            .far_barred
+            .is_some_and(|b| b.holds(trial.before.home, body.pos()));
     let grades = (trial.way == Way::Home)
         .then(|| home_grades(rules, mind, trial))
-        .flatten();
+        .flatten()
+        .map(|(old, new)| {
+            if barred {
+                (old.min(new), new)
+            } else {
+                (old, new)
+            }
+        });
     let kept = if trial.way == Way::Home {
-        grades.is_some_and(|(old, new)| new - old > MARGIN_PERMILLE)
+        grades.is_some_and(|(old, new)| barred || new - old > MARGIN_PERMILLE)
     } else {
         match trial.heard.mean(days) {
             Some(theirs) => {
@@ -3539,6 +3609,43 @@ fn move_cost(world: &World, rules: &Content, mind: &Mind, (from, to): (Pos, Pos)
         .trials
         .move_repay_days(world.calendar().days_per_cycle());
     i64::try_from(once / u64::from(days)).unwrap_or(i64::MAX)
+}
+
+/// `mind` copies `way` from `theirs` on `day` as a trial of its own
+/// (D50, D55, amended 30 November 2026; the project lead: "on veut qu'ils
+/// prennent naturellement des décisions"): judged on its own days as any
+/// trial of that way, against its own way before, kept if better for it
+/// and given back if not. Before, a copy was kept for life, never judged
+/// on the copier's days: one way kept by one spread to a whole tribe. A
+/// short trial waits for a season that can hold its days, as a heard way
+/// does ([`trial_fits`]). Whether it lost a step; `None` when nothing was
+/// copied (no room in the season, or the copy left its ways as they were).
+fn copy_as_trial(
+    world: &World,
+    trials: &Trials,
+    mind: &mut Mind,
+    (way, theirs): (Way, &Ways),
+    (seed, keys, day): (u64, &[u64], u64),
+) -> Option<bool> {
+    if !trial_fits(world, trials, way, day) {
+        return None;
+    }
+    let before = mind.ways;
+    let before_days = before_trial(world, trials, mind, way, day);
+    let lost = copy_way(mind, way, theirs, seed, keys, trials);
+    if mind.ways == before {
+        return None;
+    }
+    mind.trial = Some(Trial {
+        way,
+        before,
+        started_day: day,
+        before_days,
+        heard: HeardDays::default(),
+        caller: None,
+        problem: None,
+    });
+    Some(lost)
 }
 
 /// Sets `way` in `mind` to its value in `theirs` (D50): with
@@ -5787,13 +5894,12 @@ impl Brains {
                 self.news.push(news);
             } else if let Some(trial) = due {
                 let memory = &mut self.memory;
-                let news = judge_due(
-                    rules,
+                judge_due(
+                    (world, rules),
                     (id, day, now, per_year),
                     (body, mind, memory),
-                    &trial,
+                    (&trial, &mut self.news),
                 );
-                self.news.push(news);
             } else if !lapsed && mind.trial.is_none() && mind.calling.is_none() {
                 // What it knows bare holds while no crop came on.
                 mind.fade_bare(mind.ways.home, self.food.comings);
@@ -8011,8 +8117,10 @@ impl Brains {
     /// by the teller's hidden will); with `imitate_loss_percent` a numeric way lands
     /// halfway between its own and the teller's. It copies what it heard
     /// said, never what it did not hear: nobody reads another's mind. A
-    /// body under a trial copies nothing: the world is judging it.
-    /// Copying the home moves the body's home: that is how a camp moves.
+    /// body under a trial copies nothing: the world is judging it. The
+    /// way copied is a trial of its own, judged on its own days and given
+    /// back if it did not serve it ([`copy_as_trial`], amended 30
+    /// November 2026).
     fn imitate(&mut self, world: &World, rules: &Content, id: BodyId) {
         let trials = &rules.needs.trials;
         let day = today(world);
@@ -8075,7 +8183,11 @@ impl Brains {
         {
             return;
         }
-        let lost = copy_way(mind, way, &theirs, seed, &keys, trials);
+        // A copy is a trial of its own (amended 30 November 2026).
+        let Some(lost) = copy_as_trial(world, trials, mind, (way, &theirs), (seed, &keys, day))
+        else {
+            return;
+        };
         mind.changed_day = Some(day);
         self.news.push(News::Copied {
             body: id,
@@ -8102,8 +8214,9 @@ impl Brains {
     /// among those that differ; with `imitate_loss_percent` a numeric way
     /// lands halfway between its own and the mate's. A body under a trial
     /// copies nothing: the world is judging it. Copying the home moves the
-    /// body's home: that is how a camp moves. It reads the mate's mind,
-    /// which the fire never does.
+    /// body's home: that is how a camp moves. The way copied is a trial of
+    /// its own, as at the fire ([`copy_as_trial`], amended 30 November
+    /// 2026). It reads the mate's mind, which the fire never does.
     fn imitate_at_camp(&mut self, world: &World, rules: &Content, id: BodyId) {
         let trials = &rules.needs.trials;
         let day = today(world);
@@ -8159,7 +8272,12 @@ impl Brains {
             .unwrap_or(0)
             % differ.len();
         let way = differ[pick];
-        let lost = copy_way(mind, way, &theirs, seed, &keys, trials);
+        // A copy is a trial of its own, here too (amended 30 November
+        // 2026): the control differs from the fire by the fire alone.
+        let Some(lost) = copy_as_trial(world, trials, mind, (way, &theirs), (seed, &keys, day))
+        else {
+            return;
+        };
         mind.changed_day = Some(day);
         self.news.push(News::Copied {
             body: id,
@@ -8984,6 +9102,9 @@ fn decide(
         search::see_kin(world, rules, here, mind);
         search::homeward(world, here, mind);
     }
+    // Its walk to a home beyond a day barred by what it saw ahead
+    // (amended 30 November 2026): it holds that home barred from here.
+    bar_far_home(world, rules, (id, body, here), mind, (memory, news));
     // Away from its camp, once a day, it chooses: home, stay or go on
     // (amended 25 November 2026).
     if !asleep {
@@ -9066,7 +9187,15 @@ fn decide(
     // body says stop, before it drinks or eats.
     if let Some(end) = goal_ends(world, rules, (id, body, here), mind, (thirsty, hungry)) {
         let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
+        let home = mind.ways.home;
         end_goal(rules, (id, now, day), mind, end, (memory, news));
+        // Its move given up beyond a day: the way back is a journey too
+        // (amended 30 November 2026).
+        if mind.ways.home != home
+            && let Some(set) = go_back(world, rules, id, mind)
+        {
+            news.push(set);
+        }
     }
     let camp = mind.ways.home;
     // Thirst the new way (D60, second step), behind the content's
@@ -9114,7 +9243,9 @@ fn decide(
             let at_camp =
                 (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES;
             if mind.doing == Doing::ToDrink(place) && mind.stopped {
-                if at_camp {
+                // Its camp held barred from here (amended 30 November
+                // 2026): no way back to it, so it looks again from here.
+                if at_camp || home_barred(mind, here) {
                     // Stopped short of it from its camp: forget it, look
                     // again.
                     mind.water.retain(|_, p| *p != place);
@@ -9402,7 +9533,13 @@ fn decide(
     // unless stopped short or exhausted (below, and the world).
     let lies_out = (mind.ways.sleep_out || mind.on_trip(day))
         && (!rules.needs.trips.on() || beyond_choice(world, rules, body, (here, camp)));
-    if home || (night && (lies_out || mind.goal.is_some() || search::halts_at_night(mind))) {
+    // Its home held barred from here (amended 30 November 2026): it does
+    // not ask the same walk again; it stays where it stands.
+    let barred = home_barred(mind, here);
+    if home
+        || barred
+        || (night && (lies_out || mind.goal.is_some() || search::halts_at_night(mind)))
+    {
         mind.doing = Doing::Nothing;
         if night && !c.asleep {
             mind.slot.say(Means::Sleep);
@@ -11595,6 +11732,13 @@ fn stand_on(
     mind: &mut Mind,
     (memory, news): (&mut Store, &mut Vec<News>),
 ) {
+    // At the home it held barred: it got there after all.
+    if mind
+        .far_barred
+        .is_some_and(|b| within(here, b.home, HOME_TILES))
+    {
+        mind.far_barred = None;
+    }
     let key = place_of(here, place_side(rules));
     let Some(place) = mind.places.get_mut(&key) else {
         return;
@@ -12023,7 +12167,11 @@ fn trip_turn(
         trips.go_on_percent(mind.will, mind.ways.sleep_out)
     };
     let roll = scatter::roll(seed, purpose::TRIP_TURN, &[u64::from(id.0), day]) % 100;
-    let choice = match (roll < chance, sighted) {
+    // Its home held barred from here (amended 30 November 2026): home is
+    // not among its choices; it stays by the food it sees, else goes on
+    // looking, wherever it stands.
+    let barred = home_barred(mind, here);
+    let choice = match (roll < chance || barred, sighted) {
         (false, _) => TripChoice::Home,
         (true, true) => TripChoice::Stay,
         (true, false) => TripChoice::On,
@@ -12764,7 +12912,8 @@ fn call_move(
     if !moving.on() {
         return Vec::new();
     }
-    let Some(c) = lived_best(world, rules, memory, mind) else {
+    let here = world.body(id).map_or(mind.ways.home, Body::pos);
+    let Some(c) = lived_best_at(world, rules, memory, (mind, here)) else {
         return Vec::new();
     };
     let pushed = mind.push >= u64::from(moving.push_permille);
@@ -13034,7 +13183,7 @@ fn weigh_move(
     let cost = move_cost(world, rules, mind, (mind.ways.home, to));
     // A listener who lived there itself trusts its own notes, not the
     // tale (amended 24 November 2026).
-    let (gain, trust) = match own_gain(rules, mind, to) {
+    let (gain, trust) = match own_gain(rules, mind, (to, body.pos())) {
         Some(own) if caller != id => (own, 100),
         _ => (gain, trust),
     };
@@ -13058,9 +13207,12 @@ fn weigh_move(
 /// than at its home, season against season ([`season_grades`]), when it
 /// lived a day or more in the grove or the place of `to` (amended 24
 /// November 2026: a listener who knows the place uses its own notes).
-fn own_gain(rules: &Content, mind: &Mind, to: Pos) -> Option<i64> {
+fn own_gain(rules: &Content, mind: &Mind, (to, here): (Pos, Pos)) -> Option<i64> {
     let sides = (place_side(rules), grove_side(rules));
     let home = place_of(mind.ways.home, sides.0);
+    // Its home held barred from here graded no higher than where it
+    // lives (amended 30 November 2026).
+    let cap = barred_cap(rules, mind, (mind.ways.home, here));
     let walk = mind.walk(rules);
     [
         (place_of(to, sides.0), false),
@@ -13076,7 +13228,7 @@ fn own_gain(rules: &Content, mind: &Mind, to: Pos) -> Option<i64> {
             >= 1000
     })
     .find_map(|at| season_grades(&mind.known(rules), at, home, sides, walk))
-    .map(|(old, new)| new - old)
+    .map(|(old, new)| new - cap.map_or(old, |c| old.min(c)))
 }
 
 /// What `id`'s family weighs for its going, in per mille of a day of need
@@ -13176,9 +13328,24 @@ struct Candidate {
 /// less what its beliefs remember of the place ([`acting::there_weight`],
 /// amended 30 November 2026), and only above the margin, exactly (no
 /// rounding). The home never slept at counts 0.
+#[cfg(test)]
 fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Option<Candidate> {
+    lived_best_at(world, rules, memory, (mind, mind.ways.home))
+}
+
+/// [`lived_best`] for `mind` standing at `here`: a home it holds barred
+/// from there is graded no higher than where it lives, and is no place
+/// to move to (amended 30 November 2026, [`FarBarred`]).
+fn lived_best_at(
+    world: &World,
+    rules: &Content,
+    memory: &Store,
+    (mind, here): (&Mind, Pos),
+) -> Option<Candidate> {
     let sides = (place_side(rules), grove_side(rules));
     let home = place_of(mind.ways.home, sides.0);
+    let cap = barred_cap(rules, mind, (mind.ways.home, here));
+    let barred = barred_place(rules, mind, here);
     // Days and nights lived, in thousandths as the notes count them.
     let days = u64::from(rules.needs.trials.home_nights(mind.will)).saturating_mul(1000);
     let walk = mind.walk(rules);
@@ -13194,8 +13361,10 @@ fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Op
             // whether the water near it weighs.
             (l.grove || l.place != home) && l.lived() >= days
         })
+        .filter(|l| l.grove || barred != Some(l.place))
         .filter_map(|l| {
             let (old, new) = season_grades(notes, (l.place, l.grove), home, sides, walk)?;
+            let old = cap.map_or(old, |c| old.min(c));
             let side = if l.grove { sides.1 } else { sides.0 };
             let there = place_centre(l.place, side);
             // A place must beat the home by the margin once the move is
@@ -13305,6 +13474,117 @@ fn set_goal(world: &World, rules: &Content, id: BodyId, mind: &mut Mind, to: Pos
         load_kj,
         at: world.tick().0,
     })
+}
+
+/// `id` goes back to its home given up (D50, D56, amended 30 November
+/// 2026): beyond a day's walk, the way back is a journey with a goal, as
+/// the move out was ([`set_goal`]). Before, the home went back at once
+/// with no goal, and a body far away asked the same walk morning after
+/// morning.
+fn go_back(world: &World, rules: &Content, id: BodyId, mind: &mut Mind) -> Option<News> {
+    let home = mind.ways.home;
+    if mind.goal.is_some_and(|g| g.to == GoalTo::Home(home)) {
+        return None;
+    }
+    set_goal(world, rules, id, mind, home)
+}
+
+/// Whether `mind`, standing at `here`, holds its home barred
+/// ([`FarBarred`]).
+fn home_barred(mind: &Mind, here: Pos) -> bool {
+    mind.far_barred
+        .is_some_and(|b| b.holds(mind.ways.home, here))
+}
+
+/// `id`'s walk home was stopped by water or rock it saw ahead, its home
+/// farther than a day's walk (D53, D56, amended 30 November 2026; the
+/// project lead: "on ne veut pas souffler, on veut qu'ils prennent
+/// naturellement des décisions"): a lived failure, as the hands remember
+/// theirs. It holds the home barred from where it stands
+/// ([`FarBarred`]), drops a goal that led there, and does not ask the
+/// same walk again from there: away from home, it chooses its day again
+/// as on a trip, home not among its choices ([`trip_turn`]). No way round
+/// it did not see is known to it. A home within a day keeps the way
+/// back it walked ([`decide`]). Whether it was barred.
+fn bar_far_home(
+    world: &World,
+    rules: &Content,
+    (id, body, here): (BodyId, &Body, Pos),
+    mind: &mut Mind,
+    (memory, news): (&mut Store, &mut Vec<News>),
+) -> bool {
+    let home = mind.ways.home;
+    let Some(cause @ (Blockage::Water | Blockage::Rock)) = mind.blocked else {
+        return false;
+    };
+    if mind.doing != Doing::Home
+        || !mind.stopped
+        || mind.back_to.is_some()
+        || !beyond_a_day(world, rules, body, here, home)
+    {
+        return false;
+    }
+    let (now, day) = (world.tick().0, today(world));
+    let day32 = u32::try_from(day).unwrap_or(u32::MAX);
+    if mind.goal.is_some() {
+        end_goal(
+            rules,
+            (id, now, day32),
+            mind,
+            GoalEnd::Barred,
+            (memory, news),
+        );
+    }
+    mind.doing = Doing::Nothing;
+    mind.out = None;
+    mind.trip_from.get_or_insert(day);
+    if !home_barred(mind, here) {
+        mind.far_barred = Some(FarBarred {
+            home,
+            from: here,
+            reach: day_walk_tiles(world, rules, body),
+            day: day32,
+        });
+        news.push(News::HomeBarred {
+            body: id,
+            home,
+            cause,
+            tiles: u32::try_from(far(here, home).isqrt()).unwrap_or(u32::MAX),
+            at: now,
+        });
+    }
+    true
+}
+
+/// What a home `old` it holds barred from `here` may grade at most
+/// (D53, D56, amended 30 November 2026): where it lives, its place under
+/// its feet by its own notes ([`grade_at`]), 0 with none; `None` when it
+/// does not hold `old` barred. It lived that it cannot get there: that
+/// home is not graded above where it lives while it stays barred.
+fn barred_cap(rules: &Content, mind: &Mind, (old, here): (Pos, Pos)) -> Option<i64> {
+    if !mind.far_barred.is_some_and(|b| b.holds(old, here)) {
+        return None;
+    }
+    let sides = (place_side(rules), grove_side(rules));
+    let (at, home) = (place_of(here, sides.0), place_of(old, sides.0));
+    Some(
+        grade_at(
+            &mind.known(rules),
+            (at, false),
+            (home, mind.season),
+            sides,
+            mind.walk(rules),
+        )
+        .unwrap_or(0),
+    )
+}
+
+/// The place of a home `mind` holds barred from `here` ([`FarBarred`]),
+/// its own or one it left: not a place it would move to while barred.
+fn barred_place(rules: &Content, mind: &Mind, here: Pos) -> Option<PlaceKey> {
+    mind.far_barred
+        .filter(|b| b.holds(b.home, here))
+        .map(|b| place_of(b.home, place_side(rules)))
 }
 
 /// Whether the goal `mind` holds ends now (D56, amended 24 November
@@ -13428,6 +13708,17 @@ fn move_turn(
         }
         (None, _, None) => return Turn::Go,
     };
+    // A home it holds barred from here (amended 30 November 2026): it
+    // does not ask the walk again; it lives its day where it stands.
+    if mind.far_barred.is_some_and(|b| b.holds(to, here)) {
+        if plan.is_some() {
+            plan_done(mind);
+        }
+        if mind.doing == Doing::Home {
+            mind.doing = Doing::Nothing;
+        }
+        return Turn::Go;
+    }
     if within(here, to, HOME_TILES) {
         if plan.is_some() {
             plan_done(mind);
@@ -19716,6 +20007,181 @@ mod tests {
         );
     }
 
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "one way back followed to its bar")]
+    fn a_far_home_given_up_is_walked_to_then_held_barred_and_not_asked_again() {
+        // The diagnosis of 30 November 2026: a home given up went back at
+        // once with no journey; the walk there, barred by water, was asked
+        // again morning after morning, the family hungry 930 tiles away.
+        // The trips' choice never out by chance: only the bar keeps it
+        // from choosing home.
+        let rules = trips_rules(0);
+        let map = Map::filled(400, 64, Terrain::Grass).with_camp(5, 5);
+        let mut world = World::empty(Calendar::new(1, 72).unwrap(), map);
+        let id = world.spawn_body(Pos::new(5, 5));
+        let mut brains = piloted_with(&world, &rules);
+        let body = world.body(id).unwrap();
+        let day = i32::try_from(day_walk_tiles(&world, &rules, body)).unwrap();
+        let old = Pos::new(5 + 3 * day, 5);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let mut before = mind.ways;
+        before.home = old;
+        let trial = Trial {
+            way: Way::Home,
+            before,
+            started_day: 0,
+            before_days: Lately::default(),
+            heard: HeardDays::default(),
+            caller: None,
+            problem: None,
+        };
+        mind.trial = Some(trial);
+        // Never slept at the new home: given up; the old home is three
+        // days off, the way back a journey with a goal.
+        let mut news = Vec::new();
+        judge_due(
+            (&world, &rules),
+            (id, 9, 0, world.calendar().days_per_cycle()),
+            (body, mind, &mut Store::new()),
+            (&trial, &mut news),
+        );
+        assert_eq!(mind.ways.home, old);
+        assert!(
+            matches!(news[..], [News::Tried { kept: false, .. }, News::GoalSet { tiles, .. }] if i64::from(tiles) == i64::from(3 * day)),
+            "{news:?}"
+        );
+        // By day it walks there.
+        let walk = decide_alone(&world, &rules, id, mind).expect("it walks");
+        assert_eq!(
+            walk.intention,
+            Intention::MoveTo {
+                body: id,
+                target: old
+            }
+        );
+        assert_eq!(mind.doing, Doing::Home);
+        // The world bars the walk: water seen ahead.
+        (mind.stopped, mind.blocked) = (true, Some(Blockage::Water));
+        let mut news = Vec::new();
+        let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
+        let mut food = food_now(&world, &rules);
+        let mut memory = Store::new();
+        let mut land = Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            food: &mut food,
+            memory: &mut memory,
+            news: &mut news,
+            reserves: &mut pooling::Reserves::default(),
+        };
+        let barred = decide(&world, &rules, &mut land, id, mind, 7);
+        let walks_home = |d: &Option<Decision>| matches!(d, Some(Decision { intention: Intention::MoveTo { target, .. }, .. }) if *target == old);
+        assert!(!walks_home(&barred), "{barred:?}");
+        assert!(mind.goal.is_none(), "the goal dropped");
+        let here = world.body(id).unwrap().pos();
+        assert_eq!(
+            mind.far_barred.map(|b| (b.home, b.from)),
+            Some((old, here)),
+            "held barred from where it stands"
+        );
+        assert!(news.iter().any(|n| matches!(
+            n,
+            News::GoalEnded {
+                end: GoalEnd::Barred,
+                ..
+            }
+        )));
+        assert!(news.iter().any(|n| matches!(
+            n,
+            News::HomeBarred { home, cause: Blockage::Water, .. } if *home == old
+        )));
+        // Its day chosen again, home not among its choices.
+        assert!(matches!(
+            mind.out,
+            Some((_, TripChoice::Stay | TripChoice::On))
+        ));
+        // The next thoughts: the walk is not asked again from here.
+        (mind.stopped, mind.blocked) = (false, None);
+        for _ in 0..3 {
+            mind.due = true;
+            let next = decide_alone(&world, &rules, id, mind);
+            assert!(!walks_home(&next), "{next:?}");
+        }
+        // Standing at that home, the bar is lifted.
+        let mut memory = Store::new();
+        stand_on(
+            &world,
+            &rules,
+            (id, old),
+            mind,
+            (&mut memory, &mut Vec::new()),
+        );
+        assert_eq!(mind.far_barred, None);
+    }
+
+    #[test]
+    fn a_home_held_barred_is_not_graded_above_where_it_lives() {
+        let mut rules = rules();
+        rules.needs.trials.horizon_seasons = vec![("home".to_owned(), 1)];
+        let world = field(256, 250, Pos::new(5, 5));
+        let body = &world.bodies[0];
+        let side = place_side(&rules);
+        let fed =
+            |grove: PlaceKey, water: PlaceKey| vec![picked(grove, 0, 1000), drank(water, 0, 1000)];
+        // The old home (0, 0), the new one (8, 8): as lonely at both, the
+        // new no better.
+        let mut mind = Mind::new(Pos::new(5, 5));
+        lived_at(
+            &mut mind,
+            (0, 0),
+            5,
+            &night_with(LONELY, 0, fed((0, 0), (0, 0))),
+            950,
+        );
+        lived_at(
+            &mut mind,
+            (8, 8),
+            10,
+            &night_with(LONELY, 0, fed((2, 2), (8, 8))),
+            950,
+        );
+        let before = mind.ways;
+        mind.ways.home = place_centre((8, 8), side);
+        let trial = Trial {
+            way: Way::Home,
+            before,
+            started_day: 0,
+            before_days: Lately::default(),
+            heard: HeardDays::default(),
+            caller: None,
+            problem: None,
+        };
+        let (kept, judged) = judge(&rules, 50, body, &mind, &trial);
+        let (old, new) = judged.grades.expect("graded");
+        assert!(!kept, "no better: given up");
+        // The old home held barred from where it stands: it lived that it
+        // cannot get there; not graded above the new one, nothing to give
+        // it back to.
+        mind.far_barred = Some(FarBarred {
+            home: before.home,
+            from: body.pos(),
+            reach: 60,
+            day: 0,
+        });
+        let (kept, judged) = judge(&rules, 50, body, &mind, &trial);
+        assert!(kept);
+        assert_eq!(judged.grades, Some((old.min(new), new)));
+        // Out of the reach it held it barred from, it is graded as before.
+        mind.far_barred = Some(FarBarred {
+            home: before.home,
+            from: Pos::new(200, 200),
+            reach: 60,
+            day: 0,
+        });
+        assert!(!judge(&rules, 50, body, &mind, &trial).0);
+    }
+
     /// Makes `a` and `b` spouses.
     fn wed(world: &mut World, a: BodyId, b: BodyId) {
         for (x, y) in [(a, b), (b, a)] {
@@ -20736,6 +21202,11 @@ mod tests {
             "{news:?}"
         );
         assert!(brains.mind(me).unwrap().ways().sleep_out);
+        // The copy is a trial of its own (amended 30 November 2026);
+        // judged elsewhere, it is set aside here to copy again.
+        let mind = brains.minds.get_mut(&me).unwrap();
+        assert_eq!(mind.trial.map(|t| t.way), Some(Way::SleepOut));
+        mind.trial = None;
         // A home heard is not copied (D56, amended 24 November 2026: a
         // move is called at the fire, each weighs it); under a trial it
         // copies nothing.
@@ -20764,6 +21235,7 @@ mod tests {
         );
         let mind = brains.minds.get_mut(&me).unwrap();
         mind.ways.worth_half_minutes = WORTH_HALF_MINUTES;
+        assert_eq!(mind.trial.map(|t| t.way), Some(Way::WorthHalfMinutes));
         mind.trial = Some(Trial {
             way: Way::StockKj,
             before: mind.ways,
@@ -20775,6 +21247,83 @@ mod tests {
         });
         brains.imitate(&world, &rules, me);
         assert!(brains.news().is_empty(), "under a trial, it copies nothing");
+    }
+
+    #[test]
+    fn a_copied_way_is_a_trial_judged_on_the_copiers_days_and_given_back_when_worse() {
+        // The project lead, 30 November 2026: "on veut qu'ils prennent
+        // naturellement des décisions". A way copied is the copier's own
+        // trial, judged on its own days against its way before.
+        let mut rules = fire_rules();
+        rules.needs.reputation = crate::content::Reputation::placeholders();
+        let rep = rules.needs.reputation.clone();
+        let trial_days = rules.needs.trials.trial_days;
+        let per_year = 50;
+        for (worse, kept) in [(true, false), (false, true)] {
+            let (world, mut brains) = camp_of(2, &rules);
+            let (me, mate) = (BodyId(1), BodyId(2));
+            let day32 = u32::try_from(today(&world)).unwrap();
+            let mind = brains.minds.get_mut(&me).unwrap();
+            mind.believe(
+                (me, me),
+                (activity_index("gather"), mate),
+                100,
+                (&mut brains.memory, &rep, day32),
+            );
+            // Its own days before: fed.
+            mind.days = vec![
+                Day {
+                    gathered_kj: 6000,
+                    ..Day::default()
+                };
+                usize::try_from(trial_days).unwrap()
+            ];
+            let mut theirs = *brains.mind(mate).unwrap().ways();
+            theirs.sleep_out = true;
+            heard_kept(&mut brains, (me, mate, 1), Way::SleepOut, theirs, 100);
+            brains.imitate(&world, &rules, me);
+            let mind = brains.minds.get_mut(&me).unwrap();
+            assert!(mind.ways.sleep_out, "copied");
+            let trial = mind.trial.expect("a trial of its own");
+            assert_eq!((trial.way, trial.before.sleep_out), (Way::SleepOut, false));
+            assert_eq!(trial.before_days.kj_per_day, 6000, "its own days before");
+            // Its own days with the copied way: bare and hungry, or richer.
+            let lived = if worse {
+                Day {
+                    hungry: true,
+                    bare: true,
+                    ..Day::default()
+                }
+            } else {
+                Day {
+                    gathered_kj: 9000,
+                    ..Day::default()
+                }
+            };
+            mind.days =
+                vec![
+                    lived;
+                    usize::try_from(rules.needs.trials.days_for(Way::SleepOut.key(), per_year))
+                        .unwrap()
+                ];
+            let body = world.body(me).unwrap();
+            let mut news = Vec::new();
+            judge_due(
+                (&world, &rules),
+                (me, 9, 0, per_year),
+                (body, mind, &mut brains.memory),
+                (&trial, &mut news),
+            );
+            assert!(
+                matches!(news[..], [News::Tried { way: Way::SleepOut, kept: k, .. }] if k == kept),
+                "{news:?}"
+            );
+            assert_eq!(mind.trial, None);
+            assert_eq!(
+                mind.ways.sleep_out, kept,
+                "kept if better, given back if not"
+            );
+        }
     }
 
     /// The brain's daily draws (D50, amended 24 November 2026) come from
@@ -22857,9 +23406,12 @@ mod tests {
         let rules = moving_rules();
         let mind = better_next_door();
         let to = place_centre((1, 0), 16);
-        let own = own_gain(&rules, &mind, to).unwrap();
+        let own = own_gain(&rules, &mind, (to, mind.ways.home)).unwrap();
         assert!(own > MARGIN_PERMILLE, "{own}");
-        assert_eq!(own_gain(&rules, &mind, place_centre((9, 9), 16)), None);
+        assert_eq!(
+            own_gain(&rules, &mind, (place_centre((9, 9), 16), mind.ways.home)),
+            None
+        );
     }
 
     // No telepathy (29 November 2026): a body knows what it sees, what it

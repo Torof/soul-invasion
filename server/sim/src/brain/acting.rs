@@ -378,7 +378,9 @@ pub(super) fn belief_call(
         Some(Record::Belief { suspects, .. }) => camps_of(suspects).collect(),
         _ => Vec::new(),
     };
-    let Some((to, gain)) = elsewhere(world, rules, mind, (&feared, acting.worse_permille)) else {
+    let here = world.body(id).map_or(mind.ways.home, crate::Body::pos);
+    let Some((to, gain)) = elsewhere(world, rules, (mind, here), (&feared, acting.worse_permille))
+    else {
         return vec![step(LearnStep::Waited { kind })];
     };
     let side = place_side(rules);
@@ -418,11 +420,15 @@ pub(super) fn belief_call(
 fn elsewhere(
     world: &World,
     rules: &Content,
-    mind: &Mind,
+    (mind, here): (&Mind, Pos),
     (feared, worse): (&[PlaceKey], u32),
 ) -> Option<(Pos, i64)> {
     let sides = (place_side(rules), grove_side(rules));
     let home = place_of(mind.ways.home, sides.0);
+    // A home held barred from here (amended 30 November 2026): graded
+    // no higher than where it lives, and no place to move to.
+    let cap = super::barred_cap(rules, mind, (mind.ways.home, here));
+    let barred = super::barred_place(rules, mind, here);
     let walk = mind.walk(rules);
     let floor = -i64::from(worse);
     // Its notes as it knows the land now, as every choice of a home
@@ -436,11 +442,11 @@ fn elsewhere(
             let side = if l.grove { sides.1 } else { sides.0 };
             let there = place_centre(l.place, side);
             let key = place_of(there, sides.0);
-            if key == home || feared.contains(&key) {
+            if key == home || feared.contains(&key) || barred == Some(key) {
                 return None;
             }
             let (old, new) = season_grades(&known, (l.place, l.grove), home, sides, walk)?;
-            let gain = new - old;
+            let gain = new - cap.map_or(old, |c| old.min(c));
             (gain >= floor).then(|| {
                 let net = gain - move_cost(world, rules, mind, (mind.ways.home, there));
                 (

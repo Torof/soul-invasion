@@ -635,8 +635,11 @@ pub enum Told {
     Trying,
     /// A trial judged: kept or not.
     Tried(bool),
-    /// A way copied from a camp-mate.
+    /// A way copied from a camp-mate: a trial of its own (D50, amended 30
+    /// November 2026).
     Copied,
+    /// A copied way judged on the copier's own days: kept or given back.
+    CopyJudged(bool),
 }
 
 /// A step of a way by its kind (D50 b): what a trial tried, or a copy took,
@@ -731,6 +734,11 @@ pub struct Found {
     pub kept: [u32; 8],
     /// Ways copied from camp-mates, by kind.
     pub copied: [u32; 8],
+    /// Copied ways judged on the copier's own days and kept, by kind (D50,
+    /// amended 30 November 2026).
+    pub copies_kept: [u32; 8],
+    /// Copied ways judged and given back, by kind.
+    pub copies_given_back: [u32; 8],
     /// Trials whose step was a kept way heard at the fire (D55).
     pub heard_trials: u32,
     /// Ways copied by hearsay (D55): with the fire lit, every copy is one;
@@ -834,6 +842,9 @@ pub struct DecisionYear {
     /// What barred the walks that made a mark: water, rock (no way seen
     /// makes none).
     pub barred_causes: [u32; 2],
+    /// Homes farther than a day's walk a body found barred by water or
+    /// rock on its way there (D53, amended 30 November 2026).
+    pub homes_barred: u32,
     /// Marks of seen, not reached held by the tribe's living at the
     /// year's end, faded ones not counted.
     pub barred_held: u32,
@@ -1989,6 +2000,9 @@ pub struct Year {
     pub kept: u32,
     /// Ways copied from camp-mates in the year.
     pub copied: u32,
+    /// Copied ways judged in the year on the copier's own days, kept and
+    /// given back (D50, amended 30 November 2026).
+    pub copies_judged: (u32, u32),
     /// Homes moved in the year: by a trial of the home, or by copying it.
     pub homes_moved: u32,
     /// The ways in use at the year's end.
@@ -2848,6 +2862,9 @@ pub fn run_watched(
     // The homes under trial, (before, after), to tell where a given-up
     // home goes back to.
     let mut home_trials: BTreeMap<BodyId, (Pos, Pos)> = BTreeMap::new();
+    // The copies under trial (D50, amended 30 November 2026): a body's
+    // one trial, begun by a copy, until judged or another begins.
+    let mut copying: BTreeMap<BodyId, (Way, String, Step)> = BTreeMap::new();
     let first = reserves(&world, content, &people);
     for (tribe, &j) in first.iter().enumerate().take(tribes) {
         food.entry((u8::try_from(tribe).expect("two"), 1))
@@ -3408,7 +3425,10 @@ pub fn run_watched(
                     before,
                     after,
                     ..
-                } => home_moves.push(home_move(*body, before.home, after.home, "copy")),
+                } => {
+                    home_moves.push(home_move(*body, before.home, after.home, "copy"));
+                    home_trials.insert(*body, (before.home, after.home));
+                }
                 News::MoveCalled {
                     caller,
                     camp,
@@ -3511,6 +3531,7 @@ pub fn run_watched(
                     after,
                     ..
                 } => {
+                    copying.remove(body);
                     let step = step_words(*way, before, after);
                     let kind = Step::of(*way, before, after);
                     let person = people.entry(*body).or_default();
@@ -3534,12 +3555,30 @@ pub fn run_watched(
                     )
                 }
                 News::Tried {
+                    body, way, kept, ..
+                } if copying.get(body).is_some_and(|c| c.0 == *way) => {
+                    let (_, step, kind) = copying.remove(body).expect("a copy under trial");
+                    let verdict = if *kept {
+                        "keeps the way it copied"
+                    } else {
+                        "gives back the way it copied"
+                    };
+                    (
+                        *body,
+                        format!("{} {verdict}: {step}", name(*body)),
+                        Told::CopyJudged(*kept),
+                        *way,
+                        kind,
+                    )
+                }
+                News::Tried {
                     body,
                     way,
                     kept,
                     grades,
                     ..
                 } => {
+                    copying.remove(body);
                     let person = people.entry(*body).or_default();
                     let (step, kind) = person
                         .trials
@@ -3616,7 +3655,8 @@ pub fn run_watched(
                 | News::Learning { .. }
                 | News::Search { .. }
                 | News::Objective { .. }
-                | News::Unanswered { .. } => continue,
+                | News::Unanswered { .. }
+                | News::HomeBarred { .. } => continue,
                 News::Copied {
                     body,
                     from,
@@ -3628,6 +3668,10 @@ pub fn run_watched(
                 } => {
                     let person = people.entry(*body).or_default();
                     person.copied += 1;
+                    copying.insert(
+                        *body,
+                        (*way, way_words(*way, after), Step::of(*way, before, after)),
+                    );
                     let what = format!(
                         "{} copies {}{}: {}",
                         name(*body),
@@ -4960,6 +5004,15 @@ fn barred_news(
     tally: &mut FireTally,
 ) -> bool {
     let (body, slot, cause) = match news {
+        News::HomeBarred { body, .. } => {
+            let tribe = people.get(body).map_or(0, |p| p.tribe);
+            tally
+                .decisions
+                .entry((tribe, year))
+                .or_default()
+                .homes_barred += 1;
+            return true;
+        }
         News::Barred { body, cause, .. } => (body, usize::from(cause.is_none()), *cause),
         News::Reached { body, .. } => (body, 2, None),
         _ => return false,
@@ -6214,6 +6267,8 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
                     found.copied[i] += 1;
                     found.heard_copies += u32::from(self.settings.fire);
                 }
+                Told::CopyJudged(true) => found.copies_kept[i] += 1,
+                Told::CopyJudged(false) => found.copies_given_back[i] += 1,
             }
         }
         // Every rumour of the run, from the years' counts: `rumours` keeps
@@ -6229,6 +6284,10 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
 
     /// Each tribe's years in numbers (lot 3 C).
     #[must_use]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one year's figures, counted field by field"
+    )]
     pub fn years(&self) -> Vec<Year> {
         let per_year = u64::from(self.calendar().days_per_cycle());
         let last = self.last_day();
@@ -6321,6 +6380,8 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
                             y.copied += 1;
                             y.homes_moved += u32::from(t.way == Way::Home);
                         }
+                        Told::CopyJudged(true) => y.copies_judged.0 += 1,
+                        Told::CopyJudged(false) => y.copies_judged.1 += 1,
                     }
                 }
                 y.ways = self

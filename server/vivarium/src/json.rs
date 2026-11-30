@@ -475,6 +475,7 @@ impl Report {
                             GoalEnd::Hunger => "hunger",
                             GoalEnd::Thirst => "thirst",
                             GoalEnd::Dropped => "dropped",
+                            GoalEnd::Barred => "barred",
                         }),
                         "end_day": g.end.map(|(_, day)| day),
                     })
@@ -896,6 +897,10 @@ impl Report {
         json!({"parted": parted, "taken_again": taken_again})
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one year's figures, read field by field"
+    )]
     fn years_json(&self) -> Value {
         let per_year = u64::from(self.calendar().days_per_cycle());
         let years: Vec<Value> = self
@@ -954,6 +959,8 @@ impl Report {
                     "trials": y.trials,
                     "kept": y.kept,
                     "copied": y.copied,
+                    "copies_kept": y.copies_judged.0,
+                    "copies_given_back": y.copies_judged.1,
                     "homes_moved": y.homes_moved,
                     "couples": self.couples_of_year(y.tribe, y.year, per_year),
                     "home_moves": self.home_moves.iter()
@@ -1010,6 +1017,8 @@ impl Report {
                         "tried": by_step(&found.tried),
                         "kept": by_step(&found.kept),
                         "copied": by_step(&found.copied),
+                        "copies_kept": by_step(&found.copies_kept),
+                        "copies_given_back": by_step(&found.copies_given_back),
                         "heard": {
                             "trials": found.heard_trials,
                             "copies": found.heard_copies,
@@ -1327,6 +1336,7 @@ fn decisions_json(dec: &DecisionYear) -> Value {
             "held": dec.barred_held,
             "causes": {"water": dec.barred_causes[0], "rock": dec.barred_causes[1]},
         },
+        "homes_barred": dec.homes_barred,
         "absent": dec.absent,
         "groups": {
             "formed": dec.groups,
