@@ -1249,7 +1249,7 @@ fn hundred() -> u32 {
 
 impl Worth {
     /// The placeholders of `content/needs.ron` (D30): the frame on, with
-    /// the fatigue's weight only.
+    /// the fatigue's weight.
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
@@ -5986,6 +5986,29 @@ mod bounds_tests {
         .unwrap()
         .validate_bounds()
         .unwrap();
+    }
+
+    #[test]
+    fn the_worth_and_the_tiredness_are_the_repository_s_and_checked() {
+        let repo = crate::crops::tests::content();
+        assert_eq!(repo.needs.worth, Worth::placeholders());
+        assert_eq!(repo.needs.tiredness, Some(Tiredness::placeholders()));
+        // Absent, the frame is off and there is no tiredness.
+        assert!(!Worth::default().on() && Worth::default().validate().is_ok());
+        let mut w = Worth::placeholders();
+        assert_eq!(w.shift_percent(0), 0);
+        assert_eq!(w.shift_percent(500), 30);
+        assert_eq!(w.shift_percent(-5000), -60);
+        assert_eq!(
+            (w.felt(80, 0), w.felt(90, 20), w.felt(100, 0)),
+            (0, 50, 100)
+        );
+        w.shift_percent_by_permille = vec![(-1000, -60), (0, 5), (1000, 60)];
+        assert!(w.validate().is_err(), "the curve goes through (0, 0)");
+        let mut t = Tiredness::placeholders();
+        assert!(t.validate().is_ok());
+        t.rest_asleep_per_day = t.rest_awake_per_day - 1;
+        assert!(t.validate().is_err(), "sleep rests more than rest awake");
     }
 
     #[test]
