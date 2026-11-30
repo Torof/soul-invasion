@@ -1327,6 +1327,13 @@ fn decisions_json(dec: &DecisionYear) -> Value {
             "held": dec.barred_held,
             "causes": {"water": dec.barred_causes[0], "rock": dec.barred_causes[1]},
         },
+        "ways_remembered": dec.ways_remembered,
+        "home_walks_stopped": {
+            "water": dec.home_walks_stopped[0],
+            "rock": dec.home_walks_stopped[1],
+            "none_seen": dec.home_walks_stopped[2],
+            "by_remembered_way": dec.home_walks_stopped[3],
+        },
         "absent": dec.absent,
         "groups": {
             "formed": dec.groups,

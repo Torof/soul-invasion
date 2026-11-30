@@ -837,6 +837,13 @@ pub struct DecisionYear {
     /// Marks of seen, not reached held by the tribe's living at the
     /// year's end, faded ones not counted.
     pub barred_held: u32,
+    /// Walks home set off by the way the body walked between its home and
+    /// the home it left (D53, amended 30 November 2026).
+    pub ways_remembered: u32,
+    /// Walks home stopped short with no way left the body knew (D53,
+    /// amended 30 November 2026), by what stopped them: water, rock, none
+    /// seen; and those of them walked by a remembered way.
+    pub home_walks_stopped: [u32; 4],
     /// Groups that moved on from a place found bare.
     pub moved_on: u32,
     /// The stretch of the groups at their place, summed, in ticks, and
@@ -3616,7 +3623,9 @@ pub fn run_watched(
                 | News::Learning { .. }
                 | News::Search { .. }
                 | News::Objective { .. }
-                | News::Unanswered { .. } => continue,
+                | News::Unanswered { .. }
+                | News::WayRemembered { .. }
+                | News::HomeWalkStopped { .. } => continue,
                 News::Copied {
                     body,
                     from,
@@ -4960,6 +4969,31 @@ fn barred_news(
     tally: &mut FireTally,
 ) -> bool {
     let (body, slot, cause) = match news {
+        News::WayRemembered { body, .. } => {
+            let tribe = people.get(body).map_or(0, |p| p.tribe);
+            tally
+                .decisions
+                .entry((tribe, year))
+                .or_default()
+                .ways_remembered += 1;
+            return true;
+        }
+        News::HomeWalkStopped {
+            body,
+            cause,
+            remembered,
+            ..
+        } => {
+            let tribe = people.get(body).map_or(0, |p| p.tribe);
+            let counts = tally.decisions.entry((tribe, year)).or_default();
+            counts.home_walks_stopped[match cause {
+                Some(Blockage::Water) => 0,
+                Some(Blockage::Rock) => 1,
+                _ => 2,
+            }] += 1;
+            counts.home_walks_stopped[3] += u32::from(*remembered);
+            return true;
+        }
         News::Barred { body, cause, .. } => (body, usize::from(cause.is_none()), *cause),
         News::Reached { body, .. } => (body, 2, None),
         _ => return false,

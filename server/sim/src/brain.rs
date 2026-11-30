@@ -1018,13 +1018,14 @@ fn step_up(way: Way, before: &Ways, after: &Ways) -> bool {
 
 /// `trial`, its days over, judged (D50): the will learns, the caller is
 /// believed or worn, the way kept or put back, the judgement held for the
-/// fire; the news.
+/// fire; the news. A home given up beyond a day's walk: the way back is
+/// a journey ([`go_back`], amended 30 November 2026).
 fn judge_due(
-    rules: &Content,
+    (world, rules): (&World, &Content),
     (id, day, now, per_year): (BodyId, u64, u64, u32),
     (body, mind, memory): (&crate::Body, &mut Mind, &mut Store),
-    trial: &Trial,
-) -> News {
+    (trial, news): (&Trial, &mut Vec<News>),
+) {
     let (kept, judged) = handwork::judge_trial(rules, per_year, body, mind, trial);
     mind.learn_will(rules, kept);
     believe_caller(rules, (id, day), mind, (trial, kept), memory);
@@ -1035,7 +1036,7 @@ fn judge_due(
     }
     mind.trial = None;
     mind.judged = Some(judged);
-    News::Tried {
+    news.push(News::Tried {
         body: id,
         way: trial.way,
         kept,
@@ -1043,6 +1044,9 @@ fn judge_due(
         heard_nights: trial.heard.nights,
         grades: judged.grades,
         at: now,
+    });
+    if trial.way == Way::Home && !kept {
+        news.extend(go_back(world, rules, id, mind));
     }
 }
 
@@ -1082,9 +1086,45 @@ const TRAIL_STEP_TILES: i64 = 16;
 /// voyage"): 1,024 points of eight bytes, 8 KiB a body away at most,
 /// some sixteen thousand tiles of way. Past it, the points whose
 /// neighbours see each other along a clear line are let go first
-/// ([`Mind::thin_trail`]), never one whose loss would send the way home
+/// ([`thin_way`]), never one whose loss would send the way home
 /// across water or rock.
 const TRAIL_MAX: usize = 1024;
+
+/// The way a body walked between its home and the home it left last (D53,
+/// amended 30 November 2026; the project lead: "On se souvient du chemin
+/// pour aller à tel endroit… si on se souvient du chemin plutôt qu'autre
+/// chose, ça sera suffisant"). Its own walk, never told: no way it did not
+/// walk. One way a body, the last home it left: at most [`TRAIL_MAX`]
+/// points while it walks it, a few dozen once kept coarse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HomeWays {
+    /// The way it came from the home it left last, kept as
+    /// [`Mind::trail`] is, from that home, while it walks to its new one;
+    /// standing there, kept coarse ([`coarse_way`]) and no longer walked.
+    /// Its home going back there, it is the way it came
+    /// ([`Mind::swap_trails`]).
+    left: Vec<Pos>,
+    /// The home that way started from.
+    left_home: Pos,
+    /// Whether it still walks that way: until it stands at its new home.
+    open: bool,
+    /// Whether [`Mind::trail`] is a way it walked between its home and the
+    /// home it left, not the way of an outing: walked from its start, not
+    /// after a straight walk stopped short ([`set_off`]).
+    remembered: bool,
+}
+
+impl HomeWays {
+    /// None walked yet, its home `home`.
+    fn at(home: Pos) -> Self {
+        Self {
+            left: Vec::new(),
+            left_home: home,
+            open: false,
+            remembered: false,
+        }
+    }
+}
 
 /// The land a body found bare around its camp (D53, amended 25 November
 /// 2026; the project lead: "Hier j'ai fait le tour près du camp et il n'y
@@ -1860,6 +1900,34 @@ pub enum News {
         /// When.
         at: u64,
     },
+    /// `body` set off to its home, `tiles` away, by the way it walked
+    /// between that home and the home it left (D53, amended 30 November
+    /// 2026): a measure.
+    WayRemembered {
+        /// Who.
+        body: BodyId,
+        /// How far, in tiles.
+        tiles: u32,
+        /// When.
+        at: u64,
+    },
+    /// `body`'s walk to its home, `tiles` away, stopped short with no way
+    /// left it knows (D53, amended 30 November 2026): what stopped it,
+    /// water or rock seen ahead or none; `remembered`, it had walked by
+    /// the way it walked between its homes. It tries again at the next
+    /// change. A measure.
+    HomeWalkStopped {
+        /// Who.
+        body: BodyId,
+        /// How far, in tiles.
+        tiles: u32,
+        /// What stopped it.
+        cause: Option<Blockage>,
+        /// Whether it had walked by the way it remembered.
+        remembered: bool,
+        /// When.
+        at: u64,
+    },
     /// A step of a passage, or of the water's barring it answers (D53,
     /// amended 26 November 2026): a measure.
     Passage {
@@ -2594,6 +2662,9 @@ pub struct Mind {
     trail_home: Pos,
     /// The point of its way it walks back to, stopped short of its camp.
     back_to: Option<Pos>,
+    /// The way it walked between its home and the home it left (D53,
+    /// amended 30 November 2026).
+    home_ways: HomeWays,
     /// The dated facts it keeps on its companions as a caller (D56, PR 1
     /// ter), the oldest first: at most the content's
     /// `decisions.facts_kept`.
@@ -2847,6 +2918,7 @@ impl Mind {
             trail: Vec::new(),
             trail_home: home,
             back_to: None,
+            home_ways: HomeWays::at(home),
             drank_at: 0,
             walked_today: 0,
             from_home: 0,
@@ -3087,52 +3159,52 @@ impl Mind {
     fn walked_to(&mut self, map: &Map, to: Pos) {
         // On its way home it walks its way back: it cuts it, never adds.
         let homeward = self.doing == Doing::Home;
-        if self.trail_home != self.ways.home {
-            self.trail.clear();
-            self.trail_home = self.ways.home;
-        }
+        self.swap_trails();
         let step = TRAIL_STEP_TILES * TRAIL_STEP_TILES;
+        // The way from the home it left goes on to its new home, whatever
+        // it does on the way (amended 30 November 2026).
+        if self.home_ways.open && far(to, self.ways.home) >= step {
+            let left = self.home_ways.left_home;
+            extend_way(map, &mut self.home_ways.left, (left, to), false);
+        }
         if far(to, self.ways.home) < step {
             self.trail.clear();
+            self.home_ways.remembered = false;
             return;
         }
-        // Not a step from the last point yet: nothing new.
-        if self.trail.last().is_some_and(|&p| far(p, to) < step) {
-            return;
-        }
-        if let Some(i) = self
-            .trail
-            .iter()
-            .position(|&p| far(p, to) < step && clear_line(map, p, to))
-        {
-            self.trail.truncate(i + 1);
-            return;
-        }
-        if homeward {
-            return;
-        }
-        self.trail.push(to);
-        if self.trail.len() > TRAIL_MAX {
-            self.thin_trail(map);
-        }
+        let home = self.ways.home;
+        extend_way(map, &mut self.trail, (home, to), homeward);
     }
 
-    /// Its way grown past [`TRAIL_MAX`]: the points whose two neighbours
-    /// see each other along a clear line are let go, the oldest first,
-    /// until a quarter of the way is gone; if that is not enough, the
-    /// oldest points (the home end, from which it walks straight home).
-    fn thin_trail(&mut self, map: &Map) {
-        let keep = TRAIL_MAX * 3 / 4;
-        let mut i = 1;
-        while self.trail.len() > keep && i + 1 < self.trail.len() {
-            if clear_line(map, self.trail[i - 1], self.trail[i + 1]) {
-                self.trail.remove(i);
-            }
-            i += 1;
+    /// Its home changed (D53, amended 30 November 2026): the way it came
+    /// from the home it left is kept, and walked on to the new one
+    /// ([`HomeWays::left`]); its home going back to the home it left
+    /// last, the way it walked from there is the way it came. Another
+    /// home, else, another way, as before.
+    fn swap_trails(&mut self) {
+        if self.trail_home == self.ways.home {
+            return;
         }
-        if self.trail.len() > keep {
-            let cut = self.trail.len() - keep;
-            self.trail.drain(..cut);
+        let old = std::mem::take(&mut self.trail);
+        self.home_ways.remembered = false;
+        if self.home_ways.left_home == self.ways.home {
+            self.trail = std::mem::take(&mut self.home_ways.left);
+            self.home_ways.remembered = !self.trail.is_empty();
+        }
+        (self.home_ways.left_home, self.home_ways.left) = (self.trail_home, old);
+        self.home_ways.open = true;
+        self.trail_home = self.ways.home;
+    }
+
+    /// [`Mind::swap_trails`], and standing at its new home, `here`, the
+    /// way from the home it left is walked: kept coarse ([`coarse_way`]),
+    /// no longer walked on.
+    fn sync_trail(&mut self, map: &Map, rules: &Content, here: Pos) {
+        self.swap_trails();
+        let step = TRAIL_STEP_TILES * TRAIL_STEP_TILES;
+        if self.home_ways.open && far(here, self.ways.home) < step {
+            self.home_ways.open = false;
+            coarse_way(map, rules, &mut self.home_ways.left);
         }
     }
 
@@ -5787,13 +5859,12 @@ impl Brains {
                 self.news.push(news);
             } else if let Some(trial) = due {
                 let memory = &mut self.memory;
-                let news = judge_due(
-                    rules,
+                judge_due(
+                    (world, rules),
                     (id, day, now, per_year),
                     (body, mind, memory),
-                    &trial,
+                    (&trial, &mut self.news),
                 );
-                self.news.push(news);
             } else if !lapsed && mind.trial.is_none() && mind.calling.is_none() {
                 // What it knows bare holds while no crop came on.
                 mind.fade_bare(mind.ways.home, self.food.comings);
@@ -8967,6 +9038,8 @@ fn decide(
     let here = body.pos();
     stand_on(world, rules, (id, here), mind, (memory, news));
     let map = world.map();
+    // Its ways as its home is now (amended 30 November 2026).
+    mind.sync_trail(map, rules, here);
     let decision = |intention, why| Some(Decision { intention, why });
     let (thirsty, parched, hungry, asleep, collapsed) = pasts(world, rules, id, mind.past.2);
     if !asleep {
@@ -9066,7 +9139,15 @@ fn decide(
     // body says stop, before it drinks or eats.
     if let Some(end) = goal_ends(world, rules, (id, body, here), mind, (thirsty, hungry)) {
         let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
+        let home = mind.ways.home;
         end_goal(rules, (id, now, day), mind, end, (memory, news));
+        // Its move given up beyond a day: the way back is a journey too
+        // (amended 30 November 2026).
+        if mind.ways.home != home
+            && let Some(set) = go_back(world, rules, id, mind)
+        {
+            news.push(set);
+        }
     }
     let camp = mind.ways.home;
     // Thirst the new way (D60, second step), behind the content's
@@ -9329,7 +9410,9 @@ fn decide(
         !night && !fed && !going_home && (!full || on_the_way(world, groups, id, mind));
     let mut group_home = false;
     if !night {
-        if let Turn::Decide(decision) = move_turn(world, rules, groups, (id, here), mind, now) {
+        if let Turn::Decide(decision) =
+            move_turn(world, rules, groups, (id, here), mind, (now, news))
+        {
             return mind.says(decision, Means::Move);
         }
         if !fed && !going_home {
@@ -9422,37 +9505,15 @@ fn decide(
         }
         // Stopped short of its camp, or at the point of its way it walked
         // back to (D53, amended 25 November 2026): the way home is the
-        // way it came, point by point, the latest first.
-        let walked_back_to = mind.back_to.take();
-        if let Some(p) = walked_back_to
-            && mind.trail.last() == Some(&p)
-        {
-            mind.trail.pop();
-        }
-        // Its way all walked back: home from there.
+        // way it came, point by point, the latest first ([`way_back`]).
         mind.slot.say(Means::GoHome);
-        if walked_back_to.is_some() && mind.trail.is_empty() {
-            return decision(
-                Intention::MoveTo {
-                    body: id,
-                    target: camp,
-                },
-                why,
-            );
-        }
-        if let Some(&p) = mind.trail.last() {
-            mind.back_to = Some(p);
-            return decision(
-                Intention::MoveTo {
-                    body: id,
-                    target: p,
-                },
-                why,
-            );
+        if let Some(target) = way_back(mind, camp) {
+            return decision(Intention::MoveTo { body: id, target }, why);
         }
         // No way left it knows: it stays there, and tries again at the
         // next change rather than asking the same walk at once; at night
         // it lies down there rather than stand awake till dawn.
+        home_walk_stopped(world, (id, here, camp), mind, news);
         mind.doing = Doing::Nothing;
         if night && !c.asleep {
             mind.slot.say(Means::Sleep);
@@ -9465,7 +9526,12 @@ fn decide(
         return None;
     }
     mind.doing = Doing::Home;
-    mind.back_to = None;
+    // By the way it walked between its homes, if it holds one (amended
+    // 30 November 2026), else straight.
+    let (target, by_way) = set_off(mind, camp);
+    if by_way {
+        way_remembered(world, (id, here, camp), news);
+    }
     mind.slot.say(Means::GoHome);
     if mind.stop.is_none() {
         let reason = if night {
@@ -9479,13 +9545,7 @@ fn decide(
         };
         mind.stop = Some((reason, carried_kj(world, rules, id)));
     }
-    decision(
-        Intention::MoveTo {
-            body: id,
-            target: camp,
-        },
-        why,
-    )
+    decision(Intention::MoveTo { body: id, target }, why)
 }
 
 /// A tree or plant to gather from, and the material its crop gives.
@@ -11785,6 +11845,157 @@ fn elbows(map: &Map, home: Pos, trail: &[Pos], here: Pos) -> Option<Vec<Pos>> {
     })
 }
 
+/// `way`, the way a body came from `home` (D53, amended 25 November
+/// 2026): it stands at `to`. Near `home` it starts again; a point is kept
+/// each [`TRAIL_STEP_TILES`] from the last; a loop is cut back to an
+/// earlier point only when that point lies within a step along a clear
+/// line, never across water or rock. `homeward`, it walks the way back:
+/// it cuts it, never adds.
+fn extend_way(map: &Map, way: &mut Vec<Pos>, (home, to): (Pos, Pos), homeward: bool) {
+    let step = TRAIL_STEP_TILES * TRAIL_STEP_TILES;
+    if far(to, home) < step {
+        way.clear();
+        return;
+    }
+    // Not a step from the last point yet: nothing new.
+    if way.last().is_some_and(|&p| far(p, to) < step) {
+        return;
+    }
+    if let Some(i) = way
+        .iter()
+        .position(|&p| far(p, to) < step && clear_line(map, p, to))
+    {
+        way.truncate(i + 1);
+        return;
+    }
+    if homeward {
+        return;
+    }
+    way.push(to);
+    if way.len() > TRAIL_MAX {
+        thin_way(map, way);
+    }
+}
+
+/// A way grown past [`TRAIL_MAX`]: the points whose two neighbours see
+/// each other along a clear line are let go, the oldest first, until a
+/// quarter of the way is gone; if that is not enough, the oldest points
+/// (the home end, from which it walks straight home).
+fn thin_way(map: &Map, way: &mut Vec<Pos>) {
+    let keep = TRAIL_MAX * 3 / 4;
+    let mut i = 1;
+    while way.len() > keep && i + 1 < way.len() {
+        if clear_line(map, way[i - 1], way[i + 1]) {
+            way.remove(i);
+        }
+        i += 1;
+    }
+    if way.len() > keep {
+        let cut = way.len() - keep;
+        way.drain(..cut);
+    }
+}
+
+/// The most points of a way skipped between two kept ones when a way
+/// walked is kept coarse ([`coarse_way`]): a waypoint at least every 128
+/// tiles (decided alone, 30 November 2026).
+const COARSE_SKIP: usize = 8;
+
+/// A way walked between two homes kept coarse (D53, amended 30 November
+/// 2026): from each point kept, the farthest point ahead it saw on a
+/// clear line, no water nor rock that it saw from either end
+/// ([`seen_clear`]), at most [`COARSE_SKIP`] points ahead; the points
+/// between are let go. The waypoints left are its elbows round water and
+/// rock, and one every few score tiles on open ground: some eight bytes a
+/// waypoint, a few dozen for a thousand tiles of way.
+fn coarse_way(map: &Map, rules: &Content, way: &mut Vec<Pos>) {
+    if way.len() < 3 {
+        return;
+    }
+    let mut kept = vec![way[0]];
+    let mut i = 0;
+    while i + 1 < way.len() {
+        let mut j = i + 1;
+        while j + 1 < way.len()
+            && j + 1 - i <= COARSE_SKIP
+            && seen_clear(
+                map,
+                &eyes_of(map, rules, &[], [way[i], way[j + 1]]),
+                (way[i], way[j + 1]),
+            )
+        {
+            j += 1;
+        }
+        kept.push(way[j]);
+        i = j;
+    }
+    *way = kept;
+}
+
+/// Stopped short of its home `camp`, or at the point of its way it walked
+/// back to (D53, amended 25 November 2026): the way home is the way it
+/// came, point by point, the latest first; its way all walked back, home
+/// from there. `None`: no way left it knows.
+fn way_back(mind: &mut Mind, camp: Pos) -> Option<Pos> {
+    let walked_back_to = mind.back_to.take();
+    if let Some(p) = walked_back_to
+        && mind.trail.last() == Some(&p)
+    {
+        mind.trail.pop();
+    }
+    if walked_back_to.is_some() && mind.trail.is_empty() {
+        return Some(camp);
+    }
+    let p = *mind.trail.last()?;
+    mind.back_to = Some(p);
+    Some(p)
+}
+
+/// `id` sets off from `here` to its home `camp` by the way it walked
+/// ([`News::WayRemembered`]).
+fn way_remembered(world: &World, (id, here, camp): (BodyId, Pos, Pos), news: &mut Vec<News>) {
+    news.push(News::WayRemembered {
+        body: id,
+        tiles: u32::try_from(far(here, camp).isqrt()).unwrap_or(u32::MAX),
+        at: world.tick().0,
+    });
+}
+
+/// `id`'s walk from `here` to its home `camp` stopped short with no way
+/// left it knows ([`News::HomeWalkStopped`]).
+fn home_walk_stopped(
+    world: &World,
+    (id, here, camp): (BodyId, Pos, Pos),
+    mind: &Mind,
+    news: &mut Vec<News>,
+) {
+    news.push(News::HomeWalkStopped {
+        body: id,
+        tiles: u32::try_from(far(here, camp).isqrt()).unwrap_or(u32::MAX),
+        cause: mind.blocked,
+        remembered: mind.home_ways.remembered,
+        at: world.tick().0,
+    });
+}
+
+/// Where a body sets off to its home `camp` from `here` (D53, amended 30
+/// November 2026; the project lead: "Dans un cerveau, on ne part pas en
+/// ligne droite. On se souvient du chemin pour aller à tel endroit"):
+/// holding the way it walked between its home and the home it left
+/// ([`HomeWays::remembered`]), by that way, its latest point first; else
+/// straight, as before, the way it came walked only once stopped short.
+/// Whether it set off by its way.
+fn set_off(mind: &mut Mind, camp: Pos) -> (Pos, bool) {
+    mind.back_to = None;
+    if mind.home_ways.remembered
+        && let Some(&p) = mind.trail.last()
+    {
+        mind.back_to = Some(p);
+        return (p, true);
+    }
+    (camp, false)
+}
+
 /// The food the body carries that it should eat first: what spoils
 /// first, not yet spoiled.
 fn carried_food(world: &World, rules: &Content, id: BodyId) -> Option<ItemId> {
@@ -13307,6 +13518,19 @@ fn set_goal(world: &World, rules: &Content, id: BodyId, mind: &mut Mind, to: Pos
     })
 }
 
+/// `id` goes back to its home given up (D50, D56, amended 30 November
+/// 2026): beyond a day's walk, the way back is a journey with a goal, as
+/// the move out was ([`set_goal`]). Before, the home went back at once
+/// with no goal, and a body far away asked the same walk morning after
+/// morning.
+fn go_back(world: &World, rules: &Content, id: BodyId, mind: &mut Mind) -> Option<News> {
+    let home = mind.ways.home;
+    if mind.goal.is_some_and(|g| g.to == GoalTo::Home(home)) {
+        return None;
+    }
+    set_goal(world, rules, id, mind, home)
+}
+
 /// Whether the goal `mind` holds ends now (D56, amended 24 November
 /// 2026), and how: it got there, or the body says stop: half its
 /// starting load gone, hungry with nothing to eat on it, thirsty with no
@@ -13412,7 +13636,7 @@ fn move_turn(
     groups: &mut BTreeMap<BodyId, Group>,
     (id, here): (BodyId, Pos),
     mind: &mut Mind,
-    now: u64,
+    (now, news): (u64, &mut Vec<News>),
 ) -> Turn {
     let plan = plan_today(world, mind).filter(|p| p.moving);
     let leader = plan.and_then(|p| p.leader);
@@ -13443,22 +13667,41 @@ fn move_turn(
         }
         return Turn::Go;
     }
-    if mind.doing == Doing::Home && mind.stopped {
-        // Stopped short of it: it waits for the next change, as one
-        // stopped short of its camp does.
-        mind.doing = Doing::Nothing;
-        return Turn::Decide(None);
-    }
-    let walking = world.body(id).is_some_and(Body::is_walking);
-    if !behind && mind.doing == Doing::Home && walking {
-        return Turn::Decide(None);
-    }
+    // The way it walked between this home and the home it left (amended
+    // 30 November 2026): walked as the way it came, from its start.
+    let by_way = to == mind.ways.home && mind.home_ways.remembered;
+    let target = if mind.doing == Doing::Home && mind.stopped {
+        // Stopped short of it: by its way, point by point; with none,
+        // it waits for the next change, as one stopped short of its camp
+        // does.
+        let Some(p) = by_way.then(|| way_back(mind, to)).flatten() else {
+            home_walk_stopped(world, (id, here, to), mind, news);
+            mind.doing = Doing::Nothing;
+            return Turn::Decide(None);
+        };
+        p
+    } else {
+        let walking = world.body(id).is_some_and(Body::is_walking);
+        if !behind && mind.doing == Doing::Home && walking {
+            return Turn::Decide(None);
+        }
+        if mind.doing == Doing::Home {
+            // On its way: where it walks now.
+            mind.back_to.filter(|_| by_way).unwrap_or(to)
+        } else if !by_way {
+            mind.back_to = None;
+            to
+        } else {
+            let (p, set) = set_off(mind, to);
+            if set {
+                way_remembered(world, (id, here, to), news);
+            }
+            p
+        }
+    };
     mind.doing = Doing::Home;
     let d = Decision {
-        intention: Intention::MoveTo {
-            body: id,
-            target: to,
-        },
+        intention: Intention::MoveTo { body: id, target },
         why: Why::Home,
     };
     if behind {
@@ -15878,7 +16121,7 @@ mod tests {
                 Pos::new(if i % 2 == 0 { 42 } else { 45 }, 1 + (i % 180))
             })
             .collect();
-        long.thin_trail(&map);
+        thin_way(&map, &mut long.trail);
         assert!(long.trail.len() <= TRAIL_MAX * 3 / 4);
         // A zigzag between two rows of water, each point dry: no point's
         // neighbours see each other, so the oldest go, the latest kept.
@@ -15896,7 +16139,7 @@ mod tests {
         }
         let mut wide = mind.clone();
         wide.trail.clone_from(&zigzag);
-        wide.thin_trail(&rows);
+        thin_way(&rows, &mut wide.trail);
         assert_eq!(wide.trail.len(), TRAIL_MAX * 3 / 4);
         assert_eq!(wide.trail.last(), zigzag.last());
         assert!(wide.trail.windows(2).all(|w| w[0].y != w[1].y));
@@ -15942,6 +16185,130 @@ mod tests {
         (mind.doing, mind.stopped) = (Doing::Home, true);
         let night = decide_alone(&world, &rules, id, mind).expect("it lies down");
         assert_eq!(night.intention, Intention::Sleep { body: id });
+    }
+
+    /// A field of 128 tiles, a lake from x 40 to 47 down to y 99, a body
+    /// at `at`, its homes `a` (10, 50) and `b` (90, 50) on either side.
+    fn lake_between(at: Pos) -> (World, Pos, Pos) {
+        let mut map = Map::filled(128, 128, Terrain::Grass);
+        for x in 40..48 {
+            for y in 0..100 {
+                map.set(Pos::new(x, y), Terrain::Water);
+            }
+        }
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        world.spawn_body(at);
+        (world, Pos::new(10, 50), Pos::new(90, 50))
+    }
+
+    /// `mind` walks from `from` along `legs`, tile by tile, each leg
+    /// straight along x or y.
+    fn walk_legs(map: &Map, mind: &mut Mind, from: Pos, legs: &[Pos]) {
+        let mut at = from;
+        for &to in legs {
+            while at != to {
+                at = Pos::new(at.x + (to.x - at.x).signum(), at.y + (to.y - at.y).signum());
+                mind.walked_to(map, at);
+            }
+        }
+    }
+
+    #[test]
+    fn a_body_walks_back_between_its_homes_by_the_way_it_walked_round_the_water() {
+        // The project lead, 30 November 2026: "Dans un cerveau, on ne part
+        // pas en ligne droite. On se souvient du chemin pour aller à tel
+        // endroit". It walked from its home A to its new home B round the
+        // lake; its home going back to A, it sets off by that way, never
+        // straight into the lake.
+        let rules = trips_rules(0);
+        let (world, a, b) = lake_between(Pos::new(90, 50));
+        let map = world.map();
+        assert!(!clear_line(map, b, a), "the straight line is barred");
+        let id = world.bodies[0].id();
+        let mut brains = piloted_with(&world, &rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        (mind.ways.home, mind.trail_home, mind.home_ways.left_home) = (a, a, a);
+        // Its home moves to B: it walks there round the lake's end.
+        mind.ways.home = b;
+        walk_legs(
+            map,
+            mind,
+            a,
+            &[Pos::new(10, 110), Pos::new(90, 110), Pos::new(90, 50)],
+        );
+        mind.sync_trail(map, &rules, b);
+        assert!(!mind.home_ways.open, "at its new home the way is walked");
+        assert_eq!(mind.home_ways.left_home, a);
+        let way = mind.home_ways.left.clone();
+        assert!(way.len() >= 2, "{way:?}");
+        assert!(way.len() < 25, "kept coarse: {way:?}");
+        assert!(way.windows(2).all(|w| clear_line(map, w[0], w[1])));
+        // Its home goes back to A (a trial given up): by the way it walked,
+        // the latest point first, then point by point, then home.
+        mind.ways.home = a;
+        let mut news = Vec::new();
+        let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
+        let mut food = food_now(&world, &rules);
+        let mut memory = Store::new();
+        let mut land = Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            food: &mut food,
+            memory: &mut memory,
+            news: &mut news,
+            reserves: &mut pooling::Reserves::default(),
+        };
+        let first = decide(&world, &rules, &mut land, id, mind, 7).expect("it sets off");
+        let mut targets = vec![match first.intention {
+            Intention::MoveTo { target, .. } => target,
+            other => panic!("{other:?}"),
+        }];
+        assert_ne!(targets[0], a, "not straight into the lake");
+        assert_eq!(Some(targets[0]), way.last().copied());
+        assert!(news.iter().any(|n| matches!(n, News::WayRemembered { .. })));
+        for _ in 0..=way.len() {
+            mind.stopped = true;
+            match decide_alone(&world, &rules, id, mind).map(|d| d.intention) {
+                Some(Intention::MoveTo { target, .. }) => targets.push(target),
+                other => panic!("{other:?}"),
+            }
+            if targets.last() == Some(&a) {
+                break;
+            }
+        }
+        assert_eq!(targets.last(), Some(&a), "{targets:?}");
+        let mut legs = vec![b];
+        legs.extend(&targets);
+        assert!(
+            legs.windows(2).all(|w| clear_line(map, w[0], w[1])),
+            "no leg into the lake: {legs:?}"
+        );
+    }
+
+    #[test]
+    fn with_no_way_walked_between_its_homes_a_body_walks_home_straight_as_before() {
+        let rules = trips_rules(0);
+        let (world, a, b) = lake_between(Pos::new(90, 50));
+        let id = world.bodies[0].id();
+        let mut brains = piloted_with(&world, &rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        // Its home was B; it never walked from A: its home now A.
+        (mind.ways.home, mind.trail_home, mind.home_ways.left_home) = (b, b, b);
+        mind.ways.home = a;
+        let walk = decide_alone(&world, &rules, id, mind).expect("it goes home");
+        assert_eq!(
+            walk.intention,
+            Intention::MoveTo {
+                body: id,
+                target: a
+            }
+        );
+        assert!(!mind.home_ways.remembered);
+        // Stopped by the lake, no way it came: it waits for a change.
+        mind.stopped = true;
+        assert!(decide_alone(&world, &rules, id, mind).is_none());
+        assert_eq!(mind.doing, Doing::Nothing);
     }
 
     #[test]
@@ -19714,6 +20081,58 @@ mod tests {
             goal_ends(&world, &rules, (id, body, body.pos()), mind, (false, false)),
             Some(GoalEnd::Load)
         );
+    }
+
+    #[test]
+    fn a_far_home_given_up_is_walked_to_as_a_journey() {
+        // The diagnosis of 30 November 2026: a home given up went back at
+        // once with no journey, and a body far away asked the same walk
+        // morning after morning.
+        let rules = trips_rules(0);
+        let map = Map::filled(400, 64, Terrain::Grass).with_camp(5, 5);
+        let mut world = World::empty(Calendar::new(1, 72).unwrap(), map);
+        let id = world.spawn_body(Pos::new(5, 5));
+        let mut brains = piloted_with(&world, &rules);
+        let body = world.body(id).unwrap();
+        let day = i32::try_from(day_walk_tiles(&world, &rules, body)).unwrap();
+        let old = Pos::new(5 + 3 * day, 5);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let mut before = mind.ways;
+        before.home = old;
+        let trial = Trial {
+            way: Way::Home,
+            before,
+            started_day: 0,
+            before_days: Lately::default(),
+            heard: HeardDays::default(),
+            caller: None,
+            problem: None,
+        };
+        mind.trial = Some(trial);
+        // Never slept at the new home: given up; the old home is three
+        // days off, the way back a journey with a goal.
+        let mut news = Vec::new();
+        judge_due(
+            (&world, &rules),
+            (id, 9, 0, world.calendar().days_per_cycle()),
+            (body, mind, &mut Store::new()),
+            (&trial, &mut news),
+        );
+        assert_eq!(mind.ways.home, old);
+        assert!(
+            matches!(news[..], [News::Tried { kept: false, .. }, News::GoalSet { tiles, .. }] if i64::from(tiles) == i64::from(3 * day)),
+            "{news:?}"
+        );
+        // By day it walks there.
+        let walk = decide_alone(&world, &rules, id, mind).expect("it walks");
+        assert_eq!(
+            walk.intention,
+            Intention::MoveTo {
+                body: id,
+                target: old
+            }
+        );
+        assert_eq!(mind.doing, Doing::Home);
     }
 
     /// Makes `a` and `b` spouses.
