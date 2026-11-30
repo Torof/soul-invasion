@@ -336,10 +336,25 @@ impl Rigid<'_> {
             self.tick_my = d;
             self.tick += d as u32;
             left -= d;
+            let before: Option<Vec<u8>> =
+                std::env::var_os("RIGID_PIECES").map(|_| self.plate.clone());
+            let birth: Option<(Vec<u8>, Vec<bool>)> = std::env::var_os("RIGID_HOLEBIRTH")
+                .map(|_| (self.plate.clone(), self.empty.clone()));
             let t0 = std::time::Instant::now();
             self.advance();
+            if let Some(b) = before {
+                self.probe_pieces(&b);
+            }
             let t1 = std::time::Instant::now();
             self.see();
+            if let Some((plate, empty)) = birth {
+                let new: Vec<usize> = (0..CELLS).filter(|&c| self.empty[c] && !empty[c]).collect();
+                let moved = new.iter().filter(|&&c| self.plate[c] != plate[c]).count();
+                if !new.is_empty() {
+                    eprintln!("born {} relabelled {moved}", new.len());
+                    self.probe_holes(&new, "born");
+                }
+            }
             self.cool();
             super::RIGID_LINES.store(self.net.lines.len(), std::sync::atomic::Ordering::Relaxed);
             if std::env::var_os("RIGID_TIME").is_some() {
@@ -468,6 +483,10 @@ impl Rigid<'_> {
                 pairs.len()
             );
         }
+        if std::env::var_os("RIGID_HOLES").is_some() {
+            let all: Vec<usize> = (0..CELLS).filter(|&c| self.empty[c]).collect();
+            self.probe_holes(&all, "holes");
+        }
         if std::env::var_os("RIGID_HEAT").is_some() {
             let (mut sum, mut area, mut top) = (0_i64, 0_i64, 0_i64);
             for p in self.plates.iter().filter(|p| p.alive) {
@@ -495,6 +514,109 @@ impl Rigid<'_> {
         self.carried
             .fossilize(self.sphere, tick, (FOSSIL_MY * TICKS_MY) as u32);
         self.look();
+    }
+
+    /// A probe: where the empty cells lie, by the nearest line point's
+    /// kind (a node counts as a junction), its distance, and for a
+    /// trench the side (the rider's or the sinking plate's).
+    fn probe_holes(&self, cells: &[usize], tag: &str) {
+        let star = self.net.star();
+        let mut pts: Vec<(V3, usize, V3, bool)> = Vec::new();
+        for (k, l) in self.net.lines.iter().enumerate() {
+            for (i, v) in l.v.iter().enumerate() {
+                let end = (i == 0 && star[l.a as usize].len() >= 3)
+                    || (i + 1 == l.v.len() && star[l.b as usize].len() >= 3);
+                let n = l.normal_at(i);
+                let to_rider = if l.sinks_left { scale(n, -ONE) } else { n };
+                pts.push((
+                    v.p,
+                    if end { 4 } else { l.kind as usize },
+                    to_rider,
+                    k == usize::MAX,
+                ));
+            }
+        }
+        // [kind 0..3, junction 4][distance <100, <300, more][side: rider, sinking]
+        let mut h = [[[0_usize; 2]; 3]; 5];
+        for &c in cells {
+            let x = self.sphere.centre[c];
+            let Some(&(p, kind, rider, _)) = pts.iter().min_by_key(|q| km_between(q.0, x)) else {
+                continue;
+            };
+            let d = km_between(p, x);
+            let side = usize::from(dot(sub(x, p), rider) < 0);
+            h[kind][usize::from(d >= 100) + usize::from(d >= 300)][side] += 1;
+        }
+        eprintln!(
+            "{tag} my {} by nearest (ridge,trench,front,collision,junction)[<100,<300,more km][rider side, sinking side] {h:?}",
+            i64::from(self.tick) / TICKS_MY
+        );
+    }
+
+    /// A probe: the plates' pieces on the grid that are not their
+    /// plate's largest, each with what its cells were labelled a tick
+    /// before and the plates around it.
+    fn probe_pieces(&self, before: &[u8]) {
+        let mut seen = vec![false; CELLS];
+        let mut pieces: Vec<(u8, Vec<usize>)> = Vec::new();
+        for c0 in 0..CELLS {
+            if seen[c0] || self.plate[c0] == NONE {
+                continue;
+            }
+            let p = self.plate[c0];
+            let mut todo = vec![c0];
+            seen[c0] = true;
+            let mut members = Vec::new();
+            while let Some(c) = todo.pop() {
+                members.push(c);
+                for &(n, _) in &self.sphere.links[c] {
+                    let n = n as usize;
+                    if !seen[n] && self.plate[n] == p {
+                        seen[n] = true;
+                        todo.push(n);
+                    }
+                }
+            }
+            pieces.push((p, members));
+        }
+        let mut biggest = [0_usize; MAXP];
+        for (p, m) in &pieces {
+            biggest[*p as usize] = biggest[*p as usize].max(m.len());
+        }
+        for (p, m) in &pieces {
+            if m.len() == biggest[*p as usize] {
+                continue;
+            }
+            let was_me = m.iter().filter(|&&c| before[c] == *p).count();
+            let mut around: Vec<u8> = m
+                .iter()
+                .flat_map(|&c| {
+                    self.sphere.links[c]
+                        .iter()
+                        .map(|&(n, _)| self.plate[n as usize])
+                })
+                .filter(|q| q != p)
+                .collect();
+            around.sort_unstable();
+            around.dedup();
+            let empty = m.iter().filter(|&&c| self.empty[c]).count();
+            let kinds: Vec<(u8, usize)> = self
+                .net
+                .lines
+                .iter()
+                .filter(|l| {
+                    (l.left == *p && around.contains(&l.right))
+                        || (l.right == *p && around.contains(&l.left))
+                })
+                .map(|l| (l.kind as u8, l.km() as usize))
+                .collect();
+            eprintln!(
+                "piece my {} plate {p} cells {} was-mine {was_me} empty {empty} around {around:?} kinds {kinds:?} lines {}",
+                i64::from(self.tick) / TICKS_MY,
+                m.len(),
+                self.net.lines.len()
+            );
+        }
     }
 
     /// The mantle's heat above today's, K.

@@ -514,7 +514,10 @@ fn vanish(w: &mut Rigid) {
     }
 }
 
-/// Forget what no plate shows any more.
+/// What no plate shows is kept: new floor goes only where it sinks (a
+/// column under a trench) or onto its lattice ([`Carried::fossilize`]);
+/// a triangle no cell centre of its plate sees is not gone (a thin
+/// ribbon at a fast ridge).
 fn prune(w: &mut Rigid) {
     let sphere = w.sphere;
     for k in 0..w.carried.tris.len() {
@@ -528,10 +531,11 @@ fn prune(w: &mut Rigid) {
             w.plate[sphere.cell_of(x)] == f.plate
         });
         let tri = &mut w.carried.tris[k];
-        tri.unseen = if seen { 0 } else { tri.unseen + 1 };
-        if tri.unseen >= 3 {
-            tri.alive = false;
-        }
+        tri.unseen = if seen {
+            0
+        } else {
+            tri.unseen.saturating_add(1)
+        };
     }
     w.carried.tris.retain(|t| t.alive);
     if w.carried.cols.iter().filter(|c| !c.alive).count() * 4 > w.carried.cols.len() {

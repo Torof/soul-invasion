@@ -47,20 +47,31 @@ pub(crate) fn plate_m(age_my: i64) -> i64 {
 const BASALT_KG: i64 = 400;
 const ECLOGITE_KM: i64 = 60;
 const ECLOGITE_KG: i64 = 150;
+/// The residue of melting is lighter than fertile mantle by β = 4 % of
+/// its density per unit of melt taken (0.5 to 1 % for a fifth melted,
+/// Schutt and Lesher 2006), so ρβ, kg/m³ (Korenaga 2006: a hotter
+/// mantle melts more, leaves a thicker light residue, and its plates
+/// sink less readily).
+const DEPLETED_KG: i64 = 132;
 
 /// What a slab of floor `age_my` old hanging `hang_km` weighs beyond the
 /// mantle it displaces, kg a m of trench, over a mantle `excess_k` hotter
 /// than today's: its cold, ρα ΔT 2√(κt/π) a m² (the half-space, as
 /// thick as the plate model lets it grow: [`plate_m`] × 0.486; ρ = 3,300,
 /// α = 3 × 10⁻⁵), and its crust, buoyant above [`ECLOGITE_KM`] and
-/// heavy below, as thick as the mantle melted it.
+/// heavy below, as thick as the mantle melted it, and the depleted
+/// mantle under it.
 pub(crate) fn slab_kg_m(age_my: i64, hang_km: i64, excess_k: i64) -> i64 {
     let dt = MANTLE_K + excess_k;
     let cold = 4_815 * dt / 1000 * plate_m(age_my) / 100 * hang_km;
     let crust_m = (CRUST_M + CRUST_M_PER_K * excess_k).max(0);
     let crust = crust_m
         * (ECLOGITE_KG * (hang_km - ECLOGITE_KM).max(0) - BASALT_KG * hang_km.min(ECLOGITE_KM));
-    (cold + crust) * 1000
+    // The mantle the crust was melted from stays in the plate, depleted
+    // and lighter: ρβF over the melting column, as much as ρβ × the
+    // crust's thickness, at every depth.
+    let depleted = DEPLETED_KG * crust_m * hang_km;
+    (cold + crust - depleted) * 1000
 }
 
 /// What a slab pulls with, ‰ of a whole slab of floor
