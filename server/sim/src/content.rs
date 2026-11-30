@@ -1249,7 +1249,7 @@ fn hundred() -> u32 {
 
 impl Worth {
     /// The placeholders of `content/needs.ron` (D30): the frame on, with
-    /// the fatigue's weight.
+    /// the fatigue's weight, the family and the company.
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
@@ -1258,8 +1258,8 @@ impl Worth {
             tired_permille_per_hour: 60,
             drowsy_from: 80,
             food_percent: 0,
-            family_percent: 0,
-            company_percent: 0,
+            family_percent: 100,
+            company_percent: 100,
         }
     }
 

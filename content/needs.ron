@@ -1434,18 +1434,18 @@
     //                        whole): before it, time awake costs nothing;
     // food_percent: 0 — the food in sight, an hour of the best plant seen
     //                        (the objective's piece, later);
-    // family_percent: 0 — the `family` weights (a spouse, each young child
-    //                        apart), in per cent;
-    // company_percent: 0 — the `company` weights (too few others, by
-    //                        sociability), in per cent.
+    // family_percent: 100 — the `family` weights (a spouse, each young
+    //                        child apart), as a move weighs them (on);
+    // company_percent: 100 — the `company` weights (too few others, by
+    //                        sociability), as a move weighs them (on).
     worth: (
         shift_percent_by_permille: [(-1000, -60), (0, 0), (1000, 60)],
         walk_permille_per_hour: 0,
         tired_permille_per_hour: 60,
         drowsy_from: 80,
         food_percent: 0,
-        family_percent: 0,
-        company_percent: 0,
+        family_percent: 100,
+        company_percent: 100,
     ),
     // The passages remembered and told (D53, amended 26 November 2026; the
     // project lead, 24 November 2026: "Une personne qui trouve le chemin
