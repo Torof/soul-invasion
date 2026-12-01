@@ -28,6 +28,8 @@ use crate::history::rigid_laws::{
 };
 use crate::history::{CONTINENT, CONTINENT_THICK, OCEAN, SLAB_FULL_KM, Settings};
 
+pub mod hybrid;
+
 /// A cell's side, km and m, and its area, km² and m².
 pub const CELL_KM: i64 = 92;
 const CELL_M: i64 = CELL_KM * 1000;
@@ -404,6 +406,9 @@ struct Tangents {
     cell: Vec<[i64; 3]>,
     x: Vec<[i64; 3]>,
     y: Vec<[i64; 3]>,
+    /// Whether each east and south link holds at this point.
+    holds_x: Vec<bool>,
+    holds_y: Vec<bool>,
 }
 
 /// One level of the multigrid that preconditions the solve: a grid of
@@ -809,8 +814,10 @@ impl Tissue {
                     let xy = if east { [nn, ss, ns] } else { [ss, nn, ns] };
                     if east {
                         t.x[i] = xy;
+                        t.holds_x[i] = !r.yields;
                     } else {
                         t.y[i] = xy;
+                        t.holds_y[i] = !r.yields;
                     }
                 }
             }
@@ -855,27 +862,39 @@ impl Tissue {
         ry0: &[i64],
         eta: i128,
         cap: usize,
+        plates_aware: bool,
     ) -> (Vec<i64>, Vec<i64>, usize) {
         let (cols, n) = (self.setup.cols, rx0.len());
-        // The preconditioner: a multigrid V-cycle on the tangent.
-        let mut xs = t.x.clone();
-        for i in 0..n {
-            if i % cols + 1 == cols {
-                xs[i] = [0; 3];
+        // The preconditioner: a multigrid V-cycle on the tangent, its cells
+        // merged 2 × 2 (test 1), or merged 2 × 2 within each cluster of
+        // holding links only, down to whole plates (the hybrid, test 2).
+        let mut levels = Vec::new();
+        let graph = if plates_aware {
+            Some(hybrid::Multigrid::new(cols, self.setup.rows, t))
+        } else {
+            let mut xs = t.x.clone();
+            for i in 0..n {
+                if i % cols + 1 == cols {
+                    xs[i] = [0; 3];
+                }
             }
-        }
-        let mut levels = vec![Level::new(
-            cols,
-            self.setup.rows,
-            t.cell.clone(),
-            xs,
-            t.y.clone(),
-        )];
-        while let Some(c) = levels[levels.len() - 1].coarse() {
-            levels.push(c);
-        }
+            levels.push(Level::new(
+                cols,
+                self.setup.rows,
+                t.cell.clone(),
+                xs,
+                t.y.clone(),
+            ));
+            while let Some(c) = levels[levels.len() - 1].coarse() {
+                levels.push(c);
+            }
+            None
+        };
         let pre = |rx: &[i64], ry: &[i64], zx: &mut [i64], zy: &mut [i64]| {
-            let (a, b) = vcycle(&levels, rx, ry);
+            let (a, b) = match &graph {
+                Some(g) => g.vcycle(0, rx, ry),
+                None => vcycle(&levels, rx, ry),
+            };
             zx.copy_from_slice(&a);
             zy.copy_from_slice(&b);
         };
@@ -892,7 +911,12 @@ impl Tissue {
         let r00 = dot(rx0, rx0, ry0, ry0);
         // Or the rounding's floor: four stiff links' force over one VS unit
         // on every cell.
-        let floor = i128::from(4 * self.k).pow(2) * n as i128;
+        let floor = match &graph {
+            // The hybrid: each cell's own stiffness (a cell held by the
+            // edge, or a trench cell's brakes, are stiffer than four links).
+            Some(g) => g.floor().max(i128::from(4 * self.k).pow(2) * n as i128),
+            None => i128::from(4 * self.k).pow(2) * n as i128,
+        };
         let tol = (r00 / 1_000_000 * eta / 1_000_000 * eta / 1_000_000 * 1_000_000).max(floor);
         let mut rz = 0_i128;
         for it in 0..cap {
@@ -940,13 +964,15 @@ impl Tissue {
     /// the step (the links' dissipation and the cells' drag against the
     /// forces' work). Convex, so Newton's method with a line search on the
     /// energy finds it; each Newton step solved by [`Tissue::cg`].
-    fn balance(&mut self, k: &mut Coeffs, log: &mut Log) {
+    fn balance(&mut self, k: &mut Coeffs, log: &mut Log, plates_aware: bool) {
         let n = self.vx.len();
         let mut tan = Tangents {
             picard: true,
             cell: vec![[0; 3]; n],
             x: vec![[0; 3]; n],
             y: vec![[0; 3]; n],
+            holds_x: vec![false; n],
+            holds_y: vec![false; n],
         };
         let (mut vx, mut vy) = (self.vx.clone(), self.vy.clone());
         // Converged when no cell is left with more unbalanced force than
@@ -968,7 +994,7 @@ impl Tissue {
             }
             let rx: Vec<i64> = gx.iter().map(|g| -g).collect();
             let ry: Vec<i64> = gy.iter().map(|g| -g).collect();
-            let (mut dx, mut dy, its) = self.cg(&tan, &rx, &ry, 50_000, CG_MAX);
+            let (mut dx, mut dy, its) = self.cg(&tan, &rx, &ry, 50_000, CG_MAX, plates_aware);
             log.cg += its;
             let descent: i128 = (0..n)
                 .map(|i| {
@@ -978,7 +1004,7 @@ impl Tissue {
             if descent >= 0 {
                 // The solve failed: fall back on the gradient, each cell's
                 // force over its own stiffness.
-                (dx, dy, _) = self.cg(&tan, &rx, &ry, 0, 1);
+                (dx, dy, _) = self.cg(&tan, &rx, &ry, 0, 1, plates_aware);
             }
             let along = |gx: &[i64], gy: &[i64]| -> i128 {
                 (0..n)
@@ -1033,10 +1059,47 @@ impl Tissue {
     /// the damage, then the matter's flux over a step as long as `dt_cap`
     /// thousand years or as the fastest cell takes to cross half a cell.
     pub fn step(&mut self, s: &Settings, drive: Drive, dt_cap_kyr: i64) -> Log {
+        let (cols, n) = (self.setup.cols, self.area.len());
+        let mut log = Log::default();
+        let mut k = self.coeffs(s, drive);
+        self.balance(&mut k, &mut log, false);
+        // What each link does, and the damage its slip leaves.
+        let dt = self.dt_for(dt_cap_kyr, &mut log);
+        let mut inc = vec![0_i64; n];
+        let mut mode_x = vec![Mode::Holds; n];
+        let mut mode_y = vec![Mode::Holds; n];
+        for i in 0..n {
+            for east in [true, false] {
+                if east && i % cols + 1 == cols {
+                    continue;
+                }
+                let (j, st) = if east {
+                    (i + 1, &k.sx[i])
+                } else {
+                    (self.south(i), &k.sy[i])
+                };
+                let (mode, slip) = self.classify(st, east, i, j);
+                if mode != Mode::Holds {
+                    log.yielding += 1;
+                    let d = self.damage_of(slip, dt);
+                    inc[i] = inc[i].max(d);
+                    inc[j] = inc[j].max(d);
+                }
+                if east {
+                    mode_x[i] = mode;
+                } else {
+                    mode_y[i] = mode;
+                }
+            }
+        }
+        self.settle(mode_x, mode_y, &inc, dt, &mut log);
+        log
+    }
+
+    /// The links' strengths and the forces of this state and drive.
+    fn coeffs(&self, s: &Settings, drive: Drive) -> Coeffs {
         let (cols, rows) = (self.setup.cols, self.setup.rows);
         let n = cols * rows;
-        let mut log = Log::default();
-        // The links' strengths and the forces of this state.
         let mut sx = vec![Strength::default(); n];
         let mut sy = vec![Strength::default(); n];
         for i in 0..n {
@@ -1076,7 +1139,7 @@ impl Tissue {
                 CELL_KM2 * drag_of(s, class) / 1000
             })
             .collect();
-        let mut k = Coeffs {
+        Coeffs {
             bx,
             by,
             drag0,
@@ -1084,59 +1147,65 @@ impl Tissue {
             rho: FLOW,
             sx,
             sy,
-        };
-        self.balance(&mut k, &mut log);
-        // What each link does, and the damage its slip leaves.
+        }
+    }
+
+    /// The step's length: `cap` thousand years, or as long as the fastest
+    /// cell takes to cross half a cell.
+    fn dt_for(&self, cap: i64, log: &mut Log) -> i64 {
         let (vx, vy) = (&self.vx, &self.vy);
-        let mut dt = dt_cap_kyr;
-        let vmax = (0..n).map(|i| isqrt2(vx[i], vy[i]) / VS).max().unwrap_or(0);
+        let mut dt = cap;
+        let vmax = (0..vx.len())
+            .map(|i| isqrt2(vx[i], vy[i]) / VS)
+            .max()
+            .unwrap_or(0);
         if vmax > 0 {
             // Half a cell, 46 km = 4.6 × 10¹⁰ µm, at the fastest speed.
             dt = dt.min((46_000_000_000 / vmax / 1000).max(1));
         }
         log.vmax = vmax;
-        let mut inc = vec![0_i64; n];
-        let mut mode_x = vec![Mode::Holds; n];
-        let mut mode_y = vec![Mode::Holds; n];
-        for i in 0..n {
-            for east in [true, false] {
-                if east && i % cols + 1 == cols {
-                    continue;
-                }
-                let (j, st) = if east {
-                    (i + 1, &k.sx[i])
-                } else {
-                    (self.south(i), &k.sy[i])
-                };
-                let (dx, dy) = (vx[j] - vx[i], vy[j] - vy[i]);
-                let (dn, ds) = if east { (dx, dy) } else { (dy, dx) };
-                let slip = isqrt2(dx, dy) / VS;
-                let mode = if !respond(self.k, st, dn, ds, FLOW).yields || slip < MOVING_UM {
-                    Mode::Holds
-                } else if dn.abs() * 1000 <= ds.abs() * 364 {
-                    Mode::Slides
-                } else if dn > 0 {
-                    Mode::Opens
-                } else {
-                    Mode::Closes
-                };
-                if mode != Mode::Holds {
-                    log.yielding += 1;
-                    // Strain: the slip over the width of the shear zone that
-                    // carries it inside the cell ([`ZONE_KM`]), ppm; damage
-                    // in ten-thousandths of the strain that damages fully.
-                    let strain = slip * dt / ZONE_KM;
-                    let d = strain * DAMAGE_FULL / (self.setup.strain_full * 1000);
-                    inc[i] = inc[i].max(d);
-                    inc[j] = inc[j].max(d);
-                }
-                if east {
-                    mode_x[i] = mode;
-                } else {
-                    mode_y[i] = mode;
-                }
-            }
-        }
+        dt
+    }
+
+    /// What the link from `i` to `j` (east or south) does at the cells'
+    /// velocities, and its slip, µm a year.
+    fn classify(&self, st: &Strength, east: bool, i: usize, j: usize) -> (Mode, i64) {
+        let (dx, dy) = (self.vx[j] - self.vx[i], self.vy[j] - self.vy[i]);
+        let (dn, ds) = if east { (dx, dy) } else { (dy, dx) };
+        let slip = isqrt2(dx, dy) / VS;
+        let mode = if !respond(self.k, st, dn, ds, FLOW).yields || slip < MOVING_UM {
+            Mode::Holds
+        } else if dn.abs() * 1000 <= ds.abs() * 364 {
+            Mode::Slides
+        } else if dn > 0 {
+            Mode::Opens
+        } else {
+            Mode::Closes
+        };
+        (mode, slip)
+    }
+
+    /// The damage a link slipping `slip` µm a year leaves over `dt` thousand
+    /// years: the strain of the shear zone that carries it inside the cell
+    /// ([`ZONE_KM`]), ppm, in ten-thousandths of the strain that damages
+    /// fully.
+    fn damage_of(&self, slip: i64, dt: i64) -> i64 {
+        let strain = slip * dt / ZONE_KM;
+        strain * DAMAGE_FULL / (self.setup.strain_full * 1000)
+    }
+
+    /// The end of a step: the links' modes and the damage they left, the
+    /// counts, then the matter's flux, the ages, the healing and the
+    /// ledgers.
+    fn settle(
+        &mut self,
+        mode_x: Vec<Mode>,
+        mode_y: Vec<Mode>,
+        inc: &[i64],
+        dt: i64,
+        log: &mut Log,
+    ) {
+        let n = self.area.len();
         self.mode_x = mode_x;
         self.mode_y = mode_y;
         for i in 0..n {
@@ -1145,7 +1214,7 @@ impl Tissue {
                 self.dmg[i] = d * self.area[i];
             }
         }
-        self.measure(&mut log);
+        self.measure(log);
         // The matter's flux, the ledgers, the ages and the healing.
         self.advect(dt);
         let heal = self.setup.heal_my * 1000;
@@ -1162,7 +1231,6 @@ impl Tissue {
         log.area_err = sum(&self.area) + l.area_out + l.area_short - l.area_new - l.area0;
         log.ocean_err = sum(&self.ocean) + l.ocean_out - l.ocean_new - l.ocean0;
         log.cont_err = sum(&self.cont) + l.cont_out - l.cont0;
-        log
     }
 
     /// The counts of a step: deforming cells, bands' widths, plates.
