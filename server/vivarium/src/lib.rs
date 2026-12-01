@@ -843,6 +843,12 @@ pub struct DecisionYear {
     /// Walks home set off by the way the body walked between its home and
     /// the home it left (D53, amended 30 November 2026).
     pub ways_remembered: u32,
+    /// Walks home in the dark that ended where the body thought its camp
+    /// was, neither camp nor fire seen (1 December 2026).
+    pub lost_in_dark: u32,
+    /// Camps' fires seen in the dark beyond the ground's sight, and walked
+    /// to (1 December 2026).
+    pub fires_seen: u32,
     /// Walks home stopped short with no way left the body knew (D53,
     /// amended 30 November 2026), by what stopped them: water, rock, none
     /// seen; and those of them walked by a remembered way.
@@ -3651,6 +3657,8 @@ pub fn run_watched(
                 | News::Objective { .. }
                 | News::Unanswered { .. }
                 | News::WayRemembered { .. }
+                | News::LostInTheDark { .. }
+                | News::FireSeen { .. }
                 | News::HomeWalkStopped { .. } => continue,
                 News::Copied {
                     body,
@@ -5009,6 +5017,16 @@ fn barred_news(
                 .entry((tribe, year))
                 .or_default()
                 .ways_remembered += 1;
+            return true;
+        }
+        News::LostInTheDark { body, .. } | News::FireSeen { body, .. } => {
+            let tribe = people.get(body).map_or(0, |p| p.tribe);
+            let dec = tally.decisions.entry((tribe, year)).or_default();
+            if matches!(news, News::LostInTheDark { .. }) {
+                dec.lost_in_dark += 1;
+            } else {
+                dec.fires_seen += 1;
+            }
             return true;
         }
         News::HomeWalkStopped {

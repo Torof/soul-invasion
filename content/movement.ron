@@ -96,6 +96,17 @@
 //                      70 cm: fruit seen nearer is groped for, picked the
 //                      slower by that share. The sizes and contrasts are
 //                      placeholders (D30); the laws are real.
+//                      In the dark, out of sight of its goal and of its
+//                      camp's fire, a body walks by its sense of its own
+//                      motion and misses by 10 % of the walk under an open
+//                      sky (Loomis et al. 1993), by the whole walk under
+//                      the trees, where no star keeps its heading (Souman
+//                      et al. 2009: walkers in a forest under clouds walked
+//                      in circles). A fire burns at a camp where someone
+//                      sits at night (a simplification until fire is an
+//                      object); it is seen 5 km away in the open, the
+//                      horizon for its flames, and through a wood no
+//                      farther than the wood's sight. Placeholders (D30).
 (
     carry_capacity_g: 20000,
     hands_g: 1000,
@@ -126,6 +137,9 @@
         body: (size_mm: 500, contrast_permille: 500),
         fruit: (size_mm: 20, contrast_permille: 300),
         reach_mm: 700,
+        astray_open_permille: 100,
+        astray_canopy_permille: 1000,
+        fire_seen_tiles: 5000,
     ),
     terrain_costs: {
         grass: Some(10),

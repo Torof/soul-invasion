@@ -402,6 +402,18 @@ pub struct Light {
     /// How far a hand reaches to pick, in millimetres: fruit seen nearer
     /// than this is picked more slowly, groped for.
     pub reach_mm: u32,
+    /// How far a body walking in the dark out of sight of its goal misses
+    /// it, in thousandths of the walk, under an open sky (the stars and the
+    /// moon keep its heading; Loomis et al. 1993, walking by the body's
+    /// sense of its own motion).
+    pub astray_open_permille: u32,
+    /// The same under the trees, where no sky is seen and the heading is
+    /// lost (Souman et al. 2009, walkers in a forest under clouds walked
+    /// in circles).
+    pub astray_canopy_permille: u32,
+    /// How far a fire is seen at night in the open, in tiles: the horizon
+    /// of a standing body for a fire's flames.
+    pub fire_seen_tiles: u32,
 }
 
 impl Light {
@@ -435,6 +447,9 @@ impl Light {
                 contrast_permille: 300,
             },
             reach_mm: 700,
+            astray_open_permille: 100,
+            astray_canopy_permille: 1000,
+            fire_seen_tiles: 5000,
         }
     }
 

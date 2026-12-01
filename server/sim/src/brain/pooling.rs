@@ -1332,6 +1332,7 @@ mod tests {
             memory: &mut memory,
             news: &mut news,
             reserves: &mut brains.reserves,
+            fires: &brains.at_fire,
         };
         let mind = brains.minds.get_mut(&id).unwrap();
         let decision = decide(world, rules, &mut land, id, mind, 7);
