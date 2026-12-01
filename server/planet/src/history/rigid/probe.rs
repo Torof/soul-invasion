@@ -94,6 +94,10 @@ pub(crate) struct Tally {
     pub(crate) to_stranger: u32,
     /// Regions per plate after each mend beyond one: the surplus.
     pub(crate) surplus_after_mend: Vec<i64>,
+    /// Back-arcs: each trench's pull across its arc, ‰ of what the arc
+    /// holds (negative: pushed), and cuts that crossed another line.
+    pub(crate) arc_strain: Vec<i32>,
+    pub(crate) arc_blocked: u32,
     /// The lines laid anew this tick (their names).
     pub(crate) reshaped: Vec<u32>,
     /// Ridges and fronts that turned into each other.
@@ -480,7 +484,7 @@ pub(crate) fn report(w: &Rigid) {
     );
     land(w, &t);
     ARCS_KM3.fetch_add(t.arc_given, std::sync::atomic::Ordering::Relaxed);
-    earth(w, plates, pieces);
+    earth(w, plates, pieces, &t);
     eprintln!(
         "TIME my {my} {}",
         START
@@ -939,7 +943,7 @@ static ARCS_KM3: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::ne
     clippy::cast_possible_truncation,
     reason = "a probe's reading, outside the model"
 )]
-fn earth(w: &Rigid, plates: usize, pieces: usize) {
+fn earth(w: &Rigid, plates: usize, pieces: usize, tally: &Tally) {
     let my = i64::from(w.tick) / TICKS_MY;
     let mut km = [0_i64; 4];
     for l in &w.net.lines {
@@ -970,6 +974,100 @@ fn earth(w: &Rigid, plates: usize, pieces: usize) {
     // The trenches, segment by segment, weighed by length.
     let across = motion::trench_across(w);
     let om = |p: u8| w.plates[p as usize].omega;
+    // Back-arc lines: each microplate's parting from the plate behind,
+    // µm a year (mean over its back-arc line, negative: closing).
+    let mut behind = vec![0_i64; 256];
+    let (mut ba_ridge, mut ba_front, mut micro) = (0_i64, 0_i64, 0_u32);
+    let mut ba_part = Vec::new();
+    for l in w.net.lines.iter().filter(|l| l.backarc()) {
+        let n = l.v.len() as i64;
+        let mean = -(0..l.v.len())
+            .map(|i| super::events::closing(w, l, i))
+            .sum::<i64>()
+            / n.max(1);
+        behind[l.fore as usize] = mean;
+        micro += 1;
+        if l.kind == LineKind::Ridge {
+            ba_ridge += l.km();
+            ba_part.push(mean / 1000);
+        } else {
+            ba_front += l.km();
+        }
+    }
+    // Sutures: why the plates of each sutured pair have not welded.
+    let mut pairs: Vec<(u8, u8)> = Vec::new();
+    for l in w
+        .net
+        .lines
+        .iter()
+        .filter(|l| l.kind == LineKind::Front && l.sutured)
+    {
+        let pair = (l.left.min(l.right), l.left.max(l.right));
+        if !pairs.contains(&pair) {
+            pairs.push(pair);
+        }
+    }
+    let (mut other_line, mut moving_self, mut moving_other, mut waiting) = (0, 0, 0, 0);
+    let mut moves: Vec<i64> = Vec::new();
+    let mut other_kinds = [0_u32; 4];
+    for &(a, b) in &pairs {
+        let between: Vec<&Line> = w
+            .net
+            .lines
+            .iter()
+            .filter(|l| l.has(a) && l.has(b))
+            .collect();
+        if let Some(o) = between.iter().find(|l| l.kind != LineKind::Front) {
+            other_line += 1;
+            other_kinds[o.kind as usize] += 1;
+            continue;
+        }
+        let fast = |l: &Line| {
+            (0..l.v.len())
+                .map(|i| super::events::closing(w, l, i).abs())
+                .max()
+                .unwrap_or(0)
+        };
+        let worst_self = between
+            .iter()
+            .filter(|l| l.sutured)
+            .map(|l| fast(l))
+            .max()
+            .unwrap_or(0);
+        let worst_other = between
+            .iter()
+            .filter(|l| !l.sutured)
+            .map(|l| fast(l))
+            .max()
+            .unwrap_or(0);
+        if worst_self >= 2_000 {
+            moving_self += 1;
+            moves.push(worst_self / 1000);
+        } else if worst_other >= 2_000 {
+            moving_other += 1;
+            moves.push(worst_other / 1000);
+        } else {
+            waiting += 1;
+        }
+    }
+    // The slabs: how many, how wide (each counted once, by its width).
+    let widths = forces::slab_widths(&w.net);
+    let mut slab_w: Vec<i64> = Vec::new();
+    let mut slab_seen = std::collections::BTreeSet::new();
+    for (k, l) in w.net.lines.iter().enumerate() {
+        if l.kind == LineKind::Trench && slab_seen.insert((l.sinking(), widths[k])) {
+            slab_w.push(widths[k]);
+        }
+    }
+    slab_w.sort_unstable();
+    let slab_p50 = slab_w.get(slab_w.len() / 2).copied().unwrap_or(0);
+    moves.sort_unstable();
+    let moves_p50 = moves.get(moves.len() / 2).copied().unwrap_or(0);
+    ba_part.sort_unstable();
+    let part_p50 = ba_part.get(ba_part.len() / 2).copied().unwrap_or(0);
+    let mut strain = tally.arc_strain.clone();
+    strain.sort_unstable();
+    let sq = |f: usize| strain.get(strain.len() * f / 100).copied().unwrap_or(0);
     let (mut len, mut vt, mut vt_abs, mut vsp, mut vs_pos, mut vsp_pos) =
         (0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64);
     let mut back = [0_i64; 3];
@@ -997,7 +1095,10 @@ fn earth(w: &Rigid, plates: usize, pieces: usize) {
                 by_drag +=
                     i128::from((sp + t) * d) * i128::from(dr) * 1000 / i128::from((dr + ds).max(1));
             }
-            let opening = t - rider;
+            let _ = rider;
+            // The back-arc behind: the rider's parting from the plate
+            // across its back-arc line, if it is a fore-arc microplate.
+            let opening = behind[l.riding() as usize];
             back[if opening > 5_000 {
                 0
             } else if opening < -5_000 {
@@ -1031,7 +1132,7 @@ fn earth(w: &Rigid, plates: usize, pieces: usize) {
         deep += i64::from(col.rock.thick >= 600);
     }
     eprintln!(
-        "EARTH my {my} excess {} ridge-km {} trench-km {} front-km {} collision-km {} lines {} plates {plates} pieces {pieces} speed {} top {} trench-vt {} trench-abs {} vsp {} share {} share-drag {} backarc-ext {} neutral {} short {} floor-age {} old180 {} land-km3 {} arcs-km3 {} land-cols {} cols60 {} col-km {} collisions {} broken {} welds {} suture-km {} sutures-subducted {} sutures-rifted {} empty {}",
+        "EARTH my {my} excess {} ridge-km {} trench-km {} front-km {} collision-km {} lines {} plates {plates} pieces {pieces} speed {} top {} trench-vt {} trench-abs {} vsp {} share {} share-drag {} backarc-ext {} neutral {} short {} floor-age {} old180 {} land-km3 {} arcs-km3 {} land-cols {} cols60 {} col-km {} collisions {} broken {} welds {} suture-km {} sutures-subducted {} sutures-rifted {} empty {} micro {micro} ba-ridge-km {ba_ridge} ba-front-km {ba_front} ba-part-p50 {part_p50} ba-opened {} ba-shortened {} ba-welds {} ba-flips {} ba-blocked {} arc-strain-p10 {} p50 {} p90 {} max {} suture-pairs {} why-other-line {other_line} other-kinds {} why-moving-self {moving_self} why-moving-other {moving_other} why-waiting {waiting} moving-p50 {moves_p50} slabs {} slab-width-p50 {slab_p50} slab-width-max {}",
         w.excess_k(),
         km[LineKind::Ridge as usize],
         km[LineKind::Trench as usize],
@@ -1067,6 +1168,23 @@ fn earth(w: &Rigid, plates: usize, pieces: usize) {
         w.log.sutures_subducted,
         w.log.sutures_rifted,
         w.empty.iter().filter(|&&e| e).count(),
+        w.log.backarcs_opened,
+        w.log.backarcs_shortened,
+        w.log.backarc_welds,
+        w.log.backarc_flips,
+        tally.arc_blocked,
+        sq(10),
+        sq(50),
+        sq(90),
+        strain.last().copied().unwrap_or(0),
+        pairs.len(),
+        other_kinds
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join("/"),
+        slab_w.len(),
+        slab_w.last().copied().unwrap_or(0),
     );
 }
 

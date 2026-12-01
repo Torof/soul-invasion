@@ -195,6 +195,58 @@ pub(crate) fn collision_holds(w: &Rigid, l: &Line, x: V3, n: V3) -> i64 {
 /// Brenner 1965), a slab as wide as it hangs deep.
 const TOROIDAL: i64 = 1_500;
 
+/// The depth at which the rising mantle starts to melt, m, over a
+/// mantle `x_k` hotter than today's: its potential temperature over a
+/// solidus of 1,100 °C at the surface rising 3.5 K a km faster than the
+/// adiabat (71 km today).
+pub(crate) fn melt_m(x_k: i64) -> i64 {
+    (MANTLE_K + x_k - 1_100).max(0) * 1000 * 2 / 7
+}
+
+/// A trench segment's slab brakes, `km` long, at point `v`, its slab
+/// `width_km` wide: the viscous link between its two plates (the slab's
+/// Stokes drag and the plate's bending) and the mantle's brake on the
+/// riding plate's motion across it (the flow around the slab's edges).
+pub(crate) fn slab_brakes(
+    s: &Settings,
+    v: &Vx,
+    km: i64,
+    width_km: i64,
+    viscosity: i64,
+    melt_m: i64,
+) -> (i128, i128) {
+    let full = slab_full(s);
+    // The slab sinks through the mantle against its drag (Stokes: as the
+    // viscosity, the slab's length and its speed; a whole slab sinks free
+    // at [`motion::SLAB_DRAIN_UM`] under today's mantle), at the speed the
+    // two plates close: the brake is between them. No wedge suction
+    // besides: the weight of a slab in the upper mantle is passed to the
+    // plates whole, as pull (Conrad and Lithgow-Bertelloni 2002); the
+    // wedge's flow is how part of it reaches the rider, already counted in
+    // the push (2 December 2026, decision 2).
+    let hang = i64::from(v.slab_km).min(SLAB_FULL_KM);
+    let k_slab = i128::from(full) * i128::from(viscosity) / 1000 * i128::from(hang)
+        / i128::from(SLAB_FULL_KM)
+        * i128::from(km)
+        / i128::from(motion::SLAB_DRAIN_UM);
+    // The hinge goes back or forth with the rider: the mantle around the
+    // slab's edges brakes the rider's motion across the trench (decision 1
+    // of 2 December 2026, the brake of step 4 brought forward).
+    let k_tor =
+        k_slab * i128::from(TOROIDAL) / 1000 * i128::from(width_km) / i128::from(SLAB_FULL_KM);
+    // The plate bends into its trench against its own stiffness (Conrad
+    // and Hager 1999: dissipation as η_l u² (h/R)³, some 40 % of an old
+    // slab's pull at 50 mm a year), u the speed it goes through the hinge,
+    // the plates' closing. Its stiff lid is as thick as its cold or as the
+    // mantle melted dry under its ridge, whichever is more (Korenaga 2006).
+    let h = i128::from(plate_m(i64::from(v.slab_age)).max(melt_m));
+    let h0 = i128::from(plate_m(s.slab_age_my).max(1));
+    let k_bend = i128::from(full) * i128::from(BEND_SHARE) / 1000 * h * h / h0 * h / h0 / h0
+        * i128::from(km)
+        / i128::from(BEND_AT_UM);
+    (k_slab + k_bend, k_tor)
+}
+
 /// The root of `x` in a union of sets.
 fn find(up: &mut [usize], x: usize) -> usize {
     let mut r = x;
@@ -395,7 +447,7 @@ pub(crate) fn solve(w: &mut Rigid) {
     // The depth at which the rising mantle starts to melt, m: its
     // potential temperature over a solidus of 1,100 °C at the surface
     // rising 3.5 K a km faster than the adiabat (71 km today).
-    let melt_m = (MANTLE_K + x_k - 1_100).max(0) * 1000 * 2 / 7;
+    let melt_m = melt_m(x_k);
     let erfinv = erfinv_micro(MECHANICAL_C * 1_000_000 / (MANTLE_K + x_k).max(MECHANICAL_C + 1));
     // Each run of cells and of lines on its own thread; the sums are
     // exact (integers), the lists kept in order.
@@ -549,53 +601,16 @@ pub(crate) fn solve(w: &mut Rigid) {
                             let into_rider = if l.sinks_left { scale(n, -ONE) } else { n };
                             add_force(l.sinking(), scale(into_rider, pull), 0);
                             add_force(l.riding(), scale(into_rider, -pull), 0);
-                            // The slab sinks through the mantle against its drag
-                            // (Stokes: as the viscosity, the slab's length and its
-                            // speed; a whole slab sinks free at
-                            // [`motion::SLAB_DRAIN_UM`] under today's mantle), at
-                            // the speed the two plates close: the brake is
-                            // between them. No wedge suction besides: the
-                            // weight of a slab in the upper mantle is passed
-                            // to the plates whole, as pull (Conrad and
-                            // Lithgow-Bertelloni 2002); the wedge's flow is how
-                            // part of it reaches the rider, already counted in
-                            // the push above (2 December 2026, decision 2).
-                            let hang = i64::from(v.slab_km).min(SLAB_FULL_KM);
-                            let k_slab = i128::from(full) * i128::from(viscosity) / 1000
-                                * i128::from(hang)
-                                / i128::from(SLAB_FULL_KM)
-                                * i128::from(km)
-                                / i128::from(motion::SLAB_DRAIN_UM);
-                            // The hinge goes back or forth with the rider: the
-                            // mantle around the slab's edges brakes the
-                            // rider's motion across the trench (decision 1 of
-                            // 2 December 2026, the brake of step 4 brought
-                            // forward).
-                            let k_tor = k_slab * i128::from(TOROIDAL) / 1000
-                                * i128::from(widths[k])
-                                / i128::from(SLAB_FULL_KM);
-                            // The plate bends into its trench against its own
-                            // stiffness (Conrad and Hager 1999: dissipation as
-                            // η_l u² (h/R)³, some 40 % of an old slab's pull at
-                            // 50 mm a year), u the speed it goes through the
-                            // hinge, the plates' closing. Its stiff lid is as
-                            // thick as its cold or as the mantle melted dry
-                            // under its ridge, whichever is more (Korenaga
-                            // 2006).
-                            let h = i128::from(plate_m(i64::from(v.slab_age)).max(melt_m));
-                            let h0 = i128::from(plate_m(s.slab_age_my).max(1));
-                            let k_bend =
-                                i128::from(full) * i128::from(BEND_SHARE) / 1000 * h * h / h0 * h
-                                    / h0
-                                    / h0
-                                    * i128::from(km)
-                                    / i128::from(BEND_AT_UM);
+                            // The slab's brakes: between its plates, and the
+                            // mantle's on the rider ([`slab_brakes`]).
+                            let (k_link, k_tor) =
+                                slab_brakes(s, v, km, widths[k], viscosity, melt_m);
                             let m = cross(x, n);
                             links.push(Link {
                                 a: l.riding(),
                                 b: l.sinking(),
                                 m: cross(x, into_rider),
-                                k: k_slab + k_bend,
+                                k: k_link,
                             });
                             slabs.push((l.riding(), m, k_tor));
                             if l.kind == LineKind::Collision {
@@ -767,6 +782,11 @@ fn front_hold(w: &Rigid, l: &Line, x: V3, n: V3) -> (i64, i64) {
     let (rc, ra) = w.crust_at(l.right, step(x, scale(n, -ONE), 40));
     let heat = w.heat[w.sphere.cell_of(x)];
     let (x_k, strength) = (w.excess_k(), w.strength());
+    // A back-arc's front lies in the arc's hot lithosphere, whatever its
+    // crust: it holds what the arc holds, and no edge weighs on it.
+    if l.backarc() {
+        return (super::backarc::arc_holds(w, x), 0);
+    }
     match (lc == OCEAN, rc == OCEAN) {
         // Two continents: nothing can sink; it piles, and holds what a
         // collision holds.

@@ -108,7 +108,10 @@ pub(crate) fn before_motion(w: &mut Rigid) {
                     / n as i64;
                 pull < TRENCH_DIES
             }
-            LineKind::Ridge => mean > PARTS_UM,
+            // A back-arc's ridge also dies when its plates no longer part
+            // (the arc's tension has fallen: the rift is extinct), so that
+            // its microplate can weld back.
+            LineKind::Ridge => mean > PARTS_UM || (l.backarc() && mean > -PARTS_UM),
             LineKind::Front => mean < -PARTS_UM,
             LineKind::Collision => false,
         };
@@ -119,8 +122,10 @@ pub(crate) fn before_motion(w: &mut Rigid) {
             0
         };
         // A ridge is one while its plates part, a front while they do not:
-        // the motion decides at once. A trench lives on its slab.
-        let holds = if l.kind == LineKind::Trench {
+        // the motion decides at once. A trench lives on its slab; a
+        // back-arc changes only once its change has held (a basin that
+        // opened and shut at each step was the risk named by the study).
+        let holds = if l.kind == LineKind::Trench || l.backarc() {
             HOLDS_MY * TICKS_MY
         } else {
             1
@@ -135,6 +140,9 @@ pub(crate) fn before_motion(w: &mut Rigid) {
                 LineKind::Ridge => {
                     l.kind = LineKind::Front;
                     w.log.ridges_died += 1;
+                    if l.backarc() {
+                        w.log.backarc_flips += 1;
+                    }
                     super::probe::with(|t| t.flips += 1);
                 }
                 LineKind::Front => {
@@ -145,6 +153,9 @@ pub(crate) fn before_motion(w: &mut Rigid) {
                     }
                     l.sutured = false;
                     w.log.ridges_born += 1;
+                    if l.backarc() {
+                        w.log.backarc_flips += 1;
+                    }
                     super::probe::with(|t| t.flips += 1);
                 }
                 LineKind::Collision => {}
@@ -236,6 +247,7 @@ fn born_of_front(w: &mut Rigid, k: usize) {
         w.log.sutures_subducted += 1;
     }
     l.sutured = false;
+    l.fore = NONE;
     l.kind = LineKind::Trench;
     l.sinks_left = sinks_left;
     l.born = w.t;
@@ -615,7 +627,8 @@ pub(crate) fn weld(w: &mut Rigid, keep: u8, gone: u8) {
     pl.km2 = 0;
 }
 
-/// Two plates welded by a suture weld into one once nothing moves across
+/// Two plates welded by a suture (or a fore-arc microplate and the plate
+/// behind it, by its closed back-arc) weld into one once nothing moves across
 /// any line between them for [`HOLDS_MY`]: closing or parting no faster
 /// than [`PARTS_UM`] (a stable plate's inside deforms by a mm or two a
 /// year at most), the suture's slab gone, no trench or ridge between
@@ -625,7 +638,7 @@ pub(crate) fn weld(w: &mut Rigid, keep: u8, gone: u8) {
 fn welds(w: &mut Rigid) {
     let mut pairs: Vec<(u8, u8)> = Vec::new();
     for l in &w.net.lines {
-        if l.kind == LineKind::Front && l.sutured {
+        if l.kind == LineKind::Front && (l.sutured || l.backarc()) {
             let pair = (l.left.min(l.right), l.left.max(l.right));
             if !pairs.contains(&pair) {
                 pairs.push(pair);
@@ -651,9 +664,12 @@ fn welds(w: &mut Rigid) {
         }
         let held = between.iter().all(|&k| {
             let l = &w.net.lines[k];
-            !l.sutured || i64::from(l.still) >= HOLDS_MY * TICKS_MY
+            !(l.sutured || l.backarc()) || i64::from(l.still) >= HOLDS_MY * TICKS_MY
         });
         if quiet && held {
+            if between.iter().any(|&k| w.net.lines[k].backarc()) {
+                w.log.backarc_welds += 1;
+            }
             let (keep, gone) = if w.plates[a as usize].km2 >= w.plates[b as usize].km2 {
                 (a, b)
             } else {

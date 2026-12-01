@@ -308,7 +308,6 @@ fn tear(w: &mut Rigid, p: u8, cut: &Cut) {
     // The plate's other lines on the new side go to the new plate: its
     // edge followed from the cut's first end, on the new side, round to
     // its second end.
-    let sphere = w.sphere;
     let lines_of_p = |net: &Net, n: u32| -> Vec<usize> {
         (0..net.lines.len())
             .filter(|&kk| kk != k && (net.lines[kk].left == p || net.lines[kk].right == p))
@@ -372,71 +371,19 @@ fn tear(w: &mut Rigid, p: u8, cut: &Cut) {
     let on_b: Vec<bool> = (0..CELLS)
         .map(|c| old_plate[c] == p && w.plate[c] == q)
         .collect();
-    // What the plate carries: each thing with its side, both across the
-    // cut.
-    let frames: Vec<u32> = (0..w.carried.frames.len() as u32)
-        .filter(|&f| w.carried.frames[f as usize].plate == p)
-        .collect();
-    let mut twin = std::collections::HashMap::new();
-    for &f in &frames {
-        let rot = w.carried.frames[f as usize].rot;
-        twin.insert(f, w.carried.frame(rot, q));
-    }
     let near_cut = |x: V3| {
         let off = i128::from(dot(nrm, x)).abs() * i128::from(RADIUS_KM) / i128::from(ONE);
         off <= i128::from(STRADDLE_KM)
             && km_between(x, cut.spot) <= arc_km(a, cut.spot).max(arc_km(b, cut.spot)) + STRADDLE_KM
     };
-    let ncols = w.carried.cols.len();
-    for i in 0..ncols {
-        let col = w.carried.cols[i];
-        if !col.alive || !twin.contains_key(&col.frame) {
-            continue;
-        }
-        let f = &w.carried.frames[col.frame as usize];
-        let x = normalize(apply(&f.rot, sphere.centre[col.at as usize]));
-        let on_new = on_b[sphere.cell_of(x)];
-        let straddles = near_cut(x);
-        if straddles {
-            let mut c2 = col;
-            c2.frame = twin[&col.frame];
-            if c2.rock.class != OCEAN {
-                // Stretched to twice its width on the cut, the crust is
-                // half as thick (decided by us: a margin's β of 2).
-                c2.rock.margins |= RIFT;
-                c2.rock.thick /= 2;
-                w.carried.cols[i].rock = c2.rock;
-            }
-            w.carried.add_col(c2);
-        } else if on_new {
-            w.carried.kill_col(i);
-            let mut c2 = col;
-            c2.frame = twin[&col.frame];
-            w.carried.add_col(c2);
-        }
-    }
-    let ntris = w.carried.tris.len();
-    for i in 0..ntris {
-        let t = w.carried.tris[i];
-        if !t.alive || !twin.contains_key(&t.frame) {
-            continue;
-        }
-        let f = &w.carried.frames[t.frame as usize];
-        let g = normalize(apply(&f.rot, normalize(add(add(t.p[0], t.p[1]), t.p[2]))));
-        let mut t2 = t;
-        t2.frame = twin[&t.frame];
-        if near_cut(g) {
-            w.carried.tris.push(t2);
-        } else if on_b[sphere.cell_of(g)] {
-            w.carried.tris[i] = t2;
-        }
-    }
+    let sphere = w.sphere;
+    let home = hand_over(w, p, q, |x| on_b[sphere.cell_of(x)], near_cut);
     let old = w.plates[p as usize];
     w.plates[q as usize] = Plate {
         alive: true,
         omega: old.omega,
         stage: old.stage,
-        home: twin[&old.home],
+        home,
         born: w.t,
         km2: 0,
         cont_km2: 0,
@@ -475,4 +422,70 @@ fn tear(w: &mut Rigid, p: u8, cut: &Cut) {
             w.odd
         );
     }
+}
+
+/// What plate `p` carries handed to plate `q`, torn from it: each thing
+/// with its side (`goes`: whether a point now lies on `q`'s), both for what lies across
+/// the cut (`near_cut`), so that each side's crust ends at the cut itself,
+/// the face showing only its own side. Continental crust across the cut,
+/// stretched to twice its width, is half as thick (decided by us: a
+/// margin's β of 2). Returns `q`'s home frame.
+pub(crate) fn hand_over(
+    w: &mut Rigid,
+    p: u8,
+    q: u8,
+    goes: impl Fn(V3) -> bool,
+    near_cut: impl Fn(V3) -> bool,
+) -> u32 {
+    let sphere = w.sphere;
+    let frames: Vec<u32> = (0..w.carried.frames.len() as u32)
+        .filter(|&f| w.carried.frames[f as usize].plate == p)
+        .collect();
+    let mut twin = std::collections::HashMap::new();
+    for &f in &frames {
+        let rot = w.carried.frames[f as usize].rot;
+        twin.insert(f, w.carried.frame(rot, q));
+    }
+    let ncols = w.carried.cols.len();
+    for i in 0..ncols {
+        let col = w.carried.cols[i];
+        if !col.alive || !twin.contains_key(&col.frame) {
+            continue;
+        }
+        let f = &w.carried.frames[col.frame as usize];
+        let x = normalize(apply(&f.rot, sphere.centre[col.at as usize]));
+        let on_new = goes(x);
+        if near_cut(x) {
+            let mut c2 = col;
+            c2.frame = twin[&col.frame];
+            if c2.rock.class != OCEAN {
+                c2.rock.margins |= RIFT;
+                c2.rock.thick /= 2;
+                w.carried.cols[i].rock = c2.rock;
+            }
+            w.carried.add_col(c2);
+        } else if on_new {
+            w.carried.kill_col(i);
+            let mut c2 = col;
+            c2.frame = twin[&col.frame];
+            w.carried.add_col(c2);
+        }
+    }
+    let ntris = w.carried.tris.len();
+    for i in 0..ntris {
+        let t = w.carried.tris[i];
+        if !t.alive || !twin.contains_key(&t.frame) {
+            continue;
+        }
+        let f = &w.carried.frames[t.frame as usize];
+        let g = normalize(apply(&f.rot, normalize(add(add(t.p[0], t.p[1]), t.p[2]))));
+        let mut t2 = t;
+        t2.frame = twin[&t.frame];
+        if near_cut(g) {
+            w.carried.tris.push(t2);
+        } else if goes(g) {
+            w.carried.tris[i] = t2;
+        }
+    }
+    twin[&w.plates[p as usize].home]
 }

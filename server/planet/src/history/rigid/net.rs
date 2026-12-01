@@ -61,6 +61,10 @@ pub(crate) struct Vx {
     /// Collision: how long its slab has been held up by the crust it
     /// swallowed, ticks (it necks, then breaks off).
     pub(crate) held: u32,
+    /// Trench: how long the arc behind it has been pulled apart (positive)
+    /// or pushed together (negative) harder than it holds, ticks
+    /// ([`super::backarc`]).
+    pub(crate) strained: i32,
 }
 
 impl Vx {
@@ -75,6 +79,7 @@ impl Vx {
             pressed: 0,
             load: 0,
             held: 0,
+            strained: 0,
         }
     }
 
@@ -90,6 +95,15 @@ impl Vx {
             pressed: a.pressed.min(b.pressed),
             load: i32::midpoint(a.load, b.load),
             held: a.held.max(b.held),
+            strained: if a.strained.signum() == b.strained.signum() {
+                if a.strained.abs() <= b.strained.abs() {
+                    a.strained
+                } else {
+                    b.strained
+                }
+            } else {
+                0
+            },
         }
     }
 }
@@ -123,6 +137,13 @@ pub(crate) struct Line {
     /// Suture: how long its plates have neither closed nor parted across
     /// it, ticks.
     pub(crate) still: u32,
+    /// A back-arc, the line through an arc that parts a fore-arc
+    /// microplate from the plate behind it ([`super::backarc`]): its
+    /// microplate (the plate that rides the trench in front of it), else
+    /// [`NONE`]. It holds what an arc's hot lithosphere holds, and its
+    /// microplate welds back once it is quiet; the line is a back-arc no
+    /// more once that plate is gone (welded, swallowed).
+    pub(crate) fore: u8,
 }
 
 impl Line {
@@ -157,6 +178,11 @@ impl Line {
             (self.v[i - 1].p, self.v[i + 1].p)
         };
         left_normal(a, b)
+    }
+
+    /// Whether it is a back-arc.
+    pub(crate) fn backarc(&self) -> bool {
+        self.fore != NONE
     }
 
     pub(crate) fn has(&self, p: u8) -> bool {
@@ -209,6 +235,7 @@ impl Net {
             dying: 0,
             sutured: false,
             still: 0,
+            fore: NONE,
         });
         self.lines.len() - 1
     }
@@ -317,6 +344,9 @@ impl Net {
                 a.b = b.b;
                 a.born = a.born.min(b.born);
                 a.squared &= b.squared;
+                if a.fore == NONE {
+                    a.fore = b.fore;
+                }
                 self.lines[i] = a;
                 self.lines.swap_remove(j);
                 self.nodes[n].alive = false;
@@ -463,6 +493,9 @@ impl Net {
     /// Give plate `from`'s lines to plate `to`.
     pub(crate) fn rename(&mut self, from: u8, to: u8) {
         for l in &mut self.lines {
+            if l.fore == from {
+                l.fore = NONE;
+            }
             if l.left == from {
                 l.left = to;
             }

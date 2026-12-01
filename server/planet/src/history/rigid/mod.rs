@@ -27,6 +27,7 @@
 use super::*;
 use crate::longitude;
 
+mod backarc;
 mod content;
 mod events;
 mod forces;
@@ -288,6 +289,16 @@ pub struct Log {
     pub gaps_filled: u32,
     /// Ridges born across a gap, where its two plates part.
     pub ridges_born_in_gaps: u32,
+    /// Plates parted behind their arc, pulled apart: back-arc ridges
+    /// opened.
+    pub backarcs_opened: u32,
+    /// Plates parted behind their arc, pushed together: back-arc fronts
+    /// that shorten.
+    pub backarcs_shortened: u32,
+    /// Fore-arc microplates welded back to the plate behind.
+    pub backarc_welds: u32,
+    /// Back-arc lines turned from ridge to front or back.
+    pub backarc_flips: u32,
 }
 
 /// The history of the planet born from `seed`, by the rigid model.
@@ -584,6 +595,7 @@ impl Rigid<'_> {
         let v0 = probe::land_km3(self);
         let mut ck = std::time::Instant::now();
         rift::rifts(self);
+        backarc::backarcs(self);
         probe::clock(11, &mut ck);
         let v1 = probe::land_km3(self);
         let q1 = probe::rough(&self.net);
