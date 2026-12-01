@@ -87,7 +87,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::content::{Content, Decisions, Fire, Light, Reputation, Temperance, Trials};
+use crate::content::{Content, Decisions, Fire, Reputation, Temperance, Trials};
 use crate::crops::{self, Bearer, Source};
 use crate::r#gen::scatter::{self, purpose};
 use crate::lru::Lru;
@@ -2114,23 +2114,12 @@ pub enum News {
         at: u64,
     },
     /// `body`, walking home in the dark, came to where it thought its camp
-    /// was and saw neither it nor its fire, `tiles` from it (1 December
-    /// 2026): it lies down there. A measure.
+    /// was and did not see it, `tiles` from it (1 December 2026): it lies
+    /// down there. A measure.
     LostInTheDark {
         /// Who.
         body: BodyId,
         /// How far from its camp, in tiles.
-        tiles: u32,
-        /// When.
-        at: u64,
-    },
-    /// `body` saw its camp's fire in the dark, `tiles` away, beyond what
-    /// it sees of the ground (1 December 2026), and walks to it. A
-    /// measure.
-    FireSeen {
-        /// Who.
-        body: BodyId,
-        /// How far, in tiles.
         tiles: u32,
         /// When.
         at: u64,
@@ -5992,7 +5981,6 @@ impl Brains {
             memory: &mut self.memory,
             news: &mut self.news,
             reserves: &mut self.reserves,
-            fires: &self.at_fire,
         };
         let mut used = 0;
         self.waiting = 0;
@@ -9493,9 +9481,6 @@ struct Land<'a> {
     news: &'a mut Vec<News>,
     /// Each hearth's reserve (D58).
     reserves: &'a mut pooling::Reserves,
-    /// The circles at each camp's fire: a fire burns where someone sits at
-    /// night (1 December 2026).
-    fires: &'a BTreeMap<PlaceKey, BTreeSet<BodyId>>,
 }
 
 /// What the body decides, now that it looked.
@@ -9518,7 +9503,6 @@ fn decide(
         memory,
         news,
         reserves,
-        fires,
         ..
     } = land;
     let food: &Food = food;
@@ -9988,7 +9972,7 @@ fn decide(
         // way it came, point by point, the latest first ([`way_back`]).
         mind.slot.say(Means::GoHome);
         if let Some(target) = way_back(mind, camp) {
-            let aim = in_the_dark(world, rules, (id, here, camp, target), mind, (fires, news));
+            let aim = in_the_dark(world, rules, (id, here, camp, target), mind);
             if aim != here {
                 return decision(
                     Intention::MoveTo {
@@ -9998,8 +9982,8 @@ fn decide(
                     why,
                 );
             }
-            // Where it thought its camp was, it sees neither the camp nor
-            // the fire: lost, it lies down there till the light.
+            // Where it thought its camp was, it does not see it: lost, it
+            // lies down there till the light.
             lost_in_the_dark(world, (id, here, camp), mind, news);
             if !c.asleep {
                 mind.slot.say(Means::Sleep);
@@ -10029,7 +10013,7 @@ fn decide(
     if by_way {
         way_remembered(world, (id, here, camp), news);
     }
-    let target = in_the_dark(world, rules, (id, here, camp, target), mind, (fires, news));
+    let target = in_the_dark(world, rules, (id, here, camp, target), mind);
     mind.slot.say(Means::GoHome);
     if mind.stop.is_none() {
         let reason = if night {
@@ -12477,19 +12461,11 @@ fn home_walk_stopped(
     });
 }
 
-/// Where a body sets off to its home `camp` from `here` (D53, amended 30
-/// November 2026; the project lead: "Dans un cerveau, on ne part pas en
-/// ligne droite. On se souvient du chemin pour aller à tel endroit"):
-/// holding the way it walked between its home and the home it left
-/// ([`HomeWays::remembered`]), by that way, its latest point first; else
-/// straight, as before, the way it came walked only once stopped short.
-/// Whether it set off by its way.
 /// Where a body walking home in the dark aims for `target` (a point of
 /// its way, or its `camp`), from `here` (1 December 2026). In the light,
-/// or seeing its goal: the goal. Seeing its camp: the camp. Seeing its
-/// camp's fire burning (someone sits there) beyond what it sees of the
-/// ground: its goal, the stray cleared (the fire tells where it is; the
-/// way it knows still goes round the water). Otherwise it walks by its sense of its own motion,
+/// or seeing its goal: the goal. Seeing its camp (its people, its
+/// shelter; there is no fire yet, the camp is seen no farther than the
+/// ground): the camp. Otherwise it walks by its sense of its own motion,
 /// which strays: by a tenth of the walk under an open sky, by the whole
 /// walk under the trees (the content's `astray_*`), the share of the
 /// line under trees weighing each, in a direction of its own; the stray,
@@ -12499,7 +12475,6 @@ fn in_the_dark(
     rules: &Content,
     (id, here, camp, target): (BodyId, Pos, Pos, Pos),
     mind: &mut Mind,
-    (fires, news): (&BTreeMap<PlaceKey, BTreeSet<BodyId>>, &mut Vec<News>),
 ) -> Pos {
     let Some(light) = rules.movement.light.as_ref() else {
         return target;
@@ -12512,20 +12487,6 @@ fn in_the_dark(
     if within(camp, here, sight) {
         mind.astray = None;
         return camp;
-    }
-    let burning = fires
-        .get(&place_of(camp, place_side(rules)))
-        .is_some_and(|circle| circle.iter().any(|b| *b != id));
-    if burning && fire_seen(world, rules, light, here, camp) {
-        news.push(News::FireSeen {
-            body: id,
-            tiles: u32::try_from(far(here, camp).isqrt()).unwrap_or(u32::MAX),
-            at: world.tick().0,
-        });
-        // The fire tells where it is, not a new way: it keeps the way it
-        // knows (the ford, the end of the pond), now sure of it.
-        mind.astray = None;
-        return target;
     }
     if within(target, here, sight) {
         return target;
@@ -12563,19 +12524,6 @@ fn wood_share_permille(world: &World, a: Pos, b: Pos) -> i64 {
     i64::try_from(wood).unwrap_or(0) * 1000 / i64::from(POINTS + 1)
 }
 
-/// Whether a fire at `camp` is seen from `here` at night: within the
-/// horizon for its flames in the open, and no more trees on the line than
-/// a wood's sight lets one see through.
-fn fire_seen(world: &World, rules: &Content, light: &Light, here: Pos, camp: Pos) -> bool {
-    let tiles = u32::try_from(far(here, camp).isqrt()).unwrap_or(u32::MAX);
-    if tiles > light.fire_seen_tiles {
-        return false;
-    }
-    let woods = wood_share_permille(world, here, camp);
-    let through = i64::from(rules.movement.sight_tiles(Terrain::Forest));
-    i64::from(tiles) * woods / 1000 <= through
-}
-
 /// The sine and cosine of `degrees`, in thousandths (a table every 15
 /// degrees, linear between: enough for a direction).
 fn sin_cos_permille(degrees: u64) -> (i64, i64) {
@@ -12592,8 +12540,8 @@ fn sin_cos_permille(degrees: u64) -> (i64, i64) {
     (sin_of(d), sin_of(d + 90))
 }
 
-/// `id`, in the dark, came to where it thought its camp was and saw
-/// neither ([`News::LostInTheDark`]).
+/// `id`, in the dark, came to where it thought its camp was and did not
+/// see it ([`News::LostInTheDark`]).
 fn lost_in_the_dark(
     world: &World,
     (id, here, camp): (BodyId, Pos, Pos),
@@ -12608,6 +12556,13 @@ fn lost_in_the_dark(
     });
 }
 
+/// Where a body sets off to its home `camp` from `here` (D53, amended 30
+/// November 2026; the project lead: "Dans un cerveau, on ne part pas en
+/// ligne droite. On se souvient du chemin pour aller à tel endroit"):
+/// holding the way it walked between its home and the home it left
+/// ([`HomeWays::remembered`]), by that way, its latest point first; else
+/// straight, as before, the way it came walked only once stopped short.
+/// Whether it set off by its way.
 fn set_off(mind: &mut Mind, camp: Pos) -> (Pos, bool) {
     mind.back_to = None;
     if mind.home_ways.remembered
@@ -14672,12 +14627,12 @@ mod tests {
     }
 
     #[test]
-    fn in_the_dark_a_body_strays_unless_it_sees_its_camp_or_its_fire() {
+    fn in_the_dark_a_body_strays_unless_it_sees_its_camp() {
         // 1 December 2026: on a moonless night, 400 tiles from its camp
         // across open grass, it aims 10 % of the walk off; across a wood,
-        // the whole walk off; its camp's fire burning, straight at it.
+        // the whole walk off; its camp seen, straight at it.
         let mut rules = rules();
-        rules.movement.light = Some(Light::placeholders());
+        rules.movement.light = Some(crate::content::Light::placeholders());
         let mut map = Map::filled(600, 40, Terrain::Grass);
         let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map.clone());
         let mut events = Vec::new();
@@ -14686,26 +14641,12 @@ mod tests {
         let (camp, here) = (Pos::new(5, 20), Pos::new(405, 20));
         assert!(too_dark(&world, &rules, here));
         let id = BodyId(9);
-        let mut news = Vec::new();
-        let none = BTreeMap::new();
         let mut mind = Mind::new(camp);
-        let aim = in_the_dark(
-            &world,
-            &rules,
-            (id, here, camp, camp),
-            &mut mind,
-            (&none, &mut news),
-        );
+        let aim = in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind);
         let off = far(aim, camp).isqrt();
         assert!((35..=45).contains(&off), "open: {off} tiles off");
         // The stray holds for the rest of the dark.
-        let again = in_the_dark(
-            &world,
-            &rules,
-            (id, here, camp, camp),
-            &mut mind,
-            (&none, &mut news),
-        );
+        let again = in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind);
         assert_eq!(aim, again);
         // Across a wood: lost.
         for x in 50..400 {
@@ -14716,43 +14657,15 @@ mod tests {
         let mut woods = World::empty(Calendar::new(1, 2400).unwrap(), map);
         woods.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
         let mut mind = Mind::new(camp);
-        let aim = in_the_dark(
-            &woods,
-            &rules,
-            (id, here, camp, camp),
-            &mut mind,
-            (&none, &mut news),
-        );
+        let aim = in_the_dark(&woods, &rules, (id, here, camp, camp), &mut mind);
         assert!(far(aim, camp).isqrt() > 250, "woods: {aim:?}");
-        // Its fire burning, seen across the open grass: straight home.
-        let mut fires = BTreeMap::new();
-        fires.insert(
-            place_of(camp, place_side(&rules)),
-            BTreeSet::from([BodyId(3)]),
-        );
+        // Its camp seen, some ten tiles off under the stars: straight at it.
         let mut mind = Mind::new(camp);
-        let aim = in_the_dark(
-            &world,
-            &rules,
-            (id, here, camp, camp),
-            &mut mind,
-            (&fires, &mut news),
+        let near = Pos::new(15, 20);
+        assert_eq!(
+            in_the_dark(&world, &rules, (id, near, camp, camp), &mut mind),
+            camp
         );
-        assert_eq!(aim, camp);
-        assert!(matches!(
-            news.last(),
-            Some(News::FireSeen { tiles: 400, .. })
-        ));
-        // Through the wood, the fire is not seen.
-        let mut mind = Mind::new(camp);
-        let aim = in_the_dark(
-            &woods,
-            &rules,
-            (id, here, camp, camp),
-            &mut mind,
-            (&fires, &mut news),
-        );
-        assert_ne!(aim, camp);
         // In the light: the goal itself.
         let mut day = World::empty(
             Calendar::new(1, 2400).unwrap(),
@@ -14761,13 +14674,7 @@ mod tests {
         day.advance(600, &rules, &mut events);
         let mut mind = Mind::new(camp);
         assert_eq!(
-            in_the_dark(
-                &day,
-                &rules,
-                (id, here, camp, camp),
-                &mut mind,
-                (&none, &mut news)
-            ),
+            in_the_dark(&day, &rules, (id, here, camp, camp), &mut mind),
             camp
         );
         assert_eq!(sin_cos_permille(0), (0, 1000));
@@ -14811,7 +14718,6 @@ mod tests {
             memory: &mut memory,
             news: &mut news,
             reserves: &mut pooling::Reserves::default(),
-            fires: &BTreeMap::new(),
         };
         look(world, rules, BodyId(1), at, mind, &mut land);
     }
@@ -14834,7 +14740,6 @@ mod tests {
             memory: &mut memory,
             news: &mut news,
             reserves: &mut pooling::Reserves::default(),
-            fires: &BTreeMap::new(),
         };
         decide(world, rules, &mut land, id, mind, 7)
     }
@@ -15536,7 +15441,6 @@ mod tests {
             memory: &mut memory,
             news: &mut news,
             reserves: &mut pooling::Reserves::default(),
-            fires: &BTreeMap::new(),
         };
         look(&world, &rules, id, at, &mut whole, &mut land);
         assert!(!whole.places.is_empty());
@@ -17274,7 +17178,6 @@ mod tests {
             memory: &mut memory,
             news: &mut news,
             reserves: &mut pooling::Reserves::default(),
-            fires: &BTreeMap::new(),
         };
         let first = decide(&world, &rules, &mut land, id, mind, 7).expect("it sets off");
         let mut targets = vec![match first.intention {
@@ -18393,7 +18296,6 @@ mod tests {
                 memory: &mut memory,
                 news: &mut news,
                 reserves: &mut pooling::Reserves::default(),
-                fires: &BTreeMap::new(),
             };
             look(&world, &rules, BodyId(1), at, &mut mind, &mut land);
             scan(at, &mut before);
@@ -21103,7 +21005,6 @@ mod tests {
             memory: &mut memory,
             news: &mut news,
             reserves: &mut pooling::Reserves::default(),
-            fires: &BTreeMap::new(),
         };
         decide(&world, &rules, &mut land, id, mind, 7);
         assert!(mind.goal.is_none());
@@ -21533,7 +21434,6 @@ mod tests {
                 memory: &mut brains.memory,
                 news: &mut news,
                 reserves: &mut pooling::Reserves::default(),
-                fires: &BTreeMap::new(),
             };
             let decision = decide(world, &rules, &mut land, id, &mut mind, 7);
             brains.minds.insert(id, mind);
@@ -21607,7 +21507,6 @@ mod tests {
                 memory: &mut brains.memory,
                 news: &mut news,
                 reserves: &mut pooling::Reserves::default(),
-                fires: &BTreeMap::new(),
             };
             let decision = decide(world, &rules, &mut land, id, &mut mind, 7);
             brains.minds.insert(id, mind);
@@ -24571,7 +24470,6 @@ mod tests {
             memory: &mut brains.memory,
             news: &mut Vec::new(),
             reserves: &mut pooling::Reserves::default(),
-            fires: &BTreeMap::new(),
         };
         look(
             &world,
@@ -24813,7 +24711,6 @@ mod tests {
                 memory: &mut brains.memory,
                 news: &mut news,
                 reserves: &mut pooling::Reserves::default(),
-                fires: &BTreeMap::new(),
             };
             let decision = decide(world, &rules, &mut land, id, &mut mind, 7);
             brains.minds.insert(id, mind);

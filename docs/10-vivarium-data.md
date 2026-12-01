@@ -179,8 +179,7 @@ clock, the only field no seed decides.
 | `years[].decisions.barred.held` | Marks of seen, not reached held by the tribe's living at the year's end (the last year's is the run's end) | count |
 | `years[].decisions.barred.causes.*` | What barred the walks that made a mark in the year: `water` or `rock` (the cliff or other ground no body enters); a walk stopped with no way in sight makes no mark | count |
 | `years[].decisions.ways_remembered` | Walks home set off by the way the body walked itself between that home and the home it left (D53, amended 30 November 2026): its last point first, then point by point, rather than straight | count |
-| `years[].decisions.lost_in_dark` | Walks home in the dark that ended where the body thought its camp was, seeing neither the camp nor its fire: it lay down there (1 December 2026) | count |
-| `years[].decisions.fires_seen` | Camps' fires seen in the dark beyond the ground's sight, and walked to (1 December 2026) | count |
+| `years[].decisions.lost_in_dark` | Walks home in the dark that ended where the body thought its camp was, the camp not seen (there is no fire yet): it lay down there (1 December 2026) | count |
 | `years[].decisions.home_walks_stopped.*` | Walks home (or to a move's new home) stopped short with no way left the body knew (D53, amended 30 November 2026), by what stopped them: `water` or `rock` seen ahead, `none_seen`; `by_remembered_way`, those of them that had set off by a remembered way. The body tries again at the next change | count |
 | `years[].decisions.groups.moved_on` | Groups that found their place bare and went on to the caller's next | count |
 | `years[].decisions.groups.stretch_ticks.mean` | The stretch of a group: from its caller's arrival at the place to its last member's; the mean over the groups where both arrived; `null` without one | ticks |

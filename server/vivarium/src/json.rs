@@ -1335,7 +1335,6 @@ fn decisions_json(dec: &DecisionYear) -> Value {
         },
         "ways_remembered": dec.ways_remembered,
         "lost_in_dark": dec.lost_in_dark,
-        "fires_seen": dec.fires_seen,
         "home_walks_stopped": {
             "water": dec.home_walks_stopped[0],
             "rock": dec.home_walks_stopped[1],

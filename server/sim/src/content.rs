@@ -411,9 +411,6 @@ pub struct Light {
     /// lost (Souman et al. 2009, walkers in a forest under clouds walked
     /// in circles).
     pub astray_canopy_permille: u32,
-    /// How far a fire is seen at night in the open, in tiles: the horizon
-    /// of a standing body for a fire's flames.
-    pub fire_seen_tiles: u32,
 }
 
 impl Light {
@@ -449,7 +446,6 @@ impl Light {
             reach_mm: 700,
             astray_open_permille: 100,
             astray_canopy_permille: 1000,
-            fire_seen_tiles: 5000,
         }
     }
 
