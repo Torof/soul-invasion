@@ -714,9 +714,18 @@ fn judge(
             },
         ];
     }
+    // Told with its problem: the chain that served it, not every deed
+    // its hands keep (D50, amended 1 December 2026); given up, no chain.
+    let tale = std::mem::take(&mut mind.handwork.tale);
+    let mut after = mind.ways;
+    after.hands = if kept {
+        tale
+    } else {
+        handwork::Deeds::default()
+    };
     mind.judged = Some(Judged {
         way: Way::Hands,
-        after: mind.ways,
+        after,
         up: true,
         kept,
         before: trial.before_days,
