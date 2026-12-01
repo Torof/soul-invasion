@@ -1314,6 +1314,9 @@ pub enum TripWhen {
     NoReturn,
     /// A morning it woke away from its camp.
     Morning,
+    /// Its belief of the dark: the light left is its walk home and its
+    /// margin (1 December 2026).
+    Light,
 }
 
 /// What a body perceives of how it fares, each in its own gauge's unit
@@ -9681,7 +9684,7 @@ fn decide(
             (id, body, here),
             mind,
             (food, seed, hungry),
-            news,
+            (memory, news),
         );
     }
     let day = today(world);
@@ -13348,7 +13351,7 @@ fn trip_turn(
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
     (food, seed, hungry): (&Food, u64, bool),
-    news: &mut Vec<News>,
+    (memory, news): (&Store, &mut Vec<News>),
 ) {
     let trips = &rules.needs.trips;
     if !trips.on() || too_dark(world, rules, here) {
@@ -13366,15 +13369,25 @@ fn trip_turn(
         mind.turn_at = None;
         return;
     }
+    // A belief of the dark sets it off while the light lasts (1
+    // December 2026): its lever, the half hour around its camp too.
+    let early = dark_lever(world, rules, (body, here, home), mind, memory);
     let when = if away && mind.trip_from.is_some() {
         TripWhen::Morning
     } else {
         match turn_due(world, rules, body, (here, home)) {
             Ok(()) => TripWhen::NoReturn,
-            Err(at) => {
-                mind.turn_at = Some(at);
-                return;
-            }
+            Err(at) => match early.map(|e| early_due(world, rules, body, (here, home), e)) {
+                Some(Ok(())) => TripWhen::Light,
+                Some(Err(sooner)) => {
+                    mind.turn_at = Some(at.min(sooner));
+                    return;
+                }
+                None => {
+                    mind.turn_at = Some(at);
+                    return;
+                }
+            },
         }
     };
     mind.turn_at = None;
@@ -13403,6 +13416,15 @@ fn trip_turn(
             mind,
             (u64::try_from(tiles).unwrap_or(u64::MAX), food_kj),
         )
+    });
+    // Staying where its walk home would end in the dark (the half hour
+    // around its camp, where it walks home at nightfall) risks what its
+    // belief of the dark accuses (D61's risk, 1 December 2026).
+    let weighed = weighed.map(|mut w| {
+        if !away && let Some(e) = early {
+            w.out.risk += dark_risk(rules, e.strength);
+        }
+        w
     });
     let balance = weighed.map_or(0, worth::TripWorth::balance);
     let chance = if weighed.is_some() {
@@ -13440,6 +13462,119 @@ fn trip_turn(
         chance: u32::try_from(chance).unwrap_or(100),
         at: world.tick().0,
     });
+}
+
+/// A belief of the dark that applies to the walk home now (1 December
+/// 2026): its strength.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DarkLever {
+    /// The belief's strength today, in points.
+    strength: u8,
+}
+
+/// The lever of `mind`'s belief of the dark for its walk home from
+/// `here` to `home` (1 December 2026), if it holds one whose suspects
+/// give `set_off_early` (a light) and whose other suspects all hold of
+/// that walk as it perceives it now ([`walk_accused`]).
+fn dark_lever(
+    world: &World,
+    rules: &Content,
+    (body, here, home): (&Body, Pos, Pos),
+    mind: &Mind,
+    memory: &Store,
+) -> Option<DarkLever> {
+    let learning = rules.needs.learning.as_ref()?;
+    let held = holds_dark(rules, mind)?;
+    let Some(Record::Belief { suspects, .. }) = memory.get(held.access.record) else {
+        return None;
+    };
+    if !acting::sets_off_early(learning, suspects)
+        || !walk_accused(world, rules, (body, here, home), suspects, None)
+    {
+        return None;
+    }
+    let cycle = world.calendar().days_per_cycle();
+    let strength = held.strength_on(learning, today_u32(world), cycle);
+    (strength > 0).then_some(DarkLever { strength })
+}
+
+/// Whether the walk home of `body` from `here` to `home`, as it perceives
+/// it now, holds every one of `suspects` (1 December 2026): the walk
+/// near or far, the way under trees, the moon, alone, loaded, the season.
+/// A light suspect holds when the light it would set off in (`light`) is
+/// as dark or darker; with none, the lever's own (it acts before it).
+fn walk_accused(
+    world: &World,
+    rules: &Content,
+    (body, here, home): (&Body, Pos, Pos),
+    suspects: &[memory::Suspect],
+    light: Option<u8>,
+) -> bool {
+    let Some(lost) = rules.needs.learning.as_ref().and_then(|l| l.lost.as_ref()) else {
+        return false;
+    };
+    let seen = set_off_seen(world, rules, (body.id(), here, home));
+    suspects.iter().all(|s| match s.clue {
+        memory::Clue::SetOffLight(l) => light.is_none_or(|now| now >= l),
+        memory::Clue::Walk(w) => seen.far == (w == 1),
+        memory::Clue::Woods => seen.woods,
+        memory::Clue::Moon => world.moon_lights(rules),
+        memory::Clue::Alone => sees_nobody(world, rules, (body.id(), here)),
+        memory::Clue::Loaded => {
+            let can = u64::from(body.capacity_g(&rules.movement));
+            can > 0 && u64::from(body.load_g()) * 100 >= can * u64::from(lost.loaded_percent)
+        }
+        memory::Clue::Season(season) => season_of_day(world, today(world)) == season,
+        _ => false,
+    })
+}
+
+/// Whether `body` at `here`, holding a belief of the dark of `lever`'s
+/// strength, should choose now (1 December 2026): the light left, read
+/// on the sky, is its walk home and its margin or less (the content's
+/// `lost.margin_minutes_per_point`), and it stands beyond its camp. `Err`
+/// with the earliest tick it may be, walking straight away.
+fn early_due(
+    world: &World,
+    rules: &Content,
+    body: &Body,
+    (here, home): (Pos, Pos),
+    lever: DarkLever,
+) -> Result<(), u64> {
+    let per_point = rules
+        .needs
+        .learning
+        .as_ref()
+        .and_then(|l| l.lost.as_ref())
+        .map_or(0, |l| l.margin_minutes_per_point);
+    let paced = paced_cm(rules, body, rules.movement.walk_speed_cm_per_s);
+    let margin = minutes_tiles(world, paced, u32::from(lever.strength) * per_point);
+    let home_tiles = u64::try_from(far(here, home).isqrt()).unwrap_or(u64::MAX);
+    let left = light_left_tiles(world, rules, body);
+    let need = home_tiles.saturating_add(margin);
+    if within(here, home, HOME_TILES) {
+        return Err(u64::MAX);
+    }
+    if need >= left {
+        return Ok(());
+    }
+    let cm_per_s = paced.max(1);
+    let seconds = (left - need) * 100 / 2 / cm_per_s;
+    let ticks = seconds * u64::from(world.calendar().ticks_per_second());
+    Err(world.tick().0 + ticks.max(1))
+}
+
+/// The risk a belief of the dark of `strength` puts on a walk home that
+/// ends in the dark, in per mille of a day of need (D61's risk, 1
+/// December 2026): its strength × `acting.fear_tenths` / 10, as any fear.
+fn dark_risk(rules: &Content, strength: u8) -> i64 {
+    let tenths = rules
+        .needs
+        .learning
+        .as_ref()
+        .and_then(|l| l.acting.as_ref())
+        .map_or(0, |a| a.fear_tenths);
+    i64::from(strength) * i64::from(tenths) / 10
 }
 
 /// What an hour of the best plant it sees bearing within its sight of
@@ -18132,7 +18267,7 @@ mod tests {
                 (id, body, body.pos()),
                 mind,
                 (&food, 7, hungry),
-                &mut news,
+                (&Store::new(), &mut news),
             );
             news
         };
@@ -18276,7 +18411,7 @@ mod tests {
             (id, body, body.pos()),
             &mut mind,
             (&food, 7, false),
-            &mut news,
+            (&Store::new(), &mut news),
         );
         assert!(matches!(
             news[..],
@@ -18298,7 +18433,7 @@ mod tests {
             (id, body, body.pos()),
             &mut mind,
             (&food, 7, false),
-            &mut news,
+            (&Store::new(), &mut news),
         );
         assert_eq!(mind.trip_from, None);
     }
@@ -18347,6 +18482,133 @@ mod tests {
         assert!((spiral.x - camp.x).abs().max((spiral.y - camp.y).abs()) <= 60);
     }
 
+    /// `rules` that learn the dark (1 December 2026): the light, the
+    /// learning, the problems, trips that never stay out.
+    fn dark_rules() -> Content {
+        let mut rules = trips_rules(0);
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        rules.needs.learning = Some(crate::content::Learning::placeholders());
+        rules.needs.problems = crate::content::Problems::placeholders();
+        rules
+    }
+
+    /// `mind` holds a belief of the dark of `strength` accusing `suspects`,
+    /// its record in `memory`.
+    fn hold_dark(
+        rules: &Content,
+        (mind, memory): (&mut Mind, &mut Store),
+        id: BodyId,
+        (suspects, strength): (Vec<memory::Clue>, u8),
+    ) {
+        let learning = rules.needs.learning.as_ref().unwrap();
+        let kind = rules.needs.problems.kind_of("lost_dark").unwrap();
+        let mut suspects: Vec<memory::Suspect> = suspects
+            .into_iter()
+            .map(|clue| memory::Suspect {
+                clue,
+                kind: learning.kind_of(clue.name()).unwrap(),
+            })
+            .collect();
+        suspects.sort_unstable();
+        let (record, _) = memory.intern(Record::Belief {
+            body: id,
+            day: 0,
+            kind,
+            sign: memory::Sign::Fear,
+            suspects,
+        });
+        mind.learner.beliefs = vec![learning::Held {
+            kind,
+            access: memory::Access {
+                record,
+                by: id,
+                day: 0,
+            },
+            renewed: 0,
+            against: 0,
+            credit: 100,
+            fresh: false,
+            tradition: false,
+            strength,
+            lesson: false,
+        }];
+    }
+
+    #[test]
+    fn a_holder_of_the_dark_sets_off_while_its_walk_and_its_margin_fit_the_light_left() {
+        // 1 December 2026 (step 3): 100 tiles from its camp, within the
+        // half hour where nobody chooses, as the sun goes down. Holding
+        // "set off in the dark, one gets lost", it chooses home when the
+        // light left on the sky is its walk and its margin; a stronger
+        // belief earlier; one holding nothing does not choose (it walks
+        // home at nightfall, and may get lost: the ignorant's error).
+        let rules = dark_rules();
+        let camp = Pos::new(5, 5);
+        let near = Pos::new(105, 5);
+        let mut world = field(1000, 999, near);
+        let id = world.bodies[0].id();
+        let mut events = Vec::new();
+        let food = food_now(&world, &rules);
+        let first_home =
+            |world: &mut World, events: &mut Vec<Event>, held: Option<(Vec<memory::Clue>, u8)>| {
+                let mut tick = None;
+                let start = world.tick().0;
+                let mut w = world.clone();
+                while !too_dark(&w, &rules, near) {
+                    let mut mind = Mind::new(camp);
+                    let mut memory = Store::new();
+                    if let Some((suspects, strength)) = held.clone() {
+                        hold_dark(&rules, (&mut mind, &mut memory), id, (suspects, strength));
+                    }
+                    let mut news = Vec::new();
+                    let body = w.body(id).unwrap();
+                    trip_turn(
+                        &w,
+                        &rules,
+                        (id, body, near),
+                        &mut mind,
+                        (&food, 7, false),
+                        (&memory, &mut news),
+                    );
+                    if mind.out.is_some_and(|(_, c)| c == TripChoice::Home) {
+                        assert!(news.iter().any(|n| matches!(
+                            n,
+                            News::Turned {
+                                when: TripWhen::Light,
+                                ..
+                            }
+                        )));
+                        tick = Some(w.tick().0);
+                        break;
+                    }
+                    w.advance(5, &rules, events);
+                }
+                let _ = start;
+                tick
+            };
+        let dark = vec![memory::Clue::SetOffLight(3)];
+        let strong =
+            first_home(&mut world, &mut events, Some((dark.clone(), 60))).expect("it goes");
+        let weak = first_home(&mut world, &mut events, Some((dark.clone(), 30))).expect("it goes");
+        assert!(strong < weak, "{strong} {weak}");
+        assert_eq!(
+            first_home(&mut world, &mut events, None),
+            None,
+            "nothing held"
+        );
+        // Its walk and its margin fit the light left then.
+        let mut w = world.clone();
+        w.advance(weak - w.tick().0, &rules, &mut events);
+        let body = w.body(id).unwrap();
+        let left = light_left_tiles(&w, &rules, body);
+        let paced = paced_cm(&rules, body, rules.movement.walk_speed_cm_per_s);
+        assert!(left <= 100 + minutes_tiles(&w, paced, 30), "{left}");
+        // A belief whose other suspect does not hold of this walk (under
+        // the trees; this way is open grass) gives no lever.
+        let woods = vec![memory::Clue::SetOffLight(3), memory::Clue::Woods];
+        assert_eq!(first_home(&mut world, &mut events, Some((woods, 60))), None);
+    }
+
     #[test]
     fn within_half_an_hour_of_home_it_does_not_choose_and_walks_home_even_at_night() {
         let rules = trips_rules(100);
@@ -18384,7 +18646,7 @@ mod tests {
             (id, body, near),
             &mut mind,
             (&food, 7, false),
-            &mut news,
+            (&Store::new(), &mut news),
         );
         assert_eq!(news, Vec::new());
         assert_eq!(mind.trip_from, None);

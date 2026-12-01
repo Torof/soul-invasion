@@ -2085,6 +2085,10 @@ pub struct Lost {
     /// December 2026: "on l'a dit oralement"); one who lived it needs the
     /// learning's `copy_credit`.
     pub unlived_copy_credit: u32,
+    /// The margin a belief of the dark gives its holder, in game minutes
+    /// a point of its strength: it sets off home while the light left is
+    /// its walk home and that margin (the lever `set_off_early`).
+    pub margin_minutes_per_point: u32,
 }
 
 impl Lost {
@@ -2110,6 +2114,7 @@ impl Lost {
             woods_permille: 500,
             loaded_percent: 50,
             unlived_copy_credit: 70,
+            margin_minutes_per_point: 1,
         }
     }
 }
@@ -2131,13 +2136,14 @@ pub struct StartingBelief {
 
 /// The levers a kind of cause may give (D59, amended 27 November 2026):
 /// only `leave` is built; the others are recorded where they would apply.
-pub const LEVERS: [&str; 6] = [
+pub const LEVERS: [&str; 7] = [
     "leave",
     "prepare",
     "keep_apart",
     "avoid",
     "drink_elsewhere",
     "otherwise",
+    "set_off_early",
 ];
 
 /// Learning causes, its second step: acting (D59, amended 27 November
@@ -2197,6 +2203,8 @@ impl Acting {
                 ("food", "avoid"),
                 ("water", "drink_elsewhere"),
                 ("gesture", "otherwise"),
+                ("light", "set_off_early"),
+                ("way", "otherwise"),
             ]
             .iter()
             .map(|&(k, l)| (k.to_owned(), l.to_owned()))

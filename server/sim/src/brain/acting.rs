@@ -170,6 +170,24 @@ fn leave() -> u8 {
         .unwrap_or(u8::MAX)
 }
 
+/// The index of the lever "set off early" (1 December 2026).
+pub(super) fn set_off_early() -> u8 {
+    LEVERS
+        .iter()
+        .position(|&l| l == "set_off_early")
+        .and_then(|i| u8::try_from(i).ok())
+        .unwrap_or(u8::MAX)
+}
+
+/// Whether a belief accusing `suspects` gives the lever "set off early"
+/// (1 December 2026): one of its suspects is of a kind whose lever it is.
+pub(super) fn sets_off_early(learning: &Learning, suspects: &[Suspect]) -> bool {
+    learning
+        .acting
+        .as_ref()
+        .is_some_and(|a| levers_of(a, suspects).contains(&set_off_early()))
+}
+
 /// Whether a belief accusing `suspects` is one of a place.
 fn of_place(acting: &Acting, suspects: &[Suspect]) -> bool {
     levers_of(acting, suspects).contains(&leave())
@@ -214,6 +232,11 @@ pub(super) fn after_mark(
         at: ctx.now,
     };
     for lever in levers_of(acting, suspects) {
+        // Setting off early acts at the walk home, not at a mark (1
+        // December 2026).
+        if lever == set_off_early() {
+            continue;
+        }
         if lever != leave() {
             news.push(step(LearnStep::Would { lever }));
             continue;

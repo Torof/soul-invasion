@@ -1745,8 +1745,9 @@
     //                up (none before: unjudged);
     //   judge_nights: 8 — fewer nights than this away from the camp left:
     //                unjudged;
-    //   levers:       each kind of cause and its lever; only `leave` is
-    //                built, the others are counted where they would apply.
+    //   levers:       each kind of cause and its lever; `leave` and
+    //                `set_off_early` (a light, 1 December 2026) are built,
+    //                the others are counted where they would apply.
     learning: (
         ailments: [(gut, "ill_gut"), (chest, "ill_chest")],
         clues: [
@@ -1795,6 +1796,8 @@
                 ("food", "avoid"),
                 ("water", "drink_elsewhere"),
                 ("gesture", "otherwise"),
+                ("light", "set_off_early"),
+                ("way", "otherwise"),
             ],
         ),
         // Lost in the dark lived as a problem (1 December 2026; the study
@@ -1824,6 +1827,18 @@
         //                December 2026: "on l'a dit oralement"); one who
         //                lived it takes it at `copy_credit`, children by the
         //                tradition as for any belief.
+        //   margin_minutes_per_point: 1 — the lever of a belief of the dark
+        //                (a suspect of kind `light`: `set_off_early`): its
+        //                holder sets off home while the light left, read on
+        //                the sun, is its walk home and a margin of a game
+        //                minute a point of the belief's strength (an hour
+        //                for one lived, half for one told), wherever it is
+        //                away from its camp, the half hour around it too;
+        //                its other suspects must hold of the walk as it
+        //                perceives it now (under trees, far, alone...).
+        //                The choice is the trip's (home, stay, go on), and
+        //                staying where its walk home would end in the dark
+        //                risks the belief's strength × `acting.fear_tenths`.
         // Absent: getting lost marks nobody.
         lost: (
             problem: "lost_dark",
@@ -1841,6 +1856,7 @@
             woods_permille: 500,
             loaded_percent: 50,
             unlived_copy_credit: 70,
+            margin_minutes_per_point: 1,
         ),
         // The starting memory: the beliefs the founding people hold when the
         // world is born (the project lead, 1 December 2026: "Tous les
