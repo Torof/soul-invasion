@@ -3331,7 +3331,9 @@ pub struct Decisions {
     pub plants_per_gatherer: u32,
     /// The most a group may hold, its caller with it.
     pub group_max: u32,
-    /// A child younger than this, in years, takes its mother's decision.
+    /// A child younger than this, in years, keeps to its carer it sees
+    /// (amended 1 December 2026, O16: before, it took its mother's
+    /// decision at the fire).
     pub follows_mother_years: u32,
     /// The chance, in per cent, that a present goes looking tomorrow
     /// instead of to a place it knows, by its will: (will, per cent), the
@@ -3400,6 +3402,12 @@ pub struct Decisions {
     /// seconds, the rule before.
     #[serde(default)]
     pub behind_glance: bool,
+    /// How lately a young child must have seen its carer, in game
+    /// minutes, by day and by night, to walk to where it last saw her
+    /// when it no longer sees her (O16, amended 1 December 2026).
+    /// Absent: (0, 0), it never looks for her.
+    #[serde(default)]
+    pub carer_look_minutes: (u32, u32),
 }
 
 /// The parts of the review a caller may hold to ([`Decisions::review_parts`]).
@@ -3431,6 +3439,7 @@ impl Default for Decisions {
             near_camp_minutes: 0,
             review_parts: review_parts_all(),
             behind_glance: false,
+            carer_look_minutes: (0, 0),
         }
     }
 }

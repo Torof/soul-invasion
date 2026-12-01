@@ -96,6 +96,9 @@ use crate::memory::{self, Access, Fared, Record, RecordId, Store};
 use crate::{Blockage, Body, BodyId, Event, GATHER_REACH_MM, Intention, ItemId, World};
 
 mod acting;
+mod carer;
+#[cfg(test)]
+mod carer_tests;
 mod handwork;
 mod learning;
 mod objective;
@@ -247,6 +250,9 @@ pub enum Why {
     Search,
     /// Tired on a walk, it sits a while: it arrives sooner rested (D61).
     Rest,
+    /// A young child keeps to its carer it sees, or looks for her where it
+    /// last saw her (O16, amended 1 December 2026).
+    Carer,
 }
 
 /// A thought: what a body was asked, and why.
@@ -296,6 +302,9 @@ enum Doing {
     /// one of its own it sees walking away (D60, amended 28 November
     /// 2026).
     Behind(BodyId),
+    /// A young child walking behind its carer, to her, or to where it
+    /// last saw her (O16, amended 1 December 2026).
+    Carer(BodyId),
 }
 
 /// What a mind watches without a thought (D56, the audit of wakes, step
@@ -2152,6 +2161,17 @@ pub enum News {
         /// When.
         at: u64,
     },
+    /// A young child looked for its carer where it last saw her and did
+    /// not see her there (O16, amended 1 December 2026): it lost her. A
+    /// measure.
+    CarerLost {
+        /// The child.
+        body: BodyId,
+        /// Its carer.
+        carer: BodyId,
+        /// When.
+        at: u64,
+    },
     /// `body`'s walk to its home, `tiles` away, stopped short with no way
     /// left it knows (D53, amended 30 November 2026): what stopped it,
     /// water or rock seen ahead or none; `remembered`, it had walked by
@@ -3036,6 +3056,9 @@ pub struct Mind {
     findings: Vec<search::Finding>,
     /// Its objective slot (D60): the active one, those waiting.
     slot: objective::Slot,
+    /// A young child: what its eyes give of its carer (O16, amended 1
+    /// December 2026).
+    carer: carer::Carer,
 }
 
 /// A confidence moved by the four rules of temperance (D50 amended,
@@ -3255,6 +3278,7 @@ impl Mind {
             problems: Vec::new(),
             learner: Learner::default(),
             slot: objective::Slot::default(),
+            carer: carer::Carer::default(),
             kin: BTreeMap::new(),
             search: None,
             findings: Vec::new(),
@@ -6045,6 +6069,9 @@ impl Brains {
             if mind.glance.is_some() {
                 glance(world, rules, groups, (id, body), mind, now);
             }
+            if mind.carer.watch.is_some() {
+                carer::glance(world, rules, body, mind);
+            }
             if mind.due {
                 due.push(id);
             }
@@ -6176,7 +6203,9 @@ impl Brains {
     /// keep the place (D47, amended 1 December 2026): a child weaned knows
     /// the waters its carrier drank at, as a child carried two years has
     /// seen them. The same record the carrier makes, by either way of
-    /// thirst.
+    /// thirst. Only a drink at water (a bank, a spring): a drink from a
+    /// hollow is no place and is not passed here (B14, amended the same
+    /// day).
     fn infants_drink(&mut self, world: &World, rules: &Content, carrier: BodyId, at: Pos) {
         let Some(b) = world.body(carrier) else {
             return;
@@ -6237,11 +6266,25 @@ impl Brains {
                     }
                 }
                 Event::BodyDrank { body, at } => {
-                    self.infants_drink(world, rules, *body, *at);
+                    // A drink from a hollow is told again by the event
+                    // that follows (D53, amended 29 November 2026): no
+                    // water place, wherever the hollow was (B14, amended
+                    // 1 December 2026).
+                    let hollow = matches!(
+                        events.get(index + 1),
+                        Some(Event::DrankFrom { body: who, .. }) if who == body
+                    );
+                    if !hollow {
+                        self.infants_drink(world, rules, *body, *at);
+                    }
                     if let (Some(mind), Some(b)) = (self.minds.get_mut(body), world.body(*body)) {
                         // "Here my thirst ceased" (D60, second step): the
-                        // record it makes by living it.
-                        if let Some(slot) = rules.needs.objective.as_ref().filter(|o| o.thirst) {
+                        // record it makes by living it, at a water place
+                        // only (B14, 1 December 2026: a hollow's tile is
+                        // dry ground; before, it was kept as a place).
+                        if !hollow
+                            && let Some(slot) = rules.needs.objective.as_ref().filter(|o| o.thirst)
+                        {
                             let place = DrinkingPlace {
                                 stand: b.pos(),
                                 water: *at,
@@ -6265,13 +6308,7 @@ impl Brains {
                         );
                         let spot = place_of(b.pos(), side);
                         mind.acted_at((spot, false, spot), saved, gains);
-                        // At a bank (D53, amended 29 November 2026): a
-                        // drink from a hollow is told again by the event
-                        // that follows.
-                        let hollow = matches!(
-                            events.get(index + 1),
-                            Some(Event::DrankFrom { body: who, .. }) if who == body
-                        );
+                        // At a bank (D53, amended 29 November 2026).
                         if !hollow
                             && let Some(act) = mind
                                 .day_places
@@ -7668,8 +7705,9 @@ impl Brains {
     /// goes alone when it only heard of it; a place taken whole is passed
     /// over. A place's room is what holds there by its memory, divided by
     /// `plants_per_gatherer`, between 1 and `group_max`. A child under
-    /// `follows_mother_years` whose mother is present takes her decision.
-    /// A small child its hearth feeds (under the pooling's
+    /// `follows_mother_years` whose mother is present says nothing of the
+    /// day: it keeps to its carer it sees ([`carer`], amended 1 December
+    /// 2026, O16), and takes only her move home. A small child its hearth feeds (under the pooling's
     /// `fed_until_years`) says nothing and joins no group: it stays by
     /// the hearth, or goes with its mother when she moves home (amended
     /// 30 November 2026). One who called and nobody joined goes alone.
@@ -8041,12 +8079,15 @@ impl Brains {
         if let Some(mind) = stays.and_then(|id| self.minds.get_mut(&id)) {
             mind.calling = None;
         }
-        // The children take their mother's decision; a small child only
-        // her move home, and says nothing else (amended 30 November 2026).
+        // A young child says nothing of the day: it keeps to its carer it
+        // sees, all day ([`carer`], O16, amended 1 December 2026; before,
+        // it took its mother's decision here, her group or her place, and
+        // then lived the day alone). Only its mother's move home is its
+        // own too, as a small child's (amended 30 November 2026): a home
+        // is the family's.
         for &id in present {
             let mother = mother_of(id);
-            let is_small = small(id);
-            if mother.is_none() && !is_small {
+            if mother.is_none() && !small(id) {
                 continue;
             }
             let choice = match mother.and_then(|m| said.get(&m).copied()) {
@@ -8055,11 +8096,6 @@ impl Brains {
                 {
                     (Act::Joined, None, Some(leader), 0)
                 }
-                _ if is_small => (Act::Nothing, None, None, 0),
-                Some((Act::Called | Act::Joined | Act::Moves, place, leader, _)) => {
-                    (Act::Joined, place, leader, 0)
-                }
-                Some((Act::Alone, place, _, _)) => (Act::Alone, place, None, 0),
                 _ => (Act::Nothing, None, None, 0),
             };
             said.insert(id, choice);
@@ -9627,11 +9663,28 @@ struct Land<'a> {
 }
 
 /// What the body decides, now that it looked.
+fn decide(
+    world: &World,
+    rules: &Content,
+    land: &mut Land<'_>,
+    id: BodyId,
+    mind: &mut Mind,
+    seed: u64,
+) -> Option<Decision> {
+    // A young child sees its carer standing: no walk of its own takes it
+    // out of its sight of her (O16, amended 1 December 2026).
+    mind.carer.leash = None;
+    let decision = decide_own(world, rules, land, id, mind, seed);
+    let here = world.body(id).map(Body::pos)?;
+    carer::leashed(world, rules, (here, mind), decision)
+}
+
+/// What `id` decides by its own rules ([`decide`]).
 #[allow(
     clippy::too_many_lines,
     reason = "one straight reading, top to bottom; splitting it would scatter the rule"
 )] // one reading, top to bottom, of what it sees or does
-fn decide(
+fn decide_own(
     world: &World,
     rules: &Content,
     land: &mut Land<'_>,
@@ -9700,9 +9753,9 @@ fn decide(
     let going_home = out_today == Some(TripChoice::Home);
     if let Doing::Gathering(_) = mind.doing {
         if body.work().is_some() {
-            // At work: it goes on unless thirst, hunger, night or its
-            // choice to go home calls.
-            if !thirsty && !hungry && !night && !going_home {
+            // At work: it goes on unless thirst, hunger, night, its
+            // choice to go home or its carer (O16) calls.
+            if !thirsty && !hungry && !night && !going_home && !mind.carer.called {
                 return None;
             }
         } else {
@@ -9713,7 +9766,8 @@ fn decide(
     }
     // At a gesture (D57): it goes on unless thirst, hunger, night or its
     // choice to go home calls.
-    if body.making().is_some() && !thirsty && !hungry && !night && !going_home {
+    if body.making().is_some() && !thirsty && !hungry && !night && !going_home && !mind.carer.called
+    {
         return None;
     }
     if let Doing::ToGather(aim) = mind.doing
@@ -9920,6 +9974,13 @@ fn decide(
     {
         mind.slot.say(Means::PutDown);
         return Some(decision);
+    }
+    // A young child keeps to its carer it sees, or looks for her where it
+    // last saw her (O16, amended 1 December 2026).
+    if let Turn::Decide(decision) =
+        carer::turn(world, rules, (id, body, here, camp), mind, fed, news)
+    {
+        return decision;
     }
     // Hungry by night, it sleeps on it unless its reserve is weak: the
     // night's gathering gave crumbs and cost the sleep.
@@ -21460,7 +21521,7 @@ mod tests {
     }
 
     #[test]
-    fn a_child_takes_its_mothers_decision() {
+    fn a_young_child_says_nothing_of_the_day_at_the_fire_its_mother_there_or_not() {
         let (mut world, rules, mut brains, bramble, camp) = deciding(5);
         let side = place_side(&rules);
         let here = place_of(camp, side);
@@ -21508,12 +21569,12 @@ mod tests {
             act_of(&brains, BodyId(2)),
             (Act::Joined, Some(p), Some(BodyId(1)))
         );
-        // Past the room, with its mother all the same.
-        assert_eq!(
-            act_of(&brains, BodyId(3)),
-            (Act::Joined, Some(p), Some(BodyId(1)))
-        );
-        assert_eq!(brains.groups[&BodyId(1)].members.len(), 3);
+        // A child of ten no longer takes its mother's decision (O16,
+        // amended 1 December 2026): it says nothing of the day, and keeps
+        // to her by its eyes once she walks ([`carer`]); no member of her
+        // group.
+        assert_eq!(act_of(&brains, BodyId(3)), (Act::Nothing, None, None));
+        assert_eq!(brains.groups[&BodyId(1)].members.len(), 2);
     }
 
     #[test]

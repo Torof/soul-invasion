@@ -1,0 +1,189 @@
+//! A young child keeps to its carer it sees (O16, amended 1 December
+//! 2026): it walks behind her, keeps within its sight of her, lies down by
+//! her in the dark, and looks for her where it last saw her.
+
+use super::carer;
+use super::objective::Means;
+use super::{Brains, Decision, News, Turn, Why};
+use crate::content::{Content, Sex};
+use crate::map::{Map, Terrain};
+use crate::{BodyId, Calendar, Intention, Pos, World};
+
+const CAMP: Pos = Pos::new(5, 5);
+
+/// A field of grass, the camp at (5, 5); a mother of thirty and her
+/// child of `years` (its father none), both at the camp, with the
+/// content's own needs.
+fn mother_and_child(years: u64) -> (World, Content, Brains, BodyId, BodyId) {
+    let map = Map::filled(256, 256, Terrain::Grass).with_camp(5, 5);
+    let mut world = World::empty(
+        Calendar::new(1, 7200).unwrap().with_cycle(50, 1).unwrap(),
+        map,
+    );
+    let mother = world.spawn_body(Pos::new(6, 5));
+    let child = world.spawn_body(Pos::new(5, 6));
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    world.set_birth(mother, 30 * per_year, Sex::Female);
+    world.set_birth(child, years * per_year, Sex::Female);
+    world.set_parents(child, Some(mother), None);
+    let mut rules = Content::sample();
+    rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
+    let mut brains = Brains::new(7);
+    for id in [mother, child] {
+        brains.adopt_at(&world, &rules, id, CAMP);
+    }
+    (world, rules, brains, mother, child)
+}
+
+fn put(world: &mut World, rules: &Content, id: BodyId, at: Pos) {
+    world.teleport(id, at, rules, &mut Vec::new());
+}
+
+/// `id` asked to walk to `to`, one tick of the world.
+fn walk(world: &mut World, rules: &Content, id: BodyId, to: Pos) {
+    world.queue(Intention::MoveTo {
+        body: id,
+        target: to,
+    });
+    world.step(rules, &mut Vec::new());
+}
+
+/// The child's turn with its carer, `fed` or not by its hearth, and its
+/// news: `None` when it lives on by its own rules.
+#[allow(clippy::option_option, reason = "a turn's three cases, read plainly")]
+fn turn(
+    world: &World,
+    rules: &Content,
+    brains: &mut Brains,
+    child: BodyId,
+    fed: bool,
+) -> (Option<Option<Decision>>, Vec<News>) {
+    let body = world.body(child).unwrap();
+    let mind = brains.minds.get_mut(&child).unwrap();
+    let mut news = Vec::new();
+    let turn = carer::turn(
+        world,
+        rules,
+        (child, body, body.pos(), CAMP),
+        mind,
+        fed,
+        &mut news,
+    );
+    let turn = match turn {
+        Turn::Decide(decision) => Some(decision),
+        Turn::Go | Turn::Home => None,
+    };
+    (turn, news)
+}
+
+fn walk_to(target: Pos) -> Decision {
+    Decision {
+        intention: Intention::MoveTo {
+            body: BodyId(0),
+            target,
+        },
+        why: Why::Gather,
+    }
+}
+
+#[test]
+fn a_young_child_walks_behind_its_carer_and_keeps_within_its_sight_of_her() {
+    let (mut world, rules, mut brains, mother, child) = mother_and_child(9);
+    put(&mut world, &rules, child, Pos::new(30, 30));
+    put(&mut world, &rules, mother, Pos::new(32, 30));
+    // She walks away: it walks behind her, as it sees her.
+    walk(&mut world, &rules, mother, Pos::new(120, 30));
+    assert!(world.body(mother).unwrap().is_walking());
+    let (decided, _) = turn(&world, &rules, &mut brains, child, false);
+    let decision = decided.expect("its carer decides").expect("a walk");
+    assert!(
+        matches!(decision.intention, Intention::Follow { leader, .. } if leader == mother),
+        "{decision:?}"
+    );
+    assert_eq!(decision.why, Why::Carer);
+    // A child its hearth feeds, at its camp, lets her go: left in camp.
+    put(&mut world, &rules, child, CAMP);
+    put(&mut world, &rules, mother, Pos::new(8, 5));
+    walk(&mut world, &rules, mother, Pos::new(120, 5));
+    assert_eq!(turn(&world, &rules, &mut brains, child, true).0, None);
+    // She stands in its sight: it lives its own day, but no walk of its
+    // own takes it out of its sight of her, but for thirst.
+    put(&mut world, &rules, child, Pos::new(30, 30));
+    put(&mut world, &rules, mother, Pos::new(34, 30));
+    assert_eq!(turn(&world, &rules, &mut brains, child, false).0, None);
+    let here = Pos::new(30, 30);
+    let mind = brains.minds.get_mut(&child).unwrap();
+    let far = walk_to(Pos::new(200, 200));
+    assert_eq!(
+        carer::leashed(&world, &rules, (here, mind), Some(far.clone())),
+        None
+    );
+    let near = walk_to(Pos::new(36, 32));
+    assert_eq!(
+        carer::leashed(&world, &rules, (here, mind), Some(near.clone())),
+        Some(near)
+    );
+    let thirst = Decision {
+        why: Why::Thirst,
+        ..far
+    };
+    assert_eq!(
+        carer::leashed(&world, &rules, (here, mind), Some(thirst.clone())),
+        Some(thirst)
+    );
+    // A child of twelve keeps to nobody: its own day.
+    let (mut world, rules, mut brains, mother, child) = mother_and_child(12);
+    walk(&mut world, &rules, mother, Pos::new(120, 5));
+    assert_eq!(turn(&world, &rules, &mut brains, child, false).0, None);
+}
+
+#[test]
+fn out_of_its_sight_it_looks_where_it_last_saw_her_and_there_it_has_lost_her() {
+    let (mut world, rules, mut brains, mother, child) = mother_and_child(9);
+    put(&mut world, &rules, child, Pos::new(30, 30));
+    let last = Pos::new(36, 30);
+    put(&mut world, &rules, mother, last);
+    assert_eq!(turn(&world, &rules, &mut brains, child, false).0, None);
+    // She is gone out of its sight: it walks to where it last saw her.
+    put(&mut world, &rules, mother, Pos::new(220, 220));
+    let (decided, _) = turn(&world, &rules, &mut brains, child, false);
+    let decision = decided.expect("it looks").expect("a walk");
+    assert!(
+        matches!(decision.intention, Intention::MoveTo { target, .. } if target == last),
+        "{decision:?}"
+    );
+    assert_eq!(
+        brains.minds[&child].slot.said.map(|s| s.0),
+        Some(Means::LookForCarer)
+    );
+    // There, not seeing her: lost, and its own day again.
+    put(&mut world, &rules, child, last);
+    let (decided, news) = turn(&world, &rules, &mut brains, child, false);
+    assert_eq!(decided, None);
+    assert!(news.iter().any(
+        |n| matches!(n, News::CarerLost { body, carer, .. } if *body == child && *carer == mother)
+    ));
+    assert_eq!(turn(&world, &rules, &mut brains, child, false).0, None);
+    // Seen too long ago, it does not look: the content's minutes.
+    put(&mut world, &rules, mother, Pos::new(36, 30));
+    put(&mut world, &rules, child, Pos::new(30, 30));
+    let _ = turn(&world, &rules, &mut brains, child, false);
+    put(&mut world, &rules, mother, Pos::new(220, 220));
+    world.tick.0 += 7 * world.calendar().ticks_per_day() / 24;
+    assert_eq!(turn(&world, &rules, &mut brains, child, false).0, None);
+}
+
+#[test]
+fn in_the_dark_it_lies_down_by_its_carer_it_sees() {
+    let (mut world, rules, mut brains, mother, child) = mother_and_child(9);
+    let per_day = world.calendar().ticks_per_day();
+    world.tick.0 = per_day - per_day / 50;
+    put(&mut world, &rules, child, Pos::new(30, 30));
+    put(&mut world, &rules, mother, Pos::new(31, 30));
+    assert!(super::too_dark(&world, &rules, Pos::new(30, 30)), "night");
+    let (decided, _) = turn(&world, &rules, &mut brains, child, false);
+    assert_eq!(
+        decided.flatten().map(|d| d.intention),
+        Some(Intention::Sleep { body: child })
+    );
+}

@@ -219,6 +219,10 @@ fn drank_thirsty(
     let walked = super::far(from, body.pos()) >= line * line;
     let (day, now) = (today(world), world.tick().0);
     let mut news = Vec::new();
+    // Drunk where it stood from a hollow its trial made or filled: the
+    // thirst eased through it, in any trial of its hands (D57, amended 1
+    // December 2026, O39).
+    let eased = !walked && hollow.is_some_and(|h| handwork::note_quenched(world, rules, mind, h));
     if rules.needs.problems.judge_on_outcome {
         // Its occasion: thirst came where the problem is lived, as far
         // from every drinking place it knows as a walk; drunk where it
@@ -235,7 +239,7 @@ fn drank_thirsty(
             if let Some(aim) = mind.trial.as_mut().and_then(|t| t.problem.as_mut()) {
                 aim.returns += 1;
             }
-        } else if hollow.is_some_and(|h| handwork::note_quenched(world, rules, mind, h)) {
+        } else if eased {
             news.extend(judge(rules, (id, day, now), mind, &trial, Came::Absent));
         }
     }
@@ -1486,7 +1490,7 @@ mod tests {
             mind.handwork.gestured = true;
             let hollow = mind.handwork.threaded([put], 900);
             mind.handwork.served.push(put.with);
-            mind.handwork.served_things.push(hollow);
+            mind.handwork.eased_by(hollow, put.on);
             let mut taught = mind.clone();
             taught.learn_will(&rules, true);
             let _ = brains.news();
@@ -1671,9 +1675,10 @@ mod tests {
         mind.handwork.gestured = true;
         mind.handwork.see(fill, 32);
         mind.handwork.made(fill, [None, Some(hollow)], hollow);
-        // The hollow held its food beyond its arms: that is not what
-        // this trial is judged on.
-        mind.handwork.served_things.push(hollow);
+        // The hollow held its food beyond its arms (the full arms eased
+        // through it, food lying in it): that is not what this trial is
+        // judged on.
+        mind.handwork.eased_by(hollow, fill.with);
         drank(&world, &rules, &mut brains, id, 40, None);
         let until = brains.minds[&id].trial.unwrap().problem.unwrap().until;
         let _ = brains.news();
@@ -1857,7 +1862,7 @@ mod tests {
         // Cut short (a move followed), though water it put in held and
         // was drunk where it stood: not judged on its problem, nothing
         // kept.
-        cut.handwork.quenched.push(hollow);
+        cut.handwork.eased_by(hollow, fill.on);
         cut.handwork.made(stone, [None, None], crate::ItemId(901));
         let trial = cut.trial.unwrap();
         let told = handwork::cut_short(&rules, (id, 1, 0), &mut cut, &trial);
