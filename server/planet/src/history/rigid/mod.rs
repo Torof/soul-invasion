@@ -595,8 +595,9 @@ impl Rigid<'_> {
         let v0 = probe::land_km3(self);
         let mut ck = std::time::Instant::now();
         rift::rifts(self);
-        backarc::backarcs(self);
         probe::clock(11, &mut ck);
+        backarc::backarcs(self);
+        probe::clock(18, &mut ck);
         let v1 = probe::land_km3(self);
         let q1 = probe::rough(&self.net);
         probe::with(|t| {
@@ -605,6 +606,7 @@ impl Rigid<'_> {
         });
         probe::phase(3, m, &self.net);
         probe::report(self);
+        probe::clock(19, &mut ck);
         let tick = self.tick;
         self.carried
             .fossilize(self.sphere, tick, (FOSSIL_MY * TICKS_MY) as u32);

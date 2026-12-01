@@ -16,11 +16,11 @@ pub(crate) fn on() -> bool {
 /// The real time spent in each part of a step, ns (`RIGID_CLOCK`
 /// prints it every five million years): it reads the clock and changes
 /// nothing.
-pub(crate) const CLOCK_PARTS: [&str; 18] = [
+pub(crate) const CLOCK_PARTS: [&str; 20] = [
     "solve", "before", "move", "feed", "ribbon", "thin", "mend", "after", "place", "shown", "cool",
-    "rift", "fossil", "other", "relabel", "moved", "flow", "relabel2",
+    "rift", "fossil", "other", "relabel", "moved", "flow", "relabel2", "backarc", "probe",
 ];
-pub(crate) static CLOCK: Mutex<[u64; 18]> = Mutex::new([0; 18]);
+pub(crate) static CLOCK: Mutex<[u64; 20]> = Mutex::new([0; 20]);
 
 /// Adds the time since `*t` to part `i`, and restarts `*t`.
 pub(crate) fn clock(i: usize, t: &mut std::time::Instant) {
@@ -52,7 +52,7 @@ pub(crate) fn clock_report(my: i64) {
         total as f64 / 1e9,
         parts.join(" ")
     );
-    *c = [0; 18];
+    *c = [0; 20];
 }
 
 /// When the probe was first asked: real seconds are counted from there.
