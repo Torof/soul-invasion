@@ -1312,6 +1312,9 @@ struct WhyProbe {
     nights: Vec<NightsApart>,
     /// The grown bodies' dawns, at home or away, by age-year.
     out: Vec<NightsOut>,
+    /// The same, dawn by dawn: [dawns, away] (1 December 2026, to read
+    /// the nights out against the moon).
+    by_day: Vec<[u32; 2]>,
 }
 
 /// The tiles between two tiles on the longer axis.
@@ -1460,6 +1463,7 @@ impl WhyProbe {
         if self.out.len() <= year {
             self.out.resize(year + 1, NightsOut::default());
         }
+        self.by_day.push([night.dawns, night.away]);
         let n = &mut self.out[year];
         n.dawns += night.dawns;
         n.away += night.away;
@@ -2210,6 +2214,9 @@ pub struct Report {
     /// The grown bodies' dawns, at home or away, by age-year from the
     /// first (25 November 2026).
     pub nights_out: Vec<NightsOut>,
+    /// The grown bodies' dawns and those away, dawn by dawn (1 December
+    /// 2026).
+    pub nights_out_by_day: Vec<[u32; 2]>,
     /// The rumours dispelled, in order (D55).
     pub rumours: Vec<Rumour>,
     /// The nights the hearths still hold at the end (D55).
@@ -2820,6 +2827,10 @@ pub fn run_watched(
     // The heaps put down at a hearth (D58), each with its putter's tribe,
     // until the world lays it there.
     let mut hearth_put: BTreeMap<ItemId, u8> = BTreeMap::new();
+    // What a work still going at a year's end had picked, counted then as
+    // gathered in that year (1 December 2026: with the night by the dark,
+    // a body may be picking when the year or the run ends).
+    let mut picked_ahead: BTreeMap<BodyId, u32> = BTreeMap::new();
     let mut trials: Vec<TrialEvent> = Vec::new();
     let mut ways_in_use: BTreeMap<(u8, u64), WaysInUse> = BTreeMap::new();
     let mut presence: BTreeMap<(u8, u64), Presence> = BTreeMap::new();
@@ -2976,9 +2987,12 @@ pub fn run_watched(
                             gives.clone(),
                         ))
                         .or_insert(0) += u64::from(*grams);
-                    food.entry((tribe, year))
-                        .or_default()
-                        .gathered(content, gives, *grams);
+                    let ahead = picked_ahead.remove(body).unwrap_or(0);
+                    food.entry((tribe, year)).or_default().gathered(
+                        content,
+                        gives,
+                        grams.saturating_sub(ahead),
+                    );
                     if let (Some(b), Some(mind)) = (world.body(*body), brains.mind(*body)) {
                         let (at, home) = (b.pos(), mind.home());
                         // --- the passages (26 November 2026) ---
@@ -3858,6 +3872,18 @@ pub fn run_watched(
                 objectives_probe.end((&world, content), &brains);
             }
             settlements.insert(year, settlements_of(&world, &brains, &people));
+            for b in world.bodies() {
+                let Some(work) = b.work() else { continue };
+                let ahead = picked_ahead.entry(b.id()).or_insert(0);
+                let new = work.done_g.saturating_sub(*ahead);
+                if new > 0 {
+                    let tribe = tribe_of(&people, b.id());
+                    food.entry((tribe, year))
+                        .or_default()
+                        .gathered(content, &work.gives, new);
+                    *ahead = work.done_g;
+                }
+            }
             let carried = reserves(&world, content, &people);
             for (tribe, &j) in carried.iter().enumerate().take(tribes) {
                 let t = u8::try_from(tribe).expect("two");
@@ -4037,6 +4063,7 @@ pub fn run_watched(
         home_changes: why.changes,
         nights_apart: why.nights,
         nights_out: why.out,
+        nights_out_by_day: why.by_day,
         // --- the scarcity chain (24 November 2026) ---
         chain,
         // --- end of the scarcity chain ---
@@ -8390,14 +8417,15 @@ mod tests {
             let home = report.camps[usize::from(person.tribe)];
             assert!(far(person.born_at.unwrap(), home) <= 3, "born by its camp");
             assert!(person.death.is_none(), "nobody dies in four days");
-            let end = person.last_at.unwrap();
+            // Its home is its camp (1 December 2026: where it stands at
+            // the run's end no longer tells, since the dawn's twilight is
+            // light enough to go looking before the sun is up). The
+            // patch's camps are four tiles apart, nearer than
+            // [`HOME_TILES`].
+            let lives = person.ways.unwrap().home;
             assert!(
-                // The patch's camps are four tiles apart, nearer than
-                // [`HOME_TILES`]: at home by its own camp, which may be
-                // as near the other (a body that gathers walks about
-                // its camp, since the brain's gather loop was fixed).
-                far(end, home) <= sim::brain::HOME_TILES,
-                "it lives at its own camp: {end:?}, its camp {home:?}"
+                far(lives, home) <= sim::brain::HOME_TILES,
+                "it lives at its own camp: {lives:?}, its camp {home:?}"
             );
         }
         assert_eq!(report.samples[0].alive_by_tribe, [5, 5]);

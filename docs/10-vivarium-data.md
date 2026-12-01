@@ -179,6 +179,8 @@ clock, the only field no seed decides.
 | `years[].decisions.barred.held` | Marks of seen, not reached held by the tribe's living at the year's end (the last year's is the run's end) | count |
 | `years[].decisions.barred.causes.*` | What barred the walks that made a mark in the year: `water` or `rock` (the cliff or other ground no body enters); a walk stopped with no way in sight makes no mark | count |
 | `years[].decisions.ways_remembered` | Walks home set off by the way the body walked itself between that home and the home it left (D53, amended 30 November 2026): its last point first, then point by point, rather than straight | count |
+| `years[].decisions.lost_in_dark` | Walks home in the dark that ended where the body thought its camp was, seeing neither the camp nor its fire: it lay down there (1 December 2026) | count |
+| `years[].decisions.fires_seen` | Camps' fires seen in the dark beyond the ground's sight, and walked to (1 December 2026) | count |
 | `years[].decisions.home_walks_stopped.*` | Walks home (or to a move's new home) stopped short with no way left the body knew (D53, amended 30 November 2026), by what stopped them: `water` or `rock` seen ahead, `none_seen`; `by_remembered_way`, those of them that had set off by a remembered way. The body tries again at the next change | count |
 | `years[].decisions.groups.moved_on` | Groups that found their place bare and went on to the caller's next | count |
 | `years[].decisions.groups.stretch_ticks.mean` | The stretch of a group: from its caller's arrival at the place to its last member's; the mean over the groups where both arrived; `null` without one | ticks |
@@ -511,6 +513,7 @@ clock, the only field no seed decides.
 | `nights_out[].away` | Those away from home | dawns |
 | `nights_out[].asleep` | Of them, asleep | dawns |
 | `nights_out[].in_company` | Of them, with two or more other grown bodies away from their own homes lying within the fire's reach: a group's night out | dawns |
+| `nights_out_by_day` | The grown bodies' dawns and those of them away from home, dawn by dawn, as `[dawns, away]` (1 December 2026: to read the nights out against the moon's phase) | list of pairs |
 | `pooling.on` | Food pooled at the hearth (D58, 25 November 2026), its own block: whether food was pooled (the content's `pooling` section on and the fire lit; `--no-pooling` turns it off) | `true` or `false` |
 | `pooling.care` | Whether the care for the young's coming days was on (`--no-care` turns it off) | `true` or `false` |
 | `pooling.fed_until_years` | The age the hearth feeds a child until | years |

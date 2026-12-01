@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// The top-level keys, in the order they are written.
-const ORDER: [&str; 27] = [
+const ORDER: [&str; 28] = [
     "meta",
     "years",
     "seasons",
@@ -48,6 +48,7 @@ const ORDER: [&str; 27] = [
     "home_changes",
     "nights_apart",
     "nights_out",
+    "nights_out_by_day",
     "pooling",
     "reach",
     "goals",
@@ -513,6 +514,7 @@ impl Report {
         value["home_changes"] = self.home_changes_json();
         value["nights_apart"] = self.nights_apart_json();
         value["nights_out"] = self.nights_out_json();
+        value["nights_out_by_day"] = json!(self.nights_out_by_day);
         // --- the scarcity chain (24 November 2026) ---
         value["chain"] = self.chain.json(self.ticks_per_day());
         // --- end of the scarcity chain ---

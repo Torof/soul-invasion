@@ -137,6 +137,7 @@ const NOT_LAND_SOURCES: &[&str] = &[
     "life.rs",
     "lru.rs",
     "memory.rs",
+    "sky.rs",
     "time.rs",
     "water.rs",
 ];
