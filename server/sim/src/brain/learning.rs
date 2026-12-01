@@ -11,9 +11,11 @@
 //! body perceived then, at most one of each circumstance the content
 //! names (the camp, the nights slept there in a row, the season, the
 //! crowd at the fire, a cold night, someone sick at the fire, what it ate
-//! most, where it drank). The sick writes the episode; a kin who sees it
-//! takes an access to it, and a mate at the fire who carries the same
-//! problem too, without a mark. A problem keeps its last
+//! most, where it drank). The sick writes its episode; a kin who sees it
+//! writes its own, of what its own body perceived (someone sick at its
+//! fire among it), kept as seen (amended 1 December 2026: before, it took
+//! the sick's episode as lived), and a mate at the fire who carries the
+//! same problem too, without a mark. A problem keeps its last
 //! `episodes_kept`.
 //!
 //! **Noticing** is a draw made only at a mark, with `notice_from`
@@ -89,7 +91,10 @@ pub(super) struct Queue {
     /// The problem.
     pub(super) kind: u8,
     /// The episodes, the oldest first, each with its gravity for its
-    /// holder ([`GRAVE_SEEN`], [`GRAVE_OWN`], [`GRAVE_DEATH`]).
+    /// holder ([`GRAVE_SEEN`], [`GRAVE_OWN`], [`GRAVE_DEATH`]). Each is
+    /// its holder's own record, of what its own body perceived; the
+    /// access's `by` names whose illness it is: itself, or the kin it saw
+    /// sick (amended 1 December 2026).
     pub(super) episodes: Vec<(Access, u8)>,
 }
 
@@ -100,7 +105,11 @@ pub(super) struct Held {
     pub(super) kind: u8,
     /// The belief record, from whom, since when.
     pub(super) access: Access,
-    /// The last day it was renewed.
+    /// The day of its last renewal (D59, amended 1 December 2026): by
+    /// its own mark or cross-check, the day it lived it; heard, the day
+    /// of the renewal its teller told, never the night it heard it (news
+    /// is as old as what it tells: hearing back what one told is no
+    /// news).
     pub(super) renewed: u32,
     /// Episodes without its suspects since.
     pub(super) against: u32,
@@ -310,9 +319,14 @@ impl Learner {
         self.queues.iter().find(|q| q.kind == kind)
     }
 
-    fn holds_episode(&self, kind: u8, record: RecordId) -> bool {
-        self.queue(kind)
-            .is_some_and(|q| q.episodes.iter().any(|(a, _)| a.record == record))
+    /// Whether it keeps an episode of `kind` of `sick`'s illness seen since
+    /// `since`, the day that illness began.
+    fn saw_sick(&self, kind: u8, sick: BodyId, since: u32) -> bool {
+        self.queue(kind).is_some_and(|q| {
+            q.episodes
+                .iter()
+                .any(|(a, _)| a.by == sick && a.day >= since)
+        })
     }
 
     /// Keeps `access` among the episodes of `kind`, the oldest dropped
@@ -482,7 +496,6 @@ fn mark(
     news.push(step(LearnStep::Marked { kind, own }));
     mind.learner
         .keep_episode(kind, (access, grave), learning.episodes_kept, memory);
-    acting::perceived(learning, mind, (kind, day, access.record));
     // The belief it holds of this problem: renewed when its suspects were
     // all there, countered when not.
     let clues: Vec<Clue> = match memory.get(access.record) {
@@ -843,6 +856,7 @@ impl Brains {
             by: id,
             day: today,
         };
+        acting::perceived(learning, mind, (kind, day, record));
         mark(
             &ctx,
             (id, body, mind),
@@ -940,8 +954,12 @@ impl Brains {
     /// At a fire at dawn (D59): who is sick there is seen by the others,
     /// the infants its present carry too (not in the fire's circle, but
     /// in their carrier's arms: the lead, 27 November 2026); a kin who
-    /// sees it lives a mark and takes an access to its episode, a mate
-    /// who carries the same problem takes the access alone.
+    /// sees it lives a mark and keeps an episode of its own, of what its
+    /// own body perceived, as seen; a mate who carries the same problem
+    /// keeps that episode alone. Once an illness: seen again at the next
+    /// dawns, nothing more (amended 1 December 2026, the project lead:
+    /// seeing a kin sick is not living its illness; before, the seer took
+    /// the sick's own episode, its meals, waters and nights).
     fn see_sick(
         &mut self,
         world: &World,
@@ -990,12 +1008,12 @@ impl Brains {
                 continue;
             };
             // Its episode of this ailment: its last of the problem, its own.
-            let Some(episode) = sick_mind
+            let Some((episode, since)) = sick_mind
                 .learner
                 .queue(kind)
                 .and_then(|q| q.episodes.last())
                 .filter(|(a, _)| a.by == s)
-                .map(|(a, _)| a.record)
+                .map(|(a, _)| (a.record, a.day))
             else {
                 continue;
             };
@@ -1007,17 +1025,32 @@ impl Brains {
                 let (Some(mind), Some(body)) = (self.minds.get_mut(&seer), world.body(seer)) else {
                     continue;
                 };
+                // The sick's illness seen: one ill perceived, however many
+                // dawns it is seen.
                 acting::perceived(learning, mind, (kind, dawn, episode));
-                if mind.learner.holds_episode(kind, episode) {
+                if mind.learner.saw_sick(kind, s, since) {
                     continue;
                 }
+                if times == 0 && !carries_fresh(rules, cycle, mind, kind, dawn) {
+                    continue;
+                }
+                // Its own episode of what its own body perceived (amended
+                // 1 December 2026, the project lead: seeing is not living
+                // it): its camp, its nights, the season, a kin sick at its
+                // fire; never the sick's meals, waters and nights.
+                let clues = perceive(world, rules, learning, mind, dawn);
+                let (record, _) = self.memory.intern(Record::Episode {
+                    body: seer,
+                    day: dawn32,
+                    kind,
+                    clues,
+                });
                 let access = Access {
-                    record: episode,
+                    record,
                     by: s,
                     day: dawn32,
                 };
                 if times > 0 {
-                    self.memory.hold(episode);
                     mark(
                         &ctx,
                         (seer, body, mind),
@@ -1025,8 +1058,7 @@ impl Brains {
                         &mut self.memory,
                         &mut self.news,
                     );
-                } else if carries_fresh(rules, cycle, mind, kind, dawn) {
-                    self.memory.hold(episode);
+                } else {
                     mind.learner.keep_episode(
                         kind,
                         (access, GRAVE_SEEN),
@@ -1043,7 +1075,7 @@ impl Brains {
     /// problem, or is a child, takes one it believes the teller enough
     /// for (`copy_credit`, half after its whole seasons), unless it holds
     /// its own of that problem or one believed more; hearing the same
-    /// belief renews it.
+    /// belief renews it when it is news ([`Brains::hear_belief`]).
     pub(super) fn tell_beliefs(
         &mut self,
         world: &World,
@@ -1078,15 +1110,10 @@ impl Brains {
         let listeners = u32::try_from(present.len() - 1).unwrap_or(u32::MAX);
         for (teller, teller_will, told) in tellings {
             let record = told.access.record;
-            let Some(Record::Belief {
-                day: rec_day,
-                suspects,
-                ..
-            }) = self.memory.get(record)
-            else {
+            let Some(Record::Belief { suspects, .. }) = self.memory.get(record) else {
                 continue;
             };
-            let (rec_day, suspects) = (*rec_day, suspects.clone());
+            let suspects = suspects.clone();
             self.news.push(News::Learning {
                 body: teller,
                 will: teller_will,
@@ -1104,7 +1131,7 @@ impl Brains {
                         world,
                         (rules, learning),
                         (id, teller),
-                        (told, rec_day, &suspects, half),
+                        (told, &suspects, half),
                     );
                 }
             }
@@ -1114,13 +1141,22 @@ impl Brains {
     /// `id` hears `told` from `teller` at dawn (D59): taken when it
     /// carries the problem or is a child and believes the teller enough,
     /// unless it holds its own belief of the problem or one believed
-    /// more; the same belief heard renews it.
+    /// more. Its credit counts the belief's age from its last renewal as
+    /// the teller holds it (amended 1 December 2026: before, from the
+    /// day its first holder came to it, so that no belief older than
+    /// `TRUST_DAYS` was believed enough and the tradition was cut). The
+    /// same belief heard renews it only when it is news: the teller's
+    /// renewal later than its own, from a teller it believes enough
+    /// (`copy_credit`); hearing back what it told is no news (amended 1
+    /// December 2026: before, any retelling renewed it, and a belief
+    /// could live on its own echo). A belief taken or renewed so is
+    /// dated by the teller's renewal, not by the night heard.
     fn hear_belief(
         &mut self,
         world: &World,
         (rules, learning): (&Content, &Learning),
         (id, teller): (BodyId, BodyId),
-        (told, rec_day, suspects, half): (Held, u32, &[Suspect], bool),
+        (told, suspects, half): (Held, &[Suspect], bool),
     ) {
         let dawn = today(world);
         let dawn32 = u32::try_from(dawn).unwrap_or(u32::MAX);
@@ -1142,7 +1178,7 @@ impl Brains {
             self.seed,
             (id, mind.will),
             (teller, standing),
-            rec_day,
+            told.renewed,
             dawn32.saturating_sub(1),
         );
         if half {
@@ -1161,9 +1197,12 @@ impl Brains {
                 || matches!(self.memory.get(h.access.record),
                     Some(Record::Belief { suspects: s, .. }) if s.as_slice() == suspects);
             if same {
+                if told.renewed <= h.renewed || u32::from(credit) < learning.copy_credit {
+                    return;
+                }
                 let again = &mut mind.learner.beliefs[at];
                 again.strength = again.strength_on(learning, dawn32, cycle).max(heard);
-                again.renewed = dawn32;
+                again.renewed = told.renewed;
                 self.news.push(News::Learning {
                     body: id,
                     will,
@@ -1200,7 +1239,7 @@ impl Brains {
                 by: teller,
                 day: dawn32,
             },
-            renewed: dawn32,
+            renewed: told.renewed,
             against: 0,
             credit,
             fresh: true,
@@ -1338,6 +1377,24 @@ pub(super) mod tests {
                     .iter()
                     .map(|(a, _)| match brains.memory.get(a.record) {
                         Some(Record::Episode { clues, .. }) => clues.clone(),
+                        other => panic!("an episode, not {other:?}"),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Each episode `id` keeps of `kind`: who wrote it, whose illness it
+    /// is, its gravity.
+    fn own_seen(brains: &Brains, id: BodyId, kind: u8) -> Vec<(BodyId, BodyId, u8)> {
+        brains.minds[&id]
+            .learner
+            .queue(kind)
+            .map(|q| {
+                q.episodes
+                    .iter()
+                    .map(|&(a, grave)| match brains.memory.get(a.record) {
+                        Some(Record::Episode { body, .. }) => (*body, a.by, grave),
                         other => panic!("an episode, not {other:?}"),
                     })
                     .collect()
@@ -1570,7 +1627,7 @@ pub(super) mod tests {
         assert_eq!(held, [teller, carrier, child], "the stranger lives no gut");
         assert_eq!(brains.memory.refs(record), 3);
         // Told once: the teller's is no longer fresh; the copies are, and
-        // hearing them back renews it without a tale more.
+        // hearing them back is no news to it (amended 1 December 2026).
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         let news = steps(&mut brains);
         let told = news
@@ -1580,6 +1637,143 @@ pub(super) mod tests {
         assert_eq!(told, 2, "the carrier and the child tell it");
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         assert_eq!(steps(&mut brains), [], "nothing fresh: silence");
+    }
+
+    /// `id` carries `kind` from `day`, without a mark.
+    fn carry(
+        world: &World,
+        rules: &Content,
+        brains: &mut Brains,
+        id: BodyId,
+        (kind, day): (u8, u64),
+    ) {
+        let pos = world.body(id).unwrap().pos();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        problems::push(world, rules, mind, kind, (pos, day));
+    }
+
+    /// A belief of `kind` accusing a cold night, its record dated `born`.
+    fn belief(brains: &mut Brains, by: BodyId, (kind, born): (u8, u32)) -> RecordId {
+        brains
+            .memory
+            .intern(Record::Belief {
+                body: by,
+                day: born,
+                kind,
+                sign: Sign::Fear,
+                suspects: vec![Suspect {
+                    clue: Clue::ColdNight,
+                    kind: 0,
+                }],
+            })
+            .0
+    }
+
+    /// `id` holds `record` from `by`, renewed on `renewed`.
+    fn hold(
+        brains: &mut Brains,
+        id: BodyId,
+        (kind, record, by): (u8, RecordId, BodyId),
+        (renewed, fresh): (u32, bool),
+    ) {
+        if by != id {
+            brains.memory.hold(record);
+        }
+        brains.minds.get_mut(&id).unwrap().learner.beliefs = vec![Held {
+            kind,
+            access: Access {
+                record,
+                by,
+                day: renewed,
+            },
+            renewed,
+            against: 0,
+            credit: if by == id { 100 } else { 60 },
+            fresh,
+            tradition: false,
+            strength: 0,
+            lesson: false,
+        }];
+    }
+
+    #[test]
+    fn a_belief_born_long_ago_and_renewed_lately_is_believed_as_fresh_news() {
+        // B1 (amended 1 December 2026): its age counts from its last
+        // renewal as the teller holds it, not from its first holder's day.
+        let (rules, mut world, mut brains, ids) = valley(2);
+        let (teller, listener) = (ids[0], ids[1]);
+        let kind = gut(&rules);
+        let record = belief(&mut brains, teller, (kind, 0));
+        hold(&mut brains, teller, (kind, record, teller), (40, true));
+        on_day(&mut world, 41);
+        carry(&world, &rules, &mut brains, listener, (kind, 41));
+        brains.minds.get_mut(&listener).unwrap().will = 0;
+        let _ = brains.news();
+        let learning = rules.needs.learning.clone().unwrap();
+        assert_eq!(learning.copy_credit, 50);
+        brains.tell_beliefs(&world, &rules, &learning, &ids);
+        assert!(steps(&mut brains).contains(&LearnStep::Copied {
+            record,
+            from: teller,
+            tradition: false
+        }));
+        let taken = brains.minds[&listener].learner.beliefs[0];
+        assert_eq!(taken.renewed, 40, "dated by the teller's renewal");
+    }
+
+    #[test]
+    fn a_belief_heard_back_is_no_news_and_only_a_fresher_renewal_believed_renews_it() {
+        // B22 (amended 1 December 2026): no belief lives on its own echo.
+        let (mut rules, mut world, mut brains, ids) = valley(2);
+        let (first, copier) = (ids[0], ids[1]);
+        let kind = gut(&rules);
+        let record = belief(&mut brains, first, (kind, 10));
+        hold(&mut brains, first, (kind, record, first), (10, false));
+        hold(&mut brains, copier, (kind, record, first), (10, true));
+        for &id in &ids {
+            brains.minds.get_mut(&id).unwrap().will = 0;
+        }
+        on_day(&mut world, 12);
+        carry(&world, &rules, &mut brains, first, (kind, 12));
+        let _ = brains.news();
+        let learning = rules.needs.learning.clone().unwrap();
+        // Its copier tells it back: nothing newer than its own.
+        brains.tell_beliefs(&world, &rules, &learning, &ids);
+        let news = steps(&mut brains);
+        assert!(news.iter().any(|s| matches!(s, LearnStep::Told { .. })));
+        assert!(
+            !news
+                .iter()
+                .any(|s| matches!(s, LearnStep::Renewed { heard: true, .. }))
+        );
+        assert_eq!(
+            brains.minds[&first].learner.beliefs[0].renewed, 10,
+            "no echo"
+        );
+        // The copier lived it again on day 20: news, believed, renewed.
+        {
+            let h = &mut brains.minds.get_mut(&copier).unwrap().learner.beliefs[0];
+            (h.renewed, h.fresh) = (20, true);
+        }
+        on_day(&mut world, 21);
+        carry(&world, &rules, &mut brains, first, (kind, 21));
+        brains.tell_beliefs(&world, &rules, &learning, &ids);
+        assert!(steps(&mut brains).contains(&LearnStep::Renewed {
+            record,
+            heard: true
+        }));
+        assert_eq!(brains.minds[&first].learner.beliefs[0].renewed, 20);
+        // From a teller not believed enough, even fresher news renews nothing.
+        learning_mut(&mut rules).copy_credit = 100;
+        let learning = rules.needs.learning.clone().unwrap();
+        {
+            let h = &mut brains.minds.get_mut(&copier).unwrap().learner.beliefs[0];
+            (h.renewed, h.fresh) = (30, true);
+        }
+        on_day(&mut world, 31);
+        carry(&world, &rules, &mut brains, first, (kind, 31));
+        brains.tell_beliefs(&world, &rules, &learning, &ids);
+        assert_eq!(brains.minds[&first].learner.beliefs[0].renewed, 20);
     }
 
     #[test]
@@ -1633,10 +1827,14 @@ pub(super) mod tests {
         let kind = gut(&rules);
         assert!(steps(&mut brains).contains(&LearnStep::Marked { kind, own: false }));
         assert!(brains.minds[&spouse].carries(kind));
+        // Its own episode of what its own body perceived, the sick's
+        // illness seen, never the sick's (amended 1 December 2026).
         assert_eq!(
-            episodes(&brains, spouse, kind),
-            episodes(&brains, sick, kind)
+            own_seen(&brains, spouse, kind),
+            vec![(spouse, sick, GRAVE_SEEN)]
         );
+        assert!(episodes(&brains, spouse, kind)[0].contains(&Clue::SickAtFire));
+        assert!(!episodes(&brains, sick, kind)[0].contains(&Clue::SickAtFire));
         assert!(!brains.minds[&stranger].carries(kind));
         assert_eq!(episodes(&brains, stranger, kind), Vec::<Vec<Clue>>::new());
         assert_eq!(brains.minds[&stranger].learner.sick_seen, Some(2));
@@ -1677,8 +1875,9 @@ pub(super) mod tests {
         assert_eq!(marked, 2, "its mother and its father");
         for parent in [mother, father] {
             assert_eq!(
-                episodes(&brains, parent, kind),
-                episodes(&brains, infant, kind)
+                own_seen(&brains, parent, kind),
+                vec![(parent, infant, GRAVE_SEEN)],
+                "its own episode, the infant's illness seen"
             );
         }
         assert!(!brains.minds[&stranger].carries(kind));

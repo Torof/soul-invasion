@@ -375,8 +375,10 @@ pub struct Handwork {
     /// The kinds of thing its hands made or took (D57, 25 November 2026):
     /// one not among them is a novelty, told at the fire that evening.
     pub(super) made_kinds: Vec<u16>,
-    /// The novelties to tell at its next fire: the deed and what it made.
-    pub(super) novel: Vec<(Deed, u16)>,
+    /// The novelties to tell at its next fires: the deed, what it made
+    /// and the day; what its slots could not hold waits (D55, amended 1
+    /// December 2026).
+    pub(super) novel: Vec<(Deed, u16, u32)>,
     /// The heard deeds it set out to try, and the day: such a deed is
     /// tried again on the extra chance only once heard again after it.
     pub(super) tried_heard: Vec<(Deed, u64)>,
@@ -430,6 +432,9 @@ pub struct Handwork {
     /// The deeds a trial's end just left kept: said in the news at its
     /// hands' next thought.
     pub(super) kept_news: Vec<KeptNow>,
+    /// The chain its last trial's end found served (D50, amended 1
+    /// December 2026): the tale it tells of that trial, taken when told.
+    pub(super) tale: Deeds,
     /// The deed it set out to do for what it gives, and on what thing
     /// (D57, amended 28 November 2026): never a gesture drawn.
     pub(super) sought: Option<(Deed, Barred)>,
@@ -702,11 +707,21 @@ impl Handwork {
     }
 }
 
+/// [`heard_deeds_dated`] without the nights.
+#[cfg(test)]
+pub(super) fn heard_deeds(memory: &Store, mind: &Mind) -> Vec<(Deed, u32)> {
+    heard_deeds_dated(memory, mind)
+        .into_iter()
+        .map(|(deed, tellers, _)| (deed, tellers))
+        .collect()
+}
+
 /// The deeds of the hands `mind` heard told and does not know (D57, 25
 /// November 2026), each with the number of different tellers it heard it
-/// from: a novelty told, or a kept trial of the hands. A deed it set out
-/// to try is left out until heard again after that day.
-pub(super) fn heard_deeds(memory: &Store, mind: &Mind) -> Vec<(Deed, u32)> {
+/// from and the night it was last heard (D55, amended 1 December 2026: a
+/// tale ages from it): a novelty told, or a kept trial of the hands. A
+/// deed it set out to try is left out until heard again after that day.
+pub(super) fn heard_deeds_dated(memory: &Store, mind: &Mind) -> Vec<(Deed, u32, u64)> {
     let mut heard: Vec<(Deed, Vec<BodyId>, u64)> = Vec::new();
     let mut add = |deed: Deed, by: BodyId, day: u64| {
         if mind.ways.hands.contains(deed) {
@@ -752,7 +767,7 @@ pub(super) fn heard_deeds(memory: &Store, mind: &Mind) -> Vec<(Deed, u32)> {
                 .iter()
                 .any(|(d, tried)| d == deed && tried >= last)
         })
-        .map(|(deed, tellers, _)| (deed, u32::try_from(tellers.len()).unwrap_or(u32::MAX)))
+        .map(|(deed, tellers, last)| (deed, u32::try_from(tellers.len()).unwrap_or(u32::MAX), last))
         .collect()
 }
 
@@ -888,12 +903,31 @@ pub(super) fn again_news(id: BodyId, again: &[Deed], at: u64) -> impl Iterator<I
 /// readily than an invention): its usual chance by its will (in distress
 /// the percent, else the calm per mille, at least the floor of every
 /// trial) times the factor of the most tellers any of them was
-/// heard from, at most 1,000. 0 with nothing heard.
-pub(super) fn heard_chance(rules: &Content, mind: &Mind, deeds: &[(Deed, u32)]) -> u64 {
-    let Some(tellers) = deeds.iter().map(|(_, n)| *n).max() else {
+/// heard from, at most 1,000. 0 with nothing heard. A deed last heard
+/// `whole` days or more before `today` weighs half its factor (D55,
+/// amended 1 December 2026: a tale ages as a belief does).
+pub(super) fn heard_chance(
+    rules: &Content,
+    mind: &Mind,
+    deeds: &[(Deed, u32, u64)],
+    (today, whole): (u64, u64),
+) -> u64 {
+    let trials = &rules.needs.trials;
+    let Some(factor) = deeds
+        .iter()
+        .map(|&(_, tellers, last)| {
+            let factor = trials.heard_factor(tellers);
+            if today.saturating_sub(last) >= whole {
+                factor / 2
+            } else {
+                factor
+            }
+        })
+        .max()
+    else {
         return 0;
     };
-    (will_chance(rules, mind) * rules.needs.trials.heard_factor(tellers)).min(1000)
+    (will_chance(rules, mind) * factor).min(1000)
 }
 
 /// The chance, in per mille, that `mind` sets out to try by its will
@@ -3259,7 +3293,8 @@ pub(super) fn judge_trial(
         judged.kept = kept;
         // Its own verdict, the chain that served: nothing weighed (D61).
         (judged.lost, judged.turned) = (0, false);
-        judged.after.hands = mind.ways.hands;
+        let tale = std::mem::take(&mut mind.handwork.tale);
+        judged.after.hands = if kept { tale } else { Deeds::default() };
         mind.handwork.drop_aim();
     }
     (kept, judged)
@@ -3301,9 +3336,11 @@ pub(super) fn cut_short(
     if !kept {
         return None;
     }
+    let mut after = mind.ways;
+    after.hands = std::mem::take(&mut mind.handwork.tale);
     mind.judged = Some(super::Judged {
         way: Way::Hands,
-        after: mind.ways,
+        after,
         up: true,
         kept: true,
         before: trial.before_days,
@@ -3418,8 +3455,16 @@ pub(super) fn keep_what_was_new(rules: &Content, mind: &mut Mind, kind: u8) -> b
 
 /// `deeds` become deeds its hands keep, in that order (D57): forgotten as
 /// only seen, the tool of a kept cut served, said in the news at its
-/// hands' next thought. True when any was not kept before.
+/// hands' next thought. True when any was not kept before. They are the
+/// tale its trial's end tells ([`Handwork::tale`]): the chain that served
+/// its problem, not every deed its hands keep (D50, amended 1 December
+/// 2026: "problem X, gesture Y, it worked").
 fn keep(rules: &Content, mind: &mut Mind, deeds: &[Deed], problem: Option<u8>) -> bool {
+    let mut tale = Deeds::default();
+    for &deed in deeds {
+        tale.add(deed);
+    }
+    mind.handwork.tale = tale;
     let named = named(rules, &mind.handwork.thread, problem);
     let mut any = false;
     for &deed in deeds {
@@ -3605,11 +3650,12 @@ fn resolve(
     });
     // A new kind of thing made or taken: a novelty, told tonight (the
     // project lead, 25 November 2026), whatever the trial's judgment.
+    let day = super::today_u32(world);
     if let Some(made) = product(rules, deed)
         && !mind.handwork.made_kinds.contains(&made)
     {
         mind.handwork.made_kinds.push(made);
-        mind.handwork.novel.push((deed, made));
+        mind.handwork.novel.push((deed, made, day));
     }
     // A put-in that held, new to its hands, is a novelty as well: the
     // same things, one in the other.
@@ -3617,7 +3663,7 @@ fn resolve(
         && mind.handwork.practised(deed) == 0
         && !mind.ways.hands.contains(deed)
     {
-        mind.handwork.novel.push((deed, deed.with));
+        mind.handwork.novel.push((deed, deed.with, day));
     }
     match mind.handwork.practised.iter_mut().find(|(d, _)| *d == deed) {
         Some((_, n)) => *n += 1,
@@ -5415,7 +5461,13 @@ mod tests {
         let mind = &brains.minds[&id];
         assert!(mind.handwork.saw(in_hollow) && !mind.ways.hands.contains(in_hollow));
         assert_eq!(mind.handwork.practised(in_hollow), 1);
-        assert_eq!(mind.handwork.novel, [(in_hollow, hollow_m)]);
+        let novel: Vec<(Deed, u16)> = mind
+            .handwork
+            .novel
+            .iter()
+            .map(|&(d, m, _)| (d, m))
+            .collect();
+        assert_eq!(novel, [(in_hollow, hollow_m)]);
         let body = world.body(id).unwrap();
         assert_eq!((body.stowed_g(), body.arms_food_g()), (400, 0));
     }
@@ -5668,6 +5720,40 @@ mod tests {
     }
 
     #[test]
+    fn a_tale_of_the_hands_tells_the_chain_that_served_not_every_deed_kept() {
+        // B18 (D50, amended 1 December 2026): "problem X, gesture Y, it
+        // worked", never the teller's whole hands.
+        let (rules, world, mut brains, id, birch) = by_a_birch();
+        let hollow_m = material(&rules, "birch_bark") | HOLLOW;
+        let put = Deed {
+            gesture: Gesture::PutIn,
+            on: material(&rules, "berries"),
+            with: hollow_m,
+        };
+        let known = Deed {
+            gesture: Gesture::PickUp,
+            on: material(&rules, "berries"),
+            with: NOTHING,
+        };
+        let body = world.body(id).unwrap().clone();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.ways.hands.add(known);
+        in_a_trial(mind, &[], 0);
+        let trial = mind.trial.expect("in a trial");
+        let hollow = mind
+            .handwork
+            .threaded(bark_deeds(&rules, birch).iter().chain([put]), 900);
+        mind.handwork.served_things.push(hollow);
+        let (kept, judged) = judge_trial(&rules, 64, &body, mind, &trial);
+        let mut served = bark_deeds(&rules, birch);
+        served.add(put);
+        assert!(kept);
+        assert!(mind.ways.hands.contains(known), "still its own");
+        assert_eq!(judged.after.hands, served, "told: the chain alone");
+        assert!(mind.handwork.tale.is_empty(), "taken when told");
+    }
+
+    #[test]
     fn a_body_that_knows_a_deed_tinkers_on_from_it_in_a_trial() {
         // It knows how to take a flint and holds one, beside a birch: out
         // of a trial its hands rest; in a trial of its hands it draws new
@@ -5880,8 +5966,14 @@ mod tests {
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.handwork.pending = Some((take, flint));
         resolve(&world, &rules, id, mind, &mut Vec::new());
-        assert_eq!(mind.handwork.novel, vec![(take, material(&rules, "flint"))]);
-        let told = mind.tell_own(id, 3, &mut brains.memory);
+        let novel: Vec<(Deed, u16)> = mind
+            .handwork
+            .novel
+            .iter()
+            .map(|&(d, m, _)| (d, m))
+            .collect();
+        assert_eq!(novel, vec![(take, material(&rules, "flint"))]);
+        let told = mind.tell_own(id, (3, 6), &mut brains.memory);
         assert_eq!(told.len(), 1, "told without a judgment");
         assert!(matches!(
             brains.memory.get(told[0]),
@@ -5928,19 +6020,25 @@ mod tests {
         let mut chances = Vec::new();
         for &(record, by) in &records {
             mind.heard_ways.push(Access { record, by, day: 2 });
-            let heard = heard_deeds(&brains.memory, mind);
+            let heard = heard_deeds_dated(&brains.memory, mind);
             assert_eq!(heard.len(), 1);
-            chances.push(heard_chance(&rules, mind, &heard));
+            chances.push(heard_chance(&rules, mind, &heard, (2, u64::MAX)));
         }
         // The floor (1 per mille) times 5, 10, 10, 20.
         assert_eq!(chances, vec![5, 10, 10, 20]);
         mind.distress_days = trials.trial_after_days;
-        let heard = heard_deeds(&brains.memory, mind);
+        let dated = heard_deeds_dated(&brains.memory, mind);
         assert_eq!(
-            heard_chance(&rules, mind, &heard),
+            heard_chance(&rules, mind, &dated, (2, u64::MAX)),
             (trials.try_percent(10) * 10 * 20).min(1000),
             "in distress: its own percent times the factor"
         );
+        assert_eq!(
+            heard_chance(&rules, mind, &dated, (2 + 64, 64)),
+            (trials.try_percent(10) * 10 * 10).min(1000),
+            "heard its whole days ago: half the factor (D55, amended 1 December 2026)"
+        );
+        let heard = heard_deeds(&brains.memory, mind);
         // Set out to try on day 5: not again on the extra chance until
         // heard again after that.
         aim_at(mind, &heard, 5);

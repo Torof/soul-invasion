@@ -224,9 +224,10 @@ pub enum Record {
     /// An episode (D59): an ailment that marked its witness, lived or
     /// seen in a kin, and what it perceived then.
     Episode {
-        /// Whose ailment.
+        /// Who lived it: the sick, or a kin who saw it sick at its fire
+        /// (D59, amended 1 December 2026: each its own).
         body: BodyId,
-        /// The day it fell ill.
+        /// The day it fell ill, or saw the sick.
         day: u32,
         /// The problem it is lived as: its index in `problems.kinds`.
         kind: u8,

@@ -401,6 +401,18 @@ enum Mark {
     Held(Access),
 }
 
+/// The index of the latest of `days`, the first at a tie; none when
+/// empty: what is told first of what waits (D55, amended 1 December 2026).
+fn freshest(days: impl Iterator<Item = u32>) -> Option<usize> {
+    let mut best: Option<(usize, u32)> = None;
+    for (at, day) in days.enumerate() {
+        if best.is_none_or(|(_, b)| day > b) {
+            best = Some((at, day));
+        }
+    }
+    best.map(|(at, _)| at)
+}
+
 /// The day of the world as a `u32`.
 fn today_u32(world: &World) -> u32 {
     u32::try_from(today(world)).unwrap_or(u32::MAX)
@@ -2417,6 +2429,19 @@ pub enum News {
         /// The tick.
         at: u64,
     },
+    /// At the fire, `body` had more to tell than its slots (D55, amended
+    /// 1 December 2026): `waiting` things wait for its next evenings,
+    /// `forgotten` grew stale untold and were let go.
+    Untold {
+        /// Who.
+        body: BodyId,
+        /// Things left to tell at its next fires.
+        waiting: u32,
+        /// Things let go untold.
+        forgotten: u32,
+        /// The tick.
+        at: u64,
+    },
     /// At the fire, `body` heard `record` from `from` and kept an access
     /// to it, with this credit (D55).
     Heard {
@@ -2769,8 +2794,10 @@ pub struct Mind {
     heard_ways: Vec<Access>,
     /// Its way judged today, to tell at the fire tonight.
     judged: Option<Judged>,
-    /// The chunks whose drinking place it found today, to tell tonight.
-    water_found: Vec<ChunkPos>,
+    /// The chunks whose drinking place it found, and the day, to tell at
+    /// its next fire: what its slots could not hold waits (D55, amended 1
+    /// December 2026).
+    water_found: Vec<(ChunkPos, u32)>,
     /// The places it found bare where a record said food since its last
     /// fire, to deny there (lot 5a): kept apart from its places, which
     /// forget a bare place first.
@@ -4662,8 +4689,17 @@ impl Mind {
 
     /// What `me` lived and tells first at a fire (D55, D57): its way
     /// judged today, kept or given up, then the novelties of its hands,
-    /// told before any judgment (25 November 2026).
-    fn tell_own(&mut self, me: BodyId, day: u32, memory: &mut Store) -> Vec<RecordId> {
+    /// told before any judgment (25 November 2026), the freshest first,
+    /// `most` things in all; the others wait for its next fires (amended
+    /// 1 December 2026: before, all were written and those past the slots
+    /// lost, their records never freed). A novelty is dated by the day it
+    /// was made.
+    fn tell_own(
+        &mut self,
+        me: BodyId,
+        (day, most): (u32, usize),
+        memory: &mut Store,
+    ) -> Vec<RecordId> {
         let mut own = Vec::new();
         if let Some(judged) = self.judged.take() {
             let (id, _) = memory.intern(Record::Trial {
@@ -4682,10 +4718,15 @@ impl Mind {
         }
         // A novelty of its hands, told the evening it was made, before
         // any judgment (D57, the project lead, 25 November 2026).
-        for (deed, made) in std::mem::take(&mut self.handwork.novel) {
+        let novel = &mut self.handwork.novel;
+        while own.len() < most {
+            let Some(at) = freshest(novel.iter().map(|&(.., made_day)| made_day)) else {
+                break;
+            };
+            let (deed, made, made_day) = novel.remove(at);
             let (id, _) = memory.intern(Record::Deed {
                 body: me,
-                day,
+                day: made_day.min(day),
                 deed,
                 made,
                 will: self.will,
@@ -4693,6 +4734,24 @@ impl Mind {
             own.push(id);
         }
         own
+    }
+
+    /// The things it found to tell and has not told grown stale on `day`
+    /// (D55, amended 1 December 2026): a novelty of its hands or a water
+    /// found [`memory::TRUST_DAYS`] days or more ago, when a listener's
+    /// credit has lost all its age, is let go untold. How many.
+    fn forget_untold(&mut self, day: u32) -> u32 {
+        let fresh = |found: u32| day.saturating_sub(found) < memory::TRUST_DAYS;
+        let before = self.handwork.novel.len() + self.water_found.len();
+        self.handwork.novel.retain(|&(.., made)| fresh(made));
+        self.water_found.retain(|&(_, found)| fresh(found));
+        let after = self.handwork.novel.len() + self.water_found.len();
+        u32::try_from(before - after).unwrap_or(u32::MAX)
+    }
+
+    /// What waits to be told at its next fires.
+    fn untold(&self) -> u32 {
+        u32::try_from(self.handwork.novel.len() + self.water_found.len()).unwrap_or(u32::MAX)
     }
 
     /// What `me` tells at the fire of `camp` tonight (D55), each a record
@@ -4716,21 +4775,34 @@ impl Mind {
     ) -> (Vec<RecordId>, Vec<RecordId>) {
         let mut told = Vec::new();
         let most = usize::try_from(fire.told_per_night).unwrap_or(usize::MAX);
-        told.extend(self.tell_own(me, day, memory));
-        for chunk in std::mem::take(&mut self.water_found) {
-            if told.len() >= most {
+        let forgotten = self.forget_untold(day);
+        told.extend(self.tell_own(me, (day, most), memory));
+        // The water it found, the freshest first; what the slots cannot
+        // hold waits (amended 1 December 2026).
+        while told.len() < most {
+            let Some(at) = freshest(self.water_found.iter().map(|&(_, found)| found)) else {
                 break;
-            }
+            };
+            let (chunk, found) = self.water_found.remove(at);
             if let Some(place) = self.water.get(&chunk) {
                 let (id, _) = memory.intern(Record::Water {
                     chunk,
-                    day,
+                    day: found.min(day),
                     witness: me,
                     stand: place.stand,
                     water: place.water,
                 });
                 told.push(id);
             }
+        }
+        let waiting = self.untold();
+        if waiting > 0 || forgotten > 0 {
+            news.push(News::Untold {
+                body: me,
+                waiting,
+                forgotten,
+                at: now,
+            });
         }
         let half = self.walk_worth();
         let looked: Vec<PlaceKey> = self
@@ -4794,7 +4866,6 @@ impl Mind {
             }
             told.push(id);
         }
-        told.truncate(most);
         let mut denied = self.deny(fire, (day, me), memory);
         denied.extend(self.tell_barred(fire, (day, me), memory));
         (told, denied)
@@ -7015,10 +7086,25 @@ impl Brains {
     /// and not yet looked at is believed as its record's credit is today
     /// ([`memory::credit_lasting`]): what it bears goes, picked or out of
     /// season, and the news of it ages as fast. A perception of the
-    /// listener's own, nothing of the world read.
+    /// listener's own, nothing of the world read. A way or a deed heard
+    /// is forgotten past its days ([`heard_days`], amended 1 December
+    /// 2026: before, it was held until 24 newer ones pushed it out, and
+    /// weighed as on the night heard): memory fades unrehearsed.
     fn age_heard(&mut self, world: &World, rules: &Content) {
         if !rules.needs.fire.on() {
             return;
+        }
+        let (_, total) = heard_days(world, rules);
+        let dawn = today(world);
+        for mind in self.minds.values_mut() {
+            let memory = &mut self.memory;
+            mind.heard_ways.retain(|access| {
+                if dawn.saturating_sub(u64::from(access.day)) < total {
+                    return true;
+                }
+                memory.release(access.record);
+                false
+            });
         }
         let seed = self.seed;
         let today = u32::try_from(today(world)).unwrap_or(u32::MAX);
@@ -8561,6 +8647,7 @@ impl Brains {
         if mind.trial.is_some() {
             return;
         }
+        let (whole, _) = heard_days(world, rules);
         let best = mind
             .heard_ways
             .iter()
@@ -8585,12 +8672,15 @@ impl Brains {
                     return None;
                 }
                 let standing = mind.standing_of(&self.memory, rep, *teller, today32);
-                let credit = memory::credit(
-                    seed,
-                    (id, mind.will),
-                    (*teller, standing),
-                    *rec_day,
-                    access.day,
+                let credit = aged_credit(
+                    memory::credit(
+                        seed,
+                        (id, mind.will),
+                        (*teller, standing),
+                        *rec_day,
+                        access.day,
+                    ),
+                    (access.day, day, whole),
                 );
                 Some((
                     (during.fared(), credit, std::cmp::Reverse(access.record)),
@@ -9144,9 +9234,9 @@ fn look(
                             found = true;
                             place
                         });
-                    if found && !mind.water_found.contains(&chunk) {
+                    if found && !mind.water_found.iter().any(|(c, _)| *c == chunk) {
                         // Told at the fire tonight (D55).
-                        mind.water_found.push(chunk);
+                        mind.water_found.push((chunk, today_u32(world)));
                     }
                 }
             }
@@ -10062,6 +10152,33 @@ enum Goal<'a> {
     Place(PlaceKey, Pos),
 }
 /// The day of the world, counted from its first.
+/// How long a thing heard at the fire counts (D55, amended 1 December
+/// 2026): by the same law as a belief's ([`Learning::belief_days`]), whole
+/// for its whole seasons from the night heard, at half for its half
+/// seasons more, then forgotten; heard again, it counts again from that
+/// night. The days whole and the days to its forgetting; without the
+/// content's `learning`, never forgotten, as before.
+fn heard_days(world: &World, rules: &Content) -> (u64, u64) {
+    rules
+        .needs
+        .learning
+        .as_ref()
+        .map_or((u64::MAX, u64::MAX), |l| {
+            let (whole, total) = l.belief_days(world.calendar().days_per_cycle());
+            (u64::from(whole), u64::from(total))
+        })
+}
+
+/// `credit` in a thing heard on `heard`, on `today` (D55, amended 1
+/// December 2026): halved past its `whole` days, as a belief's.
+fn aged_credit(credit: u8, (heard, today, whole): (u32, u64, u64)) -> u8 {
+    if today.saturating_sub(u64::from(heard)) >= whole {
+        credit / 2
+    } else {
+        credit
+    }
+}
+
 fn today(world: &World) -> u64 {
     world.tick().0 / world.calendar().ticks_per_day().max(1)
 }
@@ -13356,8 +13473,9 @@ fn change_or_move(
     // again (amended 28 November 2026): a tale with nothing new to it
     // opens no trial, one with something new is tried for that.
     if rules.needs.hands.on() {
-        let heard = handwork::heard_deeds(memory, mind);
-        let chance = handwork::heard_chance(rules, mind, &heard);
+        let dated = handwork::heard_deeds_dated(memory, mind);
+        let chance = handwork::heard_chance(rules, mind, &dated, (day, heard_days(world, rules).0));
+        let heard: Vec<(Deed, u32)> = dated.iter().map(|&(d, n, _)| (d, n)).collect();
         if chance > 0
             && trial_fits(world, &rules.needs.trials, Way::Hands, day)
             && scatter::roll(seed, purpose::HANDS_HEARD, &[u64::from(id.0), day]) % 1000 < chance
@@ -13474,29 +13592,34 @@ fn start_trial(
     // (D57, amended 28 November 2026): that one opens no trial, and its
     // will draws a way as if it had heard nothing.
     let today = u32::try_from(day).unwrap_or(u32::MAX);
-    let heard = heard_candidate(memory, (seed, &rules.needs.reputation, today), id, mind).filter(
-        |(way, theirs)| {
-            if *way != Way::Hands {
-                return true;
-            }
-            let told: Vec<(Deed, u32)> = theirs
-                .hands
-                .iter()
-                .filter(|d| !mind.ways.hands.contains(*d))
-                .map(|d| (d, 1))
-                .collect();
-            let sifted = handwork::sift(mind, handwork::Again::of(rules, seed, id, day), &told);
-            if !told.is_empty() && sifted.new.is_empty() {
-                news.push(News::TaleKnown {
-                    body: id,
-                    deeds: sifted.known,
-                    at: world.tick().0,
-                });
-                return false;
-            }
-            true
-        },
-    );
+    let (whole, _) = heard_days(world, rules);
+    let heard = heard_candidate(
+        memory,
+        (seed, &rules.needs.reputation, today, whole),
+        id,
+        mind,
+    )
+    .filter(|(way, theirs)| {
+        if *way != Way::Hands {
+            return true;
+        }
+        let told: Vec<(Deed, u32)> = theirs
+            .hands
+            .iter()
+            .filter(|d| !mind.ways.hands.contains(*d))
+            .map(|d| (d, 1))
+            .collect();
+        let sifted = handwork::sift(mind, handwork::Again::of(rules, seed, id, day), &told);
+        if !told.is_empty() && sifted.new.is_empty() {
+            news.push(News::TaleKnown {
+                body: id,
+                deeds: sifted.known,
+                at: world.tick().0,
+            });
+            return false;
+        }
+        true
+    });
     if let Some((way, theirs)) = heard {
         // A short trial waits for a season that can hold its days (D50,
         // amended 25 November 2026).
@@ -13698,7 +13821,7 @@ fn lessons(
 /// teller's will (amended 29 November 2026: no telepathy).
 fn heard_candidate(
     memory: &Store,
-    (seed, rep, today): (u64, &Reputation, u32),
+    (seed, rep, today, whole): (u64, &Reputation, u32, u64),
     id: BodyId,
     mind: &Mind,
 ) -> Option<(Way, Ways)> {
@@ -13728,12 +13851,15 @@ fn heard_candidate(
                 return None;
             }
             let standing = mind.standing_of(memory, rep, *teller, today);
-            let credit = memory::credit(
-                seed,
-                (id, mind.will),
-                (*teller, standing),
-                *rec_day,
-                access.day,
+            let credit = aged_credit(
+                memory::credit(
+                    seed,
+                    (id, mind.will),
+                    (*teller, standing),
+                    *rec_day,
+                    access.day,
+                ),
+                (access.day, u64::from(today), whole),
             );
             Some((
                 (during.fared(), credit, std::cmp::Reverse(access.record)),
@@ -16085,6 +16211,126 @@ mod tests {
         decide_alone(&world, &rules, id, &mut stopped);
         assert_eq!(stopped.places[&key].barred, None);
         assert_eq!(stopped.out_of_reach.get(&key), Some(&today(&world)));
+    }
+
+    #[test]
+    fn what_the_slots_cannot_hold_waits_the_freshest_first_and_what_grows_stale_is_let_go() {
+        // B11 (amended 1 December 2026): eight novelties and six slots.
+        let (world, rules, id, mut brains) = by_a_ripe_bramble(0);
+        let food = food_now(&world, &rules);
+        let side = place_side(&rules);
+        let here = world.body(id).unwrap().pos();
+        let day = u32::try_from(today(&world)).unwrap() + 5;
+        let most = usize::try_from(rules.needs.fire.told_per_night).unwrap();
+        let deed = |on: u16| Deed {
+            gesture: crate::hands::Gesture::PickUp,
+            on,
+            with: NOTHING,
+        };
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.places.clear();
+        mind.judged = None;
+        // The two oldest made the day before.
+        for on in 0..u16::try_from(most + 2).unwrap() {
+            let made = if on < 2 { day - 1 } else { day };
+            mind.handwork.novel.push((deed(on), on, made));
+        }
+        let records = brains.memory.len();
+        let mut news = Vec::new();
+        let (slots, _) = mind.tell(
+            &rules.needs.fire,
+            &food,
+            (here, side, day, 0),
+            id,
+            &mut brains.memory,
+            &mut news,
+        );
+        assert_eq!(slots.len(), most);
+        let waiting: Vec<u16> = mind.handwork.novel.iter().map(|(d, ..)| d.on).collect();
+        assert_eq!(
+            waiting,
+            [0, 1],
+            "the older two wait, the freshest told first"
+        );
+        assert_eq!(
+            brains.memory.len(),
+            records + most,
+            "nothing written that was not told: no leak"
+        );
+        assert!(news.contains(&News::Untold {
+            body: id,
+            waiting: 2,
+            forgotten: 0,
+            at: 0
+        }));
+        // The next evening they are told, dated by the day they were made.
+        let (slots, _) = mind.tell(
+            &rules.needs.fire,
+            &food,
+            (here, side, day + 1, 0),
+            id,
+            &mut brains.memory,
+            &mut Vec::new(),
+        );
+        assert_eq!(slots.len(), 2);
+        assert!(
+            slots
+                .iter()
+                .all(|r| brains.memory.get(*r).map(Record::day) == Some(day - 1))
+        );
+        assert!(mind.handwork.novel.is_empty(), "none waits");
+        // One left untold its credit's whole age is let go.
+        mind.handwork.novel.push((deed(40), 40, day));
+        let mut news = Vec::new();
+        let (slots, _) = mind.tell(
+            &rules.needs.fire,
+            &food,
+            (here, side, day + memory::TRUST_DAYS, 0),
+            id,
+            &mut brains.memory,
+            &mut news,
+        );
+        assert!(slots.is_empty() && mind.handwork.novel.is_empty());
+        assert!(news.contains(&News::Untold {
+            body: id,
+            waiting: 0,
+            forgotten: 1,
+            at: 0
+        }));
+    }
+
+    #[test]
+    fn a_way_heard_weighs_whole_then_half_then_is_forgotten() {
+        // B21 (amended 1 December 2026): by the law of a belief.
+        let (rules, mut world, mut brains, ids) = learning::tests::valley(1);
+        let id = ids[0];
+        let (whole, total) = heard_days(&world, &rules);
+        assert!(whole < total && total < u64::MAX);
+        assert_eq!(aged_credit(80, (1, whole, whole)), 80);
+        assert_eq!(aged_credit(80, (1, 1 + whole, whole)), 40);
+        let (record, _) = brains.memory.intern(Record::Deed {
+            body: BodyId(99),
+            day: 1,
+            deed: Deed {
+                gesture: crate::hands::Gesture::PickUp,
+                on: 0,
+                with: NOTHING,
+            },
+            made: 0,
+            will: 50,
+        });
+        brains.minds.get_mut(&id).unwrap().heard_ways.push(Access {
+            record,
+            by: BodyId(99),
+            day: 1,
+        });
+        learning::tests::on_day(&mut world, total);
+        brains.age_heard(&world, &rules);
+        assert_eq!(brains.minds[&id].heard_ways.len(), 1, "not yet");
+        learning::tests::on_day(&mut world, 1 + total);
+        brains.age_heard(&world, &rules);
+        assert!(brains.minds[&id].heard_ways.is_empty(), "forgotten");
+        assert_eq!(brains.memory.get(record), None, "its record freed");
     }
 
     #[test]

@@ -3617,6 +3617,7 @@ pub fn run_watched(
                 }
                 // The fire's news (D55) were read above.
                 News::Told { .. }
+                | News::Untold { .. }
                 | News::Heard { .. }
                 | News::Dispelled { .. }
                 | News::Decided { .. }
