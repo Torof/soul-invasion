@@ -2617,7 +2617,15 @@ pub fn run_watched(
                 women.push(id);
             }
             if settings.brain {
-                brains.adopt_at(&world, content, id, camp);
+                // A founder who walks lived in this land before the world
+                // began and knows the water its camp drinks at; a founding
+                // infant, carried, knows nothing yet: like a newborn, its
+                // home is its nurse's and it learns by looking and being
+                // told (no telepathy, amended 1 December 2026).
+                match carrier {
+                    Some(nurse) => brains.adopt_born(&world, content, id, nurse),
+                    None => brains.adopt_at(&world, content, id, camp),
+                }
                 // A founding adult's starting memory (D60, second step):
                 // the water its camp was born beside, as if it had drunk
                 // there. Nothing without the new way of thirst.
