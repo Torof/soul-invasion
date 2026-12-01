@@ -1,7 +1,17 @@
 // How bodies move over the ground (D32). Placeholder values, tuned by play.
 //
 // walk_speed_cm_per_s: walking speed on the reference terrain (cost 10),
-//                      in centimetres per game second. 143 is a calm walk.
+//                      in centimetres per game second. 215 (amended 1
+//                      December 2026, the pace study; was 143): a brisk
+//                      walk on screen, 2.15 m a second. A forced
+//                      simplification of compressed time: a journée is
+//                      16,200 seconds for 24 of the body's hours, so the
+//                      body covers 1.45 km in one of its hours, still some
+//                      3.5 times slower than a real walker (5 km an hour);
+//                      the true pace would be a sprint on screen. Fatigue
+//                      and energy are counted by the kilometre (needs.ron),
+//                      so the pace changes the hours, never the cost of a
+//                      kilometre.
 // terrain_costs:       cost of crossing one tile of each terrain, 10 being
 //                      the reference; paths weigh tiles by it and bodies
 //                      slow down by it (cost 15 = two thirds of the speed).
@@ -66,7 +76,7 @@
     carry_capacity_g: 20000,
     hands_g: 1000,
     speed_percent_at_full_load: 60,
-    walk_speed_cm_per_s: 143,
+    walk_speed_cm_per_s: 215,
     sight_tiles: {
         grass: 60,
         forest: 25,

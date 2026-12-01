@@ -64,6 +64,12 @@
 //                          times the resting 272 kJ an hour of 65 kg.
 // hands_kj_per_hour:       400 — an hour of work with the hands adds: cutting,
 //                          knapping, folding some 2.5 METs.
+// gut_kj_per_hour:         0 — no gut kept: the body counts as fed always
+//                          (the first step of the change, 1 December 2026).
+//                          Its real rate is 500: a meal leaves the stomach at
+//                          some 2 kcal a minute, whatever its size (Brener,
+//                          Hendrix & McHugh 1983; Hunt & Stubbs 1975), and a
+//                          body is fed while food is still passing.
 // thirst_by_burn:          true — thirst follows what the body burns: a day's
 //                          thirst at the rate of its whole need, less at
 //                          rest, more at effort, the sweat and the breath of
@@ -132,6 +138,7 @@
     rest_burn_percent: 76,
     gather_kj_per_hour: 620,
     hands_kj_per_hour: 400,
+    gut_kj_per_hour: 0,
     thirst_by_burn: true,
     cold_per_day_at_night: 300,
     cold_season_percent: (spring: 74, summer: 32, autumn: 63, winter: 100),
@@ -1417,67 +1424,77 @@
     // The tiredness from effort (D61; the project lead, 30 November and 1
     // December 2026: "la fatigue monte avec l'effort et redescend avec le
     // repos"; "plus il se repose et plus ils sont reposés et plus leur
-    // productivité augmente"; "un long repos a quand même plus d'effet que
-    // plein de petites pauses, parce que plein de petites pauses veut dire
-    // plein de dépenses entre les deux"). Beside the need for sleep
+    // productivité augmente"). Beside the need for sleep
     // (`fatigue_per_day_awake` above: time awake, whatever the effort),
-    // effort tires in two ways, each a gauge of its own (0 to 100). The
-    // short fatigue is the breath and the muscles of the moment: it rises
-    // fast with effort and falls fast at rest, fast at first then slower
-    // (each minute at rest it loses the same share of itself: the fast
-    // phase of recovery after effort, minutes long). The deep fatigue is
-    // the day's wear (the muscles' stores spent, the small damages): it
-    // rises slowly with all the day's walking and work, the efforts
-    // between the pauses included, and falls slowly, by the same law,
-    // mostly asleep; awake only once settled, so that a short pause barely
-    // touches it and a long rest does. The body's productivity (its pace
-    // walking, its rate gathering and working) falls smoothly with both,
-    // the product of the two curves: no step anywhere. A tired body sits
-    // when rest and effort together cost it less so (`worth`), as long as
-    // the cheapest. This world has its own time (a journée some six weeks
-    // of a life): what is kept of the real law is its shape, not a man's
-    // rates by the hour. Absent: no tiredness. Every value is a D30
-    // placeholder.
-    // short_walk_per_hour: 30 — an hour's walk without a pause, unloaded,
-    //                        brings it to 30; short_gather_per_hour: 20;
-    //                        short_hands_per_hour: 15 — gathering and the
-    //                        hands tire slower than walking;
-    // deep_walk_per_hour: 6 — a day of eight hours' walking brings the deep
-    //                        fatigue to some 45; deep_gather_per_hour: 4;
-    //                        deep_hands_per_hour: 3;
-    // load_percent: 50 — a full load (the carry capacity) adds half to the
-    //                        walk's two rates, in proportion below;
+    // effort tires in two ways, each a gauge of its own (0 to 100), each a
+    // law of the body, not a rate by the hour:
+    // - the short fatigue is the breath and the muscles of the moment. The
+    //   walk tires it by the KILOMETRE (amended 1 December 2026, the pace
+    //   study: by the hour, a faster pace tired less a kilometre, which no
+    //   body does), by its load; gathering and the hands by the hour. At
+    //   rest it loses the same share of itself each minute (the fast phase
+    //   of recovery, minutes long).
+    // - the deep fatigue is the store of sugar of the muscles and the liver
+    //   (glycogen) spent: it falls by a share of the effort's own energy
+    //   (`walk_j_per_m`, `gather_kj_per_hour`, `hands_kj_per_hour` above)
+    //   and refills at rest, asleep or awake alike, fast while food is
+    //   still passing (`gut_kj_per_hour`) and slowly fasted. A tired body
+    //   recovers mostly after eating, as a real one does; a night fasting
+    //   barely does.
+    // The body's productivity (its pace walking, its rate gathering and
+    // working) falls smoothly with both, the product of the two curves. A
+    // tired body sits when rest and effort together cost it less so
+    // (`worth`). Absent: no tiredness. Every value is a D30 placeholder.
+    // short_walk_per_km: 0 — a kilometre unloaded at an easy pace costs no
+    //                        breath that a pause must give back: soldiers
+    //                        and porters halt for their loads;
+    // short_load_per_km: 18 — under a full load (the carry capacity), 18
+    //                        points a kilometre, in proportion below: the
+    //                        pause rule then halts some 3.2 km out, ten
+    //                        minutes, as an army marching under its loads
+    //                        halts ten minutes each 50 at 4 km an hour
+    //                        (FM 21-18, Foot Marches, US Army 1990: 3.3 km).
+    //                        Set from that, not from any run;
+    // short_gather_per_hour: 20; short_hands_per_hour: 15 — the work of the
+    //                        hands and the bent back, by the hour (a
+    //                        forced simplification: no real figure found);
     // short_rest_minutes: 10 — at rest the short fatigue falls to a third of
-    //                        itself in ten minutes: 30 to 11;
-    // deep_rest_asleep_minutes: 90 — asleep, the deep fatigue falls to a
-    //                        third in an hour and a half: a night clears it;
-    // deep_rest_awake_minutes: 240 — awake and settled, to a third in four
-    //                        hours: a long rest lowers it, an hour by a sixth;
-    // deep_settle_minutes: 30 — awake, its fall grows from nothing to that
-    //                        rate over the first half hour sat: a pause of
-    //                        five minutes barely touches it;
+    //                        itself in ten minutes (the fast phase of
+    //                        recovery after effort, minutes long);
+    // store_kj: 8000 — the store of sugar: some 500 g of glycogen in the
+    //                        muscles and the liver (Bergström & Hultman
+    //                        1967), 16 kJ a gram;
+    // store_effort_percent: 15 — the share of an effort's energy drawn from
+    //                        that store, the rest from fat: at the light
+    //                        intensities of walking and gathering, 10 to 20 %
+    //                        of the energy is from carbohydrate stores
+    //                        above what fat gives (Romijn et al. 1993, 25 %
+    //                        VO2max). A day's walk of 20 km unloaded spends
+    //                        some 400 kJ of it: deep fatigue is felt after
+    //                        long, heavy days, not after a walk;
+    // refill_fed_kj_per_hour: 570 — fed, the store refills at some 5 mmol a
+    //                        kilo of muscle an hour (Ivy 1991; Burke et al.
+    //                        2017: 5 to 10 with carbohydrate eaten);
+    // refill_fasted_kj_per_hour: 115 — fasted, at 1 to 2 (the liver's own
+    //                        making): a fifth;
     // short_percent: [(0, 100), (25, 98), (50, 93), (75, 83), (100, 60)] —
     //                        the productivity by the short fatigue, falling
-    //                        faster the more tired: 93 % at 50 points, 60 %
-    //                        at 100, out of breath;
+    //                        faster the more tired: 60 % at 100, out of
+    //                        breath (a forced simplification: shape only);
     // deep_percent: [(0, 100), (25, 98), (50, 93), (75, 85), (100, 70)] —
-    //                        by the deep fatigue: worn by the day, a body
-    //                        still goes on, at 70 % at 100. The two
-    //                        multiply. (A first, steeper set, 60/8 an hour
-    //                        and a quarter of the pace at 100, starved the
-    //                        gatherers of the first small runs: gentler.)
+    //                        by the deep fatigue: a body with its store spent
+    //                        still goes on on fat, at 70 % (the "wall" of
+    //                        the long walk; shape only). The two multiply.
     tiredness: (
-        short_walk_per_hour: 30,
+        short_walk_per_km: 0,
+        short_load_per_km: 18,
         short_gather_per_hour: 20,
         short_hands_per_hour: 15,
-        deep_walk_per_hour: 6,
-        deep_gather_per_hour: 4,
-        deep_hands_per_hour: 3,
-        load_percent: 50,
         short_rest_minutes: 10,
-        deep_rest_asleep_minutes: 90,
-        deep_rest_awake_minutes: 240,
-        deep_settle_minutes: 30,
+        store_kj: 8000,
+        store_effort_percent: 15,
+        refill_fed_kj_per_hour: 570,
+        refill_fasted_kj_per_hour: 115,
         short_percent: [(0, 100), (25, 98), (50, 93), (75, 83), (100, 60)],
         deep_percent: [(0, 100), (25, 98), (50, 93), (75, 85), (100, 70)],
     ),

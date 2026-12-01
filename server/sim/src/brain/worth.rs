@@ -150,6 +150,17 @@ pub(super) fn night_here(world: &World, rules: &Content, id: BodyId, here: Pos) 
     night
 }
 
+/// The metres a game hour of walk on the reference ground at the content's
+/// speed (D32, D61): what a walk ahead tires by the kilometre.
+pub(super) fn m_per_hour(world: &World, rules: &Content) -> u32 {
+    u32::try_from(
+        u64::from(rules.movement.walk_speed_cm_per_s)
+            * u64::from(world.calendar().seconds_per_day())
+            / 2_400,
+    )
+    .unwrap_or(u32::MAX)
+}
+
 /// The minutes of walking `tiles` takes `body` at its pace on the
 /// reference ground (a game minute a 1,440th of the game day).
 pub(super) fn walk_minutes(world: &World, rules: &Content, body: &Body, tiles: u64) -> u64 {
@@ -165,7 +176,12 @@ pub(super) fn walk_minutes(world: &World, rules: &Content, body: &Body, tiles: u
 /// felt taken halfway between its start and its end, both gauges rising
 /// as the body walks. Deep fatigue is the one felt on a long walk: the
 /// short one comes and goes with the pauses.
-pub(super) fn walk_cost(rules: &Content, (sleep, tired): (u32, u32), minutes: u64) -> i64 {
+pub(super) fn walk_cost(
+    rules: &Content,
+    (sleep, tired): (u32, u32),
+    minutes: u64,
+    m_per_hour: u32,
+) -> i64 {
     let worth = &rules.needs.worth;
     if worth.walk_permille_per_hour == 0 && worth.tired_permille_per_hour == 0 {
         return 0;
@@ -175,7 +191,16 @@ pub(super) fn walk_cost(rules: &Content, (sleep, tired): (u32, u32), minutes: u6
         .needs
         .tiredness
         .as_ref()
-        .map_or(0, |t| u64::from(t.deep_walk_per_hour) * minutes / 60);
+        .and_then(|t| {
+            t.per_hour(
+                &rules.needs,
+                Exertion::Walk {
+                    load_permille: 0,
+                    m_per_hour,
+                },
+            )
+        })
+        .map_or(0, |(_, deep)| deep * minutes / 60 / SPENT_POINT);
     let rise = |up: u64, from: u32| u32::try_from((u64::from(from) + up).min(100)).unwrap_or(100);
     let start = worth.felt(sleep, tired);
     let end = worth.felt(rise(sleep_up, sleep), rise(tired_up, tired));
@@ -197,8 +222,18 @@ pub(super) fn rested(world: &World, rules: &Content, body: &Body) -> u32 {
     let per_day = world.calendar().ticks_per_day();
     let step = per_day / 144;
     let mut spent = body.condition().spent();
+    let mut gut = body.condition().gut_j;
+    let passed = u64::from(rules.needs.gut_kj_per_hour) * 1000 / 6;
     for _ in 0..144 * night_percent / 100 {
-        tiredness.spend(&mut spent, Exertion::Rest { asleep: true }, step, per_day);
+        let fed = rules.needs.fed(gut);
+        tiredness.spend(
+            &rules.needs,
+            &mut spent,
+            Exertion::Rest { asleep: true, fed },
+            step,
+            per_day,
+        );
+        gut = gut.saturating_sub(passed);
     }
     u32::try_from(spent.deep / SPENT_POINT).unwrap_or(100)
 }
@@ -244,8 +279,9 @@ pub(super) fn trip_worth(
         felt: rules.needs.worth.felt(sleep, tired),
         ..TripWorth::default()
     };
-    trip.home.cost = walk_cost(rules, (sleep, tired), minutes);
-    trip.out.cost = walk_cost(rules, (0, rested(world, rules, body)), minutes);
+    let speed = m_per_hour(world, rules);
+    trip.home.cost = walk_cost(rules, (sleep, tired), minutes, speed);
+    trip.out.cost = walk_cost(rules, (0, rested(world, rules, body)), minutes, speed);
     if weighs_ties(rules) {
         let out = night_here(world, rules, id, here);
         let at_home = mind.home_night.unwrap_or(out);
@@ -291,11 +327,15 @@ const LONG_RESTS: [u64; 6] = [30, 45, 60, 90, 120, 180];
 
 /// The cycle key: the effort's kind, its load, the deep fatigue, a sat
 /// minute's weight, a day's ticks.
-type CycleKey = (u8, u32, u64, u64, u64);
+type CycleKey = (u8, u32, u32, u64, u64, u64, bool);
+
+/// The law a cycle is weighed by: the tiredness, and the efforts' energy
+/// (gathering, the hands, the walk a metre and under a load).
+type Law = (Tiredness, [u32; 4]);
 
 /// The cycles weighed, and the law they were weighed by.
 type Cycles = (
-    Option<Tiredness>,
+    Option<Law>,
     std::collections::BTreeMap<CycleKey, Option<Cycle>>,
 );
 
@@ -331,7 +371,12 @@ pub(super) enum Pause {
 pub(super) struct Ahead<'a> {
     /// The law of its tiredness.
     pub tiredness: &'a Tiredness,
-    /// What it does: walking (with its load) or gathering.
+    /// Its needs: the efforts' energy, which tires the deep fatigue.
+    pub needs: &'a crate::content::Needs,
+    /// Food in its gut: its store made again fast as it rests.
+    pub fed: bool,
+    /// What it does: walking (with its load and its rested speed) or
+    /// gathering.
     pub exertion: Exertion,
     /// The game minutes the effort takes it rested.
     pub full: u64,
@@ -360,11 +405,35 @@ impl Ahead<'_> {
         (self.per_day * STEP_MINUTES / 1_440).max(1)
     }
 
+    /// A step of the effort on `spent`: a walk covers its metres at the
+    /// pace `spent` leaves it, and tires by them (by the kilometre).
+    fn work(&self, spent: &mut Spent) {
+        let exertion = match self.exertion {
+            Exertion::Walk {
+                load_permille,
+                m_per_hour,
+            } => Exertion::Walk {
+                load_permille,
+                m_per_hour: u32::try_from(
+                    u64::from(m_per_hour) * self.tiredness.permille(*spent) / 1000,
+                )
+                .unwrap_or(m_per_hour),
+            },
+            other => other,
+        };
+        self.tiredness
+            .spend(self.needs, spent, exertion, self.step(), self.per_day);
+    }
+
     fn rest(&self, spent: &mut Spent, minutes: u64) {
         for _ in 0..minutes / STEP_MINUTES {
             self.tiredness.spend(
+                self.needs,
                 spent,
-                Exertion::Rest { asleep: false },
+                Exertion::Rest {
+                    asleep: false,
+                    fed: self.fed,
+                },
                 self.step(),
                 self.per_day,
             );
@@ -385,12 +454,16 @@ impl Ahead<'_> {
     fn cycle(&self, deep: u64) -> Option<Cycle> {
         let deep = deep / SPENT_POINT * SPENT_POINT;
         let (kind, exertion) = match self.exertion {
-            Exertion::Walk { load_permille } => {
+            Exertion::Walk {
+                load_permille,
+                m_per_hour,
+            } => {
                 let load = (load_permille.min(1000) + 25) / 50 * 50;
                 (
                     0,
                     Exertion::Walk {
                         load_permille: load,
+                        m_per_hour: (m_per_hour + 25) / 50 * 50,
                     },
                 )
             }
@@ -398,14 +471,36 @@ impl Ahead<'_> {
             Exertion::Hands => (2, Exertion::Hands),
             Exertion::Rest { .. } => return None,
         };
-        let load = match exertion {
-            Exertion::Walk { load_permille } => load_permille,
-            _ => 0,
+        let (load, speed) = match exertion {
+            Exertion::Walk {
+                load_permille,
+                m_per_hour,
+            } => (load_permille, m_per_hour),
+            _ => (0, 0),
         };
-        let key = (kind, load, deep, self.sat_percent, self.per_day);
+        let key = (
+            kind,
+            load,
+            speed,
+            deep,
+            self.sat_percent,
+            self.per_day,
+            self.fed,
+        );
+        let n = self.needs;
+        let energy = [
+            n.gather_kj_per_hour,
+            n.hands_kj_per_hour,
+            n.walk_j_per_m,
+            n.walk_load_percent,
+        ];
         CYCLES.with_borrow_mut(|(law, known)| {
-            if law.as_ref() != Some(self.tiredness) || known.len() > 100_000 {
-                *law = Some(self.tiredness.clone());
+            if law
+                .as_ref()
+                .is_none_or(|(t, e)| t != self.tiredness || *e != energy)
+                || known.len() > 100_000
+            {
+                *law = Some((self.tiredness.clone(), energy));
                 known.clear();
             }
             *known
@@ -415,11 +510,7 @@ impl Ahead<'_> {
     }
 
     fn cycle_weighed(&self, deep: u64) -> Option<Cycle> {
-        let at = |short| Spent {
-            short,
-            deep,
-            sat_ticks: 0,
-        };
+        let at = |short| Spent { short, deep };
         let mut best: Option<(u64, Cycle)> = None;
         for top in (10..=95).step_by(5) {
             let top = top * SPENT_POINT;
@@ -433,8 +524,7 @@ impl Ahead<'_> {
                 while s.short < top && walked < FORESEEN_MINUTES {
                     covered += self.tiredness.permille(s) * STEP_MINUTES;
                     walked += STEP_MINUTES;
-                    self.tiredness
-                        .spend(&mut s, self.exertion, self.step(), self.per_day);
+                    self.work(&mut s);
                 }
                 let cost = minutes * self.sat_percent + walked * 100;
                 // Its rate in rested minutes covered a weighed minute.
@@ -478,8 +568,7 @@ impl Ahead<'_> {
             }
             done += rate * STEP_MINUTES;
             cost += STEP_MINUTES * 100;
-            self.tiredness
-                .spend(&mut spent, self.exertion, self.step(), self.per_day);
+            self.work(&mut spent);
         }
         cost
     }
@@ -538,9 +627,7 @@ pub(super) fn pause_or_walk(spent: Spent, ahead: &Ahead) -> Pause {
     let mut at = spent;
     let mut minutes = 0;
     while ahead.tiredness.permille(at) >= cycle.rate && minutes < full {
-        ahead
-            .tiredness
-            .spend(&mut at, ahead.exertion, ahead.step(), ahead.per_day);
+        ahead.work(&mut at);
         minutes += STEP_MINUTES;
     }
     Pause::Walk {

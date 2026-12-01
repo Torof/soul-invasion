@@ -12541,6 +12541,8 @@ fn ahead<'a>(
     let need = u64::from(c.hunger.points().max(c.thirst.points()));
     Some(worth::Ahead {
         tiredness,
+        needs: &rules.needs,
+        fed: rules.needs.fed(c.gut_j),
         exertion,
         full,
         per_day: world.calendar().ticks_per_day(),
@@ -12578,7 +12580,16 @@ fn effort_ahead(
         let capacity = u64::from(rules.movement.carry_capacity_g.max(1));
         let load_permille =
             u32::try_from((u64::from(body.load_g()) * 1000 / capacity).min(1000)).unwrap_or(1000);
-        return Some((crate::content::Exertion::Walk { load_permille }, full));
+        let m_per_hour =
+            u32::try_from(rested_cm * u64::from(world.calendar().seconds_per_day()) / 2_400)
+                .unwrap_or(u32::MAX);
+        return Some((
+            crate::content::Exertion::Walk {
+                load_permille,
+                m_per_hour,
+            },
+            full,
+        ));
     }
     // Gathering, or setting to it: its crop's rate, until its arms are
     // full.

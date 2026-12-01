@@ -117,9 +117,12 @@ fn the_frame_at_zero_leaves_every_trip_choice_as_the_will_gives_it() {
 #[test]
 fn far_from_home_the_tired_sleep_where_they_are_more_than_the_rested() {
     // D61, the fatigue's weight: the same walk costs more to a tired body;
-    // after a night it walks it rested.
-    let rules = rules(30, Worth::placeholders());
+    // after a night it walks it rested. The night refills the store of
+    // the tired only fed (Ivy 1991): it has had its evening meal.
+    let mut rules = rules(30, Worth::placeholders());
+    rules.needs.gut_kj_per_hour = 500;
     let mut world = far_out(&rules, 400);
+    world.bodies[0].condition.gut_j = 4_000_000;
     let (_, rested_chance, rested) = turned(&mut world, &rules, (40, 0), 1);
     let (_, tired_chance, tired) = turned(&mut world, &rules, (40, 90), 1);
     let (_, drowsy_chance, drowsy) = turned(&mut world, &rules, (98, 0), 1);
@@ -132,6 +135,7 @@ fn far_from_home_the_tired_sleep_where_they_are_more_than_the_rested() {
     assert!(drowsy > 0 && drowsy_chance > 30, "{drowsy} {drowsy_chance}");
     // Nearer home, the same fatigue weighs less.
     let mut near = far_out(&rules, 250);
+    near.bodies[0].condition.gut_j = 4_000_000;
     let (_, _, nearer) = turned(&mut near, &rules, (40, 90), 1);
     assert!(0 < nearer && nearer < tired, "{nearer} against {tired}");
     // Over many draws, the tired stay out more often.
@@ -147,7 +151,7 @@ fn far_from_home_the_tired_sleep_where_they_are_more_than_the_rested() {
 #[test]
 fn a_walk_costs_its_fatigue_felt_and_nothing_with_no_weight() {
     let mut rules = rules(30, Worth::placeholders());
-    let cost = |rules: &Content, state| worth::walk_cost(rules, state, 120);
+    let cost = |rules: &Content, state| worth::walk_cost(rules, state, 120, 1_450);
     assert!(cost(&rules, (0, 0)) < cost(&rules, (0, 50)));
     assert!(cost(&rules, (0, 50)) < cost(&rules, (0, 90)));
     // The need for sleep weighs only past `drowsy_from`.
@@ -245,12 +249,24 @@ fn the_judge_takes_the_effort_lived_from_what_the_days_gave() {
     assert!(kept && judged.turned, "{judged:?}");
 }
 
+/// The needs the tiredness reads: the efforts' energy of
+/// `content/needs.ron`.
+fn energy() -> crate::content::Needs {
+    let mut needs = rules(30, Worth::placeholders()).needs;
+    needs.walk_j_per_m = 130;
+    needs.walk_load_percent = 35;
+    needs.gather_kj_per_hour = 620;
+    needs.hands_kj_per_hour = 400;
+    needs
+}
+
 /// `minutes` of `exertion` on `spent` by the placeholders, a day of 7,200
 /// ticks.
 fn spent_after(mut spent: Spent, exertion: Exertion, minutes: u64) -> Spent {
     let t = Tiredness::placeholders();
+    let needs = energy();
     for _ in 0..minutes {
-        t.spend(&mut spent, exertion, 5, 7_200);
+        t.spend(&needs, &mut spent, exertion, 5, 7_200);
     }
     spent
 }
@@ -259,63 +275,88 @@ fn points(raw: u64) -> u64 {
     raw / SPENT_POINT
 }
 
-fn round(raw: u64) -> u64 {
-    (raw + SPENT_POINT / 2) / SPENT_POINT
+const FASTING: Exertion = Exertion::Rest {
+    asleep: false,
+    fed: false,
+};
+
+#[test]
+fn the_walk_tires_by_the_kilometre_and_the_store_by_the_effort_s_energy() {
+    // D61, amended 1 December 2026: the walk tires by the kilometre, as
+    // it costs energy; deep fatigue is the store of sugar the effort's
+    // energy draws on.
+    let t = Tiredness::placeholders();
+    let needs = energy();
+    // A kilometre unloaded: no breath spent; under a full load, 18 points.
+    let (short, deep) = t.walked(&needs, 1_000_000, 0);
+    assert_eq!(short, 0);
+    // 130 kJ, 15 % of it from a store of 8,000 kJ: a quarter of a point.
+    assert_eq!(deep, 130 * 15 * SPENT_POINT / 8_000);
+    let (short, loaded) = t.walked(&needs, 1_000_000, 1000);
+    assert_eq!(short, 18 * SPENT_POINT);
+    assert!(
+        loaded.abs_diff(deep * 135 / 100) <= SPENT_POINT / 100,
+        "{loaded}"
+    );
+    // The same kilometre at any speed: the same fatigue.
+    let walk = |m_per_hour| Exertion::Walk {
+        load_permille: 1000,
+        m_per_hour,
+    };
+    let slow = spent_after(Spent::default(), walk(500), 120);
+    let fast = spent_after(Spent::default(), walk(1000), 60);
+    assert_eq!(slow, fast);
+    assert_eq!(points(fast.short), 18);
+    // An hour of gathering: 20 points of breath, 620 kJ drawing 1.16
+    // points of the store; the hands less.
+    let gathered = spent_after(Spent::default(), Exertion::Gather, 60);
+    assert!((19..=20).contains(&points(gathered.short)));
+    assert_eq!(gathered.deep / (SPENT_POINT / 100), 116);
+    let handled = spent_after(Spent::default(), Exertion::Hands, 60);
+    assert!(handled.short < gathered.short && handled.deep < gathered.deep);
 }
 
 #[test]
-fn short_fatigue_comes_fast_and_goes_fast_the_deep_one_slowly() {
-    // The project lead, 1 December 2026: a short fatigue quick both ways,
-    // its fall fast at first then slower; a deep one built by the whole
-    // day, lowered mostly by a long rest or sleep.
-    let walk = Exertion::Walk { load_permille: 0 };
-    let rest = Exertion::Rest { asleep: false };
-    let hour = spent_after(Spent::default(), walk, 60);
-    assert_eq!((round(hour.short), round(hour.deep)), (30, 6));
-    // Loaded, both rise faster; gathering and the hands slower.
-    let loaded = spent_after(
-        Spent::default(),
-        Exertion::Walk {
-            load_permille: 1000,
-        },
-        60,
-    );
-    assert_eq!((round(loaded.short), round(loaded.deep)), (45, 9));
-    let gathered = spent_after(Spent::default(), Exertion::Gather, 60);
-    let handled = spent_after(Spent::default(), Exertion::Hands, 60);
-    assert!(points(gathered.short) < 30 && points(handled.short) < points(gathered.short));
-    // At rest the short one falls fast at first, then slower.
-    let five = spent_after(hour, rest, 5);
-    let ten = spent_after(hour, rest, 10);
+fn the_breath_comes_back_fast_and_the_store_fast_only_fed() {
+    let hour = Spent {
+        short: 60 * SPENT_POINT,
+        deep: 50 * SPENT_POINT,
+    };
+    // At rest the short one falls fast at first, then slower: to a third
+    // in some ten minutes.
+    let five = spent_after(hour, FASTING, 5);
+    let ten = spent_after(hour, FASTING, 10);
     let first = hour.short - five.short;
     let second = five.short - ten.short;
     assert!(first > second && second > 0, "{first} {second}");
     assert!(
-        (9..=12).contains(&points(ten.short)),
+        (20..=23).contains(&points(ten.short)),
         "{}",
         points(ten.short)
     );
-    // The deep one barely moves in a short pause, falls once settled.
-    assert!(
-        hour.deep - five.deep < SPENT_POINT / 50,
-        "{}",
-        hour.deep - five.deep
+    // The store: an hour fasting gives back 115 kJ, a point and a half;
+    // fed, 570 kJ, seven points: food in the gut makes it again.
+    let fasted = spent_after(hour, FASTING, 60);
+    let fed = spent_after(
+        hour,
+        Exertion::Rest {
+            asleep: false,
+            fed: true,
+        },
+        60,
     );
-    let long = spent_after(hour, rest, 120);
-    assert!(points(long.deep) <= 6 && points(long.short) == 0);
-    // Asleep it falls faster than awake: an hour and a half to a third.
-    let slept = spent_after(hour, Exertion::Rest { asleep: true }, 90);
-    assert!(slept.deep < spent_after(hour, rest, 90).deep);
-    assert_eq!(points(slept.deep), 2);
-    // A long rest heals more than the same minutes in short pauses with
-    // the walks between them: the walks spend again.
-    let mut paused = hour;
-    for _ in 0..6 {
-        paused = spent_after(paused, rest, 10);
-        paused = spent_after(paused, walk, 10);
-    }
-    let rested = spent_after(spent_after(hour, rest, 60), walk, 60);
-    assert!(rested.deep < paused.deep, "{} {}", rested.deep, paused.deep);
+    assert_eq!(points(hour.deep - fasted.deep), 1);
+    assert_eq!(points(hour.deep - fed.deep), 7);
+    // Asleep, the same law: sleep alone does not make sugar.
+    let slept = spent_after(
+        hour,
+        Exertion::Rest {
+            asleep: true,
+            fed: false,
+        },
+        60,
+    );
+    assert_eq!(slept.deep, fasted.deep);
 }
 
 #[test]
@@ -325,7 +366,6 @@ fn productivity_falls_smoothly_with_both_fatigues_and_no_step() {
         t.permille(Spent {
             short: short * SPENT_POINT,
             deep: deep * SPENT_POINT,
-            sat_ticks: 0,
         })
     };
     assert_eq!(at(0, 0), 1000);
@@ -351,38 +391,49 @@ fn productivity_falls_smoothly_with_both_fatigues_and_no_step() {
 }
 
 #[test]
-fn a_walk_in_the_world_tires_both_and_a_rest_heals_the_short_one() {
-    let rules = rules(30, Worth::placeholders());
+fn a_walk_in_the_world_tires_by_its_metres_and_a_meal_fills_the_gut() {
+    let mut rules = rules(30, Worth::placeholders());
+    rules.needs = energy();
+    rules.needs.gut_kj_per_hour = 500;
     let map = Map::filled(1000, 1000, Terrain::Grass).with_camp(5, 5);
     let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
     let id = world.spawn_body(Pos::new(5, 5));
+    world.bodies[0].load_g = rules.movement.carry_capacity_g;
     let mut events = Vec::new();
     world.queue(Intention::MoveTo {
         body: id,
         target: Pos::new(995, 5),
     });
-    // An hour's walk: 300 ticks.
     world.advance(300, &rules, &mut events);
     assert!(world.bodies[0].pos().x < 900, "still walking");
-    let c = &world.bodies[0].condition;
-    let (short, deep) = (c.tiredness.points(), c.weariness.points());
-    assert!(
-        (29..=30).contains(&short) && (5..=6).contains(&deep),
-        "{short} {deep}"
-    );
+    // Its fatigues are its metres': what its walk burnt, and 18 points a
+    // kilometre of breath under its full load.
     let effort = world.effort_today(id);
-    assert!(effort.walking >= 290 && effort.felt > 0 && effort.slowed > 0);
-    // Ten minutes sat: the short one to a third or so, the deep one kept.
+    let c = &world.bodies[0].condition;
+    let store = Tiredness::placeholders();
+    let deep = effort.walked_j * 15 * SPENT_POINT / 1000 / 8_000;
+    assert!(
+        c.weariness.0.abs_diff(deep) <= deep / 50 + 10,
+        "{} {deep}",
+        c.weariness.0
+    );
+    assert!(c.tiredness.0 > 0 && store.short_load_per_km == 18);
+    // A meal fills its gut, which empties at its rate.
+    let here = world.bodies[0].pos();
+    let berries = world.spawn_item("berries", 100, here);
     world.bodies[0].route.clear();
     world.bodies[0].goal = None;
-    world.advance(50, &rules, &mut events);
-    let c = &world.bodies[0].condition;
-    assert!(
-        (9..=12).contains(&c.tiredness.points()),
-        "{}",
-        c.tiredness.points()
-    );
-    assert!(deep - c.weariness.points() <= 1, "{deep}");
+    world.bodies[0].condition.hunger = Gauge::at(50);
+    world.bodies[0].condition.deficit_j = 50_000_000;
+    world.queue(Intention::Eat {
+        body: id,
+        item: berries,
+    });
+    world.advance(1, &rules, &mut events);
+    let gut = world.bodies[0].condition.gut_j;
+    assert!(gut > 0 && gut <= 250_000, "{gut}");
+    world.advance(300, &rules, &mut events);
+    assert_eq!(world.bodies[0].condition.gut_j, 0);
 }
 
 #[test]
@@ -410,10 +461,7 @@ fn rest_burns_its_share_effort_burns_more_and_thirst_follows_the_burn() {
     );
     let idle_thirst = world.bodies[0].condition.thirst.points();
     let c = &world.bodies[0].condition;
-    assert_eq!(
-        c.burn_j_per_day(&rules.needs, Exertion::Rest { asleep: false }),
-        need * 70 / 100
-    );
+    assert_eq!(c.burn_j_per_day(&rules.needs, FASTING), need * 70 / 100);
     assert_eq!(
         c.burn_j_per_day(&rules.needs, Exertion::Gather),
         need * 70 / 100 + 620 * 24_000
@@ -447,11 +495,14 @@ fn rest_burns_its_share_effort_burns_more_and_thirst_follows_the_burn() {
 /// its hunger or thirst at `need` points, by the placeholders.
 fn weighs(spent: Spent, full: u64, need: u64) -> worth::Pause {
     let tiredness = Tiredness::placeholders();
+    let needs = energy();
     worth::pause_or_walk(
         spent,
         &worth::Ahead {
             tiredness: &tiredness,
-            exertion: Exertion::Walk { load_permille: 0 },
+            needs: &needs,
+            fed: false,
+            exertion: LOADED,
             full,
             per_day: 7_200,
             sat_percent: 100 + need,
@@ -463,9 +514,15 @@ fn spent(short: u64, deep: u64) -> Spent {
     Spent {
         short: short * SPENT_POINT,
         deep: deep * SPENT_POINT,
-        sat_ticks: 0,
     }
 }
+
+/// A walk under a full load, at the pace of a full load: 871 metres a
+/// game hour (215 cm a second at 60 %).
+const LOADED: Exertion = Exertion::Walk {
+    load_permille: 1000,
+    m_per_hour: 871,
+};
 
 #[test]
 fn a_tired_body_pauses_when_rest_and_effort_cost_less_so_and_never_by_a_threshold() {
@@ -478,9 +535,10 @@ fn a_tired_body_pauses_when_rest_and_effort_cost_less_so_and_never_by_a_threshol
         other @ worth::Pause::Walk { .. } => panic!("{other:?}"),
     }
     // Rested: nothing to weigh now, and a pause will come on the way,
-    // after the best part of an hour; on a short walk, none.
-    match weighs(spent(0, 0), 300, 0) {
-        worth::Pause::Walk { again_in: Some(m) } => assert!((60..=200).contains(&m), "{m}"),
+    // after some three kilometres under a full load (FM 21-18: a halt
+    // each 50 minutes at 4 km an hour); on a short walk, none.
+    match weighs(spent(0, 0), 600, 0) {
+        worth::Pause::Walk { again_in: Some(m) } => assert!((180..=260).contains(&m), "{m}"),
         other => panic!("{other:?}"),
     }
     assert_eq!(
@@ -492,7 +550,7 @@ fn a_tired_body_pauses_when_rest_and_effort_cost_less_so_and_never_by_a_threshol
         worth::Pause::Walk { again_in: None }
     );
     // The pause comes sooner the more tired.
-    let again = |short| match weighs(spent(short, 0), 300, 0) {
+    let again = |short| match weighs(spent(short, 0), 600, 0) {
         worth::Pause::Walk { again_in: Some(m) } => m,
         other => panic!("{other:?}"),
     };
@@ -505,6 +563,7 @@ fn a_tired_body_pauses_when_rest_and_effort_cost_less_so_and_never_by_a_threshol
     assert!(rest(100) < rest(0), "{} {}", rest(100), rest(0));
     // A deep fatigue that weighs heavy and a long way ahead: a long rest;
     // a short way ahead, or starving, none.
+    let needs = energy();
     let mut heavy = Tiredness::placeholders();
     heavy.deep_percent = vec![(0, 100), (50, 80), (100, 40)];
     let long = |full: u64, need: u64| {
@@ -512,7 +571,9 @@ fn a_tired_body_pauses_when_rest_and_effort_cost_less_so_and_never_by_a_threshol
             spent(0, 90),
             &worth::Ahead {
                 tiredness: &heavy,
-                exertion: Exertion::Walk { load_permille: 0 },
+                needs: &needs,
+                fed: true,
+                exertion: LOADED,
                 full,
                 per_day: 7_200,
                 sat_percent: 100 + need,
@@ -649,7 +710,7 @@ fn sat_to_rest_it_gets_up_when_a_need_presses_and_never_sits_again_at_once() {
         since: 0,
         until,
         weigh_at: 0,
-        exertion: Exertion::Walk { load_permille: 0 },
+        exertion: LOADED,
         full: 600,
     });
     assert!(!super::still_resting(

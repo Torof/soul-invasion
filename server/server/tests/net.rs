@@ -1321,8 +1321,8 @@ async fn a_move_intention_makes_the_piloted_body_walk() {
                     // step from where it stood.
                     let centre = start.centre();
                     let step = f64::from(at.x - centre.x).hypot(f64::from(at.y - centre.y));
-                    assert!(step <= 200.0, "{step} mm from the start");
-                    assert_eq!(speed_cm_per_s, 143);
+                    assert!(step <= 300.0, "{step} mm from the start");
+                    assert_eq!(speed_cm_per_s, 215);
                     assert_eq!(arrivals.len(), route.len());
                     assert!(arrivals.windows(2).all(|t| t[0] < t[1]));
                     walked = Some(route);

@@ -198,10 +198,12 @@ pub struct Condition {
     /// snapshot when rested.
     #[serde(default = "rested", skip_serializing_if = "is_rested")]
     pub weariness: Gauge,
-    /// The ticks it has sat awake since it last toiled (D61): deep
-    /// fatigue falls awake only once settled. Absent from a snapshot at 0.
+    /// What it ate and its gut has not yet passed on, in joules (D61,
+    /// amended 1 December 2026: its last meal kept; the gut empties at
+    /// [`content::Needs::gut_kj_per_hour`]). Food in it makes its store of
+    /// sugar again fast. Absent from a snapshot when empty.
     #[serde(default, skip_serializing_if = "is_zero_ticks")]
-    pub sat_ticks: u64,
+    pub gut_j: u64,
     /// What its walk burnt this tick, in joules, for its thirst (D61,
     /// amended 1 December 2026). Never stored.
     #[serde(skip)]
@@ -266,8 +268,8 @@ struct Toil {
     clippy::trivially_copy_pass_by_ref,
     reason = "serde's skip_serializing_if passes a reference"
 )]
-fn is_zero_ticks(ticks: &u64) -> bool {
-    *ticks == 0
+fn is_zero_ticks(value: &u64) -> bool {
+    *value == 0
 }
 
 /// A body's effort since the day began (D61; [`World::effort_today`]).
@@ -327,15 +329,20 @@ impl Condition {
     fn tire(&mut self, needs: &content::Needs, toil: Toil, per_day: u64) -> Option<u32> {
         if let Some(tiredness) = &needs.tiredness {
             let exertion = if self.asleep {
-                content::Exertion::Rest { asleep: true }
+                content::Exertion::Rest {
+                    asleep: true,
+                    fed: needs.fed(self.gut_j),
+                }
             } else {
                 toil.exertion
             };
-            let mut spent = self.spent();
-            tiredness.spend(&mut spent, exertion, 1, per_day);
-            self.tiredness = Gauge(spent.short);
-            self.weariness = Gauge(spent.deep);
-            self.sat_ticks = spent.sat_ticks;
+            // The walk tires by the metre it walks (`walked`), not here.
+            if !matches!(exertion, content::Exertion::Walk { .. }) {
+                let mut spent = self.spent();
+                tiredness.spend(needs, &mut spent, exertion, 1, per_day);
+                self.tiredness = Gauge(spent.short);
+                self.weariness = Gauge(spent.deep);
+            }
         }
         (toil.toiling && !self.asleep).then(|| {
             needs
@@ -351,7 +358,6 @@ impl Condition {
         content::Spent {
             short: self.tiredness.0,
             deep: self.weariness.0,
-            sat_ticks: self.sat_ticks,
         }
     }
 
@@ -365,7 +371,7 @@ impl Condition {
             fatigue: Gauge::at(0),
             tiredness: Gauge::at(0),
             weariness: Gauge::at(0),
-            sat_ticks: 0,
+            gut_j: 0,
             walked_j: 0,
             asleep: false,
             wounds: Vec::new(),
@@ -412,6 +418,13 @@ impl Condition {
             100_000 + u64::from(needs.walk_load_percent) * u64::from(load_permille.min(1000));
         let j = u64::from(needs.walk_j_per_m) * mm * size / 1_000_000 * load / 100_000;
         self.walked_j += j;
+        // Its tiredness by the kilometre (D61, amended 1 December 2026).
+        if let Some(tiredness) = &needs.tiredness {
+            let mut spent = self.spent();
+            tiredness.walk(needs, &mut spent, mm, load_permille);
+            self.tiredness = Gauge(spent.short);
+            self.weariness = Gauge(spent.deep);
+        }
         self.deficit_j = (self.deficit_j + j).min(self.reserve_j(needs));
     }
 
@@ -720,13 +733,17 @@ impl Body {
             content::Exertion::Walk {
                 load_permille: u32::try_from((u64::from(self.load_g) * 1000 / capacity).min(1000))
                     .unwrap_or(1000),
+                m_per_hour: 0,
             }
         } else if gathering {
             content::Exertion::Gather
         } else if hands {
             content::Exertion::Hands
         } else {
-            content::Exertion::Rest { asleep: false }
+            content::Exertion::Rest {
+                asleep: false,
+                fed: rules.needs.fed(self.condition.gut_j),
+            }
         };
         Toil {
             toiling: walking || gathering || hands,
@@ -3716,11 +3733,20 @@ impl World {
             // infant nursed burns nothing of its own: its carrier does.
             let need = c.need_j_per_day(needs);
             let exertion = if c.asleep {
-                content::Exertion::Rest { asleep: true }
+                content::Exertion::Rest {
+                    asleep: true,
+                    fed: false,
+                }
             } else {
                 toil.exertion
             };
             let rate = c.burn_j_per_day(needs, exertion);
+            // The gut passes on what was eaten at its steady rate.
+            if c.gut_j > 0 {
+                let passed = u64::from(needs.gut_kj_per_hour) * 24_000 * tick / per_day
+                    - u64::from(needs.gut_kj_per_hour) * 24_000 * tick.saturating_sub(1) / per_day;
+                c.gut_j = c.gut_j.saturating_sub(passed.max(1));
+            }
             let burn = rate * tick / per_day - rate * tick.saturating_sub(1) / per_day;
             let walked_j = std::mem::take(&mut c.walked_j);
             if let Some((true, cold, fatigue, asleep)) = nursed {
@@ -4649,6 +4675,9 @@ impl World {
         let c = &mut self.bodies[eater].condition;
         c.deficit_j = c.deficit_j.saturating_sub(eaten_j);
         c.eaten_today_j += eaten_j;
+        if needs.gut_kj_per_hour > 0 {
+            c.gut_j += eaten_j;
+        }
         c.set_appetite(needs);
         match place {
             Place::Ground { .. } if self.kept.contains_key(&item) => {
