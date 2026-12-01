@@ -225,11 +225,17 @@ struct Couple {
     /// then `x × t`, t along the line): it resists both ways and never
     /// opens.
     shear: bool,
-    /// What it closes from, µm a year: a back-arc's couple holds its
-    /// riding plate (on the right) against the trench, whose own motion
-    /// in the mantle's frame this is (the left side is then the mantle,
-    /// [`NONE`]); nothing for the others.
-    base: i64,
+}
+
+/// A slab's brake between its two plates, the riding one `a` and the
+/// sinking one `b`: a viscous link, its force `k` times their closing
+/// across the trench, `(ω_b − ω_a) · m` with `m = x × u`, u toward the
+/// riding plate; it bears both ways and never yields.
+struct Link {
+    a: u8,
+    b: u8,
+    m: V3,
+    k: i128,
 }
 
 /// A plate's turn, the mantle's (none) for [`NONE`].
@@ -237,9 +243,14 @@ fn turn_of(om: &[V3], p: u8) -> V3 {
     if p == NONE { [0; 3] } else { om[p as usize] }
 }
 
-/// How fast a couple's plates close at the turns `om`, from its base.
+/// How fast a couple's plates close at the turns `om`.
 fn closing(om: &[V3], c: &Couple) -> i64 {
-    dot(sub(turn_of(om, c.right), turn_of(om, c.left)), c.m) - c.base
+    dot(sub(turn_of(om, c.right), turn_of(om, c.left)), c.m)
+}
+
+/// How fast a link's plates close at the turns `om`.
+fn link_closing(om: &[V3], l: &Link) -> i64 {
+    dot(sub(turn_of(om, l.b), turn_of(om, l.a)), l.m)
 }
 
 /// The plates' turns at this step.
@@ -312,13 +323,12 @@ pub(crate) fn solve(w: &mut Rigid) {
         })
     };
     let suction = s.slab_suction * 1000 * CELL_KM2 / CELL_KM;
-    // Each trench's own motion in the mantle's frame, its slab's.
-    let mantle = motion::mantle_motions(w);
     let lines = {
         let w = &*w;
         par::runs_least(w.net.lines.len(), 8, |r| {
             let (_, mut tq, mut parts, mut by_kind) = zero();
             let mut couples: Vec<Couple> = Vec::new();
+            let mut links: Vec<Link> = Vec::new();
             let mut slabs: Vec<(u8, V3, i128)> = Vec::new();
             for k in r {
                 let l = &w.net.lines[k];
@@ -382,7 +392,6 @@ pub(crate) fn solve(w: &mut Rigid) {
                                 at: i,
                                 extra: 0,
                                 shear: true,
-                                base: 0,
                             });
                         }
                     }
@@ -391,17 +400,33 @@ pub(crate) fn solve(w: &mut Rigid) {
                             let v = &l.v[i];
                             let net = slab_net(s, i64::from(v.slab_age), i64::from(v.slab_km), x_k);
                             let pull = full / 1000 * net;
-                            // Toward the plate that rides, on the plate that sinks;
-                            // toward the trench, on the plate that rides.
+                            // The slab is a motor and a brake between its two
+                            // plates (1 December 2026, decision 1 of the
+                            // study): a trench is the riding plate's edge, so
+                            // the slab sinks as fast as the two plates close
+                            // across it, Vs = Vsp + Vt, the sinking plate
+                            // coming on and the hinge going back with the
+                            // plate that rides (Schellart et al. 2008). Its
+                            // weight's work is its net weight times Vs: it
+                            // pushes the two plates toward each other with
+                            // that weight, toward the riding plate on the
+                            // plate that sinks, toward the trench on the
+                            // plate that rides. One weight, shared as each
+                            // side resists, not a pull on the one plate and a
+                            // rollback of its own besides.
                             let into_rider = if l.sinks_left { scale(n, -ONE) } else { n };
                             add_force(l.sinking(), scale(into_rider, pull), 0);
+                            add_force(l.riding(), scale(into_rider, -pull), 0);
                             let draw = suction / 1000 * net;
                             // The slab sinks through the mantle against its drag
                             // (Stokes: as the viscosity, the slab's length and its
                             // speed; a whole slab sinks free at
-                            // [`motion::SLAB_DRAIN_UM`] under today's mantle), and
-                            // the wedge's flow draws the rider at most as fast:
-                            // each holds its plate's motion across the trench.
+                            // [`motion::SLAB_DRAIN_UM`] under today's mantle), at
+                            // the speed the two plates close: the brake is
+                            // between them. The wedge's flow draws the rider
+                            // toward the trench at most as fast as the slab
+                            // sinks (the suction, Conrad and Lithgow-Bertelloni
+                            // 2002), against the mantle.
                             let hang = i64::from(v.slab_km).min(SLAB_FULL_KM);
                             let k_slab = i128::from(full) * i128::from(viscosity) / 1000
                                 * i128::from(hang)
@@ -413,9 +438,11 @@ pub(crate) fn solve(w: &mut Rigid) {
                             // The plate bends into its trench against its own
                             // stiffness (Conrad and Hager 1999: dissipation as
                             // η_l u² (h/R)³, some 40 % of an old slab's pull at
-                            // 50 mm a year). Its stiff lid is as thick as its
-                            // cold or as the mantle melted dry under its ridge,
-                            // whichever is more (Korenaga 2006).
+                            // 50 mm a year), u the speed it goes through the
+                            // hinge, the plates' closing. Its stiff lid is as
+                            // thick as its cold or as the mantle melted dry
+                            // under its ridge, whichever is more (Korenaga
+                            // 2006).
                             let h = i128::from(plate_m(i64::from(v.slab_age)).max(melt_m));
                             let h0 = i128::from(plate_m(s.slab_age_my).max(1));
                             let k_bend =
@@ -425,34 +452,14 @@ pub(crate) fn solve(w: &mut Rigid) {
                                     * i128::from(km)
                                     / i128::from(BEND_AT_UM);
                             let m = cross(x, n);
-                            slabs.push((l.sinking(), m, k_slab + k_bend));
+                            links.push(Link {
+                                a: l.riding(),
+                                b: l.sinking(),
+                                m: cross(x, into_rider),
+                                k: k_slab + k_bend,
+                            });
                             slabs.push((l.riding(), m, k_wedge));
                             add_force(l.riding(), scale(into_rider, -draw), 1);
-                            if l.kind == LineKind::Trench {
-                                // The riding plate against its trench: coming
-                                // on faster than the trench goes back, it
-                                // shortens behind its arc, which holds as a
-                                // front of its lithosphere there does (hot,
-                                // weak: the arc's heat counts); going slower,
-                                // its back-arc opens and holds nothing.
-                                let back = step(x, into_rider, motion::ARC_KM);
-                                let (class, age) = w.crust_at(l.riding(), back);
-                                let age = if class == OCEAN { age } else { FLAT_MY };
-                                let hold =
-                                    holds(s, age, w.heat[sphere.cell_of(back)]) * strength / 1000;
-                                couples.push(Couple {
-                                    left: NONE,
-                                    right: l.riding(),
-                                    m: cross(x, scale(into_rider, -ONE)),
-                                    km,
-                                    holds: hold,
-                                    line: k,
-                                    at: i,
-                                    extra: 0,
-                                    shear: false,
-                                    base: mantle[k],
-                                });
-                            }
                             if l.kind == LineKind::Collision {
                                 couples.push(Couple {
                                     left: l.left,
@@ -464,7 +471,6 @@ pub(crate) fn solve(w: &mut Rigid) {
                                     at: i,
                                     extra: 0,
                                     shear: false,
-                                    base: 0,
                                 });
                             }
                         }
@@ -482,17 +488,17 @@ pub(crate) fn solve(w: &mut Rigid) {
                                 at: i,
                                 extra,
                                 shear: false,
-                                base: 0,
                             });
                         }
                     }
                 }
             }
-            (tq, parts, by_kind, couples, slabs)
+            (tq, parts, by_kind, couples, links, slabs)
         })
     };
     let (mut drag, mut tq, mut parts, mut by_kind) = zero();
     let mut couples: Vec<Couple> = Vec::new();
+    let mut links: Vec<Link> = Vec::new();
     let mut slabs: Vec<(u8, V3, i128)> = Vec::new();
     let sum = |t: &[[i128; 3]],
                b: &[[[i128; 3]; 4]],
@@ -518,10 +524,11 @@ pub(crate) fn solve(w: &mut Rigid) {
         sum(&t, &b, &mut tq, &mut by_kind);
         parts.extend(pa);
     }
-    for (t, pa, b, c, sl) in lines {
+    for (t, pa, b, c, li, sl) in lines {
         sum(&t, &b, &mut tq, &mut by_kind);
         parts.extend(pa);
         couples.extend(c);
+        links.extend(li);
         slabs.extend(sl);
     }
     w.parts = parts;
@@ -546,7 +553,7 @@ pub(crate) fn solve(w: &mut Rigid) {
         .collect();
     let stiff = |c: &Couple| i128::from(c.holds) * i128::from(c.km) / i128::from(STIFF_UM);
     let start: Vec<V3> = (0..MAXP).map(|p| w.plates[p].omega).collect();
-    let (omega, rounds, settled) = joint(&alive, &drag, &tq, &couples, &stiff, &start);
+    let (omega, rounds, settled) = joint(&alive, &drag, &tq, &couples, &links, &stiff, &start);
     if super::probe::on() {
         // What the couples give each plate at the turns found.
         let mut capped = vec![0_u32; MAXP];
@@ -570,6 +577,15 @@ pub(crate) fn solve(w: &mut Rigid) {
                 if c.left != NONE {
                     ctq[c.left as usize][j] += f;
                 }
+            }
+        }
+        // The slabs' brakes count with the couples.
+        for lk in &links {
+            let force = lk.k * i128::from(link_closing(&omega, lk));
+            for j in 0..3 {
+                let f = force * i128::from(lk.m[j]) / i128::from(ONE);
+                ctq[lk.b as usize][j] -= f;
+                ctq[lk.a as usize][j] += f;
             }
         }
         let last = vec![if settled { 0 } else { 1000 * rounds as i64 }; MAXP];
@@ -659,6 +675,7 @@ fn joint(
     drag: &[[[i128; 3]; 3]],
     tq: &[[i128; 3]],
     couples: &[Couple],
+    links: &[Link],
     stiff: &dyn Fn(&Couple) -> i128,
     start: &[V3],
 ) -> (Vec<V3>, usize, bool) {
@@ -673,7 +690,7 @@ fn joint(
         return (omega, 0, true);
     }
     let one = i128::from(ONE);
-    // How fast a step `d` closes a couple (its base aside).
+    // How fast a step `d` closes a couple.
     let rate_of = |d: &[V3], c: &Couple| dot(sub(turn_of(d, c.right), turn_of(d, c.left)), c.m);
     let state_at = |om: &[V3], c: &Couple| {
         let closing = closing(om, c);
@@ -707,6 +724,9 @@ fn joint(
             let f = (stiff(c) * i128::from(closing)).clamp(-most, most);
             s += f * i128::from(rate_of(d, c));
         }
+        for l in links {
+            s += l.k * i128::from(link_closing(om, l)) * i128::from(link_closing(d, l));
+        }
         s
     };
     let mut steps = 0;
@@ -722,6 +742,29 @@ fn joint(
                     a[3 * i + r][3 * i + c] = drag[p][r][c];
                 }
                 b[3 * i + r] = tq[p][r];
+            }
+        }
+        // The slabs' links: −k (m mᵀ)(ω_b − ω_a) on b, the opposite on a.
+        // A plate not solved (no area) stands still.
+        for lk in links {
+            let (ia, ib) = (at[lk.a as usize], at[lk.b as usize]);
+            let mm: [i128; 3] = lk.m.map(i128::from);
+            for i in 0..3 {
+                for j in 0..3 {
+                    let kk = lk.k * mm[i] * mm[j] / (one * one);
+                    if ib != usize::MAX {
+                        a[3 * ib + i][3 * ib + j] += kk;
+                        if ia != usize::MAX {
+                            a[3 * ib + i][3 * ia + j] -= kk;
+                        }
+                    }
+                    if ia != usize::MAX {
+                        a[3 * ia + i][3 * ia + j] += kk;
+                        if ib != usize::MAX {
+                            a[3 * ia + i][3 * ib + j] -= kk;
+                        }
+                    }
+                }
             }
         }
         for (c, st) in couples.iter().zip(&state) {
@@ -755,15 +798,6 @@ fn joint(
                                     a[3 * l + i][3 * r + j] -= kk;
                                 }
                             }
-                        }
-                        // Its base: k base m on the right plate, the
-                        // opposite on the left.
-                        let f = k * i128::from(c.base) * mm[i] / one;
-                        if r != usize::MAX {
-                            b[3 * r + i] += f;
-                        }
-                        if l != usize::MAX {
-                            b[3 * l + i] -= f;
                         }
                     }
                 }
@@ -963,7 +997,6 @@ mod tests {
             at: 0,
             extra: 0,
             shear: false,
-            base: 0,
         }
     }
 
@@ -984,6 +1017,7 @@ mod tests {
             &drag(),
             &tq,
             &[couple(1_000_000_000)],
+            &[],
             &stiff,
             &[[0; 3]; MAXP],
         );
@@ -1008,6 +1042,7 @@ mod tests {
                 &drag(),
                 &tq,
                 std::slice::from_ref(&fault),
+                &[],
                 &stiff,
                 &[[0; 3]; MAXP],
             );
@@ -1042,6 +1077,7 @@ mod tests {
             &drag(),
             &tq,
             &[couple(20_000_000)],
+            &[],
             &stiff,
             &[[0; 3]; MAXP],
         );
@@ -1055,6 +1091,7 @@ mod tests {
             &drag(),
             &tq,
             &[couple(20_000_000)],
+            &[],
             &stiff,
             &[[0; 3]; MAXP],
         );
@@ -1063,48 +1100,36 @@ mod tests {
     }
 
     #[test]
-    fn a_riding_plate_shortens_its_back_arc_only_past_what_it_holds() {
-        // Plate 1 rides a trench that goes back at 30,000 (its base); the
-        // wedge draws plate 1 toward it, alone, at 100,000.
+    fn a_slab_shares_its_weight_between_its_plates_as_each_resists() {
+        // Plate 0 rides, plate 1 sinks; the slab pushes them toward each
+        // other with its weight and brakes their closing.
         let stiff = |c: &Couple| i128::from(c.holds) * i128::from(c.km) / i128::from(STIFF_UM);
-        let back_arc = |holds: i64| Couple {
-            left: NONE,
-            base: 30_000,
-            ..couple(holds)
+        let link = Link {
+            a: 0,
+            b: 1,
+            m: [ONE, 0, 0],
+            k: 1_000,
         };
         let mut tq = vec![[0_i128; 3]; MAXP];
         tq[1] = [100_000_000, 0, 0];
-        // A strong back-arc: the plate follows its trench.
-        let (om, _, settled) = joint(
-            &[1],
-            &drag(),
-            &tq,
-            &[back_arc(1_000_000_000)],
-            &stiff,
-            &[[0; 3]; MAXP],
-        );
+        tq[0] = [-100_000_000, 0, 0];
+        // Two plates dragged alike: each makes half the subduction.
+        let (om, _, settled) = joint(&[0, 1], &drag(), &tq, &[], &[link], &stiff, &[[0; 3]; MAXP]);
         assert!(settled);
-        assert!((om[1][0] - 30_000).abs() < 200, "{om:?}");
-        // A weak one holds a fifth of the draw and shortens.
-        let (om, _, _) = joint(
-            &[1],
-            &drag(),
-            &tq,
-            &[back_arc(20_000_000)],
-            &stiff,
-            &[[0; 3]; MAXP],
-        );
-        assert!((om[1][0] - 80_000).abs() < 100, "{om:?}");
-        // Going away from the trench, the back-arc opens and holds nothing.
-        tq[1] = [-100_000_000, 0, 0];
-        let (om, _, _) = joint(
-            &[1],
-            &drag(),
-            &tq,
-            &[back_arc(1_000_000_000)],
-            &stiff,
-            &[[0; 3]; MAXP],
-        );
-        assert!((om[1][0] + 100_000).abs() < 100, "{om:?}");
+        assert!((om[1][0] - 33_333).abs() < 100, "{om:?}");
+        assert!((om[0][0] + 33_333).abs() < 100, "{om:?}");
+        // A riding plate dragged three times as much (a continent's keel):
+        // the sinking plate makes three quarters, D_r / (D_s + D_r).
+        let mut d = drag();
+        d[0] = [[3_000, 0, 0], [0, 3_000, 0], [0, 0, 3_000]];
+        let link = Link {
+            a: 0,
+            b: 1,
+            m: [ONE, 0, 0],
+            k: 1_000,
+        };
+        let (om, _, _) = joint(&[0, 1], &d, &tq, &[], &[link], &stiff, &[[0; 3]; MAXP]);
+        assert!((om[1][0] - 42_857).abs() < 100, "{om:?}");
+        assert!((om[0][0] + 14_286).abs() < 100, "{om:?}");
     }
 }

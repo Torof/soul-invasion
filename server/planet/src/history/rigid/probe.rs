@@ -137,8 +137,6 @@ pub(crate) struct Tally {
     /// Arcs' crust asked and laid, km³.
     pub(crate) arc_asked: i64,
     pub(crate) arc_given: i64,
-    /// Crust of riding plates pushed together behind their arcs, km³.
-    pub(crate) shortened_km3: i64,
     /// Faces whose ground two plates shared, each keeping its part.
     pub(crate) split_faces: u32,
     /// Trenches born of fronts: their corners over 30° and their turning
@@ -896,8 +894,8 @@ fn land(w: &Rigid, t: &Tally) {
         t.land_phase
     );
     eprintln!(
-        "LAND my {my} grid cells continental {cells}; columns by crust (<5,<10,<15,<20,<25,more km) {thick:?} continental {cont}; arcs asked {} km3 laid {} km3; back-arcs shortened {} km3",
-        t.arc_asked, t.arc_given, t.shortened_km3
+        "LAND my {my} grid cells continental {cells}; columns by crust (<5,<10,<15,<20,<25,more km) {thick:?} continental {cont}; arcs asked {} km3 laid {} km3",
+        t.arc_asked, t.arc_given
     );
     // How wide the continents are: each continental cell's distance, in
     // cells, to the nearest cell that is not (1: on the coast).
@@ -959,6 +957,16 @@ fn earth(w: &Rigid, plates: usize, pieces: usize) {
         area += a;
         top = top.max(v);
     }
+    // Each plate's drag against the mantle (its area, more under
+    // continents): two plates pushed together by a slab, braked only
+    // between them, share their closing as D_r / (D_r + D_s) for the
+    // sinking plate's part (the share a basal drag alone would give).
+    let mut drag = vec![0_i64; MAXP];
+    for c in (0..CELLS).filter(|&c| w.plate[c] != NONE) {
+        drag[w.plate[c] as usize] +=
+            i64::from(w.sphere.area_km2[c]) * forces::drag_of(w.s, w.class[c]) / 1000;
+    }
+    let mut by_drag = 0_i128;
     // The trenches, segment by segment, weighed by length.
     let across = motion::trench_across(w);
     let om = |p: u8| w.plates[p as usize].omega;
@@ -985,6 +993,9 @@ fn earth(w: &Rigid, plates: usize, pieces: usize) {
             if sp + t > 0 {
                 vs_pos += (sp + t) * d;
                 vsp_pos += sp * d;
+                let (dr, ds) = (drag[l.riding() as usize], drag[l.sinking() as usize]);
+                by_drag +=
+                    i128::from((sp + t) * d) * i128::from(dr) * 1000 / i128::from((dr + ds).max(1));
             }
             let opening = t - rider;
             back[if opening > 5_000 {
@@ -1020,7 +1031,7 @@ fn earth(w: &Rigid, plates: usize, pieces: usize) {
         deep += i64::from(col.rock.thick >= 600);
     }
     eprintln!(
-        "EARTH my {my} excess {} ridge-km {} trench-km {} front-km {} collision-km {} lines {} plates {plates} pieces {pieces} speed {} top {} trench-vt {} trench-abs {} vsp {} share {} backarc-ext {} neutral {} short {} floor-age {} old180 {} land-km3 {} arcs-km3 {} land-cols {} cols60 {} col-km {} collisions {} broken {} welds {} empty {}",
+        "EARTH my {my} excess {} ridge-km {} trench-km {} front-km {} collision-km {} lines {} plates {plates} pieces {pieces} speed {} top {} trench-vt {} trench-abs {} vsp {} share {} share-drag {} backarc-ext {} neutral {} short {} floor-age {} old180 {} land-km3 {} arcs-km3 {} land-cols {} cols60 {} col-km {} collisions {} broken {} welds {} empty {}",
         w.excess_k(),
         km[LineKind::Ridge as usize],
         km[LineKind::Trench as usize],
@@ -1033,6 +1044,7 @@ fn earth(w: &Rigid, plates: usize, pieces: usize) {
         vt_abs / l1 / 1000,
         vsp / l1 / 1000,
         vsp_pos * 1000 / vs_pos.max(1),
+        by_drag / i128::from(vs_pos.max(1)),
         back[0] * 1000 / l1,
         back[1] * 1000 / l1,
         back[2] * 1000 / l1,

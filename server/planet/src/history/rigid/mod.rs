@@ -275,9 +275,6 @@ pub struct Log {
     pub accreted_cols: u32,
     /// Columns of crust piled on the crust across.
     pub piled_cols: u32,
-    /// Columns of a riding plate its trench came over: its back-arc
-    /// shortened, their crust thickened behind the arc.
-    pub shortened_cols: u32,
     /// Neighbour pairs the lines labelled inconsistently, summed.
     pub odd_cells: u32,
     /// Cells whose plate carried nothing at their centre, summed.
@@ -726,18 +723,15 @@ impl Rigid<'_> {
             .map(|c| speed(self.plate[c], self.sphere.centre[c]))
             .max()
             .unwrap_or(0);
-        // A trench's points also roll back across the line, as far as
-        // the mitre at a bend.
-        let backs = motion::rollbacks(self);
+        // A trench's points go with its riding plate, the other lines'
+        // with one of their plates or halfway between.
         let lines = self
             .net
             .lines
             .iter()
-            .zip(&backs)
-            .flat_map(|(l, b)| {
+            .flat_map(|l| {
                 l.v.iter()
-                    .zip(b)
-                    .map(move |(v, back)| speed(l.left, v.p).max(speed(l.right, v.p)) + back.abs())
+                    .map(move |v| speed(l.left, v.p).max(speed(l.right, v.p)))
             })
             .max()
             .unwrap_or(0);
@@ -1020,35 +1014,6 @@ impl Rigid<'_> {
                 );
             }
         }
-        // How the trenches move: in the mantle's frame, and from their
-        // riding plate (the back-arc opening, neutral within 5 mm a year,
-        // or shortening), each slab weighed by its length.
-        let (_, runs, _) = motion::slabs(self);
-        let (mut slab_km, mut mantle, mut abs_mantle, mut back) = (0_i64, 0_i64, 0_i64, 0_i64);
-        let mut share = [0_i64; 3];
-        for r in &runs {
-            slab_km += r.km;
-            mantle += r.mantle * r.km;
-            abs_mantle += r.mantle.abs() * r.km;
-            back += r.back_arc * r.km;
-            let class = if r.back_arc > 5_000 {
-                0
-            } else if r.back_arc < -5_000 {
-                2
-            } else {
-                1
-            };
-            share[class] += r.km;
-        }
-        let slab_km = slab_km.max(1);
-        eprintln!(
-            "  backarc: slabs {} km {slab_km}; trench in the mantle {} mm/yr (|{}|), from the rider {} mm/yr; extending/neutral/shortening ‰ {:?}",
-            runs.len(),
-            mantle / slab_km / 1000,
-            abs_mantle / slab_km / 1000,
-            back / slab_km / 1000,
-            share.map(|x| x * 1000 / slab_km)
-        );
         // Lines that cross each other (a broken network).
         let mut crossings = 0;
         let mut first: Option<(usize, usize, V3)> = None;
