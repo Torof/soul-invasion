@@ -3259,6 +3259,10 @@ pub fn run_watched(
             }
         }
         let decisions = brains.think(&world, content, &events);
+        // A spouse learnt the death (D49, amended 1 December 2026).
+        for id in brains.take_widowed() {
+            world.widow(id);
+        }
         water_probe.thoughts(&world, &decisions);
         // The trials (D50): what the brains tried, judged and copied, in
         // the chronicle, on the person's page and in the counters.
@@ -3603,6 +3607,7 @@ pub fn run_watched(
                 | News::MoveCalled { .. }
                 | News::MoveFelt { .. }
                 | News::Surprised { .. }
+                | News::Widowed { .. }
                 | News::GoSee { .. }
                 | News::GoalSet { .. }
                 | News::GoalEnded { .. }

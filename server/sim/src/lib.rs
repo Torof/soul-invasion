@@ -3607,17 +3607,10 @@ impl World {
         self.leave_chunk(id, at.chunk());
         self.orphan(id, at, rules);
         // The dead leaves the world and keeps nothing of it; its children
-        // keep its id as their parent, its spouse is widowed (D49).
-        let mut widowed = Vec::new();
-        for other in &mut self.bodies {
-            if other.spouse == Some(id) {
-                other.spouse = None;
-                other.apart_days = 0;
-                widowed.push(other.id);
-            }
-        }
-        // A widower whose second wife lives takes her as his own (D49).
-        self.first_wife_again(widowed);
+        // keep its id as their parent. Its spouse is widowed when it
+        // learns the death (D49, amended 1 December 2026: no telepathy):
+        // by seeing the body or being told it ([`World::widow`]), or after
+        // as long an absence as parts a couple.
         for item in body.inventory().collect::<Vec<_>>() {
             // The water it carried runs out (amended 29 November 2026).
             if self.is_liquid(item, rules) {

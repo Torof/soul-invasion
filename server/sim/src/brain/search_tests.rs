@@ -690,3 +690,32 @@ fn a_child_tells_the_fire_and_a_grown_one_answers_by_its_own_care() {
     );
     assert!(brains.minds[&stranger].search.is_none());
 }
+
+#[test]
+fn a_spouse_is_widowed_when_it_sees_the_body_or_is_told_not_before() {
+    // No telepathy (amended 1 December 2026): the world widows a spouse
+    // when its brain learns the death, never at the death itself.
+    for told in [false, true] {
+        let (mut world, rules, mut brains, husband, wife) = couple();
+        put(&mut world, &rules, wife, FAR);
+        let mut events = Vec::new();
+        world.die(wife, Death::Dehydrated, &rules, &mut events);
+        brains.search_events(&events, &rules);
+        brains.widow_events(&events, &world);
+        brains.widow_known(&world, &rules);
+        assert!(brains.take_widowed().is_empty(), "far away, not known");
+        assert_eq!(world.body(husband).unwrap().spouse(), Some(wife));
+        if told {
+            brains.told_dead.push((husband, wife));
+        } else {
+            put(&mut world, &rules, husband, Pos::new(190, 200));
+        }
+        brains.widow_known(&world, &rules);
+        assert_eq!(brains.take_widowed(), [husband]);
+        assert!(brains.news().iter().any(
+            |n| matches!(n, News::Widowed { body, told: t, .. } if *body == husband && *t == told)
+        ));
+        world.widow(husband);
+        assert_eq!(world.body(husband).unwrap().spouse(), None);
+    }
+}

@@ -1660,6 +1660,21 @@ pub enum PassageStep {
 /// [`Brains::news`] after each turn: the vivarium's chronicle reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
+    /// `body` learnt its spouse `dead` died (D49, amended 1 December
+    /// 2026: no telepathy), `after` ticks after the death: `told` at the
+    /// fire by one who found the body, else by seeing the body lying.
+    Widowed {
+        /// Who.
+        body: BodyId,
+        /// Its spouse, dead.
+        dead: BodyId,
+        /// Told, else seen.
+        told: bool,
+        /// The ticks since the death.
+        after: u64,
+        /// The tick.
+        at: u64,
+    },
     /// `body` put down `kj` of food at its hearth's reserve at `camp`
     /// (D58).
     PutDown {
@@ -4956,6 +4971,12 @@ pub struct Brains {
     unmourned: Vec<(BodyId, BodyId, u8)>,
     /// The deaths told at the fire this turn: (listener, dead).
     told_dead: Vec<(BodyId, BodyId)>,
+    /// The spouses who have not learnt their spouse's death yet (D49,
+    /// amended 1 December 2026): (spouse, dead, the tick of the death).
+    unwidowed: Vec<(BodyId, BodyId, u64)>,
+    /// The spouses who learnt it this turn, for the world to widow
+    /// ([`Brains::take_widowed`]).
+    widowed: Vec<BodyId>,
     /// The minds on a search.
     searching: BTreeSet<BodyId>,
     /// The wall time the search took, in nanoseconds: a measure.
@@ -5297,6 +5318,8 @@ impl Brains {
             corpses: BTreeMap::new(),
             unmourned: Vec::new(),
             told_dead: Vec::new(),
+            unwidowed: Vec::new(),
+            widowed: Vec::new(),
             searching: BTreeSet::new(),
             search_nanos: 0,
         }
@@ -5473,6 +5496,13 @@ impl Brains {
         self.food.kinds.get(usize::from(kind)).map(String::as_str)
     }
 
+    /// The bodies that learnt their spouse's death since the last call
+    /// (D49, amended 1 December 2026): the world widows them
+    /// ([`World::widow`]).
+    pub fn take_widowed(&mut self) -> Vec<BodyId> {
+        std::mem::take(&mut self.widowed)
+    }
+
     /// What the trials told since the last call (D50): the vivarium
     /// drains it after each turn.
     pub fn news(&mut self) -> Vec<News> {
@@ -5565,6 +5595,7 @@ impl Brains {
         self.live_problems(events, world, rules);
         self.learn_events(events, world, rules);
         self.search_events(events, rules);
+        self.widows(events, world, rules);
         self.mourn_known(world, rules);
         self.watch_searches(world, rules);
         let now = world.tick().0;

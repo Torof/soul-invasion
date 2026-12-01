@@ -326,6 +326,73 @@ impl Brains {
         self.search_nanos += elapsed_nanos(started);
     }
 
+    /// The spouses who have not learnt a death yet, noted from `events`,
+    /// and those who learn it now ([`Brains::widow_known`]).
+    pub(super) fn widows(&mut self, events: &[Event], world: &World, rules: &Content) {
+        self.widow_events(events, world);
+        self.widow_known(world, rules);
+    }
+
+    /// A body died: each living spouse of it, with a mind, has not learnt
+    /// it yet (D49, amended 1 December 2026: no telepathy).
+    pub(super) fn widow_events(&mut self, events: &[Event], world: &World) {
+        let now = world.tick().0;
+        for event in events {
+            if let Event::BodyDied { body: dead, .. } = event {
+                for b in world.bodies() {
+                    if b.spouse() == Some(*dead) && self.minds.contains_key(&b.id()) {
+                        self.unwidowed.push((b.id(), *dead, now));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Each spouse who has not learnt a death yet learns it now if it was
+    /// told it at the fire by one who found the body (the search's
+    /// findings, [`Brains::told_dead`]), or if it sees the body lying
+    /// within its sight, awake (D49, amended 1 December 2026: before, every
+    /// spouse was widowed at the death, wherever it stood). The world then
+    /// widows it ([`Brains::take_widowed`]). One whose couple the world
+    /// parted meanwhile, after as long an absence as parts a couple, has
+    /// nothing left to learn.
+    pub(super) fn widow_known(&mut self, world: &World, rules: &Content) {
+        if self.unwidowed.is_empty() {
+            return;
+        }
+        let now = world.tick().0;
+        for (id, dead, died) in std::mem::take(&mut self.unwidowed) {
+            let Some(me) = world.body(id) else {
+                continue;
+            };
+            if me.spouse() != Some(dead) {
+                continue;
+            }
+            let told = self.told_dead.contains(&(id, dead));
+            let seen = !me.condition().asleep
+                && self
+                    .corpses
+                    .get(&dead)
+                    .and_then(|c| world.item(*c))
+                    .is_some_and(|item| {
+                        matches!(item.place(), Place::Ground { pos }
+                            if within(pos, me.pos(), sight_at(world.map(), rules, me.pos())))
+                    });
+            if !(told || seen) {
+                self.unwidowed.push((id, dead, died));
+                continue;
+            }
+            self.widowed.push(id);
+            self.news.push(News::Widowed {
+                body: id,
+                dead,
+                told,
+                after: now.saturating_sub(died),
+                at: now,
+            });
+        }
+    }
+
     /// What each searcher on its way sees of the one it looks for,
     /// within its own sight, as it walks: the absent alive, its corpse
     /// lying, or its infant lying alone. A perception that wakes a
