@@ -174,6 +174,12 @@ pub struct FatigueProbe {
     days: Days,
     /// The periods of 16 journées.
     periods: Vec<Period>,
+    /// The grown bodies asleep, since which tick (D34, amended 1 December
+    /// 2026: the law of sleep, the same by day and by night).
+    asleep_since: BTreeMap<BodyId, u64>,
+    /// Their sleeps ended, begun by day and by night: how many, their
+    /// minutes summed, and by the hour after dawn they began.
+    sleeps: [(u64, u64, [u64; 24]); 2],
     /// The day whose noon last looked at the ways.
     day: u64,
 }
@@ -185,6 +191,32 @@ impl FatigueProbe {
             self.periods.resize(at + 1, Period::default());
         }
         &mut self.periods[at]
+    }
+
+    /// A body's sleep begun or ended: by day (begun before nightfall) or
+    /// by night, its length and the hour after dawn it began.
+    fn sleep_turn(&mut self, world: &World, content: &Content, id: BodyId, asleep: bool) {
+        let now = world.tick().0;
+        if asleep {
+            if !self.asleep_since.contains_key(&id)
+                && world.body(id).is_some_and(|b| grown(world, content, b))
+            {
+                self.asleep_since.insert(id, now);
+            }
+        } else if let Some(since) = self.asleep_since.remove(&id) {
+            let per_day = world.calendar().ticks_per_day();
+            let of_day = since % per_day;
+            let night_from = u64::from(content.needs.night_from_percent.get(world.time().season))
+                * per_day
+                / 100;
+            let by = usize::from(of_day >= night_from);
+            let minutes = (now - since) * 1_440 / per_day;
+            let hour = usize::try_from(of_day * 24 / per_day).unwrap_or(0).min(23);
+            let s = &mut self.sleeps[by];
+            s.0 += 1;
+            s.1 += minutes;
+            s.2[hour] += 1;
+        }
     }
 
     /// A tick's events: the collapses, the gatherings begun, and the
@@ -199,6 +231,7 @@ impl FatigueProbe {
             match event {
                 Event::ConditionChanged { body, summary } => {
                     let (fatigue, asleep) = (summary.4, summary.5);
+                    self.sleep_turn(world, content, *body, asleep);
                     if asleep && fatigue >= 100 {
                         if self.down.insert(*body) {
                             self.collapses += 1;
@@ -405,6 +438,14 @@ impl FatigueProbe {
             "noon": self.noon.json(),
             "dusk": self.dusk.json(),
             "collapses": self.collapses,
+            "sleeps": {
+                "by_day": self.sleeps[0].0,
+                "by_day_minutes_mean": self.sleeps[0].1.checked_div(self.sleeps[0].0),
+                "by_day_from_dawn_hour": self.sleeps[0].2.to_vec(),
+                "by_night": self.sleeps[1].0,
+                "by_night_minutes_mean": self.sleeps[1].1.checked_div(self.sleeps[1].0),
+                "by_night_from_dawn_hour": self.sleeps[1].2.to_vec(),
+            },
             "rests": {
                 "near_home": self.rests[0].0,
                 "near_home_minutes_mean": self.rests[0].1.checked_div(self.rests[0].0),

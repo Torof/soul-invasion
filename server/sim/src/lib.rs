@@ -3706,6 +3706,9 @@ impl World {
         let needs = &rules.needs;
         let tick = self.tick.0;
         let season = self.time().season;
+        let hour = needs.sleep.as_ref().map_or(0, |sleep| {
+            sleep.hour_milli(self.time().tick_of_day, per_day)
+        });
         // Size, burn and pace follow the age, which moves once a day,
         // and what changed among the bodies since (`grow_due`).
         if day_start {
@@ -3820,7 +3823,37 @@ impl World {
             } else {
                 c.cold.lower(step(needs.cold_relief_per_day));
             }
-            if c.asleep {
+            if let Some(sleep) = &needs.sleep {
+                // One law, the same by day and by night (D34, amended 1
+                // December 2026): the pressure against the body clock's
+                // thresholds, raised by what keeps the body awake.
+                let need = c.hunger.points().max(c.thirst.points());
+                c.fatigue = Gauge(sleep.pressure(
+                    c.fatigue.0,
+                    u64::from(GAUGE_MAX) * GAUGE_SCALE,
+                    c.asleep,
+                    1,
+                    per_day,
+                ));
+                let tenths = c.fatigue.0 / (GAUGE_SCALE / 10);
+                if c.asleep {
+                    if tenths <= sleep.wake_tenths(hour, need) {
+                        c.asleep = false;
+                    }
+                } else if tenths >= sleep.onset_tenths(hour, toil.toiling, need) {
+                    c.asleep = true;
+                    // Overcome on its way, it stops there: told as any
+                    // stop, or those who saw it set off would walk it on.
+                    if !body.route.is_empty() {
+                        events.push(Event::BodyStopped {
+                            body: body.id,
+                            at: body.at,
+                        });
+                    }
+                    body.route.clear();
+                    body.forget_way();
+                }
+            } else if c.asleep {
                 c.fatigue.lower(step(needs.rest_per_day_asleep));
                 // Rested, one sleeps on through the night and wakes with the day.
                 if c.fatigue.is_empty() && !night {
@@ -4027,31 +4060,41 @@ impl World {
             Intention::PutWater { .. } | Intention::DrinkFrom { .. } => {
                 self.on_water(intention, rules, events);
             }
-            Intention::Sleep { body: id } => {
-                if let Some(index) = self.index_of(id) {
-                    let body = &mut self.bodies[index];
-                    if !body.condition.asleep {
-                        body.condition.asleep = true;
-                        body.forget_way();
-                        if !body.route.is_empty() {
-                            body.route.clear();
-                            events.push(Event::BodyStopped {
-                                body: id,
-                                at: body.at,
-                            });
-                        }
-                        events.push(Event::ConditionChanged {
-                            body: id,
-                            summary: body.condition.summary(),
-                        });
-                    }
-                }
-            }
+            Intention::Sleep { body: id } => self.lie_down(id, rules, events),
             Intention::Wake { body: id } => {
                 if let Some(index) = self.index_of(id) {
                     self.wake(index, events);
                 }
             }
+        }
+    }
+
+    /// The mind's order to sleep: the body stops where it stands and lies
+    /// down. Under the law of sleep (D34, amended 1 December 2026) it falls
+    /// asleep when the law says (`fare`); before it, at once.
+    fn lie_down(&mut self, id: BodyId, rules: &Content, events: &mut Vec<Event>) {
+        let Some(index) = self.index_of(id) else {
+            return;
+        };
+        let body = &mut self.bodies[index];
+        let at_once = rules.needs.sleep.is_none();
+        if at_once && body.condition.asleep {
+            return;
+        }
+        body.forget_way();
+        if !body.route.is_empty() {
+            body.route.clear();
+            events.push(Event::BodyStopped {
+                body: id,
+                at: body.at,
+            });
+        }
+        if at_once {
+            body.condition.asleep = true;
+            events.push(Event::ConditionChanged {
+                body: id,
+                summary: body.condition.summary(),
+            });
         }
     }
 
@@ -7520,6 +7563,125 @@ mod tests {
         assert!(!w.is_night(&rules()), "dawn");
         w.advance(200, &rules(), &mut events);
         assert_eq!(condition(&w).cold.points(), 0, "daylight undoes it");
+    }
+
+    /// The sample rules under the law of sleep, hunger and thirst still,
+    /// and a world of a body at rest on grass, a day of 2,400 ticks (100
+    /// an hour of the body's clock), at dawn.
+    fn under_the_law_of_sleep() -> (World, Content) {
+        let mut rules = rules();
+        rules.needs.sleep = Some(content::Sleep::placeholders());
+        rules.needs.hunger_per_day = 0;
+        rules.needs.thirst_per_day = 0;
+        let mut w = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(4, 4, Terrain::Grass),
+        );
+        w.spawn_body(Pos::new(1, 1));
+        (w, rules)
+    }
+
+    /// The body clock's hours (from dawn at 6) at which body 1 fell asleep
+    /// and woke over `hours` of its clock.
+    fn sleeps_over(w: &mut World, rules: &Content, hours: u64) -> Vec<(bool, u64)> {
+        let mut events = Vec::new();
+        let mut was = condition(w).asleep;
+        let mut turns = Vec::new();
+        for _ in 0..hours * 100 {
+            w.step(rules, &mut events);
+            events.clear();
+            if condition(w).asleep != was {
+                was = !was;
+                turns.push((was, (600 + w.time().tick_of_day) % 2400 / 10));
+            }
+        }
+        turns
+    }
+
+    #[test]
+    fn one_law_of_sleep_lays_a_body_down_at_night_and_wakes_it_at_dawn() {
+        // D34, amended 1 December 2026: the pressure, rising awake from
+        // dawn, meets the body clock's threshold late in the evening; it
+        // falls asleep with no order and no hour written, and wakes when
+        // the pressure has fallen to the lower threshold, near dawn. No
+        // sleep by day after a night's sleep.
+        let (mut w, rules) = under_the_law_of_sleep();
+        let turns = sleeps_over(&mut w, &rules, 50);
+        assert_eq!(turns.len(), 4, "{turns:?}");
+        for (i, &(asleep, tenth)) in turns.iter().enumerate() {
+            assert_eq!(asleep, i % 2 == 0, "{turns:?}");
+            if asleep {
+                assert!(
+                    (220..=232).contains(&tenth),
+                    "asleep at {tenth} tenths: {turns:?}"
+                );
+            } else {
+                assert!(
+                    (58..=66).contains(&tenth),
+                    "awake at {tenth} tenths: {turns:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_law_lays_down_by_day_a_body_that_did_not_sleep() {
+        // A body awake all night at rest at 2 p.m. of its clock: the same
+        // law lays it down, by day, and wakes it when its pressure has
+        // fallen; a body that slept stays awake at the same hour. No nap is
+        // written: it comes, or not, of the pressure.
+        let (mut w, rules) = under_the_law_of_sleep();
+        let mut events = Vec::new();
+        w.advance(800 - 1, &rules, &mut events); // 14 h of its clock
+        assert!(!condition(&w).asleep);
+        w.bodies[0].condition.fatigue = Gauge::at(80);
+        let turns = sleeps_over(&mut w, &rules, 8);
+        assert_eq!(turns.first().map(|t| t.0), Some(true), "{turns:?}");
+        let woke = turns.get(1).map_or(0, |t| t.1);
+        assert!(
+            (170..=200).contains(&woke),
+            "a long sleep by day: {turns:?}"
+        );
+        // Rested, at the same hour: awake.
+        let (mut w, rules) = under_the_law_of_sleep();
+        w.advance(800, &rules, &mut events);
+        assert_eq!(sleeps_over(&mut w, &rules, 4), Vec::new());
+    }
+
+    #[test]
+    fn toil_and_need_keep_a_body_awake_and_the_mind_only_lies_down() {
+        let law = content::Sleep::placeholders();
+        let two_pm = 14_000;
+        let rest = law.onset_tenths(two_pm, false, 0);
+        assert_eq!(rest, 690);
+        assert_eq!(law.onset_tenths(two_pm, true, 0), rest + 300);
+        // Hunger past half raises both thresholds: asleep later, awake
+        // sooner.
+        assert_eq!(law.onset_tenths(two_pm, false, 100), rest + 200);
+        assert_eq!(
+            law.wake_tenths(two_pm, 100),
+            law.wake_tenths(two_pm, 0) + 200
+        );
+        assert_eq!(law.onset_tenths(two_pm, false, 50), rest);
+        // At night, the lower threshold is at 0: a body sleeps on.
+        assert_eq!(law.wake_tenths(3_000, 0), 0);
+        // Under the law, the mind's order to sleep lies the body down;
+        // rested, it stays awake.
+        let (mut w, rules) = under_the_law_of_sleep();
+        let mut events = Vec::new();
+        go(&mut w, Pos::new(3, 3));
+        w.step(&rules, &mut events);
+        assert!(w.body(BodyId(1)).unwrap().is_walking());
+        w.queue(Intention::Sleep { body: BodyId(1) });
+        w.step(&rules, &mut events);
+        assert!(!w.body(BodyId(1)).unwrap().is_walking());
+        assert!(!condition(&w).asleep);
+        // The repository's law is the placeholders.
+        let repo = crate::crops::tests::content();
+        assert_eq!(repo.needs.sleep, Some(content::Sleep::placeholders()));
+        let mut bad = content::Sleep::placeholders();
+        bad.onset_by_hour = vec![(5, 40), (3, 50)];
+        assert!(bad.validate().is_err());
     }
 
     #[test]

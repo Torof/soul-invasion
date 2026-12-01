@@ -671,6 +671,12 @@ pub struct Needs {
     /// awake raises whatever the effort. Absent: no tiredness, as before.
     #[serde(default, deserialize_with = "present")]
     pub tiredness: Option<Tiredness>,
+    /// The need for sleep as one law of the body, the same by day and by
+    /// night (D34, amended 1 December 2026): the sleep pressure against
+    /// the body clock's thresholds. Absent: the old law (a day's rates,
+    /// asleep at night by the mind's choice, down at a full gauge).
+    #[serde(default, deserialize_with = "present")]
+    pub sleep: Option<Sleep>,
     /// What a choice is worth (D61): the gain hoped, less the cost, less
     /// the risk, in per mille of a day of need, weighed at the trip's
     /// choice and by the judge of a trial with the same weights. Absent,
@@ -1383,6 +1389,152 @@ impl Tiredness {
                 "tiredness: short_percent and deep_percent by fatigue rising, at most 100, \
                  their per cent 1 to 100 and never rising; short_rest_minutes and store_kj \
                  above 0; store_effort_percent at most 100",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The need for sleep as one law of the body, the same by day and by night
+/// (D34, amended 1 December 2026; the project lead: "on ne veut pas dire
+/// 'Tiens, là tu fais une sieste'. Jamais."). The two-process model of
+/// sleep (Borbély 1982; Daan, Beersma & Borbély 1984): the sleep pressure
+/// (the `fatigue` gauge) rises awake towards full and falls asleep towards
+/// empty, each by its own time constant; a body falls asleep when the
+/// pressure reaches an upper threshold, and wakes when it falls to a lower
+/// one, both set by the body clock (circadian), which the light of the day
+/// sets. What keeps a body awake raises the threshold: its toil (walking,
+/// gathering, working) and its need (hunger, thirst). No hour, no nap, no
+/// night is written: a sleep by day comes, or not, of the same law.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sleep {
+    /// The body clock's hour at dawn: the clock is set by the light.
+    pub dawn_hour: u32,
+    /// The pressure's time constant awake, in tenths of the body's hours:
+    /// it closes this share (63 %) of its way to full in that time.
+    pub rise_tenth_hours: u32,
+    /// Its time constant asleep, falling towards empty.
+    pub fall_tenth_hours: u32,
+    /// The upper threshold by the body clock's hour (0 to 24, rising
+    /// hours), in points of the pressure: a body at rest falls asleep at
+    /// it.
+    pub onset_by_hour: Vec<(u32, u32)>,
+    /// The lower threshold lies this many points under the upper one: a
+    /// body asleep wakes at it.
+    pub wake_gap: u32,
+    /// What toil adds to the upper threshold: a body walking, gathering
+    /// or working is harder to overcome than one at rest.
+    pub toil_points: u32,
+    /// What the need (hunger or thirst, the higher, in points) adds to
+    /// both thresholds: a hungry or thirsty body falls asleep later and
+    /// wakes sooner.
+    pub need_points: Vec<(u32, u32)>,
+}
+
+impl Sleep {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            dawn_hour: 6,
+            rise_tenth_hours: 182,
+            fall_tenth_hours: 42,
+            onset_by_hour: vec![
+                (0, 44),
+                (2, 31),
+                (4, 30),
+                (5, 46),
+                (6, 60),
+                (7, 64),
+                (9, 71),
+                (12, 74),
+                (14, 69),
+                (15, 69),
+                (17, 75),
+                (19, 79),
+                (21, 77),
+                (22, 69),
+                (23, 57),
+                (24, 44),
+            ],
+            wake_gap: 50,
+            toil_points: 30,
+            need_points: vec![(0, 0), (50, 0), (100, 20)],
+        }
+    }
+
+    /// The body clock's hour, in thousandths of an hour (0 to 24,000), at
+    /// `tick_of_day` ticks after dawn in a day of `per_day` ticks.
+    #[must_use]
+    pub fn hour_milli(&self, tick_of_day: u64, per_day: u64) -> u64 {
+        (u64::from(self.dawn_hour) * 1000 + tick_of_day * 24_000 / per_day.max(1)) % 24_000
+    }
+
+    /// The upper threshold at `hour` (thousandths), in tenths of a point,
+    /// for a body that toils or not, with a need of `need` points.
+    #[must_use]
+    pub fn onset_tenths(&self, hour: u64, toiling: bool, need: u32) -> u64 {
+        let toil = if toiling {
+            u64::from(self.toil_points) * 10
+        } else {
+            0
+        };
+        curve_at(&self.onset_by_hour, hour) + toil + self.need_tenths(need)
+    }
+
+    /// The lower threshold at `hour`, in tenths of a point (none under 0).
+    #[must_use]
+    pub fn wake_tenths(&self, hour: u64, need: u32) -> u64 {
+        (curve_at(&self.onset_by_hour, hour) + self.need_tenths(need))
+            .saturating_sub(u64::from(self.wake_gap) * 10)
+    }
+
+    fn need_tenths(&self, need: u32) -> u64 {
+        curve_at(&self.need_points, u64::from(need) * 1000)
+    }
+
+    /// The pressure `raw` (of `full` at most) after `ticks` awake or
+    /// asleep, in a day of `per_day` ticks (24 body hours): a step of the
+    /// exponential law, at least a unit while it moves.
+    #[must_use]
+    pub fn pressure(&self, raw: u64, full: u64, asleep: bool, ticks: u64, per_day: u64) -> u64 {
+        let step = |of: u64, tenths: u32| {
+            let span = u128::from(per_day.max(1)) * u128::from(tenths.max(1));
+            let moved = u128::from(of) * u128::from(ticks) * 240 / span;
+            u64::try_from(moved)
+                .unwrap_or(u64::MAX)
+                .max(u64::from(of > 0))
+        };
+        if asleep {
+            raw.saturating_sub(step(raw, self.fall_tenth_hours))
+        } else {
+            let room = full.saturating_sub(raw);
+            raw.saturating_add(step(room, self.rise_tenth_hours))
+                .min(full)
+        }
+    }
+
+    /// Whether the law is sound (D30's checks).
+    ///
+    /// # Errors
+    /// A curve out of order or of range, a time constant at 0.
+    pub fn validate(&self) -> Result<(), ContentError> {
+        let rising = |curve: &[(u32, u32)], last: u32| {
+            !curve.is_empty()
+                && curve.windows(2).all(|p| p[0].0 < p[1].0)
+                && curve.iter().all(|p| p.0 <= last && p.1 <= 100)
+        };
+        if self.dawn_hour >= 24
+            || self.rise_tenth_hours == 0
+            || self.fall_tenth_hours == 0
+            || !rising(&self.onset_by_hour, 24)
+            || !rising(&self.need_points, 100)
+            || self.wake_gap > 100
+        {
+            return Err(ContentError::Needs(
+                "sleep: dawn_hour under 24; time constants above 0; onset_by_hour by rising \
+                 hours 0 to 24 and need_points by rising need 0 to 100, points at most 100; \
+                 wake_gap at most 100",
             ));
         }
         Ok(())
@@ -4540,6 +4692,9 @@ impl Needs {
         self.trips.validate()?;
         if let Some(tiredness) = &self.tiredness {
             tiredness.validate()?;
+        }
+        if let Some(sleep) = &self.sleep {
+            sleep.validate()?;
         }
         self.worth.validate()?;
         self.problems.validate()?;

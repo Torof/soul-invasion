@@ -711,7 +711,10 @@ mod tests {
         // Fatigue rising forty times faster and resting twenty times
         // slower: everyone collapses where it stands and sleeps long, home
         // or away; away is beyond two tiles.
+        // Under the old law of sleep (a day's rates, down at a full
+        // gauge): the law of the body has no collapse at full.
         let mut tired = content().clone();
+        tired.needs.sleep = None;
         tired.needs.fatigue_per_day_awake *= 40;
         tired.needs.rest_per_day_asleep = (tired.needs.rest_per_day_asleep / 20).max(1);
         tired.needs.trials.imitate_tiles = 2;

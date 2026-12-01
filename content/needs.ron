@@ -1498,6 +1498,65 @@
         short_percent: [(0, 100), (25, 98), (50, 93), (75, 83), (100, 60)],
         deep_percent: [(0, 100), (25, 98), (50, 93), (75, 85), (100, 70)],
     ),
+    // The need for sleep as one law of the body, the same by day and by
+    // night (D34, amended 1 December 2026; the project lead: "on ne veut
+    // pas dire 'Tiens, là tu fais une sieste'. Jamais."). The two-process
+    // model of sleep (Borbély 1982; Daan, Beersma & Borbély 1984): the
+    // sleep pressure (the `fatigue` gauge) rises awake towards full and
+    // falls asleep towards empty, each by its time constant; a body falls
+    // asleep when the pressure reaches an upper threshold and wakes when it
+    // falls to a lower one, both set by the body clock, which the light of
+    // the day sets. No hour, no nap, no night is written: if a body sleeps
+    // by day, it comes of this law. Present, `fatigue_per_day_awake` and
+    // `rest_per_day_asleep` are unread, and the mind's choice to sleep at
+    // night is only to lie down. Every value is a D30 placeholder.
+    // dawn_hour: 6 — the body clock reads 6 at dawn: living by the light of
+    //                        the sky alone, the clock follows dawn and dusk
+    //                        and people wake near sunrise (Wright et al.
+    //                        2013, a week camping; Yetish et al. 2015, three
+    //                        foraging peoples). A real anchor;
+    // rise_tenth_hours: 182, fall_tenth_hours: 42 — the pressure closes 63 %
+    //                        of its way to full in 18.2 hours awake and to
+    //                        empty in 4.2 hours asleep (Daan, Beersma &
+    //                        Borbély 1984, fitted on human sleep). Real;
+    // onset_by_hour — the upper threshold by the body clock's hour. Its
+    //                        levels by day are Daan's (a mean of 67 points,
+    //                        12 either way); its shape is the measured
+    //                        sleep propensity of a day (Lavie 1986, the
+    //                        ultrashort sleep-wake cycle; Monk 2005, the
+    //                        afternoon dip, present without a meal): low
+    //                        through the night (the gate opens sharply
+    //                        near 23 h), rising at dawn, a dip near 14-15 h,
+    //                        highest at 19-21 h (the "forbidden zone" before
+    //                        sleep). The depth of the night (30) and of the
+    //                        afternoon dip (5 points) are a forced
+    //                        simplification: the shape is measured, the
+    //                        levels in the pressure's points are not;
+    // wake_gap: 50 — the lower threshold lies 50 points under the upper
+    //                        one (Daan: 67 and 17). Real, Daan's;
+    // toil_points: 30 — walking, gathering or working adds 30 points to the
+    //                        upper threshold: a body at its effort is hard
+    //                        to overcome, one sitting easy (activity and
+    //                        posture lengthen the time to fall asleep). A
+    //                        placeholder: no figure found in points;
+    // need_points: [(0, 0), (50, 0), (100, 20)] — hunger or thirst past
+    //                        half adds up to 20 points to both thresholds:
+    //                        a hungry body falls asleep later and wakes
+    //                        sooner (fasting shortens sleep in animals and
+    //                        men). A placeholder for its size. Cold and
+    //                        company are not counted (not modelled yet).
+    sleep: (
+        dawn_hour: 6,
+        rise_tenth_hours: 182,
+        fall_tenth_hours: 42,
+        onset_by_hour: [
+            (0, 44), (2, 31), (4, 30), (5, 46), (6, 60), (7, 64), (9, 71), (12, 74),
+            (14, 69), (15, 69), (17, 75), (19, 79), (21, 77), (22, 69), (23, 57), (24, 44),
+        ],
+        wake_gap: 50,
+        toil_points: 30,
+        need_points: [(0, 0), (50, 0), (100, 20)],
+    ),
     // What a choice is worth (D61; the project lead, 30 November 2026:
     // "avant d'agir, chacun compare ce qu'il espère y gagner, ce que ça lui
     // coûtera et ce qu'il risque, selon ce qu'il veut à ce moment-là et dans

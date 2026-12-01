@@ -186,7 +186,22 @@ pub(super) fn walk_cost(
     if worth.walk_permille_per_hour == 0 && worth.tired_permille_per_hour == 0 {
         return 0;
     }
-    let sleep_up = u64::from(rules.needs.fatigue_per_day_awake) * minutes / 1_440;
+    // The pressure for sleep rises by its law (D34, amended 1 December
+    // 2026), else by the day's rate.
+    let sleep_up = rules.needs.sleep.as_ref().map_or(
+        u64::from(rules.needs.fatigue_per_day_awake) * minutes / 1_440,
+        |law| {
+            let full = 100 * 1_440;
+            let raw = law.pressure(
+                u64::from(sleep.min(100)) * 1_440,
+                full,
+                false,
+                minutes,
+                1_440,
+            );
+            (raw / 1_440).saturating_sub(u64::from(sleep))
+        },
+    );
     let tired_up = rules
         .needs
         .tiredness

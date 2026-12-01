@@ -1901,15 +1901,15 @@ async fn the_pilot_is_told_how_its_body_fares_and_nobody_else() {
 
 #[tokio::test]
 async fn sleeping_is_seen_by_all_and_waking_by_walking() {
-    // Days of a hundred seconds: tired enough to sleep within seconds,
-    // and more than a minute from collapsing or the first night, however
-    // slowly a loaded machine lets the clients join.
-    let server = Server::start_with(&["--seconds-per-day", "100"]);
+    // Days of forty seconds. Under the law of sleep (D34, amended 1
+    // December 2026), the order to sleep lies the body down, and it falls
+    // asleep when its pressure meets its clock's threshold, late in its
+    // evening: some 28 seconds after dawn.
+    let server = Server::start_with(&["--seconds-per-day", "40"]);
     let (mut pilot, body) = join(&server).await;
     let (mut watcher, _) = join(&server).await;
     let body = body.expect("pilots body 1");
 
-    // A little tired first, or the body would wake at once (it is day).
     wait_for(&mut pilot, |m| match m {
         ServerMessage::BodyCondition { condition, .. } if condition.fatigue >= 5 => Some(()),
         _ => None,

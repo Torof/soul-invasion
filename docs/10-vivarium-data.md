@@ -895,6 +895,12 @@ clock, the only field no seed decides.
 | `fatigue.noon.*` | As `fatigue.morning.*`, at noon | as above |
 | `fatigue.dusk.*` | As `fatigue.morning.*`, at each nightfall | as above |
 | `fatigue.collapses` | Bodies laid down asleep by a full need for sleep, wherever they stood: counted once each, until their need falls below full | count |
+| `fatigue.sleeps.by_day` | Sleeps of the grown ended in the run that began by day, before nightfall (D34, amended 1 December 2026: the law of sleep, the same by day and by night) | count |
+| `fatigue.sleeps.by_day_minutes_mean` | Their mean length, in game minutes; `null` with none | minutes, or null |
+| `fatigue.sleeps.by_day_from_dawn_hour` | Their count by the hour after dawn they began (24 values, 0 the first hour of light) | counts |
+| `fatigue.sleeps.by_night` | Sleeps of the grown ended in the run that began at night | count |
+| `fatigue.sleeps.by_night_minutes_mean` | Their mean length, in game minutes; `null` with none | minutes, or null |
+| `fatigue.sleeps.by_night_from_dawn_hour` | Their count by the hour after dawn they began (24 values) | counts |
 | `fatigue.rests.near_home` | Pauses chosen by the frame (D61: a body sits when rest and effort cost it less so), the body within the fire's reach of its home (`trials.imitate_tiles`) | count |
 | `fatigue.rests.near_home_minutes_mean` | Their mean length meant, in game minutes; `null` with none | minutes, or null |
 | `fatigue.rests.away` | As `fatigue.rests.near_home`, the body farther from its home | count |
