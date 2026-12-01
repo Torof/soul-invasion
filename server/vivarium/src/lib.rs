@@ -58,6 +58,8 @@ pub mod water;
 // --- gain, cost and risk: fatigue (30 November 2026) ---
 pub mod fatigue;
 // --- end of gain, cost and risk ---
+// --- who is at the evening fire (2 December 2026) ---
+pub mod fire;
 // --- end of the search for an absent kin ---
 pub mod journal;
 pub mod json;
@@ -2163,6 +2165,8 @@ pub struct Report {
     /// Fatigue (D61): the gauges at noon and nightfall, the collapses,
     /// the trip choices with what the frame weighed.
     pub fatigue: fatigue::FatigueProbe,
+    /// Who is at the evening fire, by age band (D55, 2 December 2026).
+    pub fire_presence: fire::FirePresence,
     /// The searches for absent kin (D56, amended 27 November 2026).
     pub search: search::SearchProbe,
     /// The objective slot (D60).
@@ -2855,6 +2859,7 @@ pub fn run_watched(
     let mut objectives_probe = objectives::ObjectivesProbe::new(content);
     let mut water_probe = water::WaterProbe::new(content);
     let mut fatigue_probe = fatigue::FatigueProbe::default();
+    let mut fire_probe = fire::FirePresence::default();
     let days_per_age_year = u64::from(calendar.days_per_age_year().max(1));
     let ticks_per_age_year = calendar.ticks_per_day() * days_per_age_year;
     let mut goals: Vec<GoalRow> = Vec::new();
@@ -2950,6 +2955,7 @@ pub fn run_watched(
         illness_probe.tick((&world, content), &events);
         water_probe.tick((&world, &brains, content), &events);
         fatigue_probe.tick((&world, &brains, content), &events);
+        fire_probe.tick(&world, &events);
         // --- end of the hearth's pooling ---
         // --- the food carried home (25 November 2026) ---
         carried.tick((&world, &brains, content), &events, &people);
@@ -3333,6 +3339,7 @@ pub fn run_watched(
         problems_probe.judge((&world, &brains, content), &people, &batch);
         water_probe.news((&world, &brains, content), &batch);
         fatigue_probe.news(&world, content, &batch);
+        fire_probe.news(&world, &brains, content, &batch);
         // --- learning causes (27 November 2026) ---
         learning_probe.news(&brains, &batch);
         learning_probe.tick(&world, &brains);
@@ -4055,6 +4062,7 @@ pub fn run_watched(
         objectives: objectives_probe,
         water: water_probe,
         fatigue: fatigue_probe,
+        fire_presence: fire_probe,
         goals,
         fire: tally.fire,
         seasons: tally.seasons,

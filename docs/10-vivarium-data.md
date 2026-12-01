@@ -954,6 +954,14 @@ clock, the only field no seed decides.
 | `fatigue.periods[].tried.*.kept` | The trials judged in the period, by way: those kept | count |
 | `fatigue.periods[].tried.*.back` | Those given back | count |
 | `fatigue.periods[].copied.*` | The copies in the period, by way | count |
+| `fire_presence` | Who is at the evening fire (D55), its own block, last (2 December 2026, the study of the tradition: before it the circles were read only through their proxies). Counted at each dawn from the brain's own circles (`News::Company`, its `at_fire`), for each living body past infancy | |
+| `fire_presence.nights` | The dawns that told a night | count |
+| `fire_presence.by_age.*` | By age band at that dawn: `under_8` (past infancy), `8_12`, `12_16`, `grown` | |
+| `fire_presence.by_age.*.dawns` | Its dawns | dawns |
+| `fire_presence.by_age.*.present` | Of them, in its camp's circle that night | dawns |
+| `fire_presence.by_age.*.at_camp` | Of them, lying at its camp at dawn: within the fire's reach (`trials.imitate_tiles`) of its home on either axis | dawns |
+| `fire_presence.by_age.*.missed` | At its camp at dawn but out of the circle | dawns |
+| `fire_presence.by_age.*.missed_asleep_at_dusk` | Of those, already asleep when the night fell (read by the vivarium at the tick of nightfall) | dawns |
 
 ## Beside the data: the lab's series file
 

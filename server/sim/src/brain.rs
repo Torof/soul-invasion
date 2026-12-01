@@ -2086,7 +2086,9 @@ pub enum News {
         at: u64,
     },
     /// `body`'s night (D53, amended 24 November 2026): `others` at its
-    /// fire the night of `day`, 0 at no fire; its sociability.
+    /// fire the night of `day`, 0 at no fire; its sociability; whether it
+    /// was in its camp's circle (D55, 2 December 2026: a measure of who
+    /// is at the fire).
     Company {
         /// Who.
         body: BodyId,
@@ -2096,6 +2098,8 @@ pub enum News {
         others: u32,
         /// Its sociability, 0 to 100.
         sociable: u8,
+        /// In its camp's circle that night (D55), alone in it or not.
+        at_fire: bool,
     },
     /// `body` marked `place` seen, not reached (D53, amended 24 November
     /// 2026): its own walk there was barred, or `heard` at the fire.
@@ -6583,6 +6587,7 @@ impl Brains {
                 day,
                 others,
                 sociable: mind.sociable,
+                at_fire: circle_of.contains_key(&id),
             });
         }
     }
@@ -20542,6 +20547,12 @@ mod tests {
             })
             .collect();
         assert_eq!(others, vec![1, 1], "each had the other");
+        assert!(
+            news.iter()
+                .filter(|n| matches!(n, News::Company { .. }))
+                .all(|n| matches!(n, News::Company { at_fire: true, .. })),
+            "each told in its circle (a measure, 2 December 2026)"
+        );
     }
 
     /// The sociability is innate (D53, amended 24 November 2026): drawn
