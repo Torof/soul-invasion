@@ -16,11 +16,12 @@ pub(crate) fn on() -> bool {
 /// The real time spent in each part of a step, ns (`RIGID_CLOCK`
 /// prints it every five million years): it reads the clock and changes
 /// nothing.
-pub(crate) const CLOCK_PARTS: [&str; 20] = [
+pub(crate) const CLOCK_PARTS: [&str; 21] = [
     "solve", "before", "move", "feed", "ribbon", "thin", "mend", "after", "place", "shown", "cool",
     "rift", "fossil", "other", "relabel", "moved", "flow", "relabel2", "backarc", "probe",
+    "arc-open",
 ];
-pub(crate) static CLOCK: Mutex<[u64; 20]> = Mutex::new([0; 20]);
+pub(crate) static CLOCK: Mutex<[u64; 21]> = Mutex::new([0; 21]);
 
 /// Adds the time since `*t` to part `i`, and restarts `*t`.
 pub(crate) fn clock(i: usize, t: &mut std::time::Instant) {
@@ -52,7 +53,7 @@ pub(crate) fn clock_report(my: i64) {
         total as f64 / 1e9,
         parts.join(" ")
     );
-    *c = [0; 20];
+    *c = [0; 21];
 }
 
 /// When the probe was first asked: real seconds are counted from there.
@@ -98,6 +99,8 @@ pub(crate) struct Tally {
     /// holds (negative: pushed), and cuts that crossed another line.
     pub(crate) arc_strain: Vec<i32>,
     pub(crate) arc_blocked: u32,
+    /// Back-arcs: the length of trench behind which each cut opened, km.
+    pub(crate) arc_runs: Vec<i64>,
     /// The lines laid anew this tick (their names).
     pub(crate) reshaped: Vec<u32>,
     /// Ridges and fronts that turned into each other.
@@ -1008,6 +1011,7 @@ fn earth(w: &Rigid, plates: usize, pieces: usize, tally: &Tally) {
         }
     }
     let (mut other_line, mut moving_self, mut moving_other, mut waiting) = (0, 0, 0, 0);
+    let mut other_joined = 0;
     let mut moves: Vec<i64> = Vec::new();
     let mut other_kinds = [0_u32; 4];
     for &(a, b) in &pairs {
@@ -1020,6 +1024,18 @@ fn earth(w: &Rigid, plates: usize, pieces: usize, tally: &Tally) {
         if let Some(o) = between.iter().find(|l| l.kind != LineKind::Front) {
             other_line += 1;
             other_kinds[o.kind as usize] += 1;
+            // The other line runs on from the suture itself, through a
+            // node (one margin, partly sutured, partly still active).
+            let ends = |l: &Line| [l.a, l.b];
+            if between.iter().any(|o| {
+                matches!(o.kind, LineKind::Trench | LineKind::Collision)
+                    && between
+                        .iter()
+                        .filter(|l| l.sutured)
+                        .any(|l| ends(l).iter().any(|e| ends(o).contains(e)))
+            }) {
+                other_joined += 1;
+            }
             continue;
         }
         let fast = |l: &Line| {
@@ -1071,14 +1087,37 @@ fn earth(w: &Rigid, plates: usize, pieces: usize, tally: &Tally) {
     let (mut len, mut vt, mut vt_abs, mut vsp, mut vs_pos, mut vsp_pos) =
         (0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64);
     let mut back = [0_i64; 3];
+    // The trenches' speed by their distance to the nearer edge of their
+    // slab (Schellart et al. 2007, 2008): under 1,200 km, 1,200 to 2,000,
+    // past 2,000; length, Σ |Vt| × length, the fastest retreat.
+    let reach = forces::slab_reach(&w.net);
+    let mut by_edge = [[0_i64; 3]; 3];
     for (k, l) in w.net.lines.iter().enumerate() {
         if l.kind != LineKind::Trench {
             continue;
         }
+        let total = l.km();
+        let mut along = 0_i64;
         for i in 0..l.v.len() - 1 {
             let (a, b) = (l.v[i].p, l.v[i + 1].p);
             let x = mid(a, b);
             let d = arc_km(a, b);
+            {
+                let s_mid = along + d / 2;
+                along += d;
+                let edge = (reach[k].0 + s_mid).min(reach[k].1 + total - s_mid);
+                let bin = if edge < 1_200 {
+                    0
+                } else if edge < 2_000 {
+                    1
+                } else {
+                    2
+                };
+                let t = i64::midpoint(across[k][i], across[k][i + 1]);
+                by_edge[bin][0] += d;
+                by_edge[bin][1] += t.abs() * d;
+                by_edge[bin][2] = by_edge[bin][2].max(t);
+            }
             let n = left_normal(a, b);
             let n = if l.sinks_left { n } else { scale(n, -ONE) };
             let t = i64::midpoint(across[k][i], across[k][i + 1]);
@@ -1132,7 +1171,7 @@ fn earth(w: &Rigid, plates: usize, pieces: usize, tally: &Tally) {
         deep += i64::from(col.rock.thick >= 600);
     }
     eprintln!(
-        "EARTH my {my} excess {} ridge-km {} trench-km {} front-km {} collision-km {} lines {} plates {plates} pieces {pieces} speed {} top {} trench-vt {} trench-abs {} vsp {} share {} share-drag {} backarc-ext {} neutral {} short {} floor-age {} old180 {} land-km3 {} arcs-km3 {} land-cols {} cols60 {} col-km {} collisions {} broken {} welds {} suture-km {} sutures-subducted {} sutures-rifted {} empty {} micro {micro} ba-ridge-km {ba_ridge} ba-front-km {ba_front} ba-part-p50 {part_p50} ba-opened {} ba-shortened {} ba-welds {} ba-flips {} ba-blocked {} arc-strain-p10 {} p50 {} p90 {} max {} suture-pairs {} why-other-line {other_line} other-kinds {} why-moving-self {moving_self} why-moving-other {moving_other} why-waiting {waiting} moving-p50 {moves_p50} slabs {} slab-width-p50 {slab_p50} slab-width-max {}",
+        "EARTH my {my} excess {} ridge-km {} trench-km {} front-km {} collision-km {} lines {} plates {plates} pieces {pieces} speed {} top {} trench-vt {} trench-abs {} vsp {} share {} share-drag {} backarc-ext {} neutral {} short {} floor-age {} old180 {} land-km3 {} arcs-km3 {} land-cols {} cols60 {} col-km {} collisions {} broken {} welds {} suture-km {} sutures-subducted {} sutures-rifted {} empty {} micro {micro} ba-ridge-km {ba_ridge} ba-front-km {ba_front} ba-part-p50 {part_p50} ba-opened {} ba-shortened {} ba-welds {} ba-flips {} ba-blocked {} arc-strain-p10 {} p50 {} p90 {} max {} suture-pairs {} why-other-line {other_line} other-joined {other_joined} other-kinds {} why-moving-self {moving_self} why-moving-other {moving_other} why-waiting {waiting} moving-p50 {moves_p50} slabs {} slab-width-p50 {slab_p50} slab-width-max {} vt-near-abs {} vt-near-max {} vt-mid-abs {} vt-mid-max {} vt-far-abs {} vt-far-max {} near-km {} far-km {} ba-runs {}",
         w.excess_k(),
         km[LineKind::Ridge as usize],
         km[LineKind::Trench as usize],
@@ -1185,6 +1224,24 @@ fn earth(w: &Rigid, plates: usize, pieces: usize, tally: &Tally) {
             .join("/"),
         slab_w.len(),
         slab_w.last().copied().unwrap_or(0),
+        by_edge[0][1] / by_edge[0][0].max(1) / 1000,
+        by_edge[0][2] / 1000,
+        by_edge[1][1] / by_edge[1][0].max(1) / 1000,
+        by_edge[1][2] / 1000,
+        by_edge[2][1] / by_edge[2][0].max(1) / 1000,
+        by_edge[2][2] / 1000,
+        by_edge[0][0],
+        by_edge[2][0],
+        if tally.arc_runs.is_empty() {
+            "-".to_string()
+        } else {
+            tally
+                .arc_runs
+                .iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join("/")
+        },
     );
 }
 

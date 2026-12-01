@@ -185,15 +185,35 @@ pub(crate) fn collision_holds(w: &Rigid, l: &Line, x: V3, n: V3) -> i64 {
 }
 
 /// The mantle that must flow around a slab's edges to let its hinge go
-/// back or forth resists it (Schellart et al. 2010, 2011: the toroidal
-/// flow's cell is about as wide as the slab, its resistance grows as
-/// W², the slab's weight as W, so a trench's speed goes as 1/W). Per km
-/// of trench, the brake is the slab's own Stokes drag sinking edgewise
-/// (`k_slab`) times this, ‰, times W over the upper mantle's depth: a
-/// thin plate goes broadside through a viscous fluid with about 1.5
-/// times its edgewise drag (a disc: 16 ηaU against 32/3 ηaU, Happel and
-/// Brenner 1965), a slab as wide as it hangs deep.
-const TOROIDAL: i64 = 1_500;
+/// back or forth resists it. A point of the hinge `d` km from the nearer
+/// edge of a slab `W` km wide pushes its mantle sideways to that edge:
+/// the toroidal cell's resistance there goes as d (W − d) / W, nothing at
+/// the edges, most in the middle, W / 6 on the mean, so a whole slab's
+/// brake goes as W², its weight as W, and its hinge's speed as 1 / W
+/// (Schellart et al. 2010, Science 329:316: Vsp ∝ W^(2/3), Vt ∝ 1/W);
+/// the trench retreats fast only near its slab's edges and the middle of
+/// a wide slab stands nearly still (Schellart et al. 2007, Nature
+/// 446:308: narrow slabs of 1,500 km or less retreat fast, slabs of
+/// 4,000 km or more nearly stationary in the middle; retreat of 60 to
+/// 160 mm a year seen only within 1,200 km of an edge, under 20 mm a
+/// year past 2,000 km; Stegman et al. 2006, G³ 7 Q03012). Per km of
+/// trench, the brake is the slab's own Stokes drag sinking edgewise
+/// (`k_slab`) times d (W − d) / W over this length, km: a hinge left to
+/// its own slab alone then goes back at the slab's free sinking speed
+/// times this length over d (W − d) / W, 50 mm a year × 1,000 km / d near
+/// an edge, which passes through the fastest retreat measured on the
+/// Earth (Tonga, 165 mm a year 300 km from its slab's northern edge) and
+/// under 25 mm a year past 2,000 km (Schellart et al. 2008, Earth-Sci.
+/// Rev. 88:118, the Indo-Atlantic hotspot frame). Fitted by us on those
+/// two readings.
+const TOROIDAL_KM: i64 = 1_000;
+
+/// How far a point lies into its slab: `l` and `r` km of slab on either
+/// side of it, d (W − d) / W, km.
+pub(crate) fn into_slab_km(l: i64, r: i64) -> i64 {
+    let (l, r) = (l.max(0), r.max(0));
+    if l + r == 0 { 0 } else { l * r / (l + r) }
+}
 
 /// The depth at which the rising mantle starts to melt, m, over a
 /// mantle `x_k` hotter than today's: its potential temperature over a
@@ -203,15 +223,16 @@ pub(crate) fn melt_m(x_k: i64) -> i64 {
     (MANTLE_K + x_k - 1_100).max(0) * 1000 * 2 / 7
 }
 
-/// A trench segment's slab brakes, `km` long, at point `v`, its slab
-/// `width_km` wide: the viscous link between its two plates (the slab's
-/// Stokes drag and the plate's bending) and the mantle's brake on the
-/// riding plate's motion across it (the flow around the slab's edges).
+/// A trench segment's slab brakes, `km` long, at point `v`, `into_km`
+/// into its slab ([`into_slab_km`]): the viscous link between its two
+/// plates (the slab's Stokes drag and the plate's bending) and the
+/// mantle's brake on the riding plate's motion across it (the flow
+/// around the slab's edges).
 pub(crate) fn slab_brakes(
     s: &Settings,
     v: &Vx,
     km: i64,
-    width_km: i64,
+    into_km: i64,
     viscosity: i64,
     melt_m: i64,
 ) -> (i128, i128) {
@@ -232,8 +253,7 @@ pub(crate) fn slab_brakes(
     // The hinge goes back or forth with the rider: the mantle around the
     // slab's edges brakes the rider's motion across the trench (decision 1
     // of 2 December 2026, the brake of step 4 brought forward).
-    let k_tor =
-        k_slab * i128::from(TOROIDAL) / 1000 * i128::from(width_km) / i128::from(SLAB_FULL_KM);
+    let k_tor = k_slab * i128::from(into_km) / i128::from(TOROIDAL_KM);
     // The plate bends into its trench against its own stiffness (Conrad
     // and Hager 1999: dissipation as η_l u² (h/R)³, some 40 % of an old
     // slab's pull at 50 mm a year), u the speed it goes through the hinge,
@@ -300,6 +320,58 @@ pub(crate) fn slab_widths(net: &Net) -> Vec<i64> {
                 km[find(&mut up, k)]
             } else {
                 0
+            }
+        })
+        .collect()
+}
+
+/// Each line's slab beyond its two ends, km: the trench and collision
+/// under which the same plate sinks, continuing through the node at its
+/// first point (`.0`) and through the node at its last (`.1`), the line
+/// itself not counted. A point `s` km along a line `L` km long has
+/// `.0 + s` km of its slab on one side and `.1 + L − s` on the other
+/// ([`into_slab_km`]). (0, 0) for the other lines. Where a slab forks,
+/// both branches count; a ring counts twice.
+pub(crate) fn slab_reach(net: &Net) -> Vec<(i64, i64)> {
+    let n = net.lines.len();
+    let sinks = |l: &Line| matches!(l.kind, LineKind::Trench | LineKind::Collision);
+    let km: Vec<i64> = net.lines.iter().map(Line::km).collect();
+    let mut at: std::collections::BTreeMap<(u32, u8), Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (k, l) in net.lines.iter().enumerate() {
+        if sinks(l) {
+            for node in [l.a, l.b] {
+                at.entry((node, l.sinking())).or_default().push(k);
+            }
+        }
+    }
+    let mut seen = vec![false; n];
+    let mut beyond = |k: usize, node: u32| -> i64 {
+        let p = net.lines[k].sinking();
+        seen.fill(false);
+        seen[k] = true;
+        let mut todo = vec![node];
+        let mut sum = 0;
+        while let Some(x) = todo.pop() {
+            for &j in at.get(&(x, p)).map_or(&[][..], Vec::as_slice) {
+                if seen[j] {
+                    continue;
+                }
+                seen[j] = true;
+                sum += km[j];
+                let l = &net.lines[j];
+                todo.push(if l.a == x { l.b } else { l.a });
+            }
+        }
+        sum
+    };
+    (0..n)
+        .map(|k| {
+            let l = &net.lines[k];
+            if sinks(l) {
+                (beyond(k, l.a), beyond(k, l.b))
+            } else {
+                (0, 0)
             }
         })
         .collect()
@@ -505,10 +577,10 @@ pub(crate) fn solve(w: &mut Rigid) {
             (drag, tq, parts, by_kind)
         })
     };
-    let widths = slab_widths(&w.net);
+    let reach = slab_reach(&w.net);
     let lines = {
         let w = &*w;
-        let widths = &widths;
+        let reach = &reach;
         par::runs_least(w.net.lines.len(), 8, |r| {
             let (_, mut tq, mut parts, mut by_kind) = zero();
             let mut couples: Vec<Couple> = Vec::new();
@@ -516,10 +588,14 @@ pub(crate) fn solve(w: &mut Rigid) {
             let mut slabs: Vec<(u8, V3, i128)> = Vec::new();
             for k in r {
                 let l = &w.net.lines[k];
+                let total = l.km();
+                let mut along = 0_i64;
                 for i in 0..l.v.len() - 1 {
                     let (a, b) = (l.v[i].p, l.v[i + 1].p);
                     let x = mid(a, b);
                     let km = arc_km(a, b);
+                    let s_mid = along + km / 2;
+                    along += km;
                     let n = left_normal(a, b);
                     let mut add_force = |p: u8, f: V3, kind: usize| {
                         let t = torque(x, f).map(|v| v * i128::from(km));
@@ -603,8 +679,8 @@ pub(crate) fn solve(w: &mut Rigid) {
                             add_force(l.riding(), scale(into_rider, -pull), 0);
                             // The slab's brakes: between its plates, and the
                             // mantle's on the rider ([`slab_brakes`]).
-                            let (k_link, k_tor) =
-                                slab_brakes(s, v, km, widths[k], viscosity, melt_m);
+                            let into = into_slab_km(reach[k].0 + s_mid, reach[k].1 + total - s_mid);
+                            let (k_link, k_tor) = slab_brakes(s, v, km, into, viscosity, melt_m);
                             let m = cross(x, n);
                             links.push(Link {
                                 a: l.riding(),
@@ -1165,6 +1241,38 @@ mod tests {
         assert_eq!(w[3], 0);
         // About 2,200 km for each 20°.
         assert!((2_150..2_300).contains(&one), "{one}");
+        // Each line's slab beyond its ends: the first two go on into each
+        // other through their node; the third is a slab of its own.
+        let r = slab_reach(&net);
+        assert_eq!(r[0], (0, one));
+        assert_eq!(r[1], (one, 0));
+        assert_eq!(r[2], (0, 0));
+        assert_eq!(r[3], (0, 0));
+    }
+
+    #[test]
+    fn the_mantle_brakes_a_hinge_most_in_the_middle_of_a_wide_slab() {
+        // Nothing at a slab's edge; near an edge, about the distance to
+        // it; in the middle, a quarter of the width.
+        assert_eq!(into_slab_km(0, 3_000), 0);
+        assert_eq!(into_slab_km(300, 3_250), 274);
+        assert_eq!(into_slab_km(3_700, 3_700), 1_850);
+        // The brake goes as that: a hinge left to its slab alone goes
+        // back at 50 mm a year × 1,000 km over it, the slab's own Stokes
+        // drag (the link, less the bending) over this brake.
+        let s = Settings::default();
+        let mut v = Vx::at(from_lat_lon(0, 0));
+        v.slab_km = SLAB_FULL_KM as i32;
+        v.slab_age = s.slab_age_my as i32;
+        let (_, near) = slab_brakes(&s, &v, 100, 500, 1000, 0);
+        let (_, mid) = slab_brakes(&s, &v, 100, 2_000, 1000, 0);
+        let (_, edge) = slab_brakes(&s, &v, 100, 0, 1000, 0);
+        assert_eq!(edge, 0);
+        assert!((mid - 4 * near).abs() <= 4, "{mid} {near}");
+        let (link_a, tor_a) = slab_brakes(&s, &v, 100, 1_000, 1000, 0);
+        let (link_b, _) = slab_brakes(&s, &v, 100, 0, 1000, 0);
+        assert_eq!(link_a, link_b, "the link does not see the edges");
+        assert!(tor_a > 0 && tor_a < link_a, "{tor_a} {link_a}");
     }
 
     #[test]

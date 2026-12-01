@@ -597,7 +597,7 @@ impl Rigid<'_> {
         rift::rifts(self);
         probe::clock(11, &mut ck);
         backarc::backarcs(self);
-        probe::clock(18, &mut ck);
+        ck = std::time::Instant::now();
         let v1 = probe::land_km3(self);
         let q1 = probe::rough(&self.net);
         probe::with(|t| {
