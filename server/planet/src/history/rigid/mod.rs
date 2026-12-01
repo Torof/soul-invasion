@@ -344,6 +344,7 @@ impl Rigid<'_> {
                 std::env::var_os("RIGID_PIECES").map(|_| self.plate.clone());
             let birth: Option<(Vec<u8>, Vec<bool>)> = std::env::var_os("RIGID_HOLEBIRTH")
                 .map(|_| (self.plate.clone(), self.empty.clone()));
+            let mends0 = self.log.mends;
             let labels = probe::on().then(|| self.plate.clone());
             let t0 = std::time::Instant::now();
             probe::clock(13, &mut ck);
@@ -364,7 +365,27 @@ impl Rigid<'_> {
                 let new: Vec<usize> = (0..CELLS).filter(|&c| self.empty[c] && !empty[c]).collect();
                 let moved = new.iter().filter(|&&c| self.plate[c] != plate[c]).count();
                 if !new.is_empty() {
-                    eprintln!("born {} relabelled {moved}", new.len());
+                    let mut pairs: Vec<(u8, u8, bool)> = new
+                        .iter()
+                        .map(|&c| {
+                            let was = plate[c];
+                            let alive = was != NONE && self.plates[was as usize].alive;
+                            (was, self.plate[c], alive)
+                        })
+                        .collect();
+                    pairs.sort_unstable();
+                    let mut runs: Vec<((u8, u8, bool), usize)> = Vec::new();
+                    for q in pairs {
+                        match runs.last_mut() {
+                            Some((r, n)) if *r == q => *n += 1,
+                            _ => runs.push((q, 1)),
+                        }
+                    }
+                    eprintln!(
+                        "born {} relabelled {moved} (was, now, was-alive) {runs:?} mends this tick {}",
+                        new.len(),
+                        self.log.mends - mends0
+                    );
                     self.probe_holes(&new, "born");
                 }
             }
