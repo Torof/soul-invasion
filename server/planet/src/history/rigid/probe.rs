@@ -174,31 +174,6 @@ pub(crate) fn turns(p: &[V3]) -> Vec<f64> {
         .collect()
 }
 
-/// A trench's turning (degrees summed) and its points turning more than
-/// 30°, more than a tick's reach from its ends.
-pub(crate) fn rough_away(p: &[V3]) -> (f64, u32) {
-    let m = p.len();
-    if m < 3 {
-        return (0.0, 0);
-    }
-    let mut from_a = vec![0_i64; m];
-    for i in 1..m {
-        from_a[i] = from_a[i - 1] + arc_km(p[i - 1], p[i]);
-    }
-    let total = from_a[m - 1];
-    let t = turns(p);
-    let mut out = (0.0, 0);
-    for (k, a) in t.iter().enumerate() {
-        let i = k + 1;
-        if from_a[i].min(total - from_a[i]) < TICK_KM {
-            continue;
-        }
-        out.0 += a;
-        out.1 += u32::from(*a > 30.0);
-    }
-    out
-}
-
 /// All trenches' turning, degrees summed, and their points turning more
 /// than 30°.
 pub(crate) fn rough(net: &Net) -> (f64, u32) {
@@ -911,6 +886,29 @@ fn land(w: &Rigid, t: &Tally) {
         "LAND my {my} grid cells continental {cells}; columns by crust (<5,<10,<15,<20,<25,more km) {thick:?} continental {cont}; arcs asked {} km3 laid {} km3",
         t.arc_asked, t.arc_given
     );
+    // How wide the continents are: each continental cell's distance, in
+    // cells, to the nearest cell that is not (1: on the coast).
+    let mut depth = vec![u32::MAX; CELLS];
+    let mut todo: std::collections::VecDeque<usize> = (0..CELLS)
+        .filter(|&c| w.class[c] == OCEAN || w.plate[c] == NONE)
+        .collect();
+    for &c in &todo {
+        depth[c] = 0;
+    }
+    while let Some(c) = todo.pop_front() {
+        for &(n, _) in &w.sphere.links[c] {
+            let n = n as usize;
+            if depth[n] == u32::MAX {
+                depth[n] = depth[c] + 1;
+                todo.push_back(n);
+            }
+        }
+    }
+    let mut width = [0_u32; 5];
+    for c in (0..CELLS).filter(|&c| w.class[c] != OCEAN && w.plate[c] != NONE) {
+        width[(depth[c] as usize).clamp(1, 5) - 1] += 1;
+    }
+    eprintln!("WIDTH my {my} continental cells by cells to the coast (1,2,3,4,5+) {width:?}");
 }
 
 /// The continental crust all the plates carry, km³.

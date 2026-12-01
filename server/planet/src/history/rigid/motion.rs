@@ -16,19 +16,37 @@ pub(crate) const ROLLBACK_UM: i64 = 15_000;
 /// that time.
 pub(crate) const SLAB_DRAIN_UM: i64 = 50_000;
 
-/// How fast a hinge rolls back, µm a year across the trench toward the
-/// plate that sinks: the slab sinks of its own weight, and what the plate
-/// behind it does not feed by moving toward the trench, the hinge gives by
-/// retreating (a plate that runs into its trench feeds its slab and holds
-/// the hinge).
-pub(crate) fn hinge_back(w: &Rigid, l: &Line, i: usize, x: V3, n: V3) -> i64 {
-    let vs = velocity(w.plates[l.sinking() as usize].omega, x);
-    let feed = (-dot(vs, n)).max(0);
-    (rollback(w, &l.v[i]) - feed).max(0)
+/// How fast a trench's hinge rolls back, µm a year across the line
+/// toward the plate that sinks, beyond the riding plate's own motion.
+///
+/// A slab is one continuous sheet: its hinge cannot make a corner without
+/// tearing or folding it, so the whole trench rolls back as one, at the
+/// mean of its slab's rollback along it, weighted by length. Measured
+/// (1 December 2026): moved point by point, each at its own speed, the
+/// trenches folded (11 times more turning than the line moved as one).
+pub(crate) fn line_rollback(w: &Rigid, l: &Line) -> i64 {
+    if l.kind != LineKind::Trench || l.v.len() < 2 {
+        return 0;
+    }
+    let (mut sum, mut km) = (0_i128, 0_i64);
+    let mut here = rollback(w, &l.v[0]);
+    for i in 0..l.v.len() - 1 {
+        let next = rollback(w, &l.v[i + 1]);
+        let d = arc_km(l.v[i].p, l.v[i + 1].p).max(1);
+        sum += i128::from(i64::midpoint(here, next)) * i128::from(d);
+        km += d;
+        here = next;
+    }
+    (sum / i128::from(km.max(1))) as i64
 }
 
-/// How fast a slab sinks back from its hinge, µm a year, from what hangs
-/// from it and the mantle it sinks through.
+/// How fast a slab rolls its hinge back, µm a year, from what hangs from
+/// it and the mantle it sinks through: its net weight (growing with the
+/// floor's age and the slab's length) over the mantle's viscosity
+/// (Stokes). A whole slab of old floor under today's mantle rolls back at
+/// [`ROLLBACK_UM`]; most of the Earth's trenches move within about
+/// ±20 mm a year of their upper plate (Schellart et al. 2008; Lallemand
+/// et al. 2008).
 pub(crate) fn rollback(w: &Rigid, v: &Vx) -> i64 {
     // A body sinks through a viscous mantle as its weight over the
     // viscosity (Stokes).
@@ -38,7 +56,14 @@ pub(crate) fn rollback(w: &Rigid, v: &Vx) -> i64 {
         i64::from(v.slab_km),
         w.excess_k(),
     );
-    ROLLBACK_UM * net / 1000 * 1000 / w.viscosity().max(1)
+    // A probe (`RIGID_ROLLBACK_TODAY`): the rollback under today's
+    // mantle whatever its heat, to tell its speed from its law.
+    let viscosity = if std::env::var_os("RIGID_ROLLBACK_TODAY").is_some() {
+        1000
+    } else {
+        w.viscosity()
+    };
+    ROLLBACK_UM * net / 1000 * 1000 / viscosity.max(1)
 }
 
 fn mean_omega(a: V3, b: V3) -> V3 {
@@ -119,40 +144,27 @@ fn arc(w: &mut Rigid, p: u8, x: V3, km3: i64) {
 }
 
 /// The velocity a line asks of its point `i` at `x`, µm a year, and (for
-/// a trench) the hinge's speed across the line toward the plate that
-/// sinks.
-pub(crate) fn rule(w: &Rigid, l: &Line, i: usize, x: V3) -> (V3, i64) {
-    rule_across(w, l, i, x, None)
-}
-
-/// [`rule`], a trench's speed across the line beyond its riding plate's
-/// taken as `across` if given (the probe's line moved as one).
-pub(crate) fn rule_across(w: &Rigid, l: &Line, i: usize, x: V3, across: Option<i64>) -> (V3, i64) {
+/// a trench) its speed across the line toward the plate that sinks; `back`
+/// is the line's rollback ([`line_rollback`]).
+///
+/// A trench goes with the plate that rides, and its hinge rolls back
+/// across the line: each straight piece of the line (a segment between
+/// two points) moves across itself at `back`, and each point between two
+/// pieces where both pieces go (a mitre: (n₁ + n₂) / (1 + n₁·n₂)), so the
+/// line moves piece by piece, never point by point.
+pub(crate) fn rule(w: &Rigid, l: &Line, i: usize, x: V3, back: i64) -> (V3, i64) {
     let om = |p: u8| w.plates[p as usize].omega;
     match l.kind {
         LineKind::Ridge | LineKind::Front => (velocity(mean_omega(om(l.left), om(l.right)), x), 0),
         LineKind::Collision => (velocity(om(l.riding()), x), 0),
         LineKind::Trench => {
-            let n = l.normal_at(i);
-            let n = if l.sinks_left { n } else { scale(n, -ONE) };
-            let vo = velocity(om(l.riding()), x);
-            let vn = dot(vo, n);
-            let back = hinge_back(w, l, i, x, n);
-            // The plate that rides pushes on the hinge: half of what it
-            // overruns moves the hinge, half shortens its edge.
-            let u = if vn > back {
-                back + (vn - back) / 2
-            } else {
-                back
-            };
-            let u = across.map_or(u, |a| vn + a);
-            // Carried by the plate that rides, and moved across the line
-            // by the rest: at a bend, as far across both its pieces (a
-            // mitre), so that the line never folds over itself.
             let side = |a: V3, b: V3| {
                 let m = left_normal(a, b);
                 if l.sinks_left { m } else { scale(m, -ONE) }
             };
+            let n = l.normal_at(i);
+            let n = if l.sinks_left { n } else { scale(n, -ONE) };
+            let vo = velocity(om(l.riding()), x);
             let n1 = if i > 0 {
                 side(l.v[i - 1].p, l.v[i].p)
             } else {
@@ -163,9 +175,12 @@ pub(crate) fn rule_across(w: &Rigid, l: &Line, i: usize, x: V3, across: Option<i
             } else {
                 n
             };
+            // 1 + n₁·n₂, ONE for a right angle: held at a quarter (a
+            // point turning more than 139° moves as if it turned that
+            // much).
             let c = (ONE + dot(n1, n2)).max(ONE / 4);
-            let mitre = scale(add(n1, n2), ONE * 1000 / c);
-            (add(vo, scale(mitre, (u - vn) / 1000)), u)
+            let mitre = scale(add(n1, n2), ONE * ONE / c);
+            (add(vo, scale(mitre, back)), dot(vo, n) + back)
         }
     }
 }
@@ -173,7 +188,7 @@ pub(crate) fn rule_across(w: &Rigid, l: &Line, i: usize, x: V3, across: Option<i
 /// A node's velocity: across each line that meets there, the line's; the
 /// best fit of all (`McKenzie` and Morgan 1969), held a little toward their
 /// mean where they say little.
-fn node_velocity(w: &Rigid, at: &[(usize, bool)], x: V3) -> V3 {
+fn node_velocity(w: &Rigid, at: &[(usize, bool)], x: V3, backs: &[i64]) -> V3 {
     let e1 = east_at(x);
     let e2 = north_at(x, e1);
     let (mut a11, mut a12, mut a22, mut b1, mut b2) = (0_i128, 0_i128, 0_i128, 0_i128, 0_i128);
@@ -181,7 +196,7 @@ fn node_velocity(w: &Rigid, at: &[(usize, bool)], x: V3) -> V3 {
     for &(k, first) in at {
         let l = &w.net.lines[k];
         let i = if first { 0 } else { l.v.len() - 1 };
-        let (v, _) = rule(w, l, i, x);
+        let (v, _) = rule(w, l, i, x, backs[k]);
         mean = add(mean, v);
         let n = l.normal_at(i);
         let (c1, c2) = (i128::from(dot(n, e1)), i128::from(dot(n, e2)));
@@ -327,6 +342,8 @@ pub(crate) fn advance(w: &mut Rigid) {
     let mut ck = std::time::Instant::now();
     let b0 = super::probe::sharp(&w.net);
     let q0 = super::probe::rough(&w.net);
+    // Each trench's rollback, the line as one.
+    let backs: Vec<i64> = w.net.lines.iter().map(|l| line_rollback(w, l)).collect();
     // Nodes.
     let star = w.net.star();
     let node_v: Vec<V3> = (0..w.net.nodes.len())
@@ -334,7 +351,7 @@ pub(crate) fn advance(w: &mut Rigid) {
             if star[n].is_empty() {
                 [0; 3]
             } else {
-                node_velocity(w, &star[n], w.net.nodes[n].p)
+                node_velocity(w, &star[n], w.net.nodes[n].p, &backs)
             }
         })
         .collect();
@@ -361,7 +378,7 @@ pub(crate) fn advance(w: &mut Rigid) {
     let mut olds: Vec<Vec<V3>> = Vec::with_capacity(w.net.lines.len());
     let mut news: Vec<Vec<V3>> = Vec::with_capacity(w.net.lines.len());
     let mut hinge: Vec<Vec<i64>> = Vec::with_capacity(w.net.lines.len());
-    for l in &w.net.lines {
+    for (k, l) in w.net.lines.iter().enumerate() {
         let old: Vec<V3> = l.v.iter().map(|x| x.p).collect();
         let mut new = Vec::with_capacity(old.len());
         let mut us = Vec::with_capacity(old.len());
@@ -380,7 +397,7 @@ pub(crate) fn advance(w: &mut Rigid) {
             from_a[i] = from_a[i - 1] + arc_km(old[i - 1], old[i]);
         }
         for (i, &x) in old.iter().enumerate() {
-            let (v, u) = rule(w, l, i, x);
+            let (v, u) = rule(w, l, i, x, backs[k]);
             us.push(u);
             new.push(if i == 0 {
                 moved(x, node_v[l.a as usize], step_my)
@@ -391,36 +408,6 @@ pub(crate) fn advance(w: &mut Rigid) {
             });
         }
         straight_ends(&mut new, &from_a);
-        if super::probe::on() && l.kind == LineKind::Trench && m > 2 {
-            // The same motion with the line's mean speed across, beyond
-            // its riding plate's, at every point: what the differences
-            // of that speed along the line do to its shape.
-            let vo = |x: V3| velocity(w.plates[l.riding() as usize].omega, x);
-            let rel: Vec<i64> = (1..m - 1)
-                .map(|i| {
-                    let n = l.normal_at(i);
-                    let n = if l.sinks_left { n } else { scale(n, -ONE) };
-                    us[i] - dot(vo(old[i]), n)
-                })
-                .collect();
-            let mean = rel.iter().sum::<i64>() / rel.len() as i64;
-            let mut cf = new.clone();
-            for i in 1..m - 1 {
-                cf[i] = moved(old[i], rule_across(w, l, i, old[i], Some(mean)).0, step_my);
-            }
-            straight_ends(&mut cf, &from_a);
-            let r0 = super::probe::rough_away(&old);
-            let r1 = super::probe::rough_away(&new);
-            let r2 = super::probe::rough_away(&cf);
-            let spread = rel.iter().map(|r| (r - mean).abs()).max().unwrap_or(0);
-            super::probe::with(|t| {
-                t.move_rough[0] += r1.0 - r0.0;
-                t.move_rough[1] += r2.0 - r0.0;
-                t.move_sharp[0] += i64::from(r1.1) - i64::from(r0.1);
-                t.move_sharp[1] += i64::from(r2.1) - i64::from(r0.1);
-                t.across_spread.push(spread / 1000);
-            });
-        }
         if super::probe::on() && l.kind == LineKind::Trench {
             let m = old.len();
             let (mut far, mut all) = (0, 0);

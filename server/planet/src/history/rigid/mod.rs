@@ -687,13 +687,16 @@ impl Rigid<'_> {
             .map(|c| speed(self.plate[c], self.sphere.centre[c]))
             .max()
             .unwrap_or(0);
+        // A trench's points also roll back across the line, as far as
+        // the mitre at a bend.
         let lines = self
             .net
             .lines
             .iter()
             .flat_map(|l| {
+                let back = motion::line_rollback(self, l).abs();
                 l.v.iter()
-                    .map(move |v| speed(l.left, v.p).max(speed(l.right, v.p)))
+                    .map(move |v| speed(l.left, v.p).max(speed(l.right, v.p)) + back)
             })
             .max()
             .unwrap_or(0);
@@ -969,25 +972,19 @@ impl Rigid<'_> {
                 );
             }
         }
-        // Where the trenches open a basin behind them (the plate that
-        // rides goes slower toward the slab than the hinge rolls back).
+        // Where the trenches open a basin behind them: the hinge rolls
+        // back from the plate that rides.
         let (mut open_km, mut all_km, mut open_sum) = (0_i64, 0_i64, 0_i64);
         for l in &self.net.lines {
             if l.kind != LineKind::Trench {
                 continue;
             }
-            for i in 0..l.v.len() - 1 {
-                let x = l.v[i].p;
-                let n = l.normal_at(i);
-                let n = if l.sinks_left { n } else { scale(n, -ONE) };
-                let vn = dot(velocity(self.plates[l.riding() as usize].omega, x), n);
-                let back = motion::hinge_back(self, l, i, x, n);
-                let km = arc_km(x, l.v[i + 1].p);
-                all_km += km;
-                if vn < back {
-                    open_km += km;
-                    open_sum += (back - vn) * km;
-                }
+            let back = motion::line_rollback(self, l);
+            let km = l.km();
+            all_km += km;
+            if back > 0 {
+                open_km += km;
+                open_sum += back * km;
             }
         }
         eprintln!(
