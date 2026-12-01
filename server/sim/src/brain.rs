@@ -475,15 +475,16 @@ impl Place {
         self.spent.push((kind, year));
     }
 
-    /// What bears there now, seen holding food and not spent, by what an
-    /// hour of its fullest plant gave when last seen, the more holding
-    /// breaking ties; `None` if nothing.
-    fn bearing(&self, food: &Food) -> Option<Seen> {
+    /// What it believes bears there now, seen holding food, its kind
+    /// believed in season ([`Seasons`]) and not spent, by what an hour of
+    /// its fullest plant gave when last seen, the more holding breaking
+    /// ties; `None` if nothing.
+    fn bearing(&self, known: &Seasons) -> Option<Seen> {
         self.kinds
             .iter()
             .filter(|seen| {
                 seen.holding > 0
-                    && food
+                    && known
                         .now(seen.kind)
                         .is_some_and(|bears| !self.is_spent(seen.kind, bears.year))
             })
@@ -491,13 +492,26 @@ impl Place {
             .copied()
     }
 
+    /// Whether a place within its sight of plants bears now: seen holding
+    /// food, the plants in season before its eyes (a perception, not a
+    /// belief), not spent.
+    fn bears_in_sight(&self, food: &Food) -> bool {
+        self.kinds.iter().any(|seen| {
+            seen.holding > 0
+                && food
+                    .now(seen.kind)
+                    .is_some_and(|bears| !self.is_spent(seen.kind, bears.year))
+        })
+    }
+
     /// How many trees and plants it knows there bearing now, seen holding
     /// food, not spent.
-    fn bearing_count(&self, food: &Food) -> u32 {
+    fn bearing_count(&self, known: &Seasons) -> u32 {
         self.kinds
             .iter()
             .filter(|seen| {
-                food.now(seen.kind)
+                known
+                    .now(seen.kind)
                     .is_some_and(|bears| !self.is_spent(seen.kind, bears.year))
             })
             .map(|seen| u32::from(seen.holding))
@@ -507,11 +521,11 @@ impl Place {
     /// For the memory's ranking ([`rank_place`]): whether anything bears
     /// there now, seen holding food, and what an hour gives there (of the
     /// fullest plant seen, else of its best kind's best crop).
-    fn rank_kj(&self, food: &Food) -> (bool, u64) {
+    fn rank_kj(&self, food: &Food, known: &Seasons) -> (bool, u64) {
         let now = self
             .kinds
             .iter()
-            .filter(|seen| seen.holding > 0 && food.now(seen.kind).is_some())
+            .filter(|seen| seen.holding > 0 && known.now(seen.kind).is_some())
             .map(|seen| seen.best_kj)
             .max();
         match now {
@@ -1126,19 +1140,91 @@ impl HomeWays {
     }
 }
 
+/// What a body believes of each kind's season (see the `impl`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Seasons {
+    /// By kind, in kind order: what a plant of it bore when last seen or
+    /// told (`None`: seen bearing nothing), and the day of that.
+    kinds: Vec<(u16, Option<Bears>, u32)>,
+    /// How many crops it saw or was told come on: a kind seen bearing
+    /// after it was seen bearing nothing, or a new crop of it.
+    comings: u32,
+    /// The changes of belief not yet told as news (a measure): the kind,
+    /// whether it now believes it bearing, whether it was told.
+    noted: Vec<(u16, bool, bool)>,
+}
+
+/// What a body believes of each kind's season (no telepathy, amended 1
+/// December 2026): what it last saw a plant of the kind bear, in its sight
+/// (one sees fruit on a bush, or none), or what it was last told one bore
+/// at the fire; never the calendar. Away, it believes what it last saw.
+impl Seasons {
+    /// What it believes `kind` bears now.
+    fn now(&self, kind: u16) -> Option<Bears> {
+        self.kinds
+            .binary_search_by_key(&kind, |k| k.0)
+            .ok()
+            .and_then(|i| self.kinds[i].1)
+    }
+
+    /// What it learnt of `kind` after `day`, if anything: the kind, what
+    /// it bears (`None`: bearing nothing), the day.
+    fn since(&self, kind: u16, day: u32) -> Option<(u16, Option<Bears>, u32)> {
+        self.kinds
+            .binary_search_by_key(&kind, |k| k.0)
+            .ok()
+            .map(|i| self.kinds[i])
+            .filter(|k| k.2 > day)
+    }
+
+    /// Whether it believes anything bearing, or knows no kind at all.
+    fn any_or_none(&self) -> bool {
+        self.kinds.is_empty() || self.kinds.iter().any(|k| k.1.is_some())
+    }
+
+    /// It saw (or, `told`, was told) on `day` a plant of `kind` bearing
+    /// `bears`. A tale older than what it holds changes nothing.
+    fn learn(&mut self, kind: u16, bears: Option<Bears>, day: u32, told: bool) {
+        match self.kinds.binary_search_by_key(&kind, |k| k.0) {
+            Ok(i) => {
+                let (_, old, held_day) = self.kinds[i];
+                if told && day < held_day {
+                    return;
+                }
+                let came =
+                    bears.is_some_and(|b| old.is_none_or(|o| (o.crop, o.year) != (b.crop, b.year)));
+                if came {
+                    self.comings = self.comings.wrapping_add(1);
+                }
+                if came || (old.is_some() && bears.is_none()) {
+                    self.noted.push((kind, bears.is_some(), told));
+                }
+                self.kinds[i] = (kind, bears, day.max(held_day));
+            }
+            Err(i) => {
+                if bears.is_some() {
+                    self.comings = self.comings.wrapping_add(1);
+                }
+                self.kinds.insert(i, (kind, bears, day));
+            }
+        }
+    }
+}
+
 /// The land a body found bare around its camp (D53, amended 25 November
 /// 2026; the project lead: "Hier j'ai fait le tour près du camp et il n'y
 /// avait rien, alors aujourd'hui je vais directement plus loin"): for
 /// each of the eight directions of its look-out spiral, how far out from
 /// the camp, in tiles on the longer axis, a leg looked for food and found
-/// nothing worth going to. Held for this camp while no crop comes on
-/// ([`Food::comings`]): what the content says bears again may be there
+/// nothing worth going to. Held for this camp while no crop comes on that
+/// the body saw or was told of ([`Seasons::comings`], amended 1 December
+/// 2026: before, any crop of the world): what bears again may be there
 /// again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Bare {
     /// The camp it was found around.
     home: Pos,
-    /// [`Food::comings`] when it was found.
+    /// [`Seasons::comings`] when it was found.
     comings: u32,
     /// By direction ([`DIRECTIONS`]), the tiles out known bare.
     tiles: [u32; 8],
@@ -1660,6 +1746,24 @@ pub enum PassageStep {
 /// [`Brains::news`] after each turn: the vivarium's chronicle reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
+    /// `body` changed what it believes of `kind`'s season (no telepathy,
+    /// amended 1 December 2026): now bearing (`on`) or bearing nothing,
+    /// by seeing a plant of it or `told` at the fire; `after` ticks since
+    /// the world's crop of it came on or ended, if the belief is now true.
+    SeasonLearnt {
+        /// Who.
+        body: BodyId,
+        /// The kind.
+        kind: u16,
+        /// Believed bearing now.
+        on: bool,
+        /// Told, else seen.
+        told: bool,
+        /// The ticks since the truth it learnt, if true.
+        after: Option<u64>,
+        /// The tick.
+        at: u64,
+    },
     /// `body` learnt its spouse `dead` died (D49, amended 1 December
     /// 2026: no telepathy), `after` ticks after the death: `told` at the
     /// fire by one who found the body, else by seeing the body lying.
@@ -2728,6 +2832,9 @@ pub struct Mind {
     /// November 2026): what it knows of it while no crop came on, so the
     /// old home of a move is judged as it was chosen ([`Mind::known`]).
     bare_left: Option<Bare>,
+    /// What it believes of each kind's season (no telepathy, amended 1
+    /// December 2026).
+    seasons: Seasons,
     /// What it weighed beside the place when it joined a move (amended 30
     /// November 2026): the company and the family of its balance
     /// ([`weigh_move`]), added to the new home's grade when its trial is
@@ -2879,6 +2986,7 @@ enum Review {
 }
 
 impl Mind {
+    #[allow(clippy::too_many_lines, reason = "one line a field of the mind")]
     fn new(home: Pos) -> Self {
         Self {
             ways: Ways::at(home),
@@ -2965,6 +3073,7 @@ impl Mind {
             walks_day: 0,
             bare: Bare::fresh(home, 0),
             bare_left: None,
+            seasons: Seasons::default(),
             joined_ties: 0,
             leg: None,
             out: None,
@@ -3157,11 +3266,11 @@ impl Mind {
     /// what it saw or heard (a measure, D56: does a tribe go looking when
     /// it knows nothing more to gather?).
     #[must_use]
-    pub fn bearing_known(&self, brains: &Brains) -> u32 {
+    pub fn bearing_known(&self) -> u32 {
         count_u32(
             self.places
                 .values()
-                .filter(|p| p.bearing(&brains.food).is_some()),
+                .filter(|p| p.bearing(&self.seasons).is_some()),
         )
     }
 
@@ -3660,70 +3769,59 @@ fn copy_way(
     lost
 }
 
-/// How many days a told state of `kind` is worth believing (D55, amended
-/// by lot 5a): `fire.told_days_per_hour` for each hour of work one of its
-/// plants holds in a usual cycle (its crop's grams of a cycle,
-/// [`crops::cycle_grams`], over `per_hour_g`),
-/// at most `fire.told_days_max` and, for a listener who `knows` the kind
-/// (it saw it itself), the days its crop has left in its season, at least
-/// one. A kind bearing nothing now is old news. No telepathy (amended 30
-/// November 2026): the end of the season of a kind it never saw is not
-/// known to it.
-fn told_days(world: &World, rules: &Content, food: &Food, kind: u16, knows: bool) -> u32 {
+/// How many days a told state of a kind bearing `crop` is worth believing
+/// (D55, amended by lot 5a): `fire.told_days_per_hour` for each hour of
+/// work one of its plants holds in a usual cycle (its crop's grams of a
+/// cycle, [`crops::cycle_grams`], over `per_hour_g`), at most
+/// `fire.told_days_max`, at least one. A kind the listener believes
+/// bearing nothing now is old news. No telepathy (amended 30 November and
+/// 1 December 2026): the season's true end is known to nobody; what the
+/// listener believes of the kind is its own ([`Seasons`]).
+fn told_days(world: &World, rules: &Content, crop: Option<usize>) -> u32 {
     let fire = &rules.needs.fire;
-    let Some(bears) = food.now(kind) else {
+    let Some(crop) = crop else {
         return 1;
     };
-    let crop = &rules.crops[bears.crop];
+    let crop = &rules.crops[crop];
     let usual = crops::cycle_grams(crop, world.calendar()).1;
     let held_milli = u64::from(usual) * 1000 / u64::from(crop.per_hour_g.max(1));
     let days = held_milli * u64::from(fire.told_days_per_hour) / 1000;
-    let left = if knows {
-        crops::days_left(crop, world.calendar(), world.tick()).unwrap_or(0)
-    } else {
-        u64::MAX
-    };
-    u32::try_from(days.min(u64::from(fire.told_days_max)).min(left).max(1)).unwrap_or(1)
+    u32::try_from(days.min(u64::from(fire.told_days_max)).max(1)).unwrap_or(1)
 }
 
-/// The days of [`told_days`] by kind and by whether the listener knows
-/// it, asked once a turn: many hear the same kinds.
-type KindDays = BTreeMap<(u16, bool), u32>;
+/// The days of [`told_days`] by kind and by the crop believed, asked once
+/// a turn: many hear the same kinds.
+type KindDays = BTreeMap<(u16, Option<usize>), u32>;
 
 /// How many days the record `record` is worth believing to a listener who
-/// saw itself the kinds `seen`: a place, as long as the longest-lasting
+/// believes the seasons `known`: a place, as long as the longest-lasting
 /// kind it tells bearing ([`told_days`]); anything else,
-/// [`memory::TRUST_DAYS`].
+/// [`memory::TRUST_DAYS`]. A kind told bearing is believed in season as
+/// told (the crop the teller saw), unless the listener saw or heard it
+/// since the record's day: then what it holds.
 fn record_days(
     (world, rules, food): (&World, &Content, &Food),
     record: Option<&Record>,
-    seen: &BTreeSet<u16>,
+    known: &Seasons,
     cache: &mut KindDays,
 ) -> u32 {
     match record {
-        Some(Record::Place { states, .. }) => states
+        Some(Record::Place { states, day, .. }) => states
             .iter()
             .filter(|&&(_, bucket)| bucket > 0)
             .map(|&(kind, _)| {
-                let knows = seen.contains(&kind);
+                let crop = known
+                    .since(kind, *day)
+                    .map_or_else(|| food.last(kind), |k| k.1)
+                    .map(|b| b.crop);
                 *cache
-                    .entry((kind, knows))
-                    .or_insert_with(|| told_days(world, rules, food, kind, knows))
+                    .entry((kind, crop))
+                    .or_insert_with(|| told_days(world, rules, crop))
             })
             .max()
             .unwrap_or(memory::TRUST_DAYS),
         _ => memory::TRUST_DAYS,
     }
-}
-
-/// The kinds `id` saw itself at a place of its notes, not only heard of
-/// (amended 30 November 2026): those whose seasons it knows.
-fn kinds_seen(id: BodyId, mind: &Mind) -> BTreeSet<u16> {
-    mind.places
-        .values()
-        .filter(|p| p.looked_day.is_some() || p.access.is_none_or(|a| a.is_own(id)))
-        .flat_map(|p| p.kinds.iter().map(|k| k.kind))
-        .collect()
 }
 
 /// What a listener takes a told state of a kind to be worth an hour: the
@@ -4688,6 +4786,13 @@ impl Mind {
                         return false;
                     }
                 }
+                // A kind told bearing there was in season on the record's
+                // day: the crop the teller saw (amended 1 December 2026).
+                for &(kind, bucket) in &states {
+                    if bucket > 0 {
+                        self.seasons.learn(kind, food.last(kind), rec_day, true);
+                    }
+                }
                 let place = self.places.entry(key).or_default();
                 place.kinds = states
                     .iter()
@@ -4849,7 +4954,16 @@ fn trim_places(food: &Food, rules: &Content, mind: &mut Mind, memory: &mut Store
     let mut ranked: Vec<Rank> = mind
         .places
         .iter()
-        .map(|(key, place)| rank_place(food, mind.ways.home, half, side, *key, place))
+        .map(|(key, place)| {
+            rank_place(
+                (food, &mind.seasons),
+                mind.ways.home,
+                half,
+                side,
+                *key,
+                place,
+            )
+        })
         .collect();
     ranked.select_nth_unstable(keep);
     let gone: Vec<PlaceKey> = ranked[keep..].iter().map(|(_, key)| *key).collect();
@@ -5018,8 +5132,15 @@ struct Food {
     now: Vec<Option<Bears>>,
     /// How many times a crop came on since the brains began (D53,
     /// amended 25 November 2026): a kind bearing again, or a new crop of
-    /// it. What a body found bare may bear again from then ([`Bare`]).
+    /// it. A measure of the world since 1 December 2026: a body holds its
+    /// own ([`Seasons::comings`]).
     comings: u32,
+    /// What each kind bore last, now or before: the crop a teller saw
+    /// (amended 1 December 2026).
+    last: Vec<Option<Bears>>,
+    /// The tick each kind's crop last came on or ended: a measure of how
+    /// late a body learns it ([`News::SeasonLearnt`]).
+    changed: Vec<u64>,
 }
 
 /// What a kind bears now: the crop, its year, what an hour of it gives.
@@ -5095,7 +5216,23 @@ impl Food {
         if came && !self.now.is_empty() {
             self.comings = self.comings.wrapping_add(1);
         }
+        self.last.resize(now.len(), None);
+        self.changed.resize(now.len(), tick.0);
+        for (i, new) in now.iter().enumerate() {
+            let old = self.now.get(i).copied().flatten();
+            if old.map(|o| (o.crop, o.year)) != new.map(|n| (n.crop, n.year)) {
+                self.changed[i] = tick.0;
+            }
+            if new.is_some() {
+                self.last[i] = *new;
+            }
+        }
         self.now = now;
+    }
+
+    /// What `kind` bore last, now or before.
+    fn last(&self, kind: u16) -> Option<Bears> {
+        self.last.get(usize::from(kind)).copied().flatten()
     }
 
     /// What `kind` bears at the tick last [refreshed](Self::refresh).
@@ -5500,6 +5637,34 @@ impl Brains {
         self.food.kinds.get(usize::from(kind)).map(String::as_str)
     }
 
+    /// What each body came to believe of a kind's season since the last
+    /// turn, told as news (a measure).
+    fn seasons_learnt(&mut self, world: &World) {
+        let now = world.tick().0;
+        for (&id, mind) in &mut self.minds {
+            for (kind, on, told) in std::mem::take(&mut mind.seasons.noted) {
+                let truth = self.food.now(kind).is_some() == on;
+                let after = truth.then(|| {
+                    now.saturating_sub(
+                        self.food
+                            .changed
+                            .get(usize::from(kind))
+                            .copied()
+                            .unwrap_or(now),
+                    )
+                });
+                self.news.push(News::SeasonLearnt {
+                    body: id,
+                    kind,
+                    on,
+                    told,
+                    after,
+                    at: now,
+                });
+            }
+        }
+    }
+
     /// The bodies that learnt their spouse's death since the last call
     /// (D49, amended 1 December 2026): the world widows them
     /// ([`World::widow`]).
@@ -5600,6 +5765,7 @@ impl Brains {
         self.learn_events(events, world, rules);
         self.search_events(events, rules);
         self.widows(events, world, rules);
+        self.seasons_learnt(world);
         self.mourn_known(world, rules);
         self.watch_searches(world, rules);
         let now = world.tick().0;
@@ -5903,7 +6069,7 @@ impl Brains {
                 );
             } else if !lapsed && mind.trial.is_none() && mind.calling.is_none() {
                 // What it knows bare holds while no crop came on.
-                mind.fade_bare(mind.ways.home, self.food.comings);
+                mind.fade_bare(mind.ways.home, mind.seasons.comings);
                 let grown = world.age_milli(body) >= 16_000;
                 let news = change_or_move(
                     world,
@@ -6586,7 +6752,6 @@ impl Brains {
         let mut lasting = KindDays::new();
         for (&id, mind) in &mut self.minds {
             let will = mind.will;
-            let own_kinds = kinds_seen(id, mind);
             // What it has seen of each teller, not the teller's will.
             let reputed = mind.reputed(memory, rep, today);
             for place in mind.places.values_mut() {
@@ -6597,8 +6762,12 @@ impl Brains {
                 else {
                     continue;
                 };
-                let days =
-                    record_days((world, rules, food), Some(record), &own_kinds, &mut lasting);
+                let days = record_days(
+                    (world, rules, food),
+                    Some(record),
+                    &mind.seasons,
+                    &mut lasting,
+                );
                 let credit = memory::credit_lasting(
                     seed,
                     (id, will),
@@ -6920,7 +7089,6 @@ impl Brains {
             let keep = usize::try_from(fire.heard_at(world.age_milli(body))).unwrap_or(usize::MAX);
             let listener = self.minds.get(&id).expect("present");
             let own_will = listener.will;
-            let own_kinds = kinds_seen(id, listener);
             let reputed = listener.reputed(&self.memory, &rules.needs.reputation, dawn);
             let mut heard: Vec<(
                 std::cmp::Reverse<u8>,
@@ -6940,7 +7108,7 @@ impl Brains {
                         record_days(
                             (world, rules, &self.food),
                             self.memory.get(record),
-                            &own_kinds,
+                            &listener.seasons,
                             &mut lasting,
                         ),
                     );
@@ -7314,7 +7482,7 @@ impl Brains {
                 });
                 continue;
             }
-            let mut list = choices(&self.food, rules, world, mind, id, camp);
+            let mut list = choices(rules, world, mind, id, camp);
             if review.aside > 0 && aside_by.values().any(|s| s.contains(&id)) && near > 0 {
                 // Set aside, it weighs first the places near the camp.
                 list.sort_by_key(|(key, _, _)| {
@@ -8071,7 +8239,7 @@ impl Brains {
             .max_by_key(|&(a, w, c)| (c, std::cmp::Reverse(a), std::cmp::Reverse(w)))?;
         let them = self.minds.get(&whom)?;
         world.body(whom)?;
-        let answer = choices(&self.food, rules, world, them, whom, camp)
+        let answer = choices(rules, world, them, whom, camp)
             .into_iter()
             .filter(|(key, _, _)| rooms.get(key).is_none_or(|r| r.1 < r.0))
             .find_map(|(key, room, _)| {
@@ -8782,6 +8950,17 @@ fn look(
         see_patches(rules, land.food, &patched, &mut seen);
         let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
         let now = world.tick().0;
+        // Each kind it sees plants of shows whether it bears: fruit on a
+        // bush, or none (no telepathy, amended 1 December 2026).
+        let kinds: BTreeSet<u16> = seen
+            .values()
+            .flatten()
+            .filter(|k| k.plants > 0 || k.holding > 0)
+            .map(|k| k.kind)
+            .collect();
+        for kind in kinds {
+            mind.seasons.learn(kind, land.food.now(kind), day, false);
+        }
         remember_places(
             land.food,
             rules,
@@ -8936,19 +9115,20 @@ fn add_seen(kinds: &mut Vec<Seen>, one: Seen) {
 type Rank = (std::cmp::Reverse<(bool, u64)>, PlaceKey);
 
 /// The rank of the place `key`, for a body at `at` whose way halves a
-/// plant's worth at a walk of `walk` ([`worth`]): what bears now comes first, by
+/// plant's worth at a walk of `walk` ([`worth`]): what it believes bears
+/// now ([`Seasons`]) comes first, by
 /// what an hour of its best kind gives, less the farther the place; then
 /// the rest by their best crop: a fruit corner out of season does not
 /// crowd out the spring's leaves.
 fn rank_place(
-    food: &Food,
+    (food, known): (&Food, &Seasons),
     at: Pos,
     walk: (u64, u64),
     side: i32,
     key: PlaceKey,
     place: &Place,
 ) -> Rank {
-    let (now, kj) = place.rank_kj(food);
+    let (now, kj) = place.rank_kj(food, known);
     (
         std::cmp::Reverse((now, worth(kj, far(place_centre(key, side), at), walk))),
         key,
@@ -9174,7 +9354,7 @@ fn decide(
     // `objective.thirst`: on `Turn::Go` it bears its thirst and goes on.
     let new_thirst = rules.needs.objective.as_ref().filter(|o| o.thirst);
     if thirsty && let Some(slot) = new_thirst {
-        let comings = food.comings;
+        let comings = mind.seasons.comings;
         if let Turn::Decide(decision) = objective::thirst(
             world,
             rules,
@@ -9257,15 +9437,8 @@ fn decide(
                 Why::Thirst,
             );
         }
-        let looks = go_looking(
-            world,
-            rules,
-            id,
-            here,
-            mind,
-            (seed, food.comings),
-            Why::Thirst,
-        );
+        let comings = mind.seasons.comings;
+        let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Thirst);
         return mind.says(looks, Means::LookForWater);
     }
     // A young one of its hearth seen hungry near it: it feeds it (D58,
@@ -9368,17 +9541,10 @@ fn decide(
         // by its camp. The seasons it knows are those of the kinds in its
         // notes (amended 29 November 2026: before, every kind of the
         // calendar, seen or not); knowing none, nothing tells it to wait.
-        let ripe_somewhere = ripe_known(food, mind);
+        let ripe_somewhere = ripe_known(mind);
         if !night && !fed && !going_home && ripe_somewhere {
-            let looks = go_looking(
-                world,
-                rules,
-                id,
-                here,
-                mind,
-                (seed, food.comings),
-                Why::Hunger,
-            );
+            let comings = mind.seasons.comings;
+            let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Hunger);
             return mind.says(looks, Means::LookForFood);
         }
     }
@@ -9466,15 +9632,10 @@ fn decide(
             if mind.doing == Doing::Exploring(Why::Explore) && !mind.stopped {
                 return None;
             }
-            if let Some(decision) = go_looking(
-                world,
-                rules,
-                id,
-                here,
-                mind,
-                (seed, food.comings),
-                Why::Explore,
-            ) {
+            let comings = mind.seasons.comings;
+            if let Some(decision) =
+                go_looking(world, rules, id, here, mind, (seed, comings), Why::Explore)
+            {
                 mind.slot.say(Means::TripOn);
                 return Some(decision);
             }
@@ -9761,9 +9922,9 @@ fn still_chosen(world: &World, rules: &Content, mind: &Mind, now: u64) -> bool {
 
 /// Is the place `key` one to go to now: known, bearing something not
 /// spent, within reach today, not left alone for now.
-fn place_open(world: &World, food: &Food, mind: &Mind, key: PlaceKey, now: u64) -> bool {
+fn place_open(world: &World, mind: &Mind, key: PlaceKey, now: u64) -> bool {
     mind.places.get(&key).is_some_and(|place| {
-        place.bearing(food).is_some()
+        place.bearing(&mind.seasons).is_some()
             && !place.is_barred()
             && place.not_before.is_none_or(|tick| now >= tick)
             && mind.out_of_reach.get(&key) != Some(&today(world))
@@ -9793,12 +9954,12 @@ fn goal<'a>(
     let kept = still_chosen(world, rules, mind, now);
     if let Doing::ToGather(aim) = mind.doing
         && kept
-        && let Some(bears) = food.now(aim.kind)
+        && let Some(bears) = mind.seasons.now(aim.kind)
         && mind
             .left_alone
             .get(&aim.key)
             .is_none_or(|&tick| now >= tick)
-        && place_open(world, food, mind, place_of(aim.at.tile(), side), now)
+        && place_open(world, mind, place_of(aim.at.tile(), side), now)
     {
         return (
             Some(Goal::Plant(Target {
@@ -9810,10 +9971,10 @@ fn goal<'a>(
     }
     let mut fresh = false;
     let mut place = match mind.doing {
-        Doing::ToPlace(key) if kept && place_open(world, food, mind, key, now) => Some(key),
+        Doing::ToPlace(key) if kept && place_open(world, mind, key, now) => Some(key),
         _ => {
             fresh = true;
-            place_to_gather(world, food, here, mind, now, side, None).map(|(key, _)| key)
+            place_to_gather(world, here, mind, now, side, None).map(|(key, _)| key)
         }
     };
     let mut tried = 0;
@@ -9830,7 +9991,7 @@ fn goal<'a>(
                 // another remembered fuller, less the walk, is gone to
                 // instead.
                 if let Some((other, better)) =
-                    place_to_gather(world, food, here, mind, now, side, Some(key))
+                    place_to_gather(world, here, mind, now, side, Some(key))
                     && better > worth
                 {
                     fresh = true;
@@ -9845,7 +10006,7 @@ fn goal<'a>(
             leave_for_today(world, mind, key);
         }
         fresh = true;
-        place = place_to_gather(world, food, here, mind, now, side, None).map(|(key, _)| key);
+        place = place_to_gather(world, here, mind, now, side, None).map(|(key, _)| key);
     }
     (None, fresh)
 }
@@ -10010,7 +10171,7 @@ fn planned<'a>(
         if let Some(g) = group
             && g.members[0] == id
         {
-            if let Some((next, _)) = place_to_gather(world, food, here, mind, now, side, Some(key))
+            if let Some((next, _)) = place_to_gather(world, here, mind, now, side, Some(key))
                 && let Some(stand) = place_stand(world, rules, next, side)
             {
                 g.place = next;
@@ -10582,11 +10743,11 @@ fn standing_in(reputed: &[(u8, BodyId, u8)], who: BodyId) -> u8 {
         .unwrap_or(0)
 }
 
-/// Whether something it knows is ripe now (amended 29 November 2026): a
-/// kind in its notes in season; knowing none, nothing tells it to wait.
-fn ripe_known(food: &Food, mind: &Mind) -> bool {
-    let mut known = mind.places.values().flat_map(|p| p.kinds.iter()).peekable();
-    known.peek().is_none() || known.any(|seen| food.now(seen.kind).is_some())
+/// Whether something it knows is ripe now (amended 29 November 2026; 1
+/// December 2026): a kind it believes in season, by what it saw or was
+/// told ([`Seasons`]); knowing none, nothing tells it to wait.
+fn ripe_known(mind: &Mind) -> bool {
+    mind.seasons.any_or_none()
 }
 
 /// Whether its group's caller has not reached the group's place yet
@@ -10992,10 +11153,9 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
 /// ([`place_open`]), but for `not` if given: what an hour of the fullest
 /// plant seen there gave, less the farther (`Ways::worth_half_minutes`),
 /// the more plants holding food breaking ties; with its worth. Nothing
-/// of the world is read: a memory, and the content's seasons.
+/// of the world is read: a memory, and the seasons it saw or was told.
 fn place_to_gather(
     world: &World,
-    food: &Food,
     here: Pos,
     mind: &Mind,
     now: u64,
@@ -11012,7 +11172,7 @@ fn place_to_gather(
                 && place.not_before.is_none_or(|tick| now >= tick)
         })
         .filter_map(|(key, place)| {
-            let seen = place.bearing(food)?;
+            let seen = place.bearing(&mind.seasons)?;
             let worth = worth(
                 seen.best_kj,
                 far(place_centre(*key, side), here),
@@ -11039,7 +11199,6 @@ const HABIT_FED: u8 = 0x40;
 /// `plants_per_gatherer`, between 1 and `group_max`) and whether the body
 /// saw it itself (a witness may call; a hearer goes alone).
 fn choices(
-    food: &Food,
     rules: &Content,
     world: &World,
     mind: &Mind,
@@ -11059,13 +11218,13 @@ fn choices(
                 && place.not_before.is_none_or(|tick| now >= tick)
         })
         .filter_map(|(key, place)| {
-            let seen = place.bearing(food)?;
+            let seen = place.bearing(&mind.seasons)?;
             let worth = worth(
                 seen.best_kj,
                 far(place_centre(*key, side), camp),
                 mind.walk_worth(),
             );
-            let room = (place.bearing_count(food) / dec.plants_per_gatherer.max(1))
+            let room = (place.bearing_count(&mind.seasons) / dec.plants_per_gatherer.max(1))
                 .clamp(1, dec.group_max.max(1));
             let own = place.access.is_none_or(|a| a.is_own(id));
             Some((worth, u32::from(seen.holding), *key, room, own))
@@ -12181,7 +12340,7 @@ fn sees_food(
     let side = place_side(rules);
     mind.places.iter().any(|(key, place)| {
         !place.is_barred()
-            && place.bearing(food).is_some()
+            && place.bears_in_sight(food)
             && within(place_centre(*key, side), here, sight)
     }) || mind.food.values().any(|&p| within(p, here, sight))
         || carried_food(world, rules, id).is_some()
@@ -14148,7 +14307,7 @@ mod tests {
             "all bare: spent for the year, {place:?}"
         );
         assert!(
-            place_to_gather(&world, &food, here, mind, 0, side, None).map(|p| p.0) != Some(key),
+            place_to_gather(&world, here, mind, 0, side, None).map(|p| p.0) != Some(key),
             "not chosen again this year"
         );
     }
@@ -14728,12 +14887,13 @@ mod tests {
         let mut mind = Mind::new(here);
         let food = food_now(&world, &rules);
         let (bramble, hazel) = (food.numbers["bramble"], food.numbers["hazel"]);
+        mind_saw_seasons(&food, &mut mind);
         mind.places.insert(own, place_with(&food, bramble, 3));
         mind.places.insert(east(2), place_with(&food, hazel, 1));
         // Blackberries give 1,800 kJ an hour, hazelnuts 52,000: the hazel
         // corner two places off is worth the walk.
         assert_eq!(
-            place_to_gather(&world, &food, here, &mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, here, &mind, 0, side, None).map(|p| p.0),
             Some(east(2))
         );
         // Sixty places off (some 960 tiles, an hour of walk), it still is:
@@ -14742,13 +14902,13 @@ mod tests {
         mind.places.remove(&east(2));
         mind.places.insert(east(60), place_with(&food, hazel, 1));
         assert_eq!(
-            place_to_gather(&world, &food, here, &mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, here, &mind, 0, side, None).map(|p| p.0),
             Some(east(60))
         );
         // A bramble corner as far, fuller, is not worth the hour.
         mind.places.insert(east(60), place_with(&food, bramble, 9));
         assert_eq!(
-            place_to_gather(&world, &food, here, &mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, here, &mind, 0, side, None).map(|p| p.0),
             Some(own)
         );
         // Two bramble corners alike but for their plants: its own,
@@ -14759,12 +14919,12 @@ mod tests {
         mind.places
             .insert((own.0, own.1 - 2), place_with(&food, bramble, 3));
         assert_eq!(
-            place_to_gather(&world, &food, here, &mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, here, &mind, 0, side, None).map(|p| p.0),
             Some(own),
             "its own, nearest"
         );
         mind.places.remove(&own);
-        let chosen = place_to_gather(&world, &food, here, &mind, 0, side, None)
+        let chosen = place_to_gather(&world, here, &mind, 0, side, None)
             .map(|p| p.0)
             .unwrap();
         assert!(
@@ -14774,20 +14934,20 @@ mod tests {
         // Spent for the year, a place is left; left alone for now, too.
         let year = food.now(bramble).unwrap().year;
         mind.places.get_mut(&chosen).unwrap().spend(bramble, year);
-        let other = place_to_gather(&world, &food, here, &mind, 0, side, None)
+        let other = place_to_gather(&world, here, &mind, 0, side, None)
             .map(|p| p.0)
             .unwrap();
         assert_ne!(other, chosen);
         mind.places.get_mut(&other).unwrap().not_before = Some(10);
         mind.places.insert(east(60), place_with(&food, hazel, 1));
         assert_eq!(
-            place_to_gather(&world, &food, here, &mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, here, &mind, 0, side, None).map(|p| p.0),
             Some(east(60)),
             "the far hazel, all that is left"
         );
         mind.places.remove(&east(60));
         assert_eq!(
-            place_to_gather(&world, &food, here, &mind, 10, side, None).map(|p| p.0),
+            place_to_gather(&world, here, &mind, 10, side, None).map(|p| p.0),
             Some(other),
             "the hour over"
         );
@@ -14803,6 +14963,7 @@ mod tests {
         let mut mind = Mind::new(here);
         let food = food_now(&world, &rules);
         let (bramble, hazel) = (food.numbers["bramble"], food.numbers["hazel"]);
+        mind_saw_seasons(&food, &mut mind);
         mind.places.insert(east(2), place_with(&food, bramble, 3));
         let going_to = |world: &World, mind: &mut Mind| {
             decide_alone(world, &rules, id, mind);
@@ -14844,6 +15005,7 @@ mod tests {
         let here = world.body(id).unwrap().pos();
         brains.food.refresh(&world, &rules);
         let mind = brains.minds.get_mut(&id).unwrap();
+        mind_saw_seasons(&brains.food, mind);
         mind.places
             .insert(place_of(here, side), place_with(&food, bramble, 1));
         let target = pick_in_place(
@@ -14903,6 +15065,7 @@ mod tests {
         let garlic = food.numbers["wild_garlic"];
         let ring = i32::try_from(keep).unwrap();
         for i in 0..ring {
+            mind_saw_seasons(&food, &mut mind);
             mind.places
                 .insert((own.0 + i % 8, own.1 + i / 8), place_with(&food, garlic, 2));
         }
@@ -14934,7 +15097,7 @@ mod tests {
             "the farthest garlic went"
         );
         assert_eq!(
-            place_to_gather(&world, &food, here, &mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, here, &mind, 0, side, None).map(|p| p.0),
             Some(bramble)
         );
     }
@@ -14949,6 +15112,7 @@ mod tests {
         // A bramble corner said far away, out of reach.
         let far_at = FinePos::new(here.centre().x + 40_000, here.centre().y);
         let key = place_of(far_at.tile(), side);
+        mind_saw_seasons(&food, mind);
         mind.places.clear();
         mind.places
             .insert(key, place_with(&food, food.numbers["bramble"], 2));
@@ -14973,17 +15137,16 @@ mod tests {
         assert_eq!(mind.doing, Doing::Nothing);
         assert_eq!(mind.out_of_reach.get(&key), Some(&today(&world)));
         assert_eq!(
-            place_to_gather(&world, &food, here, mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, here, mind, 0, side, None).map(|p| p.0),
             None,
             "the place today"
         );
         let next_day = world.tick().0 + world.calendar().ticks_per_day();
         let mut events = Vec::new();
         world.advance(next_day - world.tick().0, &rules, &mut events);
-        let food = food_now(&world, &rules);
         let mind = brains.minds.get(&id).unwrap();
         assert_eq!(
-            place_to_gather(&world, &food, here, mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, here, mind, 0, side, None).map(|p| p.0),
             Some(key),
             "the next day, again"
         );
@@ -15004,6 +15167,7 @@ mod tests {
         let here = world.body(id).unwrap().pos();
         let far_at = FinePos::new(here.centre().x + 40_000, here.centre().y);
         let key = place_of(far_at.tile(), side);
+        mind_saw_seasons(&food, mind);
         mind.places.clear();
         mind.places
             .insert(key, place_with(&food, food.numbers["bramble"], 2));
@@ -15042,15 +15206,11 @@ mod tests {
         let next_day = world.tick().0 + world.calendar().ticks_per_day();
         let mut events = Vec::new();
         world.advance(next_day - world.tick().0, &rules, &mut events);
-        let food = food_now(&world, &rules);
         let mind = brains.minds.get_mut(&id).unwrap();
-        assert_eq!(
-            place_to_gather(&world, &food, here, mind, 0, side, None),
-            None
-        );
-        assert!(!place_open(&world, &food, mind, key, 0));
+        assert_eq!(place_to_gather(&world, here, mind, 0, side, None), None);
+        assert!(!place_open(&world, mind, key, 0));
         let camp = mind.ways.home;
-        assert_eq!(choices(&food, &rules, &world, mind, id, camp).len(), 0);
+        assert_eq!(choices(&rules, &world, mind, id, camp).len(), 0);
         // Standing on it clears the mark: it is chosen again.
         let mut news = Vec::new();
         stand_on(
@@ -15064,7 +15224,7 @@ mod tests {
         assert!(mind.barred_new.is_empty(), "a mark cleared is not told");
         assert!(matches!(news[..], [News::Reached { .. }]));
         assert_eq!(
-            place_to_gather(&world, &food, here, mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, here, mind, 0, side, None).map(|p| p.0),
             Some(key)
         );
         // Barred on its way to the place itself, the same; merely stopped
@@ -17262,6 +17422,7 @@ mod tests {
         };
         for round in 0u64..5 {
             let mut mind = Mind::new(here);
+            mind_saw_seasons(&food, &mut mind);
             let mut seen: BTreeMap<PlaceKey, Vec<Seen>> = BTreeMap::new();
             for i in 0..20 + round * 60 {
                 let r = mix(i ^ (round << 32));
@@ -18623,7 +18784,29 @@ mod tests {
             mind.home_at_dusk = camp;
         }
         let bramble = brains.food.numbers["bramble"];
+        seasons_seen(&world, &rules, &mut brains);
         (world, rules, brains, bramble, camp)
+    }
+
+    /// Every mind has seen each kind's season as it is now (amended 1
+    /// December 2026: a season is known by seeing or being told).
+    fn seasons_seen(world: &World, rules: &Content, brains: &mut Brains) {
+        brains.food.refresh(world, rules);
+        let day = u32::try_from(today(world)).unwrap();
+        let kinds = u16::try_from(brains.food.kinds.len()).unwrap();
+        for mind in brains.minds.values_mut() {
+            for kind in 0..kinds {
+                mind.seasons.learn(kind, brains.food.now(kind), day, false);
+            }
+        }
+    }
+
+    /// One mind has seen each kind's season as it is in `food` now.
+    fn mind_saw_seasons(food: &Food, mind: &mut Mind) {
+        let kinds = u16::try_from(food.kinds.len()).unwrap();
+        for kind in 0..kinds {
+            mind.seasons.learn(kind, food.now(kind), 0, false);
+        }
     }
 
     /// The decisions of one evening at `camp` among `present` (D56).
@@ -20834,7 +21017,7 @@ mod tests {
             record_days(
                 (&world, &rules, &brains.food),
                 brains.memory.get(record),
-                &kinds_seen(listener, brains.mind(listener).unwrap()),
+                &brains.mind(listener).unwrap().seasons,
                 &mut KindDays::new(),
             ),
         );
@@ -20853,8 +21036,9 @@ mod tests {
         let leaves = brains.food.numbers["dandelion"];
         let roots = brains.food.numbers["cattail"];
         brains.food.refresh(&world, &rules);
-        let quick = told_days(&world, &rules, &brains.food, leaves, true);
-        let slow = told_days(&world, &rules, &brains.food, roots, true);
+        let crop = |kind| brains.food.now(kind).map(|b| b.crop);
+        let quick = told_days(&world, &rules, crop(leaves));
+        let slow = told_days(&world, &rules, crop(roots));
         assert!(
             quick < slow,
             "leaves picked in minutes are old news before roots: {quick} {slow} days"
@@ -23631,26 +23815,35 @@ mod tests {
     }
 
     #[test]
-    fn the_seasons_it_knows_are_those_of_the_kinds_in_its_notes() {
+    fn the_seasons_it_knows_are_those_it_saw_or_was_told() {
+        // No telepathy (amended 1 December 2026): a kind's season is what
+        // the body last saw a plant of it bear, or was last told; never
+        // the calendar.
         let (world, rules, brains, bramble, _) = deciding(1);
         let mut food = brains.food.clone();
         food.refresh(&world, &rules);
-        assert!(food.now(bramble).is_some(), "the bramble is ripe");
+        let ripe = food.now(bramble);
+        assert!(ripe.is_some(), "the bramble is ripe");
         let mut mind = Mind::new(Pos::new(5, 5));
+        assert!(ripe_known(&mind), "knowing none, nothing tells it to wait");
+        mind.places.insert((0, 0), place_with(&food, bramble, 4));
         assert!(
-            ripe_known(&food, &mind),
-            "knowing none, nothing tells it to wait"
+            mind.places[&(0, 0)].bearing(&mind.seasons).is_none(),
+            "a place in its notes, the season of its kind never seen"
         );
-        let mut place = place_with(&food, bramble, 4);
-        // A kind it knows that bears nothing now.
-        let other = u16::try_from(food.now.len()).unwrap();
-        for seen in &mut place.kinds {
-            seen.kind = other;
-        }
-        mind.places.insert((0, 0), place);
-        assert!(!ripe_known(&food, &mind), "what it knows is out of season");
-        mind.places.insert((1, 0), place_with(&food, bramble, 4));
-        assert!(ripe_known(&food, &mind), "the bramble it knows is ripe");
+        // Seen bearing nothing: out of season, though it bears.
+        mind.seasons.learn(bramble, None, 3, false);
+        assert!(!ripe_known(&mind), "what it knows is out of season");
+        assert!(mind.places[&(0, 0)].bearing(&mind.seasons).is_none());
+        // Told it bears, on a day before it looked: still what it saw.
+        mind.seasons.learn(bramble, ripe, 2, true);
+        assert!(!ripe_known(&mind));
+        // Seen bearing since: a crop came on.
+        let comings = mind.seasons.comings;
+        mind.seasons.learn(bramble, ripe, 4, false);
+        assert!(ripe_known(&mind));
+        assert!(mind.places[&(0, 0)].bearing(&mind.seasons).is_some());
+        assert_eq!(mind.seasons.comings, comings + 1);
     }
 
     #[test]
@@ -23935,7 +24128,9 @@ mod tests {
     }
 
     #[test]
-    fn a_heard_place_lasts_to_its_seasons_end_only_for_one_who_saw_the_kind() {
+    fn a_heard_place_lasts_by_what_the_listener_believes_of_its_kind() {
+        // No telepathy (amended 1 December 2026): never to the season's
+        // true end; a kind it saw bearing nothing since is old news.
         let rules = fire_rules();
         let (mut world, mut brains) = camp_of(2, &rules);
         let (teller, listener) = (BodyId(1), BodyId(2));
@@ -23943,21 +24138,25 @@ mod tests {
         brains.food.refresh(&world, &rules);
         saw_place(&world, &rules, &mut brains, teller, (3, 3), roots, 5);
         night(&mut world, &rules, &mut brains, &[teller, listener]);
-        assert!(kinds_seen(teller, &brains.minds[&teller]).contains(&roots));
-        assert!(
-            !kinds_seen(listener, &brains.minds[&listener]).contains(&roots),
-            "only heard of"
-        );
-        brains.food.refresh(&world, &rules);
-        let crop = &rules.crops[brains.food.now(roots).unwrap().crop];
-        let left = crops::days_left(crop, world.calendar(), world.tick()).unwrap();
-        let unknown = told_days(&world, &rules, &brains.food, roots, false);
-        let known = told_days(&world, &rules, &brains.food, roots, true);
+        let mind = &brains.minds[&listener];
+        let record = mind.places[&(3, 3)].access.unwrap().record;
+        assert!(mind.seasons.now(roots).is_some(), "told bearing");
+        let days = |known: &Seasons| {
+            record_days(
+                (&world, &rules, &brains.food),
+                brains.memory.get(record),
+                known,
+                &mut KindDays::new(),
+            )
+        };
+        let crop = brains.food.now(roots).map(|b| b.crop);
         assert_eq!(
-            u64::from(known),
-            u64::from(unknown).min(left).max(1),
-            "the season's end, known"
+            days(&mind.seasons),
+            told_days(&world, &rules, crop),
+            "as told"
         );
-        assert!(unknown >= known);
+        let mut since = mind.seasons.clone();
+        since.learn(roots, None, u32::MAX - 1, false);
+        assert_eq!(days(&since), 1, "seen bearing nothing since: old news");
     }
 }

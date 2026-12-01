@@ -3608,6 +3608,7 @@ pub fn run_watched(
                 | News::MoveFelt { .. }
                 | News::Surprised { .. }
                 | News::Widowed { .. }
+                | News::SeasonLearnt { .. }
                 | News::GoSee { .. }
                 | News::GoalSet { .. }
                 | News::GoalEnded { .. }
@@ -3719,7 +3720,7 @@ pub fn run_watched(
                     .entry((tribe_of(&people, id), season))
                     .or_default();
                 probe.noons += 1;
-                probe.bearing += u64::from(mind.bearing_known(&brains));
+                probe.bearing += u64::from(mind.bearing_known());
                 probe.lived += mind.lived_places() as u64;
                 probe.will += u64::from(mind.will());
                 probe.explore += u64::from(explore);
