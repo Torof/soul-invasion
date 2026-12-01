@@ -841,6 +841,19 @@ pub(super) fn put_down(
     if near(tile, here) {
         reserves.put(camp, tile, spare.item);
         mind.hearth_put_kj += spare.kj;
+        // Its caller of the day sees it lay it, if it stands in sight
+        // (D56, amended 1 December 2026).
+        if let Some(caller) = mind
+            .plan
+            .filter(|p| p.act == super::Act::Joined)
+            .and_then(|p| p.leader)
+            && world.body(caller).is_some_and(|c| {
+                !c.condition().asleep
+                    && super::within(c.pos(), here, super::sight_at(world.map(), rules, here))
+            })
+        {
+            mind.put_seen_kj += spare.kj;
+        }
         if let Some(seen) = mind.hearth_seen.as_mut() {
             // It knows what it laid itself (step 4).
             seen.kj += spare.kj;
@@ -991,6 +1004,7 @@ impl Brains {
         for mind in self.minds.values_mut() {
             mind.hearth_extra_kj = 0;
             mind.hearth_put_kj = 0;
+            mind.put_seen_kj = 0;
         }
         let now = world.tick().0;
         for (camp, present) in circles {

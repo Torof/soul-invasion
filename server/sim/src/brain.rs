@@ -2680,6 +2680,10 @@ pub struct Mind {
     hearth_extra_kj: u64,
     /// What it put down at its hearth's reserve today (D58).
     hearth_put_kj: u64,
+    /// Of it, what it put down in the sight of the caller of its group of
+    /// the day (D56, amended 1 December 2026): what the caller saw it
+    /// bring back, besides what it still carries at nightfall.
+    put_seen_kj: u64,
     /// What it carries for its hearth (D58): its own's share of what it
     /// gathered while it owed its hearth, not its own to eat; put down at
     /// the camp.
@@ -2937,6 +2941,7 @@ impl Mind {
             care: 0,
             hearth_extra_kj: 0,
             hearth_put_kj: 0,
+            put_seen_kj: 0,
             hearth_carried_kj: 0,
             hearth_seen: None,
             hearth_meal: None,
@@ -5793,11 +5798,6 @@ impl Brains {
         let (kin, season) = temper_today(world, rules, day, &self.minds);
         let ids: Vec<BodyId> = self.minds.keys().copied().collect();
         let follows = self.follows_today(world, rules, day);
-        let gathered: BTreeMap<BodyId, u64> = self
-            .minds
-            .iter()
-            .map(|(&id, m)| (id, m.gathered_today_kj))
-            .collect();
         let indirect: BTreeSet<BodyId> = follows
             .iter()
             .filter(|f| f.how != FOLLOW_TOLD && f.fed)
@@ -5881,7 +5881,7 @@ impl Brains {
                 self.news.extend(news);
             }
         }
-        self.review_day(world, rules, day, (&follows, &gathered));
+        self.review_day(world, rules, day, &follows);
         self.end_groups(now, u64::from(world.calendar().ticks_per_second()));
         self.children_follow(world, &ids);
     }
@@ -6080,13 +6080,7 @@ impl Brains {
     /// empty: `wear`), each caller notes a fact on each member of its
     /// group (it waited for it, it came back with less than a day of its
     /// need), and the groups' returns wait for the next fire's accounts.
-    fn review_day(
-        &mut self,
-        world: &World,
-        rules: &Content,
-        day: u64,
-        (follows, gathered): (&[Follow], &BTreeMap<BodyId, u64>),
-    ) {
+    fn review_day(&mut self, world: &World, rules: &Content, day: u64, follows: &[Follow]) {
         let rep = &rules.needs.reputation;
         let dec = &rules.needs.decisions;
         let now = world.tick().0;
@@ -6124,18 +6118,21 @@ impl Brains {
             // What the caller knows of each member's day is what it sees
             // of it at nightfall, back by it with what it brought (no
             // telepathy, amended 29 November 2026): a member out of its
-            // sight is not judged.
+            // sight is not judged. What it brought is what it carries now
+            // and what the caller saw it lay at the hearth (amended 1
+            // December 2026: never what it ate on the way, unseen).
             let Some(at) = world.body(leader).map(Body::pos) else {
                 continue;
             };
             let sight = sight_at(world.map(), rules, at);
             for &m in g.members.iter().skip(1) {
-                let (Some(body), Some(&gathered)) = (world.body(m), gathered.get(&m)) else {
+                let (Some(body), Some(mind)) = (world.body(m), self.minds.get(&m)) else {
                     continue;
                 };
                 if !within(body.pos(), at, sight) {
                     continue;
                 }
+                let gathered = carried_kj(world, rules, m) + mind.put_seen_kj;
                 seen += 1;
                 let little = gathered < need_kj_per_day(rules, body);
                 fed += u32::from(!little);
@@ -19235,8 +19232,19 @@ mod tests {
         let follows = brains.follows_today(&world, &rules, day);
         assert_eq!(follows.len(), 1);
         assert!(follows[0].fed && follows[0].whom == lead && follows[0].how == FOLLOW_JOINED);
-        let gathered = BTreeMap::from([(member, need), (lead, 0)]);
-        brains.review_day(&world, &rules, day, (&follows, &gathered));
+        // It gathered its day's need, but ate it on the way: its caller
+        // sees it back with nothing (no telepathy, amended 1 December
+        // 2026).
+        let mut ate = brains.clone();
+        ate.review_day(&world, &rules, day, &follows);
+        assert_eq!(
+            ate.minds[&lead].companions[0].flags,
+            FACT_WAITED | FACT_LITTLE,
+            "what it ate unseen is not what it brought"
+        );
+        // It laid it at the hearth in its caller's sight.
+        brains.minds.get_mut(&member).unwrap().put_seen_kj = need;
+        brains.review_day(&world, &rules, day, &follows);
         let rep = &rules.needs.reputation;
         assert_eq!(
             brains.minds[&member].believed(&brains.memory, rep, activity_index("gather"), day32),
@@ -23468,17 +23476,16 @@ mod tests {
             .waited_for
             .insert(member);
         let day = today(&world);
-        let gathered = BTreeMap::from([(member, 0), (lead, 0)]);
         let at = world.body(lead).unwrap().pos();
         let away = out_of_sight(&world, &rules, at);
         world.teleport(member, away, &rules, &mut Vec::new());
         let mut out = brains.clone();
-        out.review_day(&world, &rules, day, (&[], &gathered));
+        out.review_day(&world, &rules, day, &[]);
         assert!(out.minds[&lead].companions.is_empty(), "unseen, not judged");
         assert_eq!(out.accounts, [(lead, vec![member], (0, 0, 0))]);
         // Back by its caller at nightfall: seen, it is judged.
         world.teleport(member, Pos::new(at.x + 1, at.y), &rules, &mut Vec::new());
-        brains.review_day(&world, &rules, day, (&[], &gathered));
+        brains.review_day(&world, &rules, day, &[]);
         assert_eq!(brains.minds[&lead].companions.len(), 1);
         assert_eq!(brains.accounts, [(lead, vec![member], (1, 0, 1))]);
     }
