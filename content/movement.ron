@@ -137,6 +137,19 @@
         reach_mm: 700,
         astray_open_permille: 100,
         astray_canopy_permille: 1000,
+        // Hearing the camp (1 December 2026; the project lead: "oui, un vrai
+        // sens"): lost in the dark, a body calls, and when someone lies at
+        // its camp within this many metres the camp answers and it walks to
+        // the voices. Voices carry at night: searchers heard a shout with an
+        // effective sweep width of 306 m at night in a New Zealand beech
+        // forest (Koester, Gordon, Wells & Tucker, Journal of Search & Rescue
+        // 1(1), night of 18-19 July 2009; 332 m by day), and a shout of some
+        // 88 dB at 1 m stops being heard beyond some 200 m in a coniferous
+        // forest with 45-60 dB of ambient noise (Finlay, Journal of Search &
+        // Rescue 7(2), 2024). Half the night's sweep width, the same in the
+        // open and under the trees (a simplification: the open carries
+        // farther, no figure verified). 0: nothing is heard.
+        voice_heard_m: 150,
     ),
     terrain_costs: {
         grass: Some(10),

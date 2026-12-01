@@ -79,7 +79,7 @@ fn turned(
         (id, body, body.pos()),
         &mut mind,
         (&food, seed, false),
-        &mut news,
+        (&crate::memory::Store::new(), &mut news),
     );
     match news[..] {
         [

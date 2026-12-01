@@ -73,6 +73,20 @@ pub enum Clue {
     Ate(u16),
     /// The place where it last drank.
     Drank(PlaceKey),
+    /// The light it set off home in, as it saw the sky (lost in the
+    /// dark, 1 December 2026): 0 the sun high, 1 the sun low, 2 the
+    /// twilight, 3 the dark.
+    SetOffLight(u8),
+    /// Its walk home when it set off, in walking time: 0 near, 1 far.
+    Walk(u8),
+    /// Its way home ran mostly under trees.
+    Woods,
+    /// The moon lit the sky.
+    Moon,
+    /// It saw nobody else around it.
+    Alone,
+    /// It carried a load: half what its arms and containers hold, or more.
+    Loaded,
 }
 
 impl Clue {
@@ -88,9 +102,47 @@ impl Clue {
             Clue::SickAtFire => "sick_at_fire",
             Clue::Ate(_) => "ate",
             Clue::Drank(_) => "drank",
+            Clue::SetOffLight(_) => "set_off_light",
+            Clue::Walk(_) => "walk",
+            Clue::Woods => "woods",
+            Clue::Moon => "moon",
+            Clue::Alone => "alone",
+            Clue::Loaded => "loaded",
+        }
+    }
+
+    /// The circumstance named `name` (`content::CLUES`) with `value`, as a
+    /// starting memory writes it in the content: only the circumstances
+    /// that name no place nor material of a world (the light, the walk,
+    /// the season, a flag given as "yes"). `None` otherwise.
+    #[must_use]
+    pub fn parse(name: &str, value: &str) -> Option<Clue> {
+        let class = |names: &[&str]| {
+            names
+                .iter()
+                .position(|n| *n == value)
+                .and_then(|i| u8::try_from(i).ok())
+        };
+        let flag = |clue: Clue| (value == "yes").then_some(clue);
+        match name {
+            "set_off_light" => class(&LIGHTS).map(Clue::SetOffLight),
+            "walk" => class(&["near", "far"]).map(Clue::Walk),
+            "season" => class(&["spring", "summer", "autumn", "winter"]).map(Clue::Season),
+            "camp_age" => class(&["new", "settled", "old"]).map(Clue::CampAge),
+            "crowd" => class(&["few", "some", "many"]).map(Clue::Crowd),
+            "cold_night" => flag(Clue::ColdNight),
+            "sick_at_fire" => flag(Clue::SickAtFire),
+            "woods" => flag(Clue::Woods),
+            "moon" => flag(Clue::Moon),
+            "alone" => flag(Clue::Alone),
+            "loaded" => flag(Clue::Loaded),
+            _ => None,
         }
     }
 }
+
+/// The lights a body sets off in, by [`Clue::SetOffLight`]'s number.
+pub const LIGHTS: [&str; 4] = ["high_sun", "low_sun", "twilight", "dark"];
 
 /// The sign a belief is held by (D59, amended 27 November 2026; the
 /// project lead: a belief is held through fear or reward).

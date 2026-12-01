@@ -1380,6 +1380,13 @@
                 trials_per_season: 1,
                 gives_up_seasons: 1,
             ),
+            // Lost in the dark (1 December 2026): a walk home that ended
+            // lost in the dark, lived; believed, no trial of the hands.
+            (
+                refusal: "lost_dark",
+                trials_per_season: 0,
+                gives_up_seasons: 1,
+            ),
         ],
         fades_seasons: 2,
         mind_slots: 3,
@@ -1738,8 +1745,9 @@
     //                up (none before: unjudged);
     //   judge_nights: 8 — fewer nights than this away from the camp left:
     //                unjudged;
-    //   levers:       each kind of cause and its lever; only `leave` is
-    //                built, the others are counted where they would apply.
+    //   levers:       each kind of cause and its lever; `leave` and
+    //                `set_off_early` (a light, 1 December 2026) are built,
+    //                the others are counted where they would apply.
     learning: (
         ailments: [(gut, "ill_gut"), (chest, "ill_chest")],
         clues: [
@@ -1788,8 +1796,91 @@
                 ("food", "avoid"),
                 ("water", "drink_elsewhere"),
                 ("gesture", "otherwise"),
+                ("light", "set_off_early"),
+                ("way", "otherwise"),
             ],
         ),
+        // Lost in the dark lived as a problem (1 December 2026; the study
+        // `content/ai-reserve/review/vivarium/lot-5/etude-risque-noir-2026-
+        // 12-01.md`). A body whose walk home ended lost in the dark (it came
+        // where it thought its camp was and did not see it) lives a mark of
+        // `problem`; its episode holds what it perceived of that walk, each
+        // once, by the names below and their kind: the light it set off in,
+        // as it saw the sky (`set_off_light`: the sun high, the sun low, the
+        // twilight, the dark), its walk home then (`walk`: near or far), its
+        // way home mostly under trees (`woods`), the moon lighting the sky
+        // when it found itself lost (`moon`), nobody else in its sight
+        // (`alone`), a load carried (`loaded`), the season. Noticing,
+        // cross-checking, telling and the tradition are the illness's. The
+        // kinds `light` and `way` are its own. D30 placeholders:
+        //   low_sun_degrees: 10 — under this height the sun is low (from
+        //                memory: the hour before sunset at middle latitudes);
+        //   far_minutes: 30 — a walk home of half a game hour or more is
+        //                far (the half hour of the trips' choice);
+        //   woods_permille: 500 — a way home half under trees or more runs
+        //                under the trees;
+        //   loaded_percent: 50 — carrying half of what it can or more, it is
+        //                loaded;
+        //   unlived_copy_credit: 70 — a grown listener who never got lost
+        //                takes a belief of it told at the fire when it
+        //                believes the teller this much (the project lead, 1
+        //                December 2026: "on l'a dit oralement"); one who
+        //                lived it takes it at `copy_credit`, children by the
+        //                tradition as for any belief.
+        //   margin_minutes_per_point: 1 — the lever of a belief of the dark
+        //                (a suspect of kind `light`: `set_off_early`): its
+        //                holder sets off home while the light left, read on
+        //                the sun, is its walk home and a margin of a game
+        //                minute a point of the belief's strength (an hour
+        //                for one lived, half for one told), wherever it is
+        //                away from its camp, the half hour around it too;
+        //                its other suspects must hold of the walk as it
+        //                perceives it now (under trees, far, alone...).
+        //                The choice is the trip's (home, stay, go on), and
+        //                staying where its walk home would end in the dark
+        //                risks the belief's strength × `acting.fear_tenths`.
+        // Absent: getting lost marks nobody.
+        lost: (
+            problem: "lost_dark",
+            clues: [
+                ("set_off_light", "light"),
+                ("walk", "way"),
+                ("woods", "way"),
+                ("moon", "weather"),
+                ("alone", "company"),
+                ("loaded", "gesture"),
+                ("season", "season"),
+            ],
+            low_sun_degrees: 10,
+            far_minutes: 30,
+            woods_permille: 500,
+            loaded_percent: 50,
+            unlived_copy_credit: 70,
+            margin_minutes_per_point: 1,
+        ),
+        // The starting memory: the beliefs the founding people hold when the
+        // world is born (the project lead, 1 December 2026: "Tous les
+        // adultes devraient l'avoir, ce savoir… on ne veut pas l'écrire
+        // comme ça, on veut qu'il l'ait appris"). Content, never a rule:
+        // each is written as the very record a belief come to by learning
+        // leaves, held as told (by the tradition of the world before), dated
+        // the world's first journée; its holders tell it when a mark renews
+        // it, as any belief. Children born later do not hold it: they take
+        // it at the fire, follow, or live it. Each entry: its problem, what
+        // it accuses (a circumstance's name and its value), its strength
+        // drawn for each holder between the two (a belief told, 30, to one
+        // lived, 60), and the age from which a founder holds it. Empty:
+        // nobody holds anything at birth.
+        //   "walking home in the dark, one gets lost": the founders of 16
+        //                and over.
+        starting: [
+            (
+                problem: "lost_dark",
+                suspects: [("set_off_light", "dark")],
+                strength: (30, 60),
+                from_years: 16,
+            ),
+        ],
     ),
     // The search for an absent kin (D56, amended 27 November 2026): at the
     // dawn's fire a spouse, a parent or a child not seen for `after_nights`

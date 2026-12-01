@@ -2651,6 +2651,11 @@ pub fn run_watched(
                 if !infant && age_days >= 18 * per_year {
                     brains.start_memory(&world, content, id);
                 }
+                // The starting memory's beliefs (1 December 2026): the
+                // content's `learning.starting`, each from its own age.
+                if !infant {
+                    brains.start_beliefs(&world, content, id);
+                }
                 if knowers > 0 && !infant && age_days >= 18 * per_year {
                     knowers -= 1;
                     brains.teach_hands(id, sim::brain::container_deeds(content));
@@ -3673,6 +3678,7 @@ pub fn run_watched(
                 | News::Unanswered { .. }
                 | News::WayRemembered { .. }
                 | News::LostInTheDark { .. }
+                | News::HomeSetOff { .. }
                 | News::HomeWalkStopped { .. } => continue,
                 News::Copied {
                     body,

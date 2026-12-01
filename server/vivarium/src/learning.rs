@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use sim::brain::{Brains, Forgot, LearnStep, News, TrialEnd};
 use sim::content::{CLUE_KINDS, Content, Illness, LEVERS};
-use sim::memory::{Clue, Record, RecordId, Suspect};
+use sim::memory::{Clue, LIGHTS, Record, RecordId, Suspect};
 use sim::{Ailment, World};
 
 /// The bands of will a noticer is counted in: timid under 20, willing
@@ -84,7 +84,27 @@ fn truth(illness: Option<&Illness>, ailment: Option<Ailment>, clue: Clue) -> u8 
                 0
             }
         }
-        Clue::Ate(_) => 0,
+        Clue::Ate(_)
+        | Clue::SetOffLight(_)
+        | Clue::Walk(_)
+        | Clue::Woods
+        | Clue::Moon
+        | Clue::Alone
+        | Clue::Loaded => 0,
+    }
+}
+
+/// What a suspect of getting lost in the dark is worth against the rule
+/// of the dark's stray (1 December 2026, `brain::in_the_dark`): 2 true,
+/// 1 partly, 0 false. Setting off in the dark is the cause, and under the
+/// trees the stray is the whole walk; the twilight turns to dark on the
+/// way, and a far walk strays farther: partly. The moon, company, a load
+/// and the season play no part in the stray.
+fn lost_truth(clue: Clue) -> u8 {
+    match clue {
+        Clue::SetOffLight(3) | Clue::Woods => 2,
+        Clue::SetOffLight(2) | Clue::Walk(1) => 1,
+        _ => 0,
     }
 }
 
@@ -121,6 +141,15 @@ fn words(content: &Content, problem: &str, suspects: &[Suspect]) -> String {
                 .map_or("?", |m| m.id.as_str())
         ),
         Clue::Drank(_) => "drank_there".to_owned(),
+        Clue::SetOffLight(l) => format!(
+            "set_off:{}",
+            LIGHTS.get(usize::from(l)).copied().unwrap_or("?")
+        ),
+        Clue::Walk(w) => format!("walk:{}", ["near", "far"][usize::from(w.min(1))]),
+        Clue::Woods => "woods".to_owned(),
+        Clue::Moon => "moon".to_owned(),
+        Clue::Alone => "alone".to_owned(),
+        Clue::Loaded => "loaded".to_owned(),
     };
     let accused: Vec<String> = suspects.iter().map(one).collect();
     format!("{problem}: {}", accused.join(" + "))
@@ -142,6 +171,8 @@ struct ByContent {
     /// The kinds of its suspects.
     kinds: Vec<&'static str>,
     born: [u32; 3],
+    /// Held from the starting memory.
+    started: u32,
     told: u32,
     copied: u32,
     tradition: u32,
@@ -156,6 +187,9 @@ struct Sample {
     holders: u32,
     own: u32,
     heard: u32,
+    /// Held from the starting memory (counted apart from heard and the
+    /// tradition).
+    started: u32,
     tradition: u32,
     children_tradition: u32,
     by_verdict: BTreeMap<&'static str, u32>,
@@ -187,6 +221,10 @@ pub struct LearningProbe {
     acting: bool,
     /// The gut's problem index.
     gut: Option<u8>,
+    /// The problem index of getting lost in the dark.
+    lost: Option<u8>,
+    /// Beliefs held from the starting memory.
+    started: u32,
     minded: u32,
     /// The levers that would apply, by index.
     would: BTreeMap<u8, u32>,
@@ -260,10 +298,17 @@ impl LearningProbe {
             .iter()
             .position(|r| r == "ill_gut")
             .and_then(|i| u8::try_from(i).ok());
+        let lost = learning.lost.as_ref().and_then(|l| {
+            problems
+                .iter()
+                .position(|r| *r == l.problem)
+                .and_then(|i| u8::try_from(i).ok())
+        });
         Self {
             on: true,
             acting: learning.acting.is_some(),
             gut,
+            lost,
             problems,
             ailments,
             illness: content.needs.illness.clone(),
@@ -299,30 +344,8 @@ impl LearningProbe {
                 }
                 LearnStep::Noticed { .. } => self.noticed[b] += 1,
                 LearnStep::SawNothing { .. } => self.saw_nothing[b] += 1,
-                LearnStep::Believed { record } => {
-                    self.believed[b] += 1;
-                    let Some(Record::Belief { kind, suspects, .. }) = brains.memory().get(record)
-                    else {
-                        continue;
-                    };
-                    let ailment = self.ailments.get(kind).copied();
-                    let worths: Vec<u8> = suspects
-                        .iter()
-                        .map(|s| truth(self.illness.as_ref(), ailment, s.clue))
-                        .collect();
-                    let verdict = verdict(&worths);
-                    let content = self.content.as_ref().expect("on");
-                    let words = words(content, self.problem(*kind), suspects);
-                    *self.born_verdicts.entry(verdict).or_default() += 1;
-                    let c = self.contents.entry(words.clone()).or_default();
-                    c.verdict = verdict;
-                    c.kinds = suspects
-                        .iter()
-                        .map(|s| CLUE_KINDS.get(usize::from(s.kind)).copied().unwrap_or("?"))
-                        .collect();
-                    c.born[b] += 1;
-                    self.records.insert(record, Born { words, verdict });
-                }
+                LearnStep::Believed { record } => self.born(brains, record, Some(b)),
+                LearnStep::Started { record } => self.born(brains, record, None),
                 LearnStep::Renewed { heard, .. } => {
                     if heard {
                         self.renewed_heard += 1;
@@ -367,6 +390,50 @@ impl LearningProbe {
                 _ => self.act_step(*step, season),
             }
         }
+    }
+
+    /// A belief come to by a body of will band `band`, or held from the
+    /// starting memory (`band` none).
+    fn born(&mut self, brains: &Brains, record: RecordId, band: Option<usize>) {
+        let started = band.is_none();
+        if started {
+            self.started += 1;
+        } else {
+            self.believed[band.unwrap_or(0)] += 1;
+        }
+        let Some(Record::Belief { kind, suspects, .. }) = brains.memory().get(record) else {
+            return;
+        };
+        let ailment = self.ailments.get(kind).copied();
+        let lost = Some(*kind) == self.lost;
+        let worths: Vec<u8> = suspects
+            .iter()
+            .map(|s| {
+                if lost {
+                    lost_truth(s.clue)
+                } else {
+                    truth(self.illness.as_ref(), ailment, s.clue)
+                }
+            })
+            .collect();
+        let verdict = verdict(&worths);
+        let content = self.content.as_ref().expect("on");
+        let words = words(content, self.problem(*kind), suspects);
+        if !started {
+            *self.born_verdicts.entry(verdict).or_default() += 1;
+        }
+        let c = self.contents.entry(words.clone()).or_default();
+        c.verdict = verdict;
+        c.kinds = suspects
+            .iter()
+            .map(|s| CLUE_KINDS.get(usize::from(s.kind)).copied().unwrap_or("?"))
+            .collect();
+        if started {
+            c.started += 1;
+        } else {
+            c.born[band.unwrap_or(0)] += 1;
+        }
+        self.records.insert(record, Born { words, verdict });
     }
 
     /// An acting step of `season` (D59, amended 27 November 2026).
@@ -442,12 +509,14 @@ impl LearningProbe {
         let mut holders = std::collections::BTreeSet::new();
         for held in brains.beliefs() {
             holders.insert(held.body);
-            if held.own {
+            if held.start {
+                s.started += 1;
+            } else if held.own {
                 s.own += 1;
             } else {
                 s.heard += 1;
             }
-            if held.tradition {
+            if held.tradition && !held.start {
                 s.tradition += 1;
                 let child = world
                     .body(held.body)
@@ -492,6 +561,7 @@ impl LearningProbe {
                     "verdict": c.verdict,
                     "kinds": c.kinds,
                     "born": bands(&c.born),
+                    "started": c.started,
                     "told": c.told,
                     "copied": c.copied,
                     "copied_tradition": c.tradition,
@@ -511,6 +581,7 @@ impl LearningProbe {
                     "holders": s.holders,
                     "own": s.own,
                     "heard": s.heard,
+                    "started": s.started,
                     "tradition": s.tradition,
                     "children_tradition": s.children_tradition,
                     "by_verdict": s.by_verdict,
@@ -524,6 +595,7 @@ impl LearningProbe {
             "noticed": bands(&self.noticed),
             "saw_nothing": bands(&self.saw_nothing),
             "believed": bands(&self.believed),
+            "started": self.started,
             "living_by_band": BANDS.iter().zip(self.living_bands).map(|(b, n)| ((*b).to_owned(), json!(n))).collect::<serde_json::Map<_, _>>(),
             "born_by_verdict": self.born_verdicts,
             "renewed": {"lived": self.renewed_lived, "heard": self.renewed_heard},

@@ -48,7 +48,7 @@
 use std::time::Instant;
 
 use super::acting::{self, Doing};
-use super::{Brains, Mind, News, place_of, place_side, problems, season_of_day, today};
+use super::{Brains, Mind, News, place_of, place_side, problems, season_of_day, today, today_u32};
 use crate::content::{Content, Learning};
 use crate::r#gen::scatter::{self, purpose};
 use crate::memory::{self, Access, Clue, PlaceKey, Record, RecordId, Sign, Store, Suspect};
@@ -75,6 +75,24 @@ pub struct Learner {
     pub(super) beliefs: Vec<Held>,
     /// What its acting keeps (D59, amended 27 November 2026).
     pub(super) act: Doing,
+    /// What it saw when it last set off home (lost in the dark, 1
+    /// December 2026).
+    pub(super) set_off: Option<SetOff>,
+}
+
+/// What a body saw when it set off home (1 December 2026): the light, as
+/// it read the sky ([`crate::memory::LIGHTS`]), its walk home far or not,
+/// its way home mostly under trees or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SetOff {
+    /// The journée it set off.
+    pub(super) day: u32,
+    /// The light, 0 the sun high to 3 the dark.
+    pub(super) light: u8,
+    /// Its walk home was far.
+    pub(super) far: bool,
+    /// Its way home ran mostly under trees.
+    pub(super) woods: bool,
 }
 
 /// An episode's gravity for its holder (D59, amended 27 November 2026):
@@ -158,6 +176,12 @@ pub enum LearnStep {
     SawNothing {
         /// The problem.
         kind: u8,
+    },
+    /// It holds a belief of the starting memory (1 December 2026): the
+    /// world was born with it.
+    Started {
+        /// The belief.
+        record: RecordId,
     },
     /// It came to a belief.
     Believed {
@@ -300,6 +324,8 @@ pub struct BeliefHeld {
     pub tradition: bool,
     /// Its strength when last renewed, in points (0 without acting).
     pub strength: u8,
+    /// Held from the starting memory (1 December 2026).
+    pub start: bool,
 }
 
 impl Learner {
@@ -750,6 +776,111 @@ pub(super) fn suspects_before(
     suspects
 }
 
+/// What `body`, lost in the dark at `here`, perceived of its walk home
+/// (1 December 2026): its own senses and its memory of the set-off only,
+/// each circumstance its content names once.
+pub(super) fn perceive_lost(
+    world: &World,
+    rules: &Content,
+    lost: &crate::content::Lost,
+    (body, here): (&Body, crate::Pos),
+    (set_off, day): (SetOff, u64),
+) -> Vec<Clue> {
+    let mut clues = Vec::with_capacity(lost.clues.len());
+    for (name, _) in &lost.clues {
+        let clue = match name.as_str() {
+            "set_off_light" => Some(Clue::SetOffLight(set_off.light)),
+            "walk" => Some(Clue::Walk(u8::from(set_off.far))),
+            "woods" => set_off.woods.then_some(Clue::Woods),
+            "moon" => world.moon_lights(rules).then_some(Clue::Moon),
+            "alone" => super::sees_nobody(world, rules, (body.id(), here)).then_some(Clue::Alone),
+            "loaded" => {
+                let can = u64::from(body.capacity_g(&rules.movement));
+                (can > 0 && u64::from(body.load_g()) * 100 >= can * u64::from(lost.loaded_percent))
+                    .then_some(Clue::Loaded)
+            }
+            "season" => Some(Clue::Season(season_of_day(world, day))),
+            _ => None,
+        };
+        clues.extend(clue);
+    }
+    clues
+}
+
+/// `id`, lost in the dark (1 December 2026), lives a mark of the problem
+/// its content names: the episode of what it perceived of its walk home
+/// written once, as its own (the illness's chain from there: noticing,
+/// cross-checking, telling). Nothing when the content's `learning.lost`
+/// is absent.
+pub(super) fn lost_mark(
+    world: &World,
+    rules: &Content,
+    seed: u64,
+    (id, body, mind): (BodyId, &Body, &mut Mind),
+    (set_off, memory, news): (SetOff, &mut Store, &mut Vec<News>),
+) {
+    let Some(learning) = &rules.needs.learning else {
+        return;
+    };
+    let Some(lost) = &learning.lost else {
+        return;
+    };
+    let Some(kind) = rules.needs.problems.kind_of(&lost.problem) else {
+        return;
+    };
+    let day = today(world);
+    let clues = perceive_lost(world, rules, lost, (body, body.pos()), (set_off, day));
+    let today = u32::try_from(day).unwrap_or(u32::MAX);
+    let (record, _) = memory.intern(Record::Episode {
+        body: id,
+        day: today,
+        kind,
+        clues,
+    });
+    let ctx = Ctx {
+        world,
+        rules,
+        learning,
+        seed,
+        day,
+        now: world.tick().0,
+    };
+    let access = Access {
+        record,
+        by: id,
+        day: today,
+    };
+    mark(
+        &ctx,
+        (id, body, mind),
+        (kind, access, 1, GRAVE_OWN),
+        memory,
+        news,
+    );
+}
+
+/// The credit a listener needs in a teller to take a belief of `kind`
+/// (D59): `copy_credit` when it carries the problem or is a child (the
+/// tradition); none otherwise, but for getting lost in the dark (the
+/// project lead, 1 December 2026: "on l'a dit oralement"): a grown
+/// listener who never lived it takes it believing its teller more
+/// (`lost.unlived_copy_credit`).
+fn copy_needed(
+    rules: &Content,
+    learning: &Learning,
+    kind: u8,
+    (carries, child): (bool, bool),
+) -> Option<u32> {
+    if carries || child {
+        return Some(learning.copy_credit);
+    }
+    learning
+        .lost
+        .as_ref()
+        .filter(|l| rules.needs.problems.kind_of(&l.problem) == Some(kind))
+        .map(|l| l.unlived_copy_credit.max(learning.copy_credit))
+}
+
 /// The kin relation of the sick `sick` to `seer` (D59): its weight in
 /// the draw, 0 when not a kin. A child under sixteen of the seer's weighs
 /// `child_times`; its spouse and its parent, once.
@@ -864,6 +995,83 @@ impl Brains {
             &mut self.memory,
             &mut self.news,
         );
+    }
+
+    /// `id`, a founder, holds the starting memory's beliefs its age
+    /// reaches (the content's `learning.starting`; the project lead, 1
+    /// December 2026: "Tous les adultes devraient l'avoir, ce savoir…
+    /// on veut qu'il l'ait appris"): each the same record a belief come to
+    /// by learning leaves, held as told by the tradition of the world
+    /// before, its strength drawn for it between the content's two, dated
+    /// today; nothing to tell until a mark renews it. Never called for a
+    /// body born in the world: it takes it at the fire, follows, or lives
+    /// it.
+    pub fn start_beliefs(&mut self, world: &World, rules: &Content, id: BodyId) {
+        let Some(learning) = &rules.needs.learning else {
+            return;
+        };
+        let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
+            return;
+        };
+        let day = today_u32(world);
+        for (i, start) in learning.starting.iter().enumerate() {
+            let Some(kind) = rules.needs.problems.kind_of(&start.problem) else {
+                continue;
+            };
+            if world.age_milli(body) < u64::from(start.from_years) * 1000
+                || mind.learner.beliefs.iter().any(|h| h.kind == kind)
+            {
+                continue;
+            }
+            let mut suspects: Vec<Suspect> = start
+                .suspects
+                .iter()
+                .filter_map(|(name, value)| {
+                    let clue = Clue::parse(name, value)?;
+                    Some(Suspect {
+                        clue,
+                        kind: learning.kind_of(name).unwrap_or(u8::MAX),
+                    })
+                })
+                .collect();
+            suspects.sort_unstable();
+            let (low, high) = start.strength;
+            let span = u64::from(high.saturating_sub(low)) + 1;
+            let drawn = u64::from(low)
+                + scatter::roll(
+                    self.seed,
+                    purpose::LEARN_START,
+                    &[u64::from(id.0), u64::try_from(i).unwrap_or(u64::MAX)],
+                ) % span;
+            let (record, _) = self.memory.intern(Record::Belief {
+                body: id,
+                day,
+                kind,
+                sign: Sign::Fear,
+                suspects,
+            });
+            mind.learner.beliefs.push(Held {
+                kind,
+                access: Access {
+                    record,
+                    by: id,
+                    day,
+                },
+                renewed: day,
+                against: 0,
+                credit: 100,
+                fresh: false,
+                tradition: true,
+                strength: u8::try_from(drawn.min(100)).unwrap_or(100),
+                lesson: false,
+            });
+            self.news.push(News::Learning {
+                body: id,
+                will: mind.will,
+                step: LearnStep::Started { record },
+                at: world.tick().0,
+            });
+        }
     }
 
     /// The dawn's learning (D59), before the fire's other parts: what
@@ -1168,9 +1376,9 @@ impl Brains {
         };
         let carries = carries_fresh(rules, cycle, mind, told.kind, dawn);
         let child = world.age_milli(body) < u64::from(learning.child_years) * 1000;
-        if !carries && !child {
+        let Some(needed) = copy_needed(rules, learning, told.kind, (carries, child)) else {
             return;
-        }
+        };
         // On what it has seen of the teller, never the teller's will (no
         // telepathy, amended 29 November 2026).
         let standing = mind.standing_of(&self.memory, &rules.needs.reputation, teller, dawn32);
@@ -1197,7 +1405,7 @@ impl Brains {
                 || matches!(self.memory.get(h.access.record),
                     Some(Record::Belief { suspects: s, .. }) if s.as_slice() == suspects);
             if same {
-                if told.renewed <= h.renewed || u32::from(credit) < learning.copy_credit {
+                if told.renewed <= h.renewed || u32::from(credit) < needed {
                     return;
                 }
                 let again = &mut mind.learner.beliefs[at];
@@ -1214,7 +1422,7 @@ impl Brains {
                 });
                 return;
             }
-            if h.access.by == id || credit <= h.credit || u32::from(credit) < learning.copy_credit {
+            if h.access.by == id || credit <= h.credit || u32::from(credit) < needed {
                 return;
             }
             mind.learner.beliefs.remove(at);
@@ -1228,7 +1436,7 @@ impl Brains {
                 },
                 at: now,
             });
-        } else if u32::from(credit) < learning.copy_credit {
+        } else if u32::from(credit) < needed {
             return;
         }
         self.memory.hold(record);
@@ -1243,7 +1451,7 @@ impl Brains {
             against: 0,
             credit,
             fresh: true,
-            tradition: !carries,
+            tradition: !carries && child,
             strength: heard,
             lesson: false,
         });
@@ -1253,7 +1461,7 @@ impl Brains {
             step: LearnStep::Copied {
                 record,
                 from: teller,
-                tradition: !carries,
+                tradition: !carries && child,
             },
             at: now,
         });
@@ -1276,9 +1484,10 @@ impl Brains {
                     body,
                     kind: h.kind,
                     record: h.access.record,
-                    own: h.access.by == body,
+                    own: h.access.by == body && !h.tradition,
                     tradition: h.tradition,
                     strength: h.strength,
+                    start: h.access.by == body && h.tradition,
                 })
             })
             .collect()
@@ -1895,6 +2104,264 @@ pub(super) mod tests {
             );
         }
         assert_eq!(kin_times(&world, &learning, body, stranger), 0);
+    }
+
+    /// The problem of getting lost in the dark.
+    fn lost_kind(rules: &Content) -> u8 {
+        rules.needs.problems.kind_of("lost_dark").unwrap()
+    }
+
+    /// `id` gets lost in the dark on `day`, having set off as `set_off`.
+    fn lost_on(
+        world: &mut World,
+        brains: &mut Brains,
+        rules: &Content,
+        id: BodyId,
+        (day, set_off): (u64, SetOff),
+    ) {
+        on_day(world, day);
+        let body = world.body(id).unwrap();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        lost_mark(
+            world,
+            rules,
+            brains.seed,
+            (id, body, mind),
+            (set_off, &mut brains.memory, &mut brains.news),
+        );
+    }
+
+    const DARK_WOODS: SetOff = SetOff {
+        day: 0,
+        light: 3,
+        far: false,
+        woods: true,
+    };
+
+    #[test]
+    fn getting_lost_in_the_dark_keeps_an_episode_of_the_light_it_set_off_in() {
+        // 1 December 2026: a lost night leaves its mark and its episode,
+        // each circumstance perceived by the body itself.
+        let (rules, mut world, mut brains, ids) = valley(2);
+        let (id, kind) = (ids[0], lost_kind(&rules));
+        lost_on(&mut world, &mut brains, &rules, id, (0, DARK_WOODS));
+        let mind = &brains.minds[&id];
+        assert!(mind.problems.iter().any(|p| p.kind == kind));
+        let episodes = episodes(&brains, id, kind);
+        assert_eq!(episodes.len(), 1);
+        let clues = &episodes[0];
+        assert!(clues.contains(&Clue::SetOffLight(3)), "{clues:?}");
+        assert!(clues.contains(&Clue::Walk(0)) && clues.contains(&Clue::Woods));
+        assert!(clues.iter().any(|c| matches!(c, Clue::Season(_))));
+        assert!(!clues.contains(&Clue::Alone), "its mate stands by it");
+        // No circumstance of the illness: its own list.
+        assert!(
+            !clues
+                .iter()
+                .any(|c| matches!(c, Clue::Camp(_) | Clue::Ate(_)))
+        );
+        assert!(
+            steps(&mut brains).contains(&LearnStep::Marked { kind, own: true }),
+            "a mark lived"
+        );
+        // Without the section's `lost`, nothing.
+        let (mut rules, mut world, mut brains, ids) = valley(1);
+        learning_mut(&mut rules).lost = None;
+        lost_on(&mut world, &mut brains, &rules, ids[0], (0, DARK_WOODS));
+        assert_eq!(brains.minds[&ids[0]].problems, []);
+        assert_eq!(steps(&mut brains), []);
+    }
+
+    #[test]
+    fn lost_nights_noticed_make_a_belief_of_what_was_there_each_time() {
+        let (mut rules, mut world, mut brains, ids) = valley(1);
+        let (id, kind) = (ids[0], lost_kind(&rules));
+        let l = learning_mut(&mut rules);
+        l.notice_percent_by_will = vec![(0, 100)];
+        l.episodes_kept = 3;
+        // Set off in the dark each time; under trees twice, near once.
+        let ways = [
+            DARK_WOODS,
+            SetOff {
+                far: true,
+                ..DARK_WOODS
+            },
+            SetOff {
+                woods: false,
+                ..DARK_WOODS
+            },
+        ];
+        for (day, way) in ways.into_iter().enumerate() {
+            lost_on(&mut world, &mut brains, &rules, id, (day as u64, way));
+        }
+        let news = steps(&mut brains);
+        let Some(&LearnStep::Believed { record }) = news
+            .iter()
+            .find(|s| matches!(s, LearnStep::Believed { .. }))
+        else {
+            panic!("a belief: {news:?}");
+        };
+        let accused = suspects(&brains, record);
+        assert_ne!(accused, []);
+        for s in &accused {
+            for ep in episodes(&brains, id, kind) {
+                assert!(ep.contains(&s.clue), "{s:?} there each time");
+            }
+        }
+        assert!(
+            !accused.iter().any(|s| s.clue == Clue::Woods),
+            "not under trees the third time"
+        );
+        let light = accused.iter().find(|s| s.clue == Clue::SetOffLight(3));
+        if let Some(light) = light {
+            assert_eq!(
+                crate::content::CLUE_KINDS.get(usize::from(light.kind)),
+                Some(&"light"),
+                "its kind from the lost's own list"
+            );
+        }
+    }
+
+    #[test]
+    fn a_belief_of_the_dark_is_taken_by_the_children_and_by_a_grown_who_never_lived_it_believing_more()
+     {
+        // The project lead, 1 December 2026 (Q3): "on l'a dit oralement".
+        let (mut rules, mut world, mut brains, ids) = valley(3);
+        let (teller, child) = (ids[0], ids[2]);
+        let kind = lost_kind(&rules);
+        let years = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(child, 8 * years, Sex::Male);
+        learning_mut(&mut rules).copy_credit = 1;
+        learning_mut(&mut rules)
+            .lost
+            .as_mut()
+            .unwrap()
+            .unlived_copy_credit = 100;
+        let record = brains
+            .memory
+            .intern(Record::Belief {
+                body: teller,
+                day: 2,
+                kind,
+                sign: Sign::Fear,
+                suspects: vec![Suspect {
+                    clue: Clue::SetOffLight(3),
+                    kind: 7,
+                }],
+            })
+            .0;
+        hold(&mut brains, teller, (kind, record, teller), (2, true));
+        on_day(&mut world, 3);
+        let learning = rules.needs.learning.clone().unwrap();
+        brains.tell_beliefs(&world, &rules, &learning, &ids);
+        let held: Vec<BodyId> = brains.beliefs().iter().map(|b| b.body).collect();
+        assert_eq!(held, [teller, child], "the grown believes it too little");
+        assert!(steps(&mut brains).contains(&LearnStep::Copied {
+            record,
+            from: teller,
+            tradition: true
+        }));
+        // Believing its teller enough, the grown takes it, heard, not by
+        // the tradition.
+        let (mut rules, mut world, mut brains, ids) = valley(2);
+        let (teller, grown) = (ids[0], ids[1]);
+        learning_mut(&mut rules).copy_credit = 1;
+        learning_mut(&mut rules)
+            .lost
+            .as_mut()
+            .unwrap()
+            .unlived_copy_credit = 1;
+        let record = brains
+            .memory
+            .intern(Record::Belief {
+                body: teller,
+                day: 2,
+                kind,
+                sign: Sign::Fear,
+                suspects: vec![Suspect {
+                    clue: Clue::SetOffLight(3),
+                    kind: 7,
+                }],
+            })
+            .0;
+        hold(&mut brains, teller, (kind, record, teller), (2, true));
+        on_day(&mut world, 3);
+        let learning = rules.needs.learning.clone().unwrap();
+        brains.tell_beliefs(&world, &rules, &learning, &ids);
+        assert!(steps(&mut brains).contains(&LearnStep::Copied {
+            record,
+            from: teller,
+            tradition: false
+        }));
+        assert!(
+            brains
+                .beliefs()
+                .iter()
+                .any(|b| b.body == grown && !b.tradition)
+        );
+    }
+
+    #[test]
+    fn the_founders_hold_the_starting_belief_as_the_record_a_learnt_one_leaves() {
+        // The project lead, 1 December 2026: "Tous les adultes devraient
+        // l'avoir, ce savoir… on veut qu'il l'ait appris". Content, never
+        // a rule: a founder of sixteen or more holds it, a child does not.
+        let (mut rules, mut world, mut brains, ids) = valley(3);
+        let (grown, child, learner) = (ids[0], ids[1], ids[2]);
+        let kind = lost_kind(&rules);
+        let years = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(child, 8 * years, Sex::Male);
+        brains.start_beliefs(&world, &rules, grown);
+        brains.start_beliefs(&world, &rules, child);
+        let held = brains.beliefs();
+        assert_eq!(held.len(), 1);
+        let h = held[0];
+        assert!(h.body == grown && h.start && h.tradition && !h.own && h.kind == kind);
+        assert!((30..=60).contains(&h.strength), "{}", h.strength);
+        let Some(Record::Belief {
+            body,
+            kind: k,
+            sign,
+            suspects,
+            ..
+        }) = brains.memory.get(h.record).cloned()
+        else {
+            panic!("a belief");
+        };
+        assert_eq!((body, k, sign), (grown, kind, Sign::Fear));
+        assert_eq!(suspects.len(), 1);
+        assert_eq!(suspects[0].clue, Clue::SetOffLight(3));
+        assert!(steps(&mut brains).contains(&LearnStep::Started { record: h.record }));
+        // A belief come to by learning in the world is the same record,
+        // the same suspect of the same kind.
+        learning_mut(&mut rules).notice_percent_by_will = vec![(0, 100)];
+        learning_mut(&mut rules).episodes_kept = 3;
+        for day in 0..3 {
+            lost_on(&mut world, &mut brains, &rules, learner, (day, DARK_WOODS));
+        }
+        let learnt = brains
+            .beliefs()
+            .into_iter()
+            .find(|b| b.body == learner)
+            .expect("it came to a belief");
+        let Some(Record::Belief {
+            kind: lk,
+            sign: ls,
+            suspects: lsus,
+            ..
+        }) = brains.memory.get(learnt.record).cloned()
+        else {
+            panic!("the same kind of record");
+        };
+        assert_eq!((lk, ls), (kind, Sign::Fear));
+        if let Some(dark) = lsus.iter().find(|s| s.clue == Clue::SetOffLight(3)) {
+            assert_eq!(*dark, suspects[0], "the same suspect, the same kind");
+        }
+        // The content's entry removed: nobody holds anything.
+        let (mut rules, world, mut brains, ids) = valley(1);
+        learning_mut(&mut rules).starting.clear();
+        brains.start_beliefs(&world, &rules, ids[0]);
+        assert_eq!(brains.beliefs(), []);
     }
 
     #[test]
