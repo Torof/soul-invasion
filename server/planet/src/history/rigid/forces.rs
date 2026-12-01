@@ -122,6 +122,137 @@ pub(crate) fn edge_weight(s: &Settings, age_my: i64, excess_k: i64) -> i64 {
     slab_full(s) / 1000 * slab_net(s, age_my, plate_m(age_my) / 1000, excess_k)
 }
 
+/// Continental crust is lighter than the mantle by this much, kg/m³
+/// (2,800 against 3,300: what holds a continent up, Cloos 1993).
+const CRUST_LIGHTER_KG: i64 = OCEAN_KG - CONTINENT_KG;
+
+/// What the slab at a trench's point pulls with, ‰ of a whole slab
+/// ([`slab_net`]), less what the light crust it swallowed holds up: the
+/// crust's buoyancy, ρ difference × its cross-section, against the
+/// slab's net weight (Cloos 1993: a continent's crust swallowed at a
+/// trench holds its slab up; the weight it bears is not passed on to the
+/// plates). Nothing once the crust holds the whole slab.
+pub(crate) fn held_net(s: &Settings, v: &Vx, excess_k: i64) -> i64 {
+    let whole = i128::from(slab_kg_m(s.slab_age_my, SLAB_FULL_KM, 0));
+    let hang = i64::from(v.slab_km).min(SLAB_FULL_KM);
+    let me = i128::from(slab_kg_m(i64::from(v.slab_age), hang, excess_k))
+        - i128::from(CRUST_LIGHTER_KG) * i128::from(v.crust_in) * 1_000_000;
+    (me * 1000 / whole.max(1)).max(0) as i64
+}
+
+/// The model's continental crust, m (`CONTINENT_THICK`, tenths of a km).
+const CONTINENT_M: i64 = super::super::crust::CONTINENT_THICK as i64 * 100;
+
+/// The weight of a range of continental crust thickened to `h_m`, kg a m
+/// (the force over g): its excess potential energy over a crust of
+/// [`CONTINENT_M`] in isostasy, ½ ρc (1 − ρc / ρm) (H² − H₀²) (Molnar
+/// and Lyon-Caen 1988: Tibet's, some 5 to 7 × 10¹² N a m, is what India
+/// pushes against). A range pushes its two sides apart: a collision
+/// holds the more, the thicker its crust has grown.
+pub(crate) fn range_kg_m(h_m: i64) -> i64 {
+    let d = i128::from((h_m * h_m - CONTINENT_M * CONTINENT_M).max(0));
+    (d * i128::from(CONTINENT_KG) * i128::from(CRUST_LIGHTER_KG) / i128::from(OCEAN_KG) / 2) as i64
+}
+
+/// The crust a plate shows at `x`, m thick (a continent's, if it shows
+/// no column).
+fn crust_m_at(w: &Rigid, p: u8, x: V3) -> i64 {
+    match w.carried.at(w.sphere, p, x, w.tick) {
+        Shown::Col(i) => i64::from(w.carried.cols[i].rock.thick) * 100,
+        _ => CONTINENT_M,
+    }
+}
+
+/// What a collision holds per km, two continents against each other,
+/// nothing able to sink, in the forces' units (before the mantle's
+/// heat): the continental lithosphere's strength, as a front's of the
+/// age at which floor stops thickening (the choice of section 20), and
+/// the weight of the range its crust has grown into, the thicker side's
+/// (1 December 2026, step 2 of the study: before, three whole slabs, a
+/// wall no force could move, and no collision ever ended).
+pub(crate) fn collision_holds(w: &Rigid, l: &Line, x: V3, n: V3) -> i64 {
+    let s = w.s;
+    let heat = w.heat[w.sphere.cell_of(x)];
+    let h = crust_m_at(w, l.left, step(x, n, 40)).max(crust_m_at(
+        w,
+        l.right,
+        step(x, scale(n, -ONE), 40),
+    ));
+    let whole = slab_kg_m(s.slab_age_my, SLAB_FULL_KM, 0);
+    let range =
+        (i128::from(slab_full(s)) * i128::from(range_kg_m(h)) / i128::from(whole.max(1))) as i64;
+    holds(s, FLAT_MY, heat) * w.strength() / 1000 + range
+}
+
+/// The mantle that must flow around a slab's edges to let its hinge go
+/// back or forth resists it (Schellart et al. 2010, 2011: the toroidal
+/// flow's cell is about as wide as the slab, its resistance grows as
+/// W², the slab's weight as W, so a trench's speed goes as 1/W). Per km
+/// of trench, the brake is the slab's own Stokes drag sinking edgewise
+/// (`k_slab`) times this, ‰, times W over the upper mantle's depth: a
+/// thin plate goes broadside through a viscous fluid with about 1.5
+/// times its edgewise drag (a disc: 16 ηaU against 32/3 ηaU, Happel and
+/// Brenner 1965), a slab as wide as it hangs deep.
+const TOROIDAL: i64 = 1_500;
+
+/// The root of `x` in a union of sets.
+fn find(up: &mut [usize], x: usize) -> usize {
+    let mut r = x;
+    while up[r] != r {
+        r = up[r];
+    }
+    let mut y = x;
+    while up[y] != r {
+        let z = up[y];
+        up[y] = r;
+        y = z;
+    }
+    r
+}
+
+/// Each line's slab width, km: the length of trench, continuous through
+/// the network's nodes, under which one same plate sinks, between the
+/// slab's true edges (where that plate stops sinking along the trench),
+/// not between two nodes. Zero for lines that are not trenches.
+pub(crate) fn slab_widths(net: &Net) -> Vec<i64> {
+    let n = net.lines.len();
+    let sinks = |l: &Line| matches!(l.kind, LineKind::Trench | LineKind::Collision);
+    let mut up: Vec<usize> = (0..n).collect();
+    let mut at: std::collections::BTreeMap<(u32, u8), usize> = std::collections::BTreeMap::new();
+    for (k, l) in net.lines.iter().enumerate() {
+        if !sinks(l) {
+            continue;
+        }
+        for node in [l.a, l.b] {
+            match at.get(&(node, l.sinking())) {
+                Some(&j) => {
+                    let (a, b) = (find(&mut up, j), find(&mut up, k));
+                    up[a] = b;
+                }
+                None => {
+                    at.insert((node, l.sinking()), k);
+                }
+            }
+        }
+    }
+    let mut km = vec![0_i64; n];
+    for (k, l) in net.lines.iter().enumerate() {
+        if sinks(l) {
+            let r = find(&mut up, k);
+            km[r] += l.km();
+        }
+    }
+    (0..n)
+        .map(|k| {
+            if sinks(&net.lines[k]) {
+                km[find(&mut up, k)]
+            } else {
+                0
+            }
+        })
+        .collect()
+}
+
 /// Faults on the plates' edges are weak: their friction, with the water
 /// in them, is some 0.03 to 0.2 in the global models of the lithosphere
 /// that fit the plates' motions and stresses (Bird 1998), far below
@@ -258,7 +389,7 @@ pub(crate) fn solve(w: &mut Rigid) {
     let s = w.s;
     let sphere = w.sphere;
     // Drag, and the forces on the area.
-    let (viscosity, strength, x_k) = (w.viscosity(), w.strength(), w.excess_k());
+    let (viscosity, x_k) = (w.viscosity(), w.excess_k());
     let full = slab_full(s);
     let whole = slab_kg_m(s.slab_age_my, SLAB_FULL_KM, 0);
     // The depth at which the rising mantle starts to melt, m: its
@@ -322,9 +453,10 @@ pub(crate) fn solve(w: &mut Rigid) {
             (drag, tq, parts, by_kind)
         })
     };
-    let suction = s.slab_suction * 1000 * CELL_KM2 / CELL_KM;
+    let widths = slab_widths(&w.net);
     let lines = {
         let w = &*w;
+        let widths = &widths;
         par::runs_least(w.net.lines.len(), 8, |r| {
             let (_, mut tq, mut parts, mut by_kind) = zero();
             let mut couples: Vec<Couple> = Vec::new();
@@ -398,7 +530,7 @@ pub(crate) fn solve(w: &mut Rigid) {
                     match l.kind {
                         LineKind::Trench | LineKind::Collision => {
                             let v = &l.v[i];
-                            let net = slab_net(s, i64::from(v.slab_age), i64::from(v.slab_km), x_k);
+                            let net = held_net(s, v, x_k);
                             let pull = full / 1000 * net;
                             // The slab is a motor and a brake between its two
                             // plates (1 December 2026, decision 1 of the
@@ -417,24 +549,31 @@ pub(crate) fn solve(w: &mut Rigid) {
                             let into_rider = if l.sinks_left { scale(n, -ONE) } else { n };
                             add_force(l.sinking(), scale(into_rider, pull), 0);
                             add_force(l.riding(), scale(into_rider, -pull), 0);
-                            let draw = suction / 1000 * net;
                             // The slab sinks through the mantle against its drag
                             // (Stokes: as the viscosity, the slab's length and its
                             // speed; a whole slab sinks free at
                             // [`motion::SLAB_DRAIN_UM`] under today's mantle), at
                             // the speed the two plates close: the brake is
-                            // between them. The wedge's flow draws the rider
-                            // toward the trench at most as fast as the slab
-                            // sinks (the suction, Conrad and Lithgow-Bertelloni
-                            // 2002), against the mantle.
+                            // between them. No wedge suction besides: the
+                            // weight of a slab in the upper mantle is passed
+                            // to the plates whole, as pull (Conrad and
+                            // Lithgow-Bertelloni 2002); the wedge's flow is how
+                            // part of it reaches the rider, already counted in
+                            // the push above (2 December 2026, decision 2).
                             let hang = i64::from(v.slab_km).min(SLAB_FULL_KM);
                             let k_slab = i128::from(full) * i128::from(viscosity) / 1000
                                 * i128::from(hang)
                                 / i128::from(SLAB_FULL_KM)
                                 * i128::from(km)
                                 / i128::from(motion::SLAB_DRAIN_UM);
-                            let k_wedge = k_slab * i128::from(s.slab_suction)
-                                / i128::from(s.slab_pull.max(1));
+                            // The hinge goes back or forth with the rider: the
+                            // mantle around the slab's edges brakes the
+                            // rider's motion across the trench (decision 1 of
+                            // 2 December 2026, the brake of step 4 brought
+                            // forward).
+                            let k_tor = k_slab * i128::from(TOROIDAL) / 1000
+                                * i128::from(widths[k])
+                                / i128::from(SLAB_FULL_KM);
                             // The plate bends into its trench against its own
                             // stiffness (Conrad and Hager 1999: dissipation as
                             // η_l u² (h/R)³, some 40 % of an old slab's pull at
@@ -458,15 +597,14 @@ pub(crate) fn solve(w: &mut Rigid) {
                                 m: cross(x, into_rider),
                                 k: k_slab + k_bend,
                             });
-                            slabs.push((l.riding(), m, k_wedge));
-                            add_force(l.riding(), scale(into_rider, -draw), 1);
+                            slabs.push((l.riding(), m, k_tor));
                             if l.kind == LineKind::Collision {
                                 couples.push(Couple {
                                     left: l.left,
                                     right: l.right,
                                     m: cross(x, n),
                                     km,
-                                    holds: 3 * full,
+                                    holds: collision_holds(w, l, x, n),
                                     line: k,
                                     at: i,
                                     extra: 0,
@@ -477,7 +615,6 @@ pub(crate) fn solve(w: &mut Rigid) {
                         LineKind::Ridge => {}
                         LineKind::Front => {
                             let (hold, extra) = front_hold(w, l, x, n);
-                            let (hold, extra) = (hold * strength / 1000, extra);
                             couples.push(Couple {
                                 left: l.left,
                                 right: l.right,
@@ -629,16 +766,23 @@ fn front_hold(w: &Rigid, l: &Line, x: V3, n: V3) -> (i64, i64) {
     let (lc, la) = w.crust_at(l.left, step(x, n, 40));
     let (rc, ra) = w.crust_at(l.right, step(x, scale(n, -ONE), 40));
     let heat = w.heat[w.sphere.cell_of(x)];
-    let x_k = w.excess_k();
+    let (x_k, strength) = (w.excess_k(), w.strength());
     match (lc == OCEAN, rc == OCEAN) {
-        // Two continents: nothing can sink; it piles.
-        (false, false) => (3 * slab_full(s), 0),
-        (true, false) => (holds(s, la, heat), edge_weight(s, la, x_k)),
-        (false, true) => (holds(s, ra, heat), edge_weight(s, ra, x_k)),
+        // Two continents: nothing can sink; it piles, and holds what a
+        // collision holds.
+        (false, false) => (collision_holds(w, l, x, n), 0),
+        (true, false) => (
+            holds(s, la, heat) * strength / 1000,
+            edge_weight(s, la, x_k),
+        ),
+        (false, true) => (
+            holds(s, ra, heat) * strength / 1000,
+            edge_weight(s, ra, x_k),
+        ),
         (true, true) => {
             let (old, young) = if la >= ra { (la, ra) } else { (ra, la) };
             (
-                holds(s, old, heat),
+                holds(s, old, heat) * strength / 1000,
                 (edge_weight(s, old, x_k) - edge_weight(s, young, x_k)).max(0),
             )
         }
@@ -961,6 +1105,76 @@ pub(crate) fn solve_n(mut a: Vec<Vec<i128>>, mut b: Vec<i128>) -> Option<Vec<i64
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::from_lat_lon;
+
+    #[test]
+    fn a_slab_is_as_wide_as_the_trench_one_plate_sinks_under() {
+        // Three trenches end to end along the equator, 20° each: plate 1
+        // sinks under the first two (one slab, 40° wide, through their
+        // node), plate 2 under the third (its own slab); a front beside.
+        let mut net = Net::default();
+        let nodes: Vec<u32> = (0..5).map(|i| net.node(from_lat_lon(0, i * 200))).collect();
+        let pts = |a: i64, b: i64| -> Vec<Vx> {
+            (0..=10)
+                .map(|j| Vx::at(from_lat_lon(0, 10 * (a + (b - a) * j / 10))))
+                .collect()
+        };
+        for (i, (sink, kind)) in [
+            (1, LineKind::Trench),
+            (1, LineKind::Trench),
+            (2, LineKind::Trench),
+            (2, LineKind::Front),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let k = net.add(
+                kind,
+                (0, sink),
+                (nodes[i], nodes[i + 1]),
+                pts(i as i64 * 20, i as i64 * 20 + 20),
+                0,
+            );
+            net.lines[k].sinks_left = false;
+        }
+        let w = slab_widths(&net);
+        let one = net.lines[0].km();
+        assert_eq!(w[0], 2 * one);
+        assert_eq!(w[1], 2 * one);
+        assert_eq!(w[2], one);
+        assert_eq!(w[3], 0);
+        // About 2,200 km for each 20°.
+        assert!((2_150..2_300).contains(&one), "{one}");
+    }
+
+    #[test]
+    fn swallowed_crust_holds_its_slab_up() {
+        let s = Settings::default();
+        let mut v = Vx::at(from_lat_lon(0, 0));
+        v.slab_km = SLAB_FULL_KM as i32;
+        v.slab_age = s.slab_age_my as i32;
+        assert_eq!(held_net(&s, &v, 0), 1000);
+        // Some 280 km of a 35 km crust hold a whole old slab up (its net
+        // weight some 4.9 × 10¹² kg a m, 500 kg/m³ lighter crust).
+        v.crust_in = 4_850;
+        assert!(
+            (480..520).contains(&held_net(&s, &v, 0)),
+            "{}",
+            held_net(&s, &v, 0)
+        );
+        v.crust_in = 9_800;
+        assert_eq!(held_net(&s, &v, 0), 0);
+    }
+
+    #[test]
+    fn a_range_weighs_as_tibet_does() {
+        // A crust thickened to 70 km: some 7.6 × 10¹² N a m (Molnar and
+        // Lyon-Caen 1988: 5 to 7 × 10¹²), 7.8 × 10¹¹ kg a m.
+        let f = range_kg_m(70_000);
+        assert!((700_000_000_000..860_000_000_000).contains(&f), "{f}");
+        assert_eq!(range_kg_m(CONTINENT_M), 0);
+        assert_eq!(range_kg_m(20_000), 0);
+    }
 
     #[test]
     fn a_system_of_many_unknowns_is_solved() {

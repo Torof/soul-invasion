@@ -29,8 +29,9 @@ pub(crate) enum LineKind {
     /// Two plates touch and nothing sinks: a transform fault where they
     /// slide, a compressive front where they close. Moves halfway.
     Front,
-    /// Continental crust came to a trench and could not sink. Moves with
-    /// the plate that rides.
+    /// Continental crust came to a trench and holds its slab up: nothing
+    /// sinks, the slab necks and breaks off, and the line becomes a
+    /// suture (a front). Moves with the plate that rides.
     Collision,
 }
 
@@ -48,14 +49,18 @@ pub(crate) struct Vx {
     /// The age of the floor that went down here, millions of years (a
     /// running mean).
     pub(crate) slab_age: i32,
-    /// Light crust gone down here, km² per km of line: past
-    /// [`CRUST_FLOATS_KM2`] the slab breaks off.
+    /// Light crust that came to the hinge here, its cross-section, km²
+    /// per km of line: its buoyancy holds the slab up
+    /// ([`forces::held_net`]).
     pub(crate) crust_in: i32,
     /// Front: how long its floor has been pushed harder than it holds,
     /// ticks.
     pub(crate) pressed: u32,
     /// Front: the push across it at the last step, ‰ of what it holds.
     pub(crate) load: i32,
+    /// Collision: how long its slab has been held up by the crust it
+    /// swallowed, ticks (it necks, then breaks off).
+    pub(crate) held: u32,
 }
 
 impl Vx {
@@ -69,6 +74,7 @@ impl Vx {
             crust_in: 0,
             pressed: 0,
             load: 0,
+            held: 0,
         }
     }
 
@@ -83,6 +89,7 @@ impl Vx {
             crust_in: i32::midpoint(a.crust_in, b.crust_in),
             pressed: a.pressed.min(b.pressed),
             load: i32::midpoint(a.load, b.load),
+            held: a.held.max(b.held),
         }
     }
 }
@@ -111,6 +118,11 @@ pub(crate) struct Line {
     /// How long it has been dying, ticks (a ridge closing, a trench
     /// parting).
     pub(crate) dying: u32,
+    /// Front: a suture, what is left of a collision whose slab broke off.
+    pub(crate) sutured: bool,
+    /// Suture: how long its plates have neither closed nor parted across
+    /// it, ticks.
+    pub(crate) still: u32,
 }
 
 impl Line {
@@ -195,6 +207,8 @@ impl Net {
             squared: false,
             pole: [0; 3],
             dying: 0,
+            sutured: false,
+            still: 0,
         });
         self.lines.len() - 1
     }

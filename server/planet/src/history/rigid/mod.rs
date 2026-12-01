@@ -269,8 +269,13 @@ pub struct Log {
     pub plates_swallowed: u32,
     /// Trench runs that met crust and became collisions.
     pub collisions: u32,
-    /// Slabs broken off by crust.
+    /// Collision lines whose slab broke off (held up by the crust it
+    /// swallowed, then necked).
     pub slabs_broken: u32,
+    /// Sutures that gave way to a new trench.
+    pub sutures_subducted: u32,
+    /// Sutures that opened into a ridge.
+    pub sutures_rifted: u32,
     /// Columns of crust scraped onto the plate across.
     pub accreted_cols: u32,
     /// Columns of crust piled on the crust across.

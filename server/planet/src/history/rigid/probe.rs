@@ -1031,7 +1031,7 @@ fn earth(w: &Rigid, plates: usize, pieces: usize) {
         deep += i64::from(col.rock.thick >= 600);
     }
     eprintln!(
-        "EARTH my {my} excess {} ridge-km {} trench-km {} front-km {} collision-km {} lines {} plates {plates} pieces {pieces} speed {} top {} trench-vt {} trench-abs {} vsp {} share {} share-drag {} backarc-ext {} neutral {} short {} floor-age {} old180 {} land-km3 {} arcs-km3 {} land-cols {} cols60 {} col-km {} collisions {} broken {} welds {} empty {}",
+        "EARTH my {my} excess {} ridge-km {} trench-km {} front-km {} collision-km {} lines {} plates {plates} pieces {pieces} speed {} top {} trench-vt {} trench-abs {} vsp {} share {} share-drag {} backarc-ext {} neutral {} short {} floor-age {} old180 {} land-km3 {} arcs-km3 {} land-cols {} cols60 {} col-km {} collisions {} broken {} welds {} suture-km {} sutures-subducted {} sutures-rifted {} empty {}",
         w.excess_k(),
         km[LineKind::Ridge as usize],
         km[LineKind::Trench as usize],
@@ -1058,6 +1058,14 @@ fn earth(w: &Rigid, plates: usize, pieces: usize) {
         w.log.collisions,
         w.log.slabs_broken,
         w.log.welds,
+        w.net
+            .lines
+            .iter()
+            .filter(|l| l.sutured)
+            .map(Line::km)
+            .sum::<i64>(),
+        w.log.sutures_subducted,
+        w.log.sutures_rifted,
         w.empty.iter().filter(|&&e| e).count(),
     );
 }

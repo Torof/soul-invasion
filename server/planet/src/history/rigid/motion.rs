@@ -432,7 +432,9 @@ pub(crate) fn advance(w: &mut Rigid) {
     let drain = SLAB_DRAIN_UM * sinking_milli(w.viscosity()) / 1000;
     for k in 0..w.net.lines.len() {
         let kind = w.net.lines[k].kind;
-        if matches!(kind, LineKind::Trench | LineKind::Collision) {
+        // A collision's slab is held up by the crust it swallowed: it is
+        // neither fed nor drained while it necks.
+        if kind == LineKind::Trench {
             let sink = w.net.lines[k].sinking();
             let vs_omega = w.plates[sink as usize].omega;
             for i in 0..olds[k].len() {
@@ -466,6 +468,11 @@ pub(crate) fn advance(w: &mut Rigid) {
                         arc(w, riding, step(x, back, d), share);
                     }
                     let v = &mut w.net.lines[k].v[i];
+                    // The crust swallowed goes down with its slab as new
+                    // floor follows it, out of the upper mantle once a
+                    // whole slab's length has (decided by us).
+                    v.crust_in -=
+                        (i64::from(v.crust_in) * km.min(SLAB_FULL_KM) / SLAB_FULL_KM) as i32;
                     let total = i64::from(v.slab_km) + km;
                     v.slab_age = ((i64::from(v.slab_age) * i64::from(v.slab_km) + age * km)
                         / total.max(1)) as i32;

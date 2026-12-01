@@ -140,6 +140,10 @@ pub(crate) fn before_motion(w: &mut Rigid) {
                 LineKind::Front => {
                     l.kind = LineKind::Ridge;
                     l.squared = false;
+                    if l.sutured {
+                        w.log.sutures_rifted += 1;
+                    }
+                    l.sutured = false;
                     w.log.ridges_born += 1;
                     super::probe::with(|t| t.flips += 1);
                 }
@@ -228,6 +232,10 @@ fn born_of_front(w: &mut Rigid, k: usize) {
     let v: Vec<Vx> = keep.iter().map(|&i| Vx::at(pts[i])).collect();
     motion::reshape(w, k, v);
     let l = &mut w.net.lines[k];
+    if l.sutured {
+        w.log.sutures_subducted += 1;
+    }
+    l.sutured = false;
     l.kind = LineKind::Trench;
     l.sinks_left = sinks_left;
     l.born = w.t;
@@ -240,11 +248,6 @@ fn born_of_front(w: &mut Rigid, k: usize) {
     }
     w.log.trenches_born_front += 1;
 }
-
-/// Continental crust swallowed past a hinge breaks its slab off beyond
-/// this, km² a km of trench (version 18 of the grid model: 400 km of a
-/// whole crust).
-const CRUST_FLOATS: i64 = super::super::forces::CRUST_FLOATS_KM2;
 
 /// A pile of crust thicker than this flows out at its base, tenths of a
 /// km (60 km: twice a continent's crust and more).
@@ -324,7 +327,14 @@ pub(crate) fn after_motion(w: &mut Rigid) {
         // onto the plate across.
         let thick_crust = col.rock.class == CONTINENT && col.rock.thick >= 250;
         if thick_crust {
-            hinge_takes(w, col.frame, q, x, i64::from(col.area));
+            hinge_takes(
+                w,
+                col.frame,
+                q,
+                x,
+                i64::from(col.area),
+                i64::from(col.rock.thick),
+            );
         }
         let near = nearest_col(w, q, x, 250);
         if let Some(j) = near {
@@ -354,23 +364,8 @@ pub(crate) fn after_motion(w: &mut Rigid) {
             w.log.accreted_cols += 1;
         }
     }
-    // Trench points that took continental crust are a collision.
-    let count = w.net.lines.len();
-    for k in 0..count {
-        if w.net.lines[k].kind != LineKind::Trench {
-            continue;
-        }
-        let flag: Vec<bool> = w.net.lines[k].v.iter().map(|v| v.crust_in > 0).collect();
-        if !flag.iter().any(|&f| f) {
-            continue;
-        }
-        for (j, hit) in runs(w, k, &flag) {
-            if hit {
-                w.net.lines[j].kind = LineKind::Collision;
-                w.log.collisions += 1;
-            }
-        }
-    }
+    collide(w);
+    break_off(w);
     let v0 = super::probe::land_km3(w);
     super::probe::clock(7, &mut ck);
     flow(w);
@@ -389,8 +384,11 @@ pub(crate) fn after_motion(w: &mut Rigid) {
 }
 
 /// The trench between the column's plate and `q` nearest `x` takes the
-/// crust: past what floats, its slab breaks off.
-fn hinge_takes(w: &mut Rigid, frame: u32, q: u8, x: V3, km2: i64) {
+/// crust that came to it: its volume, `km2` × `thick` (tenths of a km),
+/// spread over the trench's points within half the column's width of
+/// `x` (the nearest at least), as a cross-section, km² a km of trench.
+/// What it holds up of the slab is [`forces::held_net`].
+fn hinge_takes(w: &mut Rigid, frame: u32, q: u8, x: V3, km2: i64, thick: i64) {
     let p = w.carried.frames[frame as usize].plate;
     let mut best: Option<(i64, usize, usize)> = None;
     for (k, l) in w.net.lines.iter().enumerate() {
@@ -404,12 +402,119 @@ fn hinge_takes(w: &mut Rigid, frame: u32, q: u8, x: V3, km2: i64) {
             }
         }
     }
-    if let Some((_, k, i)) = best {
+    let Some((_, k, nearest)) = best else {
+        return;
+    };
+    let l = &w.net.lines[k];
+    let m = l.v.len() - 1;
+    let half = km2.max(1).isqrt() / 2;
+    let along = |i: usize| {
+        i64::midpoint(
+            arc_km(l.v[i.saturating_sub(1)].p, l.v[i].p),
+            arc_km(l.v[i].p, l.v[(i + 1).min(m)].p),
+        )
+        .max(1)
+    };
+    let mut at: Vec<usize> = (0..=m).filter(|&i| arc_km(l.v[i].p, x) <= half).collect();
+    if !at.contains(&nearest) {
+        at.push(nearest);
+    }
+    let km: i64 = at.iter().map(|&i| along(i)).sum();
+    let add = (thick * km2 / 10 / km.max(1)) as i32;
+    for i in at {
         let v = &mut w.net.lines[k].v[i];
-        v.crust_in += (km2 / SEG_MAX_KM) as i32;
-        if i64::from(v.crust_in) > CRUST_FLOATS && v.slab_km > 0 {
-            v.slab_km = 0;
+        v.crust_in = v.crust_in.saturating_add(add);
+    }
+}
+
+/// Trench points whose slab the swallowed crust holds up are a
+/// collision: there the slab no longer pulls, and nothing more sinks
+/// (Cloos 1993: crust light enough and thick enough stops a trench).
+/// Where it holds the slab only in part (a thin arc, a small block),
+/// the trench lives on, and the crust that came to it is scraped onto
+/// the plate that rides (an accretion: the trench goes on behind it).
+fn collide(w: &mut Rigid) {
+    let (s, x_k) = (w.s, w.excess_k());
+    let count = w.net.lines.len();
+    for k in 0..count {
+        if w.net.lines[k].kind != LineKind::Trench {
+            continue;
+        }
+        let flag: Vec<bool> = w.net.lines[k]
+            .v
+            .iter()
+            .map(|v| v.crust_in > 0 && forces::held_net(s, v, x_k) == 0)
+            .collect();
+        if !flag.iter().any(|&f| f) {
+            continue;
+        }
+        for (j, hit) in runs(w, k, &flag) {
+            if hit {
+                w.net.lines[j].kind = LineKind::Collision;
+                for v in &mut w.net.lines[j].v {
+                    v.held = 0;
+                }
+                w.log.collisions += 1;
+            }
+        }
+    }
+}
+
+/// A slab held up by the crust it swallowed necks and breaks off this
+/// long after, My, under today's mantle: a young weak slab sooner, an
+/// old strong one later (van Hunen and Allen 2011, 3-D models: some 10
+/// My for young slabs, 20 to 25 for old ones; a slab's strength matters
+/// more than its weight). Decided by us: from the first, for no
+/// thickness, to the second, for a plate as thick as the plate model
+/// lets it grow, as its thickness.
+const BREAKS_YOUNG_MY: i64 = 10;
+const BREAKS_OLD_MY: i64 = 25;
+
+/// How long a slab of floor `age_my` old held up in a mantle of
+/// `viscosity` (‰ of today's) takes to break off, ticks: as the slab
+/// sinks, the viscosity^-2/3 ([`motion::sinking_milli`]; a hotter mantle
+/// breaks its slabs sooner, van Hunen and van den Berg 2008).
+fn breaks_ticks(age_my: i64, viscosity: i64) -> i64 {
+    let my_milli = BREAKS_YOUNG_MY * 1000
+        + (BREAKS_OLD_MY - BREAKS_YOUNG_MY) * 1000 * forces::plate_m(age_my) / 125_000;
+    my_milli * TICKS_MY / motion::sinking_milli(viscosity).max(1)
+}
+
+/// Collisions' slabs neck and break off; a collision whose slab has
+/// broken off all along is a suture: a front, which holds what its
+/// lithosphere and its range hold ([`forces::collision_holds`]), opens
+/// into a rift, gives way to a new trench, or welds its plates.
+fn break_off(w: &mut Rigid) {
+    let viscosity = w.viscosity();
+    let step = w.tick_my as u32;
+    for l in &mut w.net.lines {
+        if l.kind != LineKind::Collision {
+            continue;
+        }
+        let mut broke = false;
+        for v in &mut l.v {
+            if v.slab_km == 0 {
+                continue;
+            }
+            v.held = v.held.saturating_add(step);
+            if i64::from(v.held) >= breaks_ticks(i64::from(v.slab_age), viscosity) {
+                v.slab_km = 0;
+                broke = true;
+            }
+        }
+        if broke {
             w.log.slabs_broken += 1;
+        }
+        if l.v.iter().all(|v| v.slab_km == 0) {
+            l.kind = LineKind::Front;
+            l.sutured = true;
+            l.still = 0;
+            l.dying = 0;
+            for v in &mut l.v {
+                v.pressed = 0;
+                v.held = 0;
+                v.crust_in = 0;
+            }
         }
     }
 }
@@ -510,30 +615,45 @@ pub(crate) fn weld(w: &mut Rigid, keep: u8, gone: u8) {
     pl.km2 = 0;
 }
 
-/// Two plates whose only meeting is a collision that has stopped weld.
+/// Two plates welded by a suture weld into one once nothing moves across
+/// any line between them for [`HOLDS_MY`]: closing or parting no faster
+/// than [`PARTS_UM`] (a stable plate's inside deforms by a mm or two a
+/// year at most), the suture's slab gone, no trench or ridge between
+/// them. (Before: only collisions whose slabs were empty and whose
+/// plates closed slower than 1 mm a year welded, 13 times for 2,705
+/// collisions.)
 fn welds(w: &mut Rigid) {
     let mut pairs: Vec<(u8, u8)> = Vec::new();
     for l in &w.net.lines {
-        if l.kind == LineKind::Collision {
+        if l.kind == LineKind::Front && l.sutured {
             let pair = (l.left.min(l.right), l.left.max(l.right));
             if !pairs.contains(&pair) {
                 pairs.push(pair);
             }
         }
     }
+    let step = w.tick_my as u32;
     for (a, b) in pairs {
-        let between: Vec<&Line> = w
-            .net
-            .lines
-            .iter()
-            .filter(|l| l.has(a) && l.has(b))
+        let between: Vec<usize> = (0..w.net.lines.len())
+            .filter(|&k| w.net.lines[k].has(a) && w.net.lines[k].has(b))
             .collect();
-        let all_stopped = between.iter().all(|l| {
-            l.kind == LineKind::Collision
-                && l.v.iter().all(|v| v.slab_km == 0)
-                && (0..l.v.len()).all(|i| closing(w, l, i).abs() < 1_000)
+        let quiet = between.iter().all(|&k| {
+            let l = &w.net.lines[k];
+            l.kind == LineKind::Front && (0..l.v.len()).all(|i| closing(w, l, i).abs() < PARTS_UM)
         });
-        if all_stopped {
+        for &k in &between {
+            let l = &mut w.net.lines[k];
+            l.still = if quiet {
+                l.still.saturating_add(step)
+            } else {
+                0
+            };
+        }
+        let held = between.iter().all(|&k| {
+            let l = &w.net.lines[k];
+            !l.sutured || i64::from(l.still) >= HOLDS_MY * TICKS_MY
+        });
+        if quiet && held {
             let (keep, gone) = if w.plates[a as usize].km2 >= w.plates[b as usize].km2 {
                 (a, b)
             } else {
@@ -610,5 +730,24 @@ fn prune(w: &mut Rigid) {
         for (i, c) in w.carried.cols.iter().enumerate() {
             w.carried.slot.insert(slot_key(c.frame, c.at), i as u32);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_slab_breaks_off_in_ten_to_twenty_five_million_years_today() {
+        // Today's mantle: a young slab some 10 My, an old one up to 25.
+        let milli_my = |t: i64| t * 1000 / TICKS_MY;
+        let young = milli_my(breaks_ticks(1, 1000));
+        assert!((10_000..12_000).contains(&young), "{young}");
+        let old = milli_my(breaks_ticks(200, 1000));
+        assert!((24_000..=25_000).contains(&old), "{old}");
+        // The hot start's mantle (0.09 of today's viscosity): five times
+        // sooner.
+        let hot = milli_my(breaks_ticks(200, 90));
+        assert!((4_500..5_500).contains(&hot), "{hot}");
     }
 }
