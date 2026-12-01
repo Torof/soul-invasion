@@ -366,71 +366,82 @@ impl Net {
     /// point), found through a coarse grid of the segments' midpoints.
     pub(crate) fn crossings(&self) -> Vec<Cross> {
         // Every segment sits in each bin its box touches, so a long one
-        // is never missed.
+        // is never missed; a pair is tried once, in the first bin the two
+        // share.
         const BIN: i64 = ONE / 50;
-        let mut bins: std::collections::HashMap<(i64, i64, i64), Vec<(u32, u32)>> =
+        let mut segs: Vec<(usize, usize, [i64; 3])> = Vec::new();
+        let mut bins: std::collections::HashMap<(i64, i64, i64), Vec<u32>> =
             std::collections::HashMap::default();
         for (k, l) in self.lines.iter().enumerate() {
             for i in 0..l.v.len() - 1 {
                 let (a, b) = (l.v[i].p, l.v[i + 1].p);
-                let lo = |d: usize| a[d].min(b[d]).div_euclid(BIN);
-                let hi = |d: usize| a[d].max(b[d]).div_euclid(BIN);
-                for x in lo(0)..=hi(0) {
-                    for y in lo(1)..=hi(1) {
-                        for z in lo(2)..=hi(2) {
-                            bins.entry((x, y, z))
-                                .or_default()
-                                .push((k as u32, i as u32));
+                let lo: [i64; 3] = std::array::from_fn(|d| a[d].min(b[d]).div_euclid(BIN));
+                let hi: [i64; 3] = std::array::from_fn(|d| a[d].max(b[d]).div_euclid(BIN));
+                let s = segs.len() as u32;
+                segs.push((k, i, lo));
+                for x in lo[0]..=hi[0] {
+                    for y in lo[1]..=hi[1] {
+                        for z in lo[2]..=hi[2] {
+                            bins.entry((x, y, z)).or_default().push(s);
                         }
                     }
                 }
             }
         }
-        let mut seen = std::collections::HashSet::new();
-        let mut out = Vec::new();
-        let mut keys: Vec<&(i64, i64, i64)> = bins.keys().collect();
-        keys.sort_unstable();
-        for key in keys {
-            let there = &bins[key];
-            for (n, &(k, i)) in there.iter().enumerate() {
-                for &(k2, i2) in &there[n + 1..] {
-                    let ((k, i), (k2, i2)) = if (k, i) < (k2, i2) {
-                        ((k as usize, i as usize), (k2 as usize, i2 as usize))
-                    } else {
-                        ((k2 as usize, i2 as usize), (k as usize, i as usize))
-                    };
-                    if k2 == k && i2 <= i + 1 {
-                        continue;
-                    }
-                    if !seen.insert((k, i, k2, i2)) {
-                        continue;
-                    }
-                    let (a, b) = (self.lines[k].v[i].p, self.lines[k].v[i + 1].p);
-                    let l2 = &self.lines[k2];
-                    let (p, q) = (l2.v[i2].p, l2.v[i2 + 1].p);
-                    if p == a || p == b || q == a || q == b {
-                        continue;
-                    }
-                    if crosses(a, b, p, q) {
-                        out.push(Cross {
-                            k,
-                            i,
-                            t: crossing_fine(a, b, p, q),
-                            k2,
-                            i2,
-                            t2: crossing_fine(p, q, a, b),
-                            x: {
-                                // A crossing a few metres from a segment's
-                                // end is at that end: no sliver of no width.
-                                let x = crossing_point(a, b, p, q);
-                                let near = |e: V3| (0..3).all(|d| (e[d] - x[d]).abs() <= SNAP);
-                                [a, b, p, q].into_iter().find(|&e| near(e)).unwrap_or(x)
-                            },
-                        });
+        let keys: Vec<&(i64, i64, i64)> = bins.keys().collect();
+        let found = super::par::runs(keys.len(), |r| {
+            let mut out = Vec::new();
+            for key in &keys[r] {
+                let there = &bins[*key];
+                for (n, &s1) in there.iter().enumerate() {
+                    for &s2 in &there[n + 1..] {
+                        let (sa, sb) = (&segs[s1 as usize], &segs[s2 as usize]);
+                        let first = (
+                            sa.2[0].max(sb.2[0]),
+                            sa.2[1].max(sb.2[1]),
+                            sa.2[2].max(sb.2[2]),
+                        );
+                        if first != **key {
+                            continue;
+                        }
+                        let ((k, i), (k2, i2)) = if (sa.0, sa.1) < (sb.0, sb.1) {
+                            ((sa.0, sa.1), (sb.0, sb.1))
+                        } else {
+                            ((sb.0, sb.1), (sa.0, sa.1))
+                        };
+                        if k2 == k && i2 <= i + 1 {
+                            continue;
+                        }
+                        let (a, b) = (self.lines[k].v[i].p, self.lines[k].v[i + 1].p);
+                        let l2 = &self.lines[k2];
+                        let (p, q) = (l2.v[i2].p, l2.v[i2 + 1].p);
+                        if p == a || p == b || q == a || q == b {
+                            continue;
+                        }
+                        if crosses(a, b, p, q) {
+                            out.push(Cross {
+                                k,
+                                i,
+                                t: crossing_fine(a, b, p, q),
+                                k2,
+                                i2,
+                                t2: crossing_fine(p, q, a, b),
+                                x: {
+                                    // A crossing a few metres from a
+                                    // segment's end is at that end: no
+                                    // sliver of no width.
+                                    let x = crossing_point(a, b, p, q);
+                                    let near = |e: V3| (0..3).all(|d| (e[d] - x[d]).abs() <= SNAP);
+                                    [a, b, p, q].into_iter().find(|&e| near(e)).unwrap_or(x)
+                                },
+                            });
+                        }
                     }
                 }
             }
-        }
+            out
+        });
+        let mut out: Vec<Cross> = found.into_iter().flatten().collect();
         out.sort_unstable_by_key(|c| (c.k, c.i, c.k2, c.i2));
         out
     }

@@ -196,6 +196,19 @@ pub(crate) fn solve3(m: [[i128; 3]; 3], r: [i128; 3]) -> Option<V3> {
 
 /// Spherical distance in km, exact enough for any two points (the chord
 /// turned into an arc).
+/// `km_between(a, b) <= km`, without the square root: the same answer
+/// from the squared chord (two points of the sphere, `ONE` long).
+pub(crate) fn within_km(a: V3, b: V3, km: i64) -> bool {
+    let d = sub(a, b);
+    if d.iter().any(|v| v.unsigned_abs() >= 1_500_000_000) || km < 0 {
+        return km_between(a, b) <= km;
+    }
+    let s: i64 = d.iter().map(|&v| v * v).sum();
+    // ⌊√s⌋ R / ONE ≤ km ⟺ ⌊√s⌋ < m ⟺ s < m², m = ⌈(km + 1) ONE / R⌉.
+    let m = ((km + 1) * ONE + RADIUS_KM - 1) / RADIUS_KM;
+    s < m * m
+}
+
 pub(crate) fn arc_km(a: V3, b: V3) -> i64 {
     let chord = norm(sub(a, b));
     // arc = 2 asin(chord / 2); asin(y) ≈ y + y³/6 + 3y⁵/40.
@@ -248,5 +261,33 @@ mod tests {
         let r = [9, 7, 4].map(|v: i128| v * 1_000_000_000_000_000);
         let x = solve3(m, r).expect("regular");
         assert_eq!(x, [1_818, 1_727, 2_000]);
+    }
+}
+
+#[cfg(test)]
+mod within_tests {
+    use super::*;
+
+    #[test]
+    fn within_km_says_what_km_between_says() {
+        let mut x = 12_345_u64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % 2_000_001) as i64 - 1_000_000
+        };
+        for _ in 0..20_000 {
+            let a = normalize([next(), next(), next()]);
+            let b = normalize(add(a, [next() / 20, next() / 20, next() / 20]));
+            let k = km_between(a, b);
+            for km in [k - 1, k, k + 1, 0, 70, 130] {
+                assert_eq!(
+                    within_km(a, b, km),
+                    km_between(a, b) <= km,
+                    "{a:?} {b:?} {km}"
+                );
+            }
+        }
     }
 }

@@ -33,6 +33,7 @@ mod forces;
 mod geo;
 mod motion;
 mod net;
+mod par;
 mod probe;
 mod record;
 mod rift;
@@ -328,6 +329,7 @@ impl Rigid<'_> {
         forces::warm(self);
         let mut left = 5 * TICKS_MY;
         while left > 0 {
+            let mut ck = std::time::Instant::now();
             // A tick: the fastest ground moves about a cell.
             let fastest = self.fastest_um().max(1);
             let d = (TICK_KM * 1000 * TICKS_MY / fastest)
@@ -344,7 +346,9 @@ impl Rigid<'_> {
                 .map(|_| (self.plate.clone(), self.empty.clone()));
             let labels = probe::on().then(|| self.plate.clone());
             let t0 = std::time::Instant::now();
+            probe::clock(13, &mut ck);
             self.advance();
+            ck = std::time::Instant::now();
             if let Some(b) = &labels {
                 probe::splits(self, b);
             }
@@ -353,7 +357,9 @@ impl Rigid<'_> {
                 self.probe_pieces(&b);
             }
             let t1 = std::time::Instant::now();
+            probe::clock(13, &mut ck);
             self.see();
+            ck = std::time::Instant::now();
             if let Some((plate, empty)) = birth {
                 let new: Vec<usize> = (0..CELLS).filter(|&c| self.empty[c] && !empty[c]).collect();
                 let moved = new.iter().filter(|&&c| self.plate[c] != plate[c]).count();
@@ -363,6 +369,7 @@ impl Rigid<'_> {
                 }
             }
             self.cool();
+            probe::clock(10, &mut ck);
             super::RIGID_LINES.store(self.net.lines.len(), std::sync::atomic::Ordering::Relaxed);
             if std::env::var_os("RIGID_TIME").is_some() {
                 eprintln!(
@@ -534,7 +541,9 @@ impl Rigid<'_> {
         let m = probe::mark(&self.net);
         let q0 = probe::rough(&self.net);
         let v0 = probe::land_km3(self);
+        let mut ck = std::time::Instant::now();
         rift::rifts(self);
+        probe::clock(11, &mut ck);
         let v1 = probe::land_km3(self);
         let q1 = probe::rough(&self.net);
         probe::with(|t| {
@@ -546,12 +555,16 @@ impl Rigid<'_> {
         let tick = self.tick;
         self.carried
             .fossilize(self.sphere, tick, (FOSSIL_MY * TICKS_MY) as u32);
+        probe::clock(12, &mut ck);
         let v2 = probe::land_km3(self);
         probe::with(|t| {
             t.land_phase[3] += v1 - v0;
             t.land_phase[4] += v2 - v1;
         });
-        self.look();
+        self.relabel();
+        probe::clock(13, &mut ck);
+        self.see();
+        probe::clock_report(i64::from(self.tick) / TICKS_MY);
     }
 
     /// A probe: where the empty cells lie, by the nearest line point's
@@ -768,21 +781,22 @@ impl Rigid<'_> {
 
     /// What the plates show, the lines as they were last labelled.
     pub(crate) fn see(&mut self) {
+        let mut ck = std::time::Instant::now();
         self.carried.place(self.sphere, &self.rings);
+        probe::clock(8, &mut ck);
         let t = self.tick;
         let now = i64::from(self.tick) / TICKS_MY;
         let mut empty = 0;
         self.empty = vec![false; CELLS];
-        self.shown = (0..CELLS)
-            .map(|c| {
-                let p = self.plate[c];
-                if p == NONE {
-                    Shown::Nothing
-                } else {
-                    self.carried.at(self.sphere, p, self.sphere.centre[c], t)
-                }
-            })
-            .collect();
+        let (plate, carried, sphere) = (&self.plate, &self.carried, self.sphere);
+        self.shown = par::map(CELLS, |c| {
+            let p = plate[c];
+            if p == NONE {
+                Shown::Nothing
+            } else {
+                carried.at(sphere, p, sphere.centre[c], t)
+            }
+        });
         // A hole in what the plate carries (a sliver between two
         // ribbons): the nearest neighbour of the same plate shows.
         for c in 0..CELLS {
@@ -831,12 +845,15 @@ impl Rigid<'_> {
                 self.plates[p as usize].cont_km2 += a;
             }
         }
+        probe::clock(9, &mut ck);
     }
 
     /// One step: the forces, the events they cause, the motion.
     pub(crate) fn advance(&mut self) {
         let t = std::time::Instant::now();
+        let mut ck = t;
         forces::solve(self);
+        probe::clock(0, &mut ck);
         let a = t.elapsed().as_millis();
         probe::with(|t| t.reshaped.clear());
         let m = probe::mark(&self.net);
@@ -856,6 +873,7 @@ impl Rigid<'_> {
         let m = probe::mark(&self.net);
         let e1 = probe::sharp(&self.net);
         let b = t.elapsed().as_millis();
+        probe::clock(1, &mut ck);
         motion::advance(self);
         probe::phase(1, m, &self.net);
         let c = t.elapsed().as_millis();

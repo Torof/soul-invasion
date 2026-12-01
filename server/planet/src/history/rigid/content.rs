@@ -125,43 +125,61 @@ impl Carried {
                 self.of_plate[f.plate as usize].push(k as u32);
             }
         }
+        // Each tri placed, and the cells near it, on many threads; the
+        // index filled in the tris' order.
+        let (tris, frames) = (&self.tris, &self.frames);
+        let parts = super::par::runs(tris.len(), |r| {
+            let mut placed = Vec::with_capacity(r.len());
+            let mut cap = Vec::with_capacity(r.len());
+            let mut near: Vec<(u32, u32)> = Vec::new();
+            for k in r {
+                let t = &tris[k];
+                let rot = &frames[t.frame as usize].rot;
+                let w = t.p.map(|p| normalize(apply(rot, p)));
+                placed.push(w);
+                let g = normalize(add(add(w[0], w[1]), w[2]));
+                let far = w.iter().map(|&p| chord2(g, p)).max().unwrap_or(0);
+                cap.push((g, far + far / 50 + 4));
+                if !t.alive {
+                    continue;
+                }
+                let reach = w.iter().map(|&p| arc_km(g, p)).max().unwrap_or(0);
+                let c = sphere.cell_of(g);
+                if reach < 60 {
+                    for &n in &rings[c] {
+                        if within_km(sphere.centre[n as usize], g, reach + 70) {
+                            near.push((n, k as u32));
+                        }
+                    }
+                    continue;
+                }
+                // A wide tri: walk the cells around it.
+                let mut seen = vec![c as u32];
+                let mut met = std::collections::HashSet::from([c as u32]);
+                let mut i = 0;
+                while i < seen.len() {
+                    let here = seen[i] as usize;
+                    i += 1;
+                    near.push((here as u32, k as u32));
+                    for &(n, _) in &sphere.links[here] {
+                        if !met.contains(&n) && within_km(sphere.centre[n as usize], g, reach + 70)
+                        {
+                            met.insert(n);
+                            seen.push(n);
+                        }
+                    }
+                }
+            }
+            (placed, cap, near)
+        });
         self.near = vec![Vec::new(); CELLS];
         self.placed = Vec::with_capacity(self.tris.len());
         self.cap = Vec::with_capacity(self.tris.len());
-        for (k, t) in self.tris.iter().enumerate() {
-            let rot = &self.frames[t.frame as usize].rot;
-            let w = t.p.map(|p| normalize(apply(rot, p)));
-            self.placed.push(w);
-            let g = normalize(add(add(w[0], w[1]), w[2]));
-            let far = w.iter().map(|&p| chord2(g, p)).max().unwrap_or(0);
-            self.cap.push((g, far + far / 50 + 4));
-            if !t.alive {
-                continue;
-            }
-            let reach = w.iter().map(|&p| arc_km(g, p)).max().unwrap_or(0);
-            let c = sphere.cell_of(g);
-            if reach < 60 {
-                for &n in &rings[c] {
-                    if km_between(sphere.centre[n as usize], g) <= reach + 70 {
-                        self.near[n as usize].push(k as u32);
-                    }
-                }
-                continue;
-            }
-            // A wide tri: walk the cells around it.
-            let mut seen = vec![c as u32];
-            let mut met = std::collections::HashSet::from([c as u32]);
-            let mut i = 0;
-            while i < seen.len() {
-                let here = seen[i] as usize;
-                i += 1;
-                self.near[here].push(k as u32);
-                for &(n, _) in &sphere.links[here] {
-                    if !met.contains(&n) && km_between(sphere.centre[n as usize], g) <= reach + 70 {
-                        met.insert(n);
-                        seen.push(n);
-                    }
-                }
+        for (placed, cap, near) in parts {
+            self.placed.extend(placed);
+            self.cap.extend(cap);
+            for (c, k) in near {
+                self.near[c as usize].push(k);
             }
         }
     }
@@ -175,11 +193,14 @@ impl Carried {
     pub(crate) fn fossilize(&mut self, sphere: &Sphere, tick: u32, after: u32) {
         let mut best: std::collections::HashMap<(u32, u32), (bool, u32, i64)> =
             std::collections::HashMap::default();
-        for t in &mut self.tris {
-            if !t.alive || tick < t.born + after {
-                continue;
-            }
-            t.alive = false;
+        let old: Vec<usize> = (0..self.tris.len())
+            .filter(|&k| self.tris[k].alive && tick >= self.tris[k].born + after)
+            .collect();
+        // The cells each tri covers, on many threads; kept in the tris'
+        // order.
+        let tris = &self.tris;
+        let covers = super::par::map(old.len(), |j| {
+            let t = &tris[old[j]];
             let [a, b, c] = t.p;
             let g = normalize(add(add(a, b), c));
             let reach = t.p.iter().map(|&p| arc_km(g, p)).max().unwrap_or(0);
@@ -191,12 +212,13 @@ impl Carried {
                 let here = cells[i] as usize;
                 i += 1;
                 for &(n, _) in &sphere.links[here] {
-                    if !met.contains(&n) && km_between(sphere.centre[n as usize], g) <= reach + 70 {
+                    if !met.contains(&n) && within_km(sphere.centre[n as usize], g, reach + 70) {
                         met.insert(n);
                         cells.push(n);
                     }
                 }
             }
+            let mut out: Vec<(u32, bool, i64)> = Vec::new();
             for n in cells {
                 let x = sphere.centre[n as usize];
                 let inside = in_triangle(a, b, c, x);
@@ -212,6 +234,14 @@ impl Carried {
                 let old: i64 =
                     (0..3).filter(|&i| t.old[i]).map(|i| wt[i]).sum::<i64>() * 1000 / sum;
                 let formed = (i64::from(t.born) - old * i64::from(t.span) / 1000) / TICKS_MY;
+                out.push((n, inside, formed));
+            }
+            out
+        });
+        for (&k, cover) in old.iter().zip(covers) {
+            let t = &mut self.tris[k];
+            t.alive = false;
+            for (n, inside, formed) in cover {
                 let e = best.entry((t.frame, n)).or_insert((inside, t.born, formed));
                 if (inside, t.born) > (e.0, e.1) {
                     *e = (inside, t.born, formed);

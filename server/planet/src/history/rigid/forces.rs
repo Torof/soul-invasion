@@ -232,10 +232,6 @@ pub(crate) fn solve(w: &mut Rigid) {
     let s = w.s;
     let sphere = w.sphere;
     // Drag, and the forces on the area.
-    let mut drag = vec![[[0_i128; 3]; 3]; MAXP];
-    let mut tq = vec![[0_i128; 3]; MAXP];
-    let mut parts: Vec<(u8, V3, [i128; 3])> = Vec::new();
-    let mut by_kind = vec![[[0_i128; 3]; 4]; MAXP];
     let (viscosity, strength, x_k) = (w.viscosity(), w.strength(), w.excess_k());
     let full = slab_full(s);
     let whole = slab_kg_m(s.slab_age_my, SLAB_FULL_KM, 0);
@@ -244,184 +240,244 @@ pub(crate) fn solve(w: &mut Rigid) {
     // rising 3.5 K a km faster than the adiabat (71 km today).
     let melt_m = (MANTLE_K + x_k - 1_100).max(0) * 1000 * 2 / 7;
     let erfinv = erfinv_micro(MECHANICAL_C * 1_000_000 / (MANTLE_K + x_k).max(MECHANICAL_C + 1));
-    for c in 0..CELLS {
-        let p = w.plate[c];
-        if p == NONE {
-            continue;
-        }
-        let x = sphere.centre[c];
-        let a = i128::from(sphere.area_km2[c]) * i128::from(drag_of(s, w.class[c])) / 1000
-            * i128::from(viscosity)
-            / 1000;
-        let one = i128::from(ONE);
-        for i in 0..3 {
-            for j in 0..3 {
-                let d = if i == j { one * one } else { 0 };
-                drag[p as usize][i][j] +=
-                    a * (d - i128::from(x[i]) * i128::from(x[j])) / (one * one);
-            }
-        }
-        // The mantle's heat carries the continents down its slope.
-        if w.class[c] != OCEAN && s.heat_push != 0 {
-            let mut g = [0_i64; 3];
-            for &(n, km) in &sphere.links[c] {
-                let dh = i64::from(w.heat[n as usize] - w.heat[c]);
-                let dir = normalize(tangent(x, sub(sphere.centre[n as usize], x)));
-                g = add(g, scale(dir, dh * 1000 / i64::from(km).max(1)));
-            }
-            let k = sphere.links[c].len().max(1) as i64;
-            // Heat per 1000 km; down the slope; a slope of 500 a 1000 km
-            // (a supercontinent's edge) moves a continent at `heat_push`.
-            let slope = norm(g) / k;
-            let mag = s.heat_push * 1000 * i64::from(sphere.area_km2[c]) * slope / 500;
-            let f = scale(normalize(g), -mag);
-            let t = torque(x, f);
-            for i in 0..3 {
-                tq[p as usize][i] += t[i];
-                by_kind[p as usize][3][i] += t[i];
-            }
-            parts.push((p, x, t));
-        }
-    }
-    // The lines' forces.
-    let suction = s.slab_suction * 1000 * CELL_KM2 / CELL_KM;
-    let mut couples: Vec<Couple> = Vec::new();
-    let mut slabs: Vec<(u8, V3, i128)> = Vec::new();
-    for (k, l) in w.net.lines.iter().enumerate() {
-        for i in 0..l.v.len() - 1 {
-            let (a, b) = (l.v[i].p, l.v[i + 1].p);
-            let x = mid(a, b);
-            let km = arc_km(a, b);
-            let n = left_normal(a, b);
-            let mut add_force = |p: u8, f: V3, kind: usize| {
-                let t = torque(x, f).map(|v| v * i128::from(km));
-                for j in 0..3 {
-                    tq[p as usize][j] += t[j];
-                    by_kind[p as usize][kind][j] += t[j];
-                }
-                parts.push((p, x, t));
-            };
-            // Ridge push: the lithosphere's weight, thickening as it ages,
-            // pushes each column toward older floor (Turcotte and Schubert
-            // 2014, 6.405). Summed over a rigid plate, the push of its
-            // inside cancels column against column and what is left is
-            // its edge's (Stokes's theorem on the sphere: ∫ x × ∇U dA =
-            // ∮ U x × ν ds): on each side of each line, the plate is
-            // pushed out across it as much as its floor there weighs
-            // beyond a ridge's. A continent's edge is counted as standing
-            // as high as a ridge (a continent a few hundred metres high
-            // has a ridge's potential energy, Coblentz et al. 1994).
-            let mut walls = [(OCEAN, 0_i64); 2];
-            for (k, (p, inward)) in [(l.left, n), (l.right, scale(n, -ONE))]
-                .into_iter()
-                .enumerate()
-            {
-                if p == NONE || !w.plates[p as usize].alive {
+    // Each run of cells and of lines on its own thread; the sums are
+    // exact (integers), the lists kept in order.
+    let zero = || {
+        (
+            vec![[[0_i128; 3]; 3]; MAXP],
+            vec![[0_i128; 3]; MAXP],
+            Vec::<(u8, V3, [i128; 3])>::new(),
+            vec![[[0_i128; 3]; 4]; MAXP],
+        )
+    };
+    let cells = {
+        let w = &*w;
+        par::runs(CELLS, |r| {
+            let (mut drag, mut tq, mut parts, mut by_kind) = zero();
+            for c in r {
+                let p = w.plate[c];
+                if p == NONE {
                     continue;
                 }
-                let (class, age) = w.crust_at(p, step(x, inward, 40));
-                walls[k] = (class, age);
-                if class != OCEAN {
-                    continue;
-                }
-                let u = i128::from(ridge_kg_m(age, x_k));
-                let mag = (i128::from(full) * u / i128::from(whole)) as i64;
-                add_force(p, scale(inward, -mag), 2);
-            }
-            // Friction on the fault, against the two plates sliding
-            // along it: on fronts, collisions, trenches (along their
-            // strike) and the transform faults of ridges; a ridge's
-            // spreading piece is molten and holds nothing. Its slip is
-            // (ω_right − ω_left) × x · t = (ω_right − ω_left) · (x × t),
-            // t along the line, and x × t is the left normal itself.
-            if l.kind != LineKind::Ridge || l.v[i].transform {
-                let f = shear_kg_m(walls, erfinv);
-                let holds = (i128::from(full) * i128::from(f) / i128::from(whole)) as i64;
-                if holds > 0 {
-                    couples.push(Couple {
-                        left: l.left,
-                        right: l.right,
-                        m: n,
-                        km,
-                        holds,
-                        line: k,
-                        at: i,
-                        extra: 0,
-                        shear: true,
-                    });
-                }
-            }
-            match l.kind {
-                LineKind::Trench | LineKind::Collision => {
-                    let v = &l.v[i];
-                    let net = slab_net(s, i64::from(v.slab_age), i64::from(v.slab_km), x_k);
-                    let pull = full / 1000 * net;
-                    // Toward the plate that rides, on the plate that sinks;
-                    // toward the trench, on the plate that rides.
-                    let into_rider = if l.sinks_left { scale(n, -ONE) } else { n };
-                    add_force(l.sinking(), scale(into_rider, pull), 0);
-                    let draw = suction / 1000 * net;
-                    // The slab sinks through the mantle against its drag
-                    // (Stokes: as the viscosity, the slab's length and its
-                    // speed; a whole slab sinks free at
-                    // [`motion::SLAB_DRAIN_UM`] under today's mantle), and
-                    // the wedge's flow draws the rider at most as fast:
-                    // each holds its plate's motion across the trench.
-                    let hang = i64::from(v.slab_km).min(SLAB_FULL_KM);
-                    let k_slab = i128::from(full) * i128::from(viscosity) / 1000 * i128::from(hang)
-                        / i128::from(SLAB_FULL_KM)
-                        * i128::from(km)
-                        / i128::from(motion::SLAB_DRAIN_UM);
-                    let k_wedge =
-                        k_slab * i128::from(s.slab_suction) / i128::from(s.slab_pull.max(1));
-                    // The plate bends into its trench against its own
-                    // stiffness (Conrad and Hager 1999: dissipation as
-                    // η_l u² (h/R)³, some 40 % of an old slab's pull at
-                    // 50 mm a year). Its stiff lid is as thick as its
-                    // cold or as the mantle melted dry under its ridge,
-                    // whichever is more (Korenaga 2006).
-                    let h = i128::from(plate_m(i64::from(v.slab_age)).max(melt_m));
-                    let h0 = i128::from(plate_m(s.slab_age_my).max(1));
-                    let k_bend =
-                        i128::from(full) * i128::from(BEND_SHARE) / 1000 * h * h / h0 * h / h0 / h0
-                            * i128::from(km)
-                            / i128::from(BEND_AT_UM);
-                    let m = cross(x, n);
-                    slabs.push((l.sinking(), m, k_slab + k_bend));
-                    slabs.push((l.riding(), m, k_wedge));
-                    add_force(l.riding(), scale(into_rider, -draw), 1);
-                    if l.kind == LineKind::Collision {
-                        couples.push(Couple {
-                            left: l.left,
-                            right: l.right,
-                            m: cross(x, n),
-                            km,
-                            holds: 3 * full,
-                            line: k,
-                            at: i,
-                            extra: 0,
-                            shear: false,
-                        });
+                let x = sphere.centre[c];
+                let a = i128::from(sphere.area_km2[c]) * i128::from(drag_of(s, w.class[c])) / 1000
+                    * i128::from(viscosity)
+                    / 1000;
+                let one = i128::from(ONE);
+                for i in 0..3 {
+                    for j in 0..3 {
+                        let d = if i == j { one * one } else { 0 };
+                        drag[p as usize][i][j] +=
+                            a * (d - i128::from(x[i]) * i128::from(x[j])) / (one * one);
                     }
                 }
-                LineKind::Ridge => {}
-                LineKind::Front => {
-                    let (hold, extra) = front_hold(w, l, x, n);
-                    let (hold, extra) = (hold * strength / 1000, extra);
-                    couples.push(Couple {
-                        left: l.left,
-                        right: l.right,
-                        m: cross(x, n),
-                        km,
-                        holds: hold,
-                        line: k,
-                        at: i,
-                        extra,
-                        shear: false,
-                    });
+                // The mantle's heat carries the continents down its slope.
+                if w.class[c] != OCEAN && s.heat_push != 0 {
+                    let mut g = [0_i64; 3];
+                    for &(n, km) in &sphere.links[c] {
+                        let dh = i64::from(w.heat[n as usize] - w.heat[c]);
+                        let dir = normalize(tangent(x, sub(sphere.centre[n as usize], x)));
+                        g = add(g, scale(dir, dh * 1000 / i64::from(km).max(1)));
+                    }
+                    let k = sphere.links[c].len().max(1) as i64;
+                    // Heat per 1000 km; down the slope; a slope of 500 a 1000 km
+                    // (a supercontinent's edge) moves a continent at `heat_push`.
+                    let slope = norm(g) / k;
+                    let mag = s.heat_push * 1000 * i64::from(sphere.area_km2[c]) * slope / 500;
+                    let f = scale(normalize(g), -mag);
+                    let t = torque(x, f);
+                    for i in 0..3 {
+                        tq[p as usize][i] += t[i];
+                        by_kind[p as usize][3][i] += t[i];
+                    }
+                    parts.push((p, x, t));
+                }
+            }
+            (drag, tq, parts, by_kind)
+        })
+    };
+    let suction = s.slab_suction * 1000 * CELL_KM2 / CELL_KM;
+    let lines = {
+        let w = &*w;
+        par::runs_least(w.net.lines.len(), 8, |r| {
+            let (_, mut tq, mut parts, mut by_kind) = zero();
+            let mut couples: Vec<Couple> = Vec::new();
+            let mut slabs: Vec<(u8, V3, i128)> = Vec::new();
+            for k in r {
+                let l = &w.net.lines[k];
+                for i in 0..l.v.len() - 1 {
+                    let (a, b) = (l.v[i].p, l.v[i + 1].p);
+                    let x = mid(a, b);
+                    let km = arc_km(a, b);
+                    let n = left_normal(a, b);
+                    let mut add_force = |p: u8, f: V3, kind: usize| {
+                        let t = torque(x, f).map(|v| v * i128::from(km));
+                        for j in 0..3 {
+                            tq[p as usize][j] += t[j];
+                            by_kind[p as usize][kind][j] += t[j];
+                        }
+                        parts.push((p, x, t));
+                    };
+                    // Ridge push: the lithosphere's weight, thickening as it ages,
+                    // pushes each column toward older floor (Turcotte and Schubert
+                    // 2014, 6.405). Summed over a rigid plate, the push of its
+                    // inside cancels column against column and what is left is
+                    // its edge's (Stokes's theorem on the sphere: ∫ x × ∇U dA =
+                    // ∮ U x × ν ds): on each side of each line, the plate is
+                    // pushed out across it as much as its floor there weighs
+                    // beyond a ridge's. A continent's edge is counted as standing
+                    // as high as a ridge (a continent a few hundred metres high
+                    // has a ridge's potential energy, Coblentz et al. 1994).
+                    let mut walls = [(OCEAN, 0_i64); 2];
+                    for (k, (p, inward)) in [(l.left, n), (l.right, scale(n, -ONE))]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if p == NONE || !w.plates[p as usize].alive {
+                            continue;
+                        }
+                        let (class, age) = w.crust_at(p, step(x, inward, 40));
+                        walls[k] = (class, age);
+                        if class != OCEAN {
+                            continue;
+                        }
+                        let u = i128::from(ridge_kg_m(age, x_k));
+                        let mag = (i128::from(full) * u / i128::from(whole)) as i64;
+                        add_force(p, scale(inward, -mag), 2);
+                    }
+                    // Friction on the fault, against the two plates sliding
+                    // along it: on fronts, collisions, trenches (along their
+                    // strike) and the transform faults of ridges; a ridge's
+                    // spreading piece is molten and holds nothing. Its slip is
+                    // (ω_right − ω_left) × x · t = (ω_right − ω_left) · (x × t),
+                    // t along the line, and x × t is the left normal itself.
+                    if l.kind != LineKind::Ridge || l.v[i].transform {
+                        let f = shear_kg_m(walls, erfinv);
+                        let holds = (i128::from(full) * i128::from(f) / i128::from(whole)) as i64;
+                        if holds > 0 {
+                            couples.push(Couple {
+                                left: l.left,
+                                right: l.right,
+                                m: n,
+                                km,
+                                holds,
+                                line: k,
+                                at: i,
+                                extra: 0,
+                                shear: true,
+                            });
+                        }
+                    }
+                    match l.kind {
+                        LineKind::Trench | LineKind::Collision => {
+                            let v = &l.v[i];
+                            let net = slab_net(s, i64::from(v.slab_age), i64::from(v.slab_km), x_k);
+                            let pull = full / 1000 * net;
+                            // Toward the plate that rides, on the plate that sinks;
+                            // toward the trench, on the plate that rides.
+                            let into_rider = if l.sinks_left { scale(n, -ONE) } else { n };
+                            add_force(l.sinking(), scale(into_rider, pull), 0);
+                            let draw = suction / 1000 * net;
+                            // The slab sinks through the mantle against its drag
+                            // (Stokes: as the viscosity, the slab's length and its
+                            // speed; a whole slab sinks free at
+                            // [`motion::SLAB_DRAIN_UM`] under today's mantle), and
+                            // the wedge's flow draws the rider at most as fast:
+                            // each holds its plate's motion across the trench.
+                            let hang = i64::from(v.slab_km).min(SLAB_FULL_KM);
+                            let k_slab = i128::from(full) * i128::from(viscosity) / 1000
+                                * i128::from(hang)
+                                / i128::from(SLAB_FULL_KM)
+                                * i128::from(km)
+                                / i128::from(motion::SLAB_DRAIN_UM);
+                            let k_wedge = k_slab * i128::from(s.slab_suction)
+                                / i128::from(s.slab_pull.max(1));
+                            // The plate bends into its trench against its own
+                            // stiffness (Conrad and Hager 1999: dissipation as
+                            // η_l u² (h/R)³, some 40 % of an old slab's pull at
+                            // 50 mm a year). Its stiff lid is as thick as its
+                            // cold or as the mantle melted dry under its ridge,
+                            // whichever is more (Korenaga 2006).
+                            let h = i128::from(plate_m(i64::from(v.slab_age)).max(melt_m));
+                            let h0 = i128::from(plate_m(s.slab_age_my).max(1));
+                            let k_bend =
+                                i128::from(full) * i128::from(BEND_SHARE) / 1000 * h * h / h0 * h
+                                    / h0
+                                    / h0
+                                    * i128::from(km)
+                                    / i128::from(BEND_AT_UM);
+                            let m = cross(x, n);
+                            slabs.push((l.sinking(), m, k_slab + k_bend));
+                            slabs.push((l.riding(), m, k_wedge));
+                            add_force(l.riding(), scale(into_rider, -draw), 1);
+                            if l.kind == LineKind::Collision {
+                                couples.push(Couple {
+                                    left: l.left,
+                                    right: l.right,
+                                    m: cross(x, n),
+                                    km,
+                                    holds: 3 * full,
+                                    line: k,
+                                    at: i,
+                                    extra: 0,
+                                    shear: false,
+                                });
+                            }
+                        }
+                        LineKind::Ridge => {}
+                        LineKind::Front => {
+                            let (hold, extra) = front_hold(w, l, x, n);
+                            let (hold, extra) = (hold * strength / 1000, extra);
+                            couples.push(Couple {
+                                left: l.left,
+                                right: l.right,
+                                m: cross(x, n),
+                                km,
+                                holds: hold,
+                                line: k,
+                                at: i,
+                                extra,
+                                shear: false,
+                            });
+                        }
+                    }
+                }
+            }
+            (tq, parts, by_kind, couples, slabs)
+        })
+    };
+    let (mut drag, mut tq, mut parts, mut by_kind) = zero();
+    let mut couples: Vec<Couple> = Vec::new();
+    let mut slabs: Vec<(u8, V3, i128)> = Vec::new();
+    let sum = |t: &[[i128; 3]],
+               b: &[[[i128; 3]; 4]],
+               tq: &mut Vec<[i128; 3]>,
+               by: &mut Vec<[[i128; 3]; 4]>| {
+        for p in 0..MAXP {
+            for j in 0..3 {
+                tq[p][j] += t[p][j];
+                for kind in 0..4 {
+                    by[p][kind][j] += b[p][kind][j];
                 }
             }
         }
+    };
+    for (d, t, pa, b) in cells {
+        for p in 0..MAXP {
+            for i in 0..3 {
+                for j in 0..3 {
+                    drag[p][i][j] += d[p][i][j];
+                }
+            }
+        }
+        sum(&t, &b, &mut tq, &mut by_kind);
+        parts.extend(pa);
+    }
+    for (t, pa, b, c, sl) in lines {
+        sum(&t, &b, &mut tq, &mut by_kind);
+        parts.extend(pa);
+        couples.extend(c);
+        slabs.extend(sl);
     }
     w.parts = parts;
     let one = i128::from(ONE);

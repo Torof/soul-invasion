@@ -251,44 +251,65 @@ const CRUST_FLOATS: i64 = super::super::forces::CRUST_FLOATS_KM2;
 const FLOWS: u16 = 600;
 
 pub(crate) fn after_motion(w: &mut Rigid) {
+    let mut ck = std::time::Instant::now();
     w.relabel();
+    // The plates' cells are read from the lines alone: read again only
+    // if the lines changed since.
+    let drawn = |net: &Net| -> Vec<(u8, u8, Vec<V3>)> {
+        net.lines
+            .iter()
+            .map(|l| (l.left, l.right, l.v.iter().map(|v| v.p).collect()))
+            .collect()
+    };
+    let before = drawn(&w.net);
+    super::probe::clock(14, &mut ck);
     let sphere = w.sphere;
     // Columns that left their plate's face.
     let now_ago = ((w.s.steps - w.t) as i64 * w.s.step_my) as u16;
-    let mut moved: Vec<(usize, u8, V3)> = Vec::new();
-    for (i, c) in w.carried.cols.iter().enumerate() {
-        if !c.alive {
-            continue;
+    let w_ = &*w;
+    let moved: Vec<(usize, u8, V3)> = super::par::runs(w_.carried.cols.len(), |r| {
+        let mut out = Vec::new();
+        for i in r {
+            let c = &w_.carried.cols[i];
+            if !c.alive {
+                continue;
+            }
+            let f = &w_.carried.frames[c.frame as usize];
+            let x = normalize(apply(&f.rot, sphere.centre[c.at as usize]));
+            // Far from any line (its cell and the cells around all its
+            // plate's) a column has not left its face.
+            let cell = sphere.cell_of(x);
+            if w_.plate[cell] == f.plate
+                && sphere.links[cell]
+                    .iter()
+                    .all(|&(n, _)| w_.plate[n as usize] == f.plate)
+            {
+                continue;
+            }
+            let q = plate_at(sphere, &w_.net, &w_.index, &w_.plate, x);
+            if q == f.plate {
+                continue;
+            }
+            // A column stands for its whole cell: it has left only when
+            // no part of its cell (halfway to each neighbour) is on its
+            // plate.
+            let part_in = sphere.links[c.at as usize].iter().any(|&(n, _)| {
+                let y = normalize(apply(
+                    &f.rot,
+                    mid(sphere.centre[c.at as usize], sphere.centre[n as usize]),
+                ));
+                plate_at(sphere, &w_.net, &w_.index, &w_.plate, y) == f.plate
+            });
+            if !part_in {
+                out.push((i, q, x));
+            }
         }
-        let f = &w.carried.frames[c.frame as usize];
-        let x = normalize(apply(&f.rot, sphere.centre[c.at as usize]));
-        // Far from any line (its cell and the cells around all its
-        // plate's) a column has not left its face.
-        let cell = sphere.cell_of(x);
-        if w.plate[cell] == f.plate
-            && sphere.links[cell]
-                .iter()
-                .all(|&(n, _)| w.plate[n as usize] == f.plate)
-        {
-            continue;
-        }
-        let q = plate_at(sphere, &w.net, &w.index, &w.plate, x);
-        if q == f.plate {
-            continue;
-        }
-        // A column stands for its whole cell: it has left only when no
-        // part of its cell (halfway to each neighbour) is on its plate.
-        let part_in = sphere.links[c.at as usize].iter().any(|&(n, _)| {
-            let y = normalize(apply(
-                &f.rot,
-                mid(sphere.centre[c.at as usize], sphere.centre[n as usize]),
-            ));
-            plate_at(sphere, &w.net, &w.index, &w.plate, y) == f.plate
-        });
-        if !part_in {
-            moved.push((i, q, x));
-        }
-    }
+        out
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    super::probe::clock(15, &mut ck);
     for (i, q, x) in moved {
         let col = w.carried.cols[i];
         w.carried.kill_col(i);
@@ -348,17 +369,20 @@ pub(crate) fn after_motion(w: &mut Rigid) {
         }
     }
     let v0 = super::probe::land_km3(w);
+    super::probe::clock(7, &mut ck);
     flow(w);
+    super::probe::clock(16, &mut ck);
     let v1 = super::probe::land_km3(w);
     super::probe::with(|t| t.land_phase[5] += v1 - v0);
-    let lines = w.net.lines.len();
     welds(w);
     vanish(w);
-    let changed = w.net.lines.len() != lines;
     prune(w);
     w.net.join();
-    w.relabel();
-    let _ = changed;
+    super::probe::clock(7, &mut ck);
+    if drawn(&w.net) != before {
+        w.relabel();
+    }
+    super::probe::clock(17, &mut ck);
 }
 
 /// The trench between the column's plate and `q` nearest `x` takes the

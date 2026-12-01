@@ -13,6 +13,48 @@ pub(crate) fn on() -> bool {
     })
 }
 
+/// The real time spent in each part of a step, ns (`RIGID_CLOCK`
+/// prints it every five million years): it reads the clock and changes
+/// nothing.
+pub(crate) const CLOCK_PARTS: [&str; 18] = [
+    "solve", "before", "move", "feed", "ribbon", "thin", "mend", "after", "place", "shown", "cool",
+    "rift", "fossil", "other", "relabel", "moved", "flow", "relabel2",
+];
+pub(crate) static CLOCK: Mutex<[u64; 18]> = Mutex::new([0; 18]);
+
+/// Adds the time since `*t` to part `i`, and restarts `*t`.
+pub(crate) fn clock(i: usize, t: &mut std::time::Instant) {
+    let now = std::time::Instant::now();
+    let ns = u64::try_from((now - *t).as_nanos()).unwrap_or(u64::MAX);
+    if let Ok(mut c) = CLOCK.lock() {
+        c[i] += ns;
+    }
+    *t = now;
+}
+
+/// Prints the clock's parts, s, and empties it.
+#[allow(clippy::cast_precision_loss, reason = "seconds to print")]
+pub(crate) fn clock_report(my: i64) {
+    if std::env::var_os("RIGID_CLOCK").is_none() {
+        return;
+    }
+    let Ok(mut c) = CLOCK.lock() else {
+        return;
+    };
+    let parts: Vec<String> = CLOCK_PARTS
+        .iter()
+        .zip(c.iter())
+        .map(|(n, ns)| format!("{n} {:.2}", *ns as f64 / 1e9))
+        .collect();
+    let total: u64 = c.iter().sum();
+    eprintln!(
+        "CLOCK my {my} total {:.2} {}",
+        total as f64 / 1e9,
+        parts.join(" ")
+    );
+    *c = [0; 18];
+}
+
 /// When the probe was first asked: real seconds are counted from there.
 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 

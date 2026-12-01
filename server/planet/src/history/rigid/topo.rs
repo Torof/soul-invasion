@@ -729,12 +729,27 @@ fn walk(w: &Rigid, net: &Net, face: &[usize]) -> (Vec<usize>, Vec<(usize, usize)
     let (k0, q) = start_point(net).unwrap_or((0, net.lines[0].v[0].p));
     let c0 = w.sphere.cell_of(q);
     of[c0] = across(&[c0], q, w.sphere.centre[c0]).unwrap_or(face[2 * k0]);
+    // What each step from a cell to its neighbour crosses, read on many
+    // threads before the walk (the walk reads every one).
+    let sphere = w.sphere;
+    let reads: Vec<Vec<Option<usize>>> = super::par::map(CELLS, |c| {
+        sphere.links[c]
+            .iter()
+            .map(|&(n, _)| {
+                across(
+                    &[c, n as usize],
+                    sphere.centre[c],
+                    sphere.centre[n as usize],
+                )
+            })
+            .collect()
+    });
     let mut votes = std::collections::BTreeSet::new();
     let mut queue = std::collections::VecDeque::from([c0]);
     while let Some(c) = queue.pop_front() {
-        for &(n, _) in &w.sphere.links[c] {
+        for (j, &(n, _)) in w.sphere.links[c].iter().enumerate() {
             let n = n as usize;
-            let read = across(&[c, n], w.sphere.centre[c], w.sphere.centre[n]).unwrap_or(of[c]);
+            let read = reads[c][j].unwrap_or(of[c]);
             if of[n] == usize::MAX {
                 of[n] = read;
                 queue.push_back(n);

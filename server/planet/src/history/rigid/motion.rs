@@ -324,6 +324,7 @@ pub(crate) fn advance(w: &mut Rigid) {
         topo::mend(w);
     }
     let step_my = w.tick_my;
+    let mut ck = std::time::Instant::now();
     let b0 = super::probe::sharp(&w.net);
     let q0 = super::probe::rough(&w.net);
     // Nodes.
@@ -451,6 +452,7 @@ pub(crate) fn advance(w: &mut Rigid) {
             w.net.nodes[n].p = moved(w.net.nodes[n].p, node_v[n], step_my);
         }
     }
+    super::probe::clock(2, &mut ck);
     // The slabs fed (read before anything turns).
     // A slab no longer fed sinks away as Stokes says.
     let drain = SLAB_DRAIN_UM * 1000 / w.viscosity().max(1);
@@ -496,6 +498,7 @@ pub(crate) fn advance(w: &mut Rigid) {
             }
         }
     }
+    super::probe::clock(3, &mut ck);
     // The plates turn, and all they carry.
     for f in &mut w.carried.frames {
         if f.plate == NONE {
@@ -524,10 +527,12 @@ pub(crate) fn advance(w: &mut Rigid) {
             w.net.lines[k].v[i].p = *x;
         }
     }
+    super::probe::clock(4, &mut ck);
     let b1 = super::probe::sharp(&w.net);
     let q1 = super::probe::rough(&w.net);
     w.net.thin();
     w.net.melt_short();
+    super::probe::clock(5, &mut ck);
     let q2 = super::probe::rough(&w.net);
     let b2 = super::probe::sharp(&w.net);
     if std::env::var_os("X_TOPO_CHECK").is_some() {
@@ -535,6 +540,7 @@ pub(crate) fn advance(w: &mut Rigid) {
     }
     topo::mend(w);
     w.net.join();
+    super::probe::clock(6, &mut ck);
     let b3 = super::probe::sharp(&w.net);
     let q3 = super::probe::rough(&w.net);
     super::probe::with(|t| {

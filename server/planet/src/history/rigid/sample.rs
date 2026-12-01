@@ -113,16 +113,30 @@ pub(crate) fn label(net: &Net, sphere: &Sphere, index: &Index) -> (Vec<u8>, u32)
     plate[c0] = index
         .last_crossing(net, &[c0], q, sphere.centre[c0])
         .unwrap_or(l.left);
+    // What each step from a cell to its neighbour crosses, read on many
+    // threads before the walk; a cell far from every line crosses
+    // nothing.
+    let reads: Vec<Vec<Option<u8>>> = super::par::map(CELLS, |c| {
+        sphere.links[c]
+            .iter()
+            .map(|&(n, _)| {
+                let n = n as usize;
+                if index.at[c].is_empty() && index.at[n].is_empty() {
+                    None
+                } else {
+                    index.last_crossing(net, &[c, n], sphere.centre[c], sphere.centre[n])
+                }
+            })
+            .collect()
+    });
     let mut queue = std::collections::VecDeque::from([c0]);
     while let Some(c) = queue.pop_front() {
-        for &(n, _) in &sphere.links[c] {
+        for (j, &(n, _)) in sphere.links[c].iter().enumerate() {
             let n = n as usize;
             if plate[n] != NONE {
                 continue;
             }
-            plate[n] = index
-                .last_crossing(net, &[c, n], sphere.centre[c], sphere.centre[n])
-                .unwrap_or(plate[c]);
+            plate[n] = reads[c][j].unwrap_or(plate[c]);
             queue.push_back(n);
         }
     }
