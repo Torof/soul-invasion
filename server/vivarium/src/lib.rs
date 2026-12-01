@@ -2617,7 +2617,15 @@ pub fn run_watched(
                 women.push(id);
             }
             if settings.brain {
-                brains.adopt_at(&world, content, id, camp);
+                // A founder who walks lived in this land before the world
+                // began and knows the water its camp drinks at; a founding
+                // infant, carried, knows nothing yet: like a newborn, its
+                // home is its nurse's and it learns by looking and being
+                // told (no telepathy, amended 1 December 2026).
+                match carrier {
+                    Some(nurse) => brains.adopt_born(&world, content, id, nurse),
+                    None => brains.adopt_at(&world, content, id, camp),
+                }
                 // A founding adult's starting memory (D60, second step):
                 // the water its camp was born beside, as if it had drunk
                 // there. Nothing without the new way of thirst.
@@ -3251,6 +3259,10 @@ pub fn run_watched(
             }
         }
         let decisions = brains.think(&world, content, &events);
+        // A spouse learnt the death (D49, amended 1 December 2026).
+        for id in brains.take_widowed() {
+            world.widow(id);
+        }
         water_probe.thoughts(&world, &decisions);
         // The trials (D50): what the brains tried, judged and copied, in
         // the chronicle, on the person's page and in the counters.
@@ -3595,6 +3607,8 @@ pub fn run_watched(
                 | News::MoveCalled { .. }
                 | News::MoveFelt { .. }
                 | News::Surprised { .. }
+                | News::Widowed { .. }
+                | News::SeasonLearnt { .. }
                 | News::GoSee { .. }
                 | News::GoalSet { .. }
                 | News::GoalEnded { .. }
@@ -3706,7 +3720,7 @@ pub fn run_watched(
                     .entry((tribe_of(&people, id), season))
                     .or_default();
                 probe.noons += 1;
-                probe.bearing += u64::from(mind.bearing_known(&brains));
+                probe.bearing += u64::from(mind.bearing_known());
                 probe.lived += mind.lived_places() as u64;
                 probe.will += u64::from(mind.will());
                 probe.explore += u64::from(explore);

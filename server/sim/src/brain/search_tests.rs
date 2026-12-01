@@ -595,6 +595,8 @@ fn a_death_told_at_the_fire_ends_the_waiting_of_her_kin_who_hear_it() {
 fn a_child_tells_the_fire_and_a_grown_one_who_knows_nothing_of_her_goes() {
     let (mut world, rules, mut brains, stranger, mother) = couple();
     let child = kin_of(&mut world, &rules, &mut brains, (10, mother, None));
+    // Its own care moves it every time (D58; amended 1 December 2026).
+    brains.minds.get_mut(&stranger).unwrap().care = 100;
     let said = Pos::new(150, 5);
     says(&world, &rules, brains.minds.get_mut(&mother).unwrap(), said);
     // The grown one never sat at a fire with her: it holds nothing of her.
@@ -658,4 +660,89 @@ fn a_child_tells_the_fire_and_a_grown_kin_who_knows_she_stays_out_says_so() {
             .all(|t| matches!(t.2, SearchStep::Unnoticed { .. })),
         "{told:?}"
     );
+}
+
+#[test]
+fn a_child_tells_the_fire_and_a_grown_one_answers_by_its_own_care() {
+    // No telepathy (amended 1 December 2026): nobody is sent by the code
+    // for its hidden care; a grown one with no care for the young does
+    // not stand up.
+    let (mut world, rules, mut brains, stranger, mother) = couple();
+    let child = kin_of(&mut world, &rules, &mut brains, (10, mother, None));
+    brains.minds.get_mut(&stranger).unwrap().care = 0;
+    says(
+        &world,
+        &rules,
+        brains.minds.get_mut(&mother).unwrap(),
+        Pos::new(150, 5),
+    );
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![mother, child])]);
+    put(&mut world, &rules, mother, FAR);
+    next_day(&mut world);
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![stranger, child])]);
+    let told = steps(&mut brains);
+    assert!(
+        told.iter().any(|t| matches!(
+            t,
+            (c, _, SearchStep::Noticed { stayed: Some(super::Stayed::NoneAnswered), .. }) if *c == child
+        )),
+        "{told:?}"
+    );
+    assert!(brains.minds[&stranger].search.is_none());
+}
+
+#[test]
+fn a_spouse_is_widowed_when_it_sees_the_body_or_is_told_not_before() {
+    // No telepathy (amended 1 December 2026): the world widows a spouse
+    // when its brain learns the death, never at the death itself.
+    for told in [false, true] {
+        let (mut world, rules, mut brains, husband, wife) = couple();
+        put(&mut world, &rules, wife, FAR);
+        let mut events = Vec::new();
+        world.die(wife, Death::Dehydrated, &rules, &mut events);
+        brains.search_events(&events, &rules);
+        brains.widow_events(&events, &world);
+        brains.widow_known(&world, &rules);
+        assert!(brains.take_widowed().is_empty(), "far away, not known");
+        assert_eq!(world.body(husband).unwrap().spouse(), Some(wife));
+        if told {
+            brains.told_dead.push((husband, wife));
+        } else {
+            put(&mut world, &rules, husband, Pos::new(190, 200));
+        }
+        brains.widow_known(&world, &rules);
+        assert_eq!(brains.take_widowed(), [husband]);
+        assert!(brains.news().iter().any(
+            |n| matches!(n, News::Widowed { body, told: t, .. } if *body == husband && *t == told)
+        ));
+        world.widow(husband);
+        assert_eq!(world.body(husband).unwrap().spouse(), None);
+    }
+}
+
+#[test]
+fn one_who_sees_an_infant_lying_alone_takes_it_up_none_unseeing() {
+    // No telepathy (amended 1 December 2026): the world gives an orphan
+    // to nobody; a grown one awake who sees it lying goes and takes it.
+    let (mut world, rules, mut brains, husband, wife) = couple();
+    let infant = kin_of(&mut world, &rules, &mut brains, (0, wife, Some(husband)));
+    assert!(world.carry(wife, infant));
+    let stranger = world.spawn_body(FAR);
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    world.set_birth(stranger, 30 * per_year, Sex::Male);
+    brains.adopt_at(&world, &rules, stranger, CAMP);
+    let mut events = Vec::new();
+    world.die(wife, Death::Dehydrated, &rules, &mut events);
+    assert_eq!(world.body(infant).unwrap().carried_by(), None);
+    brains.watch_lone_infants(&world, &rules);
+    let seen = steps(&mut brains);
+    assert!(brains.minds[&stranger].search.is_none(), "out of sight");
+    assert!(
+        seen.iter().any(|t| t.0 == husband
+            && matches!(t.2, SearchStep::InfantSeen { infant: i, .. } if i == infant)),
+        "{seen:?}"
+    );
+    // It walks to it and asks to take it up.
+    let (decision, _) = turn(&world, &rules, &mut brains, husband);
+    assert!(decision.is_some());
 }

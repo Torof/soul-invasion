@@ -3431,29 +3431,15 @@ impl World {
         }
     }
 
-    /// The infants a dead carrier bore go to the nearest woman within the
-    /// content's reach, grown and not carried herself; with none, they
-    /// are left where it died.
-    fn orphan(&mut self, carrier: BodyId, at: Pos, rules: &Content) {
-        let ages = &rules.needs.ages;
-        let reach = i32::try_from(ages.adopt_within_tiles).unwrap_or(i32::MAX);
-        let woman_from = u64::from(ages.woman_from_years) * 1000;
-        let nurse = self
-            .bodies
-            .iter()
-            .filter(|b| {
-                b.sex == Sex::Female && b.carried_by.is_none() && self.age_milli(b) >= woman_from
-            })
-            .map(|b| {
-                let p = b.pos();
-                ((p.x - at.x).abs().max((p.y - at.y).abs()), b.id)
-            })
-            .filter(|&(d, _)| d <= reach)
-            .min()
-            .map(|(_, id)| id);
+    /// The infants a dead carrier bore are left lying where it died (D47,
+    /// D49, amended 1 December 2026: no telepathy; before, the world gave
+    /// them at once to the nearest woman, who saw nothing and did
+    /// nothing). One who sees an infant lying alone takes it up
+    /// ([`Intention::Carry`]), as the brain decides.
+    fn orphan(&mut self, carrier: BodyId) {
         for body in &mut self.bodies {
             if body.carried_by == Some(carrier) {
-                body.carried_by = nurse;
+                body.carried_by = None;
             }
         }
         self.grow_due = true;
@@ -3605,19 +3591,12 @@ impl World {
         self.grow_due = true;
         let at = body.pos();
         self.leave_chunk(id, at.chunk());
-        self.orphan(id, at, rules);
+        self.orphan(id);
         // The dead leaves the world and keeps nothing of it; its children
-        // keep its id as their parent, its spouse is widowed (D49).
-        let mut widowed = Vec::new();
-        for other in &mut self.bodies {
-            if other.spouse == Some(id) {
-                other.spouse = None;
-                other.apart_days = 0;
-                widowed.push(other.id);
-            }
-        }
-        // A widower whose second wife lives takes her as his own (D49).
-        self.first_wife_again(widowed);
+        // keep its id as their parent. Its spouse is widowed when it
+        // learns the death (D49, amended 1 December 2026: no telepathy):
+        // by seeing the body or being told it ([`World::widow`]), or after
+        // as long an absence as parts a couple.
         for item in body.inventory().collect::<Vec<_>>() {
             // The water it carried runs out (amended 29 November 2026).
             if self.is_liquid(item, rules) {
@@ -8119,22 +8098,20 @@ mod tests {
     }
 
     #[test]
-    fn an_orphan_is_taken_by_the_nearest_woman_or_left_to_starve() {
+    fn an_orphan_lies_where_its_carrier_died_until_one_takes_it_up() {
+        // No telepathy (amended 1 December 2026): the world gives it to
+        // nobody; one who sees it takes it up (the brain's choice).
         let (mut w, rules, mother, infant) = mother_and_infant();
         let year = u64::from(w.calendar().days_per_age_year());
-        let aunt = w.spawn_body(Pos::new(30, 1));
+        let aunt = w.spawn_body(Pos::new(3, 1));
         w.set_birth(aunt, 30 * year, Sex::Female);
-        let man = w.spawn_body(Pos::new(3, 1));
-        w.set_birth(man, 30 * year, Sex::Male);
         let mut events = Vec::new();
+        w.advance(1, &rules, &mut events);
+        let at = w.body(mother).unwrap().pos();
         w.die(mother, Death::Starved, &rules, &mut events);
-        assert_eq!(
-            w.body(infant).unwrap().carried_by(),
-            Some(aunt),
-            "a woman, not the nearer man"
-        );
-        w.die(aunt, Death::Starved, &rules, &mut events);
-        assert_eq!(w.body(infant).unwrap().carried_by(), None, "nobody left");
+        let lying = w.body(infant).unwrap();
+        assert_eq!(lying.carried_by(), None, "given to nobody");
+        assert_eq!(lying.pos(), at, "where its carrier died");
         w.advance(w.calendar().ticks_per_day(), &rules, &mut events);
         assert!(w.body(infant).unwrap().condition().deficit_j > 0, "no milk");
     }

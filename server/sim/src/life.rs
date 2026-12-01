@@ -186,7 +186,8 @@ impl World {
     /// counts one more dawn apart, one back within it counts none (the
     /// homes the brains told, [`World::set_homes`]; a body without one
     /// counts where it stands: a spouse sleeping out is not a spouse
-    /// gone); at `part_after_days`
+    /// gone), a spouse dead and not known so counts as one who never
+    /// comes back (amended 1 December 2026); at `part_after_days`
     /// dawns in a row the two part, both free to take another by the
     /// daily rule. Their children stay with their mother: nothing of
     /// theirs changes. Nothing when `part_after_days` is 0.
@@ -199,7 +200,17 @@ impl World {
         let mut parted = Vec::new();
         for index in 0..self.bodies.len() {
             let body = &self.bodies[index];
-            let Some(spouse) = body.spouse.and_then(|s| self.body(s)) else {
+            let Some(s) = body.spouse else {
+                continue;
+            };
+            // A spouse dead and not known so is a spouse who never comes
+            // back (D49, amended 1 December 2026): apart, day after day.
+            let Some(spouse) = self.body(s) else {
+                let days = &mut self.bodies[index].apart_days;
+                *days += 1;
+                if *days >= life.part_after_days {
+                    parted.push((self.bodies[index].id, s));
+                }
                 continue;
             };
             let home = |b: &Body| self.homes.get(&b.id).copied().unwrap_or(b.pos());
@@ -462,6 +473,26 @@ impl World {
             }
         }
         events.push(Event::Coupled { a, b });
+    }
+
+    /// `id` learns its spouse is dead (D49, amended 1 December 2026: no
+    /// telepathy; the brain tells it when the body sees the corpse or is
+    /// told the death at the fire): widowed, and a widower whose second
+    /// wife lives takes her as his own. Nothing if its spouse lives or it
+    /// has none.
+    pub fn widow(&mut self, id: BodyId) {
+        let Some(index) = self.index_of(id) else {
+            return;
+        };
+        let Some(dead) = self.bodies[index].spouse else {
+            return;
+        };
+        if self.body(dead).is_some() {
+            return;
+        }
+        self.bodies[index].spouse = None;
+        self.bodies[index].apart_days = 0;
+        self.first_wife_again([id]);
     }
 
     /// A man among `ids` left with no spouse while a second wife still
@@ -923,7 +954,7 @@ mod tests {
         let mut w = world();
         let (wife, husband) = couple_of(&mut w);
         w.die(husband, Death::Starved, &rules, &mut events);
-        assert_eq!(w.body(wife).unwrap().spouse, None, "widowed");
+        assert_eq!(w.body(wife).unwrap().spouse, Some(husband), "not known");
         to_season_start(&mut w, &rules, &mut events);
         assert_eq!(pregnancy(&w, wife), None, "no husband");
 
@@ -1289,8 +1320,11 @@ mod tests {
             "his first wife"
         );
         assert_eq!(w.body(elder).unwrap().spouse, Some(elder_wife));
-        // His first wife dies: the second becomes his own.
+        // His first wife dies: once he learns it, the second becomes his
+        // own (amended 1 December 2026).
         w.die(first, Death::Illness, &rules, &mut events);
+        assert_eq!(w.body(husband).unwrap().spouse, Some(first));
+        w.widow(husband);
         assert_eq!(w.body(husband).unwrap().spouse, Some(of_27));
         // Off: one wife each.
         rules.needs.life.second_wife = false;
@@ -1409,6 +1443,29 @@ mod tests {
     }
 
     #[test]
+    fn a_spouse_dead_unknown_is_a_spouse_who_never_comes_back() {
+        // No telepathy (amended 1 December 2026): the death is not known
+        // where it happens; never learnt, the absence parts them as any.
+        let mut rules = fed_rules();
+        rules.needs.life.part_after_days = 3;
+        rules.needs.life.together_nights = 0;
+        rules.needs.life.death_by_age = vec![(0, 0)];
+        let mut w = world();
+        let (wife, husband) = couple_of(&mut w);
+        let mut events = Vec::new();
+        w.die(husband, Death::Illness, &rules, &mut events);
+        w.advance(2 * w_day(), &rules, &mut events);
+        assert_eq!(w.body(wife).unwrap().spouse, Some(husband), "not known");
+        w.advance(w_day(), &rules, &mut events);
+        assert_eq!(w.body(wife).unwrap().spouse, None, "never back: parted");
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Parted { a, b } if *a == wife && *b == husband))
+        );
+    }
+
+    #[test]
     fn a_spouse_sleeping_out_keeps_the_couple_but_homes_apart_part_it() {
         let mut rules = fed_rules();
         rules.needs.life.part_after_days = 3;
@@ -1511,7 +1568,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mother_may_die_in_childbirth_and_her_infant_goes_to_the_nearest_woman() {
+    fn a_mother_may_die_in_childbirth_and_her_infant_lies_where_she_died() {
         let mut rules = fed_rules();
         rules.needs.life.childbirth_death_percent = 100;
         let mut w = world();
@@ -1539,13 +1596,20 @@ mod tests {
         assert!(birth < death, "born, then she dies");
         assert!(w.body(wife).is_none());
         let infant = w.body(births[0].0).unwrap();
-        assert_eq!(infant.carried_by, Some(aunt), "not the nearer husband");
+        assert_eq!(
+            infant.carried_by, None,
+            "given to nobody, not even {aunt:?}"
+        );
         assert_eq!(
             infant.mother,
             Some(wife),
             "the dead mother is still its mother"
         );
-        assert_ne!(w.body(husband).unwrap().spouse, Some(wife), "widowed");
+        assert_eq!(
+            w.body(husband).unwrap().spouse,
+            Some(wife),
+            "widowed only once he learns it"
+        );
     }
 
     #[test]
@@ -1675,12 +1739,16 @@ mod tests {
             assert_eq!(w.body(single).unwrap().spouse, None, "{single:?}");
         }
         assert_eq!(w.body(married).unwrap().spouse, Some(BodyId(901)));
-        // Widowed, she takes the next nearest; a hundred tiles is too far.
+        // Widowed once she learns it (amended 1 December 2026), she takes
+        // the next nearest; a hundred tiles is too far.
         w.die(near, Death::Starved, &rules, &mut events);
+        assert_eq!(w.body(her).unwrap().spouse, Some(near), "not known yet");
+        w.widow(her);
         assert_eq!(w.body(her).unwrap().spouse, None);
         w.advance(w_day(), &rules, &mut events);
         assert_eq!(w.body(her).unwrap().spouse, Some(far));
         w.die(far, Death::Starved, &rules, &mut events);
+        w.widow(her);
         w.advance(w_day(), &rules, &mut events);
         assert_eq!(w.body(her).unwrap().spouse, None, "{too_far:?} is too far");
     }

@@ -86,6 +86,10 @@ pub struct SearchProbe {
     infants_taken: u32,
     infants_home: u32,
     infants_given: u32,
+    /// Infants seen lying alone by one not on a search, who went to take
+    /// them up (amended 1 December 2026), and the ticks they had lain.
+    infants_seen: u32,
+    infants_seen_after: u64,
     /// Each infant brought home, the day it came, and whether it lived a
     /// season from then (none: not known yet).
     brought: Vec<(BodyId, u64, Option<bool>)>,
@@ -216,6 +220,10 @@ impl SearchProbe {
                     self.brought.push((infant, day, None));
                 }
                 SearchStep::InfantGiven { .. } => self.infants_given += 1,
+                SearchStep::InfantSeen { after, .. } => {
+                    self.infants_seen += 1;
+                    self.infants_seen_after += after;
+                }
             }
         }
     }
@@ -397,6 +405,7 @@ impl SearchProbe {
             Stayed::Goal => "holds_a_goal",
             Stayed::Moving => "moving_home",
             Stayed::AdultKnows => "a_grown_kin_at_the_fire_knows",
+            Stayed::NoneAnswered => "no_grown_one_answered_the_children",
         });
         let near = u64::from(HOME_TILES.unsigned_abs());
         let same = r.homes.map(|(apart, _)| apart <= near);
@@ -453,6 +462,8 @@ impl SearchProbe {
             "infants_taken": self.infants_taken,
             "infants_brought_home": self.infants_home,
             "infants_given_to_a_woman": self.infants_given,
+            "infants_seen_lying": self.infants_seen,
+            "infants_seen_after_ticks": self.infants_seen_after,
             "infants_survived_a_season": count(Some(true)),
             "infants_died_within_a_season": count(Some(false)),
             "infants_season_not_over": count(None),

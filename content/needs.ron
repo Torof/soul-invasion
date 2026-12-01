@@ -123,8 +123,8 @@
     // old past fifty-five go at 70 % of the pace. An infant weighs 3.5 kg
     // at birth, 12 kg weaned, on whoever carries it, and slows it to 75 %
     // of its pace (D56, the lead, 23 November 2026: a gesture of the body,
-    // never "the mothers stay"); an orphan is taken by the nearest woman
-    // within 64 tiles.
+    // never "the mothers stay"). An orphan lies where its carrier died
+    // until one who sees it takes it up (amended 1 December 2026).
     ages: (
         need_by_age: [(0, 30), (2, 40), (14, 90), (18, 100), (55, 100), (56, 85)],
         woman_percent: 85,
@@ -137,7 +137,6 @@
         slow_pace_percent: 70,
         carrying_pace_percent: 75,
         infant_mass_g: (3500, 12000),
-        adopt_within_tiles: 64,
     ),
     // Births, background deaths and kinship (lot 3 C, decided by the
     // project lead on 21 November 2026; D49). Placeholders (D30). Played
@@ -799,9 +798,6 @@
     // usual_keep_permille:  950 — its usual days of a season fade only on
     //                    days of that season, as the notes do (half after
     //                    two weeks of that season);
-    // spouse_day_percent:    80 — a spouse's day of surprise, told at the
-    //                    fire, counts four fifths of one's own (the
-    //                    synthesis: "presque comme les siens");
     // see_percent_by_will: a listener who believes a surprise told at the
     //                    fire goes and sees it the next day by this chance
     //                    (a fifth for the timid, four fifths for the bold);
@@ -823,7 +819,6 @@
         push_permille: 100,
         recent_keep_permille: 700,
         usual_keep_permille: 950,
-        spouse_day_percent: 80,
         see_percent_by_will: [(0, 20), (100, 80)],
         water_trips: true,
     ),

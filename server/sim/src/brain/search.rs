@@ -17,18 +17,20 @@
 //! alone, takes it up ([`Intention::Carry`]) and carries it home; a
 //! woman nurses it from then on by the world's own rule (a carrier with
 //! milk), a man gives it at the camp to a grown woman. One search an
-//! absence: the absence ends when the two sit at a fire again.
+//! absence: the absence ends when the two sit at a fire again. Anyone
+//! grown who sees an infant lying alone does the same (amended 1 December
+//! 2026: the world no longer gives an orphan to the nearest woman).
 //!
 //! Who is not missed (the same day, after the first run read): a close
 //! one out no longer than it is known to stay out, one seen from the
 //! fire, one known to live at another hearth. What a searcher found is
 //! told at its next fire, and the kin who hear it take it. Noticed by
 //! children alone, the fire hears it: a grown kin who knows says why it
-//! does not worry, else the grown one who cares most for the young goes.
+//! does not worry, else each grown one answers by its own care for the
+//! young and the first to stand up goes; the others see it go.
 //!
 //! Nothing here without the content's `search` section.
 
-use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -37,6 +39,7 @@ use super::{
     place_centre, place_of, place_side, plan_done, sight_at, today, today_u32, within,
 };
 use crate::content::{Content, Sex};
+use crate::r#gen::scatter::{self, purpose};
 use crate::map::Pos;
 use crate::{Body, BodyId, Event, Intention, Place, World};
 
@@ -163,6 +166,9 @@ pub enum Stayed {
     /// Noticed by children alone: a grown kin at the fire did not miss
     /// the absent, and said why.
     AdultKnows,
+    /// Noticed by children alone: no grown one at the fire answered them,
+    /// each by its own care for the young.
+    NoneAnswered,
 }
 
 /// A step of a search, told as [`News::Search`].
@@ -241,6 +247,14 @@ pub enum SearchStep {
         infant: BodyId,
         /// The woman.
         to: BodyId,
+    },
+    /// Not on a search, it saw an infant lying alone and goes to take it
+    /// up (amended 1 December 2026), `after` ticks since it was left.
+    InfantSeen {
+        /// The infant.
+        infant: BodyId,
+        /// The ticks since it was left lying.
+        after: u64,
     },
 }
 
@@ -322,11 +336,176 @@ impl Brains {
         self.search_nanos += elapsed_nanos(started);
     }
 
+    /// The spouses who have not learnt a death yet, noted from `events`,
+    /// and those who learn it now ([`Brains::widow_known`]).
+    pub(super) fn widows(&mut self, events: &[Event], world: &World, rules: &Content) {
+        self.widow_events(events, world);
+        self.widow_known(world, rules);
+    }
+
+    /// A body died: each living spouse of it, with a mind, has not learnt
+    /// it yet (D49, amended 1 December 2026: no telepathy).
+    pub(super) fn widow_events(&mut self, events: &[Event], world: &World) {
+        let now = world.tick().0;
+        for event in events {
+            if let Event::BodyDied { body: dead, .. } = event {
+                for b in world.bodies() {
+                    if b.spouse() == Some(*dead) && self.minds.contains_key(&b.id()) {
+                        self.unwidowed.push((b.id(), *dead, now));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Each spouse who has not learnt a death yet learns it now if it was
+    /// told it at the fire by one who found the body (the search's
+    /// findings, [`Brains::told_dead`]), or if it sees the body lying
+    /// within its sight, awake (D49, amended 1 December 2026: before, every
+    /// spouse was widowed at the death, wherever it stood). The world then
+    /// widows it ([`Brains::take_widowed`]). One whose couple the world
+    /// parted meanwhile, after as long an absence as parts a couple, has
+    /// nothing left to learn.
+    pub(super) fn widow_known(&mut self, world: &World, rules: &Content) {
+        if self.unwidowed.is_empty() {
+            return;
+        }
+        let now = world.tick().0;
+        for (id, dead, died) in std::mem::take(&mut self.unwidowed) {
+            let Some(me) = world.body(id) else {
+                continue;
+            };
+            if me.spouse() != Some(dead) {
+                continue;
+            }
+            let told = self.told_dead.contains(&(id, dead));
+            let seen = !me.condition().asleep
+                && self
+                    .corpses
+                    .get(&dead)
+                    .and_then(|c| world.item(*c))
+                    .is_some_and(|item| {
+                        matches!(item.place(), Place::Ground { pos }
+                            if within(pos, me.pos(), sight_at(world.map(), rules, me.pos())))
+                    });
+            if !(told || seen) {
+                self.unwidowed.push((id, dead, died));
+                continue;
+            }
+            self.widowed.push(id);
+            self.news.push(News::Widowed {
+                body: id,
+                dead,
+                told,
+                after: now.saturating_sub(died),
+                at: now,
+            });
+        }
+    }
+
+    /// Who sees an infant lying alone, awake, grown (the content's
+    /// `search.from_years`), not on a search, goes and takes it up, then
+    /// carries it home and gives it to a woman if it shows no milk: the
+    /// search's own fetching (D47, D49, D56, amended 1 December 2026: no
+    /// telepathy; before, the world gave an orphan at once to the nearest
+    /// woman, who saw nothing and did nothing). One who sees another
+    /// already going for it, within its sight, leaves it to that one. An
+    /// infant nobody sees lies there; a search may still find it.
+    pub(super) fn watch_lone_infants(&mut self, world: &World, rules: &Content) {
+        let Some(search) = rules.needs.search.as_ref() else {
+            return;
+        };
+        let now = world.tick().0;
+        let lone: Vec<(BodyId, Pos, Option<BodyId>)> = world
+            .bodies()
+            .iter()
+            .filter(|b| b.carried_by().is_none() && alive(b) && world.is_infant(b, rules))
+            .map(|b| (b.id(), b.pos(), b.mother()))
+            .collect();
+        self.left_lying
+            .retain(|id, _| lone.iter().any(|&(infant, ..)| infant == *id));
+        if lone.is_empty() {
+            return;
+        }
+        let grown = u64::from(search.from_years) * 1000;
+        let day = today_u32(world);
+        for (infant, at, mother) in lone {
+            let left = *self.left_lying.entry(infant).or_insert(now);
+            let mut going: Vec<Pos> = self
+                .searching
+                .iter()
+                .filter(|id| {
+                    self.minds.get(id).and_then(|m| m.search).is_some_and(
+                        |s| matches!(s.stage, Stage::Fetching(i) | Stage::Taking(i) if i == infant),
+                    )
+                })
+                .filter_map(|id| world.body(*id).map(Body::pos))
+                .collect();
+            let seers: Vec<BodyId> = self
+                .minds
+                .iter()
+                .filter(|(_, m)| m.search.is_none())
+                .map(|(&id, _)| id)
+                .collect();
+            for id in seers {
+                let Some(body) = world.body(id) else {
+                    continue;
+                };
+                let here = body.pos();
+                let sight = sight_at(world.map(), rules, here);
+                if body.condition().asleep
+                    || body.carried_by().is_some()
+                    || world.age_milli(body) < grown
+                    || !alive(body)
+                    || !within(at, here, sight)
+                    || going.iter().any(|&g| within(g, here, sight))
+                {
+                    continue;
+                }
+                let Some(mind) = self.minds.get_mut(&id) else {
+                    continue;
+                };
+                let plan = mind.plan.filter(|plan| plan.day == day && !plan.done);
+                mind.search = Some(Search {
+                    who: mother.unwrap_or(infant),
+                    to: at,
+                    stage: Stage::Fetching(infant),
+                    seen: None,
+                });
+                mind.due = true;
+                plan_done(mind);
+                if let Some(group) = plan
+                    .and_then(|plan| plan.leader)
+                    .and_then(|leader| self.groups.get_mut(&leader))
+                {
+                    if group.members[0] == id {
+                        group.ended.get_or_insert(GroupEnd::Night);
+                    } else {
+                        group.left.insert(id);
+                    }
+                }
+                self.searching.insert(id);
+                self.news.push(News::Search {
+                    body: id,
+                    who: mother.unwrap_or(infant),
+                    step: SearchStep::InfantSeen {
+                        infant,
+                        after: now.saturating_sub(left),
+                    },
+                    at: now,
+                });
+                going.push(here);
+            }
+        }
+    }
+
     /// What each searcher on its way sees of the one it looks for,
     /// within its own sight, as it walks: the absent alive, its corpse
     /// lying, or its infant lying alone. A perception that wakes a
-    /// thought; nothing farther than its sight is read.
+    /// thought; nothing farther than its sight is read. First, who sees an
+    /// infant lying alone goes for it ([`Brains::watch_lone_infants`]).
     pub(super) fn watch_searches(&mut self, world: &World, rules: &Content) {
+        self.watch_lone_infants(world, rules);
         if self.searching.is_empty() {
             return;
         }
@@ -636,9 +815,13 @@ impl Brains {
     /// the fire. A grown one present who holds `who` as a close one and
     /// did not miss it has its reasons, and says them: the children take
     /// what it knows (how long `who` stays out, where it lives), nobody
-    /// goes. With none, the grown one present who cares most for the
-    /// young (D58, its innate care), free today, goes to the place the
-    /// child says. Who went, and for which child; or why nobody.
+    /// goes. With none, each grown one present, free today, answers the
+    /// child by its own care for the young (D58, its innate care: the
+    /// chance, in per cent, that it stands up); the first on its feet goes
+    /// to the place the child says, and the others see it go (no
+    /// telepathy, amended 1 December 2026: before, the code sent the one
+    /// whose hidden care was highest). Who went, and for which child; or
+    /// why nobody.
     fn child_tells(
         &mut self,
         world: &World,
@@ -671,13 +854,32 @@ impl Brains {
         let Some((child, to)) = said else {
             return Err(Stayed::Camp);
         };
-        let helper = present
+        let free: Vec<BodyId> = present
             .iter()
             .copied()
             .filter(|&p| grown(self, p) && self.stays(world, rules, p).is_none())
-            .max_by_key(|&p| (self.minds.get(&p).map_or(0, |m| m.care), Reverse(p)));
-        let Some(helper) = helper else {
+            .collect();
+        if free.is_empty() {
             return Err(Stayed::Young);
+        }
+        // Each draws when it would stand up; it stands if its own care
+        // moves it. The soonest up goes.
+        let day = today(world);
+        let helper = free
+            .iter()
+            .filter_map(|&p| {
+                let care = u64::from(self.minds.get(&p)?.care);
+                let draw = scatter::roll(
+                    self.seed,
+                    purpose::SEARCH_ANSWER,
+                    &[u64::from(p.0), day, u64::from(who.0)],
+                ) % 100;
+                (draw < care).then_some((draw, p))
+            })
+            .min()
+            .map(|(_, p)| p);
+        let Some(helper) = helper else {
+            return Err(Stayed::NoneAnswered);
         };
         self.set_off(world, helper, who, to);
         Ok((helper, child))
