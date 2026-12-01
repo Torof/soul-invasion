@@ -3568,9 +3568,6 @@ pub struct Ages {
     /// An infant's mass on its carrier, in grams: (at birth, weaned),
     /// straight between.
     pub infant_mass_g: (u32, u32),
-    /// How far an orphaned infant is taken by the nearest woman, in tiles;
-    /// with none that near, it is left where its carrier died.
-    pub adopt_within_tiles: u32,
 }
 
 impl Default for Ages {
@@ -3587,7 +3584,6 @@ impl Default for Ages {
             slow_pace_percent: 100,
             carrying_pace_percent: 100,
             infant_mass_g: (0, 0),
-            adopt_within_tiles: 0,
         }
     }
 }
@@ -4793,7 +4789,6 @@ impl Content {
             ("ages.woman_percent", ages.woman_percent),
             ("ages.woman_reserve_percent", ages.woman_reserve_percent),
             ("ages.nursing_percent", ages.nursing_percent),
-            ("ages.adopt_within_tiles", ages.adopt_within_tiles),
         ] {
             at_most("needs.ron", field, value, WEIGHT)?;
         }

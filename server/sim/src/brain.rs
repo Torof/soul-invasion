@@ -4974,6 +4974,9 @@ pub struct Brains {
     /// The spouses who have not learnt their spouse's death yet (D49,
     /// amended 1 December 2026): (spouse, dead, the tick of the death).
     unwidowed: Vec<(BodyId, BodyId, u64)>,
+    /// The infants lying alone, and the tick each was first seen so by
+    /// the brain (a measure of how long they lay).
+    left_lying: BTreeMap<BodyId, u64>,
     /// The spouses who learnt it this turn, for the world to widow
     /// ([`Brains::take_widowed`]).
     widowed: Vec<BodyId>,
@@ -5319,6 +5322,7 @@ impl Brains {
             unmourned: Vec::new(),
             told_dead: Vec::new(),
             unwidowed: Vec::new(),
+            left_lying: BTreeMap::new(),
             widowed: Vec::new(),
             searching: BTreeSet::new(),
             search_nanos: 0,

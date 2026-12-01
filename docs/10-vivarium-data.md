@@ -723,6 +723,8 @@ clock, the only field no seed decides.
 | `search.found_dead` | Searches where the absent's body, or its infant lying alone, was seen | count |
 | `search.not_found` | Searches ended with nothing seen: standing at the place, or stopped short of it | count |
 | `search.not_found_stopped_short` | Of them, stopped short of the place (water, rock, no way) | count |
+| `search.infants_seen_lying` | Infants lying alone where their carrier died, seen by a grown one awake who then went to take one up (D47, amended 1 December 2026: an orphan lies until one who sees it takes it up), once a seer and an infant | count |
+| `search.infants_seen_after_ticks` | The ticks from the carrier's death to that sight, summed over `infants_seen_lying` | ticks |
 | `search.infants_taken` | Infants lying alone taken up by a searcher | count |
 | `search.infants_brought_home` | Of them, carried to the searcher's camp | count |
 | `search.infants_given_to_a_woman` | Of them, given there by a man to a grown woman | count |

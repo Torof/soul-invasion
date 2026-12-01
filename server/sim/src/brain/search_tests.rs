@@ -719,3 +719,30 @@ fn a_spouse_is_widowed_when_it_sees_the_body_or_is_told_not_before() {
         assert_eq!(world.body(husband).unwrap().spouse(), None);
     }
 }
+
+#[test]
+fn one_who_sees_an_infant_lying_alone_takes_it_up_none_unseeing() {
+    // No telepathy (amended 1 December 2026): the world gives an orphan
+    // to nobody; a grown one awake who sees it lying goes and takes it.
+    let (mut world, rules, mut brains, husband, wife) = couple();
+    let infant = kin_of(&mut world, &rules, &mut brains, (0, wife, Some(husband)));
+    assert!(world.carry(wife, infant));
+    let stranger = world.spawn_body(FAR);
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    world.set_birth(stranger, 30 * per_year, Sex::Male);
+    brains.adopt_at(&world, &rules, stranger, CAMP);
+    let mut events = Vec::new();
+    world.die(wife, Death::Dehydrated, &rules, &mut events);
+    assert_eq!(world.body(infant).unwrap().carried_by(), None);
+    brains.watch_lone_infants(&world, &rules);
+    let seen = steps(&mut brains);
+    assert!(brains.minds[&stranger].search.is_none(), "out of sight");
+    assert!(
+        seen.iter().any(|t| t.0 == husband
+            && matches!(t.2, SearchStep::InfantSeen { infant: i, .. } if i == infant)),
+        "{seen:?}"
+    );
+    // It walks to it and asks to take it up.
+    let (decision, _) = turn(&world, &rules, &mut brains, husband);
+    assert!(decision.is_some());
+}

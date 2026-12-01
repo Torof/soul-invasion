@@ -1568,7 +1568,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mother_may_die_in_childbirth_and_her_infant_goes_to_the_nearest_woman() {
+    fn a_mother_may_die_in_childbirth_and_her_infant_lies_where_she_died() {
         let mut rules = fed_rules();
         rules.needs.life.childbirth_death_percent = 100;
         let mut w = world();
@@ -1596,7 +1596,10 @@ mod tests {
         assert!(birth < death, "born, then she dies");
         assert!(w.body(wife).is_none());
         let infant = w.body(births[0].0).unwrap();
-        assert_eq!(infant.carried_by, Some(aunt), "not the nearer husband");
+        assert_eq!(
+            infant.carried_by, None,
+            "given to nobody, not even {aunt:?}"
+        );
         assert_eq!(
             infant.mother,
             Some(wife),
