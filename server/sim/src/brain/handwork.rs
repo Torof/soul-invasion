@@ -5973,8 +5973,10 @@ mod tests {
             .map(|&(d, m, _)| (d, m))
             .collect();
         assert_eq!(novel, vec![(take, material(&rules, "flint"))]);
-        let told = mind.tell_own(id, (3, 6), &mut brains.memory);
-        assert_eq!(told.len(), 1, "told without a judgment");
+        assert_eq!(mind.tell_judged(id, 3, &mut brains.memory), None);
+        let novel = mind.handwork.novel[0];
+        let told = [mind.tell_novel(id, novel, 3, &mut brains.memory)];
+        assert!(mind.handwork.novel.is_empty(), "told without a judgment");
         assert!(matches!(
             brains.memory.get(told[0]),
             Some(Record::Deed { deed, body, .. }) if *deed == take && *body == id

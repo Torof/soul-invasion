@@ -401,18 +401,6 @@ enum Mark {
     Held(Access),
 }
 
-/// The index of the latest of `days`, the first at a tie; none when
-/// empty: what is told first of what waits (D55, amended 1 December 2026).
-fn freshest(days: impl Iterator<Item = u32>) -> Option<usize> {
-    let mut best: Option<(usize, u32)> = None;
-    for (at, day) in days.enumerate() {
-        if best.is_none_or(|(_, b)| day > b) {
-            best = Some((at, day));
-        }
-    }
-    best.map(|(at, _)| at)
-}
-
 /// The day of the world as a `u32`.
 fn today_u32(world: &World) -> u32 {
     u32::try_from(today(world)).unwrap_or(u32::MAX)
@@ -4687,66 +4675,68 @@ impl Mind {
         }
     }
 
-    /// What `me` lived and tells first at a fire (D55, D57): its way
-    /// judged today, kept or given up, then the novelties of its hands,
-    /// told before any judgment (25 November 2026), the freshest first,
-    /// `most` things in all; the others wait for its next fires (amended
-    /// 1 December 2026: before, all were written and those past the slots
-    /// lost, their records never freed). A novelty is dated by the day it
-    /// was made.
-    fn tell_own(
+    /// Its way judged today, kept or given up, told first at a fire (D55,
+    /// D57).
+    fn tell_judged(&mut self, me: BodyId, day: u32, memory: &mut Store) -> Option<RecordId> {
+        let judged = self.judged.take()?;
+        let (id, _) = memory.intern(Record::Trial {
+            body: me,
+            day,
+            way: judged.way,
+            after: judged.after,
+            up: judged.up,
+            kept: judged.kept,
+            will: self.will,
+            before: judged.before,
+            during: judged.during,
+            problem: judged.problem,
+        });
+        Some(id)
+    }
+
+    /// Its novelty `(deed, made, made_day)` of the hands, told before any
+    /// judgment (D57, the project lead, 25 November 2026), written dated
+    /// by the day it was made (amended 1 December 2026) and no longer
+    /// waiting.
+    fn tell_novel(
         &mut self,
         me: BodyId,
-        (day, most): (u32, usize),
+        (deed, made, made_day): (Deed, u16, u32),
+        day: u32,
         memory: &mut Store,
-    ) -> Vec<RecordId> {
-        let mut own = Vec::new();
-        if let Some(judged) = self.judged.take() {
-            let (id, _) = memory.intern(Record::Trial {
-                body: me,
-                day,
-                way: judged.way,
-                after: judged.after,
-                up: judged.up,
-                kept: judged.kept,
-                will: self.will,
-                before: judged.before,
-                during: judged.during,
-                problem: judged.problem,
-            });
-            own.push(id);
+    ) -> RecordId {
+        if let Some(at) = self
+            .handwork
+            .novel
+            .iter()
+            .position(|&n| n == (deed, made, made_day))
+        {
+            self.handwork.novel.remove(at);
         }
-        // A novelty of its hands, told the evening it was made, before
-        // any judgment (D57, the project lead, 25 November 2026).
-        let novel = &mut self.handwork.novel;
-        while own.len() < most {
-            let Some(at) = freshest(novel.iter().map(|&(.., made_day)| made_day)) else {
-                break;
-            };
-            let (deed, made, made_day) = novel.remove(at);
-            let (id, _) = memory.intern(Record::Deed {
+        memory
+            .intern(Record::Deed {
                 body: me,
                 day: made_day.min(day),
                 deed,
                 made,
                 will: self.will,
-            });
-            own.push(id);
-        }
-        own
+            })
+            .0
     }
 
     /// The things it found to tell and has not told grown stale on `day`
     /// (D55, amended 1 December 2026): a novelty of its hands or a water
     /// found [`memory::TRUST_DAYS`] days or more ago, when a listener's
-    /// credit has lost all its age, is let go untold. How many.
+    /// credit has lost all its age, is let go untold; a water it no
+    /// longer knows too. How many.
     fn forget_untold(&mut self, day: u32) -> u32 {
         let fresh = |found: u32| day.saturating_sub(found) < memory::TRUST_DAYS;
-        let before = self.handwork.novel.len() + self.water_found.len();
+        let before = self.untold();
         self.handwork.novel.retain(|&(.., made)| fresh(made));
-        self.water_found.retain(|&(_, found)| fresh(found));
-        let after = self.handwork.novel.len() + self.water_found.len();
-        u32::try_from(before - after).unwrap_or(u32::MAX)
+        let water = &self.water;
+        self.water_found
+            .retain(|&(chunk, found)| fresh(found) && water.contains_key(&chunk));
+        before - self.untold()
     }
 
     /// What waits to be told at its next fires.
@@ -4756,14 +4746,20 @@ impl Mind {
 
     /// What `me` tells at the fire of `camp` tonight (D55), each a record
     /// found or written once in `memory`: its way judged today, the
-    /// drinking places it found today, then the places that changed for
-    /// it by their value from the camp; `told_per_night` at most. A place
-    /// told becomes its own record held (its draft is now in the well).
-    /// Apart, its denials (lot 5a): the places it found bare where the
-    /// record it held said food, the rumours worth most first,
-    /// `denied_per_night` at most, each a bare record; a denial takes no
-    /// slot, and one beyond the cap is not told.
+    /// novelties of its hands and the drinking places it found, then the
+    /// places that changed for it by their value from the camp;
+    /// `told_per_night` at most. A novelty or a water found is told the
+    /// freshest first: those of the day that closed before the places,
+    /// older ones after them, and what the slots cannot hold waits for
+    /// the next evenings (amended 1 December 2026: before, the rest was
+    /// lost, the novelties' records never freed); the places are judged
+    /// again each evening, as before. A place told becomes its own record
+    /// held (its draft is now in the well). Apart, its denials (lot 5a):
+    /// the places it found bare where the record it held said food, the
+    /// rumours worth most first, `denied_per_night` at most, each a bare
+    /// record; a denial takes no slot, and one beyond the cap is not told.
     #[allow(clippy::too_many_arguments, reason = "one evening's telling")]
+    #[allow(clippy::too_many_lines, reason = "one evening's telling, in order")]
     fn tell(
         &mut self,
         fire: &Fire,
@@ -4773,37 +4769,17 @@ impl Mind {
         memory: &mut Store,
         news: &mut Vec<News>,
     ) -> (Vec<RecordId>, Vec<RecordId>) {
-        let mut told = Vec::new();
+        /// A thing to tell in a slot.
+        enum Tale {
+            Novel((Deed, u16, u32)),
+            Water(ChunkPos, u32),
+            Place(PlaceKey),
+        }
+        // A tale's day (the latest first), its kind, its order.
+        type Rank = (std::cmp::Reverse<u32>, u8, usize);
         let most = usize::try_from(fire.told_per_night).unwrap_or(usize::MAX);
         let forgotten = self.forget_untold(day);
-        told.extend(self.tell_own(me, (day, most), memory));
-        // The water it found, the freshest first; what the slots cannot
-        // hold waits (amended 1 December 2026).
-        while told.len() < most {
-            let Some(at) = freshest(self.water_found.iter().map(|&(_, found)| found)) else {
-                break;
-            };
-            let (chunk, found) = self.water_found.remove(at);
-            if let Some(place) = self.water.get(&chunk) {
-                let (id, _) = memory.intern(Record::Water {
-                    chunk,
-                    day: found.min(day),
-                    witness: me,
-                    stand: place.stand,
-                    water: place.water,
-                });
-                told.push(id);
-            }
-        }
-        let waiting = self.untold();
-        if waiting > 0 || forgotten > 0 {
-            news.push(News::Untold {
-                body: me,
-                waiting,
-                forgotten,
-                at: now,
-            });
-        }
+        let mut told: Vec<RecordId> = self.tell_judged(me, day, memory).into_iter().collect();
         let half = self.walk_worth();
         let looked: Vec<PlaceKey> = self
             .places
@@ -4844,27 +4820,72 @@ impl Mind {
             })
             .collect();
         changed.sort_unstable();
-        for (_, key) in changed {
-            if told.len() >= most {
-                break;
-            }
-            let place = self.places.get_mut(&key).expect("its place");
-            let (id, _) = memory.intern(Record::Place {
-                place: key,
-                day: place.looked_day.unwrap_or(day),
-                witness: me,
-                states: place.states(fire),
-            });
-            memory.hold(id);
-            place.rumour_kj = 0;
-            if let Some(old) = place.access.replace(Access {
-                record: id,
-                by: me,
-                day,
-            }) {
-                memory.release(old.record);
-            }
+        // The slots, the freshest first; at a tie, the novelties, the
+        // water, the places, each in its order. A place is of tonight.
+        let mut tales: Vec<(Rank, Tale)> = Vec::new();
+        for (at, &novel) in self.handwork.novel.iter().enumerate() {
+            tales.push((
+                (std::cmp::Reverse(novel.2.min(day)), 0, at),
+                Tale::Novel(novel),
+            ));
+        }
+        for (at, &(chunk, found)) in self.water_found.iter().enumerate() {
+            tales.push((
+                (std::cmp::Reverse(found.min(day)), 1, at),
+                Tale::Water(chunk, found),
+            ));
+        }
+        for (at, &(_, key)) in changed.iter().enumerate() {
+            tales.push(((std::cmp::Reverse(day), 2, at), Tale::Place(key)));
+        }
+        tales.sort_by_key(|(rank, _)| *rank);
+        tales.truncate(most.saturating_sub(told.len()));
+        for (_, tale) in tales {
+            let id = match tale {
+                Tale::Novel(novel) => self.tell_novel(me, novel, day, memory),
+                Tale::Water(chunk, found) => {
+                    self.water_found.retain(|&(c, _)| c != chunk);
+                    let place = self.water[&chunk];
+                    memory
+                        .intern(Record::Water {
+                            chunk,
+                            day: found.min(day),
+                            witness: me,
+                            stand: place.stand,
+                            water: place.water,
+                        })
+                        .0
+                }
+                Tale::Place(key) => {
+                    let place = self.places.get_mut(&key).expect("its place");
+                    let (id, _) = memory.intern(Record::Place {
+                        place: key,
+                        day: place.looked_day.unwrap_or(day),
+                        witness: me,
+                        states: place.states(fire),
+                    });
+                    memory.hold(id);
+                    place.rumour_kj = 0;
+                    if let Some(old) = place.access.replace(Access {
+                        record: id,
+                        by: me,
+                        day,
+                    }) {
+                        memory.release(old.record);
+                    }
+                    id
+                }
+            };
             told.push(id);
+        }
+        let waiting = self.untold();
+        if waiting > 0 || forgotten > 0 {
+            news.push(News::Untold {
+                body: me,
+                waiting,
+                forgotten,
+                at: now,
+            });
         }
         let mut denied = self.deny(fire, (day, me), memory);
         denied.extend(self.tell_barred(fire, (day, me), memory));
