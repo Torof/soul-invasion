@@ -7196,13 +7196,12 @@ impl Brains {
                                 .is_some_and(|lb| spouse_away(world, lb, present).is_none())
                     })
                     .collect();
-                let will = mind.will;
                 rounds = weigh_in_rounds(
                     world,
                     rules,
                     (&self.memory, seed, today),
                     &self.minds,
-                    (&|_| (id, will), c.gain, c.to),
+                    (&|_| id, c.gain, c.to),
                     (present, &listeners, 0),
                     &|b| b == id,
                     &mother_of,
@@ -7780,10 +7779,7 @@ impl Brains {
                 pair.into_iter().filter(|m| !said.contains_key(m)).collect();
             // The two weigh it together, each knowing the other's answer
             // (D56, amended 25 November 2026).
-            let teller = |m: BodyId| {
-                let t = if m == id { k.caller } else { id };
-                (t, self.minds.get(&t).map_or(0, |tm| tm.will))
-            };
+            let teller = |m: BodyId| if m == id { k.caller } else { id };
             let weighed = weigh_in_rounds(
                 world,
                 rules,
@@ -7798,7 +7794,7 @@ impl Brains {
             for &w in &weighed {
                 let m = w.body;
                 if w.joined {
-                    followed.insert(m, teller(m).0);
+                    followed.insert(m, teller(m));
                     if let Some(lead) = first {
                         said.insert(m, (Act::Joined, None, Some(lead), 0));
                     } else {
@@ -7864,7 +7860,7 @@ impl Brains {
             rules,
             (&self.memory, seed, today),
             (caller, mind),
-            (caller, mind.will, gain, to),
+            (caller, gain, to),
             (present, &going, 0),
         )?;
         if !own.joined {
@@ -7922,7 +7918,7 @@ impl Brains {
                 rules,
                 (&self.memory, seed, day),
                 (id, mind),
-                (id, mind.will, c.gain, c.to),
+                (id, c.gain, c.to),
                 (present, &going, 0),
             )
         });
@@ -13110,7 +13106,7 @@ fn spouse_away(world: &World, body: &Body, present: &[BodyId]) -> Option<BodyId>
 /// has spoken; nobody goes for company alone where nobody goes for the
 /// place. The weighings of the last round, in the listeners' order,
 /// `joined` for those whose hand is up. `teller`: whom each listener heard
-/// it from, and that one's will.
+/// it from.
 #[allow(
     clippy::too_many_arguments,
     reason = "the fire's call and its listeners"
@@ -13120,7 +13116,7 @@ fn weigh_in_rounds(
     rules: &Content,
     (memory, seed, today): (&Store, u64, u32),
     minds: &BTreeMap<BodyId, Mind>,
-    (teller, gain, to): (&dyn Fn(BodyId) -> (BodyId, u8), i64, Pos),
+    (teller, gain, to): (&dyn Fn(BodyId) -> BodyId, i64, Pos),
     (present, listeners, there_before): (&[BodyId], &[BodyId], u64),
     always: &dyn Fn(BodyId) -> bool,
     mother_of: &dyn Fn(BodyId) -> Option<BodyId>,
@@ -13128,13 +13124,12 @@ fn weigh_in_rounds(
     let weigh = |id: BodyId, up: &BTreeSet<BodyId>| {
         let goes = |b: BodyId| always(b) || up.contains(&b);
         let going = |b: BodyId| goes(b) || mother_of(b).is_some_and(goes);
-        let (from, will) = teller(id);
         weigh_move(
             world,
             rules,
             (memory, seed, today),
             (id, minds.get(&id)?),
-            (from, will, gain, to),
+            (teller(id), gain, to),
             (present, &going, there_before),
         )
     };
@@ -13188,7 +13183,10 @@ fn weigh_in_rounds(
 /// content's `company.spouse_counts` companions (the project lead, 24
 /// November 2026): its going pulls without forcing. Its trust is its
 /// credit in the caller at living if it believes it best at it, else the
-/// credit of a teller ([`memory::credit`]). Its family weighs apart and
+/// credit of a teller ([`memory::credit`]) of the caller's standing with
+/// it, what it saw of it and was told of it ([`Mind::standing_of`]; no
+/// telepathy, amended 1 December 2026: before, the caller's hidden will).
+/// Its family weighs apart and
 /// besides ([`family_left`]). Less what the move costs it a
 /// day from its own home ([`move_cost`]). It joins above a hundredth of
 /// a day ([`MARGIN_PERMILLE`]). `there_before`: those who said they go
@@ -13200,7 +13198,7 @@ fn weigh_move(
     rules: &Content,
     (memory, seed, today): (&Store, u64, u32),
     (id, mind): (BodyId, &Mind),
-    (caller, caller_will, gain, to): (BodyId, u8, i64, Pos),
+    (caller, gain, to): (BodyId, i64, Pos),
     (present, going, there_before): (&[BodyId], &dyn Fn(BodyId) -> bool, u64),
 ) -> Option<Weighed> {
     let body = world.body(id)?;
@@ -13221,7 +13219,10 @@ fn weigh_move(
         // The caller weighing its own going trusts itself.
         _ if caller == id => 100,
         Some((who, credit)) if who == caller => credit,
-        _ => memory::credit(seed, (id, mind.will), (caller, caller_will), today, today),
+        _ => {
+            let standing = mind.standing_of(memory, rep, caller, today);
+            memory::credit(seed, (id, mind.will), (caller, standing), today, today)
+        }
     };
     let company = &rules.needs.company;
     let (mut here, mut there) = (0u64, there_before);
@@ -23553,6 +23554,50 @@ mod tests {
     }
 
     #[test]
+    fn a_move_callers_trust_rests_on_what_the_listener_saw_of_it() {
+        // No telepathy (amended 1 December 2026): a listener trusts a
+        // caller by its standing with it, never by the caller's will.
+        let rules = {
+            let mut r = rules();
+            r.needs.reputation = crate::content::Reputation::placeholders();
+            r
+        };
+        let rep = &rules.needs.reputation;
+        let mut world = field(64, 60, Pos::new(5, 5));
+        let year = u64::from(world.calendar().days_per_age_year());
+        let (me, caller) = (BodyId(1), world.spawn_body(Pos::new(6, 5)));
+        world.set_birth(me, 30 * year, crate::content::Sex::Female);
+        world.set_birth(caller, 30 * year, crate::content::Sex::Male);
+        let mut memory = Store::new();
+        let mut mind = Mind::new(Pos::new(5, 5));
+        let present = [me, caller];
+        let trust = |memory: &Store, mind: &Mind| {
+            weigh_move(
+                &world,
+                &rules,
+                (memory, 7, 3),
+                (me, mind),
+                (caller, 500, Pos::new(40, 40)),
+                (&present, &|b| b == caller, 0),
+            )
+            .unwrap()
+            .trust
+        };
+        let stranger = trust(&memory, &mind);
+        mind.believe(
+            (me, me),
+            (activity_index("gather"), caller),
+            40,
+            (&mut memory, rep, 3),
+        );
+        assert!(
+            mind.standing_of(&memory, rep, caller, 3) > 0,
+            "seen back fed"
+        );
+        assert!(trust(&memory, &mind) > stranger, "trusted by what it saw");
+    }
+
+    #[test]
     fn the_seasons_it_knows_are_those_of_the_kinds_in_its_notes() {
         let (world, rules, brains, bramble, _) = deciding(1);
         let mut food = brains.food.clone();
@@ -23588,6 +23633,8 @@ mod tests {
         let hidden = [
             concat!("gone", "_wills"),
             concat!("teller_will", ")"),
+            concat!("caller", "_will"),
+            concat!("tm.", "will"),
             concat!("Clue::Camp(t.", "from)"),
             concat!("CampAge(t.", "from_age)"),
         ];
