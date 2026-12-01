@@ -221,6 +221,7 @@ mod plates;
 mod record;
 mod rifts;
 mod rigid;
+pub(crate) use self::rigid::laws as rigid_laws;
 mod settings;
 mod start;
 mod state;

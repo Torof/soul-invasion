@@ -74,6 +74,7 @@ mod noise;
 mod planet;
 mod site;
 mod sphere;
+pub mod tissue;
 mod today;
 mod zoom;
 

@@ -55,8 +55,8 @@ const ECLOGITE_KG: i64 = 150;
 const DEPLETED_KG: i64 = 132;
 /// A plate's bending at its trench resists, ‰ of a whole old slab's
 /// pull, at this speed, µm a year (Conrad and Hager 1999).
-const BEND_SHARE: i64 = 400;
-const BEND_AT_UM: i64 = 50_000;
+pub(crate) const BEND_SHARE: i64 = 400;
+pub(crate) const BEND_AT_UM: i64 = 50_000;
 
 /// What a slab of floor `age_my` old hanging `hang_km` weighs beyond the
 /// mantle it displaces, kg a m of trench, over a mantle `excess_k` hotter
@@ -382,7 +382,7 @@ pub(crate) fn slab_reach(net: &Net) -> Vec<(i64, i64)> {
 /// that fit the plates' motions and stresses (Bird 1998), far below
 /// Byerlee's 0.6 to 0.85 in the laboratory, as the heat flow of mature
 /// faults also says (Lachenbruch and Sass 1980). Decided by us: 0.1, ‰.
-const FAULT_FRICTION: i64 = 100;
+pub(crate) const FAULT_FRICTION: i64 = 100;
 /// A fault slips by friction down to the depth where its rock flows:
 /// the 600 °C isotherm in the ocean's mantle (oceanic transforms quake no
 /// deeper, Abercrombie and Ekström 2001), some 15 to 20 km in continental

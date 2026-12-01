@@ -45,6 +45,17 @@ mod topo;
 
 pub use self::record::{LINE_COLLISION, LINE_FRONT, LINE_RIDGE, LINE_TRENCH, LineShape};
 
+/// The laws the tissue probe (`crate::tissue`, 1 December 2026) applies
+/// per cell and per link, unchanged.
+pub(crate) mod laws {
+    pub(crate) use super::forces::{
+        BEND_AT_UM, BEND_SHARE, FAULT_FRICTION, FLAT_MY, drag_of, melt_m, plate_m, ridge_kg_m,
+        shear_kg_m, slab_full, slab_kg_m, slab_net,
+    };
+    pub(crate) use super::motion::SLAB_DRAIN_UM;
+    pub(crate) use super::{CRUST_M, MANTLE_K, MECHANICAL_C, erfinv_micro};
+}
+
 pub(crate) const P_RIGID_OCEAN: u64 = 0x0c50_0201;
 
 /// The plates move in ticks of this many million years, several to a
