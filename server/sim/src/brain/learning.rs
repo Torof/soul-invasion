@@ -2302,6 +2302,69 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_founders_hold_the_starting_belief_as_the_record_a_learnt_one_leaves() {
+        // The project lead, 1 December 2026: "Tous les adultes devraient
+        // l'avoir, ce savoir… on veut qu'il l'ait appris". Content, never
+        // a rule: a founder of sixteen or more holds it, a child does not.
+        let (mut rules, mut world, mut brains, ids) = valley(3);
+        let (grown, child, learner) = (ids[0], ids[1], ids[2]);
+        let kind = lost_kind(&rules);
+        let years = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(child, 8 * years, Sex::Male);
+        brains.start_beliefs(&world, &rules, grown);
+        brains.start_beliefs(&world, &rules, child);
+        let held = brains.beliefs();
+        assert_eq!(held.len(), 1);
+        let h = held[0];
+        assert!(h.body == grown && h.start && h.tradition && !h.own && h.kind == kind);
+        assert!((30..=60).contains(&h.strength), "{}", h.strength);
+        let Some(Record::Belief {
+            body,
+            kind: k,
+            sign,
+            suspects,
+            ..
+        }) = brains.memory.get(h.record).cloned()
+        else {
+            panic!("a belief");
+        };
+        assert_eq!((body, k, sign), (grown, kind, Sign::Fear));
+        assert_eq!(suspects.len(), 1);
+        assert_eq!(suspects[0].clue, Clue::SetOffLight(3));
+        assert!(steps(&mut brains).contains(&LearnStep::Started { record: h.record }));
+        // A belief come to by learning in the world is the same record,
+        // the same suspect of the same kind.
+        learning_mut(&mut rules).notice_percent_by_will = vec![(0, 100)];
+        learning_mut(&mut rules).episodes_kept = 3;
+        for day in 0..3 {
+            lost_on(&mut world, &mut brains, &rules, learner, (day, DARK_WOODS));
+        }
+        let learnt = brains
+            .beliefs()
+            .into_iter()
+            .find(|b| b.body == learner)
+            .expect("it came to a belief");
+        let Some(Record::Belief {
+            kind: lk,
+            sign: ls,
+            suspects: lsus,
+            ..
+        }) = brains.memory.get(learnt.record).cloned()
+        else {
+            panic!("the same kind of record");
+        };
+        assert_eq!((lk, ls), (kind, Sign::Fear));
+        if let Some(dark) = lsus.iter().find(|s| s.clue == Clue::SetOffLight(3)) {
+            assert_eq!(*dark, suspects[0], "the same suspect, the same kind");
+        }
+        // The content's entry removed: nobody holds anything.
+        let (mut rules, world, mut brains, ids) = valley(1);
+        learning_mut(&mut rules).starting.clear();
+        brains.start_beliefs(&world, &rules, ids[0]);
+        assert_eq!(brains.beliefs(), []);
+    }
+
+    #[test]
     fn without_the_section_nothing_is_learnt() {
         let (mut rules, mut world, mut brains, ids) = valley(1);
         rules.needs.learning = None;

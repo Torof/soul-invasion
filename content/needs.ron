@@ -1842,6 +1842,29 @@
             loaded_percent: 50,
             unlived_copy_credit: 70,
         ),
+        // The starting memory: the beliefs the founding people hold when the
+        // world is born (the project lead, 1 December 2026: "Tous les
+        // adultes devraient l'avoir, ce savoir… on ne veut pas l'écrire
+        // comme ça, on veut qu'il l'ait appris"). Content, never a rule:
+        // each is written as the very record a belief come to by learning
+        // leaves, held as told (by the tradition of the world before), dated
+        // the world's first journée; its holders tell it when a mark renews
+        // it, as any belief. Children born later do not hold it: they take
+        // it at the fire, follow, or live it. Each entry: its problem, what
+        // it accuses (a circumstance's name and its value), its strength
+        // drawn for each holder between the two (a belief told, 30, to one
+        // lived, 60), and the age from which a founder holds it. Empty:
+        // nobody holds anything at birth.
+        //   "walking home in the dark, one gets lost": the founders of 16
+        //                and over.
+        starting: [
+            (
+                problem: "lost_dark",
+                suspects: [("set_off_light", "dark")],
+                strength: (30, 60),
+                from_years: 16,
+            ),
+        ],
     ),
     // The search for an absent kin (D56, amended 27 November 2026): at the
     // dawn's fire a spouse, a parent or a child not seen for `after_nights`
