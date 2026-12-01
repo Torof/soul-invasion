@@ -12479,6 +12479,11 @@ fn still_resting(
     let Some(sat) = mind.resting.as_mut() else {
         return false;
     };
+    // A think clears the mind's wake: sat on, it wakes again when its
+    // rest is over (left without one, it sat until a gauge woke it).
+    let wake = |mind: &mut Mind, until: u64| {
+        mind.wake_at = Some(mind.wake_at.map_or(until, |w| w.min(until)));
+    };
     let now = world.tick().0;
     let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
     let left = sat.until.saturating_sub(now) / per_minute;
@@ -12486,6 +12491,8 @@ fn still_resting(
     // Weighed again once a step of the law (two game minutes), as the
     // rest was weighed: not every tick.
     if awake && now < sat.weigh_at {
+        let until = sat.until;
+        wake(mind, until);
         return true;
     }
     let on = awake
@@ -12493,6 +12500,8 @@ fn still_resting(
             .is_some_and(|ahead| worth::sits_on(body.condition().spent(), &ahead, left));
     if on {
         sat.weigh_at = now + worth::STEP_MINUTES * per_minute;
+        let until = sat.until;
+        wake(mind, until);
         return true;
     }
     let sat = *sat;

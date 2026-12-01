@@ -571,8 +571,10 @@ fn sat_to_rest_it_gets_up_when_a_need_presses_and_never_sits_again_at_once() {
             ..
         }]
     ));
-    // Weighed again as it is, two game minutes on, it stays sat.
+    // Weighed again as it is, two game minutes on, it stays sat, and
+    // wakes again when its rest is over (a think clears the wake).
     mind.resting.as_mut().expect("resting").weigh_at = world.tick().0;
+    mind.wake_at = None;
     assert!(super::still_resting(
         &world,
         &rules,
@@ -580,6 +582,7 @@ fn sat_to_rest_it_gets_up_when_a_need_presses_and_never_sits_again_at_once() {
         &mut mind,
         &mut news
     ));
+    assert_eq!(mind.wake_at, Some(until));
     // Its rest nearly over, a rest no longer wins: it gets up, and
     // weighing again in the same state, it walks on.
     world.bodies[0].condition.tiredness = Gauge::at(15);
