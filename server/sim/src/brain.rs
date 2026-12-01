@@ -10113,6 +10113,7 @@ fn decide(
             && here != camp
             && too_dark(world, rules, here)
             && !within(camp, here, sight_at(world, rules, here))
+            && !hears_camp(world, rules, (id, here, camp))
         {
             lost_in_the_dark(world, rules, (id, here, camp, seed), mind, (memory, news));
             if !c.asleep {
@@ -12663,7 +12664,7 @@ fn in_the_dark(
         return target;
     }
     let sight = sight_at(world, rules, here);
-    if within(camp, here, sight) {
+    if within(camp, here, sight) || hears_camp(world, rules, (id, here, camp)) {
         mind.astray = None;
         return camp;
     }
@@ -12685,6 +12686,28 @@ fn in_the_dark(
         )
     });
     on_foot(world, rules, Pos::new(target.x + dx, target.y + dy), target)
+}
+
+/// Whether `id`, in the dark at `here`, hears its `camp` answer its call
+/// (1 December 2026; the project lead: hearing the camp at night, "un
+/// vrai sens"): someone lies at its camp, and the camp is within the
+/// content's `voice_heard_m` (a shout heard at night, Koester et al.,
+/// Journal of Search & Rescue 1(1)). A sense, not a whisper: what it
+/// hears is a voice, and only when a voice is there to answer.
+fn hears_camp(world: &World, rules: &Content, (id, here, camp): (BodyId, Pos, Pos)) -> bool {
+    let Some(light) = rules.movement.light.as_ref() else {
+        return false;
+    };
+    let reach = i64::from(light.voice_heard_m);
+    if reach == 0 || far(here, camp) > reach * reach {
+        return false;
+    }
+    world.bodies().iter().any(|b| {
+        b.id() != id
+            && b.condition().vitality.points() > 0
+            && !world.is_infant(b, rules)
+            && within(b.pos(), camp, HOME_TILES)
+    })
 }
 
 /// The ground a body would come to walking for `aim` astray from
@@ -14951,6 +14974,40 @@ mod tests {
         let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
         world.spawn_body(at);
         world
+    }
+
+    #[test]
+    fn lost_in_the_dark_near_its_camp_it_hears_the_camp_answer_and_walks_to_it() {
+        // 1 December 2026 (the project lead: hearing the camp, a real
+        // sense): voices carry at night some 150 m (Koester et al.). Under
+        // the trees, 100 tiles from its camp with someone lying there: it
+        // walks to the voices, not astray; with nobody there, or 300 tiles
+        // off, it strays as before.
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        let mut map = Map::filled(1300, 1000, Terrain::Forest);
+        map.set(Pos::new(500, 500), Terrain::Grass);
+        let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map);
+        let mut events = Vec::new();
+        let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
+        world.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
+        let (camp, here, far_off) = (Pos::new(500, 500), Pos::new(600, 500), Pos::new(800, 500));
+        let id = world.spawn_body(here);
+        let mut mind = Mind::new(camp);
+        let nobody = in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind);
+        assert_ne!(nobody, camp, "nobody answers: astray");
+        assert!(!hears_camp(&world, &rules, (id, here, camp)));
+        world.spawn_body(Pos::new(501, 501));
+        let mut mind = Mind::new(camp);
+        assert!(hears_camp(&world, &rules, (id, here, camp)));
+        assert_eq!(
+            in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind),
+            camp
+        );
+        assert!(!hears_camp(&world, &rules, (id, far_off, camp)), "too far");
+        // Without the sense in the content, nothing is heard.
+        rules.movement.light.as_mut().unwrap().voice_heard_m = 0;
+        assert!(!hears_camp(&world, &rules, (id, here, camp)));
     }
 
     #[test]

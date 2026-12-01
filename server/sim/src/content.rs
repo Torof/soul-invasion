@@ -411,6 +411,13 @@ pub struct Light {
     /// lost (Souman et al. 2009, walkers in a forest under clouds walked
     /// in circles).
     pub astray_canopy_permille: u32,
+    /// How far, in metres, a body lost in the dark near its camp hears its
+    /// camp answer its call (1 December 2026): half the effective sweep
+    /// width of searchers hearing a shout at night in a beech forest, 306
+    /// m (Koester, Gordon, Wells & Tucker, Journal of Search & Rescue 1(1),
+    /// the night experiment of 18–19 July 2009); 0: nothing is heard.
+    #[serde(default)]
+    pub voice_heard_m: u32,
 }
 
 impl Light {
@@ -446,6 +453,7 @@ impl Light {
             reach_mm: 700,
             astray_open_permille: 100,
             astray_canopy_permille: 1000,
+            voice_heard_m: 150,
         }
     }
 
