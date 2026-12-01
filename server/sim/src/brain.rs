@@ -12486,9 +12486,10 @@ fn home_walk_stopped(
 /// Whether it set off by its way.
 /// Where a body walking home in the dark aims for `target` (a point of
 /// its way, or its `camp`), from `here` (1 December 2026). In the light,
-/// or seeing its goal: the goal. Seeing its camp, or its camp's fire
-/// burning (someone sits there), beyond what it sees of the ground: the
-/// camp, straight. Otherwise it walks by its sense of its own motion,
+/// or seeing its goal: the goal. Seeing its camp: the camp. Seeing its
+/// camp's fire burning (someone sits there) beyond what it sees of the
+/// ground: its goal, the stray cleared (the fire tells where it is; the
+/// way it knows still goes round the water). Otherwise it walks by its sense of its own motion,
 /// which strays: by a tenth of the walk under an open sky, by the whole
 /// walk under the trees (the content's `astray_*`), the share of the
 /// line under trees weighing each, in a direction of its own; the stray,
@@ -12521,8 +12522,10 @@ fn in_the_dark(
             tiles: u32::try_from(far(here, camp).isqrt()).unwrap_or(u32::MAX),
             at: world.tick().0,
         });
+        // The fire tells where it is, not a new way: it keeps the way it
+        // knows (the ford, the end of the pond), now sure of it.
         mind.astray = None;
-        return camp;
+        return target;
     }
     if within(target, here, sight) {
         return target;
