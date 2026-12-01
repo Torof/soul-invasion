@@ -1380,6 +1380,13 @@
                 trials_per_season: 1,
                 gives_up_seasons: 1,
             ),
+            // Lost in the dark (1 December 2026): a walk home that ended
+            // lost in the dark, lived; believed, no trial of the hands.
+            (
+                refusal: "lost_dark",
+                trials_per_season: 0,
+                gives_up_seasons: 1,
+            ),
         ],
         fades_seasons: 2,
         mind_slots: 3,
@@ -1789,6 +1796,51 @@
                 ("water", "drink_elsewhere"),
                 ("gesture", "otherwise"),
             ],
+        ),
+        // Lost in the dark lived as a problem (1 December 2026; the study
+        // `content/ai-reserve/review/vivarium/lot-5/etude-risque-noir-2026-
+        // 12-01.md`). A body whose walk home ended lost in the dark (it came
+        // where it thought its camp was and did not see it) lives a mark of
+        // `problem`; its episode holds what it perceived of that walk, each
+        // once, by the names below and their kind: the light it set off in,
+        // as it saw the sky (`set_off_light`: the sun high, the sun low, the
+        // twilight, the dark), its walk home then (`walk`: near or far), its
+        // way home mostly under trees (`woods`), the moon lighting the sky
+        // when it found itself lost (`moon`), nobody else in its sight
+        // (`alone`), a load carried (`loaded`), the season. Noticing,
+        // cross-checking, telling and the tradition are the illness's. The
+        // kinds `light` and `way` are its own. D30 placeholders:
+        //   low_sun_degrees: 10 — under this height the sun is low (from
+        //                memory: the hour before sunset at middle latitudes);
+        //   far_minutes: 30 — a walk home of half a game hour or more is
+        //                far (the half hour of the trips' choice);
+        //   woods_permille: 500 — a way home half under trees or more runs
+        //                under the trees;
+        //   loaded_percent: 50 — carrying half of what it can or more, it is
+        //                loaded;
+        //   unlived_copy_credit: 70 — a grown listener who never got lost
+        //                takes a belief of it told at the fire when it
+        //                believes the teller this much (the project lead, 1
+        //                December 2026: "on l'a dit oralement"); one who
+        //                lived it takes it at `copy_credit`, children by the
+        //                tradition as for any belief.
+        // Absent: getting lost marks nobody.
+        lost: (
+            problem: "lost_dark",
+            clues: [
+                ("set_off_light", "light"),
+                ("walk", "way"),
+                ("woods", "way"),
+                ("moon", "weather"),
+                ("alone", "company"),
+                ("loaded", "gesture"),
+                ("season", "season"),
+            ],
+            low_sun_degrees: 10,
+            far_minutes: 30,
+            woods_permille: 500,
+            loaded_percent: 50,
+            unlived_copy_credit: 70,
         ),
     ),
     // The search for an absent kin (D56, amended 27 November 2026): at the

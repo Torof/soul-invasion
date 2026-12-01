@@ -665,11 +665,12 @@ clock, the only field no seed decides.
 | `illness.moves_columns` | The columns of `illness.moves`: `day`, `from_x`, `from_y`, `to_x`, `to_y`, `movers`, `members_before`, `sick_gut_before`, `sick_chest_before`, `fouling_left`, `fouling_reached` | names |
 | `illness.moves` | Every camp moved, in order: the dawn, the places left and reached, the bodies whose home moved so, the place left's members and sick at the dawn before, and the fouling of both places then (body-nights): to read, later, whether those who leave a fouled camp fare better | rows |
 | `learning.on` | Learning causes, believe without acting (D59, 27 November 2026), its own block, last: whether the content holds a `learning` section (`content/needs.ron`); `false`, and no other key, without it (or in the control run `--no-learning`). Its bands of will: `timid` under 20, `middle` 20 to 49, `willing` 50 and more, the will of the body at the step | bool |
-| `learning.marks.*.own` | Marks lived, by problem (`ill_gut`, `ill_chest`): falling ill (`Event::FellIll`) | count |
+| `learning.marks.*.own` | Marks lived, by problem (`ill_gut`, `ill_chest`, `lost_dark`): falling ill (`Event::FellIll`); for `lost_dark` (1 December 2026), a walk home that ended lost in the dark | count |
 | `learning.marks.*.kin` | The same: a kin (spouse, child under 16, parent) seen sick at its fire at dawn | count |
 | `learning.noticed.*` | Times a body marked noticed its problem comes back (the draw by will), by band | count |
 | `learning.saw_nothing.*` | Of them, the times nothing was there in each episode it laid side by side, by band | count |
 | `learning.believed.*` | Beliefs come to by cross-checking (new, or another than the one held), by band of the one who came to it | count |
+| `learning.started` | Beliefs held from the starting memory (the content's `learning.starting`, 1 December 2026): given to the founders at the world's birth, counted apart from `believed` | count |
 | `learning.living_by_band.*` | The living with a mind, by band, counted at each sample of `learning.seasons` and summed: what `noticed` and `believed` are read against | body-samples |
 | `learning.born_by_verdict.*` | Beliefs come to, by verdict against the illness rule (the vivarium reads it; no body does): `true` (each suspect true or partly, one true), `partly`, `false` (no suspect true). A suspect is true when the content makes it raise the ailment: an old or settled camp for the gut (its fouling), the season whose percent is over 100, many at the fire for the chest, a cold night for the chest, someone sick at the fire (contagion); partly: the camp itself and the place drunk at for the gut (where the fouling is, but leaving for good is not the cure), some at the fire for the chest, many for the gut; false: what was eaten, and every other | count |
 | `learning.renewed.lived` | Beliefs renewed by a mark whose episode held all their suspects, or by coming to the same again | count |
@@ -678,12 +679,13 @@ clock, the only field no seed decides.
 | `learning.told` | Beliefs told at a fire (each teller, each belief, each night) | count |
 | `learning.listeners` | The others present at those tellings, summed | count |
 | `learning.copied` | Beliefs taken by a listener | count |
-| `learning.copied_tradition` | Of them, taken without carrying the problem: by a child, the tradition | count |
+| `learning.copied_tradition` | Of them, taken without carrying the problem: by a child, the tradition (a grown who never got lost and takes a belief of the dark believing its teller enough, 1 December 2026, is counted in `copied`, not here) | count |
 | `learning.forgotten.*` | Beliefs let go, by why: `faded` (not renewed in `whole_seasons` + `half_seasons`), `countered` (`counter_examples` episodes without its suspects), `replaced` (by its holder's own new one, or one heard believed more). Beliefs gone with their holder's death are not counted | count |
-| `learning.beliefs[].belief` | A belief by its content, the problem then its suspects joined by ` + `: `camp` (its camp, whichever), `camp_age:new`/`settled`/`old`, `season:spring` … `winter`, `crowd:few`/`some`/`many`, `cold_night`, `sick_at_fire`, `ate:<material>`, `drank_there` (where it drank, whichever); the most born first | text |
-| `learning.beliefs[].verdict` | Its verdict, as in `born_by_verdict` | `true`, `partly`, `false` |
-| `learning.beliefs[].kinds` | The kind of cause of each suspect, from the content (`place`, `season`, `weather`, `company`, `food`, `water`, `gesture`): recorded, read by no rule yet | names |
+| `learning.beliefs[].belief` | A belief by its content, the problem then its suspects joined by ` + `: `camp` (its camp, whichever), `camp_age:new`/`settled`/`old`, `season:spring` … `winter`, `crowd:few`/`some`/`many`, `cold_night`, `sick_at_fire`, `ate:<material>`, `drank_there` (where it drank, whichever); for `lost_dark` (1 December 2026): `set_off:high_sun`/`low_sun`/`twilight`/`dark`, `walk:near`/`far`, `woods`, `moon`, `alone`, `loaded`; the most born first | text |
+| `learning.beliefs[].verdict` | Its verdict, as in `born_by_verdict`; for `lost_dark`, against the dark's stray: setting off in the dark and a way under trees true, the twilight and a far walk partly, the rest false | `true`, `partly`, `false` |
+| `learning.beliefs[].kinds` | The kind of cause of each suspect, from the content (`place`, `season`, `weather`, `company`, `food`, `water`, `gesture`, `light`, `way`): recorded, read by no rule yet | names |
 | `learning.beliefs[].born.*` | Times it was come to, by band | count |
+| `learning.beliefs[].started` | Times it was held from the starting memory | count |
 | `learning.beliefs[].told` | Times it was told | count |
 | `learning.beliefs[].copied` | Times it was taken | count |
 | `learning.beliefs[].copied_tradition` | Of them, by the tradition | count |
@@ -693,6 +695,7 @@ clock, the only field no seed decides.
 | `learning.seasons[].holders` | Of them, holding at least one belief | count |
 | `learning.seasons[].own` | Beliefs held that their holder came to | count |
 | `learning.seasons[].heard` | Beliefs held that their holder took from a teller | count |
+| `learning.seasons[].started` | Beliefs held from the starting memory (neither `own`, `heard` nor `tradition`) | count |
 | `learning.seasons[].tradition` | Of those heard, taken without carrying the problem | count |
 | `learning.seasons[].children_tradition` | Of those, held by a child now (under `child_years`) | count |
 | `learning.seasons[].by_verdict.*` | Beliefs held, by verdict | count |

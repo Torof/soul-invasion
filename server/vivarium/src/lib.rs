@@ -3673,6 +3673,7 @@ pub fn run_watched(
                 | News::Unanswered { .. }
                 | News::WayRemembered { .. }
                 | News::LostInTheDark { .. }
+                | News::HomeSetOff { .. }
                 | News::HomeWalkStopped { .. } => continue,
                 News::Copied {
                     body,

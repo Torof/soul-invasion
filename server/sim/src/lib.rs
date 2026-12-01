@@ -5552,6 +5552,31 @@ impl World {
         ))
     }
 
+    /// The sun's height above (or under) the horizon now, in whole
+    /// degrees (1 December 2026): what a body reads of the sky. `None` in
+    /// a world whose content has no light.
+    #[must_use]
+    pub fn sun_degrees(&self, rules: &Content) -> Option<i32> {
+        let light = rules.movement.light.as_ref()?;
+        let now = self.time();
+        let per_day = self.calendar.ticks_per_day();
+        let dusk = per_day * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
+        Some(sky::sun_degrees(light, now.tick_of_day, per_day, dusk))
+    }
+
+    /// Whether the moon lights the sky now, above the stars' own glow (1
+    /// December 2026). False in a world whose content has no light.
+    #[must_use]
+    pub fn moon_lights(&self, rules: &Content) -> bool {
+        let Some(light) = rules.movement.light.as_ref() else {
+            return false;
+        };
+        let now = self.time();
+        let per_day = self.calendar.ticks_per_day();
+        let dusk = per_day * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
+        sky::moon_lights(light, now.day, now.tick_of_day, per_day, dusk)
+    }
+
     /// How far a body standing on `pos` sees a body, a camp or a landmark
     /// by the light there now, in tiles; [`u32::MAX`] without a light in
     /// the content. A body sees no farther than its sight by day

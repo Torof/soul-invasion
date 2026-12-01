@@ -115,6 +115,7 @@ pub use handwork::{
     BRANCH, DEEDS, Deed, Deeds, HOLLOW, Handwork, NOTHING, container_deeds, cut_part, cut_species,
     kind_hollow, kind_material,
 };
+use learning::SetOff;
 pub use learning::{BeliefHeld, Forgot, LearnStep, Learner, TrialEnd};
 pub use objective::{
     Means, Objective, ObjectiveEnd, ObjectiveStep, Origin, Quenched, Root, Spot, Thing, Want,
@@ -2121,6 +2122,26 @@ pub enum News {
         body: BodyId,
         /// How far from its camp, in tiles.
         tiles: u32,
+        /// The light it set off home in (`memory::LIGHTS`).
+        light: u8,
+        /// It held a belief of getting lost in the dark (1 December 2026).
+        holds: bool,
+        /// When.
+        at: u64,
+    },
+    /// `body` set off home, `tiles` from its camp, in the light it saw
+    /// (`memory::LIGHTS`, 1 December 2026); `holds`, it held a belief of
+    /// getting lost in the dark. Told only when getting lost is learnt. A
+    /// measure.
+    HomeSetOff {
+        /// Who.
+        body: BodyId,
+        /// How far from its camp, in tiles.
+        tiles: u32,
+        /// The light it set off in.
+        light: u8,
+        /// It held a belief of getting lost in the dark.
+        holds: bool,
         /// When.
         at: u64,
     },
@@ -9799,6 +9820,7 @@ fn decide(
                 // Stopped short far from its camp: the way it knows to the
                 // water starts at the camp. It goes back there first.
                 mind.doing = Doing::Home;
+                setting_off(world, rules, (id, here, camp), mind, news);
                 mind.slot.say(Means::CampForWater);
                 return decision(
                     Intention::MoveTo {
@@ -10092,7 +10114,7 @@ fn decide(
             && too_dark(world, rules, here)
             && !within(camp, here, sight_at(world, rules, here))
         {
-            lost_in_the_dark(world, (id, here, camp), mind, news);
+            lost_in_the_dark(world, rules, (id, here, camp, seed), mind, (memory, news));
             if !c.asleep {
                 mind.slot.say(Means::Sleep);
                 return decision(Intention::Sleep { body: id }, Why::Night);
@@ -10112,7 +10134,7 @@ fn decide(
             }
             // Where it thought its camp was, it does not see it: lost, it
             // lies down there till the light.
-            lost_in_the_dark(world, (id, here, camp), mind, news);
+            lost_in_the_dark(world, rules, (id, here, camp, seed), mind, (memory, news));
             if !c.asleep {
                 mind.slot.say(Means::Sleep);
                 return decision(Intention::Sleep { body: id }, Why::Night);
@@ -10135,6 +10157,7 @@ fn decide(
         return None;
     }
     mind.doing = Doing::Home;
+    setting_off(world, rules, (id, here, camp), mind, news);
     // By the way it walked between its homes, if it holds one (amended
     // 30 November 2026), else straight.
     let (target, by_way) = set_off(mind, camp);
@@ -11535,6 +11558,7 @@ fn group_turn(
         {
             g.followed.insert(id);
             mind.doing = Doing::Home;
+            note_set_off(world, rules, (id, here, mind.ways.home), mind);
             if mind.stop.is_none() {
                 let reason = if full { STOP_FULL } else { STOP_GROUP };
                 mind.stop = Some((reason, carried_kj(world, rules, id)));
@@ -12718,19 +12742,136 @@ fn sin_cos_permille(degrees: u64) -> (i64, i64) {
 }
 
 /// `id`, in the dark, came to where it thought its camp was and did not
-/// see it ([`News::LostInTheDark`]).
+/// see it ([`News::LostInTheDark`]). Lost in the dark is learnt (1
+/// December 2026): it lives a mark, its episode holding what it perceived
+/// of its walk home ([`learning::lost_mark`]).
 fn lost_in_the_dark(
     world: &World,
+    rules: &Content,
+    (id, here, camp, seed): (BodyId, Pos, Pos, u64),
+    mind: &mut Mind,
+    (memory, news): (&mut Store, &mut Vec<News>),
+) {
+    mind.doing = Doing::Nothing;
+    let day = today_u32(world);
+    let set_off = mind
+        .learner
+        .set_off
+        .take()
+        .filter(|s| s.day == day)
+        .unwrap_or_else(|| set_off_seen(world, rules, (id, here, camp)));
+    news.push(News::LostInTheDark {
+        body: id,
+        tiles: u32::try_from(far(here, camp).isqrt()).unwrap_or(u32::MAX),
+        light: set_off.light,
+        holds: holds_dark(rules, mind).is_some(),
+        at: world.tick().0,
+    });
+    if let Some(body) = world.body(id) {
+        learning::lost_mark(
+            world,
+            rules,
+            seed,
+            (id, body, mind),
+            (set_off, memory, news),
+        );
+    }
+}
+
+/// The light a body at `here` sees (1 December 2026), by
+/// [`memory::LIGHTS`]: too dark to see fruit within a hand's reach, the
+/// dark; the sun under the horizon, the twilight; under the content's
+/// `low_sun_degrees`, the sun low; else high. Without a light in the
+/// content, the night by the hour or the sun high.
+fn light_seen(world: &World, rules: &Content, here: Pos) -> u8 {
+    if too_dark(world, rules, here) {
+        return 3;
+    }
+    let low = rules
+        .needs
+        .learning
+        .as_ref()
+        .and_then(|l| l.lost.as_ref())
+        .map_or(0, |l| l.low_sun_degrees);
+    match world.sun_degrees(rules) {
+        Some(d) if d < 0 => 2,
+        Some(d) if d < low => 1,
+        _ => 0,
+    }
+}
+
+/// What `id` sees as it sets off home from `here` to its `camp` (1
+/// December 2026): the light, its walk home far or not, its way mostly
+/// under trees or not.
+fn set_off_seen(world: &World, rules: &Content, (id, here, camp): (BodyId, Pos, Pos)) -> SetOff {
+    let lost = rules.needs.learning.as_ref().and_then(|l| l.lost.as_ref());
+    let tiles = u64::try_from(far(here, camp).isqrt()).unwrap_or(u64::MAX);
+    let minutes = world
+        .body(id)
+        .map_or(0, |b| worth::walk_minutes(world, rules, b, tiles));
+    SetOff {
+        day: today_u32(world),
+        light: light_seen(world, rules, here),
+        far: lost.is_some_and(|l| minutes >= u64::from(l.far_minutes)),
+        woods: lost
+            .is_some_and(|l| wood_share_permille(world, here, camp) >= i64::from(l.woods_permille)),
+    }
+}
+
+/// `id` sets off home from `here` to its `camp` (1 December 2026): what it
+/// sees then is kept for its episode if it gets lost, and told
+/// ([`News::HomeSetOff`]). Nothing unless getting lost is learnt.
+fn setting_off(
+    world: &World,
+    rules: &Content,
     (id, here, camp): (BodyId, Pos, Pos),
     mind: &mut Mind,
     news: &mut Vec<News>,
 ) {
-    mind.doing = Doing::Nothing;
-    news.push(News::LostInTheDark {
+    let Some(seen) = note_set_off(world, rules, (id, here, camp), mind) else {
+        return;
+    };
+    news.push(News::HomeSetOff {
         body: id,
         tiles: u32::try_from(far(here, camp).isqrt()).unwrap_or(u32::MAX),
+        light: seen.light,
+        holds: holds_dark(rules, mind).is_some(),
         at: world.tick().0,
     });
+}
+
+/// What `id` sees as it sets off home ([`set_off_seen`]), kept for its
+/// episode if it gets lost; nothing unless getting lost is learnt.
+fn note_set_off(
+    world: &World,
+    rules: &Content,
+    (id, here, camp): (BodyId, Pos, Pos),
+    mind: &mut Mind,
+) -> Option<SetOff> {
+    rules.needs.learning.as_ref()?.lost.as_ref()?;
+    let seen = set_off_seen(world, rules, (id, here, camp));
+    mind.learner.set_off = Some(seen);
+    Some(seen)
+}
+
+/// The belief of getting lost in the dark `mind` holds, if any (1
+/// December 2026).
+fn holds_dark<'m>(rules: &Content, mind: &'m Mind) -> Option<&'m learning::Held> {
+    let lost = rules.needs.learning.as_ref()?.lost.as_ref()?;
+    let kind = rules.needs.problems.kind_of(&lost.problem)?;
+    mind.learner.beliefs.iter().find(|h| h.kind == kind)
+}
+
+/// Whether `id` at `here` sees nobody else around it, awake or asleep,
+/// within its sight now (1 December 2026).
+fn sees_nobody(world: &World, rules: &Content, (id, here): (BodyId, Pos)) -> bool {
+    let sight = sight_at(world, rules, here);
+    !world.bodies().iter().any(|b| {
+        b.id() != id
+            && b.condition().vitality.points() > 0
+            && !world.is_infant(b, rules)
+            && within(b.pos(), here, sight)
+    })
 }
 
 /// Where a body sets off to its home `camp` from `here` (D53, amended 30
@@ -14891,6 +15032,9 @@ mod tests {
         // lost, it lies down till the light, not "stopped, nothing seen".
         let mut rules = rules();
         rules.movement.light = Some(crate::content::Light::placeholders());
+        // Lost in the dark is learnt (1 December 2026).
+        rules.needs.learning = Some(crate::content::Learning::placeholders());
+        rules.needs.problems = crate::content::Problems::placeholders();
         // Neither thirsty nor hungry: its night alone.
         (rules.needs.thirst_per_day, rules.needs.hunger_per_day) = (0, 0);
         let mut world = World::empty(
@@ -14935,6 +15079,27 @@ mod tests {
             decision.map(|d| d.intention),
             Some(Intention::Sleep { .. }) | None
         ));
+        // Lost, it keeps a mark and an episode of its walk home: set off
+        // in the dark (it saw no set-off of its own today: as it finds
+        // the sky now), alone, near nobody (1 December 2026).
+        let kind = rules.needs.problems.kind_of("lost_dark").unwrap();
+        assert!(mind.problems.iter().any(|p| p.kind == kind));
+        let queue = mind.learner.queue(kind).expect("an episode");
+        let Some(Record::Episode { clues, body, .. }) = memory.get(queue.episodes[0].0.record)
+        else {
+            panic!("an episode");
+        };
+        assert_eq!(*body, id);
+        assert!(clues.contains(&memory::Clue::SetOffLight(3)), "{clues:?}");
+        assert!(clues.contains(&memory::Clue::Alone));
+        assert!(news.iter().any(|n| matches!(
+            n,
+            News::LostInTheDark {
+                light: 3,
+                holds: false,
+                ..
+            }
+        )));
     }
 
     /// Runs `ticks` ticks with the brain piloting every body: each tick's

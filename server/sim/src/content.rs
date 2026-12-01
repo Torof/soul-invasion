@@ -1954,7 +1954,7 @@ impl Passages {
 /// The circumstances a body may note in an episode (D59), each a thing it
 /// perceives itself: the code knows how to perceive each, the content
 /// says which are noted and of what kind each is.
-pub const CLUES: [&str; 8] = [
+pub const CLUES: [&str; 14] = [
     "camp",
     "camp_age",
     "season",
@@ -1963,12 +1963,18 @@ pub const CLUES: [&str; 8] = [
     "sick_at_fire",
     "ate",
     "drank",
+    "set_off_light",
+    "walk",
+    "woods",
+    "moon",
+    "alone",
+    "loaded",
 ];
 
 /// The kinds of cause a circumstance may be of (D59): recorded with a
 /// belief, read by nothing yet (its lever comes in the second step).
-pub const CLUE_KINDS: [&str; 7] = [
-    "place", "season", "weather", "company", "food", "water", "gesture",
+pub const CLUE_KINDS: [&str; 9] = [
+    "place", "season", "weather", "company", "food", "water", "gesture", "light", "way",
 ];
 
 /// Learning causes, its first step: believe without acting (D59; the
@@ -2032,6 +2038,87 @@ pub struct Learning {
     /// weighs on moves, its lever tried and judged. Absent: believe only.
     #[serde(default, deserialize_with = "present")]
     pub acting: Option<Acting>,
+    /// Lost in the dark lived as a problem (1 December 2026): the walk
+    /// home that ended lost marks the body, its episode holds what it
+    /// perceived of that walk. Absent: getting lost marks nobody.
+    #[serde(default, deserialize_with = "present")]
+    pub lost: Option<Lost>,
+    /// The beliefs the founding people hold at the world's birth (the
+    /// project lead, 1 December 2026: "on veut qu'il l'ait appris"):
+    /// content, never a rule, each the same record a belief come to by
+    /// learning leaves. Empty: nobody holds anything at birth.
+    #[serde(default)]
+    pub starting: Vec<StartingBelief>,
+}
+
+/// Lost in the dark lived as a problem (1 December 2026; the study
+/// `content/ai-reserve/review/vivarium/lot-5/etude-risque-noir-2026-12-01.md`).
+/// Every value is a D30 placeholder, named and explained in
+/// `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lost {
+    /// The problem (a refusal of `problems.kinds`) it is lived as.
+    pub problem: String,
+    /// The circumstances noted in its episode, each a name of [`CLUES`]
+    /// and its kind, a name of [`CLUE_KINDS`].
+    pub clues: Vec<(String, String)>,
+    /// Under this height, in degrees, the sun is low.
+    pub low_sun_degrees: i32,
+    /// A walk home of this many game minutes or more is far.
+    pub far_minutes: u32,
+    /// A way home this share under trees or more, in thousandths, runs
+    /// under the trees.
+    pub woods_permille: u32,
+    /// A body carrying this share of what it can carry or more, in
+    /// percent, is loaded.
+    pub loaded_percent: u32,
+    /// The least credit a grown listener who never got lost must have in
+    /// a teller to take its belief (1 to 100; the project lead, 1
+    /// December 2026: "on l'a dit oralement"); one who lived it needs the
+    /// learning's `copy_credit`.
+    pub unlived_copy_credit: u32,
+}
+
+impl Lost {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            problem: "lost_dark".to_owned(),
+            clues: [
+                ("set_off_light", "light"),
+                ("walk", "way"),
+                ("woods", "way"),
+                ("moon", "weather"),
+                ("alone", "company"),
+                ("loaded", "gesture"),
+                ("season", "season"),
+            ]
+            .iter()
+            .map(|&(a, b)| (a.to_owned(), b.to_owned()))
+            .collect(),
+            low_sun_degrees: 10,
+            far_minutes: 30,
+            woods_permille: 500,
+            loaded_percent: 50,
+            unlived_copy_credit: 70,
+        }
+    }
+}
+
+/// A belief held at the world's birth (1 December 2026): its problem, its
+/// suspects, its strength.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartingBelief {
+    /// The problem (a refusal of `problems.kinds`).
+    pub problem: String,
+    /// What it accuses: each a name of [`CLUES`] and its value
+    /// ([`crate::memory::Clue::parse`]).
+    pub suspects: Vec<(String, String)>,
+    /// Its strength, in points, drawn for each holder between these two.
+    pub strength: (u32, u32),
+    /// The founders of this age or older hold it, in years.
+    pub from_years: u32,
 }
 
 /// The levers a kind of cause may give (D59, amended 27 November 2026):
@@ -2199,6 +2286,13 @@ impl Learning {
             copy_credit: 50,
             child_years: 16,
             acting: Some(Acting::placeholders()),
+            lost: Some(Lost::placeholders()),
+            starting: vec![StartingBelief {
+                problem: "lost_dark".to_owned(),
+                suspects: vec![("set_off_light".to_owned(), "dark".to_owned())],
+                strength: (30, 60),
+                from_years: 16,
+            }],
         }
     }
 
@@ -2215,13 +2309,15 @@ impl Learning {
     #[must_use]
     pub fn marks(&self, refusal: &str) -> bool {
         self.ailments.iter().any(|(_, p)| p == refusal)
+            || self.lost.as_ref().is_some_and(|l| l.problem == refusal)
     }
 
     /// The kind of the clue named `clue` (its index in [`CLUE_KINDS`]),
     /// if noted.
     #[must_use]
     pub fn kind_of(&self, clue: &str) -> Option<u8> {
-        let (_, kind) = self.clues.iter().find(|(c, _)| c == clue)?;
+        let lost = self.lost.iter().flat_map(|l| l.clues.iter());
+        let (_, kind) = self.clues.iter().chain(lost).find(|(c, _)| c == clue)?;
         CLUE_KINDS
             .iter()
             .position(|k| k == kind)
@@ -2278,7 +2374,29 @@ impl Learning {
                 && points.windows(2).all(|w| w[0].0 < w[1].0)
                 && points.iter().all(|&(x, y)| x <= 100 && y <= top)
         };
+        // The lost's circumstances, each once, of the same kind as the
+        // illness's when both note it.
+        let lost_known = self.lost.as_ref().is_none_or(|l| {
+            l.clues.iter().enumerate().all(|(i, (c, k))| {
+                CLUES.contains(&c.as_str())
+                    && CLUE_KINDS.contains(&k.as_str())
+                    && l.clues[..i].iter().all(|(o, _)| o != c)
+                    && self.clues.iter().all(|(o, ok)| o != c || ok == k)
+            }) && (1..=100).contains(&l.unlived_copy_credit)
+                && l.loaded_percent <= 100
+                && l.woods_permille <= 1000
+        });
+        let starting_known = self.starting.iter().all(|b| {
+            !b.suspects.is_empty()
+                && b.strength.0 <= b.strength.1
+                && b.strength.1 <= 100
+                && b.suspects
+                    .iter()
+                    .all(|(c, v)| crate::memory::Clue::parse(c, v).is_some())
+        });
         if !clues_known
+            || !lost_known
+            || !starting_known
             || self.episodes_kept == 0
             || self.episodes_kept > 64
             || self.crowd_some > self.crowd_many
@@ -2293,7 +2411,11 @@ impl Learning {
                 "learning: clues of CLUES once each with a kind of CLUE_KINDS; episodes_kept 1 to 64; \
                  crowd_some at most crowd_many; notice_percent_by_will (to 100) and depth_by_will \
                  (to 64) curves over wills 0 to 100 rising; suspects_max and counter_examples at \
-                 least 1; copy_credit 1 to 100; told_per_night at most 64",
+                 least 1; copy_credit 1 to 100; told_per_night at most 64; lost: clues of CLUES once \
+                 each with a kind of CLUE_KINDS (the illness's kind where both note one), \
+                 unlived_copy_credit 1 to 100, loaded_percent to 100, woods_permille to 1000; \
+                 starting: suspects each a CLUES name and a value it takes, strength low to high \
+                 to 100",
             ));
         }
         Ok(())
@@ -2838,7 +2960,7 @@ impl ProblemKind {
 }
 
 /// The refusals a problem may name (D50, amended 26 November 2026).
-const PROBLEM_REFUSALS: [&str; 4] = ["full", "ill_gut", "ill_chest", "thirst"];
+const PROBLEM_REFUSALS: [&str; 5] = ["full", "ill_gut", "ill_chest", "thirst", "lost_dark"];
 
 impl Problems {
     /// The placeholders of `content/needs.ron` (D30).
@@ -2860,6 +2982,9 @@ impl Problems {
                     trials_per_season: 1,
                     gives_up_seasons: 1,
                 },
+                // Lost in the dark (1 December 2026): believed, no trial of
+                // the hands.
+                ProblemKind::felt("lost_dark"),
             ],
             fades_seasons: 2,
             mind_slots: 3,
@@ -2918,7 +3043,7 @@ impl Problems {
         {
             return Err(ContentError::Needs(
                 "problems: each refusal once, one the simulation knows \
-                 (full, ill_gut, ill_chest, thirst), gives_up_seasons and fades_seasons at least 1, mind_slots 1 to 255, \
+                 (full, ill_gut, ill_chest, thirst, lost_dark), gives_up_seasons and fades_seasons at least 1, mind_slots 1 to 255, \
                  thirst_walk_tiles at least 1 with a kind thirst",
             ));
         }

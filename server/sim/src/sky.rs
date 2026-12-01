@@ -41,21 +41,65 @@ pub const FARTHEST_MM: u32 = 10_000_000;
 /// the world's day `day` (from 1).
 #[must_use]
 pub fn sky_lux(light: &Light, day: u64, tick_of_day: u64, per_day: u64, dusk_tick: u64) -> f64 {
+    let sun = sun_lux(light, sun_altitude(light, tick_of_day, per_day, dusk_tick));
+    sun + moon_lux(light, day, tick_of_day, per_day, dusk_tick)
+        + f64::from(light.starlight_micro_lux) / 1_000_000.0
+}
+
+/// The sun's height above (or under) the horizon, in degrees, at
+/// `tick_of_day` ticks after dawn in a day of `per_day` ticks whose dark
+/// begins at `dusk_tick`: an arc over the day, a sinking under the
+/// horizon through the night, deepest halfway between dusk and dawn.
+/// What every grown body reads of the sky (the project lead, 1 December
+/// 2026: an evident perception, not a knowledge).
+#[must_use]
+pub fn sun_altitude(light: &Light, tick_of_day: u64, per_day: u64, dusk_tick: u64) -> f64 {
     let per_day = per_day.max(2);
     let dusk = dusk_tick.clamp(1, per_day - 1) as f64;
     let tick = tick_of_day.min(per_day - 1) as f64;
     let per_day = per_day as f64;
     let hours = |ticks: f64| ticks * 24.0 / per_day;
-    // The sun: an arc over the day, a sinking under the horizon through
-    // the night, deepest halfway between dusk and dawn.
-    let sun_altitude = if tick < dusk {
+    if tick < dusk {
         f64::from(light.noon_altitude_deg) * (std::f64::consts::PI * tick / dusk).sin()
     } else {
         let from_dusk = hours(tick - dusk);
         let to_dawn = hours(per_day - tick);
         -f64::from(light.sun_sink_deg_per_hour) * from_dusk.min(to_dawn)
-    };
-    let sun = 10f64.powf(curve(&light.sun_log_lux_by_altitude, sun_altitude) / 1000.0);
+    }
+}
+
+/// [`sun_altitude`] in whole degrees, rounded.
+#[must_use]
+pub fn sun_degrees(light: &Light, tick_of_day: u64, per_day: u64, dusk_tick: u64) -> i32 {
+    sun_altitude(light, tick_of_day, per_day, dusk_tick).round() as i32
+}
+
+/// Whether the moon lights the sky, above the stars' own glow.
+#[must_use]
+pub fn moon_lights(
+    light: &Light,
+    day: u64,
+    tick_of_day: u64,
+    per_day: u64,
+    dusk_tick: u64,
+) -> bool {
+    moon_lux(light, day, tick_of_day, per_day, dusk_tick)
+        > f64::from(light.starlight_micro_lux) / 1_000_000.0
+}
+
+/// The sun's light on open ground at `altitude` degrees, in lux.
+#[must_use]
+pub fn sun_lux(light: &Light, altitude: f64) -> f64 {
+    10f64.powf(curve(&light.sun_log_lux_by_altitude, altitude) / 1000.0)
+}
+
+/// The moon's light on open ground, in lux: 0 under the horizon.
+#[must_use]
+pub fn moon_lux(light: &Light, day: u64, tick_of_day: u64, per_day: u64, dusk_tick: u64) -> f64 {
+    let per_day = per_day.max(2);
+    let dusk = dusk_tick.clamp(1, per_day - 1) as f64;
+    let tick = tick_of_day.min(per_day - 1) as f64;
+    let per_day = per_day as f64;
     // The sun's hour angle, -90° at dawn, 90° at dusk, 270° at the next
     // dawn: the day and the night each span half a turn, as the light
     // sets them.
@@ -72,7 +116,7 @@ pub fn sky_lux(light: &Light, day: u64, tick_of_day: u64, per_day: u64, dusk_tic
     let elongation = 360.0 * age;
     let moon_hour_angle = (hour_angle - elongation).to_radians();
     let moon_altitude = f64::from(light.noon_altitude_deg) * moon_hour_angle.cos();
-    let moon = if moon_altitude > 0.0 {
+    if moon_altitude > 0.0 {
         // Its brightness by phase angle (Krisciunas & Schaefer 1991):
         // a quarter moon gives about a tenth of the full moon's light.
         let phase = (180.0 - elongation).abs();
@@ -82,8 +126,7 @@ pub fn sky_lux(light: &Light, day: u64, tick_of_day: u64, per_day: u64, dusk_tic
             * moon_altitude.to_radians().sin()
     } else {
         0.0
-    };
-    sun + moon + f64::from(light.starlight_micro_lux) / 1_000_000.0
+    }
 }
 
 /// The light on the ground under a forest's canopy (`forest`) or in the
