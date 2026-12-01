@@ -1317,6 +1317,10 @@ pub enum TripWhen {
     /// Its belief of the dark: the light left is its walk home and its
     /// margin (1 December 2026).
     Light,
+    /// In the dark away from its camp: walk home in the dark or lie
+    /// where it stands (1 December 2026: the order to walk home at
+    /// nightfall replaced by this choice).
+    Dark,
 }
 
 /// What a body perceives of how it fares, each in its own gauge's unit
@@ -2939,6 +2943,9 @@ pub struct Mind {
     /// fire (1 December 2026): its goals lie that much off. Cleared when
     /// it sees its camp or the fire, and when the dark ends.
     astray: Option<(i32, i32)>,
+    /// The journée it chose, in the dark, to lie where it stood rather
+    /// than walk home (1 December 2026).
+    lay_out: Option<u64>,
     /// The way it walked between its home and the home it left (D53,
     /// amended 30 November 2026).
     home_ways: HomeWays,
@@ -3208,6 +3215,7 @@ impl Mind {
             trail_home: home,
             back_to: None,
             astray: None,
+            lay_out: None,
             home_ways: HomeWays::at(home),
             drank_at: 0,
             walked_today: 0,
@@ -10083,8 +10091,9 @@ fn decide(
     // November 2026: "s'il sait être pas trop loin du camp en termes de
     // temps, il décide de rentrer même après la tombée de la nuit"),
     // unless stopped short or exhausted (below, and the world).
-    let lies_out = (mind.ways.sleep_out || mind.on_trip(day))
-        && (!rules.needs.trips.on() || beyond_choice(world, rules, body, (here, camp)));
+    let lies_out = ((mind.ways.sleep_out || mind.on_trip(day))
+        && (!rules.needs.trips.on() || beyond_choice(world, rules, body, (here, camp))))
+        || mind.lay_out == Some(day);
     if home || (night && (lies_out || mind.goal.is_some() || search::halts_at_night(mind))) {
         mind.doing = Doing::Nothing;
         if night && !c.asleep {
@@ -10097,7 +10106,7 @@ fn decide(
         }
         return None;
     }
-    let why = if night { Why::Night } else { Why::Home };
+    let why = Why::Home;
     if mind.doing == Doing::Home {
         // On its way (something else made it think): it goes on.
         if !mind.stopped {
@@ -10159,6 +10168,24 @@ fn decide(
             mind.slot.say(Means::Idle);
         }
         return None;
+    }
+    // In the dark, it chooses: walk home in the dark, or lie where it
+    // stands (1 December 2026: the order to walk home at nightfall
+    // replaced by this choice, D61's frame and its risk).
+    if night
+        && !c.asleep
+        && dark_turn(
+            world,
+            rules,
+            (id, body, here, camp),
+            mind,
+            (food, seed, hungry),
+            (memory, news),
+        )
+    {
+        mind.doing = Doing::Nothing;
+        mind.slot.say(Means::Sleep);
+        return decision(Intention::Sleep { body: id }, Why::Night);
     }
     mind.doing = Doing::Home;
     setting_off(world, rules, (id, here, camp), mind, news);
@@ -13464,6 +13491,93 @@ fn trip_turn(
     });
 }
 
+/// In the dark away from its camp `camp`, at `here`, whether `id` lies
+/// where it stands tonight rather than walk home in the dark (1 December
+/// 2026; the study's step 4: the order "night, walk home" replaced by a
+/// choice). A child the hearth feeds goes home (D61's hard rule), and so
+/// does one hungry with no food in sight; within the half hour around its
+/// camp, one holding no belief of the dark goes home (the project lead,
+/// 25 November 2026, and his answer 1 of 1 December). Otherwise it weighs
+/// going home now against lying here and walking home rested (D61's
+/// frame: the walk's cost, the night's company and family) and the risk
+/// its belief of the dark puts on a walk in the dark as it accuses it
+/// ([`dark_risk`]): no belief, no risk, and its ties lead it home. The
+/// balance moves a chance from nothing (as the order was), drawn; the
+/// choice holds for the night and is told ([`News::Turned`],
+/// [`TripWhen::Dark`]).
+fn dark_turn(
+    world: &World,
+    rules: &Content,
+    (id, body, here, camp): (BodyId, &Body, Pos, Pos),
+    mind: &mut Mind,
+    (food, seed, hungry): (&Food, u64, bool),
+    (memory, news): (&Store, &mut Vec<News>),
+) -> bool {
+    let day = today(world);
+    if !rules.needs.worth.on() {
+        return false;
+    }
+    let child = rules.needs.pooling.on() && rules.needs.pooling.fed(world.age_milli(body));
+    let away = beyond_choice(world, rules, body, (here, camp));
+    let holds = holds_dark(rules, mind).is_some();
+    let sighted = hungry && sees_food(world, rules, (id, here), mind, food);
+    if child || (hungry && !sighted) || (!away && !holds) {
+        return false;
+    }
+    let tiles = far(here, camp).isqrt();
+    let mut weighed = worth::trip_worth(
+        world,
+        rules,
+        (id, body, here),
+        mind,
+        (u64::try_from(tiles).unwrap_or(u64::MAX), None),
+    );
+    let light = light_seen(world, rules, here);
+    let risk = holds_dark(rules, mind)
+        .filter(|held| {
+            matches!(memory.get(held.access.record), Some(Record::Belief { suspects, .. })
+                if walk_accused(world, rules, (body, here, camp), suspects, Some(light)))
+        })
+        .and_then(|held| {
+            let learning = rules.needs.learning.as_ref()?;
+            let cycle = world.calendar().days_per_cycle();
+            Some(dark_risk(
+                rules,
+                held.strength_on(learning, today_u32(world), cycle),
+            ))
+        })
+        .unwrap_or(0);
+    weighed.home.risk += risk;
+    let balance = weighed.balance();
+    let chance = rules.needs.worth.shift_percent(balance).clamp(0, 100);
+    let roll = scatter::roll(seed, purpose::TRIP_TURN, &[u64::from(id.0), day, 1]) % 100;
+    let lie = roll < u64::try_from(chance).unwrap_or(0);
+    if lie {
+        mind.lay_out = Some(day);
+        if away && mind.trip_from.is_none() {
+            mind.trip_from = Some(day);
+        }
+    }
+    news.push(News::Turned {
+        body: id,
+        choice: if lie {
+            TripChoice::Stay
+        } else {
+            TripChoice::Home
+        },
+        when: TripWhen::Dark,
+        hungry,
+        sees_food: sighted,
+        tiles: u32::try_from(tiles).unwrap_or(u32::MAX),
+        nights: 0,
+        balance,
+        felt: weighed.felt,
+        chance: u32::try_from(chance).unwrap_or(0),
+        at: world.tick().0,
+    });
+    lie
+}
+
 /// A belief of the dark that applies to the walk home now (1 December
 /// 2026): its strength.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15979,8 +16093,12 @@ mod tests {
             !decided.iter().any(|(_, d)| d.why == Why::Hunger),
             "no gathering by night: {decided:?}"
         );
+        // It sleeps (`Why::Night`) or walks home: since 1 December 2026
+        // the walk home in the dark is its own choice, `Why::Home`.
         assert!(
-            decided.iter().any(|(_, d)| d.why == Why::Night),
+            decided
+                .iter()
+                .any(|(_, d)| d.why == Why::Night || d.why == Why::Home),
             "it goes home or sleeps: {decided:?}"
         );
         // Weak, under a fifth of its reserve: it gathers the bramble by night.
@@ -18609,6 +18727,139 @@ mod tests {
         assert_eq!(first_home(&mut world, &mut events, Some((woods, 60))), None);
     }
 
+    /// A grass field at midnight, its camp at (500, 500), a body at
+    /// `here`, rules that learn the dark with D61's frame on.
+    fn dark_field(here: Pos) -> (Content, World, BodyId) {
+        let mut rules = dark_rules();
+        rules.needs.worth = crate::content::Worth::placeholders();
+        (rules.needs.thirst_per_day, rules.needs.hunger_per_day) = (0, 0);
+        let mut world = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(1300, 1000, Terrain::Grass),
+        );
+        let id = world.spawn_body(here);
+        let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
+        world.advance(midnight + (2400 - midnight) / 2, &rules, &mut Vec::new());
+        assert!(too_dark(&world, &rules, here));
+        (rules, world, id)
+    }
+
+    /// What `mind` decides, with `memory` and the run's `seed`, and the
+    /// news.
+    fn decide_with(
+        (world, rules): (&World, &Content),
+        (id, mind, memory): (BodyId, &mut Mind, &mut Store),
+        seed: u64,
+    ) -> (Option<Decision>, Vec<News>) {
+        let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
+        let mut food = food_now(world, rules);
+        let mut news = Vec::new();
+        let mut land = Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            food: &mut food,
+            memory,
+            news: &mut news,
+            reserves: &mut pooling::Reserves::default(),
+        };
+        let decision = decide(world, rules, &mut land, id, mind, seed);
+        (decision, news)
+    }
+
+    /// The balance of the choice in the dark `news` tells.
+    fn dark_balance(news: &[News]) -> Option<(TripChoice, i64)> {
+        news.iter().find_map(|n| match n {
+            News::Turned {
+                when: TripWhen::Dark,
+                choice,
+                balance,
+                ..
+            } => Some((*choice, *balance)),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn in_the_dark_away_from_its_camp_it_chooses_to_walk_home_or_lie_there_by_what_it_believes() {
+        // 1 December 2026 (step 4): the order "night, walk home" is gone.
+        // Away in the dark, a body weighs walking home in the dark against
+        // lying where it stands (D61), the risk its belief of the dark puts
+        // on that walk among the rest. Holding nothing, nothing is risked:
+        // its ties lead it home (the ignorant's error).
+        let camp = Pos::new(500, 500);
+        let far_off = Pos::new(860, 520);
+        let (rules, world, id) = dark_field(far_off);
+        let mut ignorant = Mind::new(camp);
+        let (decision, news) =
+            decide_with((&world, &rules), (id, &mut ignorant, &mut Store::new()), 7);
+        let (choice, plain) = dark_balance(&news).expect("it chooses");
+        assert_eq!(choice, TripChoice::Home);
+        assert!(matches!(
+            decision.map(|d| (d.intention, d.why)),
+            Some((Intention::MoveTo { .. }, Why::Home))
+        ));
+        // Holding "set off in the dark, one gets lost" of strength 60, the
+        // walk weighs 300 per mille more, as any fear (fear_tenths 50).
+        let dark = vec![memory::Clue::SetOffLight(3)];
+        let mut lay = None;
+        for seed in 0..60 {
+            let mut holder = Mind::new(camp);
+            let mut memory = Store::new();
+            hold_dark(&rules, (&mut holder, &mut memory), id, (dark.clone(), 60));
+            let (decision, news) =
+                decide_with((&world, &rules), (id, &mut holder, &mut memory), seed);
+            let (choice, balance) = dark_balance(&news).expect("it chooses");
+            assert_eq!(balance, plain + 300);
+            if choice == TripChoice::Stay {
+                assert!(matches!(
+                    decision.map(|d| d.intention),
+                    Some(Intention::Sleep { .. })
+                ));
+                lay = Some((holder, memory, seed));
+                break;
+            }
+        }
+        let (mut holder, mut memory, seed) = lay.expect("some lie there");
+        // The choice holds for the night: asked again, it lies there.
+        let (decision, news) =
+            decide_with((&world, &rules), (id, &mut holder, &mut memory), seed + 1);
+        assert_eq!(dark_balance(&news), None);
+        assert!(matches!(
+            decision.map(|d| d.intention),
+            Some(Intention::Sleep { .. }) | None
+        ));
+        // Within the half hour around its camp, one holding nothing walks
+        // home without choosing (the project lead, 25 November 2026 and 1
+        // December 2026); a holder chooses there too.
+        let near = Pos::new(560, 500);
+        let (rules, world, id) = dark_field(near);
+        let (decision, news) = decide_with(
+            (&world, &rules),
+            (id, &mut Mind::new(camp), &mut Store::new()),
+            7,
+        );
+        assert_eq!(dark_balance(&news), None);
+        assert!(matches!(
+            decision.map(|d| d.intention),
+            Some(Intention::MoveTo { .. })
+        ));
+        let mut holder = Mind::new(camp);
+        let mut memory = Store::new();
+        hold_dark(&rules, (&mut holder, &mut memory), id, (dark, 60));
+        let (_, news) = decide_with((&world, &rules), (id, &mut holder, &mut memory), 7);
+        assert!(dark_balance(&news).is_some());
+    }
+
+    #[test]
+    fn no_line_of_the_brain_orders_a_body_home_because_it_is_night() {
+        // 1 December 2026 (step 4): the walk home at nightfall is chosen,
+        // never ordered: no walk home is labelled by the night.
+        let brain = include_str!("brain.rs");
+        let order = concat!("if night { Why::", "Night } else { Why::Home }");
+        assert!(!brain.contains(order));
+    }
+
     #[test]
     fn within_half_an_hour_of_home_it_does_not_choose_and_walks_home_even_at_night() {
         let rules = trips_rules(100);
@@ -20177,7 +20428,9 @@ mod tests {
                     body: id,
                     target: Pos::new(5, 5)
                 },
-                why: Why::Night
+                // No longer an order of the night: its own walk home,
+                // chosen in the dark (D53, amended 1 December 2026).
+                why: Why::Home
             })
         );
         let mut mind = Mind::new(Pos::new(5, 5));
