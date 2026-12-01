@@ -33,6 +33,7 @@ mod forces;
 mod geo;
 mod motion;
 mod net;
+mod probe;
 mod record;
 mod rift;
 mod sample;
@@ -334,13 +335,20 @@ impl Rigid<'_> {
                 .min(left);
             self.tick_my = d;
             self.tick += d as u32;
+            probe::fastest(self);
+            probe::with(|t| t.tick_ka.push(d));
             left -= d;
             let before: Option<Vec<u8>> =
                 std::env::var_os("RIGID_PIECES").map(|_| self.plate.clone());
             let birth: Option<(Vec<u8>, Vec<bool>)> = std::env::var_os("RIGID_HOLEBIRTH")
                 .map(|_| (self.plate.clone(), self.empty.clone()));
+            let labels = probe::on().then(|| self.plate.clone());
             let t0 = std::time::Instant::now();
             self.advance();
+            if let Some(b) = &labels {
+                probe::splits(self, b);
+            }
+            probe::dump(self);
             if let Some(b) = before {
                 self.probe_pieces(&b);
             }
@@ -523,7 +531,10 @@ impl Rigid<'_> {
                 self.empty.iter().filter(|&&e| e).count(),
             );
         }
+        let m = probe::mark(&self.net);
         rift::rifts(self);
+        probe::phase(3, m, &self.net);
+        probe::report(self);
         let tick = self.tick;
         self.carried
             .fossilize(self.sphere, tick, (FOSSIL_MY * TICKS_MY) as u32);
@@ -814,11 +825,29 @@ impl Rigid<'_> {
         let t = std::time::Instant::now();
         forces::solve(self);
         let a = t.elapsed().as_millis();
+        probe::with(|t| t.reshaped.clear());
+        let m = probe::mark(&self.net);
+        let e0 = probe::sharp(&self.net);
         events::before_motion(self);
+        if probe::on() {
+            let x = self.net.crossings().len() as u32;
+            probe::with(|t| t.cross_before += x);
+            if x == 0 {
+                probe::phase(0, m, &self.net);
+            }
+        }
+        let m = probe::mark(&self.net);
+        let e1 = probe::sharp(&self.net);
         let b = t.elapsed().as_millis();
         motion::advance(self);
+        probe::phase(1, m, &self.net);
         let c = t.elapsed().as_millis();
+        let m = probe::mark(&self.net);
+        let e2 = probe::sharp(&self.net);
         events::after_motion(self);
+        probe::phase(2, m, &self.net);
+        let e3 = probe::sharp(&self.net);
+        probe::with(|t| t.bends_events += e1 - e0 + e3 - e2);
         if std::env::var_os("RIGID_TIME").is_some() {
             eprintln!(
                 "   solve {a} before {} motion {} after {}",

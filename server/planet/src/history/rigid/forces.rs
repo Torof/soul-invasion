@@ -95,7 +95,7 @@ pub(crate) fn ridge_kg_m(age_my: i64, excess_k: i64) -> i64 {
     let dt = MANTLE_K + excess_k;
     let t = age_my.clamp(0, FLAT_MY);
     // ρα κ · 1 My = 3,300 × 3 × 10⁻⁵ × 3.156 × 10⁷ m²; 2ρα / (π 2,300).
-    3_124 * dt * t * (1_000_000 + 27 * dt) / 1_000_000
+    3_124_440 * dt * t * (1_000_000 + 27 * dt) / 1_000_000
 }
 
 /// The age, My, at which the plate model's lithosphere stops
@@ -126,8 +126,8 @@ pub(crate) fn edge_weight(s: &Settings, age_my: i64, excess_k: i64) -> i64 {
 /// holds.
 const STIFF_UM: i64 = 1_000;
 
-/// Rounds of the joint solve.
-const ROUNDS: usize = 80;
+/// At most this many steps of the joint solve.
+const GUESSES: usize = 60;
 
 /// The mantle's heat a step later, under the crust as it now lies.
 pub(crate) fn warm(w: &mut Rigid) {
@@ -187,6 +187,7 @@ pub(crate) fn solve(w: &mut Rigid) {
     let mut drag = vec![[[0_i128; 3]; 3]; MAXP];
     let mut tq = vec![[0_i128; 3]; MAXP];
     let mut parts: Vec<(u8, V3, [i128; 3])> = Vec::new();
+    let mut by_kind = vec![[[0_i128; 3]; 4]; MAXP];
     let (viscosity, strength, x_k) = (w.viscosity(), w.strength(), w.excess_k());
     let full = slab_full(s);
     let whole = slab_kg_m(s.slab_age_my, SLAB_FULL_KM, 0);
@@ -211,36 +212,6 @@ pub(crate) fn solve(w: &mut Rigid) {
                     a * (d - i128::from(x[i]) * i128::from(x[j])) / (one * one);
             }
         }
-        // Ridge push, a body force: each column of floor is pushed toward
-        // older floor by the slope of what the lithosphere's thickening
-        // weighs (the integral of it is the ridge's push at the plate's
-        // age), within its plate.
-        if w.class[c] == OCEAN && !w.empty[c] {
-            let mine = ridge_kg_m(w.age[c], x_k);
-            let mut g = [0_i64; 3];
-            let mut k = 0_i64;
-            for &(n, km) in &sphere.links[c] {
-                let n = n as usize;
-                if w.plate[n] != p || w.class[n] != OCEAN || w.empty[n] {
-                    continue;
-                }
-                let df = ridge_kg_m(w.age[n], x_k) - mine;
-                let dir = normalize(tangent(x, sub(sphere.centre[n], x)));
-                g = add(g, scale(dir, df * 1000 / i64::from(km).max(1)));
-                k += 1;
-            }
-            if k > 0 {
-                // The gradient, kg/m a km: 2 / k of the sum over the links.
-                let slope = norm(g) * 2 / k / 1000;
-                let mag = (i128::from(full) * i128::from(slope) * i128::from(sphere.area_km2[c])
-                    / i128::from(whole)) as i64;
-                let t = torque(x, scale(normalize(g), mag));
-                for i in 0..3 {
-                    tq[p as usize][i] += t[i];
-                }
-                parts.push((p, x, t));
-            }
-        }
         // The mantle's heat carries the continents down its slope.
         if w.class[c] != OCEAN && s.heat_push != 0 {
             let mut g = [0_i64; 3];
@@ -258,6 +229,7 @@ pub(crate) fn solve(w: &mut Rigid) {
             let t = torque(x, f);
             for i in 0..3 {
                 tq[p as usize][i] += t[i];
+                by_kind[p as usize][3][i] += t[i];
             }
             parts.push((p, x, t));
         }
@@ -272,13 +244,36 @@ pub(crate) fn solve(w: &mut Rigid) {
             let x = mid(a, b);
             let km = arc_km(a, b);
             let n = left_normal(a, b);
-            let mut add_force = |p: u8, f: V3| {
+            let mut add_force = |p: u8, f: V3, kind: usize| {
                 let t = torque(x, f).map(|v| v * i128::from(km));
                 for j in 0..3 {
                     tq[p as usize][j] += t[j];
+                    by_kind[p as usize][kind][j] += t[j];
                 }
                 parts.push((p, x, t));
             };
+            // Ridge push: the lithosphere's weight, thickening as it ages,
+            // pushes each column toward older floor (Turcotte and Schubert
+            // 2014, 6.405). Summed over a rigid plate, the push of its
+            // inside cancels column against column and what is left is
+            // its edge's (Stokes's theorem on the sphere: ∫ x × ∇U dA =
+            // ∮ U x × ν ds): on each side of each line, the plate is
+            // pushed out across it as much as its floor there weighs
+            // beyond a ridge's. A continent's edge is counted as standing
+            // as high as a ridge (a continent a few hundred metres high
+            // has a ridge's potential energy, Coblentz et al. 1994).
+            for (p, inward) in [(l.left, n), (l.right, scale(n, -ONE))] {
+                if p == NONE || !w.plates[p as usize].alive {
+                    continue;
+                }
+                let (class, age) = w.crust_at(p, step(x, inward, 40));
+                if class != OCEAN {
+                    continue;
+                }
+                let u = i128::from(ridge_kg_m(age, x_k));
+                let mag = (i128::from(full) * u / i128::from(whole)) as i64;
+                add_force(p, scale(inward, -mag), 2);
+            }
             match l.kind {
                 LineKind::Trench | LineKind::Collision => {
                     let v = &l.v[i];
@@ -287,7 +282,7 @@ pub(crate) fn solve(w: &mut Rigid) {
                     // Toward the plate that rides, on the plate that sinks;
                     // toward the trench, on the plate that rides.
                     let into_rider = if l.sinks_left { scale(n, -ONE) } else { n };
-                    add_force(l.sinking(), scale(into_rider, pull));
+                    add_force(l.sinking(), scale(into_rider, pull), 0);
                     let draw = suction / 1000 * net;
                     // The slab sinks through the mantle against its drag
                     // (Stokes: as the viscosity, the slab's length and its
@@ -317,7 +312,7 @@ pub(crate) fn solve(w: &mut Rigid) {
                     let m = cross(x, n);
                     slabs.push((l.sinking(), m, k_slab + k_bend));
                     slabs.push((l.riding(), m, k_wedge));
-                    add_force(l.riding(), scale(into_rider, -draw));
+                    add_force(l.riding(), scale(into_rider, -draw), 1);
                     if l.kind == LineKind::Collision {
                         couples.push(Couple {
                             left: l.left,
@@ -359,59 +354,49 @@ pub(crate) fn solve(w: &mut Rigid) {
             }
         }
     }
-    // The joint solve, round after round: each plate against its drag and
-    // its couples, the others' turns as they last were.
+    // The joint solve. A front or a collision bears what stops its two
+    // plates closing, as stiff as the lithosphere, and never more than it
+    // holds; it never pulls. The plates' turns are the one set at which
+    // every plate's forces, drag and couples balance, found together:
+    // each couple's state (open, bearing, yielding) is guessed, the
+    // linear system of all plates solved at once, the states read again
+    // from the turns found, until they hold.
     let alive: Vec<usize> = (0..MAXP)
         .filter(|&p| w.plates[p].alive && w.plates[p].km2 > 0)
         .collect();
-    let mut omega: Vec<V3> = (0..MAXP).map(|p| w.plates[p].omega).collect();
     let stiff = |c: &Couple| i128::from(c.holds) * i128::from(c.km) / i128::from(STIFF_UM);
-    for _ in 0..ROUNDS {
-        for &p in &alive {
-            // The mantle's drag, Newtonian: as the speed.
-            let mut m = drag[p];
-            let mut r = tq[p];
-            for c in &couples {
-                let (me, other, sign) = if c.right as usize == p {
-                    (c.right, c.left, 1_i128)
-                } else if c.left as usize == p {
-                    (c.left, c.right, -1_i128)
-                } else {
-                    continue;
-                };
-                let _ = me;
-                // Closing: (ω_right − ω_left) · m > 0.
-                let rel = sub(omega[c.right as usize], omega[c.left as usize]);
-                let closing = dot(rel, c.m);
-                if closing <= 0 {
-                    continue;
-                }
-                let k = stiff(c);
-                let force = k * i128::from(closing);
-                let most = i128::from(c.holds) * i128::from(c.km);
-                let mm: [i128; 3] = c.m.map(i128::from);
-                let one = i128::from(ONE);
-                if force > most {
-                    // It bears what it holds and no more.
-                    for j in 0..3 {
-                        r[j] -= sign * most * mm[j] / one;
-                    }
-                } else {
-                    // Linear: −k (m mᵀ)(ω_me − ω_other) on me.
-                    let om = omega[other as usize];
-                    for i in 0..3 {
-                        for j in 0..3 {
-                            let kk = k * mm[i] * mm[j] / (one * one);
-                            m[i][j] += kk;
-                            r[i] += kk * i128::from(om[j]);
-                        }
-                    }
-                }
+    let start: Vec<V3> = (0..MAXP).map(|p| w.plates[p].omega).collect();
+    let (omega, rounds, settled) = joint(&alive, &drag, &tq, &couples, &stiff, &start);
+    if super::probe::on() {
+        // What the couples give each plate at the turns found.
+        let mut capped = vec![0_u32; MAXP];
+        let mut ctq = vec![[0_i128; 3]; MAXP];
+        for c in &couples {
+            let closing = dot(sub(omega[c.right as usize], omega[c.left as usize]), c.m);
+            if closing <= 0 {
+                continue;
             }
-            if let Some(o) = solve3(m, r) {
-                omega[p] = o;
+            let k = stiff(c);
+            let most = i128::from(c.holds) * i128::from(c.km);
+            if k * i128::from(closing) > most {
+                capped[c.left as usize] += 1;
+                capped[c.right as usize] += 1;
+            }
+            let force = (k * i128::from(closing)).min(most);
+            for j in 0..3 {
+                let f = force * i128::from(c.m[j]) / i128::from(ONE);
+                ctq[c.right as usize][j] -= f;
+                ctq[c.left as usize][j] += f;
             }
         }
+        let last = vec![if settled { 0 } else { 1000 * rounds as i64 }; MAXP];
+        *super::probe::F.lock().expect("probe") = Some(super::probe::Forces {
+            drag: drag.clone(),
+            tq: by_kind,
+            couples: ctq,
+            capped,
+            last,
+        });
     }
     // The fronts' loads: how hard each is pushed, ‰ of what it holds.
     for c in &couples {
@@ -455,5 +440,376 @@ fn front_hold(w: &Rigid, l: &Line, x: V3, n: V3) -> (i64, i64) {
                 (edge_weight(s, old, x_k) - edge_weight(s, young, x_k)).max(0),
             )
         }
+    }
+}
+
+/// How a couple stands at a set of turns: open (its plates part or keep
+/// their distance), bearing (closing, it holds them as a stiff spring),
+/// yielding (it bears what it holds and no more).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Open,
+    Bears,
+    Yields,
+}
+
+/// The plates' turns at which drag, forces and couples balance, all
+/// plates together, from the turns `start`; how many steps it took, and
+/// whether it was found exactly (else the last, closer than any before).
+///
+/// The balance is the lowest point of one convex sum: the drag's work,
+/// less the forces', plus each couple's (nothing while open, a spring's
+/// while bearing, its strength times its closing once yielding). Each
+/// step guesses the couples' states where it stands and solves the
+/// linear system of all plates at once (Newton's step), then goes along
+/// it only as far as the sum still falls (a couple guessed bearing that
+/// would open, or yield, is caught there): the turns never jump past the
+/// balance, and the states settle.
+fn joint(
+    alive: &[usize],
+    drag: &[[[i128; 3]; 3]],
+    tq: &[[i128; 3]],
+    couples: &[Couple],
+    stiff: &dyn Fn(&Couple) -> i128,
+    start: &[V3],
+) -> (Vec<V3>, usize, bool) {
+    let mut omega: Vec<V3> = vec![[0; 3]; MAXP];
+    let mut at = [usize::MAX; MAXP];
+    for (i, &p) in alive.iter().enumerate() {
+        at[p] = i;
+        omega[p] = start[p];
+    }
+    let n = 3 * alive.len();
+    if n == 0 {
+        return (omega, 0, true);
+    }
+    let one = i128::from(ONE);
+    let closing_of =
+        |om: &[V3], c: &Couple| dot(sub(om[c.right as usize], om[c.left as usize]), c.m);
+    let state_at = |om: &[V3], c: &Couple| {
+        let closing = closing_of(om, c);
+        if closing <= 0 {
+            State::Open
+        } else if stiff(c) * i128::from(closing) > i128::from(c.holds) * i128::from(c.km) {
+            State::Yields
+        } else {
+            State::Bears
+        }
+    };
+    // The slope of the sum along `d` at `om`: the drag's and forces'
+    // part, and each couple's force times how fast `d` closes it.
+    let slope = |om: &[V3], d: &[V3]| -> i128 {
+        let mut s = 0_i128;
+        for &p in alive {
+            for r in 0..3 {
+                let row: i128 = (0..3).map(|c| drag[p][r][c] * i128::from(om[p][c])).sum();
+                s += i128::from(d[p][r]) * (row - tq[p][r]);
+            }
+        }
+        for c in couples {
+            let closing = closing_of(om, c);
+            if closing <= 0 {
+                continue;
+            }
+            let f = (stiff(c) * i128::from(closing)).min(i128::from(c.holds) * i128::from(c.km));
+            s += f * i128::from(closing_of(d, c));
+        }
+        s
+    };
+    let mut steps = 0;
+    let mut settled = false;
+    while steps < GUESSES {
+        steps += 1;
+        let state: Vec<State> = couples.iter().map(|c| state_at(&omega, c)).collect();
+        let mut a = vec![vec![0_i128; n]; n];
+        let mut b = vec![0_i128; n];
+        for (i, &p) in alive.iter().enumerate() {
+            for r in 0..3 {
+                for c in 0..3 {
+                    a[3 * i + r][3 * i + c] = drag[p][r][c];
+                }
+                b[3 * i + r] = tq[p][r];
+            }
+        }
+        for (c, st) in couples.iter().zip(&state) {
+            let (r, l) = (at[c.right as usize], at[c.left as usize]);
+            let mm: [i128; 3] = c.m.map(i128::from);
+            match st {
+                State::Open => {}
+                State::Bears => {
+                    // −k (m mᵀ)(ω_right − ω_left) on the right plate, the
+                    // opposite on the left.
+                    let k = stiff(c);
+                    for i in 0..3 {
+                        for j in 0..3 {
+                            let kk = k * mm[i] * mm[j] / (one * one);
+                            if r != usize::MAX {
+                                a[3 * r + i][3 * r + j] += kk;
+                                if l != usize::MAX {
+                                    a[3 * r + i][3 * l + j] -= kk;
+                                }
+                            }
+                            if l != usize::MAX {
+                                a[3 * l + i][3 * l + j] += kk;
+                                if r != usize::MAX {
+                                    a[3 * l + i][3 * r + j] -= kk;
+                                }
+                            }
+                        }
+                    }
+                }
+                State::Yields => {
+                    let most = i128::from(c.holds) * i128::from(c.km);
+                    for j in 0..3 {
+                        let f = most * mm[j] / one;
+                        if r != usize::MAX {
+                            b[3 * r + j] -= f;
+                        }
+                        if l != usize::MAX {
+                            b[3 * l + j] += f;
+                        }
+                    }
+                }
+            }
+        }
+        let Some(x) = solve_n(a, b) else {
+            break;
+        };
+        let mut d: Vec<V3> = vec![[0; 3]; MAXP];
+        for (i, &p) in alive.iter().enumerate() {
+            d[p] = sub([x[3 * i], x[3 * i + 1], x[3 * i + 2]], omega[p]);
+        }
+        if d.iter().all(|v| v.iter().all(|&e| e.abs() <= 1)) {
+            settled = true;
+            break;
+        }
+        // As far along the step as the sum falls (its slope, rising,
+        // crosses zero), in 2⁻²⁰ of the step.
+        let at_t = |t: i64| -> Vec<V3> {
+            (0..MAXP)
+                .map(|p| {
+                    std::array::from_fn(|j| {
+                        omega[p][j] + ((i128::from(d[p][j]) * i128::from(t)) >> 20) as i64
+                    })
+                })
+                .collect()
+        };
+        let full = 1_i64 << 20;
+        let t = if slope(&at_t(full), &d) <= 0 {
+            full
+        } else {
+            let (mut lo, mut hi) = (0_i64, full);
+            while hi - lo > 1 {
+                let m = i64::midpoint(lo, hi);
+                if slope(&at_t(m), &d) <= 0 {
+                    lo = m;
+                } else {
+                    hi = m;
+                }
+            }
+            hi
+        };
+        omega = at_t(t);
+        if t == full
+            && couples
+                .iter()
+                .zip(&state)
+                .all(|(c, s)| state_at(&omega, c) == *s)
+        {
+            settled = true;
+            break;
+        }
+    }
+    (omega, steps, settled)
+}
+
+/// A linear system solved by Gauss's elimination in 128-bit integers,
+/// each row kept on a shared scale (its largest value near 2⁶¹, a float
+/// of the row): `a x = b`, `None` if singular.
+pub(crate) fn solve_n(mut a: Vec<Vec<i128>>, mut b: Vec<i128>) -> Option<Vec<i64>> {
+    const TOP: i128 = 1 << 61;
+    let n = b.len();
+    let scale = |row: &mut Vec<i128>, rhs: &mut i128| {
+        let big = row
+            .iter()
+            .chain(std::iter::once(&*rhs))
+            .map(|v| v.abs())
+            .max()
+            .unwrap_or(0);
+        if big == 0 {
+            return;
+        }
+        if big > TOP {
+            let mut s = 0;
+            while (big >> s) > TOP {
+                s += 1;
+            }
+            for v in row.iter_mut() {
+                *v >>= s;
+            }
+            *rhs >>= s;
+        } else {
+            let mut s = 0;
+            while (big << (s + 1)) <= TOP {
+                s += 1;
+            }
+            for v in row.iter_mut() {
+                *v <<= s;
+            }
+            *rhs <<= s;
+        }
+    };
+    for i in 0..n {
+        scale(&mut a[i], &mut b[i]);
+    }
+    for k in 0..n {
+        let piv = (k..n).max_by_key(|&i| (a[i][k].abs(), std::cmp::Reverse(i)))?;
+        if a[piv][k] == 0 {
+            return None;
+        }
+        a.swap(k, piv);
+        b.swap(k, piv);
+        let (top, rest) = a.split_at_mut(k + 1);
+        let pk = &top[k];
+        for (r, row) in rest.iter_mut().enumerate() {
+            let i = k + 1 + r;
+            let f = row[k];
+            if f == 0 {
+                continue;
+            }
+            // row ← row · a_kk − row_k · a_ik, on scales below 2⁶¹ each
+            // (the products below 2¹²³), then scaled back.
+            let d = pk[k];
+            let (d, f) = {
+                let mut s = 0;
+                while (d.abs() >> s) > (1 << 61) || (f.abs() >> s) > (1 << 61) {
+                    s += 1;
+                }
+                (d >> s, f >> s)
+            };
+            for j in k..n {
+                row[j] = (row[j] >> 1) * d - (pk[j] >> 1) * f;
+            }
+            b[i] = (b[i] >> 1) * d - (b[k] >> 1) * f;
+            row[k] = 0;
+            scale(row, &mut b[i]);
+        }
+    }
+    // Back, the unknowns carried with 24 bits below the unit (an unknown
+    // rounded too soon is passed on, amplified, to the others).
+    let mut x = vec![0_i128; n];
+    for k in (0..n).rev() {
+        let mut s = b[k] << 24;
+        for j in k + 1..n {
+            s -= a[k][j] * x[j];
+        }
+        x[k] = s / a[k][k];
+    }
+    Some(
+        x.iter()
+            .map(|&v| {
+                ((v + (1 << 23)) >> 24).clamp(-i128::from(i64::MAX), i128::from(i64::MAX)) as i64
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_system_of_many_unknowns_is_solved() {
+        // A stiff, symmetric system (two bodies tied a thousand times
+        // harder than they drag), its answer known.
+        let x = [300_000_i64, -2_000, 45_000, 299_000, -1_000, 44_000];
+        let n = x.len();
+        let mut a = vec![vec![0_i128; n]; n];
+        for i in 0..n {
+            a[i][i] = 1_000 + 1_000_000;
+            let j = (i + 3) % n;
+            a[i][j] = -1_000_000;
+        }
+        a[0][1] = 17;
+        a[1][0] = 17;
+        let b: Vec<i128> = (0..n)
+            .map(|i| (0..n).map(|j| a[i][j] * i128::from(x[j])).sum())
+            .collect();
+        let got = solve_n(a, b).expect("solved");
+        for i in 0..n {
+            assert!((got[i] - x[i]).abs() <= 1, "{got:?}");
+        }
+    }
+
+    fn couple(holds: i64) -> Couple {
+        Couple {
+            left: 0,
+            right: 1,
+            // Closing: (ω_right − ω_left) · m.
+            m: [ONE, 0, 0],
+            km: 1,
+            holds,
+            line: 0,
+            at: 0,
+            extra: 0,
+        }
+    }
+
+    fn drag() -> Vec<[[i128; 3]; 3]> {
+        let d = [[1_000, 0, 0], [0, 1_000, 0], [0, 0, 1_000]];
+        vec![d; MAXP]
+    }
+
+    #[test]
+    fn a_front_that_holds_moves_its_plates_together() {
+        // Plate 1 is pushed toward plate 0 (its turn about x closes the
+        // front); the front holds far more than the push.
+        let mut tq = vec![[0_i128; 3]; MAXP];
+        tq[1] = [100_000_000, 0, 0];
+        let stiff = |c: &Couple| i128::from(c.holds) * i128::from(c.km) / i128::from(STIFF_UM);
+        let (om, _, settled) = joint(
+            &[0, 1],
+            &drag(),
+            &tq,
+            &[couple(1_000_000_000)],
+            &stiff,
+            &[[0; 3]; MAXP],
+        );
+        assert!(settled);
+        // Together, at half the speed the push gives one plate alone.
+        assert!((om[0][0] - 50_000).abs() < 100, "{om:?}");
+        assert!((om[1][0] - 50_000).abs() < 100, "{om:?}");
+    }
+
+    #[test]
+    fn a_front_bears_what_it_holds_and_no_more() {
+        let mut tq = vec![[0_i128; 3]; MAXP];
+        tq[1] = [100_000_000, 0, 0];
+        let stiff = |c: &Couple| i128::from(c.holds) * i128::from(c.km) / i128::from(STIFF_UM);
+        // It holds a fifth of the push: plate 0 is pushed by that much,
+        // plate 1 keeps the rest; it never pushes them apart.
+        let (om, _, settled) = joint(
+            &[0, 1],
+            &drag(),
+            &tq,
+            &[couple(20_000_000)],
+            &stiff,
+            &[[0; 3]; MAXP],
+        );
+        assert!(settled);
+        assert!((om[0][0] - 20_000).abs() < 100, "{om:?}");
+        assert!((om[1][0] - 80_000).abs() < 100, "{om:?}");
+        // Pulled apart, it bears nothing.
+        tq[1] = [-100_000_000, 0, 0];
+        let (om, _, _) = joint(
+            &[0, 1],
+            &drag(),
+            &tq,
+            &[couple(20_000_000)],
+            &stiff,
+            &[[0; 3]; MAXP],
+        );
+        assert_eq!(om[0], [0, 0, 0]);
+        assert!((om[1][0] + 100_000).abs() < 100, "{om:?}");
     }
 }

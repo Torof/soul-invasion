@@ -139,6 +139,7 @@ fn doubled(net: &Net) -> bool {
 pub(crate) fn mend(w: &mut Rigid) {
     tidy(&mut w.net);
     let mut all = w.net.crossings();
+    super::probe::crossings(&w.net, &all);
     let check = std::env::var_os("X_TOPO_CHECK").is_some();
     if all.is_empty() && !check && !doubled(&w.net) {
         return;
@@ -351,6 +352,12 @@ pub(crate) fn mend(w: &mut Rigid) {
             continue;
         }
         gap[f] = !ground;
+        super::probe::with(|t| {
+            t.contested += 1;
+            if ground {
+                t.by_ground += 1;
+            }
+        });
         if !ground && std::env::var_os("RIGID_GAPS").is_some() {
             // The outer plates in runs along the cycle.
             let outs: Vec<u8> = cycle.iter().map(|&h| claim(h ^ 1).0).collect();
@@ -419,6 +426,16 @@ pub(crate) fn mend(w: &mut Rigid) {
                 .map(|p| (inner[p], p as u8))
         };
         plate_of[f] = best.map_or(first, |b| b.1);
+        if super::probe::on() && !cycle.iter().any(|&h| claim(h).0 == plate_of[f]) {
+            let touches = cycle.iter().any(|&h| claim(h ^ 1).0 == plate_of[f]);
+            super::probe::with(|t| {
+                t.to_stranger += 1;
+                if !touches {
+                    t.island_given += 1;
+                    t.island_cells.push(i64::from(cells));
+                }
+            });
+        }
     }
     // Gaps: faces no plate's ground covered, opened as the plates around
     // them moved apart. New floor fills each, dated at its opening: split
@@ -507,6 +524,7 @@ pub(crate) fn mend(w: &mut Rigid) {
                 for &h in &runs[1].1 {
                     over[h] = pb;
                 }
+                super::probe::with(|t| t.gap_shared += 1);
                 new_lines.push(NewLine {
                     pts,
                     left: pb,
@@ -520,6 +538,7 @@ pub(crate) fn mend(w: &mut Rigid) {
         // No two plates around to share it: it is the plate's the claims
         // gave it, all new floor.
         let p = plate_of[f];
+        super::probe::with(|t| t.gap_whole += 1);
         if p != NONE {
             let pts = chain(cycle);
             fills.push(Fill {
@@ -580,6 +599,11 @@ pub(crate) fn mend(w: &mut Rigid) {
             w.plates[p].died = w.t;
             w.log.plates_swallowed += 1;
         }
+    }
+    if super::probe::on() {
+        let alive = w.plates.iter().filter(|p| p.alive).count() as i64;
+        let r = super::probe::regions(&w.net);
+        super::probe::with(|t| t.surplus_after_mend.push(r - alive));
     }
 }
 

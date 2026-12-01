@@ -135,11 +135,13 @@ pub(crate) fn before_motion(w: &mut Rigid) {
                 LineKind::Ridge => {
                     l.kind = LineKind::Front;
                     w.log.ridges_died += 1;
+                    super::probe::with(|t| t.flips += 1);
                 }
                 LineKind::Front => {
                     l.kind = LineKind::Ridge;
                     l.squared = false;
                     w.log.ridges_born += 1;
+                    super::probe::with(|t| t.flips += 1);
                 }
                 LineKind::Collision => {}
             }
@@ -182,6 +184,7 @@ pub(crate) fn before_motion(w: &mut Rigid) {
         w.net.lines[k].squared = true;
         w.net.lines[k].pole = pole;
         w.log.ridges_squared += 1;
+        super::probe::with(|t| t.squared += 1);
     }
     w.net.thin();
     w.net.join();

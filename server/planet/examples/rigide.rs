@@ -34,6 +34,9 @@ mod png;
 
 use png::{Rgb, png};
 
+/// The tints of the plates picked out with `--plate a,b,…`.
+const TINT: [Rgb; 4] = [[255, 0, 0], [0, 0, 255], [0, 160, 0], [120, 0, 160]];
+
 struct View {
     lat: (f64, f64),
     lon: (f64, f64),
@@ -166,6 +169,10 @@ fn main() {
             ))
         })
         .collect();
+    // A plate to pick out (its cells tinted red), for the work on the model.
+    let pick: Vec<u8> = arg("--plate").map_or(Vec::new(), |s| {
+        s.split(',').map(|x| x.parse().expect("a plate")).collect()
+    });
     let last = h.plate.len() - 1;
     for t in (0..=last).filter(|t| t % every == 0 || *t == last) {
         let mut img = vec![[0_u8; 3]; w * hh];
@@ -182,6 +189,9 @@ fn main() {
                     ((th - 350) * 1000 / 400).clamp(0, 1000),
                 )
             };
+            if let Some(k) = pick.iter().position(|&p| h.plate[t][c] == p) {
+                img[i] = palette::mix(img[i], TINT[k % TINT.len()], 600);
+            }
         }
         for l in &h.lines_at[t] {
             let pts: Vec<(f64, f64)> = l.pts.iter().map(|&p| view.xy(p)).collect();

@@ -248,6 +248,8 @@ pub(crate) fn paired(old: &[V3], new_len: usize) -> Vec<V3> {
 /// A line laid anew in place (a ridge squared, a trench born taut): the
 /// floor between its old and new shapes goes to the plate that gains it.
 pub(crate) fn reshape(w: &mut Rigid, k: usize, v: Vec<Vx>) {
+    let name_k = w.net.lines[k].name;
+    super::probe::with(|t| t.reshaped.push(name_k));
     let old: Vec<V3> = w.net.lines[k].v.iter().map(|x| x.p).collect();
     let new: Vec<V3> = v.iter().map(|x| x.p).collect();
     let old = paired(&old, new.len());
@@ -261,6 +263,42 @@ pub(crate) fn reshape(w: &mut Rigid, k: usize, v: Vec<Vx>) {
     w.net.lines[k].v = v;
 }
 
+/// A moved line's points within a tick's reach of its ends (its old
+/// lengths from its first point `from_a`) laid on the straight piece from
+/// its end to its first point beyond the reach.
+pub(crate) fn straight_ends(new: &mut [V3], from_a: &[i64]) {
+    let m = new.len();
+    if m <= 2 {
+        return;
+    }
+    let total = from_a[m - 1];
+    let ia = (1..m - 1).find(|&i| from_a[i] >= TICK_KM);
+    let ib = (1..m - 1).rev().find(|&i| total - from_a[i] >= TICK_KM);
+    let (first, last) = (new[0], new[m - 1]);
+    match (ia, ib) {
+        (Some(ia), Some(ib)) if ia <= ib => {
+            let (to_a, to_b) = (new[ia], new[ib]);
+            for i in 1..ia {
+                new[i] = along(first, to_a, from_a[i] * 1000 / from_a[ia].max(1));
+            }
+            for i in ib + 1..m - 1 {
+                new[i] = along(
+                    to_b,
+                    last,
+                    (from_a[i] - from_a[ib]) * 1000 / (total - from_a[ib]).max(1),
+                );
+            }
+        }
+        // A line within a tick's reach of its ends all along: the straight
+        // piece between them.
+        _ => {
+            for i in 1..m - 1 {
+                new[i] = along(first, last, from_a[i] * 1000 / total.max(1));
+            }
+        }
+    }
+}
+
 /// The step's motion.
 pub(crate) fn advance(w: &mut Rigid) {
     if std::env::var_os("X_TOPO_CHECK").is_some() {
@@ -268,6 +306,7 @@ pub(crate) fn advance(w: &mut Rigid) {
         topo::mend(w);
     }
     let step_my = w.tick_my;
+    let b0 = super::probe::sharp(&w.net);
     // Nodes.
     let star = w.net.star();
     let node_v: Vec<V3> = (0..w.net.nodes.len())
@@ -279,6 +318,25 @@ pub(crate) fn advance(w: &mut Rigid) {
             }
         })
         .collect();
+    if super::probe::on() {
+        let mut fast_nodes = 0_u32;
+        let mut top = 0_i64;
+        let fastest = w.fastest_um().max(1);
+        for (n, v) in node_v.iter().enumerate() {
+            if star[n].is_empty() {
+                continue;
+            }
+            let km = norm(*v) * step_my / (1000 * TICKS_MY);
+            top = top.max(norm(*v) * 1000 / fastest);
+            if km > TICK_KM {
+                fast_nodes += 1;
+            }
+        }
+        super::probe::with(|t| {
+            t.fast_nodes += fast_nodes;
+            t.node_ratio = t.node_ratio.max(top);
+        });
+    }
     // Lines.
     let mut olds: Vec<Vec<V3>> = Vec::with_capacity(w.net.lines.len());
     let mut news: Vec<Vec<V3>> = Vec::with_capacity(w.net.lines.len());
@@ -287,39 +345,52 @@ pub(crate) fn advance(w: &mut Rigid) {
         let old: Vec<V3> = l.v.iter().map(|x| x.p).collect();
         let mut new = Vec::with_capacity(old.len());
         let mut us = Vec::with_capacity(old.len());
-        // Within a tick's reach of a node, a line bends from its own motion
-        // to its node's, so that the lines that meet there move as one
-        // junction and do not sweep over each other.
-        let mut from_a = vec![0_i64; old.len()];
-        for i in 1..old.len() {
+        // Each point moves as its line's rule says, the ends with their
+        // nodes. Within a tick's reach of a node the line is laid anew,
+        // straight, from where its node went to where its own motion took
+        // it beyond: a junction's motion moves the end of each line that
+        // meets there, and the boundary it leaves behind is the shortest
+        // one (McKenzie and Morgan 1969: near a triple junction each
+        // boundary is a straight piece, and the junction moves along
+        // them). Bending each point from its own motion to its node's
+        // folded the lines into hooks wherever the node went another way.
+        let m = old.len();
+        let mut from_a = vec![0_i64; m];
+        for i in 1..m {
             from_a[i] = from_a[i - 1] + arc_km(old[i - 1], old[i]);
         }
-        let total = from_a[old.len() - 1];
         for (i, &x) in old.iter().enumerate() {
             let (v, u) = rule(w, l, i, x);
             us.push(u);
-            let wa = (TICK_KM - from_a[i]).max(0);
-            let wb = (TICK_KM - (total - from_a[i])).max(0);
-            let (wa, wb) = if wa + wb > TICK_KM {
-                (wa * TICK_KM / (wa + wb), wb * TICK_KM / (wa + wb))
-            } else {
-                (wa, wb)
-            };
-            let blend = |p: V3, q: V3, r: V3| -> V3 {
-                std::array::from_fn(|d| {
-                    (p[d] * (TICK_KM - wa - wb) + q[d] * wa + r[d] * wb) / TICK_KM
-                })
-            };
             new.push(if i == 0 {
                 moved(x, node_v[l.a as usize], step_my)
-            } else if i + 1 == old.len() {
+            } else if i + 1 == m {
                 moved(x, node_v[l.b as usize], step_my)
             } else {
-                moved(
-                    x,
-                    blend(v, node_v[l.a as usize], node_v[l.b as usize]),
+                moved(x, v, step_my)
+            });
+        }
+        straight_ends(&mut new, &from_a);
+        if super::probe::on() && l.kind == LineKind::Trench {
+            let m = old.len();
+            let (mut far, mut all) = (0, 0);
+            for i in 1..m.saturating_sub(1) {
+                let seg = arc_km(old[i - 1], old[i]).min(arc_km(old[i], old[i + 1]));
+                let n = l.normal_at(i);
+                let carried = moved(
+                    old[i],
+                    velocity(w.plates[l.riding() as usize].omega, old[i]),
                     step_my,
-                )
+                );
+                let across = (dot(sub(new[i], carried), n) * RADIUS_KM / ONE).abs();
+                all += 1;
+                if across > seg {
+                    far += 1;
+                }
+            }
+            super::probe::with(|t| {
+                t.far_moves += far;
+                t.moves += all;
             });
         }
         olds.push(old);
@@ -404,11 +475,57 @@ pub(crate) fn advance(w: &mut Rigid) {
             w.net.lines[k].v[i].p = *x;
         }
     }
+    let b1 = super::probe::sharp(&w.net);
     w.net.thin();
     w.net.melt_short();
+    let b2 = super::probe::sharp(&w.net);
     if std::env::var_os("X_TOPO_CHECK").is_some() {
         eprintln!(" after motion:");
     }
     topo::mend(w);
     w.net.join();
+    let b3 = super::probe::sharp(&w.net);
+    super::probe::with(|t| {
+        t.bends_moved += b1 - b0;
+        t.bends_mend += b3 - b2;
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::from_lat_lon;
+
+    #[test]
+    fn a_line_whose_node_went_another_way_stays_straight_near_it() {
+        // A line along the equator, a point every 20 km; its first node
+        // moved 80 km north while the rest moved 30 km east.
+        let km = |d: i64| d * 3600 / 40_030;
+        let old: Vec<V3> = (0..30).map(|i| from_lat_lon(0, km(i * 200))).collect();
+        let mut from_a = vec![0_i64; old.len()];
+        for i in 1..old.len() {
+            from_a[i] = from_a[i - 1] + arc_km(old[i - 1], old[i]);
+        }
+        let mut new: Vec<V3> = (0..30)
+            .map(|i| from_lat_lon(0, km(i * 200 + 300)))
+            .collect();
+        new[0] = from_lat_lon(km(800), 0);
+        straight_ends(&mut new, &from_a);
+        // Near the node, every point turns the same way: no hook.
+        for i in 1..6 {
+            assert!(
+                left_of(new[i - 1], new[i], new[i + 1]) == left_of(new[0], new[1], new[6])
+                    || det(new[i - 1], new[i], new[i + 1]) == 0
+            );
+        }
+        // And each lies between the node and the first point past the
+        // reach, on the straight piece between them.
+        let ia = (1..30)
+            .find(|&i| from_a[i] >= TICK_KM)
+            .expect("a point past the reach");
+        for i in 1..ia {
+            let off = det(new[0], new[ia], new[i]).abs() / i128::from(ONE);
+            assert!(off * i128::from(RADIUS_KM) / i128::from(ONE) < 1, "{i}");
+        }
+    }
 }
