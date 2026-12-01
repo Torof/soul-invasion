@@ -6176,7 +6176,9 @@ impl Brains {
     /// keep the place (D47, amended 1 December 2026): a child weaned knows
     /// the waters its carrier drank at, as a child carried two years has
     /// seen them. The same record the carrier makes, by either way of
-    /// thirst.
+    /// thirst. Only a drink at water (a bank, a spring): a drink from a
+    /// hollow is no place and is not passed here (B14, amended the same
+    /// day).
     fn infants_drink(&mut self, world: &World, rules: &Content, carrier: BodyId, at: Pos) {
         let Some(b) = world.body(carrier) else {
             return;
@@ -6237,11 +6239,25 @@ impl Brains {
                     }
                 }
                 Event::BodyDrank { body, at } => {
-                    self.infants_drink(world, rules, *body, *at);
+                    // A drink from a hollow is told again by the event
+                    // that follows (D53, amended 29 November 2026): no
+                    // water place, wherever the hollow was (B14, amended
+                    // 1 December 2026).
+                    let hollow = matches!(
+                        events.get(index + 1),
+                        Some(Event::DrankFrom { body: who, .. }) if who == body
+                    );
+                    if !hollow {
+                        self.infants_drink(world, rules, *body, *at);
+                    }
                     if let (Some(mind), Some(b)) = (self.minds.get_mut(body), world.body(*body)) {
                         // "Here my thirst ceased" (D60, second step): the
-                        // record it makes by living it.
-                        if let Some(slot) = rules.needs.objective.as_ref().filter(|o| o.thirst) {
+                        // record it makes by living it, at a water place
+                        // only (B14, 1 December 2026: a hollow's tile is
+                        // dry ground; before, it was kept as a place).
+                        if !hollow
+                            && let Some(slot) = rules.needs.objective.as_ref().filter(|o| o.thirst)
+                        {
                             let place = DrinkingPlace {
                                 stand: b.pos(),
                                 water: *at,
@@ -6265,13 +6281,7 @@ impl Brains {
                         );
                         let spot = place_of(b.pos(), side);
                         mind.acted_at((spot, false, spot), saved, gains);
-                        // At a bank (D53, amended 29 November 2026): a
-                        // drink from a hollow is told again by the event
-                        // that follows.
-                        let hollow = matches!(
-                            events.get(index + 1),
-                            Some(Event::DrankFrom { body: who, .. }) if who == body
-                        );
+                        // At a bank (D53, amended 29 November 2026).
                         if !hollow
                             && let Some(act) = mind
                                 .day_places

@@ -778,3 +778,46 @@ fn an_infant_carried_keeps_the_water_its_carrier_drinks_at_by_either_way_of_thir
         assert!(!husband_knew);
     }
 }
+
+#[test]
+fn a_drink_from_a_hollow_is_no_water_place_for_the_infant_nor_its_carrier() {
+    // B14 (1 December 2026): the infant carried kept the hollow's tile,
+    // dry ground, as a water place. Only a drink at water is a place; a
+    // drink from a hollow teaches no place, to the one carried nor to the
+    // one who drinks.
+    for hollow in [false, true] {
+        let (mut world, mut rules, mut brains, husband, wife) = couple();
+        if let Some(objective) = rules.needs.objective.as_mut() {
+            objective.thirst = true;
+        }
+        let infant = world.spawn_body(Pos::new(6, 5));
+        world.set_birth(infant, 20, Sex::Female);
+        world.set_parents(infant, Some(wife), Some(husband));
+        brains.adopt_at(&world, &rules, infant, CAMP);
+        assert!(world.carry(wife, infant));
+        brains.children_follow(&world, &[husband, wife, infant]);
+        let at = Pos::new(40, 40);
+        put(&mut world, &rules, wife, Pos::new(40, 39));
+        let mut events = vec![Event::BodyDrank { body: wife, at }];
+        if hollow {
+            events.push(Event::DrankFrom {
+                body: wife,
+                hollow: crate::ItemId(9),
+                at,
+                ml: 500,
+                carried: true,
+                stale: false,
+            });
+        }
+        brains.count_gathers(&events, &world, &rules);
+        let kept = |id: BodyId| {
+            brains.minds[&id]
+                .slot
+                .quenched()
+                .iter()
+                .any(|q| q.place.water == at)
+        };
+        assert_eq!(kept(infant), !hollow, "the infant (hollow: {hollow})");
+        assert_eq!(kept(wife), !hollow, "its carrier (hollow: {hollow})");
+    }
+}
