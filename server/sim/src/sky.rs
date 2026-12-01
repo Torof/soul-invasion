@@ -87,6 +87,37 @@ pub fn moon_lights(
         > f64::from(light.starlight_micro_lux) / 1_000_000.0
 }
 
+/// The tick of the day at which the sun alone (and the stars) leaves too
+/// little light on open ground to see fruit within a hand's reach, in a
+/// day of `per_day` ticks whose dark begins at `dusk_tick`: the end of
+/// the twilight, as a body reads it on the sun's height (1 December
+/// 2026). The moon is not counted: whether it will rise and light the
+/// night is not read on the sun.
+#[must_use]
+pub fn open_dark_tick(light: &Light, per_day: u64, dusk_tick: u64) -> u64 {
+    let per_day = per_day.max(2);
+    let dusk = dusk_tick.clamp(1, per_day - 1);
+    let stars = f64::from(light.starlight_micro_lux) / 1_000_000.0;
+    let dark = |tick: u64| {
+        let lux = sun_lux(light, sun_altitude(light, tick, per_day, dusk)) + stars;
+        seen_mm(light, &light.fruit, ground_luminance(light, lux)) < light.reach_mm
+    };
+    // Bisection between dusk, still light, and the middle of the night.
+    let (mut lo, mut hi) = (dusk, dusk + (per_day - dusk) / 2);
+    if !dark(hi) {
+        return per_day;
+    }
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if dark(mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    hi
+}
+
 /// The sun's light on open ground at `altitude` degrees, in lux.
 #[must_use]
 pub fn sun_lux(light: &Light, altitude: f64) -> f64 {
@@ -238,6 +269,19 @@ mod tests {
         // twilight is over, gives about a tenth of the full moon's light.
         let quarter = lux_at(1.8, 8);
         assert!((0.005..0.05).contains(&quarter), "{quarter}");
+    }
+
+    #[test]
+    fn the_open_dark_comes_once_the_twilight_is_over() {
+        // A day of 2400 ticks, dark from 1680 (70 %): the sun sinks 11° an
+        // hour; fruit at hand is lost some 1.2 hours after the sun is down,
+        // the sun some 13° under the horizon (near the end of the nautical
+        // twilight).
+        let light = Light::placeholders();
+        let at = open_dark_tick(&light, 2400, 1680);
+        assert!((1760..1850).contains(&at), "{at}");
+        let lux = sun_lux(&light, sun_altitude(&light, at, 2400, 1680));
+        assert!(lux < 1.0, "{lux}");
     }
 
     #[test]

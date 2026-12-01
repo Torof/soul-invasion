@@ -13217,13 +13217,22 @@ pub fn carried_kj(world: &World, rules: &Content, id: BodyId) -> u64 {
 
 /// The tiles `body` walks at its pace on the reference ground through
 /// the day's light left (none at night): the time it has to walk home.
+/// Read on the sky, not the clock (1 December 2026; the project lead:
+/// every grown body reads the sun's height, an evident perception): the
+/// light left until the sun leaves too little on open ground to see
+/// fruit at hand ([`World::open_light_left_ticks`]). That the dark comes
+/// earlier under the trees is not given: it is learnt. Without a light
+/// in the content, the night by the hour.
 fn light_left_tiles(world: &World, rules: &Content, body: &Body) -> u64 {
     let calendar = world.calendar();
     let now = world.time();
-    let night_at =
-        calendar.ticks_per_day() * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
-    let seconds =
-        night_at.saturating_sub(now.tick_of_day) / u64::from(calendar.ticks_per_second()).max(1);
+    let ticks = world.open_light_left_ticks(rules).unwrap_or_else(|| {
+        let night_at = calendar.ticks_per_day()
+            * u64::from(rules.needs.night_from_percent.get(now.season))
+            / 100;
+        night_at.saturating_sub(now.tick_of_day)
+    });
+    let seconds = ticks / u64::from(calendar.ticks_per_second()).max(1);
     paced_cm(rules, body, rules.movement.walk_speed_cm_per_s) * seconds / 100
 }
 
@@ -14974,6 +14983,40 @@ mod tests {
         let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
         world.spawn_body(at);
         world
+    }
+
+    #[test]
+    fn the_light_left_is_read_on_the_open_sky_and_the_woods_go_dark_before() {
+        // 1 December 2026 (step 2): the light left to walk home is read on
+        // the sun's height, to the end of the twilight on open ground, not
+        // to the hour of dusk; under the trees the dark comes earlier,
+        // which nothing tells the body.
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        let mut map = Map::filled(400, 20, Terrain::Grass);
+        let (open, woods) = (Pos::new(10, 10), Pos::new(300, 10));
+        map.set(woods, Terrain::Forest);
+        let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map);
+        let id = world.spawn_body(open);
+        let mut events = Vec::new();
+        let dusk = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
+        world.advance(dusk, &rules, &mut events);
+        let body = world.body(id).unwrap().clone();
+        assert!(
+            light_left_tiles(&world, &rules, &body) > 0,
+            "at sunset the twilight is still to walk by"
+        );
+        let left = world.open_light_left_ticks(&rules).unwrap();
+        world.advance(left - 1, &rules, &mut events);
+        assert!(!too_dark(&world, &rules, open), "the open sky still lights");
+        assert!(
+            too_dark(&world, &rules, woods),
+            "under the trees, dark already"
+        );
+        world.advance(1, &rules, &mut events);
+        assert!(too_dark(&world, &rules, open));
+        let body = world.body(id).unwrap().clone();
+        assert_eq!(light_left_tiles(&world, &rules, &body), 0);
     }
 
     #[test]
