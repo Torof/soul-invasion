@@ -28,6 +28,7 @@ use crate::history::rigid_laws::{
 };
 use crate::history::{CONTINENT, CONTINENT_THICK, OCEAN, SLAB_FULL_KM, Settings};
 
+pub mod bench;
 pub mod hybrid;
 
 /// A cell's side, km and m, and its area, km² and m².

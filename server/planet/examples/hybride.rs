@@ -14,6 +14,12 @@
 //! comparison of each hybrid with the tissue goes to `comparaison.txt`,
 //! and side-by-side frames (tissue | hybrid of `--pair` My) at 25, 35 and
 //! 50 My to `cote-a-cote-XXXma.png`.
+//!
+//! The bench (`planet::tissue::bench`) reads every run at every step as
+//! well: its `EARTH` lines every 5 My and its table against the Earth go
+//! to `terre.txt`, and the checks it gives back (deforming area, the
+//! ridge's birth, the weld, the ledgers, the block's speed, the flicker),
+//! beside the probe's own, to `bilan.txt`.
 
 #![allow(
     clippy::print_stdout,
@@ -36,6 +42,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use planet::Settings;
+use planet::tissue::bench::{self, Nature, Reading};
 use planet::tissue::hybrid::Hybrid;
 use planet::tissue::{DAMAGE_FULL, Drive, Log, Mode, Setup, Tissue};
 
@@ -107,6 +114,20 @@ struct Probe {
     n_eval: u32,
     ms_rigid: f64,
     n_rigid: u32,
+    /// The bench's reading of the step before, and what it gives back:
+    /// deforming area (ten-thousandths) summed over the pulled steps and
+    /// their count, each step's ridge window (as `ridge`), the weld, the
+    /// largest ledger error, the block's plate velocity at 25 and 39 My,
+    /// the flicker (‰) of the pulled steps; its EARTH lines.
+    reading: Option<Reading>,
+    b_deform: i64,
+    b_active: i64,
+    b_ridge: Vec<(usize, usize)>,
+    b_welded: Option<i64>,
+    b_err: i128,
+    b_block: Vec<(i64, i64, i64)>,
+    b_flicker: Vec<i64>,
+    earth: String,
 }
 
 impl Probe {
@@ -189,6 +210,15 @@ fn main() {
             n_eval: 0,
             ms_rigid: 0.0,
             n_rigid: 0,
+            reading: None,
+            b_deform: 0,
+            b_active: 0,
+            b_ridge: Vec::new(),
+            b_welded: None,
+            b_err: 0,
+            b_block: Vec::new(),
+            b_flicker: Vec::new(),
+            earth: String::new(),
         });
     };
     if with_tissue {
@@ -518,6 +548,55 @@ fn count(
     );
     let _ = writeln!(p.table, "{line}");
     p.prev = now;
+    // The bench's reading of the same state, and its checks.
+    let r = bench::read(t, &bench::slab_cells(t, drive.pull), p.reading.as_ref());
+    let mut b_window = vec![0_usize; side];
+    for row in 0..side {
+        let opens = |c: usize| {
+            c < side - 1
+                && r.links
+                    .binary_search_by_key(&(row * side + c, 0), |&((east, i), _)| {
+                        (i, usize::from(!east))
+                    })
+                    .is_ok_and(|k| r.links[k].1 == Nature::Ridge)
+        };
+        for c in 3..side - 1 {
+            if opens(c - 1) || opens(c) || opens(c + 1) {
+                b_window[c] += 1;
+            }
+        }
+    }
+    let best = (0..side).max_by_key(|&c| (b_window[c], c)).unwrap_or(0);
+    p.b_ridge.push((best, b_window[best]));
+    if drive.pull {
+        p.b_deform += r.deform;
+        p.b_active += 1;
+        // As the probe's: none against an empty step, none at the turn.
+        let was = p.reading.as_ref().is_some_and(|b| !b.links.is_empty());
+        if let Some(f) = r.flicker {
+            if was && log.t_kyr != TURN_KYR + log.dt_kyr {
+                p.b_flicker.push(f);
+            }
+        }
+    }
+    if t.t_kyr >= STOP_KYR && p.b_welded.is_none() && r.plates.len() <= 1 {
+        p.b_welded = Some(t.t_kyr);
+    }
+    p.b_err = p
+        .b_err
+        .max(r.area_err.abs())
+        .max(r.ocean_err.abs())
+        .max(r.cont_err.abs());
+    if t.t_kyr == TURN_KYR || t.t_kyr == STOP_KYR - log.dt_kyr {
+        let root = t.plates()[1];
+        if let Some(q) = r.plate_of(root) {
+            p.b_block.push((t.t_kyr, q.vx, q.vy));
+        }
+    }
+    if t.t_kyr % FRAME_KYR == 0 {
+        let _ = writeln!(p.earth, "{}", r.line());
+    }
+    p.reading = Some(r);
     if pictures && t.t_kyr % FRAME_KYR == 0 && (t.t_kyr <= until || t.t_kyr % 10_000 == 0) {
         let img = frame(t, px);
         let (w, h) = frame_size(side, px);
@@ -647,6 +726,62 @@ fn finish(p: &mut Probe, side: usize, pictures: bool, px: usize) {
         let _ = writeln!(rep, "welded: one plate on the map from {} My", tk / 1000);
     }
     let _ = writeln!(rep, "conservation: largest ledger error {}", p.max_err);
+    // What the bench gives back, beside the probe's own counts.
+    let b_born = (0..p.b_ridge.len().saturating_sub(1))
+        .find(|&k| {
+            let ((c0, r0), (c1, r1)) = (p.b_ridge[k], p.b_ridge[k + 1]);
+            wide(r0) && wide(r1) && c0.abs_diff(c1) <= 1
+        })
+        .map(|k| ((k as i64 + 1) * 1000, p.b_ridge[k].0));
+    let b_deform = p.b_deform as f64 / 100.0 / p.b_active.max(1) as f64;
+    let probe_deform = p.sum_deform / f64::from(p.active.max(1));
+    let b_flicker = if p.b_flicker.is_empty() {
+        0.0
+    } else {
+        p.b_flicker.iter().sum::<i64>() as f64 / 1000.0 / p.b_flicker.len() as f64
+    };
+    let same = |a: bool| if a { "same" } else { "DIFFERENT" };
+    let _ = writeln!(
+        rep,
+        "bench: deforming cells {b_deform:.1}% on average while pulled ({})",
+        same(format!("{b_deform:.1}") == format!("{probe_deform:.1}"))
+    );
+    let _ = writeln!(
+        rep,
+        "bench: ridge born {:?} (kyr, column) ({})",
+        b_born,
+        same(b_born == p.born)
+    );
+    let _ = writeln!(
+        rep,
+        "bench: welded {:?} kyr ({})",
+        p.b_welded,
+        same(p.b_welded == p.welded_at)
+    );
+    let _ = writeln!(
+        rep,
+        "bench: largest ledger error {} ({})",
+        p.b_err,
+        same(p.b_err == p.max_err)
+    );
+    for &(tk, vx, vy) in &p.b_block {
+        let _ = writeln!(
+            rep,
+            "bench: the block's plate (cell of column 1, row 0) at {} My, {:.1}/{:.1} mm a year",
+            tk / 1000,
+            vx as f64 / 1000.0,
+            vy as f64 / 1000.0
+        );
+    }
+    let _ = writeln!(
+        rep,
+        "bench: flicker (Jaccard) mean {b_flicker:.2} ({})",
+        same(format!("{b_flicker:.2}") == format!("{:.2}", mean(&p.jaccs)))
+    );
+    if let Some(r) = &p.reading {
+        let _ = writeln!(p.earth, "\n{}", r.against_earth());
+    }
+    std::fs::write(p.dir.join("terre.txt"), &p.earth).expect("the Earth lines");
     println!("== {}\n{rep}", p.name);
     std::fs::write(p.dir.join("releves.txt"), &p.table).expect("the table");
     std::fs::write(p.dir.join("bilan.txt"), rep).expect("the summary");

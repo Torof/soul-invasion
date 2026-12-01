@@ -941,6 +941,11 @@ static ARCS_KM3: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::ne
 /// across its line in the mantle's frame (positive: rolling back, toward
 /// the plate that sinks); Vsp is the sinking plate coming on, Vs = Vsp +
 /// Vt the subduction (Schellart et al. 2008).
+///
+/// The same line read from the tissue's cells and links, by the same
+/// column names, with the Earth's values and their sources:
+/// `crate::tissue::bench` (step 0 of the hybrid planet, 2 December 2026).
+/// This reading of the lines goes with them at the plan's step 10.
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
