@@ -35,6 +35,27 @@ pub(crate) fn rollbacks(w: &Rigid) -> Vec<Vec<i64>> {
     slabs(w).0
 }
 
+/// How fast each trench moves at each of its points across itself in
+/// the mantle's frame, µm a year toward the plate that sinks (rolling
+/// back if positive), as [`rule`] moves it (for the probe's Earth table).
+pub(crate) fn trench_across(w: &Rigid) -> Vec<Vec<i64>> {
+    let backs = rollbacks(w);
+    w.net
+        .lines
+        .iter()
+        .zip(&backs)
+        .map(|(l, b)| {
+            if l.kind == LineKind::Trench {
+                (0..l.v.len())
+                    .map(|i| rule(w, l, i, l.v[i].p, b[i]).1)
+                    .collect()
+            } else {
+                vec![0; l.v.len()]
+            }
+        })
+        .collect()
+}
+
 /// Each line's trench motion in the mantle's frame, its slab's, µm a year
 /// toward the plate that sinks (nothing for lines that are no trench).
 pub(crate) fn mantle_motions(w: &Rigid) -> Vec<i64> {
