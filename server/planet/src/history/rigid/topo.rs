@@ -358,36 +358,60 @@ pub(crate) fn mend(w: &mut Rigid) {
                     let mut claims: Vec<u8> = cycle.iter().map(|&h| claim(h).0).collect();
                     claims.sort_unstable();
                     claims.dedup();
+                    // Pieces with both sides in the face (a bridge or a
+                    // dangling piece: no boundary between its two plates).
+                    let inside: Vec<(usize, char, u8, u8, i64)> = cycle
+                        .iter()
+                        .filter(|&&h| h % 2 == 0 && cycle.contains(&(h ^ 1)))
+                        .map(|&h| {
+                            let l = &net.lines[h / 2];
+                            (
+                                h / 2,
+                                format!("{:?}", l.kind).chars().next().unwrap_or('?'),
+                                l.left,
+                                l.right,
+                                l.km(),
+                            )
+                        })
+                        .collect();
                     eprintln!(
-                        "MEND face cells {cells} to {to} ({why}) covering {mine}; claims {claims:?} cover {:?}",
+                        "MEND face cells {cells} to {to} ({why}) covering {mine}; claims {claims:?} cover {:?} pieces {} two-sided {inside:?}",
                         (0..MAXP)
                             .filter(|&p| cover[p] > 0)
                             .map(|p| (p, cover[p]))
-                            .collect::<Vec<_>>()
+                            .collect::<Vec<_>>(),
+                        cycle.len()
                     );
                 }
             }
         };
-        // A face whose ground two plates share, each a real part of it (a
-        // quarter or more): its edge does not part them (a piece whose
-        // two sides lie in the face, lines laid onto each other), and no
-        // plate overran the other's part. Each side of its pieces keeps
-        // the plate it claims if that plate's ground is there; the others
-        // go to the plate whose ground covers most. Only what a plate's
-        // ground came over changes hands. Measured (2 December 2026):
-        // such a face given whole to the plate covering most made holes
-        // of 1,600 to 2,400 cells in one tick, a living plate's whole
-        // face handed to its neighbour, which carried nothing there.
+        // A face whose ground two plates share, each more of it than a
+        // plate can come over in a tick: its edge does not part them (a
+        // piece whose two sides lie in the face, lines laid onto each
+        // other, an island's inside read as its outside), and no plate
+        // overran the other's part. Each side of its pieces keeps the
+        // plate it claims if that plate's ground is there; the others go
+        // to the plate whose ground covers most. Only what a plate's
+        // ground came over changes hands: no plate goes farther than
+        // [`TICK_KM`] in a tick, so what it comes over is at most a band
+        // that deep along the face's edge (2 December 2026, the study's
+        // P8: with a quarter of the face as the bar, plate 22's ground,
+        // 1,576 cells of a 7,967-cell face, was handed whole to plate 10,
+        // which carried nothing there, a hole of 1,571 cells).
+        let edge_km: i64 = cycle.iter().map(|&h| net.lines[h / 2].km()).sum();
+        let cell_km2 =
+            (w.sphere.area_km2.iter().map(|&a| i64::from(a)).sum::<i64>() / CELLS as i64).max(1);
+        let spill = (edge_km * TICK_KM / cell_km2 + 1) as u32;
         let second = (0..MAXP)
             .filter(|&p| p != top)
             .map(|p| cover[p])
             .max()
             .unwrap_or(0);
-        if ground && cells >= 4 && second * 4 >= cells {
+        if ground && cells >= 4 && second > spill {
             plate_of[f] = top as u8;
             for &h in &cycle {
                 let p = claim(h).0;
-                over[h] = if p != NONE && cover[p as usize] * 4 >= cells {
+                over[h] = if p != NONE && cover[p as usize] > spill {
                     p
                 } else {
                     top as u8
