@@ -689,14 +689,16 @@ impl Rigid<'_> {
             .unwrap_or(0);
         // A trench's points also roll back across the line, as far as
         // the mitre at a bend.
+        let backs = motion::rollbacks(self);
         let lines = self
             .net
             .lines
             .iter()
-            .flat_map(|l| {
-                let back = motion::line_rollback(self, l).abs();
+            .zip(&backs)
+            .flat_map(|(l, b)| {
                 l.v.iter()
-                    .map(move |v| speed(l.left, v.p).max(speed(l.right, v.p)) + back)
+                    .zip(b)
+                    .map(move |(v, back)| speed(l.left, v.p).max(speed(l.right, v.p)) + back.abs())
             })
             .max()
             .unwrap_or(0);
@@ -975,16 +977,19 @@ impl Rigid<'_> {
         // Where the trenches open a basin behind them: the hinge rolls
         // back from the plate that rides.
         let (mut open_km, mut all_km, mut open_sum) = (0_i64, 0_i64, 0_i64);
-        for l in &self.net.lines {
+        let backs = motion::rollbacks(self);
+        for (l, b) in self.net.lines.iter().zip(&backs) {
             if l.kind != LineKind::Trench {
                 continue;
             }
-            let back = motion::line_rollback(self, l);
-            let km = l.km();
-            all_km += km;
-            if back > 0 {
-                open_km += km;
-                open_sum += back * km;
+            for i in 1..l.v.len() {
+                let back = i64::midpoint(b[i - 1], b[i]);
+                let km = arc_km(l.v[i - 1].p, l.v[i].p);
+                all_km += km;
+                if back > 0 {
+                    open_km += km;
+                    open_sum += back * km;
+                }
             }
         }
         eprintln!(

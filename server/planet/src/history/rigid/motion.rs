@@ -5,7 +5,7 @@
 use super::*;
 
 /// A whole slab of old floor rolls its hinge back at this speed, µm a
-/// year (decided by us: the Earth's trenches retreat at 10 to 20 mm a
+/// year, in its middle (decided by us: the Earth's trenches retreat at 10 to 20 mm a
 /// year on the whole, Schellart et al. 2008); a younger or shorter slab
 /// less.
 pub(crate) const ROLLBACK_UM: i64 = 15_000;
@@ -16,28 +16,123 @@ pub(crate) const ROLLBACK_UM: i64 = 15_000;
 /// that time.
 pub(crate) const SLAB_DRAIN_UM: i64 = 50_000;
 
-/// How fast a trench's hinge rolls back, µm a year across the line
-/// toward the plate that sinks, beyond the riding plate's own motion.
+/// How fast each trench's hinge rolls back at each of its points, µm a
+/// year across the line toward the plate that sinks, beyond the riding
+/// plate's own motion.
 ///
 /// A slab is one continuous sheet: its hinge cannot make a corner without
-/// tearing or folding it, so the whole trench rolls back as one, at the
-/// mean of its slab's rollback along it, weighted by length. Measured
-/// (1 December 2026): moved point by point, each at its own speed, the
-/// trenches folded (11 times more turning than the line moved as one).
-pub(crate) fn line_rollback(w: &Rigid, l: &Line) -> i64 {
-    if l.kind != LineKind::Trench || l.v.len() < 2 {
-        return 0;
+/// tearing or folding it. A slab runs on along the trenches of its
+/// sinking plate from node to node as long as one trench of that plate
+/// goes on at each node; where none does, or several do, it ends. At its
+/// ends a slab is held by the tear that frees it from the plate beside
+/// (a STEP fault, Govers and Wortel 2005): there the trench goes with the
+/// riding plate. Between them, the slab sinks freely and the trench rolls
+/// back the most in its middle: fastest at the centre, nothing at the
+/// edges, the trench curving toward the sinking plate (Schellart et al.
+/// 2007, Nature 446; Stegman et al. 2006), taken as a sine of the length
+/// from the slab's end, sin(π s / L), whose peak is the slab's own
+/// rollback (the mean of [`rollback`] along it, weighted by length). A
+/// slab with no end (a ring) rolls back as one. Measured (1 December
+/// 2026): each point at its own speed, the trenches folded (11 times more
+/// turning than the line moved as one); one speed for the whole line made
+/// a corner where its ends followed their nodes.
+pub(crate) fn rollbacks(w: &Rigid) -> Vec<Vec<i64>> {
+    let lines = &w.net.lines;
+    let star = w.net.star();
+    let mut out: Vec<Vec<i64>> = lines.iter().map(|l| vec![0; l.v.len()]).collect();
+    let trench = |k: usize| lines[k].kind == LineKind::Trench && lines[k].v.len() >= 2;
+    // The slab goes on past `node` from line `k`: the one other trench of
+    // its sinking plate there, and at which end.
+    let on = |k: usize, node: u32| -> Option<(usize, bool)> {
+        let s = lines[k].sinking();
+        let mut it = star[node as usize]
+            .iter()
+            .filter(|&&(j, _)| j != k && trench(j) && lines[j].sinking() == s);
+        match (it.next(), it.next()) {
+            (Some(&o), None) => Some(o),
+            _ => None,
+        }
+    };
+    let mut seen = vec![false; lines.len()];
+    for k0 in 0..lines.len() {
+        if seen[k0] || !trench(k0) {
+            continue;
+        }
+        seen[k0] = true;
+        // The slab's lines in order, each with whether it runs a to b.
+        let mut chain = std::collections::VecDeque::from([(k0, true)]);
+        let mut ring = false;
+        for forward in [true, false] {
+            let (mut k, mut node) = (k0, if forward { lines[k0].b } else { lines[k0].a });
+            while let Some((j, first)) = on(k, node) {
+                if j == k0 {
+                    ring = true;
+                    break;
+                }
+                if seen[j] {
+                    break;
+                }
+                seen[j] = true;
+                // Going forward the line runs away from the node; going
+                // back, toward it.
+                let runs_ab = first == forward;
+                if forward {
+                    chain.push_back((j, runs_ab));
+                } else {
+                    chain.push_front((j, runs_ab));
+                }
+                node = if first { lines[j].b } else { lines[j].a };
+                k = j;
+            }
+            if ring {
+                break;
+            }
+        }
+        // Each point's distance along the slab, and the slab's own rollback.
+        let (mut sum, mut total) = (0_i128, 0_i64);
+        let mut at: Vec<Vec<i64>> = Vec::with_capacity(chain.len());
+        for &(k, ab) in &chain {
+            let l = &lines[k];
+            let m = l.v.len();
+            let mut s = vec![0_i64; m];
+            let order: Vec<usize> = if ab {
+                (0..m).collect()
+            } else {
+                (0..m).rev().collect()
+            };
+            let mut here = rollback(w, &l.v[order[0]]);
+            s[order[0]] = total;
+            for q in 1..m {
+                let (i0, i1) = (order[q - 1], order[q]);
+                let next = rollback(w, &l.v[i1]);
+                let d = arc_km(l.v[i0].p, l.v[i1].p).max(1);
+                sum += i128::from(i64::midpoint(here, next)) * i128::from(d);
+                total += d;
+                s[i1] = total;
+                here = next;
+            }
+            at.push(s);
+        }
+        let peak = (sum / i128::from(total.max(1))) as i64;
+        for (&(k, _), s) in chain.iter().zip(&at) {
+            for (i, &d) in s.iter().enumerate() {
+                out[k][i] = if ring {
+                    peak
+                } else {
+                    peak * sine_milli(d * 1000 / total.max(1)) / 1000
+                };
+            }
+        }
     }
-    let (mut sum, mut km) = (0_i128, 0_i64);
-    let mut here = rollback(w, &l.v[0]);
-    for i in 0..l.v.len() - 1 {
-        let next = rollback(w, &l.v[i + 1]);
-        let d = arc_km(l.v[i].p, l.v[i + 1].p).max(1);
-        sum += i128::from(i64::midpoint(here, next)) * i128::from(d);
-        km += d;
-        here = next;
-    }
-    (sum / i128::from(km.max(1))) as i64
+    out
+}
+
+/// `1000 × sin(π x / 1000)` for x in 0..=1000 (Bhaskara's
+/// 16x(1 − x) / (5 − 4x(1 − x)), within 0.2 %).
+fn sine_milli(x: i64) -> i64 {
+    let x = x.clamp(0, 1000);
+    let p = x * (1000 - x);
+    16_000 * p / (5_000_000 - 4 * p)
 }
 
 /// How fast a slab rolls its hinge back, µm a year, from what hangs from
@@ -167,12 +262,12 @@ fn arc(w: &mut Rigid, p: u8, x: V3, km3: i64) {
 
 /// The velocity a line asks of its point `i` at `x`, µm a year, and (for
 /// a trench) its speed across the line toward the plate that sinks; `back`
-/// is the line's rollback ([`line_rollback`]).
+/// is the trench's rollback at that point ([`rollbacks`]).
 ///
 /// A trench goes with the plate that rides, and its hinge rolls back
 /// across the line: each straight piece of the line (a segment between
-/// two points) moves across itself at `back`, and each point between two
-/// pieces where both pieces go (a mitre: (n₁ + n₂) / (1 + n₁·n₂)), so the
+/// two points) moves across itself at its rollback, and each point
+/// between two pieces where both pieces go (a mitre: (n₁ + n₂) / (1 + n₁·n₂)), so the
 /// line moves piece by piece, never point by point.
 pub(crate) fn rule(w: &Rigid, l: &Line, i: usize, x: V3, back: i64) -> (V3, i64) {
     let om = |p: u8| w.plates[p as usize].omega;
@@ -210,7 +305,7 @@ pub(crate) fn rule(w: &Rigid, l: &Line, i: usize, x: V3, back: i64) -> (V3, i64)
 /// A node's velocity: across each line that meets there, the line's; the
 /// best fit of all (`McKenzie` and Morgan 1969), held a little toward their
 /// mean where they say little.
-fn node_velocity(w: &Rigid, at: &[(usize, bool)], x: V3, backs: &[i64]) -> V3 {
+fn node_velocity(w: &Rigid, at: &[(usize, bool)], x: V3, backs: &[Vec<i64>]) -> V3 {
     let e1 = east_at(x);
     let e2 = north_at(x, e1);
     let (mut a11, mut a12, mut a22, mut b1, mut b2) = (0_i128, 0_i128, 0_i128, 0_i128, 0_i128);
@@ -218,7 +313,7 @@ fn node_velocity(w: &Rigid, at: &[(usize, bool)], x: V3, backs: &[i64]) -> V3 {
     for &(k, first) in at {
         let l = &w.net.lines[k];
         let i = if first { 0 } else { l.v.len() - 1 };
-        let (v, _) = rule(w, l, i, x, backs[k]);
+        let (v, _) = rule(w, l, i, x, backs[k][i]);
         mean = add(mean, v);
         let n = l.normal_at(i);
         let (c1, c2) = (i128::from(dot(n, e1)), i128::from(dot(n, e2)));
@@ -364,8 +459,8 @@ pub(crate) fn advance(w: &mut Rigid) {
     let mut ck = std::time::Instant::now();
     let b0 = super::probe::sharp(&w.net);
     let q0 = super::probe::rough(&w.net);
-    // Each trench's rollback, the line as one.
-    let backs: Vec<i64> = w.net.lines.iter().map(|l| line_rollback(w, l)).collect();
+    // Each trench's rollback, slab by slab.
+    let backs = rollbacks(w);
     // Nodes.
     let star = w.net.star();
     let node_v: Vec<V3> = (0..w.net.nodes.len())
@@ -419,7 +514,7 @@ pub(crate) fn advance(w: &mut Rigid) {
             from_a[i] = from_a[i - 1] + arc_km(old[i - 1], old[i]);
         }
         for (i, &x) in old.iter().enumerate() {
-            let (v, u) = rule(w, l, i, x, backs[k]);
+            let (v, u) = rule(w, l, i, x, backs[k][i]);
             us.push(u);
             new.push(if i == 0 {
                 moved(x, node_v[l.a as usize], step_my)
