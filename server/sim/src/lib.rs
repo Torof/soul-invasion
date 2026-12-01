@@ -3379,6 +3379,22 @@ impl World {
                 });
             }
         }
+        // A mother walks at the pace of her small child, who keeps to her
+        // (D47, amended 1 December 2026): a gesture of the body, as an
+        // infant carried slows its carrier.
+        let mut led: BTreeMap<BodyId, u32> = BTreeMap::new();
+        for body in &self.bodies {
+            let age = self.age_milli(body);
+            if let Some(mother) = body.mother
+                && ages.keeps_to_carer(age)
+                && body.condition.vitality.points() > 0
+            {
+                let pace = ages.age_pace_percent(age);
+                led.entry(mother)
+                    .and_modify(|p| *p = (*p).min(pace))
+                    .or_insert(pace);
+            }
+        }
         for index in 0..self.bodies.len() {
             let age = self.age_milli(&self.bodies[index]);
             let body = &mut self.bodies[index];
@@ -3406,6 +3422,9 @@ impl World {
                 100
             };
             c.age_pace_percent = ages.age_pace_percent(age) * carrying / 100;
+            if let Some(&pace) = led.get(&body.id) {
+                c.age_pace_percent = c.age_pace_percent.min(pace);
+            }
         }
     }
 

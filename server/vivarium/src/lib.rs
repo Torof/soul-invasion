@@ -4135,6 +4135,7 @@ fn thought(intention: &Intention, why: Why) -> String {
         Why::Gather => "by day, short of a store",
         Why::Hands => "by day, something for its hands here",
         Why::Search => "a close one absent from the fire",
+        Why::Carer => "keeps to the one who carried it",
     };
     let act = match intention {
         Intention::MoveTo { target, .. } => format!("walks to ({}, {})", target.x, target.y),

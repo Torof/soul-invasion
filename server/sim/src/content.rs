@@ -3577,6 +3577,12 @@ pub struct Ages {
     /// How far an orphaned infant is taken by the nearest woman, in tiles;
     /// with none that near, it is left where its carrier died.
     pub adopt_within_tiles: u32,
+    /// A weaned child younger than this, in age-years, keeps to the one
+    /// who carried it (D47, amended 1 December 2026): it walks behind
+    /// her, stands and lies down by her, and drinks at the water with her;
+    /// it never goes off alone. Absent or 0: weaned, it goes its own way.
+    #[serde(default)]
+    pub keeps_to_carer_years: u32,
 }
 
 impl Default for Ages {
@@ -3594,6 +3600,7 @@ impl Default for Ages {
             carrying_pace_percent: 100,
             infant_mass_g: (0, 0),
             adopt_within_tiles: 0,
+            keeps_to_carer_years: 0,
         }
     }
 }
@@ -4000,6 +4007,13 @@ impl Ages {
     #[must_use]
     pub fn is_infant(&self, age_milli: u64) -> bool {
         age_milli < u64::from(self.weaned_years) * 1000
+    }
+
+    /// Whether a body that old is weaned and still too young to fend for
+    /// itself: it keeps to the one who carried it (`keeps_to_carer_years`).
+    #[must_use]
+    pub fn keeps_to_carer(&self, age_milli: u64) -> bool {
+        !self.is_infant(age_milli) && age_milli < u64::from(self.keeps_to_carer_years) * 1000
     }
 
     /// Its pace from its age, in percent.
@@ -4809,6 +4823,7 @@ impl Content {
             ("ages.woman_from_years", ages.woman_from_years),
             ("ages.weaned_years", ages.weaned_years),
             ("ages.slow_under_years", ages.slow_under_years),
+            ("ages.keeps_to_carer_years", ages.keeps_to_carer_years),
         ] {
             at_most("needs.ron", field, value, THOUSAND)?;
         }

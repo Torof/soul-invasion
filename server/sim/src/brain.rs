@@ -106,6 +106,9 @@ mod problems;
 mod search;
 #[cfg(test)]
 mod search_tests;
+mod toddler;
+#[cfg(test)]
+mod toddler_tests;
 #[cfg(test)]
 mod wake_tests;
 pub use handwork::{
@@ -241,6 +244,9 @@ pub enum Why {
     /// It looks for a close one absent from the fire, or carries home
     /// the infant it found (D56, amended 27 November 2026).
     Search,
+    /// A small child keeps to the one who carried it (D47, amended 1
+    /// December 2026).
+    Carer,
 }
 
 /// A thought: what a body was asked, and why.
@@ -290,6 +296,9 @@ enum Doing {
     /// one of its own it sees walking away (D60, amended 28 November
     /// 2026).
     Behind(BodyId),
+    /// A small child walking to its carer, or to where it saw her last
+    /// (D47, amended 1 December 2026).
+    ToCarer(BodyId),
 }
 
 /// What a mind watches without a thought (D56, the audit of wakes, step
@@ -311,6 +320,10 @@ enum Glance {
     /// A few steps behind one of its own it walks behind (the same): it
     /// thinks when it sees it farther, stopped, or no more.
     Lead(BodyId),
+    /// A small child by its carer (D47, amended 1 December 2026): it
+    /// thinks when it sees her set off, stop, go farther, lie down for
+    /// the night, or no more ([`toddler::carer_calls`]).
+    Carer(BodyId),
 }
 
 /// A tree or plant a body is going to gather from, or gathers from.
@@ -2613,6 +2626,8 @@ pub struct Mind {
     goal: Option<HeldGoal>,
     /// The home trial drawn at nightfall, held for the dawn's fire.
     calling: Option<Calling>,
+    /// Its carer, weaned and small (D47, amended 1 December 2026).
+    kept: toddler::Kept,
     /// A move it heard with its spouse away, kept until a fire where its
     /// spouse is present (D56, amended 24 November 2026).
     kept_call: Option<KeptCall>,
@@ -2904,6 +2919,7 @@ impl Mind {
             plan: None,
             goal: None,
             calling: None,
+            kept: toddler::Kept::default(),
             kept_call: None,
             walk_kilotile: 0,
             day_tiles: 0,
@@ -5883,6 +5899,7 @@ impl Brains {
         self.review_day(world, rules, day, (&follows, &gathered));
         self.end_groups(now, u64::from(world.calendar().ticks_per_second()));
         self.children_follow(world, &ids);
+        self.note_carers(world, rules);
     }
 
     /// At dawn, before the night is noted, each grown body feels the
@@ -6187,10 +6204,14 @@ impl Brains {
         if (here.x - camp.x).abs() > reach || (here.y - camp.y).abs() > reach {
             return;
         }
-        self.at_fire
+        let circle = self
+            .at_fire
             .entry(place_of(camp, place_side(rules)))
-            .or_default()
-            .insert(id);
+            .or_default();
+        circle.insert(id);
+        // The infants it carries lie there with it (D58, amended 1
+        // December 2026): one weaned at the dawn is of that hearth.
+        circle.extend(self.carried.get(&id).into_iter().flatten().copied());
     }
 
     /// The night's fires, at dawn (D55): at each camp where two or more
@@ -6210,6 +6231,7 @@ impl Brains {
     /// heard ([`Brains::imitate`]). Nothing here reads the world but the
     /// calendar: last, every mind's places heard age ([`Brains::age_heard`]).
     fn vigil(&mut self, world: &World, rules: &Content) {
+        self.note_carers(world, rules);
         let fire = &rules.needs.fire;
         let side = place_side(rules);
         let at_fire = std::mem::take(&mut self.at_fire);
@@ -9150,6 +9172,9 @@ fn decide(
         }
     }
     let camp = mind.ways.home;
+    // A small child by its carer bears its thirst by her: it drinks at
+    // the water with her ([`toddler::turn`], D47 amended 1 December 2026).
+    let thirsty = thirsty && !toddler::with_carer(world, rules, body, mind);
     // Thirst the new way (D60, second step), behind the content's
     // `objective.thirst`: on `Turn::Go` it bears its thirst and goes on.
     let new_thirst = rules.needs.objective.as_ref().filter(|o| o.thirst);
@@ -9284,8 +9309,10 @@ fn decide(
         mind.slot.say(Means::EatCarried);
         return decision(Intention::Eat { body: id, item }, Why::Hunger);
     }
-    // A child fed by its hearth does not gather alone (D58).
-    let fed = pooling::fed_by_hearth(world, rules, reserves, body);
+    // A child fed by its hearth does not gather alone (D58), nor does a
+    // small child, which keeps to its carer (D47, amended 1 December 2026).
+    let fed = pooling::fed_by_hearth(world, rules, reserves, body)
+        || toddler::carer(world, rules, body, mind).is_some();
     // Back at its camp (home from the day, or at night), its hunger met
     // first, it puts down at its hearth's reserve what it carries beyond
     // what it keeps (D58).
@@ -9300,6 +9327,10 @@ fn decide(
     {
         mind.slot.say(Means::PutDown);
         return Some(decision);
+    }
+    // A small child keeps to its carer (D47, amended 1 December 2026).
+    if let Turn::Decide(decision) = toddler::turn(world, rules, (id, body, here), mind, night) {
+        return decision;
     }
     // Hungry by night, it sleeps on it unless its reserve is weak: the
     // night's gathering gave crumbs and cost the sleep.
@@ -10787,6 +10818,7 @@ fn glance(
         }
         Glance::Own => objective::own_sets_off(world, rules, body),
         Glance::Lead(own) => objective::lead_calls(world, rules, body, own),
+        Glance::Carer(carer) => toddler::carer_calls(world, rules, body, carer),
     };
     if wake {
         mind.glance = None;

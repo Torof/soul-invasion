@@ -188,6 +188,10 @@ pub(super) struct Reserves {
     /// The young of each hearth at dawn: each, and whether it is fed by
     /// the hearth (under `fed_until_years`).
     young: BTreeMap<Pos, Vec<(BodyId, bool)>>,
+    /// Each carer's small children, who keep to her (D47, amended 1
+    /// December 2026), read at nightfall and at dawn: she sees them
+    /// hungry by her wherever she slept.
+    pub(super) kept: BTreeMap<BodyId, Vec<BodyId>>,
     /// Whether a dawn has been seen: before it, no circle says who is of a
     /// hearth.
     dawned: bool,
@@ -499,9 +503,11 @@ fn young_ahead(
 
 /// A young one of its hearth `id` sees hungry near it, awake (D58, the
 /// audit of wakes, step 5: the project lead, "the young are seen, not
-/// their stomach"): one its circle saw at dawn, fed by the hearth, not an
-/// infant (nursed), within six tiles, with room to eat (one full refuses
-/// food), one it `gives` to; the nearest.
+/// their stomach"): one its circle saw at dawn, fed by the hearth, or a
+/// small child of its own that keeps to it wherever they slept (D47,
+/// amended 1 December 2026); not an infant (nursed), within six tiles,
+/// with room to eat (one full refuses food), one it `gives` to; the
+/// nearest.
 fn hungry_young_seen(
     world: &World,
     rules: &Content,
@@ -509,12 +515,17 @@ fn hungry_young_seen(
     (id, here, camp): (BodyId, Pos, Pos),
     gives: impl Fn(&Body) -> bool,
 ) -> Option<(BodyId, Pos)> {
-    reserves
+    let hearth = reserves
         .young
-        .get(&camp)?
-        .iter()
+        .get(&camp)
+        .into_iter()
+        .flatten()
         .filter(|&&(y, fed)| fed && y != id)
-        .filter_map(|&(y, _)| world.body(y))
+        .map(|&(y, _)| y);
+    let kept = reserves.kept.get(&id).into_iter().flatten().copied();
+    hearth
+        .chain(kept)
+        .filter_map(|y| world.body(y))
         .filter(|y| {
             let c = y.condition();
             c.vitality.points() > 0

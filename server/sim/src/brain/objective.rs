@@ -91,6 +91,9 @@ pub enum Spot {
     Farther,
     /// Where it stands, out by its choice.
     Here,
+    /// By the one who carried it, for a small child (D47, amended 1
+    /// December 2026).
+    Carer,
     /// Nowhere named: a decision no branch named.
     Unnamed,
 }
@@ -210,6 +213,9 @@ pub enum Means {
     Sleep,
     /// It walks home, by the way it came.
     GoHome,
+    /// A small child keeps to the one who carried it: it walks behind
+    /// her, walks to her, or stands by her (D47, amended 1 December 2026).
+    ByCarer,
     /// Exhausted, it fell asleep where it stood.
     FellAsleep,
     /// A decision no branch named: a hole in the trace, to be mended.
@@ -252,6 +258,7 @@ impl Means {
             M::StayOut => (W::BeAt(Spot::Here), R::NoneFound, S::Written),
             M::Sleep => (W::BeAt(Spot::Bed), R::NoneFound, S::Written),
             M::GoHome => (W::BeAt(Spot::Camp), R::NoneFound, S::Written),
+            M::ByCarer => (W::BeAt(Spot::Carer), R::NoneFound, S::Reflex),
             M::Unlabelled | M::Idle => (W::BeAt(Spot::Unnamed), R::NoneFound, S::Written),
             M::FellAsleep => (W::Cease, R::Fatigue, S::Reflex),
         }

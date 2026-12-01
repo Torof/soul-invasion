@@ -124,7 +124,13 @@
     // at birth, 12 kg weaned, on whoever carries it, and slows it to 75 %
     // of its pace (D56, the lead, 23 November 2026: a gesture of the body,
     // never "the mothers stay"); an orphan is taken by the nearest woman
-    // within 64 tiles.
+    // within 64 tiles. Weaned and under four (keeps_to_carer_years, D47
+    // amended 1 December 2026; a placeholder, D30), a child keeps to the
+    // one who carried it: it walks behind her, stands and lies down by
+    // her, and drinks at the water with her; it never goes off alone.
+    // Forager children under about four go out with their mother (the
+    // !Kung: Draper 1976, Lee 1979); older ones stay at the camp. Its
+    // carer dead, it keeps to nobody: an orphan's fate.
     ages: (
         need_by_age: [(0, 30), (2, 40), (14, 90), (18, 100), (55, 100), (56, 85)],
         woman_percent: 85,
@@ -138,6 +144,7 @@
         carrying_pace_percent: 75,
         infant_mass_g: (3500, 12000),
         adopt_within_tiles: 64,
+        keeps_to_carer_years: 4,
     ),
     // Births, background deaths and kinship (lot 3 C, decided by the
     // project lead on 21 November 2026; D49). Placeholders (D30). Played
