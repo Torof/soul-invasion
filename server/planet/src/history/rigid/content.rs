@@ -147,14 +147,15 @@ impl Carried {
             }
             // A wide tri: walk the cells around it.
             let mut seen = vec![c as u32];
+            let mut met = std::collections::HashSet::from([c as u32]);
             let mut i = 0;
             while i < seen.len() {
                 let here = seen[i] as usize;
                 i += 1;
                 self.near[here].push(k as u32);
                 for &(n, _) in &sphere.links[here] {
-                    if !seen.contains(&n) && km_between(sphere.centre[n as usize], g) <= reach + 70
-                    {
+                    if !met.contains(&n) && km_between(sphere.centre[n as usize], g) <= reach + 70 {
+                        met.insert(n);
                         seen.push(n);
                     }
                 }
@@ -181,13 +182,14 @@ impl Carried {
             let reach = t.p.iter().map(|&p| arc_km(g, p)).max().unwrap_or(0);
             let c0 = sphere.cell_of(g);
             let mut cells: Vec<u32> = vec![c0 as u32];
+            let mut met = std::collections::HashSet::from([c0 as u32]);
             let mut i = 0;
             while i < cells.len() {
                 let here = cells[i] as usize;
                 i += 1;
                 for &(n, _) in &sphere.links[here] {
-                    if !cells.contains(&n) && km_between(sphere.centre[n as usize], g) <= reach + 70
-                    {
+                    if !met.contains(&n) && km_between(sphere.centre[n as usize], g) <= reach + 70 {
+                        met.insert(n);
                         cells.push(n);
                     }
                 }

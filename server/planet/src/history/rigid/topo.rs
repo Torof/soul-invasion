@@ -484,20 +484,22 @@ pub(crate) fn mend(w: &mut Rigid) {
             let mut ridge: Vec<V3> = (0..k).map(|i| mid(ea[i], eb[i])).collect();
             ridge[0] = a_pts[0];
             ridge[k - 1] = b_pts[0];
-            ridge.dedup();
-            if ridge.len() >= 2 {
-                // A's part: its edge, then the spreading line back.
-                let mut poly_a: Vec<(V3, bool)> = a_pts.iter().map(|&p| (p, true)).collect();
-                poly_a.extend(ridge[1..ridge.len() - 1].iter().rev().map(|&p| (p, false)));
-                let mut poly_b: Vec<(V3, bool)> = b_pts.iter().map(|&p| (p, true)).collect();
-                poly_b.extend(ridge[1..ridge.len() - 1].iter().map(|&p| (p, false)));
+            let mut pts = ridge.clone();
+            pts.dedup();
+            if pts.len() >= 2 {
+                // Each part between its plate's edge and the spreading
+                // line, point by point, as a ribbon: small triangles near
+                // where they lie, A's edge with the gap on its left, B's
+                // (run back) with it on its right.
                 fills.push(Fill {
                     plate: pa,
-                    poly: poly_a,
+                    poly: Vec::new(),
+                    ribbon: Some((ea, ridge.clone(), false)),
                 });
                 fills.push(Fill {
                     plate: pb,
-                    poly: poly_b,
+                    poly: Vec::new(),
+                    ribbon: Some((eb, ridge, true)),
                 });
                 for &h in &runs[0].1 {
                     over[h] = pa;
@@ -506,7 +508,7 @@ pub(crate) fn mend(w: &mut Rigid) {
                     over[h] = pb;
                 }
                 new_lines.push(NewLine {
-                    pts: ridge,
+                    pts,
                     left: pb,
                     right: pa,
                     a: j1,
@@ -523,6 +525,7 @@ pub(crate) fn mend(w: &mut Rigid) {
             fills.push(Fill {
                 plate: p,
                 poly: pts.iter().map(|&x| (x, false)).collect(),
+                ribbon: None,
             });
         }
     }
@@ -586,6 +589,9 @@ pub(crate) fn mend(w: &mut Rigid) {
 struct Fill {
     plate: u8,
     poly: Vec<(V3, bool)>,
+    /// Or a plate's edge and the spreading line, paired point by point,
+    /// and whether the plate lies on the edge's left.
+    ribbon: Option<(Vec<V3>, Vec<V3>, bool)>,
 }
 
 /// A line born across a gap.
@@ -601,6 +607,10 @@ struct NewLine {
 /// polygon by its ears, dated like a ribbon's: born at this tick, its
 /// corners on the plate's edge older by the tick.
 fn accrete(w: &mut Rigid, fill: &Fill) {
+    if let Some((edge, line, on_left)) = &fill.ribbon {
+        super::motion::ribbon(w, fill.plate, *on_left, edge, line, 0);
+        return;
+    }
     let pts: Vec<V3> = fill.poly.iter().map(|x| x.0).collect();
     let home = w.plates[fill.plate as usize].home;
     let back = w.carried.frames[home as usize].back;

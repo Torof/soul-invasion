@@ -327,13 +327,8 @@ impl Rigid<'_> {
         forces::warm(self);
         let mut left = 5 * TICKS_MY;
         while left > 0 {
-            // A tick: the fastest plate moves about a cell.
-            let fastest = (0..MAXP)
-                .filter(|&p| self.plates[p].alive)
-                .map(|p| norm(self.plates[p].omega))
-                .max()
-                .unwrap_or(0)
-                .max(1);
+            // A tick: the fastest ground moves about a cell.
+            let fastest = self.fastest_um().max(1);
             let d = (TICK_KM * 1000 * TICKS_MY / fastest)
                 .clamp(1, TICKS_MY)
                 .min(left);
@@ -371,6 +366,18 @@ impl Rigid<'_> {
                     self.net.lines.len(),
                     self.plates.iter().filter(|p| p.alive).count(),
                     self.carried.cols.iter().filter(|c| c.alive).count()
+                );
+                let wide = (60 * ONE / RADIUS_KM).pow(2);
+                eprintln!(
+                    "   tris {} wide {} widest km {}",
+                    self.carried.tris.len(),
+                    self.carried.cap.iter().filter(|c| c.1 > wide).count(),
+                    self.carried
+                        .cap
+                        .iter()
+                        .map(|c| c.1.isqrt() * RADIUS_KM / ONE)
+                        .max()
+                        .unwrap_or(0)
                 );
                 let mut kinds = [[0_usize; 3]; 4];
                 for l in &self.net.lines {
@@ -492,13 +499,16 @@ impl Rigid<'_> {
             self.probe_holes(&all, "holes");
         }
         if std::env::var_os("RIGID_HEAT").is_some() {
-            let (mut sum, mut area, mut top) = (0_i64, 0_i64, 0_i64);
-            for p in self.plates.iter().filter(|p| p.alive) {
-                let v = norm(p.omega) / 1000;
-                sum += v * p.km2;
-                area += p.km2;
-                top = top.max(v);
+            // The ground's own speed, mm a year: the mean over the
+            // planet's area, the fastest anywhere.
+            let (mut sum, mut area) = (0_i64, 0_i64);
+            for c in (0..CELLS).filter(|&c| self.plate[c] != NONE) {
+                let o = self.plates[self.plate[c] as usize].omega;
+                let a = i64::from(self.sphere.area_km2[c]);
+                sum += norm(velocity(o, self.sphere.centre[c])) / 1000 * a;
+                area += a;
             }
+            let top = self.fastest_um() / 1000;
             let h = self.heat_flow.map(|kw| kw / 1_000_000_000);
             eprintln!(
                 "heat my {} excess {} visc {} strength {} crust {} speed mean {} top {} lines {} empty {} tw {h:?}",
@@ -621,6 +631,36 @@ impl Rigid<'_> {
                 self.net.lines.len()
             );
         }
+    }
+
+    /// The fastest ground, µm a year: a plate's point moves as fast as it
+    /// lies far from the plate's pole (|ω × x|), so a small plate that
+    /// turns quickly about its own middle moves slowly. Read on every cell
+    /// and on every line's points, the plates' edges (a plate thinner than
+    /// a cell has only those).
+    pub(crate) fn fastest_um(&self) -> i64 {
+        let speed = |p: u8, x: V3| {
+            if p == NONE || !self.plates[p as usize].alive {
+                0
+            } else {
+                norm(velocity(self.plates[p as usize].omega, x))
+            }
+        };
+        let cells = (0..CELLS)
+            .map(|c| speed(self.plate[c], self.sphere.centre[c]))
+            .max()
+            .unwrap_or(0);
+        let lines = self
+            .net
+            .lines
+            .iter()
+            .flat_map(|l| {
+                l.v.iter()
+                    .map(move |v| speed(l.left, v.p).max(speed(l.right, v.p)))
+            })
+            .max()
+            .unwrap_or(0);
+        cells.max(lines)
     }
 
     /// The mantle's heat above today's, K.
