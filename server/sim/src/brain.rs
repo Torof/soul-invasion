@@ -5360,6 +5360,14 @@ pub struct Brains {
     /// dusk (`place_tiles`, D55 amended 24 November 2026): the fire's
     /// circle, neighbours a few metres apart sharing one.
     at_fire: BTreeMap<PlaceKey, BTreeSet<BodyId>>,
+    /// From nightfall to dawn, who was already asleep when the night fell
+    /// (D55, amended 2 December 2026): the circle gathers then, and a
+    /// sleeper does not hear it; `None` by day.
+    evening: Option<BTreeSet<BodyId>>,
+    /// Who fell asleep this turn, by any way (a decision, the law of
+    /// sleep, lying by its carer): at night at its camp, it is at the
+    /// fire.
+    fell_asleep: Vec<BodyId>,
     /// The groups of the day (D56), by their caller.
     groups: BTreeMap<BodyId, Group>,
     /// The day's groups as they came home, told at the next fire (D56,
@@ -5783,6 +5791,8 @@ impl Brains {
             memory: Store::new(),
             hearths: BTreeMap::new(),
             at_fire: BTreeMap::new(),
+            evening: None,
+            fell_asleep: Vec::new(),
             groups: BTreeMap::new(),
             accounts: Vec::new(),
             measure_stops: false,
@@ -6022,6 +6032,7 @@ impl Brains {
         let mut due: Vec<BodyId> = Vec::new();
         let memory = &mut self.memory;
         let groups = &self.groups;
+        let fell_asleep = &mut self.fell_asleep;
         // Bodies and minds both by id: one walk through each.
         let (bodies, mut at) = (world.bodies(), 0);
         self.minds.retain(|&id, mind| {
@@ -6038,6 +6049,9 @@ impl Brains {
             }
             let past = pasts_of(body, rules, mind.past.2);
             if past != mind.past {
+                if past.3 && !mind.past.3 {
+                    fell_asleep.push(id);
+                }
                 // A gauge past a threshold: in its own tick too, as the
                 // dawn (a tribe born at once grows hungry at once).
                 mind.past = past;
@@ -6115,10 +6129,20 @@ impl Brains {
         let mut due = self.sweep_minds(world, rules, now);
         if std::mem::take(&mut self.dusk) {
             self.close_day(world, rules);
+            self.evening = Some(
+                world
+                    .bodies()
+                    .iter()
+                    .filter(|b| b.condition().asleep)
+                    .map(Body::id)
+                    .collect(),
+            );
         }
         if std::mem::take(&mut self.dawn) {
+            self.evening = None;
             self.vigil(world, rules);
         }
+        self.sleepers_at_fire(world, rules);
         // The due think, by their ids from the first one the last turn
         // left waiting, while the turn's share of work lasts.
         let cap = tick_share(world, now, self.work_per_second);
@@ -6805,15 +6829,34 @@ impl Brains {
         }
     }
 
-    /// `id` lies down at its camp for the night (D55): it joins the
-    /// fire's circle of its camp if it lies within `imitate_tiles` of its
-    /// home at dusk. The circle gathers by the home's place
-    /// (`place_tiles`, D55 amended 24 November 2026), not by its tile:
-    /// neighbours living a few metres apart share one fire. The circle is
-    /// read at dawn ([`Brains::vigil`]); whoever sleeps out, collapses on
-    /// the way or never reaches the camp before dawn misses the night.
+    /// Who fell asleep this turn, at night, by whatever way (D55, amended
+    /// 2 December 2026): at its camp, it is at the fire
+    /// ([`Brains::join_fire`]). Being at the fire is being at one's camp
+    /// at night, however one comes to sleep: by the mind's decision (also
+    /// [`Brains::think`]), by the law of sleep alone (D34, amended 1
+    /// December 2026), or lying by its carer (O16).
+    fn sleepers_at_fire(&mut self, world: &World, rules: &Content) {
+        let fell = std::mem::take(&mut self.fell_asleep);
+        if self.evening.is_none() || !rules.needs.fire.on() {
+            return;
+        }
+        for id in fell {
+            self.join_fire(world, rules, id);
+        }
+    }
+
+    /// `id` lies down or falls asleep at its camp for the night (D55): it
+    /// joins the fire's circle of its camp if it lies within
+    /// `imitate_tiles` of its home at dusk. The circle gathers by the
+    /// home's place (`place_tiles`, D55 amended 24 November 2026), not by
+    /// its tile: neighbours living a few metres apart share one fire. The
+    /// circle is read at dawn ([`Brains::vigil`]); whoever sleeps out,
+    /// collapses on the way or never reaches the camp before dawn misses
+    /// the night. The tales are told in the evening, before sleep (amended
+    /// 2 December 2026): one already asleep when the night fell does not
+    /// hear them, nor tells, that night.
     fn join_fire(&mut self, world: &World, rules: &Content, id: BodyId) {
-        if !rules.needs.fire.on() {
+        if !rules.needs.fire.on() || self.evening.as_ref().is_some_and(|e| e.contains(&id)) {
             return;
         }
         let (Some(body), Some(mind)) = (world.body(id), self.minds.get(&id)) else {
@@ -20553,6 +20596,44 @@ mod tests {
                 .all(|n| matches!(n, News::Company { at_fire: true, .. })),
             "each told in its circle (a measure, 2 December 2026)"
         );
+    }
+
+    /// Being at the fire is being at one's camp at night, however one
+    /// comes to sleep (D55, amended 2 December 2026): one that falls
+    /// asleep at its camp by the law of sleep alone, no decision taken,
+    /// sits in the circle; one already asleep when the night fell does
+    /// not hear the evening's tales, even if it wakes and sleeps again.
+    #[test]
+    fn who_falls_asleep_at_camp_at_night_is_at_the_fire_but_not_who_slept_at_nightfall() {
+        let rules = fire_rules();
+        let (mut world, mut brains) = camp_of(3, &rules);
+        let ids: Vec<BodyId> = brains.minds.keys().copied().collect();
+        for id in &ids {
+            let mind = brains.minds.get_mut(id).unwrap();
+            mind.ways.home = Pos::new(5, 5);
+            mind.home_at_dusk = Pos::new(5, 5);
+        }
+        let (napper, sleeper, awake) = (ids[0], ids[1], ids[2]);
+        let lie = |world: &mut World, id: BodyId, asleep: bool| {
+            let at = world.index_of(id).unwrap();
+            world.bodies[at].condition.asleep = asleep;
+        };
+        // Awake, but one asleep before the night fell.
+        for &id in &ids {
+            lie(&mut world, id, id == napper);
+        }
+        brains.think(&world, &rules, &[]);
+        brains.think(&world, &rules, &[Event::NightFell { day: 2 }]);
+        // In the night: one falls asleep, no thought; the napper wakes
+        // and sleeps again.
+        lie(&mut world, sleeper, true);
+        lie(&mut world, napper, false);
+        brains.think(&world, &rules, &[]);
+        lie(&mut world, napper, true);
+        brains.think(&world, &rules, &[]);
+        let circle: Vec<BodyId> = brains.at_fire.values().flatten().copied().collect();
+        assert_eq!(circle, vec![sleeper], "{circle:?}");
+        assert!(!circle.contains(&awake), "awake, it has not lain down yet");
     }
 
     /// The sociability is innate (D53, amended 24 November 2026): drawn

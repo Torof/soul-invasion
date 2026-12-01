@@ -187,3 +187,48 @@ fn in_the_dark_it_lies_down_by_its_carer_it_sees() {
         Some(Intention::Sleep { body: child })
     );
 }
+
+/// Being at the fire is being at one's camp at night, however one comes
+/// to sleep (D55, amended 2 December 2026): a child of nine that lies
+/// down by its mother at their camp sits in the camp's circle with her.
+/// Before, only a mind's decision "to sleep for the night" joined it, and
+/// a child lying by its carer never did.
+#[test]
+fn a_child_lying_by_its_mother_at_camp_is_at_the_fire() {
+    let (mut world, rules, mut brains, mother, child) = mother_and_child(9);
+    put(&mut world, &rules, mother, Pos::new(6, 5));
+    put(&mut world, &rules, child, Pos::new(5, 5));
+    let per_day = world.calendar().ticks_per_day();
+    let (mut events, mut news, mut night) = (Vec::new(), Vec::new(), false);
+    for _ in 0..2 * per_day {
+        events.clear();
+        world.step(&rules, &mut events);
+        // Fed and watered: the fire is what is tested.
+        for body in &mut world.bodies {
+            body.condition.thirst = crate::Gauge::at(0);
+            body.condition.hunger = crate::Gauge::at(0);
+            body.condition.cold = crate::Gauge::at(0);
+            body.condition.deficit_j = 0;
+        }
+        night |= events
+            .iter()
+            .any(|e| matches!(e, crate::Event::NightFell { .. }));
+        let dawn = night
+            && events
+                .iter()
+                .any(|e| matches!(e, crate::Event::DayStarted { .. }));
+        for (_, decision) in brains.think(&world, &rules, &events) {
+            world.queue(decision.intention);
+        }
+        news.extend(brains.news());
+        if dawn {
+            break;
+        }
+    }
+    let at_fire = |id: BodyId| {
+        news.iter()
+            .any(|n| matches!(n, News::Company { body, at_fire: true, .. } if *body == id))
+    };
+    assert!(at_fire(mother), "the mother at her fire");
+    assert!(at_fire(child), "the child by her, at the fire");
+}
