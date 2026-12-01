@@ -799,9 +799,6 @@
     // usual_keep_permille:  950 — its usual days of a season fade only on
     //                    days of that season, as the notes do (half after
     //                    two weeks of that season);
-    // spouse_day_percent:    80 — a spouse's day of surprise, told at the
-    //                    fire, counts four fifths of one's own (the
-    //                    synthesis: "presque comme les siens");
     // see_percent_by_will: a listener who believes a surprise told at the
     //                    fire goes and sees it the next day by this chance
     //                    (a fifth for the timid, four fifths for the bold);
@@ -823,7 +820,6 @@
         push_permille: 100,
         recent_keep_permille: 700,
         usual_keep_permille: 950,
-        spouse_day_percent: 80,
         see_percent_by_will: [(0, 20), (100, 80)],
         water_trips: true,
     ),

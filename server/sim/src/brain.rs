@@ -1294,7 +1294,7 @@ struct Lived {
     /// The greatest surprise lived there in this season (amended 24
     /// November 2026), in per mille of a day of need: a day it gathered
     /// there clearly more than the camp-mates who stayed near home the
-    /// same day; a spouse's day by `moving.spouse_day_percent`. Before 30
+    /// same day. Before 30
     /// November 2026 the days of surprise were counted too, unfaded, and
     /// opened the place as a home; now its days lived do ([`lived_best`]).
     surprise_max: u64,
@@ -1755,7 +1755,8 @@ pub enum News {
     /// November 2026): it gathered there `gain` (per mille of a day of
     /// need) more than the camp-mates who stayed near home gathered that
     /// day, as heard at the fire; told there. `spouse`: its spouse at the
-    /// fire, whose notes take the day by `moving.spouse_day_percent`.
+    /// fire, who hears it as any listener (no telepathy, amended 1 December
+    /// 2026: before, its notes took the day as lived).
     Surprised {
         /// Who.
         body: BodyId,
@@ -6310,9 +6311,7 @@ impl Brains {
     /// away from its home, and gave there more than the present who stayed
     /// near home gathered that same day (their mean, each in its own need),
     /// by `moving.surprise_permille` or more, lived a surprise: the day is
-    /// marked in its notes of that grove and season. Its spouse at the
-    /// fire takes the day into its own notes by `moving.spouse_day_percent`
-    /// (a couple's days are nearly one's own). It tells it: each other
+    /// marked in its notes of that grove and season. It tells it: each other
     /// grown present who holds no notes of its own there, and believes it
     /// (the surprise × its credit in the teller above the threshold), goes
     /// to see it today by the chance of its will
@@ -6356,7 +6355,7 @@ impl Brains {
         let stayed = stayers.iter().sum::<u64>().checked_div(n);
         let mut tales: Vec<(u64, BodyId, PlaceKey)> = Vec::new();
         for &(id, y) in &lived {
-            let Some((grove, food, spot, saved)) = y.grove.filter(|_| !y.near) else {
+            let Some((grove, food, spot, _)) = y.grove.filter(|_| !y.near) else {
                 continue;
             };
             // The stayers of the same day; with none, its own usual days.
@@ -6378,14 +6377,6 @@ impl Brains {
                 .body(id)
                 .and_then(Body::spouse)
                 .filter(|s| present.contains(s) && grown(*s));
-            if let Some(mind) = spouse.and_then(|s| self.minds.get_mut(&s)) {
-                let pct = u64::from(moving.spouse_day_percent);
-                let l = mind.lived_slot(grove, true, (season, side));
-                l.days += pct * 10;
-                l.gains[Sense::Food as usize] += food * pct * 10;
-                l.saved += saved * pct * 10;
-                l.surprise_max = l.surprise_max.max(gain * pct / 100);
-            }
             self.news.push(News::Surprised {
                 body: id,
                 place: grove,
@@ -6462,7 +6453,9 @@ impl Brains {
     }
 
     /// `teller` tells its surprise `gain` at the fire, where it gathered
-    /// at `spot` (amended 24 November 2026): each other grown present
+    /// at `spot` (amended 24 November 2026): each other grown present, its
+    /// spouse as any other (amended 1 December 2026: a tale heard is not a
+    /// day lived)
     /// with no notes of its own of that grove and none going to see
     /// another, who believes it, goes to see it today by the chance of its
     /// will ([`Brains::fire_surprise`]).
@@ -6491,10 +6484,9 @@ impl Brains {
             .and_then(|m| m.places.get(&spot))
             .and_then(|p| p.access)
             .map(|a| a.record);
-        let teller_spouse = world.body(teller).and_then(Body::spouse);
         let grove_key = place_of(place_centre(spot, side), grove);
         for &id in present {
-            if id == teller || Some(id) == teller_spouse || !grown(id) {
+            if id == teller || !grown(id) {
                 continue;
             }
             let Some(mind) = self.minds.get_mut(&id) else {
@@ -13378,7 +13370,7 @@ struct Candidate {
 /// November 2026: a move is a consequence): any place or grove it lived
 /// in, on as many days and nights as its will asks, faded as all its
 /// notes (`trials.home_nights_by_will`: three for the timid, one for the
-/// bold; a spouse's days counting by `moving.spouse_day_percent`), whatever
+/// bold), whatever
 /// it did there: gathered, drank or slept (amended 30 November 2026:
 /// before, only a place of surprises or a bank it drank at, unfaded, so
 /// homes went to the banks whatever the grade); never a place it only
@@ -22901,7 +22893,7 @@ mod tests {
     }
 
     #[test]
-    fn a_surprise_is_against_the_stayers_of_the_same_day_and_a_spouse_takes_it() {
+    fn a_surprise_is_against_the_stayers_of_the_same_day_and_a_spouse_only_hears_it() {
         let rules = moving_rules();
         let (mut world, mut brains) = camp_of(4, &rules);
         wed(&mut world, BodyId(1), BodyId(2));
@@ -22944,10 +22936,9 @@ mod tests {
                 .unwrap_or_default()
         };
         assert_eq!(note(&brains, 1).surprise_max, 700);
-        // The spouse took the day at four fifths of its own.
-        let spouse = note(&brains, 2);
-        assert_eq!((spouse.surprise_max, spouse.days), (560, 800));
-        assert_eq!(spouse.gains[Sense::Food as usize], 1200 * 800);
+        // The spouse hears it as any listener (no telepathy, amended 1
+        // December 2026): a tale is not a day lived.
+        assert_eq!(note(&brains, 2).lived(), 0, "a spouse's tale is not lived");
         assert_eq!(note(&brains, 3).lived(), 0, "a tale is not a day lived");
         // Clearly more, not a little more: under the threshold, nothing.
         let (world, mut brains) = camp_of(4, &rules);

@@ -2246,9 +2246,6 @@ pub struct Moving {
     /// What its usual days of a season keep from one day of that season
     /// to the next, per mille: a long memory.
     pub usual_keep_permille: u32,
-    /// What a spouse's day of surprise counts for in a body's own notes,
-    /// in per cent of a day lived by itself.
-    pub spouse_day_percent: u32,
     /// The chance, in per cent by will, that a listener who believes a
     /// surprise told at the fire goes and sees it the next day.
     pub see_percent_by_will: Vec<(u32, u32)>,
@@ -2270,7 +2267,6 @@ impl Default for Moving {
             push_permille: 100,
             recent_keep_permille: 700,
             usual_keep_permille: 950,
-            spouse_day_percent: 100,
             see_percent_by_will: vec![(0, 0)],
             water_trips: false,
         }
@@ -2287,7 +2283,6 @@ impl Moving {
             push_permille: 100,
             recent_keep_permille: 700,
             usual_keep_permille: 950,
-            spouse_day_percent: 80,
             see_percent_by_will: vec![(0, 20), (100, 80)],
             water_trips: true,
         }
@@ -2316,13 +2311,12 @@ impl Moving {
                 .any(|p| p.0 > 100 || p.1 > 100)
             || self.recent_keep_permille > 1000
             || self.usual_keep_permille > 1000
-            || self.spouse_day_percent > 100
             || self.huge_times == 0
         {
             return Err(ContentError::Needs(
                 "moving: see_percent_by_will not empty, its wills rising, every value at most \
                  100; recent_keep_permille and usual_keep_permille at most 1000; \
-                 spouse_day_percent at most 100; huge_times at least 1",
+                 huge_times at least 1",
             ));
         }
         Ok(())
@@ -5247,7 +5241,7 @@ mod tests {
         assert_eq!((m.see_percent(0), m.see_percent(100)), (20, 80));
         assert!(m.see_percent(50) > 20 && m.see_percent(50) < 80);
         let too_much = Moving {
-            spouse_day_percent: 101,
+            recent_keep_permille: 1001,
             ..Moving::placeholders()
         };
         assert!(too_much.validate().is_err());
