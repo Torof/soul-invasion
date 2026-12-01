@@ -197,6 +197,14 @@ fn mean_omega(a: V3, b: V3) -> V3 {
 /// that swallow ~50 mm a year, Reymer and Schubert 1984).
 pub(crate) const ARC_KM: i64 = 150;
 pub(crate) const ARC_PER_KM2: i64 = 770;
+/// An arc's magmas rise over a band this wide, km, across its line,
+/// centred [`ARC_KM`] behind the trench, over the slab's ~100 km depth
+/// contour (decided by us: arc volcanic fronts lie over slab depths of
+/// some 70 to 170 km, Syracuse and Abers 2006, and an arc's magmatic
+/// belt is 50 to 100 km wide). Laid as [`ARC_SPOTS`] equal shares across
+/// it.
+pub(crate) const ARC_BAND_KM: i64 = 80;
+const ARC_SPOTS: i64 = 3;
 /// Crust this thick floats: continental, tenths of a km.
 pub(crate) const FLOATS_THICK: u16 = 250;
 
@@ -584,12 +592,17 @@ pub(crate) fn advance(w: &mut Rigid) {
                         arc_km(l.v[i.saturating_sub(1)].p, x),
                         arc_km(x, l.v[(i + 1).min(m)].p),
                     );
-                    arc(
-                        w,
-                        l.riding(),
-                        step(x, scale(n, -ONE), ARC_KM),
-                        km * along_km * ARC_PER_KM2 / 1000,
-                    );
+                    // Over the arc's band, not on one spot: each share
+                    // at the middle of its part of the band.
+                    let all = km * along_km * ARC_PER_KM2 / 1000;
+                    let back = scale(n, -ONE);
+                    let riding = l.riding();
+                    for j in 0..ARC_SPOTS {
+                        let d =
+                            ARC_KM - ARC_BAND_KM / 2 + ARC_BAND_KM * (2 * j + 1) / (2 * ARC_SPOTS);
+                        let share = all * (j + 1) / ARC_SPOTS - all * j / ARC_SPOTS;
+                        arc(w, riding, step(x, back, d), share);
+                    }
                     let v = &mut w.net.lines[k].v[i];
                     let total = i64::from(v.slab_km) + km;
                     v.slab_age = ((i64::from(v.slab_age) * i64::from(v.slab_km) + age * km)
