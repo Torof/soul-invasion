@@ -197,9 +197,11 @@ pub(super) struct Reserves {
     /// The young handed food this turn (step 5): their meal wakes none
     /// of them.
     handed: BTreeSet<BodyId>,
-    /// What each young of a hearth was seen eating at its camp since dawn,
-    /// in kilojoules (step 5).
-    young_ate: BTreeMap<BodyId, u64>,
+    /// What each body saw each young of a hearth eat at its camp since
+    /// dawn, in kilojoules (step 5; amended 1 December 2026, no
+    /// telepathy: each counts the meals it saw, never one count for all),
+    /// by (who saw, the young).
+    young_ate: BTreeMap<(BodyId, BodyId), u64>,
 }
 
 /// A heap of a reserve, or carried: its id, where it lies, its energy and
@@ -461,8 +463,9 @@ pub(super) fn at_camp(rules: &Content, here: Pos, mind: &Mind) -> bool {
 ///
 /// With `pooling.young_seen` (step 5 of the audit of wakes; amended 29
 /// November 2026: no stomach read, even of the young at its camp), for
-/// each a day of its need less what was seen eaten at the camp since
-/// dawn; without, their stomachs (the control).
+/// each a day of its need less what `body` itself saw it eat at the camp
+/// since dawn (amended 1 December 2026); without, their stomachs (the
+/// control).
 fn young_ahead(
     world: &World,
     rules: &Content,
@@ -487,7 +490,11 @@ fn young_ahead(
                 // amended 29 November 2026, before read exactly at the
                 // camp): a day's need less what it was seen to eat.
                 if seen {
-                    let ate = reserves.young_ate.get(&y.id()).copied().unwrap_or(0);
+                    let ate = reserves
+                        .young_ate
+                        .get(&(body.id(), y.id()))
+                        .copied()
+                        .unwrap_or(0);
                     need_kj_per_day(rules, y).saturating_sub(ate)
                 } else {
                     y.condition().room_j(&rules.needs) / 1000
@@ -1095,6 +1102,27 @@ impl Brains {
 }
 
 impl Brains {
+    /// A young one seen eating `kj` at its camp, standing at `at` (step 5),
+    /// by each awake within its sight there (amended 1 December 2026: no
+    /// telepathy, each counts the meals it saw).
+    fn young_seen_eating(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        (young, at): (BodyId, Pos),
+        kj: u32,
+    ) {
+        let sight = super::sight_at(world.map(), rules, at);
+        for &seer in self.minds.keys() {
+            if world
+                .body(seer)
+                .is_some_and(|s| !s.condition().asleep && super::within(s.pos(), at, sight))
+            {
+                *self.reserves.young_ate.entry((seer, young)).or_insert(0) += u64::from(kj);
+            }
+        }
+    }
+
     /// What the world did to the reserves this tick (D58, measures): the
     /// heaps of a reserve eaten, and those spoiled.
     pub(super) fn hearth_events(
@@ -1135,8 +1163,7 @@ impl Brains {
                             .flatten()
                             .any(|(y, _)| y == body)
                     {
-                        // A young one seen eating at its camp (step 5).
-                        *self.reserves.young_ate.entry(*body).or_insert(0) += u64::from(*energy_kj);
+                        self.young_seen_eating(world, rules, (*body, b.pos()), *energy_kj);
                     }
                     if let Some(camp) = self.reserves.camp_holding(*item) {
                         self.news.push(News::AteAtHearth {
@@ -1960,6 +1987,48 @@ mod tests {
             true
         });
         assert_eq!(seen, None);
+    }
+
+    #[test]
+    fn each_counts_only_the_meals_of_the_young_it_saw() {
+        // No telepathy (amended 1 December 2026): one asleep when a young
+        // one ate at the camp did not see it, and still counts its whole
+        // day.
+        let mut rules = pooled();
+        rules.needs.pooling.young_seen = true;
+        let at = Pos::new(5, 5);
+        let (mut world, mut brains, ids) =
+            field(&rules, &[(at, 30), (Pos::new(7, 5), 30), (at, 5)]);
+        let (by, away, child) = (ids[0], ids[1], ids[2]);
+        world
+            .bodies
+            .iter_mut()
+            .find(|b| b.id() == away)
+            .unwrap()
+            .condition
+            .asleep = true;
+        let camp = camp_of(&rules, at);
+        brains.see_hearths(&world, &rules, &[(camp, ids.clone())]);
+        let item = ItemId(999);
+        let ate = crate::Event::BodyAte {
+            body: child,
+            item,
+            material: "berries".to_owned(),
+            grams: 100,
+            energy_kj: 300,
+        };
+        brains.hearth_events(&[ate], &world, &rules);
+        let need = need_kj_per_day(&rules, world.body(child).unwrap());
+        let ahead = |id| {
+            young_ahead(
+                &world,
+                &rules,
+                &brains.reserves,
+                (camp, world.body(id).unwrap()),
+            )
+        };
+        assert_eq!(ahead(by), need - 300, "seen eating");
+        assert_eq!(ahead(away), need, "asleep, it saw nothing");
     }
 
     #[test]
