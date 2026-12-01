@@ -529,7 +529,7 @@ impl Brains {
                     .and_then(|c| world.item(*c))
                     .is_some_and(|item| {
                         matches!(item.place(), crate::Place::Ground { pos }
-                            if super::within(pos, me.pos(), super::sight_at(world.map(), rules, me.pos())))
+                            if super::within(pos, me.pos(), super::sight_at(world, rules, me.pos())))
                     });
             if !(told || seen) {
                 self.unmourned.push((id, dead, kind));
@@ -1472,7 +1472,7 @@ mod tests {
         brains.mourn(&world, &learning, child, kind);
         // The mother away, out of sight; the child dies where it stands.
         let at = world.body(child).unwrap().pos();
-        let sight = super::super::sight_at(world.map(), &rules, at);
+        let sight = super::super::sight_at(&world, &rules, at);
         let away = (1..300)
             .flat_map(|k| {
                 [

@@ -5534,8 +5534,24 @@ fn food_bearers_in(world: &World, food: &Food, chunk: ChunkPos) -> Held {
     Held { bearers, kinds }
 }
 
-/// How far a body standing on `at` sees, in tiles.
-fn sight_at(map: &Map, rules: &Content, at: Pos) -> i32 {
+/// Whether it is too dark on `at` to see fruit within a hand's reach: the
+/// night as a body perceives it (1 December 2026), early under the trees,
+/// late, or not at all, under a full moon. Without a light in the
+/// content, the night by the hour.
+fn too_dark(world: &World, rules: &Content, at: Pos) -> bool {
+    match (
+        rules.movement.light.as_ref(),
+        world.seen_mm(at, rules, true),
+    ) {
+        (Some(light), Some(mm)) => mm < light.reach_mm,
+        _ => world.is_night(rules),
+    }
+}
+
+/// How far a body standing on `at` sees by day, in tiles: its terrain's
+/// sight. A way kept is thinned by it: walked, it was mostly walked by
+/// day.
+fn day_sight_at(map: &Map, rules: &Content, at: Pos) -> i32 {
     i32::try_from(
         map.get(at)
             .map_or(1, |terrain| rules.movement.sight_tiles(terrain)),
@@ -5543,13 +5559,31 @@ fn sight_at(map: &Map, rules: &Content, at: Pos) -> i32 {
     .unwrap_or(1)
 }
 
+/// How far a body standing on `at` sees, in tiles: its terrain's sight
+/// by day, shortened by the dark ([`World::seen_tiles`], 1 December
+/// 2026), never under the next tile, felt if not seen.
+fn sight_at(world: &World, rules: &Content, at: Pos) -> i32 {
+    let day = world
+        .map()
+        .get(at)
+        .map_or(1, |terrain| rules.movement.sight_tiles(terrain));
+    i32::try_from(day.min(world.seen_tiles(at, rules)).max(1)).unwrap_or(1)
+}
+
 /// How far a body standing on `at` sees the trees and plants bearing
 /// food, in tiles: its sight, and no farther than the content's
 /// `thought.plant_sight_tiles` (D53: a bush is told from the grass closer
 /// than a lake or a walker; sight 60 on grass read 18 chunks a look, and
-/// placing their plants was the brain's first cost).
-fn plant_sight_at(map: &Map, rules: &Content, at: Pos) -> i32 {
-    sight_at(map, rules, at).min(i32::try_from(rules.needs.thought.plant_sight_tiles).unwrap_or(1))
+/// placing their plants was the brain's first cost). By night, no farther
+/// than fruit among leaves is seen ([`World::seen_mm`], 1 December 2026):
+/// the colours gone, a bearing bush is told from a bare one only near.
+fn plant_sight_at(world: &World, rules: &Content, at: Pos) -> i32 {
+    let fruit = world
+        .seen_mm(at, rules, true)
+        .map_or(i32::MAX, |mm| i32::try_from(mm / 1000).unwrap_or(i32::MAX));
+    sight_at(world, rules, at)
+        .min(i32::try_from(rules.needs.thought.plant_sight_tiles).unwrap_or(1))
+        .min(fruit.max(1))
 }
 
 impl Brains {
@@ -5635,7 +5669,7 @@ impl Brains {
         self.food.ready(rules);
         let stands = world.body(body).map(crate::Body::pos);
         for from in std::iter::once(home).chain(stands) {
-            let reach = sight_at(world.map(), rules, from) + HOME_TILES;
+            let reach = sight_at(world, rules, from) + HOME_TILES;
             let low = Pos::new(from.x - reach, from.y - reach).chunk();
             let high = Pos::new(from.x + reach, from.y + reach).chunk();
             for cy in low.y..=high.y {
@@ -5860,7 +5894,7 @@ impl Brains {
             {
                 mind.turn_at = None;
                 let (here, home) = (body.pos(), mind.ways.home);
-                if !world.is_night(rules) && !body.condition().asleep {
+                if !too_dark(world, rules, here) && !body.condition().asleep {
                     match turn_due(world, rules, body, (here, home)) {
                         Ok(()) => mind.due = true,
                         Err(next) => mind.turn_at = Some(next),
@@ -6546,7 +6580,7 @@ impl Brains {
             let Some(at) = world.body(leader).map(Body::pos) else {
                 continue;
             };
-            let sight = sight_at(world.map(), rules, at);
+            let sight = sight_at(world, rules, at);
             for &m in g.members.iter().skip(1) {
                 let (Some(body), Some(mind)) = (world.body(m), self.minds.get(&m)) else {
                     continue;
@@ -8679,7 +8713,7 @@ impl Brains {
                 continue;
             };
             self.food.refresh(world, rules);
-            let sight = plant_sight_at(world.map(), rules, at);
+            let sight = plant_sight_at(world, rules, at);
             let before = mind.unseen.len();
             let mut seen = BTreeMap::new();
             let mut patched = Vec::new();
@@ -9033,7 +9067,7 @@ fn look(
 ) -> u64 {
     let map = world.map();
     let camp = mind.ways.home;
-    let sight = sight_at(map, rules, at);
+    let sight = sight_at(world, rules, at);
     let in_sight = |p: Pos| (p.x - at.x).abs() <= sight && (p.y - at.y).abs() <= sight;
     let (low, high) = (
         Pos::new(at.x - sight, at.y - sight).chunk(),
@@ -9146,7 +9180,7 @@ fn look(
     if moved {
         mind.plants_from = Some(at);
         mind.unseen.clear();
-        let sight = plant_sight_at(map, rules, at);
+        let sight = plant_sight_at(world, rules, at);
         let (low, high) = (
             Pos::new(at.x - sight, at.y - sight).chunk(),
             Pos::new(at.x + sight, at.y + sight).chunk(),
@@ -9474,7 +9508,9 @@ fn decide(
     // The world refuses a gather to a body whose arms and containers are
     // full (D57).
     let can_carry = body.food_room_g(&rules.movement) > 0;
-    let night = world.is_night(rules);
+    // Night is the dark it perceives, not an hour (1 December 2026): too
+    // dark to see fruit within a hand's reach.
+    let night = too_dark(world, rules, here);
     let now = world.tick().0;
     // The close ones it sees, and the infant it carries home (D56,
     // amended 27 November 2026).
@@ -9646,7 +9682,7 @@ fn decide(
             mind.doing = Doing::ToDrink(place);
             // In its sight, the walk is a reflex; out of it, the place is
             // one it knows (D60).
-            let sight = sight_at(map, rules, here);
+            let sight = sight_at(world, rules, here);
             mind.slot.say(
                 if within(place.stand, here, sight) && within(place.water, here, sight) {
                     Means::ToSeenWater
@@ -10265,11 +10301,11 @@ fn clear_line(map: &Map, a: Pos, b: Pos) -> bool {
 /// Where a body looked from, each with how far it saw from there: the
 /// points of its way `trail` and where it stood, `stood` (its camp, where
 /// it stands now): the land it saw ([`seen_clear`]).
-fn eyes_of(map: &Map, rules: &Content, trail: &[Pos], stood: [Pos; 2]) -> Vec<(Pos, i32)> {
+fn eyes_of(world: &World, rules: &Content, trail: &[Pos], stood: [Pos; 2]) -> Vec<(Pos, i32)> {
     stood
         .iter()
         .chain(trail)
-        .map(|&p| (p, sight_at(map, rules, p)))
+        .map(|&p| (p, sight_at(world, rules, p)))
         .collect()
 }
 
@@ -10322,12 +10358,12 @@ fn planned<'a>(
         let sees_caller = id == leader
             || world
                 .body(leader)
-                .is_some_and(|b| within(b.pos(), here, sight_at(world.map(), rules, here)));
+                .is_some_and(|b| within(b.pos(), here, sight_at(world, rules, here)));
         if sees_caller && (g.home || g.ended.is_some()) {
             return None;
         }
         if g.place != key {
-            let sight = plant_sight_at(world.map(), rules, here);
+            let sight = plant_sight_at(world, rules, here);
             let leader = g.members[0];
             let sees = id == leader
                 || world
@@ -10366,7 +10402,7 @@ fn planned<'a>(
         // The plants its mates in sight are at or going to (no
         // telepathy, amended 29 November 2026): a mate out of sight is
         // not known to be on a bush.
-        let sight = plant_sight_at(world.map(), rules, here);
+        let sight = plant_sight_at(world, rules, here);
         let taken: Vec<(ChunkPos, Source)> = group.as_deref().map_or_else(Vec::new, |g| {
             g.taken
                 .iter()
@@ -10485,11 +10521,7 @@ fn follow_or_wait(
     let near = within(lead.pos(), body.pos(), crate::FOLLOW_TILES);
     // The caller is gone to stand by only when seen (no telepathy,
     // amended 29 November 2026): out of its sight, it walks as decided.
-    let seen = within(
-        lead.pos(),
-        body.pos(),
-        sight_at(world.map(), rules, body.pos()),
-    );
+    let seen = within(lead.pos(), body.pos(), sight_at(world, rules, body.pos()));
     // It follows its caller as long as it sees it walking (amended 30
     // November 2026: before, only within FOLLOW_TILES at its own thought,
     // some eight seconds of the caller's walk): near, it takes its way
@@ -11065,7 +11097,7 @@ fn look_behind(
 /// is not known to have left; seen walking behind, it is waited for.
 fn behind_of(world: &World, rules: &Content, g: &Group, body: &Body) -> Vec<BodyId> {
     let reach = i32::try_from(rules.needs.decisions.behind_tiles).unwrap_or(i32::MAX);
-    let sight = sight_at(world.map(), rules, body.pos());
+    let sight = sight_at(world, rules, body.pos());
     g.members
         .iter()
         .skip(1)
@@ -11087,7 +11119,7 @@ fn behind_of(world: &World, rules: &Content, g: &Group, body: &Body) -> Vec<Body
 /// at work, as it sees one asleep. No telepathy: what it knows of one is
 /// what it sees.
 fn members_away(world: &World, rules: &Content, g: &Group, body: &Body) -> bool {
-    let sight = sight_at(world.map(), rules, body.pos());
+    let sight = sight_at(world, rules, body.pos());
     g.members.iter().skip(1).any(|m| {
         world.body(*m).is_some_and(|b| {
             b.condition().asleep
@@ -11248,7 +11280,7 @@ fn group_turn(
     // group what it sees of its caller. Out of its sight, the caller's
     // call home, its end or its death are not known: the member goes on
     // as it last saw. The night is seen by all.
-    let sight = sight_at(world.map(), rules, here);
+    let sight = sight_at(world, rules, here);
     let in_sight = |at: Pos| within(at, here, sight);
     let seen = id == leader || lead.is_some_and(|b| in_sight(b.pos()));
     // Its caller's corpse seen lying ends the group for it (amended 30
@@ -11324,7 +11356,7 @@ fn group_turn(
         return Turn::Home;
     }
     if full && id != leader {
-        let sight = plant_sight_at(world.map(), rules, here);
+        let sight = plant_sight_at(world, rules, here);
         if lead.is_some_and(|b| within(b.pos(), here, sight)) {
             mind.doing = Doing::Nothing;
             mind.wake_at = Some(now + hour(world) / 6);
@@ -11354,7 +11386,7 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
         return Turn::Go;
     }
     let map = world.map();
-    let reach = sight_at(map, rules, here);
+    let reach = sight_at(world, rules, here);
     let legs = i32::try_from(plan.legs).unwrap_or(i32::MAX);
     let out = reach.saturating_mul(legs.saturating_add(2));
     let (dx, dy) = DIRECTIONS[usize::from(plan.octant) % 8];
@@ -11896,7 +11928,7 @@ fn via_target(
             // 2026: before, the line was tested on tiles it never saw).
             // At its camp, where the elbows were found from, it takes the
             // first when it sees none, as it was told.
-            let sight = sight_at(map, rules, here);
+            let sight = sight_at(world, rules, here);
             let sees = |to: Pos| within(here, to, sight) && clear_line(map, here, to);
             let at_camp = within(here, mind.ways.home, HOME_TILES);
             let from = held(mind).filter(|_| !sees(stand)).and_then(|via| {
@@ -12129,7 +12161,7 @@ fn reached(
         || at_place(home, key, place_side(rules))
         || seen_clear(
             map,
-            &eyes_of(map, rules, &mind.trail, [home, here]),
+            &eyes_of(world, rules, &mind.trail, [home, here]),
             (home, here),
         )
     {
@@ -12331,7 +12363,7 @@ fn coarse_way(map: &Map, rules: &Content, way: &mut Vec<Pos>) {
             && j + 1 - i <= COARSE_SKIP
             && seen_clear(
                 map,
-                &eyes_of(map, rules, &[], [way[i], way[j + 1]]),
+                &[way[i], way[j + 1]].map(|p| (p, day_sight_at(map, rules, p))),
                 (way[i], way[j + 1]),
             )
         {
@@ -12487,7 +12519,7 @@ fn still_resting(
     let now = world.tick().0;
     let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
     let left = sat.until.saturating_sub(now) / per_minute;
-    let awake = now < sat.until && !body.condition().asleep && !world.is_night(rules);
+    let awake = now < sat.until && !body.condition().asleep && !too_dark(world, rules, body.pos());
     // Weighed again once a step of the law (two game minutes), as the
     // rest was weighed: not every tick.
     if awake && now < sat.weigh_at {
@@ -12623,7 +12655,10 @@ fn rest_or_walk(
     decision: Option<Decision>,
     news: &mut Vec<News>,
 ) -> Option<Decision> {
-    if rules.needs.tiredness.is_none() || body.condition().asleep || world.is_night(rules) {
+    if rules.needs.tiredness.is_none()
+        || body.condition().asleep
+        || too_dark(world, rules, body.pos())
+    {
         return decision;
     }
     let Some((exertion, full)) = effort_ahead(world, rules, body, decision.as_ref()) else {
@@ -12793,7 +12828,7 @@ fn sees_food(
     mind: &Mind,
     food: &Food,
 ) -> bool {
-    let sight = plant_sight_at(world.map(), rules, here);
+    let sight = plant_sight_at(world, rules, here);
     let side = place_side(rules);
     mind.places.iter().any(|(key, place)| {
         !place.is_barred()
@@ -12831,7 +12866,7 @@ fn trip_turn(
     news: &mut Vec<News>,
 ) {
     let trips = &rules.needs.trips;
-    if !trips.on() || world.is_night(rules) {
+    if !trips.on() || too_dark(world, rules, here) {
         mind.turn_at = None;
         return;
     }
@@ -12925,13 +12960,8 @@ fn trip_turn(
 /// What an hour of the best plant it sees bearing within its sight of
 /// plants gives, in kilojoules, by its memory of it (D61): the food a
 /// stay hopes for.
-fn best_in_sight_kj(
-    world: &World,
-    rules: &Content,
-    here: Pos,
-    mind: &Mind,
-) -> Option<u64> {
-    let sight = plant_sight_at(world.map(), rules, here);
+fn best_in_sight_kj(world: &World, rules: &Content, here: Pos, mind: &Mind) -> Option<u64> {
+    let sight = plant_sight_at(world, rules, here);
     let side = place_side(rules);
     mind.places
         .iter()
@@ -15079,6 +15109,13 @@ mod tests {
             }
             assert!(world.is_night(&rules), "night fell");
             let id = body_by(&mut world, &bramble);
+            // The night it perceives is the dark, after the twilight (1
+            // December 2026).
+            let at = world.body(id).unwrap().pos();
+            while !too_dark(&world, &rules, at) {
+                events.clear();
+                world.step(&rules, &mut events);
+            }
             let body = world.bodies.iter_mut().find(|b| b.id() == id).unwrap();
             body.condition.deficit_j =
                 body.condition.reserve_j(&rules.needs) * deficit_percent / 100;
@@ -15241,7 +15278,7 @@ mod tests {
                 && y0 + side > at.y - tiles
         };
         let short = i32::try_from(rules.needs.thought.plant_sight_tiles).unwrap();
-        let sight = sight_at(world.map(), &rules, at);
+        let sight = sight_at(&world, &rules, at);
         assert!(
             short < sight,
             "the test wants a sight shorter than the terrain's"
@@ -18010,7 +18047,7 @@ mod tests {
         // Before: every drinkable tile in sight, then the walkable tiles
         // around it, kept the nearest of each chunk.
         let scan = |at: Pos, water: &mut BTreeMap<ChunkPos, DrinkingPlace>| {
-            let sight = sight_at(map, &rules, at);
+            let sight = sight_at(&world, &rules, at);
             let in_sight = |p: Pos| (p.x - at.x).abs() <= sight && (p.y - at.y).abs() <= sight;
             for y in at.y - sight..=at.y + sight {
                 for x in at.x - sight..=at.x + sight {
@@ -24015,7 +24052,7 @@ mod tests {
 
     /// A passable tile out of the sight of who stands at `at`.
     fn out_of_sight(world: &World, rules: &Content, at: Pos) -> Pos {
-        let sight = sight_at(world.map(), rules, at);
+        let sight = sight_at(world, rules, at);
         (1..200)
             .flat_map(|k| {
                 [
@@ -24023,9 +24060,7 @@ mod tests {
                     Pos::new(at.x - sight - k, at.y),
                 ]
             })
-            .find(|&q| {
-                world.map().is_passable(q) && sight_at(world.map(), rules, q) < far_tiles(q, at)
-            })
+            .find(|&q| world.map().is_passable(q) && sight_at(world, rules, q) < far_tiles(q, at))
             .expect("a tile out of sight")
     }
 
@@ -24497,13 +24532,13 @@ mod tests {
         assert!(world.body(BodyId(1)).unwrap().is_walking());
         // The member some thirty tiles off, beyond FOLLOW_TILES, in sight.
         let at = world.body(BodyId(1)).unwrap().pos();
-        let sight = sight_at(world.map(), &rules, at);
+        let sight = sight_at(&world, &rules, at);
         let off = (20..sight)
             .map(|k| Pos::new(at.x - k, at.y))
             .find(|&q| {
                 world.map().is_passable(q)
                     && far_tiles(q, at) > crate::FOLLOW_TILES
-                    && far_tiles(q, at) < sight_at(world.map(), &rules, q)
+                    && far_tiles(q, at) < sight_at(&world, &rules, q)
             })
             .expect("a tile in sight beyond reach");
         world.teleport(BodyId(2), off, &rules, &mut events);
@@ -24565,7 +24600,7 @@ mod tests {
                 ]
             })
             .find(|&q| {
-                world.map().is_passable(q) && far_tiles(q, at) < sight_at(world.map(), &rules, at)
+                world.map().is_passable(q) && far_tiles(q, at) < sight_at(&world, &rules, at)
             })
             .expect("a tile behind in sight");
         let mut events = Vec::new();
@@ -24627,12 +24662,24 @@ mod tests {
         let (a, b) = (Pos::new(5, 10), Pos::new(295, 10));
         assert!(!clear_line(&map, a, b), "the river is there");
         assert!(
-            seen_clear(&map, &eyes_of(&map, &rules, &[], [a, b]), (a, b)),
+            seen_clear(
+                &map,
+                &[a, b].map(|p| (p, day_sight_at(&map, &rules, p))),
+                (a, b)
+            ),
             "never seen, it is not known to bar the way"
         );
         let trail = [Pos::new(140, 10)];
         assert!(
-            !seen_clear(&map, &eyes_of(&map, &rules, &trail, [a, b]), (a, b)),
+            !seen_clear(
+                &map,
+                &[a, b]
+                    .iter()
+                    .chain(&trail)
+                    .map(|&p| (p, day_sight_at(&map, &rules, p)))
+                    .collect::<Vec<_>>(),
+                (a, b)
+            ),
             "seen on its way"
         );
     }

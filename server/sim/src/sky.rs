@@ -1,0 +1,218 @@
+//! The sky's light and what a body sees by it (D34 amended, 1 December
+//! 2026; the project lead: "créer la nuit, le noir, la vision, le fait
+//! qu'on ne voit plus, le fait qu'on ne peut pas retrouver son camp").
+//!
+//! The light falling on the ground is the sun's, by its height above or
+//! under the horizon (day, then twilight, then night), the moon's, by its
+//! phase and its height, and the stars', under a forest's canopy a share
+//! of it. What a body sees by that light is the real law of the threshold
+//! of visibility (Adrian 1989): the smallest difference of luminance a
+//! human eye tells, by the size of the thing seen and the luminance of
+//! the ground around it. A thing of a given size and contrast is seen as
+//! far as its angular size stays above that threshold.
+//!
+//! Light and sight are not world generation (D24): they move bodies, as
+//! [`crate::FinePos::distance_to`] does, so they are computed with floats.
+//! The maths library's logarithms and powers may differ in the last bit
+//! between platforms; every result is rounded to whole millimetres of
+//! sight or to a whole gram of a picking rate before the simulation uses
+//! it.
+#![allow(
+    clippy::float_arithmetic,
+    clippy::disallowed_methods,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "light and sight are not generation (D24): float maths, rounded to whole \
+              millimetres before the simulation reads them"
+)]
+
+use crate::content::{Light, Target};
+
+/// One minute of arc, in radians.
+const ARC_MINUTE: f64 = std::f64::consts::PI / 10_800.0;
+
+/// The farthest sight the law gives, in millimetres: ten kilometres,
+/// far beyond any sight the content allows by day.
+pub const FARTHEST_MM: u32 = 10_000_000;
+
+/// The light where the sky is open, in lux, at `tick_of_day` ticks after
+/// dawn in a day of `per_day` ticks whose dark begins at `dusk_tick`, on
+/// the world's day `day` (from 1).
+#[must_use]
+pub fn sky_lux(light: &Light, day: u64, tick_of_day: u64, per_day: u64, dusk_tick: u64) -> f64 {
+    let per_day = per_day.max(2);
+    let dusk = dusk_tick.clamp(1, per_day - 1) as f64;
+    let tick = tick_of_day.min(per_day - 1) as f64;
+    let per_day = per_day as f64;
+    let hours = |ticks: f64| ticks * 24.0 / per_day;
+    // The sun: an arc over the day, a sinking under the horizon through
+    // the night, deepest halfway between dusk and dawn.
+    let sun_altitude = if tick < dusk {
+        f64::from(light.noon_altitude_deg) * (std::f64::consts::PI * tick / dusk).sin()
+    } else {
+        let from_dusk = hours(tick - dusk);
+        let to_dawn = hours(per_day - tick);
+        -f64::from(light.sun_sink_deg_per_hour) * from_dusk.min(to_dawn)
+    };
+    let sun = 10f64.powf(curve(&light.sun_log_lux_by_altitude, sun_altitude) / 1000.0);
+    // The sun's hour angle, -90° at dawn, 90° at dusk, 270° at the next
+    // dawn: the day and the night each span half a turn, as the light
+    // sets them.
+    let hour_angle = if tick < dusk {
+        -90.0 + 180.0 * tick / dusk
+    } else {
+        90.0 + 180.0 * (tick - dusk) / (per_day - dusk)
+    };
+    // The moon: its age in the synodic month gives its elongation from
+    // the sun, so how far behind the sun it rises and how much of its
+    // face is lit.
+    let month = f64::from(light.moon_month_hundredths.max(1)) / 100.0;
+    let age = ((day.saturating_sub(1) as f64 + tick / per_day) / month).fract();
+    let elongation = 360.0 * age;
+    let moon_hour_angle = (hour_angle - elongation).to_radians();
+    let moon_altitude = f64::from(light.noon_altitude_deg) * moon_hour_angle.cos();
+    let moon = if moon_altitude > 0.0 {
+        // Its brightness by phase angle (Krisciunas & Schaefer 1991):
+        // a quarter moon gives about a tenth of the full moon's light.
+        let phase = (180.0 - elongation).abs();
+        let magnitudes = 0.026 * phase + 4.0e-9 * phase.powi(4);
+        f64::from(light.full_moon_milli_lux) / 1000.0
+            * 10f64.powf(-0.4 * magnitudes)
+            * moon_altitude.to_radians().sin()
+    } else {
+        0.0
+    };
+    sun + moon + f64::from(light.starlight_micro_lux) / 1_000_000.0
+}
+
+/// The light on the ground under a forest's canopy (`forest`) or in the
+/// open, of `sky` lux of open sky.
+#[must_use]
+pub fn through_canopy(light: &Light, sky: f64, forest: bool) -> f64 {
+    if forest {
+        sky * f64::from(light.canopy_permille) / 1000.0
+    } else {
+        sky
+    }
+}
+
+/// The luminance of the ground under `lux` of light, in candelas a
+/// square metre: a matte ground of the content's reflectance.
+#[must_use]
+pub fn ground_luminance(light: &Light, lux: f64) -> f64 {
+    lux * f64::from(light.ground_reflectance_permille) / 1000.0 / std::f64::consts::PI
+}
+
+/// How far a body sees `target` on a ground of luminance `luminance`, in
+/// millimetres: the threshold of visibility (Adrian 1989, "Visibility of
+/// targets: model for calculation", with his k of 2.6). 0 when it is not
+/// seen at any distance.
+#[must_use]
+pub fn seen_mm(light: &Light, target: &Target, luminance: f64) -> u32 {
+    let lb = luminance.max(1.0e-9);
+    let log = lb.log10();
+    let (phi, l) = if lb >= 0.6 {
+        (
+            (4.1925 * lb.powf(0.1556)).log10() + 0.1684 * lb.powf(0.5867),
+            0.05946 * lb.powf(0.466),
+        )
+    } else if lb > 0.004_18 {
+        (
+            10f64.powf(-0.072 + 0.3372 * log + 0.0866 * log * log),
+            10f64.powf(-1.256 + 0.319 * log),
+        )
+    } else {
+        (
+            10f64.powf(0.028 + 0.173 * log),
+            10f64.powf(-0.891 + 0.5275 * log + 0.0227 * log * log),
+        )
+    };
+    let k = f64::from(light.adrian_k_tenths.max(1)) / 10.0;
+    let difference = f64::from(target.contrast_permille) / 1000.0 * lb;
+    let room = (difference / k).sqrt() - l;
+    if room <= 0.0 {
+        return 0;
+    }
+    // The smallest angle seen, in minutes of arc, and the distance at
+    // which the target is that small.
+    let angle = phi / room;
+    let mm = f64::from(target.size_mm) / (angle * ARC_MINUTE).tan();
+    if mm.is_finite() {
+        mm.round().clamp(0.0, f64::from(FARTHEST_MM)) as u32
+    } else {
+        FARTHEST_MM
+    }
+}
+
+/// Linear interpolation in a curve of (degrees, value) by rising degrees,
+/// held at its ends.
+fn curve(points: &[(i32, i32)], at: f64) -> f64 {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return 0.0;
+    };
+    if at <= f64::from(first.0) {
+        return f64::from(first.1);
+    }
+    if at >= f64::from(last.0) {
+        return f64::from(last.1);
+    }
+    points
+        .windows(2)
+        .find(|w| at <= f64::from(w[1].0))
+        .map_or(f64::from(last.1), |w| {
+            let (x0, y0) = (f64::from(w[0].0), f64::from(w[0].1));
+            let (x1, y1) = (f64::from(w[1].0), f64::from(w[1].1));
+            y0 + (y1 - y0) * (at - x0) / (x1 - x0).max(1.0e-9)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lux_at(hour_of_night: f64, day: u64) -> f64 {
+        // A day of 2400 ticks, dark from 1680 (70 %): 7.2 hours of night.
+        let tick = 1680.0 + hour_of_night * 100.0;
+        sky_lux(&Light::placeholders(), day, tick as u64, 2400, 1680)
+    }
+
+    #[test]
+    fn the_day_is_bright_the_twilight_fades_and_the_moon_follows_its_phases() {
+        let light = Light::placeholders();
+        let noon = sky_lux(&light, 1, 840, 2400, 1680);
+        assert!(noon > 10_000.0, "{noon}");
+        // At dusk, the sun on the horizon: some hundreds of lux.
+        let dusk = sky_lux(&light, 1, 1680, 2400, 1680);
+        assert!((300.0..1500.0).contains(&dusk), "{dusk}");
+        // A moonless midnight (day 1, the new moon): starlight.
+        let new = lux_at(3.6, 1);
+        assert!((0.001..0.004).contains(&new), "{new}");
+        // The full moon (half a month on) at midnight: a few tenths.
+        let full = lux_at(3.6, 16);
+        assert!((0.1..0.4).contains(&full), "{full}");
+        // A first quarter (a week on), high in the evening once the
+        // twilight is over, gives about a tenth of the full moon's light.
+        let quarter = lux_at(1.8, 8);
+        assert!((0.005..0.05).contains(&quarter), "{quarter}");
+    }
+
+    #[test]
+    fn a_body_is_seen_far_by_day_less_under_the_moon_little_under_the_stars() {
+        let light = Light::placeholders();
+        let seen = |lux| seen_mm(&light, &light.body, ground_luminance(&light, lux));
+        // By day, some two kilometres: far past any sight of the content.
+        assert!(seen(10_000.0) > 1_000_000, "{}", seen(10_000.0));
+        // Full moon: some 170 m; starlight: some 20 m; under a canopy by
+        // starlight: nothing.
+        assert!((120_000..250_000).contains(&seen(0.25)), "{}", seen(0.25));
+        assert!((10_000..30_000).contains(&seen(0.002)), "{}", seen(0.002));
+        assert_eq!(seen(0.002 * 0.02), 0);
+        // Fruit among leaves: seen within the day's 30 m, a few metres
+        // under the full moon, a hand's breadth under the stars.
+        let fruit = |lux| seen_mm(&light, &light.fruit, ground_luminance(&light, lux));
+        assert!(fruit(1_000.0) > 30_000);
+        assert!((2_000..8_000).contains(&fruit(0.25)), "{}", fruit(0.25));
+        assert!(fruit(0.002) < 700, "{}", fruit(0.002));
+    }
+}

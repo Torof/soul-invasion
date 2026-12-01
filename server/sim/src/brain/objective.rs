@@ -811,7 +811,7 @@ pub(super) fn thirst(
         }
         mind.doing = Doing::Nothing;
     }
-    let sight = sight_at(map, rules, here);
+    let sight = sight_at(world, rules, here);
     let in_sight = mind
         .water
         .values()
@@ -919,7 +919,7 @@ fn nearest_own<'a>(world: &'a World, me: &Body) -> impl Iterator<Item = &'a Body
 /// ([`super::Glance::Own`]) and walks behind ([`own_leaving`]).
 pub(super) fn own_sets_off(world: &World, rules: &Content, me: &Body) -> bool {
     let here = me.pos();
-    let sight = sight_at(world.map(), rules, here);
+    let sight = sight_at(world, rules, here);
     nearest_own(world, me).any(|b| b.id() != me.id() && sees(b, here, sight) && walks_away(b, here))
 }
 
@@ -934,7 +934,7 @@ pub(super) fn lead_calls(world: &World, rules: &Content, me: &Body, own: BodyId)
         .as_ref()
         .map_or(0, ObjectiveSlot::behind);
     world.body(own).is_none_or(|b| {
-        !sees(b, here, sight_at(world.map(), rules, here))
+        !sees(b, here, sight_at(world, rules, here))
             || !b.is_walking()
             || !within(b.pos(), here, steps)
     })

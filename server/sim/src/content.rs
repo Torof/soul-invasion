@@ -352,6 +352,118 @@ pub struct Movement {
     /// stops.
     #[serde(default = "one")]
     pub skirts_per_order: u32,
+    /// The sky's light and the sight it gives (1 December 2026). Absent:
+    /// the old world, where the night's sight is the day's.
+    #[serde(default, deserialize_with = "present")]
+    pub light: Option<Light>,
+}
+
+/// A thing a body may see, for the law of visibility: its size and its
+/// contrast with the ground or the leaves around it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Target {
+    /// Its size across, in millimetres.
+    pub size_mm: u32,
+    /// Its difference of luminance with what lies around it, in
+    /// thousandths of that luminance.
+    pub contrast_permille: u32,
+}
+
+/// The sky's light and what a body sees by it ([`crate::sky`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Light {
+    /// The light on open ground by the sun's height, in degrees above
+    /// (or under) the horizon, rising: thousandths of the decimal
+    /// logarithm of lux.
+    pub sun_log_lux_by_altitude: Vec<(i32, i32)>,
+    /// The sun's and the full moon's highest, in degrees.
+    pub noon_altitude_deg: u32,
+    /// How fast the sun sinks under the horizon after dusk, in degrees an
+    /// hour.
+    pub sun_sink_deg_per_hour: u32,
+    /// The moon's month from new moon to new moon, in hundredths of a
+    /// journée.
+    pub moon_month_hundredths: u32,
+    /// The full moon's light at the zenith, in thousandths of a lux.
+    pub full_moon_milli_lux: u32,
+    /// The stars' and the night sky's own glow, in millionths of a lux.
+    pub starlight_micro_lux: u32,
+    /// The share of the sky's light a forest's canopy lets through to the
+    /// ground, in thousandths.
+    pub canopy_permille: u32,
+    /// The ground's reflectance, in thousandths.
+    pub ground_reflectance_permille: u32,
+    /// Adrian's constant k, in tenths.
+    pub adrian_k_tenths: u32,
+    /// A body, a camp, a landmark: what sight by day is measured on.
+    pub body: Target,
+    /// Fruit among leaves: what the sight of plants and the picking need.
+    pub fruit: Target,
+    /// How far a hand reaches to pick, in millimetres: fruit seen nearer
+    /// than this is picked more slowly, groped for.
+    pub reach_mm: u32,
+}
+
+impl Light {
+    /// The placeholders of `content/movement.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            sun_log_lux_by_altitude: vec![
+                (-18, -4000),
+                (-12, -2100),
+                (-6, 500),
+                (0, 2850),
+                (10, 4000),
+                (30, 4700),
+                (60, 5000),
+            ],
+            noon_altitude_deg: 50,
+            sun_sink_deg_per_hour: 11,
+            moon_month_hundredths: 2953,
+            full_moon_milli_lux: 300,
+            starlight_micro_lux: 2000,
+            canopy_permille: 20,
+            ground_reflectance_permille: 200,
+            adrian_k_tenths: 26,
+            body: Target {
+                size_mm: 500,
+                contrast_permille: 500,
+            },
+            fruit: Target {
+                size_mm: 20,
+                contrast_permille: 300,
+            },
+            reach_mm: 700,
+        }
+    }
+
+    /// Whether the law is sound (D30's checks).
+    fn validate(&self) -> Result<(), ContentError> {
+        let rising = self
+            .sun_log_lux_by_altitude
+            .windows(2)
+            .all(|w| w[0].0 < w[1].0);
+        if self.sun_log_lux_by_altitude.is_empty()
+            || !rising
+            || self.moon_month_hundredths == 0
+            || self.noon_altitude_deg == 0
+            || self.noon_altitude_deg > 90
+            || self.canopy_permille > 1000
+            || self.ground_reflectance_permille == 0
+            || self.ground_reflectance_permille > 1000
+            || self.adrian_k_tenths == 0
+            || self.body.size_mm == 0
+            || self.fruit.size_mm == 0
+            || self.reach_mm == 0
+        {
+            return Err(ContentError::Movement(
+                "light: the sun's curve by rising degrees; a month, a noon height up to 90, \
+                 a canopy and a reflectance up to 1000, k, sizes and the reach above 0",
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Movement {
@@ -5678,6 +5790,9 @@ impl Content {
         }
         if self.movement.player_share_percent > 100 {
             return Err(ContentError::Movement("player_share_percent is 0 to 100"));
+        }
+        if let Some(light) = &self.movement.light {
+            light.validate()?;
         }
         Ok(())
     }

@@ -35,6 +35,7 @@ pub mod memory;
 pub mod open_ground;
 pub mod plan;
 pub mod relief;
+pub mod sky;
 pub mod time;
 pub mod trees;
 pub mod water;
@@ -4359,9 +4360,18 @@ impl World {
             // name after a load.
             let kept = work.crop;
             let crop = kept.or_else(|| self.crop_of(&work.bearer.kind, &work.gives));
-            let rate = crop.map_or(0, |c| self.crops[c].per_hour_g)
-                * body.condition.pace_percent(&rules.needs)
-                / 100;
+            // In the dark, fruit is groped for (1 December 2026).
+            let seen = self.picking_permille(body.pos(), rules);
+            let body = &self.bodies[index];
+            let rate = u32::try_from(
+                u64::from(
+                    crop.map_or(0, |c| self.crops[c].per_hour_g)
+                        * body.condition.pace_percent(&rules.needs)
+                        / 100,
+                ) * seen
+                    / 1000,
+            )
+            .unwrap_or(u32::MAX);
             // Earned from the tick after it began, at each tick's pace.
             let rate = if self.tick > work.since {
                 u64::from(rate)
@@ -5504,12 +5514,72 @@ impl World {
     pub fn sight_tiles_at(&self, pos: Pos, rules: &Content) -> u32 {
         let movement = &rules.movement;
         let own = movement.sight_tiles(self.map.get(pos).unwrap_or(Terrain::Rock));
-        (-1..=1)
+        let day = (-1..=1)
             .flat_map(|dy| (-1..=1).map(move |dx| Pos::new(pos.x + dx, pos.y + dy)))
             .filter_map(|p| self.map.get(p))
             .filter(|t| movement.cost(*t).is_some())
             .map(|t| movement.sight_tiles(t))
-            .fold(own, u32::max)
+            .fold(own, u32::max);
+        day.min(self.seen_tiles(pos, rules))
+    }
+
+    /// The light on the ground at `pos` now, in lux: the sky's, through
+    /// a forest's canopy where one stands ([`sky`]). `None` in a world
+    /// whose content has no light: there, the night's sight is the day's.
+    #[must_use]
+    pub fn lux_at(&self, pos: Pos, rules: &Content) -> Option<f64> {
+        let light = rules.movement.light.as_ref()?;
+        let now = self.time();
+        let per_day = self.calendar.ticks_per_day();
+        let dusk = per_day * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
+        let sky = sky::sky_lux(light, now.day, now.tick_of_day, per_day, dusk);
+        Some(sky::through_canopy(
+            light,
+            sky,
+            self.map.get(pos) == Some(Terrain::Forest),
+        ))
+    }
+
+    /// How far a body standing on `pos` sees a body, a camp or a landmark
+    /// by the light there now, in tiles; [`u32::MAX`] without a light in
+    /// the content. A body sees no farther than its sight by day
+    /// ([`World::sight_tiles_at`]); by night, the dark shortens it.
+    #[must_use]
+    pub fn seen_tiles(&self, pos: Pos, rules: &Content) -> u32 {
+        self.seen_mm(pos, rules, false)
+            .map_or(u32::MAX, |mm| mm / 1000)
+    }
+
+    /// How far a body on `pos` sees a body (`fruit` false) or fruit among
+    /// leaves (`fruit` true), in millimetres, by the light there now.
+    /// `None` without a light in the content.
+    #[must_use]
+    pub fn seen_mm(&self, pos: Pos, rules: &Content, fruit: bool) -> Option<u32> {
+        let light = rules.movement.light.as_ref()?;
+        let lux = self.lux_at(pos, rules)?;
+        let target = if fruit { &light.fruit } else { &light.body };
+        Some(sky::seen_mm(
+            light,
+            target,
+            sky::ground_luminance(light, lux),
+        ))
+    }
+
+    /// The share of its picking rate a body on `pos` keeps by the light
+    /// there, in thousandths: fruit seen within a hand's reach is groped
+    /// for, picked the slower by that share (1 December 2026). 1000
+    /// without a light in the content.
+    #[must_use]
+    pub fn picking_permille(&self, pos: Pos, rules: &Content) -> u64 {
+        match (
+            rules.movement.light.as_ref(),
+            self.seen_mm(pos, rules, true),
+        ) {
+            (Some(light), Some(mm)) => {
+                (u64::from(mm) * 1000 / u64::from(light.reach_mm.max(1))).min(1000)
+            }
+            _ => 1000,
+        }
     }
 
     /// Wakes a body up, if asleep; any deliberate act does.
@@ -7599,6 +7669,31 @@ mod tests {
             }
         }
         turns
+    }
+
+    #[test]
+    fn the_dark_shortens_sight_and_slows_the_picking() {
+        // 1 December 2026: by day a body sees as far as its terrain lets
+        // it; on a moonless night some twenty metres in the open, a tile
+        // under the trees; fruit is groped for.
+        let mut rules = rules();
+        rules.movement.light = Some(content::Light::placeholders());
+        let mut map = Map::filled(8, 8, Terrain::Grass);
+        map.set(Pos::new(6, 6), Terrain::Forest);
+        let mut w = World::empty(Calendar::new(1, 2400).unwrap(), map);
+        let mut events = Vec::new();
+        w.advance(800, &rules, &mut events);
+        let (open, wood) = (Pos::new(1, 1), Pos::new(6, 6));
+        assert_eq!(w.sight_tiles_at(open, &rules), 60);
+        assert_eq!(w.picking_permille(open, &rules), 1000);
+        let dusk = 24 * u64::from(rules.needs.night_from_percent.get(w.time().season));
+        w.advance(dusk + (2400 - dusk) / 2 - 800, &rules, &mut events);
+        assert!(w.is_night(&rules));
+        let night = w.sight_tiles_at(open, &rules);
+        assert!((10..=30).contains(&night), "{night}");
+        assert_eq!(w.seen_tiles(wood, &rules), 0);
+        assert!(w.picking_permille(open, &rules) < 1000);
+        assert_eq!(w.picking_permille(wood, &rules), 0);
     }
 
     #[test]
