@@ -2927,7 +2927,7 @@ pub fn run_watched(
         problems_probe.tick(&world);
         illness_probe.tick((&world, content), &events);
         water_probe.tick((&world, &brains, content), &events);
-        fatigue_probe.tick((&world, content), &events);
+        fatigue_probe.tick((&world, &brains, content), &events);
         // --- end of the hearth's pooling ---
         // --- the food carried home (25 November 2026) ---
         carried.tick((&world, &brains, content), &events, &people);
@@ -3307,7 +3307,7 @@ pub fn run_watched(
         problems_probe.news(&world, &batch);
         problems_probe.judge((&world, &brains, content), &people, &batch);
         water_probe.news((&world, &brains, content), &batch);
-        fatigue_probe.news(content, &batch);
+        fatigue_probe.news(&world, content, &batch);
         // --- learning causes (27 November 2026) ---
         learning_probe.news(&brains, &batch);
         learning_probe.tick(&world, &brains);
@@ -3629,6 +3629,8 @@ pub fn run_watched(
                 | News::HungerBar { .. }
                 | News::Turned { .. }
                 | News::Rested { .. }
+                | News::Stood { .. }
+                | News::SetOff { .. }
                 | News::Untried { .. }
                 | News::Drew { .. }
                 | News::DeedSeen { .. }
@@ -3692,6 +3694,10 @@ pub fn run_watched(
                 will,
                 heard,
             });
+        }
+        // The morning, an eighth of the day after dawn: the fatigues (D61).
+        if tick % calendar.ticks_per_day() == calendar.ticks_per_day() / 8 {
+            fatigue_probe.morning(&world, content);
         }
         // Noon: where the living stand, by cell (the lab's map) and one
         // by one (its map of the movements).
@@ -3786,7 +3792,7 @@ pub fn run_watched(
                     .collect(),
             ));
             positions.push((day, standing));
-            fatigue_probe.noon(&world, content);
+            fatigue_probe.noon(&world, &brains, content);
             // The stored food at noon (D55): what the tribe's living carry.
             let carried = reserves(&world, content, &people);
             for (tribe, &j) in carried.iter().enumerate().take(tribes) {
@@ -4161,7 +4167,7 @@ fn thought(intention: &Intention, why: Why) -> String {
         Why::Gather => "by day, short of a store",
         Why::Hands => "by day, something for its hands here",
         Why::Search => "a close one absent from the fire",
-        Why::Rest => "tired on a walk, it sits a while",
+        Why::Rest => "tired on a walk or at its gathering, it sits a while",
     };
     let act = match intention {
         Intention::MoveTo { target, .. } => format!("walks to ({}, {})", target.x, target.y),
@@ -7282,6 +7288,9 @@ mod tests {
         let settings = Settings { days: 8, ..small() };
         let mut content = content().clone();
         content.needs.reserve_kj = 60_000;
+        // The whole need burnt at rest, as before 1 December 2026 (D61):
+        // sitting on the bare patch no longer saves the reserve.
+        content.needs.rest_burn_percent = 100;
         let report = run_checked(&settings, &content);
         let dead: Vec<_> = report
             .people

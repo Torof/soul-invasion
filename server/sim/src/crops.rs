@@ -1200,8 +1200,9 @@ pub(crate) mod tests {
     fn gathering_a_hazel_takes_its_rate_an_hour_into_the_hand_until_it_is_bare() {
         let (mut world, mut content, chunk, hazel) = valley_with("hazel");
         // Arms that hold the whole crop: this is the gathering's rate, not
-        // what a body holds (D57).
+        // what a body holds (D57); untired (D61: tired, it gathers slower).
         content.movement.hands_g = content.movement.carry_capacity_g;
+        content.needs.tiredness = None;
         run_to(&mut world, &content, 30);
         let full = world.ripe_on(chunk, &hazel)[0].grams;
         let body = body_by(&mut world, &hazel);
@@ -1400,7 +1401,10 @@ pub(crate) mod tests {
         assert_eq!(rest_winter * 100, rest_spring * 80);
         // In a world: a body born in spring and one born in summer, the
         // same time at rest.
-        let (mut world, content, _, _) = valley_with("hazel");
+        // The rule of before (D61: thirst follows the burn, tested with
+        // the tiredness): a body at rest drinks a day's thirst a day.
+        let (mut world, mut content, _, _) = valley_with("hazel");
+        content.needs.thirst_by_burn = false;
         let thirst = |world: &crate::World, id| {
             world
                 .bodies()

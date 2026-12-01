@@ -23,7 +23,7 @@
 // thirst_heat_percent:     the same, by season: a summer's day dries
 //                          faster, a winter's slower (lot 2, D45).
 // thirst_effort_percent:   150 — walking or working, thirst comes half as
-//                          fast again.
+//                          fast again; unread while thirst_by_burn holds.
 // walk_j_per_m:            130 — walking costs energy on top of the day's
 //                          need (the project lead, 24 November 2026: "que
 //                          la marche coûte de l'énergie"): the net cost of
@@ -31,8 +31,44 @@
 //                          kg per metre above rest (Margaria 1938; Bastien
 //                          et al. 2005, Eur J Appl Physiol), 130 J a metre
 //                          for 65 kg: 130 kJ a kilometre, about 31 kcal.
-//                          A smaller body pays by its size. Carried loads
-//                          do not add to it yet.
+//                          A smaller body pays by its size.
+// walk_load_percent:       35 — a full load (the carry capacity, 20 kg) adds
+//                          a third to the walk's cost: the cost of walking
+//                          follows the whole mass moved, body and load
+//                          (Pandolf et al. 1977, J Appl Physiol), 20 kg on
+//                          65 kg some 31 %, a little more for the load
+//                          carried in the arms (D61, amended 1 December
+//                          2026: one effort drives the energy, the thirst
+//                          and the tiredness).
+// rest_burn_percent:       76 — what a body burns at rest, awake or asleep,
+//                          in per cent of its day's need: the resting
+//                          metabolism and what eating costs (a grown man's
+//                          basal rate is some 6,500 kJ a day, two thirds of
+//                          the 10,000 kJ need; FAO/WHO/UNU 2004). Each
+//                          effort adds to it by its intensity. Set so that
+//                          the grown bodies' mean burn a journée stays what
+//                          it was when the whole need was burnt whatever
+//                          they did (calibrated on 1 December 2026 on two
+//                          runs of 96 journées with main's behaviour, seeds
+//                          63 and 64: a grown body burnt 10,045 kJ a
+//                          journée, 600 of them walking, gathered 4.2 hours
+//                          and walked 7.7; at 70 % it burnt 9,526, so 76 %):
+//                          rest saves, effort costs, the mean food balance
+//                          is the same. Above the basal two thirds: this
+//                          world's walk is an amble (a body covers some 0.8
+//                          km a game hour), so little of the day's need
+//                          goes to the walk.
+// gather_kj_per_hour:      620 — an hour of gathering adds to rest: picking
+//                          and bending some 3.3 METs (Ainsworth et al.,
+//                          Compendium of Physical Activities, 2011), 2.3
+//                          times the resting 272 kJ an hour of 65 kg.
+// hands_kj_per_hour:       400 — an hour of work with the hands adds: cutting,
+//                          knapping, folding some 2.5 METs.
+// thirst_by_burn:          true — thirst follows what the body burns: a day's
+//                          thirst at the rate of its whole need, less at
+//                          rest, more at effort, the sweat and the breath of
+//                          the same effort (the body's water lost follows its
+//                          heat made). thirst_effort_percent is unread.
 // cold_per_day_at_night:   300 — eight hours of night without warmth.
 // cold_season_percent:     the night's cold by season, in percent of
 //                          cold_per_day_at_night (the lead, 24 November
@@ -92,6 +128,11 @@
     thirst_heat_percent: (spring: 100, summer: 140, autumn: 100, winter: 80),
     thirst_effort_percent: 150,
     walk_j_per_m: 130,
+    walk_load_percent: 35,
+    rest_burn_percent: 76,
+    gather_kj_per_hour: 620,
+    hands_kj_per_hour: 400,
+    thirst_by_burn: true,
     cold_per_day_at_night: 300,
     cold_season_percent: (spring: 74, summer: 32, autumn: 63, winter: 100),
     cold_relief_per_day: 600,
@@ -1375,39 +1416,70 @@
     ),
     // The tiredness from effort (D61; the project lead, 30 November and 1
     // December 2026: "la fatigue monte avec l'effort et redescend avec le
-    // repos"; "elle doit fluctuer et être un danger rapidement, mais aussi
-    // très facilement redescendre avec le sommeil et le repos"). The real
-    // law has two processes: the need for sleep (`fatigue_per_day_awake`
-    // above: time awake, whatever the effort) and the tiredness of the
-    // muscles, raised by effort, lowered by rest, awake as well as asleep.
-    // This is the second, a gauge of its own (0 to 100). This world has its
-    // own time (a journée some six weeks of a life): what is kept of the
-    // real law is its shape, quick to build and quick to recover, not a
-    // man's rates by the hour. Rates in points a game day (24 game hours)
-    // of the effort or the rest lasting all day. A tired body on a walk
-    // sits when it arrives sooner so (`worth`). Absent: no tiredness.
-    // Every value is a D30 placeholder.
-    // walk_per_day: 480 — 20 points an hour walking: a rested body walking
-    //                        without a pause reaches 80 in four game hours;
-    // load_percent: 50 — a full load (the carry capacity) adds half, in
-    //                        proportion below: 80 in under three hours;
-    // gather_per_day: 240 — 10 points an hour gathering;
-    // hands_per_day: 192 — 8 points an hour working with the hands;
-    // rest_awake_per_day: 1440 — 60 points an hour resting awake: from 80
-    //                        to nothing in some 80 minutes;
-    // rest_asleep_per_day: 2400 — 100 points an hour asleep: an hour of
-    //                        sleep clears it;
-    // pace_percent_by_tiredness: [(0, 100), (50, 100), (100, 50)] — past
-    //                        50 points it walks and works slower, half its
-    //                        pace at 100.
+    // repos"; "plus il se repose et plus ils sont reposés et plus leur
+    // productivité augmente"; "un long repos a quand même plus d'effet que
+    // plein de petites pauses, parce que plein de petites pauses veut dire
+    // plein de dépenses entre les deux"). Beside the need for sleep
+    // (`fatigue_per_day_awake` above: time awake, whatever the effort),
+    // effort tires in two ways, each a gauge of its own (0 to 100). The
+    // short fatigue is the breath and the muscles of the moment: it rises
+    // fast with effort and falls fast at rest, fast at first then slower
+    // (each minute at rest it loses the same share of itself: the fast
+    // phase of recovery after effort, minutes long). The deep fatigue is
+    // the day's wear (the muscles' stores spent, the small damages): it
+    // rises slowly with all the day's walking and work, the efforts
+    // between the pauses included, and falls slowly, by the same law,
+    // mostly asleep; awake only once settled, so that a short pause barely
+    // touches it and a long rest does. The body's productivity (its pace
+    // walking, its rate gathering and working) falls smoothly with both,
+    // the product of the two curves: no step anywhere. A tired body sits
+    // when rest and effort together cost it less so (`worth`), as long as
+    // the cheapest. This world has its own time (a journée some six weeks
+    // of a life): what is kept of the real law is its shape, not a man's
+    // rates by the hour. Absent: no tiredness. Every value is a D30
+    // placeholder.
+    // short_walk_per_hour: 30 — an hour's walk without a pause, unloaded,
+    //                        brings it to 30; short_gather_per_hour: 20;
+    //                        short_hands_per_hour: 15 — gathering and the
+    //                        hands tire slower than walking;
+    // deep_walk_per_hour: 6 — a day of eight hours' walking brings the deep
+    //                        fatigue to some 45; deep_gather_per_hour: 4;
+    //                        deep_hands_per_hour: 3;
+    // load_percent: 50 — a full load (the carry capacity) adds half to the
+    //                        walk's two rates, in proportion below;
+    // short_rest_minutes: 10 — at rest the short fatigue falls to a third of
+    //                        itself in ten minutes: 30 to 11;
+    // deep_rest_asleep_minutes: 90 — asleep, the deep fatigue falls to a
+    //                        third in an hour and a half: a night clears it;
+    // deep_rest_awake_minutes: 240 — awake and settled, to a third in four
+    //                        hours: a long rest lowers it, an hour by a sixth;
+    // deep_settle_minutes: 30 — awake, its fall grows from nothing to that
+    //                        rate over the first half hour sat: a pause of
+    //                        five minutes barely touches it;
+    // short_percent: [(0, 100), (25, 98), (50, 93), (75, 83), (100, 60)] —
+    //                        the productivity by the short fatigue, falling
+    //                        faster the more tired: 93 % at 50 points, 60 %
+    //                        at 100, out of breath;
+    // deep_percent: [(0, 100), (25, 98), (50, 93), (75, 85), (100, 70)] —
+    //                        by the deep fatigue: worn by the day, a body
+    //                        still goes on, at 70 % at 100. The two
+    //                        multiply. (A first, steeper set, 60/8 an hour
+    //                        and a quarter of the pace at 100, starved the
+    //                        gatherers of the first small runs: gentler.)
     tiredness: (
-        walk_per_day: 480,
+        short_walk_per_hour: 30,
+        short_gather_per_hour: 20,
+        short_hands_per_hour: 15,
+        deep_walk_per_hour: 6,
+        deep_gather_per_hour: 4,
+        deep_hands_per_hour: 3,
         load_percent: 50,
-        gather_per_day: 240,
-        hands_per_day: 192,
-        rest_awake_per_day: 1440,
-        rest_asleep_per_day: 2400,
-        pace_percent_by_tiredness: [(0, 100), (50, 100), (100, 50)],
+        short_rest_minutes: 10,
+        deep_rest_asleep_minutes: 90,
+        deep_rest_awake_minutes: 240,
+        deep_settle_minutes: 30,
+        short_percent: [(0, 100), (25, 98), (50, 93), (75, 83), (100, 60)],
+        deep_percent: [(0, 100), (25, 98), (50, 93), (75, 85), (100, 70)],
     ),
     // What a choice is worth (D61; the project lead, 30 November 2026:
     // "avant d'agir, chacun compare ce qu'il espère y gagner, ce que ça lui
@@ -1432,10 +1504,12 @@
     //                        it chooses, and the walk itself is the same
     //                        now or tomorrow);
     // tired_permille_per_hour: 60 — an hour's walk more at full fatigue
-    //                        felt, in proportion below: four hours home
-    //                        at 70 points of tiredness against rested
-    //                        tomorrow, some 110 per mille, six points of
-    //                        chance to stay out (fatigue's piece, on);
+    //                        felt (the deep fatigue, or the need for sleep
+    //                        past drowsy_from, the greater), in proportion
+    //                        below: four hours home at 50 points of deep
+    //                        fatigue against rested tomorrow, some 120 per
+    //                        mille, seven points of chance to stay out
+    //                        (fatigue's piece, on);
     // drowsy_from: 80 — the need for sleep is felt on a walk from this many
     //                        points (to 100, a collapse, where it is felt
     //                        whole): before it, time awake costs nothing;
@@ -1444,7 +1518,13 @@
     // family_percent: 100 — the `family` weights (a spouse, each young
     //                        child apart), as a move weighs them (on);
     // company_percent: 100 — the `company` weights (too few others, by
-    //                        sociability), as a move weighs them (on).
+    //                        sociability), as a move weighs them (on);
+    // need_percent: 100 — a minute sat to rest weighs a minute more at full
+    //                        hunger or thirst (the greater), in proportion
+    //                        below: the rest postpones the need. Weighed
+    //                        again as the need grows, a body gets up when a
+    //                        rest no longer wins, and does not sit again at
+    //                        once: the same weighing.
     worth: (
         shift_percent_by_permille: [(-1000, -60), (0, 0), (1000, 60)],
         walk_permille_per_hour: 0,
@@ -1453,6 +1533,7 @@
         food_percent: 0,
         family_percent: 100,
         company_percent: 100,
+        need_percent: 100,
     ),
     // The passages remembered and told (D53, amended 26 November 2026; the
     // project lead, 24 November 2026: "Une personne qui trouve le chemin

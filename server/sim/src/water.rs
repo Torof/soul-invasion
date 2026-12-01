@@ -218,7 +218,7 @@ impl World {
         if self.in_the_way(id, &[into]).is_some() {
             return refuse(events, Refusal::HandsFull);
         }
-        let until = Tick(self.tick.0 + self.gesture_ticks(rules));
+        let until = Tick(self.tick.0 + self.gesture_ticks(index, rules));
         self.begin(
             index,
             Making {

@@ -25,7 +25,7 @@
 //! around it (who lies within the fire's reach, the food in sight), and
 //! who slept at its fire the last night it slept at home.
 
-use crate::content::Content;
+use crate::content::{Content, Exertion, SPENT_POINT, Spent, Tiredness};
 use crate::map::Pos;
 use crate::{Body, BodyId, World};
 
@@ -158,35 +158,35 @@ pub(super) fn walk_minutes(world: &World, rules: &Content, body: &Body, tiles: u
 }
 
 /// What walking `minutes` costs a body starting with a need for sleep of
-/// `sleep` points and a tiredness of `tired` points, in per mille of a day
-/// of need (D61): each hour `worth.walk_permille_per_hour`, and
+/// `sleep` points and a deep fatigue of `tired` points, in per mille of a
+/// day of need (D61): each hour `worth.walk_permille_per_hour`, and
 /// `worth.tired_permille_per_hour` more at full fatigue felt
 /// ([`crate::content::Worth::felt`]), in proportion below; the fatigue
 /// felt taken halfway between its start and its end, both gauges rising
-/// as the body walks.
+/// as the body walks. Deep fatigue is the one felt on a long walk: the
+/// short one comes and goes with the pauses.
 pub(super) fn walk_cost(rules: &Content, (sleep, tired): (u32, u32), minutes: u64) -> i64 {
     let worth = &rules.needs.worth;
     if worth.walk_permille_per_hour == 0 && worth.tired_permille_per_hour == 0 {
         return 0;
     }
-    let rise = |per_day: u32, from: u32| {
-        let up = u64::from(per_day) * minutes / 1_440;
-        u32::try_from((u64::from(from) + up).min(100)).unwrap_or(100)
-    };
-    let walking = rules.needs.tiredness.as_ref().map_or(0, |t| t.walk_per_day);
+    let sleep_up = u64::from(rules.needs.fatigue_per_day_awake) * minutes / 1_440;
+    let tired_up = rules
+        .needs
+        .tiredness
+        .as_ref()
+        .map_or(0, |t| u64::from(t.deep_walk_per_hour) * minutes / 60);
+    let rise = |up: u64, from: u32| u32::try_from((u64::from(from) + up).min(100)).unwrap_or(100);
     let start = worth.felt(sleep, tired);
-    let end = worth.felt(
-        rise(rules.needs.fatigue_per_day_awake, sleep),
-        rise(walking, tired),
-    );
+    let end = worth.felt(rise(sleep_up, sleep), rise(tired_up, tired));
     let per_hour = u64::from(worth.walk_permille_per_hour) * 100
         + u64::from(worth.tired_permille_per_hour) * u64::from(start + end) / 2;
     i64::try_from(minutes * per_hour / 6_000).unwrap_or(i64::MAX)
 }
 
-/// The tiredness `body` will wake with after tonight's sleep (its need for
-/// sleep spent): what it has now less a night's rest asleep, the night as
-/// long as the season's.
+/// The deep fatigue `body` will wake with after tonight's sleep: what it
+/// has now, asleep through a night as long as the season's, by the law
+/// it knows ([`crate::content::Tiredness::spend`], ten minutes a step).
 pub(super) fn rested(world: &World, rules: &Content, body: &Body) -> u32 {
     let Some(tiredness) = &rules.needs.tiredness else {
         return 0;
@@ -194,8 +194,13 @@ pub(super) fn rested(world: &World, rules: &Content, body: &Body) -> u32 {
     let night_percent = 100u64.saturating_sub(u64::from(
         rules.needs.night_from_percent.get(world.time().season),
     ));
-    let rest = u64::from(tiredness.rest_asleep_per_day) * night_percent / 100;
-    u32::try_from(u64::from(body.condition().tiredness.points()).saturating_sub(rest)).unwrap_or(0)
+    let per_day = world.calendar().ticks_per_day();
+    let step = per_day / 144;
+    let mut spent = body.condition().spent();
+    for _ in 0..144 * night_percent / 100 {
+        tiredness.spend(&mut spent, Exertion::Rest { asleep: true }, step, per_day);
+    }
+    u32::try_from(spent.deep / SPENT_POINT).unwrap_or(100)
 }
 
 /// What the trip's choice weighs, staying out against going home (D61):
@@ -233,7 +238,7 @@ pub(super) fn trip_worth(
     (home_tiles, food_kj): (u64, Option<u64>),
 ) -> TripWorth {
     let c = body.condition();
-    let (sleep, tired) = (c.fatigue.points(), c.tiredness.points());
+    let (sleep, tired) = (c.fatigue.points(), c.weariness.points());
     let minutes = walk_minutes(world, rules, body, home_tiles);
     let mut trip = TripWorth {
         felt: rules.needs.worth.felt(sleep, tired),
@@ -270,104 +275,303 @@ pub(super) fn toil_of(world: &World, rules: &Content, effort: crate::Effort) -> 
     hours_x100 * 24 / per_day / 100
 }
 
-/// The game minutes of a step of the walk, looked at for a rest (D61).
-const STEP_MINUTES: u64 = 15;
+/// The game minutes of a step of the law, as a body foresees its effort
+/// and its rest (D61).
+pub(super) const STEP_MINUTES: u64 = 2;
 
-/// The minutes a rest is weighed by, and the longest weighed.
-const REST_STEP_MINUTES: u64 = 10;
+/// The longest effort a body foresees, in game minutes at its rested
+/// pace: what lies beyond is the same whatever it does now.
+const FORESEEN_MINUTES: u64 = 480;
 
-/// What a tired body on a walk weighs (D61; the project lead, 1 December
-/// 2026: the tiredness "doit fluctuer et être un danger rapidement, mais
-/// aussi très facilement redescendre avec le sommeil et le repos").
+/// The pauses a body weighs, in game minutes.
+const PAUSES: [u64; 10] = [2, 4, 6, 8, 10, 13, 16, 20, 25, 30];
+
+/// The long rests a body weighs, in game minutes.
+const LONG_RESTS: [u64; 6] = [30, 45, 60, 90, 120, 180];
+
+/// The cycle key: the effort's kind, its load, the deep fatigue, a sat
+/// minute's weight, a day's ticks.
+type CycleKey = (u8, u32, u64, u64, u64);
+
+/// The cycles weighed, and the law they were weighed by.
+type Cycles = (
+    Option<Tiredness>,
+    std::collections::BTreeMap<CycleKey, Option<Cycle>>,
+);
+
+thread_local! {
+    /// The cycles weighed (D61): a pure memo, the same answer whatever the
+    /// order of the asking.
+    static CYCLES: std::cell::RefCell<Cycles> =
+        const { std::cell::RefCell::new((None, std::collections::BTreeMap::new())) };
+}
+
+/// What a tired body weighs (D61; the project lead, 1 December 2026:
+/// "plus il se repose et plus ils sont reposés et plus leur productivité
+/// augmente").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pause {
-    /// Sitting `minutes` now, then walking, takes less time than walking
-    /// on slowed: it rests.
+    /// Sitting `minutes` now, then going on, costs less than going on
+    /// now: it rests.
     Rest {
         /// How long it rests, in game minutes.
         minutes: u64,
     },
-    /// Walking on takes no longer; looked at again after `again_in` game
-    /// minutes of walk, when a rest would win, if ever before it arrives.
+    /// Going on now costs no more; looked at again after `again_in` game
+    /// minutes of the effort, when a pause would first win, if ever before
+    /// it is done.
     Walk {
-        /// When to look again, in game minutes of walk.
+        /// When to look again, in game minutes of the effort.
         again_in: Option<u64>,
     },
 }
 
-/// The rest, in game minutes, that makes a walk of `full` rested minutes
-/// from `tired` points shortest, rest and walk counted together (0: none
-/// shortens it), and that total. As the project lead put it (1 December
-/// 2026): going on now at its slowed pace, against sitting a while then
-/// going on at the pace it has once rested; neither counts the tiredness
-/// the walk will bring back (both alike: no foresight).
-fn best_rest(pace: &dyn Fn(u32) -> u64, resting: u64, tired: u32, full: u64) -> (u64, u64) {
-    let walk = |t: u32| (full * 100).div_ceil(pace(t).max(1));
-    let mut best = (0, walk(tired));
-    if resting == 0 {
-        return best;
-    }
-    // Rested to nothing in this many minutes: no use resting longer.
-    let to_zero = (u64::from(tired) * 1_440).div_ceil(resting);
-    let mut rest = REST_STEP_MINUTES;
-    while rest < to_zero + REST_STEP_MINUTES {
-        let after = u64::from(tired).saturating_sub(resting * rest / 1_440);
-        let total = rest + walk(u32::try_from(after).unwrap_or(0));
-        if total < best.1 {
-            best = (rest, total);
-        }
-        rest += REST_STEP_MINUTES;
-    }
-    best
+/// What a body knows of its effort ahead, to weigh a rest (D61).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Ahead<'a> {
+    /// The law of its tiredness.
+    pub tiredness: &'a Tiredness,
+    /// What it does: walking (with its load) or gathering.
+    pub exertion: Exertion,
+    /// The game minutes the effort takes it rested.
+    pub full: u64,
+    /// A day's ticks.
+    pub per_day: u64,
+    /// What a minute sat weighs, in per cent of a minute: its hunger or
+    /// thirst postponed ([`crate::content::Worth::need_percent`]).
+    pub sat_percent: u64,
 }
 
-/// Whether `body`, with `full` game minutes of walk left at its rested
-/// pace and carrying `load_g`, rests now or walks on (D61): the frame's
-/// cost in time, two options, the same arrival. Going on now at its
-/// slowed pace, its tiredness rising as it walks; or sitting a while,
-/// its tiredness falling at rest awake, then going on faster. It rests
-/// when that arrives sooner. No threshold: a pause, a halt halfway or
-/// none come of the comparison. Walking on, it looks again at the first
-/// point of its walk where a rest would win.
-pub(super) fn pause_or_walk(rules: &Content, body: &Body, full: u64) -> Pause {
-    let Some(tiredness) = &rules.needs.tiredness else {
-        return Pause::Walk { again_in: None };
-    };
-    let c = body.condition();
-    let rested = u64::from(c.pace_at(&rules.needs, 0)).max(1);
-    let pace = |t: u32| u64::from(c.pace_at(&rules.needs, t)) * 100 / rested;
-    let walking = u64::from(
-        tiredness
-            .effort_per_day(
-                (true, false, false),
-                (body.load_g(), rules.movement.carry_capacity_g),
-            )
-            .unwrap_or(0),
-    );
-    let resting = u64::from(tiredness.rest_awake_per_day);
-    let tired = c.tiredness.points();
-    let (rest, _) = best_rest(&pace, resting, tired, full);
-    if rest > 0 {
-        return Pause::Rest { minutes: rest };
+/// The pauses a body knows it can take as it goes (D61): from `top` short
+/// fatigue it sits `minutes`, down to `low`, then goes on back up to
+/// `top`, over and over, the cycle that keeps its rate highest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Cycle {
+    top: u64,
+    low: u64,
+    minutes: u64,
+    /// Its rate: per mille of a rested minute's effort a weighed minute.
+    rate: u64,
+}
+
+impl Ahead<'_> {
+    /// The ticks of a step.
+    fn step(&self) -> u64 {
+        (self.per_day * STEP_MINUTES / 1_440).max(1)
     }
-    // Where along the walk would a rest first win? Looked at every
-    // quarter of an hour of walk.
-    let mut walked = 0;
-    let mut t = tired;
-    let mut left = full;
-    while left > 0 {
-        let step = STEP_MINUTES;
-        // The rested minutes a quarter of an hour covers from `t`, and the
-        // tiredness it adds.
-        let covered = (pace(t) * step / 100).clamp(1, left);
-        walked += step;
-        left -= covered;
-        t = u32::try_from((u64::from(t) + walking * step / 1_440).min(100)).unwrap_or(100);
-        if left > 0 && best_rest(&pace, resting, t, left).0 > 0 {
-            return Pause::Walk {
-                again_in: Some(walked),
-            };
+
+    fn rest(&self, spent: &mut Spent, minutes: u64) {
+        for _ in 0..minutes / STEP_MINUTES {
+            self.tiredness.spend(
+                spent,
+                Exertion::Rest { asleep: false },
+                self.step(),
+                self.per_day,
+            );
         }
     }
-    Pause::Walk { again_in: None }
+
+    /// The cycle of pauses that keeps the body's rate highest at its deep
+    /// fatigue `deep` (the deep one taken as it is: it moves slowly), a
+    /// minute sat weighed by `sat_percent`. Its rate over a cycle: the
+    /// rested minutes of effort covered between `low` and `top`, over the
+    /// minutes sat and walked. One goes on while the moment's rate beats
+    /// the best a cycle gives, and pauses when it falls under it (the
+    /// marginal value theorem of the foragers, Charnov 1976).
+    ///
+    /// Read from what was weighed before (a pure memo): the deep fatigue
+    /// known to the point, the load to a twentieth of the capacity, the
+    /// cycle itself weighed thousands of steps of the law at a time.
+    fn cycle(&self, deep: u64) -> Option<Cycle> {
+        let deep = deep / SPENT_POINT * SPENT_POINT;
+        let (kind, exertion) = match self.exertion {
+            Exertion::Walk { load_permille } => {
+                let load = (load_permille.min(1000) + 25) / 50 * 50;
+                (
+                    0,
+                    Exertion::Walk {
+                        load_permille: load,
+                    },
+                )
+            }
+            Exertion::Gather => (1, Exertion::Gather),
+            Exertion::Hands => (2, Exertion::Hands),
+            Exertion::Rest { .. } => return None,
+        };
+        let load = match exertion {
+            Exertion::Walk { load_permille } => load_permille,
+            _ => 0,
+        };
+        let key = (kind, load, deep, self.sat_percent, self.per_day);
+        CYCLES.with_borrow_mut(|(law, known)| {
+            if law.as_ref() != Some(self.tiredness) || known.len() > 100_000 {
+                *law = Some(self.tiredness.clone());
+                known.clear();
+            }
+            *known
+                .entry(key)
+                .or_insert_with(|| Ahead { exertion, ..*self }.cycle_weighed(deep))
+        })
+    }
+
+    fn cycle_weighed(&self, deep: u64) -> Option<Cycle> {
+        let at = |short| Spent {
+            short,
+            deep,
+            sat_ticks: 0,
+        };
+        let mut best: Option<(u64, Cycle)> = None;
+        for top in (10..=95).step_by(5) {
+            let top = top * SPENT_POINT;
+            let mut low = at(top);
+            let mut sat = 0;
+            for minutes in PAUSES {
+                self.rest(&mut low, minutes - sat);
+                sat = minutes;
+                // Back up to `top`, the rested minutes covered.
+                let (mut s, mut covered, mut walked) = (low, 0, 0);
+                while s.short < top && walked < FORESEEN_MINUTES {
+                    covered += self.tiredness.permille(s) * STEP_MINUTES;
+                    walked += STEP_MINUTES;
+                    self.tiredness
+                        .spend(&mut s, self.exertion, self.step(), self.per_day);
+                }
+                let cost = minutes * self.sat_percent + walked * 100;
+                // Its rate in rested minutes covered a weighed minute.
+                let rate = covered * 100 / cost.max(1);
+                if best.is_none_or(|(r, _)| rate > r) {
+                    best = Some((
+                        rate,
+                        Cycle {
+                            top,
+                            low: low.short,
+                            minutes,
+                            rate,
+                        },
+                    ));
+                }
+            }
+        }
+        best.map(|(_, cycle)| cycle)
+    }
+
+    /// The weighed minutes doing `full` rested minutes of the effort takes
+    /// from `spent`, pausing as `cycle` says: the law ticking a step at a
+    /// time, a minute sat weighed by `sat_percent`.
+    fn done_in(&self, mut spent: Spent, full: u64, cycle: Option<Cycle>) -> u64 {
+        let target = full.min(FORESEEN_MINUTES) * 1000;
+        let (mut done, mut cost) = (0, 0);
+        while done < target {
+            if let Some(c) = cycle
+                && self.tiredness.permille(spent) < c.rate
+            {
+                let mut minutes = 0;
+                while spent.short > c.low && minutes < 60 {
+                    self.rest(&mut spent, STEP_MINUTES);
+                    minutes += STEP_MINUTES;
+                }
+                cost += minutes * self.sat_percent;
+            }
+            let rate = self.tiredness.permille(spent).max(1);
+            if cost >= 300 * FORESEEN_MINUTES {
+                return cost + (target - done) * 100 / rate;
+            }
+            done += rate * STEP_MINUTES;
+            cost += STEP_MINUTES * 100;
+            self.tiredness
+                .spend(&mut spent, self.exertion, self.step(), self.per_day);
+        }
+        cost
+    }
+}
+
+/// Whether a body, `spent` and with `ahead` of effort, rests now or goes
+/// on (D61, amended 1 December 2026), by what it knows of its own body:
+/// what effort and rest do to it, so the pauses it can take as it goes
+/// ([`Ahead::cycle`]: the short fatigue built and healed, over and over,
+/// at the rate that is highest). It pauses when its short fatigue reaches
+/// the cycle's top, as long as the cycle says; a long rest when that and
+/// the effort ahead, pausing so, cost less than going on now (the deep
+/// fatigue, healed only once settled, is worth it on a long effort ahead).
+/// Each minute sat weighs more by the hunger or thirst it postpones. No
+/// threshold set by hand: the pauses, their length, a long rest or none
+/// come of the comparison. Near the end of its effort, it pauses only if
+/// it is done sooner so.
+pub(super) fn pause_or_walk(spent: Spent, ahead: &Ahead) -> Pause {
+    let full = ahead.full.min(FORESEEN_MINUTES);
+    let cycle = ahead.cycle(spent.deep);
+    let on = ahead.done_in(spent, full, cycle);
+    let mut best = (0, on);
+    let mut sat = spent;
+    let mut rested = 0;
+    for minutes in LONG_RESTS {
+        ahead.rest(&mut sat, minutes - rested);
+        rested = minutes;
+        let cost = minutes * ahead.sat_percent + ahead.done_in(sat, full, ahead.cycle(sat.deep));
+        if cost < best.1 {
+            best = (minutes, cost);
+        }
+    }
+    if best.0 > 0 {
+        return Pause::Rest { minutes: best.0 };
+    }
+    let Some(cycle) = cycle else {
+        return Pause::Walk { again_in: None };
+    };
+    if ahead.tiredness.permille(spent) < cycle.rate {
+        // The pause the cycle says, if it is done sooner so.
+        let mut low = spent;
+        let mut minutes = 0;
+        while low.short > cycle.low && minutes < 60 {
+            ahead.rest(&mut low, STEP_MINUTES);
+            minutes += STEP_MINUTES;
+        }
+        if minutes > 0
+            && minutes * ahead.sat_percent + ahead.done_in(low, full, None)
+                < ahead.done_in(spent, full, None)
+        {
+            return Pause::Rest { minutes };
+        }
+        return Pause::Walk { again_in: None };
+    }
+    // Its rate falls under the cycle's in so many minutes of the effort.
+    let mut at = spent;
+    let mut minutes = 0;
+    while ahead.tiredness.permille(at) >= cycle.rate && minutes < full {
+        ahead
+            .tiredness
+            .spend(&mut at, ahead.exertion, ahead.step(), ahead.per_day);
+        minutes += STEP_MINUTES;
+    }
+    Pause::Walk {
+        again_in: (minutes < full).then_some(minutes.max(1)),
+    }
+}
+
+/// Whether a body sat `spent`, its rest meant to last `left` game minutes
+/// more, sits on (D61): weighed again as it is now, its hunger and thirst
+/// grown. A pause, while its short fatigue is above the cycle's low; a
+/// long rest, while the rest left and the effort after cost less than
+/// going on now.
+pub(super) fn sits_on(spent: Spent, ahead: &Ahead, left: u64) -> bool {
+    if left == 0 {
+        return false;
+    }
+    if let Some(cycle) = ahead.cycle(spent.deep)
+        && spent.short > cycle.low
+    {
+        let mut low = spent;
+        ahead.rest(&mut low, STEP_MINUTES);
+        let full = ahead.full.min(FORESEEN_MINUTES);
+        if STEP_MINUTES * ahead.sat_percent + ahead.done_in(low, full, None)
+            < ahead.done_in(spent, full, None)
+        {
+            return true;
+        }
+    }
+    let full = ahead.full.min(FORESEEN_MINUTES);
+    let mut sat = spent;
+    ahead.rest(&mut sat, left);
+    left * ahead.sat_percent + ahead.done_in(sat, full, ahead.cycle(sat.deep))
+        < ahead.done_in(spent, full, ahead.cycle(spent.deep))
 }

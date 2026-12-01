@@ -311,9 +311,15 @@ impl World {
         self.put_gives(index, (item, into), rules, &mut Vec::new())
     }
 
-    /// The ticks of a gesture: the content's minutes.
-    pub(crate) fn gesture_ticks(&self, rules: &Content) -> u64 {
-        (self.calendar.ticks_per_day() * u64::from(rules.needs.hands.gesture_minutes) / (24 * 60))
+    /// The ticks of a gesture: the content's minutes, longer tired.
+    pub(crate) fn gesture_ticks(&self, index: usize, rules: &Content) -> u64 {
+        // Slower tired (D61, amended 1 December 2026): its tiredness as
+        // it begins sets the gesture's length.
+        let pace = rules.needs.tiredness.as_ref().map_or(100, |t| {
+            u64::from(t.percent(self.bodies[index].condition.spent())).max(1)
+        });
+        (self.calendar.ticks_per_day() * u64::from(rules.needs.hands.gesture_minutes) * 100
+            / (24 * 60 * pace))
             .max(1)
     }
 
@@ -385,7 +391,7 @@ impl World {
                 item: Some(with),
             });
         }
-        let until = Tick(self.tick.0 + self.gesture_ticks(rules));
+        let until = Tick(self.tick.0 + self.gesture_ticks(index, rules));
         self.begin(
             index,
             Making {
@@ -426,7 +432,7 @@ impl World {
         if !self.hands_free(index, Gesture::Fold, &[item], events) {
             return;
         }
-        let until = Tick(self.tick.0 + self.gesture_ticks(rules));
+        let until = Tick(self.tick.0 + self.gesture_ticks(index, rules));
         self.begin(
             index,
             Making {
@@ -467,7 +473,7 @@ impl World {
         if !self.hands_free(index, Gesture::PutIn, &[item, into], events) {
             return;
         }
-        let until = Tick(self.tick.0 + self.gesture_ticks(rules));
+        let until = Tick(self.tick.0 + self.gesture_ticks(index, rules));
         self.begin(
             index,
             Making {
@@ -527,7 +533,7 @@ impl World {
         if !self.hands_free(index, Gesture::Strike, &[item, with], events) {
             return;
         }
-        let until = Tick(self.tick.0 + self.gesture_ticks(rules));
+        let until = Tick(self.tick.0 + self.gesture_ticks(index, rules));
         self.begin(
             index,
             Making {
@@ -629,7 +635,7 @@ impl World {
         if !self.hands_free(index, Gesture::TakeOut, &things, events) {
             return;
         }
-        let until = Tick(self.tick.0 + self.gesture_ticks(rules));
+        let until = Tick(self.tick.0 + self.gesture_ticks(index, rules));
         self.begin(
             index,
             Making {

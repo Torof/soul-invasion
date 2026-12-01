@@ -505,6 +505,33 @@ pub struct Needs {
     /// free.
     #[serde(default)]
     pub walk_j_per_m: u32,
+    /// What a full load (the carry capacity) adds to the walk's cost, in
+    /// per cent of it; in proportion below (D61, amended 1 December 2026:
+    /// one effort drives the energy, the thirst and the tiredness). 0 when
+    /// absent.
+    #[serde(default)]
+    pub walk_load_percent: u32,
+    /// What a body burns at rest, awake or asleep, in per cent of its day's
+    /// need: its resting metabolism; each effort adds to it by its
+    /// intensity, the walk by `walk_j_per_m`, gathering and work with the
+    /// hands by the hour (D61, amended 1 December 2026). 100 when absent:
+    /// the day's need is burnt whatever the body does, as before.
+    #[serde(default = "percent_100")]
+    pub rest_burn_percent: u32,
+    /// What an hour of gathering adds for a grown body, in kilojoules; a
+    /// smaller body by its size. 0 when absent.
+    #[serde(default)]
+    pub gather_kj_per_hour: u32,
+    /// What an hour of work with the hands adds, as `gather_kj_per_hour`.
+    #[serde(default)]
+    pub hands_kj_per_hour: u32,
+    /// Thirst follows what the body burns (D61, amended 1 December 2026):
+    /// `thirst_per_day` at the rate of its whole day's need, less at rest,
+    /// more at effort, the same effort as the energy's, and
+    /// `thirst_effort_percent` unread. False when absent: thirst rises by
+    /// `thirst_effort_percent` while walking or working, as before.
+    #[serde(default)]
+    pub thirst_by_burn: bool,
     /// Cold rises this much per day of night, without warmth.
     pub cold_per_day_at_night: u32,
     /// The night's cold by season, in percent of `cold_per_day_at_night`:
@@ -630,10 +657,10 @@ pub struct Needs {
     #[serde(default)]
     pub trips: Trips,
     /// The body's tiredness from effort (D61): walking, carrying,
-    /// gathering and working with the hands tire the body, rest lowers it,
-    /// awake slower than asleep, and a body worn out walks slower. Beside
-    /// the need for sleep (`fatigue_per_day_awake`), which time awake
-    /// raises whatever the effort. Absent: no tiredness, as before.
+    /// gathering and working with the hands tire the body, short and deep,
+    /// rest lowers both, and a tired body walks, gathers and works slower.
+    /// Beside the need for sleep (`fatigue_per_day_awake`), which time
+    /// awake raises whatever the effort. Absent: no tiredness, as before.
     #[serde(default, deserialize_with = "present")]
     pub tiredness: Option<Tiredness>,
     /// What a choice is worth (D61): the gain hoped, less the cost, less
@@ -1099,100 +1126,209 @@ pub struct Trips {
 }
 
 /// The body's tiredness from effort (D61; the project lead, 30 November
-/// 2026: "la fatigue monte avec l'effort et redescend avec le repos").
-/// The real law is two processes: the need for sleep, raised by the time
-/// awake whatever the effort (`Needs::fatigue_per_day_awake`, as before),
-/// and the tiredness of the muscles, raised by effort and lowered by rest,
-/// awake as well as asleep, slower awake. This is the second, a gauge of
-/// its own (0 to 100), so that resting awake lowers it and not the need
-/// for sleep. Rates in points a game day of the effort or rest lasting
-/// all day. D30 placeholders, named and explained in `content/needs.ron`.
+/// 2026: "la fatigue monte avec l'effort et redescend avec le repos"; 1
+/// December 2026: "plus il se repose et plus ils sont reposés et plus
+/// leur productivité augmente"). Beside the need for sleep, raised by the
+/// time awake whatever the effort (`Needs::fatigue_per_day_awake`, as
+/// before), effort tires in two ways, each a gauge of its own (0 to 100):
+///
+/// - **short** fatigue, the breath and the muscles of the moment: it
+///   rises fast with effort and falls fast at rest, fast at first then
+///   slower and slower (it loses the same share of itself each minute,
+///   `short_rest_minutes` the time it takes to fall to about a third),
+///   so a short pause heals much of it;
+/// - **deep** fatigue, the day's wear: it rises slowly with the walking
+///   and the work of the whole day, the efforts between the pauses
+///   included, and falls slowly, by the same law, `deep_rest_asleep_minutes`
+///   asleep and `deep_rest_awake_minutes` awake; awake, only once settled:
+///   the first `deep_settle_minutes` sat, its fall grows from nothing to
+///   its full rate, so a short pause barely touches it and a long rest
+///   does.
+///
+/// The body's productivity, its pace walking and its rate gathering and
+/// working with its hands, falls smoothly with both, the product of
+/// `short_percent` and `deep_percent` (straight lines between their
+/// points): no step anywhere. Rates in points an hour of the effort. D30
+/// placeholders, named and explained in `content/needs.ron`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tiredness {
-    /// Walking, a day of it, unloaded.
-    pub walk_per_day: u32,
-    /// What a full load (the carry capacity) adds to the walk, in per cent
-    /// of it; in proportion below.
+    /// Short fatigue an hour of walking, unloaded.
+    pub short_walk_per_hour: u32,
+    /// Short fatigue an hour of gathering.
+    pub short_gather_per_hour: u32,
+    /// Short fatigue an hour of work with the hands (a gesture, D57).
+    pub short_hands_per_hour: u32,
+    /// Deep fatigue an hour of walking, unloaded.
+    pub deep_walk_per_hour: u32,
+    /// Deep fatigue an hour of gathering.
+    pub deep_gather_per_hour: u32,
+    /// Deep fatigue an hour of work with the hands.
+    pub deep_hands_per_hour: u32,
+    /// What a full load (the carry capacity) adds to the walk's two rates,
+    /// in per cent of them; in proportion below.
     pub load_percent: u32,
-    /// Gathering, a day of it.
-    pub gather_per_day: u32,
-    /// Working with the hands (a gesture, D57), a day of it.
-    pub hands_per_day: u32,
-    /// Resting awake (no effort), a day of it.
-    pub rest_awake_per_day: u32,
-    /// Asleep, a day of it.
-    pub rest_asleep_per_day: u32,
-    /// Its pace, walking and working, in per cent by its tiredness:
-    /// (tiredness, per cent), in a straight line between, rising
-    /// tiredness. Empty: tiredness never slows it.
-    pub pace_percent_by_tiredness: Vec<(u32, u32)>,
+    /// At rest, awake or asleep, the minutes short fatigue takes to fall
+    /// to about a third (e^-1) of itself.
+    pub short_rest_minutes: u32,
+    /// Asleep, the minutes deep fatigue takes to fall to about a third.
+    pub deep_rest_asleep_minutes: u32,
+    /// Awake and settled, the minutes deep fatigue takes to fall to about
+    /// a third.
+    pub deep_rest_awake_minutes: u32,
+    /// Awake, the minutes sat before deep fatigue falls at its full rate,
+    /// growing from nothing in a straight line.
+    pub deep_settle_minutes: u32,
+    /// Productivity in per cent by short fatigue: (fatigue, per cent),
+    /// in a straight line between.
+    pub short_percent: Vec<(u32, u32)>,
+    /// Productivity in per cent by deep fatigue, as `short_percent`.
+    pub deep_percent: Vec<(u32, u32)>,
 }
+
+/// What a body does, for its tiredness (D61).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exertion {
+    /// Walking, carrying `load_permille` of its capacity (at most 1000).
+    Walk {
+        /// Its load, in per mille of its capacity.
+        load_permille: u32,
+    },
+    /// Gathering.
+    Gather,
+    /// Working with its hands.
+    Hands,
+    /// Resting, awake or `asleep`.
+    Rest {
+        /// Asleep?
+        asleep: bool,
+    },
+}
+
+/// A body's two fatigues from effort, in millionths of a point (D61), and
+/// the ticks it has sat awake since it last toiled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Spent {
+    /// Short fatigue, 0 to 100,000,000.
+    pub short: u64,
+    /// Deep fatigue, 0 to 100,000,000.
+    pub deep: u64,
+    /// Ticks sat awake since it last toiled.
+    pub sat_ticks: u64,
+}
+
+/// A point of fatigue in [`Spent`]'s units.
+pub const SPENT_POINT: u64 = 1_000_000;
 
 impl Tiredness {
     /// The placeholders of `content/needs.ron` (D30).
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
-            walk_per_day: 480,
+            short_walk_per_hour: 30,
+            short_gather_per_hour: 20,
+            short_hands_per_hour: 15,
+            deep_walk_per_hour: 6,
+            deep_gather_per_hour: 4,
+            deep_hands_per_hour: 3,
             load_percent: 50,
-            gather_per_day: 240,
-            hands_per_day: 192,
-            rest_awake_per_day: 1440,
-            rest_asleep_per_day: 2400,
-            pace_percent_by_tiredness: vec![(0, 100), (50, 100), (100, 50)],
+            short_rest_minutes: 10,
+            deep_rest_asleep_minutes: 90,
+            deep_rest_awake_minutes: 240,
+            deep_settle_minutes: 30,
+            short_percent: vec![(0, 100), (25, 98), (50, 93), (75, 83), (100, 60)],
+            deep_percent: vec![(0, 100), (25, 98), (50, 93), (75, 85), (100, 70)],
         }
     }
 
-    /// Its pace in per cent at `tiredness` points.
+    /// Its productivity in per mille at `spent`: walking pace, gathering
+    /// and working alike, before age, weakness and illness.
     #[must_use]
-    pub fn pace_percent(&self, tiredness: u32) -> u32 {
-        if self.pace_percent_by_tiredness.is_empty() {
-            return 100;
-        }
-        u32::try_from(along(
-            &self.pace_percent_by_tiredness,
-            u64::from(tiredness) * 1000,
-            1,
-        ))
-        .unwrap_or(100)
+    pub fn permille(&self, spent: Spent) -> u64 {
+        let at = |curve: &[(u32, u32)], raw: u64| {
+            if curve.is_empty() {
+                1000
+            } else {
+                curve_at(curve, raw.min(100 * SPENT_POINT) / 1000).min(1000)
+            }
+        };
+        at(&self.short_percent, spent.short) * at(&self.deep_percent, spent.deep) / 1000
     }
 
-    /// What a day of effort raises it by: walking (`walking`, carrying
-    /// `load_g` of `capacity_g`), else gathering, else working with the
-    /// hands; `None` at rest.
+    /// Its productivity in per cent at `spent`, as [`Tiredness::permille`].
     #[must_use]
-    pub fn effort_per_day(
-        &self,
-        (walking, gathering, hands): (bool, bool, bool),
-        (load_g, capacity_g): (u32, u32),
-    ) -> Option<u32> {
-        if walking {
-            let load = u64::from(load_g.min(capacity_g)) * u64::from(self.load_percent)
-                / u64::from(capacity_g.max(1));
-            Some(
-                u32::try_from(u64::from(self.walk_per_day) * (100 + load) / 100)
-                    .unwrap_or(u32::MAX),
-            )
-        } else if gathering {
-            Some(self.gather_per_day)
-        } else if hands {
-            Some(self.hands_per_day)
+    pub fn percent(&self, spent: Spent) -> u32 {
+        u32::try_from(self.permille(spent) / 10).unwrap_or(100)
+    }
+
+    /// The two rates of `exertion` an hour, in points: `None` at rest.
+    #[must_use]
+    pub fn per_hour(&self, exertion: Exertion) -> Option<(u64, u64)> {
+        let (short, deep) = match exertion {
+            Exertion::Walk { load_permille } => {
+                let more = u64::from(self.load_percent) * u64::from(load_permille.min(1000));
+                let up = |rate: u32| u64::from(rate) * (100_000 + more) / 100_000;
+                return Some((up(self.short_walk_per_hour), up(self.deep_walk_per_hour)));
+            }
+            Exertion::Gather => (self.short_gather_per_hour, self.deep_gather_per_hour),
+            Exertion::Hands => (self.short_hands_per_hour, self.deep_hands_per_hour),
+            Exertion::Rest { .. } => return None,
+        };
+        Some((u64::from(short), u64::from(deep)))
+    }
+
+    /// `ticks` of `exertion` on `spent`, a day being `per_day` ticks: the
+    /// effort raises both by their rates; rest lowers each by its share a
+    /// minute, deep fatigue awake once settled. The same law ticks the
+    /// world and lets a body weigh a rest (it knows what rest does to it).
+    pub fn spend(&self, spent: &mut Spent, exertion: Exertion, ticks: u64, per_day: u64) {
+        let per_day = per_day.max(1);
+        let max = 100 * SPENT_POINT;
+        if let Some((short, deep)) = self.per_hour(exertion) {
+            let up = |rate: u64| rate * SPENT_POINT * ticks * 24 / per_day;
+            spent.short = (spent.short + up(short)).min(max);
+            spent.deep = (spent.deep + up(deep)).min(max);
+            spent.sat_ticks = 0;
+            return;
+        }
+        let asleep = matches!(exertion, Exertion::Rest { asleep: true });
+        // The share lost: `ticks` of `minutes`, a minute a 1,440th of a day.
+        let fall = |raw: u64, minutes: u32, settled_permille: u64| {
+            let lost = u128::from(raw) * u128::from(ticks) * 1_440 * u128::from(settled_permille)
+                / (u128::from(minutes.max(1)) * u128::from(per_day) * 1000);
+            raw.saturating_sub(u64::try_from(lost).unwrap_or(u64::MAX))
+        };
+        spent.short = fall(spent.short, self.short_rest_minutes, 1000);
+        if asleep {
+            spent.deep = fall(spent.deep, self.deep_rest_asleep_minutes, 1000);
+            spent.sat_ticks = 0;
         } else {
-            None
+            let settle = u64::from(self.deep_settle_minutes) * per_day / 1_440;
+            let settled = (spent.sat_ticks * 1000)
+                .checked_div(settle)
+                .map_or(1000, |s| s.min(1000));
+            spent.deep = fall(spent.deep, self.deep_rest_awake_minutes, settled);
+            spent.sat_ticks += ticks;
         }
     }
 
     fn validate(&self) -> Result<(), ContentError> {
-        let curve = &self.pace_percent_by_tiredness;
-        if !curve.windows(2).all(|p| p[0].0 < p[1].0)
-            || curve.iter().any(|p| p.0 > 100 || p.1 == 0 || p.1 > 100)
+        let good = |curve: &[(u32, u32)]| {
+            curve
+                .windows(2)
+                .all(|p| p[0].0 < p[1].0 && p[0].1 >= p[1].1)
+                && curve.iter().all(|p| p.0 <= 100 && p.1 > 0 && p.1 <= 100)
+        };
+        if !good(&self.short_percent)
+            || !good(&self.deep_percent)
             || self.load_percent > 1000
-            || self.rest_asleep_per_day < self.rest_awake_per_day
+            || self.short_rest_minutes == 0
+            || self.deep_rest_asleep_minutes == 0
+            || self.deep_rest_awake_minutes == 0
         {
             return Err(ContentError::Needs(
-                "tiredness: pace_percent_by_tiredness's tiredness rising, at most 100, its \
-                 pace 1 to 100; load_percent at most 1000; rest_asleep_per_day at least \
-                 rest_awake_per_day",
+                "tiredness: short_percent and deep_percent by fatigue rising, at most 100, \
+                 their per cent 1 to 100 and never rising; load_percent at most 1000; the \
+                 rest minutes above 0",
             ));
         }
         Ok(())
@@ -1241,6 +1377,12 @@ pub struct Worth {
     /// this per cent in a choice and in the judge.
     #[serde(default)]
     pub company_percent: u32,
+    /// A minute sat to rest, its hunger or its thirst felt (the greater,
+    /// 0 to 100 points), weighs this per cent of a minute more at 100
+    /// points, in proportion below: the rest postpones the need (D61,
+    /// amended 1 December 2026). 0: a minute sat is a minute.
+    #[serde(default)]
+    pub need_percent: u32,
 }
 
 fn hundred() -> u32 {
@@ -1260,6 +1402,7 @@ impl Worth {
             food_percent: 0,
             family_percent: 100,
             company_percent: 100,
+            need_percent: 100,
         }
     }
 
@@ -1323,6 +1466,7 @@ impl Worth {
             || self.food_percent > 1000
             || self.family_percent > 1000
             || self.company_percent > 1000
+            || self.need_percent > 1000
         {
             return Err(ContentError::Needs(
                 "worth: shift_percent_by_permille's balance rising, its points within 100 \
@@ -4184,6 +4328,33 @@ impl Life {
     }
 }
 
+/// [`along`] at a scale of 10, without building the points again: the
+/// tiredness reads its curves thousands of times a weighing (D61).
+fn curve_at(points: &[(u32, u32)], milli: u64) -> u64 {
+    let p = |i: usize| {
+        let (x, v): (u32, u32) = points[i];
+        (u64::from(x) * 1000, u64::from(v) * 10)
+    };
+    let n = points.len();
+    if n == 0 {
+        return 0;
+    }
+    if milli <= p(0).0 {
+        return p(0).1;
+    }
+    for i in 1..n {
+        let ((a, va), (b, vb)) = (p(i - 1), p(i));
+        if (a..b).contains(&milli) {
+            return if vb >= va {
+                va + (vb - va) * (milli - a) / (b - a)
+            } else {
+                va - (va - vb) * (milli - a) / (b - a)
+            };
+        }
+    }
+    p(n - 1).1
+}
+
 fn along(points: &[(u32, u32)], age_milli: u64, scale: u64) -> u64 {
     let milli = |(years, value): (u32, u32)| (u64::from(years) * 1000, u64::from(value) * scale);
     let points: Vec<(u64, u64)> = points.iter().copied().map(milli).collect();
@@ -4937,10 +5108,15 @@ impl Content {
                 || self.needs.cold_season_percent.get(*s) > 1000
         }) || !(1..=1000).contains(&self.needs.thirst_effort_percent)
             || self.needs.walk_j_per_m > 10_000
+            || self.needs.walk_load_percent > 1000
+            || !(1..=100).contains(&self.needs.rest_burn_percent)
+            || self.needs.gather_kj_per_hour > 100_000
+            || self.needs.hands_kj_per_hour > 100_000
         {
             return Err(ContentError::Needs(
                 "thirst_heat_percent and thirst_effort_percent are 1 to 1000, cold_season_percent \
-                 at most 1000, walk_j_per_m at most 10,000",
+                 at most 1000, walk_j_per_m at most 10,000, walk_load_percent at most 1000, \
+                 rest_burn_percent 1 to 100, gather_ and hands_kj_per_hour at most 100,000",
             ));
         }
         if self.needs.kj_per_hunger_point == 0 {
@@ -6007,8 +6183,17 @@ mod bounds_tests {
         assert!(w.validate().is_err(), "the curve goes through (0, 0)");
         let mut t = Tiredness::placeholders();
         assert!(t.validate().is_ok());
-        t.rest_asleep_per_day = t.rest_awake_per_day - 1;
-        assert!(t.validate().is_err(), "sleep rests more than rest awake");
+        t.short_percent = vec![(0, 100), (50, 101)];
+        assert!(t.validate().is_err(), "productivity never above 100");
+        t = Tiredness::placeholders();
+        t.deep_percent = vec![(0, 90), (50, 95)];
+        assert!(
+            t.validate().is_err(),
+            "productivity never rises with fatigue"
+        );
+        t = Tiredness::placeholders();
+        t.short_rest_minutes = 0;
+        assert!(t.validate().is_err(), "rest takes time");
     }
 
     #[test]

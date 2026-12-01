@@ -187,11 +187,25 @@ pub struct Condition {
     pub cold: Gauge,
     /// Need for sleep; full, the body collapses asleep.
     pub fatigue: Gauge,
-    /// Tiredness from effort (D61): walking, carrying, gathering and
-    /// working raise it, rest lowers it, awake slower than asleep; worn
-    /// out, the body walks slower. Absent from a snapshot when rested.
+    /// Short fatigue from effort (D61, amended 1 December 2026): the
+    /// breath and the muscles of the moment, quick to rise with effort and
+    /// quick to fall at rest ([`content::Tiredness`]). Absent from a
+    /// snapshot when rested.
     #[serde(default = "rested", skip_serializing_if = "is_rested")]
     pub tiredness: Gauge,
+    /// Deep fatigue from effort (D61, amended 1 December 2026): the day's
+    /// wear, slow to rise and slow to fall, mostly asleep. Absent from a
+    /// snapshot when rested.
+    #[serde(default = "rested", skip_serializing_if = "is_rested")]
+    pub weariness: Gauge,
+    /// The ticks it has sat awake since it last toiled (D61): deep
+    /// fatigue falls awake only once settled. Absent from a snapshot at 0.
+    #[serde(default, skip_serializing_if = "is_zero_ticks")]
+    pub sat_ticks: u64,
+    /// What its walk burnt this tick, in joules, for its thirst (D61,
+    /// amended 1 December 2026). Never stored.
+    #[serde(skip)]
+    pub walked_j: u64,
     /// Asleep right now?
     pub asleep: bool,
     /// Wounds by limb.
@@ -239,12 +253,21 @@ fn permille_1000() -> u32 {
 
 /// What a body does this tick, for its tiredness (D61): whether it
 /// toils (walks, gathers or works with its hands), whether it walks, and
-/// what its toil raises its tiredness by a day.
+/// what it does, as the tiredness's law reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Toil {
     toiling: bool,
     walking: bool,
-    per_day: Option<u32>,
+    gathering: bool,
+    exertion: content::Exertion,
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+fn is_zero_ticks(ticks: &u64) -> bool {
+    *ticks == 0
 }
 
 /// A body's effort since the day began (D61; [`World::effort_today`]).
@@ -258,6 +281,25 @@ pub struct Effort {
     pub walking: u32,
     /// Of those, the ticks it walked slowed by its tiredness.
     pub slowed: u32,
+    /// Its pace over the ticks it walked, in per cent, summed.
+    pub walk_pace: u64,
+    /// The ticks it gathered.
+    pub gathering: u32,
+    /// Its rate over the ticks it gathered, in per cent, summed.
+    pub gather_pace: u64,
+    /// The grams it gathered.
+    pub gathered_g: u64,
+    /// What it burnt, in joules, every tick of the day.
+    pub burnt_j: u64,
+    /// Of it, what its walk burnt.
+    pub walked_j: u64,
+    /// The ticks it worked with its hands.
+    pub hands: u32,
+    /// The ticks it was awake and did not toil.
+    pub idle: u32,
+    /// Its thirst's rise over the ticks it toiled, and over those it was
+    /// awake and idle, in millionths of a point.
+    pub thirst: (u64, u64),
 }
 
 fn rested() -> Gauge {
@@ -277,25 +319,40 @@ fn percent_100() -> u32 {
 }
 
 impl Condition {
-    /// A tick of effort or rest (D61): `toil` is whether it toils (walks,
-    /// gathers or works with its hands) and what that raises its
-    /// tiredness by a day ([`Body::toil`]). Effort tires, rest rests,
-    /// awake slower than asleep. A tick of toil awake gives the fatigue it
-    /// felt, to be counted in its day. `per_day`: the ticks of a day.
+    /// A tick of effort or rest (D61): `toil` is what it does
+    /// ([`Body::toil`]), its tiredness spent by the content's law
+    /// ([`content::Tiredness::spend`]). A tick of toil awake gives the
+    /// fatigue it felt, to be counted in its day. `per_day`: the ticks of
+    /// a day.
     fn tire(&mut self, needs: &content::Needs, toil: Toil, per_day: u64) -> Option<u32> {
-        let step = |rate_per_day: u32| u64::from(rate_per_day) * GAUGE_SCALE / per_day;
         if let Some(tiredness) = &needs.tiredness {
-            match toil.per_day {
-                Some(per_day) if !self.asleep => self.tiredness.raise(step(per_day)),
-                _ if self.asleep => self.tiredness.lower(step(tiredness.rest_asleep_per_day)),
-                _ => self.tiredness.lower(step(tiredness.rest_awake_per_day)),
-            }
+            let exertion = if self.asleep {
+                content::Exertion::Rest { asleep: true }
+            } else {
+                toil.exertion
+            };
+            let mut spent = self.spent();
+            tiredness.spend(&mut spent, exertion, 1, per_day);
+            self.tiredness = Gauge(spent.short);
+            self.weariness = Gauge(spent.deep);
+            self.sat_ticks = spent.sat_ticks;
         }
         (toil.toiling && !self.asleep).then(|| {
             needs
                 .worth
-                .felt(self.fatigue.points(), self.tiredness.points())
+                .felt(self.fatigue.points(), self.weariness.points())
         })
+    }
+
+    /// Its two fatigues from effort, as the tiredness's law reads them
+    /// (D61).
+    #[must_use]
+    pub fn spent(&self) -> content::Spent {
+        content::Spent {
+            short: self.tiredness.0,
+            deep: self.weariness.0,
+            sat_ticks: self.sat_ticks,
+        }
     }
 
     /// A healthy, fed, warm, rested body.
@@ -307,6 +364,9 @@ impl Condition {
             cold: Gauge::at(0),
             fatigue: Gauge::at(0),
             tiredness: Gauge::at(0),
+            weariness: Gauge::at(0),
+            sat_ticks: 0,
+            walked_j: 0,
             asleep: false,
             wounds: Vec::new(),
             deficit_j: 0,
@@ -340,14 +400,34 @@ impl Condition {
     }
 
     /// It walked a stretch whose length squared is `mm_squared`
-    /// (millimetres): the walk's cost, `walk_j_per_m` for a grown body,
-    /// less for a smaller one, adds to what it lacks, on top of the day's
-    /// need (D50, amended 24 November 2026).
-    pub fn walked(&mut self, mm_squared: u64, needs: &content::Needs) {
+    /// (millimetres), carrying `load_permille` of its capacity: the walk's
+    /// cost, `walk_j_per_m` for a grown body, less for a smaller one, more
+    /// loaded (`walk_load_percent`), adds to what it lacks, on top of what
+    /// it burns at rest (D50, amended 24 November 2026; D61, amended 1
+    /// December 2026).
+    pub fn walked(&mut self, mm_squared: u64, load_permille: u32, needs: &content::Needs) {
         let mm = mm_squared.isqrt();
         let size = u64::from(self.size_permille.min(1000));
-        let j = u64::from(needs.walk_j_per_m) * mm * size / 1_000_000;
+        let load =
+            100_000 + u64::from(needs.walk_load_percent) * u64::from(load_permille.min(1000));
+        let j = u64::from(needs.walk_j_per_m) * mm * size / 1_000_000 * load / 100_000;
+        self.walked_j += j;
         self.deficit_j = (self.deficit_j + j).min(self.reserve_j(needs));
+    }
+
+    /// What it burns a day at `exertion`, the walk aside (it burns by the
+    /// metre, [`Condition::walked`]), in joules: its resting share of its
+    /// need, and gathering or work with the hands by the hour, by its size
+    /// (D61, amended 1 December 2026).
+    #[must_use]
+    pub fn burn_j_per_day(&self, needs: &content::Needs, exertion: content::Exertion) -> u64 {
+        let rest = self.need_j_per_day(needs) * u64::from(needs.rest_burn_percent) / 100;
+        let kj_per_hour = match exertion {
+            content::Exertion::Gather => needs.gather_kj_per_hour,
+            content::Exertion::Hands => needs.hands_kj_per_hour,
+            content::Exertion::Walk { .. } | content::Exertion::Rest { .. } => 0,
+        };
+        rest + u64::from(kj_per_hour) * 24_000 * u64::from(self.size_permille.min(1000)) / 1000
     }
 
     /// Thin: under the content's share of its reserve.
@@ -366,13 +446,13 @@ impl Condition {
     /// weak or sick (the slower of the two), slower young or old.
     #[must_use]
     pub fn pace_percent(&self, needs: &content::Needs) -> u32 {
-        self.pace_at(needs, self.tiredness.points())
+        self.pace_at(needs, self.spent())
     }
 
-    /// Its pace as [`Condition::pace_percent`], were its tiredness
-    /// `tired` points (D61): rested at 0.
+    /// Its pace as [`Condition::pace_percent`], were its fatigues from
+    /// effort `spent` (D61): rested at `Spent::default()`.
     #[must_use]
-    pub fn pace_at(&self, needs: &content::Needs, tired: u32) -> u32 {
+    pub fn pace_at(&self, needs: &content::Needs, spent: content::Spent) -> u32 {
         let weak = if self.is_weak(needs) {
             needs.weak_pace_percent
         } else {
@@ -382,10 +462,7 @@ impl Condition {
             (Some(_), Some(illness)) => illness.sick_pace_percent,
             _ => 100,
         };
-        let tired = needs
-            .tiredness
-            .as_ref()
-            .map_or(100, |t| t.pace_percent(tired));
+        let tired = needs.tiredness.as_ref().map_or(100, |t| t.percent(spent));
         weak.min(sick).min(tired) * self.age_pace_percent / 100
     }
 
@@ -566,6 +643,14 @@ pub struct Work {
     pub since: Tick,
     /// The grams gathered so far.
     pub done_g: u32,
+    /// What it has earned so far, in grams times the ticks of an hour:
+    /// its rate an hour at each tick, at the pace of that tick (D61,
+    /// amended 1 December 2026: the rate falls and rises with its
+    /// tiredness, and what it gathered stays gathered). Absent from a
+    /// snapshot at 0; a work stored before it began counting earns from
+    /// its loading on.
+    #[serde(default, skip_serializing_if = "is_zero_ticks")]
+    pub earned: u64,
     /// The carried item they go into, once the first pinch is taken.
     pub into: Option<ItemId>,
     /// The crop it gathers, in the content's order: found by name when
@@ -630,16 +715,24 @@ impl Body {
             self.work.is_some(),
             self.making.is_some(),
         );
-        let per_day = rules.needs.tiredness.as_ref().and_then(|t| {
-            t.effort_per_day(
-                (walking, gathering, hands),
-                (self.load_g, rules.movement.carry_capacity_g),
-            )
-        });
+        let capacity = u64::from(rules.movement.carry_capacity_g.max(1));
+        let exertion = if walking {
+            content::Exertion::Walk {
+                load_permille: u32::try_from((u64::from(self.load_g) * 1000 / capacity).min(1000))
+                    .unwrap_or(1000),
+            }
+        } else if gathering {
+            content::Exertion::Gather
+        } else if hands {
+            content::Exertion::Hands
+        } else {
+            content::Exertion::Rest { asleep: false }
+        };
         Toil {
             toiling: walking || gathering || hands,
             walking,
-            per_day,
+            gathering,
+            exertion,
         }
     }
 
@@ -3270,8 +3363,12 @@ impl World {
                 i64::from(body.at.x) - i64::from(from.x),
                 i64::from(body.at.y) - i64::from(from.y),
             );
+            let capacity = u64::from(rules.movement.carry_capacity_g.max(1));
+            let load_permille =
+                u32::try_from((u64::from(body.load_g) * 1000 / capacity).min(1000)).unwrap_or(1000);
             body.condition.walked(
                 dx.unsigned_abs().pow(2) + dy.unsigned_abs().pow(2),
+                load_permille,
                 &rules.needs,
             );
             let after = self.bodies[index].pos().chunk();
@@ -3618,7 +3715,14 @@ impl World {
             // carried over the day, so a day burns its need exactly. An
             // infant nursed burns nothing of its own: its carrier does.
             let need = c.need_j_per_day(needs);
-            let burn = need * tick / per_day - need * tick.saturating_sub(1) / per_day;
+            let exertion = if c.asleep {
+                content::Exertion::Rest { asleep: true }
+            } else {
+                toil.exertion
+            };
+            let rate = c.burn_j_per_day(needs, exertion);
+            let burn = rate * tick / per_day - rate * tick.saturating_sub(1) / per_day;
+            let walked_j = std::mem::take(&mut c.walked_j);
             if let Some((true, cold, fatigue, asleep)) = nursed {
                 // On its carrier's breast and back: fed, watered, as warm
                 // and as rested as she is.
@@ -3645,15 +3749,46 @@ impl World {
                 c.eaten_today_j = 0;
             }
             if let Some(felt) = c.tire(needs, toil, per_day) {
-                let slowed = toil.walking && c.pace_percent(needs) < c.pace_at(needs, 0);
+                let pace = c.pace_percent(needs);
+                let slowed = toil.walking && pace < c.pace_at(needs, content::Spent::default());
                 let day = self.effort.entry(body.id).or_default();
                 day.ticks = day.ticks.saturating_add(1);
                 day.felt += u64::from(felt);
                 day.walking += u32::from(toil.walking);
                 day.slowed += u32::from(slowed);
+                if toil.walking {
+                    day.walk_pace += u64::from(pace);
+                } else if toil.gathering {
+                    day.gathering += 1;
+                    day.gather_pace += u64::from(pace);
+                } else {
+                    day.hands += 1;
+                }
             }
             c.set_appetite(needs);
-            c.thirst.raise(thirst_raise(needs, season, effort, per_day));
+            let thirst_before = c.thirst.0;
+            if needs.thirst_by_burn && need > 0 {
+                // Its thirst at the rate of what it burns (D61, amended 1
+                // December 2026): its whole day's need, the thirst of a day.
+                // A body that needs nothing (hunger off) thirsts as before.
+                let heat = u64::from(needs.thirst_heat_percent.get(season));
+                c.thirst.raise(
+                    u64::from(needs.thirst_per_day) * GAUGE_SCALE * heat * (burn + walked_j)
+                        / (need.max(1) * 100),
+                );
+            } else {
+                c.thirst.raise(thirst_raise(needs, season, effort, per_day));
+            }
+            let day = self.effort.entry(body.id).or_default();
+            day.burnt_j += burn + walked_j;
+            day.walked_j += walked_j;
+            let rise = c.thirst.0.saturating_sub(thirst_before);
+            if toil.toiling && !c.asleep {
+                day.thirst.0 += rise;
+            } else if !c.asleep {
+                day.idle += 1;
+                day.thirst.1 += rise;
+            }
             if night {
                 c.cold.raise(step(night_cold(needs, season)));
             } else {
@@ -4125,6 +4260,7 @@ impl World {
             gives: Arc::from(gives),
             since,
             done_g: 0,
+            earned: 0,
             into: None,
             crop,
         });
@@ -4156,14 +4292,23 @@ impl World {
             let rate = crop.map_or(0, |c| self.crops[c].per_hour_g)
                 * body.condition.pace_percent(&rules.needs)
                 / 100;
-            let earned = u64::from(rate) * (self.tick.0 - work.since.0) / per_hour;
+            // Earned from the tick after it began, at each tick's pace.
+            let rate = if self.tick > work.since {
+                u64::from(rate)
+            } else {
+                0
+            };
+            let earned = (work.earned + rate) / per_hour;
             let due =
                 u32::try_from(earned.saturating_sub(u64::from(work.done_g))).unwrap_or(u32::MAX);
+            let (chunk, source, at) = (work.chunk, work.bearer.source, work.bearer.at);
+            let gives = Arc::clone(&work.gives);
+            if let Some(work) = self.bodies[index].work.as_mut() {
+                work.earned += rate;
+            }
             if rate > 0 && due < PINCH_G {
                 continue;
             }
-            let (chunk, source, at) = (work.chunk, work.bearer.source, work.bearer.at);
-            let gives = Arc::clone(&work.gives);
             if kept.is_none()
                 && let Some(work) = self.bodies[index].work.as_mut()
             {
@@ -4183,6 +4328,8 @@ impl World {
                     version: self.chunk_version(chunk),
                 });
                 self.add_gathered(index, &gives, grams, rules, events);
+                let id = self.bodies[index].id;
+                self.effort.entry(id).or_default().gathered_g += u64::from(grams);
             }
             if grams == left {
                 self.stop_work(index, WorkEnd::Bare, events);
@@ -7866,10 +8013,10 @@ mod tests {
         // A child of half the size pays half; nothing when absent.
         let mut c = Condition::healthy();
         c.size_permille = 500;
-        c.walked(1000 * 1000, &rules.needs);
+        c.walked(1000 * 1000, 0, &rules.needs);
         assert_eq!(c.deficit_j, 65);
         rules.needs.walk_j_per_m = 0;
-        c.walked(1000 * 1000, &rules.needs);
+        c.walked(1000 * 1000, 0, &rules.needs);
         assert_eq!(c.deficit_j, 65);
     }
 
@@ -7959,12 +8106,17 @@ mod tests {
     }
 
     /// The repository's needs (`content/needs.ron`) on the sample's
-    /// other rules, thirst and cold off: a body's food alone.
+    /// other rules, thirst and cold off: a body's food alone, the whole
+    /// need burnt whatever it does (the effort's share is tested with the
+    /// tiredness, D61).
     fn reserve_rules() -> Content {
         let mut rules = rules();
         rules.needs = ron::from_str(include_str!("../../../content/needs.ron")).unwrap();
         rules.needs.thirst_per_day = 0;
         rules.needs.cold_per_day_at_night = 0;
+        rules.needs.rest_burn_percent = 100;
+        rules.needs.gather_kj_per_hour = 0;
+        rules.needs.hands_kj_per_hour = 0;
         rules
     }
 
