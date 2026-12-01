@@ -118,6 +118,31 @@ fn arc(w: &mut Rigid, p: u8, x: V3, km3: i64) {
     w.carried.add_col(col);
 }
 
+/// How fast each trench moves at each of its points across itself in
+/// the mantle's frame, µm a year toward the plate that sinks (for the
+/// probe's Earth table, 1 December 2026): at this version a trench goes
+/// with its riding plate (the mitre's scale was a million times too small,
+/// section 17 of the design: measured, 0 km from the rider's motion).
+pub(crate) fn trench_across(w: &Rigid) -> Vec<Vec<i64>> {
+    w.net
+        .lines
+        .iter()
+        .map(|l| {
+            if l.kind == LineKind::Trench {
+                (0..l.v.len())
+                    .map(|i| {
+                        let n = l.normal_at(i);
+                        let n = if l.sinks_left { n } else { scale(n, -ONE) };
+                        dot(velocity(w.plates[l.riding() as usize].omega, l.v[i].p), n)
+                    })
+                    .collect()
+            } else {
+                vec![0; l.v.len()]
+            }
+        })
+        .collect()
+}
+
 /// The velocity a line asks of its point `i` at `x`, µm a year, and (for
 /// a trench) the hinge's speed across the line toward the plate that
 /// sinks.

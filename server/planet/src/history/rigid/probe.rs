@@ -453,6 +453,8 @@ pub(crate) fn report(w: &Rigid) {
         t.unsettled
     );
     land(w, &t);
+    ARCS_KM3.fetch_add(t.arc_given, std::sync::atomic::Ordering::Relaxed);
+    earth(w, plates, pieces);
     eprintln!(
         "TIME my {my} {}",
         START
@@ -868,6 +870,124 @@ fn land(w: &Rigid, t: &Tally) {
     eprintln!(
         "LAND my {my} grid cells continental {cells}; columns by crust (<5,<10,<15,<20,<25,more km) {thick:?} continental {cont}; arcs asked {} km3 laid {} km3",
         t.arc_asked, t.arc_given
+    );
+}
+
+/// The arcs' crust laid since the start, km³ (for the Earth table).
+static ARCS_KM3: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// The "Earth against the model" table (1 December 2026, the common
+/// bench of the study's section 6.2), one line every five million years:
+/// the lines' lengths, the plates and their pieces, how fast the ground
+/// and the trenches move, the share of subduction the sinking plate
+/// makes, the back-arcs, the floor's age, the continents against the
+/// arcs, the columns' thickness. Speeds mm a year; a trench's motion is
+/// across its line in the mantle's frame (positive: rolling back, toward
+/// the plate that sinks); Vsp is the sinking plate coming on, Vs = Vsp +
+/// Vt the subduction (Schellart et al. 2008).
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    reason = "a probe's reading, outside the model"
+)]
+fn earth(w: &Rigid, plates: usize, pieces: usize) {
+    let my = i64::from(w.tick) / TICKS_MY;
+    let mut km = [0_i64; 4];
+    for l in &w.net.lines {
+        km[l.kind as usize] += l.km();
+    }
+    // The ground's speed, weighed by area.
+    let (mut sum, mut area, mut top) = (0_i64, 0_i64, 0_i64);
+    for c in (0..CELLS).filter(|&c| w.plate[c] != NONE) {
+        let v = norm(velocity(w.plates[w.plate[c] as usize].omega, w.sphere.centre[c])) / 1000;
+        let a = i64::from(w.sphere.area_km2[c]);
+        sum += v * a;
+        area += a;
+        top = top.max(v);
+    }
+    // The trenches, segment by segment, weighed by length.
+    let across = motion::trench_across(w);
+    let om = |p: u8| w.plates[p as usize].omega;
+    let (mut len, mut vt, mut vt_abs, mut vsp, mut vs_pos, mut vsp_pos) =
+        (0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64);
+    let mut back = [0_i64; 3];
+    for (k, l) in w.net.lines.iter().enumerate() {
+        if l.kind != LineKind::Trench {
+            continue;
+        }
+        for i in 0..l.v.len() - 1 {
+            let (a, b) = (l.v[i].p, l.v[i + 1].p);
+            let x = mid(a, b);
+            let d = arc_km(a, b);
+            let n = left_normal(a, b);
+            let n = if l.sinks_left { n } else { scale(n, -ONE) };
+            let t = i64::midpoint(across[k][i], across[k][i + 1]);
+            let sp = -dot(velocity(om(l.sinking()), x), n);
+            let rider = dot(velocity(om(l.riding()), x), n);
+            len += d;
+            vt += t * d;
+            vt_abs += t.abs() * d;
+            vsp += sp * d;
+            if sp + t > 0 {
+                vs_pos += (sp + t) * d;
+                vsp_pos += sp * d;
+            }
+            let opening = t - rider;
+            back[if opening > 5_000 {
+                0
+            } else if opening < -5_000 {
+                2
+            } else {
+                1
+            }] += d;
+        }
+    }
+    let l1 = len.max(1);
+    // The ocean's floor: its mean age, and the share older than 180 My.
+    let (mut age_sum, mut ocean, mut old) = (0_i64, 0_i64, 0_i64);
+    for c in (0..CELLS).filter(|&c| w.plate[c] != NONE && !w.empty[c] && w.class[c] == OCEAN) {
+        let a = i64::from(w.sphere.area_km2[c]);
+        age_sum += w.age[c] * a;
+        ocean += a;
+        if w.age[c] > 180 {
+            old += a;
+        }
+    }
+    // The continents' columns.
+    let (mut cols, mut deep, mut thick) = (0_i64, 0_i64, 0_i64);
+    for col in w.carried.cols.iter().filter(|c| c.alive && c.rock.class != OCEAN) {
+        cols += 1;
+        thick += i64::from(col.rock.thick);
+        deep += i64::from(col.rock.thick >= 600);
+    }
+    eprintln!(
+        "EARTH my {my} excess {} ridge-km {} trench-km {} front-km {} collision-km {} lines {} plates {plates} pieces {pieces} speed {} top {} trench-vt {} trench-abs {} vsp {} share {} backarc-ext {} neutral {} short {} floor-age {} old180 {} land-km3 {} arcs-km3 {} land-cols {} cols60 {} col-km {} collisions {} broken {} welds {} empty {}",
+        w.excess_k(),
+        km[LineKind::Ridge as usize],
+        km[LineKind::Trench as usize],
+        km[LineKind::Front as usize],
+        km[LineKind::Collision as usize],
+        w.net.lines.len(),
+        sum / area.max(1),
+        top,
+        vt / l1 / 1000,
+        vt_abs / l1 / 1000,
+        vsp / l1 / 1000,
+        vsp_pos * 1000 / vs_pos.max(1),
+        back[0] * 1000 / l1,
+        back[1] * 1000 / l1,
+        back[2] * 1000 / l1,
+        age_sum / ocean.max(1),
+        old * 1000 / ocean.max(1),
+        land_km3(w),
+        ARCS_KM3.load(std::sync::atomic::Ordering::Relaxed),
+        cols,
+        deep * 1000 / cols.max(1),
+        thick / cols.max(1) / 10,
+        w.log.collisions,
+        w.log.slabs_broken,
+        w.log.welds,
+        w.empty.iter().filter(|&&e| e).count(),
     );
 }
 
