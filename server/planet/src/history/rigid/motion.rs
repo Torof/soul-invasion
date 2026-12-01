@@ -42,14 +42,14 @@ pub(crate) fn line_rollback(w: &Rigid, l: &Line) -> i64 {
 
 /// How fast a slab rolls its hinge back, µm a year, from what hangs from
 /// it and the mantle it sinks through: its net weight (growing with the
-/// floor's age and the slab's length) over the mantle's viscosity
-/// (Stokes). A whole slab of old floor under today's mantle rolls back at
+/// floor's age and the slab's length) and the mantle's viscosity, as the
+/// slab sinks ([`sinking_milli`]: viscosity^-2/3; as 1/viscosity, Stokes
+/// for a slab of fixed shape, the hot start's trenches rolled back at
+/// 50 to 150 mm a year). A whole slab of old floor under today's mantle rolls back at
 /// [`ROLLBACK_UM`]; most of the Earth's trenches move within about
 /// ±20 mm a year of their upper plate (Schellart et al. 2008; Lallemand
 /// et al. 2008).
 pub(crate) fn rollback(w: &Rigid, v: &Vx) -> i64 {
-    // A body sinks through a viscous mantle as its weight over the
-    // viscosity (Stokes).
     let net = forces::slab_net(
         w.s,
         i64::from(v.slab_age),
@@ -63,7 +63,29 @@ pub(crate) fn rollback(w: &Rigid, v: &Vx) -> i64 {
     } else {
         w.viscosity()
     };
-    ROLLBACK_UM * net / 1000 * 1000 / viscosity.max(1)
+    ROLLBACK_UM * net / 1000 * sinking_milli(viscosity) / 1000
+}
+
+/// How much faster a slab sinks through a mantle of `viscosity` (‰ of
+/// today's) than through today's, ‰: as the viscosity^-2/3, the law the
+/// plates' own speed follows (section 12 of the design: a slab is pulled
+/// by its weight, √age · ΔT, and held by Stokes' drag, η · length ·
+/// speed; with the age the length over the speed, the speed goes as
+/// η^-2/3). A hinge rolls back as its slab sinks.
+pub(crate) fn sinking_milli(viscosity: i64) -> i64 {
+    // 1000 × (1000 / η)^(2/3) = ∛(10¹⁵ / η²).
+    let eta = i128::from(viscosity.max(1));
+    let x = 1_000_000_000_000_000_i128 / (eta * eta);
+    let (mut lo, mut hi) = (0_i128, 1_000_000_i128);
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        if mid * mid * mid <= x {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    lo as i64
 }
 
 fn mean_omega(a: V3, b: V3) -> V3 {
@@ -578,5 +600,14 @@ mod tests {
             let off = det(new[0], new[ia], new[i]).abs() / i128::from(ONE);
             assert!(off * i128::from(RADIUS_KM) / i128::from(ONE) < 1, "{i}");
         }
+    }
+
+    #[test]
+    fn a_hinge_rolls_back_as_the_viscosity_to_the_minus_two_thirds() {
+        assert_eq!(sinking_milli(1000), 1000);
+        // An eighth of today's viscosity: four times as fast.
+        assert_eq!(sinking_milli(125), 4000);
+        // The hot start's mantle, 0.09 of today's: about 5 times, not 11.
+        assert!((4_900..5_000).contains(&sinking_milli(90)));
     }
 }
