@@ -31,6 +31,9 @@ pub(crate) struct Col {
     /// The area it stands for, km².
     pub(crate) area: u32,
     pub(crate) alive: bool,
+    /// Crust laid on it too thin yet to count (less than a tenth of a
+    /// km over its area), km³: kept for the next.
+    pub(crate) spare_km3: i64,
 }
 
 /// A triangle of new floor, made in one step where its plate grew past
@@ -236,6 +239,7 @@ impl Carried {
                 id: 0,
                 area: sphere.area_km2[at as usize],
                 alive: true,
+                spare_km3: 0,
             });
         }
     }

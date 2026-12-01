@@ -122,6 +122,50 @@ pub(crate) fn edge_weight(s: &Settings, age_my: i64, excess_k: i64) -> i64 {
     slab_full(s) / 1000 * slab_net(s, age_my, plate_m(age_my) / 1000, excess_k)
 }
 
+/// Faults on the plates' edges are weak: their friction, with the water
+/// in them, is some 0.03 to 0.2 in the global models of the lithosphere
+/// that fit the plates' motions and stresses (Bird 1998), far below
+/// Byerlee's 0.6 to 0.85 in the laboratory, as the heat flow of mature
+/// faults also says (Lachenbruch and Sass 1980). Decided by us: 0.1, ‰.
+const FAULT_FRICTION: i64 = 100;
+/// A fault slips by friction down to the depth where its rock flows:
+/// the 600 °C isotherm in the ocean's mantle (oceanic transforms quake no
+/// deeper, Abercrombie and Ekström 2001), some 15 to 20 km in continental
+/// crust (quartz flows past ~350 °C). Decided by us: 20 km, m.
+const CONTINENT_BRITTLE_M: i64 = 20_000;
+/// Rock densities over the brittle depth, kg/m³: the ocean's lithosphere
+/// (mostly mantle), continental crust.
+const OCEAN_KG: i64 = 3_300;
+const CONTINENT_KG: i64 = 2_800;
+/// √(κ · 1 My), m (κ = 10⁻⁶ m²/s).
+const DIFFUSION_M: i64 = 5_618;
+
+/// The depth of the 600 °C isotherm under floor `age_my` old, m, given
+/// erf⁻¹(600 / ΔT) in millionths (the half-space: z = 2 √(κt) erf⁻¹(T/ΔT),
+/// no deeper than the plate model lets it go).
+fn brittle_m(age_my: i64, erfinv: i64) -> i64 {
+    2 * DIFFUSION_M * (age_my.clamp(0, FLAT_MY) * 1_000_000).isqrt() / 1000 * erfinv / 1_000_000
+}
+
+/// A fault's resistance to sliding, kg a m (the force over g): Coulomb's
+/// friction on its plane, the rock's weight pressing it, from the surface
+/// to the depth its rock flows: μ ρ g H² / 2, H and ρ the mean of its
+/// two walls (a fault's heat is its walls' mean).
+pub(crate) fn shear_kg_m(walls: [(u8, i64); 2], erfinv: i64) -> i64 {
+    let (mut h, mut rho) = (0, 0);
+    for (class, age) in walls {
+        if class == OCEAN {
+            h += brittle_m(age, erfinv);
+            rho += OCEAN_KG;
+        } else {
+            h += CONTINENT_BRITTLE_M;
+            rho += CONTINENT_KG;
+        }
+    }
+    let (h, rho) = (h / 2, rho / 2);
+    (i128::from(FAULT_FRICTION) * i128::from(rho) * i128::from(h) * i128::from(h) / 2 / 1000) as i64
+}
+
 /// A front's stiffness: it closes at 1 mm a year when it bears what it
 /// holds.
 const STIFF_UM: i64 = 1_000;
@@ -177,6 +221,10 @@ struct Couple {
     at: usize,
     /// The push it bears beyond the coupling (an old floor's weight).
     extra: i64,
+    /// A fault's friction against its plates sliding along it (`m` is
+    /// then `x × t`, t along the line): it resists both ways and never
+    /// opens.
+    shear: bool,
 }
 
 /// The plates' turns at this step.
@@ -195,6 +243,7 @@ pub(crate) fn solve(w: &mut Rigid) {
     // potential temperature over a solidus of 1,100 °C at the surface
     // rising 3.5 K a km faster than the adiabat (71 km today).
     let melt_m = (MANTLE_K + x_k - 1_100).max(0) * 1000 * 2 / 7;
+    let erfinv = erfinv_micro(MECHANICAL_C * 1_000_000 / (MANTLE_K + x_k).max(MECHANICAL_C + 1));
     for c in 0..CELLS {
         let p = w.plate[c];
         if p == NONE {
@@ -262,17 +311,45 @@ pub(crate) fn solve(w: &mut Rigid) {
             // beyond a ridge's. A continent's edge is counted as standing
             // as high as a ridge (a continent a few hundred metres high
             // has a ridge's potential energy, Coblentz et al. 1994).
-            for (p, inward) in [(l.left, n), (l.right, scale(n, -ONE))] {
+            let mut walls = [(OCEAN, 0_i64); 2];
+            for (k, (p, inward)) in [(l.left, n), (l.right, scale(n, -ONE))]
+                .into_iter()
+                .enumerate()
+            {
                 if p == NONE || !w.plates[p as usize].alive {
                     continue;
                 }
                 let (class, age) = w.crust_at(p, step(x, inward, 40));
+                walls[k] = (class, age);
                 if class != OCEAN {
                     continue;
                 }
                 let u = i128::from(ridge_kg_m(age, x_k));
                 let mag = (i128::from(full) * u / i128::from(whole)) as i64;
                 add_force(p, scale(inward, -mag), 2);
+            }
+            // Friction on the fault, against the two plates sliding
+            // along it: on fronts, collisions, trenches (along their
+            // strike) and the transform faults of ridges; a ridge's
+            // spreading piece is molten and holds nothing. Its slip is
+            // (ω_right − ω_left) × x · t = (ω_right − ω_left) · (x × t),
+            // t along the line, and x × t is the left normal itself.
+            if l.kind != LineKind::Ridge || l.v[i].transform {
+                let f = shear_kg_m(walls, erfinv);
+                let holds = (i128::from(full) * i128::from(f) / i128::from(whole)) as i64;
+                if holds > 0 {
+                    couples.push(Couple {
+                        left: l.left,
+                        right: l.right,
+                        m: n,
+                        km,
+                        holds,
+                        line: k,
+                        at: i,
+                        extra: 0,
+                        shear: true,
+                    });
+                }
             }
             match l.kind {
                 LineKind::Trench | LineKind::Collision => {
@@ -323,6 +400,7 @@ pub(crate) fn solve(w: &mut Rigid) {
                             line: k,
                             at: i,
                             extra: 0,
+                            shear: false,
                         });
                     }
                 }
@@ -339,6 +417,7 @@ pub(crate) fn solve(w: &mut Rigid) {
                         line: k,
                         at: i,
                         extra,
+                        shear: false,
                     });
                 }
             }
@@ -373,16 +452,16 @@ pub(crate) fn solve(w: &mut Rigid) {
         let mut ctq = vec![[0_i128; 3]; MAXP];
         for c in &couples {
             let closing = dot(sub(omega[c.right as usize], omega[c.left as usize]), c.m);
-            if closing <= 0 {
+            if closing <= 0 && !c.shear {
                 continue;
             }
             let k = stiff(c);
             let most = i128::from(c.holds) * i128::from(c.km);
-            if k * i128::from(closing) > most {
+            if (k * i128::from(closing)).abs() > most {
                 capped[c.left as usize] += 1;
                 capped[c.right as usize] += 1;
             }
-            let force = (k * i128::from(closing)).min(most);
+            let force = (k * i128::from(closing)).clamp(-most, most);
             for j in 0..3 {
                 let f = force * i128::from(c.m[j]) / i128::from(ONE);
                 ctq[c.right as usize][j] -= f;
@@ -398,8 +477,12 @@ pub(crate) fn solve(w: &mut Rigid) {
             last,
         });
     }
+    super::probe::with(|t| {
+        t.solves += 1;
+        t.unsettled += u32::from(!settled);
+    });
     // The fronts' loads: how hard each is pushed, ‰ of what it holds.
-    for c in &couples {
+    for c in couples.iter().filter(|c| !c.shear) {
         let rel = sub(omega[c.right as usize], omega[c.left as usize]);
         let closing = i128::from(dot(rel, c.m)).max(0);
         let force = (stiff(c) * closing / i128::from(c.km.max(1))) as i64;
@@ -450,7 +533,10 @@ fn front_hold(w: &Rigid, l: &Line, x: V3, n: V3) -> (i64, i64) {
 enum State {
     Open,
     Bears,
+    /// Yielding, its force on the right plate against its closing (or
+    /// its slip), or the other way (a fault slipping back).
     Yields,
+    YieldsBack,
 }
 
 /// The plates' turns at which drag, forces and couples balance, all
@@ -488,10 +574,13 @@ fn joint(
         |om: &[V3], c: &Couple| dot(sub(om[c.right as usize], om[c.left as usize]), c.m);
     let state_at = |om: &[V3], c: &Couple| {
         let closing = closing_of(om, c);
-        if closing <= 0 {
+        let most = i128::from(c.holds) * i128::from(c.km);
+        if closing <= 0 && !c.shear {
             State::Open
-        } else if stiff(c) * i128::from(closing) > i128::from(c.holds) * i128::from(c.km) {
+        } else if stiff(c) * i128::from(closing) > most {
             State::Yields
+        } else if stiff(c) * i128::from(closing) < -most {
+            State::YieldsBack
         } else {
             State::Bears
         }
@@ -508,10 +597,11 @@ fn joint(
         }
         for c in couples {
             let closing = closing_of(om, c);
-            if closing <= 0 {
+            if closing <= 0 && !c.shear {
                 continue;
             }
-            let f = (stiff(c) * i128::from(closing)).min(i128::from(c.holds) * i128::from(c.km));
+            let most = i128::from(c.holds) * i128::from(c.km);
+            let f = (stiff(c) * i128::from(closing)).clamp(-most, most);
             s += f * i128::from(closing_of(d, c));
         }
         s
@@ -558,8 +648,9 @@ fn joint(
                         }
                     }
                 }
-                State::Yields => {
+                State::Yields | State::YieldsBack => {
                     let most = i128::from(c.holds) * i128::from(c.km);
+                    let most = if *st == State::Yields { most } else { -most };
                     for j in 0..3 {
                         let f = most * mm[j] / one;
                         if r != usize::MAX {
@@ -752,6 +843,7 @@ mod tests {
             line: 0,
             at: 0,
             extra: 0,
+            shear: false,
         }
     }
 
@@ -779,6 +871,43 @@ mod tests {
         // Together, at half the speed the push gives one plate alone.
         assert!((om[0][0] - 50_000).abs() < 100, "{om:?}");
         assert!((om[1][0] - 50_000).abs() < 100, "{om:?}");
+    }
+
+    #[test]
+    fn a_fault_resists_its_plates_sliding_either_way() {
+        let stiff = |c: &Couple| i128::from(c.holds) * i128::from(c.km) / i128::from(STIFF_UM);
+        let fault = Couple {
+            shear: true,
+            ..couple(20_000_000)
+        };
+        for sign in [1_i64, -1] {
+            let mut tq = vec![[0_i128; 3]; MAXP];
+            tq[1] = [i128::from(sign) * 100_000_000, 0, 0];
+            let (om, _, settled) = joint(
+                &[0, 1],
+                &drag(),
+                &tq,
+                std::slice::from_ref(&fault),
+                &stiff,
+                &[[0; 3]; MAXP],
+            );
+            assert!(settled);
+            // It bears what it holds both ways: plate 0 is dragged along
+            // by that much, plate 1 keeps the rest.
+            assert!((om[0][0] - sign * 20_000).abs() < 100, "{om:?}");
+            assert!((om[1][0] - sign * 80_000).abs() < 100, "{om:?}");
+        }
+    }
+
+    #[test]
+    fn a_fault_holds_what_friction_gives_down_to_its_brittle_depth() {
+        // Floor 50 My old on both walls, today's mantle: the 600 °C
+        // isotherm some 33 km down, μ ρ H² / 2 ≈ 1.8 × 10¹¹ kg a m.
+        let erfinv = erfinv_micro(MECHANICAL_C * 1_000_000 / MANTLE_K);
+        let f = shear_kg_m([(OCEAN, 50), (OCEAN, 50)], erfinv);
+        assert!((f - 179_000_000_000).abs() < 9_000_000_000, "{f}");
+        // Young floor holds little: a ridge's transform is weak.
+        assert!(shear_kg_m([(OCEAN, 1), (OCEAN, 1)], erfinv) < f / 40);
     }
 
     #[test]

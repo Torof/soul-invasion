@@ -7,8 +7,14 @@ use std::sync::Mutex;
 
 pub(crate) fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("RIGID_CAUSE").is_some())
+    *ON.get_or_init(|| {
+        START.get_or_init(std::time::Instant::now);
+        std::env::var_os("RIGID_CAUSE").is_some()
+    })
 }
+
+/// When the probe was first asked: real seconds are counted from there.
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 /// The phases of a tick (and of five million years) whose changes are
 /// counted.
@@ -73,6 +79,99 @@ pub(crate) struct Tally {
     pub(crate) island_cells: Vec<i64>,
     pub(crate) fast_nodes: u32,
     pub(crate) node_ratio: i64,
+    /// The trenches' turning (degrees summed over their inner points)
+    /// and their points turning more than 30°, changed by each part of a
+    /// tick: events before the motion, the motion, thinning, the mend,
+    /// events after, rifts.
+    pub(crate) rough_phase: [f64; 6],
+    pub(crate) sharp_phase: [i64; 6],
+    /// The same, made by the trenches' own motion away from their ends:
+    /// as moved, and as moved with the line's mean speed across.
+    pub(crate) move_rough: [f64; 2],
+    pub(crate) move_sharp: [i64; 2],
+    /// The spread of a trench's speed across beyond its riding plate's,
+    /// mm a year (largest gap from the line's mean), per line and tick.
+    pub(crate) across_spread: Vec<i64>,
+    /// Arcs' crust asked and laid, km³.
+    pub(crate) arc_asked: i64,
+    pub(crate) arc_given: i64,
+    /// Trenches born of fronts: their corners over 30° and their turning
+    /// summed (degrees), as the front lay and as laid taut.
+    pub(crate) born_corners: [u32; 2],
+    pub(crate) born_turn: [f64; 2],
+    pub(crate) born_km: i64,
+    /// Continental crust's volume changed by each part of the steps,
+    /// km³: before the motion, the motion, after it (piles, scraping,
+    /// flow, welds), the rifts, the floor fossilised; and the flow alone.
+    pub(crate) land_phase: [i64; 6],
+    /// Joint solves, and those that stopped before they settled.
+    pub(crate) solves: u32,
+    pub(crate) unsettled: u32,
+}
+
+/// A polyline's turning at its inner points, degrees.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a probe's reading of angles, outside the model"
+)]
+pub(crate) fn turns(p: &[V3]) -> Vec<f64> {
+    (1..p.len().saturating_sub(1))
+        .map(|i| {
+            let (u, v) = (sub(p[i], p[i - 1]), sub(p[i + 1], p[i]));
+            let (u, v) = (u.map(|x| x as f64), v.map(|x| x as f64));
+            let (nu, nv) = (
+                (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt(),
+                (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt(),
+            );
+            if nu == 0.0 || nv == 0.0 {
+                return 0.0;
+            }
+            let c = (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (nu * nv);
+            c.clamp(-1.0, 1.0).acos().to_degrees()
+        })
+        .collect()
+}
+
+/// A trench's turning (degrees summed) and its points turning more than
+/// 30°, more than a tick's reach from its ends.
+pub(crate) fn rough_away(p: &[V3]) -> (f64, u32) {
+    let m = p.len();
+    if m < 3 {
+        return (0.0, 0);
+    }
+    let mut from_a = vec![0_i64; m];
+    for i in 1..m {
+        from_a[i] = from_a[i - 1] + arc_km(p[i - 1], p[i]);
+    }
+    let total = from_a[m - 1];
+    let t = turns(p);
+    let mut out = (0.0, 0);
+    for (k, a) in t.iter().enumerate() {
+        let i = k + 1;
+        if from_a[i].min(total - from_a[i]) < TICK_KM {
+            continue;
+        }
+        out.0 += a;
+        out.1 += u32::from(*a > 30.0);
+    }
+    out
+}
+
+/// All trenches' turning, degrees summed, and their points turning more
+/// than 30°.
+pub(crate) fn rough(net: &Net) -> (f64, u32) {
+    if !on() {
+        return (0.0, 0);
+    }
+    let mut out = (0.0, 0);
+    for l in net.lines.iter().filter(|l| l.kind == LineKind::Trench) {
+        let p: Vec<V3> = l.v.iter().map(|v| v.p).collect();
+        for a in turns(&p) {
+            out.0 += a;
+            out.1 += u32::from(a > 30.0);
+        }
+    }
+    out
 }
 
 pub(crate) static T: Mutex<Option<Tally>> = Mutex::new(None);
@@ -345,6 +444,22 @@ pub(crate) fn report(w: &Rigid) {
         t.fast_nodes,
         t.node_ratio
     );
+    trench_shape(w, &t);
+    spin(w);
+    eprintln!(
+        "SOLVE my {} solves {} unsettled {}",
+        i64::from(w.tick) / TICKS_MY,
+        t.solves,
+        t.unsettled
+    );
+    land(w, &t);
+    eprintln!(
+        "TIME my {my} {}",
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_secs()
+    );
     let mut ic = t.island_cells.clone();
     ic.sort_unstable();
     eprintln!(
@@ -511,4 +626,260 @@ pub(crate) fn dump(w: &Rigid) {
     }
     let path = std::path::Path::new(&dir).join(format!("tick-{:07}.txt", w.tick));
     std::fs::write(path, out).expect("dump");
+}
+
+/// The trenches' shape now (turning at inner points, by angle, near an
+/// end or away, segments' lengths), and what each part of the ticks did
+/// to it.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    reason = "a probe's reading of angles, outside the model"
+)]
+fn trench_shape(w: &Rigid, t: &Tally) {
+    let my = i64::from(w.tick) / TICKS_MY;
+    // Bins: <5, <15, <30, <60, <120, more; near (within 100 km of an end)
+    // and away.
+    let edges = [5.0, 15.0, 30.0, 60.0, 120.0];
+    let mut hist = [[0_u32; 6]; 2];
+    let (mut km, mut pts, mut zig, mut big) = (0_i64, 0_u32, 0_u32, 0_u32);
+    let mut seg = [0_u32; 4];
+    for l in w.net.lines.iter().filter(|l| l.kind == LineKind::Trench) {
+        let p: Vec<V3> = l.v.iter().map(|v| v.p).collect();
+        let m = p.len();
+        km += l.km();
+        let mut from_a = vec![0_i64; m];
+        for i in 1..m {
+            let s = arc_km(p[i - 1], p[i]);
+            from_a[i] = from_a[i - 1] + s;
+            seg[usize::from(s >= 10) + usize::from(s >= 30) + usize::from(s >= 60)] += 1;
+        }
+        let total = from_a[m - 1];
+        let tu = turns(&p);
+        // Signed turning, to find zigzags: two neighbours turning more
+        // than 15° each, the opposite ways.
+        let signed: Vec<i64> = (1..m.saturating_sub(1))
+            .map(|i| {
+                let d = det(p[i - 1], p[i], p[i + 1]);
+                i64::from(d > 0) - i64::from(d < 0)
+            })
+            .collect();
+        for (k, a) in tu.iter().enumerate() {
+            let i = k + 1;
+            pts += 1;
+            let near = usize::from(from_a[i].min(total - from_a[i]) >= 100);
+            let b = edges.iter().filter(|&&e| *a >= e).count();
+            hist[near][b] += 1;
+            if *a > 30.0 {
+                big += 1;
+            }
+            if k > 0 && *a > 15.0 && tu[k - 1] > 15.0 && signed[k] * signed[k - 1] < 0 {
+                zig += 1;
+            }
+        }
+    }
+    // The turning where two lines meet at a node of their own (a change
+    // of kind along one edge), trenches and collisions only, and the
+    // sharp inner points by their distance to their line's ends.
+    let star = w.net.star();
+    let mut at_nodes = [0_u32; 6];
+    let mut node_kinds = [[0_u32; 4]; 4];
+    for at in &star {
+        if at.len() != 2 {
+            continue;
+        }
+        let dir = |&(k, first): &(usize, bool)| {
+            let l = &w.net.lines[k];
+            let m = l.v.len();
+            let (a, b) = if first {
+                (l.v[0].p, l.v[1].p)
+            } else {
+                (l.v[m - 1].p, l.v[m - 2].p)
+            };
+            (a, b, l.kind as usize)
+        };
+        let ((x, b1, k1), (_, b2, k2)) = (dir(&at[0]), dir(&at[1]));
+        if ![k1, k2]
+            .iter()
+            .any(|&k| k == LineKind::Trench as usize || k == LineKind::Collision as usize)
+        {
+            continue;
+        }
+        // The path b1 → x → b2 turns by this much.
+        let a = turns(&[b1, x, b2])[0];
+        let b = edges.iter().filter(|&&e| a >= e).count();
+        at_nodes[b] += 1;
+        if a >= 30.0 {
+            node_kinds[k1.min(k2)][k1.max(k2)] += 1;
+        }
+    }
+    let mut sharp_from_end = [0_u32; 5];
+    for l in w.net.lines.iter().filter(|l| l.kind == LineKind::Trench) {
+        let p: Vec<V3> = l.v.iter().map(|v| v.p).collect();
+        let m = p.len();
+        let mut from_a = vec![0_i64; m];
+        for i in 1..m {
+            from_a[i] = from_a[i - 1] + arc_km(p[i - 1], p[i]);
+        }
+        let total = from_a[m - 1];
+        for (k, a) in turns(&p).iter().enumerate() {
+            if *a < 30.0 {
+                continue;
+            }
+            let e = from_a[k + 1].min(total - from_a[k + 1]);
+            sharp_from_end[usize::from(e >= 100)
+                + usize::from(e >= 150)
+                + usize::from(e >= 300)
+                + usize::from(e >= 600)] += 1;
+        }
+    }
+    eprintln!(
+        "SHAPE my {my} two-line nodes with a trench or collision: turning(<5,<15,<30,<60,<120,more) {at_nodes:?} kinds>30(R,T,F,C) {node_kinds:?}; trench points >30 by km from an end (<100,<150,<300,<600,more) {sharp_from_end:?}"
+    );
+    eprintln!(
+        "SHAPE my {my} trenches born of fronts: corners>30 front {} taut {}; turning-deg front {} taut {}",
+        t.born_corners[0],
+        t.born_corners[1],
+        t.born_turn[0].round() as i64,
+        t.born_turn[1].round() as i64
+    );
+    let sp = &t.across_spread;
+    let mut sp2 = sp.clone();
+    sp2.sort_unstable();
+    let q = |f: usize| sp2.get(sp2.len() * f / 100).copied().unwrap_or(0);
+    eprintln!(
+        "SHAPE my {my} trench km {km} inner points {pts} turning(<5,<15,<30,<60,<120,more) near-end {:?} away {:?} >30 {big} zigzags {zig} segments(<10,<30,<60,more km) {seg:?}",
+        hist[0], hist[1]
+    );
+    eprintln!(
+        "SHAPE my {my} made by phase(before,motion,thin,mend,after,rift) turning-deg {:?} points>30 {:?}",
+        t.rough_phase.map(|x| x.round() as i64),
+        t.sharp_phase
+    );
+    eprintln!(
+        "SHAPE my {my} trench motion away from ends: as moved turning-deg {} points>30 {}; with the line's mean speed across {} / {}; spread across (mm/yr) p50 {} p90 {} max {}",
+        t.move_rough[0].round() as i64,
+        t.move_sharp[0],
+        t.move_rough[1].round() as i64,
+        t.move_sharp[1],
+        q(50),
+        q(90),
+        sp2.last().copied().unwrap_or(0)
+    );
+}
+
+/// How the plates spin about their own middles: the rate of the turn
+/// about the middle times the plate's radius (√(area/π)), against the
+/// speed of the middle itself.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    reason = "a probe's reading of speeds, outside the model"
+)]
+fn spin(w: &Rigid) {
+    let my = i64::from(w.tick) / TICKS_MY;
+    let mut rows: Vec<(i64, u8, usize, i64, i64)> = Vec::new();
+    for p in 0..MAXP {
+        if !w.plates[p].alive {
+            continue;
+        }
+        let mut sum = [0_i64; 3];
+        let mut cells = 0;
+        let mut top = 0;
+        for c in (0..CELLS).filter(|&c| usize::from(w.plate[c]) == p) {
+            sum = add(sum, scale(w.sphere.centre[c], 1000));
+            cells += 1;
+            top = top.max(norm(velocity(w.plates[p].omega, w.sphere.centre[c])) / 1000);
+        }
+        if cells == 0 {
+            continue;
+        }
+        let mid = normalize(sum);
+        let om = w.plates[p].omega;
+        let r_km = ((w.plates[p].km2 as f64) / std::f64::consts::PI).sqrt();
+        let spin = (dot(om, mid) as f64 * r_km / RADIUS_KM as f64 / 1000.0).abs();
+        let mid_v = norm(velocity(om, mid)) / 1000;
+        rows.push((spin as i64, p as u8, cells, mid_v, top));
+    }
+    let small: Vec<&(i64, u8, usize, i64, i64)> = rows.iter().filter(|r| r.2 < 200).collect();
+    let mut s: Vec<i64> = small.iter().map(|r| r.0).collect();
+    s.sort_unstable();
+    let mut a: Vec<i64> = rows.iter().map(|r| r.0).collect();
+    a.sort_unstable();
+    let med = |v: &[i64]| v.get(v.len() / 2).copied().unwrap_or(0);
+    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+    eprintln!(
+        "SPIN my {my} plates {} spin-at-edge mm/yr median {} max {}; small (<200 cells) {} median {} max {}; top (spin, plate, cells, middle, fastest ground) {:?}",
+        a.len(),
+        med(&a),
+        a.last().copied().unwrap_or(0),
+        s.len(),
+        med(&s),
+        s.last().copied().unwrap_or(0),
+        &rows[..rows.len().min(5)]
+    );
+}
+
+/// Continental crust: on the grid, and in the plates' columns, and what
+/// the arcs asked and laid.
+fn land(w: &Rigid, t: &Tally) {
+    let my = i64::from(w.tick) / TICKS_MY;
+    let cells = (0..CELLS).filter(|&c| w.class[c] != OCEAN).count();
+    let mut thick = [0_u32; 6];
+    let mut cont = 0;
+    // Continental columns by thickness (<35, <60, <100, <200, more km),
+    // and how many of their neighbours (same frame) are continental.
+    let mut deep = [0_u32; 5];
+    let mut alone = 0;
+    let mut volume = 0_i64;
+    for col in w.carried.cols.iter().filter(|c| c.alive) {
+        let k = usize::from(col.rock.thick / 50).min(5);
+        thick[k] += 1;
+        if col.rock.class != OCEAN {
+            cont += 1;
+            volume += i64::from(col.area) * i64::from(col.rock.thick) / 10;
+            let th = col.rock.thick;
+            deep[usize::from(th >= 350)
+                + usize::from(th >= 600)
+                + usize::from(th >= 1000)
+                + usize::from(th >= 2000)] += 1;
+            let mates = w.sphere.links[col.at as usize]
+                .iter()
+                .filter(|&&(n, _)| {
+                    w.carried
+                        .slot
+                        .get(&slot_key(col.frame, n))
+                        .is_some_and(|&j| {
+                            let o = &w.carried.cols[j as usize];
+                            o.alive && o.rock.class != OCEAN
+                        })
+                })
+                .count();
+            alone += u32::from(mates == 0);
+        }
+    }
+    eprintln!(
+        "LAND my {my} continental columns by thickness (<35,<60,<100,<200,more km) {deep:?}, with no continental neighbour {alone}, volume {volume} km3"
+    );
+    eprintln!(
+        "LAND my {my} volume made by phase(before,motion,after,rift,fossil,flow) {:?} km3",
+        t.land_phase
+    );
+    eprintln!(
+        "LAND my {my} grid cells continental {cells}; columns by crust (<5,<10,<15,<20,<25,more km) {thick:?} continental {cont}; arcs asked {} km3 laid {} km3",
+        t.arc_asked, t.arc_given
+    );
+}
+
+/// The continental crust all the plates carry, km³.
+pub(crate) fn land_km3(w: &Rigid) -> i64 {
+    if !on() {
+        return 0;
+    }
+    w.carried
+        .cols
+        .iter()
+        .filter(|c| c.alive && c.rock.class != OCEAN)
+        .map(|c| i64::from(c.area) * i64::from(c.rock.thick) / 10)
+        .sum()
 }

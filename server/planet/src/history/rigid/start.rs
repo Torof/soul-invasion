@@ -198,6 +198,7 @@ pub(crate) fn begin<'a>(
                 id: 0,
                 area: sphere.area_km2[c],
                 alive: true,
+                spare_km3: 0,
             });
         }
     }

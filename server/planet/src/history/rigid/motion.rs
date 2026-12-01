@@ -68,34 +68,42 @@ fn arc(w: &mut Rigid, p: u8, x: V3, km3: i64) {
         .sphere
         .cell_of(apply(&w.carried.frames[home as usize].back, x)) as u32;
     let now = i64::from(w.tick) / TICKS_MY;
-    let add = |r: &mut Rock, area: u32| {
-        let tenths = km3 * 10 / i64::from(area.max(1));
+    // What is laid in tenths of a km over the column's area; what is
+    // less than a tenth waits in the column for the next (a tick's arc is
+    // often less: dropping it lost a third of the arcs' crust).
+    let add = |c: &mut Col| {
+        let area = i64::from(c.area.max(1));
+        let all = km3 + c.spare_km3;
+        let tenths = all * 10 / area;
+        c.spare_km3 = all - tenths * area / 10;
+        super::probe::with(|t| {
+            t.arc_asked += km3;
+            t.arc_given += km3;
+        });
+        let r = &mut c.rock;
         r.thick = (i64::from(r.thick) + tenths).min(i64::from(u16::MAX)) as u16;
         if r.thick >= FLOATS_THICK && r.class == OCEAN {
             r.class = CONTINENT;
         }
     };
-    if let Some(&i) = w.carried.slot.get(&slot_key(home, at)) {
-        let col = &mut w.carried.cols[i as usize];
+    // On the crust the plate shows there, whichever of its frames holds
+    // it; else a column of the floor there, as thick as ocean crust.
+    // (A column was made new, 35 km thick, wherever the crust shown was
+    // continental but held in another frame than the plate's home: crust
+    // out of nothing, ever more as continents grew.)
+    if let Shown::Col(i) = w.carried.at(w.sphere, p, x, w.tick) {
+        let col = &mut w.carried.cols[i];
         if col.alive {
-            add(&mut col.rock, col.area);
+            add(col);
             col.stamp = w.tick;
             return;
         }
     }
-    let (class, age) = w.crust_at(p, x);
-    let mut rock = Rock::plain(
-        class,
-        if class == OCEAN {
-            OCEAN_THICK
-        } else {
-            CONTINENT_THICK
-        },
-    );
+    let (_, age) = w.crust_at(p, x);
+    let mut rock = Rock::plain(OCEAN, OCEAN_THICK);
     rock.home = at;
     let area = w.sphere.area_km2[at as usize];
-    add(&mut rock, area);
-    w.carried.add_col(Col {
+    let mut col = Col {
         frame: home,
         at,
         rock,
@@ -104,13 +112,22 @@ fn arc(w: &mut Rigid, p: u8, x: V3, km3: i64) {
         id: 0,
         area,
         alive: true,
-    });
+        spare_km3: 0,
+    };
+    add(&mut col);
+    w.carried.add_col(col);
 }
 
 /// The velocity a line asks of its point `i` at `x`, µm a year, and (for
 /// a trench) the hinge's speed across the line toward the plate that
 /// sinks.
 pub(crate) fn rule(w: &Rigid, l: &Line, i: usize, x: V3) -> (V3, i64) {
+    rule_across(w, l, i, x, None)
+}
+
+/// [`rule`], a trench's speed across the line beyond its riding plate's
+/// taken as `across` if given (the probe's line moved as one).
+pub(crate) fn rule_across(w: &Rigid, l: &Line, i: usize, x: V3, across: Option<i64>) -> (V3, i64) {
     let om = |p: u8| w.plates[p as usize].omega;
     match l.kind {
         LineKind::Ridge | LineKind::Front => (velocity(mean_omega(om(l.left), om(l.right)), x), 0),
@@ -128,6 +145,7 @@ pub(crate) fn rule(w: &Rigid, l: &Line, i: usize, x: V3) -> (V3, i64) {
             } else {
                 back
             };
+            let u = across.map_or(u, |a| vn + a);
             // Carried by the plate that rides, and moved across the line
             // by the rest: at a bend, as far across both its pieces (a
             // mitre), so that the line never folds over itself.
@@ -307,6 +325,7 @@ pub(crate) fn advance(w: &mut Rigid) {
     }
     let step_my = w.tick_my;
     let b0 = super::probe::sharp(&w.net);
+    let q0 = super::probe::rough(&w.net);
     // Nodes.
     let star = w.net.star();
     let node_v: Vec<V3> = (0..w.net.nodes.len())
@@ -371,6 +390,36 @@ pub(crate) fn advance(w: &mut Rigid) {
             });
         }
         straight_ends(&mut new, &from_a);
+        if super::probe::on() && l.kind == LineKind::Trench && m > 2 {
+            // The same motion with the line's mean speed across, beyond
+            // its riding plate's, at every point: what the differences
+            // of that speed along the line do to its shape.
+            let vo = |x: V3| velocity(w.plates[l.riding() as usize].omega, x);
+            let rel: Vec<i64> = (1..m - 1)
+                .map(|i| {
+                    let n = l.normal_at(i);
+                    let n = if l.sinks_left { n } else { scale(n, -ONE) };
+                    us[i] - dot(vo(old[i]), n)
+                })
+                .collect();
+            let mean = rel.iter().sum::<i64>() / rel.len() as i64;
+            let mut cf = new.clone();
+            for i in 1..m - 1 {
+                cf[i] = moved(old[i], rule_across(w, l, i, old[i], Some(mean)).0, step_my);
+            }
+            straight_ends(&mut cf, &from_a);
+            let r0 = super::probe::rough_away(&old);
+            let r1 = super::probe::rough_away(&new);
+            let r2 = super::probe::rough_away(&cf);
+            let spread = rel.iter().map(|r| (r - mean).abs()).max().unwrap_or(0);
+            super::probe::with(|t| {
+                t.move_rough[0] += r1.0 - r0.0;
+                t.move_rough[1] += r2.0 - r0.0;
+                t.move_sharp[0] += i64::from(r1.1) - i64::from(r0.1);
+                t.move_sharp[1] += i64::from(r2.1) - i64::from(r0.1);
+                t.across_spread.push(spread / 1000);
+            });
+        }
         if super::probe::on() && l.kind == LineKind::Trench {
             let m = old.len();
             let (mut far, mut all) = (0, 0);
@@ -476,8 +525,10 @@ pub(crate) fn advance(w: &mut Rigid) {
         }
     }
     let b1 = super::probe::sharp(&w.net);
+    let q1 = super::probe::rough(&w.net);
     w.net.thin();
     w.net.melt_short();
+    let q2 = super::probe::rough(&w.net);
     let b2 = super::probe::sharp(&w.net);
     if std::env::var_os("X_TOPO_CHECK").is_some() {
         eprintln!(" after motion:");
@@ -485,7 +536,14 @@ pub(crate) fn advance(w: &mut Rigid) {
     topo::mend(w);
     w.net.join();
     let b3 = super::probe::sharp(&w.net);
+    let q3 = super::probe::rough(&w.net);
     super::probe::with(|t| {
+        t.rough_phase[1] += q1.0 - q0.0;
+        t.rough_phase[2] += q2.0 - q1.0;
+        t.rough_phase[3] += q3.0 - q2.0;
+        t.sharp_phase[1] += i64::from(q1.1) - i64::from(q0.1);
+        t.sharp_phase[2] += i64::from(q2.1) - i64::from(q1.1);
+        t.sharp_phase[3] += i64::from(q3.1) - i64::from(q2.1);
         t.bends_moved += b1 - b0;
         t.bends_mend += b3 - b2;
     });

@@ -214,6 +214,17 @@ fn born_of_front(w: &mut Rigid, k: usize) {
     }
     let pts: Vec<V3> = l.v.iter().map(|v| v.p).collect();
     let keep = square::taut(&pts, TRENCH_TAUT_KM);
+    if super::probe::on() {
+        let kept: Vec<V3> = keep.iter().map(|&i| pts[i]).collect();
+        let (a, b) = (super::probe::turns(&pts), super::probe::turns(&kept));
+        super::probe::with(|t| {
+            t.born_corners[0] += a.iter().filter(|&&x| x > 30.0).count() as u32;
+            t.born_corners[1] += b.iter().filter(|&&x| x > 30.0).count() as u32;
+            t.born_turn[0] += a.iter().sum::<f64>();
+            t.born_turn[1] += b.iter().sum::<f64>();
+            t.born_km += arc_km(pts[0], pts[pts.len() - 1]);
+        });
+    }
     let v: Vec<Vx> = keep.iter().map(|&i| Vx::at(pts[i])).collect();
     motion::reshape(w, k, v);
     let l = &mut w.net.lines[k];
@@ -314,6 +325,7 @@ pub(crate) fn after_motion(w: &mut Rigid) {
                 id: 0,
                 area: col.area,
                 alive: true,
+                spare_km3: 0,
             });
             w.log.accreted_cols += 1;
         }
@@ -335,7 +347,10 @@ pub(crate) fn after_motion(w: &mut Rigid) {
             }
         }
     }
+    let v0 = super::probe::land_km3(w);
     flow(w);
+    let v1 = super::probe::land_km3(w);
+    super::probe::with(|t| t.land_phase[5] += v1 - v0);
     let lines = w.net.lines.len();
     welds(w);
     vanish(w);
@@ -397,7 +412,12 @@ fn nearest_col(w: &Rigid, q: u8, x: V3, reach: i64) -> Option<usize> {
 }
 
 /// A pile thicker than [`FLOWS`] spreads a quarter of its excess to the
-/// crust around it in its frame.
+/// thinner crust around it in its frame, each neighbour taking as much
+/// as it is thinner: its hot lower crust flows down the pressure its
+/// weight makes (Bird 1991), whatever the crust beside it is. Crust that
+/// grows past [`motion::FLOATS_THICK`] so is continental. (Only to
+/// continental neighbours before: an arc's pile, a cell wide on ocean
+/// floor, never spread, and grew past 200 km.)
 fn flow(w: &mut Rigid) {
     let sphere = w.sphere;
     let thick: Vec<usize> = (0..w.carried.cols.len())
@@ -408,26 +428,42 @@ fn flow(w: &mut Rigid) {
         })
         .collect();
     for i in thick {
-        let (f, at) = (w.carried.cols[i].frame, w.carried.cols[i].at);
-        let around: Vec<usize> = sphere.links[at as usize]
+        let (f, at, h) = (
+            w.carried.cols[i].frame,
+            w.carried.cols[i].at,
+            i64::from(w.carried.cols[i].rock.thick),
+        );
+        let around: Vec<(usize, i64)> = sphere.links[at as usize]
             .iter()
             .filter_map(|&(n, _)| w.carried.slot.get(&slot_key(f, n)).map(|&j| j as usize))
-            .filter(|&j| w.carried.cols[j].alive && w.carried.cols[j].rock.class != OCEAN)
+            .filter(|&j| w.carried.cols[j].alive)
+            .map(|j| (j, h - i64::from(w.carried.cols[j].rock.thick)))
+            .filter(|&(_, d)| d > 0)
             .collect();
-        if around.is_empty() {
+        let drop: i64 = around.iter().map(|&(_, d)| d).sum();
+        if drop == 0 {
             continue;
         }
-        let excess = w.carried.cols[i].rock.thick - FLOWS;
-        let give = excess / 4;
-        let each = give / around.len() as u16;
-        if each == 0 {
-            continue;
-        }
-        w.carried.cols[i].rock.thick -= each * around.len() as u16;
-        for j in around {
+        let area_i = i64::from(w.carried.cols[i].area.max(1));
+        let give = (h - i64::from(FLOWS)) / 4;
+        let mut given = 0;
+        for (j, d) in around {
+            // Volume kept: tenths over this column's area, laid over the
+            // neighbour's.
+            let part = give * d / drop;
+            if part == 0 {
+                continue;
+            }
+            let area_j = i64::from(w.carried.cols[j].area.max(1));
             let r = &mut w.carried.cols[j].rock;
-            r.thick = r.thick.saturating_add(each);
+            r.thick = (i64::from(r.thick) + part * area_i / area_j).min(i64::from(u16::MAX)) as u16;
+            if r.thick >= motion::FLOATS_THICK && r.class == OCEAN {
+                r.class = CONTINENT;
+            }
+            given += part;
         }
+        let r = &mut w.carried.cols[i].rock;
+        r.thick = (i64::from(r.thick) - given).max(0) as u16;
     }
 }
 

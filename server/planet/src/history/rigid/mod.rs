@@ -532,12 +532,25 @@ impl Rigid<'_> {
             );
         }
         let m = probe::mark(&self.net);
+        let q0 = probe::rough(&self.net);
+        let v0 = probe::land_km3(self);
         rift::rifts(self);
+        let v1 = probe::land_km3(self);
+        let q1 = probe::rough(&self.net);
+        probe::with(|t| {
+            t.rough_phase[5] += q1.0 - q0.0;
+            t.sharp_phase[5] += i64::from(q1.1) - i64::from(q0.1);
+        });
         probe::phase(3, m, &self.net);
         probe::report(self);
         let tick = self.tick;
         self.carried
             .fossilize(self.sphere, tick, (FOSSIL_MY * TICKS_MY) as u32);
+        let v2 = probe::land_km3(self);
+        probe::with(|t| {
+            t.land_phase[3] += v1 - v0;
+            t.land_phase[4] += v2 - v1;
+        });
         self.look();
     }
 
@@ -828,7 +841,11 @@ impl Rigid<'_> {
         probe::with(|t| t.reshaped.clear());
         let m = probe::mark(&self.net);
         let e0 = probe::sharp(&self.net);
+        let q0 = probe::rough(&self.net);
+        let v0 = probe::land_km3(self);
         events::before_motion(self);
+        let v1 = probe::land_km3(self);
+        let q1 = probe::rough(&self.net);
         if probe::on() {
             let x = self.net.crossings().len() as u32;
             probe::with(|t| t.cross_before += x);
@@ -844,7 +861,22 @@ impl Rigid<'_> {
         let c = t.elapsed().as_millis();
         let m = probe::mark(&self.net);
         let e2 = probe::sharp(&self.net);
+        let q2 = probe::rough(&self.net);
+        let v2 = probe::land_km3(self);
         events::after_motion(self);
+        let v3 = probe::land_km3(self);
+        probe::with(|t| {
+            t.land_phase[0] += v1 - v0;
+            t.land_phase[1] += v2 - v1;
+            t.land_phase[2] += v3 - v2;
+        });
+        let q3 = probe::rough(&self.net);
+        probe::with(|t| {
+            t.rough_phase[0] += q1.0 - q0.0;
+            t.rough_phase[4] += q3.0 - q2.0;
+            t.sharp_phase[0] += i64::from(q1.1) - i64::from(q0.1);
+            t.sharp_phase[4] += i64::from(q3.1) - i64::from(q2.1);
+        });
         probe::phase(2, m, &self.net);
         let e3 = probe::sharp(&self.net);
         probe::with(|t| t.bends_events += e1 - e0 + e3 - e2);
