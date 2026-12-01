@@ -500,8 +500,10 @@ fn young_ahead(
 /// A young one of its hearth `id` sees hungry near it, awake (D58, the
 /// audit of wakes, step 5: the project lead, "the young are seen, not
 /// their stomach"): one its circle saw at dawn, fed by the hearth, not an
-/// infant (nursed), within six tiles, with room to eat (one full refuses
-/// food), one it `gives` to; the nearest.
+/// infant (nursed), within six tiles, its hunger showing, one it `gives`
+/// to; the nearest. What room is left in its stomach is not read (no
+/// telepathy, amended 1 December 2026): a young one full shows no
+/// hunger, and one offered more than it can eat leaves the rest.
 fn hungry_young_seen(
     world: &World,
     rules: &Content,
@@ -520,7 +522,6 @@ fn hungry_young_seen(
             c.vitality.points() > 0
                 && !c.asleep
                 && c.hunger.points() >= HUNGRY
-                && c.room_j(&rules.needs) > 0
                 && !world.is_infant(y, rules)
                 && (y.pos().x - here.x).abs() <= HOME_TILES
                 && (y.pos().y - here.y).abs() <= HOME_TILES
@@ -1930,6 +1931,35 @@ mod tests {
             };
             assert_eq!(ahead, expected, "young_seen {seen}");
         }
+    }
+
+    #[test]
+    fn a_young_one_is_seen_hungry_by_its_hunger_not_its_stomach() {
+        // No telepathy (amended 1 December 2026): the giver sees the
+        // hunger the young one shows, never the room left in its stomach.
+        let mut rules = pooled();
+        rules.needs.pooling.young_seen = true;
+        let at = Pos::new(5, 5);
+        let (mut world, mut brains, ids) = field(&rules, &[(at, 30), (Pos::new(6, 5), 5)]);
+        let (grown, child) = (ids[0], ids[1]);
+        let camp = camp_of(&rules, at);
+        brains.see_hearths(&world, &rules, &[(camp, ids.clone())]);
+        // It shows hunger, though its stomach has no room left today.
+        let b = world.bodies.iter_mut().find(|b| b.id() == child).unwrap();
+        b.condition.hunger = Gauge::at(70);
+        b.condition.deficit_j = 0;
+        assert_eq!(b.condition.room_j(&rules.needs), 0);
+        let seen = hungry_young_seen(&world, &rules, &brains.reserves, (grown, at, camp), |_| {
+            true
+        });
+        assert_eq!(seen.map(|s| s.0), Some(child), "its hunger is what is seen");
+        // Showing none, it is not seen hungry.
+        let b = world.bodies.iter_mut().find(|b| b.id() == child).unwrap();
+        b.condition.hunger = Gauge::at(0);
+        let seen = hungry_young_seen(&world, &rules, &brains.reserves, (grown, at, camp), |_| {
+            true
+        });
+        assert_eq!(seen, None);
     }
 
     #[test]
