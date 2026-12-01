@@ -206,7 +206,7 @@ pub(crate) fn collision_holds(w: &Rigid, l: &Line, x: V3, n: V3) -> i64 {
 /// under 25 mm a year past 2,000 km (Schellart et al. 2008, Earth-Sci.
 /// Rev. 88:118, the Indo-Atlantic hotspot frame). Fitted by us on those
 /// two readings.
-const TOROIDAL_KM: i64 = 1_000;
+pub(crate) const TOROIDAL_KM: i64 = 1_000;
 
 /// How far a point lies into its slab: `l` and `r` km of slab on either
 /// side of it, d (W − d) / W, km.
@@ -387,18 +387,18 @@ pub(crate) const FAULT_FRICTION: i64 = 100;
 /// the 600 °C isotherm in the ocean's mantle (oceanic transforms quake no
 /// deeper, Abercrombie and Ekström 2001), some 15 to 20 km in continental
 /// crust (quartz flows past ~350 °C). Decided by us: 20 km, m.
-const CONTINENT_BRITTLE_M: i64 = 20_000;
+pub(crate) const CONTINENT_BRITTLE_M: i64 = 20_000;
 /// Rock densities over the brittle depth, kg/m³: the ocean's lithosphere
 /// (mostly mantle), continental crust.
-const OCEAN_KG: i64 = 3_300;
-const CONTINENT_KG: i64 = 2_800;
+pub(crate) const OCEAN_KG: i64 = 3_300;
+pub(crate) const CONTINENT_KG: i64 = 2_800;
 /// √(κ · 1 My), m (κ = 10⁻⁶ m²/s).
-const DIFFUSION_M: i64 = 5_618;
+pub(crate) const DIFFUSION_M: i64 = 5_618;
 
 /// The depth of the 600 °C isotherm under floor `age_my` old, m, given
 /// erf⁻¹(600 / ΔT) in millionths (the half-space: z = 2 √(κt) erf⁻¹(T/ΔT),
 /// no deeper than the plate model lets it go).
-fn brittle_m(age_my: i64, erfinv: i64) -> i64 {
+pub(crate) fn brittle_m(age_my: i64, erfinv: i64) -> i64 {
     2 * DIFFUSION_M * (age_my.clamp(0, FLAT_MY) * 1_000_000).isqrt() / 1000 * erfinv / 1_000_000
 }
 

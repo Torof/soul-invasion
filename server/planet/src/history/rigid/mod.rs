@@ -49,11 +49,15 @@ pub use self::record::{LINE_COLLISION, LINE_FRONT, LINE_RIDGE, LINE_TRENCH, Line
 /// per cell and per link, unchanged.
 pub(crate) mod laws {
     pub(crate) use super::forces::{
-        BEND_AT_UM, BEND_SHARE, FAULT_FRICTION, FLAT_MY, drag_of, melt_m, plate_m, ridge_kg_m,
-        shear_kg_m, slab_full, slab_kg_m, slab_net,
+        BEND_AT_UM, BEND_SHARE, CONTINENT_BRITTLE_M, CONTINENT_KG, DIFFUSION_M, FAULT_FRICTION,
+        FLAT_MY, OCEAN_KG, TOROIDAL_KM, brittle_m, drag_of, into_slab_km, melt_m, plate_m,
+        ridge_kg_m, shear_kg_m, slab_full, slab_kg_m, slab_net,
     };
     pub(crate) use super::motion::SLAB_DRAIN_UM;
-    pub(crate) use super::{CRUST_M, MANTLE_K, MECHANICAL_C, erfinv_micro};
+    pub(crate) use super::{
+        CONDUCTIVITY_MW, CRUST_HEAT_MW, CRUST_M, MANTLE_K, MECHANICAL_C, ROOT_M, erf_micro,
+        erfinv_micro, exp_milli,
+    };
 }
 
 pub(crate) const P_RIGID_OCEAN: u64 = 0x0c50_0201;
@@ -96,11 +100,11 @@ pub(crate) const CRUST_M_PER_K: i64 = 65;
 /// (4.0 × 10²⁴ kg at 1,250 J/kg/K), the rock's conductivity, mW/m/K,
 /// and the continents' root, m.
 const BSE_KW: i64 = 20_000_000_000;
-const CRUST_HEAT_MW: i64 = 33;
+pub(crate) const CRUST_HEAT_MW: i64 = 33;
 const CORE_KW: i64 = 10_000_000_000;
 const MANTLE_KJ_K: i128 = 5_000_000_000_000_000_000_000_000;
-const CONDUCTIVITY_MW: i64 = 3_300;
-const ROOT_M: i64 = 200_000;
+pub(crate) const CONDUCTIVITY_MW: i64 = 3_300;
+pub(crate) const ROOT_M: i64 = 200_000;
 /// The heat sources (U-238, U-235, Th-232, K-40): share of today's heat,
 /// ‰, and decay constant, a thousandth of a Gy⁻¹.
 const ISOTOPES: [(i64, i64); 4] = [(377, 155), (17, 985), (414, 49), (192, 554)];

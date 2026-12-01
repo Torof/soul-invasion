@@ -126,6 +126,12 @@ pub struct Reading {
     pub ocean_err: i128,
     /// See [`Reading::area_err`].
     pub cont_err: i128,
+    /// Where a slab hangs and its hinge moves (the coupled slab, step 1):
+    /// the hinges' mean velocity across the trench, µm a year (positive:
+    /// the trench rolls back into the plate), its mean size, and the
+    /// share of the subduction the sinking plate makes, ‰ (Schellart et
+    /// al. 2008's Vsp / (Vsp + Vt)); none without hinges.
+    pub hinge: Option<(i64, i64, i64)>,
 }
 
 /// The cells a slab hangs from on the square: the west column, while the
@@ -320,6 +326,24 @@ pub fn read(t: &Tissue, slab: &[bool], before: Option<&Reading>) -> Reading {
     r.area_err = total(&t.area) + l.area_out + l.area_short - l.area_new - l.area0;
     r.ocean_err = total(&t.ocean) + l.ocean_out - l.ocean_new - l.ocean0;
     r.cont_err = total(&t.cont) + l.cont_out - l.cont0;
+    // The hinges: each slab row's, against its trench cell's plate.
+    if t.setup.coupled && t.hinge.len() == rows {
+        let (mut vt, mut abs, mut vsp, mut k) = (0_i64, 0_i64, 0_i64, 0_i64);
+        for row in 0..rows {
+            let i = row * cols;
+            if slab[i] {
+                let h = t.hinge[row][0];
+                vt += h;
+                abs += h.abs();
+                vsp -= t.velocity(i).0;
+                k += 1;
+            }
+        }
+        if k > 0 {
+            let share = (i128::from(vsp) * 1000 / i128::from(vsp + vt).max(1)) as i64;
+            r.hinge = Some((vt / k, abs / k, share));
+        }
+    }
     r
 }
 
@@ -349,7 +373,7 @@ impl Reading {
             .flicker
             .map_or_else(|| "-".to_string(), |f| f.to_string());
         format!(
-            "EARTH my {} ridge-km {} trench-km {} front-km {} collision-km {} plates {} speed {} top {} floor-age {} old180 {} land-km3 {} col-km {}.{} empty 0 | rms {} slip {} deform {} fast {} crossings {} band {} widest {} flicker {} clusters {} sizes {} ocean-km3 {} area-err {} ocean-err {} cont-err {}",
+            "EARTH my {} ridge-km {} trench-km {} front-km {} collision-km {} plates {} speed {} top {} floor-age {} old180 {} land-km3 {} col-km {}.{} empty 0 | rms {} slip {} deform {} fast {} crossings {} band {} widest {} flicker {} clusters {} sizes {} ocean-km3 {} area-err {} ocean-err {} cont-err {} vt {} vt-abs {} share {}",
             self.t_kyr / 1000,
             self.ridge_km,
             self.trench_km,
@@ -377,6 +401,10 @@ impl Reading {
             self.area_err,
             self.ocean_err,
             self.cont_err,
+            self.hinge.map_or_else(|| "-".to_string(), |h| mm(h.0)),
+            self.hinge.map_or_else(|| "-".to_string(), |h| mm(h.1)),
+            self.hinge
+                .map_or_else(|| "-".to_string(), |h| h.2.to_string()),
         )
     }
 
@@ -401,6 +429,13 @@ impl Reading {
                 "floor-age" => self.floor_age.to_string(),
                 "old180" => format!("{}‰", self.old180),
                 "col-km" => format!("{}.{}", self.col_x10 / 10, self.col_x10 % 10),
+                "trench-vt" => self.hinge.map_or_else(
+                    || "-".to_string(),
+                    |h| format!("{} (|Vt| {})", mm(h.0), mm(h.1)),
+                ),
+                "share" => self
+                    .hinge
+                    .map_or_else(|| "-".to_string(), |h| format!("{}‰", h.2)),
                 _ => "-".to_string(),
             };
             let _ = writeln!(
@@ -545,7 +580,7 @@ mod tests {
             rows,
             continent: [cols * 2 / 3, cols, 0, rows / 2],
             mu_intact: 268,
-            ..Setup::default()
+            ..Setup::first_test()
         }
     }
 

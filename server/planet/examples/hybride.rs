@@ -161,14 +161,32 @@ fn main() {
         .collect();
     let px = (400 / side).clamp(1, 8);
     let s = Settings::default();
+    // Step 1's laws by default (the coupled slab, the ductile layer, the
+    // small viscous part); `--laws first` for the first test's, and each
+    // one alone by `--coupled`, `--ductile` (0 or 1), `--viscous` (mm a
+    // year, 0 for the first test's part).
+    let base = if arg("--laws").as_deref() == Some("first") {
+        Setup::first_test()
+    } else {
+        Setup::default()
+    };
     let mut setup = Setup {
         cols: side,
         rows: side,
         mu_intact: num("--mu", 268),
         heal_my: num("--heal", 100),
-        ..Setup::default()
+        coupled: num("--coupled", i64::from(base.coupled)) == 1,
+        ductile: num("--ductile", i64::from(base.ductile)) == 1,
+        viscous_mm: num("--viscous", base.viscous_mm),
+        ..base
     };
     setup.continent = [side * 32 / 50, side, side * 15 / 50, side * 35 / 50];
+    if let Some(list) = arg("--widths") {
+        let rows: Vec<usize> = list.split(',').map(|v| v.parse().expect("rows")).collect();
+        let free = args.iter().any(|a| a == "--free");
+        widths(&out, &s, setup, &rows, every_or(&every), free);
+        return;
+    }
     let n = side * side;
     let mut probes: Vec<Probe> = Vec::new();
     let mut add = |name: String, every_kyr: i64, run: Run| {
@@ -236,10 +254,13 @@ fn main() {
         );
     }
     println!(
-        "# side {side} cells {n} mu {}‰ damaged {}‰ heal {} My; runs: {}",
+        "# side {side} cells {n} mu {}‰ damaged {}‰ heal {} My; coupled {} ductile {} viscous {} mm a year; runs: {}",
         setup.mu_intact,
         setup.mu_damaged,
         setup.heal_my,
+        setup.coupled,
+        setup.ductile,
+        setup.viscous_mm,
         probes
             .iter()
             .map(|p| p.name.clone())
@@ -386,6 +407,139 @@ fn main() {
     std::fs::write(out.join("comparaison.txt"), comparison).expect("the comparison");
 }
 
+/// How far the trench tears from its plate: in each row, the columns
+/// from the trench on that move faster than the row's column 5 by more
+/// than a mm a year (the first test at μ = 0.1: columns 0 to 3).
+fn tear(t: &Tissue, side: usize) -> String {
+    let (mut rows, mut widest, mut cols) = (0, 0, [0_usize; 6]);
+    for r in 0..side {
+        let v5 = t.velocity(r * side + 5);
+        let w = (0..5)
+            .take_while(|&c| {
+                let v = t.velocity(r * side + c);
+                (v.0 - v5.0).abs().max((v.1 - v5.1).abs()) > 1000
+            })
+            .count();
+        if w > 0 {
+            rows += 1;
+        }
+        widest = widest.max(w);
+        cols[w] += 1;
+    }
+    format!(
+        " | trench torn from its plate in {rows} rows of {side}, at most {widest} columns (rows by torn columns 0..5: {cols:?})"
+    )
+}
+
+/// The hybrid's interval for the width study: the first asked.
+fn every_or(every: &[i64]) -> i64 {
+    every.first().copied().unwrap_or(5_000)
+}
+
+/// The slab's width (Schellart et al. 2010: the sinking plate goes as
+/// W^(2/3)): the scene with as many columns and each count of `rows`
+/// (the slab as wide as the rows, its edges at their seam; the continent
+/// the same share of them), run by the hybrid until the turn. With
+/// `free`, Schellart's setting: no continent, the east edge free (the
+/// plate's trailing edge a ridge that opens as it leaves). Each My:
+/// the block's speed (the plate of the cell in column 1, row 0), its
+/// trench's hinges. Then the block's mean speed from 10 to 25 My for
+/// each width, and their ratios, to `largeurs.txt`.
+fn widths(
+    out: &std::path::Path,
+    s: &Settings,
+    base: Setup,
+    rows: &[usize],
+    every: i64,
+    free: bool,
+) {
+    std::fs::create_dir_all(out).expect("the out folder");
+    let mut text = String::new();
+    let mut means = Vec::new();
+    for &r in rows {
+        let setup = Setup {
+            rows: r,
+            continent: if free {
+                [0, 0, 0, 0]
+            } else {
+                [base.cols * 32 / 50, base.cols, r * 15 / 50, r * 35 / 50]
+            },
+            held_east: !free,
+            ..base
+        };
+        let mut h = Hybrid::new(Tissue::new(setup, s), every);
+        let _ = writeln!(
+            text,
+            "# {} columns, {r} rows: slab {} km wide; t_My block_mm vt_mm vt_abs_mm share‰ plates deform‰",
+            base.cols,
+            r as i64 * planet::tissue::CELL_KM
+        );
+        let (mut sum, mut k) = (0_i64, 0_i64);
+        let clock = Instant::now();
+        while h.t_kyr() < TURN_KYR {
+            h.step(
+                s,
+                Drive {
+                    pull: true,
+                    angle_deg: 0,
+                },
+                1000,
+            );
+            let t = &h.tissue;
+            let reading = bench::read(t, &bench::slab_cells(t, true), None);
+            let block = reading
+                .plate_of(t.plates()[1])
+                .map_or(t.velocity(1).0, |p| p.vx);
+            let (vt, abs, share) = reading.hinge.unwrap_or((0, 0, 0));
+            let _ = writeln!(
+                text,
+                "{:5.1} {:7.2} {:7.2} {:7.2} {:5} {:3} {:4}",
+                t.t_kyr as f64 / 1000.0,
+                -block as f64 / 1000.0,
+                vt as f64 / 1000.0,
+                abs as f64 / 1000.0,
+                share,
+                reading.plates.len(),
+                reading.deform / 10
+            );
+            if t.t_kyr > 10_000 {
+                sum -= block;
+                k += 1;
+            }
+        }
+        let mean = sum / k.max(1);
+        means.push((r, mean));
+        let _ = writeln!(
+            text,
+            "# {r} rows: the block's mean speed from 10 to 25 My {:.2} mm a year ({:.1} s)",
+            mean as f64 / 1000.0,
+            clock.elapsed().as_secs_f64()
+        );
+        println!("{r} rows: block {:.2} mm a year", mean as f64 / 1000.0);
+    }
+    for w in means.windows(2) {
+        let ratio = w[1].1 as f64 / w[0].1.max(1) as f64;
+        let wr = w[1].0 as f64 / w[0].0 as f64;
+        let line = format!(
+            "ratio {} rows / {} rows: block {:.3}; Schellart et al. 2010, W^(2/3): {:.3} (within 20 %: {:.3} to {:.3})",
+            w[1].0,
+            w[0].0,
+            ratio,
+            wr.powf(2.0 / 3.0),
+            wr.powf(2.0 / 3.0) * 0.8,
+            wr.powf(2.0 / 3.0) * 1.2
+        );
+        println!("{line}");
+        let _ = writeln!(text, "{line}");
+    }
+    let name = if free {
+        "largeurs-libre.txt"
+    } else {
+        "largeurs.txt"
+    };
+    std::fs::write(out.join(name), text).expect("the widths");
+}
+
 /// A step's counts for a run.
 fn count(
     p: &mut Probe,
@@ -477,7 +631,8 @@ fn count(
         }
     }
     if t.t_kyr == TURN_KYR || t.t_kyr == STOP_KYR - log.dt_kyr {
-        p.profiles.push((t.t_kyr, profile(t, side)));
+        p.profiles
+            .push((t.t_kyr, format!("{}{}", profile(t, side), tear(t, side))));
     }
     if t.t_kyr == TURN_KYR {
         p.weak_at_turn = weak_links(t);

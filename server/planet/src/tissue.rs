@@ -21,14 +21,17 @@
 //!
 //! Integers only (D24). A probe: not plugged into the planet's history.
 
+use std::collections::HashMap;
+
 use crate::history::rigid_laws::{
     BEND_AT_UM, BEND_SHARE, CRUST_M, FAULT_FRICTION, FLAT_MY, MANTLE_K, MECHANICAL_C,
-    SLAB_DRAIN_UM, drag_of, erfinv_micro, melt_m, plate_m, ridge_kg_m, shear_kg_m, slab_full,
-    slab_kg_m, slab_net,
+    SLAB_DRAIN_UM, TOROIDAL_KM, drag_of, erfinv_micro, into_slab_km, melt_m, plate_m, ridge_kg_m,
+    shear_kg_m, slab_full, slab_kg_m, slab_net,
 };
 use crate::history::{CONTINENT, CONTINENT_THICK, OCEAN, SLAB_FULL_KM, Settings};
 
 pub mod bench;
+pub mod ductile;
 pub mod hybrid;
 
 /// A cell's side, km and m, and its area, km² and m².
@@ -91,6 +94,23 @@ pub struct Setup {
     pub noise: i64,
     /// The noise's seed.
     pub seed: u64,
+    /// The slab coupled (step 1): its sinking an unknown of the balance,
+    /// its hinge free to roll back against the mantle around the slab
+    /// ([`Tissue::slab_rows`]); else the first test's slab, a fixed pull
+    /// on the trench's cells.
+    pub coupled: bool,
+    /// The ductile layer under the brittle one adds to a link's strength
+    /// (step 1, [`ductile`]).
+    pub ductile: bool,
+    /// A yielding link's viscous part: it carries its strength and this
+    /// much more per mm a year of slip over this speed, mm a year (step 1:
+    /// 3 % at 30 mm a year at 1,000); 0 for the first test's part, 64 ppm
+    /// of a holding link's stiffness whatever its strength.
+    pub viscous_mm: i64,
+    /// The east edge welded to a still plate (the first test's scene);
+    /// else free, a ridge that opens as the sheet leaves it (Schellart et
+    /// al. 2010's free sinking plate).
+    pub held_east: bool,
 }
 
 impl Default for Setup {
@@ -107,6 +127,23 @@ impl Default for Setup {
             stiff: 500,
             noise: 50,
             seed: 1,
+            coupled: true,
+            ductile: true,
+            viscous_mm: 1_000,
+            held_east: true,
+        }
+    }
+}
+
+impl Setup {
+    /// The first test's laws (1 December 2026): the fixed slab, the brittle
+    /// layer alone, the viscous part of 64 ppm of a holding link.
+    pub fn first_test() -> Self {
+        Self {
+            coupled: false,
+            ductile: false,
+            viscous_mm: 0,
+            ..Self::default()
         }
     }
 }
@@ -206,6 +243,12 @@ pub struct Tissue {
     /// convergence (m²); ocean crust gone down and made, continental crust
     /// gone down (m³); and the totals at the start.
     pub ledger: Ledger,
+    /// Where a slab pulls, each row's hinge velocity at the end of the
+    /// step, µm a year (east and south; east is the trench rolling back
+    /// into the plate); none while no slab pulls.
+    pub hinge: Vec<[i64; 2]>,
+    /// The ductile layer's columns ([`ductile`]).
+    columns: ductile::Columns,
     /// The laws' constants, in the forces' units.
     k: i64,
     full: i64,
@@ -304,7 +347,7 @@ pub struct Response {
 /// `√((S_o Δv_o)² + (S_s Δv_s)²)` puts it (the normal to the yield surface). Its energy is
 /// that dissipation, quadratic under the strength (a Huber function of
 /// it): convex, so the balance has one solution.
-pub fn respond(k: i64, st: &Strength, dn: i64, ds: i64, rho: i128) -> Response {
+pub fn respond(k: i64, st: &Strength, dn: i64, ds: i64, vref: i64) -> Response {
     let so = if dn > 0 { st.open } else { st.close };
     if so <= 0 || st.slide <= 0 {
         return Response {
@@ -326,10 +369,7 @@ pub fn respond(k: i64, st: &Strength, dn: i64, ds: i64, rho: i128) -> Response {
         i128::from(k),
         i128::from(VS),
     );
-    let norm = (an * n * n + at * s * s)
-        .cast_unsigned()
-        .isqrt()
-        .cast_signed();
+    let norm = hypot(i128::from(so) * n, i128::from(st.slide) * s);
     if kk * norm <= at * vs {
         let kn = kk * an / at;
         return Response {
@@ -342,12 +382,37 @@ pub fn respond(k: i64, st: &Strength, dn: i64, ds: i64, rho: i128) -> Response {
         };
     }
     // Past its strength: the force on the ellipse, plus a viscous part
-    // that grows with the slip past the yield, `FLOW` ppm of the holding
-    // stiffness (viscoplastic regularisation).
+    // that grows with the slip past the yield (viscoplastic
+    // regularisation).
     let n0 = at * vs / kk;
     let excess = norm - n0;
-    let hp = 1_000_000 + rho * excess / n0.max(1); // H'(N), ppm
     let (un, us) = (an * n / norm, at * s / norm);
+    if vref > 0 {
+        // Step 1: the part is `slip / vref` of the strength, whatever the
+        // strength: H'(N) = 1 + (N − N₀) / (S vref), N in strength ×
+        // velocity, S the strength against opening (or closing): opening
+        // or closing, the slip over `vref`; sliding, less (S_slide / S of
+        // it: rock is weaker sliding than closing or opening).
+        let c = i128::from(so) * i128::from(vref) * vs;
+        let hp = 1_000_000 + excess * 1_000_000 / c;
+        let soft = |x: i128| x * hp / 1_000_000;
+        let visc = |a: i128, b: i128| vs * a * b / c;
+        return Response {
+            energy: vs * norm - vs * n0 / 2 + (vs * excess * 1024 / c) * excess / 2048,
+            fo: soft(vs * un) as i64,
+            fs: soft(vs * us) as i64,
+            yields: true,
+            t: [
+                (visc(un, un) + soft(vs * (an - un * un) / norm)) as i64,
+                (visc(us, us) + soft(vs * (at - us * us) / norm)) as i64,
+                (visc(un, us) - soft(vs * un * us / norm)) as i64,
+            ],
+            secant: [soft(vs * an / norm) as i64, soft(vs * at / norm) as i64, 0],
+        };
+    }
+    // The first test's: `FLOW` ppm of the holding stiffness.
+    let rho = FLOW;
+    let hp = 1_000_000 + rho * excess / n0.max(1); // H'(N), ppm
     let soft = |x: i128| x * hp / 1_000_000;
     Response {
         energy: vs * norm - vs * n0 / 2 + vs * rho * excess / 1_000_000 * excess / (2 * n0.max(1)),
@@ -361,6 +426,14 @@ pub fn respond(k: i64, st: &Strength, dn: i64, ds: i64, rho: i128) -> Response {
         ],
         secant: [soft(vs * an / norm) as i64, soft(vs * at / norm) as i64, 0],
     }
+}
+
+/// `√(a² + b²)` without overflow (shifted down past 62 bits).
+fn hypot(a: i128, b: i128) -> i128 {
+    let m = a.abs().max(b.abs());
+    let sh = (128 - m.leading_zeros()).saturating_sub(62);
+    let (a, b) = (a >> sh, b >> sh);
+    (a * a + b * b).cast_unsigned().isqrt().cast_signed() << sh
 }
 
 /// A yielding link carries its strength and, beyond, a viscous part:
@@ -389,15 +462,35 @@ fn ratio_fp(a: i128, b: i128) -> i128 {
 }
 
 /// The forces of a step: on each cell (force × VS), the drag of each
-/// cell, the brake of a trench cell, the links' strengths.
+/// cell, the brake of each row's trench cell, the links' strengths.
 struct Coeffs {
     bx: Vec<i64>,
     by: Vec<i64>,
     drag0: Vec<i64>,
-    brake: i64,
-    rho: i128,
+    brake: Vec<i64>,
+    vref: i64,
     sx: Vec<Strength>,
     sy: Vec<Strength>,
+    /// Each row's slab: its pull (force: east, south), its brakes on the
+    /// sinking (Stokes and bending), the mantle's on its hinge.
+    slab: Vec<SlabRow>,
+}
+
+/// The ductile parts of a step's links already summed, by their walls'
+/// columns, friction and slip.
+type Memo = HashMap<(usize, usize, i64, i64), [i64; 3]>;
+
+/// A row's slab on the square ([`Tissue::slab_rows`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SlabRow {
+    /// The pull, forces' units (east, south).
+    pub pull: [i64; 2],
+    /// The brakes on its sinking, forces' units per µm a year: Stokes and
+    /// the plate's bending.
+    pub sink: i64,
+    /// The mantle's brake on its hinge's motion (the flow around the
+    /// slab's edges), forces' units per µm a year.
+    pub hinge: i64,
 }
 
 /// The tangents at a point of the balance: each cell's own block, each
@@ -600,6 +693,8 @@ impl Tissue {
             mode_y: vec![Mode::Holds; n],
             t_kyr: 0,
             ledger: Ledger::default(),
+            hinge: Vec::new(),
+            columns: ductile::Columns::new(erfinv_micro(MECHANICAL_C * 1_000_000 / MANTLE_K)),
             k: 0,
             full: slab_full(s),
             whole: slab_kg_m(s.slab_age_my, SLAB_FULL_KM, 0),
@@ -626,6 +721,12 @@ impl Tissue {
         t.ledger.ocean0 = t.ocean.iter().map(|&a| i128::from(a)).sum();
         t.ledger.cont0 = t.cont.iter().map(|&a| i128::from(a)).sum();
         t
+    }
+
+    /// Whether any of step 1's laws is on (else the first test's, to the
+    /// digit).
+    fn step1(&self) -> bool {
+        self.setup.coupled || self.setup.ductile || self.setup.viscous_mm > 0
     }
 
     /// A holding link's stiffness, forces' units per µm a year.
@@ -671,6 +772,14 @@ impl Tissue {
     /// regimes ([`anderson`]), with a friction that falls from intact to
     /// damaged with the link's damage, and each cell's noise.
     pub fn strength(&self, i: usize, j: usize) -> Strength {
+        self.strength_at(i, j, 0, None)
+    }
+
+    /// A link's strength at a slip of `slip_um` µm a year: the brittle
+    /// layer's ([`Tissue::strength`]) and, with [`Setup::ductile`], the
+    /// ductile layer's under it at that rate ([`ductile`]). `memo` keeps
+    /// the ductile parts already summed in a step.
+    fn strength_at(&self, i: usize, j: usize, slip_um: i64, memo: Option<&mut Memo>) -> Strength {
         let wall = |c: usize| {
             if self.continental(c) {
                 (CONTINENT, 0)
@@ -688,16 +797,30 @@ impl Tissue {
         let mu = ((mi - (mi - md) * d / i128::from(DAMAGE_FULL)) * 1000) as i64;
         let (o, c, sl) = anderson(mu);
         let noise = i128::from(self.noise[i] + self.noise[j]) / 2;
-        let to = |f: i64| -> i64 {
-            (base * i128::from(f) / 1_000_000 * i128::from(self.full) * i128::from(CELL_KM)
+        let duct = if self.setup.ductile {
+            let col = |c: usize| ductile::Columns::index(self.continental(c), self.age_my(c));
+            let (a, b) = (col(i).min(col(j)), col(i).max(col(j)));
+            let slip = slip_um.max(ductile::FLOOR_UM);
+            let get = || ductile::link_kgm(&self.columns, [a, b], mu, ductile::rate_factors(slip));
+            match memo {
+                Some(m) => *m.entry((a, b, mu, slip)).or_insert_with(get),
+                None => get(),
+            }
+        } else {
+            [0; 3]
+        };
+        let to = |f: i64, d: i64| -> i64 {
+            ((base * i128::from(f) / 1_000_000 + i128::from(d))
+                * i128::from(self.full)
+                * i128::from(CELL_KM)
                 / i128::from(self.whole)
                 * noise
                 / 1000) as i64
         };
         Strength {
-            open: to(o),
-            close: to(c),
-            slide: to(sl),
+            open: to(o, duct[0]),
+            close: to(c, duct[1]),
+            slide: to(sl, duct[2]),
         }
     }
 
@@ -733,6 +856,60 @@ impl Tissue {
         (pull as i64, (k_slab + k_bend) as i64)
     }
 
+    /// Each row's slab while one pulls at `angle_deg` from due west: its
+    /// pull, its sinking's brakes and its hinge's. The slab hangs under the
+    /// whole west edge, its two edges at the seam of the rows: a row `d`
+    /// km from the nearer edge has the mantle's brake on its hinge of the
+    /// rigid model, the slab's Stokes drag × d (W − d) / W over
+    /// `TOROIDAL_KM` (Schellart et al. 2007, 2010).
+    pub fn slab_rows(&self, s: &Settings, angle_deg: i64) -> Vec<SlabRow> {
+        let rows = self.setup.rows;
+        let (pull, sink) = self.slab(s);
+        let k_stokes = i128::from(self.full) * i128::from(CELL_KM) / i128::from(SLAB_DRAIN_UM);
+        let (cos, sin) = angle(angle_deg);
+        let w = rows as i64 * CELL_KM;
+        (0..rows)
+            .map(|r| {
+                let d = r as i64 * CELL_KM + CELL_KM / 2;
+                SlabRow {
+                    pull: [
+                        -(i128::from(pull) * i128::from(cos) / 1_000_000) as i64,
+                        (i128::from(pull) * i128::from(sin) / 1_000_000) as i64,
+                    ],
+                    sink,
+                    hinge: (k_stokes * i128::from(into_slab_km(d, w - d)) / i128::from(TOROIDAL_KM))
+                        as i64,
+                }
+            })
+            .collect()
+    }
+
+    /// Each row's hinge velocity at the cells' velocities, µm a year: the
+    /// balance of the slab's pull, its sinking's brakes (on the plate's
+    /// motion past the hinge) and the mantle's on the hinge, h = (K v − P)
+    /// / (K + `K_h`) ([`Tissue::slab_rows`]); still for the first test's
+    /// slab.
+    fn hinges(&mut self, k: &Coeffs) {
+        let cols = self.setup.cols;
+        self.hinge = k
+            .slab
+            .iter()
+            .enumerate()
+            .map(|(r, sr)| {
+                if !self.setup.coupled {
+                    return [0, 0];
+                }
+                let i = r * cols;
+                let kk = i128::from(sr.sink);
+                let all = (kk + i128::from(sr.hinge)).max(1);
+                let v = [self.vx[i], self.vy[i]];
+                [0, 1].map(|a| {
+                    ((kk * i128::from(v[a]) / i128::from(VS) - i128::from(sr.pull[a])) / all) as i64
+                })
+            })
+            .collect();
+    }
+
     /// A cell's own terms of the balance at velocity `(x, y)` (VS units):
     /// the mantle's drag, growing with speed (`dragged`: D v (1 + v/v₀)),
     /// the slab's brakes on a trench cell, the weld to the held edge on
@@ -747,7 +924,7 @@ impl Tissue {
         if c == 0 {
             lin += i128::from(brake);
         }
-        if c + 1 == self.setup.cols {
+        if c + 1 == self.setup.cols && self.setup.held_east {
             lin += i128::from(self.k);
         }
         let energy = (d + lin) * (xi * xi + yi * yi) / 2 + d * sp * sp * sp / (3 * v0 * vs);
@@ -781,7 +958,7 @@ impl Tissue {
         let mut energy = 0_i128;
         let mut tan = tangents;
         for i in 0..n {
-            let (e, f, h) = self.own(i, k.drag0[i], k.brake, vx[i], vy[i]);
+            let (e, f, h) = self.own(i, k.drag0[i], k.brake[i / cols], vx[i], vy[i]);
             energy += e
                 - i128::from(k.bx[i]) * i128::from(vx[i])
                 - i128::from(k.by[i]) * i128::from(vy[i]);
@@ -803,7 +980,7 @@ impl Tissue {
                 };
                 let (dx, dy) = (vx[j] - vx[i], vy[j] - vy[i]);
                 let (dn, ds) = if east { (dx, dy) } else { (dy, dx) };
-                let r = respond(self.k, st, dn, ds, k.rho);
+                let r = respond(self.k, st, dn, ds, k.vref);
                 energy += r.energy;
                 let (fx, fy) = if east { (r.fo, r.fs) } else { (r.fs, r.fo) };
                 gx[j] += fx;
@@ -920,6 +1097,13 @@ impl Tissue {
         };
         let tol = (r00 / 1_000_000 * eta / 1_000_000 * eta / 1_000_000 * 1_000_000).max(floor);
         let mut rz = 0_i128;
+        // Step 1: the iterate with the least residual, given back if the
+        // iterations stall or grow (the integer V-cycle is not exactly
+        // linear; with step 1's laws, plastic bands as soft as their
+        // viscous part beside links thousands of times stiffer, its
+        // rounding can turn the iterations away).
+        let guard = self.step1();
+        let mut best = (r00, Vec::new(), Vec::new());
         for it in 0..cap {
             if it == 0 {
                 pre(&rx, &ry, &mut zx, &mut zy);
@@ -934,8 +1118,16 @@ impl Tissue {
                     ry[i] = ry0[i] - hy[i];
                 }
             }
-            if dot(&rx, &rx, &ry, &ry) <= tol || rz <= 0 {
+            let rr = dot(&rx, &rx, &ry, &ry);
+            if rr <= tol || rz <= 0 {
                 return (dx, dy, it);
+            }
+            if guard {
+                if rr < best.0 {
+                    best = (rr, dx.clone(), dy.clone());
+                } else if rr > best.0.saturating_mul(100) {
+                    break;
+                }
             }
             self.hess(t, &px, &py, &mut hx, &mut hy);
             let php = dot(&px, &hx, &py, &hy);
@@ -957,6 +1149,12 @@ impl Tissue {
                 py[i] = zy[i] + ((beta * i128::from(py[i])) >> FP) as i64;
             }
             rz = rz1;
+        }
+        if guard {
+            if best.1.is_empty() {
+                return (vec![0; n], vec![0; n], cap);
+            }
+            return (best.1, best.2, cap);
         }
         (dx, dy, cap)
     }
@@ -983,7 +1181,6 @@ impl Tissue {
         // the links' state settles, robust far from the balance; Newton's
         // (the tangent) once a whole step is taken, fast near it
         // (Spiegelman, May and Wilson 2016).
-        k.rho = FLOW;
         let mut full = 0;
         for it in 0..NEWTON_MAX {
             log.picard = it + 1;
@@ -1006,6 +1203,22 @@ impl Tissue {
                 // The solve failed: fall back on the gradient, each cell's
                 // force over its own stiffness.
                 (dx, dy, _) = self.cg(&tan, &rx, &ry, 0, 1, plates_aware);
+            }
+            // Step 1: a trust region, as the hybrid's blocks: no cell's
+            // velocity changes by more than 100 mm a year in one step.
+            if self.step1() {
+                let big = (0..n)
+                    .map(|i| dx[i].abs().max(dy[i].abs()))
+                    .max()
+                    .unwrap_or(0);
+                if big > hybrid::STEP_CAP {
+                    for i in 0..n {
+                        dx[i] = (i128::from(dx[i]) * i128::from(hybrid::STEP_CAP) / i128::from(big))
+                            as i64;
+                        dy[i] = (i128::from(dy[i]) * i128::from(hybrid::STEP_CAP) / i128::from(big))
+                            as i64;
+                    }
+                }
             }
             let along = |gx: &[i64], gy: &[i64]| -> i128 {
                 (0..n)
@@ -1048,7 +1261,12 @@ impl Tissue {
                 .unwrap_or(0);
             vx = tx;
             vy = ty;
-            if moved <= SETTLED_UM * VS {
+            // Settled when a step moves little; with step 1's small viscous
+            // part, only a Newton step says so: a Picard step across a
+            // band at its strength (its secant, the strength over a small
+            // slip) moves little however far the balance is.
+            let newton = !tan.picard || self.setup.viscous_mm == 0;
+            if moved <= SETTLED_UM * VS && newton {
                 break;
             }
         }
@@ -1064,6 +1282,7 @@ impl Tissue {
         let mut log = Log::default();
         let mut k = self.coeffs(s, drive);
         self.balance(&mut k, &mut log, false);
+        self.hinges(&k);
         // What each link does, and the damage its slip leaves.
         let dt = self.dt_for(dt_cap_kyr, &mut log);
         let mut inc = vec![0_i64; n];
@@ -1103,11 +1322,16 @@ impl Tissue {
         let n = cols * rows;
         let mut sx = vec![Strength::default(); n];
         let mut sy = vec![Strength::default(); n];
+        // Each link's ductile part at its slip of the step before.
+        let mut memo = HashMap::new();
+        let slip =
+            |i: usize, j: usize| isqrt2(self.vx[j] - self.vx[i], self.vy[j] - self.vy[i]) / VS;
         for i in 0..n {
             if (i % cols) + 1 < cols {
-                sx[i] = self.strength(i, i + 1);
+                sx[i] = self.strength_at(i, i + 1, slip(i, i + 1), Some(&mut memo));
             }
-            sy[i] = self.strength(i, self.south(i));
+            let j = self.south(i);
+            sy[i] = self.strength_at(i, j, slip(i, j), Some(&mut memo));
         }
         let mut bx = vec![0_i64; n];
         let mut by = vec![0_i64; n];
@@ -1123,12 +1347,32 @@ impl Tissue {
             by[j] += f * VS;
             by[i] -= f * VS;
         }
-        let (pull, brake) = if drive.pull { self.slab(s) } else { (0, 0) };
-        let (cos, sin) = angle(drive.angle_deg);
-        for r in 0..rows {
+        // Each row's slab: the first test's fixed pull and brakes on its
+        // trench cell; or coupled, its sinking speed and its hinge's speed
+        // unknowns of the balance. Both are quadratic and local to the row:
+        // the hinge's speed that balances the slab, h = (K v − P) / (K +
+        // K_h), put back in its energy, leaves the trench cell a pull P and
+        // a brake K, both × K_h / (K + K_h) (static condensation: the same
+        // minimum of the same convex energy, one unknown fewer).
+        let slab = if drive.pull {
+            self.slab_rows(s, drive.angle_deg)
+        } else {
+            Vec::new()
+        };
+        let mut brake = vec![0_i64; rows];
+        for (r, sr) in slab.iter().enumerate() {
             let i = r * cols;
-            bx[i] -= (i128::from(pull) * i128::from(cos) / 1_000_000) as i64 * VS;
-            by[i] += (i128::from(pull) * i128::from(sin) / 1_000_000) as i64 * VS;
+            let (kk, kh) = (i128::from(sr.sink), i128::from(sr.hinge));
+            let share = |x: i64| -> i64 {
+                if self.setup.coupled {
+                    (i128::from(x) * kh / (kk + kh).max(1)) as i64
+                } else {
+                    x
+                }
+            };
+            bx[i] += share(sr.pull[0]) * VS;
+            by[i] += share(sr.pull[1]) * VS;
+            brake[r] = share(sr.sink);
         }
         let drag0: Vec<i64> = (0..n)
             .map(|i| {
@@ -1145,9 +1389,10 @@ impl Tissue {
             by,
             drag0,
             brake,
-            rho: FLOW,
+            vref: self.setup.viscous_mm * 1000,
             sx,
             sy,
+            slab,
         }
     }
 
@@ -1174,7 +1419,8 @@ impl Tissue {
         let (dx, dy) = (self.vx[j] - self.vx[i], self.vy[j] - self.vy[i]);
         let (dn, ds) = if east { (dx, dy) } else { (dy, dx) };
         let slip = isqrt2(dx, dy) / VS;
-        let mode = if !respond(self.k, st, dn, ds, FLOW).yields || slip < MOVING_UM {
+        let vref = self.setup.viscous_mm * 1000;
+        let mode = if !respond(self.k, st, dn, ds, vref).yields || slip < MOVING_UM {
             Mode::Holds
         } else if dn.abs() * 1000 <= ds.abs() * 364 {
             Mode::Slides
@@ -1518,13 +1764,14 @@ fn angle(deg: i64) -> (i64, i64) {
 mod tests {
     use super::*;
 
+    /// The first test's laws: the link's own law under a known load.
     fn small(cols: usize, rows: usize) -> Setup {
         Setup {
             cols,
             rows,
             continent: [0, 0, 0, 0],
             noise: 0,
-            ..Setup::default()
+            ..Setup::first_test()
         }
     }
 
@@ -1549,34 +1796,170 @@ mod tests {
         };
         let k = 100_000_000;
         // Under its strength: a stiff sheet, more against opening.
-        let r = respond(k, &st, 2 * VS, 0, FLOW);
-        assert!(!r.yields && r.fo == 2 * VS * k * 4, "{r:?}");
-        let r = respond(k, &st, 0, 4 * VS, FLOW);
-        assert!(!r.yields && r.fs == 4 * VS * k, "{r:?}");
+        for vref in [0, 1_000_000] {
+            let r = respond(k, &st, 2 * VS, 0, vref);
+            assert!(!r.yields && r.fo == 2 * VS * k * 4, "{r:?}");
+            let r = respond(k, &st, 0, 4 * VS, vref);
+            assert!(!r.yields && r.fs == 4 * VS * k, "{r:?}");
+        }
         // Past it, the force stays on the strength's ellipse; the viscous
-        // part adds a little beyond it, growing with the slip.
+        // part adds a little beyond it, growing with the slip: the first
+        // test's (0), step 1's (slip / 1 m a year: 0.01 % at 100 µm a year).
         for (dn, ds) in [(100, 0), (-100, 0), (0, 100), (70, 70), (-30, 90)] {
             let so = if dn > 0 { st.open } else { st.close };
-            let on_ellipse = |rho: i128| {
-                let r = respond(k, &st, dn * VS, ds * VS, rho);
+            let on_ellipse = |vref: i64| {
+                let r = respond(k, &st, dn * VS, ds * VS, vref);
                 assert!(r.yields, "{dn} {ds}");
                 let o = i128::from(r.fo / VS) * 1_000_000 / i128::from(so);
                 let l = i128::from(r.fs / VS) * 1_000_000 / i128::from(st.slide);
                 o * o + l * l
             };
-            let e = on_ellipse(0);
+            let e = on_ellipse(1_000_000_000_000);
             assert!(
                 (e - 1_000_000_000_000).abs() < 1_000_000_000,
                 "{dn} {ds} {e}"
             );
-            let e = on_ellipse(FLOW);
+            let e = on_ellipse(0);
             assert!(
                 (999_000_000_000..1_020_000_000_000).contains(&e),
                 "{dn} {ds} {e}"
             );
+            let e = on_ellipse(1_000_000);
+            assert!(
+                (999_000_000_000..1_001_000_000_000).contains(&e),
+                "{dn} {ds} {e}"
+            );
         }
         // Rock is weaker opening than closing.
-        assert!(respond(k, &st, 100 * VS, 0, FLOW).fo < -respond(k, &st, -100 * VS, 0, FLOW).fo);
+        assert!(respond(k, &st, 100 * VS, 0, 0).fo < -respond(k, &st, -100 * VS, 0, 0).fo);
+    }
+
+    /// One link held at its east cell, its west cell pulled across it (or
+    /// along it, or pushed) hard enough to slip `slip_mm` mm a year: the
+    /// balance's Newton steps, the link's force over its strength (ppm),
+    /// and its slip, µm a year.
+    fn pulled_link(how: usize, slip_mm: i64) -> (usize, i64, i64) {
+        let s = Settings::default();
+        let mut t = Tissue::new(
+            Setup {
+                cols: 2,
+                rows: 1,
+                continent: [0, 0, 0, 0],
+                noise: 0,
+                ..Setup::default()
+            },
+            &s,
+        );
+        let st = t.strength(0, 1);
+        let vref = t.setup.viscous_mm * 1000;
+        let drag = CELL_KM2;
+        let v = slip_mm * 1000;
+        // The force that slips it so far: its strength and viscous part,
+        // the cell's drag (growing with speed, `own`).
+        let so = [st.open, st.slide, st.close][how];
+        // The viscous part is the slip over `vref` of the opening (or
+        // closing) strength: of the sliding one, less (`respond`).
+        let scale = i128::from([st.open, st.close, st.close][how]);
+        let pull = i128::from(so)
+            + i128::from(so) * i128::from(so) / scale * i128::from(v) / i128::from(vref)
+            + i128::from(drag) * i128::from(v) * i128::from(t.v0 + v) / i128::from(t.v0);
+        let f = pull as i64 * VS;
+        let mut k = Coeffs {
+            bx: vec![[-f, 0, f][how], 0],
+            by: vec![[0, f, 0][how], 0],
+            drag0: vec![drag, drag],
+            brake: vec![0],
+            vref,
+            sx: vec![st, Strength::default()],
+            sy: vec![Strength::default(); 2],
+            slab: Vec::new(),
+        };
+        let mut log = Log::default();
+        t.balance(&mut k, &mut log, false);
+        let (dx, dy) = (t.vx[1] - t.vx[0], t.vy[1] - t.vy[0]);
+        let r = respond(t.k, &st, dx, dy, vref);
+        let force = isqrt2(r.fo, r.fs) / VS;
+        (
+            log.picard,
+            (i128::from(force) * 1_000_000 / i128::from(so)) as i64,
+            isqrt2(dx, dy) / VS,
+        )
+    }
+
+    /// Step 1's viscous part: a link slipping at 30 mm a year carries at
+    /// most 5 % more than its strength, opening, sliding or closing; the
+    /// balance still converges at 30, 100 and 500 mm a year, and the law's
+    /// numbers do not overflow.
+    #[test]
+    fn a_slipping_link_carries_little_more_than_its_strength() {
+        for how in 0..3 {
+            for (mm, most) in [(30, 1_050_000), (100, 1_120_000), (500, 1_600_000)] {
+                let (newton, ratio, slip) = pulled_link(how, mm);
+                assert!(newton < NEWTON_MAX, "{how} {mm}: {newton}");
+                assert!((1_000_000..=most).contains(&ratio), "{how} {mm}: {ratio}");
+                assert!(
+                    (slip - mm * 1000).abs() * 20 < mm * 1000,
+                    "{how} {mm}: {slip}"
+                );
+            }
+        }
+    }
+
+    /// The coupled slab: a row's pull and brake shared with its hinge; a
+    /// plate held still gets `K_h / (K + K_h)` of the pull, little near the
+    /// slab's edges, most in its middle; the hinge then rolls back at P /
+    /// `(K + K_h)`.
+    #[test]
+    fn the_coupled_slab_pulls_what_its_hinge_holds() {
+        let s = Settings::default();
+        let t = Tissue::new(
+            Setup {
+                cols: 4,
+                rows: 50,
+                continent: [0, 0, 0, 0],
+                noise: 0,
+                ..Setup::default()
+            },
+            &s,
+        );
+        let rows = t.slab_rows(&s, 0);
+        let (pull, sink) = t.slab(&s);
+        assert!(rows.iter().all(|r| r.pull == [-pull, 0] && r.sink == sink));
+        // The edges' hinges are free, the middle's held: d (W − d) / W.
+        assert!(rows[0].hinge * 20 < rows[25].hinge, "{rows:?}");
+        assert_eq!(rows[10].hinge, rows[39].hinge);
+        let k = t.coeffs(
+            &s,
+            Drive {
+                pull: true,
+                angle_deg: 0,
+            },
+        );
+        let share = |r: usize| -k.bx[r * 4] / VS * 1000 / pull;
+        assert!(
+            share(0) < 100 && share(25) > 300 && share(25) < 600,
+            "{} {}",
+            share(0),
+            share(25)
+        );
+        // At rest, the hinge rolls back east at P / (K + K_h).
+        let mut t = t;
+        t.hinges(&k);
+        let h = t.hinge[25][0];
+        let want = pull / (sink + rows[25].hinge);
+        assert!(h > 0 && (h - want).abs() <= 1, "{h} {want}");
+        // The first test's slab: all the pull, no hinge.
+        let mut fixed = t.clone();
+        fixed.setup.coupled = false;
+        let k = fixed.coeffs(
+            &s,
+            Drive {
+                pull: true,
+                angle_deg: 0,
+            },
+        );
+        assert_eq!(-k.bx[0] / VS, pull);
+        assert_eq!(k.brake[0], sink);
     }
 
     #[test]

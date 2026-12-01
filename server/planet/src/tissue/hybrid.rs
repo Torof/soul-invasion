@@ -33,7 +33,7 @@
 use std::collections::HashMap;
 
 use super::{
-    CELL_KM2, Coeffs, Drive, FLOW, FP, Log, Mode, SETTLED_UM, Tangents, Tissue, VS, WEAK, isqrt2,
+    CELL_KM2, Coeffs, Drive, FP, Log, Mode, SETTLED_UM, Tangents, Tissue, VS, WEAK, isqrt2,
     ratio_fp, respond,
 };
 use crate::history::Settings;
@@ -42,7 +42,7 @@ use crate::history::Settings;
 const RIGID_NEWTON_MAX: usize = 60;
 /// The largest change of a plate's velocity in one Newton step, µm a year
 /// × VS.
-const STEP_CAP: i64 = 100_000 * VS;
+pub(super) const STEP_CAP: i64 = 100_000 * VS;
 
 /// A union-find over cells.
 struct Union(Vec<usize>);
@@ -412,9 +412,9 @@ impl<'a> Plates<'a> {
             let q = plate[i] as usize;
             p.drag[q] += k.drag0[i];
             if i % cols == 0 {
-                p.lin[q] += k.brake;
+                p.lin[q] += k.brake[i / cols];
             }
-            if i % cols + 1 == cols {
+            if i % cols + 1 == cols && t.setup.held_east {
                 p.lin[q] += t.k;
             }
             p.force[q][0] += k.bx[i];
@@ -470,7 +470,7 @@ impl<'a> Plates<'a> {
             let st = if east { &self.k.sx[i] } else { &self.k.sy[i] };
             let (dx, dy) = (v[b][0] - v[a][0], v[b][1] - v[a][1]);
             let (dn, ds) = if east { (dx, dy) } else { (dy, dx) };
-            let r = respond(self.t.k, st, dn, ds, FLOW);
+            let r = respond(self.t.k, st, dn, ds, self.k.vref);
             let (fx, fy) = if east { (r.fo, r.fs) } else { (r.fs, r.fo) };
             g[b][0] += fx;
             g[b][1] += fy;
@@ -516,6 +516,7 @@ impl<'a> Plates<'a> {
         let mut full = 0;
         for it in 0..RIGID_NEWTON_MAX {
             newton = it + 1;
+            let full_before = full;
             let (g, level) = self.gradient(&v, Some(full < 2));
             if (0..m).all(|p| g[p][0].abs().max(g[p][1].abs()) <= tol[p]) {
                 break;
@@ -584,7 +585,10 @@ impl<'a> Plates<'a> {
                 .max()
                 .unwrap_or(0);
             v = tv;
-            if moved <= SETTLED_UM * VS {
+            // As the tissue's: with step 1's viscous part, only a Newton
+            // step settles it.
+            let picard = full_before < 2 && self.t.setup.viscous_mm > 0;
+            if moved <= SETTLED_UM * VS && !picard {
                 break;
             }
         }
@@ -699,6 +703,7 @@ impl Hybrid {
                 t.vy[i] = v[p][1];
             }
         }
+        t.hinges(&k);
         let mut log = std::mem::take(&mut out.log);
         let dt = t.dt_for(dt_cap_kyr, &mut log);
         let mut inc = vec![0_i64; n];
@@ -790,7 +795,7 @@ mod tests {
             continent: [0, 0, 0, 0],
             noise: 0,
             mu_intact: 268,
-            ..Setup::default()
+            ..Setup::first_test()
         }
     }
 
