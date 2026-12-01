@@ -10228,7 +10228,7 @@ fn goal<'a>(
         } else if let Some(stand) = place_stand(world, rules, key, side) {
             if fresh
                 && !matches!(mind.doing, Doing::ToPlace(k) if k == key)
-                && let Some(seen) = mind.places.get(&key).and_then(|p| p.bearing(food))
+                && let Some(seen) = mind.places.get(&key).and_then(|p| p.bearing(&mind.seasons))
             {
                 let tiles = u32::try_from(far(place_centre(key, side), here).isqrt()).unwrap_or(0);
                 mind.set_off = Some((tiles, seen.best_kj));
@@ -12874,7 +12874,7 @@ fn trip_turn(
     let tiles = far(here, home).isqrt();
     let weighed = (rules.needs.worth.on() && !child && (sighted || !hungry)).then(|| {
         let food_kj = (rules.needs.worth.food_percent > 0 && sighted)
-            .then(|| best_in_sight_kj(world, rules, here, mind, food))
+            .then(|| best_in_sight_kj(world, rules, here, mind))
             .flatten();
         worth::trip_worth(
             world,
@@ -12930,14 +12930,13 @@ fn best_in_sight_kj(
     rules: &Content,
     here: Pos,
     mind: &Mind,
-    food: &Food,
 ) -> Option<u64> {
     let sight = plant_sight_at(world.map(), rules, here);
     let side = place_side(rules);
     mind.places
         .iter()
         .filter(|(key, place)| !place.is_barred() && within(place_centre(**key, side), here, sight))
-        .filter_map(|(_, place)| place.bearing(food).map(|seen| seen.best_kj))
+        .filter_map(|(_, place)| place.bearing(&mind.seasons).map(|seen| seen.best_kj))
         .max()
 }
 

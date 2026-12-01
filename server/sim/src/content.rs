@@ -1410,6 +1410,12 @@ impl Tiredness {
 pub struct Sleep {
     /// The body clock's hour at dawn: the clock is set by the light.
     pub dawn_hour: u32,
+    /// The body clock's hour at dusk (amended 1 December 2026): the clock
+    /// is set by the evening's light as by the morning's, so the body's
+    /// night spans the dark, as long as it lasts (Pittendrigh & Daan 1976,
+    /// the evening and morning oscillators; Wehr 1991, the body's night
+    /// longer in long nights).
+    pub dusk_hour: u32,
     /// The pressure's time constant awake, in tenths of the body's hours:
     /// it closes this share (63 %) of its way to full in that time.
     pub rise_tenth_hours: u32,
@@ -1437,6 +1443,7 @@ impl Sleep {
     pub fn placeholders() -> Self {
         Self {
             dawn_hour: 6,
+            dusk_hour: 18,
             rise_tenth_hours: 182,
             fall_tenth_hours: 42,
             onset_by_hour: vec![
@@ -1464,10 +1471,26 @@ impl Sleep {
     }
 
     /// The body clock's hour, in thousandths of an hour (0 to 24,000), at
-    /// `tick_of_day` ticks after dawn in a day of `per_day` ticks.
+    /// `tick_of_day` ticks after dawn in a day of `per_day` ticks whose
+    /// dark begins at `dusk_tick`: the light sets the clock twice a day,
+    /// at dawn to `dawn_hour` and at dusk to `dusk_hour`, and it runs
+    /// evenly between, so the body's day spans the light and its night the
+    /// dark, however long each is.
     #[must_use]
-    pub fn hour_milli(&self, tick_of_day: u64, per_day: u64) -> u64 {
-        (u64::from(self.dawn_hour) * 1000 + tick_of_day * 24_000 / per_day.max(1)) % 24_000
+    pub fn hour_milli(&self, tick_of_day: u64, per_day: u64, dusk_tick: u64) -> u64 {
+        let per_day = per_day.max(2);
+        let dusk_tick = dusk_tick.clamp(1, per_day - 1);
+        let dawn = u64::from(self.dawn_hour) * 1000;
+        let dusk = u64::from(self.dusk_hour) * 1000;
+        let day_span = (dusk + 24_000 - dawn) % 24_000;
+        let night_span = 24_000 - day_span;
+        let tick = tick_of_day.min(per_day - 1);
+        let hour = if tick < dusk_tick {
+            dawn + tick * day_span / dusk_tick
+        } else {
+            dusk + (tick - dusk_tick) * night_span / (per_day - dusk_tick)
+        };
+        hour % 24_000
     }
 
     /// The upper threshold at `hour` (thousandths), in tenths of a point,
@@ -1525,6 +1548,8 @@ impl Sleep {
                 && curve.iter().all(|p| p.0 <= last && p.1 <= 100)
         };
         if self.dawn_hour >= 24
+            || self.dusk_hour >= 24
+            || self.dusk_hour == self.dawn_hour
             || self.rise_tenth_hours == 0
             || self.fall_tenth_hours == 0
             || !rising(&self.onset_by_hour, 24)
@@ -1532,7 +1557,7 @@ impl Sleep {
             || self.wake_gap > 100
         {
             return Err(ContentError::Needs(
-                "sleep: dawn_hour under 24; time constants above 0; onset_by_hour by rising \
+                "sleep: dawn_hour and dusk_hour under 24 and apart; time constants above 0; onset_by_hour by rising \
                  hours 0 to 24 and need_points by rising need 0 to 100, points at most 100; \
                  wake_gap at most 100",
             ));

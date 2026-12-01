@@ -3706,8 +3706,9 @@ impl World {
         let needs = &rules.needs;
         let tick = self.tick.0;
         let season = self.time().season;
+        let dusk_tick = per_day * u64::from(needs.night_from_percent.get(season)) / 100;
         let hour = needs.sleep.as_ref().map_or(0, |sleep| {
-            sleep.hour_milli(self.time().tick_of_day, per_day)
+            sleep.hour_milli(self.time().tick_of_day, per_day, dusk_tick)
         });
         // Size, burn and pace follow the age, which moves once a day,
         // and what changed among the bodies since (`grow_due`).
@@ -7592,10 +7593,30 @@ mod tests {
             events.clear();
             if condition(w).asleep != was {
                 was = !was;
-                turns.push((was, (600 + w.time().tick_of_day) % 2400 / 10));
+                let law = rules.needs.sleep.as_ref().expect("the law of sleep");
+                let dusk = 24 * u64::from(rules.needs.night_from_percent.get(w.time().season));
+                turns.push((was, law.hour_milli(w.time().tick_of_day, 2400, dusk) / 100));
             }
         }
         turns
+    }
+
+    #[test]
+    fn the_body_clock_is_set_at_dawn_and_at_dusk() {
+        // Amended 1 December 2026: the evening's light sets the clock as
+        // the morning's does; its day spans the light, its night the dark.
+        let law = content::Sleep::placeholders();
+        let at = |tick| law.hour_milli(tick, 2400, 1680);
+        assert_eq!(at(0), 6_000);
+        assert_eq!(at(840), 12_000);
+        assert_eq!(at(1680), 18_000);
+        assert_eq!(at(2040), 0);
+        assert_eq!(at(2399), 5_983);
+        // A longer night, a longer body's night: midnight comes as late
+        // after dusk as the dark is long.
+        let winter = |tick| law.hour_milli(tick, 2400, 1488);
+        assert_eq!(winter(1488), 18_000);
+        assert_eq!(winter(1944), 0);
     }
 
     #[test]

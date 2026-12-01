@@ -1515,6 +1515,13 @@
     //                        and people wake near sunrise (Wright et al.
     //                        2013, a week camping; Yetish et al. 2015, three
     //                        foraging peoples). A real anchor;
+    // dusk_hour: 18 — and 18 at nightfall (1 December 2026): the evening's
+    //                        light sets it too, so the body's night spans
+    //                        the dark however long it is (Pittendrigh &
+    //                        Daan 1976; Wehr 1991). Before, set at dawn
+    //                        alone, the clock read 22-23 h while the sky was
+    //                        still light, and bodies fell asleep before the
+    //                        dark, away from their fire;
     // rise_tenth_hours: 182, fall_tenth_hours: 42 — the pressure closes 63 %
     //                        of its way to full in 18.2 hours awake and to
     //                        empty in 4.2 hours asleep (Daan, Beersma &
@@ -1547,6 +1554,7 @@
     //                        company are not counted (not modelled yet).
     sleep: (
         dawn_hour: 6,
+        dusk_hour: 18,
         rise_tenth_hours: 182,
         fall_tenth_hours: 42,
         onset_by_hour: [
