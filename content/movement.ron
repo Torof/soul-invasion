@@ -1,7 +1,17 @@
 // How bodies move over the ground (D32). Placeholder values, tuned by play.
 //
 // walk_speed_cm_per_s: walking speed on the reference terrain (cost 10),
-//                      in centimetres per game second. 143 is a calm walk.
+//                      in centimetres per game second. 215 (amended 1
+//                      December 2026, the pace study; was 143): a brisk
+//                      walk on screen, 2.15 m a second. A forced
+//                      simplification of compressed time: a journée is
+//                      16,200 seconds for 24 of the body's hours, so the
+//                      body covers 1.45 km in one of its hours, still some
+//                      3.5 times slower than a real walker (5 km an hour);
+//                      the true pace would be a sprint on screen. Fatigue
+//                      and energy are counted by the kilometre (needs.ron),
+//                      so the pace changes the hours, never the cost of a
+//                      kilometre.
 // terrain_costs:       cost of crossing one tile of each terrain, 10 being
 //                      the reference; paths weigh tiles by it and bodies
 //                      slow down by it (cost 15 = two thirds of the speed).
@@ -62,11 +72,44 @@
 //                      player pilots; NPCs and animals have the rest. A
 //                      lane that does not use its part leaves it to the
 //                      other.
+// light:               the sky's light and what a body sees by it (1
+//                      December 2026; the project lead: "créer la nuit,
+//                      le noir, la vision, le fait qu'on ne voit plus").
+//                      The sun's light on open ground by its height
+//                      (thousandths of log10 lux: 700 lux at sunset, 3 at
+//                      -6°, 0.008 at -12°, the measured twilight); noon at
+//                      50° and a sinking of 11° an hour (45° of latitude
+//                      at the equinox); the moon's month of 29.53
+//                      journées, the full moon 0.3 lux at the zenith,
+//                      dimming by phase (Krisciunas & Schaefer 1991: a
+//                      quarter gives a tenth); starlight and the sky's
+//                      glow 0.002 lux; a closed canopy lets 2 % through;
+//                      a ground reflecting 20 % (grass). What is seen is
+//                      the threshold of visibility (Adrian 1989, k 2.6):
+//                      a body (50 cm across, contrast 50 %) is seen past
+//                      the day's sight by day, some 170 m under a full
+//                      moon, some 20 m under the stars, not at all under
+//                      a canopy by starlight; fruit among leaves (2 cm,
+//                      contrast 30 %, the colours gone at night) within
+//                      the day's 30 m by day, some 5 m under a full moon,
+//                      a hand's breadth under the stars. A hand reaches
+//                      70 cm: fruit seen nearer is groped for, picked the
+//                      slower by that share. The sizes and contrasts are
+//                      placeholders (D30); the laws are real.
+//                      In the dark, out of sight of its goal and of its
+//                      camp, a body walks by its sense of its own
+//                      motion and misses by 10 % of the walk under an open
+//                      sky (Loomis et al. 1993), by the whole walk under
+//                      the trees, where no star keeps its heading (Souman
+//                      et al. 2009: walkers in a forest under clouds walked
+//                      in circles). There is no fire yet: a camp is seen at
+//                      night no farther than the ground (its people, its
+//                      shelter). Placeholders (D30).
 (
     carry_capacity_g: 20000,
     hands_g: 1000,
     speed_percent_at_full_load: 60,
-    walk_speed_cm_per_s: 143,
+    walk_speed_cm_per_s: 215,
     sight_tiles: {
         grass: 60,
         forest: 25,
@@ -79,6 +122,22 @@
     search_work_per_tick: 60000,
     player_share_percent: 50,
     skirts_per_order: 6,
+    light: (
+        sun_log_lux_by_altitude: [(-18, -4000), (-12, -2100), (-6, 500), (0, 2850), (10, 4000), (30, 4700), (60, 5000)],
+        noon_altitude_deg: 50,
+        sun_sink_deg_per_hour: 11,
+        moon_month_hundredths: 2953,
+        full_moon_milli_lux: 300,
+        starlight_micro_lux: 2000,
+        canopy_permille: 20,
+        ground_reflectance_permille: 200,
+        adrian_k_tenths: 26,
+        body: (size_mm: 500, contrast_permille: 500),
+        fruit: (size_mm: 20, contrast_permille: 300),
+        reach_mm: 700,
+        astray_open_permille: 100,
+        astray_canopy_permille: 1000,
+    ),
     terrain_costs: {
         grass: Some(10),
         forest: Some(15),

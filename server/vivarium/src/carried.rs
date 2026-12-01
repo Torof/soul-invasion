@@ -748,6 +748,8 @@ mod tests {
         };
         let mut content = content().clone();
         content.needs.reserve_kj = 60_000;
+        // The whole need burnt at rest, as before 1 December 2026 (D61).
+        content.needs.rest_burn_percent = 100;
         run_with(&settings, &content).expect("the run runs")
     }
 

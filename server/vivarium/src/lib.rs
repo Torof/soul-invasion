@@ -55,6 +55,9 @@ pub mod search;
 // --- water held in a hollow (29 November 2026) ---
 pub mod water;
 // --- end of water held in a hollow ---
+// --- gain, cost and risk: fatigue (30 November 2026) ---
+pub mod fatigue;
+// --- end of gain, cost and risk ---
 // --- end of the search for an absent kin ---
 pub mod journal;
 pub mod json;
@@ -840,6 +843,9 @@ pub struct DecisionYear {
     /// Walks home set off by the way the body walked between its home and
     /// the home it left (D53, amended 30 November 2026).
     pub ways_remembered: u32,
+    /// Walks home in the dark that ended where the body thought its camp
+    /// was, the camp not seen (1 December 2026).
+    pub lost_in_dark: u32,
     /// Walks home stopped short with no way left the body knew (D53,
     /// amended 30 November 2026), by what stopped them: water, rock, none
     /// seen; and those of them walked by a remembered way.
@@ -1303,6 +1309,9 @@ struct WhyProbe {
     nights: Vec<NightsApart>,
     /// The grown bodies' dawns, at home or away, by age-year.
     out: Vec<NightsOut>,
+    /// The same, dawn by dawn: [dawns, away] (1 December 2026, to read
+    /// the nights out against the moon).
+    by_day: Vec<[u32; 2]>,
 }
 
 /// The tiles between two tiles on the longer axis.
@@ -1451,6 +1460,7 @@ impl WhyProbe {
         if self.out.len() <= year {
             self.out.resize(year + 1, NightsOut::default());
         }
+        self.by_day.push([night.dawns, night.away]);
         let n = &mut self.out[year];
         n.dawns += night.dawns;
         n.away += night.away;
@@ -2150,6 +2160,9 @@ pub struct Report {
     /// Water: the trips to drink, the drinks, the hollows (D57, amended
     /// 29 November 2026).
     pub water: water::WaterProbe,
+    /// Fatigue (D61): the gauges at noon and nightfall, the collapses,
+    /// the trip choices with what the frame weighed.
+    pub fatigue: fatigue::FatigueProbe,
     /// The searches for absent kin (D56, amended 27 November 2026).
     pub search: search::SearchProbe,
     /// The objective slot (D60).
@@ -2198,6 +2211,9 @@ pub struct Report {
     /// The grown bodies' dawns, at home or away, by age-year from the
     /// first (25 November 2026).
     pub nights_out: Vec<NightsOut>,
+    /// The grown bodies' dawns and those away, dawn by dawn (1 December
+    /// 2026).
+    pub nights_out_by_day: Vec<[u32; 2]>,
     /// The rumours dispelled, in order (D55).
     pub rumours: Vec<Rumour>,
     /// The nights the hearths still hold at the end (D55).
@@ -2487,6 +2503,9 @@ pub fn run_watched(
     // The vivarium's worlds live (D49): births, couples, illness and old
     // age; the game's never do.
     world.set_life(true);
+    // Each run's own dice for its lives: runs on one land fall ill,
+    // conceive and die apart (the brain audit of 1 December 2026, B25).
+    world.set_life_seed(settings.seed);
     let birth_s = born.elapsed().as_secs_f64();
     let map_side = (world.map().width(), world.map().height());
     let camps = camps(settings, world.map());
@@ -2808,6 +2827,10 @@ pub fn run_watched(
     // The heaps put down at a hearth (D58), each with its putter's tribe,
     // until the world lays it there.
     let mut hearth_put: BTreeMap<ItemId, u8> = BTreeMap::new();
+    // What a work still going at a year's end had picked, counted then as
+    // gathered in that year (1 December 2026: with the night by the dark,
+    // a body may be picking when the year or the run ends).
+    let mut picked_ahead: BTreeMap<BodyId, u32> = BTreeMap::new();
     let mut trials: Vec<TrialEvent> = Vec::new();
     let mut ways_in_use: BTreeMap<(u8, u64), WaysInUse> = BTreeMap::new();
     let mut presence: BTreeMap<(u8, u64), Presence> = BTreeMap::new();
@@ -2826,6 +2849,7 @@ pub fn run_watched(
     let mut search_probe = search::SearchProbe::new(content);
     let mut objectives_probe = objectives::ObjectivesProbe::new(content);
     let mut water_probe = water::WaterProbe::new(content);
+    let mut fatigue_probe = fatigue::FatigueProbe::default();
     let days_per_age_year = u64::from(calendar.days_per_age_year().max(1));
     let ticks_per_age_year = calendar.ticks_per_day() * days_per_age_year;
     let mut goals: Vec<GoalRow> = Vec::new();
@@ -2920,6 +2944,7 @@ pub fn run_watched(
         problems_probe.tick(&world);
         illness_probe.tick((&world, content), &events);
         water_probe.tick((&world, &brains, content), &events);
+        fatigue_probe.tick((&world, &brains, content), &events);
         // --- end of the hearth's pooling ---
         // --- the food carried home (25 November 2026) ---
         carried.tick((&world, &brains, content), &events, &people);
@@ -2962,9 +2987,12 @@ pub fn run_watched(
                             gives.clone(),
                         ))
                         .or_insert(0) += u64::from(*grams);
-                    food.entry((tribe, year))
-                        .or_default()
-                        .gathered(content, gives, *grams);
+                    let ahead = picked_ahead.remove(body).unwrap_or(0);
+                    food.entry((tribe, year)).or_default().gathered(
+                        content,
+                        gives,
+                        grams.saturating_sub(ahead),
+                    );
                     if let (Some(b), Some(mind)) = (world.body(*body), brains.mind(*body)) {
                         let (at, home) = (b.pos(), mind.home());
                         // --- the passages (26 November 2026) ---
@@ -3299,6 +3327,7 @@ pub fn run_watched(
         problems_probe.news(&world, &batch);
         problems_probe.judge((&world, &brains, content), &people, &batch);
         water_probe.news((&world, &brains, content), &batch);
+        fatigue_probe.news(&world, content, &batch);
         // --- learning causes (27 November 2026) ---
         learning_probe.news(&brains, &batch);
         learning_probe.tick(&world, &brains);
@@ -3619,6 +3648,9 @@ pub fn run_watched(
                 | News::SawHearth { .. }
                 | News::HungerBar { .. }
                 | News::Turned { .. }
+                | News::Rested { .. }
+                | News::Stood { .. }
+                | News::SetOff { .. }
                 | News::Untried { .. }
                 | News::Drew { .. }
                 | News::DeedSeen { .. }
@@ -3639,6 +3671,7 @@ pub fn run_watched(
                 | News::Objective { .. }
                 | News::Unanswered { .. }
                 | News::WayRemembered { .. }
+                | News::LostInTheDark { .. }
                 | News::HomeWalkStopped { .. } => continue,
                 News::Copied {
                     body,
@@ -3682,6 +3715,10 @@ pub fn run_watched(
                 will,
                 heard,
             });
+        }
+        // The morning, an eighth of the day after dawn: the fatigues (D61).
+        if tick % calendar.ticks_per_day() == calendar.ticks_per_day() / 8 {
+            fatigue_probe.morning(&world, content);
         }
         // Noon: where the living stand, by cell (the lab's map) and one
         // by one (its map of the movements).
@@ -3776,6 +3813,7 @@ pub fn run_watched(
                     .collect(),
             ));
             positions.push((day, standing));
+            fatigue_probe.noon(&world, &brains, content);
             // The stored food at noon (D55): what the tribe's living carry.
             let carried = reserves(&world, content, &people);
             for (tribe, &j) in carried.iter().enumerate().take(tribes) {
@@ -3833,6 +3871,18 @@ pub fn run_watched(
                 objectives_probe.end((&world, content), &brains);
             }
             settlements.insert(year, settlements_of(&world, &brains, &people));
+            for b in world.bodies() {
+                let Some(work) = b.work() else { continue };
+                let ahead = picked_ahead.entry(b.id()).or_insert(0);
+                let new = work.done_g.saturating_sub(*ahead);
+                if new > 0 {
+                    let tribe = tribe_of(&people, b.id());
+                    food.entry((tribe, year))
+                        .or_default()
+                        .gathered(content, &work.gives, new);
+                    *ahead = work.done_g;
+                }
+            }
             let carried = reserves(&world, content, &people);
             for (tribe, &j) in carried.iter().enumerate().take(tribes) {
                 let t = u8::try_from(tribe).expect("two");
@@ -3996,6 +4046,7 @@ pub fn run_watched(
         search: search_probe,
         objectives: objectives_probe,
         water: water_probe,
+        fatigue: fatigue_probe,
         goals,
         fire: tally.fire,
         seasons: tally.seasons,
@@ -4011,6 +4062,7 @@ pub fn run_watched(
         home_changes: why.changes,
         nights_apart: why.nights,
         nights_out: why.out,
+        nights_out_by_day: why.by_day,
         // --- the scarcity chain (24 November 2026) ---
         chain,
         // --- end of the scarcity chain ---
@@ -4149,6 +4201,7 @@ fn thought(intention: &Intention, why: Why) -> String {
         Why::Gather => "by day, short of a store",
         Why::Hands => "by day, something for its hands here",
         Why::Search => "a close one absent from the fire",
+        Why::Rest => "tired on a walk or at its gathering, it sits a while",
     };
     let act = match intention {
         Intention::MoveTo { target, .. } => format!("walks to ({}, {})", target.x, target.y),
@@ -4990,6 +5043,15 @@ fn barred_news(
                 .entry((tribe, year))
                 .or_default()
                 .ways_remembered += 1;
+            return true;
+        }
+        News::LostInTheDark { body, .. } => {
+            let tribe = people.get(body).map_or(0, |p| p.tribe);
+            tally
+                .decisions
+                .entry((tribe, year))
+                .or_default()
+                .lost_in_dark += 1;
             return true;
         }
         News::HomeWalkStopped {
@@ -7269,6 +7331,9 @@ mod tests {
         let settings = Settings { days: 8, ..small() };
         let mut content = content().clone();
         content.needs.reserve_kj = 60_000;
+        // The whole need burnt at rest, as before 1 December 2026 (D61):
+        // sitting on the bare patch no longer saves the reserve.
+        content.needs.rest_burn_percent = 100;
         let report = run_checked(&settings, &content);
         let dead: Vec<_> = report
             .people
@@ -8350,14 +8415,15 @@ mod tests {
             let home = report.camps[usize::from(person.tribe)];
             assert!(far(person.born_at.unwrap(), home) <= 3, "born by its camp");
             assert!(person.death.is_none(), "nobody dies in four days");
-            let end = person.last_at.unwrap();
+            // Its home is its camp (1 December 2026: where it stands at
+            // the run's end no longer tells, since the dawn's twilight is
+            // light enough to go looking before the sun is up). The
+            // patch's camps are four tiles apart, nearer than
+            // [`HOME_TILES`].
+            let lives = person.ways.unwrap().home;
             assert!(
-                // The patch's camps are four tiles apart, nearer than
-                // [`HOME_TILES`]: at home by its own camp, which may be
-                // as near the other (a body that gathers walks about
-                // its camp, since the brain's gather loop was fixed).
-                far(end, home) <= sim::brain::HOME_TILES,
-                "it lives at its own camp: {end:?}, its camp {home:?}"
+                far(lives, home) <= sim::brain::HOME_TILES,
+                "it lives at its own camp: {lives:?}, its camp {home:?}"
             );
         }
         assert_eq!(report.samples[0].alive_by_tribe, [5, 5]);
@@ -8368,6 +8434,51 @@ mod tests {
     /// The plan's small trial on the real world: two tribes of five, either
     /// side of the river, ten days. Run by hand: the continent is born
     /// first, some fifteen seconds in release.
+    #[test]
+    #[ignore = "the vivarium's world takes some 15 s to be born; run by hand: cargo test --release -p vivarium -- --ignored"]
+    fn the_worth_frame_at_zero_gives_the_same_run_as_without_it() {
+        // D61: the frame built once reproduces the behaviour before it;
+        // its pieces are switched on one by one afterwards.
+        let settings = Settings {
+            world: WorldKind::Vivarium,
+            tribes: 2,
+            days: 8,
+            ..small()
+        };
+        let mut off = content().clone();
+        off.needs.worth = sim::content::Worth::default();
+        let mut zero = off.clone();
+        zero.needs.worth = sim::content::Worth {
+            shift_percent_by_permille: sim::content::Worth::placeholders()
+                .shift_percent_by_permille,
+            drowsy_from: 80,
+            ..sim::content::Worth::default()
+        };
+        let a = run_with(&settings, &off).unwrap();
+        let b = run_with(&settings, &zero).unwrap();
+        let json = b.fatigue.json();
+        let turns = &json["turns"];
+        let made: u64 = ["home", "stay", "on"]
+            .iter()
+            .map(|k| turns[*k]["count"].as_u64().unwrap())
+            .sum();
+        assert!(made > 0, "the trips' choice was made");
+        assert_eq!(a.fixed(), b.fixed());
+        assert_eq!(a.chronicle, b.chronicle);
+        assert_eq!(a.samples, b.samples);
+        // The same gauges and choices; the fatigue felt is told only with
+        // the frame on.
+        let was = a.fatigue.json();
+        for key in ["noon", "dusk", "collapses"] {
+            assert_eq!(was[key], json[key], "{key}");
+        }
+        for kind in ["home", "stay", "on"] {
+            for key in ["count", "balance_mean"] {
+                assert_eq!(was["turns"][kind][key], turns[kind][key], "{kind} {key}");
+            }
+        }
+    }
+
     #[test]
     #[ignore = "the vivarium's world takes some 15 s to be born; run by hand: cargo test --release -p vivarium -- --ignored"]
     fn two_tribes_of_five_live_ten_days_either_side_of_the_river() {

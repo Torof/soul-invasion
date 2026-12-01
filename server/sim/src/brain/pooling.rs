@@ -849,7 +849,7 @@ pub(super) fn put_down(
             .and_then(|p| p.leader)
             && world.body(caller).is_some_and(|c| {
                 !c.condition().asleep
-                    && super::within(c.pos(), here, super::sight_at(world.map(), rules, here))
+                    && super::within(c.pos(), here, super::sight_at(world, rules, here))
             })
         {
             mind.put_seen_kj += spare.kj;
@@ -1126,7 +1126,7 @@ impl Brains {
         (young, at): (BodyId, Pos),
         kj: u32,
     ) {
-        let sight = super::sight_at(world.map(), rules, at);
+        let sight = super::sight_at(world, rules, at);
         for &seer in self.minds.keys() {
             if world
                 .body(seer)

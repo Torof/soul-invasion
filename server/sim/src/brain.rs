@@ -108,6 +108,9 @@ mod search;
 mod search_tests;
 #[cfg(test)]
 mod wake_tests;
+mod worth;
+#[cfg(test)]
+mod worth_tests;
 pub use handwork::{
     BRANCH, DEEDS, Deed, Deeds, HOLLOW, Handwork, NOTHING, container_deeds, cut_part, cut_species,
     kind_hollow, kind_material,
@@ -241,6 +244,8 @@ pub enum Why {
     /// It looks for a close one absent from the fire, or carries home
     /// the infant it found (D56, amended 27 November 2026).
     Search,
+    /// Tired on a walk, it sits a while: it arrives sooner rested (D61).
+    Rest,
 }
 
 /// A thought: what a body was asked, and why.
@@ -996,6 +1001,9 @@ impl HeardDays {
             thirsty_days: per(self.thirsty),
             cold_days: per(self.cold),
             distress_days: 0,
+            // Their nights and their effort are not heard.
+            ties_per_day: 0,
+            toil_per_day: 0,
         })
     }
 }
@@ -1017,6 +1025,12 @@ struct Judged {
     /// The problem the trial was begun from (D50, amended 26 November
     /// 2026): told with it.
     problem: Option<u8>,
+    /// What its effort and its nights lacked it a day more over the trial
+    /// than before, in per mille of a day of need (D61): taken from what
+    /// its days gave.
+    lost: i64,
+    /// That loss turned the verdict its days alone gave (D61).
+    turned: bool,
 }
 
 /// The direction of a step of `way` from `before` to `after`: wider or
@@ -1057,6 +1071,8 @@ fn judge_due(
         heard_days: trial.heard.days,
         heard_nights: trial.heard.nights,
         grades: judged.grades,
+        lost: judged.lost,
+        turned: judged.turned,
         at: now,
     });
     if trial.way == Way::Home && !kept {
@@ -1084,6 +1100,12 @@ struct Day {
     hungry: bool,
     /// Nothing gathered at all.
     bare: bool,
+    /// What its company and its family lacked it the night before, in
+    /// per mille of a day of need ([`worth::night_ties`], D61).
+    ties: u64,
+    /// What its effort cost it over the day, in per mille of a day of
+    /// need ([`worth::toil_of`], D61).
+    toil: u64,
 }
 
 /// The most places a body keeps in its notes of the nights (D53, amended
@@ -1628,6 +1650,11 @@ pub struct Lately {
     pub cold_days: u32,
     /// Days of distress of any kind (thin, thirsty, cold, hungry, bare).
     pub distress_days: u32,
+    /// What its company and its family lacked it a night, in per mille
+    /// of a day of need (D61).
+    pub ties_per_day: u64,
+    /// What its effort cost it a day, in per mille of a day of need (D61).
+    pub toil_per_day: u64,
 }
 
 impl Lately {
@@ -1661,6 +1688,8 @@ impl Lately {
             thirsty_days: per(self.thirsty_days),
             cold_days: per(self.cold_days),
             distress_days: per(self.distress_days),
+            ties_per_day: self.ties_per_day,
+            toil_per_day: self.toil_per_day,
         }
     }
 
@@ -1937,6 +1966,51 @@ pub enum News {
         /// When.
         at: u64,
     },
+    /// `body`, tired on a walk or at its gathering, sat to rest `minutes`
+    /// game minutes: rest and effort cost it less so than going on as
+    /// tired as it is (D61).
+    Rested {
+        /// Who.
+        body: BodyId,
+        /// How long it means to rest, in game minutes.
+        minutes: u32,
+        /// Its short fatigue when it sat, 0 to 100.
+        short: u32,
+        /// Its deep fatigue when it sat, 0 to 100.
+        deep: u32,
+        /// Sat from gathering, else from a walk.
+        gathering: bool,
+        /// The effort it had left, in game minutes rested.
+        walk_minutes: u32,
+        /// How far from its home it sat, in tiles.
+        home_tiles: u32,
+        /// When.
+        at: u64,
+    },
+    /// `body` set off to gather at a place chosen fresh, `tiles` away,
+    /// where an hour of the best plant it saw gave `kj_per_hour` (D50):
+    /// what it hoped from the trip, as it remembered.
+    SetOff {
+        /// Who.
+        body: BodyId,
+        /// How far, in tiles.
+        tiles: u32,
+        /// What an hour of the best plant it saw there gave, in kJ.
+        kj_per_hour: u64,
+        /// When.
+        at: u64,
+    },
+    /// `body` got up from its rest after `minutes` game minutes sat
+    /// (D61): its rest over, asleep, the night, or a rest no longer worth
+    /// it.
+    Stood {
+        /// Who.
+        body: BodyId,
+        /// How long it sat, in game minutes.
+        minutes: u32,
+        /// When.
+        at: u64,
+    },
     /// `body`, away from its camp, chose (D53, D56, amended 25 November
     /// 2026): at its point of no return or on a morning away, `tiles`
     /// from its camp in a straight line, `nights` slept out on its trip.
@@ -1955,6 +2029,14 @@ pub enum News {
         tiles: u32,
         /// The nights its trip held already.
         nights: u32,
+        /// What staying out was worth against going home, in per mille
+        /// of a day of need (D61): 0 with the frame off.
+        balance: i64,
+        /// The fatigue it felt, 0 to 100 (D61).
+        felt: u32,
+        /// The chance it had of not going home, in per cent, after the
+        /// frame (D61).
+        chance: u32,
         /// When.
         at: u64,
     },
@@ -2031,6 +2113,17 @@ pub enum News {
         /// When.
         at: u64,
     },
+    /// `body`, walking home in the dark, came to where it thought its camp
+    /// was and did not see it, `tiles` from it (1 December 2026): it lies
+    /// down there. A measure.
+    LostInTheDark {
+        /// Who.
+        body: BodyId,
+        /// How far from its camp, in tiles.
+        tiles: u32,
+        /// When.
+        at: u64,
+    },
     /// `body`'s walk to its home, `tiles` away, stopped short with no way
     /// left it knows (D53, amended 30 November 2026): what stopped it,
     /// water or rock seen ahead or none; `remembered`, it had walked by
@@ -2094,6 +2187,11 @@ pub enum News {
         /// A home's trial: the old home's grade and the new one's, by its
         /// notes, on which it was judged (D50, amended 24 November 2026).
         grades: Option<(i64, i64)>,
+        /// What its effort and its nights lacked it a day more over the
+        /// trial than before, per mille of a day of need (D61).
+        lost: i64,
+        /// That loss turned the verdict its days alone gave (D61).
+        turned: bool,
         /// The tick.
         at: u64,
     },
@@ -2593,6 +2691,21 @@ pub struct Mind {
     /// drawn from the seed and its id at adoption, never inherited, fixed
     /// for life; how much company it needs at night.
     sociable: u8,
+    /// What its company and its family lacked it the night it last woke
+    /// from ([`worth::night_ties`], D61), felt at dawn, kept at nightfall
+    /// in its day.
+    ties_night: u64,
+    /// Who it slept with the last night it slept at home, as it saw them
+    /// at dawn (D61): what it expects of a night at home.
+    home_night: Option<worth::Night>,
+    /// Sat to rest from an effort (D61), until its rest is over, unless
+    /// it sleeps, the night falls, or weighed again a rest no longer wins.
+    resting: Option<Sat>,
+    /// A trip to gather it just set off on, chosen fresh: how far in
+    /// tiles, and what an hour of the best plant it saw there gave, in
+    /// kilojoules; told as news once the think is over
+    /// ([`News::SetOff`]).
+    set_off: Option<(u32, u64)>,
     /// Thousandths of a point of will beyond `will`, and its failures in
     /// a row (D50, amended: the will tempered).
     will_rest: u16,
@@ -2782,6 +2895,11 @@ pub struct Mind {
     trail_home: Pos,
     /// The point of its way it walks back to, stopped short of its camp.
     back_to: Option<Pos>,
+    /// How far, on each axis, its sense of the way strays from the truth
+    /// while it walks home in the dark out of sight of its camp and its
+    /// fire (1 December 2026): its goals lie that much off. Cleared when
+    /// it sees its camp or the fire, and when the dark ends.
+    astray: Option<(i32, i32)>,
     /// The way it walked between its home and the home it left (D53,
     /// amended 30 November 2026).
     home_ways: HomeWays,
@@ -2993,6 +3111,10 @@ impl Mind {
             will: 0,
             innate: 0,
             sociable: 0,
+            ties_night: 0,
+            home_night: None,
+            resting: None,
+            set_off: None,
             will_rest: 0,
             will_failures: 0,
             confidence: Vec::new(),
@@ -3046,6 +3168,7 @@ impl Mind {
             trail: Vec::new(),
             trail_home: home,
             back_to: None,
+            astray: None,
             home_ways: HomeWays::at(home),
             drank_at: 0,
             walked_today: 0,
@@ -3509,11 +3632,16 @@ impl Mind {
         }
         let last = &self.days[self.days.len() - n..];
         let kj: u64 = last.iter().map(|d| d.gathered_kj).sum();
+        let ties: u64 = last.iter().map(|d| d.ties).sum();
+        let toil: u64 = last.iter().map(|d| d.toil).sum();
         let count = |f: fn(&Day) -> bool| {
             u32::try_from(last.iter().filter(|d| f(d)).count()).unwrap_or(u32::MAX)
         };
+        let n = u64::try_from(n).expect("fits");
         Lately {
-            kj_per_day: kj / u64::try_from(n).expect("fits"),
+            kj_per_day: kj / n,
+            ties_per_day: ties / n,
+            toil_per_day: toil / n,
             thin_days: count(|d| d.thin),
             thirsty_days: count(|d| d.thirsty),
             cold_days: count(|d| d.cold),
@@ -3543,24 +3671,41 @@ fn judge(
     let trials = &rules.needs.trials;
     let days = trials.days_for(trial.way.key(), per_year);
     let during = mind.lately(days);
-    let grades = (trial.way == Way::Home)
-        .then(|| home_grades(rules, mind, trial))
-        .flatten();
-    let kept = if trial.way == Way::Home {
-        grades.is_some_and(|(old, new)| new - old > MARGIN_PERMILLE)
-    } else {
-        match trial.heard.mean(days) {
-            Some(theirs) => {
-                let need = need_kj_per_day(rules, body);
+    // What its effort and its nights lacked it a day more during than
+    // before (D61): the same weights the choice weighed, taken from what
+    // its days gave on the choice's own grade.
+    let signed = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+    let lost = signed(during.ties_per_day + during.toil_per_day)
+        - signed(trial.before_days.ties_per_day + trial.before_days.toil_per_day);
+    let verdict = |lost: i64| {
+        let grades = (trial.way == Way::Home)
+            .then(|| home_grades(rules, mind, trial, lost))
+            .flatten();
+        let kept = if trial.way == Way::Home {
+            grades.is_some_and(|(old, new)| new - old > MARGIN_PERMILLE)
+        } else {
+            let need = need_kj_per_day(rules, body).max(1);
+            let less = |of: i64, by: i64| u64::try_from(of.saturating_sub(by)).unwrap_or(0);
+            if let Some(theirs) = trial.heard.mean(days) {
+                // In per cent of its need: the loss in per mille, by ten.
+                let percent = signed(during.kj_per_day * 100 / need);
                 let own = Lately {
-                    kj_per_day: during.kj_per_day * 100 / need.max(1),
+                    kj_per_day: less(percent, lost / 10),
                     ..during
                 };
                 own.better_than(&theirs)
+            } else {
+                let own = Lately {
+                    kj_per_day: less(signed(during.kj_per_day), lost * signed(need) / 1000),
+                    ..during
+                };
+                own.better_than(&trial.before_days)
             }
-            None => during.better_than(&trial.before_days),
-        }
+        };
+        (kept, grades)
     };
+    let (kept, grades) = verdict(lost);
+    let turned = lost != 0 && verdict(0).0 != kept;
     (
         kept,
         Judged {
@@ -3572,6 +3717,8 @@ fn judge(
             during,
             grades,
             problem: None,
+            lost,
+            turned,
         },
     )
 }
@@ -3587,7 +3734,7 @@ fn judge(
 /// weighed when it joined, [`Mind::joined_ties`]). `None`, given up: never
 /// slept at the new home, or it is the old one's place. No notes left of
 /// the old one, it counts nothing.
-fn home_grades(rules: &Content, mind: &Mind, trial: &Trial) -> Option<(i64, i64)> {
+fn home_grades(rules: &Content, mind: &Mind, trial: &Trial, lost: i64) -> Option<(i64, i64)> {
     let sides = (place_side(rules), grove_side(rules));
     let (new, old) = (
         place_of(mind.ways.home, sides.0),
@@ -3619,7 +3766,8 @@ fn home_grades(rules: &Content, mind: &Mind, trial: &Trial) -> Option<(i64, i64)
     } else {
         0
     };
-    Some((old_grade, new_grade + ties))
+    // Less what its effort and its nights lacked it more (D61).
+    Some((old_grade, new_grade + ties - lost))
 }
 
 /// The notes of `season`, or every season's summed place by place when
@@ -5403,8 +5551,24 @@ fn food_bearers_in(world: &World, food: &Food, chunk: ChunkPos) -> Held {
     Held { bearers, kinds }
 }
 
-/// How far a body standing on `at` sees, in tiles.
-fn sight_at(map: &Map, rules: &Content, at: Pos) -> i32 {
+/// Whether it is too dark on `at` to see fruit within a hand's reach: the
+/// night as a body perceives it (1 December 2026), early under the trees,
+/// late, or not at all, under a full moon. Without a light in the
+/// content, the night by the hour.
+fn too_dark(world: &World, rules: &Content, at: Pos) -> bool {
+    match (
+        rules.movement.light.as_ref(),
+        world.seen_mm(at, rules, true),
+    ) {
+        (Some(light), Some(mm)) => mm < light.reach_mm,
+        _ => world.is_night(rules),
+    }
+}
+
+/// How far a body standing on `at` sees by day, in tiles: its terrain's
+/// sight. A way kept is thinned by it: walked, it was mostly walked by
+/// day.
+fn day_sight_at(map: &Map, rules: &Content, at: Pos) -> i32 {
     i32::try_from(
         map.get(at)
             .map_or(1, |terrain| rules.movement.sight_tiles(terrain)),
@@ -5412,13 +5576,31 @@ fn sight_at(map: &Map, rules: &Content, at: Pos) -> i32 {
     .unwrap_or(1)
 }
 
+/// How far a body standing on `at` sees, in tiles: its terrain's sight
+/// by day, shortened by the dark ([`World::seen_tiles`], 1 December
+/// 2026), never under the next tile, felt if not seen.
+fn sight_at(world: &World, rules: &Content, at: Pos) -> i32 {
+    let day = world
+        .map()
+        .get(at)
+        .map_or(1, |terrain| rules.movement.sight_tiles(terrain));
+    i32::try_from(day.min(world.seen_tiles(at, rules)).max(1)).unwrap_or(1)
+}
+
 /// How far a body standing on `at` sees the trees and plants bearing
 /// food, in tiles: its sight, and no farther than the content's
 /// `thought.plant_sight_tiles` (D53: a bush is told from the grass closer
 /// than a lake or a walker; sight 60 on grass read 18 chunks a look, and
-/// placing their plants was the brain's first cost).
-fn plant_sight_at(map: &Map, rules: &Content, at: Pos) -> i32 {
-    sight_at(map, rules, at).min(i32::try_from(rules.needs.thought.plant_sight_tiles).unwrap_or(1))
+/// placing their plants was the brain's first cost). By night, no farther
+/// than fruit among leaves is seen ([`World::seen_mm`], 1 December 2026):
+/// the colours gone, a bearing bush is told from a bare one only near.
+fn plant_sight_at(world: &World, rules: &Content, at: Pos) -> i32 {
+    let fruit = world
+        .seen_mm(at, rules, true)
+        .map_or(i32::MAX, |mm| i32::try_from(mm / 1000).unwrap_or(i32::MAX));
+    sight_at(world, rules, at)
+        .min(i32::try_from(rules.needs.thought.plant_sight_tiles).unwrap_or(1))
+        .min(fruit.max(1))
 }
 
 impl Brains {
@@ -5504,7 +5686,7 @@ impl Brains {
         self.food.ready(rules);
         let stands = world.body(body).map(crate::Body::pos);
         for from in std::iter::once(home).chain(stands) {
-            let reach = sight_at(world.map(), rules, from) + HOME_TILES;
+            let reach = sight_at(world, rules, from) + HOME_TILES;
             let low = Pos::new(from.x - reach, from.y - reach).chunk();
             let high = Pos::new(from.x + reach, from.y + reach).chunk();
             for cy in low.y..=high.y {
@@ -5729,7 +5911,7 @@ impl Brains {
             {
                 mind.turn_at = None;
                 let (here, home) = (body.pos(), mind.ways.home);
-                if !world.is_night(rules) && !body.condition().asleep {
+                if !too_dark(world, rules, here) && !body.condition().asleep {
                     match turn_due(world, rules, body, (here, home)) {
                         Ok(()) => mind.due = true,
                         Err(next) => mind.turn_at = Some(next),
@@ -5752,6 +5934,7 @@ impl Brains {
     /// [`THOUGHT_WORK_PER_SECOND`] allows, and what they decide is given
     /// back by their bodies' ids, to be queued for the next tick. Minds
     /// whose body is gone (dead) are forgotten.
+    #[allow(clippy::too_many_lines, reason = "one turn, read in order")]
     pub fn think(
         &mut self,
         world: &World,
@@ -6021,6 +6204,10 @@ impl Brains {
     /// take their mother's home (their father's without one), the carried
     /// infants their carrier's, and each mind notes its home for the
     /// night's camp-mates.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "each body's day closed in order: kept, told, judged or changed"
+    )]
     fn close_day(&mut self, world: &World, rules: &Content) {
         let trials = &rules.needs.trials;
         let per_year = world.calendar().days_per_cycle();
@@ -6057,6 +6244,7 @@ impl Brains {
                 (body, gathered_kj, season_of_day(world, day)),
                 mind,
             ));
+            let ties = std::mem::take(&mut mind.ties_night);
             mind.keep_day(
                 trials,
                 per_year,
@@ -6067,6 +6255,12 @@ impl Brains {
                     cold,
                     hungry,
                     bare: gathered_kj == 0,
+                    ties,
+                    toil: if rules.needs.worth.judges() {
+                        worth::toil_of(world, rules, world.effort_today(id))
+                    } else {
+                        0
+                    },
                 },
             );
             let (day_of, kin_of) = (
@@ -6154,6 +6348,21 @@ impl Brains {
             }
         }
         let mut at: BTreeMap<BodyId, u32> = BTreeMap::new();
+        // What its night lacked it in company and family by the frame's
+        // weights (D61): with whom it sees at dawn, at its fire or within
+        // the fire's reach of where it lay.
+        let ties_on = worth::weighs_ties(rules);
+        let mut nights: BTreeMap<BodyId, worth::Night> = BTreeMap::new();
+        let mut young_of: BTreeMap<BodyId, Vec<&Body>> = BTreeMap::new();
+        if ties_on {
+            for child in world.bodies() {
+                if child.condition().vitality.points() > 0 && world.age_milli(child) < 16_000 {
+                    for parent in [child.mother(), child.father()].into_iter().flatten() {
+                        young_of.entry(parent).or_default().push(child);
+                    }
+                }
+            }
+        }
         for b in world.bodies() {
             let (id, here) = (b.id(), b.pos());
             let circle = circle_of.get(&id).copied().unwrap_or(&[]);
@@ -6161,8 +6370,34 @@ impl Brains {
                 .iter()
                 .filter(|&&(o, p)| o != id && !circle.contains(&o) && within(p, here, reach))
                 .count();
-            let others = circle.len().saturating_sub(1) + near;
-            at.insert(id, u32::try_from(others).unwrap_or(u32::MAX));
+            let others = u32::try_from(circle.len().saturating_sub(1) + near).unwrap_or(u32::MAX);
+            at.insert(id, others);
+            if ties_on {
+                let with = |o: &Body| circle.contains(&o.id()) || within(o.pos(), here, reach);
+                let spouse = b
+                    .spouse()
+                    .and_then(|s| world.body(s))
+                    .filter(|s| s.condition().vitality.points() > 0);
+                let children = young_of.get(&id).map_or(&[][..], Vec::as_slice);
+                let spouse_here = spouse.is_some_and(|s| {
+                    circle.contains(&s.id())
+                        || lying
+                            .iter()
+                            .any(|&(o, p)| o == s.id() && within(p, here, reach))
+                });
+                nights.insert(
+                    id,
+                    worth::Night {
+                        others,
+                        spouse_here,
+                        apart: worth::Apart {
+                            spouse: spouse.is_some_and(|s| !with(s)),
+                            children: u32::try_from(children.iter().filter(|c| !with(c)).count())
+                                .unwrap_or(u32::MAX),
+                        },
+                    },
+                );
+            }
         }
         for (&id, mind) in &mut self.minds {
             let Some(night) = mind.night.as_mut() else {
@@ -6176,6 +6411,12 @@ impl Brains {
             }
             let others = at.get(&id).copied().unwrap_or(0);
             night.losses[Sense::Company as usize] = company.lacking_permille(mind.sociable, others);
+            if let Some(&lived) = nights.get(&id) {
+                mind.ties_night = worth::night_ties(rules, mind.sociable, lived);
+                if within(body.pos(), mind.ways.home, reach) {
+                    mind.home_night = Some(lived);
+                }
+            }
             self.news.push(News::Company {
                 body: id,
                 day,
@@ -6357,7 +6598,7 @@ impl Brains {
             let Some(at) = world.body(leader).map(Body::pos) else {
                 continue;
             };
-            let sight = sight_at(world.map(), rules, at);
+            let sight = sight_at(world, rules, at);
             for &m in g.members.iter().skip(1) {
                 let (Some(body), Some(mind)) = (world.body(m), self.minds.get(&m)) else {
                     continue;
@@ -8490,7 +8731,7 @@ impl Brains {
                 continue;
             };
             self.food.refresh(world, rules);
-            let sight = plant_sight_at(world.map(), rules, at);
+            let sight = plant_sight_at(world, rules, at);
             let before = mind.unseen.len();
             let mut seen = BTreeMap::new();
             let mut patched = Vec::new();
@@ -8844,7 +9085,7 @@ fn look(
 ) -> u64 {
     let map = world.map();
     let camp = mind.ways.home;
-    let sight = sight_at(map, rules, at);
+    let sight = sight_at(world, rules, at);
     let in_sight = |p: Pos| (p.x - at.x).abs() <= sight && (p.y - at.y).abs() <= sight;
     let (low, high) = (
         Pos::new(at.x - sight, at.y - sight).chunk(),
@@ -8957,7 +9198,7 @@ fn look(
     if moved {
         mind.plants_from = Some(at);
         mind.unseen.clear();
-        let sight = plant_sight_at(map, rules, at);
+        let sight = plant_sight_at(world, rules, at);
         let (low, high) = (
             Pos::new(at.x - sight, at.y - sight).chunk(),
             Pos::new(at.x + sight, at.y + sight).chunk(),
@@ -9285,7 +9526,13 @@ fn decide(
     // The world refuses a gather to a body whose arms and containers are
     // full (D57).
     let can_carry = body.food_room_g(&rules.movement) > 0;
-    let night = world.is_night(rules);
+    // Night is the dark it perceives, not an hour (1 December 2026): too
+    // dark to see fruit within a hand's reach.
+    let night = too_dark(world, rules, here);
+    if !night {
+        // In the light it knows where it is again.
+        mind.astray = None;
+    }
     let now = world.tick().0;
     // The close ones it sees, and the infant it carries home (D56,
     // amended 27 November 2026).
@@ -9457,7 +9704,7 @@ fn decide(
             mind.doing = Doing::ToDrink(place);
             // In its sight, the walk is a reflex; out of it, the place is
             // one it knows (D60).
-            let sight = sight_at(map, rules, here);
+            let sight = sight_at(world, rules, here);
             mind.slot.say(
                 if within(place.stand, here, sight) && within(place.water, here, sight) {
                     Means::ToSeenWater
@@ -9724,8 +9971,42 @@ fn decide(
         // back to (D53, amended 25 November 2026): the way home is the
         // way it came, point by point, the latest first ([`way_back`]).
         mind.slot.say(Means::GoHome);
+        // Its walk was for its camp itself (no point of its way left to
+        // walk back to), it came where it went, and in the dark it does
+        // not see its camp there: lost (the brain audit of 1 December
+        // 2026, B2), not stopped for want of a way.
+        if mind.back_to.is_none()
+            && mind.blocked.is_none()
+            && here != camp
+            && too_dark(world, rules, here)
+            && !within(camp, here, sight_at(world, rules, here))
+        {
+            lost_in_the_dark(world, (id, here, camp), mind, news);
+            if !c.asleep {
+                mind.slot.say(Means::Sleep);
+                return decision(Intention::Sleep { body: id }, Why::Night);
+            }
+            return None;
+        }
         if let Some(target) = way_back(mind, camp) {
-            return decision(Intention::MoveTo { body: id, target }, why);
+            let aim = in_the_dark(world, rules, (id, here, camp, target), mind);
+            if aim != here {
+                return decision(
+                    Intention::MoveTo {
+                        body: id,
+                        target: aim,
+                    },
+                    why,
+                );
+            }
+            // Where it thought its camp was, it does not see it: lost, it
+            // lies down there till the light.
+            lost_in_the_dark(world, (id, here, camp), mind, news);
+            if !c.asleep {
+                mind.slot.say(Means::Sleep);
+                return decision(Intention::Sleep { body: id }, Why::Night);
+            }
+            return None;
         }
         // No way left it knows: it stays there, and tries again at the
         // next change rather than asking the same walk at once; at night
@@ -9749,6 +10030,7 @@ fn decide(
     if by_way {
         way_remembered(world, (id, here, camp), news);
     }
+    let target = in_the_dark(world, rules, (id, here, camp, target), mind);
     mind.slot.say(Means::GoHome);
     if mind.stop.is_none() {
         let reason = if night {
@@ -10037,6 +10319,13 @@ fn goal<'a>(
                 return (Some(Goal::Plant(target)), true);
             }
         } else if let Some(stand) = place_stand(world, rules, key, side) {
+            if fresh
+                && !matches!(mind.doing, Doing::ToPlace(k) if k == key)
+                && let Some(seen) = mind.places.get(&key).and_then(|p| p.bearing(&mind.seasons))
+            {
+                let tiles = u32::try_from(far(place_centre(key, side), here).isqrt()).unwrap_or(0);
+                mind.set_off = Some((tiles, seen.best_kj));
+            }
             return (Some(Goal::Place(key, stand)), fresh);
         } else {
             leave_for_today(world, mind, key);
@@ -10069,11 +10358,11 @@ fn clear_line(map: &Map, a: Pos, b: Pos) -> bool {
 /// Where a body looked from, each with how far it saw from there: the
 /// points of its way `trail` and where it stood, `stood` (its camp, where
 /// it stands now): the land it saw ([`seen_clear`]).
-fn eyes_of(map: &Map, rules: &Content, trail: &[Pos], stood: [Pos; 2]) -> Vec<(Pos, i32)> {
+fn eyes_of(world: &World, rules: &Content, trail: &[Pos], stood: [Pos; 2]) -> Vec<(Pos, i32)> {
     stood
         .iter()
         .chain(trail)
-        .map(|&p| (p, sight_at(map, rules, p)))
+        .map(|&p| (p, sight_at(world, rules, p)))
         .collect()
 }
 
@@ -10126,12 +10415,12 @@ fn planned<'a>(
         let sees_caller = id == leader
             || world
                 .body(leader)
-                .is_some_and(|b| within(b.pos(), here, sight_at(world.map(), rules, here)));
+                .is_some_and(|b| within(b.pos(), here, sight_at(world, rules, here)));
         if sees_caller && (g.home || g.ended.is_some()) {
             return None;
         }
         if g.place != key {
-            let sight = plant_sight_at(world.map(), rules, here);
+            let sight = plant_sight_at(world, rules, here);
             let leader = g.members[0];
             let sees = id == leader
                 || world
@@ -10170,7 +10459,7 @@ fn planned<'a>(
         // The plants its mates in sight are at or going to (no
         // telepathy, amended 29 November 2026): a mate out of sight is
         // not known to be on a bush.
-        let sight = plant_sight_at(world.map(), rules, here);
+        let sight = plant_sight_at(world, rules, here);
         let taken: Vec<(ChunkPos, Source)> = group.as_deref().map_or_else(Vec::new, |g| {
             g.taken
                 .iter()
@@ -10289,11 +10578,7 @@ fn follow_or_wait(
     let near = within(lead.pos(), body.pos(), crate::FOLLOW_TILES);
     // The caller is gone to stand by only when seen (no telepathy,
     // amended 29 November 2026): out of its sight, it walks as decided.
-    let seen = within(
-        lead.pos(),
-        body.pos(),
-        sight_at(world.map(), rules, body.pos()),
-    );
+    let seen = within(lead.pos(), body.pos(), sight_at(world, rules, body.pos()));
     // It follows its caller as long as it sees it walking (amended 30
     // November 2026: before, only within FOLLOW_TILES at its own thought,
     // some eight seconds of the caller's walk): near, it takes its way
@@ -10869,7 +11154,7 @@ fn look_behind(
 /// is not known to have left; seen walking behind, it is waited for.
 fn behind_of(world: &World, rules: &Content, g: &Group, body: &Body) -> Vec<BodyId> {
     let reach = i32::try_from(rules.needs.decisions.behind_tiles).unwrap_or(i32::MAX);
-    let sight = sight_at(world.map(), rules, body.pos());
+    let sight = sight_at(world, rules, body.pos());
     g.members
         .iter()
         .skip(1)
@@ -10891,7 +11176,7 @@ fn behind_of(world: &World, rules: &Content, g: &Group, body: &Body) -> Vec<Body
 /// at work, as it sees one asleep. No telepathy: what it knows of one is
 /// what it sees.
 fn members_away(world: &World, rules: &Content, g: &Group, body: &Body) -> bool {
-    let sight = sight_at(world.map(), rules, body.pos());
+    let sight = sight_at(world, rules, body.pos());
     g.members.iter().skip(1).any(|m| {
         world.body(*m).is_some_and(|b| {
             b.condition().asleep
@@ -11052,7 +11337,7 @@ fn group_turn(
     // group what it sees of its caller. Out of its sight, the caller's
     // call home, its end or its death are not known: the member goes on
     // as it last saw. The night is seen by all.
-    let sight = sight_at(world.map(), rules, here);
+    let sight = sight_at(world, rules, here);
     let in_sight = |at: Pos| within(at, here, sight);
     let seen = id == leader || lead.is_some_and(|b| in_sight(b.pos()));
     // Its caller's corpse seen lying ends the group for it (amended 30
@@ -11128,7 +11413,7 @@ fn group_turn(
         return Turn::Home;
     }
     if full && id != leader {
-        let sight = plant_sight_at(world.map(), rules, here);
+        let sight = plant_sight_at(world, rules, here);
         if lead.is_some_and(|b| within(b.pos(), here, sight)) {
             mind.doing = Doing::Nothing;
             mind.wake_at = Some(now + hour(world) / 6);
@@ -11158,7 +11443,7 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
         return Turn::Go;
     }
     let map = world.map();
-    let reach = sight_at(map, rules, here);
+    let reach = sight_at(world, rules, here);
     let legs = i32::try_from(plan.legs).unwrap_or(i32::MAX);
     let out = reach.saturating_mul(legs.saturating_add(2));
     let (dx, dy) = DIRECTIONS[usize::from(plan.octant) % 8];
@@ -11700,7 +11985,7 @@ fn via_target(
             // 2026: before, the line was tested on tiles it never saw).
             // At its camp, where the elbows were found from, it takes the
             // first when it sees none, as it was told.
-            let sight = sight_at(map, rules, here);
+            let sight = sight_at(world, rules, here);
             let sees = |to: Pos| within(here, to, sight) && clear_line(map, here, to);
             let at_camp = within(here, mind.ways.home, HOME_TILES);
             let from = held(mind).filter(|_| !sees(stand)).and_then(|via| {
@@ -11933,7 +12218,7 @@ fn reached(
         || at_place(home, key, place_side(rules))
         || seen_clear(
             map,
-            &eyes_of(map, rules, &mind.trail, [home, here]),
+            &eyes_of(world, rules, &mind.trail, [home, here]),
             (home, here),
         )
     {
@@ -12135,7 +12420,7 @@ fn coarse_way(map: &Map, rules: &Content, way: &mut Vec<Pos>) {
             && j + 1 - i <= COARSE_SKIP
             && seen_clear(
                 map,
-                &eyes_of(map, rules, &[], [way[i], way[j + 1]]),
+                &[way[i], way[j + 1]].map(|p| (p, day_sight_at(map, rules, p))),
                 (way[i], way[j + 1]),
             )
         {
@@ -12193,6 +12478,123 @@ fn home_walk_stopped(
     });
 }
 
+/// Where a body walking home in the dark aims for `target` (a point of
+/// its way, or its `camp`), from `here` (1 December 2026). In the light,
+/// or seeing its goal: the goal. Seeing its camp (its people, its
+/// shelter; there is no fire yet, the camp is seen no farther than the
+/// ground): the camp. Otherwise it walks by its sense of its own motion,
+/// which strays: by a tenth of the walk under an open sky, by the whole
+/// walk under the trees (the content's `astray_*`), the share of the
+/// line under trees weighing each, in a direction of its own; the stray,
+/// once taken, holds for the rest of the dark.
+fn in_the_dark(
+    world: &World,
+    rules: &Content,
+    (id, here, camp, target): (BodyId, Pos, Pos, Pos),
+    mind: &mut Mind,
+) -> Pos {
+    let Some(light) = rules.movement.light.as_ref() else {
+        return target;
+    };
+    if !too_dark(world, rules, here) {
+        mind.astray = None;
+        return target;
+    }
+    let sight = sight_at(world, rules, here);
+    if within(camp, here, sight) {
+        mind.astray = None;
+        return camp;
+    }
+    if within(target, here, sight) {
+        return target;
+    }
+    let (dx, dy) = *mind.astray.get_or_insert_with(|| {
+        let walk = i64::from(u32::try_from(far(here, target).isqrt()).unwrap_or(u32::MAX));
+        let woods = wood_share_permille(world, here, target);
+        let permille = i64::from(light.astray_open_permille) * (1000 - woods) / 1000
+            + i64::from(light.astray_canopy_permille) * woods / 1000;
+        let miss = walk * permille / 1000;
+        // A direction of its own, from its id and the day.
+        let turn = mix(u64::from(id.0) ^ today(world).wrapping_mul(0x9e37_79b9)) % 360;
+        let (sin, cos) = sin_cos_permille(turn);
+        (
+            i32::try_from(miss * cos / 1000).unwrap_or(0),
+            i32::try_from(miss * sin / 1000).unwrap_or(0),
+        )
+    });
+    on_foot(world, rules, Pos::new(target.x + dx, target.y + dy), target)
+}
+
+/// The ground a body would come to walking for `aim` astray from
+/// `target`: `aim` itself when walkable, else the first walkable point
+/// back on the line from it to `target` (it walks till water or rock
+/// stops it; the brain audit of 1 December 2026, B4).
+fn on_foot(world: &World, rules: &Content, aim: Pos, target: Pos) -> Pos {
+    const POINTS: i32 = 32;
+    (0..=POINTS)
+        .map(|i| {
+            Pos::new(
+                aim.x + (target.x - aim.x) * i / POINTS,
+                aim.y + (target.y - aim.y) * i / POINTS,
+            )
+        })
+        .find(|p| {
+            world
+                .map()
+                .get(*p)
+                .is_some_and(|t| rules.movement.cost(t).is_some())
+        })
+        .unwrap_or(target)
+}
+
+/// The share of the straight line from `a` to `b` that runs under trees,
+/// in thousandths, read at some thirty-two points.
+fn wood_share_permille(world: &World, a: Pos, b: Pos) -> i64 {
+    const POINTS: i32 = 32;
+    let wood = (0..=POINTS)
+        .filter(|i| {
+            let p = Pos::new(
+                a.x + (b.x - a.x) * i / POINTS,
+                a.y + (b.y - a.y) * i / POINTS,
+            );
+            world.map().get(p) == Some(Terrain::Forest)
+        })
+        .count();
+    i64::try_from(wood).unwrap_or(0) * 1000 / i64::from(POINTS + 1)
+}
+
+/// The sine and cosine of `degrees`, in thousandths (a table every 15
+/// degrees, linear between: enough for a direction).
+fn sin_cos_permille(degrees: u64) -> (i64, i64) {
+    const SIN: [i64; 7] = [0, 259, 500, 707, 866, 966, 1000];
+    let sin_of = |d: i64| -> i64 {
+        let d = d.rem_euclid(360);
+        let (sign, d) = if d >= 180 { (-1, d - 180) } else { (1, d) };
+        let d = if d > 90 { 180 - d } else { d };
+        let (i, f) = (usize::try_from(d / 15).unwrap_or(0), d % 15);
+        let next = SIN[(i + 1).min(6)];
+        sign * (SIN[i] + (next - SIN[i]) * f / 15)
+    };
+    let d = i64::try_from(degrees).unwrap_or(0);
+    (sin_of(d), sin_of(d + 90))
+}
+
+/// `id`, in the dark, came to where it thought its camp was and did not
+/// see it ([`News::LostInTheDark`]).
+fn lost_in_the_dark(
+    world: &World,
+    (id, here, camp): (BodyId, Pos, Pos),
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) {
+    mind.doing = Doing::Nothing;
+    news.push(News::LostInTheDark {
+        body: id,
+        tiles: u32::try_from(far(here, camp).isqrt()).unwrap_or(u32::MAX),
+        at: world.tick().0,
+    });
+}
+
 /// Where a body sets off to its home `camp` from `here` (D53, amended 30
 /// November 2026; the project lead: "Dans un cerveau, on ne part pas en
 /// ligne droite. On se souvient du chemin pour aller à tel endroit"):
@@ -12245,14 +12647,242 @@ fn decide_with_arms(
         body.arms_g(&rules.movement),
         body.capacity_g(&rules.movement),
     );
+    if still_resting(world, rules, (id, body), mind, land.news) {
+        return None;
+    }
     let decision = decide(world, rules, land, id, mind, seed);
+    if let Some((tiles, kj_per_hour)) = mind.set_off.take()
+        && decision.is_some()
+    {
+        land.news.push(News::SetOff {
+            body: id,
+            tiles,
+            kj_per_hour,
+            at: world.tick().0,
+        });
+    }
     if decision
         .as_ref()
         .is_some_and(|d| lightens_arms(&d.intention))
     {
         mind.full_armful = None;
     }
-    decision
+    rest_or_walk(world, rules, (id, body), mind, decision, land.news)
+}
+
+/// Sat to rest (D61, amended 1 December 2026), the body stays sat until
+/// its rest is over, or it falls asleep, or the night falls, or, weighed
+/// again as it is now (its hunger and thirst grown), a rest no longer
+/// wins: it gets up when a need presses, never to sit again at once,
+/// since it is the same weighing that would sit it down.
+fn still_resting(
+    world: &World,
+    rules: &Content,
+    (id, body): (BodyId, &Body),
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) -> bool {
+    let Some(sat) = mind.resting.as_mut() else {
+        return false;
+    };
+    // A think clears the mind's wake: sat on, it wakes again when its
+    // rest is over (left without one, it sat until a gauge woke it).
+    let wake = |mind: &mut Mind, until: u64| {
+        mind.wake_at = Some(mind.wake_at.map_or(until, |w| w.min(until)));
+    };
+    let now = world.tick().0;
+    let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
+    let left = sat.until.saturating_sub(now) / per_minute;
+    let awake = now < sat.until && !body.condition().asleep && !too_dark(world, rules, body.pos());
+    // Weighed again once a step of the law (two game minutes), as the
+    // rest was weighed: not every tick.
+    if awake && now < sat.weigh_at {
+        let until = sat.until;
+        wake(mind, until);
+        return true;
+    }
+    let on = awake
+        && ahead(world, rules, body, sat.exertion, sat.full)
+            .is_some_and(|ahead| worth::sits_on(body.condition().spent(), &ahead, left));
+    if on {
+        sat.weigh_at = now + worth::STEP_MINUTES * per_minute;
+        let until = sat.until;
+        wake(mind, until);
+        return true;
+    }
+    let sat = *sat;
+    mind.resting = None;
+    news.push(News::Stood {
+        body: id,
+        minutes: u32::try_from(now.min(sat.until).saturating_sub(sat.since) / per_minute)
+            .unwrap_or(u32::MAX),
+        at: now,
+    });
+    false
+}
+
+/// A body sat to rest (D61): since and until when, and the effort it
+/// rests from, as it weighed it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sat {
+    since: u64,
+    until: u64,
+    /// When it weighs again whether it sits on.
+    weigh_at: u64,
+    exertion: crate::content::Exertion,
+    full: u64,
+}
+
+/// What `body` knows of `full` game minutes of `exertion` ahead, to weigh
+/// a rest (D61): `None` without tiredness in the content.
+fn ahead<'a>(
+    world: &World,
+    rules: &'a Content,
+    body: &Body,
+    exertion: crate::content::Exertion,
+    full: u64,
+) -> Option<worth::Ahead<'a>> {
+    let tiredness = rules.needs.tiredness.as_ref()?;
+    let c = body.condition();
+    let need = u64::from(c.hunger.points().max(c.thirst.points()));
+    Some(worth::Ahead {
+        tiredness,
+        needs: &rules.needs,
+        fed: rules.needs.fed(c.gut_j),
+        exertion,
+        full,
+        per_day: world.calendar().ticks_per_day(),
+        sat_percent: 100 + u64::from(rules.needs.worth.need_percent) * need / 100,
+    })
+}
+
+/// The effort ahead of `body` given `decision` (D61): the walk to its
+/// target, or on to the end of its route; or the gathering it is at,
+/// until its arms are full. In game minutes at its rested pace.
+fn effort_ahead(
+    world: &World,
+    rules: &Content,
+    body: &Body,
+    decision: Option<&Decision>,
+) -> Option<(crate::content::Exertion, u64)> {
+    let here = body.pos();
+    let walk_to = match decision {
+        Some(Decision {
+            intention: Intention::MoveTo { target, .. },
+            ..
+        }) => Some(*target),
+        None => body.walk_end(),
+        Some(_) => None,
+    };
+    if let Some(to) = walk_to.filter(|&to| !within(to, here, 1)) {
+        let tiles = u64::try_from(far(here, to).isqrt()).unwrap_or(u64::MAX);
+        let rested_cm = u64::from(rules.movement.walk_speed_cm_per_s)
+            * u64::from(
+                body.condition()
+                    .pace_at(&rules.needs, crate::content::Spent::default()),
+            )
+            / 100;
+        let full = tiles.saturating_mul(tile_umin(world, rested_cm)) / 1_000_000;
+        let capacity = u64::from(rules.movement.carry_capacity_g.max(1));
+        let load_permille =
+            u32::try_from((u64::from(body.load_g()) * 1000 / capacity).min(1000)).unwrap_or(1000);
+        let m_per_hour =
+            u32::try_from(rested_cm * u64::from(world.calendar().seconds_per_day()) / 2_400)
+                .unwrap_or(u32::MAX);
+        return Some((
+            crate::content::Exertion::Walk {
+                load_permille,
+                m_per_hour,
+            },
+            full,
+        ));
+    }
+    // Gathering, or setting to it: its crop's rate, until its arms are
+    // full.
+    let crop = match decision {
+        Some(Decision {
+            intention: Intention::Gather { gives, .. },
+            ..
+        }) => rules.crops.iter().find(|c| c.gives == *gives),
+        None => body
+            .work()
+            .and_then(|w| w.crop)
+            .and_then(|c| rules.crops.get(c)),
+        Some(_) => None,
+    }?;
+    let per_hour = u64::from(crop.per_hour_g.max(1));
+    let room = u64::from(body.food_room_g(&rules.movement));
+    Some((crate::content::Exertion::Gather, room * 60 / per_hour))
+}
+
+/// An effort weighed against a rest (D61, amended 1 December 2026):
+/// walking, or gathering, the body weighs going on as tired as it is
+/// against sitting a while then going on less tired
+/// ([`worth::pause_or_walk`]), and rests when that costs less; going on,
+/// it looks again where a rest would first win. Not asleep, not at night
+/// (the night's sleep is its rest).
+fn rest_or_walk(
+    world: &World,
+    rules: &Content,
+    (id, body): (BodyId, &Body),
+    mind: &mut Mind,
+    decision: Option<Decision>,
+    news: &mut Vec<News>,
+) -> Option<Decision> {
+    if rules.needs.tiredness.is_none()
+        || body.condition().asleep
+        || too_dark(world, rules, body.pos())
+    {
+        return decision;
+    }
+    let Some((exertion, full)) = effort_ahead(world, rules, body, decision.as_ref()) else {
+        return decision;
+    };
+    let Some(ahead) = ahead(world, rules, body, exertion, full) else {
+        return decision;
+    };
+    let here = body.pos();
+    let now = world.tick().0;
+    let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
+    let c = body.condition();
+    match worth::pause_or_walk(c.spent(), &ahead) {
+        worth::Pause::Rest { minutes } => {
+            let until = now + minutes * per_minute;
+            mind.resting = Some(Sat {
+                since: now,
+                until,
+                weigh_at: now + worth::STEP_MINUTES * per_minute,
+                exertion,
+                full,
+            });
+            mind.wake_at = Some(mind.wake_at.map_or(until, |w| w.min(until)));
+            mind.doing = Doing::Nothing;
+            news.push(News::Rested {
+                body: id,
+                minutes: u32::try_from(minutes).unwrap_or(u32::MAX),
+                short: c.tiredness.points(),
+                deep: c.weariness.points(),
+                gathering: exertion == crate::content::Exertion::Gather,
+                walk_minutes: u32::try_from(full).unwrap_or(u32::MAX),
+                home_tiles: u32::try_from(far(here, mind.ways.home).isqrt()).unwrap_or(u32::MAX),
+                at: now,
+            });
+            Some(Decision {
+                intention: Intention::MoveTo {
+                    body: id,
+                    target: here,
+                },
+                why: Why::Rest,
+            })
+        }
+        worth::Pause::Walk { again_in } => {
+            if let Some(m) = again_in {
+                let at = now + m * per_minute;
+                mind.wake_at = Some(mind.wake_at.map_or(at, |w| w.min(at)));
+            }
+            decision
+        }
+    }
 }
 
 /// Whether `intention` takes something out of the arms by another way
@@ -12372,7 +13002,7 @@ fn sees_food(
     mind: &Mind,
     food: &Food,
 ) -> bool {
-    let sight = plant_sight_at(world.map(), rules, here);
+    let sight = plant_sight_at(world, rules, here);
     let side = place_side(rules);
     mind.places.iter().any(|(key, place)| {
         !place.is_barred()
@@ -12410,7 +13040,7 @@ fn trip_turn(
     news: &mut Vec<News>,
 ) {
     let trips = &rules.needs.trips;
-    if !trips.on() || world.is_night(rules) {
+    if !trips.on() || too_dark(world, rules, here) {
         mind.turn_at = None;
         return;
     }
@@ -12448,6 +13078,31 @@ fn trip_turn(
     } else {
         trips.go_on_percent(mind.will, mind.ways.sleep_out)
     };
+    // What staying out is worth against going home moves the will's
+    // chance (D61): the same chance with every weight at zero.
+    let tiles = far(here, home).isqrt();
+    let weighed = (rules.needs.worth.on() && !child && (sighted || !hungry)).then(|| {
+        let food_kj = (rules.needs.worth.food_percent > 0 && sighted)
+            .then(|| best_in_sight_kj(world, rules, here, mind))
+            .flatten();
+        worth::trip_worth(
+            world,
+            rules,
+            (id, body, here),
+            mind,
+            (u64::try_from(tiles).unwrap_or(u64::MAX), food_kj),
+        )
+    });
+    let balance = weighed.map_or(0, worth::TripWorth::balance);
+    let chance = if weighed.is_some() {
+        u64::try_from(
+            (i64::try_from(chance).unwrap_or(100) + rules.needs.worth.shift_percent(balance))
+                .clamp(0, 100),
+        )
+        .unwrap_or(0)
+    } else {
+        chance
+    };
     let roll = scatter::roll(seed, purpose::TRIP_TURN, &[u64::from(id.0), day]) % 100;
     let choice = match (roll < chance, sighted) {
         (false, _) => TripChoice::Home,
@@ -12467,10 +13122,26 @@ fn trip_turn(
         when,
         hungry,
         sees_food: sighted,
-        tiles: u32::try_from(far(here, home).isqrt()).unwrap_or(u32::MAX),
+        tiles: u32::try_from(tiles).unwrap_or(u32::MAX),
         nights,
+        balance,
+        felt: weighed.map_or(0, |w| w.felt),
+        chance: u32::try_from(chance).unwrap_or(100),
         at: world.tick().0,
     });
+}
+
+/// What an hour of the best plant it sees bearing within its sight of
+/// plants gives, in kilojoules, by its memory of it (D61): the food a
+/// stay hopes for.
+fn best_in_sight_kj(world: &World, rules: &Content, here: Pos, mind: &Mind) -> Option<u64> {
+    let sight = plant_sight_at(world, rules, here);
+    let side = place_side(rules);
+    mind.places
+        .iter()
+        .filter(|(key, place)| !place.is_barred() && within(place_centre(**key, side), here, sight))
+        .filter_map(|(_, place)| place.bearing(&mind.seasons).map(|seen| seen.best_kj))
+        .max()
 }
 
 /// The body goes looking for what it needs ([`explore`]), unless its
@@ -13841,6 +14512,8 @@ fn end_goal(
         heard_days: trial.heard.days,
         heard_nights: trial.heard.nights,
         grades: None,
+        lost: 0,
+        turned: false,
         at: now,
     });
 }
@@ -13990,6 +14663,131 @@ mod tests {
         let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
         world.spawn_body(at);
         world
+    }
+
+    #[test]
+    fn in_the_dark_a_body_strays_unless_it_sees_its_camp() {
+        // 1 December 2026: on a moonless night, 400 tiles from its camp
+        // across open grass, it aims 10 % of the walk off; across a wood,
+        // the whole walk off; its camp seen, straight at it.
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        let mut map = Map::filled(1300, 1000, Terrain::Grass);
+        let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map.clone());
+        let mut events = Vec::new();
+        let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
+        world.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
+        let (camp, here) = (Pos::new(500, 500), Pos::new(900, 500));
+        assert!(too_dark(&world, &rules, here));
+        let id = BodyId(9);
+        let mut mind = Mind::new(camp);
+        let aim = in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind);
+        let off = far(aim, camp).isqrt();
+        assert!((35..=45).contains(&off), "open: {off} tiles off");
+        // The stray holds for the rest of the dark.
+        let again = in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind);
+        assert_eq!(aim, again);
+        // Where its stray would take it off the land, it comes to the
+        // last ground on the line (B4): a band of grass 40 tiles wide.
+        let band = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(600, 40, Terrain::Grass),
+        );
+        let mut band = band;
+        band.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
+        let mut mind = Mind::new(Pos::new(5, 20));
+        let aim = in_the_dark(
+            &band,
+            &rules,
+            (id, Pos::new(405, 20), Pos::new(5, 20), Pos::new(5, 20)),
+            &mut mind,
+        );
+        assert!(band.map().get(aim).is_some(), "off the land: {aim:?}");
+        // Across a wood: lost.
+        for x in 550..900 {
+            for y in 0..1000 {
+                map.set(Pos::new(x, y), Terrain::Forest);
+            }
+        }
+        let mut woods = World::empty(Calendar::new(1, 2400).unwrap(), map);
+        woods.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
+        let mut mind = Mind::new(camp);
+        let aim = in_the_dark(&woods, &rules, (id, here, camp, camp), &mut mind);
+        assert!(far(aim, camp).isqrt() > 250, "woods: {aim:?}");
+        // Its camp seen, some ten tiles off under the stars: straight at it.
+        let mut mind = Mind::new(camp);
+        let near = Pos::new(510, 500);
+        assert_eq!(
+            in_the_dark(&world, &rules, (id, near, camp, camp), &mut mind),
+            camp
+        );
+        // In the light: the goal itself.
+        let mut day = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(800, 200, Terrain::Grass),
+        );
+        day.advance(600, &rules, &mut events);
+        let mut mind = Mind::new(camp);
+        assert_eq!(
+            in_the_dark(&day, &rules, (id, here, camp, camp), &mut mind),
+            camp
+        );
+        assert_eq!(sin_cos_permille(0), (0, 1000));
+        assert_eq!(sin_cos_permille(90), (1000, 0));
+        assert_eq!(sin_cos_permille(225), (-707, -707));
+    }
+
+    #[test]
+    fn walking_home_in_the_dark_it_comes_where_it_thought_its_camp_was_and_is_lost() {
+        // The brain audit of 1 December 2026 (B2): a walk set straight for
+        // its camp, ended where its stray took it, its camp not seen there:
+        // lost, it lies down till the light, not "stopped, nothing seen".
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        // Neither thirsty nor hungry: its night alone.
+        (rules.needs.thirst_per_day, rules.needs.hunger_per_day) = (0, 0);
+        let mut world = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(1300, 1000, Terrain::Grass),
+        );
+        let (camp, here) = (Pos::new(500, 500), Pos::new(860, 520));
+        let id = world.spawn_body(here);
+        let mut events = Vec::new();
+        let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
+        world.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
+        assert!(too_dark(&world, &rules, here));
+        let mut brains = piloted_with(&world, &rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.ways.home = camp;
+        mind.trail.clear();
+        (mind.doing, mind.stopped, mind.back_to, mind.blocked) = (Doing::Home, true, None, None);
+        let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
+        let mut food = food_now(&world, &rules);
+        let (mut memory, mut news) = (Store::new(), Vec::new());
+        let mut land = Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            food: &mut food,
+            memory: &mut memory,
+            news: &mut news,
+            reserves: &mut pooling::Reserves::default(),
+        };
+        let decision = decide(&world, &rules, &mut land, id, mind, 7);
+        assert!(
+            news.iter().any(|n| matches!(n, News::LostInTheDark { .. })),
+            "{news:?} {decision:?} {:?}",
+            mind.slot
+        );
+        assert!(
+            !news
+                .iter()
+                .any(|n| matches!(n, News::HomeWalkStopped { .. }))
+        );
+        assert!(matches!(
+            decision.map(|d| d.intention),
+            Some(Intention::Sleep { .. }) | None
+        ));
     }
 
     /// Runs `ticks` ticks with the brain piloting every body: each tick's
@@ -14459,6 +15257,8 @@ mod tests {
             crop.richness_permille = Some(1000);
         }
         rules.needs.thought.patch_tiles = patch_tiles;
+        // Untired (D61): the patch's rule alone, no pause between plants.
+        rules.needs.tiredness = None;
         let mut world = World::with_valley(calendar(), &rules, 256);
         let nettle = (0..8)
             .flat_map(|y| (0..8).map(move |x| ChunkPos::new(x, y)))
@@ -14608,6 +15408,13 @@ mod tests {
             }
             assert!(world.is_night(&rules), "night fell");
             let id = body_by(&mut world, &bramble);
+            // The night it perceives is the dark, after the twilight (1
+            // December 2026).
+            let at = world.body(id).unwrap().pos();
+            while !too_dark(&world, &rules, at) {
+                events.clear();
+                world.step(&rules, &mut events);
+            }
             let body = world.bodies.iter_mut().find(|b| b.id() == id).unwrap();
             body.condition.deficit_j =
                 body.condition.reserve_j(&rules.needs) * deficit_percent / 100;
@@ -14770,7 +15577,7 @@ mod tests {
                 && y0 + side > at.y - tiles
         };
         let short = i32::try_from(rules.needs.thought.plant_sight_tiles).unwrap();
-        let sight = sight_at(world.map(), &rules, at);
+        let sight = sight_at(&world, &rules, at);
         assert!(
             short < sight,
             "the test wants a sight shorter than the terrain's"
@@ -17539,7 +18346,7 @@ mod tests {
         // Before: every drinkable tile in sight, then the walkable tiles
         // around it, kept the nearest of each chunk.
         let scan = |at: Pos, water: &mut BTreeMap<ChunkPos, DrinkingPlace>| {
-            let sight = sight_at(map, &rules, at);
+            let sight = sight_at(&world, &rules, at);
             let in_sight = |p: Pos| (p.x - at.x).abs() <= sight && (p.y - at.y).abs() <= sight;
             for y in at.y - sight..=at.y + sight {
                 for x in at.x - sight..=at.x + sight {
@@ -18271,6 +19078,7 @@ mod tests {
                 thirsty_days: 1,
                 cold_days: 0,
                 distress_days: 2,
+                ..Lately::default()
             }
         );
     }
@@ -21735,6 +22543,8 @@ mod tests {
             during: Lately::default(),
             grades: None,
             problem: None,
+            lost: 0,
+            turned: false,
         });
         let news = night(&mut world, &rules, &mut brains, &[teller, listener]);
         let told: Vec<RecordId> = news
@@ -22461,11 +23271,11 @@ mod tests {
         assert!(mind.bare_left.is_some() && !mind.bare.any());
         // Judged on the same notes it chose by (amended 30 November 2026:
         // before, the judge read the old grove whole and found less).
-        let (old, new) = home_grades(&rules, &mind, &trial).unwrap();
+        let (old, new) = home_grades(&rules, &mind, &trial, 0).unwrap();
         assert_eq!(new - old, chosen.gain);
         let mut forgot = mind.clone();
         forgot.bare_left = None;
-        let (old_whole, _) = home_grades(&rules, &forgot, &trial).unwrap();
+        let (old_whole, _) = home_grades(&rules, &forgot, &trial, 0).unwrap();
         assert!(old_whole > old, "{old_whole} > {old}");
         // Back home, it knows its land bare again; a crop come on, it
         // forgets both.
@@ -22492,13 +23302,13 @@ mod tests {
             ..drank((8, 8), 0, 0)
         }];
         lived_at(&mut mind, (8, 8), 3, &night_with(COLD, 0, day), 1000);
-        let (old, new) = home_grades(&rules, &mind, &trial).unwrap();
+        let (old, new) = home_grades(&rules, &mind, &trial, 0).unwrap();
         // A caller's own trial: no ties added.
         let own = Trial {
             caller: None,
             ..trial
         };
-        let (old_own, new_own) = home_grades(&rules, &mind, &own).unwrap();
+        let (old_own, new_own) = home_grades(&rules, &mind, &own, 0).unwrap();
         assert_eq!((old, new), (old_own, new_own + 250));
         assert!(new_own - old_own <= MARGIN_PERMILLE && new - old > MARGIN_PERMILLE);
     }
@@ -23397,12 +24207,12 @@ mod tests {
         // Last winter at the old home is in its notes: winter against
         // winter, the new home is better.
         let (mind, trial) = notes(true);
-        let (was, is) = home_grades(&rules, &mind, &trial).unwrap();
+        let (was, is) = home_grades(&rules, &mind, &trial, 0).unwrap();
         assert!(is - was > MARGIN_PERMILLE, "{was} {is}");
         assert!(judge(&rules, 50, &world_body(), &mind, &trial).0);
         // Against the old home's summer it would have lost.
         let (mind, trial) = notes(false);
-        let (was, is) = home_grades(&rules, &mind, &trial).unwrap();
+        let (was, is) = home_grades(&rules, &mind, &trial, 0).unwrap();
         assert!(is < was, "{was} {is}");
     }
 
@@ -23541,7 +24351,7 @@ mod tests {
 
     /// A passable tile out of the sight of who stands at `at`.
     fn out_of_sight(world: &World, rules: &Content, at: Pos) -> Pos {
-        let sight = sight_at(world.map(), rules, at);
+        let sight = sight_at(world, rules, at);
         (1..200)
             .flat_map(|k| {
                 [
@@ -23549,9 +24359,7 @@ mod tests {
                     Pos::new(at.x - sight - k, at.y),
                 ]
             })
-            .find(|&q| {
-                world.map().is_passable(q) && sight_at(world.map(), rules, q) < far_tiles(q, at)
-            })
+            .find(|&q| world.map().is_passable(q) && sight_at(world, rules, q) < far_tiles(q, at))
             .expect("a tile out of sight")
     }
 
@@ -24023,13 +24831,13 @@ mod tests {
         assert!(world.body(BodyId(1)).unwrap().is_walking());
         // The member some thirty tiles off, beyond FOLLOW_TILES, in sight.
         let at = world.body(BodyId(1)).unwrap().pos();
-        let sight = sight_at(world.map(), &rules, at);
+        let sight = sight_at(&world, &rules, at);
         let off = (20..sight)
             .map(|k| Pos::new(at.x - k, at.y))
             .find(|&q| {
                 world.map().is_passable(q)
                     && far_tiles(q, at) > crate::FOLLOW_TILES
-                    && far_tiles(q, at) < sight_at(world.map(), &rules, q)
+                    && far_tiles(q, at) < sight_at(&world, &rules, q)
             })
             .expect("a tile in sight beyond reach");
         world.teleport(BodyId(2), off, &rules, &mut events);
@@ -24091,7 +24899,7 @@ mod tests {
                 ]
             })
             .find(|&q| {
-                world.map().is_passable(q) && far_tiles(q, at) < sight_at(world.map(), &rules, at)
+                world.map().is_passable(q) && far_tiles(q, at) < sight_at(&world, &rules, at)
             })
             .expect("a tile behind in sight");
         let mut events = Vec::new();
@@ -24153,12 +24961,24 @@ mod tests {
         let (a, b) = (Pos::new(5, 10), Pos::new(295, 10));
         assert!(!clear_line(&map, a, b), "the river is there");
         assert!(
-            seen_clear(&map, &eyes_of(&map, &rules, &[], [a, b]), (a, b)),
+            seen_clear(
+                &map,
+                &[a, b].map(|p| (p, day_sight_at(&map, &rules, p))),
+                (a, b)
+            ),
             "never seen, it is not known to bar the way"
         );
         let trail = [Pos::new(140, 10)];
         assert!(
-            !seen_clear(&map, &eyes_of(&map, &rules, &trail, [a, b]), (a, b)),
+            !seen_clear(
+                &map,
+                &[a, b]
+                    .iter()
+                    .chain(&trail)
+                    .map(|&p| (p, day_sight_at(&map, &rules, p)))
+                    .collect::<Vec<_>>(),
+                (a, b)
+            ),
             "seen on its way"
         );
     }

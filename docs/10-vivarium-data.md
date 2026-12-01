@@ -179,6 +179,7 @@ clock, the only field no seed decides.
 | `years[].decisions.barred.held` | Marks of seen, not reached held by the tribe's living at the year's end (the last year's is the run's end) | count |
 | `years[].decisions.barred.causes.*` | What barred the walks that made a mark in the year: `water` or `rock` (the cliff or other ground no body enters); a walk stopped with no way in sight makes no mark | count |
 | `years[].decisions.ways_remembered` | Walks home set off by the way the body walked itself between that home and the home it left (D53, amended 30 November 2026): its last point first, then point by point, rather than straight | count |
+| `years[].decisions.lost_in_dark` | Walks home in the dark that ended where the body thought its camp was, the camp not seen (there is no fire yet): it lay down there (1 December 2026) | count |
 | `years[].decisions.home_walks_stopped.*` | Walks home (or to a move's new home) stopped short with no way left the body knew (D53, amended 30 November 2026), by what stopped them: `water` or `rock` seen ahead, `none_seen`; `by_remembered_way`, those of them that had set off by a remembered way. The body tries again at the next change | count |
 | `years[].decisions.groups.moved_on` | Groups that found their place bare and went on to the caller's next | count |
 | `years[].decisions.groups.stretch_ticks.mean` | The stretch of a group: from its caller's arrival at the place to its last member's; the mean over the groups where both arrived; `null` without one | ticks |
@@ -511,6 +512,7 @@ clock, the only field no seed decides.
 | `nights_out[].away` | Those away from home | dawns |
 | `nights_out[].asleep` | Of them, asleep | dawns |
 | `nights_out[].in_company` | Of them, with two or more other grown bodies away from their own homes lying within the fire's reach: a group's night out | dawns |
+| `nights_out_by_day` | The grown bodies' dawns and those of them away from home, dawn by dawn, as `[dawns, away]` (1 December 2026: to read the nights out against the moon's phase) | list of pairs |
 | `pooling.on` | Food pooled at the hearth (D58, 25 November 2026), its own block: whether food was pooled (the content's `pooling` section on and the fire lit; `--no-pooling` turns it off) | `true` or `false` |
 | `pooling.care` | Whether the care for the young's coming days was on (`--no-care` turns it off) | `true` or `false` |
 | `pooling.fed_until_years` | The age the hearth feeds a child until | years |
@@ -886,6 +888,69 @@ clock, the only field no seed decides.
 | `water.thirst_problem.keepers.rows[].days_before` | Its dawns until then | days |
 | `water.thirst_problem.keepers.rows[].trips_after` | Its trips to drink since | count |
 | `water.thirst_problem.keepers.rows[].days_after` | Its dawns since | days |
+| `fatigue.morning.bodies` | Fatigue (D61), its own block, last: the grown bodies (16 years and more, alive) counted each morning (an eighth of the day after dawn), summed over the days | body-days |
+| `fatigue.morning.sleep_x10` | Their mean need for sleep in the morning (`fatigue`, 0 to 100), in tenths of a point; `null` with none | tenths, or null |
+| `fatigue.morning.tired_x10` | Their mean short fatigue (`tiredness`, 0 to 100: the breath and muscles of the moment) | tenths, or null |
+| `fatigue.morning.deep_x10` | Their mean deep fatigue (`weariness`, 0 to 100: the day's wear) | tenths, or null |
+| `fatigue.morning.productivity_x10` | Their mean productivity from the two fatigues alone, in per cent (100 rested) | tenths, or null |
+| `fatigue.morning.worn_permille` | The share of them under 80 % of their productivity | thousandths, or null |
+| `fatigue.noon.*` | As `fatigue.morning.*`, at noon | as above |
+| `fatigue.dusk.*` | As `fatigue.morning.*`, at each nightfall | as above |
+| `fatigue.collapses` | Bodies laid down asleep by a full need for sleep, wherever they stood: counted once each, until their need falls below full | count |
+| `fatigue.sleeps.by_day` | Sleeps of the grown ended in the run that began by day, before nightfall (D34, amended 1 December 2026: the law of sleep, the same by day and by night) | count |
+| `fatigue.sleeps.by_day_minutes_mean` | Their mean length, in game minutes; `null` with none | minutes, or null |
+| `fatigue.sleeps.by_day_from_dawn_hour` | Their count by the hour after dawn they began (24 values, 0 the first hour of light) | counts |
+| `fatigue.sleeps.by_night` | Sleeps of the grown ended in the run that began at night | count |
+| `fatigue.sleeps.by_night_minutes_mean` | Their mean length, in game minutes; `null` with none | minutes, or null |
+| `fatigue.sleeps.by_night_from_dawn_hour` | Their count by the hour after dawn they began (24 values) | counts |
+| `fatigue.rests.near_home` | Pauses chosen by the frame (D61: a body sits when rest and effort cost it less so), the body within the fire's reach of its home (`trials.imitate_tiles`) | count |
+| `fatigue.rests.near_home_minutes_mean` | Their mean length meant, in game minutes; `null` with none | minutes, or null |
+| `fatigue.rests.away` | As `fatigue.rests.near_home`, the body farther from its home | count |
+| `fatigue.rests.away_minutes_mean` | As `fatigue.rests.near_home_minutes_mean` | minutes, or null |
+| `fatigue.rests.from_gathering` | Of the pauses, those sat from gathering (the others from a walk) | count |
+| `fatigue.rests.stood_under_10` | Pauses got up from (`News::Stood`) after under 10 game minutes sat | count |
+| `fatigue.rests.stood_10_to_60` | After 10 to 60 minutes | count |
+| `fatigue.rests.stood_over_60` | After more than 60 minutes | count |
+| `fatigue.rests.stood_minutes` | The minutes sat in them, summed | minutes |
+| `fatigue.walked_ticks` | The grown bodies' ticks walking awake, summed at each day's last tick | ticks |
+| `fatigue.walked_slowed_permille` | Of them, the share walked slower for tiredness | thousandths, or null |
+| `fatigue.effort.grown_days` | The grown bodies' days counted at each day's last tick | body-days |
+| `fatigue.effort.walking_ticks` | Their ticks walking | ticks |
+| `fatigue.effort.walk_pace_x10` | Their mean pace walking, in per cent of a grown rested body's, all causes (tiredness, weakness, illness, age, an infant carried) | tenths, or null |
+| `fatigue.effort.gathering_ticks` | Their ticks gathering | ticks |
+| `fatigue.effort.gather_pace_x10` | Their mean rate gathering, as `walk_pace_x10` | tenths, or null |
+| `fatigue.effort.gathered_g` | The grams they gathered | grams |
+| `fatigue.effort.hands_ticks` | Their ticks working with the hands | ticks |
+| `fatigue.effort.idle_ticks` | Their ticks awake without toil | ticks |
+| `fatigue.effort.toil_ticks` | Their ticks of toil awake | ticks |
+| `fatigue.effort.burnt_kj` | The energy they burnt over the whole days (D61, amended 1 December 2026: rest at its share, effort by its intensity) | kJ |
+| `fatigue.effort.walked_kj` | Of it, what the walk burnt | kJ |
+| `fatigue.effort.thirst_toil_upt` | Their thirst's rise over the ticks of toil, in millionths of a point | millionths |
+| `fatigue.effort.thirst_idle_upt` | Over the ticks awake without toil | millionths |
+| `fatigue.turns.home.count` | The trip choices (D53, D61) to go home | count |
+| `fatigue.turns.home.balance_mean` | The mean of what staying out was worth against going home, at those choices, per mille of a day of need: 0 with the frame off or at zero | per mille, or null |
+| `fatigue.turns.home.felt_mean` | The mean fatigue felt at those choices (0 to 100) | points, or null |
+| `fatigue.turns.stay.count` | As `fatigue.turns.home.count`, to stay out where it sees food | count |
+| `fatigue.turns.stay.balance_mean` | As `fatigue.turns.home.balance_mean` | per mille, or null |
+| `fatigue.turns.stay.felt_mean` | As `fatigue.turns.home.felt_mean` | points, or null |
+| `fatigue.turns.on.count` | As `fatigue.turns.home.count`, to go on with its trip | count |
+| `fatigue.turns.on.balance_mean` | As `fatigue.turns.home.balance_mean` | per mille, or null |
+| `fatigue.turns.on.felt_mean` | As `fatigue.turns.home.felt_mean` | points, or null |
+| `fatigue.periods[]` | One record a period of 16 journées, from the first (the drift of the lived ways) | list |
+| `fatigue.periods[].from_day` | Its first journée | day |
+| `fatigue.periods[].grown_days` | The grown bodies' days in it | body-days |
+| `fatigue.periods[].looked` | The grown bodies whose ways were read at the period's first noon | bodies |
+| `fatigue.periods[].worth_half_minutes.*` | Of them, how many hold each value of the way `worth_half_minutes` (D50), by value | bodies |
+| `fatigue.periods[].sleep_out` | Of them, those holding the sleep-out way | bodies |
+| `fatigue.periods[].gathers` | Gatherings begun by grown bodies in the period | count |
+| `fatigue.periods[].gather_tiles_mean` | Their mean distance from the gatherer's home (the larger of the two axes) | tiles, or null |
+| `fatigue.periods[].nearest_tiles_mean` | Each gatherer's nearest gathering to its home in the period, averaged over the gatherers | tiles, or null |
+| `fatigue.periods[].set_offs` | `News::SetOff` told: a place to gather chosen fresh and new (the measuring tool counts a trip once, the first set-off after the body's last gathering stopped, from the journal) | count |
+| `fatigue.periods[].set_off_tiles_mean` | Their mean distance | tiles, or null |
+| `fatigue.periods[].little` | Of them, those where an hour of the best plant seen there gave under 1,000 kJ (a tenth of a grown day's need): set off for little | count |
+| `fatigue.periods[].tried.*.kept` | The trials judged in the period, by way: those kept | count |
+| `fatigue.periods[].tried.*.back` | Those given back | count |
+| `fatigue.periods[].copied.*` | The copies in the period, by way | count |
 
 ## Beside the data: the lab's series file
 

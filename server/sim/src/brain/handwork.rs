@@ -3257,6 +3257,8 @@ pub(super) fn judge_trial(
     if trial.way == Way::Hands {
         kept = keep_what_served(rules, mind, trial.problem.map(|a| a.kind));
         judged.kept = kept;
+        // Its own verdict, the chain that served: nothing weighed (D61).
+        (judged.lost, judged.turned) = (0, false);
         judged.after.hands = mind.ways.hands;
         mind.handwork.drop_aim();
     }
@@ -3308,6 +3310,8 @@ pub(super) fn cut_short(
         during: mind.lately(rules.needs.trials.trial_days),
         grades: None,
         problem: trial.problem.map(|a| a.kind),
+        lost: 0,
+        turned: false,
     });
     mind.learn_will(rules, true);
     mind.changed_day = Some(day);
@@ -3318,6 +3322,8 @@ pub(super) fn cut_short(
         heard_days: trial.heard.days,
         heard_nights: trial.heard.nights,
         grades: None,
+        lost: 0,
+        turned: false,
         at: now,
     })
 }

@@ -23,7 +23,7 @@
 // thirst_heat_percent:     the same, by season: a summer's day dries
 //                          faster, a winter's slower (lot 2, D45).
 // thirst_effort_percent:   150 — walking or working, thirst comes half as
-//                          fast again.
+//                          fast again; unread while thirst_by_burn holds.
 // walk_j_per_m:            130 — walking costs energy on top of the day's
 //                          need (the project lead, 24 November 2026: "que
 //                          la marche coûte de l'énergie"): the net cost of
@@ -31,8 +31,50 @@
 //                          kg per metre above rest (Margaria 1938; Bastien
 //                          et al. 2005, Eur J Appl Physiol), 130 J a metre
 //                          for 65 kg: 130 kJ a kilometre, about 31 kcal.
-//                          A smaller body pays by its size. Carried loads
-//                          do not add to it yet.
+//                          A smaller body pays by its size.
+// walk_load_percent:       35 — a full load (the carry capacity, 20 kg) adds
+//                          a third to the walk's cost: the cost of walking
+//                          follows the whole mass moved, body and load
+//                          (Pandolf et al. 1977, J Appl Physiol), 20 kg on
+//                          65 kg some 31 %, a little more for the load
+//                          carried in the arms (D61, amended 1 December
+//                          2026: one effort drives the energy, the thirst
+//                          and the tiredness).
+// rest_burn_percent:       76 — what a body burns at rest, awake or asleep,
+//                          in per cent of its day's need: the resting
+//                          metabolism and what eating costs (a grown man's
+//                          basal rate is some 6,500 kJ a day, two thirds of
+//                          the 10,000 kJ need; FAO/WHO/UNU 2004). Each
+//                          effort adds to it by its intensity. Set so that
+//                          the grown bodies' mean burn a journée stays what
+//                          it was when the whole need was burnt whatever
+//                          they did (calibrated on 1 December 2026 on two
+//                          runs of 96 journées with main's behaviour, seeds
+//                          63 and 64: a grown body burnt 10,045 kJ a
+//                          journée, 600 of them walking, gathered 4.2 hours
+//                          and walked 7.7; at 70 % it burnt 9,526, so 76 %):
+//                          rest saves, effort costs, the mean food balance
+//                          is the same. Above the basal two thirds: this
+//                          world's walk is an amble (a body covers some 0.8
+//                          km a game hour), so little of the day's need
+//                          goes to the walk.
+// gather_kj_per_hour:      620 — an hour of gathering adds to rest: picking
+//                          and bending some 3.3 METs (Ainsworth et al.,
+//                          Compendium of Physical Activities, 2011), 2.3
+//                          times the resting 272 kJ an hour of 65 kg.
+// hands_kj_per_hour:       400 — an hour of work with the hands adds: cutting,
+//                          knapping, folding some 2.5 METs.
+// gut_kj_per_hour:         500 — a meal leaves the stomach at some 2 kcal a
+//                          minute, whatever its size (Brener, Hendrix &
+//                          McHugh 1983; Hunt & Stubbs 1975): a body is fed
+//                          while food is still passing, and its store of
+//                          sugar refills fast only then (tiredness below).
+//                          A real rate. 0: no gut kept, always fed.
+// thirst_by_burn:          true — thirst follows what the body burns: a day's
+//                          thirst at the rate of its whole need, less at
+//                          rest, more at effort, the sweat and the breath of
+//                          the same effort (the body's water lost follows its
+//                          heat made). thirst_effort_percent is unread.
 // cold_per_day_at_night:   300 — eight hours of night without warmth.
 // cold_season_percent:     the night's cold by season, in percent of
 //                          cold_per_day_at_night (the lead, 24 November
@@ -92,6 +134,12 @@
     thirst_heat_percent: (spring: 100, summer: 140, autumn: 100, winter: 80),
     thirst_effort_percent: 150,
     walk_j_per_m: 130,
+    walk_load_percent: 35,
+    rest_burn_percent: 76,
+    gather_kj_per_hour: 620,
+    hands_kj_per_hour: 400,
+    gut_kj_per_hour: 500,
+    thirst_by_burn: true,
     cold_per_day_at_night: 300,
     cold_season_percent: (spring: 74, summer: 32, autumn: 63, winter: 100),
     cold_relief_per_day: 600,
@@ -1372,6 +1420,204 @@
         go_on_percent_by_will: [(0, 0), (100, 60)],
         sleep_out_percent: 90,
         choice_beyond_minutes: 30,
+    ),
+    // The tiredness from effort (D61; the project lead, 30 November and 1
+    // December 2026: "la fatigue monte avec l'effort et redescend avec le
+    // repos"; "plus il se repose et plus ils sont reposés et plus leur
+    // productivité augmente"). Beside the need for sleep
+    // (`fatigue_per_day_awake` above: time awake, whatever the effort),
+    // effort tires in two ways, each a gauge of its own (0 to 100), each a
+    // law of the body, not a rate by the hour:
+    // - the short fatigue is the breath and the muscles of the moment. The
+    //   walk tires it by the KILOMETRE (amended 1 December 2026, the pace
+    //   study: by the hour, a faster pace tired less a kilometre, which no
+    //   body does), by its load; gathering and the hands by the hour. At
+    //   rest it loses the same share of itself each minute (the fast phase
+    //   of recovery, minutes long).
+    // - the deep fatigue is the store of sugar of the muscles and the liver
+    //   (glycogen) spent: it falls by a share of the effort's own energy
+    //   (`walk_j_per_m`, `gather_kj_per_hour`, `hands_kj_per_hour` above)
+    //   and refills at rest, asleep or awake alike, fast while food is
+    //   still passing (`gut_kj_per_hour`) and slowly fasted. A tired body
+    //   recovers mostly after eating, as a real one does; a night fasting
+    //   barely does.
+    // The body's productivity (its pace walking, its rate gathering and
+    // working) falls smoothly with both, the product of the two curves. A
+    // tired body sits when rest and effort together cost it less so
+    // (`worth`). Absent: no tiredness. Every value is a D30 placeholder.
+    // short_walk_per_km: 0 — a kilometre unloaded at an easy pace costs no
+    //                        breath that a pause must give back: soldiers
+    //                        and porters halt for their loads;
+    // short_load_per_km: 18 — under a full load (the carry capacity), 18
+    //                        points a kilometre, in proportion below: the
+    //                        pause rule then halts some 3.2 km out, ten
+    //                        minutes, as an army marching under its loads
+    //                        halts ten minutes each 50 at 4 km an hour
+    //                        (FM 21-18, Foot Marches, US Army 1990: 3.3 km).
+    //                        Set from that, not from any run;
+    // short_gather_per_hour: 20; short_hands_per_hour: 15 — the work of the
+    //                        hands and the bent back, by the hour (a
+    //                        forced simplification: no real figure found);
+    // short_rest_minutes: 10 — at rest the short fatigue falls to a third of
+    //                        itself in ten minutes (the fast phase of
+    //                        recovery after effort, minutes long);
+    // store_kj: 8000 — the store of sugar: some 500 g of glycogen in the
+    //                        muscles and the liver (Bergström & Hultman
+    //                        1967), 16 kJ a gram;
+    // store_effort_percent: 15 — the share of an effort's energy drawn from
+    //                        that store, the rest from fat: at the light
+    //                        intensities of walking and gathering, 10 to 20 %
+    //                        of the energy is from carbohydrate stores
+    //                        above what fat gives (Romijn et al. 1993, 25 %
+    //                        VO2max). A day's walk of 20 km unloaded spends
+    //                        some 400 kJ of it: deep fatigue is felt after
+    //                        long, heavy days, not after a walk;
+    // refill_fed_kj_per_hour: 570 — fed, the store refills at some 5 mmol a
+    //                        kilo of muscle an hour (Ivy 1991; Burke et al.
+    //                        2017: 5 to 10 with carbohydrate eaten);
+    // refill_fasted_kj_per_hour: 115 — fasted, at 1 to 2 (the liver's own
+    //                        making): a fifth;
+    // short_percent: [(0, 100), (25, 98), (50, 93), (75, 83), (100, 60)] —
+    //                        the productivity by the short fatigue, falling
+    //                        faster the more tired: 60 % at 100, out of
+    //                        breath (a forced simplification: shape only);
+    // deep_percent: [(0, 100), (25, 98), (50, 93), (75, 85), (100, 70)] —
+    //                        by the deep fatigue: a body with its store spent
+    //                        still goes on on fat, at 70 % (the "wall" of
+    //                        the long walk; shape only). The two multiply.
+    tiredness: (
+        short_walk_per_km: 0,
+        short_load_per_km: 18,
+        short_gather_per_hour: 20,
+        short_hands_per_hour: 15,
+        short_rest_minutes: 10,
+        store_kj: 8000,
+        store_effort_percent: 15,
+        refill_fed_kj_per_hour: 570,
+        refill_fasted_kj_per_hour: 115,
+        short_percent: [(0, 100), (25, 98), (50, 93), (75, 83), (100, 60)],
+        deep_percent: [(0, 100), (25, 98), (50, 93), (75, 85), (100, 70)],
+    ),
+    // The need for sleep as one law of the body, the same by day and by
+    // night (D34, amended 1 December 2026; the project lead: "on ne veut
+    // pas dire 'Tiens, là tu fais une sieste'. Jamais."). The two-process
+    // model of sleep (Borbély 1982; Daan, Beersma & Borbély 1984): the
+    // sleep pressure (the `fatigue` gauge) rises awake towards full and
+    // falls asleep towards empty, each by its time constant; a body falls
+    // asleep when the pressure reaches an upper threshold and wakes when it
+    // falls to a lower one, both set by the body clock, which the light of
+    // the day sets. No hour, no nap, no night is written: if a body sleeps
+    // by day, it comes of this law. Present, `fatigue_per_day_awake` and
+    // `rest_per_day_asleep` are unread, and the mind's choice to sleep at
+    // night is only to lie down. Every value is a D30 placeholder.
+    // dawn_hour: 6 — the body clock reads 6 at dawn: living by the light of
+    //                        the sky alone, the clock follows dawn and dusk
+    //                        and people wake near sunrise (Wright et al.
+    //                        2013, a week camping; Yetish et al. 2015, three
+    //                        foraging peoples). A real anchor;
+    // dusk_hour: 18 — and 18 at nightfall (1 December 2026): the evening's
+    //                        light sets it too, so the body's night spans
+    //                        the dark however long it is (Pittendrigh &
+    //                        Daan 1976; Wehr 1991). Before, set at dawn
+    //                        alone, the clock read 22-23 h while the sky was
+    //                        still light, and bodies fell asleep before the
+    //                        dark, away from their fire;
+    // rise_tenth_hours: 182, fall_tenth_hours: 42 — the pressure closes 63 %
+    //                        of its way to full in 18.2 hours awake and to
+    //                        empty in 4.2 hours asleep (Daan, Beersma &
+    //                        Borbély 1984, fitted on human sleep). Real;
+    // onset_by_hour — the upper threshold by the body clock's hour. Its
+    //                        levels by day are Daan's (a mean of 67 points,
+    //                        12 either way); its shape is the measured
+    //                        sleep propensity of a day (Lavie 1986, the
+    //                        ultrashort sleep-wake cycle; Monk 2005, the
+    //                        afternoon dip, present without a meal): low
+    //                        through the night (the gate opens sharply
+    //                        near 23 h), rising at dawn, a dip near 14-15 h,
+    //                        highest at 19-21 h (the "forbidden zone" before
+    //                        sleep). The depth of the night (30) and of the
+    //                        afternoon dip (5 points) are a forced
+    //                        simplification: the shape is measured, the
+    //                        levels in the pressure's points are not;
+    // wake_gap: 50 — the lower threshold lies 50 points under the upper
+    //                        one (Daan: 67 and 17). Real, Daan's;
+    // toil_points: 30 — walking, gathering or working adds 30 points to the
+    //                        upper threshold: a body at its effort is hard
+    //                        to overcome, one sitting easy (activity and
+    //                        posture lengthen the time to fall asleep). A
+    //                        placeholder: no figure found in points;
+    // need_points: [(0, 0), (50, 0), (100, 20)] — hunger or thirst past
+    //                        half adds up to 20 points to both thresholds:
+    //                        a hungry body falls asleep later and wakes
+    //                        sooner (fasting shortens sleep in animals and
+    //                        men). A placeholder for its size. Cold and
+    //                        company are not counted (not modelled yet).
+    sleep: (
+        dawn_hour: 6,
+        dusk_hour: 18,
+        rise_tenth_hours: 182,
+        fall_tenth_hours: 42,
+        onset_by_hour: [
+            (0, 44), (2, 31), (4, 30), (5, 46), (6, 60), (7, 64), (9, 71), (12, 74),
+            (14, 69), (15, 69), (17, 75), (19, 79), (21, 77), (22, 69), (23, 57), (24, 44),
+        ],
+        wake_gap: 50,
+        toil_points: 30,
+        need_points: [(0, 0), (50, 0), (100, 20)],
+    ),
+    // What a choice is worth (D61; the project lead, 30 November 2026:
+    // "avant d'agir, chacun compare ce qu'il espère y gagner, ce que ça lui
+    // coûtera et ce qu'il risque, selon ce qu'il veut à ce moment-là et dans
+    // l'état où il est, fatigué ou effrayé. Après coup, il juge avec les
+    // mêmes poids"). At the trip's choice above, staying out tonight is
+    // weighed against going home: the walk home now in the state the body
+    // is in, or after a night's rest; the company and the family it would
+    // sleep with here (whom it sees) or at home (who slept at its fire the
+    // last night it slept there); the food in sight. The balance, in per
+    // mille of a day of need (the unit of `company` and `family`), moves the
+    // will's chance by the curve; each body keeps its inclination. The judge
+    // of a trial takes from its days the same costs and lacks, lived. Every
+    // weight at zero: every choice and every verdict as before. The risk has
+    // no weight yet: it comes with fear. Every value is a D30 placeholder.
+    // shift_percent_by_permille: [(-1000, -60), (0, 0), (1000, 60)] — the
+    //                        per cent points a balance moves the chance by:
+    //                        a day of need's worth of difference, 60 points;
+    //                        through (0, 0);
+    // walk_permille_per_hour: 0 — an hour's walk to a rested body (off: the
+    //                        day's other work is taken as the same whatever
+    //                        it chooses, and the walk itself is the same
+    //                        now or tomorrow);
+    // tired_permille_per_hour: 60 — an hour's walk more at full fatigue
+    //                        felt (the deep fatigue, or the need for sleep
+    //                        past drowsy_from, the greater), in proportion
+    //                        below: four hours home at 50 points of deep
+    //                        fatigue against rested tomorrow, some 120 per
+    //                        mille, seven points of chance to stay out
+    //                        (fatigue's piece, on);
+    // drowsy_from: 80 — the need for sleep is felt on a walk from this many
+    //                        points (to 100, a collapse, where it is felt
+    //                        whole): before it, time awake costs nothing;
+    // food_percent: 0 — the food in sight, an hour of the best plant seen
+    //                        (the objective's piece, later);
+    // family_percent: 100 — the `family` weights (a spouse, each young
+    //                        child apart), as a move weighs them (on);
+    // company_percent: 100 — the `company` weights (too few others, by
+    //                        sociability), as a move weighs them (on);
+    // need_percent: 100 — a minute sat to rest weighs a minute more at full
+    //                        hunger or thirst (the greater), in proportion
+    //                        below: the rest postpones the need. Weighed
+    //                        again as the need grows, a body gets up when a
+    //                        rest no longer wins, and does not sit again at
+    //                        once: the same weighing.
+    worth: (
+        shift_percent_by_permille: [(-1000, -60), (0, 0), (1000, 60)],
+        walk_permille_per_hour: 0,
+        tired_permille_per_hour: 60,
+        drowsy_from: 80,
+        food_percent: 0,
+        family_percent: 100,
+        company_percent: 100,
+        need_percent: 100,
     ),
     // The passages remembered and told (D53, amended 26 November 2026; the
     // project lead, 24 November 2026: "Une personne qui trouve le chemin

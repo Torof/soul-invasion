@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// The top-level keys, in the order they are written.
-const ORDER: [&str; 27] = [
+const ORDER: [&str; 28] = [
     "meta",
     "years",
     "seasons",
@@ -48,6 +48,7 @@ const ORDER: [&str; 27] = [
     "home_changes",
     "nights_apart",
     "nights_out",
+    "nights_out_by_day",
     "pooling",
     "reach",
     "goals",
@@ -513,6 +514,7 @@ impl Report {
         value["home_changes"] = self.home_changes_json();
         value["nights_apart"] = self.nights_apart_json();
         value["nights_out"] = self.nights_out_json();
+        value["nights_out_by_day"] = json!(self.nights_out_by_day);
         // --- the scarcity chain (24 November 2026) ---
         value["chain"] = self.chain.json(self.ticks_per_day());
         // --- end of the scarcity chain ---
@@ -548,6 +550,7 @@ impl Report {
         // --- water held in a hollow (29 November 2026) ---
         value["water"] = self.water.json(self.ticks_per_day());
         // --- end of water held in a hollow ---
+        value["fatigue"] = self.fatigue.json();
         // --- end of learning causes ---
         // --- the search for an absent kin (27 November 2026) ---
         value["search"] = self.search.json();
@@ -641,6 +644,9 @@ impl Report {
         out.push_str(",\n  \"water\": ");
         layout(&value["water"], 1, &mut out);
         // --- end of water held in a hollow ---
+        // --- gain, cost and risk: fatigue (30 November 2026): last ---
+        out.push_str(",\n  \"fatigue\": ");
+        layout(&value["fatigue"], 1, &mut out);
         out.push_str("\n}\n");
         out
     }
@@ -1328,6 +1334,7 @@ fn decisions_json(dec: &DecisionYear) -> Value {
             "causes": {"water": dec.barred_causes[0], "rock": dec.barred_causes[1]},
         },
         "ways_remembered": dec.ways_remembered,
+        "lost_in_dark": dec.lost_in_dark,
         "home_walks_stopped": {
             "water": dec.home_walks_stopped[0],
             "rock": dec.home_walks_stopped[1],

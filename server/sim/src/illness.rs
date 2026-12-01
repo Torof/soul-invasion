@@ -236,8 +236,11 @@ impl World {
         let chances = self.fall_chances(index, (rules, illness), age);
         let id = self.bodies[index].id;
         let day = u64::try_from(today).unwrap_or(0);
-        let roll =
-            scatter::roll(self.seed(), purpose::ILLNESS_FALL, &[u64::from(id.0), day]) % MILLION;
+        let roll = scatter::roll(
+            self.life_dice(),
+            purpose::ILLNESS_FALL,
+            &[u64::from(id.0), day],
+        ) % MILLION;
         let Some((ailment, caught)) = pick(chances, roll) else {
             return false;
         };
@@ -276,8 +279,11 @@ impl World {
         let ppm = death_ppm(illness, (c.is_thin(needs), c.is_weak(needs)), age, rules);
         let day = u64::try_from(today).unwrap_or(0);
         let died = ppm > 0
-            && scatter::roll(self.seed(), purpose::ILLNESS_DEATH, &[u64::from(id.0), day])
-                % MILLION
+            && scatter::roll(
+                self.life_dice(),
+                purpose::ILLNESS_DEATH,
+                &[u64::from(id.0), day],
+            ) % MILLION
                 < ppm;
         events.push(Event::IllnessEnded {
             body: id,

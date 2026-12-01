@@ -386,7 +386,7 @@ impl Brains {
                     .and_then(|c| world.item(*c))
                     .is_some_and(|item| {
                         matches!(item.place(), Place::Ground { pos }
-                            if within(pos, me.pos(), sight_at(world.map(), rules, me.pos())))
+                            if within(pos, me.pos(), sight_at(world, rules, me.pos())))
                     });
             if !(told || seen) {
                 self.unwidowed.push((id, dead, died));
@@ -452,7 +452,7 @@ impl Brains {
                     continue;
                 };
                 let here = body.pos();
-                let sight = sight_at(world.map(), rules, here);
+                let sight = sight_at(world, rules, here);
                 if body.condition().asleep
                     || body.carried_by().is_some()
                     || world.age_milli(body) < grown
@@ -530,7 +530,7 @@ impl Brains {
                 return true;
             }
             let here = body.pos();
-            let sight = sight_at(world.map(), rules, here);
+            let sight = sight_at(world, rules, here);
             let who = search.who;
             search.seen = if let Some(b) = world.body(who).filter(|b| alive(b)) {
                 within(b.pos(), here, sight)
@@ -706,7 +706,7 @@ impl Brains {
                 continue;
             };
             let here = body.pos();
-            let sight = sight_at(world.map(), rules, here);
+            let sight = sight_at(world, rules, here);
             for (&k, seen) in &mut mind.kin {
                 let nights = day.saturating_sub(seen.day);
                 if present.contains(&k) || nights < search.after_nights {
@@ -1040,7 +1040,7 @@ pub(super) fn see_kin(world: &World, rules: &Content, here: Pos, mind: &mut Mind
         return;
     }
     let day = today_u32(world);
-    let sight = sight_at(world.map(), rules, here);
+    let sight = sight_at(world, rules, here);
     for (k, seen) in &mut mind.kin {
         let Some(at) = world
             .body(*k)
@@ -1143,7 +1143,7 @@ pub(super) fn turn(
                 mind.kin.remove(&who);
                 found(rules, mind, who, here, today_u32(world), Found::Dead);
                 tell(news, SearchStep::FoundDead);
-                let sight = sight_at(world.map(), rules, here);
+                let sight = sight_at(world, rules, here);
                 let Some(infant) = lone_infant(world, rules, here, sight) else {
                     return end(mind);
                 };

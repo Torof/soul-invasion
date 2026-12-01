@@ -137,6 +137,9 @@ pub(crate) mod purpose {
     /// conception at a season's start, a newborn's sex, a mother's death
     /// in childbirth, a body's death of illness or old age.
     pub(crate) const LIFE_HOUR: u64 = 0x11fe_4042;
+    /// The run's seed mixed into the map's for the life rule's draws
+    /// (`World::set_life_seed`), so runs on one land live apart.
+    pub(crate) const LIFE_SEED: u64 = 0x11fe_5eed;
     /// See `LIFE_HOUR`.
     pub(crate) const LIFE_CONCEIVE: u64 = 0x11fe_c04c;
     /// See `LIFE_HOUR`.
@@ -240,7 +243,8 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 83] = [
+    pub(crate) const ALL: [u64; 84] = [
+        LIFE_SEED,
         TREE_CELL,
         TREE_GAP,
         TREE_TILE,
