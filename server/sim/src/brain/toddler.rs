@@ -28,7 +28,9 @@
 //! rule, an orphan's fate, as hard as it is.
 
 use super::objective::Means;
-use super::{Decision, Doing, Glance, HOME_TILES, Mind, Turn, Why, sight_at, water_by, within};
+use super::{
+    Decision, Doing, Glance, HOME_TILES, Mind, PARCHED, Turn, Why, sight_at, water_by, within,
+};
 use crate::content::Content;
 use crate::map::Pos;
 use crate::{Body, BodyId, FOLLOW_TILES, Intention, World};
@@ -54,7 +56,8 @@ fn seen(world: &World, rules: &Content, her: &Body, here: Pos) -> bool {
 }
 
 /// Whether `body` keeps to a carer it sees now: then it bears its thirst
-/// by her rather than walk to water alone ([`turn`] drinks with her).
+/// by her rather than walk to water alone ([`turn`] drinks with her;
+/// parched, it walks to water in its sight).
 pub(super) fn with_carer(world: &World, rules: &Content, body: &Body, mind: &Mind) -> bool {
     carer(world, rules, body, mind)
         .and_then(|c| world.body(c))
@@ -99,7 +102,7 @@ pub(super) fn turn(
         return Turn::Go;
     };
     if seen(world, rules, her, here) {
-        by_her(world, (id, body, here), mind, her, night)
+        by_her((world, rules), (id, body, here), mind, her, night)
     } else {
         lost(id, body, here, mind, her.id())
     }
@@ -135,11 +138,13 @@ fn lost(id: BodyId, body: &Body, here: Pos, mind: &mut Mind, carer: BodyId) -> T
 }
 
 /// Its carer in its sight: at the water with her it drinks, thirsty or
-/// not, as she does; it walks behind her when she walks (near, her way
+/// not, as she does; parched, it walks to water in its sight; she
+/// standing at the water, it goes to her side; it
+/// walks behind her when she walks (near, her way
 /// whole; farther, to her), walks to her when she stands farther, and
 /// by her stands, or lies down at night.
 fn by_her(
-    world: &World,
+    (world, rules): (&World, &Content),
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
     her: &Body,
@@ -160,6 +165,44 @@ fn by_her(
             },
             why: Why::Thirst,
         }));
+    }
+    // Parched, water in its sight: it walks there, a reflex, as anyone
+    // (the water her own way passes by, or a spring she does not need).
+    if c.thirst.points() >= PARCHED {
+        let sight = sight_at(world.map(), rules, here);
+        let seen_water = mind
+            .water
+            .values()
+            .filter(|p| within(p.stand, here, sight) && within(p.water, here, sight))
+            .min_by_key(|p| (super::far(p.stand, here), p.stand.y, p.stand.x))
+            .copied();
+        if let Some(place) = seen_water {
+            mind.doing = Doing::ToDrink(place);
+            mind.slot.say(Means::ToSeenWater);
+            return Turn::Decide(Some(Decision {
+                intention: Intention::MoveTo {
+                    body: id,
+                    target: place.stand,
+                },
+                why: Why::Thirst,
+            }));
+        }
+    }
+    // She stands at the water: it goes to her side, and drinks there
+    // with her.
+    if c.thirst.points() > 0
+        && !her.is_walking()
+        && water_by(world.map(), there).is_some()
+        && !within(there, here, 1)
+    {
+        mind.doing = Doing::ToCarer(carer);
+        return step(
+            mind,
+            Intention::MoveTo {
+                body: id,
+                target: there,
+            },
+        );
     }
     if her.is_walking() && !her.condition().asleep {
         mind.glance = Some(Glance::Carer(carer));
@@ -212,8 +255,9 @@ fn by_her(
 /// A small child by its carer, between two thoughts
 /// ([`Glance::Carer`]): whether it should think again: she is gone or out
 /// of its sight; she walks and it stands; it stands and she is farther
-/// than [`FOLLOW_TILES`]; she stopped while it walks on near her; or the
-/// night came and she lies asleep by it, awake.
+/// than [`FOLLOW_TILES`]; she stopped while it walks on near her; she
+/// stands at the water and it does not; or the night came and she lies
+/// asleep by it, awake.
 pub(super) fn carer_calls(world: &World, rules: &Content, me: &Body, carer: BodyId) -> bool {
     let here = me.pos();
     world.body(carer).is_none_or(|her| {
@@ -225,6 +269,11 @@ pub(super) fn carer_calls(world: &World, rules: &Content, me: &Body, carer: Body
             || (her.is_walking() && !asleep && !walking)
             || (!walking && !near)
             || (walking && near && !her.is_walking())
+            || (!walking
+                && !her.is_walking()
+                && me.condition().thirst.points() > 0
+                && water_by(world.map(), her.pos()).is_some()
+                && water_by(world.map(), here).is_none())
             || (!walking && asleep && !me.condition().asleep && world.is_night(rules) && near)
     })
 }

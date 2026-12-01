@@ -35,7 +35,7 @@ fn mother_and_toddler(rules: &Content, at: Pos) -> (World, Brains, BodyId, BodyI
         map,
     );
     let mother = world.spawn_body(at);
-    let child = world.spawn_body(Pos::new(at.x + 1, at.y));
+    let child = world.spawn_body(Pos::new(at.x - 1, at.y));
     let per_year = u64::from(world.calendar().days_per_age_year());
     world.set_birth(mother, 30 * per_year, Sex::Female);
     world.set_birth(child, 2 * per_year, Sex::Male);
@@ -350,4 +350,36 @@ fn a_mother_walks_at_the_pace_of_her_small_child_until_it_is_four() {
     world.grow_due = true;
     world.step(&rules, &mut Vec::new());
     assert_eq!(pace(&world, mother), 100);
+}
+
+#[test]
+fn by_its_mother_at_the_water_it_goes_to_her_side_parched_it_walks_to_water_it_sees() {
+    // 1 December 2026, the first runs of the rule: a child stood by its
+    // mother, eleven tiles off, while she drank at the water by the camp,
+    // and died of thirst there.
+    let rules = rules(4);
+    let (mut world, _, mother, child) = mother_and_toddler(&rules, Pos::new(219, 120));
+    let mut events = Vec::new();
+    world.teleport(child, Pos::new(210, 120), &rules, &mut events);
+    world.bodies[0].condition.thirst = Gauge::at(0);
+    world.bodies[1].condition.thirst = Gauge::at(30);
+    // Only the child is piloted: she stands at the water.
+    let mut brains = Brains::new(7);
+    brains.adopt_at(&world, &rules, child, CAMP);
+    brains.minds.get_mut(&child).unwrap().water.clear();
+    let ran = run(&mut world, &rules, &mut brains, 400);
+    assert!(ran.drank(child) > 0, "{:?}", ran.means(child));
+    let at = world.body(child).unwrap().pos();
+    assert!((at.x - 219).abs() <= 1, "by her side: {at:?}");
+    // She stands far from any water; the child, parched, sees the river
+    // it saw before and walks there, a reflex.
+    let (mut world, _, mother2, child2) = mother_and_toddler(&rules, Pos::new(150, 120));
+    assert_eq!((mother2, child2), (mother, child));
+    world.teleport(child2, Pos::new(190, 120), &rules, &mut events);
+    world.bodies[0].condition.thirst = Gauge::at(0);
+    world.bodies[1].condition.thirst = Gauge::at(super::PARCHED);
+    let mut brains = Brains::new(7);
+    brains.adopt_at(&world, &rules, child2, CAMP);
+    let ran = run(&mut world, &rules, &mut brains, 2000);
+    assert!(ran.drank(child2) > 0, "{:?}", ran.means(child2));
 }
