@@ -265,7 +265,7 @@ pub(crate) fn after_motion(w: &mut Rigid) {
     super::probe::clock(14, &mut ck);
     let sphere = w.sphere;
     // Columns that left their plate's face.
-    let now_ago = ((w.s.steps - w.t) as i64 * w.s.step_my) as u16;
+    let now_ago = w.record_ago();
     let w_ = &*w;
     let moved: Vec<(usize, u8, V3)> = super::par::runs(w_.carried.cols.len(), |r| {
         let mut out = Vec::new();
@@ -313,7 +313,16 @@ pub(crate) fn after_motion(w: &mut Rigid) {
     for (i, q, x) in moved {
         let col = w.carried.cols[i];
         w.carried.kill_col(i);
-        if col.rock.class == OCEAN || q == NONE {
+        if q == NONE {
+            continue;
+        }
+        // Crust of the riding plate that its trench came over: the back-arc
+        // shortened, and its crust thickens behind the trench.
+        let p = w.carried.frames[col.frame as usize].plate;
+        if shortens(w, p, q, x, &col) {
+            continue;
+        }
+        if col.rock.class == OCEAN {
             continue;
         }
         // Crust that cannot sink: on the trench it reached, it counts
@@ -383,6 +392,62 @@ pub(crate) fn after_motion(w: &mut Rigid) {
         w.relabel();
     }
     super::probe::clock(17, &mut ck);
+}
+
+/// The shares a shortened column's crust is laid in, across its band.
+const SHARES: i64 = 3;
+
+/// Behind a trench that comes forward over its riding plate `p` (the
+/// back-arc shortening, [`motion::slabs`]), the riding plate's crust that
+/// the trench came over is not swallowed: the plate shortens, its crust
+/// is pushed together and thickens behind the arc (the Andes: some
+/// 300 km of shortening over the last 50 My, a crust thickened to 70 km,
+/// Isacks 1988; Allmendinger et al. 1997). The column's crust, all of it,
+/// is laid on `p` over the band where shortening gathers, the arc's hot,
+/// weak lithosphere and the belt behind it: from [`motion::ARC_KM`] less
+/// [`motion::ARC_BAND_KM`] to as much beyond (decided by us), in equal
+/// shares. Whether `x` lies across a trench that `p` rides over `q`, and
+/// the crust laid if so.
+fn shortens(w: &mut Rigid, p: u8, q: u8, x: V3, col: &Col) -> bool {
+    if p == NONE {
+        return false;
+    }
+    let mut best: Option<(i64, usize, usize)> = None;
+    for (k, l) in w.net.lines.iter().enumerate() {
+        if !matches!(l.kind, LineKind::Trench | LineKind::Collision)
+            || l.riding() != p
+            || l.sinking() != q
+        {
+            continue;
+        }
+        for (i, v) in l.v.iter().enumerate() {
+            let d = arc_km(v.p, x);
+            if d < 300 && best.is_none_or(|(b, _, _)| d < b) {
+                best = Some((d, k, i));
+            }
+        }
+    }
+    let Some((_, k, i)) = best else {
+        return false;
+    };
+    let l = &w.net.lines[k];
+    let n = l.normal_at(i);
+    // Toward the riding plate.
+    let back = if l.sinks_left { scale(n, -ONE) } else { n };
+    let at = l.v[i].p;
+    let km3 = i64::from(col.rock.thick) * i64::from(col.area) / 10 + col.spare_km3;
+    let (near, far) = (
+        motion::ARC_KM - motion::ARC_BAND_KM,
+        motion::ARC_KM + motion::ARC_BAND_KM,
+    );
+    for j in 0..SHARES {
+        let d = near + (far - near) * (2 * j + 1) / (2 * SHARES);
+        let share = km3 * (j + 1) / SHARES - km3 * j / SHARES;
+        motion::lay(w, p, step(at, back, d), share);
+    }
+    w.log.shortened_cols += 1;
+    super::probe::with(|t| t.shortened_km3 += km3);
+    true
 }
 
 /// The trench between the column's plate and `q` nearest `x` takes the

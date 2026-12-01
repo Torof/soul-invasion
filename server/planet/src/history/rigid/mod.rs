@@ -227,8 +227,10 @@ pub(crate) struct Rigid<'a> {
     /// a million years.
     pub(crate) tick: u32,
     pub(crate) tick_my: i64,
-    /// How long the whole history lasts, My.
+    /// How long before today the history starts, My (the planet's clock).
     pub(crate) history_my: i64,
+    /// How long after the start the recorded window ends, My.
+    pub(crate) end_my: i64,
     /// The mantle's heat above today's, mK, and its last budget, kW
     /// (radioactive, from the core, out through the ocean's floor, out
     /// through the continents).
@@ -273,6 +275,9 @@ pub struct Log {
     pub accreted_cols: u32,
     /// Columns of crust piled on the crust across.
     pub piled_cols: u32,
+    /// Columns of a riding plate its trench came over: its back-arc
+    /// shortened, their crust thickened behind the arc.
+    pub shortened_cols: u32,
     /// Neighbour pairs the lines labelled inconsistently, summed.
     pub odd_cells: u32,
     /// Cells whose plate carried nothing at their centre, summed.
@@ -288,12 +293,25 @@ pub fn run(seed: u64, s: &Settings, sphere: &Sphere, mosaic: &Mosaic) -> History
     let mut w = start::begin(seed, s, sphere, mosaic);
     w.look();
     let window = s.steps as i64 * s.step_my;
-    let total = std::env::var("RIGID_HISTORY_MY")
+    // The planet's clock does not depend on how much of it is recorded: its
+    // history starts `history_my` before today (the radioactive heat
+    // follows that date), and a planet at a given age is the same whether
+    // the run stops there or later. Measured (2 December 2026): the start
+    // was put at the window's length before today, so a 60 My run and a
+    // 200 My run made different planets from their first tick. A probe
+    // (`RIGID_HISTORY_MY`) sets the start's date and records from the
+    // start on.
+    let probe_start = std::env::var("RIGID_HISTORY_MY")
         .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(HISTORY_MY)
-        .max(window);
+        .and_then(|v| v.parse::<i64>().ok());
+    let total = probe_start.unwrap_or(HISTORY_MY);
     w.history_my = total;
+    let before_window = if probe_start.is_some() {
+        0
+    } else {
+        (total - window).max(0)
+    };
+    w.end_my = before_window + window;
     // A probe's override of the start's mantle (measuring speeds at a
     // given heat).
     if let Some(k) = std::env::var("RIGID_EXCESS_K")
@@ -303,7 +321,7 @@ pub fn run(seed: u64, s: &Settings, sphere: &Sphere, mosaic: &Mosaic) -> History
         w.excess_mk = k * 1000;
     }
     // Before the recorded window: the plates go on, nothing is kept.
-    while i64::from(w.tick) < (total - window) * TICKS_MY {
+    while i64::from(w.tick) < before_window * TICKS_MY {
         w.five_my();
         if std::env::var_os("RIGID_DEBUG").is_some() && w.tick.is_multiple_of(5 * TICKS_MY as u32) {
             w.debug();
@@ -726,6 +744,13 @@ impl Rigid<'_> {
         cells.max(lines)
     }
 
+    /// How long before the recorded window's end this tick is, My (what
+    /// the record's dates count from); before the window, too (it read the
+    /// window's first step there).
+    pub(crate) fn record_ago(&self) -> u16 {
+        (self.end_my - i64::from(self.tick) / TICKS_MY).clamp(0, i64::from(u16::MAX)) as u16
+    }
+
     /// The mantle's heat above today's, K.
     pub(crate) fn excess_k(&self) -> i64 {
         self.excess_mk / 1000
@@ -995,28 +1020,34 @@ impl Rigid<'_> {
                 );
             }
         }
-        // Where the trenches open a basin behind them: the hinge rolls
-        // back from the plate that rides.
-        let (mut open_km, mut all_km, mut open_sum) = (0_i64, 0_i64, 0_i64);
-        let backs = motion::rollbacks(self);
-        for (l, b) in self.net.lines.iter().zip(&backs) {
-            if l.kind != LineKind::Trench {
-                continue;
-            }
-            for i in 1..l.v.len() {
-                let back = i64::midpoint(b[i - 1], b[i]);
-                let km = arc_km(l.v[i - 1].p, l.v[i].p);
-                all_km += km;
-                if back > 0 {
-                    open_km += km;
-                    open_sum += back * km;
-                }
-            }
+        // How the trenches move: in the mantle's frame, and from their
+        // riding plate (the back-arc opening, neutral within 5 mm a year,
+        // or shortening), each slab weighed by its length.
+        let (_, runs, _) = motion::slabs(self);
+        let (mut slab_km, mut mantle, mut abs_mantle, mut back) = (0_i64, 0_i64, 0_i64, 0_i64);
+        let mut share = [0_i64; 3];
+        for r in &runs {
+            slab_km += r.km;
+            mantle += r.mantle * r.km;
+            abs_mantle += r.mantle.abs() * r.km;
+            back += r.back_arc * r.km;
+            let class = if r.back_arc > 5_000 {
+                0
+            } else if r.back_arc < -5_000 {
+                2
+            } else {
+                1
+            };
+            share[class] += r.km;
         }
+        let slab_km = slab_km.max(1);
         eprintln!(
-            "  backarc: {} ‰ of trenches open, at {} mm/yr on average",
-            open_km * 1000 / all_km.max(1),
-            open_sum / open_km.max(1) / 1000
+            "  backarc: slabs {} km {slab_km}; trench in the mantle {} mm/yr (|{}|), from the rider {} mm/yr; extending/neutral/shortening ‰ {:?}",
+            runs.len(),
+            mantle / slab_km / 1000,
+            abs_mantle / slab_km / 1000,
+            back / slab_km / 1000,
+            share.map(|x| x * 1000 / slab_km)
         );
         // Lines that cross each other (a broken network).
         let mut crossings = 0;

@@ -329,6 +329,8 @@ pub(crate) fn mend(w: &mut Rigid) {
         .as_ref()
         .map(|(of, _)| held(w, net, of, &region, &faces, &mixed));
     let mut plate_of = vec![NONE; faces.len()];
+    // A side of a piece whose plate is not its face's (see below).
+    let mut over = vec![NONE; 2 * n];
     // The faces no plate's ground covers: gaps.
     let mut gap = vec![false; faces.len()];
     // How many cells each region holds.
@@ -347,8 +349,58 @@ pub(crate) fn mend(w: &mut Rigid) {
         let top = (0..MAXP)
             .max_by_key(|&p| (cover[p], std::cmp::Reverse(p)))
             .unwrap_or(0);
+        // A probe (`RIGID_HOLEBIRTH`): a face of 20 cells or more given to
+        // a plate whose ground covers less than nine tenths of it.
+        let tell = |to: u8, why: &str| {
+            if std::env::var_os("RIGID_HOLEBIRTH").is_some() && cells >= 20 {
+                let mine = if to == NONE { 0 } else { cover[to as usize] };
+                if mine * 10 < cells * 9 {
+                    let mut claims: Vec<u8> = cycle.iter().map(|&h| claim(h).0).collect();
+                    claims.sort_unstable();
+                    claims.dedup();
+                    eprintln!(
+                        "MEND face cells {cells} to {to} ({why}) covering {mine}; claims {claims:?} cover {:?}",
+                        (0..MAXP)
+                            .filter(|&p| cover[p] > 0)
+                            .map(|p| (p, cover[p]))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+        };
+        // A face whose ground two plates share, each a real part of it (a
+        // quarter or more): its edge does not part them (a piece whose
+        // two sides lie in the face, lines laid onto each other), and no
+        // plate overran the other's part. Each side of its pieces keeps
+        // the plate it claims if that plate's ground is there; the others
+        // go to the plate whose ground covers most. Only what a plate's
+        // ground came over changes hands. Measured (2 December 2026):
+        // such a face given whole to the plate covering most made holes
+        // of 1,600 to 2,400 cells in one tick, a living plate's whole
+        // face handed to its neighbour, which carried nothing there.
+        let second = (0..MAXP)
+            .filter(|&p| p != top)
+            .map(|p| cover[p])
+            .max()
+            .unwrap_or(0);
+        if ground && cells >= 4 && second * 4 >= cells {
+            plate_of[f] = top as u8;
+            for &h in &cycle {
+                let p = claim(h).0;
+                over[h] = if p != NONE && cover[p as usize] * 4 >= cells {
+                    p
+                } else {
+                    top as u8
+                };
+            }
+            super::probe::with(|t| t.split_faces += 1);
+            continue;
+        }
         if cycle.iter().all(|&h| claim(h).0 == first) && (!ground || first as usize == top) {
             plate_of[f] = first;
+            if ground {
+                tell(first, "claimed");
+            }
             continue;
         }
         gap[f] = !ground;
@@ -426,6 +478,7 @@ pub(crate) fn mend(w: &mut Rigid) {
                 .map(|p| (inner[p], p as u8))
         };
         plate_of[f] = best.map_or(first, |b| b.1);
+        tell(plate_of[f], if ground { "ground" } else { "gap" });
         if super::probe::on() && !cycle.iter().any(|&h| claim(h).0 == plate_of[f]) {
             let touches = cycle.iter().any(|&h| claim(h ^ 1).0 == plate_of[f]);
             super::probe::with(|t| {
@@ -441,7 +494,6 @@ pub(crate) fn mend(w: &mut Rigid) {
     // them moved apart. New floor fills each, dated at its opening: split
     // between the two plates that part, along a line halfway between
     // them, which is a ridge where they part across it.
-    let mut over = vec![NONE; 2 * n];
     let mut fills: Vec<Fill> = Vec::new();
     let mut new_lines: Vec<NewLine> = Vec::new();
     for f in (0..faces.len()).filter(|&f| gap[f] && region[f] == f) {
@@ -761,8 +813,14 @@ fn walk(w: &Rigid, net: &Net, face: &[usize]) -> (Vec<usize>, Vec<(usize, usize)
     (of, votes.into_iter().collect())
 }
 
-/// For each region, the cells in it, and how many of them each plate held
-/// before this step's motion (its ground moved with it).
+/// For each region, the cells in it, and how many of them each plate's
+/// ground covers after this step's motion: each cell a plate held before
+/// it (its label), carried by the plate's turn, lands in one region.
+/// Every plate counts, not only those whose lines' sides claim the
+/// region: measured (2 December 2026), a plate's whole face whose lines
+/// all claimed its neighbour (stale claims after a cut) was read as
+/// covered by no one and given to that neighbour, which carried nothing
+/// there (holes of 1,100 to 2,400 cells born in one tick).
 #[allow(clippy::type_complexity)]
 fn held(
     w: &Rigid,
@@ -772,53 +830,49 @@ fn held(
     faces: &[Vec<usize>],
     mixed: &[bool],
 ) -> (Vec<u32>, Vec<[u32; MAXP]>) {
-    let back: Vec<M3> = (0..MAXP)
-        .map(|p| {
-            let o = w.plates[p].omega;
-            stage([-o[0], -o[1], -o[2]], w.tick_my)
-        })
+    let turn: Vec<M3> = (0..MAXP)
+        .map(|p| stage(w.plates[p].omega, w.tick_my))
         .collect();
     let mut cells = vec![0_u32; faces.len()];
     let mut count = vec![[0_u32; MAXP]; faces.len()];
-    let mut seen = vec![[false; MAXP]; faces.len()];
-    for (f, c) in faces.iter().enumerate() {
-        let r = region[f];
-        if !mixed[r] {
-            continue;
-        }
-        for &h in c {
-            let l = &net.lines[h / 2];
-            for p in [l.left, l.right] {
-                if p != NONE {
-                    seen[r][p as usize] = true;
-                }
-            }
-        }
-    }
-    let tally = |r: usize, x: V3, cells: &mut [u32], count: &mut [[u32; MAXP]]| {
-        cells[r] += 1;
-        for p in (0..MAXP).filter(|&p| seen[r][p]) {
-            let y = apply(&back[p], x);
-            if w.plate[w.sphere.cell_of(y)] as usize == p {
-                count[r][p] += 1;
-            }
-        }
-    };
     for c in 0..CELLS {
         if of[c] == usize::MAX {
             continue;
         }
         let r = region[of[c]];
         if mixed[r] {
-            tally(r, w.sphere.centre[c], &mut cells, &mut count);
+            cells[r] += 1;
         }
     }
-    // A region too small to hold a cell: read at its corners' mean.
+    for c in 0..CELLS {
+        let p = w.plate[c];
+        if p == NONE || !w.plates[p as usize].alive {
+            continue;
+        }
+        let y = apply(&turn[p as usize], w.sphere.centre[c]);
+        let to = w.sphere.cell_of(y);
+        if of[to] == usize::MAX {
+            continue;
+        }
+        let r = region[of[to]];
+        if mixed[r] {
+            count[r][p as usize] += 1;
+        }
+    }
+    // A region too small to hold a cell: read at its corners' mean, by
+    // the plates around it, each carried back.
+    let back: Vec<M3> = (0..MAXP)
+        .map(|p| {
+            let o = w.plates[p].omega;
+            stage([-o[0], -o[1], -o[2]], w.tick_my)
+        })
+        .collect();
     let none: Vec<usize> = (0..faces.len())
         .filter(|&r| mixed[r] && cells[r] == 0)
         .collect();
     for r in none {
         let mut sum = [0_i64; 3];
+        let mut near = [false; MAXP];
         for f in (0..faces.len()).filter(|&f| region[f] == r) {
             for &h in &faces[f] {
                 let l = &net.lines[h / 2];
@@ -828,9 +882,21 @@ fn held(
                     l.v[l.v.len() - 1].p
                 };
                 sum = add(sum, p);
+                for q in [l.left, l.right] {
+                    if q != NONE {
+                        near[q as usize] = true;
+                    }
+                }
             }
         }
-        tally(r, normalize(sum), &mut cells, &mut count);
+        let x = normalize(sum);
+        cells[r] += 1;
+        for p in (0..MAXP).filter(|&p| near[p]) {
+            let y = apply(&back[p], x);
+            if w.plate[w.sphere.cell_of(y)] as usize == p {
+                count[r][p] += 1;
+            }
+        }
     }
     (cells, count)
 }

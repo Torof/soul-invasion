@@ -137,6 +137,10 @@ pub(crate) struct Tally {
     /// Arcs' crust asked and laid, km³.
     pub(crate) arc_asked: i64,
     pub(crate) arc_given: i64,
+    /// Crust of riding plates pushed together behind their arcs, km³.
+    pub(crate) shortened_km3: i64,
+    /// Faces whose ground two plates shared, each keeping its part.
+    pub(crate) split_faces: u32,
     /// Trenches born of fronts: their corners over 30° and their turning
     /// summed (degrees), as the front lay and as laid taut.
     pub(crate) born_corners: [u32; 2],
@@ -446,8 +450,15 @@ pub(crate) fn report(w: &Rigid) {
     let surplus =
         t.surplus_after_mend.iter().sum::<i64>() / (t.surplus_after_mend.len().max(1) as i64);
     eprintln!(
-        "CAUSE my {my} contested {} ground {} gap-shared {} gap-whole {} to-stranger {} surplus-after-mend(mean) {surplus} flips {} squared {}",
-        t.contested, t.by_ground, t.gap_shared, t.gap_whole, t.to_stranger, t.flips, t.squared
+        "CAUSE my {my} contested {} ground {} gap-shared {} gap-whole {} to-stranger {} split {} surplus-after-mend(mean) {surplus} flips {} squared {}",
+        t.contested,
+        t.by_ground,
+        t.gap_shared,
+        t.gap_whole,
+        t.to_stranger,
+        t.split_faces,
+        t.flips,
+        t.squared
     );
     eprintln!(
         "CAUSE my {my} sharp bends made: by the motion {} by the mend {} by the events {} now(kind)[near node, away][>60,>120] {:?} self-crossings {} trench points moved across further than a segment {} of {} nodes past reach {} fastest node ‰ of ground {}",
@@ -883,8 +894,8 @@ fn land(w: &Rigid, t: &Tally) {
         t.land_phase
     );
     eprintln!(
-        "LAND my {my} grid cells continental {cells}; columns by crust (<5,<10,<15,<20,<25,more km) {thick:?} continental {cont}; arcs asked {} km3 laid {} km3",
-        t.arc_asked, t.arc_given
+        "LAND my {my} grid cells continental {cells}; columns by crust (<5,<10,<15,<20,<25,more km) {thick:?} continental {cont}; arcs asked {} km3 laid {} km3; back-arcs shortened {} km3",
+        t.arc_asked, t.arc_given, t.shortened_km3
     );
     // How wide the continents are: each continental cell's distance, in
     // cells, to the nearest cell that is not (1: on the coast).

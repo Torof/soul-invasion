@@ -200,7 +200,7 @@ fn holds_today(w: &Rigid, c: usize) -> i64 {
     // weakness lowers that.
     let full = forces::slab_full(s);
     let mut r = Rock::plain(w.class[c], CONTINENT_THICK);
-    let now_my = ((w.s.steps - w.t) as i64 * w.s.step_my) as u16;
+    let now_my = w.record_ago();
     if let Shown::Col(i) = w.shown[c] {
         r = w.carried.cols[i].rock;
     }

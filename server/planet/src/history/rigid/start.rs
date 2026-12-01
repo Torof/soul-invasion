@@ -232,6 +232,7 @@ pub(crate) fn begin<'a>(
         tick: 0,
         tick_my: TICK_MY * TICKS_MY,
         history_my: HISTORY_MY,
+        end_my: 0,
         excess_mk: START_EXCESS_K * 1000,
         heat_flow: [0; 4],
         log: Log::default(),

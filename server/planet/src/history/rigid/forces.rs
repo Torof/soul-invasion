@@ -225,6 +225,21 @@ struct Couple {
     /// then `x × t`, t along the line): it resists both ways and never
     /// opens.
     shear: bool,
+    /// What it closes from, µm a year: a back-arc's couple holds its
+    /// riding plate (on the right) against the trench, whose own motion
+    /// in the mantle's frame this is (the left side is then the mantle,
+    /// [`NONE`]); nothing for the others.
+    base: i64,
+}
+
+/// A plate's turn, the mantle's (none) for [`NONE`].
+fn turn_of(om: &[V3], p: u8) -> V3 {
+    if p == NONE { [0; 3] } else { om[p as usize] }
+}
+
+/// How fast a couple's plates close at the turns `om`, from its base.
+fn closing(om: &[V3], c: &Couple) -> i64 {
+    dot(sub(turn_of(om, c.right), turn_of(om, c.left)), c.m) - c.base
 }
 
 /// The plates' turns at this step.
@@ -297,6 +312,8 @@ pub(crate) fn solve(w: &mut Rigid) {
         })
     };
     let suction = s.slab_suction * 1000 * CELL_KM2 / CELL_KM;
+    // Each trench's own motion in the mantle's frame, its slab's.
+    let mantle = motion::mantle_motions(w);
     let lines = {
         let w = &*w;
         par::runs_least(w.net.lines.len(), 8, |r| {
@@ -365,6 +382,7 @@ pub(crate) fn solve(w: &mut Rigid) {
                                 at: i,
                                 extra: 0,
                                 shear: true,
+                                base: 0,
                             });
                         }
                     }
@@ -410,6 +428,31 @@ pub(crate) fn solve(w: &mut Rigid) {
                             slabs.push((l.sinking(), m, k_slab + k_bend));
                             slabs.push((l.riding(), m, k_wedge));
                             add_force(l.riding(), scale(into_rider, -draw), 1);
+                            if l.kind == LineKind::Trench {
+                                // The riding plate against its trench: coming
+                                // on faster than the trench goes back, it
+                                // shortens behind its arc, which holds as a
+                                // front of its lithosphere there does (hot,
+                                // weak: the arc's heat counts); going slower,
+                                // its back-arc opens and holds nothing.
+                                let back = step(x, into_rider, motion::ARC_KM);
+                                let (class, age) = w.crust_at(l.riding(), back);
+                                let age = if class == OCEAN { age } else { FLAT_MY };
+                                let hold =
+                                    holds(s, age, w.heat[sphere.cell_of(back)]) * strength / 1000;
+                                couples.push(Couple {
+                                    left: NONE,
+                                    right: l.riding(),
+                                    m: cross(x, scale(into_rider, -ONE)),
+                                    km,
+                                    holds: hold,
+                                    line: k,
+                                    at: i,
+                                    extra: 0,
+                                    shear: false,
+                                    base: mantle[k],
+                                });
+                            }
                             if l.kind == LineKind::Collision {
                                 couples.push(Couple {
                                     left: l.left,
@@ -421,6 +464,7 @@ pub(crate) fn solve(w: &mut Rigid) {
                                     at: i,
                                     extra: 0,
                                     shear: false,
+                                    base: 0,
                                 });
                             }
                         }
@@ -438,6 +482,7 @@ pub(crate) fn solve(w: &mut Rigid) {
                                 at: i,
                                 extra,
                                 shear: false,
+                                base: 0,
                             });
                         }
                     }
@@ -507,21 +552,24 @@ pub(crate) fn solve(w: &mut Rigid) {
         let mut capped = vec![0_u32; MAXP];
         let mut ctq = vec![[0_i128; 3]; MAXP];
         for c in &couples {
-            let closing = dot(sub(omega[c.right as usize], omega[c.left as usize]), c.m);
+            let closing = closing(&omega, c);
             if closing <= 0 && !c.shear {
                 continue;
             }
             let k = stiff(c);
             let most = i128::from(c.holds) * i128::from(c.km);
-            if (k * i128::from(closing)).abs() > most {
-                capped[c.left as usize] += 1;
-                capped[c.right as usize] += 1;
+            for p in [c.left, c.right] {
+                if p != NONE && (k * i128::from(closing)).abs() > most {
+                    capped[p as usize] += 1;
+                }
             }
             let force = (k * i128::from(closing)).clamp(-most, most);
             for j in 0..3 {
                 let f = force * i128::from(c.m[j]) / i128::from(ONE);
                 ctq[c.right as usize][j] -= f;
-                ctq[c.left as usize][j] += f;
+                if c.left != NONE {
+                    ctq[c.left as usize][j] += f;
+                }
             }
         }
         let last = vec![if settled { 0 } else { 1000 * rounds as i64 }; MAXP];
@@ -538,9 +586,8 @@ pub(crate) fn solve(w: &mut Rigid) {
         t.unsettled += u32::from(!settled);
     });
     // The fronts' loads: how hard each is pushed, ‰ of what it holds.
-    for c in couples.iter().filter(|c| !c.shear) {
-        let rel = sub(omega[c.right as usize], omega[c.left as usize]);
-        let closing = i128::from(dot(rel, c.m)).max(0);
+    for c in couples.iter().filter(|c| !c.shear && c.left != NONE) {
+        let closing = i128::from(closing(&omega, c)).max(0);
         let force = (stiff(c) * closing / i128::from(c.km.max(1))) as i64;
         let load = (force + c.extra) * 1000 / c.holds.max(1);
         let v = &mut w.net.lines[c.line].v[c.at];
@@ -626,10 +673,10 @@ fn joint(
         return (omega, 0, true);
     }
     let one = i128::from(ONE);
-    let closing_of =
-        |om: &[V3], c: &Couple| dot(sub(om[c.right as usize], om[c.left as usize]), c.m);
+    // How fast a step `d` closes a couple (its base aside).
+    let rate_of = |d: &[V3], c: &Couple| dot(sub(turn_of(d, c.right), turn_of(d, c.left)), c.m);
     let state_at = |om: &[V3], c: &Couple| {
-        let closing = closing_of(om, c);
+        let closing = closing(om, c);
         let most = i128::from(c.holds) * i128::from(c.km);
         if closing <= 0 && !c.shear {
             State::Open
@@ -652,13 +699,13 @@ fn joint(
             }
         }
         for c in couples {
-            let closing = closing_of(om, c);
+            let closing = closing(om, c);
             if closing <= 0 && !c.shear {
                 continue;
             }
             let most = i128::from(c.holds) * i128::from(c.km);
             let f = (stiff(c) * i128::from(closing)).clamp(-most, most);
-            s += f * i128::from(closing_of(d, c));
+            s += f * i128::from(rate_of(d, c));
         }
         s
     };
@@ -678,7 +725,14 @@ fn joint(
             }
         }
         for (c, st) in couples.iter().zip(&state) {
-            let (r, l) = (at[c.right as usize], at[c.left as usize]);
+            let index = |p: u8| {
+                if p == NONE {
+                    usize::MAX
+                } else {
+                    at[p as usize]
+                }
+            };
+            let (r, l) = (index(c.right), index(c.left));
             let mm: [i128; 3] = c.m.map(i128::from);
             match st {
                 State::Open => {}
@@ -701,6 +755,15 @@ fn joint(
                                     a[3 * l + i][3 * r + j] -= kk;
                                 }
                             }
+                        }
+                        // Its base: k base m on the right plate, the
+                        // opposite on the left.
+                        let f = k * i128::from(c.base) * mm[i] / one;
+                        if r != usize::MAX {
+                            b[3 * r + i] += f;
+                        }
+                        if l != usize::MAX {
+                            b[3 * l + i] -= f;
                         }
                     }
                 }
@@ -900,6 +963,7 @@ mod tests {
             at: 0,
             extra: 0,
             shear: false,
+            base: 0,
         }
     }
 
@@ -995,6 +1059,52 @@ mod tests {
             &[[0; 3]; MAXP],
         );
         assert_eq!(om[0], [0, 0, 0]);
+        assert!((om[1][0] + 100_000).abs() < 100, "{om:?}");
+    }
+
+    #[test]
+    fn a_riding_plate_shortens_its_back_arc_only_past_what_it_holds() {
+        // Plate 1 rides a trench that goes back at 30,000 (its base); the
+        // wedge draws plate 1 toward it, alone, at 100,000.
+        let stiff = |c: &Couple| i128::from(c.holds) * i128::from(c.km) / i128::from(STIFF_UM);
+        let back_arc = |holds: i64| Couple {
+            left: NONE,
+            base: 30_000,
+            ..couple(holds)
+        };
+        let mut tq = vec![[0_i128; 3]; MAXP];
+        tq[1] = [100_000_000, 0, 0];
+        // A strong back-arc: the plate follows its trench.
+        let (om, _, settled) = joint(
+            &[1],
+            &drag(),
+            &tq,
+            &[back_arc(1_000_000_000)],
+            &stiff,
+            &[[0; 3]; MAXP],
+        );
+        assert!(settled);
+        assert!((om[1][0] - 30_000).abs() < 200, "{om:?}");
+        // A weak one holds a fifth of the draw and shortens.
+        let (om, _, _) = joint(
+            &[1],
+            &drag(),
+            &tq,
+            &[back_arc(20_000_000)],
+            &stiff,
+            &[[0; 3]; MAXP],
+        );
+        assert!((om[1][0] - 80_000).abs() < 100, "{om:?}");
+        // Going away from the trench, the back-arc opens and holds nothing.
+        tq[1] = [-100_000_000, 0, 0];
+        let (om, _, _) = joint(
+            &[1],
+            &drag(),
+            &tq,
+            &[back_arc(1_000_000_000)],
+            &stiff,
+            &[[0; 3]; MAXP],
+        );
         assert!((om[1][0] + 100_000).abs() < 100, "{om:?}");
     }
 }

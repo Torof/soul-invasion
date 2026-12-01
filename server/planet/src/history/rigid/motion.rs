@@ -11,14 +11,48 @@ use super::*;
 pub(crate) const ROLLBACK_UM: i64 = 15_000;
 
 /// A slab no longer fed sinks away from its trench at this speed, µm a
-/// year (decided by us: a slab sinks through the upper mantle in some
-/// 13 My, Goes et al. 2017): a stalled trench loses its whole slab in
-/// that time.
+/// year, under today's mantle (decided by us: a slab sinks through the
+/// upper mantle in some 13 My, Goes et al. 2017): a stalled trench loses
+/// its whole slab in that time.
 pub(crate) const SLAB_DRAIN_UM: i64 = 50_000;
 
-/// How fast each trench's hinge rolls back at each of its points, µm a
-/// year across the line toward the plate that sinks, beyond the riding
-/// plate's own motion.
+/// One slab's motion, for the probe: its length, km; how fast its trench
+/// moves across itself in the mantle's frame, µm a year toward the plate
+/// that sinks (rolling back if positive, advancing if negative); and how
+/// fast it moves from the plate that rides (the back-arc opening if
+/// positive, shortening if negative), both at its middle.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SlabRun {
+    pub(crate) km: i64,
+    pub(crate) mantle: i64,
+    pub(crate) back_arc: i64,
+}
+
+/// How fast each trench moves at each of its points from the plate that
+/// rides, µm a year across the line toward the plate that sinks: the
+/// back-arc opening if positive, shortening if negative.
+pub(crate) fn rollbacks(w: &Rigid) -> Vec<Vec<i64>> {
+    slabs(w).0
+}
+
+/// Each line's trench motion in the mantle's frame, its slab's, µm a year
+/// toward the plate that sinks (nothing for lines that are no trench).
+pub(crate) fn mantle_motions(w: &Rigid) -> Vec<i64> {
+    slabs(w).2
+}
+
+/// The law of a trench's motion (Lallemand, Heuret, Faccenna and
+/// Funiciello 2008, Tectonics 27; Heuret and Lallemand 2005): a trench
+/// moves in the mantle's frame, not with the plate that rides. Its hinge
+/// rolls back as its slab sinks ([`rollback`], the free rollback, the
+/// Stokes speed of the slab's weight), less half the speed at which the
+/// sinking plate comes on (a fast plate pushes its hinge forward: the
+/// Earth's neutral trenches follow Vt = 0.5 Vsub − 2.3 cm a year, advance
+/// counted positive). The plate that rides goes its own way, as its
+/// forces say; where it comes on faster than the trench goes back, the
+/// back-arc shortens (the Andes), where slower it opens (a back-arc
+/// basin). On the Earth about a third of subduction zones extend behind
+/// their arc, a third are neutral, a third shorten.
 ///
 /// A slab is one continuous sheet: its hinge cannot make a corner without
 /// tearing or folding it. A slab runs on along the trenches of its
@@ -26,20 +60,21 @@ pub(crate) const SLAB_DRAIN_UM: i64 = 50_000;
 /// goes on at each node; where none does, or several do, it ends. At its
 /// ends a slab is held by the tear that frees it from the plate beside
 /// (a STEP fault, Govers and Wortel 2005): there the trench goes with the
-/// riding plate. Between them, the slab sinks freely and the trench rolls
-/// back the most in its middle: fastest at the centre, nothing at the
-/// edges, the trench curving toward the sinking plate (Schellart et al.
-/// 2007, Nature 446; Stegman et al. 2006), taken as a sine of the length
-/// from the slab's end, sin(π s / L), whose peak is the slab's own
-/// rollback (the mean of [`rollback`] along it, weighted by length). A
-/// slab with no end (a ring) rolls back as one. Measured (1 December
-/// 2026): each point at its own speed, the trenches folded (11 times more
-/// turning than the line moved as one); one speed for the whole line made
-/// a corner where its ends followed their nodes.
-pub(crate) fn rollbacks(w: &Rigid) -> Vec<Vec<i64>> {
+/// riding plate. Between them the trench moves from the riding plate the
+/// most in its middle, as a sine of the length from the slab's end,
+/// sin(π s / L) (Schellart et al. 2007, Nature 446; Stegman et al. 2006),
+/// whose peak is the slab's own motion from its riding plate: the mean
+/// along it, weighted by length, of the law above. A slab with no end (a
+/// ring) moves as one. Measured (1 December 2026): each point at its own
+/// speed, the trenches folded (11 times more turning than the line moved
+/// as one). A trench never goes forward faster than its sinking plate
+/// comes on (nothing would sink): the peak is held there.
+pub(crate) fn slabs(w: &Rigid) -> (Vec<Vec<i64>>, Vec<SlabRun>, Vec<i64>) {
     let lines = &w.net.lines;
     let star = w.net.star();
     let mut out: Vec<Vec<i64>> = lines.iter().map(|l| vec![0; l.v.len()]).collect();
+    let mut runs: Vec<SlabRun> = Vec::new();
+    let mut of_line = vec![0_i64; lines.len()];
     let trench = |k: usize| lines[k].kind == LineKind::Trench && lines[k].v.len() >= 2;
     // The slab goes on past `node` from line `k`: the one other trench of
     // its sinking plate there, and at which end.
@@ -52,6 +87,19 @@ pub(crate) fn rollbacks(w: &Rigid) -> Vec<Vec<i64>> {
             (Some(&o), None) => Some(o),
             _ => None,
         }
+    };
+    // At a point: the free rollback, the sinking plate's coming on, the
+    // riding plate's going toward the trench, µm a year.
+    let law = |l: &Line, i: usize| -> (i64, i64, i64) {
+        let x = l.v[i].p;
+        let n = l.normal_at(i);
+        let n = if l.sinks_left { n } else { scale(n, -ONE) };
+        let om = |p: u8| w.plates[p as usize].omega;
+        (
+            rollback(w, &l.v[i]),
+            -dot(velocity(om(l.sinking()), x), n),
+            dot(velocity(om(l.riding()), x), n),
+        )
     };
     let mut seen = vec![false; lines.len()];
     for k0 in 0..lines.len() {
@@ -88,8 +136,10 @@ pub(crate) fn rollbacks(w: &Rigid) -> Vec<Vec<i64>> {
                 break;
             }
         }
-        // Each point's distance along the slab, and the slab's own rollback.
-        let (mut sum, mut total) = (0_i128, 0_i64);
+        // Each point's distance along the slab, and the slab's means:
+        // free rollback, sinking plate's coming on, riding plate's.
+        let mut sum = [0_i128; 3];
+        let mut total = 0_i64;
         let mut at: Vec<Vec<i64>> = Vec::with_capacity(chain.len());
         for &(k, ab) in &chain {
             let l = &lines[k];
@@ -100,21 +150,33 @@ pub(crate) fn rollbacks(w: &Rigid) -> Vec<Vec<i64>> {
             } else {
                 (0..m).rev().collect()
             };
-            let mut here = rollback(w, &l.v[order[0]]);
+            let mut here = law(l, order[0]);
             s[order[0]] = total;
             for q in 1..m {
                 let (i0, i1) = (order[q - 1], order[q]);
-                let next = rollback(w, &l.v[i1]);
+                let next = law(l, i1);
                 let d = arc_km(l.v[i0].p, l.v[i1].p).max(1);
-                sum += i128::from(i64::midpoint(here, next)) * i128::from(d);
+                sum[0] += i128::from(i64::midpoint(here.0, next.0)) * i128::from(d);
+                sum[1] += i128::from(i64::midpoint(here.1, next.1)) * i128::from(d);
+                sum[2] += i128::from(i64::midpoint(here.2, next.2)) * i128::from(d);
                 total += d;
                 s[i1] = total;
                 here = next;
             }
             at.push(s);
         }
-        let peak = (sum / i128::from(total.max(1))) as i64;
+        let [free, comes, rides] = sum.map(|x| (x / i128::from(total.max(1))) as i64);
+        // In the mantle's frame, toward the sinking plate; never forward
+        // faster than the sinking plate comes on.
+        let mantle = (free - comes / 2).max(-comes);
+        let peak = mantle - rides;
+        runs.push(SlabRun {
+            km: total,
+            mantle,
+            back_arc: peak,
+        });
         for (&(k, _), s) in chain.iter().zip(&at) {
+            of_line[k] = mantle;
             for (i, &d) in s.iter().enumerate() {
                 out[k][i] = if ring {
                     peak
@@ -124,7 +186,7 @@ pub(crate) fn rollbacks(w: &Rigid) -> Vec<Vec<i64>> {
             }
         }
     }
-    out
+    (out, runs, of_line)
 }
 
 /// `1000 × sin(π x / 1000)` for x in 0..=1000 (Bhaskara's
@@ -213,6 +275,19 @@ fn arc(w: &mut Rigid, p: u8, x: V3, km3: i64) {
     if km3 <= 0 {
         return;
     }
+    super::probe::with(|t| {
+        t.arc_asked += km3;
+        t.arc_given += km3;
+    });
+    lay(w, p, x, km3);
+}
+
+/// `km3` of crust laid on plate `p` at `x`: on the column the plate shows
+/// there, else on a new column of ocean crust.
+pub(crate) fn lay(w: &mut Rigid, p: u8, x: V3, km3: i64) {
+    if km3 <= 0 {
+        return;
+    }
     let home = w.plates[p as usize].home;
     let at = w
         .sphere
@@ -226,10 +301,6 @@ fn arc(w: &mut Rigid, p: u8, x: V3, km3: i64) {
         let all = km3 + c.spare_km3;
         let tenths = all * 10 / area;
         c.spare_km3 = all - tenths * area / 10;
-        super::probe::with(|t| {
-            t.arc_asked += km3;
-            t.arc_given += km3;
-        });
         let r = &mut c.rock;
         r.thick = (i64::from(r.thick) + tenths).min(i64::from(u16::MAX)) as u16;
         if r.thick >= FLOATS_THICK && r.class == OCEAN {
@@ -566,8 +637,11 @@ pub(crate) fn advance(w: &mut Rigid) {
     }
     super::probe::clock(2, &mut ck);
     // The slabs fed (read before anything turns).
-    // A slab no longer fed sinks away as Stokes says.
-    let drain = SLAB_DRAIN_UM * 1000 / w.viscosity().max(1);
+    // A slab no longer fed sinks away as a slab sinks: as the
+    // viscosity^-2/3, like its hinge's rollback ([`sinking_milli`]; as
+    // 1/viscosity, the hot start's slabs drained 11 times faster than
+    // today's, their rollback 5 times).
+    let drain = SLAB_DRAIN_UM * sinking_milli(w.viscosity()) / 1000;
     for k in 0..w.net.lines.len() {
         let kind = w.net.lines[k].kind;
         if matches!(kind, LineKind::Trench | LineKind::Collision) {
