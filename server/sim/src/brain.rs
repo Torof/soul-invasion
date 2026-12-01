@@ -5865,6 +5865,37 @@ impl Brains {
         decisions
     }
 
+    /// The infants `carrier` carries live its drink at `at` with it and
+    /// keep the place (D47, amended 1 December 2026): a child weaned knows
+    /// the waters its carrier drank at, as a child carried two years has
+    /// seen them. The same record the carrier makes, by either way of
+    /// thirst.
+    fn infants_drink(&mut self, world: &World, rules: &Content, carrier: BodyId, at: Pos) {
+        let Some(b) = world.body(carrier) else {
+            return;
+        };
+        let place = DrinkingPlace {
+            stand: b.pos(),
+            water: at,
+        };
+        let slot = rules.needs.objective.as_ref().filter(|o| o.thirst);
+        for infant in self.carried.get(&carrier).into_iter().flatten() {
+            let still = world
+                .body(*infant)
+                .is_some_and(|i| i.carried_by() == Some(carrier));
+            let Some(mind) = self.minds.get_mut(infant).filter(|_| still) else {
+                continue;
+            };
+            if let Some(slot) = slot {
+                mind.slot
+                    .quenched_at(place, today_u32(world), slot.water_places as usize);
+            } else {
+                mind.water.entry(place.stand.chunk()).or_insert(place);
+                trim_water(mind, rules);
+            }
+        }
+    }
+
     /// What each body gathered this tick goes to its day's count (D50);
     /// the nightfall is noted for [`Brains::close_day`].
     fn count_gathers(&mut self, events: &[Event], world: &World, rules: &Content) {
@@ -5899,6 +5930,7 @@ impl Brains {
                     }
                 }
                 Event::BodyDrank { body, at } => {
+                    self.infants_drink(world, rules, *body, *at);
                     if let (Some(mind), Some(b)) = (self.minds.get_mut(body), world.body(*body)) {
                         // "Here my thirst ceased" (D60, second step): the
                         // record it makes by living it.
@@ -6386,10 +6418,14 @@ impl Brains {
         if (here.x - camp.x).abs() > reach || (here.y - camp.y).abs() > reach {
             return;
         }
-        self.at_fire
+        let circle = self
+            .at_fire
             .entry(place_of(camp, place_side(rules)))
-            .or_default()
-            .insert(id);
+            .or_default();
+        circle.insert(id);
+        // The infants it carries lie there with it (D58, amended 1
+        // December 2026): one weaned at the dawn is of that hearth.
+        circle.extend(self.carried.get(&id).into_iter().flatten().copied());
     }
 
     /// The night's fires, at dawn (D55): at each camp where two or more

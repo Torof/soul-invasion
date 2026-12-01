@@ -746,3 +746,35 @@ fn one_who_sees_an_infant_lying_alone_takes_it_up_none_unseeing() {
     let (decision, _) = turn(&world, &rules, &mut brains, husband);
     assert!(decision.is_some());
 }
+
+#[test]
+fn an_infant_carried_keeps_the_water_its_carrier_drinks_at_by_either_way_of_thirst() {
+    for new_way in [false, true] {
+        let (mut world, mut rules, mut brains, husband, wife) = couple();
+        if let Some(objective) = rules.needs.objective.as_mut() {
+            objective.thirst = new_way;
+        }
+        let infant = world.spawn_body(Pos::new(6, 5));
+        world.set_birth(infant, 20, Sex::Female);
+        world.set_parents(infant, Some(wife), Some(husband));
+        brains.adopt_at(&world, &rules, infant, CAMP);
+        assert!(world.carry(wife, infant));
+        brains.children_follow(&world, &[husband, wife, infant]);
+        let water = Pos::new(40, 40);
+        put(&mut world, &rules, wife, Pos::new(40, 39));
+        brains.infants_drink(&world, &rules, wife, water);
+        let mind = &brains.minds[&infant];
+        let kept = if new_way {
+            mind.slot.quenched().iter().any(|q| q.place.water == water)
+        } else {
+            mind.water.values().any(|p| p.water == water)
+        };
+        assert!(kept, "carried, it keeps the place (new way: {new_way})");
+        // One not carried learns nothing from her drink.
+        let husband_knew = brains.minds[&husband]
+            .water
+            .values()
+            .any(|p| p.water == water);
+        assert!(!husband_knew);
+    }
+}
