@@ -397,6 +397,7 @@ impl SearchProbe {
             Stayed::Goal => "holds_a_goal",
             Stayed::Moving => "moving_home",
             Stayed::AdultKnows => "a_grown_kin_at_the_fire_knows",
+            Stayed::NoneAnswered => "no_grown_one_answered_the_children",
         });
         let near = u64::from(HOME_TILES.unsigned_abs());
         let same = r.homes.map(|(apart, _)| apart <= near);

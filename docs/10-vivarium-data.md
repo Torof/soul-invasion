@@ -754,7 +754,7 @@ clock, the only field no seed decides.
 | `search.records[].other_hearth_days` | With another hearth: the days since the later of the two took its home (the probe looks once a day); null with the same hearth | days |
 | `search.records[].said_where` | Whether the absent had said, at the last fire the two shared, where it was going | boolean |
 | `search.records[].search_began` | Whether a kin set off | boolean |
-| `search.records[].why_not` | With no search, why the first kin with a reason stayed: `last_known_place_is_the_camp`, `too_young`, `already_searching`, `holds_a_goal`, `moving_home`, `a_grown_kin_at_the_fire_knows` (noticed by children alone, a grown kin present did not miss the absent and said why); null with a search | name |
+| `search.records[].why_not` | With no search, why the first kin with a reason stayed: `last_known_place_is_the_camp`, `too_young`, `already_searching`, `holds_a_goal`, `moving_home`, `a_grown_kin_at_the_fire_knows` (noticed by children alone, a grown kin present did not miss the absent and said why), `no_grown_one_answered_the_children` (amended 1 December 2026: a child told the fire and no grown one's own care made it go); null with a search | name |
 | `search.records[].went_to` | With a search, what it went to | `place_said`, `last_seen` |
 | `search.records[].to` | That place | `[x, y]` |
 | `search.records[].to_tiles` | The distance from where the searcher set off to that place, on the longer axis | tiles |

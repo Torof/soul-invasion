@@ -194,6 +194,10 @@ pub(crate) mod purpose {
     /// Moving as a consequence (D56, amended 24 November 2026): whether a
     /// listener who believes a surprise told at the fire goes and sees it.
     pub(crate) const FIRE_SEE: u64 = 0x0d56_5ee0;
+    /// The search (D56, amended 1 December 2026): whether a grown one at
+    /// the fire, hearing a child say a close one is missing, answers it by
+    /// its own care for the young.
+    pub(crate) const SEARCH_ANSWER: u64 = 0x0d56_a5e0;
 
     /// The hands (D57): the gesture a body in a trial of its hands tries,
     /// and the thing it tries it on.

@@ -24,11 +24,11 @@
 //! fire, one known to live at another hearth. What a searcher found is
 //! told at its next fire, and the kin who hear it take it. Noticed by
 //! children alone, the fire hears it: a grown kin who knows says why it
-//! does not worry, else the grown one who cares most for the young goes.
+//! does not worry, else each grown one answers by its own care for the
+//! young and the first to stand up goes; the others see it go.
 //!
 //! Nothing here without the content's `search` section.
 
-use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -37,6 +37,7 @@ use super::{
     place_centre, place_of, place_side, plan_done, sight_at, today, today_u32, within,
 };
 use crate::content::{Content, Sex};
+use crate::r#gen::scatter::{self, purpose};
 use crate::map::Pos;
 use crate::{Body, BodyId, Event, Intention, Place, World};
 
@@ -163,6 +164,9 @@ pub enum Stayed {
     /// Noticed by children alone: a grown kin at the fire did not miss
     /// the absent, and said why.
     AdultKnows,
+    /// Noticed by children alone: no grown one at the fire answered them,
+    /// each by its own care for the young.
+    NoneAnswered,
 }
 
 /// A step of a search, told as [`News::Search`].
@@ -636,9 +640,13 @@ impl Brains {
     /// the fire. A grown one present who holds `who` as a close one and
     /// did not miss it has its reasons, and says them: the children take
     /// what it knows (how long `who` stays out, where it lives), nobody
-    /// goes. With none, the grown one present who cares most for the
-    /// young (D58, its innate care), free today, goes to the place the
-    /// child says. Who went, and for which child; or why nobody.
+    /// goes. With none, each grown one present, free today, answers the
+    /// child by its own care for the young (D58, its innate care: the
+    /// chance, in per cent, that it stands up); the first on its feet goes
+    /// to the place the child says, and the others see it go (no
+    /// telepathy, amended 1 December 2026: before, the code sent the one
+    /// whose hidden care was highest). Who went, and for which child; or
+    /// why nobody.
     fn child_tells(
         &mut self,
         world: &World,
@@ -671,13 +679,32 @@ impl Brains {
         let Some((child, to)) = said else {
             return Err(Stayed::Camp);
         };
-        let helper = present
+        let free: Vec<BodyId> = present
             .iter()
             .copied()
             .filter(|&p| grown(self, p) && self.stays(world, rules, p).is_none())
-            .max_by_key(|&p| (self.minds.get(&p).map_or(0, |m| m.care), Reverse(p)));
-        let Some(helper) = helper else {
+            .collect();
+        if free.is_empty() {
             return Err(Stayed::Young);
+        }
+        // Each draws when it would stand up; it stands if its own care
+        // moves it. The soonest up goes.
+        let day = today(world);
+        let helper = free
+            .iter()
+            .filter_map(|&p| {
+                let care = u64::from(self.minds.get(&p)?.care);
+                let draw = scatter::roll(
+                    self.seed,
+                    purpose::SEARCH_ANSWER,
+                    &[u64::from(p.0), day, u64::from(who.0)],
+                ) % 100;
+                (draw < care).then_some((draw, p))
+            })
+            .min()
+            .map(|(_, p)| p);
+        let Some(helper) = helper else {
+            return Err(Stayed::NoneAnswered);
         };
         self.set_off(world, helper, who, to);
         Ok((helper, child))

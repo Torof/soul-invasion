@@ -595,6 +595,8 @@ fn a_death_told_at_the_fire_ends_the_waiting_of_her_kin_who_hear_it() {
 fn a_child_tells_the_fire_and_a_grown_one_who_knows_nothing_of_her_goes() {
     let (mut world, rules, mut brains, stranger, mother) = couple();
     let child = kin_of(&mut world, &rules, &mut brains, (10, mother, None));
+    // Its own care moves it every time (D58; amended 1 December 2026).
+    brains.minds.get_mut(&stranger).unwrap().care = 100;
     let said = Pos::new(150, 5);
     says(&world, &rules, brains.minds.get_mut(&mother).unwrap(), said);
     // The grown one never sat at a fire with her: it holds nothing of her.
@@ -658,4 +660,33 @@ fn a_child_tells_the_fire_and_a_grown_kin_who_knows_she_stays_out_says_so() {
             .all(|t| matches!(t.2, SearchStep::Unnoticed { .. })),
         "{told:?}"
     );
+}
+
+#[test]
+fn a_child_tells_the_fire_and_a_grown_one_answers_by_its_own_care() {
+    // No telepathy (amended 1 December 2026): nobody is sent by the code
+    // for its hidden care; a grown one with no care for the young does
+    // not stand up.
+    let (mut world, rules, mut brains, stranger, mother) = couple();
+    let child = kin_of(&mut world, &rules, &mut brains, (10, mother, None));
+    brains.minds.get_mut(&stranger).unwrap().care = 0;
+    says(
+        &world,
+        &rules,
+        brains.minds.get_mut(&mother).unwrap(),
+        Pos::new(150, 5),
+    );
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![mother, child])]);
+    put(&mut world, &rules, mother, FAR);
+    next_day(&mut world);
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![stranger, child])]);
+    let told = steps(&mut brains);
+    assert!(
+        told.iter().any(|t| matches!(
+            t,
+            (c, _, SearchStep::Noticed { stayed: Some(super::Stayed::NoneAnswered), .. }) if *c == child
+        )),
+        "{told:?}"
+    );
+    assert!(brains.minds[&stranger].search.is_none());
 }
