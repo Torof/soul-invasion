@@ -93,6 +93,8 @@ pub enum Spot {
     Here,
     /// Nowhere named: a decision no branch named.
     Unnamed,
+    /// By its carer, for a young child (O16, amended 1 December 2026).
+    ByCarer,
 }
 
 /// The felt thing an objective answers.
@@ -112,6 +114,9 @@ pub enum Root {
     Refusal,
     /// None found: the decision answers no felt thing of the moment.
     NoneFound,
+    /// A young child's carer seen walking away, or out of its sight
+    /// (O16, amended 1 December 2026): perceived, never a feeling added.
+    CarerAway,
 }
 
 impl Root {
@@ -188,6 +193,14 @@ pub enum Means {
     /// It looks for a close one absent from the fire, or carries home the
     /// infant it found.
     SearchKin,
+    /// A young child walks behind its carer it sees walking away (O16).
+    BehindCarer,
+    /// A young child walks to its carer it sees, in the dark (O16).
+    ToCarer,
+    /// A young child stays, or lies down, by its carer it sees (O16).
+    ByCarer,
+    /// A young child walks to where it last saw its carer (O16).
+    LookForCarer,
     /// A gesture of a trial of its hands begun from a problem it lived.
     HandsProblem,
     /// A gesture of another trial of its hands.
@@ -241,6 +254,9 @@ impl Means {
             }
             M::EatAtHearth | M::GatherHungry => (W::Cease, R::Hunger, S::Written),
             M::SearchKin => (W::Cease, R::KinAbsent, S::Written),
+            M::BehindCarer | M::ToCarer => (W::BeAt(Spot::ByCarer), R::CarerAway, S::Reflex),
+            M::ByCarer => (W::BeAt(Spot::ByCarer), R::NoneFound, S::Reflex),
+            M::LookForCarer => (W::BeAt(Spot::ByCarer), R::CarerAway, S::OwnMemory),
             M::HandsProblem => (W::Have(Thing::Made), R::Refusal, S::Trial),
             M::HandsTrial => (W::Have(Thing::Made), R::NoneFound, S::Trial),
             M::HandsKept => (W::Have(Thing::Made), R::NoneFound, S::KeptDeed),
@@ -401,7 +417,7 @@ pub(super) struct Slot {
     waiting: Vec<Objective>,
     /// What the thought under way said: the means, and for whom when not
     /// for itself.
-    said: Option<(Means, Option<BodyId>)>,
+    pub(super) said: Option<(Means, Option<BodyId>)>,
     /// The number of its next objective.
     next: u32,
     /// The tick it fell asleep with no thought, if it did since its last

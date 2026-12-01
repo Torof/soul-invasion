@@ -3679,7 +3679,8 @@ pub fn run_watched(
                 | News::WayRemembered { .. }
                 | News::LostInTheDark { .. }
                 | News::HomeSetOff { .. }
-                | News::HomeWalkStopped { .. } => continue,
+                | News::HomeWalkStopped { .. }
+                | News::CarerLost { .. } => continue,
                 News::Copied {
                     body,
                     from,
@@ -4209,6 +4210,7 @@ fn thought(intention: &Intention, why: Why) -> String {
         Why::Hands => "by day, something for its hands here",
         Why::Search => "a close one absent from the fire",
         Why::Rest => "tired on a walk or at its gathering, it sits a while",
+        Why::Carer => "a young child keeps to its carer, or looks for her",
     };
     let act = match intention {
         Intention::MoveTo { target, .. } => format!("walks to ({}, {})", target.x, target.y),

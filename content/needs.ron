@@ -606,8 +606,23 @@
     //                          state stands for (place_buckets).
     // group_max:            6 — a group holds six at most, its caller
     //                          with it.
-    // follows_mother_years: 12 — a child under twelve takes its mother's
-    //                          decision (it follows her home already).
+    // follows_mother_years: 12 — a child under twelve keeps to its carer
+    //                          it sees (its mother, else its father: O16,
+    //                          1 December 2026): it walks behind her when
+    //                          she walks away, no walk of its own takes it
+    //                          beyond its sight of her, it lies down by
+    //                          her in the dark, and says nothing at the
+    //                          fire but her move home. A child its hearth
+    //                          feeds, at its camp, lets her go (left in
+    //                          camp). Twelve is a simplification, named:
+    //                          the Hadza child of 3 to 8 seldom goes out
+    //                          with its mother, over 8 it may (Blurton
+    //                          Jones 1993, in Konner 2005).
+    // carer_look_minutes: (360, 60) — out of its sight, the child walks to
+    //                          where it last saw her if that was within
+    //                          six game hours by day, one by night (never
+    //                          from its camp by night); there, not seeing
+    //                          her, it has lost her. A D30 placeholder.
     // look_percent_by_will:  a present goes looking tomorrow instead of to
     //                          a place it knows: none at will 0, 40 % at
     //                          will 100, straight between; twice as often
@@ -676,6 +691,7 @@
         plants_per_gatherer: 2,
         group_max: 6,
         follows_mother_years: 12,
+        carer_look_minutes: (360, 60),
         look_percent_by_will: [(0, 0), (100, 40)],
         look_legs: 3,
         habit_seasons: 4,
