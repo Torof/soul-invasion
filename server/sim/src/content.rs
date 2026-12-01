@@ -6230,6 +6230,13 @@ mod bounds_tests {
         let repo = crate::crops::tests::content();
         assert_eq!(repo.needs.worth, Worth::placeholders());
         assert_eq!(repo.needs.tiredness, Some(Tiredness::placeholders()));
+        // The gut passes a meal at some 2 kcal a minute; kept off, a body
+        // counts as fed always.
+        assert_eq!(repo.needs.gut_kj_per_hour, 500);
+        assert!(repo.needs.fed(1) && !repo.needs.fed(0));
+        let mut off = repo.needs.clone();
+        off.gut_kj_per_hour = 0;
+        assert!(off.fed(0));
         // Absent, the frame is off and there is no tiredness.
         assert!(!Worth::default().on() && Worth::default().validate().is_ok());
         let mut w = Worth::placeholders();

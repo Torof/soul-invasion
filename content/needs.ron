@@ -64,12 +64,12 @@
 //                          times the resting 272 kJ an hour of 65 kg.
 // hands_kj_per_hour:       400 — an hour of work with the hands adds: cutting,
 //                          knapping, folding some 2.5 METs.
-// gut_kj_per_hour:         0 — no gut kept: the body counts as fed always
-//                          (the first step of the change, 1 December 2026).
-//                          Its real rate is 500: a meal leaves the stomach at
-//                          some 2 kcal a minute, whatever its size (Brener,
-//                          Hendrix & McHugh 1983; Hunt & Stubbs 1975), and a
-//                          body is fed while food is still passing.
+// gut_kj_per_hour:         500 — a meal leaves the stomach at some 2 kcal a
+//                          minute, whatever its size (Brener, Hendrix &
+//                          McHugh 1983; Hunt & Stubbs 1975): a body is fed
+//                          while food is still passing, and its store of
+//                          sugar refills fast only then (tiredness below).
+//                          A real rate. 0: no gut kept, always fed.
 // thirst_by_burn:          true — thirst follows what the body burns: a day's
 //                          thirst at the rate of its whole need, less at
 //                          rest, more at effort, the sweat and the breath of
@@ -138,7 +138,7 @@
     rest_burn_percent: 76,
     gather_kj_per_hour: 620,
     hands_kj_per_hour: 400,
-    gut_kj_per_hour: 0,
+    gut_kj_per_hour: 500,
     thirst_by_burn: true,
     cold_per_day_at_night: 300,
     cold_season_percent: (spring: 74, summer: 32, autumn: 63, winter: 100),
