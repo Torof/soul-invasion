@@ -2503,6 +2503,9 @@ pub fn run_watched(
     // The vivarium's worlds live (D49): births, couples, illness and old
     // age; the game's never do.
     world.set_life(true);
+    // Each run's own dice for its lives: runs on one land fall ill,
+    // conceive and die apart (the brain audit of 1 December 2026, B25).
+    world.set_life_seed(settings.seed);
     let birth_s = born.elapsed().as_secs_f64();
     let map_side = (world.map().width(), world.map().height());
     let camps = camps(settings, world.map());

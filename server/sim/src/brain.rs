@@ -9971,6 +9971,23 @@ fn decide(
         // back to (D53, amended 25 November 2026): the way home is the
         // way it came, point by point, the latest first ([`way_back`]).
         mind.slot.say(Means::GoHome);
+        // Its walk was for its camp itself (no point of its way left to
+        // walk back to), it came where it went, and in the dark it does
+        // not see its camp there: lost (the brain audit of 1 December
+        // 2026, B2), not stopped for want of a way.
+        if mind.back_to.is_none()
+            && mind.blocked.is_none()
+            && here != camp
+            && too_dark(world, rules, here)
+            && !within(camp, here, sight_at(world, rules, here))
+        {
+            lost_in_the_dark(world, (id, here, camp), mind, news);
+            if !c.asleep {
+                mind.slot.say(Means::Sleep);
+                return decision(Intention::Sleep { body: id }, Why::Night);
+            }
+            return None;
+        }
         if let Some(target) = way_back(mind, camp) {
             let aim = in_the_dark(world, rules, (id, here, camp, target), mind);
             if aim != here {
@@ -12505,7 +12522,29 @@ fn in_the_dark(
             i32::try_from(miss * sin / 1000).unwrap_or(0),
         )
     });
-    Pos::new(target.x + dx, target.y + dy)
+    on_foot(world, rules, Pos::new(target.x + dx, target.y + dy), target)
+}
+
+/// The ground a body would come to walking for `aim` astray from
+/// `target`: `aim` itself when walkable, else the first walkable point
+/// back on the line from it to `target` (it walks till water or rock
+/// stops it; the brain audit of 1 December 2026, B4).
+fn on_foot(world: &World, rules: &Content, aim: Pos, target: Pos) -> Pos {
+    const POINTS: i32 = 32;
+    (0..=POINTS)
+        .map(|i| {
+            Pos::new(
+                aim.x + (target.x - aim.x) * i / POINTS,
+                aim.y + (target.y - aim.y) * i / POINTS,
+            )
+        })
+        .find(|p| {
+            world
+                .map()
+                .get(*p)
+                .is_some_and(|t| rules.movement.cost(t).is_some())
+        })
+        .unwrap_or(target)
 }
 
 /// The share of the straight line from `a` to `b` that runs under trees,
@@ -14633,12 +14672,12 @@ mod tests {
         // the whole walk off; its camp seen, straight at it.
         let mut rules = rules();
         rules.movement.light = Some(crate::content::Light::placeholders());
-        let mut map = Map::filled(600, 40, Terrain::Grass);
+        let mut map = Map::filled(1300, 1000, Terrain::Grass);
         let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map.clone());
         let mut events = Vec::new();
         let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
         world.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
-        let (camp, here) = (Pos::new(5, 20), Pos::new(405, 20));
+        let (camp, here) = (Pos::new(500, 500), Pos::new(900, 500));
         assert!(too_dark(&world, &rules, here));
         let id = BodyId(9);
         let mut mind = Mind::new(camp);
@@ -14648,9 +14687,25 @@ mod tests {
         // The stray holds for the rest of the dark.
         let again = in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind);
         assert_eq!(aim, again);
+        // Where its stray would take it off the land, it comes to the
+        // last ground on the line (B4): a band of grass 40 tiles wide.
+        let band = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(600, 40, Terrain::Grass),
+        );
+        let mut band = band;
+        band.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
+        let mut mind = Mind::new(Pos::new(5, 20));
+        let aim = in_the_dark(
+            &band,
+            &rules,
+            (id, Pos::new(405, 20), Pos::new(5, 20), Pos::new(5, 20)),
+            &mut mind,
+        );
+        assert!(band.map().get(aim).is_some(), "off the land: {aim:?}");
         // Across a wood: lost.
-        for x in 50..400 {
-            for y in 0..40 {
+        for x in 550..900 {
+            for y in 0..1000 {
                 map.set(Pos::new(x, y), Terrain::Forest);
             }
         }
@@ -14661,7 +14716,7 @@ mod tests {
         assert!(far(aim, camp).isqrt() > 250, "woods: {aim:?}");
         // Its camp seen, some ten tiles off under the stars: straight at it.
         let mut mind = Mind::new(camp);
-        let near = Pos::new(15, 20);
+        let near = Pos::new(510, 500);
         assert_eq!(
             in_the_dark(&world, &rules, (id, near, camp, camp), &mut mind),
             camp
@@ -14669,7 +14724,7 @@ mod tests {
         // In the light: the goal itself.
         let mut day = World::empty(
             Calendar::new(1, 2400).unwrap(),
-            Map::filled(600, 40, Terrain::Grass),
+            Map::filled(800, 200, Terrain::Grass),
         );
         day.advance(600, &rules, &mut events);
         let mut mind = Mind::new(camp);
@@ -14680,6 +14735,59 @@ mod tests {
         assert_eq!(sin_cos_permille(0), (0, 1000));
         assert_eq!(sin_cos_permille(90), (1000, 0));
         assert_eq!(sin_cos_permille(225), (-707, -707));
+    }
+
+    #[test]
+    fn walking_home_in_the_dark_it_comes_where_it_thought_its_camp_was_and_is_lost() {
+        // The brain audit of 1 December 2026 (B2): a walk set straight for
+        // its camp, ended where its stray took it, its camp not seen there:
+        // lost, it lies down till the light, not "stopped, nothing seen".
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        // Neither thirsty nor hungry: its night alone.
+        (rules.needs.thirst_per_day, rules.needs.hunger_per_day) = (0, 0);
+        let mut world = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(1300, 1000, Terrain::Grass),
+        );
+        let (camp, here) = (Pos::new(500, 500), Pos::new(860, 520));
+        let id = world.spawn_body(here);
+        let mut events = Vec::new();
+        let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
+        world.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
+        assert!(too_dark(&world, &rules, here));
+        let mut brains = piloted_with(&world, &rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.ways.home = camp;
+        mind.trail.clear();
+        (mind.doing, mind.stopped, mind.back_to, mind.blocked) = (Doing::Home, true, None, None);
+        let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
+        let mut food = food_now(&world, &rules);
+        let (mut memory, mut news) = (Store::new(), Vec::new());
+        let mut land = Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            food: &mut food,
+            memory: &mut memory,
+            news: &mut news,
+            reserves: &mut pooling::Reserves::default(),
+        };
+        let decision = decide(&world, &rules, &mut land, id, mind, 7);
+        assert!(
+            news.iter().any(|n| matches!(n, News::LostInTheDark { .. })),
+            "{news:?} {decision:?} {:?}",
+            mind.slot
+        );
+        assert!(
+            !news
+                .iter()
+                .any(|n| matches!(n, News::HomeWalkStopped { .. }))
+        );
+        assert!(matches!(
+            decision.map(|d| d.intention),
+            Some(Intention::Sleep { .. }) | None
+        ));
     }
 
     /// Runs `ticks` ticks with the brain piloting every body: each tick's

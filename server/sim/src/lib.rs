@@ -1999,6 +1999,13 @@ pub struct World {
     /// saved before it has it off.
     #[serde(default)]
     life: bool,
+    /// What the life rule's dice are thrown with besides the map's seed
+    /// ([`World::set_life_seed`]): the vivarium's run seed, so two runs
+    /// on the same land fall ill, conceive and die apart. Never saved:
+    /// the game's worlds do not live (D49), and 0 throws the map's dice
+    /// alone, as before.
+    #[serde(skip)]
+    life_seed: u64,
     /// Shared, never changed once made: copying the world (to save it on
     /// another thread) and the network's view of the ground take a handle,
     /// not the tiles.
@@ -2215,6 +2222,7 @@ impl<'de> serde::Deserialize<'de> for World {
             calendar: stored.calendar,
             tick: stored.tick,
             life: stored.life,
+            life_seed: 0,
             map: stored.map,
             bodies: stored.bodies,
             next_body: stored.next_body,
@@ -2342,6 +2350,7 @@ impl World {
             calendar,
             tick: Tick(0),
             life: false,
+            life_seed: 0,
             map: Arc::new(map),
             bodies: Vec::new(),
             next_body: 1,
@@ -5508,8 +5517,9 @@ impl World {
     /// How far a body standing on `pos` sees, in tiles on each axis
     /// (D32): the content's sight from the most open walkable ground it
     /// stands on or touches. In the heart of a wood, the forest's; at its
-    /// edge, it sees out, as from the open ground beside it. Public for
-    /// the vivarium's measure of the meetings between tribes.
+    /// edge, it sees out, as from the open ground beside it; in the dark,
+    /// no farther than the light shows, and never under the next tile.
+    /// Public for the vivarium's measure of the meetings between tribes.
     #[must_use]
     pub fn sight_tiles_at(&self, pos: Pos, rules: &Content) -> u32 {
         let movement = &rules.movement;
@@ -5520,7 +5530,9 @@ impl World {
             .filter(|t| movement.cost(*t).is_some())
             .map(|t| movement.sight_tiles(t))
             .fold(own, u32::max);
-        day.min(self.seen_tiles(pos, rules))
+        // Never under the next tile: in the dark, felt if not seen, as
+        // the brain's own sight (`brain::sight_at`).
+        day.min(self.seen_tiles(pos, rules)).max(1)
     }
 
     /// The light on the ground at `pos` now, in lux: the sky's, through
@@ -7692,6 +7704,8 @@ mod tests {
         let night = w.sight_tiles_at(open, &rules);
         assert!((10..=30).contains(&night), "{night}");
         assert_eq!(w.seen_tiles(wood, &rules), 0);
+        // Seen nothing under the trees, the next tile is still felt (B3).
+        assert_eq!(w.sight_tiles_at(wood, &rules), 1);
         assert!(w.picking_permille(open, &rules) < 1000);
         assert_eq!(w.picking_permille(wood, &rules), 0);
     }

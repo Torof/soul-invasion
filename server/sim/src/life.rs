@@ -50,11 +50,29 @@ impl World {
         self.grow_due = true;
     }
 
+    /// Throws the life rule's dice (conceptions, births, illness, deaths
+    /// and their hours) with `seed` besides the map's: the vivarium's run
+    /// seed, so runs on the same land live apart. 0, the default, keeps
+    /// the map's dice alone.
+    pub fn set_life_seed(&mut self, seed: u64) {
+        self.life_seed = seed;
+    }
+
+    /// The seed the life rule's dice are thrown with: the map's, mixed
+    /// with the run's when one is set ([`Self::set_life_seed`]).
+    pub(crate) fn life_dice(&self) -> u64 {
+        if self.life_seed == 0 {
+            self.seed()
+        } else {
+            scatter::roll(self.seed(), purpose::LIFE_SEED, &[self.life_seed])
+        }
+    }
+
     /// The tick of the day a body's daily draws fall on, its own, from
     /// its id: the deaths of a day are spread over it, not stacked at
     /// dawn.
     fn own_hour(&self, id: BodyId) -> u64 {
-        scatter::roll(self.seed(), purpose::LIFE_HOUR, &[u64::from(id.0)])
+        scatter::roll(self.life_dice(), purpose::LIFE_HOUR, &[u64::from(id.0)])
             % self.calendar.ticks_per_day()
     }
 
@@ -85,7 +103,7 @@ impl World {
         let needs = &rules.needs;
         let reach = i32::try_from(life.mate_within_tiles).unwrap_or(i32::MAX);
         let today = self.today();
-        let seed = self.seed();
+        let seed = self.life_dice();
         let mut conceived = Vec::new();
         for woman in &self.bodies {
             if woman.sex != Sex::Female
@@ -283,7 +301,7 @@ impl World {
         self.grow_due = true;
         let at = self.bodies[index].pos();
         let today = self.today();
-        let seed = self.seed();
+        let seed = self.life_dice();
         let day = u64::try_from(today).unwrap_or(0);
         let boy = scatter::chance(
             life.boys_percent * 10,
@@ -321,7 +339,7 @@ impl World {
     /// and of old age from it.
     fn couple_and_die(&mut self, rules: &Content, tick_of_day: u64, events: &mut Vec<Event>) {
         let life = &rules.needs.life;
-        let seed = self.seed();
+        let seed = self.life_dice();
         let day = u64::try_from(self.today()).unwrap_or(0);
         let days_per_age_year = self.calendar.days_per_age_year();
         let mut died = Vec::new();
@@ -747,6 +765,24 @@ mod tests {
 
     fn world() -> World {
         world_with(true)
+    }
+
+    #[test]
+    fn runs_on_one_land_throw_their_own_dice_for_their_lives() {
+        // The brain audit of 1 December 2026 (B25): the life rule's dice
+        // were the map's alone, the same deaths on the same days in every
+        // run of one land.
+        let mut w = world();
+        let map_only = w.life_dice();
+        assert_eq!(map_only, w.seed());
+        w.set_life_seed(69);
+        let a = w.life_dice();
+        w.set_life_seed(70);
+        let b = w.life_dice();
+        assert_ne!(a, map_only);
+        assert_ne!(a, b);
+        w.set_life_seed(69);
+        assert_eq!(w.life_dice(), a);
     }
 
     /// A body `years` old, of `sex`, standing at (x, y).
