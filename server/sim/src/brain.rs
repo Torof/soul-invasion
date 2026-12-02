@@ -1155,6 +1155,34 @@ struct Seasons {
     /// The changes of belief not yet told as news (a measure): the kind,
     /// whether it now believes it bearing, whether it was told.
     noted: Vec<(u16, bool, bool)>,
+    /// By kind, in kind order: the lengths it lived of the kind's crops
+    /// (K6, K12, 2 December 2026).
+    spans: Vec<CropsLived>,
+}
+
+/// What a body lived of a kind's crops (K6, K12 of the study
+/// `content/ai-reserve/review/vivarium/lot-5/etude-savoir-appris-2026-12-02.md`;
+/// the project lead, 2 December 2026: no calendar read): when the crop it
+/// believes bearing came on, how far into it it saw the fruit still
+/// coming, and how its last crop went. All in journées, from what it saw
+/// or was told ([`Seasons::learn`]): a body that meets a kind already in
+/// season counts its crop from that first sight.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct CropsLived {
+    /// The kind.
+    kind: u16,
+    /// The crop it believes bearing (its place in the content, its year)
+    /// and the journée it saw or was told it come on.
+    came: Option<((usize, u64), u32)>,
+    /// The most journées into that crop it saw a place of the kind hold
+    /// more than at its look before: the fruit still coming.
+    rising: Option<u32>,
+    /// How many journées the kind's last crop bore, as it lived it: from
+    /// coming on to seen or told bearing nothing, or a new crop.
+    bore: Option<u32>,
+    /// How many journées into its last crop it saw the fruit still
+    /// coming.
+    rose: Option<u32>,
 }
 
 /// What a body believes of each kind's season (no telepathy, amended 1
@@ -1194,6 +1222,7 @@ impl Seasons {
                 if told && day < held_day {
                     return;
                 }
+                self.lived_mut(kind).saw(bears, day);
                 let came =
                     bears.is_some_and(|b| old.is_none_or(|o| (o.crop, o.year) != (b.crop, b.year)));
                 if came {
@@ -1209,7 +1238,97 @@ impl Seasons {
                     self.comings = self.comings.wrapping_add(1);
                 }
                 self.kinds.insert(i, (kind, bears, day));
+                self.lived_mut(kind).saw(bears, day);
             }
+        }
+    }
+
+    /// What it lived of `kind`'s crops, if anything.
+    fn lived(&self, kind: u16) -> Option<&CropsLived> {
+        self.spans
+            .binary_search_by_key(&kind, |l| l.kind)
+            .ok()
+            .map(|i| &self.spans[i])
+    }
+
+    /// What it lived of `kind`'s crops, made if new.
+    fn lived_mut(&mut self, kind: u16) -> &mut CropsLived {
+        let i = match self.spans.binary_search_by_key(&kind, |l| l.kind) {
+            Ok(i) => i,
+            Err(i) => {
+                self.spans.insert(
+                    i,
+                    CropsLived {
+                        kind,
+                        ..CropsLived::default()
+                    },
+                );
+                i
+            }
+        };
+        &mut self.spans[i]
+    }
+
+    /// It saw on `day` a place of `kind` hold more than at its look
+    /// before, its crop believed bearing: the fruit still coming.
+    fn saw_rising(&mut self, kind: u16, day: u32) {
+        let Some(lived) = self
+            .spans
+            .binary_search_by_key(&kind, |l| l.kind)
+            .ok()
+            .map(|i| &mut self.spans[i])
+        else {
+            return;
+        };
+        if let Some((_, came)) = lived.came {
+            let into = day.saturating_sub(came);
+            lived.rising = Some(lived.rising.map_or(into, |r| r.max(into)));
+        }
+    }
+
+    /// Whether `kind`'s plants, its crop `bears` believed bearing, will
+    /// bear again this crop (K6, 2 December 2026; before, the calendar's
+    /// `crops::ripening`): `today` is fewer journées into the crop than
+    /// it saw the fruit still coming last time, or no more than it saw it
+    /// coming this time, and fewer than the last crop bore. A body that
+    /// never lived it expects nothing more.
+    fn still_coming(&self, kind: u16, bears: Bears, today: u32) -> bool {
+        let Some(lived) = self.lived(kind) else {
+            return false;
+        };
+        let Some((crop, came)) = lived.came else {
+            return false;
+        };
+        if crop != (bears.crop, bears.year) {
+            return false;
+        }
+        let into = today.saturating_sub(came);
+        if lived.bore.is_some_and(|bore| into >= bore) {
+            return false;
+        }
+        lived.rose.is_some_and(|rose| into < rose) || lived.rising.is_some_and(|r| into <= r)
+    }
+}
+
+impl CropsLived {
+    /// It saw or was told on `day` that a plant of its kind bears
+    /// `bears` (`None`: nothing): a crop coming on starts its count; one
+    /// ending, or followed by another, closes it.
+    fn saw(&mut self, bears: Option<Bears>, day: u32) {
+        let now = bears.map(|b| (b.crop, b.year));
+        let held = self.came.map(|c| c.0);
+        if now == held {
+            return;
+        }
+        if let Some((_, came)) = self.came.take() {
+            self.bore = Some(day.saturating_sub(came));
+            if let Some(rising) = self.rising.take() {
+                self.rose = Some(rising);
+            }
+        }
+        self.rising = None;
+        if let Some(crop) = now {
+            self.came = Some((crop, day));
         }
     }
 }
@@ -1283,6 +1402,52 @@ impl Sky {
             night: Some(spread(1, per_day - light)),
         }
     }
+}
+
+/// A founder's memory of the crops of each kind it lived before the world
+/// began (K6, K12, 2 December 2026; the project lead: the founders' knowledge
+/// as the memory a lived season leaves, roughly right and varied by
+/// person): how many journées the kind's crop bore and kept ripening (the
+/// crop in season now, else its first), each off the truth by a factor
+/// drawn for it ([`starting_permille`]); and, for a crop on now, the
+/// journée it came on. Not what bears now: that it sees ([`Seasons`]).
+fn recalled_crops(
+    world: &World,
+    rules: &Content,
+    food: &Food,
+    seed: u64,
+    id: BodyId,
+) -> Vec<CropsLived> {
+    let (calendar, tick) = (world.calendar(), world.tick());
+    let today = today_u32(world);
+    food.crops
+        .iter()
+        .enumerate()
+        .filter_map(|(kind, crops)| {
+            let kind = u16::try_from(kind).ok()?;
+            let on = crops.iter().find_map(|&i| {
+                crops::in_season(&rules.crops[i], calendar, tick).map(|year| (i, year))
+            });
+            let crop = on.map_or(*crops.first()?, |(i, _)| i);
+            let (days, rising) = crops::span_days(&rules.crops[crop], calendar);
+            let what = 2 + 2 * u64::from(kind);
+            let spread = |off: u64, value: u64| {
+                u32::try_from(value * starting_permille(rules, seed, id, what + off) / 1000)
+                    .unwrap_or(u32::MAX)
+            };
+            let came = on.and_then(|(i, year)| {
+                let into = crops::days_on(&rules.crops[i], calendar, tick)?;
+                Some(((i, year), today.saturating_sub(u32::try_from(into).ok()?)))
+            });
+            Some(CropsLived {
+                kind,
+                came,
+                rising: None,
+                bore: Some(spread(0, days)),
+                rose: Some(spread(1, rising)),
+            })
+        })
+        .collect()
 }
 
 /// The factor, in thousandths, by which a founder's starting memory of a
@@ -6018,6 +6183,12 @@ impl Brains {
         let now = world.tick().0;
         let first = now + u64::from(body.0) % wake_spread(world);
         let run_seed = self.seed;
+        // What it lived of the crops before the world began (K6, K12).
+        let crops_lived = if given {
+            recalled_crops(world, rules, &self.food, run_seed, body)
+        } else {
+            Vec::new()
+        };
         let mind = self.minds.entry(body).or_insert_with(|| {
             // Its first thought too in its own tick: a tribe born at once
             // does not think all in one.
@@ -6057,6 +6228,7 @@ impl Brains {
             // has lived none.
             if given {
                 mind.sky = Sky::recalled(world, rules, run_seed, body);
+                mind.seasons.spans = crops_lived;
             }
             mind
         });
@@ -9910,6 +10082,22 @@ fn remember_places(
     for (key, kinds) in seen {
         let place = mind.places.entry(key).or_default();
         for seen in kinds {
+            // The fruit still coming (K6, 2 December 2026): the place, seen
+            // as whole as before since its kind's crop came on, holds more
+            // than at that look.
+            let before = place.kinds.iter().find(|k| k.kind == seen.kind);
+            let came = mind
+                .seasons
+                .lived(seen.kind)
+                .and_then(|l| l.came)
+                .map(|(_, came)| came);
+            if let (Some(before), Some(came)) = (before, came)
+                && place.looked_day.is_some_and(|d| d >= came)
+                && seen.plants >= before.plants
+                && seen.best_kj > before.best_kj
+            {
+                mind.seasons.saw_rising(seen.kind, day);
+            }
             place.saw(seen.kind, seen.plants, seen.holding, seen.best_kj);
         }
         place.looked_day = Some(day);
@@ -12527,8 +12715,12 @@ fn pick_in_place<'a>(
             }
         }
     }
+    // More comes to a bare plant while the fruit is still coming, as the
+    // body lived its kind's crops (K6, 2 December 2026): never the
+    // calendar.
+    let today = today_u32(world);
     for (kind, bears, _, _) in bearing {
-        if crops::ripening(&rules.crops[bears.crop], world.calendar(), world.tick()) {
+        if mind.seasons.still_coming(kind, bears, today) {
             place.not_before = Some(later);
         } else {
             place.spend(kind, bears.year);
@@ -16339,6 +16531,88 @@ mod tests {
             carried_kj(&world, &rules, id) > 0 || picked > 0,
             "it carries what it picked, or laid it down"
         );
+    }
+
+    #[test]
+    fn a_bare_plant_is_left_for_later_only_by_one_who_lived_its_fruit_still_coming() {
+        // K6 (2 December 2026): day 21, the blackberries still ripen by
+        // the calendar. The body saw the brambles by it full; then every
+        // plant of the land is picked bare. Whether more comes to them is
+        // what it lived of the bramble's crops, never the calendar.
+        use crate::crops::tests::{body_by, run_to, valley_with};
+        let spent_by = |lived: &dyn Fn(&mut Mind, u16)| {
+            let (mut world, rules, chunk, bramble) = valley_with("bramble");
+            run_to(&mut world, &rules, 21);
+            let year = world.ripe_on(chunk, &bramble)[0].year;
+            let id = body_by(&mut world, &bramble);
+            let mut brains = Brains::new(7);
+            brains.adopt(&world, &rules, id);
+            near_sighted(&mut brains, id);
+            let kind = brains.food.numbers["bramble"];
+            lived(brains.minds.get_mut(&id).unwrap(), kind);
+            run_valley(&mut world, &rules, &mut brains, 1);
+            let side = 256 / i32::try_from(CHUNK_SIZE).unwrap();
+            for c in (0..side).flat_map(|y| (0..side).map(move |x| ChunkPos::new(x, y))) {
+                let ripe: Vec<_> = world
+                    .bearers_in(c)
+                    .iter()
+                    .flat_map(|b| world.ripe_on(c, b).into_iter().map(|r| (b.source, r)))
+                    .collect();
+                for (source, r) in ripe {
+                    world.record_pick(c, source, &r.gives, r.year, 1_000_000);
+                }
+            }
+            assert_eq!(world.ripe_on(chunk, &bramble), []);
+            let ticks = hour(&world);
+            run_valley(&mut world, &rules, &mut brains, ticks);
+            let side = place_side(&rules);
+            let place = &brains.mind(id).unwrap().places[&place_of(bramble.at.tile(), side)];
+            assert!(place.looked_day.is_some());
+            place.is_spent(kind, year)
+        };
+        // A founder remembers when this crop came on and that the fruit
+        // kept coming far into the last one: it comes back later.
+        assert!(!spent_by(&|mind, kind| {
+            mind.seasons.lived_mut(kind).rose = Some(1000);
+        }));
+        // One who remembers the last crop over sooner than this one has
+        // run, or who never lived the bramble's crops: found bare for the
+        // year.
+        assert!(spent_by(&|mind, kind| {
+            let lived = mind.seasons.lived_mut(kind);
+            (lived.rose, lived.bore) = (Some(1000), Some(0));
+        }));
+        assert!(spent_by(&|mind, _| mind.seasons.spans.clear()));
+    }
+
+    #[test]
+    fn the_crops_a_body_lived_are_counted_from_what_it_saw_come_and_go() {
+        // K6, K12 (2 December 2026).
+        let bears = |year| Bears {
+            crop: 3,
+            year,
+            kj: 100,
+            per_hour_g: 100,
+        };
+        let mut seasons = Seasons::default();
+        seasons.learn(1, None, 1, false);
+        seasons.learn(1, Some(bears(1)), 3, false);
+        // Seen bearing again: the same crop, counted from its coming.
+        seasons.learn(1, Some(bears(1)), 4, false);
+        seasons.saw_rising(1, 5);
+        assert!(seasons.still_coming(1, bears(1), 5), "seen still coming");
+        assert!(!seasons.still_coming(1, bears(1), 6), "nothing more known");
+        seasons.learn(1, None, 10, true);
+        let lived = *seasons.lived(1).unwrap();
+        assert_eq!(
+            (lived.bore, lived.rose, lived.came),
+            (Some(7), Some(2), None)
+        );
+        // The next crop: more comes in its first two journées.
+        seasons.learn(1, Some(bears(2)), 20, false);
+        assert!(seasons.still_coming(1, bears(2), 21));
+        assert!(!seasons.still_coming(1, bears(2), 22));
+        assert!(!seasons.still_coming(1, bears(1), 21), "another crop");
     }
 
     #[test]
