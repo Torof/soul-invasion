@@ -549,6 +549,8 @@ impl Report {
         // --- end of water held in a hollow ---
         value["fatigue"] = self.fatigue.json();
         value["fire_presence"] = self.fire_presence.json();
+        // --- fire in the world (2 December 2026) ---
+        value["burning"] = self.burning.clone();
         // --- end of learning causes ---
         // --- the search for an absent kin (27 November 2026) ---
         value["search"] = self.search.json();
@@ -648,6 +650,9 @@ impl Report {
         // --- who is at the evening fire (2 December 2026): last ---
         out.push_str(",\n  \"fire_presence\": ");
         layout(&value["fire_presence"], 1, &mut out);
+        // --- fire in the world (2 December 2026): last ---
+        out.push_str(",\n  \"burning\": ");
+        layout(&value["burning"], 1, &mut out);
         out.push_str("\n}\n");
         out
     }
