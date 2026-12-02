@@ -225,21 +225,20 @@ pub(super) fn walk_cost(
 }
 
 /// The deep fatigue `body` will wake with after tonight's sleep: what it
-/// has now, asleep through a night as long as the season's, by the law
-/// it knows ([`crate::content::Tiredness::spend`], ten minutes a step).
-pub(super) fn rested(world: &World, rules: &Content, body: &Body) -> u32 {
+/// has now, asleep through a night as long as the last it lived
+/// (`night_ticks`, K8, 2 December 2026; before, the season's read on the
+/// calendar), by the law it knows ([`crate::content::Tiredness::spend`],
+/// ten minutes a step).
+pub(super) fn rested(world: &World, rules: &Content, body: &Body, night_ticks: u64) -> u32 {
     let Some(tiredness) = &rules.needs.tiredness else {
         return 0;
     };
-    let night_percent = 100u64.saturating_sub(u64::from(
-        rules.needs.night_from_percent.get(world.time().season),
-    ));
     let per_day = world.calendar().ticks_per_day();
     let step = per_day / 144;
     let mut spent = body.condition().spent();
     let mut gut = body.condition().gut_j;
     let passed = u64::from(rules.needs.gut_kj_per_hour) * 1000 / 6;
-    for _ in 0..144 * night_percent / 100 {
+    for _ in 0..(144 * night_ticks / per_day.max(1)).min(144) {
         let fed = rules.needs.fed(gut);
         tiredness.spend(
             &rules.needs,
@@ -296,7 +295,8 @@ pub(super) fn trip_worth(
     };
     let speed = m_per_hour(world, rules);
     trip.home.cost = walk_cost(rules, (sleep, tired), minutes, speed);
-    trip.out.cost = walk_cost(rules, (0, rested(world, rules, body)), minutes, speed);
+    let rest = rested(world, rules, body, mind.sky.night_ticks());
+    trip.out.cost = walk_cost(rules, (0, rest), minutes, speed);
     if weighs_ties(rules) {
         let out = night_here(world, rules, id, here);
         let at_home = mind.home_night.unwrap_or(out);

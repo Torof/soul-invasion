@@ -310,6 +310,33 @@ pub fn days_left(crop: &Crop, calendar: &Calendar, tick: Tick) -> Option<u64> {
     Some(ticks / calendar.ticks_per_day().max(1))
 }
 
+/// The whole days a crop of `crop` stands on its plants in a cycle of
+/// `calendar` (its span from `from` to `until`; a crop there all year,
+/// the whole cycle), and the days of it over which it ripens
+/// ([`Ripen::rise`]): what a body that lived its seasons remembers of it
+/// (2 December 2026).
+#[must_use]
+pub fn span_days(crop: &Crop, calendar: &Calendar) -> (u64, u64) {
+    let (from, until) = (point(crop.from), point(crop.until));
+    let hundredths = if from < until {
+        until - from
+    } else {
+        400 - from + until
+    };
+    let days = hundredths * u64::from(calendar.days_per_cycle()) / 400;
+    (days, days * u64::from(crop.ripen.rise) / 100)
+}
+
+/// The whole days since `crop`'s span began at `tick`, `None` out of its
+/// season.
+#[must_use]
+pub fn days_on(crop: &Crop, calendar: &Calendar, tick: Tick) -> Option<u64> {
+    let span = span_at(crop.from, crop.until, calendar, tick)?;
+    // `span` counts in four hundredths of a tick.
+    let ticks = u64::try_from(span.done / 400).unwrap_or(u64::MAX);
+    Some(ticks / calendar.ticks_per_day().max(1))
+}
+
 /// Is `crop` still ripening at `tick` ([`Ripen::rise`])? What is picked
 /// bare then is not bare for long: more comes until it is ripe.
 #[must_use]

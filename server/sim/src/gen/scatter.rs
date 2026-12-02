@@ -239,6 +239,10 @@ pub(crate) mod purpose {
     /// The starting memory (1 December 2026): the strength each founder
     /// holds a starting belief with.
     pub(crate) const LEARN_START: u64 = 0x0d59_57a7;
+    /// The starting memory of lengths (2 December 2026): how far off the
+    /// truth each founder remembers the light, the night and each kind's
+    /// season.
+    pub(crate) const LEARN_LENGTH: u64 = 0x0d59_1e9a;
 
     /// A tree's own share of its kind's girth (D57, amended 27 November
     /// 2026), by where it stands.
@@ -246,7 +250,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 85] = [
+    pub(crate) const ALL: [u64; 86] = [
         LIFE_SEED,
         TREE_CELL,
         TREE_GAP,
@@ -332,6 +336,7 @@ pub(crate) mod purpose {
         LEARN_SUSPECT,
         LEARN_ACT,
         LEARN_START,
+        LEARN_LENGTH,
     ];
 }
 

@@ -592,9 +592,9 @@ pub const TRUST_DAYS: u32 = 10;
 /// whose news lasts `lasting_days` (D55, amended by lot 5a): the jitter is
 /// the night's it was heard, the record's age is counted to `today` and
 /// takes its 50 points over `lasting_days` instead of [`TRUST_DAYS`]. A
-/// place heard is believed less as it ages, as fast as what it bears goes:
-/// leaves picked in minutes are old news by the next evening, nuts keep
-/// for weeks (`content/needs.ron`, `fire.told_days_per_hour`). Still a
+/// place heard is believed less as it ages, as long as the listener
+/// remembers its kind bore (K12, 2 December 2026; `content/needs.ron`,
+/// `fire.told_days_max`). Still a
 /// function, never stored: asked again the same day, the same.
 #[must_use]
 pub fn credit_lasting(

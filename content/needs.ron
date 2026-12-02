@@ -560,17 +560,15 @@
     //                   written in seasons, it follows the calendar, D09):
     //                   what the tribe knows is their union; a record
     //                   nobody holds any more is freed.
-    // told_days_per_hour: 4 — how long a told state is worth believing
-    //                   follows what the place bears (lot 5a, decided by
-    //                   the project lead on 23 November 2026): for each hour
-    //                   of work one of its plants holds (its crop's grams of
-    //                   a usual year over per_hour_g), four days; over them a
-    //                   listener's credit loses its 50 points of age, never
-    //                   over more days than the crop has left in its season.
-    //                   Four keeps lot 4's pace (ten days) for hazelnuts
-    //                   (2.5 hours a tree); dandelion leaves (8 minutes a
-    //                   plant) are old news by the next evening.
-    // told_days_max:  20 — and at most twenty days, whatever it bears.
+    // told_days_max:  20 — how long a told state is worth believing follows
+    //                   what the listener lived of the kind (K12, 2 December
+    //                   2026): as many journées as it remembers the kind's
+    //                   last crop bore, at most twenty, at least one; one
+    //                   that never lived a crop of it believes it ten (any
+    //                   tale's). Over them a listener's credit loses its 50
+    //                   points of age. Before, four days for each hour of
+    //                   work one of its plants held, read in the content
+    //                   (told_days_per_hour, removed).
     // denied_per_night: 6 — "I found it bare" takes no slot (lot 5a): a
     //                   body that found bare a place whose record it held
     //                   said food tells it besides its told_per_night, as
@@ -584,7 +582,6 @@
         heard_by_age: [(2, 6), (8, 12), (14, 20), (16, 24)],
         place_buckets: (1, 4),
         hearth_seasons: 4,
-        told_days_per_hour: 4,
         told_days_max: 20,
         denied_per_night: 6,
     ),
@@ -1893,6 +1890,15 @@
                 from_years: 16,
             ),
         ],
+        // The starting memory of lengths (2 December 2026, the project lead:
+        // the founders' knowledge written as the memory a lived day or season
+        // leaves, roughly right and varied by person): each founder remembers
+        // the light and the night of the day before the world began, how many
+        // journées each kind of its land bore and kept ripening, each off the
+        // truth by a factor drawn for it between the two, in thousandths
+        // (0.7 to 1.3 times). Absent: exactly the truth. Never a deliberate
+        // error: a tribe of a hundred thousand years knows its seasons.
+        starting_spread_permille: Some((700, 1300)),
     ),
     // The search for an absent kin (D56, amended 27 November 2026): at the
     // dawn's fire a spouse, a parent or a child not seen for `after_nights`
