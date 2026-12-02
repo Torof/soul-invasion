@@ -1283,7 +1283,7 @@ fn transport(out: &Path, s: &Settings, planet: Net, pictures: bool) -> String {
         }
         if t % 50_000 == 0 {
             let g = &h.globe;
-            let turned = um * t as f64 / 1e3 / (RADIUS_KM * 1e6);
+            let turned = um * t as f64 / 1e6 / RADIUS_KM;
             // The continent against the first one turned exactly.
             let (mut wrong, mut now) = (0.0, 0.0);
             for i in 0..n {
