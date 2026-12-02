@@ -105,11 +105,11 @@ def charts(d, p):
     put = [round((x.get("put_kj") or 0) / 1000) for x in days]
     eat = [round((x.get("eaten_kj") or 0) / 1000) for x in days]
     top = max(res + put + eat + [1])
-    a = reading.Chart(0, max(xs[-1], yd), top, "cycles des saisons", "MJ", yd, size=(1000, 230), winters=True)
+    a = reading.Chart(0, max(xs[-1], yd), top, "cycles des saisons", "MJ", yd, size=(1000, 230), seasons=True)
     a.line(xs, res, "#7a4a1a", "réserve à l’aube")
     a.line(xs, put, "#3a8a4a", "posé dans la journée")
     a.line(xs, eat, "#c33", "mangé dans la journée")
-    b = reading.Chart(0, max(xs[-1], yd), 100, "cycles des saisons", "% des adultes", yd, pct=True, size=(1000, 200), winters=True)
+    b = reading.Chart(0, max(xs[-1], yd), 100, "cycles des saisons", "% des adultes", yd, pct=True, size=(1000, 200), seasons=True)
     b.line(xs, [x.get("out_percent") for x in days], "#9ab", "sortis de leur camp (boire compris)")
     b.line(xs, [x.get("gathered_percent") for x in days], "#36c", "partis cueillir")
     return (a.svg("les réserves des foyers, journée après journée")

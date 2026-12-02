@@ -50,6 +50,32 @@ NO_DATA = "pas de données, relancer avec le vivarium récent"
 NO_POSITIONS = "pas de positions dans ce run"
 SEASON_ALL = ["spring", "summer", "autumn", "winter"]   # the year cut in four, spring first (time.rs)
 SEASON_IN = {"winter": "en hiver", "spring": "au printemps", "summer": "en été", "autumn": "en automne"}
+SEASON_FILL = ["#e3f1dc", "#fbf1cc", "#f8e0cc", "#dde6ee"]   # spring, summer, autumn, winter: the charts' backgrounds
+CYCLE_LINE = "#9a9890"   # the stronger line at each cycle's start
+
+
+def season_spans(days, yd):
+    """The seasons of the run as `(cycle, season index, first day, last day)`, days counted from 1,
+    each cycle cut in four quarters, spring first (time.rs)."""
+    out = []
+    c = 0
+    while c * yd < days:
+        for s in range(4):
+            a, b = c * yd + s * yd // 4 + 1, min(days, c * yd + (s + 1) * yd // 4)
+            if b >= a:
+                out.append((c + 1, s, a, b))
+        c += 1
+    return out
+
+
+def season_legend_svg(x, y):
+    """The four season swatches, in a row from (x, y)."""
+    g = []
+    for i, name in enumerate(["printemps", "été", "automne", "hiver"]):
+        g.append(f'<rect x="{x}" y="{y - 9}" width="12" height="11" rx="2" fill="{SEASON_FILL[i]}" stroke="#ddd"/>'
+                 f'<text x="{x + 16}" y="{y}" font-size="11">{name}</text>')
+        x += 16 + len(name) * 6.5 + 16
+    return "".join(g)
 # What a technique changes, in one clause, for the techniques' table and the verdict.
 KIND_CHANGE = {
     "wider": "on cherche la nourriture deux fois plus loin du camp",
@@ -417,9 +443,11 @@ class Chart:
 
     W, H, L, R, T, B = 660, 230, 50, 14, 12, 34
 
-    def __init__(self, xlo, xhi, ytop, xlabel, ylabel, year_days=50, pct=False, size=None, winters=False):
+    def __init__(self, xlo, xhi, ytop, xlabel, ylabel, year_days=50, pct=False, size=None, seasons=False):
         if size:
             self.W, self.H = size
+        if seasons:   # room on top for the cycles' names
+            self.T = 26
         self.xlabel, self.ylabel = xlabel, ylabel
         self.year_days = year_days
         self.x = Scale(xlo, xhi, self.L, self.W - self.R)
@@ -428,7 +456,7 @@ class Chart:
         self.parts = []
         self.legend = []
         self.xlo, self.xhi = xlo, xhi
-        self.winters = winters
+        self.seasons = seasons
 
     def line(self, xs, ys, color, name=None, dash=False, width=1.6):
         pts = " ".join(f"{self.x(x):.1f},{self.y(y):.1f}" for x, y in zip(xs, ys) if y is not None)
@@ -464,16 +492,14 @@ class Chart:
 
     def svg(self, title=""):
         g = [f'<svg class="chart" viewBox="0 0 {self.W} {self.H}" role="img" aria-label="{h(title)}">']
-        # winters shaded: the last quarter of every year
-        if self.winters:
+        # the seasons as backgrounds, a stronger line and the cycle's name on top at each cycle's start
+        if self.seasons:
             yd = self.year_days
-            yr = 0
-            while yr * yd < self.xhi:
-                w0, w1 = max(self.xlo, yr * yd + math.ceil(yd * 3 / 4) + 1), min(self.xhi, (yr + 1) * yd)
-                if w1 > w0:
-                    g.append(f'<rect class="winter" x="{self.x(w0):.1f}" y="{self.T}" width="{self.x(w1) - self.x(w0):.1f}" '
-                             f'height="{self.H - self.B - self.T}" fill="#dde6ee"><title>hiver du cycle {yr + 1}</title></rect>')
-                yr += 1
+            for c, si, a, b in season_spans(math.ceil(self.xhi), yd):
+                x0, x1 = max(self.xlo, a - 1), min(self.xhi, b)
+                if x1 > x0:
+                    g.append(f'<rect x="{self.x(x0):.1f}" y="{self.T}" width="{self.x(x1) - self.x(x0):.1f}" '
+                             f'height="{self.H - self.B - self.T}" fill="{SEASON_FILL[si]}"><title>{SEASON_FR[SEASON_ALL[si]]} du cycle {c}</title></rect>')
         # grid and y axis
         for v in y_ticks(self.ytop):
             py = self.y(v)
@@ -484,7 +510,16 @@ class Chart:
         first = math.floor(self.xlo / yd) if self.xlo > 0 else 0
         n_years = max(1, math.ceil(self.xhi / yd))
         every = 1 if n_years <= 12 else 2 if n_years <= 30 else 5
-        for yr in range(first, n_years + 1):
+        if self.seasons:
+            for yr in range(first, n_years):
+                day = yr * yd
+                if day < self.xlo or day >= self.xhi:
+                    continue
+                px = self.x(day)
+                g.append(f'<line x1="{px:.1f}" x2="{px:.1f}" y1="{self.T - 14}" y2="{self.H - self.B}" stroke="{CYCLE_LINE}" stroke-width="1.3"/>')
+                if yr % every == 0:
+                    g.append(f'<text x="{px + 4:.1f}" y="{self.T - 5}" font-size="11" font-weight="600">cycle {yr + 1}</text>')
+        for yr in ([] if self.seasons else range(first, n_years + 1)):
             day = yr * yd
             if day < self.xlo or day > self.xhi + yd:
                 continue
@@ -492,14 +527,25 @@ class Chart:
             g.append(f'<line x1="{px:.1f}" x2="{px:.1f}" y1="{self.T}" y2="{self.H - self.B}" stroke="#eee"/>')
             if yr % every == 0:
                 g.append(f'<text x="{px:.1f}" y="{self.H - self.B + 14}" text-anchor="middle" font-size="11">{yr}</text>')
-        g.append(f'<text x="{(self.L + self.W - self.R) / 2:.0f}" y="{self.H - 4}" text-anchor="middle" font-size="11" fill="#555">{h(self.xlabel)}</text>')
+        if self.seasons:
+            g.append(season_legend_svg(self.L + 4, self.H - self.B + 18))
+        else:
+            g.append(f'<text x="{(self.L + self.W - self.R) / 2:.0f}" y="{self.H - 4}" text-anchor="middle" font-size="11" fill="#555">{h(self.xlabel)}</text>')
         g.append(f'<text transform="translate(12,{(self.T + self.H - self.B) / 2:.0f}) rotate(-90)" text-anchor="middle" font-size="11" fill="#555">{h(self.ylabel)}</text>')
         g.append(f'<line x1="{self.L}" x2="{self.L}" y1="{self.T}" y2="{self.H - self.B}" stroke="#888"/>')
         g.append(f'<line x1="{self.L}" x2="{self.W - self.R}" y1="{self.H - self.B}" y2="{self.H - self.B}" stroke="#888"/>')
         g.extend(self.parts)
-        # legend, top right
+        # legend: with the seasons, in a row at the bottom right; else top right
+        if self.seasons:
+            lx, ly = self.W - self.R, self.H - self.B + 18
+            for color, name, dash in reversed(self.legend[:8]):
+                d = ' stroke-dasharray="4 3"' if dash else ""
+                lx -= len(name) * 6.5
+                g.append(f'<text x="{lx:.0f}" y="{ly}" font-size="11">{h(name)}</text>'
+                         f'<line x1="{lx - 22:.0f}" x2="{lx - 4:.0f}" y1="{ly - 4}" y2="{ly - 4}" stroke="{color}" stroke-width="3"{d}/>')
+                lx -= 36
         lx = self.W - self.R - 6
-        for i, (color, name, dash) in enumerate(self.legend[:8]):
+        for i, (color, name, dash) in enumerate([] if self.seasons else self.legend[:8]):
             ly = self.T + 6 + i * 14
             d = ' stroke-dasharray="4 3"' if dash else ""
             g.append(f'<text x="{lx - 22}" y="{ly + 4}" text-anchor="end" font-size="11">{h(name)}</text>')
@@ -542,7 +588,7 @@ def year_marks(d, tribe_index, curve):
 
 def population_chart(d, label=None, color_of=None, dash=False, chart=None, hover=True, wide=False):
     """Alive per tribe over the days; `color_of(tribe, i)` picks the colour. `wide`: the run
-    page's form, the whole width, years marked and winters shaded."""
+    page's form, the whole width, the seasons as backgrounds and the cycles named on top."""
     c = d.get("curves") or {}
     days = c.get("days") or []
     by_tribe = c.get("alive_by_tribe") or []
@@ -550,9 +596,7 @@ def population_chart(d, label=None, color_of=None, dash=False, chart=None, hover
     top = max((max(v) for v in by_tribe if v), default=1)
     if chart is None:
         chart = Chart(0, max(days[-1] if days else 1, year_days(d)), top, "cycles des saisons", "vivants", year_days(d),
-                      size=(1000, 260) if wide else None, winters=wide)
-        if wide:
-            chart.legend_item("#dde6ee", "hivers")
+                      size=(1000, 260) if wide else None, seasons=wide)
     else:
         chart.ytop = nice_max(max(chart.ytop, top))
         chart.y = Scale(0, chart.ytop, chart.H - chart.B, chart.T)
@@ -1497,7 +1541,7 @@ ul.points li b{font-weight:700}ul.points.top{font-size:1.08em;margin:.4em 0 1.1e
 .spark svg{width:3.6em;height:1em}.spark .ar{font-size:.9em}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 svg.chart{background:var(--surface)}svg.chart text{fill:var(--ink2)}
 svg.chart [stroke="#ddd"],svg.chart [stroke="#eee"]{stroke:var(--line)}svg.chart [stroke="#888"]{stroke:var(--muted)}
-svg.chart [fill="#dde6ee"]{fill:var(--winter)}svg.chart [stroke="#fff"]{stroke:var(--surface)}
+svg.chart [fill="#e3f1dc"]{fill:var(--spring)}svg.chart [fill="#fbf1cc"]{fill:var(--summer)}svg.chart [fill="#f8e0cc"]{fill:var(--autumn)}svg.chart [fill="#dde6ee"]{fill:var(--winter)}svg.chart [stroke="#9a9890"]{stroke:var(--muted)}svg.chart [stroke="#fff"]{stroke:var(--surface)}
 .mapbox,.map2{background:var(--surface)}
 .hero-sub{color:var(--muted);max-width:48em;margin:0 0 1em;font-size:.9em}
 .tiles6{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8em;margin:.6em 0 .6em}

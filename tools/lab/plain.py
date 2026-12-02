@@ -520,11 +520,11 @@ def sparkline(d):
 
 def frise(d):
     """Births and deaths on one line of time: a birth a small mark above the line, a death a mark
-    below in the colour of its cause, at its day; the winters in pale bands."""
+    below in the colour of its cause, at its day; the seasons as backgrounds, the cycles named on top."""
     days = reading.run_days(d) or 1
     yd = reading.year_days(d)
-    W, L, R, Hh = 1000, 50, 14, 170
-    mid = Hh // 2
+    W, L, R, Hh, T, Bb = 1000, 50, 14, 190, 24, 24
+    mid = (T + Hh - Bb) // 2
     x = reading.Scale(0, days, L, W - R)
     width = max(1, W - L - R)
     bin_days = max(1, math.ceil(days * 4 / width))
@@ -539,20 +539,19 @@ def frise(d):
     if not ups and not downs:
         return '<p class=muted>Aucune naissance ni aucune mort pendant le run.</p>'
     peak = max([len(v) for v in ups.values()] + [len(v) for v in downs.values()] + [1])
-    step = min(5.0, (mid - 14) / peak)
+    step = min(5.0, (mid - T - 4) / peak)
     mw = max(1.5, x(bin_days) - x(0) - 1)
     g = [f'<svg class="chart frise" viewBox="0 0 {W} {Hh}" role=img aria-label="naissances et morts sur une frise">']
-    yr = 0
-    while yr * yd < days:
-        w0, w1 = yr * yd + math.ceil(yd * 3 / 4), min(days, (yr + 1) * yd)
-        if w1 > w0:
-            g.append(f'<rect class="winter" x="{x(w0):.1f}" y="6" width="{x(w1) - x(w0):.1f}" height="{Hh - 26}" fill="#dde6ee">'
-                     f'<title>hiver du cycle {yr + 1}</title></rect>')
-        yr += 1
-    for yr in range(0, math.ceil(days / yd)):
-        a, b = yr * yd, min((yr + 1) * yd, days)
-        g.append(f'<line x1="{x(a):.1f}" x2="{x(a):.1f}" y1="6" y2="{Hh - 20}" stroke="#eee"/>')
-        g.append(f'<text x="{(x(a) + x(b)) / 2:.1f}" y="{Hh - 6}" text-anchor="middle" font-size="11">cycle {yr + 1}</text>')
+    for c, si, a, b in reading.season_spans(days, yd):
+        g.append(f'<rect x="{x(a - 1):.1f}" y="{T}" width="{x(b) - x(a - 1):.1f}" height="{Hh - Bb - T}" fill="{reading.SEASON_FILL[si]}">'
+                 f'<title>{reading.SEASON_FR[reading.SEASON_ALL[si]]} du cycle {c}</title></rect>')
+    n_cycles = math.ceil(days / yd)
+    every = 1 if n_cycles <= 12 else 2 if n_cycles <= 30 else 5
+    for yr in range(0, n_cycles):
+        g.append(f'<line x1="{x(yr * yd):.1f}" x2="{x(yr * yd):.1f}" y1="{T - 14}" y2="{Hh - Bb}" stroke="{reading.CYCLE_LINE}" stroke-width="1.3"/>')
+        if yr % every == 0:
+            g.append(f'<text x="{x(yr * yd) + 4:.1f}" y="{T - 5}" font-size="11" font-weight="600">cycle {yr + 1}</text>')
+    g.append(reading.season_legend_svg(L + 4, Hh - 6))
     g.append(f'<line x1="{L}" x2="{W - R}" y1="{mid}" y2="{mid}" stroke="#888"/>')
     g.append(f'<text x="{L - 6}" y="{mid - 6}" text-anchor="end" font-size="11">nés</text>'
              f'<text x="{L - 6}" y="{mid + 14}" text-anchor="end" font-size="11">morts</text>')
@@ -686,7 +685,7 @@ LEADS = {
              "(les endroits où l’on se tenait à midi, les trajets et les camps, la nourriture, l’eau, les morts et les naissances).",
     "population": "Combien de vivants compte chaque tribu, journée après journée ; les bandes pâles sont les hivers.",
     "frise": "Chaque naissance au-dessus de la ligne et chaque mort en dessous, à la journée où elle arrive, sur le même temps que la courbe.",
-    "ages": "Combien d’hommes et de femmes de chaque âge vivent à la première journée et au dernier, par tranches de dix années d’âge.",
+    "ages": "Combien d’enfants, d’adultes et d’anciens vivent au fil du run, puis les hommes et les femmes de chaque âge à la fin, le départ en pointillé.",
     "couples": "Combien de couples se forment ou se séparent, et si mari et femme se réveillent l’un près de l’autre : "
                "sans cela, pas d’enfant.",
     "foyer": pooling.LEAD,

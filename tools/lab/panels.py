@@ -278,14 +278,11 @@ def map_year(d, year):
 
 # --- the curves as small multiples ------------------------------------------------------------
 
-def winters(d):
-    """The winters as `[first_day, last_day]`, for the charts' pale bands."""
-    yd = reading.year_days(d)
-    out = []
-    for y in range(1, (reading.last_year(d) or 0) + 1):
-        a = (y - 1) * yd + 1 + 3 * yd // 4
-        out.append([a, y * yd])
-    return out
+def seasons(d):
+    """The seasons as `[first_day, last_day, season index]` (spring 0 … winter 3), for the charts'
+    backgrounds."""
+    days = max(reading.run_days(d) or 0, (reading.last_year(d) or 0) * reading.year_days(d))
+    return [[a, b, si] for _c, si, a, b in reading.season_spans(days, reading.year_days(d))]
 
 
 NONE_FR = {"births": "aucune naissance sur tout le run", "want": "aucune mort de manque sur tout le run",
@@ -362,7 +359,7 @@ def curves(d):
     line("thirst", "La soif", "points sur 100", "soif moyenne des vivants, les deux tribus ensemble, moyenne glissante sur une semaine", by_tribe=False, smooth=8)
     line("fatigue", "La fatigue", "points sur 100", "fatigue moyenne des vivants, les deux tribus ensemble, moyenne glissante sur une semaine", by_tribe=False, smooth=8)
     return {"days": days, "dpy": yd, "last": reading.run_days(d), "tribes": ts, "sides": {t: reading.tribe_side(d, t) for t in ts},
-            "winters": winters(d), "rows": rows}
+            "seasons": seasons(d), "rows": rows}
 
 
 # --- the pieces the page asks for ---------------------------------------------------------------
@@ -1120,15 +1117,18 @@ SM6_JS = r"""
     return [vals[lo] ?? null, 'journée ' + C.days[lo]];
   }
   function chart(row, s, w, hgt, top) {
-    const L = 40, R = 6, T = 6, Bm = 16, iw = w - L - R, ih = hgt - T - Bm, last = C.last || 1;
+    const L = 40, R = 6, T = 16, Bm = 4, iw = w - L - R, ih = hgt - T - Bm, last = C.last || 1;
     const X = d => L + (d - 1) / last * iw, Yv = v => T + ih - v / top * ih;
     const color = row.color ? css('--' + row.color) : row.split ? tc(C.tribes[s]) : css('--ink2');
     let g = '';
-    for (const [a, b] of C.winters) g += `<rect x="${X(a).toFixed(1)}" y="${T}" width="${(X(b + 1) - X(a)).toFixed(1)}" height="${ih}" fill="var(--winter)"/>`;
+    const SF = ['--spring', '--summer', '--autumn', '--winter'];
+    for (const [a, b, si] of C.seasons) if (a <= last) g += `<rect x="${X(a).toFixed(1)}" y="${T}" width="${(X(Math.min(b, last) + 1) - X(a)).toFixed(1)}" height="${ih}" fill="var(${SF[si]})"><title>${SEASON[si]} du cycle ${Math.floor((a - 1) / C.dpy) + 1}</title></rect>`;
     for (const f of (row.digits || top % 2 === 0 ? [0, .5, 1] : [0, 1])) g += `<line x1="${L}" x2="${L + iw}" y1="${Yv(top * f).toFixed(1)}" y2="${Yv(top * f).toFixed(1)}" stroke="var(--line)"/>`
       + `<text x="${L - 4}" y="${(Yv(top * f) + 3).toFixed(1)}" text-anchor="end">${nf(top * f, top * f % 1 ? 1 : 0)}</text>`;
     const years = Math.ceil(last / C.dpy), every = years > 12 ? 5 : years > 6 ? 2 : 1;
-    for (let y = 1; y <= years; y++) if (y === 1 || y % every === 0) g += `<text x="${X((y - 1) * C.dpy + 1 + C.dpy / 2).toFixed(1)}" y="${hgt - 3}" text-anchor="middle">cycle ${y}</text>`;
+    for (let y = 1; y <= years; y++) { const cx = X((y - 1) * C.dpy + 1);
+      g += `<line x1="${cx.toFixed(1)}" x2="${cx.toFixed(1)}" y1="${T - 12}" y2="${T + ih}" stroke="var(--muted)" stroke-width="1.2"/>`;
+      if (y === 1 || y % every === 0) g += `<text x="${(cx + 3).toFixed(1)}" y="${T - 4}" font-weight="600">cycle ${y}</text>`; }
     const vals = row.values[s];
     if (row.kind === 'bars') {
       const bw = Math.max(1, iw / last * C.dpy - 2);
@@ -1595,44 +1595,110 @@ def chronicle_lead(d):
 # --- ages and families ---------------------------------------------------------------------------
 
 AGE_BANDS = [(0, 10), (10, 20), (20, 30), (30, 40), (40, 50), (50, 60), (60, 200)]
+CHILD_YEARS, ELDER_YEARS = 16, 50   # a child under 16 (needs.ron `child_years`, D56); an elder from 50 (no more children, `mate_years`)
+AGE_GROUPS = [("enfants", "#d9a441"), ("adultes", "#5b7fa8"), ("anciens", "#8c6bb1")]
 
 
-def pyramid(d, at_day, title):
+def alive_at(d, p, day):
+    """Whether a person lives at a day of the run (founders from the first day)."""
+    if p.get("born") != "start" and (p.get("born_day") or 1) > day:
+        return False
+    died = (p.get("died") or {}).get("day")
+    return died is None or died > day
+
+
+def age_counts(d, at_day):
+    """The living at a day by ten-year band and sex: `{band: {"man": n, "woman": n}}`."""
     yd = reading.age_year_days(d)
     counts = {b: {"man": 0, "woman": 0} for b in AGE_BANDS}
     for p in d.get("people", []):
-        born = p.get("born_day") or 1
-        died = (p.get("died") or {}).get("day")
-        if p.get("born") != "start" and born > at_day:
-            continue
-        if died is not None and died <= at_day:
+        if not alive_at(d, p, at_day) or p.get("sex") not in ("man", "woman"):
             continue
         a = reading.age_days(d, p, at_day)
-        if a is None or p.get("sex") not in ("man", "woman"):
+        if a is None:
             continue
-        yrs = a / yd
         for b in AGE_BANDS:
-            if b[0] <= yrs < b[1]:
+            if b[0] <= a / yd < b[1]:
                 counts[b][p["sex"]] += 1
-    peak = max([1] + [c[s] for c in counts.values() for s in c])
-    W, row = 300, 18
-    Hh = row * len(AGE_BANDS) + 22
-    mid = W / 2
-    parts = [f'<svg viewBox="0 0 {W} {Hh}" class=pyr role=img aria-label="{h(title)}">',
-             f'<text x="{mid - 6}" y="12" text-anchor=end>hommes</text><text x="{mid + 6}" y="12">femmes</text>']
+    return counts
+
+
+def ages_area(d):
+    """Children, adults and elders over the run, stacked, on the seasons; the numbers on hover."""
+    days = reading.run_days(d) or 1
+    yd, ay = reading.year_days(d), reading.age_year_days(d)
+    n = min(days, 240)
+    samples = sorted({max(1, round(1 + i * (days - 1) / max(1, n - 1))) for i in range(n)})
+    rows = []
+    for day in samples:
+        c = [0, 0, 0]
+        for p in d.get("people", []):
+            if not alive_at(d, p, day):
+                continue
+            a = reading.age_days(d, p, day)
+            if a is None:
+                continue
+            c[0 if a < CHILD_YEARS * ay else 2 if a >= ELDER_YEARS * ay else 1] += 1
+        rows.append(c)
+    top = max([sum(c) for c in rows] + [1])
+    chart = reading.Chart(0, max(days, yd), top, "cycles des saisons", "vivants", yd, size=(1000, 250), seasons=True)
+    X, Y = chart.x, chart.y
+    base = [0] * len(samples)
+    for k, (_name, color) in enumerate(AGE_GROUPS):
+        upper = [b + c[k] for b, c in zip(base, rows)]
+        pts = [f"{X(x):.1f},{Y(v):.1f}" for x, v in zip(samples, upper)] + [f"{X(x):.1f},{Y(v):.1f}" for x, v in reversed(list(zip(samples, base)))]
+        chart.parts.append(f'<polygon points="{" ".join(pts)}" fill="{color}" fill-opacity="0.85" stroke="{color}" stroke-width="0.8"/>')
+        base = upper
+    for i, (day, c) in enumerate(zip(samples, rows)):
+        x0 = X((samples[i - 1] + day) / 2) if i else X(day)
+        x1 = X((samples[i + 1] + day) / 2) if i + 1 < len(samples) else X(day)
+        chart.parts.append(f'<rect class=hov x="{x0:.1f}" y="{chart.T}" width="{max(.5, x1 - x0):.1f}" height="{chart.H - chart.B - chart.T}" fill="transparent">'
+                           f'<title>{h(reading.day_fr(d, day))} : {c[0]} enfants, {c[1]} adultes, {c[2]} anciens ({sum(c)} vivants)</title></rect>')
+    legend = " · ".join(f'<i class=sw style="background:{color}"></i>{name}' for name, color in AGE_GROUPS)
+    return (chart.svg("enfants, adultes et anciens au fil du run")
+            + f'<p class=caption>{legend} : enfants sous {CHILD_YEARS} ans, anciens dès {ELDER_YEARS} ans. '
+              'Survoler la courbe : combien de chaque à cette journée.</p>')
+
+
+def ghost_pyramid(d):
+    """The ages at the last day, men left in blue and women right in pink; the first day as a
+    dotted outline behind; the numbers on hover only."""
+    end, start = age_counts(d, reading.run_days(d) or 1), age_counts(d, 1)
+    peak = max([1] + [c[s] for counts in (end, start) for c in counts.values() for s in c])
+    W, row, top = 420, 22, 22
+    Hh = top + row * len(AGE_BANDS) + 4
+    mid, gap = W / 2, 22
+    span = mid - gap - 6
+    g = [f'<svg viewBox="0 0 {W} {Hh}" class=pyr role=img aria-label="les âges, à la fin et au départ">',
+         f'<text x="{mid - gap}" y="14" text-anchor=end class=al>hommes</text><text x="{mid + gap}" y="14" class=al>femmes</text>']
     for i, b in enumerate(reversed(AGE_BANDS)):
-        y = 18 + i * row
+        y = top + i * row
         label = f"{b[0]}+" if b[1] >= 200 else f"{b[0]}–{b[1] - 1}"
-        m, f = counts[b]["man"], counts[b]["woman"]
-        lm, lf = (mid - 42) * m / peak, (mid - 42) * f / peak   # room left for the count beside the longest bar
-        parts.append(f'<rect x="{mid - 18 - lm:.1f}" y="{y}" width="{lm:.1f}" height="{row - 4}" rx=2 fill="var(--ink2)"><title>{label} ans : {m} hommes</title></rect>'
-                     f'<rect x="{mid + 18:.1f}" y="{y}" width="{lf:.1f}" height="{row - 4}" rx=2 fill="var(--muted)"><title>{label} ans : {f} femmes</title></rect>'
-                     f'<text x="{mid}" y="{y + row - 7}" text-anchor=middle class=al>{label}</text>'
-                     + (f'<text x="{mid - 22 - lm:.1f}" y="{y + row - 7}" text-anchor=end>{m}</text>' if m else "")
-                     + (f'<text x="{mid + 22 + lf:.1f}" y="{y + row - 7}">{f}</text>' if f else ""))
-    parts.append("</svg>")
-    total = sum(c["man"] + c["woman"] for c in counts.values())
-    return f'<figure class=pyrf><figcaption><b>{h(title)}</b> · {total} vivants</figcaption>{"".join(parts)}</figure>'
+        for sex, sign, color, word in (("man", -1, "var(--man)", "hommes"), ("woman", 1, "var(--woman)", "femmes")):
+            e, s0 = end[b][sex], start[b][sex]
+            le, ls = span * e / peak, span * s0 / peak
+            x_e = mid - gap - le if sign < 0 else mid + gap
+            x_s = mid - gap - ls if sign < 0 else mid + gap
+            g.append(f'<rect x="{x_e:.1f}" y="{y}" width="{le:.1f}" height="{row - 5}" rx=2 fill="{color}"/>')
+            if s0:
+                g.append(f'<rect x="{x_s:.1f}" y="{y - .5}" width="{ls:.1f}" height="{row - 4}" rx=2 fill="none" stroke="var(--ink2)" stroke-width="1.2" stroke-dasharray="3 2"/>')
+            hx = 0 if sign < 0 else mid + gap
+            g.append(f'<rect class=hov x="{hx:.1f}" y="{y - 1}" width="{mid - gap:.1f}" height="{row}" fill="transparent">'
+                     f'<title>{label} ans, {word} : {e} à la fin, {s0} au départ</title></rect>')
+        g.append(f'<text x="{mid}" y="{y + row - 9}" text-anchor=middle class=al>{label}</text>')
+    g.append("</svg>")
+    return "".join(g)
+
+
+def pyramids_html(d):
+    """The ages: children, adults and elders over the run on the seasons, then the pyramid at the
+    end with the start's as a dotted outline, in age-years (D09)."""
+    ay = reading.age_year_days(d)
+    return (ages_area(d)
+            + f'<figure class=pyrf>{ghost_pyramid(d)}<figcaption>Les âges <b>à la dernière journée</b> : '
+              '<i class=sw style="background:var(--man)"></i>hommes à gauche, <i class=sw style="background:var(--woman)"></i>femmes à droite ; '
+              'en pointillé, <b>à la première journée</b>. Par tranches de dix années d’âge (une année d’âge : '
+              + fmt(ay) + ' journées de jeu). Survoler une barre : combien.</figcaption></figure>')
 
 
 def families(d):
@@ -1651,13 +1717,6 @@ def families(d):
                     "alive": sum(1 for k in kids if not k.get("died")), "in_run": sum(1 for k in kids if k.get("born") != "start")})
     out.sort(key=lambda x: (-x["in_run"], -len(x["kids"])))
     return out
-
-
-def pyramids_html(d):
-    """The ages at the first day and at the last, side by side, in age-years (D09)."""
-    ay = reading.age_year_days(d)
-    return (f'<div class=pyrs>{pyramid(d, 1, "À la première journée")}{pyramid(d, reading.run_days(d), "À la dernière journée")}</div>'
-            '<p class=caption>Par tranches de dix années d’âge (une année d’âge : ' + fmt(ay) + ' journées de jeu) ; hommes à gauche, femmes à droite.</p>')
 
 
 def families_fold(d, fams=None):
@@ -1693,9 +1752,10 @@ ul.facts{list-style:none;padding:0;margin:.3em 0 .6em;max-width:52em}
 ul.facts li{padding:.35em 0 .35em .9em;border-left:3px solid var(--edge);margin:.15em 0;line-height:1.4}
 ul.facts .fd{font-weight:700;margin-right:.5em;font-variant-numeric:tabular-nums}ul.facts .fd::after{content:" :"}
 details.chronall>summary{font-weight:600;margin:.8em 0}
-.pyrs{display:flex;flex-wrap:wrap;gap:1em}figure.pyrf{margin:0;flex:1;min-width:17em;max-width:26em;background:var(--surface);
- border:1px solid var(--edge);border-radius:10px;padding:.5em .7em;box-shadow:var(--shadow)}figure.pyrf figcaption{font-size:.9em}
-svg.pyr{width:100%;height:auto}svg.pyr text{font-size:10px;fill:var(--muted)}svg.pyr text.al{fill:var(--ink2)}
+figure.pyrf{margin:1em auto 0;max-width:34em;background:var(--surface);
+ border:1px solid var(--edge);border-radius:10px;padding:.6em .8em;box-shadow:var(--shadow)}figure.pyrf figcaption{font-size:.88em;color:var(--ink2);margin-top:.3em}
+svg.pyr{width:100%;height:auto}svg.pyr text{font-size:11px;fill:var(--muted)}svg.pyr text.al{fill:var(--ink2)}
+svg .hov:hover{fill:var(--ink);fill-opacity:.08}
 .fams{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,20em),1fr));gap:.5em;margin-top:.5em}
 details.famc{background:var(--surface);border:1px solid var(--edge);border-radius:8px;padding:.4em .7em}details.famc ul{margin:.3em 0;padding-left:1.1em;font-size:.9em}
 """
