@@ -57,6 +57,7 @@ clock, the only field no seed decides.
 | `meta.settings.ticks_per_second` | The cadence: ticks a game second (the game runs at 10) | ticks |
 | `meta.settings.seed` | The run's seed | integer |
 | `meta.settings.trials` | The brains try, judge and copy their ways (false: `--no-trials`) | boolean |
+| `meta.settings.strikes` | The journées a strike was placed by hand by camp A at mid-afternoon (`--strike D`, 2 December 2026, D63): a scene of fire beside the band; empty in the experiment | list of journées |
 | `meta.settings.hands_known` | Grown founders of each tribe who know the deeds of a container from birth, a diagnostic of D57 (`--hands-known`); 0 in the experiment | count |
 | `meta.settings.fire` | The evening fire and the common memory, D55 (false: `--no-fire`); since 23 November 2026 | boolean |
 | `meta.settings.decisions` | The decisions at the evening fire, D56 (false: `--no-decisions`); since 23 November 2026 | boolean |
@@ -109,7 +110,7 @@ clock, the only field no seed decides.
 | `years[].population_before` | Alive at the year's start | count |
 | `years[].growth_permille` | The growth over the year, (end − start) × 1000 / start, rounded towards zero; `null` when nobody was alive at the start | per mille |
 | `years[].births` | Born in the year | count |
-| `years[].deaths.*` | Died in the year, by cause: `illness`, `old_age`, `childbirth`, `hunger`, `thirst`, `cold` | count |
+| `years[].deaths.*` | Died in the year, by cause: `illness`, `old_age`, `childbirth`, `hunger`, `thirst`, `cold`, `burnt` (2 December 2026, D63) | count |
 | `years[].deaths_total` | Died in the year | count |
 | `years[].hunger_seasons` | The season of each death of hunger | `["winter", …]` |
 | `years[].intervals_days` | Each birth's interval since its mother's birth before it | `[days, …]` |
@@ -241,7 +242,7 @@ clock, the only field no seed decides.
 | `people[].born_at` | Where it was born; `null` if unknown | `[x, y]` |
 | `people[].died.day` | The day it died; the whole object is `null` while alive at the end | day |
 | `people[].died.tick` | The tick | tick |
-| `people[].died.cause` | Of what: `illness`, `old_age`, `childbirth`, `hunger`, `thirst`, `cold` | string |
+| `people[].died.cause` | Of what: `illness`, `old_age`, `childbirth`, `hunger`, `thirst`, `cold`, `burnt` | string |
 | `people[].died.season` | The season | `"winter"` |
 | `people[].died.at` | Where | `[x, y]` |
 | `people[].mother` | Its mother's id; `null` when unknown | integer |
@@ -408,7 +409,7 @@ clock, the only field no seed decides.
 | `hands.heard` | Bodies that heard a deed of the hands told | count |
 | `hands.heard_never_tried` | Of them, those that never began a trial of the deeds heard | count |
 | `hands.heard_across_tribes` | Hearings by a listener of the other tribe than its teller (0 while camps do not visit) | count |
-| `hands.gestures.*` | By gesture (`cut`, `fold`): `done` (ended), `gave` (something came of it); a pick-up is D35's act and not counted here | `{done, gave}` |
+| `hands.gestures.*` | By gesture (`cut`, `fold`, `put in`, `take out`, `strike`, `lay on`: a thing carried laid on a thing lying within reach, 2 December 2026, D63): `done` (ended), `gave` (something came of it); a pick-up is D35's act and not counted here | `{done, gave}` |
 | `hands.tried[]` | Every cut, fold and put-in ended, grouped by what it was done on and with (D57, amended 27 November 2026: a gesture may give nothing, or break the thing): `gesture` (`cut`, `fold`, `put in`), `on` (the material folded or put, or the species of the tree cut), `with` (the material of the tool of a cut, or of the thing a put-in was made in, `hollow …` when it is folded into a hollow; `null` for a fold), and how many `gave` something, gave `nothing`, `broke` the thing | list |
 | `hands.made_of.*` | The containers made, by the material folded (`birch_bark`, `butterbur_leaf`, ...) | count |
 | `hands.known.*` | By deed (`pick up flint`, `cut birch with flint`, `fold birch_bark`, ...): the living past infancy who know it at the run's end | count |
@@ -568,7 +569,7 @@ clock, the only field no seed decides.
 | `reach[].forgotten_tiles_mean` | How far from home they lay, on average, rounded down | tiles |
 | `problems.on` | The problems (D50 and D57, amended 26 November 2026), their own block, last: whether the content remembers any (`content/needs.ron`, section `problems`); `false` in the control run `--no-problems` | bool |
 | `problems.person_days` | The living counted once a day, summed: the person-days the rates below are taken over | person-days |
-| `problems.kinds[].*` | Each kind of the content, in its order: `refusal` (today `full`: a gathering stopped with the arms full, the plant still bearing, nothing it carries lying in a hollow; lived once an armful since 30 November 2026: filled again after it only ate from them, the same armful is not lived again) (`property`, the label that tied it to a property of the materials, is gone since 27 November 2026: no decision read it); `lived` (times a body lived it), `lived_per_1000_person_days`, `lived_hungry` (of them, lived at the brain's `HUNGRY`, 50, or more); empty when off | count, per 1,000 person-days |
+| `problems.kinds[].*` | Each kind of the content, in its order: `refusal` (today `full`: a gathering stopped with the arms full, the plant still bearing, nothing it carries lying in a hollow; lived once an armful since 30 November 2026: filled again after it only ate from them, the same armful is not lived again) (`property`, the label that tied it to a property of the materials, is gone since 27 November 2026: no decision read it; since 2 December 2026, D63, also `cold`, woken at dawn with the cold gauge at the content's `cold_woke_points`, 50, or more, and `burnt`, a burn, a mark of D59 that no trial answers); `lived` (times a body lived it), `lived_per_1000_person_days`, `lived_hungry` (of them, lived at the brain's `HUNGRY`, 50, or more); empty when off | count, per 1,000 person-days |
 | `problems.kinds[].trials.*` | The trials of the hands begun from it: `waited` (times the will made a body mean to try it and it could not begin there and then: not free, or nothing new to gesture around; the problem waits on its list), `began`, `began_on_the_spot` (there and then, where it was lived), `began_later` (at a later free moment, a calm thought by day or nightfall, from the top of its things to think about), `began_on_a_tale` (of them, aimed first at deeds told at the fire with the same problem), `kept` (a later gathering stopped full found the body carrying more than its arms alone, and its hands learnt something), `abandoned` (`gives_up_seasons` passed with the problem lived again unmoved), `untried` (ended unjudged: nothing new tried), `lapsed` (ended unjudged: its time out, the problem never back). Each is also a trial of the hands in `hands` and in the trial lines | trials |
 | `problems.first_container_day` | The day the first container was made (the same as `hands.first.day`); `null` when none | day from 1 |
 | `problems.drew_free` | Gestures drawn at random in trials of the hands begun on no tale, over the run (the sum of `hands.tribes[].years[].drew_free`) | trials |
@@ -663,7 +664,7 @@ clock, the only field no seed decides.
 | `illness.moves_columns` | The columns of `illness.moves`: `day`, `from_x`, `from_y`, `to_x`, `to_y`, `movers`, `members_before`, `sick_gut_before`, `sick_chest_before`, `fouling_left`, `fouling_reached` | names |
 | `illness.moves` | Every camp moved, in order: the dawn, the places left and reached, the bodies whose home moved so, the place left's members and sick at the dawn before, and the fouling of both places then (body-nights): to read, later, whether those who leave a fouled camp fare better | rows |
 | `learning.on` | Learning causes, believe without acting (D59, 27 November 2026), its own block, last: whether the content holds a `learning` section (`content/needs.ron`); `false`, and no other key, without it (or in the control run `--no-learning`). Its bands of will: `timid` under 20, `middle` 20 to 49, `willing` 50 and more, the will of the body at the step | bool |
-| `learning.marks.*.own` | Marks lived, by problem (`ill_gut`, `ill_chest`, `lost_dark`): falling ill (`Event::FellIll`); for `lost_dark` (1 December 2026), a walk home that ended lost in the dark | count |
+| `learning.marks.*.own` | Marks lived, by problem (`ill_gut`, `ill_chest`, `lost_dark`, `burnt`): falling ill (`Event::FellIll`); for `lost_dark` (1 December 2026), a walk home that ended lost in the dark; for `burnt` (2 December 2026, D63), a burn (`Event::Burnt`) | count |
 | `learning.marks.*.kin` | The same: a kin (spouse, child under 16, parent) seen sick at its fire at dawn | count |
 | `learning.noticed.*` | Times a body marked noticed its problem comes back (the draw by will), by band | count |
 | `learning.saw_nothing.*` | Of them, the times nothing was there in each episode it laid side by side, by band | count |
@@ -683,8 +684,8 @@ clock, the only field no seed decides.
 | `learning.told_again` | Of `told`, told again, not fresh, the evening's situation recalling its problem (D59, amended 2 December 2026) | count |
 | `learning.copied_again` | Of `copied`, taken from such a telling | count |
 | `learning.forgotten.*` | Beliefs let go, by why: `faded` (not renewed in `whole_seasons` + `half_seasons`), `countered` (`counter_examples` episodes without its suspects), `replaced` (by its holder's own new one, or one heard believed more). Beliefs gone with their holder's death are not counted | count |
-| `learning.beliefs[].belief` | A belief by its content, the problem then its suspects joined by ` + `: `camp` (its camp, whichever), `camp_age:new`/`settled`/`old`, `season:spring` … `winter`, `crowd:few`/`some`/`many`, `cold_night`, `sick_at_fire`, `ate:<material>`, `drank_there` (where it drank, whichever); for `lost_dark` (1 December 2026): `set_off:high_sun`/`low_sun`/`twilight`/`dark`, `walk:near`/`far`, `woods`, `moon`, `alone`, `loaded`; the most born first | text |
-| `learning.beliefs[].verdict` | Its verdict, as in `born_by_verdict`; for `lost_dark`, against the dark's stray: setting off in the dark and a way under trees true, the twilight and a far walk partly, the rest false | `true`, `partly`, `false` |
+| `learning.beliefs[].belief` | A belief by its content, the problem then its suspects joined by ` + `: `camp` (its camp, whichever), `camp_age:new`/`settled`/`old`, `season:spring` … `winter`, `crowd:few`/`some`/`many`, `cold_night`, `sick_at_fire`, `ate:<material>`, `drank_there` (where it drank, whichever); for `lost_dark` (1 December 2026): `set_off:high_sun`/`low_sun`/`twilight`/`dark`, `walk:near`/`far`, `woods`, `moon`, `alone`, `loaded`; for `burnt` (2 December 2026): `held:<material>` (the glowing thing its hand held), `underfoot` (something burnt where it stood or lay), `asleep`, `season:…`; the most born first | text |
+| `learning.beliefs[].verdict` | Its verdict, as in `born_by_verdict`; for `lost_dark`, against the dark's stray: setting off in the dark and a way under trees true, the twilight and a far walk partly, the rest false; for `burnt`, against the burn's law: what the hand held and what burnt underfoot true, the sleep partly, the season false | `true`, `partly`, `false` |
 | `learning.beliefs[].kinds` | The kind of cause of each suspect, from the content (`place`, `season`, `weather`, `company`, `food`, `water`, `gesture`, `light`, `way`): recorded, read by no rule yet | names |
 | `learning.beliefs[].born.*` | Times it was come to, by band | count |
 | `learning.beliefs[].started` | Times it was held from the starting memory | count |
@@ -988,6 +989,9 @@ clock, the only field no seed decides.
 | `burning.lit_nights.bodies` | The distinct bodies | count |
 | `burning.warm_nights.body_nights` | Bodies a fire warmed at night (some of the night's cold kept off), by journée | count |
 | `burning.warm_nights.bodies` | The distinct bodies | count |
+| `burning.at_hand.body_days` | Bodies within the hands' sight (`near_tiles`, 4) of a burning thing lying on the ground, where a trial of the hands could see it, by journée (2 December 2026, D63) | count |
+| `burning.at_hand.bodies` | The distinct bodies | count |
+| `burning.at_hand.minutes` | The minutes spent so, summed over the bodies | body-minutes |
 | `burning.warmth_minutes_permille` | The thousandths of the night's cold kept off, summed over bodies and minutes warmed | thousandths × minutes |
 | `burning.brands.things` | Burning things carried by a body (picked up while they burned, by chance: no mind knows fire) | count |
 | `burning.brands.bodies` | The distinct carriers | count |
@@ -1008,6 +1012,15 @@ clock, the only field no seed decides.
 | `burning.list[].food_g` | The crops it burnt | grams |
 | `burning.list[].flared` | Whether its struck tree flared again | bool |
 | `burning.list[].seen_by` | The bodies that saw it | count |
+| `burning.list[].fed` | The things hands made catch for it (2 December 2026, D63): laid on it and caught, or caught in turn from only such things | count |
+| `burning.list[].fed_by` | The bodies whose laying made something of it catch | body ids |
+| `burning.list[].kept_minutes` | The minutes it burnt beyond its natural death (the minute nothing of it burnt but what hands made catch) to its last ember, or to the run's end; 0 when hands did not keep it | minutes |
+| `burning.hands` | What bodies did with fire (2 December 2026, D63, `etude-feu-vecu-2026-12-02.md`) | |
+| `burning.hands.burns.*` | The burns (the law of `burning.ron`, `hurt`): `count`, the distinct `bodies`, of them in `flames` (else embers), by a thing `held` (let go), `asleep` when burnt; `dead`, the bodies a burn killed; `list[]`, each with `body`, `day`, `flames`, `held`, `asleep` | count |
+| `burning.hands.lays.*` | The layings of a thing on another (the gesture `lay on`): `count`, the distinct `bodies`, `on_fire` (one of the two burnt), `caught` (the thing caught); `list[]`, each laying on fire with `body`, `day`, `caught` (the fire's number, or null) | count |
+| `burning.hands.fed_fires` | Fires hands fed (`list[].fed` at least 1) | count |
+| `burning.hands.kept_fires` | Fires that burnt beyond their natural death by what hands made catch | count |
+| `burning.hands.kept_minutes.*` | Those minutes beyond: the `sum` over the fires, the `most` of one | minutes |
 
 ## Beside the data: the lab's series file
 
