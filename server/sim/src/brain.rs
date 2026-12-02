@@ -3143,10 +3143,12 @@ const FACT_ASIDE: u8 = 0x04;
 pub const STOP_NONE: u8 = 0;
 /// It went home carrying what it wanted.
 pub const STOP_FULL: u8 = 1;
-/// Its group went home (its caller full, or enough of the group), itself
-/// not full.
+/// Its group ended (its place bare, its caller dead), itself not full;
+/// before 2 December 2026 (S9) also its caller's call home.
 pub const STOP_GROUP: u8 = 2;
-/// Nothing left to gather that it knew of, not full.
+/// Nothing left to gather that it knew of, not full: carrying food, or
+/// hungry with food at its hearth (O3, amended 2 December 2026), or by
+/// its choice of the day.
 pub const STOP_NOTHING: u8 = 3;
 /// Night fell.
 pub const STOP_NIGHT: u8 = 4;
