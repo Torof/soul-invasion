@@ -23243,7 +23243,13 @@ mod tests {
             "the same place, the same state, the same day: one number"
         );
         let record = told[0].1;
-        assert_eq!(brains.memory.len(), 2, "the place, and the night");
+        // The place, the listener's credit in its finder (who told it
+        // too: B12, amended 2 December 2026), and the night.
+        assert_eq!(brains.memory.len(), 3);
+        assert!(brains.memory.records().any(|(_, r, _)| matches!(
+            r,
+            Record::Reputed { who, .. } if *who == teller
+        )));
         assert_eq!(
             brains.memory.get(record).and_then(Record::witness),
             Some(teller),
