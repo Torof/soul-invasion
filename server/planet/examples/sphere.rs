@@ -71,6 +71,8 @@ fn main() {
     let load: f64 = arg("--load").map_or(0.0, |v| v.parse().expect("a number"));
     // Eight links a cell (the diagonals) where a scene allows it.
     let diag = args.iter().any(|a| a == "--diag");
+    // The square's side, cells (its scene scaled to it).
+    let side: usize = arg("--side").map_or(50, |v| v.parse().expect("a number"));
     let tag = if diag { "-8liens" } else { "" };
     let mut whole: Option<Net> = None;
     let mut planet = || -> Net {
@@ -117,7 +119,7 @@ fn main() {
                     false,
                 )
             }
-            "square" => square(&out, &s, &planet(), pictures),
+            "square" => square(&out, &s, &planet(), pictures, side),
             "square-look" => square_look(&s, &planet()),
             "transport" => transport(&out, &s, planet(), pictures),
             other => panic!("no scene {other}"),
@@ -131,6 +133,8 @@ fn main() {
             } else {
                 "bilan-imprint.txt".into()
             }
+        } else if scene == "square" && side != 50 {
+            format!("bilan-square-{side}.txt")
         } else {
             format!("bilan-{scene}{tag}.txt")
         };
@@ -810,8 +814,12 @@ fn cap(out: &Path, s: &Settings, planet: Net, pictures: bool, weak_rim: bool) ->
         let clock = Instant::now();
         let st = h.step(s, calm(), 500);
         println!(
-            "# cap step: {} picard, {} cg, {} yielding",
-            st.log.picard, st.log.cg, st.log.yielding
+            "# cap step: {} newton, {} cg, converged {}, {} yielding, {:.1} s",
+            st.log.picard,
+            st.log.cg,
+            st.log.converged,
+            st.log.yielding,
+            clock.elapsed().as_secs_f64()
         );
         cost.add(st.evaluated, clock.elapsed().as_secs_f64() * 1000.0);
         let g = &h.globe;
@@ -902,14 +910,26 @@ enum Sq {
 /// year, yielding).
 type Rec = (i64, usize, usize, f64, f64, usize);
 
+/// The square's laws on a side of `side` cells, its continent scaled
+/// with it (the 50 × 50 scene's columns 32–50, rows 15–35).
+fn square_setup(side: usize) -> Setup {
+    Setup {
+        cols: side,
+        rows: side,
+        continent: [side * 32 / 50, side, side * 15 / 50, side * 35 / 50],
+        ..Setup::default()
+    }
+}
+
 fn square_scene(
     s: &Settings,
     net: Net,
     pos: Vec<(usize, usize)>,
     turns: bool,
+    side: usize,
 ) -> (Globe, Vec<(usize, usize)>) {
-    let setup = Setup::default();
-    let (cols, rows) = (50, 50);
+    let setup = square_setup(side);
+    let (cols, rows) = (side, side);
     let n = net.len();
     let mut at = vec![usize::MAX; cols * rows];
     for (i, &(c, r)) in pos.iter().enumerate() {
@@ -975,8 +995,12 @@ fn square_scene(
     (g, pos)
 }
 
-fn run_square(s: &Settings, mut run: Sq, name: &str) -> (Vec<Rec>, Cost, Option<Globe>, Sq) {
-    let side = 50;
+fn run_square(
+    s: &Settings,
+    mut run: Sq,
+    name: &str,
+    side: usize,
+) -> (Vec<Rec>, Cost, Option<Globe>, Sq) {
     let mut recs = Vec::new();
     let mut cost = Cost::default();
     let mut at25 = None;
@@ -1060,7 +1084,7 @@ fn run_square(s: &Settings, mut run: Sq, name: &str) -> (Vec<Rec>, Cost, Option<
         let (mut be, mut bs) = (0.0, 0.0);
         let mut k = 0.0;
         for r in 0..side {
-            for c in 1..=28 {
+            for c in 1..=side * 28 / 50 {
                 let (e, so) = match &run {
                     Sq::Square(h) => {
                         let v = h.tissue.velocity(r * side + c);
@@ -1097,9 +1121,12 @@ fn run_square(s: &Settings, mut run: Sq, name: &str) -> (Vec<Rec>, Cost, Option<
     (recs, cost, at25, run)
 }
 
-fn born(recs: &[Rec]) -> Option<(i64, usize)> {
+fn born(recs: &[Rec], side: usize) -> Option<(i64, usize)> {
+    let rows = side * 4 / 5;
     (0..recs.len().saturating_sub(1))
-        .find(|&k| recs[k].2 >= 40 && recs[k + 1].2 >= 40 && recs[k].1.abs_diff(recs[k + 1].1) <= 1)
+        .find(|&k| {
+            recs[k].2 >= rows && recs[k + 1].2 >= rows && recs[k].1.abs_diff(recs[k + 1].1) <= 1
+        })
         .map(|k| (recs[k].0, recs[k].1))
 }
 
@@ -1107,25 +1134,37 @@ fn at(recs: &[Rec], t: i64) -> Rec {
     *recs.iter().find(|r| r.0 == t).expect("a step at that time")
 }
 
-fn square(out: &Path, s: &Settings, planet: &Net, pictures: bool) -> String {
+fn square(out: &Path, s: &Settings, planet: &Net, pictures: bool, side: usize) -> String {
     let mut rep = String::new();
-    let side = 50;
     let grid_pos: Vec<(usize, usize)> = (0..side * side).map(|i| (i % side, i / side)).collect();
     // A: the square itself.
-    let setup = Setup::default();
+    let setup = square_setup(side);
     let a = Sq::Square(Box::new(planet::tissue::hybrid::Hybrid::new(
         Tissue::new(setup, s),
         5_000,
     )));
     // B: the grid's flat sheet, rows wrapping, no turns (the port).
-    let (gb, pb) = square_scene(s, Net::plane(side, side, true), grid_pos.clone(), false);
+    let (gb, pb) = square_scene(
+        s,
+        Net::plane(side, side, true),
+        grid_pos.clone(),
+        false,
+        side,
+    );
     // C: the grid's flat sheet, free north and south sides.
-    let (gc, pc) = square_scene(s, Net::plane(side, side, false), grid_pos.clone(), true);
-    // D: a piece of the planet of 50 × 50 cells in the middle of a face.
+    let (gc, pc) = square_scene(
+        s,
+        Net::plane(side, side, false),
+        grid_pos.clone(),
+        true,
+        side,
+    );
+    // D: a piece of the planet of side × side cells in the middle of a
+    // face.
     let cells: Vec<usize> = (0..side * side)
         .map(|k| {
             let (c, r) = (k % side, k / side);
-            (74 - r) * FACE + 25 + c
+            (FACE / 2 + side / 2 - 1 - r) * FACE + FACE / 2 - side / 2 + c
         })
         .collect();
     let key = |id: usize| (id % FACE, id / FACE);
@@ -1139,7 +1178,7 @@ fn square(out: &Path, s: &Settings, planet: &Net, pictures: bool) -> String {
             Outer::Wall
         }
     });
-    let (gd, pd) = square_scene(s, piece, grid_pos.clone(), true);
+    let (gd, pd) = square_scene(s, piece, grid_pos.clone(), true, side);
     let runs = [
         ("A square", a),
         (
@@ -1158,8 +1197,8 @@ fn square(out: &Path, s: &Settings, planet: &Net, pictures: bool) -> String {
     let mut results = Vec::new();
     let mut frames = Vec::new();
     for (name, run) in runs {
-        let (recs, cost, g25, _) = run_square(s, run, name);
-        let b = born(&recs);
+        let (recs, cost, g25, _) = run_square(s, run, name, side);
+        let b = born(&recs, side);
         let r25 = at(&recs, 25_000);
         let r39 = at(&recs, 39_000);
         let _ = writeln!(
@@ -1211,7 +1250,12 @@ fn square(out: &Path, s: &Settings, planet: &Net, pictures: bool) -> String {
     cmp(2, 3, "square on the planet (C flat vs D planet)", &mut rep);
     cmp(0, 3, "for the record (A square vs D planet)", &mut rep);
     if pictures {
-        save(&out.join("carre-sur-la-sphere-25ma.png"), &frames);
+        let file = if side == 50 {
+            "carre-sur-la-sphere-25ma.png".to_string()
+        } else {
+            format!("carre-sur-la-sphere-{side}-25ma.png")
+        };
+        save(&out.join(file), &frames);
     }
     rep
 }
@@ -1364,7 +1408,13 @@ fn transport(out: &Path, s: &Settings, planet: Net, pictures: bool) -> String {
 fn square_look(s: &Settings, planet: &Net) -> String {
     let side = 50;
     let grid_pos: Vec<(usize, usize)> = (0..side * side).map(|i| (i % side, i / side)).collect();
-    let (gc, _) = square_scene(s, Net::plane(side, side, false), grid_pos.clone(), true);
+    let (gc, _) = square_scene(
+        s,
+        Net::plane(side, side, false),
+        grid_pos.clone(),
+        true,
+        side,
+    );
     let cells: Vec<usize> = (0..side * side)
         .map(|k| (74 - k / side) * FACE + 25 + k % side)
         .collect();
@@ -1379,7 +1429,7 @@ fn square_look(s: &Settings, planet: &Net) -> String {
             Outer::Wall
         }
     });
-    let (gd, _) = square_scene(s, piece, grid_pos.clone(), true);
+    let (gd, _) = square_scene(s, piece, grid_pos.clone(), true, side);
     let mut rep = String::new();
     for (name, g) in [("C flat", &gc), ("D planet", &gd)] {
         let held = g
