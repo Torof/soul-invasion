@@ -457,7 +457,12 @@ fn elsewhere(
         .filter(|l| l.lived() >= 1000)
         .filter_map(|l| {
             let side = if l.grove { sides.1 } else { sides.0 };
-            let there = place_centre(l.place, side);
+            // Where it slept, drank or gathered there (D64), else the
+            // place's middle.
+            let there = l
+                .stand
+                .filter(|&at| world.map().is_passable(at))
+                .unwrap_or_else(|| place_centre(l.place, side));
             let key = place_of(there, sides.0);
             if key == home || feared.contains(&key) {
                 return None;
@@ -588,9 +593,14 @@ impl Brains {
         let season = Acting::trial_days(cycle);
         let side = place_side(rules);
         let now = world.tick().0;
+        // Where each present slept: the place of its own home at dusk, its
+        // camp as it knows it (D64: the circle's key is now its
+        // campement's fire, at another's home).
+        let minds = &self.minds;
         let woke: BTreeMap<BodyId, PlaceKey> = circles
             .iter()
-            .flat_map(|(camp, present)| present.iter().map(move |&id| (id, place_of(*camp, side))))
+            .flat_map(|(_, present)| present.iter())
+            .filter_map(|id| Some((*id, place_of(minds.get(id)?.home_at_dusk, side))))
             .collect();
         // The callers from a belief whose home moved to the place called.
         let callers: Vec<BodyId> = self
@@ -1250,6 +1260,9 @@ mod tests {
         {
             let mind = brains.minds.get_mut(&id).unwrap();
             mind.ways.home = to_pos;
+            // It slept there: its home at dusk is the circle's (D64: the
+            // circle no longer says its place, the home does).
+            mind.home_at_dusk = to_pos;
             mind.learner.act.home = Some((from, Some((from, 20))));
             mind.learner.act.call = call.map(|(r, k)| (r, k, from, to_pos));
         }

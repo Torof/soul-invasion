@@ -515,7 +515,7 @@ impl CarryProbe {
             return;
         };
         let carried = carried_kj(world, content, body);
-        let camp = Brains::hearth_camp(content, mind.home());
+        let camp = brains.hearth_camp(mind.home());
         let reserve_kj = self.on.then(|| {
             brains
                 .reserves_kj(world, content)

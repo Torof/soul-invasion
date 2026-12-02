@@ -104,14 +104,24 @@ pub struct HearthCount {
     pub sick: [u32; 2],
 }
 
-/// The day's counts by hearth place, made at dawn (never stored: a world
+/// A hearth (D64): a campement, by its number; or, for a body of none
+/// (the brains told no campement), the place of its home, as before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Hearth {
+    /// A campement's number.
+    Camp(u32),
+    /// A place of `thought.place_tiles`.
+    Place((i32, i32)),
+}
+
+/// The day's counts by hearth, made at dawn (never stored: a world
 /// loaded counts again at its first draw).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Hearths {
     /// The day counted; `None` before the first.
     day: Option<i64>,
-    /// By hearth place.
-    counts: BTreeMap<(i32, i32), HearthCount>,
+    /// By hearth.
+    counts: BTreeMap<Hearth, HearthCount>,
     /// The bodies whose night was cold.
     cold: BTreeSet<BodyId>,
 }
@@ -133,8 +143,30 @@ pub fn place_of(rules: &Content, at: Pos) -> (i32, i32) {
 }
 
 impl World {
-    /// The place of a body's hearth: its home's, as the brains told
-    /// ([`World::set_homes`]), else where it stands.
+    /// A body's hearth (D64): its home's campement, as the brains told
+    /// ([`World::set_camps`]), else the place of its home
+    /// ([`World::hearth_place`]).
+    #[must_use]
+    pub fn hearth_of(&self, body: &Body, rules: &Content) -> Hearth {
+        self.camps.get(&body.id).map_or_else(
+            || Hearth::Place(self.hearth_place(body, rules)),
+            |&(c, _)| Hearth::Camp(c),
+        )
+    }
+
+    /// Where a body's hearth is (D64): its campement's fire, else its
+    /// home, else where it stands.
+    #[must_use]
+    pub fn hearth_tile(&self, body: &Body) -> Pos {
+        self.camps.get(&body.id).map_or_else(
+            || self.homes.get(&body.id).copied().unwrap_or(body.pos()),
+            |&(_, fire)| fire,
+        )
+    }
+
+    /// The place of a body's home, as the brains told
+    /// ([`World::set_homes`]), else where it stands: the soil its fouling
+    /// is read on (a law of the ground, kept by place, D64).
     #[must_use]
     pub fn hearth_place(&self, body: &Body, rules: &Content) -> (i32, i32) {
         place_of(
@@ -190,10 +222,10 @@ impl World {
             .illness
             .as_ref()
             .map_or(u32::MAX, |i| i.cold_points);
-        let mut counts: BTreeMap<(i32, i32), HearthCount> = BTreeMap::new();
+        let mut counts: BTreeMap<Hearth, HearthCount> = BTreeMap::new();
         let mut cold = BTreeSet::new();
         for body in &self.bodies {
-            let count = counts.entry(self.hearth_place(body, rules)).or_default();
+            let count = counts.entry(self.hearth_of(body, rules)).or_default();
             count.members += 1;
             if let Some(sick) = body.condition.sick {
                 count.sick[sick.ailment.index()] += 1;
@@ -211,8 +243,12 @@ impl World {
 
     /// A hearth's count today.
     #[must_use]
-    pub fn hearth_count(&self, place: (i32, i32)) -> HearthCount {
-        self.hearths.counts.get(&place).copied().unwrap_or_default()
+    pub fn hearth_count(&self, hearth: Hearth) -> HearthCount {
+        self.hearths
+            .counts
+            .get(&hearth)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// A body's illness at its own hour: an episode ending heals it or
@@ -315,7 +351,7 @@ impl World {
         let season = self.time().season;
         let days = u64::from(self.calendar.days_per_age_year().max(1));
         let place = self.hearth_place(body, rules);
-        let hearth = self.hearth_count(place);
+        let hearth = self.hearth_count(self.hearth_of(body, rules));
         let mut chances = [(0, 0); 2];
         for ailment in Ailment::ALL {
             if today < c.immune.until(ailment) {
@@ -655,6 +691,34 @@ mod tests {
             });
         }
         assert_eq!(chances(&mut w, &rules, id)[0].1, 200_000, "the cap");
+    }
+
+    /// The sick a body catches from are those of its campement (D64),
+    /// wherever their homes lie: three sick at the far end of its
+    /// campement count, three sick beside it in another do not; its gut
+    /// still reads the fouling of its own home's place.
+    #[test]
+    fn the_sick_of_ones_campement_count_wherever_they_sleep() {
+        let rules = rules();
+        let mut w = world_in(0);
+        let id = person(&mut w, 0, 30);
+        let mut camps = vec![(id, 1, Pos::new(0, 5))];
+        for (x, camp) in [(20, 1), (21, 1), (22, 1), (1, 2), (2, 2), (3, 2)] {
+            let sick = person(&mut w, x, 30);
+            let i = index(&w, sick);
+            w.bodies[i].condition.sick = Some(Sickness {
+                ailment: Ailment::Gut,
+                until_day: w.today() + 2,
+            });
+            camps.push((sick, camp, Pos::new(0, 5)));
+        }
+        w.set_camps(camps);
+        let c = chances(&mut w, &rules, id);
+        assert_eq!(c[0].1, 30_000, "three sick of its campement, 1 % each");
+        assert_eq!(
+            w.hearth_place(&w.bodies[0], &rules),
+            place_of(&rules, Pos::new(0, 5))
+        );
     }
 
     #[test]

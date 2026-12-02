@@ -777,6 +777,11 @@ pub struct Needs {
     /// each eats what it gathers, and a weaned child gathers for itself.
     #[serde(default)]
     pub pooling: Pooling,
+    /// The campements (D64): the homes chained within a reach of each
+    /// other, and how far from the nearest home one who joins them sets
+    /// its hut. Absent: the placeholders of `content/needs.ron`.
+    #[serde(default)]
+    pub camps: Camps,
     /// The gestures of the hands (D57): how long a cut or a fold takes,
     /// how far around itself a body sees what it may try one on, how many
     /// it tries a day in a trial of its hands. Absent: nobody tries a
@@ -3973,6 +3978,44 @@ fn yes() -> bool {
     true
 }
 
+/// The campements (D64, the study `etude-campement-2026-12-02`, validated
+/// by the project lead on 2 December 2026): the homes chained within
+/// `chain_tiles` of each other are one campement; one who joins sets its
+/// hut `hut_tiles` (least, most) from the nearest home there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Camps {
+    /// The chain's reach, in tiles: two homes nearer are of one campement.
+    pub chain_tiles: u32,
+    /// How far from the nearest home of a campement one joining it sets
+    /// its hut, in tiles: at least the first, at most the second.
+    pub hut_tiles: (u32, u32),
+}
+
+impl Default for Camps {
+    /// The placeholders of `content/needs.ron`.
+    fn default() -> Self {
+        Self {
+            chain_tiles: 30,
+            hut_tiles: (4, 8),
+        }
+    }
+}
+
+impl Camps {
+    fn validate(&self) -> Result<(), ContentError> {
+        if self.chain_tiles == 0 || self.chain_tiles > 1024 {
+            return Err(ContentError::Needs("camps: chain_tiles is 1 to 1024 tiles"));
+        }
+        let (least, most) = self.hut_tiles;
+        if least == 0 || least > most || most >= self.chain_tiles {
+            return Err(ContentError::Needs(
+                "camps: hut_tiles is (least, most), 1 <= least <= most < chain_tiles",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Default for Thought {
     /// The placeholders of `content/needs.ron`, but the switches of the
     /// audit of wakes (26 November 2026) at the rule before.
@@ -5066,6 +5109,7 @@ impl Needs {
         self.moving.validate()?;
         self.family.validate()?;
         self.pooling.validate()?;
+        self.camps.validate()?;
         self.trips.validate()?;
         if let Some(tiredness) = &self.tiredness {
             tiredness.validate()?;

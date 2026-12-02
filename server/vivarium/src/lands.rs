@@ -128,6 +128,7 @@ const NOT_LAND_SOURCES: &[&str] = &[
     "lib.rs",
     "brain.rs",
     "burning.rs",
+    "campement.rs",
     "changes.rs",
     "content.rs",
     "crops.rs",

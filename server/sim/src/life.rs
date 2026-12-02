@@ -539,8 +539,9 @@ impl World {
     /// The weddings of a day's start at the hearths (D49, amended 25
     /// November 2026; the project lead's choice A), when the content's
     /// `wed_at_hearth` is on: an unmarried body of the mating years whose
-    /// home lies in one camp's place (the hearth's key, D55, D58: the
-    /// homes the brains told, [`World::set_homes`]) weds at once one of
+    /// home lies in one campement (the hearth's key, D55, D58, D64: the
+    /// campements the brains told, [`World::set_camps`]; for a home of
+    /// none, its place) weds at once one of
     /// that hearth it may wed (`may_wed`), the nearest in age, the lower id
     /// between equals; the seekers the lower id first, one taken no longer
     /// free. A body with no home is of no hearth: it courts as before.
@@ -549,17 +550,16 @@ impl World {
         if !life.wed_at_hearth {
             return;
         }
-        let side = i32::try_from(rules.needs.thought.place_tiles)
-            .unwrap_or(1)
-            .max(1);
-        let mut hearths: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
+        let mut hearths: BTreeMap<crate::illness::Hearth, Vec<usize>> = BTreeMap::new();
         for (index, body) in self.bodies.iter().enumerate() {
             if body.spouse.is_some() || !life.mates(self.age_milli(body)) {
                 continue;
             }
-            if let Some(home) = self.homes.get(&body.id) {
-                let key = (home.x.div_euclid(side), home.y.div_euclid(side));
-                hearths.entry(key).or_default().push(index);
+            if self.homes.contains_key(&body.id) {
+                hearths
+                    .entry(self.hearth_of(body, rules))
+                    .or_default()
+                    .push(index);
             }
         }
         let mut weds = Vec::new();
@@ -587,31 +587,32 @@ impl World {
             self.wed(a, b, events);
         }
         if life.second_wife {
-            self.second_wives(side, rules, events);
+            self.second_wives(rules, events);
         }
     }
 
     /// A woman's second wives' pass (D49, amended 25 November 2026): each
-    /// woman of the mating years still unwed whose home lies in a hearth's
-    /// place, the lower id first, becomes the second wife of a married man
+    /// woman of the mating years still unwed whose home lies at a hearth
+    /// ([`World::hearth_of`], D64), the lower id first, becomes the second
+    /// wife of a married man
     /// of that hearth, of the mating years, not her kin, with no second
     /// wife yet: the nearest in age, the lower id between equals. Her
     /// spouse is he; his stays his first wife.
-    fn second_wives(&mut self, side: i32, rules: &Content, events: &mut Vec<Event>) {
+    fn second_wives(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let life = &rules.needs.life;
-        let key = |p: Pos| (p.x.div_euclid(side), p.y.div_euclid(side));
         let mut women = Vec::new();
-        let mut husbands: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
+        let mut husbands: BTreeMap<crate::illness::Hearth, Vec<usize>> = BTreeMap::new();
         for (index, body) in self.bodies.iter().enumerate() {
-            let Some(&home) = self.homes.get(&body.id) else {
+            if !self.homes.contains_key(&body.id) {
                 continue;
-            };
+            }
+            let hearth = self.hearth_of(body, rules);
             if !life.mates(self.age_milli(body)) {
                 continue;
             }
             match (body.sex, body.spouse) {
-                (Sex::Female, None) => women.push((body.id, index, key(home))),
-                (Sex::Male, Some(_)) => husbands.entry(key(home)).or_default().push(index),
+                (Sex::Female, None) => women.push((body.id, index, hearth)),
+                (Sex::Male, Some(_)) => husbands.entry(hearth).or_default().push(index),
                 _ => {}
             }
         }
@@ -1312,6 +1313,27 @@ mod tests {
         w2.set_homes([(a, camp), (b, camp)]);
         w2.advance(w_day(), &rules, &mut events);
         assert_eq!(w2.body(a).unwrap().spouse, None);
+    }
+
+    /// The hearth is the campement (D64): two unwed whose homes lie in
+    /// two places of `place_tiles` but one campement wed at the first
+    /// dawn; two of the same places in two campements do not.
+    #[test]
+    fn two_unwed_of_one_campement_wed_whatever_place_their_homes_lie_in() {
+        let mut rules = fed_rules();
+        rules.needs.life.death_by_age = vec![(0, 0)];
+        let side = i32::try_from(rules.needs.thought.place_tiles).unwrap();
+        // Either side of a place's edge, 12 tiles apart.
+        let (west, east) = (Pos::new(side * 2 - 6, 5), Pos::new(side * 2 + 6, 5));
+        for (camps, wed) in [((7, 7), true), ((7, 8), false)] {
+            let mut w = world();
+            let her = person(&mut w, 10, 5, 20, Sex::Female);
+            let him = person(&mut w, 12, 5, 22, Sex::Male);
+            w.set_homes([(her, west), (him, east)]);
+            w.set_camps([(her, camps.0, west), (him, camps.1, west)]);
+            w.advance(w_day(), &rules, &mut Vec::new());
+            assert_eq!(w.body(her).unwrap().spouse == Some(him), wed, "{camps:?}");
+        }
     }
 
     #[test]

@@ -88,7 +88,14 @@ fn turn(
     let body = world.body(id).unwrap();
     let mind = brains.minds.get_mut(&id).unwrap();
     let mut news = Vec::new();
-    let turn = super::search::turn(world, rules, (id, body, body.pos()), mind, false, &mut news);
+    let turn = super::search::turn(
+        world,
+        rules,
+        (id, body, body.pos()),
+        mind,
+        false,
+        (&mut news, &brains.reserves.camps),
+    );
     let told = news
         .into_iter()
         .filter_map(|n| match n {

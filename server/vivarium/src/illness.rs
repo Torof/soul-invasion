@@ -169,7 +169,7 @@ impl IllnessProbe {
                         |b| {
                             let place = world.hearth_place(b, content);
                             Began {
-                                members: world.hearth_count(place).members,
+                                members: world.hearth_count(world.hearth_of(b, content)).members,
                                 fouling: world.fouling(place) / 1000,
                             }
                         },
@@ -228,11 +228,17 @@ impl IllnessProbe {
                 self.sick_days[sick.ailment.index()] += 1;
             }
             self.body_days += 1;
-            let place = world.hearth_place(b, content);
+            // The hearth where its fire is (D64: its campement's, at the
+            // home of the oldest resident; a body of none, its home's
+            // place), one place a hearth.
+            let place = sim::illness::place_of(content, world.hearth_tile(b));
             places.insert(b.id(), place);
-            counts
-                .entry(place)
-                .or_insert_with(|| (world.hearth_count(place), world.fouling(place) / 1000));
+            counts.entry(place).or_insert_with(|| {
+                (
+                    world.hearth_count(world.hearth_of(b, content)),
+                    world.fouling(place) / 1000,
+                )
+            });
         }
         for (&place, &(count, fouling)) in &counts {
             if count.members >= 2 {

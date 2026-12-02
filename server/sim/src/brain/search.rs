@@ -37,7 +37,7 @@ use std::time::Instant;
 
 use super::{
     Brains, Decision, Doing, GroupEnd, HOME_TILES, Mind, News, TripChoice, Turn, Why, far,
-    place_centre, place_of, place_side, plan_done, sight_at, today, today_u32, within,
+    place_centre, place_side, plan_done, sight_at, today, today_u32, within,
 };
 use crate::content::{Content, Sex};
 use crate::r#gen::scatter::{self, purpose};
@@ -581,6 +581,7 @@ impl Brains {
             return;
         };
         let (side, day) = (place_side(rules), today_u32(world));
+        let camps = &self.reserves.camps;
         let season = world.calendar().days_per_cycle() / 4;
         // Who sits with whom.
         let mut ties: Vec<(BodyId, BodyId, Tie)> = Vec::new();
@@ -611,7 +612,9 @@ impl Brains {
             let Some(mind) = self.minds.get_mut(&p) else {
                 continue;
             };
-            let elsewhere = place_of(mind.ways.home, side) != place_of(their_home, side);
+            // At another campement's fire (D64).
+            let elsewhere = camps.fire_of_home(mind.ways.home).unwrap_or(mind.ways.home)
+                != camps.fire_of_home(their_home).unwrap_or(their_home);
             let seen = mind.kin.entry(k).or_insert(KinSeen {
                 tie,
                 day,
@@ -1133,7 +1136,7 @@ pub(super) fn turn(
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
     night: bool,
-    news: &mut Vec<News>,
+    (news, camps): (&mut Vec<News>, &crate::campement::Campements),
 ) -> Turn {
     let Some(mut search) = mind.search else {
         return Turn::Go;
@@ -1171,10 +1174,10 @@ pub(super) fn turn(
     if search.stage == Stage::Going {
         match search.seen.take() {
             Some(Sight::Alive(at, home)) => {
-                // Another hearth than its own: it lives there.
-                let side = place_side(rules);
-                let lives =
-                    (place_of(home, side) != place_of(mind.ways.home, side)).then_some(home);
+                // Another hearth than its own (D64: another campement's
+                // fire): it lives there.
+                let fire = |h: Pos| camps.fire_of_home(h).unwrap_or(h);
+                let lives = (fire(home) != fire(mind.ways.home)).then_some(home);
                 let day = today_u32(world);
                 if let Some(seen) = mind.kin.get_mut(&who) {
                     (seen.day, seen.at) = (day, at);

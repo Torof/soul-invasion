@@ -1247,11 +1247,13 @@ impl Brains {
             }
         }
         let side = place_side(rules);
-        for (camp, present) in circles {
-            let key = place_of(*camp, side);
+        for (_, present) in circles {
             let crowd = u32::try_from(present.len()).unwrap_or(u32::MAX);
             for id in present {
                 if let Some(mind) = self.minds.get_mut(id) {
+                    // Its camp as it knows it: the place of its own home
+                    // (D64: the circle's key is its campement's fire).
+                    let key = place_of(mind.home_at_dusk, side);
                     let l = &mut mind.learner;
                     l.camp = Some(match l.camp {
                         Some((k, n)) if k == key => (k, n.saturating_add(1)),
