@@ -436,6 +436,11 @@ struct Seen {
     /// What an hour of the fullest of them gave when it last looked, in
     /// kilojoules ([`kj_of_an_hour`]); 0 when none held food.
     best_kj: u64,
+    /// How many held food at its last look over the place (the look,
+    /// never a choice at a plant, which leaves out the plants a mate is
+    /// at): a place holding more at the next look shows the fruit still
+    /// coming (K6, 2 December 2026). `None` until a look over it.
+    looked: Option<u16>,
 }
 
 impl Place {
@@ -456,6 +461,7 @@ impl Place {
                     plants,
                     holding,
                     best_kj,
+                    looked: None,
                 },
             ),
         }
@@ -5371,6 +5377,7 @@ impl Mind {
                             ),
                             holding: held,
                             best_kj: heard_kj(food, kind, bucket, credit),
+                            looked: None,
                         }
                     })
                     .collect();
@@ -9395,7 +9402,7 @@ impl Brains {
                 remember_places(
                     &self.food,
                     rules,
-                    (id, day, world.tick().0),
+                    (id, day, world.tick().0, at),
                     mind,
                     seen,
                     &mut self.memory,
@@ -9870,7 +9877,7 @@ fn look(
         remember_places(
             land.food,
             rules,
-            (id, day, now),
+            (id, day, now, at),
             mind,
             seen,
             land.memory,
@@ -9953,6 +9960,7 @@ fn count_plants(
                 plants: 1,
                 holding: u16::from(kj.is_some()),
                 best_kj: kj.unwrap_or(0),
+                looked: Some(u16::from(kj.is_some())),
             },
         );
     }
@@ -9996,6 +10004,7 @@ fn see_patches(
                     plants: 0,
                     holding: 0,
                     best_kj: kj,
+                    looked: None,
                 },
             );
         }
@@ -10010,6 +10019,10 @@ fn add_seen(kinds: &mut Vec<Seen>, one: Seen) {
             let k = &mut kinds[i];
             k.plants = k.plants.saturating_add(one.plants);
             k.holding = k.holding.saturating_add(one.holding);
+            k.looked = match (k.looked, one.looked) {
+                (Some(a), Some(b)) => Some(a.saturating_add(b)),
+                (a, b) => a.or(b),
+            };
             k.best_kj = k.best_kj.max(one.best_kj);
         }
         Err(i) => kinds.insert(i, one),
@@ -10053,18 +10066,21 @@ fn rank_place(
 fn remember_places(
     food: &Food,
     rules: &Content,
-    (id, day, now): (BodyId, u32, u64),
+    (id, day, now, at): (BodyId, u32, u64, Pos),
     mind: &mut Mind,
     seen: BTreeMap<PlaceKey, Vec<Seen>>,
     memory: &mut Store,
     news: &mut Vec<News>,
 ) {
+    let side = place_side(rules);
     for (key, kinds) in seen {
+        let standing = at_place(at, key, side);
         let place = mind.places.entry(key).or_default();
         for seen in kinds {
             // The fruit still coming (K6, 2 December 2026): the place, seen
-            // as whole as before since its kind's crop came on, holds more
-            // than at that look.
+            // as whole as before since its kind's crop came on, has more
+            // plants holding food than at its look before: a plant picked
+            // bare bore again.
             let before = place.kinds.iter().find(|k| k.kind == seen.kind);
             let came = mind
                 .seasons
@@ -10072,13 +10088,22 @@ fn remember_places(
                 .and_then(|l| l.came)
                 .map(|(_, came)| came);
             if let (Some(before), Some(came)) = (before, came)
+                && standing
                 && place.looked_day.is_some_and(|d| d >= came)
                 && seen.plants >= before.plants
-                && seen.best_kj > before.best_kj
+                && before
+                    .looked
+                    .is_some_and(|b| seen.looked.is_some_and(|n| n > b))
             {
                 mind.seasons.saw_rising(seen.kind, day);
             }
+            // Kept from a look over the whole place only, standing at it:
+            // a look from afar or from its edge shows part of it.
+            let whole = standing && before.is_none_or(|b| seen.plants >= b.plants);
             place.saw(seen.kind, seen.plants, seen.holding, seen.best_kj);
+            if whole && let Some(k) = place.kinds.iter_mut().find(|k| k.kind == seen.kind) {
+                k.looked = seen.looked;
+            }
         }
         place.looked_day = Some(day);
         mind.correct(key, id, &rules.needs.fire, food, memory, news, now);
@@ -16536,6 +16561,7 @@ mod tests {
                 best_kj: food
                     .now(kind)
                     .map_or(food.best_kj[usize::from(kind)], |b| b.kj),
+                looked: None,
             }],
             spent: Vec::new(),
             not_before: None,
@@ -16729,6 +16755,53 @@ mod tests {
             (lived.rose, lived.bore) = (Some(1000), Some(0));
         }));
         assert!(spent_by(&|mind, _| mind.seasons.spans.clear()));
+    }
+
+    #[test]
+    fn the_fruit_still_coming_is_seen_standing_at_a_place_holding_more_than_before() {
+        // K6 (2 December 2026): a place seen whole, standing at it, with
+        // more plants holding food than at its last such look.
+        let (world, rules, _, _) = by_a_ripe_bramble(0);
+        let food = food_now(&world, &rules);
+        let bramble = food.numbers["bramble"];
+        let side = place_side(&rules);
+        let key = (3, 3);
+        let at = place_centre(key, side);
+        let mut mind = Mind::new(at);
+        mind.seasons.spans.clear();
+        mind.seasons.learn(bramble, food.now(bramble), 1, false);
+        let look = |mind: &mut Mind, day: u32, from: Pos, holding: u16| {
+            let seen = BTreeMap::from([(
+                key,
+                vec![Seen {
+                    kind: bramble,
+                    plants: 5,
+                    holding,
+                    best_kj: 100,
+                    looked: Some(holding),
+                }],
+            )]);
+            let (mut memory, mut news) = (Store::new(), Vec::new());
+            remember_places(
+                &food,
+                &rules,
+                (BodyId(1), day, 0, from),
+                mind,
+                seen,
+                &mut memory,
+                &mut news,
+            );
+        };
+        let rising = |mind: &Mind| mind.seasons.lived(bramble).unwrap().rising;
+        look(&mut mind, 1, at, 2);
+        // From afar, more holding: part of the place, nothing learnt.
+        look(&mut mind, 3, Pos::new(at.x + 10 * side, at.y), 4);
+        assert_eq!(rising(&mind), None);
+        look(&mut mind, 3, at, 4);
+        assert_eq!(rising(&mind), Some(2), "two journées into the crop");
+        // Fewer holding: picked, nothing coming seen.
+        look(&mut mind, 5, at, 1);
+        assert_eq!(rising(&mind), Some(2));
     }
 
     #[test]
@@ -17853,13 +17926,14 @@ mod tests {
                 plants: 1,
                 holding: 1,
                 best_kj: food.now(food.numbers["bramble"]).unwrap().kj,
+                looked: None,
             }],
         )]);
         let (mut memory, mut news) = (Store::new(), Vec::new());
         remember_places(
             &food,
             &rules,
-            (BodyId(1), 0, 0),
+            (BodyId(1), 0, 0, Pos::new(0, 0)),
             &mut mind,
             seen,
             &mut memory,
@@ -20706,6 +20780,7 @@ mod tests {
                                 plants,
                                 holding,
                                 best_kj,
+                                looked: None,
                             },
                         ),
                     }
@@ -20732,7 +20807,7 @@ mod tests {
             remember_places(
                 &food,
                 &rules,
-                (BodyId(1), 0, 0),
+                (BodyId(1), 0, 0, Pos::new(0, 0)),
                 &mut mind,
                 seen,
                 &mut memory,
@@ -24217,6 +24292,7 @@ mod tests {
                 plants: holding.max(1),
                 holding,
                 best_kj: if holding > 0 { best } else { 0 },
+                looked: None,
             }],
         )]);
         let day = u32::try_from(today(world)).unwrap();
@@ -24224,7 +24300,7 @@ mod tests {
         remember_places(
             &food,
             rules,
-            (id, day, world.tick().0),
+            (id, day, world.tick().0, world.body(id).unwrap().pos()),
             mind,
             seen,
             &mut brains.memory,
