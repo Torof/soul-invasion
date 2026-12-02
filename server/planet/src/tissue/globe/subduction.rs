@@ -706,4 +706,221 @@ mod tests {
         assert_eq!(wrong_side, 0);
         assert!(worst_jaccard >= 900, "band Jaccard {worst_jaccard}‰");
     }
+
+    /// One run of the ocean-ocean test: what it read and its checks.
+    struct Pushed {
+        lines: Vec<String>,
+        wrong_side: usize,
+        area_err: i128,
+        down_m: i64,
+        lost_m: i64,
+        /// The slab's length when the push stopped, m.
+        at_stop_m: i64,
+        /// Slabs still closing at the end.
+        closing: usize,
+    }
+
+    /// Old floor (80 Ma, west, free) pushed at `v_mm` a year for `push_kyr`
+    /// toward younger floor (30 Ma, east, held) across a band damaged
+    /// through; then left to itself until `end_kyr`. Nothing is laid: the
+    /// trench must be born of the closing.
+    fn pushed_oceans(v_mm: i64, push_kyr: i64, end_kyr: i64, rows: usize, wrap: bool) -> Pushed {
+        let (cols, edge) = (46_usize, 23_usize);
+        let s = Settings::default();
+        let pull = Drive {
+            pull: true,
+            angle_deg: 0,
+        };
+        let mut g = Globe::new(
+            Net::plane(cols, rows, wrap),
+            Setup::default(),
+            Scene::default(),
+            &s,
+        );
+        for i in 0..g.net.len() {
+            let c = i % cols;
+            g.set_age(i, if c < edge { 80 } else { 30 });
+            if c + 1 == edge || c == edge {
+                g.set_damage(i, crate::tissue::DAMAGE_FULL);
+            }
+        }
+        let band_links: Vec<usize> = (0..g.net.links.len())
+            .filter(|&l| {
+                let k = &g.net.links[l];
+                !k.diag && k.i as usize % cols + 1 == edge && k.j as usize % cols == edge
+            })
+            .collect();
+        let k0 = g.coeffs(&s, pull);
+        let (d0, l0, v0) = (k0.drag0[0], k0.lin[0], g.v0);
+        let v_um = v_mm * 1000;
+        // The push: the force that moves the old plate (west of the
+        // trench, or of the band before one is born) at `v_mm` against
+        // what holds it at that speed (its drag, the band's or the
+        // interface's hold, the slab's brakes as far as the hinge passes
+        // them on), less the slab's pull passed on; shared by its cells.
+        // Nothing once the push ends.
+        let push_band = band_links.clone();
+        let drive = move |g: &mut Globe, s: &Settings, on: bool| {
+            let n = g.net.len();
+            g.scene.force = vec![[0, 0]; n];
+            if !on {
+                return;
+            }
+            let west = g
+                .slabs
+                .iter()
+                .map(|sl| sl.over as usize % cols)
+                .min()
+                .unwrap_or(edge);
+            let cells = (0..n).filter(|&i| i % cols < west).count().max(1) as i64;
+            let k = g.coeffs(s, pull);
+            let hold: i64 = if g.slabs.is_empty() {
+                push_band
+                    .iter()
+                    .map(|&l| g.link_strength_at(l, v_um).close)
+                    .sum()
+            } else {
+                g.slabs
+                    .iter()
+                    .map(|sl| g.link_strength_at(sl.link as usize, v_um).close)
+                    .sum()
+            };
+            let slab: i128 = k
+                .slab
+                .iter()
+                .map(|r| {
+                    let (kk, kh) = (i128::from(r.sink), i128::from(r.hinge));
+                    let share = |x: i128| {
+                        if g.setup.coupled {
+                            x * kh / (kk + kh).max(1)
+                        } else {
+                            x
+                        }
+                    };
+                    share(i128::from(r.sink) * i128::from(v_um)) - share(i128::from(r.pull[0]))
+                })
+                .sum();
+            let (_, f, _) = own_terms(d0, l0, v0, v_um * VS, 0);
+            let rest = ((i128::from(hold) + slab).max(0) / i128::from(cells)) as i64;
+            g.scene.force = (0..n)
+                .map(|i| {
+                    if i % cols < west {
+                        [f[0] / VS + rest, f[1] / VS]
+                    } else {
+                        [0, 0]
+                    }
+                })
+                .collect();
+        };
+        g.subduction = true;
+        let mut h = Hybrid::new(g, 5_000);
+        let (mut wrong_side, mut moved_km) = (0_usize, 0_i64);
+        let mut born: Option<i64> = None;
+        let mut at_stop_m = 0;
+        let mut lines = vec![format!(
+            "--- pushed at {v_mm} mm a year for {} My",
+            push_kyr / 1000
+        )];
+        let per_row =
+            |a: i128| (a / i128::from(rows as i64 * crate::tissue::CELL_KM * 1000)) as i64;
+        while h.t_kyr() < end_kyr {
+            let on = h.t_kyr() < push_kyr;
+            drive(&mut h.globe, &s, on);
+            let cap = if on {
+                (push_kyr - h.t_kyr()).min(1000)
+            } else {
+                1000
+            };
+            let st = h.step(&s, pull, cap);
+            let g = &h.globe;
+            moved_km += g.velocity(0)[0] * st.log.dt_kyr / 1_000_000;
+            for sl in &g.slabs {
+                if sl.under as usize % cols >= sl.over as usize % cols {
+                    wrong_side += 1;
+                }
+            }
+            if born.is_none() && !g.slabs.is_empty() {
+                born = Some(h.t_kyr());
+            }
+            if h.t_kyr() == push_kyr {
+                let km: i64 = g.slabs.iter().map(|sl| sl.km).sum();
+                at_stop_m = g.slabs.iter().map(|sl| sl.down_m * sl.km).sum::<i64>() / km.max(1);
+            }
+            if h.t_kyr() % 1000 == 0 {
+                let km: i64 = g.slabs.iter().map(|sl| sl.km).sum();
+                let down = g.slabs.iter().map(|sl| sl.down_m * sl.km).sum::<i64>() / km.max(1);
+                let v = g.velocity(0)[0];
+                lines.push(format!(
+                    "{:>3} My{}: {} slabs ({} closing), trench col {:?}, slab {} km, floor lost {} km, closed {} km, west plate {} mm/yr, moved {} km",
+                    h.t_kyr() / 1000,
+                    if st.evaluated { "*" } else { " " },
+                    g.trenches.slabs,
+                    g.trenches.closing,
+                    g.slabs.iter().map(|sl| sl.over as usize % cols).min(),
+                    down / 1000,
+                    per_row(g.ledger.area_out) / 1000,
+                    per_row(g.ledger.area_short) / 1000,
+                    v / 1000,
+                    moved_km
+                ));
+            }
+        }
+        let g = &h.globe;
+        let km: i64 = g.slabs.iter().map(|sl| sl.km).sum();
+        let down_m = g.slabs.iter().map(|sl| sl.down_m * sl.km).sum::<i64>() / km.max(1);
+        let lost_m = per_row(g.ledger.area_out);
+        lines.push(format!(
+            "born at {:?} kyr, slab {down_m} m, floor lost {lost_m} m, wrong side {wrong_side}, area error {}",
+            born,
+            st_err(g)
+        ));
+        Pushed {
+            lines,
+            wrong_side,
+            area_err: st_err(g),
+            down_m,
+            lost_m,
+            at_stop_m,
+            closing: g.trenches.closing,
+        }
+    }
+
+    /// The plan's ocean-ocean test of step 4: old floor pushed at 10, 30
+    /// and 60 mm a year for 5 My into younger floor, then let go for 20
+    /// My, along a trench of 4,400 km (48 rows) and along a ring of 8
+    /// rows (the wrapping sheet). The checks are the ledger's (nothing
+    /// lost, the old side dipping, the slab as long as the floor gone
+    /// down) and the plan's: the short slab (50 km) stops with its push.
+    /// Whether a longer one goes on alone is read, not checked (some 100
+    /// to 150 km of forced convergence before a slab sinks on its own,
+    /// Hall et al. 2003, Gurnis et al. 2004).
+    #[test]
+    #[ignore = "six runs; read with --nocapture"]
+    fn pushed_oceans_start_a_slab() {
+        for (v, rows, wrap) in [
+            (10, 48, false),
+            (30, 48, false),
+            (60, 48, false),
+            (10, 8, true),
+            (30, 8, true),
+            (60, 8, true),
+        ] {
+            let p = pushed_oceans(v, 5_000, 25_000, rows, wrap);
+            for l in &p.lines {
+                println!("{l}");
+            }
+            assert_eq!(p.area_err, 0);
+            assert_eq!(p.wrong_side, 0);
+            assert!(
+                (p.down_m - p.lost_m).abs() * 20 <= p.lost_m.max(1),
+                "slab {} m, floor lost {} m",
+                p.down_m,
+                p.lost_m
+            );
+            if v == 10 {
+                assert_eq!(p.closing, 0, "the short slab still closes");
+                assert_eq!(p.down_m, p.at_stop_m, "the short slab went on");
+            }
+        }
+    }
 }
