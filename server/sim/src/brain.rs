@@ -6139,8 +6139,8 @@ impl Brains {
             );
         }
         if std::mem::take(&mut self.dawn) {
-            self.evening = None;
             self.vigil(world, rules);
+            self.evening = None;
         }
         self.sleepers_at_fire(world, rules);
         // The due think, by their ids from the first one the last turn
