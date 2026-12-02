@@ -976,11 +976,11 @@ clock, the only field no seed decides.
 | `campements.cycles[].camps[].by_tribe` | Its people by tribe (the vivarium's label: the mother's at birth), first then second | people |
 | `campements.events` | Every change of a campement, in order | |
 | `campements.events[].day` | Its day | day |
-| `campements.events[].kind` | `born` (a home set far from every other, or the homes of a campement that died set elsewhere), `fused` (`other` touched `camp`, older, and is now of it), `split` (a part of `camp` went apart as `other`; one leaving alone to an empty place is such a part), `died` (its last home left) | |
+| `campements.events[].kind` | `born` (a home set far from every other, or the homes of a campement that died set elsewhere), `fused` (`other` touched `camp`, older, and is now of it), `split` (a part of more than one person went apart from `camp` as `other`), `left_alone` (one person left `camp` alone to live with no other home within 30 m, as `other`: a solitaire, not a fission; since 2 December 2026, counted as `split` before), `died` (its last home left) | |
 | `campements.events[].camp` | The campement: the one born, the one that keeps its number, the one that died | |
-| `campements.events[].other` | `born`: the campement its people came from when that one died meanwhile, else null; `fused`: the one fused into `camp`; `split`: the part gone apart; `died`: null | |
+| `campements.events[].other` | `born`: the campement its people came from when that one died meanwhile, else null; `fused`: the one fused into `camp`; `split`: the part gone apart; `left_alone`: the solitaire's campement; `died`: null | |
 | `campements.counts` | How many of each kind | |
-| `campements.counts.*` | `born`, `fused`, `split`, `died` | count |
+| `campements.counts.*` | `born`, `fused`, `split`, `left_alone`, `died` | count |
 | `campements.rebuilds` | How many times the chain was built again (only when a home moved) | count |
 | `burning` | Fire in the world (D62), its own block, last (2 December 2026, `etude-feu-monde-2026-12-02.md`): what the world alone did; the brain does not use fire yet. Read from the world's record of its fires at the run's end (`sim::burning::FireLog`). A run whose content has no `burning.ron` writes `{"on": false}` alone | |
 | `burning.on` | Whether the content had the laws of fire | bool |
