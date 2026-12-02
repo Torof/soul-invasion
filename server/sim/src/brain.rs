@@ -7681,17 +7681,27 @@ impl Brains {
                 })
                 .collect();
             heard.sort_unstable();
-            heard.dedup_by_key(|h| h.2);
+            // The same thing heard from two tellers is one thing heard,
+            // from the teller it believes best (B12, amended 2 December
+            // 2026: `dedup` after the sort by credit left both, two places
+            // of its `keep` for one thing).
+            let mut once = BTreeSet::new();
+            heard.retain(|h| once.insert(h.2));
             let mind = self.minds.get_mut(&id).expect("present");
             for (credit, _, record, teller) in heard.into_iter().take(keep) {
-                // A place new to the listener (D56): what its teller found.
-                if let Some(Record::Place { place, witness, .. }) = self.memory.get(record)
-                    && *witness == teller
-                    && !mind.places.contains_key(place)
-                {
-                    found.insert((teller, record));
-                    learnt.push((id, teller));
-                }
+                // A place new to the listener (D56): what its finder found,
+                // when the finder told it tonight itself (B12: not only
+                // when the teller it believes best is the finder).
+                let finder = match self.memory.get(record) {
+                    Some(Record::Place { place, witness, .. })
+                        if *witness != id
+                            && !mind.places.contains_key(place)
+                            && told.contains(&(record, *witness)) =>
+                    {
+                        Some(*witness)
+                    }
+                    _ => None,
+                };
                 if mind.hear(
                     fire,
                     &self.food,
@@ -7707,6 +7717,13 @@ impl Brains {
                         credit: credit.0,
                         at: now,
                     });
+                    // Credited only for a place the listener keeps (B23,
+                    // amended 2 December 2026: before, also for one it
+                    // forgot at once).
+                    if let Some(finder) = finder {
+                        found.insert((finder, record));
+                        learnt.push((id, finder));
+                    }
                 }
             }
             if let Some(trial) = mind.trial.as_mut() {
@@ -23087,6 +23104,118 @@ mod tests {
             day,
         });
         record
+    }
+
+    /// `listener` believes each of `tellers` at the gathering by the
+    /// given standing.
+    fn believes(rules: &Content, brains: &mut Brains, listener: BodyId, tellers: &[(BodyId, i32)]) {
+        let rep = rules.needs.reputation.clone();
+        let mind = brains.minds.get_mut(&listener).unwrap();
+        mind.will = 0;
+        for &(teller, standing) in tellers {
+            mind.believe(
+                (listener, listener),
+                (activity_index("gather"), teller),
+                standing,
+                (&mut brains.memory, &rep, 0),
+            );
+        }
+    }
+
+    #[test]
+    fn a_place_heard_from_two_tellers_is_one_thing_heard_and_its_finder_is_credited() {
+        // B12 (amended 2 December 2026): heard from its finder and from
+        // one it believes better, with a third thing between them by
+        // credit, the place took two of its slots and its finder was
+        // never credited.
+        let mut rules = fire_rules();
+        rules.needs.reputation = crate::content::Reputation::placeholders();
+        let (world, mut brains) = camp_of(4, &rules);
+        let (finder, other, third, listener) = (BodyId(1), BodyId(2), BodyId(3), BodyId(4));
+        let kind = brains.food.numbers["bramble"];
+        let day = u32::try_from(today(&world)).unwrap();
+        let mut record = |witness, place| {
+            brains
+                .memory
+                .intern(Record::Place {
+                    place,
+                    day,
+                    witness,
+                    states: vec![(kind, 2)],
+                })
+                .0
+        };
+        let (found, between) = (record(finder, (1, 1)), record(third, (2, 1)));
+        believes(&rules, &mut brains, listener, &[(other, 100), (third, 60)]);
+        brains.news();
+        let camp = brains.minds[&listener].ways.home;
+        let learnt = brains.fire_hear(
+            &world,
+            &rules,
+            (camp, day, world.tick().0),
+            &[finder, other, third, listener],
+            &[(found, finder), (between, third), (found, other)],
+            &[],
+        );
+        assert!(learnt.contains(&(listener, finder)), "{learnt:?}");
+        let heard: Vec<(RecordId, BodyId)> = brains
+            .news()
+            .into_iter()
+            .filter_map(|n| match n {
+                News::Heard {
+                    body, record, from, ..
+                } if body == listener => Some((record, from)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            heard.iter().filter(|h| h.0 == found).collect::<Vec<_>>(),
+            [&(found, other)],
+            "once, from whom it believes best"
+        );
+    }
+
+    #[test]
+    fn a_finder_is_credited_only_for_a_place_the_listener_keeps() {
+        // B23 (amended 2 December 2026): a place told and forgotten at
+        // once raised the listener's credit in its finder all the same.
+        let mut rules = fire_rules();
+        rules.needs.reputation = crate::content::Reputation::placeholders();
+        rules.needs.thought.places_remembered = 1;
+        let (world, mut brains) = camp_of(2, &rules);
+        let (finder, listener) = (BodyId(1), BodyId(2));
+        let kind = brains.food.numbers["bramble"];
+        let camp = brains.minds[&listener].ways.home;
+        let side = place_side(&rules);
+        saw_place(
+            &world,
+            &rules,
+            &mut brains,
+            listener,
+            place_of(camp, side),
+            kind,
+            9,
+        );
+        let day = u32::try_from(today(&world)).unwrap();
+        let (told, _) = brains.memory.intern(Record::Place {
+            place: (3, 3),
+            day,
+            witness: finder,
+            states: vec![(kind, 1)],
+        });
+        let learnt = brains.fire_hear(
+            &world,
+            &rules,
+            (camp, day, world.tick().0),
+            &[finder, listener],
+            &[(told, finder)],
+            &[],
+        );
+        assert!(
+            !brains.minds[&listener].places.contains_key(&(3, 3)),
+            "forgotten at once"
+        );
+        assert_eq!(learnt, []);
     }
 
     #[test]
