@@ -487,6 +487,7 @@ mod tests {
             fed: true,
             trials: true,
             hands_known: 0,
+            strikes: Vec::new(),
             fire: true,
             decisions: true,
             moves: true,

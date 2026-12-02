@@ -111,11 +111,12 @@ fn wood_laid_on_embers_catches_and_flames_again() {
 }
 
 #[test]
-fn a_brand_burns_on_in_the_hand_and_is_gone_when_spent() {
+fn a_brand_burns_on_in_the_hand_then_burns_the_hand_and_is_let_go() {
     let rules = rules();
-    // Rock cannot be walked: a body stands on a tile of grass alone.
+    // Rock cannot be walked: a body stands on a strip of grass.
     let mut map = Map::filled(8, 8, Terrain::Rock);
     map.set(Pos::new(2, 2), Terrain::Grass);
+    map.set(Pos::new(3, 2), Terrain::Grass);
     let mut w = World::empty(calendar(), map);
     let body = w.spawn_body(Pos::new(2, 2));
     let branch = w.spawn_item("branch", 1500, Pos::new(2, 2));
@@ -123,18 +124,145 @@ fn a_brand_burns_on_in_the_hand_and_is_gone_when_spent() {
     w.queue(Intention::PickUp { body, item: branch });
     run(&mut w, &rules, 1);
     assert!(w.body(body).unwrap().has(branch), "taken by its cold end");
-    run(&mut w, &rules, minutes(20));
+    let events = run(&mut w, &rules, minutes(20));
     assert_eq!(w.burning(branch), Some(true), "it burns on in the hand");
     assert!(w.fire_log().brands.contains_key(&branch));
     let load = w.body(body).unwrap().load_g();
     assert!(load < 1500, "lighter as it burns: {load}");
-    run(&mut w, &rules, minutes(100));
-    assert!(w.item(branch).is_none());
     assert!(
-        !w.body(body).unwrap().has(branch),
-        "spent, it leaves the hand"
+        !events.iter().any(|e| matches!(e, Event::Burnt { .. })),
+        "held by its cold end, its flames do not burn"
     );
-    assert_eq!(w.body(body).unwrap().load_g(), 0);
+    assert_eq!(w.body(body).unwrap().condition().vitality.points(), 100);
+    // At 37 minutes it is embers: the fire has reached the hand.
+    let events = run(&mut w, &rules, minutes(20));
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Event::Burnt { body: b, held: Some(h), flames: false, .. } if *b == body && *h == branch
+        )),
+        "burnt in the hand"
+    );
+    assert!(!w.body(body).unwrap().has(branch), "let go");
+    assert_eq!(w.item(branch).unwrap().pos(), Some(Pos::new(2, 2)));
+    assert_eq!(
+        w.body(body).unwrap().pos(),
+        Pos::new(3, 2),
+        "it stepped off the embers at its feet"
+    );
+    let vitality = w.body(body).unwrap().condition().vitality.points();
+    assert!(vitality < 100 && vitality > 80, "{vitality}");
+    assert!(w.fire_log().burns.iter().any(|b| b.body == body && b.held));
+}
+
+#[test]
+fn a_branch_laid_on_embers_catches_and_feeds_the_fire_past_its_death_and_a_stone_gives_nothing() {
+    // The gesture "lay on" (2 December 2026): the world says what comes
+    // of it, by the law of catching, over the gesture's ten minutes.
+    let rules = rules();
+    // Rock cannot be walked: the body stands on grass beside the embers.
+    let mut map = Map::filled(8, 8, Terrain::Rock);
+    map.set(Pos::new(3, 3), Terrain::Grass);
+    let mut w = World::empty(calendar(), map);
+    let body = w.spawn_body(Pos::new(3, 3));
+    let embers = w.spawn_item("branch", 1500, Pos::new(4, 3));
+    w.set_burning(embers, &rules);
+    run(&mut w, &rules, minutes(40));
+    assert_eq!(w.burning(embers), Some(false), "embers");
+    let lay = |w: &mut World, material: &str| {
+        let item = w.spawn_item(material, 1500, Pos::new(3, 3));
+        w.queue(Intention::PickUp { body, item });
+        run(w, &rules, 1);
+        w.queue(Intention::LayOn {
+            body,
+            item,
+            on: embers,
+        });
+        let events = run(w, &rules, minutes(11));
+        let gave = events.iter().find_map(|e| match e {
+            Event::Gestured {
+                gesture: crate::hands::Gesture::LayOn,
+                gave,
+                ..
+            } => Some(*gave),
+            _ => None,
+        });
+        (item, gave.expect("the gesture ended"))
+    };
+    let (stone, gave) = lay(&mut w, "flint");
+    assert_eq!(gave, None, "a stone does not catch");
+    assert_eq!(
+        w.item(stone).unwrap().pos(),
+        Some(Pos::new(4, 3)),
+        "laid on them"
+    );
+    assert_eq!(w.burning(stone), None);
+    let (branch, gave) = lay(&mut w, "branch");
+    assert_eq!(gave, Some(branch), "the branch caught");
+    assert_eq!(w.item(branch).unwrap().pos(), Some(Pos::new(4, 3)));
+    assert_eq!(
+        w.burning(branch),
+        Some(true),
+        "it flames: the fire lives on"
+    );
+    assert!(!w.body(body).unwrap().has(branch));
+    // The measures: two layings on the fire, one caught; the fire fed by
+    // that body; once the first branch's embers die, the fire lives on
+    // by what hands made catch alone, beyond its natural death.
+    let log = w.fire_log();
+    let lays: Vec<_> = log.lays.iter().map(|l| (l.on_fire, l.caught)).collect();
+    assert_eq!(lays, vec![(true, None), (true, Some(1))]);
+    assert_eq!(log.fires[0].fed, 1);
+    assert!(log.fires[0].fed_by.contains(&body));
+    assert_eq!(log.fires[0].wild_out_tick, None);
+    assert!(
+        log.at_hand.iter().any(|(b, _)| *b == body) && log.at_hand_minutes > 0,
+        "it stood within the hands' sight of a burning thing"
+    );
+    run(&mut w, &rules, minutes(60));
+    assert_eq!(w.burning(embers), None, "the first branch is ash");
+    let fire = &w.fire_log().fires[0];
+    assert!(fire.wild_out_tick.is_some(), "its natural death");
+    assert_eq!(fire.out_tick, None, "it burns on, fed");
+}
+
+#[test]
+fn a_sleeper_in_flames_is_burnt_wakes_and_steps_off() {
+    let rules = rules();
+    let mut w = world_of(Terrain::Grass, 8);
+    let body = w.spawn_body(Pos::new(4, 4));
+    let index = w.index_of(body).unwrap();
+    // Tired out: it sleeps on through the day.
+    w.bodies[index].condition.asleep = true;
+    w.bodies[index].condition.fatigue = crate::Gauge::at(90);
+    let branch = w.spawn_item("branch", 1500, Pos::new(4, 4));
+    w.set_burning(branch, &rules);
+    let events = run(&mut w, &rules, minutes(1));
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Event::Burnt { body: b, flames: true, asleep: true, held: None, .. } if *b == body
+        )),
+        "{events:?}"
+    );
+    // The pain woke it (it may sleep again where it stepped).
+    assert!(events.iter().any(
+        |e| matches!(e, Event::ConditionChanged { body: b, summary } if *b == body && !summary.5)
+    ));
+    let b = w.body(body).unwrap();
+    assert_ne!(b.pos(), Pos::new(4, 4), "it stepped off the fire");
+    assert!(b.condition().vitality.points() <= 90);
+    // Without the law of the burn, a sleeper lies in a fire unharmed, as
+    // before.
+    let mut none = rules.clone();
+    none.burning.as_mut().unwrap().hurt = None;
+    let mut w = world_of(Terrain::Grass, 8);
+    let body = w.spawn_body(Pos::new(4, 4));
+    let branch = w.spawn_item("branch", 1500, Pos::new(4, 4));
+    w.set_burning(branch, &none);
+    let events = run(&mut w, &none, minutes(5));
+    assert!(!events.iter().any(|e| matches!(e, Event::Burnt { .. })));
+    assert_eq!(w.body(body).unwrap().pos(), Pos::new(4, 4));
 }
 
 #[test]

@@ -43,6 +43,11 @@ pub enum Gesture {
     /// Strike a thing carried with another thing carried (27 November
     /// 2026).
     Strike,
+    /// Lay a thing carried on a thing lying within reach (2 December
+    /// 2026, the fire lived; T-a of the study of fire): both then lie on
+    /// one tile. What comes of it is the world's: nearly always nothing;
+    /// a thing that burns against a thing that does may catch.
+    LayOn,
 }
 
 /// A part of a standing tree a cut is made on (D57, amended 27 November
@@ -116,13 +121,14 @@ const STRIKE_MASS: u64 = 10;
 
 impl Gesture {
     /// Every gesture, in a fixed order.
-    pub const ALL: [Gesture; 6] = [
+    pub const ALL: [Gesture; 7] = [
         Gesture::PickUp,
         Gesture::Cut,
         Gesture::Fold,
         Gesture::PutIn,
         Gesture::TakeOut,
         Gesture::Strike,
+        Gesture::LayOn,
     ];
 
     /// Its name, as the vivarium writes it.
@@ -135,6 +141,7 @@ impl Gesture {
             Gesture::PutIn => "put in",
             Gesture::TakeOut => "take out",
             Gesture::Strike => "strike",
+            Gesture::LayOn => "lay on",
         }
     }
 }
@@ -504,8 +511,110 @@ impl World {
             crate::Intention::Strike { body, item, with } => {
                 self.strike(body, (item, with), rules, events);
             }
+            crate::Intention::LayOn { body, item, on } => {
+                self.lay_on(body, (item, on), rules, events);
+            }
             _ => {}
         }
+    }
+
+    /// `id` lays `item`, carried, on `on`, a thing lying within its reach
+    /// (2 December 2026, the fire lived): busy the content's minutes,
+    /// whatever comes of it ([`World::lay_gives`]).
+    pub(crate) fn lay_on(
+        &mut self,
+        id: BodyId,
+        (item, on): (ItemId, ItemId),
+        rules: &Content,
+        events: &mut Vec<Event>,
+    ) {
+        let refuse = |events: &mut Vec<Event>, reason| {
+            events.push(Event::GestureRefused {
+                body: id,
+                gesture: Gesture::LayOn,
+                reason,
+            });
+        };
+        let Some(index) = self.index_of(id) else {
+            return refuse(events, Refusal::Unknown);
+        };
+        if !self.carries(index, item) {
+            return refuse(events, Refusal::NotCarried);
+        }
+        if !self.lies_in_reach(index, on) {
+            return refuse(events, Refusal::OutOfReach);
+        }
+        if !self.hands_free(index, Gesture::LayOn, &[item], events) {
+            return;
+        }
+        let until = Tick(self.tick.0 + self.gesture_ticks(index, rules));
+        self.begin(
+            index,
+            Making {
+                gesture: Gesture::LayOn,
+                item,
+                into: Some(on),
+                tree: None,
+                part: Part::Trunk,
+                water: None,
+                until,
+            },
+            events,
+        );
+    }
+
+    /// Whether `on` lies on the ground within reach of the body at
+    /// `index`: its tile or one of the eight around.
+    fn lies_in_reach(&self, index: usize, on: ItemId) -> bool {
+        let here = self.bodies[index].pos();
+        self.item(on)
+            .and_then(super::Item::pos)
+            .is_some_and(|p| (p.x - here.x).abs() <= 1 && (p.y - here.y).abs() <= 1)
+    }
+
+    /// What laying `item` on `on` gives ([`Gesture::LayOn`]): `item` is
+    /// laid on `on`'s tile, as a thing set down; then, the two against
+    /// each other the gesture's minutes, the one that does not burn may
+    /// catch from the one that does ([`World::caught_by_contact`]): what
+    /// caught, else nothing. Nothing when `item` is no longer carried or
+    /// `on` no longer lies within reach.
+    fn lay_gives(
+        &mut self,
+        index: usize,
+        (item, on): (ItemId, ItemId),
+        rules: &Content,
+        events: &mut Vec<Event>,
+    ) -> Option<ItemId> {
+        if !self.carries(index, item) || !self.lies_in_reach(index, on) {
+            return None;
+        }
+        let at = self.item(on)?.pos()?;
+        let id = self.bodies[index].id;
+        self.set_down_inside(index, item, events);
+        let was_held = self.bodies[index].held == Some(item);
+        self.bodies[index].let_go(item);
+        let laid = self.items.get_mut(&item)?;
+        laid.place = Place::Ground { pos: at };
+        laid.within = None;
+        let material = laid.material.clone();
+        let mass_g = laid.mass_g;
+        self.lay(item, at.chunk());
+        events.push(Event::ItemAdded {
+            item,
+            material,
+            mass_g,
+            at,
+            version: self.chunk_version(at.chunk()),
+        });
+        self.inventory_changed(index, rules, events);
+        if was_held {
+            events.push(Event::BodyHolds {
+                body: id,
+                item: None,
+            });
+        }
+        let minutes = u64::from(rules.needs.hands.gesture_minutes);
+        self.caught_by_contact(id, (item, on), minutes, rules)
     }
 
     /// `id` strikes `item` with `with`, both carried (D57, amended 27
@@ -1004,6 +1113,10 @@ impl World {
                 Gesture::PutIn if making.water.is_some() => {
                     rules.water().map(|w| w.material.clone())
                 }
+                Gesture::LayOn => making
+                    .into
+                    .and_then(|on| self.item(on))
+                    .map(|i| i.material.clone()),
                 Gesture::Fold
                 | Gesture::PickUp
                 | Gesture::PutIn
@@ -1031,6 +1144,12 @@ impl World {
                     making.into.and_then(|with| {
                         self.strike_gives(index, (making.item, with), rules, events)
                     }),
+                    false,
+                ),
+                Gesture::LayOn => (
+                    making
+                        .into
+                        .and_then(|on| self.lay_gives(index, (making.item, on), rules, events)),
                     false,
                 ),
                 Gesture::PickUp => (None, false),

@@ -3,11 +3,12 @@
 //! biome, how long each flamed and then smouldered, the ground it burnt
 //! and the crops on it, and whether bodies happened to be near one: who
 //! saw a fire, who stood in its light at night, whom it warmed, who
-//! carried a burning thing. The brain does not use fire yet: these count
-//! what the world alone did.
+//! carried a burning thing. Then what bodies did with it (piece 2, the
+//! fire lived): the burns, the things laid on others and what caught, and
+//! the fires hands kept beyond their natural death.
 
 use serde_json::{Value, json};
-use sim::burning::{Cause, FireLog};
+use sim::burning::{Cause, FireLog, FireRecord};
 use sim::time::Season;
 
 /// A season's key.
@@ -17,6 +18,18 @@ fn season_key(season: Season) -> &'static str {
         Season::Summer => "summer",
         Season::Autumn => "autumn",
         Season::Winter => "winter",
+    }
+}
+
+/// The minutes fire `f` burnt beyond its natural death, by what hands
+/// made catch: from the tick nothing else of it burnt to its end (`end`
+/// when it still burns).
+fn kept(f: &FireRecord, per_day: u64, end: u64) -> u64 {
+    match f.wild_out_tick {
+        Some(wild) if f.fed > 0 => {
+            f.out_tick.unwrap_or(end).saturating_sub(wild) * 1440 / per_day.max(1)
+        }
+        _ => 0,
     }
 }
 
@@ -35,6 +48,8 @@ pub fn json(log: Option<&FireLog>, per_day: u64, days: u64, days_per_cycle: u64)
         return json!({"on": false});
     };
     let minutes = |ticks: u64| ticks * 1440 / per_day.max(1);
+    let end = days * per_day;
+    let kept = |f: &FireRecord| kept(f, per_day, end);
     let mut flames = Vec::new();
     let mut smoulder = Vec::new();
     let mut by_season = serde_json::Map::new();
@@ -82,6 +97,9 @@ pub fn json(log: Option<&FireLog>, per_day: u64, days: u64, days_per_cycle: u64)
             "food_g": f.food_g,
             "flared": f.flared,
             "seen_by": f.seen_by.len(),
+            "fed": f.fed,
+            "fed_by": f.fed_by.iter().map(|b| b.0).collect::<Vec<_>>(),
+            "kept_minutes": kept(f),
         }));
     }
     for (biome, strikes) in &log.strikes {
@@ -115,11 +133,47 @@ pub fn json(log: Option<&FireLog>, per_day: u64, days: u64, days_per_cycle: u64)
         "seen": {"body_days": log.seen.len(), "bodies": distinct(&log.seen)},
         "lit_nights": {"body_nights": log.lit_nights.len(), "bodies": distinct(&log.lit_nights)},
         "warm_nights": {"body_nights": log.warm_nights.len(), "bodies": distinct(&log.warm_nights)},
+        "at_hand": {"body_days": log.at_hand.len(), "bodies": distinct(&log.at_hand), "minutes": log.at_hand_minutes},
         "warmth_minutes_permille": log.warmth_minutes_permille,
         "brands": {
             "things": log.brands.len(),
             "bodies": log.brands.values().collect::<std::collections::BTreeSet<_>>().len(),
         },
         "list": list,
+        "hands": hands(log, &kept),
+    })
+}
+
+/// What bodies did with fire (2 December 2026): the burns, the things
+/// laid on others and what caught, the fires fed by hands and the minutes
+/// they burnt beyond their natural death (`kept`, a fire's).
+fn hands(log: &FireLog, kept: &dyn Fn(&FireRecord) -> u64) -> Value {
+    json!({
+    "burns": {
+        "count": log.burns.len(),
+        "bodies": log.burns.iter().map(|b| b.body).collect::<std::collections::BTreeSet<_>>().len(),
+        "flames": log.burns.iter().filter(|b| b.flames).count(),
+        "held": log.burns.iter().filter(|b| b.held).count(),
+        "asleep": log.burns.iter().filter(|b| b.asleep).count(),
+        "dead": log.burnt_dead.len(),
+        "list": log.burns.iter().map(|b| json!({
+            "body": b.body.0, "day": b.day, "flames": b.flames, "held": b.held, "asleep": b.asleep,
+        })).collect::<Vec<_>>(),
+    },
+    "lays": {
+        "count": log.lays.len(),
+        "bodies": log.lays.iter().map(|l| l.body).collect::<std::collections::BTreeSet<_>>().len(),
+        "on_fire": log.lays.iter().filter(|l| l.on_fire).count(),
+        "caught": log.lays.iter().filter(|l| l.caught.is_some()).count(),
+        "list": log.lays.iter().filter(|l| l.on_fire).map(|l| json!({
+            "body": l.body.0, "day": l.day, "caught": l.caught,
+        })).collect::<Vec<_>>(),
+    },
+    "fed_fires": log.fires.iter().filter(|f| f.fed > 0).count(),
+    "kept_fires": log.fires.iter().filter(|f| kept(f) > 0).count(),
+    "kept_minutes": {
+        "sum": log.fires.iter().map(kept).sum::<u64>(),
+        "most": log.fires.iter().map(kept).max().unwrap_or(0),
+    },
     })
 }

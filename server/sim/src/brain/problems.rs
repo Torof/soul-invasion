@@ -138,6 +138,20 @@ impl Brains {
     /// The problems the tick's events make lived, and the trials they
     /// judge or begin (D50, amended 26 November 2026).
     pub(super) fn live_problems(&mut self, events: &[Event], world: &World, rules: &Content) {
+        for event in events {
+            // Burnt by the thing its hands just took up (2 December 2026,
+            // the fire lived): the taking up gave nothing but the pain,
+            // remembered as a gesture that gave nothing.
+            if let Event::Burnt {
+                body,
+                held: Some(item),
+                ..
+            } = event
+                && let Some(mind) = self.minds.get_mut(body)
+            {
+                handwork::burnt_by(rules, mind, *item);
+            }
+        }
         let kinds = &rules.needs.problems;
         let (full, thirst) = (kinds.kind_of("full"), kinds.kind_of("thirst"));
         if full.is_none() && thirst.is_none() {
@@ -178,6 +192,77 @@ impl Brains {
             self.news.extend(news);
         }
     }
+}
+
+impl Brains {
+    /// At dawn, the night's cold as each body feels it (D57, amended 2
+    /// December 2026, the fire lived): the cold gauge at
+    /// `problems.cold_woke_points` or more is lived as the problem
+    /// `cold`, pushed on its things to think about and, by the chance of
+    /// its will, tried there and then if it is free and something new
+    /// lies around, as the thirst it walked for is ([`lived`]). The
+    /// carried infants live no day of their own. Nothing here names a
+    /// fire: a night by one is only a night less cold.
+    pub(super) fn wake_cold(&mut self, world: &World, rules: &Content) {
+        let Some(kind) = rules.needs.problems.kind_of("cold") else {
+            return;
+        };
+        let line = rules.needs.problems.cold_woke_points;
+        let ids: Vec<BodyId> = self.minds.keys().copied().collect();
+        for id in ids {
+            let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
+                continue;
+            };
+            if world.is_infant(body, rules) {
+                continue;
+            }
+            let cold = body.condition().cold.points() >= line;
+            let within = (&self.memory, self.seed);
+            let news = woke(world, rules, within, (id, body, kind), cold, mind);
+            self.news.extend(news);
+        }
+    }
+}
+
+/// `id` woke at dawn, its night `cold` or not (D57, amended 2 December
+/// 2026): its trial from the problem judged on the outcome when the dawn
+/// is its occasion ([`came_again`]): a dawn of the season it was last
+/// lived in (a night of the same kind; a mild summer night cures
+/// nothing), woken cold a return, woken warm the problem not there; then
+/// lived when cold ([`lived`]). The news.
+fn woke(
+    world: &World,
+    rules: &Content,
+    within: (&Store, u64),
+    (id, body, kind): (BodyId, &Body, u8),
+    cold: bool,
+    mind: &mut Mind,
+) -> Vec<News> {
+    let mut news = Vec::new();
+    let day = today(world);
+    if rules.needs.problems.judge_on_outcome
+        && let Some(trial) = mind
+            .trial
+            .filter(|t| t.problem.is_some_and(|a| a.kind == kind))
+    {
+        let lived_on = mind
+            .problems
+            .iter()
+            .find(|p| p.kind == kind)
+            .map_or(trial.started_day, |p| p.day);
+        // A dawn ends the night before it: the season judged is the
+        // night's, so that the first dawn of a milder season, after the
+        // last cold night of the one before, is not its deed's outcome.
+        let night = |dawn: u64| season_bounds(world, dawn.saturating_sub(1)).0;
+        if night(lived_on) == night(day) {
+            let now = world.tick().0;
+            news.extend(came_again(rules, (id, day, now), (kind, !cold), mind));
+        }
+    }
+    if cold {
+        lived(world, rules, within, (id, body, kind), mind, &mut news);
+    }
+    news
 }
 
 /// Thirst called `mind` where it stands (D57, amended 29 November 2026):
@@ -976,6 +1061,144 @@ mod tests {
     }
 
     #[test]
+    fn waking_cold_is_lived_as_a_problem_and_a_mild_night_is_not() {
+        // The fire lived (2 December 2026): the night's cold felt at
+        // dawn, at half the gauge or more, is the problem `cold`.
+        let (rules, mut world, mut brains, id) = valley();
+        let cold = rules.needs.problems.kind_of("cold").unwrap();
+        let line = rules.needs.problems.cold_woke_points;
+        assert_eq!(line, 50);
+        let set = |world: &mut World, points: u32| {
+            let b = world.bodies.iter_mut().find(|b| b.id == id).unwrap();
+            b.condition.cold = crate::Gauge::at(points);
+        };
+        set(&mut world, line - 1);
+        brains.wake_cold(&world, &rules);
+        assert!(
+            !brains.minds[&id].carries(cold),
+            "a mild night is no problem"
+        );
+        set(&mut world, line);
+        brains.wake_cold(&world, &rules);
+        assert!(brains.minds[&id].carries(cold));
+        assert!(brains.news.iter().any(|n| matches!(
+            n,
+            News::Problem { body, kind, step: ProblemStep::Lived, .. } if *body == id && *kind == cold
+        )));
+    }
+
+    #[test]
+    fn a_trial_from_the_cold_is_kept_when_a_dawn_of_its_season_finds_it_warm() {
+        // The judge on the outcome (2 December 2026, the fire lived):
+        // woken under the line at a dawn of the season it lived the cold
+        // in, what the trial did that was new is kept, whatever it is.
+        let (rules, mut world, mut brains, id) = valley();
+        let cold = rules.needs.problems.kind_of("cold").unwrap();
+        willing(&mut brains, id, 100);
+        flint_here(&mut world, id);
+        let set = |world: &mut World, points: u32| {
+            let b = world.bodies.iter_mut().find(|b| b.id == id).unwrap();
+            b.condition.cold = crate::Gauge::at(points);
+        };
+        set(&mut world, 80);
+        brains.wake_cold(&world, &rules);
+        assert_eq!(
+            steps(&brains.news()),
+            [
+                ProblemStep::Lived,
+                ProblemStep::Began {
+                    heard: false,
+                    later: false
+                }
+            ]
+        );
+        let flint = u16::try_from(
+            rules
+                .materials
+                .iter()
+                .position(|m| m.id == "flint")
+                .unwrap(),
+        )
+        .unwrap();
+        let take = Deed {
+            gesture: Gesture::PickUp,
+            on: flint,
+            with: NOTHING,
+        };
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.gestured = true;
+        mind.handwork.made(take, [None, None], crate::ItemId(9));
+        // Cold again: a return, nothing kept.
+        brains.wake_cold(&world, &rules);
+        assert_eq!(
+            brains.minds[&id]
+                .trial
+                .and_then(|t| t.problem)
+                .map(|a| a.returns),
+            Some(1)
+        );
+        // A mild dawn of another season cures nothing: no occasion.
+        let today = brains.minds[&id].problems[0].day;
+        brains.minds.get_mut(&id).unwrap().problems[0].day =
+            today + u64::from(world.calendar().days_per_cycle() / 4) + 1;
+        set(&mut world, 20);
+        let _ = brains.news();
+        brains.wake_cold(&world, &rules);
+        assert!(brains.minds[&id].trial.is_some(), "not its occasion");
+        // A warm dawn of its season: kept, the pick-up with it (a
+        // superstition, as people keep).
+        brains.minds.get_mut(&id).unwrap().problems[0].day = today;
+        brains.wake_cold(&world, &rules);
+        assert!(steps(&brains.news()).contains(&ProblemStep::Kept));
+        let mind = &brains.minds[&id];
+        assert!(mind.trial.is_none());
+        assert!(mind.ways.hands.contains(take));
+        assert!(mind.carries(cold), "still on its list: lived twice");
+    }
+
+    #[test]
+    fn the_first_warm_dawn_of_a_new_season_is_the_season_not_the_deed() {
+        // The cold lived at the first dawn of summer came of the last
+        // night of spring: the next dawn, warm, is summer's, and keeps
+        // nothing (2 December 2026, on the tiny test's first runs).
+        let (rules, mut world, mut brains, id) = valley();
+        willing(&mut brains, id, 100);
+        flint_here(&mut world, id);
+        let summer = season_bounds(&world, 0).1 + 1;
+        let per_day = world.calendar().ticks_per_day();
+        let set = |world: &mut World, points: u32| {
+            let b = world.bodies.iter_mut().find(|b| b.id == id).unwrap();
+            b.condition.cold = crate::Gauge::at(points);
+        };
+        world.tick = crate::Tick(summer * per_day);
+        set(&mut world, 80);
+        brains.wake_cold(&world, &rules);
+        assert!(brains.minds[&id].trial.is_some(), "a trial from the cold");
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.gestured = true;
+        let take = Deed {
+            gesture: Gesture::PickUp,
+            on: 0,
+            with: NOTHING,
+        };
+        mind.handwork.made(take, [None, None], crate::ItemId(9));
+        let _ = brains.news();
+        world.tick = crate::Tick((summer + 1) * per_day);
+        set(&mut world, 20);
+        brains.wake_cold(&world, &rules);
+        assert!(!steps(&brains.news()).contains(&ProblemStep::Kept));
+        assert!(brains.minds[&id].trial.is_some(), "not its occasion");
+        // Cold again on a summer night, then warm: the season's own.
+        world.tick = crate::Tick((summer + 2) * per_day);
+        set(&mut world, 80);
+        brains.wake_cold(&world, &rules);
+        world.tick = crate::Tick((summer + 3) * per_day);
+        set(&mut world, 20);
+        brains.wake_cold(&world, &rules);
+        assert!(steps(&brains.news()).contains(&ProblemStep::Kept));
+    }
+
+    #[test]
     fn a_gathering_stopped_with_the_arms_full_is_remembered_as_a_problem_and_fades() {
         let (rules, mut world, mut brains, id) = valley();
         willing(&mut brains, id, 0);
@@ -1440,6 +1663,63 @@ mod tests {
         stopped(&mut world, &rules, &mut brains, id);
         let mind = &brains.minds[&id];
         assert!(mind.trial.is_some_and(|t| t.problem.is_some()));
+        assert!(mind.handwork.aim.contains(deed), "the deed told, first");
+        assert!(steps(&brains.news()).contains(&ProblemStep::Began {
+            heard: true,
+            later: false
+        }));
+    }
+
+    #[test]
+    fn a_laying_told_with_the_cold_is_tried_first_by_a_listener_who_wakes_cold() {
+        // The tale at the fire (D50, D55) carries a kept laying as any
+        // kept deed: "cold, lay a branch on embers, it worked". Only a
+        // listener carrying the cold has a reason to try it.
+        let (rules, mut world, mut brains, id) = valley();
+        let cold = rules.needs.problems.kind_of("cold").unwrap();
+        let branch = u16::try_from(
+            rules
+                .materials
+                .iter()
+                .position(|m| m.id == "branch")
+                .unwrap(),
+        )
+        .unwrap();
+        let deed = Deed {
+            gesture: Gesture::LayOn,
+            on: branch | handwork::EMBERS,
+            with: branch,
+        };
+        let mut theirs = Ways::at(Pos::new(5, 5));
+        theirs.hands = Deeds::default();
+        theirs.hands.add(deed);
+        let (record, _) = brains.memory.intern(Record::Trial {
+            body: BodyId(99),
+            day: 0,
+            way: Way::Hands,
+            after: theirs,
+            up: true,
+            kept: true,
+            will: 50,
+            before: Lately::default(),
+            during: Lately::default(),
+            problem: Some(cold),
+        });
+        willing(&mut brains, id, 100);
+        brains.minds.get_mut(&id).unwrap().heard_ways.push(Access {
+            record,
+            by: BodyId(99),
+            day: 0,
+        });
+        flint_here(&mut world, id);
+        let b = world.bodies.iter_mut().find(|b| b.id == id).unwrap();
+        b.condition.cold = crate::Gauge::at(80);
+        brains.wake_cold(&world, &rules);
+        let mind = &brains.minds[&id];
+        assert!(
+            mind.trial
+                .is_some_and(|t| t.problem.is_some_and(|a| a.kind == cold))
+        );
         assert!(mind.handwork.aim.contains(deed), "the deed told, first");
         assert!(steps(&brains.news()).contains(&ProblemStep::Began {
             heard: true,

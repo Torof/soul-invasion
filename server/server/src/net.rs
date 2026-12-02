@@ -1014,7 +1014,9 @@ pub fn wire_cause(cause: sim::Death) -> Option<DeathCause> {
         sim::Death::Starved => Some(DeathCause::Starved),
         sim::Death::Froze => Some(DeathCause::Froze),
         sim::Death::Dehydrated => Some(DeathCause::Dehydrated),
-        sim::Death::Childbirth | sim::Death::Illness | sim::Death::OldAge => None,
+        sim::Death::Childbirth | sim::Death::Illness | sim::Death::OldAge | sim::Death::Burnt => {
+            None
+        }
     }
 }
 

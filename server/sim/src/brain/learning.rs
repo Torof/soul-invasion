@@ -878,6 +878,76 @@ pub(super) fn lost_mark(
     );
 }
 
+/// `id` was burnt (2 December 2026, the fire lived): a mark of the
+/// problem its content's `learning.burn` names, as getting lost in the
+/// dark is ([`lost_mark`]): the episode of what it perceived then, written
+/// once as its own: the kind of thing it held when its hand was burnt (as
+/// its hands name it, glowing), something burning under its feet, its
+/// sleep, the season. Then the chain of every mark: noticing,
+/// cross-checking, a belief told at the fire and taken. Nothing is done
+/// from it: its kind of cause (`touch`) has no lever built. Nothing when
+/// the content's `learning.burn` is absent.
+pub(super) fn burn_mark(
+    world: &World,
+    rules: &Content,
+    seed: u64,
+    (id, body, mind): (BodyId, &Body, &mut Mind),
+    (held, under, asleep): (Option<crate::ItemId>, bool, bool),
+    (memory, news): (&mut Store, &mut Vec<News>),
+) {
+    let Some(learning) = &rules.needs.learning else {
+        return;
+    };
+    let Some(burn) = &learning.burn else {
+        return;
+    };
+    let Some(kind) = rules.needs.problems.kind_of(&burn.problem) else {
+        return;
+    };
+    let day = today(world);
+    let mut clues = Vec::with_capacity(burn.clues.len());
+    for (name, _) in &burn.clues {
+        let clue = match name.as_str() {
+            "held" => held
+                .and_then(|h| world.item(h))
+                .and_then(|t| super::handwork::kind_of(world, rules, t))
+                .map(Clue::Held),
+            "underfoot" => under.then_some(Clue::Underfoot),
+            "asleep" => asleep.then_some(Clue::Asleep),
+            "season" => Some(Clue::Season(season_of_day(world, day))),
+            _ => None,
+        };
+        clues.extend(clue);
+    }
+    let today = u32::try_from(day).unwrap_or(u32::MAX);
+    let (record, _) = memory.intern(Record::Episode {
+        body: id,
+        day: today,
+        kind,
+        clues,
+    });
+    let ctx = Ctx {
+        world,
+        rules,
+        learning,
+        seed,
+        day,
+        now: world.tick().0,
+    };
+    let access = Access {
+        record,
+        by: id,
+        day: today,
+    };
+    mark(
+        &ctx,
+        (id, body, mind),
+        (kind, access, 1, GRAVE_OWN),
+        memory,
+        news,
+    );
+}
+
 /// The credit a listener needs in a teller to take a belief of `kind`
 /// (D59): `copy_credit` when it carries the problem or is a child (the
 /// tradition); none otherwise, but for getting lost in the dark (the
@@ -952,6 +1022,27 @@ impl Brains {
                 }
                 Event::FellIll { body, ailment, .. } => {
                     self.fell_ill(world, rules, learning, *body, *ailment);
+                }
+                Event::Burnt {
+                    body,
+                    held,
+                    under,
+                    asleep,
+                    ..
+                } => {
+                    let seed = self.seed;
+                    let (Some(mind), Some(b)) = (self.minds.get_mut(body), world.body(*body))
+                    else {
+                        continue;
+                    };
+                    burn_mark(
+                        world,
+                        rules,
+                        seed,
+                        (*body, b, mind),
+                        (*held, *under, *asleep),
+                        (&mut self.memory, &mut self.news),
+                    );
                 }
                 Event::IllnessEnded {
                     body,
@@ -2429,6 +2520,53 @@ pub(super) mod tests {
         far: false,
         woods: true,
     };
+
+    #[test]
+    fn a_burn_is_a_mark_its_episode_holds_what_the_hand_held_and_the_sleep() {
+        // 2 December 2026, the fire lived: a burn leaves its mark and its
+        // episode, each circumstance perceived by the body itself.
+        let (rules, mut world, mut brains, ids) = valley(1);
+        let rules = rules
+            .with_burning(include_str!("../../../../content/burning.ron"))
+            .unwrap();
+        let id = ids[0];
+        let kind = rules.needs.problems.kind_of("burnt").unwrap();
+        let here = world.body(id).unwrap().pos();
+        let item = world.spawn_item("branch", 1500, here);
+        assert!(world.set_burning(item, &rules));
+        world.advance(40, &rules, &mut Vec::new());
+        let event = Event::Burnt {
+            body: id,
+            at: here,
+            flames: false,
+            held: Some(item),
+            under: false,
+            asleep: true,
+        };
+        brains.learn_events(std::slice::from_ref(&event), &world, &rules);
+        assert!(brains.minds[&id].carries(kind));
+        let episodes = episodes(&brains, id, kind);
+        assert_eq!(episodes.len(), 1);
+        let clues = &episodes[0];
+        let glowing = u16::try_from(
+            rules
+                .materials
+                .iter()
+                .position(|m| m.id == "branch")
+                .unwrap(),
+        )
+        .unwrap()
+            | super::super::EMBERS;
+        assert!(clues.contains(&Clue::Held(glowing)), "{clues:?}");
+        assert!(clues.contains(&Clue::Asleep) && !clues.contains(&Clue::Underfoot));
+        assert!(steps(&mut brains).contains(&LearnStep::Marked { kind, own: true }));
+        // Without the section's `burn`, nothing.
+        let mut none = rules.clone();
+        none.needs.learning.as_mut().unwrap().burn = None;
+        let (_, world, mut brains, ids) = valley(1);
+        brains.learn_events(&[event], &world, &none);
+        assert!(!brains.minds[&ids[0]].carries(kind));
+    }
 
     #[test]
     fn getting_lost_in_the_dark_keeps_an_episode_of_the_light_it_set_off_in() {

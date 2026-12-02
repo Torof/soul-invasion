@@ -108,6 +108,25 @@ pub struct Burning {
     pub heat: Heat,
     /// Its light.
     pub light: FireLight,
+    /// What touching what burns does to a body (the burn, F5 of the
+    /// study of 1 December; approved 2 December 2026). Absent: nothing
+    /// burns a body, as before.
+    #[serde(default)]
+    pub hurt: Option<Hurt>,
+}
+
+/// The burn (F5; the project lead, 2 December 2026: "a body in or
+/// touching flames is hurt"): what a body loses of its vitality each
+/// minute of the clock it stands on a tile where something burns, or
+/// holds a thing burnt down to its hand. Simple and said: no limb, no
+/// scar; vitality comes back as after any harm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hurt {
+    /// Points of vitality (of 100) a minute standing in flames.
+    pub flames_points: u32,
+    /// Points a minute standing on embers, or holding a thing in embers
+    /// (the fire has reached the hand: a brand burnt down to it).
+    pub embers_points: u32,
 }
 
 /// How a ground's fuel burns.
@@ -293,6 +312,14 @@ pub struct FireRecord {
     pub flared: bool,
     /// The bodies that saw it.
     pub seen_by: BTreeSet<BodyId>,
+    /// The things hands made catch for it: laid on it and caught, or
+    /// caught in turn from only such things (2 December 2026).
+    pub fed: u32,
+    /// The bodies whose laying made something of it catch.
+    pub fed_by: BTreeSet<BodyId>,
+    /// The tick nothing of it burnt any more but what hands made catch:
+    /// its natural death, when hands kept it beyond.
+    pub wild_out_tick: Option<u64>,
 }
 
 /// What fire did, for the measures (`docs/10`, `burning`).
@@ -311,17 +338,63 @@ pub struct FireLog {
     pub lit_nights: BTreeSet<(BodyId, u64)>,
     /// The bodies a fire warmed at night, by journée of the night.
     pub warm_nights: BTreeSet<(BodyId, u64)>,
+    /// The bodies within the hands' sight (`near_tiles`) of a burning
+    /// thing lying on the ground, by journée (2 December 2026): where a
+    /// trial of the hands could see it.
+    pub at_hand: BTreeSet<(BodyId, u64)>,
+    /// The minutes bodies spent so, summed over the bodies.
+    pub at_hand_minutes: u64,
     /// The thousandths of the night's cold that fires kept off, summed
     /// over the bodies and the minutes warmed.
     pub warmth_minutes_permille: u64,
     /// The burning things a body carried, and the first who did.
     pub brands: BTreeMap<ItemId, BodyId>,
+    /// Each burn (the law of [`Hurt`]): who, the journée, in flames
+    /// (else embers), by what it held (else by what burnt under it),
+    /// asleep when it was burnt.
+    pub burns: Vec<BurnRecord>,
+    /// The bodies a burn killed.
+    pub burnt_dead: BTreeSet<BodyId>,
+    /// Each laying of a thing on another (the gesture `lay on`): who, the
+    /// journée, whether the thing laid on burnt, and the fire that caught
+    /// from it, if any.
+    pub lays: Vec<LayRecord>,
+}
+
+/// A thing laid on another, for the measures (`docs/10`, `burning`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct LayRecord {
+    /// Who laid it.
+    pub body: BodyId,
+    /// The journée.
+    pub day: u64,
+    /// Whether one of the two burnt.
+    pub on_fire: bool,
+    /// The fire the thing caught for, if it caught.
+    pub caught: Option<u32>,
+}
+
+/// A burn, for the measures (`docs/10`, `burning`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct BurnRecord {
+    /// Who.
+    pub body: BodyId,
+    /// The journée.
+    pub day: u64,
+    /// In flames, else embers.
+    pub flames: bool,
+    /// By a thing it held, let go.
+    pub held: bool,
+    /// It was asleep.
+    pub asleep: bool,
 }
 
 /// A thing that burns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Burn {
     fire: u32,
+    /// Caught by hands: laid on the fire, or caught from only such things.
+    fed: bool,
     lit: u64,
     start_g: u32,
     flames_end: u64,
@@ -380,6 +453,10 @@ pub struct Glow {
 
 /// A flammable thing lying on the ground: its id, its tile, its grams.
 type Lying = (ItemId, Pos, u32);
+
+/// The fire burning on a tile, and whether all of it there was caught
+/// by hands.
+type FireHere = (u32, bool);
 
 /// Everything that burns in the world now; never persisted.
 #[derive(Debug, Clone, Default)]
@@ -505,6 +582,34 @@ impl World {
             .map(|b| self.tick.0 < b.flames_end)
     }
 
+    /// Whether something flames within `tiles` of `pos` on each axis: a
+    /// thing lying or carried, the ground, a tree (the evident sight of a
+    /// flame near, 2 December 2026).
+    #[must_use]
+    pub fn flames_near(&self, pos: Pos, tiles: i32) -> bool {
+        if self.fires.quiet() {
+            return false;
+        }
+        let now = self.tick.0;
+        let near = |p: Pos| (p.x - pos.x).abs() <= tiles && (p.y - pos.y).abs() <= tiles;
+        self.fires.things.iter().any(|(id, b)| {
+            now < b.flames_end
+                && self.items.get(id).is_some_and(|i| match i.place {
+                    Place::Ground { pos } => near(pos),
+                    Place::Carried { body } => self.body(body).is_some_and(|c| near(c.pos())),
+                })
+        }) || self
+            .fires
+            .ground
+            .iter()
+            .any(|(p, g)| now < g.flames_end && near(*p))
+            || self
+                .fires
+                .trees
+                .iter()
+                .any(|t| now < t.flames_end && near(t.at))
+    }
+
     /// Whether the ground of `pos` burns now, and in flames or embers.
     #[must_use]
     pub fn ground_burning(&self, pos: Pos) -> Option<bool> {
@@ -627,6 +732,78 @@ impl World {
         self.ignite_thing(item, fire, law, rules)
     }
 
+    /// Two things against each other `minutes` minutes of the clock (a
+    /// thing laid on another, 2 December 2026): when one burns (flames or
+    /// embers) and the other is flammable and does not, the other may
+    /// catch, each minute with the chance of one over its minutes to
+    /// catch, as a thing lying where something burns does ([`Wood`]); it
+    /// then burns for the same fire. What caught, if anything.
+    pub(crate) fn caught_by_contact(
+        &mut self,
+        body: BodyId,
+        (a, b): (ItemId, ItemId),
+        minutes: u64,
+        rules: &Content,
+    ) -> Option<ItemId> {
+        let law = rules.burning.as_ref()?;
+        let day = self.time().day;
+        let (fire, other) = match (self.fires.things.get(&a), self.fires.things.get(&b)) {
+            (Some(burn), None) => (burn.fire, b),
+            (None, Some(burn)) => (burn.fire, a),
+            (on_a, _) => {
+                self.fires.log.lays.push(LayRecord {
+                    body,
+                    day,
+                    on_fire: on_a.is_some(),
+                    caught: None,
+                });
+                return None;
+            }
+        };
+        let caught = self.contact_catches(other, fire, minutes, rules, law);
+        self.fires.log.lays.push(LayRecord {
+            body,
+            day,
+            on_fire: true,
+            caught: caught.then_some(fire),
+        });
+        if !caught {
+            return None;
+        }
+        if let Some(burn) = self.fires.things.get_mut(&other) {
+            burn.fed = true;
+        }
+        let record = self.record(fire);
+        record.fed += 1;
+        record.fed_by.insert(body);
+        Some(other)
+    }
+
+    /// Whether `other`, flammable, catches from fire `fire` against it
+    /// `minutes` minutes; it then burns.
+    fn contact_catches(
+        &mut self,
+        other: ItemId,
+        fire: u32,
+        minutes: u64,
+        rules: &Content,
+        law: &Burning,
+    ) -> bool {
+        let Some(item) = self.item(other) else {
+            return false;
+        };
+        let grams = item.mass_g;
+        if !rules.material(&item.material).is_some_and(|m| m.flammable) {
+            return false;
+        }
+        let per = minutes_by_mass(law.wood.catch_minutes_per_sqrt_kg, grams);
+        let now = self.tick.0;
+        let dice = self.life_dice();
+        let caught =
+            (0..minutes.max(1)).any(|m| throw(dice, &[11, other.0, now, m]).is_multiple_of(per));
+        caught && self.ignite_thing(other, fire, law, rules)
+    }
+
     /// Opens the record of a new fire at `at`; its number.
     fn new_fire(&mut self, cause: Cause, at: Pos, tree: bool) -> u32 {
         let now = self.time();
@@ -648,6 +825,9 @@ impl World {
             food_g: 0,
             flared: false,
             seen_by: BTreeSet::new(),
+            fed: 0,
+            fed_by: BTreeSet::new(),
+            wild_out_tick: None,
         });
         id
     }
@@ -694,6 +874,7 @@ impl World {
             id,
             Burn {
                 fire,
+                fed: false,
                 lit: now,
                 start_g: grams,
                 flames_end: now + flames,
@@ -731,9 +912,11 @@ impl World {
         self.burn_trees(law, rules);
         self.burn_ground(law, rules);
         self.burn_things(law, rules, events);
+        self.burn_bodies(law, rules, events);
         self.catch(law, rules);
         self.gather_sources(law);
         self.warm_and_watch(law, rules);
+        self.watch_at_hand(rules);
         self.close_fires();
     }
 
@@ -1110,23 +1293,193 @@ impl World {
         }
     }
 
+    /// The burn (F5; approved 2 December 2026), each minute something
+    /// burns: a body standing on a tile where something burns (the
+    /// ground, a thing lying in flames or embers) loses the vitality of
+    /// [`Hurt`] for flames or embers; a body carrying a thing burnt down
+    /// to embers (the fire has reached the hand) loses the embers' and
+    /// lets it go at its feet. A thing in flames is held by its cold end
+    /// and does not burn. The body's reflexes, not ideas: the pain wakes
+    /// it, and it steps off a burning tile to the nearest open tile
+    /// around where nothing burns. A burn told by [`Event::Burnt`]; one
+    /// that empties its vitality kills ([`crate::Death::Burnt`]).
+    fn burn_bodies(&mut self, law: &Burning, rules: &Content, events: &mut Vec<Event>) {
+        let Some(hurt) = law.hurt else {
+            return;
+        };
+        let now = self.tick.0;
+        // The tiles where something burns: in flames, or embers only.
+        let mut tiles: BTreeMap<Pos, bool> = BTreeMap::new();
+        for (pos, g) in &self.fires.ground {
+            *tiles.entry(*pos).or_default() |= now < g.flames_end;
+        }
+        let mut held: Vec<(BodyId, ItemId)> = Vec::new();
+        for (id, b) in &self.fires.things {
+            match self.items.get(id).map(|i| i.place) {
+                Some(Place::Ground { pos }) => {
+                    *tiles.entry(pos).or_default() |= now < b.flames_end;
+                }
+                Some(Place::Carried { body }) if now >= b.flames_end => held.push((body, *id)),
+                _ => {}
+            }
+        }
+        if tiles.is_empty() && held.is_empty() {
+            return;
+        }
+        let day = self.time().day;
+        let mut burnt: BTreeMap<BodyId, (u32, bool, Option<ItemId>)> = BTreeMap::new();
+        for body in &self.bodies {
+            if let Some(&flames) = tiles.get(&body.pos()) {
+                let points = if flames {
+                    hurt.flames_points
+                } else {
+                    hurt.embers_points
+                };
+                burnt.insert(body.id, (points, flames, None));
+            }
+        }
+        for (body, item) in held {
+            let e = burnt.entry(body).or_insert((0, false, None));
+            e.0 += hurt.embers_points;
+            e.2.get_or_insert(item);
+        }
+        let mut dead = Vec::new();
+        for (id, (points, flames, item)) in burnt {
+            let Some(index) = self.index_of(id) else {
+                continue;
+            };
+            let asleep = self.bodies[index].condition.asleep;
+            if let Some(item) = item {
+                // The hand lets go what burns it: the thing falls at its
+                // feet, as a thing laid down.
+                if self
+                    .items
+                    .get(&item)
+                    .is_some_and(|i| i.place == Place::Carried { body: id })
+                {
+                    self.drop(id, item, rules, events);
+                }
+            }
+            let at = self.bodies[index].pos();
+            let c = &mut self.bodies[index].condition;
+            c.vitality
+                .lower(u64::from(points.min(crate::GAUGE_MAX)) * crate::GAUGE_SCALE);
+            self.wake(index, events);
+            if tiles.contains_key(&at) {
+                self.step_off(index, &tiles, rules, events);
+            }
+            self.fires.log.burns.push(BurnRecord {
+                body: id,
+                day,
+                flames,
+                held: item.is_some(),
+                asleep,
+            });
+            events.push(Event::Burnt {
+                body: id,
+                at,
+                flames,
+                held: item,
+                under: tiles.contains_key(&at),
+                asleep,
+            });
+            if self.bodies[index].condition.vitality.is_empty() {
+                dead.push(id);
+            } else {
+                let c = &self.bodies[index].condition;
+                events.push(Event::ConditionChanged {
+                    body: id,
+                    summary: c.summary(),
+                });
+            }
+        }
+        for id in dead {
+            self.fires.log.burnt_dead.insert(id);
+            self.die(id, crate::Death::Burnt, rules, events);
+        }
+    }
+
+    /// The body at `index` steps off its burning tile (a reflex, the
+    /// burn's): to the nearest open tile of the eight around where
+    /// nothing of `tiles` burns, its walk dropped; it stays when there is
+    /// none.
+    fn step_off(
+        &mut self,
+        index: usize,
+        tiles: &BTreeMap<Pos, bool>,
+        rules: &Content,
+        events: &mut Vec<Event>,
+    ) {
+        let here = self.bodies[index].pos();
+        let open = {
+            let trunks = self.trunks();
+            [
+                (0, -1),
+                (1, 0),
+                (0, 1),
+                (-1, 0),
+                (1, -1),
+                (1, 1),
+                (-1, 1),
+                (-1, -1),
+            ]
+            .into_iter()
+            .map(|(dx, dy)| Pos::new(here.x + dx, here.y + dy))
+            .find(|p| {
+                !tiles.contains_key(p)
+                    && self
+                        .map
+                        .get(*p)
+                        .is_some_and(|t| rules.movement.cost(t).is_some())
+                    && !trunks.blocks(*p)
+            })
+        };
+        let Some(tile) = open else {
+            return;
+        };
+        let id = self.bodies[index].id;
+        let body = &mut self.bodies[index];
+        let had_route = !body.route.is_empty();
+        body.route.clear();
+        body.forget_way();
+        body.at = tile.centre();
+        if tile.chunk() != here.chunk() {
+            self.leave_chunk(id, here.chunk());
+            self.enter_chunk(id, tile.chunk());
+        }
+        let at = self.bodies[index].at;
+        events.push(Event::BodyMoved {
+            body: id,
+            to: tile,
+            at,
+            remaining: 0,
+        });
+        if had_route {
+            events.push(Event::BodyStopped { body: id, at });
+        }
+    }
+
     /// What catches: a flammable thing lying on a tile where something
     /// burns, each minute with the chance of one over its minutes to
     /// catch.
     fn catch(&mut self, law: &Burning, rules: &Content) {
-        let mut tiles: BTreeMap<Pos, u32> = BTreeMap::new();
+        // Each tile where something burns: the fire, and whether all that
+        // burns there was caught by hands (what catches from it then is
+        // too).
+        let mut tiles: BTreeMap<Pos, FireHere> = BTreeMap::new();
         for (pos, g) in &self.fires.ground {
-            tiles.insert(*pos, g.fire);
+            tiles.insert(*pos, (g.fire, false));
         }
         for t in &self.fires.trees {
-            tiles.insert(t.at, t.fire);
+            tiles.insert(t.at, (t.fire, false));
         }
         for (id, burn) in &self.fires.things {
             if let Some(Place::Ground { pos }) = self.items.get(id).map(|i| i.place) {
-                tiles.entry(pos).or_insert(burn.fire);
+                let tile = tiles.entry(pos).or_insert((burn.fire, burn.fed));
+                tile.1 &= burn.fed;
             }
         }
-        let mut by_chunk: BTreeMap<ChunkPos, Vec<(Pos, u32)>> = BTreeMap::new();
+        let mut by_chunk: BTreeMap<ChunkPos, Vec<(Pos, FireHere)>> = BTreeMap::new();
         for (pos, fire) in tiles {
             by_chunk.entry(pos.chunk()).or_default().push((pos, fire));
         }
@@ -1178,8 +1531,13 @@ impl World {
         self.fires
             .natural
             .retain(|chunk, _| by_chunk.contains_key(chunk));
-        for (id, fire) in caught {
-            self.ignite_thing(id, fire, law, rules);
+        for (id, (fire, fed)) in caught {
+            if self.ignite_thing(id, fire, law, rules) && fed {
+                if let Some(burn) = self.fires.things.get_mut(&id) {
+                    burn.fed = true;
+                }
+                self.record(fire).fed += 1;
+            }
         }
     }
 
@@ -1372,6 +1730,40 @@ impl World {
         }
     }
 
+    /// Counts the bodies within the hands' sight (`near_tiles`) of a
+    /// burning thing lying on the ground, a measure only.
+    fn watch_at_hand(&mut self, rules: &Content) {
+        let lying: Vec<Pos> = self
+            .fires
+            .things
+            .keys()
+            .filter_map(|id| match self.items.get(id).map(|i| i.place) {
+                Some(Place::Ground { pos }) => Some(pos),
+                _ => None,
+            })
+            .collect();
+        if lying.is_empty() {
+            return;
+        }
+        let sight = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
+        let day = self.time().day;
+        let at_hand: Vec<BodyId> = self
+            .bodies
+            .iter()
+            .filter(|b| {
+                let pos = b.pos();
+                lying
+                    .iter()
+                    .any(|p| (p.x - pos.x).abs() <= sight && (p.y - pos.y).abs() <= sight)
+            })
+            .map(|b| b.id)
+            .collect();
+        self.fires.log.at_hand_minutes += at_hand.len() as u64;
+        for body in at_hand {
+            self.fires.log.at_hand.insert((body, day));
+        }
+    }
+
     /// Closes the record of every fire with nothing left burning.
     fn close_fires(&mut self) {
         let alive: BTreeSet<u32> = self
@@ -1382,10 +1774,22 @@ impl World {
             .chain(self.fires.ground.values().map(|g| g.fire))
             .chain(self.fires.trees.iter().map(|t| t.fire))
             .collect();
+        let wild: BTreeSet<u32> = self
+            .fires
+            .things
+            .values()
+            .filter(|b| !b.fed)
+            .map(|b| b.fire)
+            .chain(self.fires.ground.values().map(|g| g.fire))
+            .chain(self.fires.trees.iter().map(|t| t.fire))
+            .collect();
         let now = self.tick.0;
         for record in &mut self.fires.log.fires {
             if record.out_tick.is_none() && !alive.contains(&record.id) {
                 record.out_tick = Some(now);
+            }
+            if record.wild_out_tick.is_none() && !wild.contains(&record.id) {
+                record.wild_out_tick = Some(now);
             }
         }
         if self.fires.quiet() {

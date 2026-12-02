@@ -90,7 +90,10 @@ fn truth(illness: Option<&Illness>, ailment: Option<Ailment>, clue: Clue) -> u8 
         | Clue::Woods
         | Clue::Moon
         | Clue::Alone
-        | Clue::Loaded => 0,
+        | Clue::Loaded
+        | Clue::Held(_)
+        | Clue::Underfoot
+        | Clue::Asleep => 0,
     }
 }
 
@@ -104,6 +107,19 @@ fn lost_truth(clue: Clue) -> u8 {
     match clue {
         Clue::SetOffLight(3) | Clue::Woods => 2,
         Clue::SetOffLight(2) | Clue::Walk(1) => 1,
+        _ => 0,
+    }
+}
+
+/// What a suspect of a burn is worth against the burn's law (2 December
+/// 2026, [`sim::burning::Hurt`]): 2 true, 1 partly, 0 false. A glowing
+/// thing in the hand and something burning underfoot are the cause; the
+/// sleep is partly (the sleeper lies where it burns but does not cause
+/// it); the season plays no part.
+fn burn_truth(clue: Clue) -> u8 {
+    match clue {
+        Clue::Held(_) | Clue::Underfoot => 2,
+        Clue::Asleep => 1,
         _ => 0,
     }
 }
@@ -150,6 +166,15 @@ fn words(content: &Content, problem: &str, suspects: &[Suspect]) -> String {
         Clue::Moon => "moon".to_owned(),
         Clue::Alone => "alone".to_owned(),
         Clue::Loaded => "loaded".to_owned(),
+        Clue::Held(m) => format!(
+            "held:{}",
+            content
+                .materials
+                .get(sim::brain::kind_material(m))
+                .map_or("?", |m| m.id.as_str())
+        ),
+        Clue::Underfoot => "underfoot".to_owned(),
+        Clue::Asleep => "asleep".to_owned(),
     };
     let accused: Vec<String> = suspects.iter().map(one).collect();
     format!("{problem}: {}", accused.join(" + "))
@@ -223,6 +248,8 @@ pub struct LearningProbe {
     gut: Option<u8>,
     /// The problem index of getting lost in the dark.
     lost: Option<u8>,
+    /// The problem index of a burn.
+    burnt: Option<u8>,
     /// Beliefs held from the starting memory.
     started: u32,
     minded: u32,
@@ -312,11 +339,18 @@ impl LearningProbe {
                 .position(|r| *r == l.problem)
                 .and_then(|i| u8::try_from(i).ok())
         });
+        let burnt = learning.burn.as_ref().and_then(|b| {
+            problems
+                .iter()
+                .position(|r| *r == b.problem)
+                .and_then(|i| u8::try_from(i).ok())
+        });
         Self {
             on: true,
             acting: learning.acting.is_some(),
             gut,
             lost,
+            burnt,
             problems,
             ailments,
             illness: content.needs.illness.clone(),
@@ -424,11 +458,14 @@ impl LearningProbe {
         };
         let ailment = self.ailments.get(kind).copied();
         let lost = Some(*kind) == self.lost;
+        let burnt = Some(*kind) == self.burnt;
         let worths: Vec<u8> = suspects
             .iter()
             .map(|s| {
                 if lost {
                     lost_truth(s.clue)
+                } else if burnt {
+                    burn_truth(s.clue)
                 } else {
                     truth(self.illness.as_ref(), ailment, s.clue)
                 }

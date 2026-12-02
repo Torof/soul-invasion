@@ -184,6 +184,12 @@ pub struct Settings {
     /// first N founders of each tribe know the deeds of a container from
     /// birth, read from the content. 0, the experiment: nobody knows.
     pub hands_known: u32,
+    /// Lightning placed by hand (`--strike D`, 2 December 2026): a strike
+    /// falls by the home most of the people hold (camp A at the start) at
+    /// mid-afternoon of each journée listed, as a
+    /// natural one would ([`sim::World::lightning_strike`]), for a scene
+    /// of fire beside the band; none by default.
+    pub strikes: Vec<u32>,
     /// The evening fire and the common memory (D55); false is the control
     /// run beside each run with the fire (`--no-fire`): the content's
     /// `fire` section is replaced by one where nobody tells anything.
@@ -359,6 +365,7 @@ impl Default for Settings {
             fed: false,
             trials: true,
             hands_known: 0,
+            strikes: Vec::new(),
             fire: true,
             decisions: true,
             moves: true,
@@ -1990,7 +1997,7 @@ pub struct Year {
     /// Born in the year.
     pub births: u32,
     /// Died in the year, by cause, in the order of [`DEATHS`].
-    pub deaths: [u32; 6],
+    pub deaths: [u32; 7],
     /// The season of each death of hunger.
     pub hunger_seasons: Vec<String>,
     /// Days between a birth of the year and its mother's birth before it.
@@ -2014,13 +2021,14 @@ pub struct Year {
 }
 
 /// The causes of death, in the order of [`Year::deaths`].
-pub const DEATHS: [Death; 6] = [
+pub const DEATHS: [Death; 7] = [
     Death::Illness,
     Death::OldAge,
     Death::Childbirth,
     Death::Starved,
     Death::Dehydrated,
     Death::Froze,
+    Death::Burnt,
 ];
 
 /// "of hunger", "in childbirth".
@@ -2032,6 +2040,7 @@ fn cause_words(cause: Death) -> &'static str {
         Death::Childbirth => "in childbirth",
         Death::Illness => "of illness",
         Death::OldAge => "of old age",
+        Death::Burnt => "of burns",
     }
 }
 
@@ -2937,6 +2946,32 @@ pub fn run_watched(
         // --- the conceptions (25 November 2026) ---
         conception.before(&world, content, &people);
         // --- end of the conceptions ---
+        // Lightning placed by hand (`--strike`): at mid-afternoon of the
+        // journées asked, by the home most of the people hold.
+        if let Some(law) = content.burning.as_ref() {
+            let next = world.tick().0 + 1;
+            let afternoon = ticks_per_day * 15 / 24;
+            if next % ticks_per_day == afternoon
+                && settings
+                    .strikes
+                    .iter()
+                    .any(|d| u64::from(*d) == next / ticks_per_day + 1)
+            {
+                // Where the band lives now: the home most minds hold
+                // (the camp may have moved since the start).
+                let mut homes: BTreeMap<Pos, u32> = BTreeMap::new();
+                for b in world.bodies() {
+                    if let Some(m) = brains.mind(b.id()) {
+                        *homes.entry(m.home()).or_default() += 1;
+                    }
+                }
+                let home = homes
+                    .iter()
+                    .max_by_key(|(p, n)| (**n, std::cmp::Reverse((p.y, p.x))))
+                    .map_or(camps[0], |(p, _)| *p);
+                world.lightning_strike(home, law, content);
+            }
+        }
         world.step(content, &mut events);
         // --- the conceptions (25 November 2026) ---
         conception.after(&world, content, &events);
@@ -7254,6 +7289,7 @@ mod tests {
             fed: false,
             trials: true,
             hands_known: 0,
+            strikes: Vec::new(),
             fire: true,
             decisions: true,
             moves: true,
@@ -8001,7 +8037,7 @@ mod tests {
             (5 + 1 + 1 + 1, 5 + 1 + 1 + 1)
         );
         assert_eq!(y.births, 2);
-        assert_eq!(y.deaths, [1, 0, 0, 0, 0, 0]);
+        assert_eq!(y.deaths, [1, 0, 0, 0, 0, 0, 0]);
         assert_eq!(
             y.intervals_days,
             vec![1],
