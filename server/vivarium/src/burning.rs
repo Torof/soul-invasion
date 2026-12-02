@@ -133,6 +133,7 @@ pub fn json(log: Option<&FireLog>, per_day: u64, days: u64, days_per_cycle: u64)
         "seen": {"body_days": log.seen.len(), "bodies": distinct(&log.seen)},
         "lit_nights": {"body_nights": log.lit_nights.len(), "bodies": distinct(&log.lit_nights)},
         "warm_nights": {"body_nights": log.warm_nights.len(), "bodies": distinct(&log.warm_nights)},
+        "at_hand": {"body_days": log.at_hand.len(), "bodies": distinct(&log.at_hand), "minutes": log.at_hand_minutes},
         "warmth_minutes_permille": log.warmth_minutes_permille,
         "brands": {
             "things": log.brands.len(),

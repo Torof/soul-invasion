@@ -338,6 +338,12 @@ pub struct FireLog {
     pub lit_nights: BTreeSet<(BodyId, u64)>,
     /// The bodies a fire warmed at night, by journée of the night.
     pub warm_nights: BTreeSet<(BodyId, u64)>,
+    /// The bodies within the hands' sight (`near_tiles`) of a burning
+    /// thing lying on the ground, by journée (2 December 2026): where a
+    /// trial of the hands could see it.
+    pub at_hand: BTreeSet<(BodyId, u64)>,
+    /// The minutes bodies spent so, summed over the bodies.
+    pub at_hand_minutes: u64,
     /// The thousandths of the night's cold that fires kept off, summed
     /// over the bodies and the minutes warmed.
     pub warmth_minutes_permille: u64,
@@ -910,6 +916,7 @@ impl World {
         self.catch(law, rules);
         self.gather_sources(law);
         self.warm_and_watch(law, rules);
+        self.watch_at_hand(rules);
         self.close_fires();
     }
 
@@ -1720,6 +1727,40 @@ impl World {
             .collect();
         for fire in flaming {
             self.record(fire).last_flame_tick = now;
+        }
+    }
+
+    /// Counts the bodies within the hands' sight (`near_tiles`) of a
+    /// burning thing lying on the ground, a measure only.
+    fn watch_at_hand(&mut self, rules: &Content) {
+        let lying: Vec<Pos> = self
+            .fires
+            .things
+            .keys()
+            .filter_map(|id| match self.items.get(id).map(|i| i.place) {
+                Some(Place::Ground { pos }) => Some(pos),
+                _ => None,
+            })
+            .collect();
+        if lying.is_empty() {
+            return;
+        }
+        let sight = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
+        let day = self.time().day;
+        let at_hand: Vec<BodyId> = self
+            .bodies
+            .iter()
+            .filter(|b| {
+                let pos = b.pos();
+                lying
+                    .iter()
+                    .any(|p| (p.x - pos.x).abs() <= sight && (p.y - pos.y).abs() <= sight)
+            })
+            .map(|b| b.id)
+            .collect();
+        self.fires.log.at_hand_minutes += at_hand.len() as u64;
+        for body in at_hand {
+            self.fires.log.at_hand.insert((body, day));
         }
     }
 

@@ -215,6 +215,10 @@ fn a_branch_laid_on_embers_catches_and_feeds_the_fire_past_its_death_and_a_stone
     assert_eq!(log.fires[0].fed, 1);
     assert!(log.fires[0].fed_by.contains(&body));
     assert_eq!(log.fires[0].wild_out_tick, None);
+    assert!(
+        log.at_hand.iter().any(|(b, _)| *b == body) && log.at_hand_minutes > 0,
+        "it stood within the hands' sight of a burning thing"
+    );
     run(&mut w, &rules, minutes(60));
     assert_eq!(w.burning(embers), None, "the first branch is ash");
     let fire = &w.fire_log().fires[0];
