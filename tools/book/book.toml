@@ -1,0 +1,26 @@
+# The project book, built by tools/book/build.py into ~/.cache/soul-book.
+[book]
+title = "Soul Invasion — le livre"
+language = "fr"
+src = "src"
+
+[build]
+build-dir = "book"
+# No preprocessor: a README.md stays its own page, and no "{{#...}}" in a
+# document is ever read as an mdBook command.
+use-default-preprocessors = false
+create-missing = false
+
+[output.html]
+no-section-label = false
+
+[output.html.search]
+enable = true
+
+[output.html.fold]
+enable = true
+level = 0
+
+# One page of the whole book would weigh several megabytes: off.
+[output.html.print]
+enable = false

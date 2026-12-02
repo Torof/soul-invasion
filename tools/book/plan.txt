@@ -1,0 +1,504 @@
+# The project book: parts, chapters and their source files, in reading order.
+#
+#   = Part title                      a part of the book
+#   - Title | path                    a chapter (two more spaces of indent per level)
+#   - Title | path | split=##         the file cut in one page per "## " heading
+#   - Title | path | decisions        docs/04 cut in one page per decision (D01...)
+#     : Group title = 1-6, 21, 25-27  under "decisions": the decisions of a group
+#   - Title                           a page listing the chapters under it
+#   - * | path                        the title is the file's first heading
+#
+# Paths are relative to the repository root; a path may be a glob. A file
+# under content/ai-reserve/ exists only on the project lead's machine.
+# HTML documents become a page holding them in a frame.
+# The Archives part is the HISTORY list of the document sort of
+# 2 December 2026 (content/ai-reserve/notes/tri-documents-2026-12-02.md).
+
+= Le projet et la vision
+- Bienvenue | README.md
+- Le corpus de conception | docs/README.md
+- La vision | docs/01-vision.md
+- Le monde et son histoire | docs/02-lore.md
+- Le jeu en une lecture | content/ai-reserve/review/conception-du-jeu/RESUME.md
+- Les systèmes de jeu | docs/03-game-systems.md | split=##
+- La première version et l'ordre de construction | docs/05-first-version.md | split=##
+- Les questions ouvertes | docs/06-open-questions.md
+- Comment on travaille | CLAUDE.md
+  - Contribuer | CONTRIBUTING.md
+  - Le dossier content | content/README.md
+  - La licence des documents | docs/LICENSE
+
+= Les décisions (D01 à D62)
+- Toutes les décisions | docs/04-architecture.md | decisions
+  : Plate-forme, code et réseau = 1-6, 21, 23, 25-27, 29, 30, 38
+  : Le monde persistant et le temps = 7-10, 16, 17, 24, 28
+  : Les habitants, les âmes et le jeu = 11-15, 18-20, 22, 33
+  : Le monde: échelle, chemins, eau, forêts, roche, relief = 31, 32, 36, 37, 40, 42-45, 48, 54
+  : La légèreté = 39, 51
+  : Le vivarium et le laboratoire = 41, 52
+  : Les corps et la vie = 34, 35, 46, 47, 49
+  : Le cerveau et le savoir = 50, 53, 55-61
+  : Le feu = 62
+
+= Le monde: planète, relief, eau, forêts
+- La planète hybride
+  - État des lieux de la planète | content/ai-reserve/review/monde-nouveau/etape-0/etat-des-lieux-planete-2026-12-02.md
+  - Le plan de la planète hybride | content/ai-reserve/review/monde-nouveau/etape-0/plan-planete-hybride-2026-12-01.md
+  - Les étapes de la planète hybride | content/ai-reserve/review/monde-nouveau/etape-0/planete-hybride-etapes-2026-12-02.md | split=##
+  - Étape 2b: le solveur | content/ai-reserve/review/monde-nouveau/etape-0/planete-hybride-etapes-2026-12-02/etape-2b/etude-solveur.md
+  - Étape 2c: la continuation | content/ai-reserve/review/monde-nouveau/etape-0/planete-hybride-etapes-2026-12-02/etape-2c/etude-continuation.md
+  - Étape 2d: le Newton primal-dual | content/ai-reserve/review/monde-nouveau/etape-0/planete-hybride-etapes-2026-12-02/etape-2d/etude-primal-dual.md
+  - Le tissu de cellules: premier essai | content/ai-reserve/review/monde-nouveau/etape-0/tissu-essai-2026-12-01.md
+  - L'hybride: deuxième essai | content/ai-reserve/review/monde-nouveau/etape-0/hybride-essai-2026-12-01.md
+  - Les lois mises de côté | content/ai-reserve/review/monde-nouveau/etape-0/mis-de-cote-planete-2026-12-01.md
+  - Les problèmes de la planète | content/ai-reserve/review/monde-nouveau/etape-0/etude-problemes-planete-2026-12-01.md
+  - La source des erreurs | content/ai-reserve/review/monde-nouveau/etape-0/etude-source-erreurs-planete-2026-12-01.md
+- Le continent graine 14
+  - Un monde généré comme la Terre | content/ai-reserve/notes/archive-review/monde-genere/SYNTHESE.md
+  - Graine 14, l'atlas du continent | content/ai-reserve/review/graine-14/graine-14.html
+  - Graine 14, retaillée | content/ai-reserve/review/graine-14/retaille-2026-11-19.html
+- Le relief et les montagnes
+  - L'algorithme | content/ai-reserve/notes/archive-review/montagne-algo/ALGORITHME.md
+  - L'état | content/ai-reserve/notes/archive-review/montagne-algo/ETAT.md
+  - Les règles apprises | content/ai-reserve/notes/archive-review/montagne-algo/REGLES-APPRISES.md
+  - La forme | content/ai-reserve/notes/archive-review/montagne-algo/forme.md
+  - La perception | content/ai-reserve/notes/archive-review/montagne-algo/perception.md
+  - Le gazon de montagne | client/world/slope/mountain_turf.md
+  - L'outil du gazon des pentes | tools/slope-turf/README.md
+- L'eau
+  - L'eau neuve | content/ai-reserve/notes/archive-review/eau-neuve/README.md
+  - L'eau légère | content/ai-reserve/notes/archive-review/eau-legere/README.md
+  - L'eau finale | content/ai-reserve/notes/archive-review/eau-finale/README.md
+- Les forêts et la flore
+  - La flore de la vallée | content/ai-reserve/notes/10-flora.md
+  - Les plantes validées | content/art/flora/README.md
+  - Les arbres validés | content/art/trees/README.md
+- Roches et géologie
+  - Roches, abris, grottes, silex | content/ai-reserve/notes/archive-review/roches/PAGE.md
+  - Géologie et minerais de la graine 14 | content/ai-reserve/review/graine-14/geologie-2026-11-19.html
+
+= Les gens: cerveau, savoir, feu, campement
+- Le cerveau
+  - État des lieux du cerveau | content/ai-reserve/review/vivarium/lot-5/etat-des-lieux-cerveau-2026-12-01.md
+  - Les actes et la découverte | content/ai-reserve/review/vivarium/lot-5/etude-actes-et-decouverte-2026-11-27.md
+  - Apprendre seul | content/ai-reserve/review/vivarium/lot-5/etude-apprentissage-2026-11-27.md
+  - Le savoir appris | content/ai-reserve/review/vivarium/lot-5/etude-savoir-appris-2026-12-02.md
+  - La tradition et les morts d'enfants | content/ai-reserve/review/vivarium/lot-5/etude-tradition-2026-12-02.md
+- Le feu
+  - Le feu | content/ai-reserve/review/vivarium/lot-5/etude-feu-2026-12-01.md
+  - Le feu dans le monde | content/ai-reserve/review/vivarium/lot-5/etude-feu-monde-2026-12-02.md
+  - Le feu vécu | content/ai-reserve/review/vivarium/lot-5/etude-feu-vecu-2026-12-02.md
+  - Rentrer avant le noir | content/ai-reserve/review/vivarium/lot-5/etude-risque-noir-2026-12-01.md
+- Le campement et la nourriture
+  - Le campement | content/ai-reserve/review/vivarium/lot-5/etude-campement-2026-12-02.md
+  - La cueillette et son rendement | content/ai-reserve/review/vivarium/lot-5/etude-cueillette-rendement-2026-12-02.md
+  - La nourriture | content/ai-reserve/review/vivarium/nourriture.md
+- Le corps, la fatigue, la maladie
+  - Le rythme et la fatigue | content/ai-reserve/review/lot-5/etude-rythme-fatigue-2026-12-01.md
+  - Les couples et la fatigue | content/ai-reserve/review/lot-5/etude-couples-fatigue-2026-12-01.md
+  - La maladie | content/ai-reserve/review/vivarium/lot-5/etude-maladie-2026-11-26.md
+  - La maladie réelle | content/ai-reserve/review/vivarium/lot-5/recherche-maladie-reelle-2026-11-27.md
+- Le monde autour
+  - L'environnement du vivarium | content/ai-reserve/review/vivarium/lot-5/etude-environnement-2026-11-26.md
+  - Le terrain parfait pour les simulations | content/ai-reserve/review/vivarium/lot-5/etude-terrain-2026-11-26.md
+- Le plan en cours | content/ai-reserve/review/vivarium/lot-5/plan-construction-2026-12-01.md
+
+= L'art
+- La bible de style | docs/07-style-bible.md
+- La production visuelle | docs/09-visual-production.md
+- Les prompts Midjourney | docs/08-midjourney-prompts.md | split=##
+- La référence de style | content/references/style-ref-01.md
+- Les tailles des images | content/ai-reserve/notes/tailles-des-images.md
+- Les personnages
+  - Lot du 21 novembre | content/ai-reserve/review/personnages-2026-11-21/lecture.html
+  - Second lot du 21 novembre | content/ai-reserve/review/personnages-2026-11-21/lecture-2.html
+  - Ma lecture des planches | content/ai-reserve/review/personnages-2026-11-21/preuves/lecture-moi.md
+
+= Les outils
+- Le laboratoire | tools/lab/README.md | split=##
+- Les données du vivarium | docs/10-vivarium-data.md | split=##
+- Le plan du vivarium, version 3 | content/ai-reserve/review/vivarium/PLAN-v3.md
+- Le modèle de compte rendu | content/ai-reserve/review/vivarium/MODELE-compte-rendu.md
+- Le plan d'allègement | content/ai-reserve/review/allegement-mesures/PLAN-allegement.md
+- Les règles pour la suite | content/ai-reserve/review/allegement-mesures/regles-pour-la-suite.md
+- Le harnais de captures | content/ai-reserve/review/allegement-mesures/scripts/captures-harnais/README.md
+
+= Références: chasseurs-cueilleurs
+- Les références | content/ai-reserve/references/chasseurs-cueilleurs/README.md
+  - Lois générales | content/ai-reserve/references/chasseurs-cueilleurs/lois-generales.md
+  - Méthode de recoupement | content/ai-reserve/references/chasseurs-cueilleurs/methode-de-recoupement.md
+  - Les sociétés
+    - * | content/ai-reserve/references/chasseurs-cueilleurs/societes/*.md
+
+= Archives
+- La conception du jeu (11 et 12 novembre)
+  - notes
+    - 2026-11-09 · The world by chunk: a design proposal | content/ai-reserve/notes/world-by-chunk-proposal.md
+  - animaux
+    - 2026-11-11 · Cerf — 3 images à générer (test découpe) | content/ai-reserve/review/animaux/A-COPIER.html
+    - 2026-11-11 · Animaux animés — synthèse des trois études et recommandation | content/ai-reserve/review/animaux/SYNTHESE.md
+    - 2026-11-11 · Animaux animés : la découpe (cut-out) et ce que l'œil accepte | content/ai-reserve/review/animaux/decoupe-et-oeil.md
+    - 2026-11-11 · Animaux animés : la voie « tout en 2D » avec les outils génératifs d'aujourd'hui | content/ai-reserve/review/animaux/pipeline-2d-ia.md
+    - 2026-11-11 · Animaux animés : la piste « un modèle 3D par espèce, rendu sous notre caméra, pu | content/ai-reserve/review/animaux/pipeline-3d.md
+  - d3-chunk-binaire
+    - 2026-11-11 · D3 — Le message de chunk en binaire (protocole v17) | content/ai-reserve/review/d3-chunk-binaire/PAGE.md
+  - agenda
+    - 2026-11-12 · L'agenda — dessin à valider | content/ai-reserve/review/agenda/PAGE.md
+    - 2026-11-12 · L'agenda — synthèse des trois études | content/ai-reserve/review/agenda/SYNTHESE.md
+    - 2026-11-12 · L'agenda face aux autres voies : laquelle pour Soul Invasion ? | content/ai-reserve/review/agenda/alternatives.md
+    - 2026-11-12 · L'agenda : le dossier contre | content/ai-reserve/review/agenda/contre.md
+    - 2026-11-12 · L'agenda à l'épreuve des autres : ce qui s'est passé ailleurs | content/ai-reserve/review/agenda/pratique.md
+  - conception-du-jeu/etudes
+    - 2026-11-12 · Les cinq études sur la conception — synthèse | content/ai-reserve/review/conception-du-jeu/etudes/SYNTHESE.md
+    - 2026-11-12 · L'âme et le corps — étude de faisabilité (RESUME §5 à §8) | content/ai-reserve/review/conception-du-jeu/etudes/ame-corps.md
+    - 2026-11-12 · Faire, prendre ou payer | content/ai-reserve/review/conception-du-jeu/etudes/faire-ou-prendre.md
+    - 2026-11-12 · Le monde, le temps et l'hébergement | content/ai-reserve/review/conception-du-jeu/etudes/monde-temps-hebergement.md
+    - 2026-11-12 · Les PNJ peuvent-ils avancer seuls, de la bande au royaume ? | content/ai-reserve/review/conception-du-jeu/etudes/pnj-progres.md
+    - 2026-11-12 · Étude du sceptique : est-ce trop gros, que couper, dans quel ordre ? | content/ai-reserve/review/conception-du-jeu/etudes/sceptique.md
+  - conception-du-jeu/royaume
+    - 2026-11-12 · Jusqu'au royaume avec les fortes personnalités — synthèse | content/ai-reserve/review/conception-du-jeu/royaume/SYNTHESE.md
+    - 2026-11-12 · De la bande au royaume par les fortes personnalités — le modèle concret | content/ai-reserve/review/conception-du-jeu/royaume/modele.md
+    - 2026-11-12 · Le sceptique : des fortes personnalités jusqu'au royaume, ça tient ? Où ça casse | content/ai-reserve/review/conception-du-jeu/royaume/sceptique.md
+    - 2026-11-12 · Le royaume des PNJ : coût technique et place dans le code | content/ai-reserve/review/conception-du-jeu/royaume/technique.md
+  - dissection
+    - 2026-11-12 · Dissection — ce que les autres ont fait, et ce qu'on en prend | content/ai-reserve/review/dissection/SYNTHESE.md
+    - 2026-11-12 · La langue sans payer : notre propre modèle, les modèles ouverts, ou pas de modèl | content/ai-reserve/review/dissection/langage-gratuit.md
+    - 2026-11-12 · Comment les PNJ décident, travaillent et découvrent — et comment le savoir circu | content/ai-reserve/review/dissection/pnj-decider.md
+    - 2026-11-12 · Dissection — comment des sociétés différentes naissent côte à côte | content/ai-reserve/review/dissection/societes.md
+  - foule
+    - 2026-11-12 · Chercher des chemins pour des milliers de corps | content/ai-reserve/review/foule/chemins.md
+    - 2026-11-12 · Mesure : le tick avec une foule qui marche (12 nov. 2026) | content/ai-reserve/review/foule/mesure.md
+    - 2026-11-12 · La foule et le tick : comment garder 100 ms quand des milliers de corps marchent | content/ai-reserve/review/foule/simulation.md
+  - monde-vivant
+    - 2026-11-12 · Un monde qui vit sans joueur — synthèse des quatre études | content/ai-reserve/review/monde-vivant/SYNTHESE.md
+    - 2026-11-12 · Un monde qui vit sans témoin : l'architecture de la simulation | content/ai-reserve/review/monde-vivant/architecture.md
+    - 2026-11-12 · Le monde vivant — un modèle écologique réaliste et bon marché | content/ai-reserve/review/monde-vivant/ecologie.md
+    - 2026-11-12 · Le monde vivant en couches : comment le construire sur ce serveur | content/ai-reserve/review/monde-vivant/ingenierie.md
+    - 2026-11-12 · Faire vivre un monde que personne ne regarde : les précédents | content/ai-reserve/review/monde-vivant/precedents.md
+  - monde-vivant/tour2
+    - 2026-11-12 · Tour 2 — la richesse d'abord, la technique d'abord, et ce qu'on avait proposé | content/ai-reserve/review/monde-vivant/tour2/COMPARAISON.md
+    - 2026-11-12 · Le moteur d'histoires — conception idéale | content/ai-reserve/review/monde-vivant/tour2/richesse-conception.md
+    - 2026-11-12 · Les mécanismes qui font des histoires — écologie, sociétés, information, mémoire | content/ai-reserve/review/monde-vivant/tour2/richesse-mecanismes.md
+    - 2026-11-12 · La capacité brute : combien de monde un serveur peut porter | content/ai-reserve/review/monde-vivant/tour2/technique-capacite.md
+    - 2026-11-12 · Jusqu'où le serveur peut monter : l'échelle technique | content/ai-reserve/review/monde-vivant/tour2/technique-echelle.md
+  - monde-vivant/tour3
+    - 2026-11-12 · Tour 3 — coût, parole, réalisme, faisabilité | content/ai-reserve/review/monde-vivant/tour3/SYNTHESE.md
+    - 2026-11-12 · Le coût des esprits et de l'information | content/ai-reserve/review/monde-vivant/tour3/cout-esprits.md
+    - 2026-11-12 · Tour 3 — faisabilité : peut-on le construire, dans quel ordre, à quel prix | content/ai-reserve/review/monde-vivant/tour3/faisabilite.md
+    - 2026-11-12 · Tour 3 — La chaîne parole ↔ croyance : coût et faisabilité | content/ai-reserve/review/monde-vivant/tour3/parole-croyance.md
+    - 2026-11-12 · Tour 3 — Réalisme du modèle de croyances et de rumeurs | content/ai-reserve/review/monde-vivant/tour3/realisme.md
+- L'allègement et les audits
+  - lightness-audit
+    - 2026-11-10 · Lightness audit — my own view (written before reading the panel) | content/ai-reserve/notes/archive-review/lightness-audit/0-claude.md
+    - 2026-11-10 · Lightness audit 1: the generation pipeline | content/ai-reserve/notes/archive-review/lightness-audit/1-generation.md
+    - 2026-11-10 · Lightness audit 2: memory and storage | content/ai-reserve/notes/archive-review/lightness-audit/2-memory-storage.md
+    - 2026-11-10 · Lightness audit 3: network traffic and the client | content/ai-reserve/notes/archive-review/lightness-audit/3-network-client.md
+    - 2026-11-10 · Lightness audit 4: simulating far from players | content/ai-reserve/notes/archive-review/lightness-audit/4-simulation.md
+    - 2026-11-10 · Lightness audit 5: finite, secret resources (addendum to report 1) | content/ai-reserve/notes/archive-review/lightness-audit/5-resources.md
+  - lightness-audit/pass2
+    - 2026-11-10 · Pass 2 — my own view (written before reading the panel) | content/ai-reserve/notes/archive-review/lightness-audit/pass2/0-claude.md
+    - 2026-11-10 · Lightness audit, pass 2 — A: storage, end to end | content/ai-reserve/notes/archive-review/lightness-audit/pass2/A-storage.md
+    - 2026-11-10 · Lightness audit, pass 2, B: generating history | content/ai-reserve/notes/archive-review/lightness-audit/pass2/B-history.md
+    - 2026-11-10 · Lightness audit, pass 2, C: the map generation pipeline, decided | content/ai-reserve/notes/archive-review/lightness-audit/pass2/C-map-generation.md
+  - lightness-audit/pass3
+    - 2026-11-10 · Pass 3 — my own view (before reading the panel) | content/ai-reserve/notes/archive-review/lightness-audit/pass3/0-claude.md
+    - 2026-11-10 · Lightness audit, pass 3: images and textures | content/ai-reserve/notes/archive-review/lightness-audit/pass3/1-images.md
+    - 2026-11-10 · Lightness audit, pass 3, review 2: the ground | content/ai-reserve/notes/archive-review/lightness-audit/pass3/2-ground.md
+    - 2026-11-10 · Lightness audit, pass 3, reviewer 3: one placement scheme for the ground | content/ai-reserve/notes/archive-review/lightness-audit/pass3/3-placement.md
+  - allegement-mesures
+    - 2026-11-10 · Angles morts : ce qui pèse là où les quatre audits n'ont pas regardé | content/ai-reserve/review/allegement-mesures/angles-morts.md
+    - 2026-11-10 · The fog's cost on the GPU, and the cheapest way to draw it unchanged | content/ai-reserve/review/allegement-mesures/brouillard-gpu.md
+    - 2026-11-10 · The fog and the view's edge: where the client and the server work for nothing | content/ai-reserve/review/allegement-mesures/brouillard-systeme.md
+    - 2026-11-10 · Client: where the frame goes | content/ai-reserve/review/allegement-mesures/client.md
+    - 2026-11-10 · Lighter world data: ranked ideas (data, network, loading, memory, storage) | content/ai-reserve/review/allegement-mesures/idees-donnees.md
+    - 2026-11-10 · Images et mémoire plus légères : idées classées, mesurées (10 novembre 2026) | content/ai-reserve/review/allegement-mesures/idees-images.md
+    - 2026-11-10 · Idées pour alléger le rendu du client | content/ai-reserve/review/allegement-mesures/idees-rendu.md
+    - 2026-11-10 · Server, network and loading: where the time, memory and bytes go | content/ai-reserve/review/allegement-mesures/serveur.md
+    - 2026-11-10 · The simulation at scale: what breaks first when the world fills up, and how to k | content/ai-reserve/review/allegement-mesures/simulation-echelle.md
+    - 2026-11-11 · A river rebuilt as geometry: ribbons from the server's courses | content/ai-reserve/review/allegement-mesures/eau-neuve-geometrie.md
+    - 2026-11-11 · A river rebuilt from pieces on the grid: design study | content/ai-reserve/review/allegement-mesures/eau-neuve-pieces.md
+    - 2026-11-11 · A river rebuilt from scratch: one minimal shader, everything else precomputed | content/ai-reserve/review/allegement-mesures/eau-neuve-shader.md
+    - 2026-11-11 · The water: what it is made of, what others do, what to keep | content/ai-reserve/review/allegement-mesures/eau-rendu.md
+    - 2026-11-11 · The water shader, read by read | content/ai-reserve/review/allegement-mesures/eau-shader.md
+    - 2026-11-11 · The water: structure, data and caching around the river | content/ai-reserve/review/allegement-mesures/eau-structure.md
+    - 2026-11-25 · Allègement 3 : rendre les runs du vivarium beaucoup moins lourds | content/ai-reserve/review/allegement-mesures/audit-allegement-3-2026-11-25.md
+    - 2026-11-25 · Le feu du soir : ce qu'il coûte, et d'autres façons de le faire | content/ai-reserve/review/allegement-mesures/etude-feu-2026-11-25.md
+    - 2026-11-26 · Allègement 4 : où va le temps d'un run qui grandit jusqu'à 200 et 400 personnes | content/ai-reserve/review/allegement-mesures/audit-allegement-4-2026-11-26.md
+  - brouillard-anneaux
+    - 2026-11-11 · Brouillard en anneaux — preuve avant / après | content/ai-reserve/notes/archive-review/brouillard-anneaux/README.md
+  - mip-fin
+    - 2026-11-11 · Le niveau le plus fin seulement de près (chantier E2, 11 novembre 2026) | content/ai-reserve/notes/archive-review/mip-fin/README.md
+  - vue-comptabilite
+    - 2026-11-11 · What | content/ai-reserve/notes/archive-review/vue-comptabilite/PR-draft.md
+    - 2026-11-11 · La comptabilité de la vue, par événement (B7, C4, C5) — 11 novembre 2026 | content/ai-reserve/notes/archive-review/vue-comptabilite/README.md
+  - vue-ecran
+    - 2026-11-11 · Vue écran — construire seulement ce que l'écran atteint (C1 + C5) | content/ai-reserve/notes/archive-review/vue-ecran/README.md
+    - 2026-11-11 · Images fixes (moyenne des passes ['c1', 'c2', 'c3'], avant → après) | content/ai-reserve/notes/archive-review/vue-ecran/mesures-chargement-sans-fenetre.md
+    - 2026-11-11 · Images fixes (moyenne des passes ['m1', 'm2'], avant → après) | content/ai-reserve/notes/archive-review/vue-ecran/mesures-exclusives.md
+    - 2026-11-11 · Images fixes (moyenne des passes ['v2', 'v4', 'v5'], avant → après) | content/ai-reserve/notes/archive-review/vue-ecran/mesures-passes-2-4-5.md
+  - audit-2026-11-18
+    - 2026-11-18 · Audit 1: render cost of the client (18 Nov 2026, `main` b6e1d1d) | content/ai-reserve/review/audit-2026-11-18/1-rendu.md
+    - 2026-11-18 · Audit 2: network and loading (18 November 2026) | content/ai-reserve/review/audit-2026-11-18/2-reseau-chargement.md
+    - 2026-11-18 · Audit 3: server and simulation (18 November 2026, `main` at `b6e1d1d`) | content/ai-reserve/review/audit-2026-11-18/3-serveur.md
+    - 2026-11-18 · 4. Images: shipped art weight (18 Nov 2026, main b6e1d1d) | content/ai-reserve/review/audit-2026-11-18/4-images.md
+    - 2026-11-18 · Audit 5/6: code hygiene (18 Nov 2026, main b6e1d1d) | content/ai-reserve/review/audit-2026-11-18/5-code.md
+    - 2026-11-18 · Audit 6: security, dependencies, documents (18 November 2026) | content/ai-reserve/review/audit-2026-11-18/6-securite-deps-docs.md
+    - 2026-11-18 · Audit 18 novembre | content/ai-reserve/review/audit-2026-11-18/rapport.html
+  - reflexion-2026-11-19
+    - 2026-11-19 · Thinker 1: NPC minds at scale (19 November 2026, `main` at `71c2cba`) | content/ai-reserve/review/reflexion-2026-11-19/1-cerveaux.md
+    - 2026-11-19 · Thinker 2: the world at planet scale (19 November 2026, `main` at `71c2cba`) | content/ai-reserve/review/reflexion-2026-11-19/2-monde.md
+    - 2026-11-19 · Thinker 3: client rendering, lighter and more powerful (19 Nov 2026, `main` 71c2 | content/ai-reserve/review/reflexion-2026-11-19/3-rendu.md
+    - 2026-11-19 · Thinker 4: network, server I/O and crowds (19 November 2026) | content/ai-reserve/review/reflexion-2026-11-19/4-reseau.md
+    - 2026-11-19 · 5. Art and content multipliers (thinker 5, 19 Nov 2026, main 71c2cba) | content/ai-reserve/review/reflexion-2026-11-19/5-images-contenu.md
+    - 2026-11-19 · Penseurs 19 novembre | content/ai-reserve/review/reflexion-2026-11-19/synthese.html
+  - reflexion-herbe-2026-11-19
+    - 2026-11-19 · 1 — The eye: what makes flat ground read as natural, cheaply | content/ai-reserve/review/reflexion-herbe-2026-11-19/1-regard.md
+    - 2026-11-19 · Thinker 2 — the cost and the mechanics of flat ground | content/ai-reserve/review/reflexion-herbe-2026-11-19/2-cout.md
+    - 2026-11-19 · Herbe : synthèse | content/ai-reserve/review/reflexion-herbe-2026-11-19/synthese.html
+  - reflexion-sol-2026-11-19
+    - 2026-11-19 · Thinker 1 "sol": the ground, far lighter (19 Nov 2026, `main` ca58cb1) | content/ai-reserve/review/reflexion-sol-2026-11-19/1-sol.md
+    - 2026-11-19 · 2. Biomes in one budget per screen (thinker 2, 19 Nov 2026, main ca58cb1) | content/ai-reserve/review/reflexion-sol-2026-11-19/2-biomes.md
+    - 2026-11-19 · Sol et biomes — synthèse des penseurs | content/ai-reserve/review/reflexion-sol-2026-11-19/synthese.html
+  - audit-2-2026-11-20
+    - 2026-11-20 · Audit 2, report 1: counter-check of lots A ("the door", #297) and B ("the world' | content/ai-reserve/review/audit-2-2026-11-20/1-contre-porte-secret.md
+    - 2026-11-20 · Audit 2, report 2: counter-check of lot C (the saves, #299) and lot F (the lefto | content/ai-reserve/review/audit-2-2026-11-20/2-contre-sauvegardes-restes.md
+    - 2026-11-20 · Report 3: counter-check of lot D (the repository, #295) and lot E (the functioni | content/ai-reserve/review/audit-2-2026-11-20/3-contre-depot-fonctionnement.md
+    - 2026-11-20 · Audit 2 (second pass) — the Godot client and the content tools (20 November 2026 | content/ai-reserve/review/audit-2-2026-11-20/4-client-outils.md
+    - 2026-11-20 · Audit 2, report 5: the release chain and the lead's machine | content/ai-reserve/review/audit-2-2026-11-20/5-chaine-machine.md
+    - 2026-11-20 · 6 — A fresh pair of eyes: from the trust boundaries, following the data | content/ai-reserve/review/audit-2-2026-11-20/6-regard-neuf.md
+    - 2026-11-20 · Second audit de sécurité | content/ai-reserve/review/audit-2-2026-11-20/rapport.html
+  - audit-securite-2026-11-20
+    - 2026-11-20 · Audit 1: the network and the protocol, from the server's side | content/ai-reserve/review/audit-securite-2026-11-20/1-reseau-protocole.md
+    - 2026-11-20 · Verification of audit 1 (network and protocol) | content/ai-reserve/review/audit-securite-2026-11-20/1-verification.md
+    - 2026-11-20 · Audit 2 — cheating and information leaks (20 November 2026) | content/ai-reserve/review/audit-securite-2026-11-20/2-triche-fuites.md
+    - 2026-11-20 · Audit 2 — verification of "cheating and information leaks" (20 November 2026) | content/ai-reserve/review/audit-securite-2026-11-20/2-verification.md
+    - 2026-11-20 · Audit 3: robustness of the server and its saves (20 November 2026) | content/ai-reserve/review/audit-securite-2026-11-20/3-serveur-sauvegardes.md
+    - 2026-11-20 · Verification of audit 3 (server robustness and saves), 20 November 2026 | content/ai-reserve/review/audit-securite-2026-11-20/3-verification.md
+    - 2026-11-20 · Audit 4: the repository, GitHub and the supply chain (20 November 2026) | content/ai-reserve/review/audit-securite-2026-11-20/4-depot-chaine.md
+    - 2026-11-20 · Verification of audit 4 (repository, GitHub, supply chain), 20 November 2026 | content/ai-reserve/review/audit-securite-2026-11-20/4-verification.md
+    - 2026-11-20 · Audit 5: functioning (does everything work as the documents say?), 20 November 2 | content/ai-reserve/review/audit-securite-2026-11-20/5-fonctionnement.md
+    - 2026-11-20 · Audit 5, verification (adversarial re-run of `5-fonctionnement.md`), 20 November | content/ai-reserve/review/audit-securite-2026-11-20/5-verification.md
+    - 2026-11-20 · À faire toi-même sur GitHub (lot D, 20 novembre 2026) | content/ai-reserve/review/audit-securite-2026-11-20/pour-torof-github.md
+    - 2026-11-20 · Audit sécurité et fonctionnement | content/ai-reserve/review/audit-securite-2026-11-20/rapport.html
+- L'art
+  - notes
+    - 2026-11-08 · Trees, batch 1: the eleven after the first oak | content/ai-reserve/notes/trees-batch-1-prompts.md
+    - 2026-11-09 · Flora — every Midjourney prompt, ready to paste | content/ai-reserve/notes/flora-prompts.md
+  - tree-quality-test
+    - 2026-11-10 · Test de qualité d'arbre : le pin n° 2 | content/ai-reserve/notes/archive-review/tree-quality-test/PROMPTS.md
+  - personnages-2026-11-20
+    - 2026-11-20 · Personnages — choix 20 nov | content/ai-reserve/review/personnages-2026-11-20/choix.html
+  - personnages-2026-11-21
+    - 2026-11-21 · Marche vidéo, verdict du 21 novembre | content/ai-reserve/review/personnages-2026-11-21/verdict-video.html
+  - content/art/ground
+    - * | content/art/ground/*.md
+- Le monde et son rendu
+  - arbres-legers
+    - 2026-11-10 · Arbres allégés — comparaison avant / après | content/ai-reserve/notes/archive-review/arbres-legers/README.md
+  - forest-map
+    - 2026-11-10 · La forêt naturelle, vue du dessus | content/ai-reserve/notes/archive-review/forest-map/README.md
+  - pieds-arbres
+    - 2026-11-10 · Pieds des arbres : avant / après | content/ai-reserve/notes/archive-review/pieds-arbres/README.md
+  - regeneration-ete
+    - 2026-11-10 · Régénération des arbres d'été | content/ai-reserve/notes/archive-review/regeneration-ete/GUIDE.md
+  - arbres-legers/rebase
+    - 2026-11-11 · Arbres allégés — la branche rebasée sur main (#181, #182), 11 novembre 2026 | content/ai-reserve/notes/archive-review/arbres-legers/rebase/README.md
+  - contours-arbres
+    - 2026-11-11 · Contours serrés des arbres (chantier B6, 11 novembre 2026) | content/ai-reserve/notes/archive-review/contours-arbres/README.md
+  - especes-par-region
+    - 2026-11-11 · Images d'arbres par espèce tenue — preuve avant / après | content/ai-reserve/notes/archive-review/especes-par-region/README.md
+  - rives-boisees
+    - 2026-11-11 · Rives boisées — la vallée vue du dessus, avant / après | content/ai-reserve/notes/archive-review/rives-boisees/README.md
+  - sol-fils
+    - 2026-11-11 · Sol sur fils de travail (C3) | content/ai-reserve/notes/archive-review/sol-fils/README.md
+  - sol-foret
+    - 2026-11-11 · B9 — Sol de forêt : chaque canevas ne dessine que ses rangées (11 novembre 2026) | content/ai-reserve/notes/archive-review/sol-foret/README.md
+  - monde-genere
+    - 2026-11-13 · Le monde généré : notre pipeline, couche par couche | content/ai-reserve/notes/archive-review/monde-genere/pipeline.md
+    - 2026-11-13 · Comment les autres génèrent un monde, et ce qui nous va | content/ai-reserve/notes/archive-review/monde-genere/precedents.md
+    - 2026-11-13 · Un monde généré comme une planète — le premier pas, l'ordre, les risques | content/ai-reserve/notes/archive-review/monde-genere/premier-pas.md
+  - monde-genere/atlas
+    - 2026-11-13 · Atlas — numbers per seed | content/ai-reserve/notes/archive-review/monde-genere/atlas/mesures.md
+  - monde-genere/choix
+    - 2026-11-13 · Traits par graine | content/ai-reserve/notes/archive-review/monde-genere/choix/traits.md
+  - monde-genere/reglage-1
+    - 2026-11-13 · Atlas — numbers per seed | content/ai-reserve/notes/archive-review/monde-genere/reglage-1/mesures.md
+  - montagne-audit
+    - 2026-11-13 · Audit de la montagne — synthèse (13 novembre 2026) | content/ai-reserve/notes/archive-review/montagne-audit/SYNTHESE.md
+    - 2026-11-13 · L'altitude, et la montagne mise au canon des continents | content/ai-reserve/notes/archive-review/montagne-audit/altitude-et-chaine.md
+    - 2026-11-13 · Audit géomorphologique de la montagne v3 étirée (13 nov. 2026) | content/ai-reserve/notes/archive-review/montagne-audit/geomorphologie.md
+    - 2026-11-13 · Montagne (`test:montagne`) : audit chiffré du relief | content/ai-reserve/notes/archive-review/montagne-audit/mesures.md
+  - roches
+    - 2026-11-13 · Roches, silex, abris, grottes — lot Midjourney du 13 novembre | content/ai-reserve/notes/archive-review/roches/CHOIX.md
+  - montagne
+    - 2026-11-13 · La montagne sans montagne dressée — synthèse des trois penseurs | content/ai-reserve/review/montagne/SYNTHESE.md
+    - 2026-11-13 · La montagne dans notre style : ce que voit le joueur qui monte | content/ai-reserve/review/montagne/experience.md
+    - 2026-11-13 · Montrer le relief en 2D vu de dessus : ce que font les autres | content/ai-reserve/review/montagne/precedents.md
+    - 2026-11-13 · Montagne : le banc d'essai minuscule, et comment faire A, B, C avec notre techni | content/ai-reserve/review/montagne/technique.md
+  - montagne-algo
+    - 2026-11-14 · Audit d'adaptabilité du rendu de montagne (14 novembre 2026) | content/ai-reserve/notes/archive-review/montagne-algo/audit-adaptabilite.md
+    - 2026-11-14 · Audit de cohérence du rendu de montagne (mode L, branche `test/montagne`, 14 nov | content/ai-reserve/notes/archive-review/montagne-algo/audit-coherence.md
+    - 2026-11-14 · D'autres voies pour la montagne : ce qu'un œil extérieur propose (14 novembre 20 | content/ai-reserve/notes/archive-review/montagne-algo/autres-voies.md
+    - 2026-11-14 · Le haut et la crête en même temps : une face qui lit « tiges vers le haut » ET « | content/ai-reserve/notes/archive-review/montagne-algo/haut-et-crete.md
+  - montagne-algo/squelette
+    - 2026-11-14 · Essais du squelette (15 novembre 2026) — monde `test:squelette` | content/ai-reserve/notes/archive-review/montagne-algo/squelette/README.md
+  - monde-genere/filet
+    - 2026-11-15 · Filet du continent — planches de la graine 14 (15 novembre 2026) | content/ai-reserve/notes/archive-review/monde-genere/filet/lecture.md
+  - monde-genere/filet-4
+    - 2026-11-15 · Filet 4 — rivières amincies et méandrées, ruisseaux qui serpentent (15 novembre | content/ai-reserve/notes/archive-review/monde-genere/filet-4/lecture.md
+  - pentes/etude
+    - 2026-11-15 · Étude : notre belle herbe de pente, par algorithme | content/ai-reserve/notes/archive-review/pentes/etude/ETUDE-HERBE.md
+  - pentes/v11
+    - 2026-11-15 · Observation de la pelouse de pente validée (v10/validee-ecran.png, 1024 px, vue | content/ai-reserve/notes/archive-review/pentes/v11/observation.md
+  - pentes/v12-moteur
+    - 2026-11-15 · v12-moteur : mesures, pelouse validée contre herbe-1 | content/ai-reserve/notes/archive-review/pentes/v12-moteur/mesures.md
+- Le vivarium, lot par lot
+  - vivarium
+    - 2026-11-12 · Le premier vivarium — plan (version 2) | content/ai-reserve/review/vivarium/PLAN.md
+    - 2026-11-12 · Le plan du vivarium — synthèse des trois revues | content/ai-reserve/review/vivarium/SYNTHESE-REVUES.md
+    - 2026-11-12 · Vérification du contenu — a-t-on toutes les matières et la nourriture pour comme | content/ai-reserve/review/vivarium/check-contenu.md
+    - 2026-11-12 · Vérification — les systèmes et l'ordre sont-ils assez complets pour commencer ? | content/ai-reserve/review/vivarium/check-systemes.md
+    - 2026-11-12 · Deuxième vérification du contenu — ce que la première a manqué | content/ai-reserve/review/vivarium/check2-contenu.md
+    - 2026-11-12 · Deuxième vérification des systèmes — ce que la première a manqué | content/ai-reserve/review/vivarium/check2-systemes.md
+    - 2026-11-12 · Revue du plan du vivarium — l'émergence : iront-elles de A à B, pour de bonnes r | content/ai-reserve/review/vivarium/revue-emergence.md
+    - 2026-11-12 · Le premier vivarium — revue sceptique | content/ai-reserve/review/vivarium/revue-sceptique.md
+    - 2026-11-12 · Vivarium — revue technique (les murs) | content/ai-reserve/review/vivarium/revue-technique.md
+  - vivarium/lot-3
+    - 2026-11-21 · Lot 3 C — naissances, morts de fond, registre des morts, conjoints (proposition, | content/ai-reserve/review/vivarium/lot-3/proposition-3C.md
+    - 2026-11-22 · D50, essais, sélection et imitation — écarts et choix faits seul (22 novembre 20 | content/ai-reserve/review/vivarium/lot-3/D50-ecarts.md
+    - 2026-11-22 · D50 b, le juge compte chaque détresse — écarts et choix faits seul (22 novembre | content/ai-reserve/review/vivarium/lot-3/D50b-ecarts.md
+    - 2026-11-22 · Lot 3 C, PR 2 — écarts et choix faits seul (22 novembre 2026) | content/ai-reserve/review/vivarium/lot-3/PR2-ecarts.md
+  - vivarium/allegement
+    - 2026-11-22 · Fix soif / foyer — écarts au brief (22 novembre 2026) | content/ai-reserve/review/vivarium/allegement/FIXTHIRST-ecarts.md
+    - 2026-11-22 · Allègement PR 1 — écarts au brief (22 novembre 2026) | content/ai-reserve/review/vivarium/allegement/LIGHT1-ecarts.md
+    - 2026-11-22 · Allègement PR 2 (le cerveau) — écarts au brief (22 novembre 2026) | content/ai-reserve/review/vivarium/allegement/LIGHT2-ecarts.md
+    - 2026-11-22 · Allègement PR 3 (les règles de pensée S8–S11) — écarts au brief (22 novembre 202 | content/ai-reserve/review/vivarium/allegement/LIGHT3-ecarts.md
+    - 2026-11-22 · Audit of the thinking mechanism and its cost (22 November 2026) | content/ai-reserve/review/vivarium/allegement/audit-cerveau-2026-11-22.md
+    - 2026-11-22 · Audit of the world's step and its cost (22 November 2026) | content/ai-reserve/review/vivarium/allegement/audit-pas-du-monde-2026-11-22.md
+    - 2026-11-22 · Penser en parallèle dans un tick, pages identiques au bit — étude (22 novembre 2 | content/ai-reserve/review/vivarium/allegement/proposition-pensee-parallele.md
+    - 2026-11-22 · Pourquoi la tribu A meurt de soif (sonde du 22 novembre 2026) | content/ai-reserve/review/vivarium/allegement/soif-tribu-A-2026-11-22.md
+    - 2026-11-23 · Allègement PR 4 (le pas du monde) — écarts au brief (22 novembre 2026) | content/ai-reserve/review/vivarium/allegement/LIGHT4-ecarts.md
+  - vivarium/lab
+    - 2026-11-22 · Laboratoire, PR 1 : écarts au brief (22 novembre 2026) | content/ai-reserve/review/vivarium/lab/LAB1-ecarts.md
+    - 2026-11-22 · Laboratoire, PR 2 : écarts au brief et choix faits seul (22 novembre 2026) | content/ai-reserve/review/vivarium/lab/LAB2-ecarts.md
+    - 2026-11-22 · LAB3 — écarts et choix propres (22 novembre 2026, PR #312, branche `feat/lab-2`) | content/ai-reserve/review/vivarium/lab/LAB3-ecarts.md
+    - 2026-11-22 · LAB4 — écarts et choix propres (22 novembre 2026, branche `feat/lab-4-want`) | content/ai-reserve/review/vivarium/lab/LAB4-ecarts.md
+    - 2026-11-22 · Écarts et choix faits seul — le vivarium écrit ses données en JSON (22 novembre | content/ai-reserve/review/vivarium/lab/VIVJSON-ecarts.md
+    - 2026-11-23 · LAB5 — l'essai minuscule (étape 1), 23 novembre 2026 | content/ai-reserve/review/vivarium/lab/LAB5-essai.md
+    - 2026-11-23 · LAB6 — l'essai minuscule (étape 1), 23 novembre 2026 | content/ai-reserve/review/vivarium/lab/LAB6-essai.md
+  - vivarium/lot-4
+    - 2026-11-22 · Le feu et la mémoire commune — proposition du lot 4 de la simulation (22 novembr | content/ai-reserve/review/vivarium/lot-4/proposition-feu-memoire-commune.md
+    - 2026-11-23 · Lot 4 — ce qui diffère de la proposition, et pourquoi | content/ai-reserve/review/vivarium/lot-4/LOT4-ecarts.md
+    - 2026-11-23 · Lot 4 — l'essai de cinq ans (§7 de la proposition) | content/ai-reserve/review/vivarium/lot-4/LOT4-essai-5ans.md
+    - 2026-11-23 · Lot 4 — la paire de vingt ans | content/ai-reserve/review/vivarium/lot-4/LOT4-paire-20ans.md
+    - 2026-11-23 · Dix graines — feu et essais | content/ai-reserve/review/vivarium/lot-4/dix-graines-2026-11-23.html
+    - 2026-11-23 · Le feu et la mémoire commune : la paire de vingt ans (23 novembre 2026) | content/ai-reserve/review/vivarium/lot-4/rapport-feu-2026-11-23.md
+  - vivarium/bancs
+    - 2026-11-23 · Bancs d'essai — proposition | content/ai-reserve/review/vivarium/bancs/proposition-bancs-2026-11-23.html
+  - vivarium/lot-5
+    - 2026-11-23 · Lot 5a, étape 0 : les causes, vérifiées avant de toucher au code | content/ai-reserve/review/vivarium/lot-5/LOT5A-causes.md
+    - 2026-11-23 · Lot 5a, dix graines | content/ai-reserve/review/vivarium/lot-5/LOT5A-dix-graines.html
+    - 2026-11-23 · Lot 5b, PR 1 bis : les causes, prouvées avant tout réglage | content/ai-reserve/review/vivarium/lot-5/LOT5B-1bis-causes.md
+    - 2026-11-23 · 1 ter — le bilan décomposé | content/ai-reserve/review/vivarium/lot-5/compte-rendu-1ter-bilan-decompose-2026-11-23.html
+    - 2026-11-23 · 1 ter — les causes | content/ai-reserve/review/vivarium/lot-5/compte-rendu-1ter-causes-2026-11-23.html
+    - 2026-11-23 · #327 — dix graines | content/ai-reserve/review/vivarium/lot-5/compte-rendu-327-dix-graines-2026-11-23.html
+    - 2026-11-23 · #329 — PR 1 bis, quatre graines | content/ai-reserve/review/vivarium/lot-5/compte-rendu-329-1bis-2026-11-23.html
+    - 2026-11-23 · #329 — dix graines | content/ai-reserve/review/vivarium/lot-5/compte-rendu-329-dix-graines-2026-11-23.html
+    - 2026-11-23 · Choisir où vivre : compte rendu | content/ai-reserve/review/vivarium/lot-5/compte-rendu-choisir-ou-vivre-2026-11-23.html
+    - 2026-11-23 · PR 1 — nourrisson porté et regarder derrière | content/ai-reserve/review/vivarium/lot-5/compte-rendu-pr1-deux-regles-2026-11-23.html
+    - 2026-11-23 · PR 1 bis — les causes | content/ai-reserve/review/vivarium/lot-5/compte-rendu-pr1bis-causes-2026-11-23.html
+    - 2026-11-23 · Choisir où vivre — proposition | content/ai-reserve/review/vivarium/lot-5/proposition-choisir-ou-vivre-2026-11-23.html
+    - 2026-11-23 · La veillée en trois temps : les comptes, les leçons, les décisions — proposition | content/ai-reserve/review/vivarium/lot-5/proposition-veillee-trois-temps.md
+    - 2026-11-24 · Le calendrier v1 — proposition à valider | content/ai-reserve/review/vivarium/lot-5/calendrier-v1-proposition-2026-11-24.md
+    - 2026-11-24 · Le cerveau en temps de marche : inventaire et plan | content/ai-reserve/review/vivarium/lot-5/cerveau-temps-de-marche-plan-2026-11-24.md
+    - 2026-11-24 · #337 — déménager par conséquence : la poussée ici, la surprise là-bas | content/ai-reserve/review/vivarium/lot-5/compte-rendu-demenager-consequence-2026-11-24.md
+    - 2026-11-24 · feat/fire-reputation — dix graines | content/ai-reserve/review/vivarium/lot-5/compte-rendu-pr-fire-reputation-dix-graines-2026-11-24.html
+    - 2026-11-24 · #335 — l'appel à déménager au feu, chacun décide (version 4) | content/ai-reserve/review/vivarium/lot-5/compte-rendu-pr2b-2026-11-24.md
+    - 2026-11-24 · Vue, pas atteinte — dix graines | content/ai-reserve/review/vivarium/lot-5/compte-rendu-vue-pas-atteinte-dix-graines-2026-11-24.html
+    - 2026-11-24 · Piège de B | content/ai-reserve/review/vivarium/lot-5/piege-b-2026-11-24.html
+    - 2026-11-24 · Le poids des plantes : ce que la terre donne, et la richesse à essayer | content/ai-reserve/review/vivarium/lot-5/plantes-poids-2026-11-24.md
+    - 2026-11-24 · PR 2 — chacun décide | content/ai-reserve/review/vivarium/lot-5/proposition-pr2-2026-11-24.html
+    - 2026-11-24 · Richesse des plantes | content/ai-reserve/review/vivarium/lot-5/richesse-2026-11-24.html
+    - 2026-11-24 · Inventer un contenant : la version la plus simple | content/ai-reserve/review/vivarium/lot-5/sac-invention-2026-11-24.md
+    - 2026-11-24 · Avec l'âme absente — synthèse des trois penseurs et mon avis | content/ai-reserve/review/vivarium/lot-5/synthese-penseurs-ame-absente-2026-11-24.md
+    - 2026-11-24 · Pourquoi et quand déménager — synthèse des trois penseurs | content/ai-reserve/review/vivarium/lot-5/synthese-penseurs-demenager-2026-11-24.md
+    - 2026-11-24 · Ton ensemble jugé — synthèse des trois penseurs | content/ai-reserve/review/vivarium/lot-5/synthese-penseurs-ensemble-2026-11-24.md
+    - 2026-11-24 · Le rythme du monde — synthèse des trois penseurs | content/ai-reserve/review/vivarium/lot-5/synthese-penseurs-rythme-2026-11-24.md
+    - 2026-11-24 · Une saison = une année d'âge — synthèse des trois penseurs | content/ai-reserve/review/vivarium/lot-5/synthese-penseurs-saison-annee-2026-11-24.md
+    - 2026-11-24 · Le temps et la distance — synthèse des trois penseurs | content/ai-reserve/review/vivarium/lot-5/synthese-penseurs-temps-distance-2026-11-24.md
+    - 2026-11-25 · Audit : où poussent les plantes et où gisent les pierres (25 novembre 2026) | content/ai-reserve/review/vivarium/lot-5/audit-biosphere-2026-11-25.md
+    - 2026-11-25 · Audit des horloges : chaque durée face à notre calendrier (25 novembre 2026) | content/ai-reserve/review/vivarium/lot-5/audit-horloges-2026-11-25.md
+    - 2026-11-25 · Audit : inventer, savoir, se comporter | content/ai-reserve/review/vivarium/lot-5/audit-invention-savoir-2026-11-25.md
+    - 2026-11-25 · Audit : la vie et la population du vivarium (25 novembre 2026) | content/ai-reserve/review/vivarium/lot-5/audit-vie-population-2026-11-25.md
+    - 2026-11-25 · Étude : ce qui empêche la population de croître (25 novembre 2026) | content/ai-reserve/review/vivarium/lot-5/etude-croissance-2026-11-25.md
+    - 2026-11-25 · Étude : pourquoi meurt-on de faim au printemps ? (25 novembre 2026) | content/ai-reserve/review/vivarium/lot-5/etude-printemps-2026-11-25.md
+    - 2026-11-25 · Étude : de la boîte au sac | content/ai-reserve/review/vivarium/lot-5/etude-sac-2026-11-25.md
+    - 2026-11-25 · Ce qui ne marche pas : la liste | content/ai-reserve/review/vivarium/lot-5/liste-defauts-2026-11-25.md
+    - 2026-11-25 · Ce qui ne va pas : la liste, version 2 | content/ai-reserve/review/vivarium/lot-5/liste-defauts-v2-2026-11-25.md
+    - 2026-11-25 · La mise en commun : la version la plus simple | content/ai-reserve/review/vivarium/lot-5/mise-en-commun-2026-11-25.md
+    - 2026-11-25 · Les saisons du vivarium — mesure et proposition (25 novembre 2026) | content/ai-reserve/review/vivarium/lot-5/saisons-2026-11-25.md
+    - 2026-11-26 · Audit des passages (PR #385) — 26 novembre 2026 | content/ai-reserve/review/vivarium/lot-5/audit-passages-2026-11-26.md
+    - 2026-11-26 · Réveils pour rien et savoir sans regarder : audit du cerveau | content/ai-reserve/review/vivarium/lot-5/audit-reveils-2026-11-26.md
+    - 2026-11-26 · Étude : la découverte comme moteur — « on a un problème, trouvons une solution » | content/ai-reserve/review/vivarium/lot-5/etude-decouverte-2026-11-26.md
+    - 2026-11-26 · Penser moins : ce que pèse une pensée aujourd'hui, et comment brancher la routin | content/ai-reserve/review/vivarium/lot-5/etude-penser-moins-2026-11-26.md
+    - 2026-11-26 · Pensée de groupe : ce que pèsent les groupes aujourd'hui, et ce qui manque pour | content/ai-reserve/review/vivarium/lot-5/mesure-pensee-groupe-2026-11-26.md
+    - 2026-11-26 · L'eau du sol fait les plantes : le petit essai (26 novembre 2026) | content/ai-reserve/review/vivarium/lot-5/note-sol-eau-2026-11-26.md
+    - 2026-11-26 · Long run, graine 5 | content/ai-reserve/review/vivarium/lot-5/resume-long-run-graine5-2026-11-26.html
+  - vivarium/lot-5/penseurs
+    - 2026-11-23 · The evening review, read through the code: every path to deaths, food and births | content/ai-reserve/review/vivarium/lot-5/penseurs/bilan-chemins-du-code.md
+    - 2026-11-23 · The evening review: why would 1 % of days move deaths? A systems view | content/ai-reserve/review/vivarium/lot-5/penseurs/bilan-hypotheses-systeme.md
+    - 2026-11-24 · The player's rhythm: day length, year length, a life in a body | content/ai-reserve/review/vivarium/lot-5/penseurs/rythme-joueur.md
+    - 2026-11-24 · A 4–6 h day and a short year: the engineer's view | content/ai-reserve/review/vivarium/lot-5/penseurs/rythme-moteur.md
+    - 2026-11-24 · The living rhythm: short years seen by an ecologist and an anthropologist | content/ai-reserve/review/vivarium/lot-5/penseurs/rythme-vivant.md
+    - 2026-11-24 · Time and distance: the anthropologist's view | content/ai-reserve/review/vivarium/lot-5/penseurs/temps-distance-anthropologue.md
+    - 2026-11-24 · Compressed day, real-scale space: the game designer's view | content/ai-reserve/review/vivarium/lot-5/penseurs/temps-distance-game-design.md
+    - 2026-11-24 · Time and distance: the simulation engineer's view | content/ai-reserve/review/vivarium/lot-5/penseurs/temps-distance-simulation.md
+    - 2026-11-26 · L'échelle du continent : l'angle du jeu | content/ai-reserve/review/vivarium/lot-5/penseurs/echelle-jeu.md
+    - 2026-11-26 · L'échelle du nouveau continent : ce que le moteur porte | content/ai-reserve/review/vivarium/lot-5/penseurs/echelle-moteur.md
+    - 2026-11-26 · L'échelle du continent : l'angle de la physique du climat | content/ai-reserve/review/vivarium/lot-5/penseurs/echelle-physique.md
+  - lot-5
+    - 2026-11-28 · Audit : le monde va-t-il avec ce corps et cette journée ? (28 novembre 2026) | content/ai-reserve/review/lot-5/audit-coherence-monde-2026-11-28.md
+    - 2026-11-28 · Audit des essais : essayer, réussir, rater, garder | content/ai-reserve/review/lot-5/audit-essais-2026-11-28.md
+    - 2026-11-28 · Audit de la pensée : comment les PNJ découvrent | content/ai-reserve/review/lot-5/audit-pensee-2026-11-28.md
+    - 2026-11-28 · Enquête : l'eau et les camps (28 novembre 2026) | content/ai-reserve/review/lot-5/enquete-eau-camps-2026-11-28.md
+    - 2026-11-28 · Étude critique : la case objectif, où tout le cerveau passe | content/ai-reserve/review/lot-5/etude-case-objectif-2026-11-28.md
+    - 2026-11-28 · Étude : des échelles qui tiennent (28 novembre 2026) | content/ai-reserve/review/lot-5/etude-echelles-2026-11-28.md
+    - 2026-11-28 · Étude : faire entrer l'objectif dans le cerveau | content/ai-reserve/review/lot-5/etude-objectif-2026-11-28.md
+    - 2026-11-29 · Audit de bon sens : ce que font les gens du vivarium (29 novembre 2026) | content/ai-reserve/review/lot-5/audit-bon-sens-2026-11-29.md
+    - 2026-11-29 · Audit des décisions : ce que les gens décident, vraiment (29 novembre 2026) | content/ai-reserve/review/lot-5/audit-decisions-2026-11-29.md
+    - 2026-11-29 · Enquête : pourquoi pas l'habitude de l'eau, pourquoi pas le camp au bord de la r | content/ai-reserve/review/lot-5/enquete-habitude-eau-2026-11-29.md
+    - 2026-11-29 · Manger avant de poser à la réserve — étude (29 novembre 2026) | content/ai-reserve/review/lot-5/etude-manger-avant-reserve-2026-11-29.md
+    - 2026-11-30 · Étude : se tenir à l'écart des malades (30 novembre 2026) | content/ai-reserve/review/lot-5/etude-se-tenir-a-l-ecart-2026-11-30.md
+    - 2026-11-30 · Groupes et lieux vides : nouvelle mesure (30 novembre 2026) | content/ai-reserve/review/lot-5/mesure-groupes-et-lieux-vides-2026-11-30.md
+    - 2026-11-30 · Gain, coût, risque, objectif, peur, fatigue : note de réflexion | content/ai-reserve/review/lot-5/reflexion-gain-cout-risque-2026-11-30.md
+    - 2026-11-30 · Régression après #403 (« les tics du groupe »), graine 59 | content/ai-reserve/review/lot-5/regression-tics-2026-11-30.md
+    - 2026-12-01 · Audit : le repos, et surtout le long repos — la vraie loi et sa traduction | content/ai-reserve/review/lot-5/audit-repos-2026-12-01.md
+    - 2026-12-01 · Audit du souffle : où le cerveau dit aux gens quoi faire (1er décembre 2026) | content/ai-reserve/review/lot-5/audit-souffle-cerveau-2026-12-01.md
+    - 2026-12-01 · Audit du souffle : les modules autour du cerveau (1er décembre 2026) | content/ai-reserve/review/lot-5/audit-souffle-modules-2026-12-01.md
+  - lot-5/etat-cerveau-2026-11-28
+    - 2026-11-28 · Le cerveau d'un PNJ, état au 28 novembre 2026 | content/ai-reserve/review/lot-5/etat-cerveau-2026-11-28/cerveau.html
+- La planète avant l'hybride
+  - monde-nouveau/etape-0
+    - 2026-11-26 · Monde nouveau, étape 0 : la planète, ses plaques, les contours | content/ai-reserve/review/monde-nouveau/etape-0/note-etape-0-2026-11-26.md
+    - 2026-11-27 · Audit géologique des plaques — 27 novembre 2026 | content/ai-reserve/review/monde-nouveau/etape-0/audit-geologie-2026-11-27.md
+    - 2026-11-27 · Audit of the planet generator, layer 0 (plates and continents), version 13 | content/ai-reserve/review/monde-nouveau/etape-0/audit-planete-v13-2026-11-27.md
+    - 2026-11-27 · Monde nouveau, étape 0 v11 | content/ai-reserve/review/monde-nouveau/etape-0/carte.html
+    - 2026-11-27 · Étude : un modèle de planète juste, ce qui manque — 27 novembre 2026 | content/ai-reserve/review/monde-nouveau/etape-0/etude-modele-juste-2026-11-27.md
+    - 2026-11-28 · Audit de la planète, version 16 | content/ai-reserve/review/monde-nouveau/etape-0/audit-planete-v16-2026-11-28.md
+    - 2026-11-29 · Audit, élément par élément, du générateur de planète (v23) | content/ai-reserve/review/monde-nouveau/etape-0/audit-elements-2026-11-29.md
+    - 2026-11-29 · Conception : les bords de plaques deviennent des objets | content/ai-reserve/review/monde-nouveau/etape-0/conception-bords-objets-2026-11-29.md
+    - 2026-11-29 · v26 : les lignes font le contour des plaques (note de conception) | content/ai-reserve/review/monde-nouveau/etape-0/conception-v26-2026-11-29.md
+    - 2026-11-29 · Enquête : pourquoi le modèle dérive sur une longue histoire, et comment finir un | content/ai-reserve/review/monde-nouveau/etape-0/enquete-derive-et-collisions-2026-11-29.md
+    - 2026-11-29 · Essai R4 + R6 sur la copie de l'étude (29 novembre 2026) | content/ai-reserve/review/monde-nouveau/etape-0/essai-r4-r6-2026-11-29.md
+    - 2026-11-29 · Étude : par où commencer l'histoire de la planète ? | content/ai-reserve/review/monde-nouveau/etape-0/etude-depart-du-monde-2026-11-29.md
+    - 2026-11-29 · Étude : d'où vient la forme des bords de plaques | content/ai-reserve/review/monde-nouveau/etape-0/etude-forme-des-bords-2026-11-29.md
+    - 2026-11-29 · / / Terre / trait de la page / grille du modèle / /---/---/- | content/ai-reserve/review/monde-nouveau/etape-0/etude-forme-table.md
+    - 2026-11-29 · D'où viennent les défauts des lignes, et la v25 | content/ai-reserve/review/monde-nouveau/etape-0/etude-racine-des-lignes-2026-11-29.md
+    - 2026-11-30 · Conception : des plaques rigides, des lignes qui sont leurs bords | content/ai-reserve/review/monde-nouveau/etape-0/conception-plaques-rigides-2026-11-30.md
+    - 2026-11-30 · v26 : la ligne et ses cases (étape 2), et la grille comme racine | content/ai-reserve/review/monde-nouveau/etape-0/etude-v26-la-ligne-et-ses-cases-2026-11-30.md
+  - monde-nouveau/etape-0/detail-essai-44
+    - 2026-11-28 · Étage de détail : premier essai, graine 44 | content/ai-reserve/review/monde-nouveau/etape-0/detail-essai-44/notes.md
+- Les journaux de ménage
+  - notes
+    - 2026-11-17 · Ménage du 17 novembre 2026 | content/ai-reserve/notes/menage-2026-11-17.md
+    - 2026-11-18 · Ménage du 18 novembre 2026 | content/ai-reserve/notes/menage-2026-11-18.md
