@@ -1416,7 +1416,7 @@ impl<'a> Fine<'a> {
         }
         let group: Vec<u32> = (0..n).map(|i| find(&mut up, i) as u32).collect();
         // The first coarse level: boxes of 2 × 2 cells of a cluster.
-        let mut ids: HashMap<levels::Key, u32> = HashMap::new();
+        let mut ids: par::FxMap<levels::Key, u32> = par::FxMap::default();
         let mut keys = Vec::new();
         let agg: Vec<u32> = (0..n)
             .map(|i| {
@@ -1536,7 +1536,7 @@ impl<'a> Fine<'a> {
                 add9(e, &c[i]);
             }
         });
-        let mut at: HashMap<(u32, u32), usize> = HashMap::new();
+        let mut at: par::FxMap<(u32, u32), usize> = par::FxMap::default();
         let mut off: Vec<(u32, u32, B3)> = Vec::new();
         for (lo, hi, bb) in between.into_iter().flatten() {
             let e = *at.entry((lo, hi)).or_insert_with(|| {

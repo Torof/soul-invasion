@@ -2,9 +2,9 @@
 //! December 2026), `std::thread::scope` only.
 //!
 //! Every loop is cut into the same chunks of [`CHUNK`] items whatever
-//! the number of threads; the chunks are dealt to the threads in turn
-//! (chunk `c` to thread `c mod t`), and what each chunk returns comes
-//! back in the chunks' order. A sum is made chunk by chunk, then over the
+//! the number of threads; each thread takes the next chunk not yet taken
+//! (a slow core, or one the machine lends to another run, takes fewer),
+//! and what each chunk returns comes back in the chunks' order. A sum is made chunk by chunk, then over the
 //! chunks in their order: the same grouping on one thread or on many.
 //! What threads scatter into vectors of their own (a link's force into
 //! its cells) is added cell by cell at the end: integers, so the same in
@@ -15,6 +15,8 @@
 //! rule).
 
 use std::ops::Range;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Items a chunk.
 pub(crate) const CHUNK: usize = 2048;
@@ -46,6 +48,44 @@ pub(crate) fn with_threads<R>(t: usize, f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// A fast hasher for the multigrid's maps of integer keys (the rule of
+/// the Rust compiler's `FxHasher`): the maps are only looked up and filled,
+/// never walked, so the hash changes the time and nothing else.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct Fx(u64);
+
+impl Fx {
+    fn eat(&mut self, x: u64) {
+        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl std::hash::Hasher for Fx {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.eat(u64::from(b));
+        }
+    }
+    fn write_u8(&mut self, x: u8) {
+        self.eat(u64::from(x));
+    }
+    fn write_u32(&mut self, x: u32) {
+        self.eat(u64::from(x));
+    }
+    fn write_u64(&mut self, x: u64) {
+        self.eat(x);
+    }
+    fn write_usize(&mut self, x: usize) {
+        self.eat(x as u64);
+    }
+}
+
+/// A map hashed by [`Fx`].
+pub(crate) type FxMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<Fx>>;
+
 /// The chunks of `0..n`.
 fn chunks(n: usize) -> usize {
     n.div_ceil(CHUNK)
@@ -66,40 +106,50 @@ pub(crate) fn each<S: Send, R: Send>(
 ) -> (Vec<S>, Vec<R>) {
     let c = chunks(n);
     let t = team(c);
-    let run = |w: usize| -> (S, Vec<R>) {
+    if t == 1 {
         let mut s = state();
-        let out = (w..c)
-            .step_by(t)
+        let results = (0..c)
             .map(|k| work(&mut s, k * CHUNK..((k + 1) * CHUNK).min(n)))
             .collect();
+        return (vec![s], results);
+    }
+    let next = AtomicUsize::new(0);
+    let run = || -> (S, Vec<(usize, R)>) {
+        let mut s = state();
+        let mut out = Vec::new();
+        loop {
+            let k = next.fetch_add(1, Ordering::Relaxed);
+            if k >= c {
+                break;
+            }
+            out.push((k, work(&mut s, k * CHUNK..((k + 1) * CHUNK).min(n))));
+        }
         (s, out)
     };
-    let parts: Vec<(S, Vec<R>)> = if t == 1 {
-        vec![run(0)]
-    } else {
-        std::thread::scope(|scope| {
-            let run = &run;
-            let handles: Vec<_> = (1..t).map(|w| scope.spawn(move || run(w))).collect();
-            let mut parts = vec![run(0)];
-            parts.extend(
-                handles
-                    .into_iter()
-                    .map(|h| h.join().expect("a worker thread")),
-            );
-            parts
-        })
-    };
-    // Back in the chunks' order: chunk k is thread k mod t's (k / t)th.
+    let parts: Vec<(S, Vec<(usize, R)>)> = std::thread::scope(|scope| {
+        let run = &run;
+        let handles: Vec<_> = (1..t).map(|_| scope.spawn(run)).collect();
+        let mut parts = vec![run()];
+        parts.extend(
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("a worker thread")),
+        );
+        parts
+    });
+    // Back in the chunks' order, whichever thread made each.
     let mut states = Vec::with_capacity(t);
-    let mut outs: Vec<std::vec::IntoIter<R>> = Vec::with_capacity(t);
-    for (s, o) in parts {
+    let mut slots: Vec<Option<R>> = (0..c).map(|_| None).collect();
+    for (s, out) in parts {
         states.push(s);
-        outs.push(o.into_iter());
+        for (k, r) in out {
+            slots[k] = Some(r);
+        }
     }
-    let mut results = Vec::with_capacity(c);
-    for k in 0..c {
-        results.push(outs[k % t].next().expect("a chunk's result"));
-    }
+    let results = slots
+        .into_iter()
+        .map(|r| r.expect("a chunk's result"))
+        .collect();
     (states, results)
 }
 
@@ -123,23 +173,29 @@ pub(crate) fn for_each<T: Send>(items: &mut [T], work: impl Fn(usize, &mut T) + 
         }
         return;
     }
-    let mut dealt: Vec<Vec<(usize, &mut [T])>> = (0..t).map(|_| Vec::new()).collect();
-    for (k, part) in items.chunks_mut(CHUNK).enumerate() {
-        dealt[k % t].push((k * CHUNK, part));
-    }
-    let run = |list: Vec<(usize, &mut [T])>| {
-        for (start, part) in list {
-            for (i, x) in part.iter_mut().enumerate() {
-                work(start + i, x);
-            }
+    let parts: Vec<Mutex<Option<&mut [T]>>> = items
+        .chunks_mut(CHUNK)
+        .map(|p| Mutex::new(Some(p)))
+        .collect();
+    let next = AtomicUsize::new(0);
+    let run = || loop {
+        let k = next.fetch_add(1, Ordering::Relaxed);
+        if k >= c {
+            break;
+        }
+        let part = parts[k]
+            .lock()
+            .expect("a chunk")
+            .take()
+            .expect("a chunk taken once");
+        for (i, x) in part.iter_mut().enumerate() {
+            work(k * CHUNK + i, x);
         }
     };
     std::thread::scope(|scope| {
         let run = &run;
-        let mut dealt = dealt.into_iter();
-        let first = dealt.next().expect("a thread's chunks");
-        let handles: Vec<_> = dealt.map(|list| scope.spawn(move || run(list))).collect();
-        run(first);
+        let handles: Vec<_> = (1..t).map(|_| scope.spawn(run)).collect();
+        run();
         for h in handles {
             h.join().expect("a worker thread");
         }

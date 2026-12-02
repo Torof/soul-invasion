@@ -9,8 +9,6 @@
 //! preconditions an evaluation: the plan's "the coarsest level of the
 //! multigrid is these rotations".
 
-use std::collections::HashMap;
-
 use super::par;
 
 /// A 3 × 3 block, row by row.
@@ -251,7 +249,7 @@ impl RLevel {
                 return None;
             }
             let boxes = key.iter().any(|&(_, bx, by, _)| bx > 0 || by > 0);
-            let mut ids: HashMap<Key, u32> = HashMap::new();
+            let mut ids: par::FxMap<Key, u32> = par::FxMap::default();
             let mut keys = Vec::new();
             let mut up = Vec::with_capacity(n);
             for &(f, bx, by, g) in &key {
@@ -279,7 +277,7 @@ impl RLevel {
                     diag[a][k] += self.diag[i][k];
                 }
             }
-            let mut at: HashMap<(u32, u32), usize> = HashMap::new();
+            let mut at: par::FxMap<(u32, u32), usize> = par::FxMap::default();
             let mut off: Vec<(u32, u32, B3)> = Vec::new();
             for &(a, b, ref t) in &self.off {
                 let (ca, cb) = (up[a as usize], up[b as usize]);

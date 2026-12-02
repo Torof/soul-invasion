@@ -214,7 +214,7 @@ impl<'a> Plates<'a> {
         }
         let mut off: Vec<(u32, u32, B3)> = Vec::new();
         let mut glue: Vec<usize> = (0..m).collect();
-        let mut at = std::collections::HashMap::new();
+        let mut at: par::FxMap<(u32, u32), usize> = par::FxMap::default();
         for (l, js) in &self.links {
             let (dn, ds) = Self::jump(js, w);
             let r = respond(k.kl[*l], &k.st[*l], dn, ds, k.vref);
