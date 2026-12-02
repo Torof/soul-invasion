@@ -170,13 +170,8 @@ fn tangent_here(g: &Globe, k: &Coeffs, mode: &[Mode]) -> (Tangents, Vec<Row>) {
     let through: Vec<bool> = (0..m).map(|l| mode[l] == Mode::Holds).collect();
     let spins = g.spins(&through);
     let rows = g.rows(&spins, &all);
-    let mut t = Tangents {
-        picard: false,
-        blend: 1_000_000,
-        cell: vec![[0; 3]; n],
-        link: vec![[0; 3]; m],
-        holds: vec![false; m],
-    };
+    let mut t = Tangents::new(n, m, false);
+    t.picard = false;
     g.eval(k, k.vref, &rows, &g.v, Some(&mut t));
     (t, rows)
 }
@@ -359,5 +354,100 @@ fn study_continuation() {
              cg {}; inside {ins:.3}, outside {outs:.3}; E {e:.5e} (residual {r:.1} × tol)",
             log.cg
         );
+    }
+}
+
+#[test]
+fn the_dual_tangent_is_picards_at_zero_and_newtons_at_the_force() {
+    // A yielding link of the small cap's rim: with its force carried as
+    // zero, the stress–velocity tangent is Picard's secant; with the
+    // force of its velocities, Newton's own tangent (to rounding).
+    let s = Settings::default();
+    let mut c = small_cap(12, 7.0, true);
+    let k = c.g.coeffs(&s, calm());
+    let mut log = Log::default();
+    let (mode, _) = c.g.evaluate(&k, &mut log);
+    let (_, rows) = tangent_here(&c.g, &k, &mode);
+    let mut seen = 0;
+    for (l, row) in rows.iter().enumerate() {
+        let (dn, ds) = row.at(&c.g.v);
+        let r = respond(k.kl[l], &k.st[l], dn, ds, k.vref);
+        if !r.yields {
+            assert!(dual_tangent(k.kl[l], &k.st[l], dn, ds, k.vref, [r.fo, r.fs]).is_none());
+            continue;
+        }
+        seen += 1;
+        let zero = dual_tangent(k.kl[l], &k.st[l], dn, ds, k.vref, [0, 0]).unwrap();
+        assert_eq!(zero, r.secant, "link {l}");
+        let at = dual_tangent(k.kl[l], &k.st[l], dn, ds, k.vref, [r.fo, r.fs]).unwrap();
+        let scale = r.t[0].abs().max(r.t[1].abs()).max(1);
+        for e in 0..3 {
+            assert!(
+                (at[e] - r.t[e]).abs() <= 2 + scale / 1000,
+                "link {l}: {at:?} against {:?}",
+                r.t
+            );
+        }
+        // Positive whatever the force carried (|a| ≤ 1).
+        let wild = dual_tangent(
+            k.kl[l],
+            &k.st[l],
+            dn,
+            ds,
+            k.vref,
+            [-r.fs.saturating_mul(50), r.fo.saturating_mul(70)],
+        )
+        .unwrap()
+        .map(i128::from);
+        assert!(wild[0] > 0 && wild[1] > 0, "{wild:?}");
+        assert!(wild[0] * wild[1] >= wild[2] * wild[2], "{wild:?}");
+    }
+    assert!(seen > 20, "{seen}");
+}
+
+#[test]
+#[ignore = "a study, run by hand"]
+fn study_primal_dual() {
+    // Step 2d: the stress–velocity Newton method against step 2b's, on
+    // the small cap, weak rim and intact.
+    let s = Settings::default();
+    for weak in [true, false] {
+        for pd in [false, true] {
+            let mut c = small_cap(12, 7.0, weak);
+            c.g.primal_dual = pd;
+            let m = c.g.net.links.len();
+            let k = c.g.coeffs(&s, calm());
+            let clock = std::time::Instant::now();
+            let mut log = Log::default();
+            let (mode, _) = c.g.evaluate(&k, &mut log);
+            let ms = clock.elapsed().as_secs_f64() * 1000.0;
+            let (y, far) = c.yielding(&mode);
+            let (ins, outs) = c.share();
+            let (_, rows) = tangent_here(&c.g, &k, &mode);
+            let (e, r) = state(&c.g, &k, &rows, &c.g.v.clone());
+            // One balance on fixed rows, the turns read through every link
+            // but those across the rim (one pass: the Newton steps alone).
+            let through: Vec<bool> = (0..m).map(|l| !c.across[l]).collect();
+            let mut c2 = small_cap(12, 7.0, weak);
+            c2.g.primal_dual = pd;
+            let spins = c2.g.spins(&through);
+            let rows2 = c2.g.rows(&spins, &vec![true; m]);
+            let mut log2 = Log::default();
+            c2.g.balance(&k, &rows2, &mut log2);
+            let (ins2, _) = c2.share();
+            println!(
+                "weak {weak} {}: evaluation newton {} (cut {}) cg {} converged {} {ms:.0} ms; inside {ins:.4} outside {outs:.4}; \
+                 {y} links yield, farthest {far:.1}; E {e:.6e} residual {r:.2} × tol | one balance: newton {} cut {} cg {} converged {} inside {ins2:.4}",
+                if pd { "primal-dual" } else { "2b" },
+                log.picard,
+                log.cut,
+                log.cg,
+                log.converged,
+                log2.picard,
+                log2.cut,
+                log2.cg,
+                log2.converged
+            );
+        }
     }
 }

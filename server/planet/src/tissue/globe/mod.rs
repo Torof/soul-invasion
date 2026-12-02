@@ -35,8 +35,8 @@ use std::collections::HashMap;
 
 use super::{
     CELL_KM, DAMAGE_FULL, DEFORMING_UM, Drive, FP, Laws, Ledger, Log, MOVING_UM, Memo, Mode,
-    NEWTON_MAX, SETTLED_UM, Setup, SlabRow, Strength, VS, WEAK, ZONE_KM, isqrt2, minmod, own_terms,
-    ratio_fp, respond, strength_of,
+    NEWTON_MAX, SETTLED_UM, Setup, SlabRow, Strength, VS, WEAK, ZONE_KM, dual_tangent, isqrt2,
+    minmod, own_terms, ratio_fp, respond, strength_of,
 };
 use crate::history::rigid_laws::{
     BEND_AT_UM, BEND_SHARE, CRUST_M, FLAT_MY, MANTLE_K, MECHANICAL_C, SLAB_DRAIN_UM, TOROIDAL_KM,
@@ -110,6 +110,10 @@ pub struct Globe {
     /// square's links, which see a turn as a slip, and plates that only
     /// translate; the port's check against the square).
     pub turns: bool,
+    /// The evaluation's balance by the stress–velocity (primal–dual)
+    /// Newton method (step 2d, [`dual_tangent`]); off, step 2b's Newton
+    /// with its blended tangent (kept for the comparison).
+    pub primal_dual: bool,
     /// Each cell's sheet area, m², ocean crust and continental crust, m³,
     /// age × area, thousands of years × m², damage × area.
     pub area: Vec<i64>,
@@ -218,6 +222,36 @@ pub(crate) struct Tangents {
     pub(crate) cell: Vec<[i64; 3]>,
     pub(crate) link: Vec<[i64; 3]>,
     pub(crate) holds: Vec<bool>,
+    /// The stress–velocity Newton method's ([`dual_tangent`]): its links'
+    /// forces carried as unknowns (`dual`, force × VS), set to the forces
+    /// at the current velocities first when `reset` (Newton's own tangent
+    /// then); and the links' forces at the current velocities (`force`).
+    /// Off (`pd` false): `picard` and `blend` rule.
+    pub(crate) pd: bool,
+    /// See [`Tangents::pd`].
+    pub(crate) reset: bool,
+    /// See [`Tangents::pd`].
+    pub(crate) dual: Vec<[i64; 2]>,
+    /// See [`Tangents::pd`].
+    pub(crate) force: Vec<[i64; 2]>,
+}
+
+impl Tangents {
+    /// Room for `n` cells and `m` links, Picard's (or, `pd`, the
+    /// stress–velocity Newton's with its forces at zero: Picard's too).
+    pub(crate) fn new(n: usize, m: usize, pd: bool) -> Self {
+        Self {
+            picard: true,
+            blend: PPM_64,
+            cell: vec![[0; 3]; n],
+            link: vec![[0; 3]; m],
+            holds: vec![false; m],
+            pd,
+            reset: false,
+            dual: if pd { vec![[0; 2]; m] } else { Vec::new() },
+            force: if pd { vec![[0; 2]; m] } else { Vec::new() },
+        }
+    }
 }
 
 /// The root of `x` in a union-find, its path halved.
@@ -297,6 +331,7 @@ impl Globe {
             setup,
             scene,
             turns: true,
+            primal_dual: true,
         };
         g.k = (i128::from(setup.stiff) * UM_YEAR_MS_E27 * i128::from(full)
             / (i128::from(whole) * G_M_KM)) as i64;
@@ -804,7 +839,13 @@ impl Globe {
             energy += r.energy;
             row.scatter(r.fo, r.fs, &mut g);
             if let Some(t) = tan.as_deref_mut() {
-                t.link[l] = if t.picard {
+                t.link[l] = if t.pd {
+                    if t.reset {
+                        t.dual[l] = [r.fo, r.fs];
+                    }
+                    t.force[l] = [r.fo, r.fs];
+                    dual_tangent(k.kl[l], &k.st[l], dn, ds, vref, t.dual[l]).unwrap_or(r.t)
+                } else if t.picard {
                     r.secant
                 } else if t.blend >= PPM_64 {
                     r.t
@@ -1588,24 +1629,142 @@ impl Globe {
     /// One stage of [`Globe::balance`]: Newton's method at `vref`, from
     /// the cells' velocities.
     fn newton(&mut self, k: &Coeffs, vref: i64, rows: &[Row], log: &mut Log) {
+        if self.primal_dual {
+            self.newton_pd(k, vref, rows, log);
+        } else {
+            self.newton_blend(k, vref, rows, log);
+        }
+    }
+
+    /// The tolerance of each cell (the drag of 0.2 mm a year), and what the
+    /// Newton decrement must fall under: every cell off by a quarter of
+    /// [`SETTLED_UM`] against its own drag (the root mean square error 5 µm
+    /// a year, the worst cell's then under the 20 µm a year the old test
+    /// on the step's size allowed).
+    fn tolerances(&self) -> Vec<i64> {
+        self.net
+            .area_m2
+            .iter()
+            .map(|&a| a / 1_000_000 * 200 * VS)
+            .collect()
+    }
+
+    /// [`Globe::newton`] by the stress–velocity Newton method (Rudi, Shih
+    /// and Stadler 2020, Algorithm 1; [`dual_tangent`]): each link's force
+    /// is an unknown beside the velocities, zero at first (the first step
+    /// is Picard's). Each step solves the velocities' system, whose links'
+    /// matrices carry those forces in place of the slip's direction; the
+    /// exact line search of the old method then gives its length `α`, and
+    /// each link's force moves by `α` toward its linearized value, its
+    /// force at the velocities plus its matrix times the whole step (their
+    /// eq. 19, "SU"). The energy, its gradient and the line search are the
+    /// law's own. Only Newton's own decrement says the balance is found:
+    /// when the step's decrement is small, the next step's forces are set
+    /// to those of the velocities (its matrix is then Newton's tangent),
+    /// and its decrement decides.
+    fn newton_pd(&mut self, k: &Coeffs, vref: i64, rows: &[Row], log: &mut Log) {
+        const ONE: i64 = 1 << 20;
+        let n = self.net.len();
+        let m = self.net.links.len();
+        let mut tan = Tangents::new(n, m, true);
+        tan.picard = false;
+        let mut v = self.v.clone();
+        let tol = self.tolerances();
+        let along = |g: &[[i64; 2]], d: &[[i64; 2]]| -> i128 {
+            (0..n)
+                .map(|i| {
+                    i128::from(g[i][0]) * i128::from(d[i][0])
+                        + i128::from(g[i][1]) * i128::from(d[i][1])
+                })
+                .fold(0_i128, i128::saturating_add)
+        };
+        let mut confirm = false;
+        log.converged = false;
+        for it in 0..NEWTON_MAX {
+            log.picard = it + 1;
+            tan.reset = confirm;
+            let (_, g) = self.eval(k, vref, rows, &v, Some(&mut tan));
+            let pre = Fine::new(self, &tan, rows);
+            let worst = (0..n)
+                .map(|i| {
+                    let e = i128::from(g[i][0].abs().max(g[i][1].abs()));
+                    e * 1000 / i128::from(tol[i]).max(1)
+                })
+                .max()
+                .unwrap_or(0);
+            log.residual = worst.min(i128::from(i64::MAX)) as i64;
+            if worst == 0 {
+                log.converged = true;
+                break;
+            }
+            let top = g
+                .iter()
+                .flatten()
+                .map(|x| x.unsigned_abs())
+                .max()
+                .unwrap_or(0);
+            let sh = 52_u32.saturating_sub(64 - top.leading_zeros()).min(24);
+            let r: Vec<[i64; 2]> = g.iter().map(|w| [-w[0] << sh, -w[1] << sh]).collect();
+            let (mut d, its) = Self::cg(&pre, &r, 50_000, super::CG_MAX);
+            log.cg += its;
+            if along(&g, &d) >= 0 {
+                d = pre.vcycle(&r);
+                if along(&g, &d) >= 0 {
+                    break;
+                }
+            }
+            let s0 = along(&g, &d) >> sh;
+            let enough = (0..n)
+                .map(|i| {
+                    let own = i128::from(tan.cell[i][0].max(tan.cell[i][1])).max(1);
+                    own * i128::from(SETTLED_UM * VS / 4).pow(2) / 2
+                })
+                .fold(0_i128, i128::saturating_add);
+            if -s0 <= 2 * enough {
+                if confirm {
+                    log.converged = true;
+                    break;
+                }
+                confirm = true;
+            } else {
+                confirm = false;
+            }
+            let (lo, tv) = self.search(k, vref, rows, &v, &d, sh, s0);
+            if lo == 0 {
+                break;
+            }
+            if lo < ONE / 2 {
+                log.cut += 1;
+            }
+            // The forces' update (SU): toward the force at `v` plus the
+            // link's matrix times the whole step, by the step's length.
+            for (l, row) in rows.iter().enumerate() {
+                let (pn, ps) = row.at(&d);
+                let [a, b, c] = tan.link[l].map(i128::from);
+                let (pn, ps) = (i128::from(pn), i128::from(ps));
+                let lin = [(a * pn + c * ps) >> sh, (c * pn + b * ps) >> sh];
+                for e in 0..2 {
+                    let target = i128::from(tan.force[l][e]) + lin[e];
+                    let now = i128::from(tan.dual[l][e]);
+                    let next = now + (((target - now) * i128::from(lo)) >> 20);
+                    tan.dual[l][e] = next.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+                }
+            }
+            v = tv;
+        }
+        self.v = v;
+    }
+
+    /// [`Globe::newton`] by step 2b's method: Picard's steps, then Newton's
+    /// with a tangent blended with the secant.
+    fn newton_blend(&mut self, k: &Coeffs, vref: i64, rows: &[Row], log: &mut Log) {
         /// The line search's unit step, in its fixed point.
         const ONE: i64 = 1 << 20;
         let n = self.net.len();
         let m = self.net.links.len();
-        let mut tan = Tangents {
-            picard: true,
-            blend: PPM_64,
-            cell: vec![[0; 3]; n],
-            link: vec![[0; 3]; m],
-            holds: vec![false; m],
-        };
+        let mut tan = Tangents::new(n, m, false);
         let mut v = self.v.clone();
-        let tol: Vec<i64> = self
-            .net
-            .area_m2
-            .iter()
-            .map(|&a| a / 1_000_000 * 200 * VS)
-            .collect();
+        let tol = self.tolerances();
         let along = |g: &[[i64; 2]], d: &[[i64; 2]]| -> i128 {
             (0..n)
                 .map(|i| {
@@ -1690,91 +1849,15 @@ impl Globe {
                 }
                 blend = PPM_64;
             }
-            let mut tv = v.clone();
-            let slope = |a: i64, tv: &mut Vec<[i64; 2]>| -> i128 {
-                for i in 0..n {
-                    for c in 0..2 {
-                        tv[i][c] =
-                            v[i][c] + ((i128::from(d[i][c]) * i128::from(a)) >> (20 + sh)) as i64;
-                    }
-                }
-                let (_, g1) = self.eval(k, vref, rows, tv, None);
-                along(&g1, &d) >> sh
-            };
-            // The slope is close enough to zero when under a tenth of the
-            // start's (a strong Wolfe condition, c₂ = 0.1; Nocedal and
-            // Wright 2006, § 3.1); a looser one (½) halves the error of a
-            // quadratic at each step.
-            let flat = |x: i128| x.abs() <= s0.abs() / 10;
-            // Bracket the minimum along d: φ'(lo) ≤ 0 < φ'(hi) (hi = 0:
-            // none found above lo); the convex φ' rises along the line.
-            let (mut lo, mut s_lo, mut hi, mut s_hi) = (0_i64, s0, 0_i64, 0_i128);
-            let s1 = slope(ONE, &mut tv);
-            if s1 <= 0 {
-                (lo, s_lo) = (ONE, s1);
-                let mut a = 2 * ONE;
-                while !flat(s_lo) && a <= 64 * ONE {
-                    let sa = slope(a, &mut tv);
-                    if sa <= 0 {
-                        (lo, s_lo) = (a, sa);
-                        a *= 2;
-                    } else {
-                        (hi, s_hi) = (a, sa);
-                        break;
-                    }
-                }
-            } else {
-                (hi, s_hi) = (ONE, s1);
-                let mut a = ONE / 2;
-                while a > 0 {
-                    let sa = slope(a, &mut tv);
-                    if sa <= 0 {
-                        (lo, s_lo) = (a, sa);
-                        break;
-                    }
-                    (hi, s_hi) = (a, sa);
-                    a /= 2;
-                }
-            }
-            // Then the root of φ' inside the bracket by regula falsi
-            // (Illinois: an end kept twice has its slope halved), each
-            // guess kept a sixteenth of the bracket from its ends.
-            let mut cuts = 0;
-            let mut kept = 0_i32;
-            while hi > 0 && !flat(s_lo) && cuts < 8 {
-                let w = hi - lo;
-                if w < 2 {
-                    break;
-                }
-                let guess = i128::from(lo) + i128::from(w) * (-s_lo) / (s_hi - s_lo).max(1);
-                let a = (guess as i64).clamp(lo + (w / 16).max(1), hi - (w / 16).max(1));
-                let sa = slope(a, &mut tv);
-                if sa <= 0 {
-                    (lo, s_lo) = (a, sa);
-                    kept = if kept > 0 { kept + 1 } else { 1 };
-                    if kept >= 2 {
-                        s_hi /= 2;
-                    }
-                } else {
-                    (hi, s_hi) = (a, sa);
-                    kept = if kept < 0 { kept - 1 } else { -1 };
-                    if kept <= -2 {
-                        s_lo /= 2;
-                    }
-                }
-                cuts += 1;
-            }
+            let (lo, tv) = self.search(k, vref, rows, &v, &d, sh, s0);
             if lo == 0 {
                 // The energy goes up at once: nothing left to gain.
                 break;
             }
-            for i in 0..n {
-                for c in 0..2 {
-                    tv[i][c] =
-                        v[i][c] + ((i128::from(d[i][c]) * i128::from(lo)) >> (20 + sh)) as i64;
-                }
-            }
             full = if lo >= ONE { full + 1 } else { 0 };
+            if !tan.picard && lo < ONE / 2 {
+                log.cut += 1;
+            }
             if !tan.picard && lo < ONE / 2 {
                 // A Newton step cut to less than half: the tangent's share
                 // a quarter (Picard's again under a 256th).
@@ -1789,6 +1872,114 @@ impl Globe {
             v = tv;
         }
         self.v = v;
+    }
+
+    /// The exact line search of [`Globe::newton`] along `d` (in 2^-`sh`
+    /// quanta) from `v`, whose slope at 0 is `s0`: the step's length
+    /// (`1 << 20` is the whole step; 0: the energy goes up at once) and
+    /// the velocities there.
+    #[allow(clippy::too_many_arguments, reason = "the step's inputs, one by one")]
+    fn search(
+        &self,
+        k: &Coeffs,
+        vref: i64,
+        rows: &[Row],
+        v: &[[i64; 2]],
+        d: &[[i64; 2]],
+        sh: u32,
+        s0: i128,
+    ) -> (i64, Vec<[i64; 2]>) {
+        /// The line search's unit step, in its fixed point.
+        const ONE: i64 = 1 << 20;
+        let n = v.len();
+        let along = |g: &[[i64; 2]], d: &[[i64; 2]]| -> i128 {
+            (0..n)
+                .map(|i| {
+                    i128::from(g[i][0]) * i128::from(d[i][0])
+                        + i128::from(g[i][1]) * i128::from(d[i][1])
+                })
+                .fold(0_i128, i128::saturating_add)
+        };
+        let mut tv = v.to_vec();
+        let slope = |a: i64, tv: &mut Vec<[i64; 2]>| -> i128 {
+            for i in 0..n {
+                for c in 0..2 {
+                    tv[i][c] =
+                        v[i][c] + ((i128::from(d[i][c]) * i128::from(a)) >> (20 + sh)) as i64;
+                }
+            }
+            let (_, g1) = self.eval(k, vref, rows, tv, None);
+            along(&g1, d) >> sh
+        };
+        // The slope is close enough to zero when under a tenth of the
+        // start's (a strong Wolfe condition, c₂ = 0.1; Nocedal and
+        // Wright 2006, § 3.1); a looser one (½) halves the error of a
+        // quadratic at each step.
+        let flat = |x: i128| x.abs() <= s0.abs() / 10;
+        // Bracket the minimum along d: φ'(lo) ≤ 0 < φ'(hi) (hi = 0:
+        // none found above lo); the convex φ' rises along the line.
+        let (mut lo, mut s_lo, mut hi, mut s_hi) = (0_i64, s0, 0_i64, 0_i128);
+        let s1 = slope(ONE, &mut tv);
+        if s1 <= 0 {
+            (lo, s_lo) = (ONE, s1);
+            let mut a = 2 * ONE;
+            while !flat(s_lo) && a <= 64 * ONE {
+                let sa = slope(a, &mut tv);
+                if sa <= 0 {
+                    (lo, s_lo) = (a, sa);
+                    a *= 2;
+                } else {
+                    (hi, s_hi) = (a, sa);
+                    break;
+                }
+            }
+        } else {
+            (hi, s_hi) = (ONE, s1);
+            let mut a = ONE / 2;
+            while a > 0 {
+                let sa = slope(a, &mut tv);
+                if sa <= 0 {
+                    (lo, s_lo) = (a, sa);
+                    break;
+                }
+                (hi, s_hi) = (a, sa);
+                a /= 2;
+            }
+        }
+        // Then the root of φ' inside the bracket by regula falsi
+        // (Illinois: an end kept twice has its slope halved), each
+        // guess kept a sixteenth of the bracket from its ends.
+        let mut cuts = 0;
+        let mut kept = 0_i32;
+        while hi > 0 && !flat(s_lo) && cuts < 8 {
+            let w = hi - lo;
+            if w < 2 {
+                break;
+            }
+            let guess = i128::from(lo) + i128::from(w) * (-s_lo) / (s_hi - s_lo).max(1);
+            let a = (guess as i64).clamp(lo + (w / 16).max(1), hi - (w / 16).max(1));
+            let sa = slope(a, &mut tv);
+            if sa <= 0 {
+                (lo, s_lo) = (a, sa);
+                kept = if kept > 0 { kept + 1 } else { 1 };
+                if kept >= 2 {
+                    s_hi /= 2;
+                }
+            } else {
+                (hi, s_hi) = (a, sa);
+                kept = if kept < 0 { kept - 1 } else { -1 };
+                if kept <= -2 {
+                    s_lo /= 2;
+                }
+            }
+            cuts += 1;
+        }
+        for i in 0..n {
+            for c in 0..2 {
+                tv[i][c] = v[i][c] + ((i128::from(d[i][c]) * i128::from(lo)) >> (20 + sh)) as i64;
+            }
+        }
+        (lo, tv)
     }
 
     /// An evaluation: the balance on every cell, the turns read through

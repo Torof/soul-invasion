@@ -37,6 +37,7 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use planet::tissue::globe::blocks::Hybrid;
@@ -54,6 +55,8 @@ mod tissue_draw;
 
 const RADIUS_KM: f64 = 6371.0;
 const FACE: usize = 100;
+/// Step 2b's solver instead of the stress–velocity Newton method (`--old-solver`).
+static OLD_SOLVER: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -65,6 +68,7 @@ fn main() {
     let out = PathBuf::from(arg("--out").unwrap_or_else(|| ".".into()));
     std::fs::create_dir_all(&out).expect("the out folder");
     let pictures = !args.iter().any(|a| a == "--no-png");
+    OLD_SOLVER.store(args.iter().any(|a| a == "--old-solver"), Ordering::Relaxed);
     let scenes = arg("--scene").unwrap_or_else(|| "imprint,rigid,cap,square,transport".into());
     let s = Settings::default();
     // The imprint's pull, of the intact cut's strength.
@@ -375,6 +379,7 @@ fn pull_apart(
     load: f64,
 ) -> (Band, String, Option<(usize, Vec<png::Rgb>)>) {
     let mut g = Globe::new(net.clone(), Setup::default(), Scene::default(), s);
+    g.primal_dual = !OLD_SOLVER.load(Ordering::Relaxed);
     let n = g.net.len();
     let c = x3(&g, centre);
     let km = RADIUS_KM / CELL_KM as f64;
@@ -682,6 +687,7 @@ fn corner_cells(net: &Net) -> Vec<bool> {
 fn rigid(s: &Settings, planet: Net) -> String {
     let mut rep = String::new();
     let mut g = Globe::new(planet, Setup::default(), Scene::default(), s);
+    g.primal_dual = !OLD_SOLVER.load(Ordering::Relaxed);
     let pole = unit([3.0, -5.0, 7.0]);
     let um = 50_000.0;
     let omega = scale(pole, um);
@@ -751,6 +757,7 @@ enum Rim {
 fn cap(out: &Path, s: &Settings, planet: Net, pictures: bool, ring: Rim) -> String {
     let mut rep = String::new();
     let mut g = Globe::new(planet, Setup::default(), Scene::default(), s);
+    g.primal_dual = !OLD_SOLVER.load(Ordering::Relaxed);
     let n = g.net.len();
     let centre = unit([2.0, 1.0, 3.0]);
     let rim = 30.0_f64.to_radians();
@@ -825,8 +832,9 @@ fn cap(out: &Path, s: &Settings, planet: Net, pictures: bool, ring: Rim) -> Stri
         let clock = Instant::now();
         let st = h.step(s, calm(), 500);
         println!(
-            "# cap step: {} newton, {} cg, converged {}, {} yielding, {:.1} s",
+            "# cap step: {} newton ({} cut under half), {} cg, converged {}, {} yielding, {:.1} s",
             st.log.picard,
+            st.log.cut,
             st.log.cg,
             st.log.converged,
             st.log.yielding,
@@ -996,6 +1004,7 @@ fn square_scene(
         push: false,
     };
     let mut g = Globe::new(net, setup, scene, s);
+    g.primal_dual = !OLD_SOLVER.load(Ordering::Relaxed);
     g.turns = turns;
     let [c0, c1, r0, r1] = setup.continent;
     for i in 0..n {
@@ -1278,6 +1287,7 @@ fn square(out: &Path, s: &Settings, planet: &Net, pictures: bool, side: usize) -
 fn transport(out: &Path, s: &Settings, planet: Net, pictures: bool) -> String {
     let mut rep = String::new();
     let mut g = Globe::new(planet, Setup::default(), Scene::default(), s);
+    g.primal_dual = !OLD_SOLVER.load(Ordering::Relaxed);
     let n = g.net.len();
     // The rotation's pole and a frame on its equator.
     let pole = unit([1.0, 2.0, 6.0]);

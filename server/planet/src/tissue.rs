@@ -182,6 +182,9 @@ pub struct Log {
     pub dt_kyr: i64,
     /// Rounds of the links' state, and conjugate-gradient steps in all.
     pub picard: usize,
+    /// Newton steps (the evaluation's) whose line search cut them to
+    /// less than half.
+    pub cut: usize,
     /// See [`Log::picard`].
     pub cg: usize,
     /// Links that yield.
@@ -441,6 +444,85 @@ fn hypot(a: i128, b: i128) -> i128 {
     let sh = (128 - m.leading_zeros()).saturating_sub(62);
     let (a, b) = (a >> sh, b >> sh);
     (a * a + b * b).cast_unsigned().isqrt().cast_signed() << sh
+}
+
+/// A yielding link's tangent in the stress–velocity Newton method (Rudi,
+/// Shih and Stadler 2020, G³ 21 e2020GC009059, § 4.2–4.3, eqs. 19–22 and
+/// Algorithm 1; a primal–dual Newton after Chan, Golub and Mulet 1999,
+/// and Hintermüller and Stadler 2006): `None` while the link holds (its
+/// tangent is then exact and linear).
+///
+/// A yielding link's energy is `H(N)`, `N = |A Δv|`, `A = diag(S_o, S_s)`;
+/// its force `A H'(N) q`, `q = A Δv / N`. Newton's tangent is
+/// `A (H'/N) (I − ψ q qᵀ) A`, `ψ = 1 − N H''/H'`: across the slip, the
+/// curvature `H'/N` holds only while the slip keeps its direction, and
+/// Newton's model is cut short wherever the direction turns. The method
+/// carries the link's force as its own unknown `dual` (force × VS,
+/// opening and sliding, as [`Response::fo`]) and puts it in one factor of
+/// the term in place of the velocity's direction: `ψ q qᵀ` becomes
+/// `sym(q aᵀ)`, `a = ψ A⁻¹ dual / H'`, scaled back to `|a| ≤ 1` (their
+/// eqs. 21–22, `τ / max(1, τ_II / τ_y)`; here the bound that keeps the
+/// tangent positive whatever the viscous part). At `dual = 0` it is
+/// Picard's secant; at the force of the current velocities, Newton's
+/// own tangent. The law is unchanged: only the step's matrix is.
+pub(crate) fn dual_tangent(
+    k: i64,
+    st: &Strength,
+    dn: i64,
+    ds: i64,
+    vref: i64,
+    dual: [i64; 2],
+) -> Option<[i64; 3]> {
+    const PPM: i128 = 1_000_000;
+    let so = if dn > 0 { st.open } else { st.close };
+    if so <= 0 || st.slide <= 0 {
+        return None;
+    }
+    let (so, ss) = (i128::from(so), i128::from(st.slide));
+    let (an, at) = (so * so, ss * ss);
+    let (n, s, kk, vs) = (
+        i128::from(dn),
+        i128::from(ds),
+        i128::from(k),
+        i128::from(VS),
+    );
+    let norm = hypot(so * n, ss * s);
+    if kk * norm <= at * vs {
+        return None;
+    }
+    let n0 = at * vs / kk;
+    let excess = norm - n0;
+    let (un, us) = (an * n / norm, at * s / norm);
+    // H'(N) over VS, ppm, and ψ, ppm (the law's own, as in `respond`).
+    let (hp, psi) = if vref > 0 {
+        let c = so * i128::from(vref) * vs;
+        (
+            PPM + excess * PPM / c,
+            ((c - n0) * PPM / (c + excess)).clamp(0, PPM),
+        )
+    } else {
+        let hp = PPM + FLOW * excess / n0.max(1);
+        (
+            hp,
+            (PPM - norm * FLOW * PPM / (n0.max(1) * hp)).clamp(0, PPM),
+        )
+    };
+    // a, carried as A a (the units of `un` and `us`).
+    let h = vs * hp;
+    let mut r = [psi * i128::from(dual[0]) / h, psi * i128::from(dual[1]) / h];
+    // |a| ≤ 1: |A⁻¹ r| ≤ 1, i.e. hypot(r_o S_s, r_s S_o) ≤ S_o S_s.
+    let m = hypot(r[0] * ss, r[1] * so);
+    let lim = so * ss;
+    if m > lim {
+        let f = ratio_fp(lim, m);
+        r = r.map(|x| (x * f) >> FP);
+    }
+    let soft = |x: i128| x * hp / PPM;
+    Some([
+        soft(vs * (an - r[0] * un) / norm) as i64,
+        soft(vs * (at - r[1] * us) / norm) as i64,
+        (-soft(vs * (r[0] * us + r[1] * un) / (2 * norm))) as i64,
+    ])
 }
 
 /// A yielding link carries its strength and, beyond, a viscous part:
