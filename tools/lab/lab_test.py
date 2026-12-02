@@ -1411,8 +1411,10 @@ class PlainPages(unittest.TestCase):
         self.assertIn("<li><b>12</b> : la nuit a surpris l’un loin de chez lui</li>", couples)
         self.assertNotIn("but lointain</li>", couples)              # a cause never met is not listed
         moves = plain.moves_html(d)
-        self.assertIn("<b>2</b> changements de foyer, en <b>1</b> départ ; 0 seul, 2 avec d’autres.", moves)
-        self.assertIn("partent à 30 m vers l’est", moves)
+        self.assertIn("<b>2</b> adultes ont changé de foyer, en <b>1</b> départ : <b>1</b> en groupe, <b>0</b> seul", moves)
+        self.assertIn("restés jusqu’à la fin", moves)  # the end of the stay
+        self.assertIn("data-mvdata", moves)
+        self.assertIn("30 m vers l’est", moves)
         self.assertIn("Personne n’a changé de foyer.", plain.moves_html(dict(d, home_changes=[])))
         frise = plain.frise(d)
         self.assertEqual(frise.count(f'fill="{reading.BIRTH_COLOR}"'), 1)
