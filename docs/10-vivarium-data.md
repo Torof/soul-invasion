@@ -133,8 +133,7 @@ clock, the only field no seed decides.
 | `years[].ways.home_grade_permille.min` | How the tribe's living grade their own home by their notebook at the year's end (D53, amended 24 November 2026), the lowest; the whole object `null` when none slept at home | per mille of a day of need |
 | `years[].ways.home_grade_permille.median` | Its median | per mille of a day of need |
 | `years[].ways.home_grade_permille.max` | Its highest | per mille of a day of need |
-| `years[].ways.sleep_out` | How many of them sleep out | count |
-| `years[].ways.median_worth_minutes` | The median of the walk that halves a plant's worth (`median_worth_tiles`, in tiles, until 26 November 2026: the brain in walking time) | game minutes |
+| `years[].ways.sleep_out` | How many of them sleep out (`median_worth_minutes`, the median walk that halved a plant's worth, written until 2 December 2026: the way gone, D53, a trip weighed by its net rate) | count |
 | `years[].ways.median_stock_kj` | The median of what they store before resting | kJ |
 | `years[].ways.stock_kj.q1` | The first quartile of what they store before resting (D55: the lead's metric) | kJ |
 | `years[].ways.stock_kj.median` | Its median, the same as `median_stock_kj` | kJ |
@@ -221,7 +220,7 @@ clock, the only field no seed decides.
 | `years[].decisions.distance_noon_tiles.others` | The same for the other adults | tiles |
 | `years[].decisions.distance_noon_tiles.other_noons` | The noons measured | count |
 | `found[].tribe` | The tribe | `"A"` or `"B"` |
-| `found[].tried.*` | Trials started over the run, by the kind of the step: `wider`, `narrower`, `sleep_out`, `sleep_home`, `store_more`, `store_less`, `home_moved` | count |
+| `found[].tried.*` | Trials started over the run, by the kind of the step: `sleep_out`, `sleep_home`, `store_more`, `store_less`, `home_moved` (`wider` and `narrower` until 2 December 2026, the way `worth_half_minutes` gone) | count |
 | `found[].kept.*` | Trials judged and kept, by kind | count |
 | `found[].copied.*` | Ways copied from camp-mates, by kind | count |
 | `found[].heard.trials` | Trials whose step was a kept way heard at the fire (D55) | count |
@@ -263,8 +262,7 @@ clock, the only field no seed decides.
 | `people[].believes[].seen` | Whether it saw it itself (false: heard) | boolean |
 | `people[].believes[].by` | Who it has it from: itself, or the teller | integer |
 | `people[].believes[].day` | The day it got it | day |
-| `people[].ways.worth_half_minutes` | Its ways at the end, or at its death (D50); the whole object is `null` for a mind never read. The walk that halves a plant's worth, in game minutes (`worth_half_tiles`, in tiles, until 26 November 2026) | game minutes |
-| `people[].ways.sleep_out` | Whether it sleeps out | boolean |
+| `people[].ways.sleep_out` | Its ways at the end, or at its death (D50); the whole object is `null` for a mind never read (`worth_half_minutes`, the walk that halved a plant's worth, written until 2 December 2026: the way gone, D53, a trip weighed by its net rate). Whether it sleeps out | boolean |
 | `people[].ways.stock_kj` | What it stores before resting | kJ |
 | `people[].ways.home` | Its home | `[x, y]` |
 | `people[].trials[].day` | A trial's first day | day |
@@ -304,8 +302,8 @@ clock, the only field no seed decides.
 | `records[].refs` | Accesses and nights holding it | count |
 | `records[].place` | A place record: the place's key; `null` for another kind, as every key of one kind is | `[x, y]` |
 | `records[].states` | Its states, each a kind of food and the bucket of plants bearing it (`place_buckets`) | `[[kind, bucket], …]` |
-| `records[].way` | A trial record: the way, `worth_half_minutes` (`worth_half_tiles` until 26 November 2026), `sleep_out`, `stock_kj` or `home` | string |
-| `records[].up` | Whether the step went up (wider, out, more; a home moved is up) | boolean |
+| `records[].way` | A trial record: the way, `sleep_out`, `stock_kj`, `home` or `hands` (`worth_half_minutes` until 2 December 2026, `worth_half_tiles` until 26 November 2026) | string |
+| `records[].up` | Whether the step went up (out, more; a home moved is up) | boolean |
 | `records[].kept` | Whether the trial was kept | boolean |
 | `records[].will` | The body's will when it was judged | 0 to 100 |
 | `records[].present` | A night record: how many lay down | count |
@@ -947,8 +945,7 @@ clock, the only field no seed decides.
 | `fatigue.periods[].from_day` | Its first journée | day |
 | `fatigue.periods[].grown_days` | The grown bodies' days in it | body-days |
 | `fatigue.periods[].looked` | The grown bodies whose ways were read at the period's first noon | bodies |
-| `fatigue.periods[].worth_half_minutes.*` | Of them, how many hold each value of the way `worth_half_minutes` (D50), by value | bodies |
-| `fatigue.periods[].sleep_out` | Of them, those holding the sleep-out way | bodies |
+| `fatigue.periods[].sleep_out` | Of them, those holding the sleep-out way (`worth_half_minutes.*`, how many held each value of that way, written until 2 December 2026: the way gone, D53) | bodies |
 | `fatigue.periods[].gathers` | Gatherings begun by grown bodies in the period | count |
 | `fatigue.periods[].gather_tiles_mean` | Their mean distance from the gatherer's home (the larger of the two axes) | tiles, or null |
 | `fatigue.periods[].nearest_tiles_mean` | Each gatherer's nearest gathering to its home in the period, averaged over the gatherers | tiles, or null |
