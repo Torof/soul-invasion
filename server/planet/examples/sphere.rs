@@ -77,6 +77,19 @@ fn main() {
     let diag = args.iter().any(|a| a == "--diag");
     // The square's side, cells (its scene scaled to it).
     let side: usize = arg("--side").map_or(50, |v| v.parse().expect("a number"));
+    // The imprint's disc radius, cells, and its pulls' angles, degrees.
+    let radius: usize = arg("--radius").map_or(28, |v| v.parse().expect("a number"));
+    let angles: Vec<(i32, String)> = arg("--angles")
+        .unwrap_or_else(|| "0,22.5,45".into())
+        .split(',')
+        .map(|a| {
+            (
+                (a.parse::<f64>().expect("a number") * 10.0).round() as i32,
+                a.to_string(),
+            )
+        })
+        .collect();
+    let angles: Vec<(i32, &str)> = angles.iter().map(|(t, a)| (*t, a.as_str())).collect();
     let tag = if diag { "-8liens" } else { "" };
     let mut whole: Option<Net> = None;
     let mut planet = || -> Net {
@@ -97,7 +110,7 @@ fn main() {
     for scene in scenes.split(',') {
         let clock = Instant::now();
         let report = match scene {
-            "imprint" => imprint(&out, &s, &planet(), pictures, load, diag),
+            "imprint" => imprint(&out, &s, &planet(), pictures, load, diag, radius, &angles),
             "rigid" => rigid(&s, planet()),
             "cap" => cap(&out, &s, planet(), pictures, Rim::Hot),
             "cap-damaged" => cap(&out, &s, planet(), pictures, Rim::Damaged),
@@ -135,6 +148,9 @@ fn main() {
         let file = if scene == "imprint" {
             if load > 0.0 {
                 format!("bilan-imprint-{load}.txt")
+            } else if radius != 28 || angles.len() != 3 {
+                let a: Vec<&str> = angles.iter().map(|a| a.1).collect();
+                format!("bilan-imprint-r{radius}-{}.txt", a.join("-"))
             } else {
                 "bilan-imprint.txt".into()
             }
@@ -145,6 +161,20 @@ fn main() {
         };
         std::fs::write(out.join(file), report).expect("a report");
     }
+}
+
+/// The process's processor time so far, user and system, s (Linux:
+/// `/proc/self/stat`, in clock ticks of 10 ms); 0 elsewhere.
+fn cpu_s() -> f64 {
+    std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|t| {
+            let rest = t.rsplit_once(')')?.1;
+            let f: Vec<&str> = rest.split_whitespace().collect();
+            let ticks = f.get(11)?.parse::<f64>().ok()? + f.get(12)?.parse::<f64>().ok()?;
+            Some(ticks / 100.0)
+        })
+        .unwrap_or(0.0)
 }
 
 // --- Small vector arithmetic in floats (the probe's readings only).
@@ -297,6 +327,8 @@ struct Band {
     width: f64,
     length: f64,
     stray: usize,
+    /// The links farther than 3 cells from its line, by index in `pts`.
+    strays: Vec<usize>,
 }
 
 /// The band of the links `l` at `pts` (cells, in the plane of `along`
@@ -312,6 +344,7 @@ fn band(pts: &[[f64; 2]], cells: &[[f64; 2]]) -> Band {
             width: f64::NAN,
             length: 0.0,
             stray: 0,
+            strays: Vec::new(),
         };
     }
     let m = pts
@@ -362,6 +395,7 @@ fn band(pts: &[[f64; 2]], cells: &[[f64; 2]]) -> Band {
         width: cells.len() as f64 / length,
         length,
         stray: off.iter().filter(|o| o.abs() > 3.0).count(),
+        strays: (0..off.len()).filter(|&k| off[k].abs() > 3.0).collect(),
     }
 }
 
@@ -377,6 +411,7 @@ fn pull_apart(
     title: &str,
     pictures: bool,
     load: f64,
+    radius: f64,
 ) -> (Band, String, Option<(usize, Vec<png::Rgb>)>) {
     let mut g = Globe::new(net.clone(), Setup::default(), Scene::default(), s);
     g.primal_dual = !OLD_SOLVER.load(Ordering::Relaxed);
@@ -535,11 +570,68 @@ fn pull_apart(
         .map(|i| place(x3(g, i)))
         .collect();
     let b = band(&pts, &cells);
+    // The middle only, away from the disc's free edge: the links and cells
+    // within half the radius of the centre along the cut.
+    let half_r = radius / 2.0;
+    let mid_pts: Vec<[f64; 2]> = pts
+        .iter()
+        .copied()
+        .filter(|p| p[0].abs() <= half_r)
+        .collect();
+    let mid_cells: Vec<[f64; 2]> = cells
+        .iter()
+        .copied()
+        .filter(|p| p[0].abs() <= half_r)
+        .collect();
+    let bm = band(&mid_pts, &mid_cells);
+    let stray_u: Vec<f64> = b.strays.iter().map(|&k| pts[k][0].abs()).collect();
+    let stray_mid = stray_u.iter().filter(|&&u| u <= half_r).count();
+    let nearest = stray_u.iter().copied().fold(f64::MAX, f64::min);
+    // A cube corner inside the disc, where it lies (along the cut, along
+    // the pull), cells.
+    let corners: Vec<String> = if sphere {
+        let mut v = Vec::new();
+        for a in [-1.0, 1.0] {
+            for b2 in [-1.0, 1.0] {
+                for c2 in [-1.0, 1.0] {
+                    let k = unit([a, b2, c2]);
+                    if dot(k, c) > (radius * CELL_KM as f64 / RADIUS_KM).cos() {
+                        let p = place(k);
+                        v.push(format!("({:+.1}, {:+.1})", p[0], p[1]));
+                    }
+                }
+            }
+        }
+        v
+    } else {
+        Vec::new()
+    };
+    let middle = format!(
+        "; the middle (along the cut within {half_r:.0} cells of the centre, the disc's edge at {radius:.0}): {} links, band at {:+.1}°, \
+         {:.2} cells thick ({:.1} at most), {} links farther than 3 cells from the whole band's line; \
+         the other {} such links nearer the edge{}{}",
+        bm.links,
+        bm.angle,
+        bm.thick,
+        bm.thick_max,
+        stray_mid,
+        b.stray - stray_mid,
+        if b.stray > 0 {
+            format!(", the nearest to the centre at {nearest:.1} cells along the cut")
+        } else {
+            String::new()
+        },
+        if corners.is_empty() {
+            String::new()
+        } else {
+            format!("; a cube corner in the disc at {}", corners.join(", "))
+        }
+    );
     let line = format!(
         "{title}: {n} cells, pull {per:.3e} a cell ({load:.2} of the cut's strength{}; alone it drifts at ~{drift:.0} mm a year); \
          at {} My: {} links yield ({} open, {} slide, {} close), band at {:+.1}° from perpendicular to the pull, \
          {:.2} cells thick ({:.1} at most; {:.2} cells touched a cell of length), length {:.1} cells, {} links farther than 3 cells; \
-         balance found in {found} evaluations of {evals}; {}",
+         balance found in {found} evaluations of {evals}{middle}; {}",
         broke.map_or_else(String::new, |(t, _)| format!(
             ", the band across at {:.2} My",
             t as f64 / 1000.0
@@ -570,15 +662,23 @@ fn pull_apart(
             // Back from (along the cut, along the pull) to (e1, e2).
             let e1 = -u * sa + v * ca;
             let e2 = u * ca + v * sa;
-            let col = (e1 + 31.0).round();
-            let row = (31.0 - e2).round();
+            let col = (e1 + radius + 3.0).round();
+            let row = (radius + 3.0 - e2).round();
             if col < 0.0 || row < 0.0 {
                 (usize::MAX, usize::MAX)
             } else {
                 (col as usize, row as usize)
             }
         };
-        globe_draw::sheet_frame(g, &pos, 62, 62, 6, title)
+        let size = (2.0 * radius) as usize + 6;
+        globe_draw::sheet_frame(
+            g,
+            &pos,
+            size,
+            size,
+            if radius > 40.0 { 3 } else { 6 },
+            title,
+        )
     });
     (b, line, pic)
 }
@@ -590,15 +690,19 @@ fn imprint(
     pictures: bool,
     load: f64,
     diag: bool,
+    radius: usize,
+    angles: &[(i32, &str)],
 ) -> String {
     let mut rep = String::new();
     let mut frames = Vec::new();
     let mut pass = true;
-    // The flat sheet: a disc of radius 28 cells in a sheet of 60 × 60.
+    // The flat sheet: a disc of radius 28 cells in a sheet of 60 × 60
+    // (any radius: the sheet 4 cells wider than the disc).
+    let side = 2 * radius + 4;
     let sheet = if diag {
-        Net::plane(60, 60, false).with_diagonals()
+        Net::plane(side, side, false).with_diagonals()
     } else {
-        Net::plane(60, 60, false)
+        Net::plane(side, side, false)
     };
     let with = if diag {
         planet.clone().with_diagonals()
@@ -607,10 +711,12 @@ fn imprint(
     };
     let planet = &with;
     let tag = if diag { "-8liens" } else { "" };
-    let disc: Vec<usize> = (0..3600)
+    let mid = side as f64 / 2.0 - 0.5;
+    let rf = radius as f64;
+    let disc: Vec<usize> = (0..side * side)
         .filter(|&i| {
-            let (c, r) = ((i % 60) as f64 - 29.5, (i / 60) as f64 - 29.5);
-            c * c + r * r < 28.0 * 28.0
+            let (c, r) = ((i % side) as f64 - mid, (i / side) as f64 - mid);
+            c * c + r * r < rf * rf
         })
         .collect();
     let flat = sheet.piece(&disc, |_, _| Outer::Wall);
@@ -624,13 +730,14 @@ fn imprint(
             .unwrap()
     };
     let step = CELL_KM as f64 / RADIUS_KM;
-    let flat_centre = near(&flat, [29.0 * step, -29.0 * step, 0.0]);
+    let corner = (side / 2 - 1) as f64;
+    let flat_centre = near(&flat, [corner * step, -corner * step, 0.0]);
     // The planet: a disc of the same radius about a point of the cube
     // edge between two faces.
     let edge = unit([1.0, 1.0, 0.15]);
     let pc = near(planet, edge);
     let c = f3(planet.x[pc]);
-    let rad = 28.0 * step;
+    let rad = rf * step;
     let cells: Vec<usize> = (0..planet.len())
         .filter(|&i| dot(f3(planet.x[i]), c) > rad.cos())
         .collect();
@@ -645,13 +752,13 @@ fn imprint(
             "planet, across a cube edge",
         ),
     ] {
-        for (tenths, label) in [(0, "0"), (225, "22.5"), (450, "45")] {
+        for &(tenths, label) in angles {
             let a = f64::from(tenths) / 10.0_f64;
             let a = a.to_radians();
             let [e1, e2] = net.e[centre].map(f3);
             let d = unit(add(scale(e1, a.cos()), scale(e2, a.sin())));
             let title = format!("{name}, pull at {label} deg");
-            let (b, line, pic) = pull_apart(s, net, centre, d, sphere, &title, pictures, load);
+            let (b, line, pic) = pull_apart(s, net, centre, d, sphere, &title, pictures, load, rf);
             let ok = b.links > 0 && b.angle.abs() <= 10.0 && b.thick <= 2.0 && b.stray == 0;
             pass &= ok;
             let _ = writeln!(rep, "{line}  -> {}", if ok { "pass" } else { "FAIL" });
@@ -669,6 +776,8 @@ fn imprint(
         save(
             &out.join(if load > 0.0 {
                 format!("empreinte-{load}{tag}.png")
+            } else if radius != 28 {
+                format!("empreinte-r{radius}{tag}.png")
             } else {
                 format!("empreinte{tag}.png")
             }),
@@ -801,8 +910,8 @@ fn cap(out: &Path, s: &Settings, planet: Net, pictures: bool, ring: Rim) -> Stri
     // The torques about the axis: what the cap's forces give, and the
     // most the links across the rim can hold (sliding at their strength
     // at no slip, each at its lever).
-    {
-        let lever = |x: F3| cross(axis, x);
+    let lever = |x: F3| cross(axis, x);
+    let drive = {
         let mut drive = 0.0;
         for i in 0..n {
             if inside[i] {
@@ -828,7 +937,8 @@ fn cap(out: &Path, s: &Settings, planet: Net, pictures: bool, ring: Rim) -> Stri
             rep,
             "torques about the axis (forces' units × radius): the cap's forces {drive:.3e}; the links across the rim can hold {hold:.3e} (across a circle one cell inside, intact: {hold_mid:.3e})"
         );
-    }
+        drive
+    };
     let mut h = Hybrid::new(g, 0);
     let mut cost = Cost::default();
     let mut frames = Vec::new();
@@ -910,6 +1020,11 @@ fn cap(out: &Path, s: &Settings, planet: Net, pictures: bool, ring: Rim) -> Stri
     for r in &readings {
         let _ = writeln!(rep, "{r}");
     }
+    let _ = writeln!(
+        rep,
+        "{}",
+        hold_at_slip(&h.globe, s, &inside, axis, rim, drive)
+    );
     let _ = writeln!(rep, "{}", cost.line());
     if pictures {
         save(
@@ -921,6 +1036,103 @@ fn cap(out: &Path, s: &Settings, planet: Net, pictures: bool, ring: Rim) -> Stri
                 "calotte-intacte.png"
             }),
             &frames,
+        );
+    }
+    rep
+}
+
+/// What the rim holds at the slip it reached (step 2d's second reading):
+/// about the cap's axis, the cap's forces, its own drag at its velocity,
+/// and across circles at whole cells from the rim, what the links crossing
+/// each hold at no slip, at the slip they reach, and carry.
+fn hold_at_slip(
+    g: &Globe,
+    s: &Settings,
+    inside: &[bool],
+    axis: F3,
+    rim: f64,
+    drive: f64,
+) -> String {
+    let mut rep = String::new();
+    let n = g.net.len();
+    let lever = |x: F3| cross(axis, x);
+    let torque = |i: usize, f: [i64; 2]| -> f64 {
+        let f3d = f3(g.net.lift(i, f)).map(|v| v * GS as f64);
+        dot(f3d, lever(x3(g, i)))
+    };
+    // The drag on the cap's cells at their velocities (against the motion).
+    let mut drag = 0.0;
+    for i in 0..n {
+        if inside[i] {
+            drag -= torque(i, g.drag_force(s, i, g.velocity(i)));
+        }
+    }
+    let angle = |x: F3| dot(x, unit([2.0, 1.0, 3.0])).clamp(-1.0, 1.0).acos();
+    let cell = CELL_KM as f64 / RADIUS_KM;
+    let forces = g.link_forces(s, calm());
+    let _ = writeln!(
+        rep,
+        "the rim at the slip it reached, torques about the axis: the cap's forces {drive:.3e}; the cap's drag at its velocity {drag:+.3e}"
+    );
+    for k in -3..=3 {
+        let r = rim + f64::from(k) * cell;
+        let (mut at0, mut at_slip, mut carried, mut slip, mut count) = (0.0, 0.0, 0.0, 0.0, 0);
+        let (mut duct0, mut duct) = (0.0, 0.0);
+        // Split: the yielding links by what they do; the torque carried
+        // across the link (its normal part) and along it; and what the
+        // links' yield ellipse holds along each one's own deformation.
+        let mut kinds = [0_usize; 3];
+        let (mut by_n, mut by_s, mut ellipse) = (0.0, 0.0, 0.0);
+        for (l, lk) in g.net.links.iter().enumerate() {
+            let (a, b) = (angle(x3(g, lk.i as usize)), angle(x3(g, lk.j as usize)));
+            if (a < r) == (b < r) {
+                continue;
+            }
+            let mid = unit(add(x3(g, lk.i as usize), x3(g, lk.j as usize)));
+            let arm = norm(lever(mid));
+            let v = g.link_slip(l);
+            let (s0, sv) = (g.link_strength(l), g.link_strength_at(l, v));
+            at0 += s0.slide as f64 * arm;
+            at_slip += sv.slide as f64 * arm;
+            duct0 += s0.slide as f64;
+            duct += sv.slide as f64;
+            // The force on the cap's side: along n and s, from i to j.
+            let f = add(
+                scale(f3(lk.n), forces[l][0] as f64),
+                scale(f3(lk.s), forces[l][1] as f64),
+            );
+            let sign = if a < r { 1.0 } else { -1.0 };
+            carried += sign * dot(f, lever(mid));
+            by_n += sign * forces[l][0] as f64 * dot(f3(lk.n), lever(mid));
+            by_s += sign * forces[l][1] as f64 * dot(f3(lk.s), lever(mid));
+            match g.mode[l] {
+                Mode::Opens => kinds[0] += 1,
+                Mode::Slides => kinds[1] += 1,
+                Mode::Closes => kinds[2] += 1,
+                Mode::Holds => {}
+            }
+            let [dn, ds] = g.jump[l].map(|x| x as f64);
+            let so = if dn > 0.0 { sv.open } else { sv.close } as f64;
+            let ss = sv.slide as f64;
+            let h = (so * dn).hypot(ss * ds);
+            if h > 0.0 {
+                let fy = add(
+                    scale(f3(lk.n), so * so * dn / h),
+                    scale(f3(lk.s), ss * ss * ds / h),
+                );
+                ellipse += sign * dot(fy, lever(mid));
+            }
+            slip += v as f64;
+            count += 1;
+        }
+        let _ = writeln!(
+            rep,
+            "  circle {k:+} cells from the rim: {count} links, mean slip {:.1} mm a year; hold at no slip {at0:.3e}, at the slip reached {at_slip:.3e} (× {:.3}); they carry {carried:+.3e} ({by_n:+.3e} across the links, {by_s:+.3e} along them); {} open, {} slide, {} close; their strength along their own deformation holds {ellipse:+.3e}",
+            slip / f64::from(count.max(1)) / 1000.0,
+            duct / duct0.max(1.0),
+            kinds[0],
+            kinds[1],
+            kinds[2],
         );
     }
     rep
@@ -1345,8 +1557,27 @@ fn transport(out: &Path, s: &Settings, planet: Net, pictures: bool) -> String {
     let mut lines = Vec::new();
     while h.t_kyr() < 200_000 {
         let clock = Instant::now();
+        let cpu0 = cpu_s();
         let st = h.step(s, calm(), 1000);
         cost.add(st.evaluated, clock.elapsed().as_secs_f64() * 1000.0);
+        if st.evaluated {
+            // Each evaluation's work (why its cost rises over the run).
+            println!(
+                "# eval {} My: {} newton ({} cut), {} cg, converged {}, start {}‰ of tolerance, {} yielding, {} plates, {} clusters, vmax {} um/yr, {:.0} ms, cpu {:.1} s",
+                h.t_kyr() / 1000,
+                st.log.picard,
+                st.log.cut,
+                st.log.cg,
+                st.log.converged,
+                st.log.residual0,
+                st.log.yielding,
+                st.log.plates,
+                st.log.clusters,
+                st.log.vmax,
+                clock.elapsed().as_secs_f64() * 1000.0,
+                cpu_s() - cpu0
+            );
+        }
         worst_err = worst_err
             .max(st.log.area_err.abs())
             .max(st.log.ocean_err.abs())

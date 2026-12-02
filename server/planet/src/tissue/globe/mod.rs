@@ -376,6 +376,43 @@ impl Globe {
         self.strength(l, 0, None)
     }
 
+    /// A link's slip as the next step weighs its strength: the length of
+    /// its cells' velocity difference, µm a year.
+    #[must_use]
+    pub fn link_slip(&self, l: usize) -> i64 {
+        let k = &self.net.links[l];
+        wnorm(net::wsub(
+            self.velocity3(k.j as usize),
+            self.velocity3(k.i as usize),
+        ))
+    }
+
+    /// A link's strength at a slip of `slip_um` µm a year (its ductile
+    /// layer at that rate).
+    #[must_use]
+    pub fn link_strength_at(&self, l: usize, slip_um: i64) -> Strength {
+        self.strength(l, slip_um, None)
+    }
+
+    /// Each link's force at the cells' velocities, forces' units: across
+    /// it (along its `n`, positive opens) and along it (its `s`), with
+    /// the strengths the next step would give it.
+    #[must_use]
+    pub fn link_forces(&self, s: &Settings, drive: Drive) -> Vec<[i64; 2]> {
+        let m = self.net.links.len();
+        let k = self.coeffs(s, drive);
+        let through: Vec<bool> = (0..m).map(|l| self.joined(l)).collect();
+        let spins = self.spins(&through);
+        let rows = self.rows(&spins, &vec![true; m]);
+        (0..m)
+            .map(|l| {
+                let (dn, ds) = rows[l].at(&self.v);
+                let r = respond(k.kl[l], &k.st[l], dn, ds, k.vref);
+                [r.fo / VS, r.fs / VS]
+            })
+            .collect()
+    }
+
     /// The mantle's drag on cell `i` moving at `v` (µm a year, its
     /// frame), forces' units: what a force must be to drive it so.
     #[must_use]
@@ -1693,6 +1730,9 @@ impl Globe {
                 .max()
                 .unwrap_or(0);
             log.residual = worst.min(i128::from(i64::MAX)) as i64;
+            if it == 0 {
+                log.residual0 = log.residual;
+            }
             if worst == 0 {
                 log.converged = true;
                 break;

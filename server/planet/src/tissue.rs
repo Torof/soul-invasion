@@ -214,6 +214,9 @@ pub struct Log {
     pub converged: bool,
     /// See [`Log::converged`].
     pub residual: i64,
+    /// The worst cell's force over its tolerance, ‰, at the evaluation's
+    /// first Newton step (where it starts from).
+    pub residual0: i64,
     /// Ledgers that must be zero: area, ocean crust, continental crust.
     pub area_err: i128,
     /// See [`Log::area_err`].
