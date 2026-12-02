@@ -1382,7 +1382,10 @@ mod tests {
             world.step(&rules, &mut Vec::new());
             hungry(&mut world, &rules, id, 70);
             let mut brains = Brains::new(7);
-            brains.adopt(&world, &rules, id);
+            // Its home by the bramble: the walk home weighs every plant
+            // alike (the net rate, D53 amended 2 December 2026).
+            let at = world.body(id).unwrap().pos();
+            brains.adopt_at(&world, &rules, id, at);
             let mind = brains.minds.get_mut(&id).unwrap();
             // A tile of walk takes it a game hour: nearness weighs hard.
             mind.tile_umin = crate::brain::HOUR_UMIN;
@@ -1690,9 +1693,11 @@ mod tests {
         run_to(&mut world, &rules, 28);
         let id = body_by(&mut world, &bramble);
         let mut brains = Brains::new(7);
-        brains.adopt(&world, &rules, id);
+        // Its home by the bramble (as `near_sighted`): the bramble beside
+        // it stays its choice.
+        let at = world.body(id).unwrap().pos();
+        brains.adopt_at(&world, &rules, id, at);
         let mind = brains.minds.get_mut(&id).unwrap();
-        // The bramble beside it stays its choice (as `near_sighted`).
         mind.tile_umin = crate::brain::HOUR_UMIN;
         mind.ways.stock_kj = stock;
         let home = mind.ways.home;

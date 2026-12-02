@@ -2905,6 +2905,9 @@ pub struct Mind {
     /// at its last nightfall or its adoption (D61): joules a tile walked
     /// unloaded, joules an hour gathered ([`Trip`]).
     effort_j: (u64, u64),
+    /// The grams of food its arms and containers could still take at its
+    /// last thought: the load of its next trip ([`load`]).
+    room_g: u32,
     /// The places its notebook forgot for want of room, and the tiles from
     /// home they lay at, summed: a measure.
     forgotten: (u64, u64),
@@ -3211,6 +3214,7 @@ impl Mind {
             day_tiles: 0,
             tile_umin: REFERENCE_TILE_UMIN,
             effort_j: (0, 0),
+            room_g: 0,
             forgotten: (0, 0),
             gathered: (0, 0),
             habit: Vec::new(),
@@ -5456,6 +5460,8 @@ struct Bears {
     year: u64,
     /// What an hour of it gives, in kilojoules.
     kj: u64,
+    /// The grams an hour of it gives (its crop's `per_hour_g`).
+    per_hour_g: u32,
 }
 
 impl Food {
@@ -5505,6 +5511,7 @@ impl Food {
                         crop: i,
                         year,
                         kj: self.crop_kj[i],
+                        per_hour_g: rules.crops[i].per_hour_g,
                     })
                 })
             })
@@ -5567,6 +5574,7 @@ impl Food {
                         crop: i,
                         year,
                         kj: self.crop_kj[i],
+                        per_hour_g: rules.crops[i].per_hour_g,
                     })
                 })
             })
@@ -9888,7 +9896,8 @@ fn decide_own(
     }
     // The world refuses a gather to a body whose arms and containers are
     // full (D57).
-    let can_carry = body.food_room_g(&rules.movement) > 0;
+    mind.room_g = body.food_room_g(&rules.movement);
+    let can_carry = mind.room_g > 0;
     // Night is the dark it perceives, not an hour (1 December 2026): too
     // dark to see fruit within a hand's reach.
     let night = too_dark(world, rules, here);
@@ -10570,6 +10579,23 @@ fn kj_of_an_hour(kj_per_hour: u64, per_hour_g: u32, left_g: u32) -> Option<u64> 
 /// the plants of its kind beside it picked one after the other.
 fn fills_an_hour(per_hour_g: u32, left_g: u32) -> bool {
     left_g >= per_hour_g
+}
+
+/// A trip's load (Orians and Pearson 1979: one gathers until the load is
+/// full, and goes home): of a plant, a patch or a place of `bears` holding
+/// `kj_held` (an hour of it at most, [`kj_of_an_hour`]), what the arms and
+/// containers' `room_g` take, and how long gathering it takes. A kind
+/// whose crop it does not know, or no room known: what it holds, in an
+/// hour (D53, amended 2 December 2026).
+fn load(bears: Option<Bears>, kj_held: u64, room_g: u32) -> (u64, u64) {
+    match bears {
+        Some(b) if room_g > 0 => {
+            let room_kj = b.kj.saturating_mul(u64::from(room_g)) / u64::from(b.per_hour_g.max(1));
+            let kj = kj_held.min(room_kj);
+            (kj, gather_umin(kj, b.kj))
+        }
+        _ => (kj_held, HOUR_UMIN),
+    }
 }
 
 /// How long gathering `kj` of a plant giving `kj_per_hour` takes, in
@@ -12001,7 +12027,7 @@ fn place_to_gather(
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
             let worth = worth(
-                (seen.best_kj, HOUR_UMIN),
+                load(mind.seasons.now(seen.kind), seen.best_kj, mind.room_g),
                 here,
                 place_centre(*key, side),
                 mind.trip(),
@@ -12048,7 +12074,7 @@ fn choices(
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
             let worth = worth(
-                (seen.best_kj, HOUR_UMIN),
+                load(mind.seasons.now(seen.kind), seen.best_kj, mind.room_g),
                 camp,
                 place_centre(*key, side),
                 mind.trip(),
@@ -12268,7 +12294,12 @@ fn pick_in_place<'a>(
         bearing[i].3 = bearing[i].3.max(kj);
         let d = far(aim.at.tile(), here);
         let rank = (
-            worth((kj, gather_umin(kj, bears.kj)), here, aim.at.tile(), trip),
+            worth(
+                load(Some(bears), kj, mind.room_g),
+                here,
+                aim.at.tile(),
+                trip,
+            ),
             std::cmp::Reverse(d),
             std::cmp::Reverse(aim.key),
         );
@@ -16164,6 +16195,40 @@ mod tests {
     }
 
     #[test]
+    fn a_trip_brings_what_its_arms_take_not_an_hour() {
+        // Pears: 4,000 g an hour, 9,600 kJ. Arms taking a kilogram fill
+        // in a quarter of an hour with 2,400 kJ; with no room known, an
+        // hour of it.
+        let pears = Bears {
+            crop: 0,
+            year: 1,
+            kj: 9600,
+            per_hour_g: 4000,
+        };
+        assert_eq!(load(Some(pears), 9600, 1000), (2400, 15_000_000));
+        assert_eq!(
+            load(Some(pears), 1200, 1000),
+            (1200, 7_500_000),
+            "less left"
+        );
+        assert_eq!(load(None, 9600, 1000), (9600, HOUR_UMIN));
+        assert_eq!(load(Some(pears), 9600, 0), (9600, HOUR_UMIN));
+        // Half an hour off and back, the load's quarter of an hour weighs
+        // the walk four times as much as an hour's gathering would.
+        let home = Pos::new(0, 0);
+        let trip = Trip {
+            tile_umin: 62_500,
+            home,
+            walk_j_per_tile: 130,
+            gather_j_per_hour: 620_000,
+        };
+        let far_off = Pos::new(480, 0);
+        let by_arms = worth(load(Some(pears), 9600, 1000), home, far_off, trip);
+        let by_hour = worth(load(None, 9600, 1000), home, far_off, trip);
+        assert_eq!((by_arms, by_hour), (1696, 4427));
+    }
+
+    #[test]
     fn it_ranks_the_plants_by_what_is_left() {
         assert_eq!(kj_of_an_hour(2850, 1500, 250), Some(475), "ten minutes");
         assert_eq!(kj_of_an_hour(2850, 1500, 750), Some(1425), "half an hour");
@@ -16317,6 +16382,7 @@ mod tests {
             crop: 0,
             year: 1,
             kj: 2850,
+            per_hour_g: 1500,
         };
         let rules = crate::crops::tests::content();
         let per_hour = rules.crops[0].per_hour_g;
