@@ -5555,10 +5555,10 @@ impl World {
         let dusk = per_day * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
         let sky = sky::sky_lux(light, now.day, now.tick_of_day, per_day, dusk);
         // The light of what burns near, under the canopy with it (D62).
-        Some(sky::through_canopy(
-            light,
-            sky,
-            self.map.get(pos) == Some(Terrain::Forest),
+        Some(self.lit(
+            pos,
+            rules,
+            sky::through_canopy(light, sky, self.map.get(pos) == Some(Terrain::Forest)),
         ))
     }
 

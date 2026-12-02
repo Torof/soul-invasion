@@ -631,6 +631,12 @@ impl World {
         seen
     }
 
+    /// The light on `pos` now, in lux, of the sky (`sky`, as it falls
+    /// there) and of what burns near ([`World::fire_lux`]).
+    pub(crate) fn lit(&self, pos: Pos, rules: &Content, sky: f64) -> f64 {
+        sky + self.fire_lux(pos, rules)
+    }
+
     /// The light of what burns falling on `pos` now, in lux: each source
     /// by the square of its distance (at least a metre), as far as it
     /// gives the least light counted, and under trees no farther than

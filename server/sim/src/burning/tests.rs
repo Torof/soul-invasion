@@ -279,3 +279,23 @@ fn a_strike_goes_to_the_tallest_tree_which_smoulders_and_drops_burning_wood() {
             .any(|t| t.at == at && t.flames_end <= w.tick().0)
     );
 }
+
+#[test]
+fn a_fire_lights_the_night_by_the_square_of_the_distance() {
+    let rules = rules();
+    let mut w = world_of(Terrain::Rock, 64);
+    // Deep in the night.
+    run(&mut w, &rules, minutes(1300));
+    assert!(w.is_night(&rules));
+    let dark = w.lux_at(Pos::new(30, 20), &rules).unwrap();
+    let log = w.spawn_item("log", 25_000, Pos::new(10, 20));
+    w.set_burning(log, &rules);
+    run(&mut w, &rules, minutes(2));
+    let near = w.lux_at(Pos::new(13, 20), &rules).unwrap() - dark;
+    let far = w.lux_at(Pos::new(16, 20), &rules).unwrap() - dark;
+    assert!(near > 1.0, "{near}");
+    let ratio = near / far;
+    assert!((3.5..4.5).contains(&ratio), "{ratio}");
+    // A body sees it from afar under the open sky.
+    assert_ne!(w.burning_seen_from(Pos::new(60, 60), &rules), []);
+}
