@@ -10102,14 +10102,20 @@ fn look(
     // Kept small: the water nearest home or its places, the food nearest
     // the camp.
     trim_water(mind, rules);
-    while mind.food.len() > MEMORY_PLACES {
-        let farthest = *mind
+    if mind.food.len() > MEMORY_PLACES {
+        // The farthest go, all at once: removing them one by one, each
+        // time looking for the farthest, cost a thought the square of what
+        // it saw (a long run of 400 journées spent most of its time
+        // there, 2 December 2026).
+        let mut by_far: Vec<(i64, ItemId)> = mind
             .food
             .iter()
-            .max_by_key(|(id, pos)| (far(**pos, camp), **id))
-            .map(|(id, _)| id)
-            .expect("not empty");
-        mind.food.remove(&farthest);
+            .map(|(&id, &pos)| (far(pos, camp), id))
+            .collect();
+        by_far.sort_unstable();
+        for &(_, id) in &by_far[MEMORY_PLACES..] {
+            mind.food.remove(&id);
+        }
     }
     read
 }
