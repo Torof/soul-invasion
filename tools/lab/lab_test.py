@@ -1122,6 +1122,12 @@ class OnePage(unittest.TestCase):
         self.assertFalse(json.loads(panels.piece(old, "relief", 1)[0])["known"])
         self.assertEqual(json.loads(panels.piece(old, "nourriture", 1)[0])["cells"], [])
 
+    def test_a_drifting_camp_stays_one_camp_and_a_far_move_starts_another(self):
+        stays = [(1, 1, (0, 0)), (2, 3, (60, 0)), (4, 4, (90, 0)), (5, 6, (400, 0))]
+        self.assertEqual(panels.camp_sites(stays), [[1, 4, [50, 0]], [5, 6, [400, 0]]])
+        base = json.loads(panels.piece(self.data(), "carte-base", 1)[0])
+        self.assertTrue(all(len(x) == 4 for x in base["lives"]))
+
     def test_the_small_multiples_share_the_days_and_smooth_the_needs(self):
         c = panels.curves(self.data())
         self.assertEqual((c["dpy"], c["last"], c["tribes"]), (50, 100, ["A", "B"]))
@@ -1278,7 +1284,7 @@ class PlainPages(unittest.TestCase):
         self.assertNotIn("Temps de calcul", page)                 # unknown or 0: hidden
         self.assertIn('<a href="/run/old/b">sans essais · graine 1</a>', page)
         run = plain.run_body(s, s["runs"][0], self.store.load("old", "a"), store=self.store)
-        self.assertIn("100</b> journées de jeu, soit <b>2</b> années d’âge", run)   # no days_per_age_year: the cycle's
+        self.assertIn("100 journées de jeu · 2 années d’âge", run)   # no days_per_age_year: the cycle's
 
     def test_the_runs_are_named_by_their_note_else_by_what_differs(self):
         runs = [{"name": "a", "seed": 1, "trials": True, "fire": True}, {"name": "b", "seed": 2, "trials": True, "fire": False}]
@@ -1348,6 +1354,14 @@ class PlainPages(unittest.TestCase):
                                "<b>3</b> vivants à la fin · <b>5</b> ayant vécu en tout · <b>100</b> journées de jeu, soit <b>2</b> années d’âge</p>")
         d["meta"]["days_per_age_year"] = 8
         self.assertIn("soit <b>12,5</b> années d’âge", plain.summary_line(d))
+        card = plain.summary_card(d)
+        self.assertIn("<span class=from>4</span><span class=arrow>→</span><span class=to>3</span>", card)
+        self.assertIn("<b>1</b> naissance</span>", card)
+        self.assertIn("<b>2</b> morts</span>", card)
+        self.assertIn("<b>5</b> ont vécu en tout", card)
+        self.assertIn("faim <b>1</b>", card)
+        self.assertIn("12,5 années d’âge", card)
+        self.assertIn("âge moyen <b>", card)
         couples = plain.couples_html(d)
         self.assertIn("<b>100</b> ; le couple se réveillait ensemble <b>70</b> fois, soit <b>70 %</b>", couples)
         self.assertIn("<li><b>12</b> : la nuit a surpris l’un loin de chez lui</li>", couples)
@@ -1475,11 +1489,13 @@ class ScarcityChain(unittest.TestCase):
             self.assertLess(page.index("<table class=plain>"), page.index('<table class="plain chain">'))
             self.assertEqual(page.count("<span class=refmk>référence</span>"), 2)     # the same reference rows in both tables
             run = plain.run_body(s, s["runs"][1], tmp.store.load("chaine", "b"), store=tmp.store)
-            self.assertLess(run.index("class=sumline"), run.index("<section id=chaine "))
+            self.assertLess(run.index("class=runcard"), run.index("<section id=chaine "))
             self.assertLess(run.index("<section id=chaine "), run.index("<section id=carte "))
-            self.assertIn("<b>100 %</b> de ce qu’ils brûlent", run)
-            self.assertIn("<b>3</b> fois tombé de fatigue", run)
-            self.assertIn("<b>1</b> fois relevé dans la nuit, <b>1</b> fois jamais couché", run)
+            self.assertIn('<h3>Manger</h3><div class=big>100<small> %</small></div><p class=line>de ce qu’ils brûlent', run)
+            self.assertIn("tombés de fatigue <b>3</b>", run)
+            self.assertIn("relevés la nuit <b>1</b> · <i class=sw style=\"background:#8e44ad\"></i>tombés de fatigue <b>3</b> · "
+                          "<i class=sw style=\"background:#34495e\"></i>jamais couchés <b>1</b>", run)
+            self.assertEqual(run.count("<article class=\"wcard "), 8)
             self.assertIn("l’eau 1", run)
         finally:
             tmp.tearDown()
