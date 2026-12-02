@@ -49,13 +49,16 @@
     // damp lays fires down; from memory).
     night_spread_percent: 50,
     // The forest floor's litter: 5 to 15 t/ha in temperate forests (from
-    // memory); a litter fire creeps 0.5 to 2 m a minute. The chance to
-    // pass sits just under the square lattice's threshold of 500: most
-    // fires die small, a few run (lightning fires of the Alps: median
-    // about 0.1 ha, most under 1 ha; EUSALP white paper).
-    forest: (fuel_g_m2: 1000, flame_minutes: 2, ember_minutes: 20, spread_permille: 600),
-    // Open grass: 2 to 5 t/ha (from memory); it flashes and runs.
-    grass: (fuel_g_m2: 400, flame_minutes: 1, ember_minutes: 2, spread_permille: 700),
+    // memory); a litter fire creeps 0.5 to 2 m a minute. In summer the
+    // chance to pass (450 x 0.8 = 360) sits under the square lattice's
+    // threshold of 500: most fires die small, a few run (lightning fires
+    // of the Alps: median about 0.1 ha, most under 1 ha; EUSALP white
+    // paper). 600 at first, 2 December 2026: nearly every summer fire ran
+    // to the bound on the first runs (seeds 94, 95).
+    forest: (fuel_g_m2: 1000, flame_minutes: 2, ember_minutes: 20, spread_permille: 450),
+    // Open grass: 2 to 5 t/ha (from memory); it flashes and runs: in
+    // summer 600 x 0.8 = 480, near the threshold (700 at first).
+    grass: (fuel_g_m2: 400, flame_minutes: 1, ember_minutes: 2, spread_permille: 600),
     // The most tiles one fire burns: 1 ha, a large lightning fire of the
     // Alps. Stands for the rain the world does not have.
     most_tiles: 10000,

@@ -193,77 +193,6 @@ pub struct FireLight {
 }
 
 impl Burning {
-    /// The values of `content/burning.ron`, for the tests.
-    #[must_use]
-    pub fn placeholders() -> Self {
-        Self {
-            lightning_milli: BTreeMap::from([
-                ("valley".to_owned(), 1000),
-                ("broadleaf".to_owned(), 600),
-                ("mixed_forest".to_owned(), 800),
-                ("conifer".to_owned(), 1000),
-                ("grassland".to_owned(), 2000),
-            ]),
-            compression: 100,
-            lightning_season_percent: BySeason {
-                spring: 20,
-                summer: 65,
-                autumn: 15,
-                winter: 0,
-            },
-            attract_m: 30,
-            dry_permille: BySeason {
-                spring: 300,
-                summer: 800,
-                autumn: 500,
-                winter: 0,
-            },
-            night_spread_percent: 50,
-            forest: Litter {
-                fuel_g_m2: 1000,
-                flame_minutes: 2,
-                ember_minutes: 20,
-                spread_permille: 600,
-            },
-            grass: Litter {
-                fuel_g_m2: 400,
-                flame_minutes: 1,
-                ember_minutes: 2,
-                spread_permille: 700,
-            },
-            most_tiles: 10_000,
-            wood: Wood {
-                flame_minutes_per_sqrt_kg: 30,
-                ember_minutes_per_sqrt_kg: 60,
-                catch_minutes_per_sqrt_kg: 5,
-                flame_mass_percent: 75,
-            },
-            tree: StruckTree {
-                flame_minutes: 60,
-                flame_kw: 300,
-                smoulder_hours_median: 48,
-                smoulder_days_most: 14,
-                smoulder_kw: 5,
-                drops: 3,
-                drop_material: "branch".to_owned(),
-                drop_g: 1500,
-                drop_m: 3,
-            },
-            heat: Heat {
-                wood_kj_per_g: 16,
-                radiant_percent: 30,
-                body_face_dm2: 50,
-                warm_w: 80,
-            },
-            light: FireLight {
-                lumen_per_kw: 150,
-                ember_percent: 3,
-                least_micro_lux: 1000,
-                ember_seen_tiles: 5,
-            },
-        }
-    }
-
     /// What is senseless in these laws, if anything: a share over a
     /// whole, a time of zero, a dropped material that is none or does not
     /// burn.
@@ -449,6 +378,9 @@ pub struct Glow {
     pub flames: bool,
 }
 
+/// A flammable thing lying on the ground: its id, its tile, its grams.
+type Lying = (ItemId, Pos, u32);
+
 /// Everything that burns in the world now; never persisted.
 #[derive(Debug, Clone, Default)]
 pub struct Fires {
@@ -466,6 +398,10 @@ pub struct Fires {
     heat: Vec<Source>,
     /// The thousandths of the night's cold each body is spared now.
     warmth: BTreeMap<BodyId, u32>,
+    /// The flammable natural items of the chunks where something burns,
+    /// as drawn for the chunk's version: drawn again only when the chunk
+    /// changed.
+    natural: BTreeMap<ChunkPos, (crate::ground::Version, Vec<Lying>)>,
     /// What fire did.
     log: FireLog,
 }
@@ -639,6 +575,10 @@ impl World {
     /// The light on `pos` now, in lux, of the sky (`sky`, as it falls
     /// there) and of what burns near ([`World::fire_lux`]).
     pub(crate) fn lit(&self, pos: Pos, rules: &Content, sky: f64) -> f64 {
+        // By day a fire adds nothing that counts: not worked out.
+        if sky >= 100.0 {
+            return sky;
+        }
         sky + self.fire_lux(pos, rules)
     }
 
@@ -1193,23 +1133,51 @@ impl World {
         let now = self.tick.0;
         let dice = self.life_dice();
         let mut caught = Vec::new();
-        for (chunk, here) in by_chunk {
-            for item in self.items_in(chunk) {
-                let Some(pos) = item.pos() else { continue };
+        for (chunk, here) in &by_chunk {
+            // The flammable things lying there: the stored ones by the
+            // chunk's index, the ground's own as last drawn for the
+            // chunk's version (drawing them is the costly part).
+            let mut lying: Vec<Lying> = self
+                .ground
+                .get(chunk)
+                .into_iter()
+                .flatten()
+                .filter_map(|id| self.items.get(id))
+                .filter(|i| rules.material(&i.material).is_some_and(|m| m.flammable))
+                .filter_map(|i| Some((i.id, i.pos()?, i.mass_g)))
+                .collect();
+            let version = self.chunk_version(*chunk);
+            if self
+                .fires
+                .natural
+                .get(chunk)
+                .is_none_or(|(v, _)| *v != version)
+            {
+                let natural = self
+                    .natural_in(*chunk)
+                    .into_iter()
+                    .filter(|i| rules.material(&i.material).is_some_and(|m| m.flammable))
+                    .filter_map(|i| Some((i.id, i.pos()?, i.mass_g)))
+                    .collect();
+                self.fires.natural.insert(*chunk, (version, natural));
+            }
+            lying.extend(self.fires.natural[chunk].1.iter().copied());
+            for (id, pos, grams) in lying {
                 let Some((_, fire)) = here.iter().find(|(p, _)| *p == pos) else {
                     continue;
                 };
-                if self.fires.things.contains_key(&item.id)
-                    || !rules.material(&item.material).is_some_and(|m| m.flammable)
-                {
+                if self.fires.things.contains_key(&id) {
                     continue;
                 }
-                let minutes = minutes_by_mass(law.wood.catch_minutes_per_sqrt_kg, item.mass_g);
-                if throw(dice, &[10, item.id.0, now]).is_multiple_of(minutes) {
-                    caught.push((item.id, *fire));
+                let minutes = minutes_by_mass(law.wood.catch_minutes_per_sqrt_kg, grams);
+                if throw(dice, &[10, id.0, now]).is_multiple_of(minutes) {
+                    caught.push((id, *fire));
                 }
             }
         }
+        self.fires
+            .natural
+            .retain(|chunk, _| by_chunk.contains_key(chunk));
         for (id, fire) in caught {
             self.ignite_thing(id, fire, law, rules);
         }

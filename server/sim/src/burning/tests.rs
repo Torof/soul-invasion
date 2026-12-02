@@ -140,7 +140,10 @@ fn a_brand_burns_on_in_the_hand_and_is_gone_when_spent() {
 #[test]
 fn dry_ground_carries_a_fire_and_wet_ground_does_not() {
     let mut rules = rules();
+    // Grass at its most: in summer, 800 a passing, well over the
+    // lattice's threshold of 500.
     rules.burning.as_mut().unwrap().most_tiles = 300;
+    rules.burning.as_mut().unwrap().grass.spread_permille = 1000;
     let law = rules.burning.clone().unwrap();
     // Winter: the ground is wet, a strike on open grass lights nothing.
     let mut w = world_of(Terrain::Grass, 96);
