@@ -18,6 +18,7 @@ h = html.escape
 fmt = reading.fmt
 NONE = "—"
 SEASONS = reading.SEASON_ALL
+SHORT_SEASON = {"spring": "print.", "summer": "été", "autumn": "aut.", "winter": "hiver"}
 
 
 # --- the measures ----------------------------------------------------------------------------------
@@ -395,50 +396,65 @@ def b(x, unit=""):
 
 
 def part_html(d):
-    """The run page's part « La chaîne du manque »: a line a measure, the details folded."""
+    """The run page's part « La chaîne du manque »: eight cards, four to a row; in each a title, one
+    big figure, a short sentence, a small drawing where it helps (the seasons, the nights' reasons),
+    and the whole measure in words folded under « détails »."""
     m = measures(d)
-    li = []
-    li.append(f"<li><b>Manger.</b> Ils mangent {b(m['eaten_pct'], ' %')} de ce qu’ils brûlent (la marche comprise), "
-              f"par personne et par journée ; {b(m['thin_h'], ' h')} maigres par personne et par journée, sur 24.</li>")
-    li.append(f"<li><b>L’effort.</b> Chacun marche {b(m['walked_m'], ' m')} par journée et passe {b(m['gather_h'], ' h')} à cueillir.</li>")
-    far = [f"{reading.SEASON_FR[s]} {b(m['far_' + s][0], ' m')} (10 % au-delà de {b(m['far_' + s][1], ' m')})"
-           for s in SEASONS if m.get("far_" + s)]
-    li.append("<li><b>Aller loin.</b> À midi, la distance médiane au camp : " + ("; ".join(far) if far else NONE) + ".</li>")
-    ep = f"<li><b>L’épuisement.</b> {b(m['away_pct'], ' %')} des aubes d’un adulte se passent loin de chez lui"
-    if m.get("away_counts"):
-        c = m["away_counts"]
-        ep += (f" : {b(c['exhausted'])} fois tombé de fatigue, {b(c['stopped'])} fois arrêté sans chemin du retour, "
-               f"{b(c['sleep_out'] + c['goal'])} fois dehors par choix, {b(c['woke'])} fois relevé dans la nuit, {b(c['awake'])} fois jamais couché, "
-               f"{b(c['lay_at_home'] + c['unseen'])} autres (il a déménagé pendant la nuit, ou son coucher n’a pas été vu)")
+
+    def num(x, unit=""):
+        return f"{h(fmt(x))}<small>{h(unit)}</small>" if x is not None else NONE
+
+    def card(key, title, big, unit, line, draw="", detail=""):
+        more = f"<details><summary>détails</summary><p>{detail}</p></details>" if detail else ""
+        return (f'<article class="wcard {key}"><h3>{h(title)}</h3><div class=big>{num(big, unit)}</div>'
+                f'<p class=line>{line}</p>{draw}{more}</article>')
+
+    cards = []
+    cards.append(card("eat", "Manger", m["eaten_pct"], " %", "de ce qu’ils brûlent, marche comprise",
+                      detail=f"{b(m['thin_h'], ' h')} maigres par personne et par journée, sur 24."))
+    walked = round(m["walked_m"] / 1000, 1) if m["walked_m"] is not None else None
+    cards.append(card("effort", "L’effort", walked, " km", f"marchés par journée ; {b(m['gather_h'], ' h')} à cueillir"))
+    far = [(s_, m.get("far_" + s_)) for s_ in SEASONS]
+    far = [(s_, v) for s_, v in far if v]
+    draw = ""
+    if far:
+        top = max(v[0] for _, v in far) or 1
+        draw = '<div class=seasons>' + "".join(
+            f'<div class=sbar><i style="height:{max(4, round(100 * v[0] / top))}%"></i><span>{h(SHORT_SEASON.get(s_, reading.SEASON_FR[s_]))}</span>'
+            f'<em>{h(fmt(v[0]))}</em></div>' for s_, v in far) + "</div>"
+    med = statistics.median(v[0] for _, v in far) if far else None
+    cards.append(card("far", "Aller loin", round(med) if med is not None else None, " m",
+                      "du camp à midi, en médiane, selon la saison", draw,
+                      "; ".join(f"{reading.SEASON_FR[s_]} {b(v[0], ' m')} (10 % au-delà de {b(v[1], ' m')})" for s_, v in far)))
+    c = m.get("away_counts")
+    draw, detail = "", ""
+    if c:
+        parts = [("arrêtés sans chemin", c["stopped"], "#c0392b"), ("dehors par choix", c["sleep_out"] + c["goal"], "#2e8b57"),
+                 ("relevés la nuit", c["woke"], "#e3b23c"), ("tombés de fatigue", c["exhausted"], "#8e44ad"),
+                 ("jamais couchés", c["awake"], "#34495e"), ("autres", c["lay_at_home"] + c["unseen"], "#bbb")]
+        parts = [p_ for p_ in parts if p_[1]]
+        draw = ('<div class=wbar>' + "".join(f'<i style="flex:{n};background:{col}" title="{h(fmt(n))} {h(t)}"></i>' for t, n, col in parts)
+                + '</div><p class=wleg>' + " · ".join(f'<i class=sw style="background:{col}"></i>{h(t)} <b>{h(fmt(n))}</b>' for t, n, col in parts) + "</p>")
         if m.get("away_fatigue") is not None:
-            ep += f" ; leur fatigue en se couchant : {b(m['away_fatigue'])} sur 100 en moyenne"
-    else:
-        ep += " (pourquoi : pas mesuré dans ce run, plus ancien que la mesure)"
-    li.append(ep + ".</li>")
+            detail = f"Leur fatigue en se couchant : {b(m['away_fatigue'])} sur 100 en moyenne."
+    cards.append(card("away", "Nuits dehors", m["away_pct"], " %", "des aubes d’un adulte loin de chez lui", draw, detail))
     mv = m["moves"]
-    dem = f"<li><b>Déménager.</b> {b(mv)} déménagement{'s' if (mv or 0) >= 2 else ''}"
-    if m["move_median_m"] is not None:
-        dem += f", de {b(m['move_median_m'], ' m')} en médiane"
-    li.append(dem + f" ; l’installation la plus loin des camps du départ est à {b(m['settle_far_m'], ' m')}.</li>")
-    ed = m["explore_days"]
-    li.append(f"<li><b>Explorer.</b> {b(ed)} journée{'s' if (ed or 0) >= 2 else ''} d’exploration par personne et par cycle ; une journée d’exploration "
-              f"va jusqu’à {b(m['look_median_m'], ' m')} de chez lui en médiane, {b(m['look_max_m'], ' m')} au plus ; "
-              f"{b(m['found_looking'])} endroits trouvés en explorant et racontés au foyer.</li>")
+    cards.append(card("move", "Déménager", mv, "", f"déménagements, de {b(m['move_median_m'], ' m')} en médiane",
+                      detail=f"L’installation la plus loin des camps du départ est à {b(m['settle_far_m'], ' m')}."))
+    cards.append(card("explore", "Explorer", m["explore_days"], " j", f"d’exploration par personne et par cycle ; {b(m['found_looking'])} lieux trouvés et racontés",
+                      detail=f"Une journée d’exploration va jusqu’à {b(m['look_median_m'], ' m')} de chez lui en médiane, {b(m['look_max_m'], ' m')} au plus."))
     by = m.get("deaths_by") or {}
-    causes = ", ".join(f"{fmt(n)} {DEATH_WORDS.get(c, 'de ' + reading.cause_fr(c))}" for c, n in sorted(by.items(), key=lambda x: -x[1]) if n) or "aucune"
-    bw = m["births_per_woman"]
-    li.append(f"<li><b>La vie.</b> {b(bw)} naissance{'s' if (bw or 0) >= 2 else ''} par femme en âge d’avoir des enfants et par cycle ; "
-              f"{b(m['child_deaths'])} enfants morts avant 16 ans ({b(m['child_deaths_pct'], ' %')} des enfants qui ont vécu) ; "
-              f"morts par cause : {h(causes)} ; l’âge moyen à la mort : {b(m['mean_age_death'], ' ans')}.</li>")
-    li.append(f"<li><b>Les couples.</b> Ensemble à l’aube {b(m['together'], ' %')} des matins où la femme pouvait concevoir ; "
-              f"{b(m['parted'])} séparation{'s' if (m['parted'] or 0) > 1 else ''}.</li>")
+    causes = ", ".join(f"{fmt(n)} {DEATH_WORDS.get(c_, 'de ' + reading.cause_fr(c_))}" for c_, n in sorted(by.items(), key=lambda x: -x[1]) if n) or "aucune"
+    cards.append(card("life", "La vie", m["births_per_woman"], "", f"naissance par femme en âge d’enfanter et par cycle ; {b(m['child_deaths_pct'], ' %')} des enfants morts avant 16 ans",
+                      detail=f"{b(m['child_deaths'])} enfants morts avant 16 ans ; morts par cause : {h(causes)} ; l’âge moyen à la mort : {b(m['mean_age_death'], ' ans')}."))
+    cards.append(card("couple", "Les couples", m["together"], " %", f"ensemble à l’aube les matins où elle pouvait concevoir ; {b(m['parted'])} séparations"))
     sb = m.get("stopped_by")
     extra = ""
     if sb and sum(sb.values()):
         words = {"water": "l’eau", "rock": "la falaise", "no_way": "pas de chemin vu", "none": "rien de dit"}
         extra = ("<p class=caption>Les arrêtés, par ce qui a barré leur dernière marche de la journée : "
                  + ", ".join(f"{words[k]} {fmt(n)}" for k, n in sb.items() if n) + ".</p>")
-    return f'<ul class=chainlist>{"".join(li)}</ul>{extra}'
+    return f'<div class=wcards>{"".join(cards)}</div>{extra}'
 
 
 CSS = """
@@ -448,4 +464,22 @@ table.chain td.ch span.v{display:block;white-space:nowrap}table.chain td.ch span
 table.chain td.ch span.good,table.chain td.ch span.bad{border-radius:3px;padding:0 .25em;margin:0 -.25em}
 table.plain td.ch span.good{background:var(--good-bg);color:var(--good-ink)}table.plain td.ch span.bad{background:var(--bad-bg);color:var(--bad-ink)}
 ul.chainlist{margin:.2em 0 .8em;padding-left:1.2em;line-height:1.6;max-width:70em}ul.chainlist li{margin:.15em 0}
+.wcards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.9em;margin:.8em 0 1em}
+@media (max-width:1100px){.wcards{grid-template-columns:repeat(2,minmax(0,1fr))}}@media (max-width:560px){.wcards{grid-template-columns:1fr}}
+.wcard{background:var(--surface);border:1px solid var(--edge);border-radius:12px;padding:.9em 1em .8em;box-shadow:0 1px 3px rgba(0,0,0,.05);
+ display:flex;flex-direction:column;border-top:4px solid var(--wc,#9a9a92)}
+.wcard h3{margin:0;font-size:.78em;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:650}
+.wcard .big{font-size:2.3em;font-weight:720;line-height:1.1;margin:.15em 0 .1em;font-variant-numeric:tabular-nums;color:var(--wc,var(--ink))}
+.wcard .big small{font-size:.5em;font-weight:600;margin-left:.1em;color:var(--ink2)}
+.wcard .line{margin:0 0 .5em;color:var(--ink2);font-size:.9em;line-height:1.4}
+.wcard details{margin-top:auto;font-size:.85em;color:var(--ink2)}.wcard details summary{cursor:pointer;color:var(--muted)}
+.wcard details p{margin:.35em 0 0;line-height:1.45}
+.wcard.eat{--wc:#2b7a3d}.wcard.effort{--wc:#b7791f}.wcard.far{--wc:#2f6db3}.wcard.away{--wc:#7b4fa0}
+.wcard.move{--wc:#a0522d}.wcard.explore{--wc:#1f8a8a}.wcard.life{--wc:#c2577f}.wcard.couple{--wc:#b3261e}
+.wcard .seasons{display:flex;gap:.5em;align-items:flex-end;height:4.6em;margin:.2em 0 .5em}
+.wcard .sbar{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;font-size:.75em;color:var(--muted)}
+.wcard .sbar i{display:block;width:70%;background:var(--wc);opacity:.75;border-radius:3px 3px 0 0;order:0}
+.wcard .sbar em{font-style:normal;color:var(--ink2);order:-1;margin-bottom:.1em}.wcard .sbar span{order:1;margin-top:.15em}
+.wcard .wbar{display:flex;height:.65em;border-radius:4px;overflow:hidden;margin:.1em 0 .35em}.wcard .wbar i{display:block;min-width:2px}
+.wcard .wleg{margin:0 0 .4em;font-size:.78em;color:var(--ink2);line-height:1.5}
 """

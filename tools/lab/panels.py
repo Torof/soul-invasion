@@ -199,9 +199,37 @@ def map_base(d):
             "marks": [v for v in ((m.get("legend") or {}).get(k) for k in ("camp", "alive", "dead")) if isinstance(v, list)],
             "years": reading.last_year(d) or 1, "dpy": reading.year_days(d), "tribes": ts,
             "sides": {t: reading.tribe_side(d, t) for t in ts}, "boxes": boxes,
-            "stays": {t: [[a, b, list(c)] for a, b, c in stays[t]] for t in ts},
+            "stays": {t: camp_sites(stays[t]) for t in ts},
             "cell": cell, "presence": presence, "peak": peak,
-            "people": {str(p.get("id")): p.get("tribe") for p in d.get("people", [])}, "life": life_of(d)}
+            "people": {str(p.get("id")): p.get("tribe") for p in d.get("people", [])}, "life": life_of(d), "lives": lives_of(d)}
+
+
+SITE_TILES = 100   # a camp that drifts less than this from where it settled is the same camp
+
+
+def camp_sites(stays):
+    """A tribe's camps for the map: the yearly stays merged while the camp drifts less than
+    `SITE_TILES` from the first place of the site, each at the mean of its places:
+    `[[first_year, last_year, [x, y]]]`."""
+    sites = []
+    for a, b, c in stays:
+        if sites and math.hypot(c[0] - sites[-1][3][0][0], c[1] - sites[-1][3][0][1]) < SITE_TILES:
+            sites[-1][1] = b
+            sites[-1][3].append(c)
+        else:
+            sites.append([a, b, None, [c]])
+    return [[a, b, [round(sum(p[0] for p in ps) / len(ps)), round(sum(p[1] for p in ps) / len(ps))]] for a, b, _, ps in sites]
+
+
+def lives_of(d):
+    """Every person's span for the camps' counts: `[id, tribe, born_day, died_day]`, founders born
+    on day 0, the living with no death day."""
+    out = []
+    for p in d.get("people", []):
+        born = p.get("born_day") if p.get("born") != "start" and isinstance(p.get("born_day"), int) else 0
+        died = (p.get("died") or {}).get("day")
+        out.append([p.get("id"), p.get("tribe"), born, died if isinstance(died, int) else None])
+    return out
 
 
 def life_of(d):
@@ -367,20 +395,20 @@ def piece(d, what, year=None):
 
 
 def maps_html():
-    """The maps' frame: one row of controls above, two maps side by side, each with its own choice
-    among six (terrain and relief, food, water, presence, routes and camps, deaths and births);
-    the script loads their data when the section comes into view."""
-    def pane(kind):
-        return (f'<figure class=m6 data-m6={kind}><figcaption><select data-kind6 aria-label="quelle carte"></select><span class="muted note6"></span></figcaption>'
-                '<div class=cv6><canvas></canvas><div class=tip6 hidden></div><div class=zoom6><button type=button data-z=1 aria-label="zoomer">+</button>'
-                '<button type=button data-z=-1 aria-label="dézoomer">−</button></div></div><div class=lay6 data-lay6></div><div class=leg6 data-leg6></div></figure>')
-    return ('<div class=maps6 data-maps6><div class=mbar6><span class=yr6>cycle —</span><input type=range data-yr6 min=1 max=1 value=1 aria-label="cycle des saisons">'
-            '<button type=button data-play6>▶ les cycles</button><span class=seg role=group aria-label="cadrer sur" data-frames6></span>'
-            '<label class=chk><input type=checkbox data-pale6 checked> fond pâle</label></div>'
-            f'<div class=mgrid6>{pane("presence")}{pane("routes")}</div>'
-            '<p class="caption">Six cartes au choix dans chaque cadre : terrain et relief, nourriture, eau, midis, trajets et camps, morts et naissances. '
-            'Glisser pour déplacer, molette ou + − pour zoomer : les deux cartes bougent ensemble. Survoler : ce qu’il y a, qui est passé. '
-            'Cliquer une personne : sa fiche.</p></div>')
+    """The map's frame: the cycle's controls above, one map with its layers to tick beside it, the
+    frieze of the camps and the legend under it; the script loads the data when the section comes
+    into view."""
+    return ('<div class=maps6 data-maps6><div class=mbar6><span class=lbl6>Cycle</span><button type=button class=step6 data-prev6 aria-label="cycle précédent">‹</button>'
+            '<span class=seg role=group aria-label="cycle montré" data-cycles6></span><button type=button class=step6 data-next6 aria-label="cycle suivant">›</button>'
+            '<span class=yr6 aria-live=polite></span><span class=lbl6>Tribus</span><span class=seg role=group aria-label="tribus montrées" data-frames6></span></div>'
+            '<div class=mgrid6><figure class=m6 data-m6><div class=cv6><canvas></canvas><div class=tip6 hidden></div><div class=zoom6>'
+            '<button type=button data-z=1 aria-label="zoomer">+</button><button type=button data-z=-1 aria-label="dézoomer">−</button></div></div>'
+            '<div class=frise6 data-frise6></div></figure>'
+            '<aside class=side6><div class=lay6 data-lay6 aria-label="calques"></div><div class=leg6 data-leg6></div></aside></div>'
+            '<p class="caption">Une seule carte : les calques cochés à droite se superposent. Les camps : vert s’il est fondé au cycle montré, '
+            'bleu s’il est établi, gris s’il est abandonné ; le nombre, les personnes de la tribu qui y ont vécu jusqu’à ce cycle. '
+            'Sous la carte, la frise : une ligne par tribu, chaque camp de son premier à son dernier cycle ; cliquer la frise choisit le cycle, les flèches ← → du clavier aussi. '
+            'Glisser pour déplacer, molette ou + − pour zoomer. Survoler : ce qu’il y a ; cliquer une personne : sa fiche.</p></div>')
 
 
 def curves_html():
@@ -511,15 +539,17 @@ ul.allf li{display:flex;justify-content:space-between;gap:1em;padding:.15em 0;bo
 ul.allf code{color:var(--ink2)}ul.allf span{font-variant-numeric:tabular-nums;text-align:right}.fcard.off .fv{color:var(--muted)}
 .maps6 .mbar6{display:flex;flex-wrap:wrap;gap:.5em 1em;align-items:center;margin:.4em 0 .8em;position:sticky;top:0;z-index:3;
  background:var(--page);padding:.4em 0}
-.maps6 .yr6{font-weight:700;min-width:3.6em;font-variant-numeric:tabular-nums}.maps6 input[type=range]{flex:1;min-width:10em}
+.maps6 .yr6{color:var(--muted);font-size:.88em;min-width:9em;font-variant-numeric:tabular-nums}
+.maps6 .lbl6{font-size:.78em;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:650}
+.maps6 .step6{width:2em;height:2em;padding:0;font-size:1.2em;line-height:1}.maps6 .step6:disabled{opacity:.35}
+.maps6 [data-cycles6]{flex-wrap:wrap}.maps6 [data-cycles6] button{min-width:2.2em;font-variant-numeric:tabular-nums;font-weight:650}
+.maps6 .seg button:not([aria-pressed=true]):hover{background:var(--zebra)}
 .maps6 .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .maps6 .seg button{border:0;border-radius:0;padding:.2em .7em;font-size:.88em}.maps6 .seg button[aria-pressed=true]{background:var(--ink);color:var(--page)}
 .maps6 .chk{font-size:.9em;color:var(--ink2)}
-.mgrid6{display:grid;grid-template-columns:1fr 1fr;gap:1.2em}@media (max-width:900px){.mgrid6{grid-template-columns:1fr}}
-figure.m6{margin:0;background:var(--surface);border-radius:12px;padding:.7em;box-shadow:var(--shadow);border:1px solid var(--edge);min-width:0}
-figure.m6 figcaption{margin:0 0 .5em;font-size:.95em;display:flex;flex-wrap:wrap;gap:.3em;align-items:baseline}
-figure.m6 select{font-weight:650;font-size:1em;padding:.15em .3em;border:1px solid var(--edge);border-radius:6px;background:var(--surface);color:var(--ink)}
-.cv6{position:relative;width:100%;aspect-ratio:1;max-height:72vh;border-radius:6px;overflow:hidden;background:var(--zebra)}
+.mgrid6{display:flex;gap:1em;align-items:flex-start}
+figure.m6{box-sizing:border-box;flex:none;width:min(calc(100% - 17em),calc(80vh * var(--ar,1) + 1.4em));margin:0;background:var(--surface);border-radius:12px;padding:.7em;box-shadow:var(--shadow);border:1px solid var(--edge);min-width:0}
+.cv6{position:relative;width:100%;aspect-ratio:var(--ar,1);border-radius:6px;overflow:hidden;background:var(--zebra)}
 .cv6 canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}.cv6 canvas.drag{cursor:grabbing}
 .cv6 canvas[data-person]{cursor:pointer}
 .tip6{position:absolute;pointer-events:none;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:8px;
@@ -527,10 +557,21 @@ figure.m6 select{font-weight:650;font-size:1em;padding:.15em .3em;border:1px sol
 .tip6 b{font-weight:700}.tip6 .m{color:var(--muted)}
 .zoom6{position:absolute;right:.5em;top:.5em;display:flex;flex-direction:column;gap:.25em}
 .zoom6 button{width:2em;height:2em;padding:0;font-size:1.1em;line-height:1;opacity:.92}
-.lay6{display:flex;flex-wrap:wrap;gap:.2em 1em;margin:.6em 0 .2em;font-size:.88em}
-.lay6 label{display:inline-flex;align-items:center;gap:.35em;cursor:pointer}
-.sw6{display:inline-block;width:1.1em;height:1.1em;vertical-align:-.2em}
-.leg6{font-size:.82em;color:var(--muted);display:flex;flex-direction:column;gap:.25em;margin-top:.3em}
+.side6{flex:1;min-width:16em;display:flex;flex-direction:column;gap:.8em}
+@media (max-width:900px){.mgrid6{flex-direction:column}figure.m6{width:100%}.side6{min-width:0;width:100%}}
+.lay6{display:grid;grid-template-columns:repeat(auto-fill,minmax(14em,1fr));gap:.6em;font-size:.9em;align-items:start}
+.span6{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:.15em 0 .35em 1.9em}
+.span6 label{flex:1;justify-content:center;padding:.15em .5em;font-size:.85em;position:relative}.span6 label+label{border-left:1px solid var(--line)}
+.span6 input{position:absolute;opacity:0;pointer-events:none}.span6 label:has(input:checked){background:var(--ink);color:var(--page)}
+.span6 label:has(input:focus-visible){outline:2px solid var(--ink);outline-offset:-2px}
+.lay6 fieldset{margin:0;padding:.35em .75em .55em;border:1px solid var(--edge);border-radius:10px;background:var(--surface);box-shadow:var(--shadow)}
+.lay6 legend{font-size:.78em;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:650;padding:0 .3em}
+.lay6 label{display:flex;align-items:center;gap:.45em;padding:.15em 0;cursor:pointer}
+.lay6 select{margin:.1em 0 .2em 1.9em;font-size:.95em;padding:.1em .3em;border:1px solid var(--edge);border-radius:6px;background:var(--surface);color:var(--ink)}
+.sw6{display:inline-block;width:1.1em;height:1.1em;vertical-align:-.2em;flex:none}
+.chip6{display:inline-block;width:1.6em;height:.8em;border-radius:.4em;vertical-align:-.05em;margin:0 .3em 0 .5em}
+.frise6{margin:.6em 0 .2em;cursor:pointer}.frise6 svg{display:block;max-width:100%}.frise6 text{font-size:11px;fill:var(--muted)}
+.leg6{font-size:.85em;color:var(--ink2);display:flex;flex-direction:column;gap:.45em;line-height:1.45}
 .leg6 .ramp{display:inline-block;width:7em;height:.7em;border-radius:3px;vertical-align:middle;margin:0 .4em}
 .sm6 .now6{position:sticky;top:0;z-index:2;background:var(--page);padding:.35em 0;font-weight:650;font-variant-numeric:tabular-nums;
  border-bottom:1px solid var(--line);margin-bottom:.4em;min-height:1.5em}
@@ -555,58 +596,64 @@ MAPS6_JS = r"""
   const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
   const CAUSE = {hunger: 'faim', thirst: 'soif', cold: 'froid', illness: 'maladie', old_age: 'vieillesse', childbirth: 'couches'};
   const SEASON = ['printemps', 'été', 'automne', 'hiver'];
-  const KINDS = {terrain: 'Terrain et relief', food: 'Nourriture', water: 'Eau', presence: 'Où ils passent leurs midis',
-    routes: 'Trajets et camps', life: 'Morts et naissances'};
-  const NOTES = {terrain: 'le sol et ses hauteurs', food: 'les plantes et arbres qui portent, par saison', water: 'ce qui se boit',
-    presence: 'le cycle montré', routes: 'de midi en midi, le cycle montré', life: 'jusqu’au cycle montré'};
+  // A camp's state at the cycle shown: founded in it, established before it, abandoned.
+  const STATE = {new: '#2e9a4f', old: '#2f6db5', gone: '#c9c3b6'};
+  const STATE_FR = {new: 'fondé à ce cycle', old: 'établi', gone: 'abandonné'};
   // The terrain's colours in the vivarium's picture (server/vivarium `picture`), exact.
   const GROUNDS = [[[120, 160, 70], 'prairie'], [[50, 100, 45], 'forêt'], [[60, 110, 170], 'eau (rivière, lac)'], [[120, 150, 180], 'gué'],
     [[90, 140, 190], 'ruisseau'], [[130, 125, 115], 'roche, falaise']];
-  const WATERS = {water: 0, ford: 1, brook: 2};
-  let B = null, terrain = null, tpix = null, Y = 1, V = null, years = {}, cum = {}, playing = null;
+  let B = null, terrain = null, tpix = null, Y = 1, V = null, years = {}, cum = {}, FR = null, T = null;   // T: the one tribe shown, or all
   let R = null, shade = null, alt = null, F = null, waterCv = null;
-  const maps = [...box.querySelectorAll('[data-m6]')].map(fig => ({fig, kind: fig.dataset.m6, cv: fig.querySelector('canvas'),
-    tip: fig.querySelector('.tip6'), on: {}, hover: null}));
-  const slider = box.querySelector('[data-yr6]'), yrLabel = box.querySelector('.yr6');
+  const fig = box.querySelector('[data-m6]');
+  const m = {fig, cv: fig.querySelector('canvas'), tip: fig.querySelector('.tip6'), on: {}, season: 1, hover: null, camps: []};
+  const lay = box.querySelector('[data-lay6]'), leg = box.querySelector('[data-leg6]'), frise = fig.querySelector('[data-frise6]');
+  const yrLabel = box.querySelector('.yr6'), chips = box.querySelector('[data-cycles6]');
+  const TS = () => T ? [T] : B.tribes, shown = t => !T || t === T;
   const sw = (inner) => `<svg class=sw6 viewBox="0 0 16 16" aria-hidden=true>${inner}</svg>`;
-  const camp = ['camps', true, sw(`<circle cx=8 cy=8 r=6 fill="${tc(B ? B.tribes[0] : 'A')}" stroke="#fff" stroke-width=1.5/>`) + ' camps'];
-  const LAYERS = {
-    terrain: () => [['shade', true, sw('<path d="M1 14L6 5L9 9L11 6L15 14Z" fill="#777"/>') + ' ombrage du relief'],
-      ['alt', false, `<i class=sw6 style="background:linear-gradient(90deg,#efe6cf,#6b4b2a)"></i> altitude en couleur`], camp],
-    food: () => [...SEASON.map((s, i) => ['s' + i, i === 1, `${s}`, 'saison']), camp],
-    water: () => [['water', true, `<i class=sw6 style="background:rgb(60,110,170)"></i> rivière et lacs`],
-      ['ford', true, `<i class=sw6 style="background:rgb(120,150,180)"></i> gués`], ['brook', true, `<i class=sw6 style="background:rgb(90,140,190)"></i> ruisseaux`], camp],
-    presence: () => [...B.tribes.map(t => ['t' + t, true, `<i class=sw6 style="background:${tc(t)};opacity:.7"></i> tribu ${esc(t)}`]),
-      ['cum', false, 'tous les cycles jusqu’à celui-ci']],
-    routes: () => [['tracks', true, sw(`<path d="M1 12L6 5L10 9L15 3" fill=none stroke="${tc(B.tribes[0])}" stroke-width=2/>`) + ' trajets'], camp,
-      ['deaths', true, sw(`<path d="M3 3L13 13M3 13L13 3" stroke="${css('--want')}" stroke-width=3/>`) + ' morts'],
-      ['births', true, sw(`<circle cx=8 cy=8 r=5 fill="${css('--birth')}" stroke="#fff"/>`) + ' naissances'],
-      ['moves', true, sw(`<path d="M2 13L13 3M13 3h-6M13 3v6" fill=none stroke="${css('--camp')}" stroke-width=2/>`) + ' maisons déplacées'],
-      ['seen', false, `<i class=sw6 style="background:${tc(B.tribes[0])};opacity:.35"></i> lieux vus`],
-      ['heard', false, `<i class=sw6 style="border:2px solid ${css('--rumour')};box-sizing:border-box"></i> lieux entendus au feu seulement`]],
-    life: () => [['want', true, sw(`<path d="M3 3L13 13M3 13L13 3" stroke="${css('--want')}" stroke-width=3/>`) + ' morts de manque'],
-      ['bg', true, sw(`<path d="M3 3L13 13M3 13L13 3" stroke="${css('--bg-death')}" stroke-width=3/>`) + ' morts de fond'],
-      ['births', true, sw(`<circle cx=8 cy=8 r=5 fill="${css('--birth')}" stroke="#fff"/>`) + ' naissances'],
-      ['cum', true, 'tous les cycles jusqu’à celui-ci'], camp],
+  const GROUPS = () => {
+    const ts = B.tribes.length > 1 ? B.tribes.map(tc) : [tc(B.tribes[0]), tc(B.tribes[0])];
+    return [
+      ['Le pays', [['pale', true, 'fond pâli'],
+        ['shade', true, sw('<path d="M1 14L6 5L9 9L11 6L15 14Z" fill="#777"/>') + ' relief'],
+        ['alt', false, `<i class=sw6 style="background:linear-gradient(90deg,#efe6cf,#6b4b2a)"></i> altitude en couleur`],
+        ['water', false, `<i class=sw6 style="background:rgb(60,110,170)"></i> eau`],
+        ['food', false, `<i class=sw6 style="background:var(--kept)"></i> nourriture qui porte`]]],
+      ['Les gens', [['presence', false, `<i class=sw6 style="background:linear-gradient(90deg,${ts.join(',')});opacity:.75"></i> où ils passent leurs midis`],
+        ['tracks', false, sw(`<path d="M1 12L6 5L10 9L15 3" fill=none stroke="${tc(B.tribes[0])}" stroke-width=2/>`) + ' trajets du cycle'],
+        ['known', false, `<i class=sw6 style="background:${tc(B.tribes[0])};opacity:.35"></i> lieux qu’ils connaissent`]]],
+      ['Les événements', [['camps', true, sw(`<rect x=1 y=4 width=14 height=8 rx=4 fill="${STATE.old}"/>`) + ' camps'],
+        ['births', true, sw(`<circle cx=8 cy=8 r=5 fill="${css('--birth')}" stroke="#fff"/>`) + ' naissances'],
+        ['deaths', true, sw(`<path d="M3 3L13 13M3 13L13 3" stroke="${css('--want')}" stroke-width=3/>`) + ' morts'],
+        ['moves', false, sw(`<path d="M2 13L13 3M13 3h-6M13 3v6" fill=none stroke="${css('--camp')}" stroke-width=2/>`) + ' maisons déplacées']]],
+    ];
   };
 
-  // --- the view: a centre in tiles and a scale in pixels a tile, the same for both maps
-  function size(m) { const r = m.cv.getBoundingClientRect(); return [r.width || 300, r.height || 300]; }
+  // --- the view: a centre in tiles and a scale in pixels a tile
+  function size() { const r = m.cv.getBoundingClientRect(); return [r.width || 300, r.height || 300]; }
+  // the farthest out: the whole map fills the frame, no border; the view never leaves the map
+  const cover = () => { const [w, h] = size(); return Math.max(w / B.tiles[0], h / B.tiles[1]); };
+  function clamp() {
+    const [w, h] = size(), W = B.tiles[0], H = B.tiles[1];
+    V.k = Math.max(cover(), Math.min(12, V.k));
+    const hw = w / 2 / V.k, hh = h / 2 / V.k;
+    V.x = W <= 2 * hw ? W / 2 : Math.min(W - hw, Math.max(hw, V.x));
+    V.y = H <= 2 * hh ? H / 2 : Math.min(H - hh, Math.max(hh, V.y));
+  }
   function frame(key) {
-    const b = B.boxes[key] || B.boxes.all, [w, h] = size(maps[0]);
+    T = key === 'all' ? null : key;
+    const b = B.boxes[key] || B.boxes.all, [w, h] = size();
     V = {x: b[0] + b[2] / 2, y: b[1] + b[3] / 2, k: Math.min(w / b[2], h / b[3])};
     box.querySelectorAll('[data-frame]').forEach(x => x.setAttribute('aria-pressed', x.dataset.frame === key));
-    drawAll();
+    m.hover = null; m.tip.hidden = true;
+    legend(); draw(); drawFrise();
   }
-  const minK = () => { const [w, h] = size(maps[0]); return Math.min(w / B.tiles[0], h / B.tiles[1]) * 0.8; };
-  function zoomAt(m, f, px, py) {
-    const [w, h] = size(m), k2 = Math.max(minK(), Math.min(12, V.k * f));
+  function zoomAt(f, px, py) {
+    const [w, h] = size(), k2 = Math.max(cover(), Math.min(12, V.k * f));
     const wx = V.x + (px - w / 2) / V.k, wy = V.y + (py - h / 2) / V.k;
     V = {x: wx - (px - w / 2) / k2, y: wy - (py - h / 2) / k2, k: k2};
-    box.querySelectorAll('[data-frame]').forEach(x => x.setAttribute('aria-pressed', 'false'));
-    drawAll();
+    draw();
   }
-  const toWorld = (m, px, py) => { const [w, h] = size(m); return [V.x + (px - w / 2) / V.k, V.y + (py - h / 2) / V.k]; };
+  const toWorld = (px, py) => { const [w, h] = size(); return [V.x + (px - w / 2) / V.k, V.y + (py - h / 2) / V.k]; };
 
   // --- the terrain: the vivarium's picture, its dots (camps, living, dead at the end) erased
   async function loadTerrain() {
@@ -661,7 +708,7 @@ MAPS6_JS = r"""
     return null;
   }
 
-  // --- the relief and the food, asked when a map needs them
+  // --- the relief and the food, asked when a layer needs them
   async function loadRelief() {
     if (R) return R;
     const r = await fetch(url('relief'));
@@ -680,7 +727,7 @@ MAPS6_JS = r"""
       const o = new Float32Array(sm.length);
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         let t = 0, n = 0;
-        for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const X = x + i, Y = y + j; if (X >= 0 && Y >= 0 && X < w && Y < h) { t += sm[Y * w + X]; n++; } }
+        for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const X = x + i, Yy = y + j; if (X >= 0 && Yy >= 0 && X < w && Yy < h) { t += sm[Yy * w + X]; n++; } }
         o[y * w + x] = t / n;
       }
       sm = o;
@@ -724,7 +771,7 @@ MAPS6_JS = r"""
     }
     return years[y] = d;
   }
-  function presenceOf(m, t) {
+  function presenceOf(t) {
     const one = (B.presence[Y] || {})[t] || [];
     if (!m.on.cum) return [one, B.peak[t] || 1];
     const key = t + Y;
@@ -736,29 +783,43 @@ MAPS6_JS = r"""
     }
     return cum[key];
   }
-  const lifeOf = m => {
+  const lifeOf = () => {
     const yd = B.dpy, last = Y * yd, first = m.on.cum ? 1 : (Y - 1) * yd + 1;
-    return {deaths: B.life.deaths.filter(e => e[3] >= first && e[3] <= last), births: B.life.births.filter(e => e[3] >= first && e[3] <= last)};
+    return {deaths: B.life.deaths.filter(e => e[3] >= first && e[3] <= last && shown(e[6])), births: B.life.births.filter(e => e[3] >= first && e[3] <= last && shown(e[4]))};
   };
-  const season = m => [0, 1, 2, 3].find(s => m.on['s' + s]) ?? 1;
 
-  // --- drawing
-  function drawCamps(g, px, w) {
-    for (const t of B.tribes) {
-      const st = B.stays[t].filter(s => s[0] <= Y);
-      if (st.length > 1) { g.setLineDash([6 * px, 4 * px]); g.strokeStyle = tc(t); g.lineWidth = 2 * px; g.beginPath(); st.forEach((s, i) => i ? g.lineTo(s[2][0], s[2][1]) : g.moveTo(s[2][0], s[2][1])); g.stroke(); g.setLineDash([]); }
-      st.forEach((s, i) => {
-        const [x, y] = s[2], now = i === st.length - 1, r = (now ? 10 : 5) * px;
-        g.beginPath(); if (now) g.arc(x, y, r, 0, 7); else { g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath(); }
-        g.fillStyle = tc(t); g.fill(); g.lineWidth = 2 * px; g.strokeStyle = '#fff'; g.stroke();
-        if (now) {
-          g.fillStyle = '#fff'; g.font = `800 ${12 * px}px system-ui,sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, x, y + px);
-          const span = s[0] === Math.min(s[1], Y) ? `cycle ${s[0]}` : `cycle ${s[0]} → cycle ${Math.min(s[1], Y)}`;
-          const sx = (x - V.x) * V.k + w / 2, right = sx > w - 140, lx = x + (right ? -14 : 14) * px;
-          g.font = `700 ${11 * px}px system-ui,sans-serif`; g.textAlign = right ? 'right' : 'left'; g.lineWidth = 3 * px; g.strokeStyle = css('--surface');
-          g.strokeText(`camp ${t}, ${span}`, lx, y); g.fillStyle = css('--ink'); g.fillText(`camp ${t}, ${span}`, lx, y);
-        }
-      });
+  // --- the camps: state at the cycle shown, and the people of the tribe who lived there until it
+  const started = t => B.stays[t].filter(s => s[0] <= Y);
+  const campState = (st, i) => i < st.length - 1 ? 'gone' : st[i][0] === Y ? 'new' : 'old';
+  function livedIn(t, s) {
+    const a = (s[0] - 1) * B.dpy + 1, b = Math.min(s[1], Y) * B.dpy;
+    let n = 0;
+    for (const [, tr, born, died] of B.lives) if (tr === t && born <= b && (died === null || died >= a)) n++;
+    return n;
+  }
+  const spanFr = (s, state) => state === 'gone' ? (s[1] > s[0] ? `du cycle ${s[0]} au cycle ${s[1]}` : `au cycle ${s[0]}`) : `depuis le cycle ${s[0]}`;
+  function pill(g, x, y, px, text, state) {
+    const big = state !== 'gone';
+    g.font = `800 ${(big ? 12 : 10) * px}px system-ui,sans-serif`;
+    const hh = (big ? 9 : 7.5) * px, hw = g.measureText(text).width / 2 + (big ? 7 : 5) * px;
+    g.globalAlpha = big ? 1 : .9;
+    g.beginPath(); g.roundRect(x - hw, y - hh, 2 * hw, 2 * hh, hh); g.fillStyle = STATE[state]; g.fill();
+    g.lineWidth = 1.5 * px; g.strokeStyle = '#fff'; g.stroke();
+    g.fillStyle = big ? '#fff' : '#5b554a'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, x, y + .5 * px);
+    g.globalAlpha = 1;
+    return [hw, hh];
+  }
+  function drawCamps(g, px) {
+    const now = [];
+    for (const t of TS()) {
+      const st = started(t);
+      if (st.length > 1) { g.setLineDash([6 * px, 4 * px]); g.strokeStyle = tc(t); g.lineWidth = 2 * px; g.globalAlpha = .7; g.beginPath(); st.forEach((s, i) => i ? g.lineTo(s[2][0], s[2][1]) : g.moveTo(s[2][0], s[2][1])); g.stroke(); g.setLineDash([]); g.globalAlpha = 1; }
+      st.forEach((s, i) => { const state = campState(st, i); (state === 'gone' ? m.camps : now).push([t, s, state]); });
+    }
+    const all = m.camps.splice(0).concat(now);   // the abandoned below, the living camps on top
+    for (const [t, s, state] of all) {
+      const n = livedIn(t, s), [hw, hh] = pill(g, s[2][0], s[2][1], px, `${t} · ${n}`, state);
+      m.camps.push({x: s[2][0], y: s[2][1], hw, hh, t, s, state, n});
     }
   }
   function cross(g, x, y, px, color) {
@@ -766,9 +827,12 @@ MAPS6_JS = r"""
     for (const [lw, c] of [[4.5, '#fff'], [2.2, color]]) { g.lineWidth = lw * px; g.strokeStyle = c; g.beginPath(); g.moveTo(x - r, y - r); g.lineTo(x + r, y + r); g.moveTo(x - r, y + r); g.lineTo(x + r, y - r); g.stroke(); }
   }
   function dot(g, x, y, px, color) { g.beginPath(); g.arc(x, y, 4.5 * px, 0, 7); g.fillStyle = color; g.fill(); g.lineWidth = 1.2 * px; g.strokeStyle = '#fff'; g.stroke(); }
-  function draw(m) {
+
+  // --- drawing: the layers in a fixed order, the ground first, the camps last
+  function draw() {
     if (!V || !terrain) return;
-    const [w, h] = size(m), dpr = window.devicePixelRatio || 1;
+    clamp();
+    const [w, h] = size(), dpr = window.devicePixelRatio || 1;
     if (m.cv.width !== Math.round(w * dpr) || m.cv.height !== Math.round(h * dpr)) { m.cv.width = Math.round(w * dpr); m.cv.height = Math.round(h * dpr); }
     const g = m.cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -777,140 +841,145 @@ MAPS6_JS = r"""
     g.imageSmoothingEnabled = false;
     const W = B.tiles[0], H = B.tiles[1], px = 1 / V.k, yd = years[Y];
     g.drawImage(terrain, 0, 0, W, H);
-    const pale = m.kind === 'water' || (m.kind !== 'terrain' && box.querySelector('[data-pale6]').checked);
-    if (pale) { g.globalAlpha = m.kind === 'water' ? .7 : .55; g.fillStyle = css('--surface'); g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
-    if (m.kind === 'terrain' && R && R.known) {
+    if (m.on.pale) { g.globalAlpha = .55; g.fillStyle = css('--surface'); g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+    if (R && R.known && (m.on.alt || m.on.shade)) {
       g.imageSmoothingEnabled = true;
       if (m.on.alt) g.drawImage(alt, 0, 0, R.size[0] * R.cell, R.size[1] * R.cell);
       if (m.on.shade) g.drawImage(shade, 0, 0, R.size[0] * R.cell, R.size[1] * R.cell);
       g.imageSmoothingEnabled = false;
-    } else if (m.kind === 'water' && waterCv) {
-      if (m.on.water && m.on.ford && m.on.brook) g.drawImage(waterCv, 0, 0, W, H);
-      else {   // a class off: draw the classes on one by one
-        const keep = [m.on.water, m.on.ford, m.on.brook];
-        if (!m.wcache || m.wkey !== keep.join()) {
-          const c = document.createElement('canvas'); c.width = waterCv.width; c.height = waterCv.height;
-          const cg = c.getContext('2d'), im = cg.createImageData(c.width, c.height);
-          for (let i = 0; i < tpix.data.length; i += 4) { const k = classAt(i) - 2; if (k >= 0 && k <= 2 && keep[k]) { im.data[i] = tpix.data[i]; im.data[i + 1] = tpix.data[i + 1]; im.data[i + 2] = tpix.data[i + 2]; im.data[i + 3] = 255; } }
-          cg.putImageData(im, 0, 0); m.wcache = c; m.wkey = keep.join();
-        }
-        g.drawImage(m.wcache, 0, 0, W, H);
-      }
-    } else if (m.kind === 'food' && F) {
-      const s = season(m), c = F.chunk_tiles, peak = F.peak[s];
+    }
+    if (m.on.water && waterCv) g.drawImage(waterCv, 0, 0, W, H);
+    if (m.on.food && F) {
+      const s = m.season, c = F.chunk_tiles, peak = F.peak[s];
       g.fillStyle = css('--kept');
-      for (const [cx, cy, by] of F.cells) { if (!by[s]) continue; g.globalAlpha = .1 + .8 * Math.log1p(by[s]) / Math.log1p(peak); g.fillRect(cx * c, cy * c, c, c); }
+      for (const [cx, cy, by] of F.cells) { if (!by[s]) continue; g.globalAlpha = .1 + .7 * Math.log1p(by[s]) / Math.log1p(peak); g.fillRect(cx * c, cy * c, c, c); }
       g.globalAlpha = 1;
-      if (m.hover && m.hover.chunk) { g.strokeStyle = css('--ink'); g.lineWidth = 2 * px; g.strokeRect(m.hover.chunk[0] * c, m.hover.chunk[1] * c, c, c); }
-    } else if (m.kind === 'presence') {
-      for (const t of B.tribes) {
-        if (!m.on['t' + t]) continue;
-        const [cells, peak] = presenceOf(m, t);
+    }
+    if (m.on.presence) {
+      for (const t of TS()) {
+        const [cells, peak] = presenceOf(t);
         g.fillStyle = tc(t);
-        for (const [cx, cy, n] of cells) { g.globalAlpha = .12 + .8 * Math.log1p(n) / Math.log1p(peak); g.fillRect(cx * B.cell, cy * B.cell, B.cell, B.cell); }
+        for (const [cx, cy, n] of cells) { g.globalAlpha = .12 + .7 * Math.log1p(n) / Math.log1p(peak); g.fillRect(cx * B.cell, cy * B.cell, B.cell, B.cell); }
       }
       g.globalAlpha = 1;
-      if (m.hover && m.hover.cell) { g.strokeStyle = css('--ink'); g.lineWidth = 2 * px; g.strokeRect(m.hover.cell[0] * B.cell, m.hover.cell[1] * B.cell, B.cell, B.cell); }
-    } else if (m.kind === 'routes' && yd) {
-      for (const t of B.tribes) {
-        const list = yd.known[t] || [];
-        if (m.on.seen) { g.fillStyle = tc(t); g.globalAlpha = .35; for (const [x, y, s] of list) if (s) g.fillRect(x * 16, y * 16, 16, 16); g.globalAlpha = 1; }
-        if (m.on.heard) { g.strokeStyle = css('--rumour'); g.lineWidth = 1.5 * px; for (const [x, y, s] of list) if (!s) g.strokeRect(x * 16 + .5, y * 16 + .5, 15, 15); }
-      }
-      if (m.on.tracks) {
-        g.lineWidth = 1 * px; g.lineJoin = 'round'; g.globalAlpha = .3;
-        for (const [id, tr] of Object.entries(yd.tracks)) { g.strokeStyle = tc(B.people[id]); g.beginPath(); tr.forEach(([, x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); }
-        g.globalAlpha = 1;
-        const lastDay = yd.days.length ? yd.days[yd.days.length - 1][1] : [];
-        for (const [id, x, y] of lastDay) { g.beginPath(); g.arc(x, y, 3 * px, 0, 7); g.fillStyle = tc(B.people[id]); g.fill(); g.lineWidth = 1 * px; g.strokeStyle = '#fff'; g.stroke(); }
-        if (m.hover && m.hover.track) {
-          const tr = yd.tracks[m.hover.track[0]]; g.strokeStyle = css('--ink'); g.lineWidth = 2.5 * px; g.beginPath();
-          tr.forEach(([, x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke();
-          const [, hx, hy] = m.hover.track[1]; g.beginPath(); g.arc(hx, hy, 5 * px, 0, 7); g.fillStyle = css('--ink'); g.fill();
-        }
-      }
-      if (m.on.moves) {
-        g.strokeStyle = css('--camp'); g.lineWidth = 2 * px;
-        for (const [, , , from, to] of yd.moves) if (from && to) { g.beginPath(); g.moveTo(from[0], from[1]); g.lineTo(to[0], to[1]); g.stroke(); g.beginPath(); g.arc(to[0], to[1], 3 * px, 0, 7); g.fillStyle = css('--camp'); g.fill(); }
+    }
+    if (m.on.known && yd) for (const t of TS()) {
+      const list = yd.known[t] || [];
+      g.fillStyle = tc(t); g.globalAlpha = .3; for (const [x, y, s] of list) if (s) g.fillRect(x * 16, y * 16, 16, 16); g.globalAlpha = 1;
+      g.strokeStyle = css('--rumour'); g.lineWidth = 1.5 * px; for (const [x, y, s] of list) if (!s) g.strokeRect(x * 16 + .5, y * 16 + .5, 15, 15);
+    }
+    if (m.on.tracks && yd) {
+      g.lineWidth = 1 * px; g.lineJoin = 'round'; g.globalAlpha = .3;
+      for (const [id, tr] of Object.entries(yd.tracks)) { if (!shown(B.people[id])) continue; g.strokeStyle = tc(B.people[id]); g.beginPath(); tr.forEach(([, x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); }
+      g.globalAlpha = 1;
+      const lastDay = yd.days.length ? yd.days[yd.days.length - 1][1] : [];
+      for (const [id, x, y] of lastDay) { if (!shown(B.people[id])) continue; g.beginPath(); g.arc(x, y, 3 * px, 0, 7); g.fillStyle = tc(B.people[id]); g.fill(); g.lineWidth = 1 * px; g.strokeStyle = '#fff'; g.stroke(); }
+      if (m.hover && m.hover.track) {
+        const tr = yd.tracks[m.hover.track[0]]; g.strokeStyle = css('--ink'); g.lineWidth = 2.5 * px; g.beginPath();
+        tr.forEach(([, x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke();
+        const [, hx, hy] = m.hover.track[1]; g.beginPath(); g.arc(hx, hy, 5 * px, 0, 7); g.fillStyle = css('--ink'); g.fill();
       }
     }
-    if (m.on.camps) drawCamps(g, px, w);
-    if (m.kind === 'routes' && yd) {
-      if (m.on.births) for (const [, x, y] of yd.births) dot(g, x, y, px, css('--birth'));
-      if (m.on.deaths) for (const [, x, y, , , want] of yd.deaths) cross(g, x, y, px, want ? css('--want') : css('--bg-death'));
+    if (m.on.moves && yd) {
+      g.strokeStyle = css('--camp'); g.lineWidth = 2 * px;
+      for (const [t, , , from, to] of yd.moves) if (from && to && shown(t)) { g.beginPath(); g.moveTo(from[0], from[1]); g.lineTo(to[0], to[1]); g.stroke(); g.beginPath(); g.arc(to[0], to[1], 3 * px, 0, 7); g.fillStyle = css('--camp'); g.fill(); }
     }
-    if (m.kind === 'life') {
-      const L = lifeOf(m);
+    if (m.on.births || m.on.deaths) {
+      const L = lifeOf();
       if (m.on.births) for (const e of L.births) dot(g, e[1], e[2], px, css('--birth'));
-      for (const e of L.deaths) if (e[5] ? m.on.want : m.on.bg) cross(g, e[1], e[2], px, e[5] ? css('--want') : css('--bg-death'));
+      if (m.on.deaths) for (const e of L.deaths) cross(g, e[1], e[2], px, e[5] ? css('--want') : css('--bg-death'));
     }
+    if (m.hover && m.hover.cell && m.on.presence) { g.strokeStyle = css('--ink'); g.lineWidth = 2 * px; g.strokeRect(m.hover.cell[0] * B.cell, m.hover.cell[1] * B.cell, B.cell, B.cell); }
+    if (m.hover && m.hover.chunk && m.on.food && F) { const c = F.chunk_tiles; g.strokeStyle = css('--ink'); g.lineWidth = 2 * px; g.strokeRect(m.hover.chunk[0] * c, m.hover.chunk[1] * c, c, c); }
+    m.camps = [];
+    if (m.on.camps) drawCamps(g, px);
     g.restore();
   }
-  function drawAll() { maps.forEach(draw); }
+
+  // --- the frieze: one line a tribe, each camp a bar from its first cycle to its last
+  function drawFrise() {
+    if (!B) return;
+    const n = B.years, Wd = Math.max(300, frise.clientWidth || 600), L = 26, iw = Wd - L - 8, rowH = 22, top = 4;
+    const Hh = top + TS().length * rowH + 16, X = y => L + (y - 1) / n * iw;
+    FR = {L, iw, n};
+    let s = '';
+    TS().forEach((t, r) => {
+      const y0 = top + r * rowH, st = started(t);
+      s += `<text x="${L - 8}" y="${y0 + 14}" text-anchor=end font-weight=700 fill="${tc(t)}">${esc(t)}</text>`;
+      B.stays[t].forEach((x, i) => {
+        const x0 = X(x[0]) + .75, x1 = X(x[1] + 1) - .75, wd = Math.max(2, x1 - x0);
+        const later = x[0] > Y, state = later ? null : campState(st, i), k = later ? null : livedIn(t, x);
+        const tip = later ? `camp ${t}, du cycle ${x[0]} au cycle ${x[1]} (plus tard)` : `camp ${t}, ${spanFr(x, state)}, ${STATE_FR[state]} : ${k} personnes y ont vécu jusqu’au cycle ${Y}`;
+        s += `<rect x="${x0.toFixed(1)}" y="${y0 + 2}" width="${wd.toFixed(1)}" height="${rowH - 6}" rx=4 fill="${later ? 'none' : STATE[state]}" stroke="${later ? 'var(--line)' : 'none'}"><title>${esc(tip)}</title></rect>`;
+        if (!later && wd > 22) s += `<text x="${((x0 + x1) / 2).toFixed(1)}" y="${y0 + 14}" text-anchor=middle font-weight=700 fill="${state === 'gone' ? '#5b554a' : '#fff'}" pointer-events=none>${k}</text>`;
+      });
+    });
+    const xm = X(Y + .5), every = n > 30 ? 5 : n > 15 ? 2 : 1;
+    s += `<line x1="${xm.toFixed(1)}" x2="${xm.toFixed(1)}" y1="0" y2="${top + TS().length * rowH}" stroke="var(--ink)" stroke-width=2/>`;
+    for (let y = 1; y <= n; y++) if (y === 1 || y % every === 0) s += `<text x="${X(y + .5).toFixed(1)}" y="${Hh - 3}" text-anchor=middle${y === Y ? ' font-weight=700 fill="var(--ink)"' : ''}>${y}</text>`;
+    frise.innerHTML = `<svg viewBox="0 0 ${Wd} ${Hh}" width="${Wd}" height="${Hh}" role=img aria-label="les camps de chaque tribu, cycle par cycle">${s}</svg>`;
+  }
 
   // --- hover: what is under the pointer
-  function nearest(m, wx, wy) {
+  function nearest(wx, wy) {
+    for (let i = m.camps.length - 1; i >= 0; i--) { const c = m.camps[i]; if (Math.abs(wx - c.x) <= c.hw && Math.abs(wy - c.y) <= c.hh) return {camp: c}; }
     const lim = 9 / V.k; let best = null, bd = lim * lim;
     const test = (d2, v) => { if (d2 < bd) { bd = d2; best = v; } };
-    if (m.kind === 'life') {
-      const L = lifeOf(m);
-      for (const e of L.deaths) if (e[5] ? m.on.want : m.on.bg) test((e[1] - wx) ** 2 + (e[2] - wy) ** 2, {death: e});
+    if (m.on.births || m.on.deaths) {
+      const L = lifeOf();
+      if (m.on.deaths) for (const e of L.deaths) test((e[1] - wx) ** 2 + (e[2] - wy) ** 2, {death: e});
       if (m.on.births) for (const e of L.births) test((e[1] - wx) ** 2 + (e[2] - wy) ** 2, {birth: e});
-      return best;
     }
-    const yd = years[Y];
-    if (!yd || m.kind !== 'routes') return null;
-    if (m.on.deaths) for (const e of yd.deaths) test((e[1] - wx) ** 2 + (e[2] - wy) ** 2, {death: e});
-    if (m.on.births) for (const e of yd.births) test((e[1] - wx) ** 2 + (e[2] - wy) ** 2, {birth: e});
     if (best) return best;
-    if (m.on.tracks) for (const [id, tr] of Object.entries(yd.tracks)) for (const p of tr) test((p[1] - wx) ** 2 + (p[2] - wy) ** 2, {track: [id, p]});
+    const yd = years[Y];
+    if (m.on.tracks && yd) for (const [id, tr] of Object.entries(yd.tracks)) if (shown(B.people[id])) for (const p of tr) test((p[1] - wx) ** 2 + (p[2] - wy) ** 2, {track: [id, p]});
     return best;
   }
   const dayFr = d => { const yd = B.dpy, doy = (d - 1) % yd; return `cycle ${Math.floor((d - 1) / yd) + 1}, ${SEASON[Math.min(3, Math.floor(doy * 4 / yd))]}, journée ${nf(d)}`; };
   const who = id => `personne ${id} <span class=m>(${esc(B.people[id] || '?')})</span>`;
   const kindFr = k => String(k).replace(/_/g, ' ');
-  function cellLines(m, wx, wy) {
+  function cellLines(wx, wy) {
     const cx = Math.floor(wx / B.cell), cy = Math.floor(wy / B.cell), yd = years[Y];
     const lines = [`<b>case de ${B.cell} m</b> <span class=m>(${nf(cx * B.cell)}, ${nf(cy * B.cell)})</span> · ${esc(ground(wx, wy))}`];
-    if (m.kind === 'terrain' && R && R.known) {
+    m.hover = {cell: [cx, cy]};
+    if (R && R.known && (m.on.shade || m.on.alt)) {
       const rx = Math.floor(wx / R.cell), ry = Math.floor(wy / R.cell);
-      if (rx >= 0 && ry >= 0 && rx < R.size[0] && ry < R.size[1]) lines.push(`altitude <b>${nf(R.dm[ry * R.size[0] + rx] / 10)} m</b> <span class=m>(de ${nf(R.lo / 10)} à ${nf(R.hi / 10)} m sur la carte)</span>`);
+      if (rx >= 0 && ry >= 0 && rx < R.size[0] && ry < R.size[1]) lines.push(`altitude <b>${nf(R.dm[ry * R.size[0] + rx] / 10)} m</b>`);
     }
-    if (m.kind === 'water') { const nw = nearestWater(wx, wy); lines.push(nw ? (nw[0] < B.scale ? `ici : <b>${esc(nw[1])}</b>` : `l’eau la plus proche : <b>${nf(nw[0])} m</b> (${esc(nw[1])})`) : 'pas d’eau à moins de 400 m'); }
-    if (m.kind === 'food' && F) {
+    if (m.on.water) { const nw = nearestWater(wx, wy); lines.push(nw ? (nw[0] < B.scale ? `ici : <b>${esc(nw[1])}</b>` : `l’eau la plus proche : <b>${nf(nw[0])} m</b> (${esc(nw[1])})`) : 'pas d’eau à moins de 400 m'); }
+    if (m.on.food && F) {
       const c = F.chunk_tiles, fx = Math.floor(wx / c), fy = Math.floor(wy / c), cell = F.index.get(fx + ',' + fy);
-      lines[0] = `<b>carré de ${c} m</b> <span class=m>(${nf(fx * c)}, ${nf(fy * c)})</span> · ${esc(ground(wx, wy))}`;
-      if (!cell) lines.push('<span class=m>rien qui porte ici, ou pas compté (loin des midis des tribus)</span>');
+      m.hover.chunk = [fx, fy];
+      if (!cell) lines.push(`<span class=m>nourriture : rien qui porte dans ce carré de ${c} m, ou pas compté</span>`);
       else {
-        lines.push('plantes et arbres qui portent : ' + SEASON.map((s, i) => `${s} <b>${nf(cell[2][i])}</b>`).join(' · '));
+        lines.push(`qui porte dans ce carré de ${c} m : ` + SEASON.map((s, i) => `${s} <b>${nf(cell[2][i])}</b>`).join(' · '));
         lines.push('surtout : ' + cell[3].map(([k, n]) => `${esc(kindFr(F.kinds[k]))} (${nf(n)})`).join(', '));
       }
-      m.hover = {chunk: [fx, fy]};
-      return lines;
     }
-    if (m.kind === 'presence') {
-      for (const t of B.tribes) {
-        const c = (presenceOf(m, t)[0]).find(c => c[0] === cx && c[1] === cy);
-        if (c) lines.push(`tribu ${esc(t)} : <b>${nf(c[2])}</b> midis de personnes ${m.on.cum ? 'jusqu’au cycle ' + Y : 'au cycle ' + Y}`);
-      }
+    if (m.on.presence) for (const t of TS()) {
+      const c = (presenceOf(t)[0]).find(c => c[0] === cx && c[1] === cy);
+      if (c) lines.push(`tribu ${esc(t)} : <b>${nf(c[2])}</b> midis de personnes ${m.on.cum ? 'jusqu’au cycle ' + Y : 'au cycle ' + Y}`);
     }
-    if (m.kind === 'presence' || m.kind === 'routes') {
-      const passed = yd && yd.cells.get(cx + ',' + cy);
+    if ((m.on.presence || m.on.tracks) && yd) {
+      const passed = yd.cells.get(cx + ',' + cy);
       if (passed) {
-        const list = [...passed].sort((a, b) => b[1] - a[1]);
+        const list = [...passed].filter(([id]) => shown(B.people[id])).sort((a, b) => b[1] - a[1]);
         lines.push('passés ici au cycle ' + Y + ' : ' + list.slice(0, 5).map(([id, n]) => `personne ${id} (${esc(B.people[id] || '?')}, ${n} midi${n > 1 ? 's' : ''})`).join(', ')
           + (list.length > 5 ? ` et ${list.length - 5} autres` : ''));
-      } else if (yd) lines.push('<span class=m>aucune personne à midi ici au cycle ' + Y + '</span>');
+      } else lines.push('<span class=m>aucune personne à midi ici au cycle ' + Y + '</span>');
     }
-    m.hover = {cell: [cx, cy]};
     return lines;
   }
-  function hover(m, ev) {
+  function hover(ev) {
     const r = m.cv.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
-    const [wx, wy] = toWorld(m, px, py), near = nearest(m, wx, wy);
+    const [wx, wy] = toWorld(px, py), near = nearest(wx, wy);
     let html = '';
     delete m.cv.dataset.person;
-    if (near && near.death) {
+    if (near && near.camp) {
+      const c = near.camp;
+      html = `<b>camp de la tribu ${esc(c.t)}</b> · ${STATE_FR[c.state]}<br>${spanFr(c.s, c.state)}<br><b>${c.n}</b> personnes y ont vécu jusqu’au cycle ${Y}`;
+      m.hover = null;
+    } else if (near && near.death) {
       const [id, , , day, cause, want] = near.death;
       html = `<b>${who(id)}</b> meurt de ${esc(CAUSE[cause] || cause)} <span class=m>(${want ? 'manque' : 'fond'})</span><br>${dayFr(day)}<br><span class=m>cliquer : sa fiche</span>`;
       m.cv.dataset.person = id; m.hover = near;
@@ -921,85 +990,99 @@ MAPS6_JS = r"""
       const [id, [day]] = near.track;
       html = `<b>${who(id)}</b> à midi<br>${dayFr(day)}<br><span class=m>cliquer : sa fiche</span>`;
       m.cv.dataset.person = id; m.hover = near;
-    } else if (wx >= 0 && wy >= 0 && wx < B.tiles[0] && wy < B.tiles[1]) html = cellLines(m, wx, wy).join('<br>');
+    } else if (wx >= 0 && wy >= 0 && wx < B.tiles[0] && wy < B.tiles[1]) html = cellLines(wx, wy).join('<br>');
     else m.hover = null;
     if (!html) { m.tip.hidden = true; } else {
       m.tip.innerHTML = html; m.tip.hidden = false;
       const tw = m.tip.offsetWidth, th = m.tip.offsetHeight;
       m.tip.style.left = Math.max(4, Math.min(r.width - tw - 4, px + 14)) + 'px'; m.tip.style.top = (py + th + 18 > r.height ? Math.max(4, py - th - 10) : py + 14) + 'px';
     }
-    draw(m);
+    draw();
+  }
+
+  // --- the legend: one line for each layer on
+  function legend() {
+    const out = [], yd = years[Y], span = m.on.cum ? `du cycle 1 au cycle ${Y}` : `au cycle ${Y}`;
+    const chip = c => `<i class=chip6 style="background:${c}"></i>`;
+    if (m.on.camps) out.push(`<span>Camps au cycle ${Y} : ${chip(STATE.new)}fondé à ce cycle ${chip(STATE.old)}établi ${chip(STATE.gone)}abandonné. Le nombre : les personnes de la tribu qui y ont vécu jusqu’au cycle ${Y}. Le tireté relie les camps d’une même tribu.</span>`);
+    if (m.on.births || m.on.deaths) {
+      const L = lifeOf(), want = L.deaths.filter(e => e[5]).length, bits = [];
+      if (m.on.births) bits.push(`<b>${L.births.length}</b> naissances (magenta)`);
+      if (m.on.deaths) bits.push(`<b>${L.deaths.length}</b> morts (<b>${want}</b> de manque en rouge, ${L.deaths.length - want} de fond en gris)`);
+      out.push(`<span>${span[0].toUpperCase() + span.slice(1)} : ${bits.join(', ')}. Survoler : qui, quand ; cliquer : sa fiche.</span>`);
+    }
+    if (m.on.presence) out.push(TS().map(t => `<span>midis de la tribu ${esc(t)} ${span} : peu<i class=ramp style="background:linear-gradient(90deg,color-mix(in srgb,${tc(t)} 14%,transparent),${tc(t)})"></i>souvent (jusqu’à ${nf(presenceOf(t)[1])} midis de personnes par case de ${B.cell} m)</span>`).join(''));
+    if (m.on.tracks && yd) out.push(`<span>Trajets du cycle ${Y} : une ligne par personne, de midi en midi ; le point cerclé de blanc, son dernier midi.</span>`);
+    const mv = yd ? yd.moves.filter(x => shown(x[0])).length : 0;
+    if (m.on.moves && yd) out.push(`<span>${mv} maison${mv > 1 ? 's' : ''} déplacée${mv > 1 ? 's' : ''} au cycle ${Y} (trait sarcelle, de l’ancienne à la nouvelle).</span>`);
+    if (m.on.known) out.push(`<span>Lieux connus à la fin du cycle ${Y} : pleins, vus par l’un d’eux ; encadrés, entendus au feu seulement.</span>`);
+    if (m.on.food) out.push(F && F.cells.length ? `<span>Nourriture en ${esc(SEASON[m.season])} : peu<i class=ramp style="background:linear-gradient(90deg,color-mix(in srgb,var(--kept) 14%,transparent),var(--kept))"></i>beaucoup (jusqu’à ${nf(F.peak[m.season])} plantes et arbres qui portent par carré de ${F.chunk_tiles} m) ; comptée seulement près des midis des tribus.</span>` : '<span>Ce run n’a pas la carte de la nourriture.</span>');
+    if (m.on.shade || m.on.alt) out.push(R && R.known ? `<span>Relief : lumière du nord-ouest, pentes trois fois exagérées ; altitude de ${nf(R.lo / 10)} m (clair) à ${nf(R.hi / 10)} m (foncé).</span>` : (R ? '<span>Ce run n’a pas le relief.</span>' : ''));
+    leg.innerHTML = out.join('');
   }
 
   // --- controls
+  async function sync() {
+    lay.querySelectorAll('[data-l]').forEach(x => { m.on[x.dataset.l] = x.checked; });
+    m.on.cum = lay.querySelector('[name=span6][value=all]').checked;
+    m.season = +lay.querySelector('[data-season6]').value;
+    try { if (m.on.shade || m.on.alt) await loadRelief(); if (m.on.food) await loadFood(); }
+    catch (e) { leg.textContent = 'les données de ce calque n’ont pas pu être lues (' + e.message + ')'; return; }
+    m.hover = null; m.tip.hidden = true;
+    legend(); draw();
+  }
+  function buildLayers() {
+    lay.innerHTML = GROUPS().map(([title, items]) => `<fieldset><legend>${title}</legend>` + items.map(([k, on, label]) =>
+      `<label><input type=checkbox data-l="${k}"${on ? ' checked' : ''}> ${label}</label>`
+      + (k === 'deaths' ? '<div class=span6 role=radiogroup aria-label="naissances, morts et midis : quels cycles"><label><input type=radio name=span6 value=cycle> le cycle choisi</label>'
+        + '<label><input type=radio name=span6 value=all checked> tous jusqu’à lui</label></div>' : '')
+      + (k === 'food' ? `<select data-season6 aria-label="saison">${SEASON.map((s, i) => `<option value=${i}${i === 1 ? ' selected' : ''}>en ${s}</option>`).join('')}</select>` : '')).join('') + '</fieldset>').join('');
+    lay.querySelectorAll('input,select').forEach(x => { x.onchange = sync; });
+  }
   async function setYear(y) {
-    Y = y; slider.value = y; yrLabel.textContent = 'cycle ' + y;
+    y = Math.max(1, Math.min(B.years, y));
+    Y = y;
+    chips.querySelectorAll('[data-cy]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.cy === y));
+    box.querySelector('[data-prev6]').disabled = y <= 1; box.querySelector('[data-next6]').disabled = y >= B.years;
+    const f = (y - 1) * B.dpy + 1;
+    yrLabel.textContent = `journées ${nf(f)} à ${nf(f + B.dpy - 1)}`;
     try { await year(y); } catch (e) { yrLabel.textContent = 'cycle ' + y + ' (illisible)'; }
-    if (Y === y) { maps.forEach(m => { m.hover = null; m.tip.hidden = true; }); legends(); drawAll(); }
-  }
-  function legend(m) {
-    const yd = years[Y];
-    if (m.kind === 'presence') return B.tribes.map(t => { const pk = presenceOf(m, t)[1];
-      return `<span>tribu ${esc(t)}, ${esc(B.sides[t] || '')} : peu<i class=ramp style="background:linear-gradient(90deg,color-mix(in srgb,${tc(t)} 14%,transparent),${tc(t)})"></i>souvent (1 à ${nf(pk)} midis de personnes par case, échelle logarithmique)</span>`; }).join('')
-      + '<span>Un midi de personne : une personne vue à midi dans la case, une journée.</span>';
-    if (m.kind === 'routes') return yd ? `<span>cycle ${Y} : ${yd.deaths.length} mort${yd.deaths.length > 1 ? 's' : ''} (${yd.deaths.filter(d => d[5]).length} de manque, en rouge ; de fond en gris), ${yd.births.length} naissance${yd.births.length > 1 ? 's' : ''} (magenta), ${yd.moves.length} maison${yd.moves.length > 1 ? 's' : ''} déplacée${yd.moves.length > 1 ? 's' : ''} (sarcelle). Points cerclés de blanc : chacun au dernier midi du cycle.</span>` : '';
-    if (m.kind === 'life') { const L = lifeOf(m), want = L.deaths.filter(e => e[5]).length;
-      return `<span>${m.on.cum ? 'du cycle 1 au cycle ' + Y : 'au cycle ' + Y} : <b>${L.deaths.length}</b> morts (<b>${want}</b> de manque en rouge, ${L.deaths.length - want} de fond en gris), <b>${L.births.length}</b> naissances (magenta). Survoler : qui, quand ; cliquer : sa fiche.</span>`; }
-    if (m.kind === 'terrain') return R && R.known ? `<span>Ombrage : la lumière vient du nord-ouest, les pentes trois fois exagérées. Altitude de ${nf(R.lo / 10)} m (clair) à ${nf(R.hi / 10)} m (foncé), une valeur tous les ${R.cell} m.</span><span>Le sol : prairie, forêt, eau, gué, ruisseau, roche.</span>` : '<span>Ce run n’a pas le relief (relancer avec le vivarium récent).</span>';
-    if (m.kind === 'water') return '<span>Le reste de la carte pâli. Survoler : l’eau la plus proche et sa distance.</span>';
-    if (m.kind === 'food') return F && F.cells.length ? `<span>${esc(SEASON[season(m)])} : peu<i class=ramp style="background:linear-gradient(90deg,color-mix(in srgb,var(--kept) 14%,transparent),var(--kept))"></i>beaucoup (1 à ${nf(F.peak[season(m)])} plantes et arbres qui portent par carré de ${F.chunk_tiles} m, échelle logarithmique).</span><span>Comptés seulement là où les tribus ont passé un midi, et ${F.margin_chunks} carrés autour.</span>` : '<span>Ce run n’a pas la carte de la nourriture (relancer avec le vivarium récent).</span>';
-    return '';
-  }
-  function legends() { maps.forEach(m => { m.fig.querySelector('[data-leg6]').innerHTML = legend(m); }); }
-  async function setKind(m, kind) {
-    m.kind = kind; m.hover = null; m.tip.hidden = true; m.on = {};
-    m.fig.querySelector('[data-kind6]').value = kind;
-    m.fig.querySelector('.note6').textContent = ' · ' + NOTES[kind];
-    const lay = m.fig.querySelector('[data-lay6]');
-    lay.innerHTML = LAYERS[kind]().map(([k, on, label, group]) => `<label><input type=${group ? 'radio' : 'checkbox'}${group ? ` name="${group}-${maps.indexOf(m)}"` : ''} data-l="${k}"${on ? ' checked' : ''}> ${label}</label>`).join('');
-    lay.querySelectorAll('[data-l]').forEach(c => {
-      m.on[c.dataset.l] = c.checked;
-      c.onchange = () => { lay.querySelectorAll('[data-l]').forEach(x => { m.on[x.dataset.l] = x.checked; }); legends(); draw(m); };
-    });
-    try { if (kind === 'terrain') await loadRelief(); if (kind === 'food') await loadFood(); }
-    catch (e) { m.fig.querySelector('[data-leg6]').textContent = 'les données de cette carte n’ont pas pu être lues (' + e.message + ')'; }
-    legends(); draw(m);
+    if (Y === y) { m.hover = null; m.tip.hidden = true; legend(); draw(); drawFrise(); }
   }
   function bind() {
-    slider.max = B.years; slider.oninput = () => setYear(+slider.value);
-    box.querySelector('[data-frames6]').innerHTML = B.tribes.map(t => `<button type=button data-frame="${esc(t)}">tribu ${esc(t)}</button>`).join('')
-      + '<button type=button data-frame=all>toute la carte</button>';
+    chips.innerHTML = Array.from({length: B.years}, (_, i) => `<button type=button data-cy=${i + 1}>${i + 1}</button>`).join('');
+    chips.querySelectorAll('[data-cy]').forEach(b => b.onclick = () => setYear(+b.dataset.cy));
+    box.querySelector('[data-prev6]').onclick = () => setYear(Y - 1);
+    box.querySelector('[data-next6]').onclick = () => setYear(Y + 1);
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (/^(INPUT|SELECT|TEXTAREA)$/.test((e.target.tagName || '')) && e.target.type !== 'checkbox' && e.target.type !== 'radio') return;
+      const r = box.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight) return;   // only while the map is on screen
+      e.preventDefault(); setYear(Y + (e.key === 'ArrowRight' ? 1 : -1));
+    });
+    box.querySelector('[data-frames6]').innerHTML = `<button type=button data-frame=all>${B.tribes.length > 2 ? 'toutes' : 'les deux'}</button>`
+      + B.tribes.map(t => `<button type=button data-frame="${esc(t)}"><span style="color:${tc(t)}">●</span> ${esc(t)} seule</button>`).join('');
     box.querySelectorAll('[data-frame]').forEach(b => b.onclick = () => frame(b.dataset.frame));
-    box.querySelector('[data-pale6]').onchange = drawAll;
-    const play = box.querySelector('[data-play6]');
-    play.onclick = () => {
-      if (playing) { clearInterval(playing); playing = null; play.textContent = '▶ les cycles'; return; }
-      play.textContent = '❚❚ arrêter';
-      if (Y >= B.years) setYear(1);
-      playing = setInterval(() => { if (Y >= B.years) { play.click(); return; } setYear(Y + 1); }, 900);
-    };
-    for (const m of maps) {
-      const sel = m.fig.querySelector('[data-kind6]');
-      sel.innerHTML = Object.entries(KINDS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
-      sel.onchange = () => setKind(m, sel.value);
-      let drag = null, moved = false;
-      m.cv.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; moved = false; m.cv.setPointerCapture(e.pointerId); });
-      m.cv.addEventListener('pointermove', e => {
-        if (drag) {
-          const dx = e.clientX - drag[0], dy = e.clientY - drag[1];
-          if (Math.abs(dx) + Math.abs(dy) > 3) { moved = true; m.cv.classList.add('drag'); }
-          if (moved) { V.x -= dx / V.k; V.y -= dy / V.k; drag = [e.clientX, e.clientY]; m.tip.hidden = true; box.querySelectorAll('[data-frame]').forEach(x => x.setAttribute('aria-pressed', 'false')); drawAll(); return; }
-        }
-        hover(m, e);
-      });
-      m.cv.addEventListener('pointerup', () => { drag = null; m.cv.classList.remove('drag'); });
-      m.cv.addEventListener('pointerleave', () => { m.tip.hidden = true; m.hover = null; delete m.cv.dataset.person; draw(m); });
-      m.cv.addEventListener('click', e => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
-      m.cv.addEventListener('wheel', e => { e.preventDefault(); const r = m.cv.getBoundingClientRect(); zoomAt(m, e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top); }, {passive: false});
-      m.fig.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { const [w, h] = size(m); zoomAt(m, b.dataset.z === '1' ? 1.5 : 1 / 1.5, w / 2, h / 2); });
-    }
-    new ResizeObserver(() => drawAll()).observe(maps[0].cv.parentElement);
-    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawAll);
+    box.style.setProperty('--ar', B.tiles[0] / B.tiles[1]);
+    frise.onclick = e => { if (!FR) return; const r = frise.getBoundingClientRect(); setYear(Math.max(1, Math.min(FR.n, Math.floor((e.clientX - r.left - FR.L) / FR.iw * FR.n) + 1))); };
+    let drag = null, moved = false;
+    m.cv.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; moved = false; m.cv.setPointerCapture(e.pointerId); });
+    m.cv.addEventListener('pointermove', e => {
+      if (drag) {
+        const dx = e.clientX - drag[0], dy = e.clientY - drag[1];
+        if (Math.abs(dx) + Math.abs(dy) > 3) { moved = true; m.cv.classList.add('drag'); }
+        if (moved) { V.x -= dx / V.k; V.y -= dy / V.k; drag = [e.clientX, e.clientY]; m.tip.hidden = true; draw(); return; }
+      }
+      hover(e);
+    });
+    m.cv.addEventListener('pointerup', () => { drag = null; m.cv.classList.remove('drag'); });
+    m.cv.addEventListener('pointerleave', () => { m.tip.hidden = true; m.hover = null; delete m.cv.dataset.person; draw(); });
+    m.cv.addEventListener('click', e => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+    m.cv.addEventListener('wheel', e => { e.preventDefault(); const r = m.cv.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top); }, {passive: false});
+    fig.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { const [w, h] = size(); zoomAt(b.dataset.z === '1' ? 1.5 : 1 / 1.5, w / 2, h / 2); });
+    new ResizeObserver(() => { draw(); drawFrise(); }).observe(fig);
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
   }
   async function start() {
     try {
@@ -1007,9 +1090,9 @@ MAPS6_JS = r"""
       if (!r.ok) throw new Error('carte ' + r.status);
       B = await r.json();
       await loadTerrain();
-    } catch (e) { box.insertAdjacentHTML('afterbegin', '<p class=muted>les cartes n’ont pas pu être lues (' + esc(e.message) + ')</p>'); return; }
-    bind(); frame(B.tribes[0] || 'all');
-    await Promise.all(maps.map(m => setKind(m, m.kind)));
+    } catch (e) { box.insertAdjacentHTML('afterbegin', '<p class=muted>la carte n’a pas pu être lue (' + esc(e.message) + ')</p>'); return; }
+    buildLayers(); bind(); frame('all');
+    await sync();
     setYear(B.years);
   }
   const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); start(); } }, {rootMargin: '300px'});

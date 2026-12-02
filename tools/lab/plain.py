@@ -445,6 +445,79 @@ def summary_line(d):
     return '<p class=sumline>' + " · ".join(parts) + "</p>"
 
 
+CHILD_YEARS = 16   # under it a child (`content/needs.ron`, `child_years`, D56)
+
+
+def summary_card(d):
+    """The run at a glance, a banner: the time and the tribes; « 50 → 173 » very large with the
+    population's curve beside it; three quiet dots (births, deaths, lived in all); two thin bars,
+    the deaths cut by cause and the living at the end (women and men, children and adults, the mean age)."""
+    sm = reading.summary(d)
+    days = reading.run_days(d)
+    yd = reading.age_year_days(d)
+    ay = days / yd if days else 0
+    nt = len([t for t in reading.tribes(d) if t is not None])
+    title = (f"{fmt(days)} journées de jeu · {years_words(ay)} année{'s' if ay >= 2 else ''} d’âge"
+             + (f" · {fmt(nt)} tribu{'s' if nt > 1 else ''}" if nt else ""))
+    hero = (f'<div class=hero><div class=big><span class=from>{fmt(sm["start"])}</span><span class=arrow>→</span>'
+            f'<span class=to>{fmt(sm["alive"])}</span></div><div class=k>vivants, du départ à la fin</div></div>')
+    spark = sparkline(d)
+    dots = (f'<div class=dots><span><i class="dot births"></i><b>{fmt(sm["births"])}</b> naissance{"s" if sm["births"] > 1 else ""}</span>'
+            f'<span><i class="dot dead"></i><b>{fmt(sm["dead"])}</b> mort{"s" if sm["dead"] > 1 else ""}</span>'
+            f'<span><i class="dot lived"></i><b>{fmt(sm["start"] + sm["births"])}</b> ont vécu en tout</span></div>')
+
+    def bar(parts):
+        return '<div class=bar>' + "".join(f'<i style="flex:{n};background:{c}" title="{h(t)}"></i>' for n, c, t in parts if n) + "</div>"
+
+    rows = []
+    by = [(c, n) for c, n in sorted(sm["deaths"].items(), key=lambda x: -x[1]) if n]
+    if by:
+        parts = [(n, reading.CAUSE_COLOR.get(c, "#666"), f"{fmt(n)} {DEATH_WORDS.get(c, 'de ' + reading.cause_fr(c))}") for c, n in by]
+        legend = " · ".join(f'<i class=sw style="background:{reading.CAUSE_COLOR.get(c, "#666")}"></i>'
+                            f'{h("en couches" if c == "childbirth" else reading.cause_fr(c))} <b>{fmt(n)}</b>' for c, n in by)
+        rows.append(f'<div class=row><span class=lbl>Morts</span><div class=cell>{bar(parts)}<div class=legend>{legend}</div></div></div>')
+    living = [p for p in d.get("people", []) if not p.get("died")]
+    ages = [a for a in (reading.age_days(d, p) for p in living) if a is not None]
+    if living:
+        women = sum(1 for p in living if p.get("sex") == "woman")
+        men = sum(1 for p in living if p.get("sex") == "man")
+        kids = sum(1 for a in ages if a < CHILD_YEARS * yd)
+        adults = len(ages) - kids
+        mean = sum(ages) / len(ages) / yd if ages else None
+        sexes = bar([(women, "#c2577f", f"{fmt(women)} femmes"), (men, "#3b74b8", f"{fmt(men)} hommes")])
+        gens = bar([(kids, "#e3b23c", f"{fmt(kids)} enfants"), (adults, "#7a8f5a", f"{fmt(adults)} adultes")])
+        rows.append(f'<div class=row><span class=lbl>Vivants</span><div class=cell>{sexes}<div class=legend>'
+                    f'<i class=sw style="background:#c2577f"></i>femmes <b>{fmt(women)}</b> · <i class=sw style="background:#3b74b8"></i>hommes <b>{fmt(men)}</b></div>'
+                    f'{gens}<div class=legend><i class=sw style="background:#e3b23c"></i>enfants (moins de {CHILD_YEARS} ans) <b>{fmt(kids)}</b> · '
+                    f'<i class=sw style="background:#7a8f5a"></i>adultes <b>{fmt(adults)}</b>'
+                    + (f' · âge moyen <b>{years_words(mean)} ans</b>' if mean is not None else "") + '</div></div></div>')
+    return (f'<section class=runcard><p class=rtitle>{title}</p><div class=top>{hero}{spark}</div>{dots}'
+            f'<div class=rows>{"".join(rows)}</div></section>')
+
+
+def sparkline(d):
+    """The whole population over the days, a small filled curve (all tribes summed), no axes."""
+    c = d.get("curves") or {}
+    days = c.get("days") or []
+    by = [v for v in (c.get("alive_by_tribe") or []) if v]
+    if not days or not by:
+        return ""
+    n = min(len(days), *(len(v) for v in by))
+    tot = [sum(v[i] for v in by) for i in range(n)]
+    if n < 2:
+        return ""
+    w, hgt = 320, 90
+    top = max(tot) or 1
+    x0, x1 = days[0], days[n - 1] or 1
+    pts = [(round((days[i] - x0) / max(1, x1 - x0) * w, 1), round(hgt - tot[i] / top * (hgt - 6) - 2, 1)) for i in range(n)]
+    line = " ".join(f"{x},{y}" for x, y in pts)
+    area = f"0,{hgt} " + line + f" {w},{hgt}"
+    return (f'<div class=spark><svg viewBox="0 0 {w} {hgt}" preserveAspectRatio=none role=img aria-label="la population au fil du temps">'
+            f'<polygon points="{area}" fill="#2b7a3d" fill-opacity=".12"/><polyline points="{line}" fill=none stroke="#2b7a3d" stroke-width=2 '
+            f'vector-effect=non-scaling-stroke/></svg><div class=k>la population, de la journée 1 à la journée {fmt(days[n - 1])}'
+            f' (au plus haut : {fmt(top)})</div></div>')
+
+
 def frise(d):
     """Births and deaths on one line of time: a birth a small mark above the line, a death a mark
     below in the colour of its cause, at its day; the winters in pale bands."""
@@ -671,7 +744,7 @@ def run_body(s, r, d, store=None, year=None):
     if d is None:
         live = f" Le run est en cours : {fmt(r.get('alive'))} vivants, {fmt(r.get('dead'))} morts d’après le log." if r.get("state") == "en cours" else ""
         return "".join(head) + f'<p class="err">{reading.NO_DATA}.{h(live)}</p>'
-    head.append(summary_line(d))
+    head.append(summary_card(d))
     chron = reading.chronicle_html(d, year, f"/chronique/{urllib.parse.quote(serie)}/{urllib.parse.quote(name)}")
     if chron:
         chron = chron.replace("<h2>La chronique</h2>", f"<h2>La chronique</h2><p class=lead>{h(LEADS['chronique'])}</p>" + panels.chronicle_lead(d)
@@ -722,6 +795,27 @@ table.plain span.good,table.plain span.bad{padding:0 .25em;border-radius:3px}tab
 ul.colhelp{font-size:.88em;color:var(--ink2);padding-left:1.1em;margin:.4em 0 1.2em;line-height:1.5;columns:2 24em;column-gap:2.5em}ul.colhelp li{break-inside:avoid;margin:0 0 .3em}
 .foot{font-size:.8em;color:var(--muted);margin-top:2.5em;border-top:1px solid var(--line);padding-top:.6em}
 .sumline{font-size:1.05em;line-height:1.6;margin:.4em 0 1.2em;max-width:60em}
+.runcard{background:linear-gradient(135deg,#f3f7ef 0%,var(--surface) 60%);border:1px solid var(--edge);border-radius:16px;
+ padding:1.3em 1.7em 1.2em;margin:.8em auto 1.8em;max-width:58em;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+.runcard .rtitle{margin:0 0 .6em;color:var(--muted);font-size:.95em;letter-spacing:.02em}
+.runcard .top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1em 2em}
+.runcard .hero .big{font-size:4.2em;font-weight:750;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.runcard .hero .from{color:var(--ink2)}.runcard .hero .arrow{color:var(--muted);font-weight:400;margin:0 .15em;font-size:.7em;vertical-align:.1em}
+.runcard .hero .to{color:#2b7a3d}.runcard .k{color:var(--muted);font-size:.88em;margin-top:.3em}
+.runcard .spark{flex:1 1 16em;max-width:24em}.runcard .spark svg{width:100%;height:5.5em;display:block}
+.runcard .dots{display:flex;flex-wrap:wrap;gap:.4em 1.8em;margin:1.1em 0 .4em;font-size:1.05em;color:var(--ink2)}
+.runcard .dots b{color:var(--ink);font-variant-numeric:tabular-nums}
+.runcard .dot{display:inline-block;width:.6em;height:.6em;border-radius:50%;margin-right:.45em;vertical-align:.05em}
+.runcard .dot.births{background:#4fa35e}.runcard .dot.dead{background:#b3261e}.runcard .dot.lived{background:#9a9a92}
+.runcard .rows{border-top:1px solid var(--line);margin-top:.9em;padding-top:.5em}
+.runcard .row{display:grid;grid-template-columns:5.5em 1fr;gap:.2em 1em;align-items:start;margin:.6em 0}
+.runcard .row .lbl{font-size:.85em;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;padding-top:.1em}
+.runcard .bar{display:flex;height:.7em;border-radius:4px;overflow:hidden;background:var(--line);margin:.2em 0 .25em}
+.runcard .bar i{display:block;min-width:3px}
+.runcard .legend{font-size:.88em;color:var(--ink2);line-height:1.6;margin-bottom:.35em}
+@media (max-width:560px){.runcard .hero .big{font-size:3em}.runcard .row{grid-template-columns:1fr}}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .runcard{background:var(--surface)}}
+:root[data-theme="dark"] .runcard{background:var(--surface)}
 p.lead{color:var(--ink2);margin:0 0 .8em;max-width:62ch}
 i.sw{display:inline-block;width:.8em;height:.8em;border-radius:2px;margin:0 .3em 0 .1em;vertical-align:-.05em}
 ul.plainlist{margin:.2em 0 .8em;padding-left:1.2em}

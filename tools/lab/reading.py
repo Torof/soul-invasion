@@ -1476,10 +1476,12 @@ def tiles_html(sm, other=None, label=None):
 
 RUN_CSS = """
 main:has(.runpage){max-width:1320px}
-.runpage{display:grid;grid-template-columns:11em minmax(0,1fr);gap:2.2em;align-items:start}
-.toc{position:sticky;top:1em;font-size:.9em;border-left:2px solid var(--line);padding:.2em 0 .2em .9em}
-.toc b{display:block;color:var(--muted);font-size:.8em;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.4em}
-.toc a{display:block;color:var(--ink2);text-decoration:none;padding:.16em 0}.toc a:hover{color:var(--ink)}
+.runpage{display:block}
+body:has(.runpage){padding-left:14em}
+.toc{position:fixed;left:0;top:0;bottom:0;width:12.5em;overflow-y:auto;z-index:5;font-size:.92em;background:var(--surface);
+ border-right:1px solid var(--edge);padding:1.4em 1em 1.4em 1.3em;box-shadow:1px 0 6px rgba(0,0,0,.04)}
+.toc b{display:block;color:var(--muted);font-size:.8em;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.6em}
+.toc a{display:block;color:var(--ink2);text-decoration:none;padding:.28em .5em;margin:0 -.5em;border-radius:6px}.toc a:hover{background:var(--zebra)}.toc a:hover{color:var(--ink)}
 .toc a.sub{padding-left:.9em;font-size:.92em;color:var(--muted)}.toc a.on{color:var(--ink);font-weight:650}
 .runpage section{scroll-margin-top:1em}
 section.group{margin:2.6em 0 0;padding-top:1.2em;border-top:2px solid var(--line)}
@@ -1577,8 +1579,8 @@ dialog.fiche .close{position:sticky;top:0;float:right;margin:-.2em -.3em 0 .5em}
 dialog.fiche ul{margin:.2em 0;padding-left:1.2em}dialog.fiche li{margin:.15em 0}
 svg.frise{width:100%;height:auto;display:block;margin:.6em 0 .2em}
 @media (max-width:980px){.map2{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:860px){.runpage{grid-template-columns:minmax(0,1fr);gap:.4em}main:has(.runpage){padding-left:1em;padding-right:1em}
-.toc{position:static;border-left:0;padding:0;display:flex;flex-wrap:wrap;gap:.3em}
+@media (max-width:860px){.runpage{display:block}body:has(.runpage){padding-left:0}main:has(.runpage){padding-left:1em;padding-right:1em}
+.toc{position:static;width:auto;border-right:0;box-shadow:none;background:none;padding:0 0 .8em;display:flex;flex-wrap:wrap;gap:.3em}
 .toc b{width:100%;margin:0}.toc a,.toc a.sub{padding:.1em .6em;background:var(--chip);border-radius:1em;font-size:.9em}
 .hero{font-size:1.35em}.filters{position:static}.tablebox{overflow-x:auto}
 li.day{grid-template-columns:3.2em minmax(0,1fr)}}
