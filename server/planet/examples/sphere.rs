@@ -462,6 +462,8 @@ fn pull_apart(
     set(&mut g, now);
     let mut h = Hybrid::new(g, 0);
     let mut cost = Cost::default();
+    // Evaluations, and those whose balance was found.
+    let (mut evals, mut found) = (0, 0);
     loop {
         let t = h.t_kyr();
         let done = match (ramp, broke) {
@@ -479,6 +481,10 @@ fn pull_apart(
         let clock = Instant::now();
         let st = h.step(s, calm(), 250);
         cost.add(st.evaluated, clock.elapsed().as_secs_f64() * 1000.0);
+        if st.evaluated {
+            evals += 1;
+            found += usize::from(st.log.converged);
+        }
         // Across: the yielding links reach over 80 % of the disc's width
         // along the cut (their count would not do: a band crosses more
         // links a cell with the diagonals).
@@ -532,7 +538,8 @@ fn pull_apart(
     let line = format!(
         "{title}: {n} cells, pull {per:.3e} a cell ({load:.2} of the cut's strength{}; alone it drifts at ~{drift:.0} mm a year); \
          at {} My: {} links yield ({} open, {} slide, {} close), band at {:+.1}° from perpendicular to the pull, \
-         {:.2} cells thick ({:.1} at most; {:.2} cells touched a cell of length), length {:.1} cells, {} links farther than 3 cells; {}",
+         {:.2} cells thick ({:.1} at most; {:.2} cells touched a cell of length), length {:.1} cells, {} links farther than 3 cells; \
+         balance found in {found} evaluations of {evals}; {}",
         broke.map_or_else(String::new, |(t, _)| format!(
             ", the band across at {:.2} My",
             t as f64 / 1000.0
