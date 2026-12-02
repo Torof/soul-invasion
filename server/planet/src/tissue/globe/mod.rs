@@ -49,7 +49,7 @@ use crate::math::RADIUS_KM;
 pub mod blocks;
 pub(crate) mod levels;
 pub mod net;
-pub(crate) mod par;
+pub mod par;
 pub mod record;
 
 use levels::{B3, Ladder, RLevel};

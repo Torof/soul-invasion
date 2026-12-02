@@ -17,7 +17,9 @@
 //!   of the planet of the same 50 × 50 cells (D): ridge's birth and the
 //!   block's speed.
 //! - `transport`: the whole planet turning at 30 mm a year for 200 My,
-//!   carrying a continent and stripes of floor age.
+//!   carrying a continent and stripes of floor age, each cell's drive the
+//!   drag of its class at the time (`--drive-at-start`: the start's, as
+//!   in step 2d).
 //!
 //! Each scene writes `bilan-<scene>.txt` and its pictures in `DIR`.
 
@@ -42,6 +44,7 @@ use std::time::Instant;
 
 use planet::tissue::globe::blocks::Hybrid;
 use planet::tissue::globe::net::{GS, Net, Outer, W};
+use planet::tissue::globe::par;
 use planet::tissue::globe::{Globe, Scene, Trench};
 use planet::tissue::{CELL_KM, DAMAGE_FULL, Drive, Mode, Setup, Tissue};
 use planet::{Settings, Sphere};
@@ -58,8 +61,9 @@ const FACE: usize = 100;
 /// Step 2b's solver instead of the stress–velocity Newton method (`--old-solver`).
 static OLD_SOLVER: AtomicBool = AtomicBool::new(false);
 /// The transport's drive recomputed at each step from the cells' classes
-/// then (`--follow`), not fixed at the start's.
-static FOLLOW: AtomicBool = AtomicBool::new(false);
+/// then (the rule since 2 December); `--drive-at-start` fixes it at the
+/// start's, as step 2d did, for bit comparisons with step 2d's readouts.
+static FOLLOW: AtomicBool = AtomicBool::new(true);
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -72,7 +76,14 @@ fn main() {
     std::fs::create_dir_all(&out).expect("the out folder");
     let pictures = !args.iter().any(|a| a == "--no-png");
     OLD_SOLVER.store(args.iter().any(|a| a == "--old-solver"), Ordering::Relaxed);
-    FOLLOW.store(args.iter().any(|a| a == "--follow"), Ordering::Relaxed);
+    if args.iter().any(|a| a == "--spawn-cost") {
+        spawn_cost();
+        return;
+    }
+    FOLLOW.store(
+        !args.iter().any(|a| a == "--drive-at-start"),
+        Ordering::Relaxed,
+    );
     let scenes = arg("--scene").unwrap_or_else(|| "imprint,rigid,cap,square,transport".into());
     let s = Settings::default();
     // The imprint's pull, of the intact cut's strength.
@@ -158,8 +169,8 @@ fn main() {
             } else {
                 "bilan-imprint.txt".into()
             }
-        } else if scene == "transport" && FOLLOW.load(Ordering::Relaxed) {
-            "bilan-transport-follow.txt".into()
+        } else if scene == "transport" && !FOLLOW.load(Ordering::Relaxed) {
+            "bilan-transport-drive-at-start.txt".into()
         } else if scene == "square" && side != 50 {
             format!("bilan-square-{side}.txt")
         } else {
@@ -875,17 +886,23 @@ fn rigid(s: &Settings, planet: Net) -> String {
         );
     };
     let clock = Instant::now();
+    let was = par::shared();
     let st = h.step(s, calm(), 1000);
     cost.add(st.evaluated, clock.elapsed().as_secs_f64() * 1000.0);
+    shared_line("first evaluation", was, clock);
     read(&h, &mut rep, "first evaluation, from rest");
     while h.t_kyr() < 5_000 {
         let clock = Instant::now();
+        let was = par::shared();
         let st = h.step(s, calm(), 1000);
         cost.add(st.evaluated, clock.elapsed().as_secs_f64() * 1000.0);
+        shared_line("blocks step", was, clock);
     }
     let clock = Instant::now();
+    let was = par::shared();
     let st = h.step(s, calm(), 1000);
     cost.add(st.evaluated, clock.elapsed().as_secs_f64() * 1000.0);
+    shared_line("evaluation at 5 My", was, clock);
     read(&h, &mut rep, "evaluation at 5 My (after 5 block steps)");
     let _ = writeln!(
         rep,
@@ -1793,4 +1810,44 @@ fn square_look(s: &Settings, planet: &Net) -> String {
         );
     }
     rep
+}
+
+/// What the shared loops of one step did: how many, the threads they
+/// started, and the share of the step's time spent inside them (the rest
+/// ran on one thread).
+fn shared_line(what: &str, was: par::Shared, clock: Instant) {
+    let ms = clock.elapsed().as_secs_f64() * 1000.0;
+    let now = par::shared();
+    let inside = (now.inside_ns - was.inside_ns) as f64 / 1e6;
+    println!(
+        "# shared {what}: {} loops, {} threads started, {} nested, {inside:.0} ms inside of {ms:.0} ms ({:.1} % one-thread)",
+        now.loops - was.loops,
+        now.spawned - was.spawned,
+        now.nested - was.nested,
+        100.0 * (ms - inside) / ms,
+    );
+}
+
+/// What starting and joining threads costs, as the shared loops do it
+/// (`--spawn-cost`): `reps` scopes of `t - 1` threads doing nothing.
+fn spawn_cost() {
+    for t in [2_usize, 4, 8, 12] {
+        let reps = 2000_u32;
+        let clock = Instant::now();
+        for _ in 0..reps {
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = (1..t)
+                    .map(|_| scope.spawn(|| std::hint::black_box(0)))
+                    .collect();
+                for h in handles {
+                    let _ = h.join();
+                }
+            });
+        }
+        let us = clock.elapsed().as_secs_f64() * 1e6 / f64::from(reps);
+        println!(
+            "# spawn cost: {t} threads, {us:.1} us a loop ({:.1} us a thread)",
+            us / (t - 1) as f64
+        );
+    }
 }

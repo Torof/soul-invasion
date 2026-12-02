@@ -14,9 +14,65 @@
 //! The threads: `PLANET_THREADS`, else every core (the rigid model's
 //! rule).
 
+use std::cell::Cell;
 use std::ops::Range;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::Instant;
+
+/// What the shared loops did since the program began: a probe's measure
+/// of what is shared and what threads cost (counted, never read back by
+/// the model).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Shared {
+    /// Shared loops run (outermost only).
+    pub loops: u64,
+    /// Threads started for them.
+    pub spawned: u64,
+    /// Time inside them, ns.
+    pub inside_ns: u64,
+    /// Shared loops started inside another (run on its thread).
+    pub nested: u64,
+}
+
+static LOOPS: AtomicU64 = AtomicU64::new(0);
+static SPAWNED: AtomicU64 = AtomicU64::new(0);
+static INSIDE_NS: AtomicU64 = AtomicU64::new(0);
+static NESTED: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// Inside a shared loop on this thread.
+    static DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// What the shared loops did so far.
+pub fn shared() -> Shared {
+    Shared {
+        loops: LOOPS.load(Ordering::Relaxed),
+        spawned: SPAWNED.load(Ordering::Relaxed),
+        inside_ns: INSIDE_NS.load(Ordering::Relaxed),
+        nested: NESTED.load(Ordering::Relaxed),
+    }
+}
+
+/// Counts one shared loop of `t` threads around `f`.
+fn counted<R>(t: usize, f: impl FnOnce() -> R) -> R {
+    if DEPTH.get() > 0 {
+        NESTED.fetch_add(1, Ordering::Relaxed);
+        return f();
+    }
+    DEPTH.set(1);
+    let clock = Instant::now();
+    let r = f();
+    INSIDE_NS.fetch_add(
+        u64::try_from(clock.elapsed().as_nanos()).unwrap_or(u64::MAX),
+        Ordering::Relaxed,
+    );
+    LOOPS.fetch_add(1, Ordering::Relaxed);
+    SPAWNED.fetch_add(t as u64 - 1, Ordering::Relaxed);
+    DEPTH.set(0);
+    r
+}
 
 /// Items a chunk.
 pub(crate) const CHUNK: usize = 2048;
@@ -106,6 +162,16 @@ pub(crate) fn each<S: Send, R: Send>(
 ) -> (Vec<S>, Vec<R>) {
     let c = chunks(n);
     let t = team(c);
+    counted(t, || each_on(n, c, t, &state, &work))
+}
+
+fn each_on<S: Send, R: Send>(
+    n: usize,
+    c: usize,
+    t: usize,
+    state: &(impl Fn() -> S + Sync),
+    work: &(impl Fn(&mut S, Range<usize>) -> R + Sync),
+) -> (Vec<S>, Vec<R>) {
     if t == 1 {
         let mut s = state();
         let results = (0..c)
@@ -167,6 +233,15 @@ pub(crate) fn map<R: Send>(n: usize, work: impl Fn(usize) -> R + Sync) -> Vec<R>
 pub(crate) fn for_each<T: Send>(items: &mut [T], work: impl Fn(usize, &mut T) + Sync) {
     let c = chunks(items.len());
     let t = team(c);
+    counted(t, || for_each_on(items, c, t, &work));
+}
+
+fn for_each_on<T: Send>(
+    items: &mut [T],
+    c: usize,
+    t: usize,
+    work: &(impl Fn(usize, &mut T) + Sync),
+) {
     if t == 1 {
         for (i, x) in items.iter_mut().enumerate() {
             work(i, x);
