@@ -1162,6 +1162,32 @@ class OnePage(unittest.TestCase):
         self.assertEqual(m["events"], [[1, "born", 0, None], [2, "left_alone", 0, 2]])
         self.assertIsNone(panels.campements_map({"people": []}))   # an older run: the old camps
 
+    def test_the_campements_lives_and_the_moves_between_them(self):
+        d = {"meta": {"days_per_year": 64, "days": 128}, "people": [{"id": 1, "tribe": 0}, {"id": 2, "tribe": 0}, {"id": 3, "tribe": 0}],
+             "years": [{"year": 2, "tribe": "A", "last_day": 128}],
+             "home_changes": [{"day": 70, "body": 2, "tribe": 0, "from": [10, 10], "to": [90, 90]},
+                              {"day": 70, "body": 3, "tribe": 0, "from": [14, 10], "to": [94, 90]}],
+             "campements": {"cycles": [
+                 {"cycle": 1, "camps": [{"id": 5, "fire": [10, 10], "homes": [[10, 10], [14, 10]], "people": [1, 2, 3], "by_tribe": [3, 0]}]},
+                 {"cycle": 2, "camps": [{"id": 5, "fire": [10, 10], "homes": [[10, 10]], "people": [1], "by_tribe": [1, 0]},
+                                        {"id": 9, "fire": [90, 90], "homes": [[90, 90], [94, 90]], "people": [2, 3], "by_tribe": [2, 0]}]}],
+                 "events": [{"day": 0, "kind": "born", "camp": 5, "other": None},
+                            {"day": 70, "kind": "split", "camp": 5, "other": 9}]}}
+        groups, lives = panels.moves_groups(d)
+        self.assertEqual((lives[5]["num"], lives[9]["num"], lives[9]["start"]), (1, 2, 70))
+        self.assertEqual(len(groups), 1)                     # two adults, one departure
+        g = groups[0]
+        self.assertEqual((g["camp_from_n"], g["camp_to_n"], g["new"]), (1, 2, True))
+        tree = panels.camp_tree_html(d, groups, lives)
+        self.assertLess(tree.index('data-cn="1"'), tree.index('data-cn="2"'))
+        self.assertIn('<ul><li><div class="cnode alive"><button type=button class=chead data-cx="2"', tree)   # 2 hangs under 1
+        self.assertIn("en se séparant du campement 1", tree)
+        self.assertIn("Fondé journée 70 par", tree)
+        self.assertIn("du campement 1, dont il est né", tree)
+        self.assertIn("né journée 70 (cycle 2)", tree)
+        d["home_changes"][0].update(camp_from=7, camp_to=8)   # the game's own measure wins
+        self.assertEqual(panels.moves_groups(d)[0][0]["camp_from"], 7)
+
     def test_a_drifting_camp_stays_one_camp_and_a_far_move_starts_another(self):
         stays = [(1, 1, (0, 0)), (2, 3, (60, 0)), (4, 4, (90, 0)), (5, 6, (400, 0))]
         self.assertEqual(panels.camp_sites(stays), [[1, 4, [50, 0]], [5, 6, [400, 0]]])
