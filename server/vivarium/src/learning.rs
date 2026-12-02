@@ -265,6 +265,10 @@ pub struct LearningProbe {
     /// (D59, amended 2 December 2026), and taken so.
     told_away: u32,
     copied_away: u32,
+    /// Told again on a cue of the evening (D59, amended 2 December
+    /// 2026), and taken so.
+    told_again: u32,
+    copied_again: u32,
     forgotten: BTreeMap<&'static str, u32>,
     records: BTreeMap<RecordId, Born>,
     contents: BTreeMap<String, ByContent>,
@@ -363,9 +367,11 @@ impl LearningProbe {
                     listeners,
                     lesson,
                     away,
+                    again,
                 } => {
                     self.told += 1;
                     self.told_away += u32::from(away);
+                    self.told_again += u32::from(again);
                     self.lessons += u32::from(lesson);
                     self.listeners += u64::from(listeners);
                     if let Some(c) = self.content_of(record) {
@@ -376,10 +382,12 @@ impl LearningProbe {
                     record,
                     tradition,
                     away,
+                    again,
                     ..
                 } => {
                     self.copied += 1;
                     self.copied_away += u32::from(away);
+                    self.copied_again += u32::from(again);
                     self.copied_tradition += u32::from(tradition);
                     if let Some(c) = self.content_of(record) {
                         c.copied += 1;
@@ -616,6 +624,8 @@ impl LearningProbe {
             "copied_tradition": self.copied_tradition,
             "told_away": self.told_away,
             "copied_away": self.copied_away,
+            "told_again": self.told_again,
+            "copied_again": self.copied_again,
             "forgotten": self.forgotten,
             "beliefs": contents,
             "seasons": samples,

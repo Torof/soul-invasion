@@ -79,6 +79,12 @@ pub struct Learner {
     /// What it saw when it last set off home (lost in the dark, 1
     /// December 2026).
     pub(super) set_off: Option<SetOff>,
+    /// The journée it was last lost in the dark (2 December 2026): back
+    /// at its fire, the others see it came back from a night lost.
+    pub(super) lost_day: Option<u32>,
+    /// The journée it last learnt a kin's death of a problem, and the
+    /// problem (2 December 2026): its grief is seen at its fire.
+    pub(super) mourned: Option<(u32, u8)>,
 }
 
 /// What a body saw when it set off home (1 December 2026): the light, as
@@ -213,6 +219,10 @@ pub enum LearnStep {
         /// Told by a parent to its children lying by it, out of a circle
         /// they share (D59, amended 2 December 2026).
         away: bool,
+        /// Told again, not fresh: the evening's situation recalled it (a
+        /// sick one of its problem there, one back from a night lost, a
+        /// kin's death of it learnt; D59, amended 2 December 2026).
+        again: bool,
     },
     /// It took a belief told at its fire, or by its parent lying by it.
     Copied {
@@ -224,6 +234,8 @@ pub enum LearnStep {
         tradition: bool,
         /// From its parent lying by it, out of a circle they share.
         away: bool,
+        /// Told again on a cue, not fresh.
+        again: bool,
     },
     /// It forgot a belief.
     Forgotten {
@@ -837,6 +849,7 @@ pub(super) fn lost_mark(
     let day = today(world);
     let clues = perceive_lost(world, rules, lost, (body, body.pos()), (set_off, day));
     let today = u32::try_from(day).unwrap_or(u32::MAX);
+    mind.learner.lost_day = Some(today);
     let (record, _) = memory.intern(Record::Episode {
         body: id,
         day: today,
@@ -1358,6 +1371,56 @@ impl Brains {
         }
     }
 
+    /// The problems the evening's situation recalls among `present` (D59,
+    /// amended 2 December 2026): what all there see, never a hidden
+    /// number. A sick one there, in the circle or in its carrier's arms,
+    /// recalls its ailment's problem; one back from a night lost in the
+    /// dark (lost the night before last or last night) recalls the dark;
+    /// one grieving a kin's death of a problem learnt since the last dawn
+    /// recalls that problem.
+    fn cues(
+        &self,
+        world: &World,
+        (rules, learning): (&Content, &Learning),
+        present: &[BodyId],
+        dawn: u32,
+    ) -> Vec<u8> {
+        let mut cues = Vec::new();
+        let carried = present
+            .iter()
+            .filter_map(|id| self.carried.get(id))
+            .flatten();
+        for id in present.iter().chain(carried) {
+            if let Some(kind) = world
+                .body(*id)
+                .and_then(|b| b.condition().sick)
+                .and_then(|s| kind_of(rules, learning, s.ailment))
+            {
+                cues.push(kind);
+            }
+        }
+        let lost = learning
+            .lost
+            .as_ref()
+            .and_then(|l| rules.needs.problems.kind_of(&l.problem));
+        for id in present {
+            let Some(l) = self.minds.get(id).map(|m| &m.learner) else {
+                continue;
+            };
+            if let Some(kind) = lost
+                && l.lost_day.is_some_and(|d| d.saturating_add(2) >= dawn)
+            {
+                cues.push(kind);
+            }
+            if let Some((day, kind)) = l.mourned
+                && day.saturating_add(1) >= dawn
+            {
+                cues.push(kind);
+            }
+        }
+        cues
+    }
+
     /// The tellings of [`Brains::tell_beliefs`] among `present`: each
     /// tells, or `parent` alone to its children lying by it.
     fn tell(
@@ -1374,8 +1437,12 @@ impl Brains {
         let (whole, _) = learning.belief_days(cycle);
         let now = world.tick().0;
         let most = usize::try_from(learning.told_per_night).unwrap_or(usize::MAX);
-        // Who tells what: the teller, its will, the belief and its age.
-        let mut tellings: Vec<(BodyId, u8, Held)> = Vec::new();
+        let cues = self.cues(world, (rules, learning), present, dawn32);
+        // Who tells what: the teller, its will, the belief and its age,
+        // and whether it is told again; a belief told again once a night
+        // there, by the first who holds it.
+        let mut tellings: Vec<(BodyId, u8, Held, bool)> = Vec::new();
+        let mut recalled: Vec<RecordId> = Vec::new();
         for &id in present {
             if parent.is_some_and(|p| p != id) {
                 continue;
@@ -1384,6 +1451,7 @@ impl Brains {
                 continue;
             };
             let will = mind.will;
+            let mut slots = most;
             for held in mind
                 .learner
                 .beliefs
@@ -1391,12 +1459,24 @@ impl Brains {
                 .filter(|h| h.fresh)
                 .take(most)
             {
-                tellings.push((id, will, *held));
+                tellings.push((id, will, *held, false));
+                recalled.push(held.access.record);
                 (held.fresh, held.lesson) = (false, false);
+                slots -= 1;
+            }
+            for held in &mind.learner.beliefs {
+                if slots == 0 {
+                    break;
+                }
+                if cues.contains(&held.kind) && !recalled.contains(&held.access.record) {
+                    tellings.push((id, will, *held, true));
+                    recalled.push(held.access.record);
+                    slots -= 1;
+                }
             }
         }
         let listeners = u32::try_from(present.len() - 1).unwrap_or(u32::MAX);
-        for (teller, teller_will, told) in tellings {
+        for (teller, teller_will, told, again) in tellings {
             let record = told.access.record;
             let Some(Record::Belief { suspects, .. }) = self.memory.get(record) else {
                 continue;
@@ -1410,6 +1490,7 @@ impl Brains {
                     listeners,
                     lesson: told.lesson,
                     away,
+                    again,
                 },
                 at: now,
             });
@@ -1421,7 +1502,7 @@ impl Brains {
                         (rules, learning),
                         (id, teller),
                         (told, &suspects, half),
-                        away,
+                        (away, again),
                     );
                 }
             }
@@ -1447,7 +1528,7 @@ impl Brains {
         (rules, learning): (&Content, &Learning),
         (id, teller): (BodyId, BodyId),
         (told, suspects, half): (Held, &[Suspect], bool),
-        away: bool,
+        (away, retold): (bool, bool),
     ) {
         let dawn = today(world);
         let dawn32 = u32::try_from(dawn).unwrap_or(u32::MAX);
@@ -1546,6 +1627,7 @@ impl Brains {
                 from: teller,
                 tradition: !carries && child,
                 away,
+                again: retold,
             },
             at: now,
         });
@@ -1906,18 +1988,21 @@ pub(super) mod tests {
             listeners: 3,
             lesson: false,
             away: false,
+            again: false,
         }));
         assert!(news.contains(&LearnStep::Copied {
             record,
             from: teller,
             tradition: false,
             away: false,
+            again: false,
         }));
         assert!(news.contains(&LearnStep::Copied {
             record,
             from: teller,
             tradition: true,
             away: false,
+            again: false,
         }));
         let held: Vec<BodyId> = brains.beliefs().iter().map(|b| b.body).collect();
         assert_eq!(held, [teller, carrier, child], "the stranger lives no gut");
@@ -2013,6 +2098,7 @@ pub(super) mod tests {
             from: teller,
             tradition: false,
             away: false,
+            again: false,
         }));
         let taken = brains.minds[&listener].learner.beliefs[0];
         assert_eq!(taken.renewed, 40, "dated by the teller's renewal");
@@ -2055,16 +2141,84 @@ pub(super) mod tests {
             listeners: 1,
             lesson: false,
             away: true,
+            again: false,
         }));
         assert!(news.contains(&LearnStep::Copied {
             record,
             from: mother,
             tradition: true,
             away: true,
+            again: false,
         }));
         assert!(
             brains.minds[&other].learner.beliefs.is_empty(),
             "not its own child"
+        );
+    }
+
+    /// A belief is told again when the evening recalls it (D59, amended
+    /// 2 December 2026): not fresh, its holder is silent on a calm night;
+    /// a sick one of its problem at the fire, it is told again, once a
+    /// night there by the first who holds it, and a child takes it by
+    /// the tradition; one back from a night lost recalls the dark.
+    #[test]
+    fn a_belief_is_told_again_when_the_evening_recalls_it() {
+        let (rules, mut world, mut brains, ids) = valley(4);
+        let (elder, other, child, sick) = (ids[0], ids[1], ids[2], ids[3]);
+        let years = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(child, 6 * years, Sex::Female);
+        brains.minds.get_mut(&child).unwrap().will = 0;
+        let kind = gut(&rules);
+        let record = belief(&mut brains, elder, (kind, 0));
+        hold(&mut brains, elder, (kind, record, elder), (40, false));
+        hold(&mut brains, other, (kind, record, elder), (40, false));
+        on_day(&mut world, 41);
+        let learning = rules.needs.learning.clone().unwrap();
+        // A calm night: nothing fresh, nothing told.
+        brains.tell_beliefs(&world, &rules, &learning, &ids);
+        assert_eq!(steps(&mut brains), []);
+        // A sick one of the gut at the fire: told again, once.
+        let at = world.index_of(sick).unwrap();
+        world.bodies[at].condition.sick = Some(crate::Sickness {
+            ailment: Ailment::Gut,
+            until_day: 43,
+        });
+        brains.tell_beliefs(&world, &rules, &learning, &ids);
+        let news = steps(&mut brains);
+        let told: Vec<&LearnStep> = news
+            .iter()
+            .filter(|s| matches!(s, LearnStep::Told { .. }))
+            .collect();
+        assert_eq!(
+            told,
+            [&LearnStep::Told {
+                record,
+                listeners: 3,
+                lesson: false,
+                away: false,
+                again: true,
+            }],
+            "the first who holds it, once"
+        );
+        assert!(news.contains(&LearnStep::Copied {
+            record,
+            from: elder,
+            tradition: true,
+            away: false,
+            again: true,
+        }));
+        // One back from a night lost recalls the dark, not the gut.
+        world.bodies[at].condition.sick = None;
+        brains.minds.get_mut(&sick).unwrap().learner.lost_day = Some(40);
+        let cues = brains.cues(&world, (&rules, &learning), &ids, 41);
+        let lost = rules.needs.problems.kind_of("lost_dark").unwrap();
+        assert_eq!(cues, [lost]);
+        brains.minds.get_mut(&sick).unwrap().learner.lost_day = Some(38);
+        assert!(
+            brains
+                .cues(&world, (&rules, &learning), &ids, 41)
+                .is_empty(),
+            "long ago"
         );
     }
 
@@ -2399,6 +2553,7 @@ pub(super) mod tests {
             from: teller,
             tradition: true,
             away: false,
+            again: false,
         }));
         // Believing its teller enough, the grown takes it, heard, not by
         // the tradition.
@@ -2432,6 +2587,7 @@ pub(super) mod tests {
             from: teller,
             tradition: false,
             away: false,
+            again: false,
         }));
         assert!(
             brains
