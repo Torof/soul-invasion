@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""Tableau de bord des agents de Soul Invasion, dans le terminal.
+
+    soul-agents            une fois
+    soul-agents --watch    rafraîchi toutes les 2 s (q ou Ctrl-C pour sortir)
+    soul-agents --all      aussi les agents finis depuis plus de 12 h
+
+Registre : ~/.local/share/soul-agents/agents.json (écrit par la session
+principale au lancement de chaque agent : nom, identifiant, estimation).
+Étapes : ~/.local/share/soul-agents/progress/<nom> (écrit par l'agent,
+dernière ligne = « étape 3/7 : captures »). Le reste est lu dans le
+journal de l'agent (/tmp/claude-<uid>/.../tasks/<id>.output), son dossier
+de travail (commits) et GitHub (PR). Le pourcentage et le temps restant
+sont des estimations, jamais des mesures.
+"""
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+HOME = os.path.expanduser("~")
+BASE = os.path.join(HOME, ".local/share/soul-agents")
+REGISTRY = os.path.join(BASE, "agents.json")
+PROGRESS = os.path.join(BASE, "progress")
+TASKS = f"/tmp/claude-{os.getuid()}/*/*/tasks"
+# Finished agents older than this are hidden (`--all` shows every one).
+RECENT_HOURS = 12
+ALL = "--all" in sys.argv
+
+
+def load_registry():
+    """The registry's entries, in one shape. Older entries say `name` (the
+    agent's short name), `id` (its journal) and `started`; newer ones say only
+    `id` (the short name) and `start`."""
+    try:
+        with open(REGISTRY) as f:
+            entries = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out = []
+    for a in entries if isinstance(entries, list) else []:
+        if not isinstance(a, dict) or not (a.get("name") or a.get("id")):
+            continue
+        a = dict(a)
+        if not a.get("name"):
+            a["name"] = a["id"]
+        a["started"] = a.get("started") or a.get("start")
+        out.append(a)
+    return out
+
+
+def journal_of(agent_id):
+    found = glob.glob(f"{TASKS}/{agent_id}.output")
+    return found[0] if found else None
+
+
+def read_journal(path, tail_bytes=400_000):
+    """Dernier texte de l'agent, dernier outil, nombre d'outils, dernier
+    horodatage, terminé ou non."""
+    info = {"text": "", "tool": "", "tools": 0, "last": None, "done": False, "first": None}
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            if size > tail_bytes:
+                f.seek(size - tail_bytes)
+                f.readline()
+            data = f.read().decode("utf-8", "replace")
+    except OSError:
+        return info
+    # The first timestamp from the file's head: the tail may not hold it.
+    try:
+        with open(path, "rb") as f:
+            for _ in range(20):
+                head = f.readline()
+                if not head:
+                    break
+                ts = json.loads(head).get("timestamp") if head.strip().startswith(b"{") else None
+                if ts:
+                    info["first"] = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                    break
+    except (OSError, ValueError):
+        pass
+    for line in data.splitlines():
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        ts = o.get("timestamp")
+        if ts:
+            try:
+                t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                info["last"] = t
+                info["first"] = info["first"] or t
+            except ValueError:
+                pass
+        if o.get("type") == "result":
+            info["done"] = True
+        m = o.get("message")
+        if not isinstance(m, dict) or m.get("role") != "assistant":
+            continue
+        for c in m.get("content", []) if isinstance(m.get("content"), list) else []:
+            if not isinstance(c, dict):
+                continue
+            if c.get("type") == "text" and c["text"].strip():
+                info["text"] = c["text"].strip()
+            elif c.get("type") == "tool_use":
+                info["tools"] += 1
+                inp = c.get("input", {}) or {}
+                hint = inp.get("description") or inp.get("summary") or inp.get("file_path") or inp.get("command") or ""
+                info["tool"] = f"{c.get('name', '?')}: {hint}" if hint else str(c.get("name", "?"))
+    return info
+
+
+_usage_cache = {}
+
+
+def usage_of(path):
+    """Tokens and model over the whole journal, read incrementally (only the new bytes)."""
+    if not path:
+        return {"in": 0, "out": 0, "cache": 0, "model": ""}
+    hit = _usage_cache.get(path) or {"pos": 0, "in": 0, "out": 0, "cache": 0, "model": "", "seen": set()}
+    try:
+        with open(path, "rb") as f:
+            f.seek(hit["pos"])
+            data = f.read()
+    except OSError:
+        return hit
+    cut = data.rfind(b"\n") + 1
+    for line in data[:cut].splitlines():
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        m = o.get("message")
+        if not isinstance(m, dict) or m.get("role") != "assistant":
+            continue
+        mid = m.get("id")
+        if mid in hit["seen"]:
+            continue  # one message is written once per content block
+        hit["seen"].add(mid)
+        u = m.get("usage") or {}
+        hit["in"] += u.get("input_tokens", 0) or 0
+        hit["out"] += u.get("output_tokens", 0) or 0
+        hit["cache"] += (u.get("cache_read_input_tokens", 0) or 0) + (u.get("cache_creation_input_tokens", 0) or 0)
+        hit["model"] = m.get("model") or hit["model"]
+    hit["pos"] += cut
+    _usage_cache[path] = hit
+    return hit
+
+
+def fmt_tokens(n):
+    return f"{n / 1e6:.1f} M" if n >= 1e6 else (f"{n / 1e3:.0f} k" if n >= 1e3 else str(n))
+
+
+def procs_of(pattern):
+    """The simulation processes whose command line holds `pattern`: count, CPU %, memory."""
+    if not pattern:
+        return None
+    out = subprocess.run(["ps", "-eo", "pcpu,rss,args"], capture_output=True, text=True).stdout
+    n = cpu = rss = 0
+    for line in out.splitlines()[1:]:
+        parts = line.split(None, 2)
+        if len(parts) == 3 and pattern in parts[2] and ("vivarium" in parts[2] or "cargo" in parts[2] or "rustc" in parts[2]) and "ps -eo" not in parts[2]:
+            n += 1
+            cpu += float(parts[0])
+            rss += int(parts[1])
+    return {"n": n, "cpu": cpu, "rss_mb": rss // 1024}
+
+
+def machine():
+    """The machine as a whole: load, cores, memory, simulation runs."""
+    try:
+        load = os.getloadavg()[0]
+    except OSError:
+        load = 0.0
+    mem = {}
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                k, v = line.split(":", 1)
+                mem[k] = int(v.split()[0])
+    except OSError:
+        pass
+    total = mem.get("MemTotal", 0) / 1048576
+    avail = mem.get("MemAvailable", 0) / 1048576
+    runs = subprocess.run("pgrep -fc 'soul-sim/vivarium'", shell=True, capture_output=True, text=True).stdout.strip() or "0"
+    return {"load": load, "cores": os.cpu_count() or 1, "mem_used": total - avail, "mem_total": total, "runs": int(runs)}
+
+
+def step_of(name):
+    try:
+        with open(os.path.join(PROGRESS, name)) as f:
+            lines = [l.strip() for l in f if l.strip()]
+        return lines[-1] if lines else ""
+    except OSError:
+        return ""
+
+
+def commits_of(worktree, base="origin/main"):
+    if not worktree or not os.path.isdir(worktree):
+        return None
+    try:
+        out = subprocess.run(
+            ["git", "-C", worktree, "log", "--oneline", f"{base}..HEAD"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+        return len([l for l in out.splitlines() if l.strip()])
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+_pr_cache = {}
+
+
+def pr_of(branch):
+    if not branch:
+        return ""
+    now = time.time()
+    hit = _pr_cache.get(branch)
+    if hit and now - hit[0] < 60:
+        return hit[1]
+    try:
+        out = subprocess.run(
+            ["gh", "pr", "list", "--repo", "Torof/soul-invasion", "--head", branch, "--state", "all",
+             "--json", "number,state,labels", "--jq",
+             '.[0] | "#\\(.number) \\(.state|ascii_downcase)" + (if ([.labels[].name]|index("lead-approved")) then " ✓label" else "" end)'],
+            capture_output=True, text=True, timeout=8,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    _pr_cache[branch] = (now, out)
+    return out
+
+
+def fmt_minutes(m):
+    if m is None:
+        return "—"
+    m = int(round(m))
+    return f"{m // 60} h {m % 60:02d}" if m >= 60 else f"{m} min"
+
+
+def percent_of(step, elapsed, estimate):
+    """L'étape de l'agent d'abord (« 3/7 »), sinon le temps écoulé sur
+    l'estimation, plafonné à 95 %."""
+    m = re.search(r"(\d+)\s*/\s*(\d+)", step or "")
+    if m and int(m.group(2)) > 0:
+        return min(99, int(100 * int(m.group(1)) / int(m.group(2)))), "étape"
+    if estimate:
+        return min(95, int(100 * elapsed / estimate)), "temps"
+    return None, ""
+
+
+def shorten(s, n):
+    s = " ".join(s.split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def collect(width=120):
+    """The agents' rows and the machine's flags, for the terminal and the window."""
+    rows = []
+    now = datetime.now(timezone.utc)
+    lead_plays = subprocess.run("pgrep -a -x godot | grep -v -- --headless | grep -v soul-launcher | grep -v -- '--display-driver wayland' | grep -q .", shell=True).returncode == 0
+    agent_captures = subprocess.run("pgrep -x weston >/dev/null", shell=True).returncode == 0
+    lock = os.path.join(BASE, "gpu-measure.lock")
+    measuring = os.path.exists(lock) and subprocess.run(["flock", "-n", lock, "true"]).returncode != 0
+    for a in load_registry():
+        path = journal_of(a["id"]) if a.get("id") else None
+        j = read_journal(path) if path else {"text": "", "tool": "", "tools": 0, "last": None, "done": False, "first": None}
+        # The journal's first entry is the true start; the registry's time,
+        # written by hand, only when there is no journal.
+        started = j["first"] or (datetime.fromisoformat(a["started"]) if a.get("started") else None)
+        if started and started.tzinfo is None:
+            started = started.astimezone()
+        idle = (now - j["last"]).total_seconds() if j["last"] else None
+        # An agent whose last act is its hand-back has finished, even
+        # unmarked in the registry.
+        if not j["done"] and (j["tool"] or "").startswith("SubagentHandback"):
+            j["done"] = True
+        end = now
+        if j["done"] and j["last"]:
+            end = j["last"]
+        elif a.get("finished"):
+            try:
+                end = datetime.fromisoformat(a["finished"])
+                if end.tzinfo is None:
+                    end = end.astimezone()
+            except (TypeError, ValueError):
+                # "finished": true, without a time: it ended, when is unknown;
+                # its start stands for its end (hidden after RECENT_HOURS).
+                end = j["last"] or started or now
+                a["finished_unknown"] = not j["last"]
+        elif j["done"] and j["last"]:
+            end = j["last"]
+        elapsed = max(0, (end - started).total_seconds() / 60) if started else None
+        if a.get("finished_unknown"):
+            elapsed = None
+        if not ALL and (a.get("finished") or j["done"]) and (now - end).total_seconds() > RECENT_HOURS * 3600:
+            continue
+        if a.get("finished") or j["done"]:
+            state = "terminé"
+        elif idle is None:
+            state = "pas encore démarré"
+        elif idle < 90:
+            state = "actif"
+        elif idle < 900:
+            state = "attend (travail de fond)"
+        else:
+            state = f"silencieux {int(idle // 60)} min"
+        step = step_of(a["name"])
+        pct, how = percent_of(step, elapsed or 0, a.get("estimate"))
+        if state == "terminé":
+            pct, how = 100, "terminé"
+        remaining = None
+        if a.get("estimate") and pct and state != "terminé":
+            if how == "étape":
+                # What the step leaves, less the time already spent in it.
+                try:
+                    in_step = (time.time() - os.path.getmtime(os.path.join(PROGRESS, a["name"]))) / 60
+                except OSError:
+                    in_step = 0
+                remaining = max(0, a["estimate"] * (100 - pct) / 100 - in_step)
+            else:
+                remaining = max(0, a["estimate"] - (elapsed or 0))
+        if state == "actif" and "capture" in (step + j["tool"]).lower() and not ("soul-offscreen" in j["tool"]):
+            if lead_plays:
+                state = "attend que tu quittes le jeu (GPU)"
+        rows.append({
+            "nom": a["name"], "état": state, "étape": step or "(pas d'étape déclarée)",
+            "action": shorten(j["tool"] or j["text"], 70), "outils": j["tools"],
+            "commits": commits_of(a.get("worktree"), a.get("base", "origin/main")), "écoulé": fmt_minutes(elapsed),
+            "estimé": fmt_minutes(a.get("estimate")),
+            "reste": ("dépassé de " + fmt_minutes((elapsed or 0) - a["estimate"]) if a.get("estimate") and elapsed and elapsed > a["estimate"] and state != "terminé"
+                      else ("plus long que prévu" if remaining is not None and remaining < 1 and state != "terminé"
+                            else (fmt_minutes(remaining) if remaining is not None else "—"))),
+            "pct": f"{pct} % ({how})" if pct is not None else "—", "pr": pr_of(a.get("branch")) or ", ".join(dict.fromkeys(re.findall(r"#\d+", step))),
+            "dit": shorten(j["text"], width - 6),
+            "titre": a.get("titre", ""), "pct_num": pct, "fini": a.get("finished"),
+            "agent": a.get("id") or "",
+            **({} if state == "terminé" else {"usage": usage_of(path), "procs": procs_of(a.get("procs"))}),
+        })
+    return rows, {"lead_plays": lead_plays, "agent_captures": agent_captures, "measuring": measuring, "machine": machine()}
+
+
+def render(width):
+    rows, flags = collect(width)
+    lead_plays, agent_captures, measuring = flags["lead_plays"], flags["agent_captures"], flags["measuring"]
+    out = [f"soul-agents — {datetime.now().strftime('%H:%M:%S')} — {len(rows)} agent(s)   (% et reste : estimations)"
+           + ("   ⚠ un client de jeu est ouvert : les captures des agents attendent" if lead_plays else ("   (capture hors écran en cours" + (", verrou de mesure pris" if measuring else "") + ")" if agent_captures else ("   (verrou de mesure pris)" if measuring else ""))), ""]
+    for r in rows:
+        out.append(f"● {r['nom']}  [{r['état']}]  {r['pct']}  écoulé {r['écoulé']} / estimé {r['estimé']} / reste {r['reste']}")
+        out.append(f"    étape   : {r['étape']}")
+        out.append(f"    action  : {r['action']}   ({r['outils']} outils récents)")
+        c = r["commits"]
+        out.append(f"    fait    : {c if c is not None else '—'} commit(s)   PR {r['pr'] or '—'}")
+        if r.get("usage"):
+            u = r["usage"]
+            pr_ = r.get("procs")
+            out.append(f"    agent   : {r['agent'][:8] or '—'}  {u['model']}  · jetons lus {fmt_tokens(u['in'] + u['cache'])} · écrits {fmt_tokens(u['out'])}"
+                       + (f" · runs {pr_['n']} ({pr_['cpu']:.0f} % CPU, {pr_['rss_mb']} Mo)" if pr_ else ""))
+        out.append(f"    dit     : {r['dit']}")
+        out.append("")
+    return "\n".join(out)
+
+
+def main():
+    width = os.get_terminal_size().columns if sys.stdout.isatty() else 120
+    if "--watch" in sys.argv:
+        try:
+            while True:
+                sys.stdout.write("\x1b[2J\x1b[H" + render(width) + "\n")
+                sys.stdout.flush()
+                time.sleep(2)
+        except KeyboardInterrupt:
+            pass
+    else:
+        print(render(width))
+
+
+if __name__ == "__main__":
+    main()

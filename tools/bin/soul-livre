@@ -1,0 +1,65 @@
+#!/bin/bash
+# soul-livre — le livre du projet (mdBook), construit depuis le dépôt et servi
+# en local ; il se reconstruit quand un document change.
+#
+#   soul-livre           construit, sert sur un port libre, ouvre le navigateur une fois
+#   soul-livre --no-open sert sans ouvrir le navigateur (le bouton de l'atelier,
+#                        qui lit l'adresse dans le journal)
+#   soul-livre --build   construit seulement (~/.cache/soul-book/book/index.html)
+#
+# Ctrl-C arrête le serveur. Relancé pendant qu'il tourne, il rouvre seulement la page.
+# SOUL_BOOK_BUILD=/chemin/build.py pour essayer un autre build.py que celui de main.
+set -u
+# The repository holding this script (tools/bin/), wherever it is linked from.
+REPO="${SOUL_GAME:-$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)}"
+BUILD="${SOUL_BOOK_BUILD:-$REPO/tools/book/build.py}"
+OUT="$HOME/.cache/soul-book"
+MDBOOK="$HOME/.local/bin/mdbook"
+STATE="$OUT/serve.state"   # "pid port"
+
+if [ ! -f "$BUILD" ]; then
+  echo "soul-livre: $BUILD manque (tools/book n'est pas encore sur main ?)" >&2
+  exit 1
+fi
+mkdir -p "$OUT"
+OPEN=1
+[ "${1:-}" = "--no-open" ] && { OPEN=; shift; }
+open_page() { [ -n "$OPEN" ] && xdg-open "$1" >/dev/null 2>&1 & }
+
+build() { python3 -I "$BUILD" --root "$REPO" --out "$OUT" "$@"; }
+
+if [ "${1:-}" = "--build" ]; then
+  build && "$MDBOOK" build "$OUT" 2>&1 | grep -v ' INFO ' ; exit "${PIPESTATUS[0]}"
+fi
+
+# Already served: just open it again.
+if [ -f "$STATE" ]; then
+  read -r pid port < "$STATE"
+  if kill -0 "$pid" 2>/dev/null && curl -fs -o /dev/null "http://127.0.0.1:$port/"; then
+    echo "Le livre tourne déjà : http://127.0.0.1:$port/"
+    open_page "http://127.0.0.1:$port/"
+    exit 0
+  fi
+fi
+
+build || exit 1
+port=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+
+"$MDBOOK" serve "$OUT" -n 127.0.0.1 -p "$port" > >(grep --line-buffered -E 'WARN|ERROR') 2>&1 &
+serve_pid=$!
+# A document changed in the repository: write the pages again (only what
+# changed is written); mdbook serve sees it and rebuilds.
+( while sleep 5; do build --quiet; done ) &
+loop_pid=$!
+cleanup() { kill "$loop_pid" "$serve_pid" 2>/dev/null; rm -f "$STATE"; }
+trap 'cleanup; exit 0' INT TERM
+trap cleanup EXIT
+echo "$$ $port" > "$STATE"
+
+for _ in $(seq 1 120); do
+  curl -fs -o /dev/null "http://127.0.0.1:$port/" && break
+  sleep 0.5
+done
+echo "Le livre : http://127.0.0.1:$port/   (Ctrl-C pour l'arrêter)"
+open_page "http://127.0.0.1:$port/"
+wait "$serve_pid"

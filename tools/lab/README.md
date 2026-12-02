@@ -20,7 +20,7 @@ python3 -I tools/lab/lab.py
 # Laboratoire : http://127.0.0.1:8765/  (runs : ~/.cache/soul-sim/runs, pid …)
 ```
 
-Options: `--port 8765`, `--runs-dir ~/.cache/soul-sim/runs` (where plans and
+Options: `--port 8765`, `--atelier-dry-run`, `--runs-dir ~/.cache/soul-sim/runs` (where plans and
 series live), `--binary ~/.cache/soul-sim/target/release/vivarium` (the
 vivarium to launch; the lab never builds it: a series whose binary is
 missing or being rebuilt waits and retries every five seconds),
@@ -30,6 +30,32 @@ defaults to the content of the checkout holding `lab.py`), `--jobs N`
 `--worktree DIR` (the git worktree the binary was built from: its commit
 and branch are recorded as the version of every series launched here;
 without it the version reads "inconnu").
+
+## L'atelier, the first page
+
+The first page opens on **« L'atelier »** (`atelier.py`): one card per tool
+of the project, grouped by use (Regarder une partie, Comprendre le cerveau,
+Jouer et essayer, Suivre le travail, Lire), each with one plain French
+sentence and a button. The lead never types a command: a button opens a page
+or launches the tool. Pages: the series (below the cards), Lire / Comparer,
+`/atelier/syntheses` (every `synthese.html` under the runs directory),
+`/atelier/cerveau` (`tools/cerveau/`, built from its data on each visit),
+`/atelier/agents` (the `soul-agents` board, rendered in the lab's process,
+refreshed every three seconds), `/atelier/avancement` (`~/.soul-progress`).
+
+Launching is `POST /atelier/lancer` with one key of a fixed whitelist
+(`atelier.COMMANDS`: `jouer` → `soul-play`, `essayer` → `soul-try --latest`,
+`arreter` → `soul-stop`, `bacs` → `soul-sandboxes`, `livre` →
+`soul-livre --no-open`), the repository's own `tools/bin/` commands. No
+argument comes from the client. The request is refused unless its `Host` is
+the lab's address (`127.0.0.1` or `localhost` and the lab's port: no DNS
+rebinding), its `Origin` is that address too (no cross-site form), and it
+carries this run's token (random at the server's start, written in the page:
+another site cannot read it). The command runs detached in its own session,
+its output in `~/.cache/soul-sim/atelier/<key>.log`. For the book, the lab
+reads the address `soul-livre` prints in its log and redirects to it.
+`--atelier-dry-run` makes the buttons record what they would launch and start
+nothing (to test a second lab without opening windows).
 
 ## Launch from the command line (the AI session's way)
 
@@ -317,4 +343,6 @@ the reference colouring, the new columns, the old runs without their keys), the 
 compare pages, the version record (a temporary git repository), the
 standard plans, the routes, and three end-to-end runs with a shell script
 in place of the vivarium (a series to its synthesis; the `run` command
-line; a stop that kills only its own runs). About two seconds.
+line; a stop that kills only its own runs), and the atelier: its cards, the
+launch endpoint's whitelist, token, Host and Origin checks, in dry run
+(nothing is ever launched). About two seconds.

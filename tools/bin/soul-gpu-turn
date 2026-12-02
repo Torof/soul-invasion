@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# soul-gpu-turn <capture|measure> -- <command…>
+#
+# Runs <command> (an offscreen client, usually `soul-offscreen godot …`)
+# under the GPU rules of the project:
+#   - never while a game client is open on the lead's screens (a window
+#     that is not the launcher nor a Wayland offscreen client): waits,
+#     checking every 30 s, up to 2 h;
+#   - "capture": pixel captures at frozen time may run beside other
+#     agents' captures — no lock;
+#   - "measure": frame-time measures take the shared lock
+#     ~/.local/share/soul-agents/gpu-measure.lock (one measure at a time,
+#     waits for the holder, up to 2 h), so no two agents measure at once.
+# Prints what it waits for, once.
+set -u
+KIND=${1:?capture|measure}; shift
+[ "${1:-}" = "--" ] && shift
+LOCK="$HOME/.local/share/soul-agents/gpu-measure.lock"
+mkdir -p "$(dirname "$LOCK")"
+
+lead_plays() {
+  pgrep -a -x godot | grep -v -- --headless | grep -v soul-launcher | grep -v -- '--display-driver wayland' | grep -q .
+}
+
+waited=0
+while lead_plays; do
+  [ $waited -eq 0 ] && echo "$(date +%T) soul-gpu-turn: a game client is open, waiting"
+  sleep 30; waited=$((waited + 30))
+  [ $waited -ge 7200 ] && { echo "soul-gpu-turn: waited 2 h, giving up"; exit 9; }
+done
+
+if [ "$KIND" = measure ]; then
+  exec 9>"$LOCK"
+  if ! flock -n 9; then
+    echo "$(date +%T) soul-gpu-turn: another measure holds the GPU, waiting"
+    flock -w 7200 9 || { echo "soul-gpu-turn: lock not free after 2 h"; exit 9; }
+  fi
+  # The lead may have started playing while we waited for the lock.
+  while lead_plays; do sleep 30; done
+fi
+echo "$(date +%T) soul-gpu-turn: $KIND starts"
+"$@"

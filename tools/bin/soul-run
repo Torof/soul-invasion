@@ -1,0 +1,19 @@
+#!/bin/bash
+# soul-run CMD...: runs a vivarium run when one of the run slots is free.
+# At most SOUL_RUN_SLOTS (default 4) runs at once on this machine; the others
+# wait their turn. Each run still goes under soul-cap.
+SLOTS=${SOUL_RUN_SLOTS:-4}
+DIR=~/.cache/soul-sim/run-slots; mkdir -p "$DIR"
+while true; do
+  for i in $(seq 1 "$SLOTS"); do
+    exec 9>"$DIR/slot$i"
+    if flock -n 9; then
+      echo "$(date +%H:%M:%S) slot $i: $*" > "$DIR/slot$i.who"
+      soul-cap "$@"; rc=$?
+      : > "$DIR/slot$i.who"
+      exit $rc
+    fi
+    exec 9>&-
+  done
+  sleep 5
+done

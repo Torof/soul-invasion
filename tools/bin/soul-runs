@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Séries de runs du vivarium en parallèle, avec une page de synthèse.
+
+    soul-runs plan.json            lance la série (tableau vivant, 2 s)
+    soul-runs plan.json --jobs 8   au plus 8 runs à la fois (défaut : cœurs - 2)
+    soul-runs --watch DIR          se rattache à une série en cours
+
+Le plan (JSON) : "binary" (défaut ~/.cache/soul-sim/target/release/vivarium),
+"content", "out" (dossier), "question" (texte), "runs" : liste de
+{"name", "args" (liste ou chaîne), "seeds": [1,2], "with_and_without_trials": true}.
+Chaque run écrit NOM.log, NOM.html, NOM.exit dans le dossier ; à la fin,
+synthese.html. Code de sortie non nul si un run a échoué. Ctrl-C arrête
+seulement les runs lancés ici.
+"""
+import html
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+DEFAULT_BIN = os.path.join(HOME, ".cache/soul-sim/target/release/vivarium")
+# The content of the repository holding this script (tools/bin/).
+DEFAULT_CONTENT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "content")
+YEAR_RE = re.compile(r"year (\d+): (\d+) alive, (\d+) dead so far, (\d+) s")
+FINAL_RE = re.compile(r"(\d+) alive, (\d+) dead")
+KEEP = ["Population", "Births", "Illness", "Old age", "Childbirth", "Hunger",
+        "Thirst", "Cold", "Trials", "Kept", "Copied", "Homes moved"]
+
+
+def die(msg):
+    print(f"soul-runs : {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def arg_list(a):
+    if a is None:
+        return []
+    return shlex.split(a) if isinstance(a, str) else [str(x) for x in a]
+
+
+def expand(plan):
+    runs = []
+    for r in plan.get("runs", []):
+        base = arg_list(r.get("args"))
+        if "--seed" in base:
+            i = base.index("--seed")
+            seeds = [int(base[i + 1])]
+            base = base[:i] + base[i + 2:]
+        else:
+            seeds = r.get("seeds") or [1]
+        variants = [(False, "")]
+        if r.get("with_and_without_trials"):
+            variants = [(False, "-avec"), (True, "-sans")]
+        for seed in seeds:
+            for no_trials, tag in variants:
+                name = f"{r['name']}-s{seed}{tag}"
+                args = base + ["--seed", str(seed)]
+                if no_trials and "--no-trials" not in args:
+                    args.append("--no-trials")
+                runs.append({"name": name, "base": r["name"], "seed": seed,
+                             "trials": not (no_trials or "--no-trials" in args),
+                             "args": args})
+    return runs
+
+
+def read(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def status(out, run, now):
+    """(state, year, alive, dead, secs) from the files only."""
+    log = read(os.path.join(out, run["name"] + ".log"))
+    year = alive = dead = None
+    secs = 0
+    for m in YEAR_RE.finditer(log):
+        year, alive, dead, secs = (int(x) for x in m.groups())
+    code = read(os.path.join(out, run["name"] + ".exit")).strip()
+    started = run.get("started")
+    ended = run.get("ended")
+    if code:
+        state = "fini" if code == "0" else f"ÉCHEC({code})"
+        if code == "0":
+            m = FINAL_RE.search(log)
+            if m:
+                alive, dead = int(m.group(1)), int(m.group(2))
+    elif started:
+        state = "en cours"
+    else:
+        state = "attend"
+    el = (run.get("wall") if code and run.get("wall") is not None else
+          (now - started if started else 0))
+    return state, year, alive, dead, el
+
+
+def table(out, runs, title):
+    now = time.time()
+    lines = [title, f"{'run':34} {'état':10} {'année':>5} {'vivants':>7} {'morts':>6} {'temps':>7}"]
+    for r in runs:
+        st, y, a, d, el = status(out, r, now)
+        f = lambda v: "-" if v is None else str(v)
+        lines.append(f"{r['name'][:34]:34} {st:10} {f(y):>5} {f(a):>7} {f(d):>6} {int(el):>6}s")
+    return "\n".join(lines)
+
+
+def show(text):
+    sys.stdout.write("\033[H\033[J" + text + "\n")
+    sys.stdout.flush()
+
+
+def load_state(out):
+    try:
+        with open(os.path.join(out, "serie.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def save_state(out, plan, runs):
+    tmp = os.path.join(out, "serie.json.tmp")
+    with open(tmp, "w") as f:
+        json.dump({"plan": plan, "runs": runs}, f, indent=1)
+    os.replace(tmp, os.path.join(out, "serie.json"))
+
+
+def watch(out):
+    try:
+        while True:
+            st = load_state(out)
+            if not st:
+                show(f"pas de série dans {out}")
+            else:
+                done = all(os.path.exists(os.path.join(out, r["name"] + ".exit")) for r in st["runs"])
+                show(table(out, st["runs"], f"série {out} (Ctrl-C pour quitter)"
+                           + (" : terminée" if done else "")))
+                if done:
+                    return
+            time.sleep(2)
+    except KeyboardInterrupt:
+        return
+
+
+def parse_tables(page):
+    """Last-year rows of the tribe table, by header names (missing columns tolerated)."""
+    result = {}
+    for t in re.findall(r"<table.*?</table>", page, re.S):
+        heads = [html.unescape(h) for h in re.findall(r"<th>(.*?)</th>", t, re.S)]
+        if "Year" not in heads or "Population" not in heads:
+            continue
+        last = {}
+        for row in re.findall(r"<tr>(.*?)</tr>", t, re.S):
+            cells = [html.unescape(re.sub(r"<.*?>", "", c)) for c in re.findall(r"<td>(.*?)</td>", row, re.S)]
+            if len(cells) == len(heads):
+                d = dict(zip(heads, cells))
+                last[d.get("Tribe", "")] = d
+        result = last
+    return result
+
+
+def synthesis(out, plan, runs):
+    now = time.time()
+    h = html.escape
+    rows, cols = [], []
+    for r in runs:
+        st, y, a, d, el = status(out, r, now)
+        tribes = parse_tables(read(os.path.join(out, r["name"] + ".html")))
+        for k in KEEP:
+            if any(k in t for t in tribes.values()) and k not in cols:
+                cols.append(k)
+        rows.append((r, st, y, a, d, el, tribes))
+    head = "".join(f"<th>{h(c)}</th>" for c in cols)
+    body = []
+    for r, st, y, a, d, el, tribes in rows:
+        page = r["name"] + ".html"
+        link = f'<a href="{h(page)}">page</a>' if os.path.exists(os.path.join(out, page)) else "-"
+        vals = ""
+        for c in cols:
+            parts = [f"{h(n)}:{h(t[c])}" for n, t in sorted(tribes.items()) if c in t]
+            vals += f"<td>{' · '.join(parts) if parts else '-'}</td>"
+        v = lambda x: "-" if x is None else x
+        body.append(f"<tr><td>{h(r['name'])}</td><td>{r['seed']}</td>"
+                    f"<td>{'avec' if r['trials'] else 'sans'}</td><td>{h(st)}</td>"
+                    f"<td>{v(a)}</td><td>{v(d)}</td><td>{int(el)} s</td><td>{link}</td>{vals}</tr>")
+    q = h(plan.get("question") or "(pas de question dans le plan)")
+    page = f"""<!doctype html><html lang="fr"><meta charset="utf-8"><title>Synthèse de la série</title>
+<style>body{{font:14px sans-serif;margin:2em}}table{{border-collapse:collapse}}
+td,th{{border:1px solid #999;padding:3px 8px;text-align:left}}pre{{background:#eee;padding:8px}}</style>
+<h1>Synthèse de la série</h1>
+<h2>Ce que la série demandait</h2><p>{q}</p>
+<h2>Le plan</h2><pre>{h(json.dumps(plan, indent=1, ensure_ascii=False))}</pre>
+<h2>Les runs</h2>
+<p>Vivants et morts à la fin du run ; les compteurs sont ceux de la dernière année du tableau « The tribes, year by year » de chaque page, par tribu.</p>
+<table><tr><th>Run</th><th>Graine</th><th>Épreuves</th><th>État</th><th>Vivants</th><th>Morts</th><th>Temps</th><th>Page</th>{head}</tr>
+{''.join(body)}</table></html>"""
+    with open(os.path.join(out, "synthese.html"), "w") as f:
+        f.write(page)
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv or "--help" in argv or "-h" in argv:
+        print(__doc__)
+        return 0
+    jobs = max(1, (os.cpu_count() or 4) - 2)
+    plan_path = None
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--watch":
+            watch(argv[i + 1] if i + 1 < len(argv) else die("--watch veut un dossier"))
+            return 0
+        if argv[i] == "--jobs":
+            jobs = max(1, int(argv[i + 1]))
+            i += 1
+        else:
+            plan_path = argv[i]
+        i += 1
+    if not plan_path:
+        die("il faut un plan.json")
+    try:
+        with open(plan_path) as f:
+            plan = json.load(f)
+    except (OSError, ValueError) as e:
+        die(f"plan illisible : {e}")
+    binary = os.path.expanduser(plan.get("binary", DEFAULT_BIN))
+    content = os.path.expanduser(plan.get("content", DEFAULT_CONTENT))
+    out = os.path.expanduser(plan.get("out") or die('le plan veut un "out"'))
+    if not os.access(binary, os.X_OK):
+        die(f"binaire introuvable : {binary}")
+    os.makedirs(out, exist_ok=True)
+    runs = expand(plan)
+    if not runs:
+        die("aucun run dans le plan")
+    for r in runs:
+        for ext in (".exit", ".log", ".html"):
+            try:
+                os.remove(os.path.join(out, r["name"] + ext))
+            except OSError:
+                pass
+    save_state(out, plan, runs)
+    pending, running, failed = list(runs), {}, 0
+    t0 = time.time()
+
+    def stop_all(*_):
+        for p, _r in running.values():
+            try:
+                p.terminate()
+            except OSError:
+                pass
+        for p, _r in running.values():
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        save_state(out, plan, runs)
+        print("\nsoul-runs : interrompu, mes runs sont arrêtés.")
+        sys.exit(130)
+
+    signal.signal(signal.SIGINT, stop_all)
+    signal.signal(signal.SIGTERM, stop_all)
+    last = 0
+    while pending or running:
+        while pending and len(running) < jobs:
+            r = pending.pop(0)
+            cmd = [binary, "--content", content] + r["args"] + ["--out", os.path.join(out, r["name"] + ".html")]
+            log = open(os.path.join(out, r["name"] + ".log"), "w")
+            r["started"] = time.time()
+            p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            log.close()
+            r["pid"] = p.pid
+            running[r["name"]] = (p, r)
+            save_state(out, plan, runs)
+        for name, (p, r) in list(running.items()):
+            code = p.poll()
+            if code is not None:
+                r["ended"] = time.time()
+                r["wall"] = r["ended"] - r["started"]
+                with open(os.path.join(out, name + ".exit"), "w") as f:
+                    f.write(str(code))
+                failed += code != 0
+                del running[name]
+                save_state(out, plan, runs)
+        if time.time() - last >= 2 or not (pending or running):
+            show(table(out, runs, f"série {out} : {jobs} à la fois, {int(time.time() - t0)} s"))
+            last = time.time()
+        time.sleep(0.2)
+    synthesis(out, plan, runs)
+    print(f"synthèse : {os.path.join(out, 'synthese.html')}  ({failed} échec(s))")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

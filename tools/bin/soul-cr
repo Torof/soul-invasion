@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# soul-cr FILE.md [--no-open] : turns a markdown report into a styled HTML page beside it, and opens it.
+# Raw HTML (<details><summary>…</summary> … </details>) passes through for folded details.
+set -euo pipefail
+md="$1"; html="${md%.md}.html"
+title=$(grep -m1 '^# ' "$md" | sed 's/^# //' || basename "$md" .md)
+pandoc -f markdown+raw_html -t html5 -s --metadata title="$title" --metadata lang=fr \
+  -H "$(dirname "$(readlink -f "$0")")/soul-cr-style.html" -V title="" -V pagetitle="$title" "$md" -o "$html"
+echo "$html"
+[ "${2:-}" = "--no-open" ] || xdg-open "$html" >/dev/null 2>&1 &

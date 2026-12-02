@@ -1,6 +1,7 @@
 """Tests of the laboratory (D52): plan expansion, year lines, the state machine,
 the reading of a run's data, the curves, the series' aggregates, the compare
-pages, the version record and the `run` command line.
+pages, the version record, the `run` command line and the atelier (its cards,
+and the launch endpoint's whitelist, token, Host and Origin checks, in dry run).
 
     python3 -I tools/lab/lab_test.py
 
@@ -18,6 +19,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import atelier  # noqa: E402
 import lab  # noqa: E402
 import panels  # noqa: E402
 import plain  # noqa: E402
@@ -1499,6 +1501,146 @@ class ScarcityChain(unittest.TestCase):
             self.assertIn("l’eau 1", run)
         finally:
             tmp.tearDown()
+
+
+class Atelier(unittest.TestCase):
+    """The atelier: its cards, and the launch endpoint's checks. Nothing is ever launched (dry run)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.at = atelier.Atelier(dry_run=True, log_dir=os.path.join(self.tmp, "logs"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def good(self, port=8765, **over):
+        headers = {"Host": f"127.0.0.1:{port}", "Origin": f"http://127.0.0.1:{port}"}
+        fields = {"outil": "jouer", "jeton": self.at.token}
+        for k, v in over.items():
+            (headers if k in ("Host", "Origin") else fields)[k] = v
+        return {k: v for k, v in headers.items() if v is not None}, {k: v for k, v in fields.items() if v is not None}
+
+    def test_every_card_has_a_button_and_every_command_a_card(self):
+        page = atelier.section(self.at)
+        for group in ("Regarder une partie", "Comprendre le cerveau", "Jouer et essayer", "Suivre le travail", "Lire"):
+            self.assertIn(group, page)
+        cards = sum(len(c) for _g, c in atelier.GROUPS)
+        self.assertEqual(page.count('class="acard"'), cards)
+        self.assertEqual(page.count('class="btn"') + page.count('action="/atelier/lancer"'), cards)
+        launched = {t for _g, c in atelier.GROUPS for _n, _s, k, t in c if k == "lancer"}
+        self.assertEqual(launched, set(atelier.COMMANDS))
+        self.assertEqual(page.count(f'name="jeton" value="{self.at.token}"'), len(launched))
+
+    def test_the_whitelist_is_fixed_commands_of_the_repository(self):
+        for key, argv in atelier.COMMANDS.items():
+            path = os.path.join(atelier.BIN, argv[0])
+            self.assertTrue(os.access(path, os.X_OK), path)
+            self.assertTrue(all(a.startswith("--") for a in argv[1:]), key)
+
+    def test_the_checks_accept_the_labs_own_page_only(self):
+        self.assertEqual(self.at.check(*self.good(), 8765), "jouer")
+        self.assertEqual(self.at.check(*self.good(Host="localhost:8765", Origin="http://localhost:8765"), 8765), "jouer")
+        for over, code in ((dict(Origin=None), 403), (dict(Origin="http://evil.example"), 403),
+                           (dict(Origin="http://127.0.0.1:9999"), 403), (dict(Origin="null"), 403),
+                           (dict(Host="evil.example:8765"), 403), (dict(Host=None), 403),
+                           (dict(jeton=None), 403), (dict(jeton="x" * 43), 403), (dict(jeton=""), 403),
+                           (dict(outil="soul-play"), 400), (dict(outil="jouer --x"), 400), (dict(outil=None), 400),
+                           (dict(outil="../../bin/sh"), 400)):
+            with self.subTest(over=over):
+                with self.assertRaises(atelier.Refused) as e:
+                    self.at.check(*self.good(**over), 8765)
+                self.assertEqual(e.exception.code, code)
+
+    def test_a_dry_run_records_and_starts_nothing(self):
+        log = self.at.launch("livre")
+        self.assertEqual(self.at.launched, [("livre", [os.path.join(atelier.BIN, "soul-livre"), "--no-open"])])
+        with open(log) as f:
+            self.assertIn("essai à blanc", f.read())
+
+    def test_the_book_address_is_read_from_its_log(self):
+        os.makedirs(self.at.log_dir)
+        with open(self.at.log_path("livre"), "w") as f:
+            f.write("Le livre : http://127.0.0.1:40123/   (Ctrl-C pour l'arrêter)\n")
+        self.assertEqual(self.at.book_url(0), "http://127.0.0.1:40123/")
+        with open(self.at.log_path("livre"), "w") as f:
+            f.write("soul-livre: build.py manque\n")
+        self.assertIsNone(self.at.book_url(0))
+
+    def test_the_live_texts(self):
+        self.assertEqual(atelier.progress_text(os.path.join(self.tmp, "none")), "Aucune tâche en cours.")
+        with open(os.path.join(self.tmp, "p"), "w") as f:
+            f.write("étape 2/5 : les tests\n")
+        self.assertIn("étape 2/5", atelier.progress_text(os.path.join(self.tmp, "p")))
+        with open(os.path.join(self.tmp, "soul-agents"), "w") as f:
+            f.write("def render(width):\n    return f'soul-agents — 0 agent(s) {width}'\n")
+        self.assertEqual(atelier.agents_text(self.tmp, 90), "soul-agents — 0 agent(s) 90")
+        self.assertIn("n’a pas pu être lu", atelier.agents_text(os.path.join(self.tmp, "nowhere")))
+
+    def test_the_brain_page_is_built_from_its_data(self):
+        body = atelier.cerveau_page()
+        self.assertIn("Le cerveau d'un PNJ", body)
+        self.assertNotIn("/*DATA*/null", body)
+        self.assertIsNone(atelier.cerveau_page(self.tmp))
+
+    def test_the_server_routes_and_the_launch_endpoint(self):
+        import http.client
+        import threading
+        runs = os.path.join(self.tmp, "runs")
+        os.makedirs(os.path.join(runs, "serie-a"))
+        with open(os.path.join(runs, "serie-a", "synthese.html"), "w") as f:
+            f.write("<p>synthèse</p>")
+        old = (lab.Handler.lab, lab.Handler.port, lab.Handler.atelier)
+        lab.Handler.lab = lab.Lab(runs, "/nonexistent", self.tmp, 1)
+        lab.Handler.atelier = self.at
+        srv = lab.ThreadingHTTPServer(("127.0.0.1", 0), lab.Handler)
+        port = lab.Handler.port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def request(method, path, body=None, headers=None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request(method, path, body=body, headers=headers or {})
+            r = c.getresponse()
+            out = (r.status, r.getheader("Location"), r.read().decode())
+            c.close()
+            return out
+
+        try:
+            status, _, body = request("GET", "/")
+            self.assertEqual(status, 200)
+            self.assertIn("L’atelier", body)
+            self.assertIn(self.at.token, body)
+            self.assertIn('id="les-series"', body)
+            for path, needle in (("/atelier/syntheses", "serie-a"), ("/atelier/avancement", "/atelier/avancement.txt"),
+                                 ("/atelier/agents", "/atelier/agents.txt"), ("/atelier/cerveau", "Le cerveau d'un PNJ")):
+                status, _, body = request("GET", path)
+                self.assertEqual(status, 200, path)
+                self.assertIn(needle, body, path)
+            status, _, body = request("GET", "/atelier/lancer")
+            self.assertEqual(status, 404)
+            form = {"Content-Type": "application/x-www-form-urlencoded", "Origin": f"http://127.0.0.1:{port}"}
+            ok = f"outil=arreter&jeton={self.at.token}"
+            status, where, _ = request("POST", "/atelier/lancer", ok, form)
+            self.assertEqual((status, where), (303, "/?lance=arreter#atelier"))
+            self.assertEqual([k for k, _a in self.at.launched], ["arreter"])
+            status, _, body = request("GET", "/?lance=arreter")
+            self.assertIn("« Tout arrêter » est lancé", body)
+            for body_, headers, code in (("outil=arreter&jeton=nope", form, 403),
+                                         (ok, dict(form, Origin="http://evil.example"), 403),
+                                         (ok, {"Content-Type": form["Content-Type"]}, 403),
+                                         (ok, dict(form, Host="evil.example"), 403),
+                                         (f"outil=sh&jeton={self.at.token}", form, 400),
+                                         (f"outil=arreter&outil=jouer&jeton={self.at.token}&arg=--x", dict(form, Origin="http://evil.example"), 403)):
+                with self.subTest(body=body_, headers=headers):
+                    status, _, _ = request("POST", "/atelier/lancer", body_, headers)
+                    self.assertEqual(status, code)
+            self.assertEqual(len(self.at.launched), 1)
+            # A dry-run book does not wait for an address.
+            status, where, _ = request("POST", "/atelier/lancer", f"outil=livre&jeton={self.at.token}", form)
+            self.assertEqual((status, where), (303, "/?lance=livre#atelier"))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            lab.Handler.lab, lab.Handler.port, lab.Handler.atelier = old
 
 
 if __name__ == "__main__":

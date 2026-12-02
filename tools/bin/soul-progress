@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Shows where Claude's current task stands. Run: watch -n 2 soul-progress
+F="$HOME/.soul-progress"
+[ -f "$F" ] || { echo "No task in progress."; exit 0; }
+cat "$F"
