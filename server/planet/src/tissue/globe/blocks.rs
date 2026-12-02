@@ -8,7 +8,7 @@
 
 use super::levels::{B3, Inv, Key, Ladder, RLevel, pcg};
 use super::net::GS;
-use super::{Coeffs, Globe, Row, find};
+use super::{Coeffs, Globe, Row, find, par};
 use crate::history::Settings;
 use crate::tissue::{Drive, Log, Mode, SETTLED_UM, VS, isqrt2, own_terms, respond};
 
@@ -36,6 +36,19 @@ struct Plates<'a> {
     null: Vec<Option<[i128; 3]>>,
 }
 
+/// A plate's sums over its cells: a vector and a 3 × 3 block.
+type Acc = ([i128; 3], B3);
+
+/// `a += b` for [`Acc`].
+fn add_acc(a: &mut Acc, b: &Acc) {
+    for q in 0..3 {
+        a.0[q] += b.0[q];
+    }
+    for q in 0..9 {
+        a.1[q] += b.1[q];
+    }
+}
+
 /// `Pᵀ x / GS` for a cell's prolongation `P` (2 × 3, × GS).
 fn pt(p: &[[i64; 3]; 2], x: [i64; 2]) -> [i128; 3] {
     [0, 1, 2].map(|q| {
@@ -53,7 +66,7 @@ fn pw(p: &[[i64; 3]; 2], w: [i128; 3]) -> [i64; 2] {
 impl<'a> Plates<'a> {
     fn new(g: &'a Globe, k: &'a Coeffs, plate: &'a [u32], m: usize, rows: &[Row]) -> Self {
         let n = g.net.len();
-        let basis: Vec<[[i64; 3]; 2]> = (0..n).map(|i| g.rigid_basis(i)).collect();
+        let basis: Vec<[[i64; 3]; 2]> = par::map(n, |i| g.rigid_basis(i));
         let mut at = vec![(0_u8, u32::MAX, 0_u32, 0_u32); m];
         let mut cells = vec![0_i64; m];
         let mut first = vec![usize::MAX; m];
@@ -83,37 +96,46 @@ impl<'a> Plates<'a> {
                 Some(c.map(|v| v * i128::from(GS) / big))
             })
             .collect();
-        let mut links = Vec::new();
-        for (l, kk) in g.net.links.iter().enumerate() {
-            if plate[kk.i as usize] == plate[kk.j as usize] {
-                continue;
-            }
-            let mut js: Vec<(u32, [[i128; 3]; 2])> = Vec::new();
-            for (c, [rn, rs]) in rows[l].blocks() {
-                let p = basis[c as usize];
-                let mut j = [[0_i128; 3]; 2];
-                for q in 0..3 {
-                    j[0][q] = (i128::from(rn[0]) * i128::from(p[0][q])
-                        + i128::from(rn[1]) * i128::from(p[1][q]))
-                        >> super::FX;
-                    j[1][q] = (i128::from(rs[0]) * i128::from(p[0][q])
-                        + i128::from(rs[1]) * i128::from(p[1][q]))
-                        >> super::FX;
-                }
-                let a = plate[c as usize];
-                match js.iter_mut().find(|x| x.0 == a) {
-                    Some(x) => {
-                        for r in 0..2 {
-                            for q in 0..3 {
-                                x.1[r][q] += j[r][q];
+        let (_, parts) = par::each(
+            g.net.links.len(),
+            || (),
+            |(), range| {
+                let mut links = Vec::new();
+                for l in range {
+                    let kk = &g.net.links[l];
+                    if plate[kk.i as usize] == plate[kk.j as usize] {
+                        continue;
+                    }
+                    let mut js: Vec<(u32, [[i128; 3]; 2])> = Vec::new();
+                    for (c, [rn, rs]) in rows[l].blocks() {
+                        let p = basis[c as usize];
+                        let mut j = [[0_i128; 3]; 2];
+                        for q in 0..3 {
+                            j[0][q] = (i128::from(rn[0]) * i128::from(p[0][q])
+                                + i128::from(rn[1]) * i128::from(p[1][q]))
+                                >> super::FX;
+                            j[1][q] = (i128::from(rs[0]) * i128::from(p[0][q])
+                                + i128::from(rs[1]) * i128::from(p[1][q]))
+                                >> super::FX;
+                        }
+                        let a = plate[c as usize];
+                        match js.iter_mut().find(|x| x.0 == a) {
+                            Some(x) => {
+                                for r in 0..2 {
+                                    for q in 0..3 {
+                                        x.1[r][q] += j[r][q];
+                                    }
+                                }
                             }
+                            None => js.push((a, j)),
                         }
                     }
-                    None => js.push((a, j)),
+                    links.push((l, js));
                 }
-            }
-            links.push((l, js));
-        }
+                links
+            },
+        );
+        let links: Vec<(usize, Js)> = parts.into_iter().flatten().collect();
         Self {
             g,
             k,
@@ -147,30 +169,35 @@ impl<'a> Plates<'a> {
     /// motions.
     fn gradient(&self, w: &[[i128; 3]], tangent: Option<bool>) -> (Vec<[i128; 3]>, Option<RLevel>) {
         let (g, k, m) = (self.g, self.k, self.m);
-        let mut grad = vec![[0_i128; 3]; m];
-        let mut diag = vec![[0_i128; 9]; m];
-        for i in 0..g.net.len() {
-            let p = self.plate[i] as usize;
-            let b = &self.basis[i];
-            let v = pw(b, w[p]);
-            let (_, f, h) = own_terms(k.drag0[i], k.lin[i], g.v0, v[0], v[1]);
-            let r = pt(b, [f[0] - k.b[i][0], f[1] - k.b[i][1]]);
-            for q in 0..3 {
-                grad[p][q] += r[q];
-            }
-            if tangent.is_some() {
-                let [a, bb, c] = h.map(i128::from);
-                for r in 0..3 {
-                    let (p0, p1) = (i128::from(b[0][r]), i128::from(b[1][r]));
-                    let x = (p0 * a + p1 * c) / i128::from(GS);
-                    let y = (p0 * c + p1 * bb) / i128::from(GS);
-                    for s in 0..3 {
-                        diag[p][r * 3 + s] +=
-                            (x * i128::from(b[0][s]) + y * i128::from(b[1][s])) / i128::from(GS);
+        // The cells' own terms on their plates, chunk by chunk on the
+        // threads (integer sums).
+        let own = par::scatter(m, g.net.len(), add_acc, |acc: &mut [Acc], range| {
+            for i in range {
+                let p = self.plate[i] as usize;
+                let b = &self.basis[i];
+                let v = pw(b, w[p]);
+                let (_, f, h) = own_terms(k.drag0[i], k.lin[i], g.v0, v[0], v[1]);
+                let r = pt(b, [f[0] - k.b[i][0], f[1] - k.b[i][1]]);
+                let (grad, diag) = &mut acc[p];
+                for q in 0..3 {
+                    grad[q] += r[q];
+                }
+                if tangent.is_some() {
+                    let [a, bb, c] = h.map(i128::from);
+                    for r in 0..3 {
+                        let (p0, p1) = (i128::from(b[0][r]), i128::from(b[1][r]));
+                        let x = (p0 * a + p1 * c) / i128::from(GS);
+                        let y = (p0 * c + p1 * bb) / i128::from(GS);
+                        for s in 0..3 {
+                            diag[r * 3 + s] += (x * i128::from(b[0][s]) + y * i128::from(b[1][s]))
+                                / i128::from(GS);
+                        }
                     }
                 }
             }
-        }
+        });
+        let mut grad: Vec<[i128; 3]> = own.iter().map(|a| a.0).collect();
+        let mut diag: Vec<B3> = own.iter().map(|a| a.1).collect();
         // A lone cell's turn about itself: a small stiffness holds it at
         // nothing (its motion does not see it).
         for p in 0..m {
@@ -315,15 +342,12 @@ impl<'a> Plates<'a> {
             // The Newton decrement against every cell off by a quarter of
             // [`SETTLED_UM`] against its own drag (Boyd and Vandenberghe
             // 2004, § 9.5.1), in `along`'s scale (2^-16).
-            let enough = (0..g.net.len())
-                .map(|i| {
-                    let p = self.plate[i] as usize;
-                    let v = pw(&self.basis[i], w[p]);
-                    let (_, _, h) = own_terms(self.k.drag0[i], self.k.lin[i], g.v0, v[0], v[1]);
-                    i128::from(h[0].max(h[1])).max(1) * i128::from(SETTLED_UM * VS / 4).pow(2) / 2
-                })
-                .sum::<i128>()
-                >> 16;
+            let enough = par::total(g.net.len(), |i| {
+                let p = self.plate[i] as usize;
+                let v = pw(&self.basis[i], w[p]);
+                let (_, _, h) = own_terms(self.k.drag0[i], self.k.lin[i], g.v0, v[0], v[1]);
+                i128::from(h[0].max(h[1])).max(1) * i128::from(SETTLED_UM * VS / 4).pow(2) / 2
+            }) >> 16;
             if -s0 <= 2 * enough {
                 if !picard {
                     break;
@@ -417,23 +441,29 @@ impl<'a> Plates<'a> {
     /// Each plate's rigid motion nearest its cells' velocities (least
     /// squares).
     fn fit(&self) -> Vec<[i128; 3]> {
-        let mut mm = vec![[0_i128; 9]; self.m];
-        let mut rhs = vec![[0_i128; 3]; self.m];
-        for i in 0..self.g.net.len() {
-            let p = self.plate[i] as usize;
-            let b = &self.basis[i];
-            let r = pt(b, self.g.v[i]);
-            for q in 0..3 {
-                rhs[p][q] += r[q];
-                for s in 0..3 {
-                    mm[p][q * 3 + s] += (i128::from(b[0][q]) * i128::from(b[0][s])
-                        + i128::from(b[1][q]) * i128::from(b[1][s]))
-                        / i128::from(GS);
+        let acc = par::scatter(
+            self.m,
+            self.g.net.len(),
+            add_acc,
+            |acc: &mut [Acc], range| {
+                for i in range {
+                    let p = self.plate[i] as usize;
+                    let b = &self.basis[i];
+                    let r = pt(b, self.g.v[i]);
+                    let (rhs, mm) = &mut acc[p];
+                    for q in 0..3 {
+                        rhs[q] += r[q];
+                        for s in 0..3 {
+                            mm[q * 3 + s] += (i128::from(b[0][q]) * i128::from(b[0][s])
+                                + i128::from(b[1][q]) * i128::from(b[1][s]))
+                                / i128::from(GS);
+                        }
+                    }
                 }
-            }
-        }
-        (0..self.m)
-            .map(|p| Inv::new(&mm[p]).solve(rhs[p].map(|v| v * i128::from(GS))))
+            },
+        );
+        acc.iter()
+            .map(|(rhs, mm)| Inv::new(mm).solve(rhs.map(|v| v * i128::from(GS))))
             .collect()
     }
 }
@@ -520,10 +550,8 @@ impl Hybrid {
                 out.rigid_cg = cg;
                 w
             };
-            let basis: Vec<[[i64; 3]; 2]> = (0..n).map(|i| g.rigid_basis(i)).collect();
-            for i in 0..n {
-                g.v[i] = pw(&basis[i], w[plate[i] as usize]);
-            }
+            let basis: Vec<[[i64; 3]; 2]> = par::map(n, |i| g.rigid_basis(i));
+            par::for_each(&mut g.v, |i, v| *v = pw(&basis[i], w[plate[i] as usize]));
             self.omega = w.iter().map(|x| x.map(|v| v as i64)).collect();
             let (mut mode, mut jump) = g.modes(&k, &rows, &between);
             for l in 0..m {

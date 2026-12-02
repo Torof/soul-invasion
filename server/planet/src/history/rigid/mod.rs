@@ -34,7 +34,7 @@ mod forces;
 mod geo;
 mod motion;
 mod net;
-mod par;
+pub(crate) mod par;
 mod probe;
 mod record;
 mod rift;

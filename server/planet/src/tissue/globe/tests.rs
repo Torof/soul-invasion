@@ -125,3 +125,67 @@ fn the_recorder_writes_the_tissue_into_a_history() {
     assert_eq!(h.thick_at[1][5_000], 70);
     assert!(h.continental_km2[1] > 0);
 }
+
+#[test]
+fn a_breaking_sheet_is_the_same_on_one_thread_or_three() {
+    // A piece of 70 × 70 cells of the planet (several chunks of cells and
+    // of links), a weak band down its middle, its halves driven apart: an
+    // evaluation where the band yields, then block steps. Every field the
+    // same to the bit on one thread and on three (hybrid plan, step 3).
+    let sphere = Sphere::new();
+    let whole = Net::sphere(&sphere);
+    let side = 70;
+    let cells: Vec<usize> = (0..side)
+        .flat_map(|j| (0..side).map(move |i| (15 + j) * FACE + 15 + i))
+        .collect();
+    let net = whole.piece(&cells, |_, _| Outer::Wall);
+    assert!(net.len() > 2 * par::CHUNK && net.links.len() > 4 * par::CHUNK);
+    let s = Settings::default();
+    let calm = Drive {
+        pull: false,
+        angle_deg: 0,
+    };
+    let run = || {
+        let mut g = globe(net.clone());
+        for (k, &c) in cells.iter().enumerate() {
+            if (34..36).contains(&(c % FACE - 15)) {
+                g.set_damage(k, DAMAGE_FULL);
+                g.set_age(k, 0);
+            }
+        }
+        let k0 = g.coeffs(&s, calm);
+        g.scene.force = (0..g.net.len())
+            .map(|k| {
+                let east = cells[k] % FACE - 15 >= 35;
+                let v = [if east { 30_000 } else { -30_000 } * VS, 0];
+                let (_, f, _) = own_terms(k0.drag0[k], k0.lin[k], g.v0, v[0], v[1]);
+                [f[0] / VS, f[1] / VS]
+            })
+            .collect();
+        let mut h = blocks::Hybrid::new(g, 1_000);
+        let mut logs = Vec::new();
+        for _ in 0..3 {
+            let st = h.step(&s, calm, 500);
+            logs.push((
+                st.evaluated,
+                st.log.yielding,
+                st.log.picard,
+                st.log.cg,
+                st.boundary,
+            ));
+        }
+        (h.globe, logs)
+    };
+    let (a, la) = par::with_threads(1, run);
+    let (b, lb) = par::with_threads(3, run);
+    assert!(la[0].0 && la[0].1 > 0, "{la:?}");
+    assert!(la.iter().any(|l| !l.0), "{la:?}");
+    assert_eq!(la, lb);
+    assert_eq!(a.v, b.v);
+    assert_eq!(a.mode, b.mode);
+    assert_eq!(a.jump, b.jump);
+    assert_eq!(
+        (&a.area, &a.ocean, &a.cont, &a.agem, &a.dmg),
+        (&b.area, &b.ocean, &b.cont, &b.agem, &b.dmg)
+    );
+}

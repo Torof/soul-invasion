@@ -11,6 +11,8 @@
 
 use std::collections::HashMap;
 
+use super::par;
+
 /// A 3 × 3 block, row by row.
 pub(crate) type B3 = [i128; 9];
 
@@ -162,7 +164,7 @@ impl Power {
 
 impl RLevel {
     pub(crate) fn new(diag: Vec<B3>, off: Vec<(u32, u32, B3)>, key: Vec<Key>) -> Self {
-        let inv = diag.iter().map(Inv::new).collect();
+        let inv = par::map(diag.len(), |i| Inv::new(&diag[i]));
         let mut lv = Self {
             diag,
             off,
@@ -179,7 +181,7 @@ impl RLevel {
         let mut lam = Power::default();
         for _ in 0..POWER_STEPS {
             let h = lv.apply(&x);
-            let y: Vec<[i128; 3]> = (0..n).map(|i| lv.inv[i].solve(h[i])).collect();
+            let y: Vec<[i128; 3]> = par::map(n, |i| lv.inv[i].solve(h[i]));
             lam.read(x.iter().flatten().copied(), y.iter().flatten().copied());
             x = y.iter().map(|w| w.map(|a| lam.down(a))).collect();
         }
@@ -192,18 +194,30 @@ impl RLevel {
         self.diag.len()
     }
 
-    /// `A p`.
+    /// `A p` (the blocks between nodes chunk by chunk on the threads).
     pub(crate) fn apply(&self, p: &[[i128; 3]]) -> Vec<[i128; 3]> {
-        let mut h: Vec<[i128; 3]> = (0..p.len()).map(|i| mul(&self.diag[i], p[i])).collect();
-        for &(a, b, ref m) in &self.off {
-            let (a, b) = (a as usize, b as usize);
-            let x = mul(m, p[b]);
-            let y = mul_t(m, p[a]);
+        let mut h = par::scatter(
+            p.len(),
+            self.off.len(),
+            add3,
+            |h: &mut [[i128; 3]], range| {
+                for &(a, b, ref m) in &self.off[range] {
+                    let (a, b) = (a as usize, b as usize);
+                    let x = mul(m, p[b]);
+                    let y = mul_t(m, p[a]);
+                    for k in 0..3 {
+                        h[a][k] += x[k];
+                        h[b][k] += y[k];
+                    }
+                }
+            },
+        );
+        par::for_each(&mut h, |i, hi| {
+            let d = mul(&self.diag[i], p[i]);
             for k in 0..3 {
-                h[a][k] += x[k];
-                h[b][k] += y[k];
+                hi[k] += d[k];
             }
-        }
+        });
         h
     }
 
@@ -212,13 +226,13 @@ impl RLevel {
     pub(crate) fn smooth(&self, r: &[[i128; 3]], z: &mut [[i128; 3]], sweeps: usize) {
         for _ in 0..sweeps {
             let h = self.apply(z);
-            for i in 0..z.len() {
+            par::for_each(z, |i, zi| {
                 let e = [r[i][0] - h[i][0], r[i][1] - h[i][1], r[i][2] - h[i][2]];
                 let d = self.inv[i].solve(e);
                 for k in 0..3 {
-                    z[i][k] += d[k] * self.omega / PPM;
+                    zi[k] += d[k] * self.omega / PPM;
                 }
-            }
+            });
         }
     }
 
@@ -298,6 +312,13 @@ impl RLevel {
     }
 }
 
+/// `a += b`, three by three.
+pub(crate) fn add3(a: &mut [i128; 3], b: &[i128; 3]) {
+    for k in 0..3 {
+        a[k] += b[k];
+    }
+}
+
 pub(crate) fn transpose(t: &B3) -> B3 {
     [t[0], t[3], t[6], t[1], t[4], t[7], t[2], t[5], t[8]]
 }
@@ -332,18 +353,19 @@ impl Ladder {
         let h = lv.apply(&z);
         let up = &self.ups[l];
         let m = self.levels[l + 1].len();
-        let mut c = vec![[0_i128; 3]; m];
-        for i in 0..n {
-            for k in 0..3 {
-                c[up[i] as usize][k] += r[i][k] - h[i][k];
+        let c = par::scatter(m, n, add3, |c: &mut [[i128; 3]], range| {
+            for i in range {
+                for k in 0..3 {
+                    c[up[i] as usize][k] += r[i][k] - h[i][k];
+                }
             }
-        }
+        });
         let e = self.vcycle(l + 1, &c);
-        for i in 0..n {
+        par::for_each(&mut z, |i, zi| {
             for k in 0..3 {
-                z[i][k] += e[up[i] as usize][k];
+                zi[k] += e[up[i] as usize][k];
             }
-        }
+        });
         lv.smooth(r, &mut z, 2);
         z
     }

@@ -57,6 +57,9 @@ const RADIUS_KM: f64 = 6371.0;
 const FACE: usize = 100;
 /// Step 2b's solver instead of the stress–velocity Newton method (`--old-solver`).
 static OLD_SOLVER: AtomicBool = AtomicBool::new(false);
+/// The transport's drive recomputed at each step from the cells' classes
+/// then (`--follow`), not fixed at the start's.
+static FOLLOW: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -69,6 +72,7 @@ fn main() {
     std::fs::create_dir_all(&out).expect("the out folder");
     let pictures = !args.iter().any(|a| a == "--no-png");
     OLD_SOLVER.store(args.iter().any(|a| a == "--old-solver"), Ordering::Relaxed);
+    FOLLOW.store(args.iter().any(|a| a == "--follow"), Ordering::Relaxed);
     let scenes = arg("--scene").unwrap_or_else(|| "imprint,rigid,cap,square,transport".into());
     let s = Settings::default();
     // The imprint's pull, of the intact cut's strength.
@@ -154,6 +158,8 @@ fn main() {
             } else {
                 "bilan-imprint.txt".into()
             }
+        } else if scene == "transport" && FOLLOW.load(Ordering::Relaxed) {
+            "bilan-transport-follow.txt".into()
         } else if scene == "square" && side != 50 {
             format!("bilan-square-{side}.txt")
         } else {
@@ -1556,6 +1562,13 @@ fn transport(out: &Path, s: &Settings, planet: Net, pictures: bool) -> String {
     let mut worst_err: i128 = 0;
     let mut lines = Vec::new();
     while h.t_kyr() < 200_000 {
+        if FOLLOW.load(Ordering::Relaxed) {
+            // The drive follows the continent: each cell's force the drag
+            // of its class now at the rotation asked.
+            let g = &h.globe;
+            let f = drag_forces(g, s, &|i| cross(omega, x3(g, i)));
+            h.globe.scene.force = f;
+        }
         let clock = Instant::now();
         let cpu0 = cpu_s();
         let st = h.step(s, calm(), 1000);
@@ -1563,11 +1576,13 @@ fn transport(out: &Path, s: &Settings, planet: Net, pictures: bool) -> String {
         if st.evaluated {
             // Each evaluation's work (why its cost rises over the run).
             println!(
-                "# eval {} My: {} newton ({} cut), {} cg, converged {}, start {}‰ of tolerance, {} yielding, {} plates, {} clusters, vmax {} um/yr, {:.0} ms, cpu {:.1} s",
+                "# eval {} My: {} newton ({} cut), {} cg ({} solves at their noise, {} at their cap), converged {}, start {}‰ of tolerance, {} yielding, {} plates, {} clusters, vmax {} um/yr, {:.0} ms, cpu {:.1} s",
                 h.t_kyr() / 1000,
                 st.log.picard,
                 st.log.cut,
                 st.log.cg,
+                st.log.cg_noise,
+                st.log.cg_cap,
                 st.log.converged,
                 st.log.residual0,
                 st.log.yielding,

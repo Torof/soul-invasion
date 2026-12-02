@@ -217,6 +217,11 @@ pub struct Log {
     /// The worst cell's force over its tolerance, ‰, at the evaluation's
     /// first Newton step (where it starts from).
     pub residual0: i64,
+    /// The evaluation's conjugate-gradient solves stopped at their
+    /// rounding's noise, and at their cap of steps.
+    pub cg_noise: usize,
+    /// See [`Log::cg_noise`].
+    pub cg_cap: usize,
     /// Ledgers that must be zero: area, ocean crust, continental crust.
     pub area_err: i128,
     /// See [`Log::area_err`].

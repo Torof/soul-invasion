@@ -49,6 +49,7 @@ use crate::math::RADIUS_KM;
 pub mod blocks;
 pub(crate) mod levels;
 pub mod net;
+pub(crate) mod par;
 pub mod record;
 
 use levels::{B3, Ladder, RLevel};
@@ -251,6 +252,16 @@ impl Tangents {
             dual: if pd { vec![[0; 2]; m] } else { Vec::new() },
             force: if pd { vec![[0; 2]; m] } else { Vec::new() },
         }
+    }
+}
+
+/// A list of coefficients on cells (a cell's turn, a row).
+type List = Vec<(u32, [i64; 2])>;
+
+/// `a += b`, nine by nine (a coarse block).
+fn add9(a: &mut B3, b: &B3) {
+    for k in 0..9 {
+        a[k] += b[k];
     }
 }
 
@@ -596,20 +607,23 @@ impl Globe {
     pub(crate) fn coeffs(&self, s: &Settings, drive: Drive) -> Coeffs {
         let net = &self.net;
         let (n, m) = (net.len(), net.links.len());
-        let mut memo = HashMap::new();
-        let st: Vec<Strength> = (0..m)
-            .map(|l| {
-                let k = &net.links[l];
-                let d = net::wsub(self.velocity3(k.j as usize), self.velocity3(k.i as usize));
-                let slip = wnorm(d);
-                self.strength(l, slip, Some(&mut memo))
-            })
-            .collect();
-        let kl: Vec<i64> = net
-            .links
-            .iter()
-            .map(|k| (i128::from(self.k) * i128::from(k.face_km) / i128::from(k.km.max(1))) as i64)
-            .collect();
+        // Each thread keeps its own memo of the ductile layers summed (a
+        // cache: the strengths are the same with it or without).
+        let (_, parts) = par::each(m, HashMap::new, |memo, range| {
+            range
+                .map(|l| {
+                    let k = &net.links[l];
+                    let d = net::wsub(self.velocity3(k.j as usize), self.velocity3(k.i as usize));
+                    let slip = wnorm(d);
+                    self.strength(l, slip, Some(memo))
+                })
+                .collect::<Vec<Strength>>()
+        });
+        let st: Vec<Strength> = parts.into_iter().flatten().collect();
+        let kl: Vec<i64> = par::map(m, |l| {
+            let k = &net.links[l];
+            (i128::from(self.k) * i128::from(k.face_km) / i128::from(k.km.max(1))) as i64
+        });
         let mut b = vec![[0_i64; 2]; n];
         if !self.scene.force.is_empty() {
             for i in 0..n {
@@ -706,15 +720,13 @@ impl Globe {
         if !self.turns {
             return vec![Vec::new(); n];
         }
-        let near: Vec<Vec<(usize, W)>> = (0..n)
-            .map(|i| {
-                net.at[i]
-                    .iter()
-                    .filter(|&&l| through[l as usize])
-                    .map(|&l| net.across(l as usize, i))
-                    .collect()
-            })
-            .collect();
+        let near: Vec<Vec<(usize, W)>> = par::map(n, |i| {
+            net.at[i]
+                .iter()
+                .filter(|&&l| through[l as usize])
+                .map(|&l| net.across(l as usize, i))
+                .collect()
+        });
         let up = [0, 0, GS];
         let fit = |i: usize| -> Vec<(u32, [i64; 2])> {
             let xi = net.x[i];
@@ -750,24 +762,23 @@ impl Globe {
             out.push((i as u32, net.lower(i, own)));
             out
         };
-        let mut sp: Vec<Vec<(u32, [i64; 2])>> = (0..n)
-            .map(|i| {
-                if near[i].is_empty() {
-                    Vec::new()
-                } else {
-                    fit(i)
-                }
-            })
-            .collect();
+        let mut sp: Vec<Vec<(u32, [i64; 2])>> = par::map(n, |i| {
+            if near[i].is_empty() {
+                Vec::new()
+            } else {
+                fit(i)
+            }
+        });
         // A cell with one neighbour through takes its neighbour's turn
-        // (the same rigid motion), if that one has more to read.
-        for i in 0..n {
+        // (the same rigid motion), if that one has more to read (a turn
+        // of the pass above: that one has two or more).
+        let taken: Vec<Option<List>> = par::map(n, |i| {
             if near[i].len() != 1 {
-                continue;
+                return None;
             }
             let (k, _) = near[i][0];
             if near[k].len() < 2 {
-                continue;
+                return None;
             }
             let mut out = Vec::new();
             match net.shape {
@@ -786,7 +797,12 @@ impl Globe {
                 }
                 Shape::Plane => add_scaled(&mut out, &sp[k], 1, 1),
             }
-            sp[i] = out;
+            Some(out)
+        });
+        for (i, t) in taken.into_iter().enumerate() {
+            if let Some(out) = t {
+                sp[i] = out;
+            }
         }
         sp
     }
@@ -798,53 +814,50 @@ impl Globe {
     /// sheet its turn). Only for the links `which` asks.
     pub(crate) fn rows(&self, spins: &[Vec<(u32, [i64; 2])>], which: &[bool]) -> Vec<Row> {
         let net = &self.net;
-        net.links
-            .iter()
-            .enumerate()
-            .map(|(l, k)| {
-                if !which[l] {
-                    return Row::default();
-                }
-                let (i, j) = (k.i as usize, k.j as usize);
-                let lift =
-                    |cell: usize, w: W| -> [i64; 2] { net.lower(cell, w).map(|v| v << (FX - 30)) };
-                let dn = vec![
-                    (i as u32, lift(i, k.n.map(|v| -v))),
-                    (j as u32, lift(j, k.n)),
-                ];
-                let mut ds = vec![
-                    (i as u32, lift(i, k.s.map(|v| -v))),
-                    (j as u32, lift(j, k.s)),
-                ];
-                if self.turns {
-                    let c = i128::from(wnorm(k.c));
-                    for m in [i, j] {
-                        match net.shape {
-                            Shape::Sphere => {
-                                // −|c|/2 × (u × x_m) · V_m.
-                                let w = wcross(k.u, net.x[m]).map(|v| {
-                                    (-c * i128::from(v) * (1_i128 << FX)
-                                        / (2 * i128::from(GS) * i128::from(GS)))
-                                        as i64
-                                });
-                                add_scaled(&mut ds, &[(m as u32, net.lower(m, w))], 1, 1);
-                                let xu = wdot(net.x[m], k.u) / i128::from(GS);
-                                add_scaled(
-                                    &mut ds,
-                                    &spins[m],
-                                    -c * xu,
-                                    2 * i128::from(GS) * i128::from(GS),
-                                );
-                            }
-                            Shape::Plane => {
-                                add_scaled(&mut ds, &spins[m], -c, 2 * i128::from(GS));
-                            }
+        par::map(net.links.len(), |l| {
+            let k = &net.links[l];
+            if !which[l] {
+                return Row::default();
+            }
+            let (i, j) = (k.i as usize, k.j as usize);
+            let lift =
+                |cell: usize, w: W| -> [i64; 2] { net.lower(cell, w).map(|v| v << (FX - 30)) };
+            let dn = vec![
+                (i as u32, lift(i, k.n.map(|v| -v))),
+                (j as u32, lift(j, k.n)),
+            ];
+            let mut ds = vec![
+                (i as u32, lift(i, k.s.map(|v| -v))),
+                (j as u32, lift(j, k.s)),
+            ];
+            if self.turns {
+                let c = i128::from(wnorm(k.c));
+                for m in [i, j] {
+                    match net.shape {
+                        Shape::Sphere => {
+                            // −|c|/2 × (u × x_m) · V_m.
+                            let w = wcross(k.u, net.x[m]).map(|v| {
+                                (-c * i128::from(v) * (1_i128 << FX)
+                                    / (2 * i128::from(GS) * i128::from(GS)))
+                                    as i64
+                            });
+                            add_scaled(&mut ds, &[(m as u32, net.lower(m, w))], 1, 1);
+                            let xu = wdot(net.x[m], k.u) / i128::from(GS);
+                            add_scaled(
+                                &mut ds,
+                                &spins[m],
+                                -c * xu,
+                                2 * i128::from(GS) * i128::from(GS),
+                            );
+                        }
+                        Shape::Plane => {
+                            add_scaled(&mut ds, &spins[m], -c, 2 * i128::from(GS));
                         }
                     }
                 }
-                Row { dn, ds }
-            })
-            .collect()
+            }
+            Row { dn, ds }
+        })
     }
 
     /// The whole balance at velocities `v`: its energy, its gradient
@@ -855,69 +868,124 @@ impl Globe {
         vref: i64,
         rows: &[Row],
         v: &[[i64; 2]],
-        mut tan: Option<&mut Tangents>,
+        tan: Option<&mut Tangents>,
     ) -> (i128, Vec<[i64; 2]>) {
         let n = v.len();
-        let mut g = vec![[0_i64; 2]; n];
-        let mut energy = 0_i128;
-        for i in 0..n {
+        // Each cell's own terms, then each link's, chunk by chunk on the
+        // threads, each scattering its links' forces into a vector of its
+        // own ([`par`]); the tangents written back in the links' order.
+        let own: Vec<(i128, [i64; 2], [i64; 3])> = par::map(n, |i| {
             let (e, f, h) = own_terms(k.drag0[i], k.lin[i], self.v0, v[i][0], v[i][1]);
-            energy += e
-                - i128::from(k.b[i][0]) * i128::from(v[i][0])
-                - i128::from(k.b[i][1]) * i128::from(v[i][1]);
-            g[i] = [f[0] - k.b[i][0], f[1] - k.b[i][1]];
-            if let Some(t) = tan.as_deref_mut() {
-                t.cell[i] = h;
-            }
-        }
-        for (l, row) in rows.iter().enumerate() {
-            let (dn, ds) = row.at(v);
-            let r = respond(k.kl[l], &k.st[l], dn, ds, vref);
-            energy += r.energy;
-            row.scatter(r.fo, r.fs, &mut g);
-            if let Some(t) = tan.as_deref_mut() {
-                t.link[l] = if t.pd {
-                    if t.reset {
-                        t.dual[l] = [r.fo, r.fs];
+            (
+                e - i128::from(k.b[i][0]) * i128::from(v[i][0])
+                    - i128::from(k.b[i][1]) * i128::from(v[i][1]),
+                [f[0] - k.b[i][0], f[1] - k.b[i][1]],
+                h,
+            )
+        });
+        let read = tan.as_deref();
+        let (bufs, parts) = par::each(
+            rows.len(),
+            || vec![[0_i64; 2]; n],
+            |g, range| {
+                let mut energy = 0_i128;
+                let mut out = Vec::with_capacity(if read.is_some() { range.len() } else { 0 });
+                for l in range {
+                    let row = &rows[l];
+                    let (dn, ds) = row.at(v);
+                    let r = respond(k.kl[l], &k.st[l], dn, ds, vref);
+                    energy += r.energy;
+                    row.scatter(r.fo, r.fs, g);
+                    if let Some(t) = read {
+                        let link = if t.pd {
+                            let dual = if t.reset { [r.fo, r.fs] } else { t.dual[l] };
+                            dual_tangent(k.kl[l], &k.st[l], dn, ds, vref, dual).unwrap_or(r.t)
+                        } else if t.picard {
+                            r.secant
+                        } else if t.blend >= PPM_64 {
+                            r.t
+                        } else {
+                            let mix = |a: i64, b: i64| {
+                                a + ((i128::from(b) - i128::from(a)) * i128::from(t.blend)
+                                    / i128::from(PPM_64)) as i64
+                            };
+                            [
+                                mix(r.secant[0], r.t[0]),
+                                mix(r.secant[1], r.t[1]),
+                                mix(r.secant[2], r.t[2]),
+                            ]
+                        };
+                        out.push((link, [r.fo, r.fs], !r.yields));
                     }
-                    t.force[l] = [r.fo, r.fs];
-                    dual_tangent(k.kl[l], &k.st[l], dn, ds, vref, t.dual[l]).unwrap_or(r.t)
-                } else if t.picard {
-                    r.secant
-                } else if t.blend >= PPM_64 {
-                    r.t
-                } else {
-                    let mix = |a: i64, b: i64| {
-                        a + ((i128::from(b) - i128::from(a)) * i128::from(t.blend)
-                            / i128::from(PPM_64)) as i64
-                    };
-                    [
-                        mix(r.secant[0], r.t[0]),
-                        mix(r.secant[1], r.t[1]),
-                        mix(r.secant[2], r.t[2]),
-                    ]
-                };
-                t.holds[l] = !r.yields;
+                }
+                (energy, out)
+            },
+        );
+        let mut energy = 0_i128;
+        for o in &own {
+            energy += o.0;
+        }
+        for p in &parts {
+            energy += p.0;
+        }
+        let mut g: Vec<[i64; 2]> = own.iter().map(|o| o.1).collect();
+        par::for_each(&mut g, |i, x| {
+            for b in &bufs {
+                x[0] += b[i][0];
+                x[1] += b[i][1];
+            }
+        });
+        if let Some(t) = tan {
+            for (i, o) in own.iter().enumerate() {
+                t.cell[i] = o.2;
+            }
+            let mut l = 0;
+            for (_, out) in parts {
+                for (link, force, holds) in out {
+                    t.link[l] = link;
+                    if t.pd {
+                        if t.reset {
+                            t.dual[l] = force;
+                        }
+                        t.force[l] = force;
+                    }
+                    t.holds[l] = holds;
+                    l += 1;
+                }
             }
         }
         (energy, g)
     }
 
-    /// `H p`.
+    /// `H p`: the cells' own blocks, then the links' (as [`Globe::eval`],
+    /// chunk by chunk on the threads).
     pub(crate) fn hess(t: &Tangents, rows: &[Row], p: &[[i64; 2]]) -> Vec<[i64; 2]> {
-        let mut h: Vec<[i64; 2]> = (0..p.len())
-            .map(|i| {
-                let [a, b, c] = t.cell[i];
-                [a * p[i][0] + c * p[i][1], c * p[i][0] + b * p[i][1]]
-            })
-            .collect();
-        for (l, row) in rows.iter().enumerate() {
-            let (dn, ds) = row.at(p);
-            let [a, b, c] = t.link[l];
-            let fo = (i128::from(a) * i128::from(dn) + i128::from(c) * i128::from(ds)) as i64;
-            let fs = (i128::from(c) * i128::from(dn) + i128::from(b) * i128::from(ds)) as i64;
-            row.scatter(fo, fs, &mut h);
-        }
+        let n = p.len();
+        let (bufs, _) = par::each(
+            rows.len(),
+            || vec![[0_i64; 2]; n],
+            |h, range| {
+                for l in range {
+                    let row = &rows[l];
+                    let (dn, ds) = row.at(p);
+                    let [a, b, c] = t.link[l];
+                    let fo =
+                        (i128::from(a) * i128::from(dn) + i128::from(c) * i128::from(ds)) as i64;
+                    let fs =
+                        (i128::from(c) * i128::from(dn) + i128::from(b) * i128::from(ds)) as i64;
+                    row.scatter(fo, fs, h);
+                }
+            },
+        );
+        let mut h = vec![[0_i64; 2]; n];
+        par::for_each(&mut h, |i, x| {
+            let [a, b, c] = t.cell[i];
+            *x = [a * p[i][0] + c * p[i][1], c * p[i][0] + b * p[i][1]];
+            for bf in &bufs {
+                x[0] += bf[i][0];
+                x[1] += bf[i][1];
+            }
+        });
         h
     }
 
@@ -1086,27 +1154,25 @@ impl Globe {
     /// read on its neighbours.
     pub(crate) fn rotations(&self, spins: &[Vec<(u32, [i64; 2])>]) -> Vec<W> {
         let net = &self.net;
-        (0..net.len())
-            .map(|i| {
-                let sigma: i128 = spins[i]
-                    .iter()
-                    .map(|&(k, c)| {
-                        let w = self.v[k as usize];
-                        i128::from(c[0]) * i128::from(w[0]) + i128::from(c[1]) * i128::from(w[1])
-                    })
-                    .sum::<i128>()
-                    >> FX;
-                let vi = net.lift(i, self.v[i]);
-                match net.shape {
-                    Shape::Sphere => {
-                        let h = wcross(net.x[i], vi);
-                        let x = net.x[i];
-                        [0, 1, 2].map(|q| h[q] + (sigma * i128::from(x[q]) / i128::from(GS)) as i64)
-                    }
-                    Shape::Plane => [vi[0], vi[1], sigma as i64],
+        par::map(net.len(), |i| {
+            let sigma: i128 = spins[i]
+                .iter()
+                .map(|&(k, c)| {
+                    let w = self.v[k as usize];
+                    i128::from(c[0]) * i128::from(w[0]) + i128::from(c[1]) * i128::from(w[1])
+                })
+                .sum::<i128>()
+                >> FX;
+            let vi = net.lift(i, self.v[i]);
+            match net.shape {
+                Shape::Sphere => {
+                    let h = wcross(net.x[i], vi);
+                    let x = net.x[i];
+                    [0, 1, 2].map(|q| h[q] + (sigma * i128::from(x[q]) / i128::from(GS)) as i64)
                 }
-            })
-            .collect()
+                Shape::Plane => [vi[0], vi[1], sigma as i64],
+            }
+        })
     }
 
     /// The matter's flux over `dt` thousand years: each side's swept area
@@ -1139,38 +1205,47 @@ impl Globe {
         let dens = |fi: usize, c: usize| -> i64 {
             ((i128::from(fields[fi][c]) << 10) / i128::from(self.area[c].max(1))) as i64
         };
-        // (from, to or MAX for down the trench, area, fields)
-        let mut flux: Vec<(u32, u32, i64, [i64; 4])> = Vec::with_capacity(net.links.len());
-        for k in &net.links {
-            let (i, j) = (k.i as usize, k.j as usize);
-            let sw = swept(side(i, j, k.flux), k.flux);
-            if sw == 0 {
-                continue;
-            }
-            let (from, to, behind) = if sw > 0 {
-                (i, j, k.opp[0])
-            } else {
-                (j, i, k.opp[1])
-            };
-            let a = self.area[from];
-            let area =
-                (i128::from(sw.abs()) * i128::from(a) / i128::from(net.area_m2[from])) as i64;
-            let courant = i128::from(sw.abs()) * 1_000_000 / i128::from(net.area_m2[from]);
-            let mut q = [0_i64; 4];
-            for (fi, field) in fields.iter().enumerate() {
-                let here = dens(fi, from);
-                let slope = if behind == u32::MAX {
-                    0
-                } else {
-                    minmod(here - dens(fi, behind as usize), dens(fi, to) - here)
-                };
-                let half = (i128::from(slope) * (1_000_000 - courant) / 2_000_000) as i64;
-                let face = here + half;
-                let amount = ((i128::from(area) * i128::from(face.max(0))) >> 10) as i64;
-                q[fi] = amount.min(field[from]);
-            }
-            flux.push((from as u32, to as u32, area, q));
-        }
+        // (from, to or MAX for down the trench, area, fields), in the
+        // links' order.
+        let (_, parts) = par::each(
+            net.links.len(),
+            || (),
+            |(), range| {
+                let mut flux: Vec<(u32, u32, i64, [i64; 4])> = Vec::with_capacity(range.len());
+                for k in &net.links[range] {
+                    let (i, j) = (k.i as usize, k.j as usize);
+                    let sw = swept(side(i, j, k.flux), k.flux);
+                    if sw == 0 {
+                        continue;
+                    }
+                    let (from, to, behind) = if sw > 0 {
+                        (i, j, k.opp[0])
+                    } else {
+                        (j, i, k.opp[1])
+                    };
+                    let a = self.area[from];
+                    let area = (i128::from(sw.abs()) * i128::from(a)
+                        / i128::from(net.area_m2[from])) as i64;
+                    let courant = i128::from(sw.abs()) * 1_000_000 / i128::from(net.area_m2[from]);
+                    let mut q = [0_i64; 4];
+                    for (fi, field) in fields.iter().enumerate() {
+                        let here = dens(fi, from);
+                        let slope = if behind == u32::MAX {
+                            0
+                        } else {
+                            minmod(here - dens(fi, behind as usize), dens(fi, to) - here)
+                        };
+                        let half = (i128::from(slope) * (1_000_000 - courant) / 2_000_000) as i64;
+                        let face = here + half;
+                        let amount = ((i128::from(area) * i128::from(face.max(0))) >> 10) as i64;
+                        q[fi] = amount.min(field[from]);
+                    }
+                    flux.push((from as u32, to as u32, area, q));
+                }
+                flux
+            },
+        );
+        let mut flux: Vec<(u32, u32, i64, [i64; 4])> = parts.into_iter().flatten().collect();
         for e in &net.edges {
             if e.outer != Outer::Trench {
                 continue;
@@ -1265,6 +1340,17 @@ impl Globe {
 // steps solved by conjugate gradients preconditioned by a multigrid whose
 // coarse levels are rigid motions.
 
+/// How a conjugate-gradient solve ended: its tolerance met, at its
+/// rounding's noise (the best iterate returned), on a direction of no
+/// curvature, or at its cap of steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CgEnd {
+    Met,
+    Noise,
+    Flat,
+    Cap,
+}
+
 /// Conjugate-gradient steps between two readings of the true residual.
 const CG_CHECK: usize = 10;
 /// [`PPM`] as an `i64`.
@@ -1289,34 +1375,37 @@ impl<'a> Fine<'a> {
     pub(crate) fn new(g: &'a Globe, t: &'a Tangents, rows: &'a [Row]) -> Self {
         let n = g.net.len();
         // The whole tangent's 2 × 2 diagonal blocks.
-        let mut d: Vec<[i128; 3]> = t
-            .cell
-            .iter()
-            .map(|&[a, b, c]| [i128::from(a), i128::from(b), i128::from(c)])
-            .collect();
-        let blocks: Vec<Vec<(u32, [[i64; 2]; 2])>> = rows.iter().map(Row::blocks).collect();
-        for (l, bl) in blocks.iter().enumerate() {
-            let [tn, ts, tc] = t.link[l].map(i128::from);
-            for &(k, [rn, rs]) in bl {
-                // Rᵀ T R for R = [rn; rs] (rows), × 2^-2FX.
-                let col = |a: usize| -> (i128, i128) { (i128::from(rn[a]), i128::from(rs[a])) };
-                let q = |a: usize, b: usize| -> i128 {
-                    let ((na, sa), (nb, sb)) = (col(a), col(b));
-                    // (na, sa) T (nb, sb)ᵀ
-                    let x = (na * tn + sa * tc) >> FX;
-                    let y = (na * tc + sa * ts) >> FX;
-                    (x * nb + y * sb) >> FX
-                };
-                let e = &mut d[k as usize];
-                e[0] += q(0, 0);
-                e[1] += q(1, 1);
-                e[2] += q(0, 1);
+        let blocks: Vec<Vec<(u32, [[i64; 2]; 2])>> = par::map(rows.len(), |l| rows[l].blocks());
+        let mut d = par::scatter(n, rows.len(), levels::add3, |d: &mut [[i128; 3]], range| {
+            for l in range {
+                let [tn, ts, tc] = t.link[l].map(i128::from);
+                for &(k, [rn, rs]) in &blocks[l] {
+                    // Rᵀ T R for R = [rn; rs] (rows), × 2^-2FX.
+                    let col = |a: usize| -> (i128, i128) { (i128::from(rn[a]), i128::from(rs[a])) };
+                    let q = |a: usize, b: usize| -> i128 {
+                        let ((na, sa), (nb, sb)) = (col(a), col(b));
+                        // (na, sa) T (nb, sb)ᵀ
+                        let x = (na * tn + sa * tc) >> FX;
+                        let y = (na * tc + sa * ts) >> FX;
+                        (x * nb + y * sb) >> FX
+                    };
+                    let e = &mut d[k as usize];
+                    e[0] += q(0, 0);
+                    e[1] += q(1, 1);
+                    e[2] += q(0, 1);
+                }
             }
-        }
-        let diag = d
-            .iter()
-            .map(|&[a, b, c]| [a, b, c, (a * b - c * c).max(1)])
-            .collect();
+        });
+        par::for_each(&mut d, |i, e| {
+            let [a, b, c] = t.cell[i].map(i128::from);
+            e[0] += a;
+            e[1] += b;
+            e[2] += c;
+        });
+        let diag = par::map(n, |i| {
+            let [a, b, c] = d[i];
+            [a, b, c, (a * b - c * c).max(1)]
+        });
         // Clusters of the links that hold at this point.
         let mut up: Vec<usize> = (0..n).collect();
         for (l, k) in g.net.links.iter().enumerate() {
@@ -1340,101 +1429,122 @@ impl<'a> Fine<'a> {
                 })
             })
             .collect();
-        let basis: Vec<[[i64; 3]; 2]> = (0..n).map(|i| g.rigid_basis(i)).collect();
+        let basis: Vec<[[i64; 3]; 2]> = par::map(n, |i| g.rigid_basis(i));
         let m = keys.len();
-        let mut cdiag = vec![[0_i128; 9]; m];
         // The coarse blocks are kept × GS (one division by GS, not two):
         // a weak cell's block is then exact to 10⁻¹⁶ instead of 10⁻⁷, far
         // under the lift that stands for the turn a lone cell cannot make
         // ([`levels::Inv`]); at 10⁻⁷ the rounding equalled the lift and the
         // block came out singular or indefinite (step 2b).
         // Own terms: Pᵀ H P / GS.
-        for i in 0..n {
-            let [a, b, c] = t.cell[i].map(i128::from);
-            let p = basis[i];
-            let blk = &mut cdiag[agg[i] as usize];
-            for r in 0..3 {
-                for s in 0..3 {
-                    let (p0r, p1r, p0s, p1s) = (
-                        i128::from(p[0][r]),
-                        i128::from(p[1][r]),
-                        i128::from(p[0][s]),
-                        i128::from(p[1][s]),
-                    );
-                    let v = (p0r * a + p1r * c) * p0s + (p0r * c + p1r * b) * p1s;
-                    blk[r * 3 + s] += v / i128::from(GS);
+        let mut cdiag = par::scatter(m, n, add9, |cdiag: &mut [B3], range| {
+            for i in range {
+                let [a, b, c] = t.cell[i].map(i128::from);
+                let p = basis[i];
+                let blk = &mut cdiag[agg[i] as usize];
+                for r in 0..3 {
+                    for s in 0..3 {
+                        let (p0r, p1r, p0s, p1s) = (
+                            i128::from(p[0][r]),
+                            i128::from(p[1][r]),
+                            i128::from(p[0][s]),
+                            i128::from(p[1][s]),
+                        );
+                        let v = (p0r * a + p1r * c) * p0s + (p0r * c + p1r * b) * p1s;
+                        blk[r * 3 + s] += v / i128::from(GS);
+                    }
                 }
             }
-        }
-        // Links: J_A = Σ_{k∈A} R_k P_k (2 × 3, × GS), JᵀTJ / GS.
+        });
+        // Links: J_A = Σ_{k∈A} R_k P_k (2 × 3, × GS), JᵀTJ / GS. A link's
+        // blocks inside one node go to that node's (each thread its own),
+        // the blocks between two nodes come back in the links' order, the
+        // list of pairs built in that order as on one thread.
+        let (inner, between) = par::each(
+            blocks.len(),
+            || vec![[0_i128; 9]; m],
+            |cdiag: &mut Vec<B3>, range| {
+                let mut out: Vec<(u32, u32, B3)> = Vec::new();
+                for l in range {
+                    let bl = &blocks[l];
+                    let [tn, ts, tc] = t.link[l].map(i128::from);
+                    let mut js: Vec<(u32, [[i128; 3]; 2])> = Vec::with_capacity(4);
+                    for &(k, [rn, rs]) in bl {
+                        let p = basis[k as usize];
+                        let mut j = [[0_i128; 3]; 2];
+                        for c in 0..3 {
+                            j[0][c] = (i128::from(rn[0]) * i128::from(p[0][c])
+                                + i128::from(rn[1]) * i128::from(p[1][c]))
+                                >> FX;
+                            j[1][c] = (i128::from(rs[0]) * i128::from(p[0][c])
+                                + i128::from(rs[1]) * i128::from(p[1][c]))
+                                >> FX;
+                        }
+                        let a = agg[k as usize];
+                        match js.iter_mut().find(|x| x.0 == a) {
+                            Some(x) => {
+                                for r in 0..2 {
+                                    for c in 0..3 {
+                                        x.1[r][c] += j[r][c];
+                                    }
+                                }
+                            }
+                            None => js.push((a, j)),
+                        }
+                    }
+                    for x in 0..js.len() {
+                        for y in x..js.len() {
+                            let (a, ja) = js[x];
+                            let (b, jb) = js[y];
+                            let mut blk = [0_i128; 9];
+                            for r in 0..3 {
+                                // T J_B column... (J_Aᵀ T J_B)[r][s]
+                                let (na, sa) = (ja[0][r], ja[1][r]);
+                                let xx = na * tn + sa * tc;
+                                let yy = na * tc + sa * ts;
+                                for s in 0..3 {
+                                    blk[r * 3 + s] =
+                                        (xx * jb[0][s] + yy * jb[1][s]) / i128::from(GS);
+                                }
+                            }
+                            match a.cmp(&b) {
+                                std::cmp::Ordering::Equal => {
+                                    let d = &mut cdiag[a as usize];
+                                    for r in 0..3 {
+                                        for s in 0..3 {
+                                            d[r * 3 + s] += if x == y {
+                                                blk[r * 3 + s]
+                                            } else {
+                                                blk[r * 3 + s] + blk[s * 3 + r]
+                                            };
+                                        }
+                                    }
+                                }
+                                std::cmp::Ordering::Less => out.push((a, b, blk)),
+                                std::cmp::Ordering::Greater => {
+                                    out.push((b, a, levels::transpose(&blk)));
+                                }
+                            }
+                        }
+                    }
+                }
+                out
+            },
+        );
+        par::for_each(&mut cdiag, |i, e| {
+            for c in &inner {
+                add9(e, &c[i]);
+            }
+        });
         let mut at: HashMap<(u32, u32), usize> = HashMap::new();
         let mut off: Vec<(u32, u32, B3)> = Vec::new();
-        for (l, bl) in blocks.iter().enumerate() {
-            let [tn, ts, tc] = t.link[l].map(i128::from);
-            let mut js: Vec<(u32, [[i128; 3]; 2])> = Vec::with_capacity(4);
-            for &(k, [rn, rs]) in bl {
-                let p = basis[k as usize];
-                let mut j = [[0_i128; 3]; 2];
-                for c in 0..3 {
-                    j[0][c] = (i128::from(rn[0]) * i128::from(p[0][c])
-                        + i128::from(rn[1]) * i128::from(p[1][c]))
-                        >> FX;
-                    j[1][c] = (i128::from(rs[0]) * i128::from(p[0][c])
-                        + i128::from(rs[1]) * i128::from(p[1][c]))
-                        >> FX;
-                }
-                let a = agg[k as usize];
-                match js.iter_mut().find(|x| x.0 == a) {
-                    Some(x) => {
-                        for r in 0..2 {
-                            for c in 0..3 {
-                                x.1[r][c] += j[r][c];
-                            }
-                        }
-                    }
-                    None => js.push((a, j)),
-                }
-            }
-            for x in 0..js.len() {
-                for y in x..js.len() {
-                    let (a, ja) = js[x];
-                    let (b, jb) = js[y];
-                    let mut blk = [0_i128; 9];
-                    for r in 0..3 {
-                        // T J_B column... (J_Aᵀ T J_B)[r][s]
-                        let (na, sa) = (ja[0][r], ja[1][r]);
-                        let xx = na * tn + sa * tc;
-                        let yy = na * tc + sa * ts;
-                        for s in 0..3 {
-                            blk[r * 3 + s] = (xx * jb[0][s] + yy * jb[1][s]) / i128::from(GS);
-                        }
-                    }
-                    if a == b {
-                        let d = &mut cdiag[a as usize];
-                        for r in 0..3 {
-                            for s in 0..3 {
-                                d[r * 3 + s] += if x == y {
-                                    blk[r * 3 + s]
-                                } else {
-                                    blk[r * 3 + s] + blk[s * 3 + r]
-                                };
-                            }
-                        }
-                    } else {
-                        let (lo, hi, bb) = if a < b {
-                            (a, b, blk)
-                        } else {
-                            (b, a, levels::transpose(&blk))
-                        };
-                        let e = *at.entry((lo, hi)).or_insert_with(|| {
-                            off.push((lo, hi, [0; 9]));
-                            off.len() - 1
-                        });
-                        for q in 0..9 {
-                            off[e].2[q] += bb[q];
-                        }
-                    }
-                }
+        for (lo, hi, bb) in between.into_iter().flatten() {
+            let e = *at.entry((lo, hi)).or_insert_with(|| {
+                off.push((lo, hi, [0; 9]));
+                off.len() - 1
+            });
+            for q in 0..9 {
+                off[e].2[q] += bb[q];
             }
         }
         let ladder = Ladder::new(RLevel::new(cdiag, off, keys));
@@ -1456,15 +1566,12 @@ impl<'a> Fine<'a> {
         let mut lam = levels::Power::default();
         for _ in 0..levels::POWER_STEPS {
             let h = Globe::hess(fine.t, fine.rows, &x);
-            let y: Vec<[i64; 2]> = (0..n).map(|i| fine.jacobi(i, h[i])).collect();
+            let y: Vec<[i64; 2]> = par::map(n, |i| fine.jacobi(i, h[i]));
             lam.read(
                 x.iter().flatten().map(|&v| i128::from(v)),
                 y.iter().flatten().map(|&v| i128::from(v)),
             );
-            x = y
-                .iter()
-                .map(|w| w.map(|a| lam.down(i128::from(a)) as i64))
-                .collect();
+            x = par::map(n, |i| y[i].map(|a| lam.down(i128::from(a)) as i64));
         }
         fine.omega = lam.omega();
         fine
@@ -1483,12 +1590,12 @@ impl<'a> Fine<'a> {
     fn smooth(&self, r: &[[i64; 2]], z: &mut [[i64; 2]], sweeps: usize) {
         for _ in 0..sweeps {
             let h = Globe::hess(self.t, self.rows, z);
-            for i in 0..z.len() {
+            par::for_each(z, |i, zi| {
                 let d = self.jacobi(i, [r[i][0] - h[i][0], r[i][1] - h[i][1]]);
                 for a in 0..2 {
-                    z[i][a] += (i128::from(d[a]) * self.omega / levels::PPM) as i64;
+                    zi[a] += (i128::from(d[a]) * self.omega / levels::PPM) as i64;
                 }
-            }
+            });
         }
     }
 
@@ -1498,25 +1605,31 @@ impl<'a> Fine<'a> {
         let mut z = vec![[0_i64; 2]; n];
         self.smooth(r, &mut z, 2);
         let h = Globe::hess(self.t, self.rows, &z);
-        let mut c = vec![[0_i128; 3]; self.ladder.levels[0].len()];
-        for i in 0..n {
-            let e = [i128::from(r[i][0] - h[i][0]), i128::from(r[i][1] - h[i][1])];
-            let p = self.basis[i];
-            let a = self.agg[i] as usize;
-            for q in 0..3 {
-                // × GS, as the coarse blocks.
-                c[a][q] += i128::from(p[0][q]) * e[0] + i128::from(p[1][q]) * e[1];
-            }
-        }
+        let c = par::scatter(
+            self.ladder.levels[0].len(),
+            n,
+            levels::add3,
+            |c: &mut [[i128; 3]], range| {
+                for i in range {
+                    let e = [i128::from(r[i][0] - h[i][0]), i128::from(r[i][1] - h[i][1])];
+                    let p = self.basis[i];
+                    let a = self.agg[i] as usize;
+                    for q in 0..3 {
+                        // × GS, as the coarse blocks.
+                        c[a][q] += i128::from(p[0][q]) * e[0] + i128::from(p[1][q]) * e[1];
+                    }
+                }
+            },
+        );
         let e = self.ladder.vcycle(0, &c);
-        for i in 0..n {
+        par::for_each(&mut z, |i, zi| {
             let p = self.basis[i];
             let w = e[self.agg[i] as usize];
             for a in 0..2 {
-                z[i][a] += ((0..3).map(|q| i128::from(p[a][q]) * w[q]).sum::<i128>()
-                    / i128::from(GS)) as i64;
+                zi[a] += ((0..3).map(|q| i128::from(p[a][q]) * w[q]).sum::<i128>() / i128::from(GS))
+                    as i64;
             }
-        }
+        });
         self.smooth(r, &mut z, 2);
         z
     }
@@ -1536,16 +1649,14 @@ impl Globe {
         r0: &[[i64; 2]],
         eta: i128,
         cap: usize,
-    ) -> (Vec<[i64; 2]>, usize) {
+    ) -> (Vec<[i64; 2]>, usize, CgEnd) {
         let n = r0.len();
         let (t, rows) = (pre.t, pre.rows);
         let dot = |a: &[[i64; 2]], b: &[[i64; 2]]| -> i128 {
-            (0..n)
-                .map(|i| {
-                    i128::from(a[i][0]) * i128::from(b[i][0])
-                        + i128::from(a[i][1]) * i128::from(b[i][1])
-                })
-                .fold(0_i128, i128::saturating_add)
+            par::sum(n, |i| {
+                i128::from(a[i][0]) * i128::from(b[i][0])
+                    + i128::from(a[i][1]) * i128::from(b[i][1])
+            })
         };
         let mut d = vec![[0_i64; 2]; n];
         let mut r = r0.to_vec();
@@ -1562,9 +1673,9 @@ impl Globe {
             if it > 0 && it % CG_CHECK == 0 {
                 let carried = dot(&r, &r);
                 let h = Self::hess(t, rows, &d);
-                for i in 0..n {
-                    r[i] = [r0[i][0] - h[i][0], r0[i][1] - h[i][1]];
-                }
+                par::for_each(&mut r, |i, ri| {
+                    *ri = [r0[i][0] - h[i][0], r0[i][1] - h[i][1]];
+                });
                 let rr = dot(&r, &r);
                 if rr < best.0 {
                     best = (rr, d.clone());
@@ -1572,35 +1683,39 @@ impl Globe {
                 // The true residual four times the carried one (twice in
                 // norm): the rounding's noise has caught up with the solve.
                 if rr > carried.saturating_mul(4) {
-                    return (best.1, it);
+                    return (best.1, it, CgEnd::Noise);
                 }
             }
             if rz <= rz_tol || rz <= 0 {
-                return (d, it);
+                return (d, it, CgEnd::Met);
             }
             let h = Self::hess(t, rows, &p);
             let php = dot(&p, &h);
             if php <= 0 {
-                return (d, it);
+                return (d, it, CgEnd::Flat);
             }
             let alpha = ratio_fp(rz, php);
-            for i in 0..n {
+            par::for_each(&mut d, |i, di| {
                 for a in 0..2 {
-                    d[i][a] += ((alpha * i128::from(p[i][a])) >> FP) as i64;
-                    r[i][a] -= ((alpha * i128::from(h[i][a])) >> FP) as i64;
+                    di[a] += ((alpha * i128::from(p[i][a])) >> FP) as i64;
                 }
-            }
+            });
+            par::for_each(&mut r, |i, ri| {
+                for a in 0..2 {
+                    ri[a] -= ((alpha * i128::from(h[i][a])) >> FP) as i64;
+                }
+            });
             let z = pre.vcycle(&r);
             let rz1 = dot(&r, &z);
             let beta = ratio_fp(rz1, rz);
-            for i in 0..n {
+            par::for_each(&mut p, |i, pi| {
                 for a in 0..2 {
-                    p[i][a] = z[i][a] + ((beta * i128::from(p[i][a])) >> FP) as i64;
+                    pi[a] = z[i][a] + ((beta * i128::from(pi[a])) >> FP) as i64;
                 }
-            }
+            });
             rz = rz1;
         }
-        (d, cap)
+        (d, cap, CgEnd::Cap)
     }
 
     /// The balance of forces on every cell, from the cells' velocities
@@ -1708,12 +1823,10 @@ impl Globe {
         let mut v = self.v.clone();
         let tol = self.tolerances();
         let along = |g: &[[i64; 2]], d: &[[i64; 2]]| -> i128 {
-            (0..n)
-                .map(|i| {
-                    i128::from(g[i][0]) * i128::from(d[i][0])
-                        + i128::from(g[i][1]) * i128::from(d[i][1])
-                })
-                .fold(0_i128, i128::saturating_add)
+            par::sum(n, |i| {
+                i128::from(g[i][0]) * i128::from(d[i][0])
+                    + i128::from(g[i][1]) * i128::from(d[i][1])
+            })
         };
         let mut confirm = false;
         log.converged = false;
@@ -1745,8 +1858,13 @@ impl Globe {
                 .unwrap_or(0);
             let sh = 52_u32.saturating_sub(64 - top.leading_zeros()).min(24);
             let r: Vec<[i64; 2]> = g.iter().map(|w| [-w[0] << sh, -w[1] << sh]).collect();
-            let (mut d, its) = Self::cg(&pre, &r, 50_000, super::CG_MAX);
+            let (mut d, its, end) = Self::cg(&pre, &r, 50_000, super::CG_MAX);
             log.cg += its;
+            match end {
+                CgEnd::Noise => log.cg_noise += 1,
+                CgEnd::Cap => log.cg_cap += 1,
+                CgEnd::Met | CgEnd::Flat => {}
+            }
             if along(&g, &d) >= 0 {
                 d = pre.vcycle(&r);
                 if along(&g, &d) >= 0 {
@@ -1778,18 +1896,19 @@ impl Globe {
             }
             // The forces' update (SU): toward the force at `v` plus the
             // link's matrix times the whole step, by the step's length.
-            for (l, row) in rows.iter().enumerate() {
-                let (pn, ps) = row.at(&d);
-                let [a, b, c] = tan.link[l].map(i128::from);
+            let (link, force) = (&tan.link, &tan.force);
+            par::for_each(&mut tan.dual, |l, dual| {
+                let (pn, ps) = rows[l].at(&d);
+                let [a, b, c] = link[l].map(i128::from);
                 let (pn, ps) = (i128::from(pn), i128::from(ps));
                 let lin = [(a * pn + c * ps) >> sh, (c * pn + b * ps) >> sh];
                 for e in 0..2 {
-                    let target = i128::from(tan.force[l][e]) + lin[e];
-                    let now = i128::from(tan.dual[l][e]);
+                    let target = i128::from(force[l][e]) + lin[e];
+                    let now = i128::from(dual[e]);
                     let next = now + (((target - now) * i128::from(lo)) >> 20);
-                    tan.dual[l][e] = next.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+                    dual[e] = next.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
                 }
-            }
+            });
             v = tv;
         }
         self.v = v;
@@ -1806,12 +1925,10 @@ impl Globe {
         let mut v = self.v.clone();
         let tol = self.tolerances();
         let along = |g: &[[i64; 2]], d: &[[i64; 2]]| -> i128 {
-            (0..n)
-                .map(|i| {
-                    i128::from(g[i][0]) * i128::from(d[i][0])
-                        + i128::from(g[i][1]) * i128::from(d[i][1])
-                })
-                .fold(0_i128, i128::saturating_add)
+            par::sum(n, |i| {
+                i128::from(g[i][0]) * i128::from(d[i][0])
+                    + i128::from(g[i][1]) * i128::from(d[i][1])
+            })
         };
         // Picard's (Kačanov's) secant steps first, Newton's after two full
         // ones (as the square's); only Newton's decrement says the balance
@@ -1859,8 +1976,13 @@ impl Globe {
                 .unwrap_or(0);
             let sh = 52_u32.saturating_sub(64 - top.leading_zeros()).min(24);
             let r: Vec<[i64; 2]> = g.iter().map(|w| [-w[0] << sh, -w[1] << sh]).collect();
-            let (mut d, its) = Self::cg(&pre, &r, 50_000, super::CG_MAX);
+            let (mut d, its, end) = Self::cg(&pre, &r, 50_000, super::CG_MAX);
             log.cg += its;
+            match end {
+                CgEnd::Noise => log.cg_noise += 1,
+                CgEnd::Cap => log.cg_cap += 1,
+                CgEnd::Met | CgEnd::Flat => {}
+            }
             if along(&g, &d) >= 0 {
                 // No step from the solve: the preconditioner's own (a
                 // descent, since it is positive).
@@ -1933,21 +2055,18 @@ impl Globe {
         const ONE: i64 = 1 << 20;
         let n = v.len();
         let along = |g: &[[i64; 2]], d: &[[i64; 2]]| -> i128 {
-            (0..n)
-                .map(|i| {
-                    i128::from(g[i][0]) * i128::from(d[i][0])
-                        + i128::from(g[i][1]) * i128::from(d[i][1])
-                })
-                .fold(0_i128, i128::saturating_add)
+            par::sum(n, |i| {
+                i128::from(g[i][0]) * i128::from(d[i][0])
+                    + i128::from(g[i][1]) * i128::from(d[i][1])
+            })
         };
         let mut tv = v.to_vec();
         let slope = |a: i64, tv: &mut Vec<[i64; 2]>| -> i128 {
-            for i in 0..n {
+            par::for_each(tv, |i, t| {
                 for c in 0..2 {
-                    tv[i][c] =
-                        v[i][c] + ((i128::from(d[i][c]) * i128::from(a)) >> (20 + sh)) as i64;
+                    t[c] = v[i][c] + ((i128::from(d[i][c]) * i128::from(a)) >> (20 + sh)) as i64;
                 }
-            }
+            });
             let (_, g1) = self.eval(k, vref, rows, tv, None);
             along(&g1, d) >> sh
         };
@@ -2060,18 +2179,16 @@ impl Globe {
         which: &[bool],
     ) -> (Vec<Mode>, Vec<[i64; 2]>) {
         let m = self.net.links.len();
-        let mut mode = vec![Mode::Holds; m];
-        let mut jump = vec![[0; 2]; m];
-        for l in 0..m {
+        par::map(m, |l| {
             if !which[l] {
-                continue;
+                return (Mode::Holds, [0; 2]);
             }
             let (dn, ds) = rows[l].at(&self.v);
             let (md, _) = self.classify(&k.st[l], k.kl[l], dn, ds);
-            mode[l] = md;
-            jump[l] = [dn, ds];
-        }
-        (mode, jump)
+            (md, [dn, ds])
+        })
+        .into_iter()
+        .unzip()
     }
 }
 
