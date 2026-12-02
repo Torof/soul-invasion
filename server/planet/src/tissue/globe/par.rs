@@ -11,8 +11,8 @@
 //! any order (D24). The planet is the same to the bit whatever the
 //! threads.
 //!
-//! The threads: `PLANET_THREADS`, else every core (the rigid model's
-//! rule).
+//! The threads: `PLANET_THREADS`, else every core but four (the
+//! vivarium's run slots), at most eight.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -85,6 +85,7 @@ thread_local! {
 
 /// The threads to use.
 pub(crate) fn threads() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     #[cfg(test)]
     {
         let t = FORCED.get();
@@ -92,8 +93,24 @@ pub(crate) fn threads() -> usize {
             return t;
         }
     }
-    crate::history::rigid_par::threads()
+    *N.get_or_init(|| {
+        std::env::var("PLANET_THREADS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| {
+                let all = std::thread::available_parallelism().map_or(1, usize::from);
+                all.saturating_sub(FREE).min(MOST)
+            })
+            .max(1)
+    })
 }
+
+/// Cores left to the vivarium's runs (its four run slots, one thread
+/// each), and the most threads by default: past 8, the one-thread share
+/// (6.5 to 8.4 % of an evaluation) and the threads' start (35 to 50 µs
+/// each) leave little to gain (step 3b, 2 December 2026).
+const FREE: usize = 4;
+const MOST: usize = 8;
 
 /// `f` run with `t` threads for the loops it starts on this thread.
 #[cfg(test)]
