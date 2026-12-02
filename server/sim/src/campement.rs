@@ -97,7 +97,19 @@ pub enum CampEvent {
         /// The day.
         day: u32,
     },
-    /// A part of `camp` went apart and is now `new`.
+    /// One person left `camp` alone to live with no other home within the
+    /// chain's reach, and is now `new`: a solitaire, not a fission (the
+    /// project lead, 2 December 2026).
+    LeftAlone {
+        /// The one left.
+        camp: CampId,
+        /// The solitaire's campement.
+        new: CampId,
+        /// The day.
+        day: u32,
+    },
+    /// A part of more than one person went apart from `camp` and is now
+    /// `new`.
     Split {
         /// The one that keeps its number.
         camp: CampId,
@@ -465,10 +477,18 @@ impl Campements {
             let to = self.camps[&new].fire;
             match parent {
                 Some(parent) if self.camps.contains_key(&parent) => {
-                    self.events.push(CampEvent::Split {
-                        camp: parent,
-                        new,
-                        day,
+                    self.events.push(if self.camps[&new].members.len() == 1 {
+                        CampEvent::LeftAlone {
+                            camp: parent,
+                            new,
+                            day,
+                        }
+                    } else {
+                        CampEvent::Split {
+                            camp: parent,
+                            new,
+                            day,
+                        }
                     });
                 }
                 _ => self.events.push(CampEvent::Born {
@@ -701,26 +721,35 @@ mod tests {
     #[test]
     fn a_chain_that_splits_keeps_its_number_where_most_live() {
         let mut c = Campements::default();
-        // 0, 1, 2 at one end, 3 in the middle, 4 at the other end.
+        // 0, 1, 2 at one end, 3 in the middle, 4 and 5 at the other end.
         let mut homes = vec![
             home(0, 10, 10, Settle::Fixed),
             home(1, 14, 10, Settle::Fixed),
             home(2, 18, 10, Settle::Fixed),
             home(3, 40, 10, Settle::Fixed),
             home(4, 65, 10, Settle::Fixed),
+            home(5, 69, 10, Settle::Fixed),
         ];
         sync(&mut c, &homes, 1);
         let camp = c.of(BodyId(0)).unwrap();
         assert_eq!(c.of(BodyId(4)), Some(camp));
         c.take_events();
-        // The middle home goes far: two parts, three people and one.
+        // The middle home goes far alone: two parts, three people and two,
+        // and a solitaire.
         homes[3] = home(3, 300, 300, Settle::Leads);
         let synced = sync(&mut c, &homes, 5).unwrap();
         assert_eq!(c.of(BodyId(0)), Some(camp));
         let new = c.of(BodyId(4)).unwrap();
         assert_ne!(new, camp);
+        let alone = c.of(BodyId(3)).unwrap();
         let events = c.take_events();
         assert!(events.contains(&CampEvent::Split { camp, new, day: 5 }));
+        assert!(events.contains(&CampEvent::LeftAlone {
+            camp,
+            new: alone,
+            day: 5
+        }));
+        assert_eq!(events.len(), 2, "a solitaire is not a fission: {events:?}");
         assert!(synced.rekeys.contains(&Rekey::Copied {
             from: Pos::new(10, 10),
             to: Pos::new(65, 10)

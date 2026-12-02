@@ -1,8 +1,8 @@
 //! The campements (D64, 2 December 2026): the homes chained within 30 m,
 //! numbered by the world. The JSON's `campements` block: at each cycle's
 //! end, each campement (its number, its fire, its homes, its people, by
-//! tribe), and every birth, fusion, fission and death of a campement with
-//! its day. A measure: no rule reads it.
+//! tribe), and every birth, fusion, fission, solitaire's departure and death
+//! of a campement with its day. A measure: no rule reads it.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -78,15 +78,17 @@ impl Camps {
         }
     }
 
-    /// The counts of each kind of event: born, fused, split, died.
-    fn counts(&self) -> [u32; 4] {
-        let mut n = [0; 4];
+    /// The counts of each kind of event: born, fused, split, left alone,
+    /// died.
+    fn counts(&self) -> [u32; 5] {
+        let mut n = [0; 5];
         for e in &self.events {
             n[match e {
                 CampEvent::Born { .. } => 0,
                 CampEvent::Fused { .. } => 1,
                 CampEvent::Split { .. } => 2,
-                CampEvent::Died { .. } => 3,
+                CampEvent::LeftAlone { .. } => 3,
+                CampEvent::Died { .. } => 4,
             }] += 1;
         }
         n
@@ -120,22 +122,26 @@ impl Camps {
                     CampEvent::Born { camp, from, day } => ("born", camp, from, day),
                     CampEvent::Fused { camp, from, day } => ("fused", camp, Some(from), day),
                     CampEvent::Split { camp, new, day } => ("split", camp, Some(new), day),
+                    CampEvent::LeftAlone { camp, new, day } => ("left_alone", camp, Some(new), day),
                     CampEvent::Died { camp, day } => ("died", camp, None, day),
                 };
                 json!({"day": day, "kind": kind, "camp": camp, "other": other})
             })
             .collect();
-        let [born, fused, split, died] = self.counts();
+        let [born, fused, split, left_alone, died] = self.counts();
         json!({
             "cycles": cycles,
             "events": events,
-            "counts": {"born": born, "fused": fused, "split": split, "died": died},
+            "counts": {
+                "born": born, "fused": fused, "split": split,
+                "left_alone": left_alone, "died": died,
+            },
             "rebuilds": self.rebuilds,
         })
     }
 
     /// The page's short section: the campements at each cycle's end, by
-    /// tribe, and the births, fusions, fissions and deaths.
+    /// tribe, and the births, fusions, fissions, solitaires and deaths.
     #[must_use]
     pub fn section(&self) -> String {
         if self.cycles.is_empty() {
@@ -157,9 +163,9 @@ impl Camps {
                 if sizes.len() > 8 { ", …" } else { "" }
             );
         }
-        let [born, fused, split, died] = self.counts();
+        let [born, fused, split, left_alone, died] = self.counts();
         format!(
-            "<h2>Campements</h2><p>Homes chained within 30 m are one campement (D64), its fire at its oldest resident's home. Over the run: <b>{born}</b> born, <b>{fused}</b> fusions, <b>{split}</b> fissions, <b>{died}</b> died (the chain rebuilt {} times).</p>\
+            "<h2>Campements</h2><p>Homes chained within 30 m are one campement (D64), its fire at its oldest resident's home. Over the run: <b>{born}</b> born, <b>{fused}</b> fusions, <b>{split}</b> fissions, <b>{left_alone}</b> left alone (a solitaire, not a fission), <b>{died}</b> died (the chain rebuilt {} times).</p>\
              <table><tr><th>cycle</th><th>campements</th><th>with tribe 1</th><th>with tribe 2</th><th>people in each, largest first</th></tr>{rows}</table>",
             self.rebuilds
         )
