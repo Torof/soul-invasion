@@ -313,6 +313,8 @@ impl Report {
                         "knew_villages": c.knew_villages,
                         "nearest_village": c.nearest_village.map(|(tiles, people)| json!({"tiles": tiles, "people": people})),
                         "known_places": c.known_places,
+                        "camp_from": c.camp_from,
+                        "camp_to": c.camp_to,
                     })
                 })
                 .collect(),
