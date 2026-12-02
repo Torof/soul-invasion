@@ -181,6 +181,12 @@ pub struct StruckTree {
     pub drop_g: u32,
     /// How far from its trunk they fall, in metres at most.
     pub drop_m: u32,
+    /// How many charred branches bare hands can break off it while it
+    /// flames or smoulders (piece 3 of fire, 2 December 2026): a crown
+    /// has dozens of branches, the fire took most (supposed). Each is
+    /// one of `drop_material` of `drop_g`, burning. Absent: none.
+    #[serde(default)]
+    pub breaks: u32,
 }
 
 /// What a fire gives off as heat.
@@ -359,6 +365,12 @@ pub struct FireLog {
     /// journée, whether the thing laid on burnt, and the fire that caught
     /// from it, if any.
     pub lays: Vec<LayRecord>,
+    /// Each pull of bare hands at a standing tree (the gesture `break
+    /// off`, piece 3 of fire).
+    pub breaks: Vec<BreakRecord>,
+    /// The food a burn left on the ground, each thing and its fire (piece
+    /// 3 of fire): what the vivarium follows to who eats it.
+    pub left_food: BTreeMap<ItemId, u32>,
 }
 
 /// A thing laid on another, for the measures (`docs/10`, `burning`).
@@ -372,6 +384,23 @@ pub struct LayRecord {
     pub on_fire: bool,
     /// The fire the thing caught for, if it caught.
     pub caught: Option<u32>,
+    /// Laid against a standing tree, not on a thing (piece 3 of fire,
+    /// 2 December 2026).
+    pub tree: bool,
+}
+
+/// A part of a standing tree broken off by bare hands (piece 3 of fire,
+/// 2 December 2026), for the measures (`docs/10`, `burning`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct BreakRecord {
+    /// Who.
+    pub body: BodyId,
+    /// The journée.
+    pub day: u64,
+    /// Whether the tree burnt (flames or smouldering).
+    pub on_fire: bool,
+    /// Whether a burning branch came away.
+    pub gave: bool,
 }
 
 /// A burn, for the measures (`docs/10`, `burning`).
@@ -422,6 +451,8 @@ struct TreeBurn {
     flames_end: u64,
     smoulder_end: u64,
     flared: bool,
+    /// The charred branches hands broke off it.
+    broken: u32,
 }
 
 /// A source of light and warmth, as the step last found it.
@@ -714,6 +745,16 @@ impl World {
             .sum()
     }
 
+    /// Sets the tree standing on `at` flaming, struck (the tests): it
+    /// smoulders after its flames. Its fire's number.
+    #[cfg(test)]
+    pub(crate) fn strike_tree(&mut self, at: Pos, rules: &Content) -> u32 {
+        let law = rules.burning.clone().expect("fire's laws");
+        let fire = self.new_fire(Cause::Lightning, at, true);
+        self.flame_tree(fire, at, false, &law, rules);
+        fire
+    }
+
     /// Sets `item` burning as a fire of its own (the tests; later, what
     /// men do): nothing when it does not burn or burns already.
     pub fn set_burning(&mut self, item: ItemId, rules: &Content) -> bool {
@@ -756,6 +797,7 @@ impl World {
                     day,
                     on_fire: on_a.is_some(),
                     caught: None,
+                    tree: false,
                 });
                 return None;
             }
@@ -766,17 +808,114 @@ impl World {
             day,
             on_fire: true,
             caught: caught.then_some(fire),
+            tree: false,
         });
         if !caught {
             return None;
         }
+        Some(self.fed_by_hands(body, other, fire))
+    }
+
+    /// `other` caught for fire `fire` by the hands of `body`: counted as
+    /// fed. `other`.
+    fn fed_by_hands(&mut self, body: BodyId, other: ItemId, fire: u32) -> ItemId {
         if let Some(burn) = self.fires.things.get_mut(&other) {
             burn.fed = true;
         }
         let record = self.record(fire);
         record.fed += 1;
         record.fed_by.insert(body);
-        Some(other)
+        other
+    }
+
+    /// Whether the tree standing on `at` burns: `Some(true)` in flames,
+    /// `Some(false)` smouldering, `None` when it does not (piece 3 of
+    /// fire, 2 December 2026: what the eye sees of a struck tree).
+    #[must_use]
+    pub fn tree_burning(&self, at: Pos) -> Option<bool> {
+        let now = self.tick.0;
+        self.fires
+            .trees
+            .iter()
+            .find(|t| t.at == at)
+            .map(|t| now < t.flames_end)
+    }
+
+    /// `item`, carried by `body`, laid against the standing tree on `at`
+    /// `minutes` minutes of the clock (piece 3 of fire, 2 December 2026):
+    /// when the tree flames or smoulders and `item` is flammable, it may
+    /// catch by the law of catching ([`World::caught_by_contact`]), for
+    /// the tree's fire. What caught, if anything.
+    pub(crate) fn caught_against_tree(
+        &mut self,
+        body: BodyId,
+        (item, at): (ItemId, Pos),
+        minutes: u64,
+        rules: &Content,
+    ) -> Option<ItemId> {
+        let law = rules.burning.as_ref()?;
+        let day = self.time().day;
+        let tree = self.fires.trees.iter().find(|t| t.at == at).map(|t| t.fire);
+        let already = self.fires.things.contains_key(&item);
+        let caught = match tree {
+            Some(fire) if !already => self.contact_catches(item, fire, minutes, rules, law),
+            _ => false,
+        };
+        self.fires.log.lays.push(LayRecord {
+            body,
+            day,
+            on_fire: tree.is_some(),
+            caught: tree.filter(|_| caught),
+            tree: true,
+        });
+        let fire = tree.filter(|_| caught)?;
+        Some(self.fed_by_hands(body, item, fire))
+    }
+
+    /// A pull of the bare hands of `body` at a branch of the tree
+    /// standing on `at` (piece 3 of fire, 2 December 2026): while the tree
+    /// flames or smoulders and has some left ([`StruckTree::breaks`]), a
+    /// charred branch comes away: its material, its grams and the fire it
+    /// burns for; else nothing (a living branch bends: the trees bear no
+    /// dead wood here, said). Counted either way.
+    pub(crate) fn break_off_tree(
+        &mut self,
+        body: BodyId,
+        at: Pos,
+        rules: &Content,
+    ) -> Option<(String, u32, u32)> {
+        let law = rules.burning.as_ref()?;
+        let day = self.time().day;
+        let index = self.fires.trees.iter().position(|t| t.at == at);
+        let gave = match index {
+            Some(i) if self.fires.trees[i].broken < law.tree.breaks => {
+                self.fires.trees[i].broken += 1;
+                Some((
+                    law.tree.drop_material.clone(),
+                    law.tree.drop_g,
+                    self.fires.trees[i].fire,
+                ))
+            }
+            _ => None,
+        };
+        self.fires.log.breaks.push(BreakRecord {
+            body,
+            day,
+            on_fire: index.is_some(),
+            gave: gave.is_some(),
+        });
+        gave
+    }
+
+    /// Sets `item` burning for fire `fire`, in flames from now (a branch
+    /// broken off a burning tree: out in the air, a smouldering branch
+    /// flares, as a holdover's embers do in the wind; simplified, said).
+    /// Whether it caught.
+    pub(crate) fn burn_for(&mut self, item: ItemId, fire: u32, rules: &Content) -> bool {
+        let Some(law) = rules.burning.as_ref() else {
+            return false;
+        };
+        self.ignite_thing(item, fire, law, rules)
     }
 
     /// Whether `other`, flammable, catches from fire `fire` against it
@@ -1074,6 +1213,7 @@ impl World {
                 flames_end,
                 smoulder_end,
                 flared,
+                broken: 0,
             });
         }
         self.burn_crops_at(at, true, fire);

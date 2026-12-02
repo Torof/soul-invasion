@@ -89,6 +89,11 @@
         drop_material: "branch",
         drop_g: 1500,
         drop_m: 3,
+        // Charred branches bare hands can break off it while it flames
+        // or smoulders (piece 3 of fire, 2 December 2026; supposed: a
+        // crown holds dozens of branches, the fire took most). Each a
+        // drop_material of drop_g, burning.
+        breaks: 12,
     ),
     // Heat: wood gives 17.5 +- 2.5 MJ/kg (Babrauskas); a flame radiates
     // 30 to 40 % of its power (EPRI/NRC fire workshop 2017). A body turns

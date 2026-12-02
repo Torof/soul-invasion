@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use sim::brain::{
-    Brains, Deed, HOLLOW, HOME_TILES, News, Way, cut_part, cut_species, kind_burning, kind_hollow,
-    kind_material,
+    Brains, Deed, HOLLOW, HOME_TILES, News, TREE, Way, cut_part, cut_species, kind_burning,
+    kind_hollow, kind_material, kind_tree,
 };
 use sim::content::Content;
 use sim::hands::{Gesture, Part};
@@ -1132,6 +1132,25 @@ pub(crate) fn deed_name(content: &Content, deed: Deed) -> String {
         Gesture::PutIn => format!("put {} in {}", material(deed.on), material(deed.with)),
         Gesture::Strike => format!("strike {} with {}", material(deed.on), material(deed.with)),
         Gesture::TakeOut => format!("take {} out of {}", material(deed.on), material(deed.with)),
+        Gesture::LayOn | Gesture::BreakOff
+            if deed.gesture == Gesture::BreakOff || kind_tree(deed.on) =>
+        {
+            // A standing tree (piece 3 of fire): its species, burning or not.
+            let tree = content
+                .species
+                .get(cut_species(deed.on))
+                .map_or("?", |s| s.id.as_str());
+            let fire = match kind_burning(deed.on & !TREE) {
+                Some(true) => "flaming ",
+                Some(false) => "smouldering ",
+                None => "",
+            };
+            if deed.gesture == Gesture::BreakOff {
+                format!("break a branch off {fire}{tree}")
+            } else {
+                format!("lay {} against {fire}{tree}", material(deed.with))
+            }
+        }
         Gesture::LayOn => format!("lay {} on {}", material(deed.with), material(deed.on)),
         g => format!("{} {}", g.key(), material(deed.on)),
     }
