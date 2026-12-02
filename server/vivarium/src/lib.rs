@@ -1250,6 +1250,10 @@ pub struct HomeChange {
     pub nearest_village: Option<(u32, u32)>,
     /// The places it knew of.
     pub known_places: u32,
+    /// The campement its home was of at the dawn before (D64's numbers).
+    pub camp_from: Option<u32>,
+    /// The campement its new home is of at this dawn.
+    pub camp_to: Option<u32>,
 }
 
 /// The people a settlement needs to count as a village in a
@@ -1315,6 +1319,8 @@ struct WhyProbe {
     couples: BTreeMap<(BodyId, BodyId), Vec<CoupleDawn>>,
     /// Each living body's home at the last dawn, with its tribe.
     homes: BTreeMap<BodyId, (Pos, u8)>,
+    /// Each living body's campement at the last dawn.
+    camps: BTreeMap<BodyId, u32>,
     partings: Vec<Parting>,
     changes: Vec<HomeChange>,
     /// The fertile couples' dawns, by age-year from the first.
@@ -1525,6 +1531,10 @@ impl WhyProbe {
         if !movers.is_empty() {
             self.moved(brains, content, day, &movers);
         }
+        self.camps = now
+            .iter()
+            .filter_map(|(b, (h, _))| brains.campements().camp_of_home(*h).map(|c| (*b, c.id)))
+            .collect();
         self.homes = now;
     }
 
@@ -1600,6 +1610,8 @@ impl WhyProbe {
                 knew_villages: u32::try_from(knew.len()).unwrap_or(u32::MAX),
                 nearest_village,
                 known_places: u32::try_from(known.len()).unwrap_or(u32::MAX),
+                camp_from: self.camps.get(&body).copied(),
+                camp_to: brains.campements().camp_of_home(to).map(|c| c.id),
             });
         }
     }
@@ -8485,6 +8497,31 @@ mod tests {
             );
         }
         assert!(report.fixed().contains("the minimal one (sim::brain)"));
+    }
+
+    #[test]
+    fn a_home_change_names_the_campements_left_and_joined() {
+        // 2 December 2026, the project lead on the lab's thread of
+        // departures: « on ne comprend pas de où à où ». Each change is
+        // measured with the campement of the dawn before and the one its
+        // new home is of.
+        let settings = Settings {
+            days: 40,
+            ..small()
+        };
+        let report = run_checked(&settings, content());
+        assert!(
+            !report.home_changes.is_empty(),
+            "somebody moved in forty days"
+        );
+        for c in &report.home_changes {
+            assert!(c.camp_to.is_some(), "a new home is of a campement: {c:?}");
+            if c.day > 1 {
+                assert!(c.camp_from.is_some(), "an old home was of one: {c:?}");
+            }
+        }
+        let json: serde_json::Value = serde_json::from_str(&report.json()).unwrap();
+        assert!(json["home_changes"][0].get("camp_to").is_some());
     }
 
     #[test]
