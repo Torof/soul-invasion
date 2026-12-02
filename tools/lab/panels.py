@@ -1963,6 +1963,8 @@ def camp_lives(d):
         for k in cy.get("camps") or []:
             life = lives.setdefault(k.get("id"), {"start": None, "end": last, "by": [0] * len(ts), "counts": {}})
             life["counts"][cy.get("cycle")] = len(k.get("people") or [])
+            life.setdefault("people", {})[cy.get("cycle")] = list(k.get("people") or [])
+            life.setdefault("fires", {})[cy.get("cycle")] = k.get("fire")
             for i, n in enumerate(k.get("by_tribe") or []):
                 if i < len(life["by"]):
                     life["by"][i] += n
@@ -2096,21 +2098,96 @@ def camp_tree_html(d, groups, lives):
     last = reading.run_days(d) or 0
     cyc = lambda day: max(1, (day - 1) // yd + 1) if day else 1
 
+    born_how = {}
+    for e in cmp.get("events") or []:
+        other = e.get("other", e.get("new"))
+        if e.get("kind") == "born":
+            born_how.setdefault(e.get("camp"), ("born", None, e.get("day") or 0))
+        elif e.get("kind") in ("split", "left_alone") and other is not None:
+            born_how.setdefault(other, (e.get("kind"), e.get("camp"), e.get("day") or 0))
+    tw = (d.get("map") or {}).get("tiles") or (d.get("meta") or {}).get("map_tiles")
+
+    def num_of(k):
+        return (lives.get(k) or {}).get("num")
+
+    def place(k):
+        life = lives[k]
+        fires = life.get("fires") or {}
+        if not fires:
+            return "sa place n’est pas connue (il s’est éteint avant la fin de son premier cycle)."
+        c0 = min(fires)
+        fx, fy = fires[c0]
+        out = f"son feu en ({fmt(fx)}, {fmt(fy)})"
+        if tw:
+            ns = "nord" if fy < tw[1] / 3 else "sud" if fy > 2 * tw[1] / 3 else ""
+            ew = "ouest" if fx < tw[0] / 3 else "est" if fx > 2 * tw[0] / 3 else ""
+            out += ", " + ("au centre de la carte" if not ns and not ew else f"dans le {ns}{'-' if ns and ew else ''}{ew} de la carte")
+        p = up(k)
+        pf = lives[p].get("fires") if p is not None else None
+        if pf:
+            px, py = pf.get(c0 - 1) or pf.get(c0) or pf[min(pf)]
+            dist = math.hypot(fx - px, fy - py)
+            sector = int(((math.degrees(math.atan2(fy - py, fx - px)) + 382.5) % 360) // 45)
+            out += f" ; à {fmt(round(dist))} m vers {reading.COMPASS[sector]} du campement {lives[p]['num']}, dont il est né"
+        moved = [fires[c] for c in sorted(fires)]
+        drift = max((math.hypot(a[0] - moved[0][0], a[1] - moved[0][1]) for a in moved), default=0)
+        if drift > 30:
+            out += f" ; son feu s’est déplacé jusqu’à {fmt(round(drift))} m (il brûle chez le plus ancien)"
+        return out + "."
+
+    def how(k):
+        life = lives[k]
+        kind, src, day = born_how.get(k, (None, None, life["start"]))
+        if life["start"] == 0 and kind in (None, "born"):
+            text = "un des campements du départ."
+        elif kind == "split":
+            text = f"né journée {day} en se séparant du campement {num_of(up(k)) or num_of(src) or '?'}."
+        elif kind == "left_alone":
+            text = f"né journée {day} quand quelqu’un est parti seul du campement {num_of(up(k)) or num_of(src) or '?'}."
+        else:
+            text = f"né journée {day}, sans campement d’origine."
+        came = sorted((g for g in groups if g["camp_to_n"] == life["num"] and g["camp_from_n"] != life["num"]
+                       and life["start"] - 1 <= g["day"] <= life["start"] + yd), key=lambda g: g["day"])
+        founders = [g for g in came if g["day"] == came[0]["day"]] if came else []
+        if founders:
+            ids = [b for g in founders for b in g["bodies"]]
+            text += f" Fondé journée {founders[0]['day']} par " + ", ".join(reading.person_link(b, str(b)) for b in ids[:12]) + (f" et {len(ids) - 12} autres" if len(ids) > 12 else "")
+            frm = sorted({g["camp_from_n"] for g in founders if g["camp_from_n"] is not None})
+            text += (", venus du campement " + ", ".join(str(x) for x in frm) if frm else "") + "."
+        if life["end"] < last:
+            text += f" Éteint journée {life['end']} (cycle {cyc(life['end'])})" + (f", fondu dans le campement {num_of(fused[k])}" if num_of(fused.get(k)) else "") + "."
+        return text
+
+    def people(k):
+        pc = lives[k].get("people") or {}
+        if not pc:
+            return "<p class=muted>Aucune fin de cycle ne l’a vu habité.</p>"
+        rows = "".join(f'<li><b>cycle {c}</b> ({len(ps)}) : ' + ", ".join(reading.person_link(b, str(b)) for b in ps) + "</li>" for c, ps in sorted(pc.items()))
+        return f"<ul class=cpeople>{rows}</ul>"
+
+    def tent(n, state):
+        return (f'<svg class="tent {state}" viewBox="0 0 44 38" aria-hidden=true><path d="M22 2 L42 35 H2 Z"/><path class=door d="M22 14 L30 35 H14 Z"/>'
+                f'<text x="22" y="32" text-anchor=middle>{n}</text></svg>')
+
     def node(k):
         life = lives[k]
         n = life["num"]
         peak = max(life["counts"].values()) if life["counts"] else 0
         born = "au départ" if life["start"] == 0 else f"né journée {life['start']} (cycle {cyc(life['start'])})"
         if life["end"] < last:
-            end = f"éteint journée {life['end']} (cycle {cyc(life['end'])})" + (f", fondu dans {lives[fused[k]]['num']}" if fused.get(k) in lives and lives[fused[k]].get("num") else "")
+            end = f"éteint journée {life['end']} (cycle {cyc(life['end'])})" + (f", fondu dans {num_of(fused[k])}" if num_of(fused.get(k)) else "")
         else:
             end = "vivant à la fin"
         size = ("moins d’un cycle" if not peak else "un solitaire" if peak == 1 else f"{peak} habitants au plus")
         moves = " · ".join(x for x in (f"{out_n[n]} départ{'s' if out_n[n] > 1 else ''}" if out_n.get(n) else "",
                                        f"{in_n[n]} arrivée{'s' if in_n[n] > 1 else ''}" if in_n.get(n) else "") if x)
-        cls = "cnode solo" if peak <= 1 else "cnode"
-        box = (f'<button type=button class="{cls}" data-cn="{n}" aria-pressed=false style="--c:var(--t{h(life["tribe"])})">'
-               f'<b>{n}</b><span>{h(born)} · {h(size)}</span><span class=muted>{h(end)}{" · " + h(moves) if moves else ""}</span></button>')
+        state = "solo" if peak <= 1 else "alive" if life["end"] >= last else "gone"
+        box = (f'<div class="cnode {state}"><button type=button class=chead data-cx="{n}" aria-expanded=false>{tent(n, state)}'
+               f'<span>{h(born)} · {h(size)}</span><span class=muted>{h(end)}{" · " + h(moves) if moves else ""}</span></button>'
+               f'<button type=button class=cfil data-cn="{n}" aria-pressed=false title="ne montrer que ses départs et arrivées dans le fil">→ fil</button>'
+               f'<div class=cmore hidden><p><b>Comment il est né.</b> {how(k)}</p><p><b>Où.</b> {h(place(k))}</p>'
+               f'<p><b>Ses habitants</b>, à chaque fin de cycle :</p>{people(k)}'
+               '<p class=muted>Plus tard : ses rendements, ses spécialisations.</p></div></div>')
         ch = kids.get(k) or []
         return "<li>" + box + ("<ul>" + "".join(node(c) for c in ch) + "</ul>" if ch else "") + "</li>"
     ts = reading.tribes(d) or ["A", "B"]
@@ -2165,8 +2242,8 @@ def moves_html(d):
         measured = any(g["measured"] for g in groups)
         out.append('<h3>L’arbre des campements</h3>' + tree
                    + '<p class=caption>Chaque campement sous celui dont il est né, numéroté dans l’ordre de sa naissance '
-                   '(gris : un solitaire ; « au plus » : compté aux fins de cycle). Cliquer un campement : le fil ne montre plus que les départs de ce campement ou vers lui ; '
-                   'cliquer encore : tout le fil.'
+                   '(tente verte : encore habité à la fin ; brune : éteint ou fondu dans un autre ; grise : un solitaire ; « au plus » : compté aux fins de cycle). '
+                   'Cliquer un campement : il se déplie (comment il est né, où, ses habitants). « → fil » : le fil ne montre plus que ses départs et arrivées ; encore : tout le fil.'
                    + ('' if measured else ' Ce run est plus ancien que la mesure du campement au départ : les campements d’un départ sont lus aux fins de cycle, d’après les huttes à moins de 30 m.')
                    + '</p>')
     # the thread
@@ -2220,6 +2297,11 @@ MOVES_JS = r"""
     if (K && first) { list.scrollTop = 0; show(+first.dataset.mv); }
   }
   if (trees) trees.addEventListener('click', e => {
+    const x = e.target.closest('[data-cx]');
+    if (x && !e.target.closest('[data-person]')) {
+      const more = x.parentElement.querySelector('.cmore'), open = more.hidden;
+      more.hidden = !open; x.setAttribute('aria-expanded', open); return;
+    }
     const b = e.target.closest('[data-cn]'); if (!b) return;
     K = K === b.dataset.cn ? '' : b.dataset.cn;
     trees.querySelectorAll('[data-cn]').forEach(x => x.setAttribute('aria-pressed', x.dataset.cn === K));
@@ -2291,7 +2373,7 @@ SECTIONS_CSS = """
 .mvcount{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:.5em;margin:.6em 0 .2em}
 .mvc{background:var(--surface);border:1px solid var(--edge);border-radius:8px;padding:.35em .55em;font-size:.82em}
 .mvb{display:flex;align-items:center;gap:.4em;margin:.15em 0}.mvb i{display:block;height:.6em;border-radius:3px;min-width:2px}.mvb em{font-style:normal;color:var(--ink2);font-variant-numeric:tabular-nums}
-.ctrees{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,26em),1fr));gap:1em;margin:.5em 0}.ctrees h4{margin:.2em 0 .4em}ul.ctree,ul.ctree ul{list-style:none;margin:0;padding:0}ul.ctree ul{margin-left:1.1em;padding-left:.9em;border-left:1.5px solid var(--line)}ul.ctree li{margin:.3em 0;position:relative}ul.ctree ul>li::before{content:'';position:absolute;left:-.9em;top:1.1em;width:.8em;border-top:1.5px solid var(--line)}.cnode{display:grid;grid-template-columns:2.2em 1fr;column-gap:.5em;text-align:left;width:100%;background:var(--surface);border:1px solid var(--edge);border-left:5px solid var(--c);border-radius:8px;padding:.3em .6em;font-size:.86em;color:var(--ink);cursor:pointer}.cnode b{grid-row:span 2;font-size:1.35em;color:var(--c);align-self:center}.cnode.solo{border-left-color:#6f6b63}.cnode.solo b{color:#6f6b63}.cnode:hover{background:var(--zebra)}.cnode[aria-pressed=true]{outline:2px solid var(--c);background:color-mix(in srgb,var(--c) 12%,var(--surface))}
+.ctrees{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,26em),1fr));gap:1em;margin:.5em 0}.ctrees h4{margin:.2em 0 .4em}ul.ctree,ul.ctree ul{list-style:none;margin:0;padding:0}ul.ctree ul{margin-left:1.3em;padding-left:1.1em;border-left:3px solid var(--ink2)}ul.ctree li{margin:.35em 0;position:relative}ul.ctree ul>li::before{content:"";position:absolute;left:-1.1em;top:1.45em;width:1em;border-top:3px solid var(--ink2)}ul.ctree ul>li:last-child::after{content:"";position:absolute;left:calc(-1.1em - 3px);top:calc(1.45em + 3px);bottom:-.4em;border-left:3px solid var(--page)}.cnode{display:grid;grid-template-columns:1fr auto;background:var(--surface);border:1px solid var(--edge);border-radius:10px;font-size:.86em}.cnode .chead{display:grid;grid-template-columns:3.4em 1fr;font:inherit;font-weight:400;column-gap:.6em;text-align:left;background:none;border:0;padding:.3em .6em;color:var(--ink);cursor:pointer;border-radius:10px}.cnode .chead:hover{background:var(--zebra)}.cnode .chead>span{grid-column:2}.cnode svg.tent{grid-row:span 2;width:3.4em;height:2.95em;align-self:center}svg.tent path{fill:var(--tc)}svg.tent .door{fill:#0003}svg.tent text{font-size:15px;font-weight:800;fill:#fff;stroke:#0004;stroke-width:.6;paint-order:stroke}svg.tent.alive{--tc:#3d8b4f}svg.tent.gone{--tc:#c4a382}svg.tent.solo{--tc:#8c877d}.cnode:has(.gone) .chead>span{opacity:.75}.cnode .cfil{align-self:center;margin:.3em .5em;font-size:.85em;padding:.15em .55em;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer}.cnode .cfil[aria-pressed=true]{background:var(--ink);color:var(--page)}.cmore{grid-column:1/-1;border-top:1px solid var(--edge);padding:.2em .9em .5em;font-size:.95em}.cmore p{margin:.45em 0}ul.cpeople{margin:.2em 0;padding-left:1.1em}ul.cpeople li{margin:.15em 0}
 .mvbar{display:flex;gap:.8em;align-items:center;flex-wrap:wrap;margin:.4em 0}.mvbar .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .mvbar .seg button{border:0;border-radius:0;padding:.2em .7em;font-size:.88em;background:var(--surface);color:var(--ink)}.mvbar .seg button[aria-pressed=true]{background:var(--ink);color:var(--page)}
 .mvgrid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:1em;align-items:start}
