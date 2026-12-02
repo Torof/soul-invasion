@@ -295,6 +295,9 @@ fn run_paced_server(
         Arc::clone(&pool),
         shutdown_rx,
     ));
+    // The stop requests are heard from here on: a stop sent the moment
+    // the server says it listens is a clean stop, not a kill.
+    let stops = runtime.block_on(async { StopRequests::heard() });
     // Ready once the shared state is built and connections are accepted
     // (a large valley takes a moment to copy). Tests parse this line to
     // learn the port: keep its shape stable.
@@ -339,7 +342,7 @@ fn run_paced_server(
     let finished = runtime.block_on(async {
         tokio::select! {
             finished = &mut simulation => Some(finished),
-            signal = stop_signal() => {
+            signal = stops.first() => {
                 println!("stopping ({signal})");
                 None
             }
@@ -368,27 +371,61 @@ fn run_paced_server(
     Ok(())
 }
 
-/// Waits for a request to stop: Ctrl-C, or `SIGTERM` (how scripts and
-/// service managers stop a server). Either stops cleanly: the final
-/// snapshot, then the clean stop's mark (D28). Its name.
-async fn stop_signal() -> &'static str {
+/// The requests to stop: Ctrl-C, or `SIGTERM` (how scripts and service
+/// managers stop a server). Either stops cleanly: the final snapshot,
+/// then the clean stop's mark (D28). Their handlers are installed when
+/// these are made, not when first awaited, so a request that comes
+/// before the server waits on them is still heard.
+struct StopRequests {
     #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        if let Ok(mut term) = signal(SignalKind::terminate()) {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => "Ctrl-C",
-                _ = term.recv() => "SIGTERM",
+    interrupt: Option<tokio::signal::unix::Signal>,
+    #[cfg(unix)]
+    terminate: Option<tokio::signal::unix::Signal>,
+}
+
+impl StopRequests {
+    /// Installs the handlers. Inside the runtime.
+    fn heard() -> Self {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            Self {
+                interrupt: signal(SignalKind::interrupt()).ok(),
+                terminate: signal(SignalKind::terminate()).ok(),
             }
-        } else {
+        }
+        #[cfg(not(unix))]
+        {
+            Self {}
+        }
+    }
+
+    /// Waits for the first request. Its name.
+    async fn first(mut self) -> &'static str {
+        #[cfg(unix)]
+        {
+            async fn next(signal: Option<&mut tokio::signal::unix::Signal>) {
+                match signal {
+                    Some(signal) => {
+                        signal.recv().await;
+                    }
+                    None => std::future::pending().await,
+                }
+            }
+            if self.interrupt.is_none() && self.terminate.is_none() {
+                let _ = tokio::signal::ctrl_c().await;
+                return "Ctrl-C";
+            }
+            tokio::select! {
+                () = next(self.interrupt.as_mut()) => "Ctrl-C",
+                () = next(self.terminate.as_mut()) => "SIGTERM",
+            }
+        }
+        #[cfg(not(unix))]
+        {
             let _ = tokio::signal::ctrl_c().await;
             "Ctrl-C"
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
-        "Ctrl-C"
     }
 }
 
