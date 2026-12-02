@@ -34,7 +34,7 @@ use std::collections::HashMap;
 use super::net::{GS, W, wdot, wnorm, wsub, wunit};
 use super::{Globe, Trench};
 use crate::history::rigid_laws::{
-    CONTINENT_KG, HISTORY_MY, OCEAN_KG, START_EXCESS_K, breaks_ticks, slab_kg_m,
+    CONTINENT_KG, HISTORY_MY, OCEAN_KG, START_EXCESS_K, breaks_ticks, plate_m, slab_kg_m,
 };
 use crate::history::{CONTINENT_THICK, SLAB_FULL_KM};
 use crate::math::RADIUS_KM;
@@ -176,14 +176,19 @@ impl Globe {
         self.cont[c] / self.area[c].max(1) > LIGHT_M
     }
 
-    /// What a metre of cell `c`'s floor would weigh beyond the mantle
-    /// hanging one km down, kg a m (positive: it would sink), or `None`
-    /// for light crust.
+    /// What a metre of cell `c`'s floor would weigh beyond the mantle,
+    /// its edge bent down as deep as its plate is thick, kg a m
+    /// (positive: it would sink), or `None` for light crust. The rigid
+    /// model's birth of a trench (`born_of_front`, variant C): the edge's
+    /// cold and, below 60 km, its eclogite against its basalt and its
+    /// depleted mantle. (Weighed on 1 km before, 2 December 2026: above
+    /// the eclogite, so that over a hot mantle no floor could ever sink.)
     fn sinks(&self, c: usize) -> Option<i64> {
         if self.light(c) {
             return None;
         }
-        let w = slab_kg_m(self.age_my(c), 1, self.excess_k());
+        let age = self.age_my(c);
+        let w = slab_kg_m(age, plate_m(age) / 1000, self.excess_k());
         (w > 0).then_some(w)
     }
 
