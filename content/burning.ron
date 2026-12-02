@@ -100,4 +100,16 @@
     // (from memory); embers glow dull red. Farther than where it gives a
     // thousandth of a lux, a fire's light is left out of the ground's.
     light: (lumen_per_kw: 150, ember_percent: 3, least_micro_lux: 1000, ember_seen_tiles: 5),
+    // The burn (F5 of the study of 1 December; approved by the project
+    // lead on 2 December 2026, study lot-5/etude-feu-vecu-2026-12-02.md):
+    // flames on bare skin burn in seconds, embers underfoot too (from
+    // memory: a second-degree burn in a few seconds at 70 °C and more); a
+    // minute in flames is a grave burn, ten kill a body from full health.
+    // A body standing on a tile where something burns loses these points
+    // of vitality (of 100) each minute of the clock; one holding a thing
+    // burnt down to embers (the fire reached the hand) loses the embers'
+    // and lets it go. A thing in flames is held by its cold end. The
+    // pain wakes a sleeper and the body steps off a burning tile: reflexes,
+    // not ideas. No limb, no scar: vitality comes back as after any harm.
+    hurt: Some((flames_points: 10, embers_points: 4)),
 )

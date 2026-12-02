@@ -70,6 +70,7 @@ const fn cause_key(cause: Death) -> &'static str {
         Death::Childbirth => "childbirth",
         Death::Starved => "hunger",
         Death::Dehydrated => "thirst",
+        Death::Burnt => "burnt",
         Death::Froze => "cold",
     }
 }
@@ -683,6 +684,7 @@ impl Report {
                 "seed": s.seed,
                 "trials": s.trials,
                 "hands_known": s.hands_known,
+                "strikes": s.strikes,
                 "fire": s.fire,
                 "decisions": s.decisions,
                 "moves": s.moves,

@@ -54,6 +54,9 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
   --hands-known N          a diagnostic of D57: the first N grown founders of
                            each tribe know the deeds of a container from
                            birth (default 0, the experiment: nobody knows)
+  --strike D               lightning by the people's home at mid-afternoon of journée D,
+                           as a natural strike falls (repeatable; a scene of
+                           fire beside the band, D62)
   --no-fire                the control run of D55: no evening fire, nobody
                            tells nor hears anything (the content's fire
                            replaced by none)
@@ -242,6 +245,10 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--no-trials" => settings.trials = false,
             "--hands-known" => {
                 settings.hands_known = small(&mut i, "--hands-known", "too many")?;
+            }
+            "--strike" => {
+                let day = small(&mut i, "--strike", "too late")?;
+                settings.strikes.push(day);
             }
             "--no-fire" => settings.fire = false,
             "--no-decisions" => settings.decisions = false,
