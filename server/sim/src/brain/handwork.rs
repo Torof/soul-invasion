@@ -3458,6 +3458,39 @@ fn begin(mind: &mut Mind, deed: Deed, item: ItemId) {
     }
 }
 
+/// `mind`'s hands were burnt by `item`, which they let go (2 December
+/// 2026, the fire lived): when its hands had just taken it up glowing
+/// (the taking up under way, or the last of its thread), that taking up
+/// gave nothing but the pain: it is no longer a thing it gave, nor a
+/// deed seen, and is remembered as a gesture that gave nothing, unless
+/// its hands keep it; it is not drawn again while remembered (amended 27
+/// November 2026). A brand taken up in flames that burnt down to the hand
+/// teaches nothing of its taking up: it gave a thing in flames.
+pub(super) fn burnt_by(rules: &Content, mind: &mut Mind, item: ItemId) {
+    let glowing = |d: Deed| d.gesture == Gesture::PickUp && kind_burning(d.on) == Some(false);
+    let hands = &mut mind.handwork;
+    let deed = if let Some((deed, _)) = hands.pending.filter(|&(d, i)| i == item && glowing(d)) {
+        hands.pending = None;
+        deed
+    } else if let Some(i) = hands
+        .thread
+        .iter()
+        .rposition(|m| m.gave == item && glowing(m.deed))
+    {
+        let deed = hands.thread.remove(i).deed;
+        if !hands.thread.iter().any(|m| m.deed == deed) {
+            hands.trial_seen.retain(|d| *d != deed);
+            hands.seen.retain(|d| *d != deed);
+        }
+        deed
+    } else {
+        return;
+    };
+    if !mind.ways.hands.contains(deed) {
+        mind.handwork.fail(deed, rules.needs.hands.failures_kept);
+    }
+}
+
 /// Whether `trial`, ending, is one of the hands in which `mind` could
 /// not try (D57, amended 25 November 2026, the project lead: "je n'ai
 /// pas pu essayer" is not "ça n'a pas marché"): no gesture its hands did
@@ -4072,6 +4105,39 @@ mod tests {
             think(&world, &mut brains),
             Some(Intention::LayOn { .. })
         ));
+    }
+
+    #[test]
+    fn a_glowing_thing_taken_up_burns_the_hand_and_its_taking_up_is_remembered_as_vain() {
+        // The burn lived by the hands (2 December 2026): the pain is no
+        // thing given; the taking up of embers is not drawn again.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let rules = rules
+            .with_burning(include_str!("../../../../content/burning.ron"))
+            .unwrap();
+        let here = world.body(id).unwrap().pos();
+        let item = world.spawn_item("branch", 1500, here);
+        assert!(world.set_burning(item, &rules));
+        world.advance(40, &rules, &mut Vec::new());
+        assert_eq!(world.burning(item), Some(false));
+        let deed = Deed {
+            gesture: Gesture::PickUp,
+            on: material(&rules, "branch") | EMBERS,
+            with: NOTHING,
+        };
+        brains.minds.get_mut(&id).unwrap().handwork.pending = Some((deed, item));
+        world.queue(Intention::PickUp { body: id, item });
+        let mut events = Vec::new();
+        world.advance(2, &rules, &mut events);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Burnt { body, held: Some(h), .. } if *body == id && *h == item
+        )));
+        assert!(!world.body(id).unwrap().has(item), "let go");
+        brains.live_problems(&events, &world, &rules);
+        let hands = &brains.minds[&id].handwork;
+        assert!(hands.failed(deed), "the pain is no thing given");
+        assert!(hands.pending.is_none());
     }
 
     #[test]
