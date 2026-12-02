@@ -663,6 +663,45 @@ fn a_child_tells_the_fire_and_a_grown_kin_who_knows_she_stays_out_says_so() {
 }
 
 #[test]
+fn a_grown_kin_who_misses_her_too_but_holds_a_goal_stops_nobody() {
+    // Knowing is not going (B15, amended 2 December 2026): her husband
+    // missed her as the child did, but holds a goal and stays; before,
+    // his knowing of her alone kept the whole fire seated.
+    let (mut world, rules, mut brains, husband, wife) = couple();
+    let child = kin_of(&mut world, &rules, &mut brains, (10, wife, Some(husband)));
+    let stranger = world.spawn_body(Pos::new(4, 4));
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    world.set_birth(stranger, 30 * per_year, Sex::Male);
+    brains.adopt_at(&world, &rules, stranger, CAMP);
+    brains.minds.get_mut(&stranger).unwrap().care = 100;
+    says(
+        &world,
+        &rules,
+        brains.minds.get_mut(&wife).unwrap(),
+        Pos::new(150, 5),
+    );
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, child])]);
+    put(&mut world, &rules, wife, FAR);
+    next_day(&mut world);
+    brains.minds.get_mut(&husband).unwrap().goal = Some(super::HeldGoal {
+        to: super::GoalTo::Home(Pos::new(100, 100)),
+        day: 0,
+        load_kj: 0,
+    });
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, stranger, child])]);
+    let told = steps(&mut brains);
+    assert!(
+        told.iter().any(|t| matches!(
+            t,
+            (s, m, SearchStep::Begun { child: Some(c), .. })
+                if *s == stranger && *m == wife && *c == child
+        )),
+        "{told:?}"
+    );
+    assert!(brains.minds[&husband].search.is_none());
+}
+
+#[test]
 fn a_child_tells_the_fire_and_a_grown_one_answers_by_its_own_care() {
     // No telepathy (amended 1 December 2026): nobody is sent by the code
     // for its hidden care; a grown one with no care for the young does
