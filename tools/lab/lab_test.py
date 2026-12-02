@@ -1124,6 +1124,27 @@ class OnePage(unittest.TestCase):
         self.assertFalse(json.loads(panels.piece(old, "relief", 1)[0])["known"])
         self.assertEqual(json.loads(panels.piece(old, "nourriture", 1)[0])["cells"], [])
 
+    def test_the_couples_frieze_and_a_persons_family(self):
+        d = {"meta": {"days_per_year": 64, "settings": {"days": 128}}, "years": [{"year": 1, "tribe": "A", "last_day": 64}],
+             "people": [{"id": 1, "sex": "woman", "tribe": "A", "born": "start", "spouses": [{"id": 2, "day": 1}], "parted": [{"id": 2, "day": 50}]},
+                        {"id": 2, "sex": "man", "tribe": "A", "born": "start", "spouses": [{"id": 1, "day": 1}], "parted": [{"id": 1, "day": 50}]},
+                        {"id": 3, "sex": "man", "tribe": "A", "born": 20, "born_day": 20, "mother": 1, "father": 2, "died": {"day": 30, "cause": "illness"}},
+                        {"id": 4, "sex": "woman", "tribe": "A", "born": 40, "born_day": 40, "mother": 1, "father": 2}]}
+        rows = reading.couples_list(d)
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual((r["n"], r["woman"], r["man"], r["end"], r["how"]), (1, 1, 2, 50, "parted"))
+        self.assertEqual([k["id"] for k in r["kids"]], [3, 4])
+        frise = panels.couples_frise_html(d)
+        self.assertIn("couple 1", frise)
+        self.assertIn('data-person="3"', frise)                     # a child opens its card
+        self.assertIn("1 mort", frise)                              # the dead child in the bar's words
+        tree = reading.family_tree_html(d, 4)
+        self.assertIn("parents", tree)
+        self.assertIn('data-person="1"', tree)
+        self.assertIn("jamais mariée", tree)
+        self.assertIn("séparés au cycle 1", reading.family_tree_html(d, 1))
+
     def test_the_campements_for_the_map(self):
         d = {"meta": {"days_per_year": 64}, "people": [{"id": 1, "tribe": "A"}, {"id": 2, "tribe": "B"}],
              "years": [{"year": 1, "tribe": "A", "last_day": 64}, {"year": 1, "tribe": "B", "last_day": 64}],
@@ -1390,8 +1411,10 @@ class PlainPages(unittest.TestCase):
         self.assertIn("<li><b>12</b> : la nuit a surpris l’un loin de chez lui</li>", couples)
         self.assertNotIn("but lointain</li>", couples)              # a cause never met is not listed
         moves = plain.moves_html(d)
-        self.assertIn("<b>2</b> changements de foyer, en <b>1</b> départ ; 0 seul, 2 avec d’autres.", moves)
-        self.assertIn("partent à 30 m vers l’est", moves)
+        self.assertIn("<b>2</b> adultes ont changé de foyer, en <b>1</b> départ : <b>1</b> en groupe, <b>0</b> seul", moves)
+        self.assertIn("restés jusqu’à la fin", moves)  # the end of the stay
+        self.assertIn("data-mvdata", moves)
+        self.assertIn("30 m vers l’est", moves)
         self.assertIn("Personne n’a changé de foyer.", plain.moves_html(dict(d, home_changes=[])))
         frise = plain.frise(d)
         self.assertEqual(frise.count(f'fill="{reading.BIRTH_COLOR}"'), 1)

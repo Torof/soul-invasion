@@ -1855,7 +1855,415 @@ def families_fold(d, fams=None):
     return f'<details class=fold><summary>Les {len(fams)} familles, une carte chacune</summary><div class=fams>{"".join(cards)}</div></details>'
 
 
+
+# --- the couples as a frieze: a line a couple, its children at their birth ------------------------
+
+def couples_frise_svg(d, rows, W=1000, L=190, R=14, rowh=12):
+    """One SVG: the seasons behind, a line a couple from wedding to parting or death, its children
+    as dots at their birth (blue a boy, pink a girl, a cross a child dead), hover for words."""
+    days = reading.run_days(d) or 1
+    yd = reading.year_days(d)
+    x = reading.Scale(0, days, L, W - R)
+    top = 4
+    Hh = top + max(1, len(rows)) * rowh + 4
+    g = [f'<svg class="chart cpl" viewBox="0 0 {W} {Hh}" role=img aria-label="les couples, de leur mariage à leur fin">']
+    for _c, si, a, b in reading.season_spans(days, yd):
+        g.append(f'<rect x="{x(a - 1):.1f}" y="0" width="{x(b) - x(a - 1):.1f}" height="{Hh}" fill="{reading.SEASON_FILL[si]}"/>')
+    for c in range(0, math.ceil(days / yd)):
+        g.append(f'<line x1="{x(c * yd):.1f}" x2="{x(c * yd):.1f}" y1="0" y2="{Hh}" stroke="{reading.CYCLE_LINE}" stroke-width="1.3"/>')
+    for i, r in enumerate(rows):
+        y = top + i * rowh + rowh / 2
+        a = x(max(0, r["start"] - 1))
+        b = x(r["end"] if r["end"] is not None else days)
+        t = r["tribe"] or "A"
+        kids = r["kids"]
+        dead = sum(1 for k in kids if k.get("died"))
+        end = ("ensemble à la fin" if r["how"] is None else
+               f"séparés {reading.day_fr(d, r['end'])}" if r["how"] == "parted" else
+               f"jusqu’à la mort de {reading.person_fr(r['who_died'])}, {reading.day_fr(d, r['end'])}")
+        title = (f"couple {r['n']} · {reading.person_fr(r['woman'])} et {reading.person_fr(r['man'])}, tribu {' et '.join(r['tribes'])} · "
+                 f"mariés {'au départ' if r['start'] <= 1 else reading.day_fr(d, r['start'])} · {end} · "
+                 f"{len(kids)} enfant{'s' if len(kids) > 1 else ''}" + (f" ({dead} mort{'s' if dead > 1 else ''})" if dead else ""))
+        g.append(f'<g class=crow><text x="4" y="{y + 3.5:.1f}" font-size="10" fill="var(--muted)">couple {r["n"]}</text>'
+                 f'<text x="{L - 10}" y="{y + 3.5:.1f}" text-anchor=end font-size="10">'
+                 f'<tspan class=pn data-person="{int(r["woman"])}" fill="var(--woman)">{h(str(r["woman"]))}</tspan>'
+                 f'<tspan fill="var(--muted)"> ♥ </tspan>'
+                 f'<tspan class=pn data-person="{int(r["man"])}" fill="var(--man)">{h(str(r["man"]))}</tspan></text>'
+                 f'<circle cx="{L - 4}" cy="{y:.1f}" r="2.6" fill="var(--t{h(t)})"/>'
+                 f'<rect x="{a:.1f}" y="{y - 3:.1f}" width="{max(1.5, b - a):.1f}" height="6" rx="3" fill="var(--t{h(t)})" fill-opacity=".45"><title>{h(title)}</title></rect>')
+        if r["how"] == "parted":
+            g.append(f'<line x1="{b:.1f}" x2="{b:.1f}" y1="{y - 5:.1f}" y2="{y + 5:.1f}" stroke="var(--ink2)" stroke-width="2"><title>{h(title)}</title></line>')
+        elif r["how"] == "died":
+            g.append(f'<text x="{b + 2:.1f}" y="{y + 3.5:.1f}" font-size="10" fill="var(--ink2)">†<title>{h(title)}</title></text>')
+        for k in kids:
+            kx = x(k["born_day"] - .5)
+            col = "var(--man)" if k.get("sex") == "man" else "var(--woman)"
+            kt = (f"{reading.person_fr(k.get('id'))}, {'fils' if k.get('sex') == 'man' else 'fille'} du couple {r['n']}, né{'e' if k.get('sex') == 'woman' else ''} {reading.day_fr(d, k['born_day'])}"
+                  + (f", mort{'e' if k.get('sex') == 'woman' else ''} {reading.day_fr(d, (k.get('died') or {}).get('day'))}" if k.get("died") else "")
+                  + " : cliquer pour sa fiche")
+            if k.get("died"):
+                mark = (f'<path d="M{kx - 3:.1f} {y - 3:.1f}L{kx + 3:.1f} {y + 3:.1f}M{kx - 3:.1f} {y + 3:.1f}L{kx + 3:.1f} {y - 3:.1f}" '
+                        f'stroke="{col}" stroke-width="2" stroke-linecap="round"/>')
+            else:
+                mark = f'<circle cx="{kx:.1f}" cy="{y:.1f}" r="3.4" fill="{col}" stroke="var(--surface)" stroke-width="1"/>'
+            g.append(f'<g class=kid data-person="{int(k.get("id"))}" style="cursor:pointer">{mark}<title>{h(kt)}</title></g>')
+        g.append("</g>")
+    g.append("</svg>")
+    return "".join(g)
+
+
+def couples_frise_html(d):
+    """The couples' frieze with its head (the cycles named), a filter by tribe, a scroll box."""
+    rows = reading.couples_list(d)
+    if not rows:
+        return '<p class=muted>Aucun couple dans ce run.</p>'
+    days = reading.run_days(d) or 1
+    yd = reading.year_days(d)
+    W, L, R = 1000, 190, 14
+    x = reading.Scale(0, days, L, W - R)
+    head = [f'<svg class="chart cpl cplh" viewBox="0 0 {W} 22" aria-hidden=true><text x="4" y="15" font-size="10" fill="var(--muted)">couple</text>'
+            f'<text x="{L - 10}" y="15" font-size="10" text-anchor=end><tspan fill="var(--woman)">femme</tspan> ♥ <tspan fill="var(--man)">homme</tspan></text>']
+    every = 1 if days / yd <= 12 else 2 if days / yd <= 30 else 5
+    for c in range(0, math.ceil(days / yd)):
+        if c % every == 0:
+            head.append(f'<text x="{x(c * yd) + 4:.1f}" y="15" font-size="11" font-weight="600">cycle {c + 1}</text>')
+        head.append(f'<line x1="{x(c * yd):.1f}" x2="{x(c * yd):.1f}" y1="4" y2="22" stroke="{reading.CYCLE_LINE}" stroke-width="1.3"/>')
+    head.append("</svg>")
+    ts = reading.tribes(d)
+    frames = [("tous", rows)] + [(t, [r for r in rows if t in r["tribes"]]) for t in ts]
+    seg = "".join(f'<button type=button data-cplf="{h(k)}" aria-pressed="{"true" if i == 0 else "false"}">'
+                  f'{"tous" if k == "tous" else "tribu " + h(k)} <small>{len(v)}</small></button>' for i, (k, v) in enumerate(frames))
+    bodies = "".join(f'<div class=cplb data-cplb="{h(k)}"{"" if i == 0 else " hidden"}>{couples_frise_svg(d, v)}</div>' for i, (k, v) in enumerate(frames))
+    legend = ('<i class=sw style="background:var(--man)"></i>un fils, <i class=sw style="background:var(--woman)"></i>une fille, '
+              '✕ un enfant mort ; la barre, du mariage à la séparation (┃) ou à la mort d’un des deux (†) ; '
+              'à droite sans marque : ensemble à la fin. Survoler une barre : le couple ; cliquer un enfant : sa fiche, et dans la fiche, sa famille.')
+    return (f'<div class=cplbox><div class=cplbar><span class=seg role=group aria-label="couples montrés">{seg}</span></div>'
+            f'{"".join(head)}<div class=cplscroll>{bodies}</div></div>'
+            + reading.season_legend_html() + f'<p class=caption>{legend}</p>'
+            + """<script>(()=>{const b=document.currentScript.previousElementSibling.previousElementSibling.previousElementSibling;
+b.querySelectorAll('[data-cplf]').forEach(x=>x.addEventListener('click',()=>{b.querySelectorAll('[data-cplf]').forEach(y=>y.setAttribute('aria-pressed',y===x));
+b.querySelectorAll('[data-cplb]').forEach(y=>y.hidden=y.dataset.cplb!==x.dataset.cplf);}));})();</script>""")
+
+
+# --- the moves: the flows between campements, and the thread of departures ---------------------
+
+GROUP_TILES = 30   # two homes set the same day within this are one departure (the campement's chain)
+
+
+def moves_groups(d):
+    """The departures: the homes changed the same day, by one tribe, to homes within GROUP_TILES
+    of each other, as `{"day", "cycle", "tribe", "bodies", "from", "to", "dist", "camp_from",
+    "camp_to", "new", "end", "end_day"}`; the campements from the cycles' ends when the run has
+    them; the end read from the first body's next home change."""
+    hc = d.get("home_changes")
+    if not isinstance(hc, list):
+        return None
+    ts = reading.tribes(d)
+    yd = reading.year_days(d)
+    groups = []
+    for c in sorted(hc, key=lambda c: (c.get("day") or 0, c.get("body") or 0)):
+        t = c.get("tribe")
+        letter = ts[t] if isinstance(t, int) and 0 <= t < len(ts) else t
+        to = c.get("to") or [0, 0]
+        same = next((g for g in reversed(groups) if g["day"] == c.get("day") and g["tribe"] == letter
+                     and abs(g["to"][0] - to[0]) <= GROUP_TILES and abs(g["to"][1] - to[1]) <= GROUP_TILES), None)
+        if same is not None:
+            same["bodies"].append(c.get("body"))
+        else:
+            groups.append({"day": c.get("day") or 0, "tribe": letter, "bodies": [c.get("body")], "from": c.get("from") or [0, 0], "to": to})
+    by_body = {}
+    for c in sorted(hc, key=lambda c: c.get("day") or 0):
+        by_body.setdefault(c.get("body"), []).append(c)
+    cmp = d.get("campements") or {}
+    snaps = {cy.get("cycle"): cy.get("camps") or [] for cy in cmp.get("cycles") or []}
+    first_cycle = {}
+    for cy in sorted(snaps):
+        for k in snaps[cy]:
+            first_cycle.setdefault(k.get("id"), cy)
+
+    def camp_of(body, cycle):
+        for k in snaps.get(cycle) or []:
+            if body in (k.get("people") or []):
+                return k.get("id")
+        return None
+    last = reading.run_days(d) or 0
+    for g in groups:
+        g["cycle"] = max(1, (g["day"] - 1) // yd + 1)
+        g["dist"] = round(math.hypot(g["to"][0] - g["from"][0], g["to"][1] - g["from"][1]))
+        b = g["bodies"][0]
+        g["camp_from"] = camp_of(b, g["cycle"] - 1) if g["cycle"] > 1 else None
+        g["camp_to"] = camp_of(b, g["cycle"])
+        g["new"] = g["camp_to"] is not None and first_cycle.get(g["camp_to"]) == g["cycle"]
+        later = [c for c in by_body.get(b, []) if (c.get("day") or 0) > g["day"]]
+        if not later:
+            g["end"], g["end_day"] = "stayed", last
+        else:
+            n = later[0]
+            back = math.hypot((n.get("to") or [0, 0])[0] - g["from"][0], (n.get("to") or [0, 0])[1] - g["from"][1]) <= GROUP_TILES
+            g["end"], g["end_day"] = ("back" if back else "again"), n.get("day") or 0
+    return groups
+
+
+def moves_flux_svg(d):
+    """The flows: a column a cycle, each campement a block as tall as its people at the cycle's
+    end, a ribbon for the people found in one campement at a cycle's end and in another (or the
+    same) at the next."""
+    cmp = d.get("campements") or {}
+    cyc = sorted((cy for cy in cmp.get("cycles") or []), key=lambda cy: cy.get("cycle") or 0)
+    seen = {}
+    for cy in cyc:
+        seen[cy.get("cycle")] = cy
+    cyc = [seen[k] for k in sorted(seen)]
+    if len(cyc) < 2:
+        return ""
+    ts = reading.tribes(d)
+    W, L, R, T, Hb = 1000, 40, 70, 22, 520
+    n = len(cyc)
+    colx = [L + i * (W - L - R) / (n - 1) for i in range(n)]
+    peak = max(sum(len(k.get("people") or []) for k in cy.get("camps") or []) for cy in cyc)
+    gap = 5
+    unit = (Hb - gap * max(len(cy.get("camps") or []) for cy in cyc)) / max(1, peak)
+
+    def tribe_of(k):
+        bt = k.get("by_tribe") or []
+        return ts[max(range(len(bt)), key=lambda i: bt[i])] if bt and ts else (ts[0] if ts else "A")
+    where_prev = {}
+    blocks = []   # per column: list of (camp, y0, y1, tribe)
+    order_prev = {}
+    for i, cy in enumerate(cyc):
+        camps = cy.get("camps") or []
+        def key(k):
+            src = [order_prev.get(where_prev.get(p)) for p in k.get("people") or []]
+            src = [x for x in src if x is not None]
+            return (ts.index(tribe_of(k)) if tribe_of(k) in ts else 0, sum(src) / len(src) if src else 1e9, k.get("id"))
+        camps = sorted(camps, key=key)
+        y, col = T, []
+        for k in camps:
+            hgt = max(2.0, len(k.get("people") or []) * unit)
+            col.append((k, y, y + hgt, tribe_of(k)))
+            y += hgt + gap
+        blocks.append(col)
+        order_prev = {k.get("id"): j for j, (k, _a, _b, _t) in enumerate(col)}
+        where_prev = {p: k.get("id") for k in camps for p in k.get("people") or []}
+    g = [f'<svg class="chart flux" viewBox="0 0 {W} {T + Hb + 8}" role=img aria-label="les gens passent d’un campement à l’autre, cycle par cycle">']
+    for i, cy in enumerate(cyc):
+        g.append(f'<text x="{colx[i]:.1f}" y="14" text-anchor=middle font-size="11" font-weight="600">cycle {cy.get("cycle")}</text>')
+    for i in range(n - 1):
+        left, right = blocks[i], blocks[i + 1]
+        loc = {p: (k.get("id"), j) for j, (k, *_r) in enumerate(right) for p in k.get("people") or []}
+        out_off = {j: 0.0 for j in range(len(left))}
+        in_off = {j: 0.0 for j in range(len(right))}
+        flows = []
+        for a, (k, y0, y1, t) in enumerate(left):
+            dest = {}
+            for p in k.get("people") or []:
+                if p in loc:
+                    dest.setdefault(loc[p][1], []).append(p)
+            for b in sorted(dest):
+                flows.append((a, b, dest[b]))
+        for a, b, ps in sorted(flows, key=lambda f: (f[0], f[1])):
+            ka, ya0, _ya1, ta = left[a]
+            kb, yb0, _yb1, _tb = right[b]
+            w = len(ps) * unit
+            s0 = ya0 + out_off[a]
+            out_off[a] += w
+            flows_in = in_off[b]
+            in_off[b] += w
+            e0 = yb0 + flows_in
+            x0, x1 = colx[i] + 7, colx[i + 1] - 7
+            xm = (x0 + x1) / 2
+            stay = ka.get("id") == kb.get("id")
+            title = (f"campement {ka.get('id')} → " + ("le même" if stay else f"campement {kb.get('id')}")
+                     + f", du cycle {cyc[i].get('cycle')} au cycle {cyc[i + 1].get('cycle')} : {len(ps)} personne{'s' if len(ps) > 1 else ''}"
+                     + ("" if stay else " (" + ", ".join(str(p) for p in ps[:12]) + ("…" if len(ps) > 12 else "") + ")"))
+            g.append(f'<path class="rib{" stay" if stay else ""}" d="M{x0:.1f} {s0:.1f}C{xm:.1f} {s0:.1f} {xm:.1f} {e0:.1f} {x1:.1f} {e0:.1f}'
+                     f'L{x1:.1f} {e0 + w:.1f}C{xm:.1f} {e0 + w:.1f} {xm:.1f} {s0 + w:.1f} {x0:.1f} {s0 + w:.1f}Z" fill="var(--t{h(ta)})">'
+                     f'<title>{h(title)}</title></path>')
+    for i, col in enumerate(blocks):
+        for k, y0, y1, t in col:
+            np_ = len(k.get("people") or [])
+            solo = np_ == 1
+            title = f"campement {k.get('id')}, tribu {t}, à la fin du cycle {cyc[i].get('cycle')} : {np_} personne{'s' if np_ > 1 else ''}" + (" (un solitaire)" if solo else "")
+            g.append(f'<rect x="{colx[i] - 7:.1f}" y="{y0:.1f}" width="14" height="{y1 - y0:.1f}" rx="2" fill="{"#6f6b63" if solo else f"var(--t{h(t)})"}"><title>{h(title)}</title></rect>')
+            if y1 - y0 >= 10:
+                g.append(f'<text x="{colx[i] + 10:.1f}" y="{(y0 + y1) / 2 + 3.5:.1f}" font-size="9.5" fill="var(--ink2)" pointer-events=none>{k.get("id")}</text>')
+    g.append("</svg>")
+    return "".join(g)
+
+
+END_FR = {"stayed": "restés", "back": "revenus", "again": "repartis"}
+
+
+def moves_html(d):
+    """The moves: a count a cycle, the flows between campements, and the thread of departures with
+    a small map of the one clicked."""
+    groups = moves_groups(d)
+    if groups is None:
+        return '<p class=muted>Les changements de foyer ne sont pas mesurés dans ce run (il est plus ancien que cette mesure).</p>'
+    if not groups:
+        return "<p>Personne n’a changé de foyer.</p>"
+    yd = reading.year_days(d)
+    ncy = max(1, math.ceil((reading.run_days(d) or 1) / yd))
+    ts = reading.tribes(d)
+    alone = sum(1 for g in groups if len(g["bodies"]) == 1)
+    back = sum(1 for g in groups if g["end"] == "back")
+    nb = sum(len(g["bodies"]) for g in groups)
+    out = [f'<p><b>{fmt(nb)}</b> adulte{"s" if nb > 1 else ""} {"ont" if nb > 1 else "a"} changé de foyer, en <b>{fmt(len(groups))}</b> départ{"s" if len(groups) > 1 else ""} : '
+           f'<b>{fmt(len(groups) - alone)}</b> en groupe, <b>{fmt(alone)}</b> seul{"s" if alone > 1 else ""} ; '
+           + ("aucun n’est revenu à l’ancien foyer.</p>" if not back else f'<b>{fmt(back)}</b> {"sont revenus" if back > 1 else "est revenu"} à l’ancien foyer.</p>')]
+    # a count a cycle
+    counts = [[0, 0, 0] for _ in range(ncy)]
+    for g in groups:
+        c = min(ncy, g["cycle"]) - 1
+        counts[c][0 if len(g["bodies"]) > 1 else 1] += 1
+        if g["end"] == "back":
+            counts[c][2] += 1
+    top = max([max(r) for r in counts] + [1])
+    cells = "".join(f'<div class=mvc><b>cycle {i + 1}</b>' + "".join(
+        f'<span class=mvb title="{h(lab)} au cycle {i + 1} : {r[j]}"><i style="width:{100 * r[j] / top:.0f}%;background:{col}"></i><em>{r[j]}</em></span>'
+        for j, (lab, col) in enumerate((("départs en groupe", "var(--tA)"), ("départs seuls", "#6f6b63"), ("retours", "var(--want)")))) + "</div>"
+        for i, r in enumerate(counts))
+    out.append(f'<div class=mvcount>{cells}</div><p class=caption><i class=sw style="background:var(--tA)"></i>départs en groupe '
+               '<i class=sw style="background:#6f6b63"></i>départs seuls <i class=sw style="background:var(--want)"></i>retours à l’ancien foyer, cycle par cycle.</p>')
+    flux = moves_flux_svg(d)
+    if flux:
+        out.append('<h3>Les flux entre campements</h3>' + flux
+                   + '<p class=caption>Une colonne par fin de cycle ; chaque campement un bloc, haut comme ses habitants, son numéro à côté '
+                   '(gris : un solitaire). Un ruban : les gens d’un campement retrouvés dans un autre au cycle suivant ; '
+                   'le ruban pâle, ceux qui sont restés. Survoler : combien, et qui.</p>')
+    # the thread
+    rows = []
+    data = []
+    for i, g in enumerate(groups):
+        frm = str(g["camp_from"]) if g["camp_from"] is not None else "?"
+        to = (f'{g["camp_to"]} <span class=muted>(nouveau)</span>' if g["new"] else str(g["camp_to"])) if g["camp_to"] is not None else "?"
+        bs = g["bodies"]
+        who = ", ".join(f'<a class=who data-person="{b}" href="#fiche-{b}">{b}</a>' for b in bs[:5]) + (f' <span class=muted>+ {len(bs) - 5}</span>' if len(bs) > 5 else "")
+        span = max(0, g["end_day"] - g["day"])
+        end = f'{END_FR[g["end"]]}' + (f" après {span} journée{'s' if span > 1 else ''}" if g["end"] != "stayed" else f" jusqu’à la fin ({span} journée{'s' if span > 1 else ''})")
+        rows.append(f'<tr data-mv="{i}" data-t="{h(g["tribe"] or "")}" data-c="{g["cycle"]}" tabindex=0><td class=n>{g["day"]}</td><td>{reading.tribe_chip(g["tribe"])}</td>'
+                    f'<td>{who}</td><td class=nw>{frm} → {to}</td><td>{fmt(g["dist"])} m vers {reading.COMPASS[int(((math.degrees(math.atan2(g["to"][1] - g["from"][1], g["to"][0] - g["from"][0])) + 382.5) % 360) // 45)]}</td><td class="end {g["end"]}">{h(end)}</td></tr>')
+        fires = {}
+        for cy in (d.get("campements") or {}).get("cycles") or []:
+            if cy.get("cycle") in (g["cycle"] - 1, g["cycle"]):
+                fires[str(cy.get("cycle"))] = [[k.get("id"), (k.get("fire") or [0, 0])[0], (k.get("fire") or [0, 0])[1], len(k.get("people") or [])] for k in cy.get("camps") or []]
+        data.append({"f": g["from"], "t": g["to"], "c": g["cycle"], "b": g["bodies"], "cf": g["camp_from"], "ct": g["camp_to"],
+                     "fires": fires, "day": g["day"], "end": g["end"]})
+    seg_t = "".join(f'<button type=button data-mvt="{h(k)}" aria-pressed="{"true" if k == "" else "false"}">{"tous" if k == "" else "tribu " + h(k)}</button>' for k in [""] + ts)
+    seg_c = '<select data-mvc aria-label="cycle"><option value="">tous les cycles</option>' + "".join(f'<option value="{c}">cycle {c}</option>' for c in range(1, ncy + 1)) + "</select>"
+    m = d.get("map") or {}
+    tiles = m.get("tiles") or (d.get("meta") or {}).get("map_tiles") or [0, 0]
+    out.append('<h3>Le fil des départs</h3>'
+               f'<div class=mvbar><span class=seg role=group aria-label="tribus">{seg_t}</span>{seg_c}</div>'
+               '<div class=mvgrid><div class=mvlist><table class=plain><thead><tr><th class=n>journée</th><th></th><th>qui (adultes)</th><th>campement d’où → où</th>'
+               f'<th>distance</th><th>la suite</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+               f'<figure class=mvmap data-tiles="{tiles[0]},{tiles[1]}" data-marks=\'{json.dumps([v for v in ((m.get("legend") or {}).get(k) for k in ("camp", "alive", "dead")) if isinstance(v, list)])}\'><svg viewBox="0 0 {max(1, tiles[0])} {max(1, tiles[1])}"></svg>'
+               '<figcaption class=muted>Cliquer un départ pour le voir ici : la flèche d’où à où, les campements à la fin du cycle d’avant (gris) '
+               'et du cycle du départ (couleur), le fond de la carte.</figcaption></figure></div>'
+               '<p class=caption>Un départ : les adultes qui ont changé de foyer le même jour vers des huttes à moins de 30 m les unes des autres '
+               '(les enfants suivent sans être comptés). Les campements sont ceux de la fin du cycle d’avant et de la fin du cycle du départ (« ? » : pas encore de campement mesuré, ou parti avant la fin du cycle). « Revenus » : le premier d’entre eux reprend un foyer à moins de 30 m de l’ancien. '
+               'Le pourquoi viendra quand le jeu enregistrera le raisonnement de chaque déménagement.</p>'
+               f'<script type="application/json" data-mvdata>{json.dumps(data, separators=(",", ":"))}</script>')
+    return "".join(out)
+
+
+MOVES_JS = r"""
+(() => {
+  const list = document.querySelector('.mvlist'), fig = document.querySelector('.mvmap'), raw = document.querySelector('[data-mvdata]');
+  const page = document.querySelector('.runpage');
+  if (!list || !fig || !raw || !page) return;
+  const D = JSON.parse(raw.textContent), svg = fig.querySelector('svg'), [TW, TH] = fig.dataset.tiles.split(',').map(Number);
+  const bar = document.querySelector('.mvbar');
+  let T = '', C = '';
+  function filter() {
+    list.querySelectorAll('tr[data-mv]').forEach(r => r.hidden = (T && r.dataset.t !== T) || (C && r.dataset.c !== C));
+  }
+  bar.querySelectorAll('[data-mvt]').forEach(b => b.addEventListener('click', () => {
+    T = b.dataset.mvt; bar.querySelectorAll('[data-mvt]').forEach(x => x.setAttribute('aria-pressed', x === b)); filter(); }));
+  bar.querySelector('[data-mvc]').addEventListener('change', e => { C = e.target.value; filter(); });
+  let bg = '', cur = -1;
+  const marks = JSON.parse(fig.dataset.marks || '[]');
+  (async () => {
+    try {
+      const r = await fetch(page.dataset.morceau + '?quoi=fond'); if (!r.ok) return;
+      const bmp = await createImageBitmap(await r.blob());
+      const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+      const g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
+      const im = g.getImageData(0, 0, c.width, c.height), p = im.data;
+      const mark = i => marks.some(m => p[i] === m[0] && p[i + 1] === m[1] && p[i + 2] === m[2]);
+      for (let pass = 0; pass < 2; pass++)
+        for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+          const i = (y * c.width + x) * 4; if (!mark(i)) continue;
+          const j = x > 1 ? i - 8 : y > 1 ? i - c.width * 8 : i + 8;
+          p[i] = p[j]; p[i + 1] = p[j + 1]; p[i + 2] = p[j + 2];
+        }
+      g.putImageData(im, 0, 0); bg = c.toDataURL(); if (cur >= 0) show(cur);
+    } catch (e) { /* the map stays without its ground */ }
+  })();
+  function show(i) {
+    const m = D[i]; if (!m) return; cur = i;
+    list.querySelectorAll('tr.on').forEach(r => r.classList.remove('on'));
+    const row = list.querySelector(`tr[data-mv="${i}"]`); if (row) row.classList.add('on');
+    const xs = [m.f[0], m.t[0]], ys = [m.f[1], m.t[1]];
+    const pad = Math.max(250, Math.hypot(m.t[0] - m.f[0], m.t[1] - m.f[1]) * .45);
+    let x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad, w = Math.max(...xs) - Math.min(...xs) + 2 * pad, hh = Math.max(...ys) - Math.min(...ys) + 2 * pad;
+    const side = Math.max(w, hh); x0 -= (side - w) / 2; y0 -= (side - hh) / 2;
+    const k = side / 300;
+    let g = `<image href="${bg}" x="0" y="0" width="${TW}" height="${TH}" preserveAspectRatio="none" style="image-rendering:pixelated"/>`;
+    for (const [cy, fs] of Object.entries(m.fires)) {
+      const now = +cy === m.c;
+      for (const [id, fx, fy, n] of fs) {
+        const hot = id === m.ct || id === m.cf;
+        g += `<circle cx="${fx}" cy="${fy}" r="${(now ? 5 : 4) * k * (n > 1 ? 1 : .7)}" fill="${now ? 'var(--old6, #2f6db5)' : '#9a958a'}" fill-opacity="${now ? .9 : .6}" stroke="#fff" stroke-width="${k}"><title>campement ${id}, fin du cycle ${cy} : ${n} personne${n > 1 ? 's' : ''}</title></circle>`;
+        if (hot || n > 3) g += `<text x="${fx + 7 * k}" y="${fy + 4 * k}" font-size="${11 * k}" fill="var(--ink)" stroke="var(--surface)" stroke-width="${3 * k}" paint-order="stroke" font-weight="${hot ? 700 : 400}">${id}</text>`;
+      }
+    }
+    const dx = m.t[0] - m.f[0], dy = m.t[1] - m.f[1], L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
+    const ex = m.t[0] - ux * 9 * k, ey = m.t[1] - uy * 9 * k;
+    g += `<line x1="${m.f[0]}" y1="${m.f[1]}" x2="${ex}" y2="${ey}" stroke="var(--ink)" stroke-width="${3 * k}" stroke-linecap="round"/>`
+      + `<path d="M${m.t[0]} ${m.t[1]}L${ex - uy * 6 * k} ${ey + ux * 6 * k}L${ex + uy * 6 * k} ${ey - ux * 6 * k}Z" fill="var(--ink)"/>`
+      + `<circle cx="${m.f[0]}" cy="${m.f[1]}" r="${4 * k}" fill="var(--surface)" stroke="var(--ink)" stroke-width="${2 * k}"/>`;
+    const sc = 100 / (side / 1000);
+    const bar100 = Math.round(side / 4 / 100) * 100 || 100;
+    g += `<line x1="${x0 + 12 * k}" x2="${x0 + 12 * k + bar100}" y1="${y0 + side - 12 * k}" y2="${y0 + side - 12 * k}" stroke="var(--ink)" stroke-width="${2.5 * k}"/>`
+      + `<text x="${x0 + 12 * k}" y="${y0 + side - 18 * k}" font-size="${11 * k}" fill="var(--ink)" stroke="var(--surface)" stroke-width="${3 * k}" paint-order="stroke">${bar100} m</text>`;
+    svg.setAttribute('viewBox', `${x0} ${y0} ${side} ${side}`);
+    svg.innerHTML = g;
+    fig.querySelector('figcaption').textContent = `Journée ${m.day}, cycle ${m.c} : ${m.b.length} adulte${m.b.length > 1 ? 's' : ''} (${m.b.join(', ')}). `
+      + 'Rond blanc : d’où ; flèche : où. Points gris : les campements à la fin du cycle d’avant ; bleus : à la fin du cycle du départ.';
+  }
+  list.addEventListener('click', e => { if (e.target.closest('[data-person]')) return; const r = e.target.closest('tr[data-mv]'); if (r) show(+r.dataset.mv); });
+  list.addEventListener('keydown', e => { if (e.key === 'Enter') { const r = e.target.closest('tr[data-mv]'); if (r) show(+r.dataset.mv); } });
+  const first = D.findIndex(m => m.b.length > 1);
+  show(first < 0 ? 0 : first);
+})();
+"""
+
 SECTIONS_CSS = """
+.mvcount{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:.5em;margin:.6em 0 .2em}
+.mvc{background:var(--surface);border:1px solid var(--edge);border-radius:8px;padding:.35em .55em;font-size:.82em}
+.mvb{display:flex;align-items:center;gap:.4em;margin:.15em 0}.mvb i{display:block;height:.6em;border-radius:3px;min-width:2px}.mvb em{font-style:normal;color:var(--ink2);font-variant-numeric:tabular-nums}
+svg.flux .rib{fill-opacity:.38}svg.flux .rib.stay{fill-opacity:.13}svg.flux .rib:hover{fill-opacity:.7}
+.mvbar{display:flex;gap:.8em;align-items:center;flex-wrap:wrap;margin:.4em 0}.mvbar .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.mvbar .seg button{border:0;border-radius:0;padding:.2em .7em;font-size:.88em;background:var(--surface);color:var(--ink)}.mvbar .seg button[aria-pressed=true]{background:var(--ink);color:var(--page)}
+.mvgrid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:1em;align-items:start}
+@media (max-width:900px){.mvgrid{grid-template-columns:1fr}}
+.mvlist{max-height:75vh;overflow:auto;background:var(--surface);border:1px solid var(--edge);border-radius:10px}
+.mvlist table.plain{font-size:.84em}.mvlist table.plain td{padding-block:.25em}.mvlist td.nw,.mvlist td.end{white-space:nowrap}.mvlist tr[data-mv]{cursor:pointer}.mvlist tr[data-mv]:hover{background:var(--zebra)}.mvlist tr.on{background:color-mix(in srgb,var(--tA) 16%,var(--surface))}
+.mvlist td.end.back{color:var(--want)}.mvlist td.end.stayed{color:var(--good-ink)}
+figure.mvmap{position:sticky;top:1em;margin:0;background:var(--surface);border:1px solid var(--edge);border-radius:10px;padding:.5em}
+figure.mvmap svg{width:100%;height:auto;display:block;border-radius:6px;background:var(--zebra)}figure.mvmap figcaption{font-size:.85em;margin-top:.4em}
+.cplbox{background:var(--surface);border:1px solid var(--edge);border-radius:12px;box-shadow:var(--shadow);padding:.4em .5em;margin:.6em 0}
+.cplbar{margin:.1em 0 .3em}.cplbox .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.cplbox .seg button{border:0;border-radius:0;padding:.2em .7em;font-size:.88em;background:var(--surface);color:var(--ink)}
+.cplbox .seg button[aria-pressed=true]{background:var(--ink);color:var(--page)}
+.cplscroll{max-height:70vh;overflow-y:auto}svg.chart.cpl{border-radius:0;box-shadow:none;display:block}
+svg.cpl .crow:hover rect{fill-opacity:.8}svg.cpl .pn{cursor:pointer;font-weight:600}svg.cpl .pn:hover{text-decoration:underline}svg.cpl .kid:hover circle{r:5}
+.ptree{display:flex;flex-direction:column;gap:.35em;margin:.3em 0 .8em}.ptr{display:flex;gap:.6em;align-items:baseline}
+.ptl{flex:0 0 7.5em;font-size:.82em;color:var(--muted);text-align:right}.ptc{display:flex;flex-wrap:wrap;gap:.35em .8em}
+.ptp{display:inline-flex;gap:.3em;align-items:baseline;flex-wrap:wrap}
+a.pt{padding:.05em .45em;border-radius:6px;border:1px solid var(--edge);border-left:4px solid var(--muted);text-decoration:none;color:var(--ink);font-size:.9em}
+a.pt.m{border-left-color:var(--man)}a.pt.w{border-left-color:var(--woman)}a.pt.dead{color:var(--muted)}a.pt:hover{background:var(--zebra)}
 .ytiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:.7em;margin:.8em 0 1em}
 .yt{background:var(--surface);border:1px solid var(--edge);border-radius:10px;padding:.55em .8em;box-shadow:var(--shadow)}
 .yt .k{font-size:.82em;color:var(--ink2);font-weight:600}.yt .v{font-size:1.5em;font-weight:700;font-variant-numeric:tabular-nums}.yt .s{font-size:.78em;color:var(--muted)}

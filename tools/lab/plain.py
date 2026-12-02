@@ -633,47 +633,12 @@ def couples_html(d):
         out.append(f"<p>Les journées où une femme pouvait tomber enceinte : <b>{fmt(bc.get('met') or 0)}</b> fois son mari était près d’elle et elle assez nourrie, "
                    f"<b>{fmt(bc.get('apart') or 0)}</b> fois il était trop loin, <b>{fmt(bc.get('thin') or 0)}</b> fois elle était trop maigre, "
                    f"<b>{fmt(bc.get('apart_and_thin') or 0)}</b> fois les deux.</p>")
-    fams = panels.families(d)
-    if fams:
-        out.append(panels.families_fold(d, fams))
-    return "".join(out)
+    return out[0] + panels.couples_frise_html(d) + (
+        f'<details class=fold><summary>Les matins ensemble ou séparés, et pourquoi</summary>{"".join(out[1:])}</details>' if len(out) > 1 else "")
 
 
 def moves_html(d):
-    """The homes changed: one line per departure (a day, a tribe, a place), who left and how far."""
-    hc = d.get("home_changes")
-    if not isinstance(hc, list):
-        return '<p class=muted>Les changements de foyer ne sont pas mesurés dans ce run (il est plus ancien que cette mesure).</p>'
-    if not hc:
-        return "<p>Personne n’a changé de foyer.</p>"
-    ts = reading.tribes(d)
-    groups = {}
-    for c in hc:
-        t = c.get("tribe")
-        letter = ts[t] if isinstance(t, int) and 0 <= t < len(ts) else t
-        key = (c.get("day"), letter, tuple(c.get("to") or ()))
-        groups.setdefault(key, []).append(c)
-    alone = sum(1 for c in hc if not c.get("with"))
-    out = [f"<p><b>{fmt(len(hc))}</b> changement{'s' if len(hc) > 1 else ''} de foyer, en <b>{fmt(len(groups))}</b> départ{'s' if len(groups) > 1 else ''} ; "
-           f"{fmt(alone)} seul{'s' if alone > 1 else ''}, {fmt(len(hc) - alone)} avec d’autres.</p>"]
-    lines = []
-    for (day, t, _to), cs in sorted(groups.items(), key=lambda kv: (kv[0][0] or 0, str(kv[0][1]))):
-        c = cs[0]
-        a, b = c.get("from"), c.get("to")
-        far = ""
-        if a and b:
-            dx, dy = b[0] - a[0], b[1] - a[1]
-            dist = round(math.hypot(dx, dy))
-            sector = int(((math.degrees(math.atan2(dy, dx)) + 360 + 22.5) % 360) // 45)
-            far = f"à {fmt(dist)} m vers {reading.COMPASS[sector]}"
-        who = ", ".join(reading.person_link(x.get("body")) for x in cs)
-        lines.append(f'<li><span class=fd>{h(reading.day_fr(d, day))}</span> {reading.tribe_chip(t)} {who} '
-                     f'{"part" if len(cs) == 1 else "partent"} {h(far)}</li>')
-    shown, rest = lines[:15], lines[15:]
-    out.append(f'<ul class=facts>{"".join(shown)}</ul>')
-    if rest:
-        out.append(f'<details class=fold><summary>Les {len(rest)} autres départs</summary><ul class=facts>{"".join(rest)}</ul></details>')
-    return "".join(out)
+    return panels.moves_html(d)
 
 
 PARTS = [("chaine", "La chaîne du manque"), ("carte", "La carte : où ils vont"), ("population", "La population au fil du temps"),
@@ -686,10 +651,10 @@ LEADS = {
     "population": "Combien de vivants compte chaque tribu, journée après journée ; les bandes pâles sont les hivers.",
     "frise": "Chaque naissance au-dessus de la ligne et chaque mort en dessous, à la journée où elle arrive, sur le même temps que la courbe.",
     "ages": "Combien d’enfants, d’adultes et d’anciens vivent au fil du run, puis les hommes et les femmes de chaque âge à la fin, le départ en pointillé.",
-    "couples": "Combien de couples se forment ou se séparent, et si mari et femme se réveillent l’un près de l’autre : "
-               "sans cela, pas d’enfant.",
+    "couples": "Chaque couple sur une ligne, de son mariage à sa fin, ses enfants à leur naissance ; "
+               "cliquer un enfant ouvre sa fiche et sa famille.",
     "foyer": pooling.LEAD,
-    "demenagements": "Chaque fois qu’un adulte change de foyer : quand, qui, à quelle distance et dans quelle direction, seul ou avec d’autres.",
+    "demenagements": "Qui part, d’où, vers où, et ce qui suit : un compte par cycle, les flux entre campements, puis chaque départ avec sa petite carte.",
     "chronique": "Ce qui s’est passé, dans l’ordre : d’abord les faits qui comptent, puis, à déplier, chaque fait un par un.",
 }
 
@@ -762,7 +727,7 @@ def run_body(s, r, d, store=None, year=None):
             chron, rest_html(d),
             '<dialog id=fiche class=fiche aria-label="fiche"><div class=in><button type=button class=close>fermer</button><div class=body></div></div></dialog>',
             f"<script>{reading.TABLE_JS}{reading.CHRON_JS}{reading.MAP2_JS}{reading.LAZY_JS}{reading.FICHE_JS}{reading.TOC_JS}"
-            f"{panels.MAPS6_JS}{panels.SM6_JS}</script>"]
+            f"{panels.MAPS6_JS}{panels.SM6_JS}{panels.MOVES_JS}</script>"]
     toc = [(k, v.split(" : ")[0] if k in ("carte", "foyer") else v, False) for k, v in PARTS] + [("reste", "Pour aller plus loin", False)]
     base = f"{urllib.parse.quote(serie)}/{urllib.parse.quote(name)}"
     return ("".join(head) + f'<div class=runpage data-fiche="/fiche/{h(base)}" data-morceau="/morceau/{h(base)}">{reading.toc_html(toc)}'
