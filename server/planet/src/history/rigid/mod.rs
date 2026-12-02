@@ -48,10 +48,11 @@ pub use self::record::{LINE_COLLISION, LINE_FRONT, LINE_RIDGE, LINE_TRENCH, Line
 /// The laws the tissue probe (`crate::tissue`, 1 December 2026) applies
 /// per cell and per link, unchanged.
 pub(crate) mod laws {
+    pub(crate) use super::events::breaks_ticks;
     pub(crate) use super::forces::{
         BEND_AT_UM, BEND_SHARE, CONTINENT_BRITTLE_M, CONTINENT_KG, DIFFUSION_M, FAULT_FRICTION,
         FLAT_MY, OCEAN_KG, TOROIDAL_KM, brittle_m, drag_of, into_slab_km, melt_m, plate_m,
-        ridge_kg_m, shear_kg_m, slab_full, slab_kg_m, slab_net,
+        range_kg_m, ridge_kg_m, shear_kg_m, slab_full, slab_kg_m, slab_net,
     };
     pub(crate) use super::motion::SLAB_DRAIN_UM;
     pub(crate) use super::{

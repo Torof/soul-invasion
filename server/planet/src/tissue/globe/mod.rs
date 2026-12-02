@@ -40,7 +40,8 @@ use super::{
 };
 use crate::history::rigid_laws::{
     BEND_AT_UM, BEND_SHARE, CRUST_M, FLAT_MY, MANTLE_K, MECHANICAL_C, SLAB_DRAIN_UM, TOROIDAL_KM,
-    drag_of, erfinv_micro, into_slab_km, melt_m, plate_m, ridge_kg_m, slab_full, slab_kg_m,
+    drag_of, erfinv_micro, into_slab_km, melt_m, plate_m, range_kg_m, ridge_kg_m, slab_full,
+    slab_kg_m,
 };
 use crate::history::{CONTINENT, CONTINENT_THICK, OCEAN, SLAB_FULL_KM, Settings};
 use crate::math::RADIUS_KM;
@@ -624,6 +625,20 @@ impl Globe {
         .slide
     }
 
+    /// The push of a cell's range per km of side, forces' units × 92
+    /// (as [`Globe::push`]): the excess weight of its crust thickened past
+    /// a continent's, ½ ρc (1 − ρc/ρm) (H² − H₀²) (Molnar and Lyon-Caen
+    /// 1988; the rigid model's `range_kg_m`). Nothing for floor or a crust
+    /// no thicker than a continent's.
+    fn range(&self, i: usize) -> i64 {
+        if !self.continental(i) {
+            return 0;
+        }
+        let h = self.cont[i] / self.area[i].max(1);
+        (i128::from(range_kg_m(h)) * i128::from(self.full) * i128::from(CELL_KM)
+            / i128::from(self.whole)) as i64
+    }
+
     /// The ridge's push of a cell per km of side, forces' units × 92
     /// (the square's per link).
     fn push(&self, i: usize) -> i64 {
@@ -717,6 +732,26 @@ impl Globe {
             for k in &net.links {
                 let (i, j) = (k.i as usize, k.j as usize);
                 let f = i128::from(push[j] - push[i]) * i128::from(k.face_km) / i128::from(CELL_KM)
+                    * i128::from(VS);
+                let (fj, fi) = (net.lower(j, k.n), net.lower(i, k.n));
+                for a in 0..2 {
+                    b[j][a] += (f * i128::from(fj[a]) / i128::from(GS)) as i64;
+                    b[i][a] -= (f * i128::from(fi[a]) / i128::from(GS)) as i64;
+                }
+            }
+        }
+        if self.subduction {
+            // A range pushes its two sides apart (step 4): the weight of
+            // the crust thickened past a continent's, per km of side, in
+            // the push's units.
+            let range: Vec<i64> = (0..n).map(|i| self.range(i)).collect();
+            for k in &net.links {
+                let (i, j) = (k.i as usize, k.j as usize);
+                if range[i] == range[j] {
+                    continue;
+                }
+                let f = i128::from(range[j] - range[i]) * i128::from(k.face_km)
+                    / i128::from(CELL_KM)
                     * i128::from(VS);
                 let (fj, fi) = (net.lower(j, k.n), net.lower(i, k.n));
                 for a in 0..2 {
@@ -1401,8 +1436,7 @@ impl Globe {
             // cell's continental crust (the area it would cover at a
             // continent's thickness) stays, and what the convergence
             // brings beyond the floor pushes it into the trench.
-            let floor = (self.area[u] - self.cont[u] / (i64::from(CONTINENT_THICK) * 100)).max(0);
-            let area = sw.min(floor);
+            let area = sw.min(self.floor_m2(u));
             light_in.push(sw - area);
             let mut q = [0_i64; 4];
             for fi in [0, 2, 3] {
@@ -1452,7 +1486,11 @@ impl Globe {
             let dm = per_m(area);
             s.down_m += dm;
             s.age_mm += self.agem[u] / self.area[u].max(1) / 1000 * dm;
-            s.light_mm += self.cont[u] / self.area[u].max(1) * per_m(rest);
+            let light = self.cont[u] / self.area[u].max(1) * per_m(rest);
+            if light > 0 && s.contact_kyr.is_none() {
+                s.contact_kyr = Some(self.t_kyr);
+            }
+            s.light_mm += light;
             down_m2 += area;
         }
         self.trenches.down_m2 = down_m2;

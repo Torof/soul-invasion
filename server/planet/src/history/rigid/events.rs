@@ -486,7 +486,7 @@ const BREAKS_OLD_MY: i64 = 25;
 /// `viscosity` (‰ of today's) takes to break off, ticks: as the slab
 /// sinks, the viscosity^-2/3 ([`motion::sinking_milli`]; a hotter mantle
 /// breaks its slabs sooner, van Hunen and van den Berg 2008).
-fn breaks_ticks(age_my: i64, viscosity: i64) -> i64 {
+pub(crate) fn breaks_ticks(age_my: i64, viscosity: i64) -> i64 {
     let my_milli = BREAKS_YOUNG_MY * 1000
         + (BREAKS_OLD_MY - BREAKS_YOUNG_MY) * 1000 * forces::plate_m(age_my) / 125_000;
     my_milli * TICKS_MY / motion::sinking_milli(viscosity).max(1)

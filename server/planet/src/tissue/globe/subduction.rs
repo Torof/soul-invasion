@@ -33,8 +33,8 @@ use std::collections::HashMap;
 
 use super::net::{GS, W, wdot, wnorm, wsub, wunit};
 use super::{Globe, Trench};
-use crate::history::SLAB_FULL_KM;
-use crate::history::rigid_laws::{CONTINENT_KG, OCEAN_KG, slab_kg_m};
+use crate::history::rigid_laws::{CONTINENT_KG, OCEAN_KG, breaks_ticks, slab_kg_m};
+use crate::history::{CONTINENT_THICK, SLAB_FULL_KM};
 use crate::math::RADIUS_KM;
 use crate::tissue::DAMAGE_FULL;
 use crate::tissue::Mode;
@@ -92,6 +92,8 @@ pub struct Slab {
     pub light_mm: i64,
     /// When it began, thousands of years.
     pub born_kyr: i64,
+    /// When light crust first reached it, thousands of years.
+    pub contact_kyr: Option<i64>,
 }
 
 impl Slab {
@@ -202,6 +204,10 @@ impl Globe {
                 m.light_mm = w(m.light_mm, s.light_mm);
                 m.dip = wunit([0, 1, 2].map(|q| w(m.dip[q], s.dip[q])));
                 m.born_kyr = m.born_kyr.min(s.born_kyr);
+                m.contact_kyr = match (m.contact_kyr, s.contact_kyr) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
                 out.merged += 1;
             } else {
                 merged.push(s);
@@ -264,6 +270,7 @@ impl Globe {
                 age_mm: 0,
                 light_mm: 0,
                 born_kyr: self.t_kyr,
+                contact_kyr: None,
             });
             out.born += 1;
         }
@@ -282,6 +289,12 @@ impl Globe {
             .filter(|s| self.mode[s.link as usize] == Mode::Closes)
             .count();
         out
+    }
+
+    /// Cell `c`'s floor, m²: its area less what its continental crust
+    /// would cover at a continent's thickness (the part that can go down).
+    pub(crate) fn floor_m2(&self, c: usize) -> i64 {
+        (self.area[c] - self.cont[c] / (i64::from(CONTINENT_THICK) * 100)).max(0)
     }
 
     /// What waits at cell `c`'s trench joins it.
@@ -303,6 +316,17 @@ impl Globe {
         for a in 0..self.slabs.len() {
             let s = self.slabs[a];
             let (o, u) = (s.over as usize, s.under as usize);
+            // A jammed trench: the dipping cell is not gone but nothing of
+            // it can go down any more (its light crust stays), so what
+            // waits to cross it meets its crust there (and shortens with
+            // it, as any closing).
+            if self.area[u] * 1000 >= self.net.area_m2[u]
+                && self.floor_m2(u) == 0
+                && self.wait[u][0] > 0
+            {
+                self.release(u);
+                continue;
+            }
             let gone = |c: usize| self.area[c] * 1000 < self.net.area_m2[c];
             let (from, ahead) = if gone(u) && self.wait[u][0] > 0 {
                 (u, true)
@@ -451,23 +475,29 @@ impl Globe {
             .collect();
     }
 
-    /// Whether slab `s`'s crust pushed in holds up its whole weight.
-    fn held_up(s: &Slab) -> bool {
-        s.light_mm > 0
-            && slab_kg_m(s.age_my(), s.down_km().min(SLAB_FULL_KM), 0)
-                <= (OCEAN_KG - CONTINENT_KG) * s.light_mm
+    /// Whether slab `s`, held up by the crust it took in since its
+    /// contact, has necked through by `t_kyr`: the rigid model's clock
+    /// (van Hunen and Allen 2011: some 10 My for a young slab, 20 to 25
+    /// for an old one, by its plate's thickness), under today's mantle.
+    /// The truer law, the slab thinning by creep under its hanging weight
+    /// (Schmalholz 2011), rests on a slab viscosity the tissue cannot
+    /// know (10²² to 10²⁴ Pa s: 2 to 200 My): kept for later.
+    fn necked(s: &Slab, t_kyr: i64) -> bool {
+        s.contact_kyr
+            .is_some_and(|c| t_kyr - c >= breaks_ticks(s.age_my(), 1000))
     }
 
-    /// The slabs break off where their crust holds them up, and the tears
+    /// The slabs break off where their crust has held them up long enough, and the tears
     /// from there run along the slabs they touch over `dt` thousands of
-    /// years, breaking each they pass, until a slab that pulls more than
-    /// the dipping plate holds in sliding: the plate tears there (STEP),
+    /// years, breaking each they pass, until a slab sinking freely (no
+    /// crust taken in) that pulls more than the dipping plate holds in
+    /// sliding (Govers and Wortel 2005): the plate tears there (STEP),
     /// its front cell damaged through. A broken slab's link is no longer
     /// a slab; its two cells are damaged through (the suture, to heal).
     /// The slabs broken and the plates torn.
     pub(crate) fn break_slabs(&mut self, dt: i64) -> (usize, usize) {
         let mut gone: Vec<usize> = (0..self.slabs.len())
-            .filter(|&a| Self::held_up(&self.slabs[a]))
+            .filter(|&a| Self::necked(&self.slabs[a], self.t_kyr))
             .collect();
         let mut tears = std::mem::take(&mut self.tears);
         for t in &mut tears {
@@ -517,7 +547,7 @@ impl Globe {
                     * i128::from(held_net(self.whole, sl.age_my(), sl.down_km(), sl.light_mm))
                     / 1000
                     * i128::from(sl.km);
-                if plate.is_some_and(|p| pull > i128::from(p)) {
+                if sl.light_mm == 0 && plate.is_some_and(|p| pull > i128::from(p)) {
                     self.dmg[c] = DAMAGE_FULL * self.area[c];
                     steps += 1;
                     continue;
@@ -635,6 +665,7 @@ mod tests {
                     age_mm: 80 * first,
                     light_mm: 0,
                     born_kyr: 0,
+                    contact_kyr: None,
                 }
             })
             .collect();
@@ -1062,10 +1093,11 @@ mod tests {
 
     /// The plan's collision test of step 4: an old slab laid on a trench
     /// of 4,400 km (48 rows), its plate free, led by the slab alone; a
-    /// continent on the plate's northern half, three cells from the
-    /// trench. The checks are the ledger's (nothing lost, the old side
-    /// dipping); the contact, the break, the tear's run and the plate torn
-    /// (STEP) are read.
+    /// continent on the plate's northern half, its margin three cells
+    /// from the trench at the north end and farther west southward. The checks are the ledger's (nothing lost, the old side
+    /// dipping), the first break 10 to 25 My after its contact, a plate
+    /// torn (STEP) where the tear meets the ocean's free slab; the tear's
+    /// run and the crust's thickness are read.
     #[test]
     #[ignore = "a long run; read with --nocapture"]
     fn a_continent_breaks_its_slab_off() {
@@ -1084,7 +1116,9 @@ mod tests {
         for i in 0..g.net.len() {
             let (r, c) = (i / cols, i % cols);
             g.set_age(i, if c < edge { 80 } else { 30 });
-            if r < rows / 2 && (14..20).contains(&c) {
+            // The margin oblique: a cell farther west every 4 rows, so the
+            // contact runs south along the trench.
+            if r < rows / 2 && (14 - r / 4..20 - r / 4).contains(&c) {
                 g.set_continent(i);
             }
         }
@@ -1106,6 +1140,7 @@ mod tests {
                     age_mm: 80 * first,
                     light_mm: 0,
                     born_kyr: 0,
+                    contact_kyr: None,
                 }
             })
             .collect();
@@ -1113,10 +1148,10 @@ mod tests {
         g.scene.force = vec![[0, 0]; g.net.len()];
         g.subduction = true;
         let mut h = Hybrid::new(g, 5_000);
+        let mut last_my = -1;
         let row_of = |sl: &Slab| sl.over as usize / cols;
         let (mut contact, mut broken) = (vec![None; rows], vec![None; rows]);
         let (mut wrong_side, mut steps, mut reborn) = (0_usize, 0_usize, 0_usize);
-        let mut lines = Vec::new();
         while h.t_kyr() < 80_000 {
             let st = h.step(&s, pull, 1000);
             let t = h.t_kyr();
@@ -1144,7 +1179,8 @@ mod tests {
                     broken[r] = Some(t);
                 }
             }
-            if t % 1000 == 0 {
+            if t / 1000 != last_my {
+                last_my = t / 1000;
                 let v = |r: usize| g.velocity(r * cols + 5)[0] / 1000;
                 let thick = (0..g.net.len())
                     .filter(|&i| g.continental(i))
@@ -1160,8 +1196,8 @@ mod tests {
                             .map_or(-1, |sl| sl.light_mm / 1_000_000)
                     })
                     .collect();
-                lines.push(format!(
-                    "{:>3} My{}: {} slabs, broken {}, tears {}, STEP {steps}, born {reborn}, plate north {} south {} mm/yr, crust in (km², rows 5/20/30/40) {light:?}, thickest crust {} km",
+                println!(
+                    "{:>3} My{}: {} slabs, broken {}, tears {}, STEP {steps}, born {reborn}, plate north {} south {} mm/yr, crust in (km², rows 5/20/30/40) {light:?}, thickest crust {} km, dt {} kyr, vmax {}",
                     t / 1000,
                     if st.evaluated { "*" } else { " " },
                     g.slabs.len(),
@@ -1169,21 +1205,62 @@ mod tests {
                     g.tears.len(),
                     v(10),
                     v(40),
-                    thick / 1000
-                ));
+                    thick / 1000,
+                    st.log.dt_kyr,
+                    st.log.vmax
+                );
             }
         }
-        for l in &lines {
-            println!("{l}");
-        }
         let my = |x: Option<i64>| x.map_or("-".to_string(), |t| format!("{}", t / 1000));
+        // Each row's own clock, from its contact (the slab's age then).
+        let clock = |r: usize| contact[r].map(|c| c + breaks_ticks(80 + c / 1000, 1000));
         for r in (0..rows).filter(|&r| r % 4 == 0 || broken[r].is_some()) {
             println!(
-                "row {r:>2}: contact {} My, broken {} My",
+                "row {r:>2}: contact {} My, own clock {} My, broken {} My{}",
                 my(contact[r]),
-                my(broken[r])
+                my(clock(r)),
+                my(broken[r]),
+                if broken[r] < clock(r) || clock(r).is_none() && broken[r].is_some() {
+                    " (torn)"
+                } else {
+                    ""
+                }
             );
         }
+        // The tear's run: rows broken before their own clock, km over My
+        // from the first row broken.
+        if let Some(first) = (0..rows).filter_map(|r| broken[r].map(|b| (b, r))).min() {
+            let torn: Vec<(i64, usize)> = (0..rows)
+                .filter_map(|r| broken[r].map(|b| (b, r)))
+                .filter(|&(b, r)| b > first.0 && clock(r).is_none_or(|c| b < c))
+                .collect();
+            if let Some(&(b, r)) = torn.iter().max() {
+                let km = (r as i64 - first.1 as i64).abs() * crate::tissue::CELL_KM;
+                println!(
+                    "tear: {} rows torn, {km} km in {} kyr from row {} to row {r}: {} km/My",
+                    torn.len(),
+                    b - first.0,
+                    first.1,
+                    km * 1000 / (b - first.0).max(1)
+                );
+            }
+        }
+        let thick = (0..h.globe.net.len())
+            .filter(|&i| h.globe.continental(i))
+            .map(|i| h.globe.cont[i] / h.globe.area[i].max(1))
+            .max()
+            .unwrap_or(0);
+        println!("thickest crust at the end {} km", thick / 1000);
+        let (first_break, first_row) = (0..rows)
+            .filter_map(|r| broken[r].map(|b| (b, r)))
+            .min()
+            .expect("a slab broke off");
+        let since = first_break - contact[first_row].expect("its contact");
+        assert!(
+            (10_000..=25_000).contains(&since),
+            "the first break {since} kyr after its contact"
+        );
+        assert!(steps >= 1, "no plate torn at the collision's end");
         let g = &h.globe;
         for sl in g.slabs.iter().filter(|sl| row_of(sl) % 8 == 5) {
             println!(
