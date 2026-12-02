@@ -90,6 +90,11 @@ pub struct Trench {
     /// down, km, and the section of light crust pushed in, m²; none for a
     /// slab laid by a scene (the settings' age, a whole slab, no crust).
     pub hang: Option<[i64; 3]>,
+    /// The overriding cell of a slab of its own (step 4): its trench goes
+    /// with it, so the slab's weight reaches the plates whole and its
+    /// brakes act on them (step 5); none for a scene's slab (the square's
+    /// coupled hinge).
+    pub rider: Option<u32>,
 }
 
 /// What is laid on the grid: forces imposed on cells, the trench.
@@ -384,6 +389,13 @@ impl Globe {
         self.ledger.cont0 = sum(&self.cont);
     }
 
+    /// Holds the cells `held` marks still (a scene's plate held, like the
+    /// square's east edge), and frees the others.
+    pub fn set_held(&mut self, held: Vec<bool>) {
+        assert_eq!(held.len(), self.net.len(), "a flag a cell");
+        self.held = held;
+    }
+
     /// Makes cell `i` continental (a continent's thickness of crust).
     pub fn set_continent(&mut self, i: usize) {
         self.cont[i] = i64::from(CONTINENT_THICK) * 100 * self.area[i];
@@ -666,7 +678,12 @@ impl Globe {
         let full = i128::from(self.full);
         let pull = full * i128::from(subduction::held_net(self.whole, age, down, light)) / 1000
             * i128::from(km);
-        let k_slab = full * i128::from(km) / i128::from(SLAB_DRAIN_UM);
+        // Its sinking's drag: Stokes, as the length that hangs (the rigid
+        // model's `slab_brakes`; a whole slab sinks free at
+        // `SLAB_DRAIN_UM`); step 5, 2 December.
+        let k_slab = full * i128::from(km) / i128::from(SLAB_DRAIN_UM)
+            * i128::from(down.clamp(0, SLAB_FULL_KM))
+            / i128::from(SLAB_FULL_KM);
         let h = i128::from(plate_m(age).max(melt_m(0)));
         let h0 = i128::from(plate_m(s.slab_age_my).max(1));
         let k_bend = full * i128::from(BEND_SHARE) / 1000 * h * h / h0 * h / h0 / h0
@@ -684,7 +701,12 @@ impl Globe {
             .iter()
             .map(|t| {
                 let (pull, sink) = self.slab_of(s, t.km, t.hang);
-                let k_stokes = i128::from(self.full) * i128::from(t.km) / i128::from(SLAB_DRAIN_UM);
+                // The hinge's brake: the mantle around the slab's edges,
+                // as the slab's own drag (the length that hangs).
+                let down = t.hang.map_or(SLAB_FULL_KM, |h| h[1]);
+                let k_stokes = i128::from(self.full) * i128::from(t.km) / i128::from(SLAB_DRAIN_UM)
+                    * i128::from(down.clamp(0, SLAB_FULL_KM))
+                    / i128::from(SLAB_FULL_KM);
                 let dir = [0, 1].map(|a| {
                     (i128::from(t.into[a]) * i128::from(cos)
                         + i128::from(t.turn[a]) * i128::from(sin))
@@ -771,8 +793,34 @@ impl Globe {
         } else {
             Vec::new()
         };
+        // The brake of the mantle around a slab's edges acts on its
+        // rider's plate as a whole (the rigid model's `k_tor`, on the
+        // riding plate): shared by the plate's cells.
+        let riders = self.scene.trench.iter().any(|t| t.rider.is_some());
+        let (label, _) = if riders {
+            self.plates()
+        } else {
+            (Vec::new(), 0)
+        };
+        let mut edge_brake: HashMap<u32, i64> = HashMap::new();
         for (t, sr) in self.scene.trench.iter().zip(&slab) {
             let i = t.cell as usize;
+            if let Some(o) = t.rider {
+                // The trench goes with its rider: the slab sinks only as
+                // the plates close, its weight passed to them whole
+                // (Conrad and Lithgow-Bertelloni 2002; the rigid model's
+                // decision 2 of 2 December), its sinking's and bending's
+                // brakes on the dipping cell, the brake of the mantle
+                // around its edges on the rider's plate. Simplification
+                // named: the brakes between the plates are read on the
+                // dipping cell's motion over the mantle (exact while the
+                // rider holds still), the edges' on the rider's every way.
+                b[i][0] += sr.pull[0] * VS;
+                b[i][1] += sr.pull[1] * VS;
+                lin[i] += sr.sink;
+                *edge_brake.entry(label[o as usize]).or_default() += sr.hinge;
+                continue;
+            }
             let (kk, kh) = (i128::from(sr.sink), i128::from(sr.hinge));
             let share = |x: i64| -> i64 {
                 if self.setup.coupled {
@@ -784,6 +832,17 @@ impl Globe {
             b[i][0] += share(sr.pull[0]) * VS;
             b[i][1] += share(sr.pull[1]) * VS;
             lin[i] += share(sr.sink);
+        }
+        if !edge_brake.is_empty() {
+            let mut size: HashMap<u32, i64> = HashMap::new();
+            for &p in &label {
+                *size.entry(p).or_default() += 1;
+            }
+            for i in 0..n {
+                if let Some(&k) = edge_brake.get(&label[i]) {
+                    lin[i] += k / size[&label[i]];
+                }
+            }
         }
         let drag0: Vec<i64> = (0..n)
             .map(|i| {
@@ -814,6 +873,10 @@ impl Globe {
             .iter()
             .zip(&k.slab)
             .map(|(t, sr)| {
+                if let Some(o) = t.rider {
+                    let v = self.v[o as usize];
+                    return [v[0] / VS, v[1] / VS];
+                }
                 if !self.setup.coupled {
                     return [0, 0];
                 }
@@ -1530,7 +1593,9 @@ impl Globe {
                 self.area[i] += d;
             } else if a > full {
                 let (own, keep) = (self.area[i], full - self.wait[i][0]);
-                if own > keep {
+                // (A cell all taken by what waits has nothing of its own
+                // to shorten: its trench moves on at the hop.)
+                if own > keep && own > 0 {
                     self.ledger.area_short += i128::from(own - keep.max(0));
                     let rescale =
                         |v: i64| (i128::from(v) * i128::from(keep.max(0)) / i128::from(own)) as i64;

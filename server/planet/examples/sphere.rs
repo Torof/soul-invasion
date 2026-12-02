@@ -1031,6 +1031,8 @@ fn bench(out: &Path, s: &Settings, planet: Net, pictures: bool, seed: u64, my: i
         ));
     }
     let mut next_read = 5_000;
+    // A frame at the first reading past each 50 My.
+    let mut next_frame = 50_000;
     while h.t_kyr() < my * 1000 {
         let st = h.step(s, pull, 1000);
         let g = &h.globe;
@@ -1069,7 +1071,8 @@ fn bench(out: &Path, s: &Settings, planet: Net, pictures: bool, seed: u64, my: i
                 "seed {seed} {} My: {line}, broken {broken}, welds {welds}",
                 h.t_kyr() / 1000
             );
-            if pictures && [50, 100, 200].contains(&(h.t_kyr() / 1000)) {
+            if pictures && h.t_kyr() >= next_frame {
+                next_frame += 50_000;
                 frames.push(globe_draw::planet_frame(
                     g,
                     &map,
@@ -1441,6 +1444,7 @@ fn square_scene(
             into: into2.map(ppm),
             turn: turn.map(ppm),
             hang: None,
+            rider: None,
         });
     }
     let scene = Scene {
