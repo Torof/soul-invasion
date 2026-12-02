@@ -1,0 +1,1142 @@
+//! The count of what follows (D66; the study
+//! `content/ai-reserve/review/vivarium/lot-5/etude-causes-2026-12-02.md`,
+//! its first step, approved by the project lead on 2 December 2026: "le
+//! doute et la vérification au cœur du compte dès le départ").
+//!
+//! One learns that a thing comes **more often after than without**
+//! (Rescorla 1968), not that it comes after. So each thing a body holds
+//! for a cause carries a **count** of four numbers: the occasions it was
+//! done and followed by the good, done and by the bad, not done and by the
+//! good, not done and by the bad. The count lives in the body; nothing
+//! reads the world's law.
+//!
+//! - **What is held**: a [`Cause`]. In this first step, the deeds its
+//!   hands keep (D57). The ways (D50), the beliefs (D59) and the places
+//!   (D53) plug in later: a way kept is always "done" (its "not done"
+//!   side never grows once kept), and a belief's good occasions need the
+//!   episodes to note what the body did (the study's third step).
+//! - **Born**: the judge that keeps a deed (D57) is its birth; the count
+//!   begins at one occasion done and good, the dawn that kept it.
+//! - **The occasion**: the moment the judge of its problem already reads
+//!   (a gathering stopped, thirst come far from water, a dawn of the
+//!   season the cold was lived in), whatever the trial. Done is "done
+//!   within the problem's window before it" (the content's `windows`).
+//! - **The balance**: what the deed changes (the share of good occasions
+//!   done, less not done; nothing while the count is **mixed**, the
+//!   difference under what a count of its size can show) times what the
+//!   bad costs the body as it felt it ([`Felt`]), less what the deed costs
+//!   it (the minutes from setting out to the gesture's end, a done
+//!   occasion's mean). With `each_side` occasions on both sides and a
+//!   balance under zero it **falls**: its hands no longer keep it, it is
+//!   remembered as seen, and told as "it does not work". A deed that
+//!   costs nothing and changes nothing stays (Foster and Kokko 2009).
+//! - **Heard**: the count is told at the fire the night after it moved,
+//!   its lived numbers only; a listener who keeps the same deed holds it
+//!   apart as its heard count, `heard_percent` of a lived one times its
+//!   credit in the teller (Yaniv 2004), from one source, replaced only by
+//!   a newer count (no echo, D59 amended 1 December 2026). A fallen deed
+//!   told reaches its holders as occasions "done and nothing".
+//! - **Doubt** is the state of the count, never a feeling ([`Tally::doubt`]):
+//!   short, mixed or heard. Nothing decides on it yet (the study's second
+//!   step, verification).
+//! - **Fading**: a deed neither done again nor heard of counts whole
+//!   `whole_seasons`, then is told at half `half_seasons` more, then is
+//!   forgotten (D59's law for a belief).
+//!
+//! Lightness: a few dozen bytes a deed kept, nothing by tick; an
+//! occasion walks the deeds kept (sixteen at most).
+
+use super::handwork::Deed;
+use super::{Brains, Mind, News};
+use crate::content::{Causes as Rules, Content};
+use crate::memory;
+use crate::{BodyId, World};
+
+/// The four cells of a count: done and good, done and bad, not done and
+/// good, not done and bad.
+const DONE_GOOD: usize = 0;
+const DONE_BAD: usize = 1;
+const NOT_GOOD: usize = 2;
+const NOT_BAD: usize = 3;
+
+/// Hundredths of an occasion in a whole one: the heard counts are kept
+/// in hundredths.
+const WHOLE: u32 = 100;
+
+/// A thing a body holds for a cause (D66). Only its hands' deeds in this
+/// first step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// A deed its hands keep (D57).
+    Deed(Deed),
+}
+
+/// The count of a thing held: lived and heard apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Tally {
+    /// The occasions it lived: done and good, done and bad, not done and
+    /// good, not done and bad.
+    pub lived: [u16; 4],
+    /// The count it heard, in hundredths of an occasion, already weighed
+    /// by `heard_percent` and its credit in the teller.
+    pub heard: [u16; 4],
+}
+
+impl Tally {
+    /// Its four cells, lived and heard, in hundredths of an occasion.
+    fn cells(&self) -> [u64; 4] {
+        std::array::from_fn(|i| {
+            u64::from(self.lived[i]) * u64::from(WHOLE) + u64::from(self.heard[i])
+        })
+    }
+
+    /// Its occasions done and not done, in hundredths.
+    #[must_use]
+    pub fn sides(&self) -> (u64, u64) {
+        let c = self.cells();
+        (c[DONE_GOOD] + c[DONE_BAD], c[NOT_GOOD] + c[NOT_BAD])
+    }
+
+    /// What doing it changes, in per mille: the share of good occasions
+    /// done, less not done; 0 when a side is empty.
+    #[must_use]
+    pub fn effect_permille(&self) -> i64 {
+        let c = self.cells();
+        let (done, not) = self.sides();
+        if done == 0 || not == 0 {
+            return 0;
+        }
+        let good_done = i64::try_from(c[DONE_GOOD] * 1000 / done).unwrap_or(0);
+        let good_not = i64::try_from(c[NOT_GOOD] * 1000 / not).unwrap_or(0);
+        good_done - good_not
+    }
+
+    /// What the difference it shows is worth against what a count of its
+    /// size can show, in percent: 100 is just shown. What a count can
+    /// show is the root of one over the occasions done plus one over the
+    /// occasions not done (the study's §6.4, "one over the root of the
+    /// occasions", taken side by side: four occasions done against
+    /// seventy without show no more than four). Simplified, said: a
+    /// root, not a statistic.
+    #[must_use]
+    pub fn shown_percent(&self) -> u64 {
+        let (done, not) = self.sides();
+        if done == 0 || not == 0 {
+            return 0;
+        }
+        // effect / 1000 / sqrt(100 / done + 100 / not) * 100, with the
+        // sides in hundredths: effect * sqrt(done * not / (done + not)) / 100.
+        let k = done * not / (done + not);
+        self.effect_permille().unsigned_abs() * isqrt(k) / 100
+    }
+
+    /// Whether the count is mixed (the study, §6.4): the difference it
+    /// shows is under what a count of its size can show
+    /// ([`Tally::shown_percent`]).
+    #[must_use]
+    pub fn mixed(&self) -> bool {
+        self.shown_percent() < 100
+    }
+
+    /// Its doubt, 0 (sure) to 100 (nothing known), the state of the count
+    /// (the study, §6.4 (1)): the most of three parts, **short** (a side
+    /// under `each_side` occasions), **mixed** (the difference shown
+    /// against what its size can show) and **heard** (the share of it
+    /// heard, by how little the teller was believed, `credit`). Read by
+    /// the measures only in this first step.
+    #[must_use]
+    pub fn doubt(&self, each_side: u32, credit: u8) -> u8 {
+        let (done, not) = self.sides();
+        let need = u64::from(each_side.max(1)) * u64::from(WHOLE);
+        let short = need.saturating_sub(done.min(not)) * 100 / need;
+        let n = done + not;
+        let mixed = 100u64.saturating_sub(self.shown_percent());
+        let heard: u64 = self.heard.iter().map(|&h| u64::from(h)).sum();
+        let heard = (heard * (100 - u64::from(credit.min(100))))
+            .checked_div(n)
+            .unwrap_or(0);
+        u8::try_from(short.max(mixed).max(heard).min(100)).unwrap_or(100)
+    }
+}
+
+/// The integer root of `n`.
+fn isqrt(n: u64) -> u64 {
+    if n < 2 {
+        return n;
+    }
+    let mut x = n;
+    let mut y = x.div_ceil(2);
+    while y < x {
+        x = y;
+        y = u64::midpoint(x, n / x);
+    }
+    x
+}
+
+/// A thing held and its count (D66).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counted {
+    /// What is held.
+    pub cause: Cause,
+    /// The problem it was kept from, whose occasions it counts; `None`
+    /// for a deed kept from no problem: it only fades.
+    pub problem: Option<u8>,
+    /// Its count.
+    pub tally: Tally,
+    /// Who its heard count came from, and the day of the last occasion
+    /// that teller had lived when told: only a newer one is news.
+    pub heard_from: Option<(BodyId, u32)>,
+    /// Its credit in that teller, when heard.
+    pub credit: u8,
+    /// The tick it was last done.
+    pub last_done: Option<u64>,
+    /// The game minutes its doing took since its problem's last
+    /// occasion.
+    pub spent_since: u32,
+    /// The game minutes its doing took over its lived occasions.
+    pub spent: u32,
+    /// The day of its last renewal: born, done again, or heard.
+    pub renewed: u32,
+    /// The day of its last lived occasion.
+    pub counted: u32,
+    /// Its count moved since it last told it.
+    pub fresh: bool,
+}
+
+impl Counted {
+    /// The deed it holds.
+    #[must_use]
+    pub fn deed(&self) -> Deed {
+        match self.cause {
+            Cause::Deed(d) => d,
+        }
+    }
+
+    /// The game minutes its doing took, a lived occasion done's mean.
+    #[must_use]
+    pub fn cost_minutes(&self) -> u32 {
+        self.spent / u32::from(self.tally.lived[DONE_GOOD] + self.tally.lived[DONE_BAD]).max(1)
+    }
+}
+
+/// What a problem cost a body each time it went badly, as it felt it
+/// (the body's learned estimate; the world holds the law): game minutes
+/// summed and the times.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Felt {
+    /// The problem.
+    pub kind: u8,
+    /// The minutes it cost, summed.
+    pub minutes: u32,
+    /// The times.
+    pub times: u32,
+}
+
+/// A body's counts (D66).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// The things it holds and their counts.
+    pub held: Vec<Counted>,
+    /// The things fallen since its last fire: told as "it does not work".
+    pub fallen: Vec<Counted>,
+    /// What each problem cost it when it went badly.
+    pub felt: Vec<Felt>,
+}
+
+impl Counts {
+    /// What the bad of `kind` costs it, in game minutes, as it felt it; 0
+    /// before it lived it.
+    #[must_use]
+    pub fn felt_minutes(&self, kind: u8) -> u32 {
+        self.felt
+            .iter()
+            .find(|f| f.kind == kind)
+            .map_or(0, |f| f.minutes / f.times.max(1))
+    }
+
+    fn feel(&mut self, kind: u8, minutes: u32) {
+        match self.felt.iter_mut().find(|f| f.kind == kind) {
+            Some(f) => {
+                f.minutes = f.minutes.saturating_add(minutes);
+                f.times = f.times.saturating_add(1);
+            }
+            None => self.felt.push(Felt {
+                kind,
+                minutes,
+                times: 1,
+            }),
+        }
+    }
+
+    fn at(&self, deed: Deed) -> Option<usize> {
+        self.held.iter().position(|c| c.cause == Cause::Deed(deed))
+    }
+
+    /// The count of `deed`, if it holds one.
+    #[must_use]
+    pub fn of(&self, deed: Deed) -> Option<&Counted> {
+        self.at(deed).map(|i| &self.held[i])
+    }
+}
+
+/// What happened to a count (D66), for the vivarium's measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CountStep {
+    /// The thing held fell: its balance under zero, both sides counted.
+    Fell {
+        /// Its count.
+        tally: Tally,
+        /// What doing it took, a done occasion's mean, in game minutes.
+        cost_minutes: u32,
+        /// What the bad cost the body, in game minutes, as it felt it.
+        worth_minutes: u32,
+        /// The fall came of a count heard, the body's own not enough.
+        heard: bool,
+    },
+    /// The thing held was forgotten: neither done again nor heard of.
+    Faded {
+        /// Its count.
+        tally: Tally,
+        /// What doing it took, a done occasion's mean, in game minutes.
+        cost_minutes: u32,
+    },
+    /// Its count told at the fire to `listeners`.
+    Told {
+        /// How many heard it.
+        listeners: u32,
+        /// Told as fallen: "it does not work".
+        fell: bool,
+    },
+    /// A count heard, taken by one who keeps the same thing.
+    Heard {
+        /// The teller.
+        from: BodyId,
+        /// Its credit in the teller.
+        credit: u8,
+        /// Told as fallen.
+        fell: bool,
+    },
+}
+
+/// The news of `id`'s count of `deed`.
+fn news(id: BodyId, deed: Deed, problem: Option<u8>, step: CountStep, at: u64) -> News {
+    News::Count {
+        body: id,
+        deed,
+        problem,
+        step,
+        at,
+    }
+}
+
+/// `deed` became a deed `mind`'s hands keep, from `problem` (D66): its
+/// count is born, one occasion done and good (the occasion that kept
+/// it), on `day`. Nothing without the content's `causes`.
+pub(super) fn born(
+    rules: &Content,
+    mind: &mut Mind,
+    (deed, problem): (Deed, Option<u8>),
+    (day, now): (u32, u64),
+) {
+    if rules.needs.causes.is_none() {
+        return;
+    }
+    let counts = &mut mind.counts;
+    if let Some(i) = counts.at(deed) {
+        counts.held.remove(i);
+    }
+    let mut tally = Tally::default();
+    if problem.is_some() {
+        tally.lived[DONE_GOOD] = 1;
+    }
+    counts.held.push(Counted {
+        cause: Cause::Deed(deed),
+        problem,
+        tally,
+        heard_from: None,
+        credit: 0,
+        last_done: Some(now),
+        spent_since: 0,
+        spent: 0,
+        renewed: day,
+        counted: day,
+        fresh: false,
+    });
+}
+
+/// `mind` did `deed`, taking `minutes` game minutes from setting out to
+/// the gesture's end (D66): when it holds a count of it, its last doing,
+/// its renewal and what it spent.
+pub(super) fn done(mind: &mut Mind, deed: Deed, minutes: u32, (day, now): (u32, u64)) {
+    let counts = &mut mind.counts;
+    let Some(i) = counts.at(deed) else {
+        return;
+    };
+    let c = &mut counts.held[i];
+    c.last_done = Some(now);
+    c.spent_since = c.spent_since.saturating_add(minutes);
+    c.renewed = c.renewed.max(day);
+}
+
+/// An occasion of the problem `kind` came to `id` (D66): `good` when the
+/// problem was not there, else it cost the body `felt` game minutes.
+/// Each deed it keeps from that problem counts it, done when done within
+/// the problem's window; one whose balance falls under zero falls. The
+/// news.
+pub(super) fn occasion(
+    world: &World,
+    rules: &Content,
+    (id, mind): (BodyId, &mut Mind),
+    (kind, good, felt): (u8, bool, u32),
+) -> Vec<News> {
+    let Some(causes) = &rules.needs.causes else {
+        return Vec::new();
+    };
+    let Some(refusal) = rules.needs.problems.kinds.get(usize::from(kind)) else {
+        return Vec::new();
+    };
+    let cycle = world.calendar().days_per_cycle();
+    let Some(days) = causes.window_days(&refusal.refusal, cycle) else {
+        return Vec::new();
+    };
+    let window = u64::from(days) * world.calendar().ticks_per_day();
+    let now = world.tick().0;
+    let day = super::today_u32(world);
+    if !good {
+        mind.counts.feel(kind, felt);
+    }
+    let mut counting: Vec<usize> = Vec::new();
+    for (i, c) in mind.counts.held.iter_mut().enumerate() {
+        if c.problem != Some(kind) {
+            continue;
+        }
+        let done = c.last_done.is_some_and(|t| now.saturating_sub(t) <= window);
+        let cell = match (done, good) {
+            (true, true) => DONE_GOOD,
+            (true, false) => DONE_BAD,
+            (false, true) => NOT_GOOD,
+            (false, false) => NOT_BAD,
+        };
+        c.tally.lived[cell] = c.tally.lived[cell].saturating_add(1);
+        c.spent = c.spent.saturating_add(std::mem::take(&mut c.spent_since));
+        (c.counted, c.fresh) = (day, true);
+        counting.push(i);
+    }
+    let worth = mind.counts.felt_minutes(kind);
+    let mut out = Vec::new();
+    for i in counting.into_iter().rev() {
+        let c = mind.counts.held[i];
+        if falls(causes, &c.tally, worth, c.cost_minutes()) {
+            let lived_alone = Tally {
+                heard: [0; 4],
+                ..c.tally
+            };
+            let heard = !falls(causes, &lived_alone, worth, c.cost_minutes());
+            out.push(fall(rules, (id, mind), i, (worth, heard), now));
+        }
+    }
+    out
+}
+
+/// Whether a count `tally` makes its thing fall (D66): both sides counted
+/// `each_side` times or more, and its balance under zero ([`balance`]):
+/// nothing for nothing does not fall (the study, §3.2 (4)).
+#[must_use]
+pub fn falls(causes: &Rules, tally: &Tally, worth: u32, cost: u32) -> bool {
+    let (done, not) = tally.sides();
+    let need = u64::from(causes.each_side) * u64::from(WHOLE);
+    if done < need || not < need {
+        return false;
+    }
+    balance(tally, worth, cost) < 0
+}
+
+/// The balance of a count, in game minutes an occasion (D66): what doing
+/// it changes times `worth`, less `cost`. A difference the count cannot
+/// show ([`Tally::mixed`]) is nothing: a body acts on what it noticed.
+#[must_use]
+pub fn balance(tally: &Tally, worth: u32, cost: u32) -> i64 {
+    let effect = if tally.mixed() {
+        0
+    } else {
+        tally.effect_permille()
+    };
+    effect * i64::from(worth) / 1000 - i64::from(cost)
+}
+
+/// The thing at `i` of `id`'s counts fell (D66): its hands no longer keep
+/// its deed, remembered as seen ("it gives that, it brought me nothing");
+/// told at the next fire. The news.
+fn fall(
+    rules: &Content,
+    (id, mind): (BodyId, &mut Mind),
+    i: usize,
+    (worth, heard): (u32, bool),
+    now: u64,
+) -> News {
+    let c = mind.counts.held.remove(i);
+    let deed = c.deed();
+    mind.handwork
+        .unkeep(&mut mind.ways.hands, deed, rules.needs.hands.seen_kept);
+    mind.counts.fallen.push(c);
+    news(
+        id,
+        deed,
+        c.problem,
+        CountStep::Fell {
+            tally: c.tally,
+            cost_minutes: c.cost_minutes(),
+            worth_minutes: worth,
+            heard,
+        },
+        now,
+    )
+}
+
+/// At dawn on `day` (D66): `id`'s deeds kept neither done again nor heard
+/// of for the content's whole and half seasons are forgotten. The news.
+pub(super) fn fade(world: &World, rules: &Content, (id, mind): (BodyId, &mut Mind)) -> Vec<News> {
+    let Some(causes) = &rules.needs.causes else {
+        return Vec::new();
+    };
+    if mind.counts.held.is_empty() {
+        return Vec::new();
+    }
+    let day = super::today_u32(world);
+    let (_, total) = causes.whole_days(world.calendar().days_per_cycle());
+    let now = world.tick().0;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < mind.counts.held.len() {
+        let c = mind.counts.held[i];
+        if day.saturating_sub(c.renewed) < total {
+            i += 1;
+            continue;
+        }
+        mind.counts.held.remove(i);
+        let deed = c.deed();
+        mind.handwork
+            .unkeep(&mut mind.ways.hands, deed, rules.needs.hands.seen_kept);
+        out.push(news(
+            id,
+            deed,
+            c.problem,
+            CountStep::Faded {
+                tally: c.tally,
+                cost_minutes: c.cost_minutes(),
+            },
+            now,
+        ));
+    }
+    out
+}
+
+/// A count told at a fire: the teller's lived numbers, fallen or not.
+#[derive(Debug, Clone, Copy)]
+struct Telling {
+    teller: BodyId,
+    deed: Deed,
+    problem: Option<u8>,
+    lived: [u16; 4],
+    /// The day of the teller's last lived occasion of it.
+    counted: u32,
+    /// The day of its last renewal: a count not renewed for its whole
+    /// seasons is told at half.
+    renewed: u32,
+    fell: bool,
+}
+
+impl Brains {
+    /// At dawn (D66): each body's deeds kept neither done again nor heard
+    /// of are forgotten ([`fade`]).
+    pub(super) fn fade_counts(&mut self, world: &World, rules: &Content) {
+        if rules.needs.causes.is_none() {
+            return;
+        }
+        for (&id, mind) in &mut self.minds {
+            let news = fade(world, rules, (id, mind));
+            self.news.extend(news);
+        }
+    }
+
+    /// At dawn, around each fire of `circles` (D66): each present tells
+    /// its fallen deeds, then its counts that moved, the freshest first,
+    /// `told_per_night` at most; each listener who keeps the same deed
+    /// hears the count ([`Brains::hear_count`]).
+    pub(super) fn tell_counts(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        circles: &[(crate::Pos, Vec<BodyId>)],
+    ) {
+        let Some(causes) = &rules.needs.causes else {
+            return;
+        };
+        let now = world.tick().0;
+        let most = usize::try_from(causes.told_per_night).unwrap_or(usize::MAX);
+        for (_, present) in circles {
+            let mut tellings: Vec<Telling> = Vec::new();
+            for &id in present {
+                let Some(mind) = self.minds.get_mut(&id) else {
+                    continue;
+                };
+                let counts = &mut mind.counts;
+                let mut told = 0;
+                for c in std::mem::take(&mut counts.fallen) {
+                    if told < most && present.len() >= 2 {
+                        tellings.push(Telling {
+                            teller: id,
+                            deed: c.deed(),
+                            problem: c.problem,
+                            lived: c.tally.lived,
+                            counted: c.counted,
+                            renewed: c.renewed,
+                            fell: true,
+                        });
+                        told += 1;
+                    }
+                }
+                let mut fresh: Vec<usize> = (0..counts.held.len())
+                    .filter(|&i| counts.held[i].fresh)
+                    .collect();
+                fresh.sort_by_key(|&i| std::cmp::Reverse(counts.held[i].counted));
+                for i in fresh {
+                    let c = &mut counts.held[i];
+                    c.fresh = false;
+                    if told < most && present.len() >= 2 {
+                        tellings.push(Telling {
+                            teller: id,
+                            deed: c.deed(),
+                            problem: c.problem,
+                            lived: c.tally.lived,
+                            counted: c.counted,
+                            renewed: c.renewed,
+                            fell: false,
+                        });
+                        told += 1;
+                    }
+                }
+            }
+            let listeners = u32::try_from(present.len().saturating_sub(1)).unwrap_or(u32::MAX);
+            for told in tellings {
+                self.news.push(news(
+                    told.teller,
+                    told.deed,
+                    told.problem,
+                    CountStep::Told {
+                        listeners,
+                        fell: told.fell,
+                    },
+                    now,
+                ));
+                for &id in present {
+                    if id != told.teller {
+                        self.hear_count(world, rules, causes, id, told);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `id` hears `told` at dawn (D66): when it keeps the same deed and
+    /// the count is newer than the one it heard, it holds it as its heard
+    /// count, `heard_percent` of a lived one times its credit in the
+    /// teller (halved for a count not renewed for its whole seasons, as a
+    /// belief); a fallen deed told is heard as its done occasions "done
+    /// and nothing". Its own lived count stays apart. The deed may fall
+    /// of it.
+    fn hear_count(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        causes: &Rules,
+        id: BodyId,
+        told: Telling,
+    ) {
+        let Some(mind) = self.minds.get_mut(&id) else {
+            return;
+        };
+        let Some(i) = mind.counts.at(told.deed) else {
+            return;
+        };
+        let c = mind.counts.held[i];
+        if c.heard_from.is_some_and(|(_, day)| told.counted <= day) {
+            return;
+        }
+        let dawn = super::today_u32(world);
+        let standing = mind.standing_of(&self.memory, &rules.needs.reputation, told.teller, dawn);
+        let mut credit = memory::credit(
+            self.seed,
+            (id, mind.will),
+            (told.teller, standing),
+            told.counted,
+            dawn.saturating_sub(1),
+        );
+        let (whole, _) = causes.whole_days(world.calendar().days_per_cycle());
+        if dawn.saturating_sub(told.renewed) >= whole {
+            credit /= 2;
+        }
+        let mut lived = told.lived;
+        if told.fell {
+            // "It does not work": what it did, done and nothing.
+            lived[DONE_BAD] = lived[DONE_BAD].saturating_add(lived[DONE_GOOD]);
+            lived[DONE_GOOD] = 0;
+        }
+        let weight = u64::from(causes.heard_percent) * u64::from(credit);
+        let heard: [u16; 4] = std::array::from_fn(|k| {
+            // lived * 100 hundredths * percent / 100 * credit / 100.
+            u16::try_from(u64::from(lived[k]) * weight / 100).unwrap_or(u16::MAX)
+        });
+        let now = world.tick().0;
+        let held = &mut mind.counts.held[i];
+        held.tally.heard = heard;
+        held.heard_from = Some((told.teller, told.counted));
+        held.credit = credit;
+        held.renewed = held.renewed.max(told.counted);
+        self.news.push(news(
+            id,
+            told.deed,
+            held.problem,
+            CountStep::Heard {
+                from: told.teller,
+                credit,
+                fell: told.fell,
+            },
+            now,
+        ));
+        let Some(kind) = held.problem else {
+            return;
+        };
+        let worth = mind.counts.felt_minutes(kind);
+        let held = mind.counts.held[i];
+        if falls(causes, &held.tally, worth, held.cost_minutes()) {
+            let news = fall(rules, (id, mind), i, (worth, true), now);
+            self.news.push(news);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::World;
+    use crate::hands::Gesture;
+    use crate::map::Pos;
+    use crate::time::Calendar;
+
+    /// The repository's content, a valley of minute ticks and two bodies
+    /// side by side with minds that never try (will 0): the rules,
+    /// world, brains and bodies.
+    fn valley() -> (Content, World, Brains, [BodyId; 2]) {
+        let mut rules = crate::crops::tests::content();
+        rules.needs.trials.try_percent_by_will = vec![(0, 0), (100, 100)];
+        rules.needs.trials.try_floor_permille = 0;
+        let mut world = World::with_valley(Calendar::new(1, 1440).unwrap(), &rules, 768);
+        let side = i32::try_from(world.map().chunks_wide()).unwrap() * 32;
+        let stand = (0..side)
+            .flat_map(|y| (0..side).map(move |x| Pos::new(x, y)))
+            .find(|&p| {
+                world.map().is_passable(p) && world.map().is_passable(Pos::new(p.x + 1, p.y))
+            })
+            .unwrap();
+        let a = world.spawn_body(stand);
+        let b = world.spawn_body(Pos::new(stand.x + 1, stand.y));
+        let mut brains = Brains::new(7);
+        for id in [a, b] {
+            brains.adopt(&world, &rules, id);
+            brains.minds.get_mut(&id).unwrap().will = 0;
+        }
+        (rules, world, brains, [a, b])
+    }
+
+    /// A pick-up of the content's flint: a deed with no bearing on the
+    /// cold.
+    fn stone(rules: &Content) -> Deed {
+        let on = u16::try_from(
+            rules
+                .materials
+                .iter()
+                .position(|m| m.id == "flint")
+                .unwrap(),
+        )
+        .unwrap();
+        Deed {
+            gesture: Gesture::PickUp,
+            on,
+            with: super::super::NOTHING,
+        }
+    }
+
+    /// `id` keeps `deed` against the cold, its count born today.
+    fn keeps(world: &World, rules: &Content, brains: &mut Brains, id: BodyId, deed: Deed) {
+        let cold = rules.needs.problems.kind_of("cold").unwrap();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.ways.hands.add(deed);
+        born(rules, mind, (deed, Some(cold)), (0, world.tick().0));
+    }
+
+    /// A dawn for `id`: done or not (taking `minutes`), woken cold or
+    /// not. The cold is carried from the first cold dawn on.
+    fn dawn(
+        world: &mut World,
+        rules: &Content,
+        brains: &mut Brains,
+        id: BodyId,
+        (done_it, minutes, cold): (bool, u32, bool),
+    ) {
+        let deed = stone(rules);
+        let now = world.tick().0;
+        let mind = brains.minds.get_mut(&id).unwrap();
+        if done_it {
+            done(mind, deed, minutes, (0, now));
+        } else if let Some(i) = mind.counts.at(deed) {
+            mind.counts.held[i].last_done = None;
+        }
+        let b = world.bodies.iter_mut().find(|b| b.id == id).unwrap();
+        b.condition.cold = crate::Gauge::at(if cold { 80 } else { 10 });
+        brains.wake_cold(world, rules);
+    }
+
+    /// The same dawns, done or not, warm or cold, in turn: nothing
+    /// changes with the deed.
+    fn as_often_without(
+        world: &mut World,
+        rules: &Content,
+        brains: &mut Brains,
+        id: BodyId,
+        minutes: u32,
+    ) {
+        // The first cold dawn puts the cold on its mind.
+        dawn(world, rules, brains, id, (false, 0, true));
+        for _ in 0..3 {
+            for (done_it, cold) in [(true, false), (true, true), (false, false), (false, true)] {
+                dawn(world, rules, brains, id, (done_it, minutes, cold));
+            }
+        }
+    }
+
+    #[test]
+    fn a_kept_deed_that_costs_and_changes_nothing_falls_and_is_seen() {
+        let (rules, mut world, mut brains, [a, _]) = valley();
+        let deed = stone(&rules);
+        keeps(&world, &rules, &mut brains, a, deed);
+        as_often_without(&mut world, &rules, &mut brains, a, 30);
+        let mind = &brains.minds[&a];
+        assert!(!mind.ways.hands.contains(deed), "fallen from its hands");
+        assert!(mind.handwork.seen.contains(&deed), "remembered as seen");
+        assert!(mind.counts.of(deed).is_none());
+        assert_eq!(mind.counts.fallen.len(), 1, "to tell at its fire");
+        assert!(brains.news.iter().any(|n| matches!(
+            n,
+            News::Count { body, step: CountStep::Fell { heard: false, cost_minutes, .. }, .. }
+                if *body == a && *cost_minutes >= 20
+        )));
+        // What the cold costs it, as it felt it: 80 points undone at 600
+        // a day, 192 minutes.
+        let cold = rules.needs.problems.kind_of("cold").unwrap();
+        assert_eq!(mind.counts.felt_minutes(cold), 192);
+    }
+
+    #[test]
+    fn a_kept_deed_that_costs_nothing_and_changes_nothing_stays() {
+        let (rules, mut world, mut brains, [a, _]) = valley();
+        let deed = stone(&rules);
+        keeps(&world, &rules, &mut brains, a, deed);
+        as_often_without(&mut world, &rules, &mut brains, a, 0);
+        let mind = &brains.minds[&a];
+        assert!(mind.ways.hands.contains(deed));
+        let c = mind.counts.of(deed).unwrap();
+        // Born done and good, then six a side.
+        assert_eq!(c.tally.lived, [4, 3, 3, 3]);
+        assert_eq!(c.cost_minutes(), 0);
+    }
+
+    #[test]
+    fn a_kept_deed_that_works_stays_for_its_cost() {
+        let (rules, mut world, mut brains, [a, _]) = valley();
+        let deed = stone(&rules);
+        keeps(&world, &rules, &mut brains, a, deed);
+        dawn(&mut world, &rules, &mut brains, a, (false, 0, true));
+        for _ in 0..4 {
+            dawn(&mut world, &rules, &mut brains, a, (true, 60, false));
+            dawn(&mut world, &rules, &mut brains, a, (false, 60, true));
+        }
+        let mind = &brains.minds[&a];
+        assert!(
+            mind.ways.hands.contains(deed),
+            "an hour for 192 minutes of cold spared"
+        );
+        // The first cold dawn only put the cold on its mind.
+        assert_eq!(mind.counts.of(deed).unwrap().tally.lived, [5, 0, 0, 4]);
+    }
+
+    #[test]
+    fn a_count_told_is_heard_at_thirty_percent_of_the_credit_by_one_who_keeps_the_deed() {
+        let (rules, mut world, mut brains, [a, b]) = valley();
+        let deed = stone(&rules);
+        keeps(&world, &rules, &mut brains, a, deed);
+        dawn(&mut world, &rules, &mut brains, a, (false, 0, true));
+        dawn(&mut world, &rules, &mut brains, a, (false, 0, false));
+        let circle = [(Pos::new(0, 0), vec![a, b])];
+        // One who does not keep it hears nothing of it.
+        brains.tell_counts(&world, &rules, &circle);
+        assert_eq!(brains.minds[&b].counts.held.len(), 0);
+        assert!(!brains.minds[&a].counts.held[0].fresh, "told");
+        // Kept, it hears the next count told.
+        keeps(&world, &rules, &mut brains, b, deed);
+        dawn(&mut world, &rules, &mut brains, a, (false, 0, false));
+        brains.tell_counts(&world, &rules, &circle);
+        let heard = brains.minds[&b].counts.of(deed).unwrap();
+        let credit = u64::from(heard.credit);
+        let told = brains.minds[&a].counts.of(deed).unwrap().tally.lived;
+        assert_eq!(told, [1, 0, 2, 0]);
+        for (k, (&h, &t)) in heard.tally.heard.iter().zip(&told).enumerate() {
+            assert_eq!(u64::from(h), u64::from(t) * 30 * credit / 100, "cell {k}");
+        }
+        assert_eq!(heard.tally.lived, [1, 0, 0, 0], "its own count apart");
+        assert_eq!(heard.heard_from.map(|h| h.0), Some(a));
+        // Told again with nothing newer: no news (no echo).
+        brains.minds.get_mut(&a).unwrap().counts.held[0].fresh = true;
+        let _ = brains.news();
+        brains.tell_counts(&world, &rules, &circle);
+        assert!(!brains.news().iter().any(|n| matches!(
+            n,
+            News::Count {
+                step: CountStep::Heard { .. },
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn a_fallen_deed_told_reaches_its_holders_as_done_and_nothing() {
+        let (rules, mut world, mut brains, [a, b]) = valley();
+        let deed = stone(&rules);
+        keeps(&world, &rules, &mut brains, a, deed);
+        keeps(&world, &rules, &mut brains, b, deed);
+        as_often_without(&mut world, &rules, &mut brains, a, 30);
+        assert!(!brains.minds[&a].ways.hands.contains(deed));
+        brains.tell_counts(&world, &rules, &[(Pos::new(0, 0), vec![a, b])]);
+        let c = brains.minds[&b].counts.of(deed).unwrap();
+        assert_eq!(c.tally.heard[DONE_GOOD], 0, "it does not work");
+        assert!(c.tally.heard[DONE_BAD] > 0);
+        assert!(brains.news.iter().any(|n| matches!(
+            n,
+            News::Count {
+                step: CountStep::Told {
+                    fell: true,
+                    listeners: 1
+                },
+                ..
+            }
+        )));
+        assert!(brains.minds[&a].counts.fallen.is_empty(), "told once");
+    }
+
+    #[test]
+    fn a_deed_neither_done_nor_heard_of_fades_after_its_seasons() {
+        let (rules, world, mut brains, [a, _]) = valley();
+        let deed = stone(&rules);
+        keeps(&world, &rules, &mut brains, a, deed);
+        let (_, total) = rules
+            .needs
+            .causes
+            .as_ref()
+            .unwrap()
+            .whole_days(world.calendar().days_per_cycle());
+        brains.minds.get_mut(&a).unwrap().counts.held[0].renewed = 1;
+        let mut w = world;
+        w.advance(
+            u64::from(total) * w.calendar().ticks_per_day(),
+            &rules,
+            &mut Vec::new(),
+        );
+        brains.fade_counts(&w, &rules);
+        assert!(
+            brains.minds[&a].ways.hands.contains(deed),
+            "renewed a day later"
+        );
+        brains.minds.get_mut(&a).unwrap().counts.held[0].renewed = 0;
+        brains.fade_counts(&w, &rules);
+        assert!(!brains.minds[&a].ways.hands.contains(deed), "forgotten");
+        assert!(brains.news.iter().any(|n| matches!(
+            n,
+            News::Count {
+                step: CountStep::Faded { .. },
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn without_the_section_nothing_is_counted() {
+        let (mut rules, mut world, mut brains, [a, _]) = valley();
+        rules.needs.causes = None;
+        let deed = stone(&rules);
+        keeps(&world, &rules, &mut brains, a, deed);
+        as_often_without(&mut world, &rules, &mut brains, a, 30);
+        let mind = &brains.minds[&a];
+        assert!(mind.counts.held.is_empty() && mind.counts.felt.is_empty());
+        assert!(mind.ways.hands.contains(deed));
+    }
+
+    fn rules() -> Rules {
+        Rules::placeholders()
+    }
+
+    fn tally(lived: [u16; 4]) -> Tally {
+        Tally {
+            lived,
+            heard: [0; 4],
+        }
+    }
+
+    #[test]
+    fn what_comes_as_often_without_changes_nothing() {
+        // Rescorla 1968: shocks as often with the tone as without, nothing
+        // learnt of the tone.
+        let t = tally([5, 5, 5, 5]);
+        assert_eq!(t.effect_permille(), 0);
+        assert!(t.mixed());
+        // As many good after as without, many times: still nothing.
+        let t = tally([40, 10, 40, 10]);
+        assert_eq!(t.effect_permille(), 0);
+        // Good after it every time, bad without it every time: it works.
+        let t = tally([5, 0, 0, 5]);
+        assert_eq!(t.effect_permille(), 1000);
+        assert!(!t.mixed());
+    }
+
+    #[test]
+    fn a_small_difference_on_few_occasions_is_mixed() {
+        // 3 of 4 good done, 2 of 4 without: 250 per mille on 8 occasions,
+        // under one over the root of 8 (354).
+        let t = tally([3, 1, 2, 2]);
+        assert_eq!(t.effect_permille(), 250);
+        assert!(t.mixed());
+        // The same shares on 80 occasions show (250 > 112).
+        let t = tally([30, 10, 20, 20]);
+        assert!(!t.mixed());
+    }
+
+    #[test]
+    fn a_few_times_done_against_many_without_show_little() {
+        // Four dawns done, three warm; seventy without, thirty warm: a
+        // difference of 321 per mille, under what four can show (500).
+        let t = tally([3, 1, 30, 40]);
+        assert_eq!(t.effect_permille(), 322);
+        assert!(t.mixed());
+        // The same shares on forty done show.
+        let t = tally([30, 10, 30, 40]);
+        assert!(!t.mixed());
+    }
+
+    #[test]
+    fn a_thing_that_costs_and_changes_nothing_falls_a_free_one_stays() {
+        let r = rules();
+        let t = tally([4, 4, 4, 4]);
+        // Half an hour a dawn for nothing: it falls.
+        assert!(falls(&r, &t, 150, 30));
+        // Nothing for nothing: it stays (Foster and Kokko 2009).
+        assert!(!falls(&r, &t, 150, 0));
+        assert_eq!(balance(&t, 150, 0), 0);
+    }
+
+    #[test]
+    fn a_difference_the_count_cannot_show_is_nothing() {
+        let r = rules();
+        // Slightly worse with it, on few occasions: nothing shown; free,
+        // it stays.
+        let t = tally([3, 2, 3, 1]);
+        assert!(t.mixed());
+        assert_eq!(balance(&t, 150, 0), 0);
+        assert!(!falls(&r, &t, 150, 0));
+        // Clearly worse with it: it falls, free or not.
+        let t = tally([5, 15, 15, 5]);
+        assert!(!t.mixed());
+        assert!(falls(&r, &t, 150, 0));
+    }
+
+    #[test]
+    fn a_thing_that_works_stays_for_its_cost() {
+        let r = rules();
+        // Warm every dawn after it, cold every dawn without: an hour of
+        // walking for two hours of cold spared is worth it.
+        let t = tally([6, 0, 0, 6]);
+        assert_eq!(balance(&t, 120, 60), 60);
+        assert!(!falls(&r, &t, 120, 60));
+        // For three hours a dawn it is not.
+        assert!(falls(&r, &t, 120, 180));
+    }
+
+    #[test]
+    fn nothing_falls_before_each_side_is_counted() {
+        let r = rules();
+        // Done many times, never without: no comparison, no fall, however
+        // much it costs (the fear one avoids is never tested).
+        let t = tally([2, 9, 0, 0]);
+        assert!(!falls(&r, &t, 150, 600));
+        let t = tally([2, 9, 2, 0]);
+        assert!(!falls(&r, &t, 150, 600), "two without, under three");
+        let t = tally([2, 9, 3, 0]);
+        assert!(falls(&r, &t, 150, 600));
+    }
+
+    #[test]
+    fn intermittent_reward_lasts_while_without_is_worse() {
+        // Humphreys 1939: good one time in two with it, never without: it
+        // keeps a positive balance and stays.
+        let r = rules();
+        let t = tally([10, 10, 0, 12]);
+        assert!(!falls(&r, &t, 120, 10));
+        assert!(balance(&t, 120, 10) > 0);
+    }
+
+    #[test]
+    fn a_count_heard_weighs_less_than_one_lived_and_is_a_doubt() {
+        // Heard at 30 % of a credit of 100: 0.3 of an occasion a cell.
+        let mut t = tally([0; 4]);
+        t.heard = [30, 0, 0, 30];
+        assert_eq!(t.sides(), (30, 30));
+        let r = rules();
+        // Nine heard occasions a side, from a teller believed at 100,
+        // weigh 2.7 lived: not enough alone; ten weigh three.
+        t.heard = [270, 0, 270, 0];
+        assert!(!falls(&r, &t, 100, 30));
+        t.heard = [300, 0, 300, 0];
+        assert!(falls(&r, &t, 100, 30));
+        // Heard from a teller believed at 40: most of it is doubt.
+        let mut h = tally([0; 4]);
+        h.heard = [300, 0, 0, 300];
+        assert_eq!(h.doubt(3, 40), 60);
+        // Its own long, clear count: little doubt.
+        let own = tally([20, 0, 0, 20]);
+        assert_eq!(own.doubt(3, 100), 0);
+    }
+
+    #[test]
+    fn doubt_is_short_mixed_or_heard() {
+        // Short: one occasion a side of three.
+        assert!(tally([1, 0, 0, 1]).doubt(3, 100) >= 66);
+        // Mixed: long but no difference.
+        assert_eq!(tally([10, 10, 10, 10]).doubt(3, 100), 100);
+        // Neither: a long count that shows.
+        assert!(tally([18, 2, 2, 18]).doubt(3, 100) < 10);
+    }
+
+    #[test]
+    fn a_count_is_light() {
+        // The study supposed some 150 bytes for eight things held; one
+        // thing held is this, sixteen at most a body.
+        assert_eq!(std::mem::size_of::<Counted>(), 72);
+        assert_eq!(std::mem::size_of::<Felt>(), 12);
+    }
+
+    #[test]
+    fn the_root_is_exact_below() {
+        for n in [0u64, 1, 2, 3, 4, 8, 9, 10, 99, 100, 101, 10_000, 123_456] {
+            let r = isqrt(n);
+            assert!(r * r <= n && (r + 1) * (r + 1) > n, "{n}");
+        }
+    }
+}

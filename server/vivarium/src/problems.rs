@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use sim::brain::{Brains, Deed, HUNGRY, News, ProblemStep};
+use sim::brain::{Brains, CountStep, Deed, HUNGRY, News, ProblemStep};
 use sim::content::Content;
 use sim::hands::Gesture;
 use sim::{BodyId, World};
@@ -132,6 +132,240 @@ pub struct JudgeProbe {
     /// from, the day kept, the day its body no longer held it while
     /// alive, the times it was done again.
     fate: BTreeMap<(BodyId, Deed), Fate>,
+    /// The count of what follows (D66): each deed kept, its count's life.
+    pub counts: CountProbe,
+}
+
+/// What became of each deed kept under the count of what follows (D66):
+/// fell, faded, held, its cost; the counts told and heard.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CountProbe {
+    /// Each deed kept, in order.
+    lives: Vec<CountLife>,
+    /// The lives still open, by body and deed.
+    open: BTreeMap<(BodyId, Deed), usize>,
+    /// Counts told at a fire, of them told as fallen, and their listeners.
+    told: u64,
+    told_fell: u64,
+    told_listeners: u64,
+    /// Counts heard by one who keeps the same deed, of them fallen.
+    heard: u64,
+    heard_fell: u64,
+    /// The `each_side` of the content (0: the count is off).
+    each_side: u32,
+}
+
+/// A deed kept and its count's life ([`CountProbe`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CountLife {
+    body: BodyId,
+    deed: Deed,
+    problem: Option<u8>,
+    superstition: bool,
+    kept_day: u64,
+    /// The day it ended and how: fell (true, and of a count heard), or
+    /// faded (false).
+    end: Option<(u64, bool, bool)>,
+    /// Its body died holding it.
+    died: bool,
+    /// Its count when last seen: game minutes a done occasion, the
+    /// occasions done and not done (hundredths), its doubt.
+    cost: u32,
+    sides: (u64, u64),
+    doubt: u8,
+    /// What doing it changed, in per mille, and that against what its
+    /// count can show, in percent.
+    effect: i64,
+    shown: u64,
+}
+
+impl CountProbe {
+    fn kept(
+        &mut self,
+        (body, deed): (BodyId, Deed),
+        problem: Option<u8>,
+        superstition: bool,
+        day: u64,
+    ) {
+        let at = self.lives.len();
+        self.lives.push(CountLife {
+            body,
+            deed,
+            problem,
+            superstition,
+            kept_day: day,
+            end: None,
+            died: false,
+            cost: 0,
+            sides: (0, 0),
+            doubt: 100,
+            effect: 0,
+            shown: 0,
+        });
+        self.open.insert((body, deed), at);
+    }
+
+    fn step(&mut self, (body, deed): (BodyId, Deed), step: &CountStep, day: u64) {
+        match *step {
+            CountStep::Fell {
+                tally,
+                cost_minutes,
+                heard,
+                ..
+            } => {
+                if let Some(at) = self.open.remove(&(body, deed)) {
+                    let life = &mut self.lives[at];
+                    life.end = Some((day, true, heard));
+                    life.cost = cost_minutes;
+                    life.sides = tally.sides();
+                }
+            }
+            CountStep::Faded {
+                tally,
+                cost_minutes,
+            } => {
+                if let Some(at) = self.open.remove(&(body, deed)) {
+                    let life = &mut self.lives[at];
+                    life.end = Some((day, false, false));
+                    life.cost = cost_minutes;
+                    life.sides = tally.sides();
+                }
+            }
+            CountStep::Told { listeners, fell } => {
+                self.told += 1;
+                self.told_fell += u64::from(fell);
+                self.told_listeners += u64::from(listeners);
+            }
+            CountStep::Heard { fell, .. } => {
+                self.heard += 1;
+                self.heard_fell += u64::from(fell);
+            }
+        }
+    }
+
+    /// Once a day: each open count as its body holds it.
+    fn tick(&mut self, world: &World, brains: &Brains) {
+        let each_side = self.each_side;
+        let mut closed = Vec::new();
+        for (&(body, deed), &at) in &self.open {
+            let life = &mut self.lives[at];
+            let alive = world
+                .body(body)
+                .is_some_and(|b| b.condition().vitality.points() > 0);
+            if !alive {
+                life.died = true;
+                closed.push((body, deed));
+                continue;
+            }
+            if let Some(c) = brains.mind(body).and_then(|m| m.counts().of(deed)) {
+                life.cost = c.cost_minutes();
+                life.sides = c.tally.sides();
+                life.doubt = c.tally.doubt(each_side, c.credit);
+                life.effect = c.tally.effect_permille();
+                life.shown = c.tally.shown_percent();
+            }
+        }
+        for key in closed {
+            self.open.remove(&key);
+        }
+    }
+
+    /// The object `counts` of the judge's section.
+    fn json(&self, refusal: &dyn Fn(Option<u8>) -> String, last_day: u64) -> Value {
+        // By the cost a done occasion took: nothing (under a game
+        // minute), under ten minutes, ten or more (the study's test (a)).
+        let band = |cost: u32| match cost {
+            0 => "free",
+            1..=10 => "up_to_10_min",
+            _ => "over_10_min",
+        };
+        // Of a problem, superstition or true; or kept from no problem
+        // (no occasion: it only fades).
+        let class = |l: &CountLife| match (l.problem, l.superstition) {
+            (None, _) => "no_problem",
+            (Some(_), true) => "superstition",
+            (Some(_), false) => "true",
+        };
+        let mut bands: BTreeMap<(&str, &str), [u64; 6]> = BTreeMap::new();
+        let need = u64::from(self.each_side) * 100;
+        for l in &self.lives {
+            let row = bands.entry((band(l.cost), class(l))).or_default();
+            row[0] += 1;
+            match l.end {
+                Some((_, true, heard)) => {
+                    row[1] += 1;
+                    row[5] += u64::from(heard);
+                }
+                Some((_, false, _)) => row[2] += 1,
+                None if l.died => row[3] += 1,
+                None => {}
+            }
+            row[4] +=
+                u64::from(l.sides.0 >= need && l.sides.1 >= need || l.end.is_some_and(|e| e.1));
+        }
+        let bands: Vec<Value> = bands
+            .iter()
+            .map(|(&(band, class), r)| {
+                json!({
+                    "band": band,
+                    "class": class,
+                    "kept": r[0],
+                    "fell": r[1],
+                    "faded": r[2],
+                    "died_holding": r[3],
+                    "held": r[0] - r[1] - r[2] - r[3],
+                    "judged": r[4],
+                    "fell_of_a_count_heard": r[5],
+                })
+            })
+            .collect();
+        let held: Vec<&CountLife> = self
+            .lives
+            .iter()
+            .filter(|l| l.end.is_none() && !l.died)
+            .collect();
+        let doubt_mean =
+            held.iter().map(|l| u64::from(l.doubt)).sum::<u64>() / (held.len() as u64).max(1);
+        let lives: Vec<Value> = self
+            .lives
+            .iter()
+            .map(|l| {
+                json!({
+                    "body": l.body.0,
+                    "deed": format!("{:?}", l.deed),
+                    "refusal": refusal(l.problem),
+                    "superstition": l.superstition,
+                    "kept_day": l.kept_day,
+                    "end_day": l.end.map(|e| e.0),
+                    "end": match l.end {
+                        Some((_, true, _)) => "fell",
+                        Some((_, false, _)) => "faded",
+                        None if l.died => "died",
+                        None => "held",
+                    },
+                    "fell_of_heard": l.end.is_some_and(|e| e.2),
+                    "cost_minutes": l.cost,
+                    "done_hundredths": l.sides.0,
+                    "not_done_hundredths": l.sides.1,
+                    "doubt": l.doubt,
+                    "effect_permille": l.effect,
+                    "shown_percent": l.shown,
+                    "journees_held": l.end.map_or(last_day, |e| e.0).saturating_sub(l.kept_day),
+                })
+            })
+            .collect();
+        json!({
+            "on": self.each_side > 0,
+            "bands": bands,
+            "held_doubt_mean": doubt_mean,
+            "told": self.told,
+            "told_fell": self.told_fell,
+            "told_listeners": self.told_listeners,
+            "heard": self.heard,
+            "heard_fell": self.heard_fell,
+            "lives": lives,
+        })
+    }
 }
 
 /// What became of a deed kept ([`JudgeProbe::fate`]).
@@ -197,6 +431,8 @@ impl JudgeProbe {
                             redone: 0,
                         },
                     );
+                    self.counts
+                        .kept((*body, *deed), *problem, *superstition, day);
                     let name = (deed_name(content, *deed), *superstition);
                     match self.kept.last_mut() {
                         Some(k) if k.body == *body && k.at == *at => k.deeds.push(name),
@@ -219,6 +455,9 @@ impl JudgeProbe {
                         first.1.get_or_insert(day);
                     }
                 }
+                News::Count {
+                    body, deed, step, ..
+                } => self.counts.step((*body, *deed), step, day),
                 _ => {}
             }
         }
@@ -228,6 +467,9 @@ impl JudgeProbe {
     /// the day before, and the living keepers.
     fn tick(&mut self, world: &World, brains: &Brains) {
         let day = world.time().day;
+        if day != self.last_day {
+            self.counts.tick(world, brains);
+        }
         if day == self.last_day || self.tracked.is_empty() {
             self.last_day = day;
             return;
@@ -348,6 +590,7 @@ impl JudgeProbe {
             "on_outcome": self.on_outcome,
             "kinds": kinds,
             "fates": fates,
+            "counts": self.counts.json(&refusal, self.last_day),
             "first_true_keep": first,
             "kept_trials": kept,
             "redone": {
@@ -411,6 +654,10 @@ impl ProblemsProbe {
             judge: JudgeProbe {
                 on_outcome: content.needs.problems.judge_on_outcome,
                 gesture_minutes: u64::from(content.needs.hands.gesture_minutes),
+                counts: CountProbe {
+                    each_side: content.needs.causes.as_ref().map_or(0, |c| c.each_side),
+                    ..CountProbe::default()
+                },
                 ..JudgeProbe::default()
             },
             ..Self::default()

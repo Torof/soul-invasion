@@ -3745,7 +3745,8 @@ pub fn run_watched(
                 | News::LostInTheDark { .. }
                 | News::HomeSetOff { .. }
                 | News::HomeWalkStopped { .. }
-                | News::CarerLost { .. } => continue,
+                | News::CarerLost { .. }
+                | News::Count { .. } => continue,
                 News::Copied {
                     body,
                     from,

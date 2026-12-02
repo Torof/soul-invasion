@@ -245,6 +245,17 @@ impl Deeds {
         self.iter().all(|d| other.contains(d))
     }
 
+    /// Removes `deed`; false when it did not hold it (D66: a deed kept
+    /// may fall).
+    pub fn remove(&mut self, deed: Deed) -> bool {
+        let Some(at) = self.known.iter_mut().find(|d| **d == Some(deed)) else {
+            return false;
+        };
+        *at = None;
+        self.known.sort_by_key(|d| (d.is_none(), *d));
+        true
+    }
+
     /// Adds `deed`; false when it held it already or holds [`DEEDS`].
     pub fn add(&mut self, deed: Deed) -> bool {
         if self.contains(deed) {
@@ -537,6 +548,9 @@ pub struct Handwork {
     /// `amiss_kept`: not tried again while they weigh what they weighed
     /// and its arms can take no more than they could.
     pub(super) heavy: Vec<Heavy>,
+    /// The deed it set out to do and the tick it decided it (D66): what
+    /// a deed took it, from setting out to the gesture's end.
+    pub(super) set_out: Option<(Deed, u64)>,
     /// The things it laid at its feet to free its hands and has not taken
     /// up again (D57, amended 28 November 2026), the oldest first, at
     /// most the content's `laid_kept`: its own memory of where it put
@@ -617,6 +631,21 @@ impl Handwork {
     /// (`most` is a guard, the oldest forgotten beyond it), no longer as
     /// a gesture that gives nothing, and noted of the trial under way.
     /// True when it is the first time in this trial.
+    /// `deed` fell from `hands` (D66): no longer kept, remembered as
+    /// seen ("it gives that, it brought me nothing"), at most `most`.
+    pub(super) fn unkeep(&mut self, hands: &mut Deeds, deed: Deed, most: u32) {
+        hands.remove(deed);
+        self.kept.retain(|d| *d != deed);
+        if !self.seen.contains(&deed) {
+            self.seen.push(deed);
+            let most = usize::try_from(most).unwrap_or(usize::MAX);
+            if self.seen.len() > most {
+                let over = self.seen.len() - most;
+                self.seen.drain(..over);
+            }
+        }
+    }
+
     pub(super) fn see(&mut self, deed: Deed, most: u32) -> bool {
         self.failed.retain(|d| *d != deed);
         if !self.seen.contains(&deed) {
@@ -1710,6 +1739,9 @@ fn hands_think(
     }
     let now = world.tick().0;
     for kept in std::mem::take(&mut mind.handwork.kept_news) {
+        // Its count is born (D66): the occasion that kept it.
+        let day = super::today_u32(world);
+        super::causes::born(rules, mind, (kept.deed, kept.problem), (day, now));
         news.push(News::DeedKept {
             body: id,
             deed: kept.deed,
@@ -3474,6 +3506,7 @@ fn go_do(
     mind: &mut Mind,
     news: &mut Vec<News>,
 ) -> Decision {
+    mind.handwork.set_out = Some((deed, world.tick().0));
     if let Some(decision) = act_on(world, rules, (id, here), (target, deed), mind, news) {
         return decision;
     }
@@ -4039,6 +4072,23 @@ fn named(rules: &Content, thread: &[Made], problem: Option<u8>) -> Vec<Deed> {
     out
 }
 
+/// What `deed`, just done, took `mind`, from setting out to the
+/// gesture's end (D66): counted to the deed when it holds a count of it.
+/// Done at hand without a walk decided for it, the gesture's minutes (a
+/// taking up, none).
+fn took(world: &World, rules: &Content, mind: &mut Mind, deed: Deed) {
+    let now = world.tick().0;
+    let minutes = match mind.handwork.set_out.take() {
+        Some((d, from)) if d == deed => {
+            let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
+            u32::try_from(now.saturating_sub(from) / per_minute).unwrap_or(u32::MAX)
+        }
+        _ if deed.gesture == Gesture::PickUp => 0,
+        _ => rules.needs.hands.gesture_minutes,
+    };
+    super::causes::done(mind, deed, minutes, (super::today_u32(world), now));
+}
+
 /// What came of the deed it was doing (D57). In a trial of its hands, a
 /// deed that gave a thing is seen, not kept (amended 28 November 2026,
 /// the project lead: "si c'est « j'ai eu de l'écorce » et que cette
@@ -4064,6 +4114,7 @@ fn resolve(
         _ => mind.handwork.done.take()?,
     };
     mind.handwork.pending = None;
+    took(world, rules, mind, deed);
     // A deed done for what it gives, on a thing that did not give it
     // into its hands (nothing came, something else came, or it fell at
     // its feet), is remembered of that thing (amended 28 November 2026:

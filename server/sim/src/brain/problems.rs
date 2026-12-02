@@ -48,7 +48,9 @@
 //! with its problem, and only a listener who carries the same problem has
 //! a reason to try it.
 
-use super::{Brains, Judged, Mind, News, Trial, Way, before_trial, handwork, season_bounds, today};
+use super::{
+    Brains, Judged, Mind, News, Trial, Way, before_trial, causes, handwork, season_bounds, today,
+};
 use crate::brain::{HUNGRY, THIRSTY};
 use crate::content::Content;
 use crate::r#gen::scatter::{self, purpose};
@@ -240,6 +242,26 @@ fn woke(
 ) -> Vec<News> {
     let mut news = Vec::new();
     let day = today(world);
+    // The occasion of what it keeps from the cold (D66): a dawn of the
+    // season it last lived the cold in, as its trial's judge reads it.
+    // Gone badly, it cost the time the felt cold takes to undo.
+    let night = |dawn: u64| season_bounds(world, dawn.saturating_sub(1)).0;
+    if mind
+        .problems
+        .iter()
+        .find(|p| p.kind == kind)
+        .is_some_and(|p| night(p.day) == night(day))
+    {
+        let points = u64::from(body.condition().cold.points());
+        let undo = u64::from(rules.needs.cold_relief_per_day.max(1));
+        let felt = u32::try_from(points * 1_440 / undo).unwrap_or(u32::MAX);
+        news.extend(causes::occasion(
+            world,
+            rules,
+            (id, mind),
+            (kind, !cold, felt),
+        ));
+    }
     if rules.needs.problems.judge_on_outcome
         && let Some(trial) = mind
             .trial
@@ -253,7 +275,6 @@ fn woke(
         // A dawn ends the night before it: the season judged is the
         // night's, so that the first dawn of a milder season, after the
         // last cold night of the one before, is not its deed's outcome.
-        let night = |dawn: u64| season_bounds(world, dawn.saturating_sub(1)).0;
         if night(lived_on) == night(day) {
             let now = world.tick().0;
             news.extend(came_again(rules, (id, day, now), (kind, !cold), mind));
@@ -314,6 +335,13 @@ fn drank_thirsty(
         // stood there, the problem was not there (D57, amended 29
         // November 2026). Thirst come near water judges nothing.
         if far_from_water(rules, mind, from) {
+            news.extend(occasion_walked(
+                world,
+                rules,
+                (id, mind),
+                kind,
+                (walked, from, body.pos()),
+            ));
             news.extend(came_again(rules, (id, day, now), (kind, !walked), mind));
         }
     } else if let Some(trial) = mind
@@ -364,6 +392,15 @@ fn stopped_full(
         // arms, the problem was not there; its arms alone full, it was
         // (D57, amended 29 November 2026).
         if beyond || lived_now {
+            // Full, it walks home and back for what it left (D66).
+            let home = mind.ways.home;
+            news.extend(occasion_walked(
+                world,
+                rules,
+                (id, mind),
+                kind,
+                (!beyond, home, body.pos()),
+            ));
             news.extend(came_again(rules, (id, day, now), (kind, beyond), mind));
         }
     } else if let Some(trial) = mind
@@ -391,6 +428,30 @@ fn stopped_full(
         );
     }
     news
+}
+
+/// An occasion of the problem `kind` to `id` (D66): gone badly (`bad`),
+/// it cost the walk between `from` and `to` (and back, for the full
+/// arms), at the pace its body learnt ([`Mind`]'s `tile_umin`).
+fn occasion_walked(
+    world: &World,
+    rules: &Content,
+    (id, mind): (BodyId, &mut Mind),
+    kind: u8,
+    (bad, from, to): (bool, Pos, Pos),
+) -> Vec<News> {
+    if rules.needs.causes.is_none() {
+        return Vec::new();
+    }
+    let felt = if bad {
+        let tiles = super::far(from, to).unsigned_abs().isqrt();
+        let back = if is_thirst(rules, kind) { 1 } else { 2 };
+        let minutes = tiles * back * mind.tile_umin / 1_000_000;
+        u32::try_from(minutes).unwrap_or(u32::MAX)
+    } else {
+        0
+    };
+    causes::occasion(world, rules, (id, mind), (kind, !bad, felt))
 }
 
 /// How a trial from a problem stands when it is judged ([`judge`]).
