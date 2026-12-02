@@ -11925,10 +11925,12 @@ enum Turn {
 }
 
 /// A member of a group at its turn (D56): one carrying what it wanted is
-/// full; the caller calls the group home when it is full itself or when
-/// `home_when_full_percent` of those still with it are; then the members
-/// walk home behind it when within reach. One full before that waits by
-/// the caller while it sees it, or goes home alone.
+/// full; the caller calls the group home when it is full itself (S9,
+/// amended 2 December 2026: before, also when half of those with it
+/// were, `home_when_full_percent`). Each stops by its own value: a member
+/// full walks home behind it when within reach; one not full, seeing the
+/// call, is done with the group and gathers on alone. One full before
+/// that waits by the caller while it sees it, or goes home alone.
 fn group_turn(
     world: &World,
     rules: &Content,
@@ -11979,27 +11981,10 @@ fn group_turn(
     if !g.arrived.contains_key(&id) && ended.is_none() && !home {
         return Turn::Go;
     }
-    if id == leader && !g.home && g.ended.is_none() {
-        // The caller counts the members it sees, and the full among them
-        // (one laden standing by, an evident state), never one out of
-        // its sight.
-        let around: Vec<BodyId> = g
-            .members
-            .iter()
-            .skip(1)
-            .copied()
-            .filter(|m| {
-                world
-                    .body(*m)
-                    .is_some_and(|b| b.condition().vitality.points() > 0 && in_sight(b.pos()))
-            })
-            .collect();
-        let with = around.len() + 1;
-        let laden = around.iter().filter(|m| g.full.contains(m)).count();
-        let percent = usize::try_from(rules.needs.decisions.home_when_full_percent).unwrap_or(100);
-        if full || laden * 100 >= with * percent {
-            g.home = true;
-        }
+    // The caller goes home by its own value, full (S9, amended 2
+    // December 2026).
+    if id == leader && !g.home && g.ended.is_none() && full {
+        g.home = true;
     }
     let (home, ended) = if seen {
         (g.home, g.ended)
@@ -12008,6 +11993,11 @@ fn group_turn(
     };
     if home || ended.is_some() {
         plan_done(mind);
+        // Called home, not full: done with the group, it gathers on by
+        // its own value (S9, amended 2 December 2026).
+        if home && ended.is_none() && !full {
+            return Turn::Go;
+        }
         if id != leader
             && let Some(lead) = lead
             && lead.is_walking()
@@ -26466,17 +26456,28 @@ mod tests {
             "out of sight it goes on as it last saw"
         );
         assert!(!brains.minds[&member].plan.unwrap().done);
-        // Its caller in sight: it sees it go home.
+        // Its caller in sight: it sees it go home. Not full, it is done
+        // with the group and gathers on alone (S9, amended 2 December
+        // 2026); full, it goes home.
         world.teleport(member, Pos::new(at.x + 1, at.y), &rules, &mut Vec::new());
-        assert!(!matches!(
+        assert!(matches!(
             turn_of(&world, &rules, &mut brains, member, false),
+            Turn::Go
+        ));
+        assert!(brains.minds[&member].plan.unwrap().done);
+        brains.minds.get_mut(&member).unwrap().plan = Some(Plan {
+            done: false,
+            ..brains.minds[&member].plan.unwrap()
+        });
+        assert!(!matches!(
+            turn_of(&world, &rules, &mut brains, member, true),
             Turn::Go
         ));
         assert!(brains.minds[&member].plan.unwrap().done);
     }
 
     #[test]
-    fn a_caller_counts_full_only_the_members_it_sees() {
+    fn a_caller_calls_its_group_home_by_its_own_value_only() {
         let (mut world, rules, mut brains, _, camp) = deciding(2);
         let (lead, member) = (BodyId(1), BodyId(2));
         let p = place_of(camp, place_side(&rules));
@@ -26490,13 +26491,14 @@ mod tests {
             turn_of(&world, &rules, &mut brains, lead, false),
             Turn::Go
         ));
-        assert!(
-            !brains.groups[&lead].home,
-            "it does not know the member is full"
-        );
-        // Laden by it: it sees it, and calls the group home.
+        assert!(!brains.groups[&lead].home);
+        // Laden by it, the member does not call it home (S9, amended 2
+        // December 2026: before, half of the group full called it).
         world.teleport(member, Pos::new(at.x + 1, at.y), &rules, &mut Vec::new());
         let _ = turn_of(&world, &rules, &mut brains, lead, false);
+        assert!(!brains.groups[&lead].home, "half full, it gathers on");
+        // Full itself, it calls the group home.
+        let _ = turn_of(&world, &rules, &mut brains, lead, true);
         assert!(brains.groups[&lead].home);
     }
 
