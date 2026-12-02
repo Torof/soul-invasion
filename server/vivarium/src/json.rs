@@ -684,6 +684,7 @@ impl Report {
                 "seed": s.seed,
                 "trials": s.trials,
                 "hands_known": s.hands_known,
+                "strikes": s.strikes,
                 "fire": s.fire,
                 "decisions": s.decisions,
                 "moves": s.moves,

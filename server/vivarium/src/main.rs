@@ -54,7 +54,7 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
   --hands-known N          a diagnostic of D57: the first N grown founders of
                            each tribe know the deeds of a container from
                            birth (default 0, the experiment: nobody knows)
-  --strike D               lightning by camp A at mid-afternoon of journée D,
+  --strike D               lightning by the people's home at mid-afternoon of journée D,
                            as a natural strike falls (repeatable; a scene of
                            fire beside the band, D62)
   --no-fire                the control run of D55: no evening fire, nobody

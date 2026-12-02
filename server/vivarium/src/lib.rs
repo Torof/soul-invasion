@@ -185,7 +185,8 @@ pub struct Settings {
     /// birth, read from the content. 0, the experiment: nobody knows.
     pub hands_known: u32,
     /// Lightning placed by hand (`--strike D`, 2 December 2026): a strike
-    /// falls by camp A at mid-afternoon of each journée listed, as a
+    /// falls by the home most of the people hold (camp A at the start) at
+    /// mid-afternoon of each journée listed, as a
     /// natural one would ([`sim::World::lightning_strike`]), for a scene
     /// of fire beside the band; none by default.
     pub strikes: Vec<u32>,
@@ -2946,7 +2947,7 @@ pub fn run_watched(
         conception.before(&world, content, &people);
         // --- end of the conceptions ---
         // Lightning placed by hand (`--strike`): at mid-afternoon of the
-        // journées asked, by camp A.
+        // journées asked, by the home most of the people hold.
         if let Some(law) = content.burning.as_ref() {
             let next = world.tick().0 + 1;
             let afternoon = ticks_per_day * 15 / 24;
@@ -2956,7 +2957,19 @@ pub fn run_watched(
                     .iter()
                     .any(|d| u64::from(*d) == next / ticks_per_day + 1)
             {
-                world.lightning_strike(camps[0], law, content);
+                // Where the band lives now: the home most minds hold
+                // (the camp may have moved since the start).
+                let mut homes: BTreeMap<Pos, u32> = BTreeMap::new();
+                for b in world.bodies() {
+                    if let Some(m) = brains.mind(b.id()) {
+                        *homes.entry(m.home()).or_default() += 1;
+                    }
+                }
+                let home = homes
+                    .iter()
+                    .max_by_key(|(p, n)| (**n, std::cmp::Reverse((p.y, p.x))))
+                    .map_or(camps[0], |(p, _)| *p);
+                world.lightning_strike(home, law, content);
             }
         }
         world.step(content, &mut events);

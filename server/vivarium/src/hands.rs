@@ -582,7 +582,9 @@ impl HandsProbe {
                 // Every cut and fold ended, by what it was done on and
                 // with, and what came of it (27 November 2026).
                 let with = match gesture {
-                    Gesture::Cut => world
+                    // A cut's tool; for a laying (2 December 2026), the
+                    // thing laid.
+                    Gesture::Cut | Gesture::LayOn => world
                         .item(*item)
                         .map_or_else(|| "?".to_owned(), |i| i.material().to_owned()),
                     // What it was put in: a hollow thing, or not.
