@@ -14,6 +14,7 @@
 
 pub mod ahead;
 pub mod brain;
+pub mod burning;
 pub mod changes;
 pub mod content;
 pub mod crops;
@@ -2160,6 +2161,11 @@ pub struct World {
     /// map, the seed and the content: never persisted, empty on load.
     #[serde(skip)]
     ground_cache: Arc<ground::Ground>,
+    /// What burns now, the strikes still to fall today and what fire did
+    /// (D62, [`burning`]). Never persisted: a world read back has no fire,
+    /// as it has no cold night counted.
+    #[serde(skip)]
+    fires: burning::Fires,
 }
 
 fn write_map<S: serde::Serializer>(map: &Arc<Map>, serializer: S) -> Result<S::Ok, S::Error> {
@@ -2258,6 +2264,7 @@ impl<'de> serde::Deserialize<'de> for World {
             crops: Vec::new(),
             crop_keys: Vec::new(),
             ground_cache: Arc::new(ground::Ground::default()),
+            fires: burning::Fires::default(),
         };
         let standing: Vec<_> = world
             .bodies
@@ -2382,6 +2389,7 @@ impl World {
             crops: Vec::new(),
             crop_keys: Vec::new(),
             ground_cache: Arc::new(ground::Ground::default()),
+            fires: burning::Fires::default(),
         }
     }
 
@@ -3497,6 +3505,7 @@ impl World {
         self.follow_carriers();
         self.labour(rules, events);
         self.make(rules, events);
+        self.burn(rules, events);
         self.fare(rules, night, now.is_day_start(), events);
         self.live(rules, now.tick_of_day, events);
     }
@@ -3830,7 +3839,11 @@ impl World {
                 day.thirst.1 += rise;
             }
             if night {
-                c.cold.raise(step(night_cold(needs, season)));
+                // What burns near it keeps part of the night's cold off
+                // (D62): the share of the warmth it needs that it receives.
+                let spared = u64::from(self.fires.warmth_of(body.id).min(1000));
+                c.cold
+                    .raise(step(night_cold(needs, season)) * (1000 - spared) / 1000);
             } else {
                 c.cold.lower(step(needs.cold_relief_per_day));
             }
@@ -5545,10 +5558,11 @@ impl World {
         let per_day = self.calendar.ticks_per_day();
         let dusk = per_day * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
         let sky = sky::sky_lux(light, now.day, now.tick_of_day, per_day, dusk);
-        Some(sky::through_canopy(
-            light,
-            sky,
-            self.map.get(pos) == Some(Terrain::Forest),
+        // The light of what burns near, under the canopy with it (D62).
+        Some(self.lit(
+            pos,
+            rules,
+            sky::through_canopy(light, sky, self.map.get(pos) == Some(Terrain::Forest)),
         ))
     }
 

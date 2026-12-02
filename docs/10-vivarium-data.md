@@ -963,6 +963,51 @@ clock, the only field no seed decides.
 | `fire_presence.by_age.*.at_camp` | Of them, lying at its camp at dawn: within the fire's reach (`trials.imitate_tiles`) of its home on either axis | dawns |
 | `fire_presence.by_age.*.missed` | At its camp at dawn but out of the circle | dawns |
 | `fire_presence.by_age.*.missed_asleep_at_dusk` | Of those, already asleep when the night fell (read by the vivarium at the tick of nightfall) | dawns |
+| `burning` | Fire in the world (D62), its own block, last (2 December 2026, `etude-feu-monde-2026-12-02.md`): what the world alone did; the brain does not use fire yet. Read from the world's record of its fires at the run's end (`sim::burning::FireLog`). A run whose content has no `burning.ron` writes `{"on": false}` alone | |
+| `burning.on` | Whether the content had the laws of fire | bool |
+| `burning.fires` | The fires: each from its start (a lightning strike that lit something) to its last ember | count |
+| `burning.per_cycle_milli` | Fires a cycle of 64 journées (the run's journées counted), in thousandths | thousandths |
+| `burning.struck_nothing` | Strikes that fell where nothing burns: water, rock, wet ground with no tree near | count |
+| `burning.by_season.*` | Fires by the season they started in (`spring`, `summer`, `autumn`, `winter`; a season with none is absent) | count |
+| `burning.by_biome.*.fires` | Fires by the biome they started in (`valley` on a world with none) | count |
+| `burning.by_biome.*.tiles` | The ground they burnt | tiles (m²) |
+| `burning.by_biome.*.strikes` | The strikes there, lit or not | count |
+| `burning.flame_minutes.median` | How long a fire flamed: from its start to the last minute anything of it flamed, over the fires out; the median | minutes of the clock (1/1440 journée) |
+| `burning.flame_minutes.most` | The longest | minutes |
+| `burning.smoulder_minutes.median` | How long it then smouldered: from its last flame to its last ember; the median | minutes |
+| `burning.smoulder_minutes.most` | The longest | minutes |
+| `burning.tiles` | Ground burnt, all fires | tiles (m²) |
+| `burning.bounded` | Fires that reached the bound of tiles (`burning.ron`, `most_tiles`: 1 ha) | count |
+| `burning.food_g` | Crops burnt on the plants (and on the struck trees), counted as the grams of the cycle they bore or still held | grams |
+| `burning.things` | Things the fires set burning: the struck trees' dropped branches, the dead wood on the burnt ground | count |
+| `burning.flared` | Struck trees whose smouldering ended in flames again (a holdover fire coming out) | count |
+| `burning.fires_seen` | Fires at least one body saw (`World::burning_seen_from`) | count |
+| `burning.seen.body_days` | Bodies that saw a fire (`World::burning_seen_from`: flames by day within sight, by night far under an open sky and within the forest's sight under trees; embers within 5 tiles), by journée | count |
+| `burning.seen.bodies` | The distinct bodies | count |
+| `burning.lit_nights.body_nights` | Bodies that stood at night where a fire's light was at least 0.1 lux (the full moon's), by journée | count |
+| `burning.lit_nights.bodies` | The distinct bodies | count |
+| `burning.warm_nights.body_nights` | Bodies a fire warmed at night (some of the night's cold kept off), by journée | count |
+| `burning.warm_nights.bodies` | The distinct bodies | count |
+| `burning.warmth_minutes_permille` | The thousandths of the night's cold kept off, summed over bodies and minutes warmed | thousandths × minutes |
+| `burning.brands.things` | Burning things carried by a body (picked up while they burned, by chance: no mind knows fire) | count |
+| `burning.brands.bodies` | The distinct carriers | count |
+| `burning.list[]` | Each fire, in order | |
+| `burning.list[].id` | Its number, from 1 |  |
+| `burning.list[].cause` | What lit it: `lightning` |  |
+| `burning.list[].day` | The journée it started |  |
+| `burning.list[].at` | Where: [x, y] | tiles |
+| `burning.list[].biome` | The biome there, `valley` with none |  |
+| `burning.list[].tree` | Whether it began in a struck tree | bool |
+| `burning.list[].season` | The season it started in |  |
+| `burning.list[].cycle` | The cycle, from 1 |  |
+| `burning.list[].flame_minutes` | How long it flamed so far | minutes |
+| `burning.list[].smoulder_minutes` | How long it smouldered after, null while it burns at the end | minutes, or null |
+| `burning.list[].tiles` | The ground it burnt | tiles |
+| `burning.list[].bounded` | Whether it reached the bound of tiles | bool |
+| `burning.list[].things` | The things it set burning | count |
+| `burning.list[].food_g` | The crops it burnt | grams |
+| `burning.list[].flared` | Whether its struck tree flared again | bool |
+| `burning.list[].seen_by` | The bodies that saw it | count |
 
 ## Beside the data: the lab's series file
 

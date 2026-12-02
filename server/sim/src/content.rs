@@ -5057,6 +5057,11 @@ pub struct Content {
     /// D45), in file order.
     #[serde(default)]
     pub crops: Vec<crate::crops::Crop>,
+    /// Fire in the world (`burning.ron`, D62): absent, nothing ever burns.
+    /// The vivarium reads it; the game's server not yet (no client shows a
+    /// flame).
+    #[serde(default)]
+    pub burning: Option<crate::burning::Burning>,
 }
 
 /// A kind of tree.
@@ -5224,6 +5229,9 @@ pub enum ContentError {
     /// The needs rules are senseless.
     #[error("needs: {0}")]
     Needs(&'static str),
+    /// The laws of fire are senseless (`burning.ron`).
+    #[error("burning: {0}")]
+    Burning(&'static str),
     /// A spawn rule is senseless.
     #[error("spawn rule {index}: {what}")]
     Spawn {
@@ -5268,6 +5276,7 @@ impl Content {
             geology: crate::geology::Geology::default(),
             open_ground: crate::open_ground::OpenGround::default(),
             crops: Vec::new(),
+            burning: None,
         };
         content.validate()?;
         content.validate_bounds()?;
@@ -5321,6 +5330,19 @@ impl Content {
             source,
         })?;
         self.open_ground.check().map_err(ContentError::OpenGround)?;
+        Ok(self)
+    }
+
+    /// The same content with the laws of fire of `burning` (the text of
+    /// `burning.ron`, D62), after the materials it burns.
+    pub fn with_burning(mut self, burning: &str) -> Result<Self, ContentError> {
+        let law: crate::burning::Burning =
+            ron::from_str(burning).map_err(|source| ContentError::Parse {
+                file: "burning.ron",
+                source,
+            })?;
+        law.check(&self).map_err(ContentError::Burning)?;
+        self.burning = Some(law);
         Ok(self)
     }
 

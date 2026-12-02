@@ -33,6 +33,7 @@ use sim::{Blockage, BodyId, Death, Event, Intention, ItemId, Sex, World};
 pub mod carried;
 // --- end of the food carried home ---
 // --- the scarcity chain (24 November 2026): its own module ---
+pub mod burning;
 pub mod chain;
 // --- end of the scarcity chain ---
 // --- the conceptions (25 November 2026): its own module ---
@@ -439,12 +440,23 @@ pub fn load_content(dir: &Path) -> Result<Content, RunError> {
     let geology = read("geology.ron")?;
     let open_ground = read("open_ground.ron")?;
     let crops = read("crops.ron")?;
+    // Fire in the world (D62): read when the directory has it, so that a
+    // run of a content before it has none.
+    let burning = dir
+        .join("burning.ron")
+        .is_file()
+        .then(|| read("burning.ron"))
+        .transpose()?;
     Content::from_ron(&materials, &spawns, &movement, &needs)
         .and_then(|content| content.with_species(&species))
         .and_then(|content| content.with_flora(&flora))
         .and_then(|content| content.with_crops(&crops))
         .and_then(|content| content.with_geology(&geology))
         .and_then(|content| content.with_open_ground(&open_ground))
+        .and_then(|content| match &burning {
+            Some(text) => content.with_burning(text),
+            None => Ok(content),
+        })
         .map_err(|source| RunError::Content(Box::new(source)))
 }
 
@@ -2154,6 +2166,9 @@ pub struct Report {
     pub fatigue: fatigue::FatigueProbe,
     /// Who is at the evening fire, by age band (D55, 2 December 2026).
     pub fire_presence: fire::FirePresence,
+    /// Fire in the world (D62): the `burning` block, worked out from the
+    /// world's record of its fires at the run's end.
+    pub burning: serde_json::Value,
     /// The searches for absent kin (D56, amended 27 November 2026).
     pub search: search::SearchProbe,
     /// The objective slot (D60).
@@ -4050,6 +4065,12 @@ pub fn run_watched(
         water: water_probe,
         fatigue: fatigue_probe,
         fire_presence: fire_probe,
+        burning: burning::json(
+            content.burning.as_ref().map(|_| world.fire_log()),
+            world.calendar().ticks_per_day(),
+            world.time().day,
+            u64::from(world.calendar().days_per_cycle()),
+        ),
         goals,
         fire: tally.fire,
         seasons: tally.seasons,

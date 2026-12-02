@@ -127,6 +127,7 @@ const GROUND_SOURCES: &[(&str, &[u8])] = &[
 const NOT_LAND_SOURCES: &[&str] = &[
     "lib.rs",
     "brain.rs",
+    "burning.rs",
     "changes.rs",
     "content.rs",
     "crops.rs",
@@ -144,7 +145,7 @@ const NOT_LAND_SOURCES: &[&str] = &[
 
 /// The sources of `sim` under these folders make neither: the brain.
 #[cfg(test)]
-const NOT_LAND_FOLDERS: &[&str] = &["brain"];
+const NOT_LAND_FOLDERS: &[&str] = &["brain", "burning"];
 
 /// Where the lands are kept unless told otherwise:
 /// `$XDG_CACHE_HOME/soul-sim/lands`, or `~/.cache/soul-sim/lands`.

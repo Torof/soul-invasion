@@ -1,0 +1,331 @@
+//! The laws of fire in the world (D62), each on its own small world.
+
+use super::*;
+use crate::map::Map;
+use crate::time::Calendar;
+use crate::{Intention, Pos};
+
+/// The repository's content, with its laws of fire.
+fn rules() -> Content {
+    crate::crops::tests::content()
+        .with_burning(include_str!("../../../../content/burning.ron"))
+        .expect("the repository's burning.ron is valid")
+}
+
+/// A day of 14,400 ticks: ten a minute of the clock.
+fn calendar() -> Calendar {
+    Calendar::new(10, 1440).unwrap()
+}
+
+/// A world of one terrain, `side` tiles square, on its first day at
+/// dawn.
+fn world_of(terrain: Terrain, side: u32) -> World {
+    World::empty(calendar(), Map::filled(side, side, terrain))
+}
+
+/// Ticks of `minutes` minutes of the clock in [`calendar`].
+fn minutes(m: u64) -> u64 {
+    m * 10
+}
+
+fn run(w: &mut World, rules: &Content, ticks: u64) -> Vec<Event> {
+    let mut events = Vec::new();
+    w.advance(ticks, rules, &mut events);
+    events
+}
+
+/// To the first tick of journée `day` (from 1).
+fn to_day(w: &mut World, rules: &Content, day: u64) {
+    let target = (day - 1) * w.calendar().ticks_per_day();
+    let now = w.tick().0;
+    run(w, rules, target - now);
+}
+
+#[test]
+fn the_fire_dice_are_their_own() {
+    assert!(!crate::r#gen::scatter::purpose::ALL.contains(&BURNING));
+}
+
+#[test]
+fn the_repository_laws_parse_and_check() {
+    let rules = rules();
+    let law = rules.burning.as_ref().unwrap();
+    assert!(law.check(&rules).is_ok());
+    let mut bad = law.clone();
+    bad.tree.drop_material = "flint".to_owned();
+    assert!(bad.check(&rules).is_err(), "flint does not burn");
+    // Without the file, nothing burns.
+    let none = crate::crops::tests::content();
+    let mut w = world_of(Terrain::Rock, 8);
+    let branch = w.spawn_item("branch", 1500, Pos::new(2, 2));
+    assert!(!w.set_burning(branch, &none));
+}
+
+#[test]
+fn a_branch_flames_then_glows_then_is_ash() {
+    let rules = rules();
+    // On rock: nothing under it burns.
+    let mut w = world_of(Terrain::Rock, 8);
+    let branch = w.spawn_item("branch", 1500, Pos::new(2, 2));
+    assert!(w.set_burning(branch, &rules));
+    assert_eq!(w.burning(branch), Some(true));
+    // 1.5 kg: √1.5 × 30 = 36 minutes of flames, losing three quarters.
+    run(&mut w, &rules, minutes(30));
+    assert_eq!(w.burning(branch), Some(true));
+    let mass = w.item(branch).unwrap().mass_g();
+    assert!((500..1000).contains(&mass), "{mass}");
+    run(&mut w, &rules, minutes(10));
+    assert_eq!(w.burning(branch), Some(false), "embers after 37 minutes");
+    // Then √1.5 × 60 = 73 minutes of embers, and nothing.
+    run(&mut w, &rules, minutes(60));
+    assert_eq!(w.burning(branch), Some(false));
+    let events = run(&mut w, &rules, minutes(20));
+    assert!(w.item(branch).is_none(), "burnt to ash");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::ItemRemoved { item, .. } if *item == branch))
+    );
+    let log = w.fire_log();
+    assert_eq!(log.fires.len(), 1);
+    assert!(log.fires[0].out_tick.is_some());
+}
+
+#[test]
+fn wood_laid_on_embers_catches_and_flames_again() {
+    let rules = rules();
+    let mut w = world_of(Terrain::Rock, 8);
+    let first = w.spawn_item("branch", 1500, Pos::new(2, 2));
+    w.set_burning(first, &rules);
+    run(&mut w, &rules, minutes(45));
+    assert_eq!(w.burning(first), Some(false), "embers");
+    // A branch beside it, on the next tile, does not catch; one laid on
+    // the embers does, in minutes.
+    let beside = w.spawn_item("branch", 1500, Pos::new(3, 2));
+    let laid = w.spawn_item("branch", 1500, Pos::new(2, 2));
+    let stone = w.spawn_item("flint", 400, Pos::new(2, 2));
+    run(&mut w, &rules, minutes(20));
+    assert_eq!(w.burning(laid), Some(true), "it flames again");
+    assert_eq!(w.burning(beside), None);
+    assert_eq!(w.burning(stone), None, "a flint does not burn");
+}
+
+#[test]
+fn a_brand_burns_on_in_the_hand_and_is_gone_when_spent() {
+    let rules = rules();
+    // Rock cannot be walked: a body stands on a tile of grass alone.
+    let mut map = Map::filled(8, 8, Terrain::Rock);
+    map.set(Pos::new(2, 2), Terrain::Grass);
+    let mut w = World::empty(calendar(), map);
+    let body = w.spawn_body(Pos::new(2, 2));
+    let branch = w.spawn_item("branch", 1500, Pos::new(2, 2));
+    w.set_burning(branch, &rules);
+    w.queue(Intention::PickUp { body, item: branch });
+    run(&mut w, &rules, 1);
+    assert!(w.body(body).unwrap().has(branch), "taken by its cold end");
+    run(&mut w, &rules, minutes(20));
+    assert_eq!(w.burning(branch), Some(true), "it burns on in the hand");
+    assert!(w.fire_log().brands.contains_key(&branch));
+    let load = w.body(body).unwrap().load_g();
+    assert!(load < 1500, "lighter as it burns: {load}");
+    run(&mut w, &rules, minutes(100));
+    assert!(w.item(branch).is_none());
+    assert!(
+        !w.body(body).unwrap().has(branch),
+        "spent, it leaves the hand"
+    );
+    assert_eq!(w.body(body).unwrap().load_g(), 0);
+}
+
+#[test]
+fn dry_ground_carries_a_fire_and_wet_ground_does_not() {
+    let mut rules = rules();
+    // Grass at its most: in summer, 800 a passing, well over the
+    // lattice's threshold of 500.
+    rules.burning.as_mut().unwrap().most_tiles = 300;
+    rules.burning.as_mut().unwrap().grass.spread_permille = 1000;
+    let law = rules.burning.clone().unwrap();
+    // Winter: the ground is wet, a strike on open grass lights nothing.
+    let mut w = world_of(Terrain::Grass, 96);
+    to_day(&mut w, &rules, 49);
+    w.lightning_strike(Pos::new(48, 48), &law, &rules);
+    assert_eq!(w.fire_log().fires.len(), 0);
+    assert_eq!(w.fire_log().struck_nothing, 1);
+    // Summer, by day: dry grass runs to the fire's bound.
+    let mut w = world_of(Terrain::Grass, 96);
+    to_day(&mut w, &rules, 20);
+    run(&mut w, &rules, minutes(300));
+    w.lightning_strike(Pos::new(48, 48), &law, &rules);
+    run(&mut w, &rules, minutes(600));
+    let fire = &w.fire_log().fires[0];
+    assert!(fire.tiles > 20, "{fire:?}");
+    assert!(fire.tiles <= 300 && fire.bounded, "{fire:?}");
+    assert!(w.burnt(Pos::new(48, 48)));
+    // Water stops it: a river across the meadow.
+    let mut map = Map::filled(96, 96, Terrain::Grass);
+    for y in 0..96 {
+        map.set(Pos::new(50, y), Terrain::Water);
+    }
+    let mut w = World::empty(calendar(), map);
+    to_day(&mut w, &rules, 20);
+    run(&mut w, &rules, minutes(300));
+    w.lightning_strike(Pos::new(40, 48), &law, &rules);
+    run(&mut w, &rules, minutes(600));
+    assert!((51..96).all(|x| (0..96).all(|y| !w.burnt(Pos::new(x, y)))));
+}
+
+#[test]
+fn a_burnt_plant_loses_its_crop_of_the_cycle() {
+    let (mut w, mut content, chunk, bush) = crate::crops::tests::valley_with("raspberry");
+    content = content
+        .with_burning(include_str!("../../../../content/burning.ron"))
+        .unwrap();
+    crate::crops::tests::run_to(&mut w, &content, 20);
+    let crop = content
+        .crops
+        .iter()
+        .position(|c| c.gives == "raspberries")
+        .unwrap();
+    let before = w.ripe_of_crop(chunk, bush.source, bush.at, crop);
+    assert!(before.is_some(), "ripe in summer");
+    let tile = bush.at.tile();
+    assert!(matches!(
+        w.map().get(tile),
+        Some(Terrain::Grass | Terrain::Forest)
+    ));
+    let law = content.burning.clone().unwrap();
+    let fire = w.new_fire(Cause::Set, tile, false);
+    w.ignite_ground(tile, fire, &law, &content);
+    assert_eq!(w.ripe_of_crop(chunk, bush.source, bush.at, crop), None);
+    assert!(w.fire_log().fires[0].food_g >= u64::from(before.unwrap().1));
+}
+
+#[test]
+fn lightning_falls_in_the_warm_seasons_and_never_in_winter() {
+    let mut rules = rules();
+    // Ten thousand times the compression, to count many on a small world.
+    rules.burning.as_mut().unwrap().compression = 1_000_000;
+    let mut w = world_of(Terrain::Rock, 256);
+    w.set_life_seed(7);
+    let per_day = w.calendar().ticks_per_day();
+    run(&mut w, &rules, 64 * per_day);
+    let log = w.fire_log();
+    // On rock nothing burns: every strike is struck nothing.
+    let strikes: u32 = log.strikes.values().sum();
+    assert_eq!(strikes, log.struck_nothing);
+    assert!(strikes > 30, "{strikes}");
+    // Counted again by season, from the same draws: none in winter.
+    let mut w = world_of(Terrain::Rock, 256);
+    w.set_life_seed(7);
+    let mut by_season = [0_u32; 4];
+    for count in &mut by_season {
+        let before: u32 = w.fire_log().strikes.values().sum();
+        run(&mut w, &rules, 16 * per_day);
+        *count = w.fire_log().strikes.values().sum::<u32>() - before;
+    }
+    assert_eq!(by_season[3], 0, "{by_season:?}");
+    assert!(
+        by_season[1] > by_season[0] && by_season[1] > by_season[2],
+        "{by_season:?}"
+    );
+}
+
+#[test]
+fn a_strike_goes_to_the_tallest_tree_which_smoulders_and_drops_burning_wood() {
+    let (mut w, content, _, _) = crate::crops::tests::valley_with("hazel");
+    let content = content
+        .with_burning(include_str!("../../../../content/burning.ron"))
+        .unwrap();
+    let law = content.burning.clone().unwrap();
+    // A point in the woods: the first forest tile with trees near.
+    let pos = (0..256)
+        .flat_map(|y| (0..256).map(move |x| Pos::new(x, y)))
+        .find(|p| w.map().get(*p) == Some(Terrain::Forest) && w.tallest_near(*p, 30).is_some())
+        .unwrap();
+    let at = w.tallest_near(pos, 30).unwrap();
+    let tallest = |w: &World| -> f32 {
+        let mut most = 0.0_f32;
+        for cy in -1..=1 {
+            for cx in -1..=1 {
+                let c = ChunkPos::new(pos.chunk().x + cx, pos.chunk().y + cy);
+                for t in w.trees_in(c).iter() {
+                    let p = t.at.tile();
+                    if (p.x - pos.x).pow(2) + (p.y - pos.y).pow(2) <= 900 {
+                        most = most.max(content.species[t.species].height_m);
+                    }
+                }
+            }
+        }
+        most
+    };
+    let struck_height = {
+        let c = at.chunk();
+        w.trees_in(c)
+            .iter()
+            .find(|t| t.at.tile() == at)
+            .map(|t| content.species[t.species].height_m)
+            .unwrap()
+    };
+    assert!((struck_height - tallest(&w)).abs() < f32::EPSILON);
+    w.lightning_strike(pos, &law, &content);
+    let fire = &w.fire_log().fires[0];
+    assert!(fire.tree && fire.at == at);
+    assert_eq!(fire.things, law.tree.drops, "burning branches dropped");
+    // It smoulders after its hour of flames.
+    let per_day = w.calendar().ticks_per_day();
+    let mut events = Vec::new();
+    w.advance(ticks_of(90, per_day), &content, &mut events);
+    assert!(
+        w.fires
+            .trees
+            .iter()
+            .any(|t| t.at == at && t.flames_end <= w.tick().0)
+    );
+}
+
+#[test]
+fn a_fire_lights_the_night_by_the_square_of_the_distance() {
+    let rules = rules();
+    let mut w = world_of(Terrain::Rock, 64);
+    // Deep in the night.
+    run(&mut w, &rules, minutes(1300));
+    assert!(w.is_night(&rules));
+    let dark = w.lux_at(Pos::new(30, 20), &rules).unwrap();
+    let log = w.spawn_item("log", 25_000, Pos::new(10, 20));
+    w.set_burning(log, &rules);
+    run(&mut w, &rules, minutes(2));
+    let near = w.lux_at(Pos::new(13, 20), &rules).unwrap() - dark;
+    let far = w.lux_at(Pos::new(16, 20), &rules).unwrap() - dark;
+    assert!(near > 1.0, "{near}");
+    let ratio = near / far;
+    assert!((3.5..4.5).contains(&ratio), "{ratio}");
+    // A body sees it from afar under the open sky.
+    assert_ne!(w.burning_seen_from(Pos::new(60, 60), &rules), []);
+}
+
+#[test]
+fn a_fire_keeps_the_night_cold_off_those_close_to_it() {
+    let rules = rules();
+    let mut map = Map::filled(32, 8, Terrain::Rock);
+    for x in 0..32 {
+        map.set(Pos::new(x, 4), Terrain::Grass);
+    }
+    let mut w = World::empty(calendar(), map);
+    let near = w.spawn_body(Pos::new(3, 4));
+    let far = w.spawn_body(Pos::new(30, 4));
+    // At dusk, a log burning a metre from the first, on rock.
+    run(&mut w, &rules, minutes(1000));
+    let log = w.spawn_item("log", 25_000, Pos::new(3, 3));
+    w.set_burning(log, &rules);
+    run(&mut w, &rules, minutes(240));
+    let cold = |w: &World, b| w.body(b).unwrap().condition().cold.points();
+    assert!(cold(&w, far) > 0, "the night is cold");
+    assert!(
+        cold(&w, near) * 2 < cold(&w, far),
+        "{} {}",
+        cold(&w, near),
+        cold(&w, far)
+    );
+    assert!(w.fire_log().warm_nights.iter().any(|(b, _)| *b == near));
+    assert!(!w.fire_log().warm_nights.iter().any(|(b, _)| *b == far));
+}
