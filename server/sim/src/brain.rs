@@ -2908,6 +2908,10 @@ pub struct Mind {
     /// The grams of food its arms and containers could still take at its
     /// last thought: the load of its next trip ([`load`]).
     room_g: u32,
+    /// The day's light left at its last thought, in millionths of a game
+    /// minute, read on the sky ([`light_left_umin`]): what a trip it sets
+    /// off on now can gather in ([`Mind::trip_now`]).
+    light_umin: u64,
     /// The places its notebook forgot for want of room, and the tiles from
     /// home they lay at, summed: a measure.
     forgotten: (u64, u64),
@@ -3139,10 +3143,12 @@ const FACT_ASIDE: u8 = 0x04;
 pub const STOP_NONE: u8 = 0;
 /// It went home carrying what it wanted.
 pub const STOP_FULL: u8 = 1;
-/// Its group went home (its caller full, or enough of the group), itself
-/// not full.
+/// Its group ended (its place bare, its caller dead), itself not full;
+/// before 2 December 2026 (S9) also its caller's call home.
 pub const STOP_GROUP: u8 = 2;
-/// Nothing left to gather that it knew of, not full.
+/// Nothing left to gather that it knew of, not full: carrying food, or
+/// hungry with food at its hearth (O3, amended 2 December 2026), or by
+/// its choice of the day.
 pub const STOP_NOTHING: u8 = 3;
 /// Night fell.
 pub const STOP_NIGHT: u8 = 4;
@@ -3215,6 +3221,7 @@ impl Mind {
             tile_umin: REFERENCE_TILE_UMIN,
             effort_j: (0, 0),
             room_g: 0,
+            light_umin: u64::MAX,
             forgotten: (0, 0),
             gathered: (0, 0),
             habit: Vec::new(),
@@ -3343,6 +3350,19 @@ impl Mind {
             home: self.ways.home,
             walk_j_per_tile: self.effort_j.0,
             gather_j_per_hour: self.effort_j.1,
+            light_umin: u64::MAX,
+        }
+    }
+
+    /// How it weighs a trip it would set off on now: as [`Mind::trip`],
+    /// with the day's light left at its last thought, the time its
+    /// gathering has before the dark (2 December 2026). A place weighed
+    /// for another day (told at the fire, forgotten, planned for
+    /// tomorrow) is weighed by [`Mind::trip`], in a whole day's light.
+    fn trip_now(&self) -> Trip {
+        Trip {
+            light_umin: self.light_umin,
+            ..self.trip()
         }
     }
 
@@ -9897,6 +9917,7 @@ fn decide_own(
     // The world refuses a gather to a body whose arms and containers are
     // full (D57).
     mind.room_g = body.food_room_g(&rules.movement);
+    mind.light_umin = light_left_umin(world, rules);
     let can_carry = mind.room_g > 0;
     // Night is the dark it perceives, not an hour (1 December 2026): too
     // dark to see fruit within a hand's reach.
@@ -10288,6 +10309,30 @@ fn decide_own(
         return mind.says(decision, Means::GatherStore);
     }
     let home = (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES;
+    // Nothing worth a step by day, its store not met (O3, amended 2
+    // December 2026: before, it walked home, the order "nothing to do,
+    // home"): it goes home only when home brings it something it weighs.
+    // A walk home it set off on for its reason goes on.
+    if gathers
+        && !full
+        && !home
+        && mind.doing != Doing::Home
+        && !nothing_home(world, rules, reserves, (id, hungry), mind)
+    {
+        mind.doing = Doing::Nothing;
+        mind.slot.say(Means::Idle);
+        if body.is_walking() || body.is_pausing() {
+            // Walking (home, or to a place gone): it stops where it is.
+            return decision(
+                Intention::MoveTo {
+                    body: id,
+                    target: here,
+                },
+                Why::Gather,
+            );
+        }
+        return None;
+    }
     // Out by its choice by day (amended 25 November 2026), it does not
     // walk home: going on, it looks farther; staying, or with nothing to
     // go on to, it stays where it stands until the night.
@@ -10476,6 +10521,30 @@ fn decide_own(
         mind.stop = Some((reason, carried_kj(world, rules, id)));
     }
     decision(Intention::MoveTo { body: id, target }, why)
+}
+
+/// Whether `id`, by day with nothing it knows worth a step and its store
+/// not met, goes home now rather than stay where it stands (O3, amended
+/// 2 December 2026; D61's frame). Staying gains nothing now and going
+/// costs the walk home, the walk it will make before the night either
+/// way: what tips it is what home holds for it. The food it carries,
+/// whose place is its hearth (the central place, Orians and Pearson
+/// 1979: a trip ends when nothing left is worth gathering, and the load
+/// goes home); hungry, its hearth's reserve it knows of. Carrying
+/// nothing, not hungry, it stays: a place it left for later may open
+/// again, and the evening's choice (the point of no return, the
+/// lever of a belief of the dark) takes it home. What it may do at home
+/// by day (its hands, its company) is not weighed: home brings no more
+/// than it brings anywhere.
+fn nothing_home(
+    world: &World,
+    rules: &Content,
+    reserves: &pooling::Reserves,
+    (id, hungry): (BodyId, bool),
+    mind: &Mind,
+) -> bool {
+    carried_kj(world, rules, id) > 0
+        || (hungry && pooling::known_share_kj(world, rules, reserves, mind) > 0)
 }
 
 /// A tree or plant to gather from, and the material its crop gives.
@@ -10713,6 +10782,9 @@ struct Trip {
     home: Pos,
     walk_j_per_tile: u64,
     gather_j_per_hour: u64,
+    /// The light left for the trip, in millionths of a game minute
+    /// (`u64::MAX`: a whole day's).
+    light_umin: u64,
 }
 
 /// A game hour, in millionths of a game minute.
@@ -10734,10 +10806,27 @@ const HOUR_UMIN: u64 = 60_000_000;
 /// burns more than it brings. It replaces a worth halved at a walk of
 /// 30 game minutes (the way `worth_half_minutes`), which was the gross
 /// rate of an hour's gathering with a walk back to where one weighed.
+///
+/// Fruit is not seen in the dark (amended 2 December 2026): the
+/// gathering lasts at most the light its walk there leaves of
+/// `trip.light_umin`, and gives that share of its load. A trip whose
+/// walk there takes the light left gathers nothing and only burns. The
+/// walk home may end in the dark: its time and energy count, its risk is
+/// not weighed here.
 fn worth((kj, gathered_umin): (u64, u64), from: Pos, to: Pos, trip: Trip) -> i64 {
     let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b)).unwrap_or(0).isqrt();
-    let walked = tiles(from, to).saturating_add(tiles(to, trip.home));
+    let there = tiles(from, to);
+    let walked = there.saturating_add(tiles(to, trip.home));
     let walk_umin = walked.saturating_mul(trip.tile_umin);
+    let light = trip
+        .light_umin
+        .saturating_sub(there.saturating_mul(trip.tile_umin));
+    let (kj, gathered_umin) = if gathered_umin > light {
+        let share = u128::from(kj) * u128::from(light) / u128::from(gathered_umin);
+        (u64::try_from(share).unwrap_or(u64::MAX), light)
+    } else {
+        (kj, gathered_umin)
+    };
     let spent_j = walked
         .saturating_mul(trip.walk_j_per_tile)
         .saturating_add(trip.gather_j_per_hour.saturating_mul(gathered_umin) / HOUR_UMIN);
@@ -11838,10 +11927,12 @@ enum Turn {
 }
 
 /// A member of a group at its turn (D56): one carrying what it wanted is
-/// full; the caller calls the group home when it is full itself or when
-/// `home_when_full_percent` of those still with it are; then the members
-/// walk home behind it when within reach. One full before that waits by
-/// the caller while it sees it, or goes home alone.
+/// full; the caller calls the group home when it is full itself (S9,
+/// amended 2 December 2026: before, also when half of those with it
+/// were, `home_when_full_percent`). Each stops by its own value: a member
+/// full walks home behind it when within reach; one not full, seeing the
+/// call, is done with the group and gathers on alone. One full before
+/// that waits by the caller while it sees it, or goes home alone.
 fn group_turn(
     world: &World,
     rules: &Content,
@@ -11892,27 +11983,10 @@ fn group_turn(
     if !g.arrived.contains_key(&id) && ended.is_none() && !home {
         return Turn::Go;
     }
-    if id == leader && !g.home && g.ended.is_none() {
-        // The caller counts the members it sees, and the full among them
-        // (one laden standing by, an evident state), never one out of
-        // its sight.
-        let around: Vec<BodyId> = g
-            .members
-            .iter()
-            .skip(1)
-            .copied()
-            .filter(|m| {
-                world
-                    .body(*m)
-                    .is_some_and(|b| b.condition().vitality.points() > 0 && in_sight(b.pos()))
-            })
-            .collect();
-        let with = around.len() + 1;
-        let laden = around.iter().filter(|m| g.full.contains(m)).count();
-        let percent = usize::try_from(rules.needs.decisions.home_when_full_percent).unwrap_or(100);
-        if full || laden * 100 >= with * percent {
-            g.home = true;
-        }
+    // The caller goes home by its own value, full (S9, amended 2
+    // December 2026).
+    if id == leader && !g.home && g.ended.is_none() && full {
+        g.home = true;
     }
     let (home, ended) = if seen {
         (g.home, g.ended)
@@ -11921,6 +11995,11 @@ fn group_turn(
     };
     if home || ended.is_some() {
         plan_done(mind);
+        // Called home, not full: done with the group, it gathers on by
+        // its own value (S9, amended 2 December 2026).
+        if home && ended.is_none() && !full {
+            return Turn::Go;
+        }
         if id != leader
             && let Some(lead) = lead
             && lead.is_walking()
@@ -12030,7 +12109,7 @@ fn place_to_gather(
                 load(mind.seasons.now(seen.kind), seen.best_kj, mind.room_g),
                 here,
                 place_centre(*key, side),
-                mind.trip(),
+                mind.trip_now(),
             );
             Some((*key, worth, seen.holding))
         })
@@ -12254,7 +12333,7 @@ fn pick_in_place<'a>(
     let side = place_side(rules);
     let chunk = place_centre(key, side).chunk();
     let (x0, y0) = (key.0 * side, key.1 * side);
-    let trip = mind.trip();
+    let trip = mind.trip_now();
     let reach = patch_reach(rules);
     let PlaceRead {
         picks,
@@ -13619,15 +13698,31 @@ pub fn carried_kj(world: &World, rules: &Content, id: BodyId) -> u64 {
 /// in the content, the night by the hour.
 fn light_left_tiles(world: &World, rules: &Content, body: &Body) -> u64 {
     let calendar = world.calendar();
+    let ticks = light_left_ticks(world, rules);
+    let seconds = ticks / u64::from(calendar.ticks_per_second()).max(1);
+    paced_cm(rules, body, rules.movement.walk_speed_cm_per_s) * seconds / 100
+}
+
+/// The game ticks of the day's light left, read on the sky as
+/// [`light_left_tiles`] reads it (none at night).
+fn light_left_ticks(world: &World, rules: &Content) -> u64 {
+    let calendar = world.calendar();
     let now = world.time();
-    let ticks = world.open_light_left_ticks(rules).unwrap_or_else(|| {
+    world.open_light_left_ticks(rules).unwrap_or_else(|| {
         let night_at = calendar.ticks_per_day()
             * u64::from(rules.needs.night_from_percent.get(now.season))
             / 100;
         night_at.saturating_sub(now.tick_of_day)
-    });
-    let seconds = ticks / u64::from(calendar.ticks_per_second()).max(1);
-    paced_cm(rules, body, rules.movement.walk_speed_cm_per_s) * seconds / 100
+    })
+}
+
+/// The day's light left ([`light_left_ticks`]), in millionths of a game
+/// minute (a 1,440th of the game day): the time a trip set off on now has
+/// to gather in (2 December 2026).
+fn light_left_umin(world: &World, rules: &Content) -> u64 {
+    let per_day = world.calendar().ticks_per_day().max(1);
+    let umin = u128::from(light_left_ticks(world, rules)) * 1_440_000_000 / u128::from(per_day);
+    u64::try_from(umin).unwrap_or(u64::MAX)
 }
 
 /// Whether `body` standing at `here` is past its point of no return
@@ -16184,6 +16279,7 @@ mod tests {
             home,
             walk_j_per_tile: 130,
             gather_j_per_hour: 620_000,
+            light_umin: u64::MAX,
         };
         let crumb = (190, gather_umin(190, 2850));
         let full = (2850, HOUR_UMIN);
@@ -16221,11 +16317,50 @@ mod tests {
             home,
             walk_j_per_tile: 130,
             gather_j_per_hour: 620_000,
+            light_umin: u64::MAX,
         };
         let far_off = Pos::new(480, 0);
         let by_arms = worth(load(Some(pears), 9600, 1000), home, far_off, trip);
         let by_hour = worth(load(None, 9600, 1000), home, far_off, trip);
         assert_eq!((by_arms, by_hour), (1696, 4427));
+    }
+
+    #[test]
+    fn a_trip_gathers_only_while_the_light_lasts() {
+        // A quarter of an hour fills the arms: 2,400 kJ of a rich plant
+        // 240 tiles off (a quarter of an hour's walk), 600 kJ of crumbs
+        // 32 tiles off.
+        let home = Pos::new(0, 0);
+        let day = Trip {
+            tile_umin: 62_500,
+            home,
+            walk_j_per_tile: 130,
+            gather_j_per_hour: 620_000,
+            light_umin: u64::MAX,
+        };
+        let (rich, crumbs) = ((2400, 15_000_000), (600, 15_000_000));
+        let (far_off, near) = (Pos::new(240, 0), Pos::new(32, 0));
+        // By day the rich plant is worth the walk.
+        assert!(worth(rich, home, far_off, day) > worth(crumbs, home, near, day));
+        // Twenty minutes before the dark, its walk there leaves five
+        // minutes of light to gather in: the crumbs at hand are worth
+        // more, and they are worth what they were by day.
+        let dusk = Trip {
+            light_umin: 20_000_000,
+            ..day
+        };
+        assert!(worth(rich, home, far_off, dusk) < worth(crumbs, home, near, dusk));
+        assert_eq!(
+            worth(crumbs, home, near, dusk),
+            worth(crumbs, home, near, day)
+        );
+        // Its walk there taking the light left, it gathers nothing: the
+        // trip only burns.
+        let late = Trip {
+            light_umin: 10_000_000,
+            ..day
+        };
+        assert!(worth(rich, home, far_off, late) < 0);
     }
 
     #[test]
@@ -16428,6 +16563,9 @@ mod tests {
         let at = world.body(id).unwrap().pos();
         brains.adopt_at(&world, &rules, id, at);
         near_sighted(&mut brains, id);
+        // Near-sighted at six minutes a tile, not an hour: the day's light
+        // left (2 December 2026) would end its trips a few tiles out.
+        brains.minds.get_mut(&id).unwrap().tile_umin = HOUR_UMIN / 10;
         (world, rules, id, brains)
     }
 
@@ -16788,6 +16926,7 @@ mod tests {
             home,
             walk_j_per_tile: 130,
             gather_j_per_hour: 620_000,
+            light_umin: u64::MAX,
         };
         // At home: an hour of a plant giving 2,500 kJ nets 1,880.
         assert_eq!(worth((2500, HOUR_UMIN), home, home, trip), 1880);
@@ -18270,9 +18409,11 @@ mod tests {
             "it drank at the river"
         );
         assert!(world.bodies[0].condition.thirst.points() < THIRSTY);
+        // Nothing to carry home, it stays by the water (O3, amended 2
+        // December 2026: before, it walked home after).
         assert!(
-            decided.iter().any(|(_, d)| d.why == Why::Home),
-            "and walks home after: {decided:?}"
+            decided.iter().all(|(_, d)| d.why != Why::Home),
+            "it stays: {decided:?}"
         );
         let mind = brains.mind(BodyId(1)).unwrap();
         assert!(
@@ -18345,12 +18486,42 @@ mod tests {
     }
 
     #[test]
+    fn by_day_with_nothing_worth_a_step_it_goes_home_only_for_what_home_holds() {
+        // O3, amended 2 December 2026: before, it walked home.
+        let mut world = field(64, 60, Pos::new(30, 30));
+        let rules = rules();
+        let id = world.bodies[0].id();
+        let mut mind = Mind::new(Pos::new(5, 5));
+        // Not hungry, knowing nothing to gather, carrying nothing: it
+        // stays where it stands.
+        assert_eq!(decide_alone(&world, &rules, id, &mut mind), None);
+        assert_eq!(mind.doing, Doing::Nothing);
+        // Carrying food, its trip is over: the load goes home.
+        laden(&mut world, &rules, id);
+        let mut mind = Mind::new(Pos::new(5, 5));
+        assert_eq!(
+            decide_alone(&world, &rules, id, &mut mind),
+            Some(Decision {
+                intention: Intention::MoveTo {
+                    body: id,
+                    target: Pos::new(5, 5)
+                },
+                why: Why::Home
+            })
+        );
+    }
+
+    #[test]
     fn at_night_it_walks_home_and_sleeps_there() {
         let mut world = field(64, 60, Pos::new(30, 30));
         let mut brains = piloted(&world);
-        // Born away from the camp by day: home first.
+        // Born away from the camp by day, nothing to carry home: it stays
+        // there (O3, amended 2 December 2026: before, home first).
         let (_, decided) = run(&mut world, &mut brains, 1);
-        assert_eq!(decided[0].1.why, Why::Home);
+        assert!(
+            decided.iter().all(|(_, d)| d.why != Why::Home),
+            "{decided:?}"
+        );
         let (events, decided) = run(&mut world, &mut brains, 7200);
         assert!(events.iter().any(|e| matches!(e, Event::NightFell { .. })));
         assert!(
@@ -18504,6 +18675,19 @@ mod tests {
 
     /// A field of 128 tiles, a lake from x 40 to 47 down to y 99, a body
     /// at `at`, its homes `a` (10, 50) and `b` (90, 50) on either side.
+    /// `id` picks up 100 g of berries where it stands: a load for its
+    /// hearth (O3, amended 2 December 2026).
+    fn laden(world: &mut World, rules: &Content, id: BodyId) {
+        let at = world.body(id).unwrap().pos();
+        let berries = world.spawn_item("berries", 100, at);
+        world.queue(Intention::PickUp {
+            body: id,
+            item: berries,
+        });
+        world.step(rules, &mut Vec::new());
+        assert!(carried_kj(world, rules, id) > 0);
+    }
+
     fn lake_between(at: Pos) -> (World, Pos, Pos) {
         let mut map = Map::filled(128, 128, Terrain::Grass);
         for x in 40..48 {
@@ -18536,7 +18720,10 @@ mod tests {
         // lake; its home going back to A, it sets off by that way, never
         // straight into the lake.
         let rules = trips_rules(0);
-        let (world, a, b) = lake_between(Pos::new(90, 50));
+        let (mut world, a, b) = lake_between(Pos::new(90, 50));
+        // A load for its hearth takes it home (O3, amended 2 December 2026).
+        let first_body = world.bodies[0].id();
+        laden(&mut world, &rules, first_body);
         let map = world.map();
         assert!(!clear_line(map, b, a), "the straight line is barred");
         let id = world.bodies[0].id();
@@ -18604,7 +18791,10 @@ mod tests {
     #[test]
     fn with_no_way_walked_between_its_homes_a_body_walks_home_straight_as_before() {
         let rules = trips_rules(0);
-        let (world, a, b) = lake_between(Pos::new(90, 50));
+        let (mut world, a, b) = lake_between(Pos::new(90, 50));
+        // A load for its hearth takes it home (O3, amended 2 December 2026).
+        let first_body = world.bodies[0].id();
+        laden(&mut world, &rules, first_body);
         let id = world.bodies[0].id();
         let mut brains = piloted_with(&world, &rules);
         let mind = brains.minds.get_mut(&id).unwrap();
@@ -19832,6 +20022,7 @@ mod tests {
                                     home: here,
                                     walk_j_per_tile: 0,
                                     gather_j_per_hour: 0,
+                                    light_umin: u64::MAX,
                                 },
                             ),
                         )),
@@ -26267,17 +26458,28 @@ mod tests {
             "out of sight it goes on as it last saw"
         );
         assert!(!brains.minds[&member].plan.unwrap().done);
-        // Its caller in sight: it sees it go home.
+        // Its caller in sight: it sees it go home. Not full, it is done
+        // with the group and gathers on alone (S9, amended 2 December
+        // 2026); full, it goes home.
         world.teleport(member, Pos::new(at.x + 1, at.y), &rules, &mut Vec::new());
-        assert!(!matches!(
+        assert!(matches!(
             turn_of(&world, &rules, &mut brains, member, false),
+            Turn::Go
+        ));
+        assert!(brains.minds[&member].plan.unwrap().done);
+        brains.minds.get_mut(&member).unwrap().plan = Some(Plan {
+            done: false,
+            ..brains.minds[&member].plan.unwrap()
+        });
+        assert!(!matches!(
+            turn_of(&world, &rules, &mut brains, member, true),
             Turn::Go
         ));
         assert!(brains.minds[&member].plan.unwrap().done);
     }
 
     #[test]
-    fn a_caller_counts_full_only_the_members_it_sees() {
+    fn a_caller_calls_its_group_home_by_its_own_value_only() {
         let (mut world, rules, mut brains, _, camp) = deciding(2);
         let (lead, member) = (BodyId(1), BodyId(2));
         let p = place_of(camp, place_side(&rules));
@@ -26291,13 +26493,14 @@ mod tests {
             turn_of(&world, &rules, &mut brains, lead, false),
             Turn::Go
         ));
-        assert!(
-            !brains.groups[&lead].home,
-            "it does not know the member is full"
-        );
-        // Laden by it: it sees it, and calls the group home.
+        assert!(!brains.groups[&lead].home);
+        // Laden by it, the member does not call it home (S9, amended 2
+        // December 2026: before, half of the group full called it).
         world.teleport(member, Pos::new(at.x + 1, at.y), &rules, &mut Vec::new());
         let _ = turn_of(&world, &rules, &mut brains, lead, false);
+        assert!(!brains.groups[&lead].home, "half full, it gathers on");
+        // Full itself, it calls the group home.
+        let _ = turn_of(&world, &rules, &mut brains, lead, true);
         assert!(brains.groups[&lead].home);
     }
 

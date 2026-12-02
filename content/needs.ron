@@ -640,9 +640,6 @@
     //                          for nothing takes half away: a weight from
     //                          its own record, never a label;
     // habit_floor:         10 — never under a tenth of the chance.
-    // home_when_full_percent: 50 — the caller goes home with its group
-    //                          when half of the group carries what it
-    //                          wanted; those already full wait by it.
     // behind_tiles:        24 — on its way the caller looks behind: while a
     //                          member not yet there is farther than 24
     //                          tiles from it, it stops and waits (the
@@ -697,7 +694,6 @@
         habit_seasons: 4,
         habit_weight: 50,
         habit_floor: 10,
-        home_when_full_percent: 50,
         behind_tiles: 24,
         behind_wait_minutes: 30,
         facts_kept: 32,

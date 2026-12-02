@@ -334,7 +334,7 @@ clock, the only field no seed decides.
 | `seasons[].lookers_will_x10` | The will at noon of those who looked, mean over their looked days, × 10; `null` without one | integer |
 | `seasons[].lookers_explore_x10` | Their confidence in exploring, likewise | integer |
 | `bilan.standing.*.days` | The review's measure (lot 5b: by what way being named or set aside changes what each carries), over the whole run, by the day's standing: `named` (called first by name at the fire), `set_aside`, then by what it said, `joined`, `called`, `alone`, `looked`, `nothing`: person-days | count |
-| `bilan.standing.*.why.*` | Of them, why it first went home from gathering: `never` (it never went home from gathering), `full` (it carried what it wanted), `group` (its group went home, itself not full), `nothing_left` (nothing it knew of left to gather, not full), `night` | count |
+| `bilan.standing.*.why.*` | Of them, why it first went home from gathering: `never` (it never went home from gathering), `full` (it carried what it wanted), `group` (its group went home, itself not full; since 2 December 2026, S9, a member not full gathers on, so this is rare), `nothing_left` (nothing it knew of left to gather, not full; since 2 December 2026, O3, it goes home then only carrying food or hungry with food at its hearth, or by its choice of the evening, and otherwise stays where it stands), `night` | count |
 | `bilan.standing.*.gathered_x10` | What it gathered, in per cent of a day of its need, × 10, on average | integer |
 | `bilan.standing.*.at_stop_x10` | What it carried when it first went home, likewise, over the days it went | integer |
 | `bilan.standing.*.evening_x10` | What it carried at nightfall, likewise | integer |

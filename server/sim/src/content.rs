@@ -3352,9 +3352,6 @@ pub struct Decisions {
     pub habit_weight: u32,
     /// The chance never falls under this per cent of itself.
     pub habit_floor: u32,
-    /// The caller goes home with its group when this per cent of the
-    /// group carries what it wanted.
-    pub home_when_full_percent: u32,
     /// On its way the caller stops and waits while a member not yet there
     /// stands farther from it than this, in tiles on each axis ("look
     /// behind"). 0: it never looks behind.
@@ -3430,7 +3427,6 @@ impl Default for Decisions {
             habit_seasons: 4,
             habit_weight: 50,
             habit_floor: 10,
-            home_when_full_percent: 50,
             behind_tiles: 0,
             behind_wait_minutes: 0,
             facts_kept: 0,
@@ -3510,10 +3506,8 @@ impl Decisions {
                 "decisions: plants_per_gatherer and group_max are 1 or more",
             ));
         }
-        if self.habit_floor > 100 || self.home_when_full_percent > 100 {
-            return Err(ContentError::Needs(
-                "decisions: habit_floor and home_when_full_percent are per cent",
-            ));
+        if self.habit_floor > 100 {
+            return Err(ContentError::Needs("decisions: habit_floor is a per cent"));
         }
         if self.reviews() && (self.review_bad == 0 || self.review_bad > self.review_outings) {
             return Err(ContentError::Needs(
