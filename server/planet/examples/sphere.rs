@@ -95,10 +95,11 @@ fn main() {
         let report = match scene {
             "imprint" => imprint(&out, &s, &planet(), pictures, load, diag),
             "rigid" => rigid(&s, planet()),
-            "cap" => cap(&out, &s, planet(), pictures, true),
-            "cap-intact" => cap(&out, &s, planet(), pictures, false),
+            "cap" => cap(&out, &s, planet(), pictures, Rim::Hot),
+            "cap-damaged" => cap(&out, &s, planet(), pictures, Rim::Damaged),
+            "cap-intact" => cap(&out, &s, planet(), pictures, Rim::Intact),
             "cap-look" => {
-                let r = cap(&out, &s, planet(), false, true);
+                let r = cap(&out, &s, planet(), false, Rim::Hot);
                 r.lines().next().unwrap_or("").to_string() + "\n"
             }
             "cap-cut" => {
@@ -116,7 +117,7 @@ fn main() {
                     &s,
                     whole.piece(&kept, |_, _| Outer::Wall),
                     false,
-                    false,
+                    Rim::Intact,
                 )
             }
             "square" => square(&out, &s, &planet(), pictures, side),
@@ -739,7 +740,15 @@ fn rigid(s: &Settings, planet: Net) -> String {
     rep
 }
 
-fn cap(out: &Path, s: &Settings, planet: Net, pictures: bool, weak_rim: bool) -> String {
+/// The rim of the cap: intact (80 My floor), damaged, or damaged and hot.
+#[derive(Clone, Copy, PartialEq)]
+enum Rim {
+    Intact,
+    Damaged,
+    Hot,
+}
+
+fn cap(out: &Path, s: &Settings, planet: Net, pictures: bool, ring: Rim) -> String {
     let mut rep = String::new();
     let mut g = Globe::new(planet, Setup::default(), Scene::default(), s);
     let n = g.net.len();
@@ -765,11 +774,13 @@ fn cap(out: &Path, s: &Settings, planet: Net, pictures: bool, weak_rim: bool) ->
     // An intact ring of 80 My floor holds the cap to the rest, and so
     // does a damaged one, its ductile layer intact: both runs turned the
     // whole planet nearly as one.
-    if weak_rim {
+    if ring != Rim::Intact {
         for i in 0..n {
             if ((angle(x3(&g, i)) - rim) / cell).abs() <= 1.0 {
                 g.set_damage(i, DAMAGE_FULL);
-                g.set_age(i, 0);
+                if ring == Rim::Hot {
+                    g.set_age(i, 0);
+                }
             }
         }
     }
@@ -887,8 +898,10 @@ fn cap(out: &Path, s: &Settings, planet: Net, pictures: bool, weak_rim: bool) ->
     let _ = writeln!(rep, "{}", cost.line());
     if pictures {
         save(
-            &out.join(if weak_rim {
+            &out.join(if ring == Rim::Hot {
                 "calotte.png"
+            } else if ring == Rim::Damaged {
+                "calotte-endommagee.png"
             } else {
                 "calotte-intacte.png"
             }),
