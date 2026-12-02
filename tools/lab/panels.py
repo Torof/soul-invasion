@@ -1950,11 +1950,50 @@ b.querySelectorAll('[data-cplb]').forEach(y=>y.hidden=y.dataset.cplb!==x.dataset
 GROUP_TILES = 30   # two homes set the same day within this are one departure (the campement's chain)
 
 
+def camp_lives(d):
+    """Each campement's life: `{id: {"start", "end", "tribe", "counts": {cycle: people}, "num"}}`,
+    from its events (born, split or fused into being, died) and the cycles' ends; `num` set later
+    by `moves_groups` for those it shows."""
+    cmp = d.get("campements") or {}
+    yd = reading.year_days(d)
+    last = reading.run_days(d) or 0
+    ts = reading.tribes(d) or ["A", "B"]
+    lives = {}
+    for cy in cmp.get("cycles") or []:
+        for k in cy.get("camps") or []:
+            life = lives.setdefault(k.get("id"), {"start": None, "end": last, "by": [0] * len(ts), "counts": {}})
+            life["counts"][cy.get("cycle")] = len(k.get("people") or [])
+            for i, n in enumerate(k.get("by_tribe") or []):
+                if i < len(life["by"]):
+                    life["by"][i] += n
+    for e in cmp.get("events") or []:
+        kind, day = e.get("kind"), e.get("day") or 0
+        other = e.get("other", e.get("new"))
+        born = e.get("camp") if kind == "born" else other if kind in ("split", "left_alone") else None
+        if born is not None:
+            life = lives.setdefault(born, {"start": None, "end": last, "by": [0] * len(ts), "counts": {}})
+            if life["start"] is None:
+                life["start"] = day
+        if kind == "died" and e.get("camp") in lives:
+            lives[e.get("camp")]["end"] = day
+        if kind == "fused" and other in lives:
+            lives[other]["end"] = day
+    for life in lives.values():
+        if life["start"] is None:
+            first = min(life["counts"]) if life["counts"] else 1
+            life["start"] = (first - 1) * yd
+        life["tribe"] = ts[max(range(len(ts)), key=lambda i: life["by"][i])] if any(life["by"]) else ts[0]
+    return lives
+
+
 def moves_groups(d):
     """The departures: the homes changed the same day, by one tribe, to homes within GROUP_TILES
     of each other, as `{"day", "cycle", "tribe", "bodies", "from", "to", "dist", "camp_from",
-    "camp_to", "new", "end", "end_day"}`; the campements from the cycles' ends when the run has
-    them; the end read from the first body's next home change."""
+    "camp_to", "new", "end", "end_day"}`. The campements are the ones the game measured at the
+    move when the run has them (`camp_from`, `camp_to`), else read from the cycles' ends: the
+    campement with a home within 30 m of the place, else the one the mover lived in. The end
+    read from the first body's next home change. Also returns the campements' lives, numbered
+    1, 2, 3… by birth for those shown."""
     hc = d.get("home_changes")
     if not isinstance(hc, list):
         return None
@@ -1970,123 +2009,114 @@ def moves_groups(d):
         if same is not None:
             same["bodies"].append(c.get("body"))
         else:
-            groups.append({"day": c.get("day") or 0, "tribe": letter, "bodies": [c.get("body")], "from": c.get("from") or [0, 0], "to": to})
+            groups.append({"day": c.get("day") or 0, "tribe": letter, "bodies": [c.get("body")], "from": c.get("from") or [0, 0], "to": to,
+                           "measured": ("camp_to" in c), "m_from": c.get("camp_from"), "m_to": c.get("camp_to")})
     by_body = {}
     for c in sorted(hc, key=lambda c: c.get("day") or 0):
         by_body.setdefault(c.get("body"), []).append(c)
     cmp = d.get("campements") or {}
     snaps = {cy.get("cycle"): cy.get("camps") or [] for cy in cmp.get("cycles") or []}
-    first_cycle = {}
-    for cy in sorted(snaps):
-        for k in snaps[cy]:
-            first_cycle.setdefault(k.get("id"), cy)
+    lives = camp_lives(d)
 
-    def camp_of(body, cycle):
+    def member(body, cycle):
+        return next((k.get("id") for k in snaps.get(cycle) or [] if body in (k.get("people") or [])), None)
+
+    def near(pos, cycle):
+        best = None
         for k in snaps.get(cycle) or []:
-            if body in (k.get("people") or []):
-                return k.get("id")
-        return None
+            for hx, hy in k.get("homes") or []:
+                dd = max(abs(hx - pos[0]), abs(hy - pos[1]))
+                if dd <= GROUP_TILES and (best is None or dd < best[0]):
+                    best = (dd, k.get("id"))
+        return best[1] if best else None
     last = reading.run_days(d) or 0
     for g in groups:
         g["cycle"] = max(1, (g["day"] - 1) // yd + 1)
         g["dist"] = round(math.hypot(g["to"][0] - g["from"][0], g["to"][1] - g["from"][1]))
-        b = g["bodies"][0]
-        g["camp_from"] = camp_of(b, g["cycle"] - 1) if g["cycle"] > 1 else None
-        g["camp_to"] = camp_of(b, g["cycle"])
-        g["new"] = g["camp_to"] is not None and first_cycle.get(g["camp_to"]) == g["cycle"]
-        later = [c for c in by_body.get(b, []) if (c.get("day") or 0) > g["day"]]
+        b, c = g["bodies"][0], g["cycle"]
+        if g["measured"]:
+            g["camp_from"], g["camp_to"] = g["m_from"], g["m_to"]
+        else:
+            g["camp_from"] = next((x for x in (near(g["from"], c - 1), member(b, c - 1), near(g["from"], c)) if x is not None), None)
+            g["camp_to"] = next((x for x in (near(g["to"], c), member(b, c), near(g["to"], c + 1)) if x is not None), None)
+        life = lives.get(g["camp_to"])
+        g["new"] = life is not None and life["start"] >= g["day"] - 1 and g["camp_to"] != g["camp_from"]
+        later = [x for x in by_body.get(b, []) if (x.get("day") or 0) > g["day"]]
         if not later:
             g["end"], g["end_day"] = "stayed", last
         else:
             n = later[0]
             back = math.hypot((n.get("to") or [0, 0])[0] - g["from"][0], (n.get("to") or [0, 0])[1] - g["from"][1]) <= GROUP_TILES
             g["end"], g["end_day"] = ("back" if back else "again"), n.get("day") or 0
-    return groups
+    shown = {k for k, life in lives.items() if life["counts"]} | {g[k] for g in groups for k in ("camp_from", "camp_to") if g[k] is not None}
+    for n, k in enumerate(sorted((k for k in shown if k in lives), key=lambda k: (lives[k]["start"], k)), 1):
+        lives[k]["num"] = n
+    for g in groups:
+        for k in ("camp_from", "camp_to"):
+            g[k + "_n"] = (lives.get(g[k]) or {}).get("num")
+    return groups, lives
 
 
-def moves_flux_svg(d):
-    """The flows: a column a cycle, each campement a block as tall as its people at the cycle's
-    end, a ribbon for the people found in one campement at a cycle's end and in another (or the
-    same) at the next."""
-    cmp = d.get("campements") or {}
-    cyc = sorted((cy for cy in cmp.get("cycles") or []), key=lambda cy: cy.get("cycle") or 0)
-    seen = {}
-    for cy in cyc:
-        seen[cy.get("cycle")] = cy
-    cyc = [seen[k] for k in sorted(seen)]
-    if len(cyc) < 2:
+def moves_lines_svg(d, groups, lives):
+    """The campements' lives: a line a campement, from its birth to its end, as thick as its
+    people at each cycle's end; an arrow a departure, at its day, from the line it left to the one
+    it joined."""
+    rows = sorted((k for k, life in lives.items() if life.get("num")), key=lambda k: ((reading.tribes(d) or ["A"]).index(lives[k]["tribe"]) if lives[k]["tribe"] in (reading.tribes(d) or []) else 0, lives[k]["start"], k))
+    if not rows:
         return ""
-    ts = reading.tribes(d)
-    W, L, R, T, Hb = 1000, 40, 70, 22, 520
-    n = len(cyc)
-    colx = [L + i * (W - L - R) / (n - 1) for i in range(n)]
-    peak = max(sum(len(k.get("people") or []) for k in cy.get("camps") or []) for cy in cyc)
-    gap = 5
-    unit = (Hb - gap * max(len(cy.get("camps") or []) for cy in cyc)) / max(1, peak)
-
-    def tribe_of(k):
-        bt = k.get("by_tribe") or []
-        return ts[max(range(len(bt)), key=lambda i: bt[i])] if bt and ts else (ts[0] if ts else "A")
-    where_prev = {}
-    blocks = []   # per column: list of (camp, y0, y1, tribe)
-    order_prev = {}
-    for i, cy in enumerate(cyc):
-        camps = cy.get("camps") or []
-        def key(k):
-            src = [order_prev.get(where_prev.get(p)) for p in k.get("people") or []]
-            src = [x for x in src if x is not None]
-            return (ts.index(tribe_of(k)) if tribe_of(k) in ts else 0, sum(src) / len(src) if src else 1e9, k.get("id"))
-        camps = sorted(camps, key=key)
-        y, col = T, []
-        for k in camps:
-            hgt = max(2.0, len(k.get("people") or []) * unit)
-            col.append((k, y, y + hgt, tribe_of(k)))
-            y += hgt + gap
-        blocks.append(col)
-        order_prev = {k.get("id"): j for j, (k, _a, _b, _t) in enumerate(col)}
-        where_prev = {p: k.get("id") for k in camps for p in k.get("people") or []}
-    g = [f'<svg class="chart flux" viewBox="0 0 {W} {T + Hb + 8}" role=img aria-label="les gens passent d’un campement à l’autre, cycle par cycle">']
-    for i, cy in enumerate(cyc):
-        g.append(f'<text x="{colx[i]:.1f}" y="14" text-anchor=middle font-size="11" font-weight="600">cycle {cy.get("cycle")}</text>')
-    for i in range(n - 1):
-        left, right = blocks[i], blocks[i + 1]
-        loc = {p: (k.get("id"), j) for j, (k, *_r) in enumerate(right) for p in k.get("people") or []}
-        out_off = {j: 0.0 for j in range(len(left))}
-        in_off = {j: 0.0 for j in range(len(right))}
-        flows = []
-        for a, (k, y0, y1, t) in enumerate(left):
-            dest = {}
-            for p in k.get("people") or []:
-                if p in loc:
-                    dest.setdefault(loc[p][1], []).append(p)
-            for b in sorted(dest):
-                flows.append((a, b, dest[b]))
-        for a, b, ps in sorted(flows, key=lambda f: (f[0], f[1])):
-            ka, ya0, _ya1, ta = left[a]
-            kb, yb0, _yb1, _tb = right[b]
-            w = len(ps) * unit
-            s0 = ya0 + out_off[a]
-            out_off[a] += w
-            flows_in = in_off[b]
-            in_off[b] += w
-            e0 = yb0 + flows_in
-            x0, x1 = colx[i] + 7, colx[i + 1] - 7
-            xm = (x0 + x1) / 2
-            stay = ka.get("id") == kb.get("id")
-            title = (f"campement {ka.get('id')} → " + ("le même" if stay else f"campement {kb.get('id')}")
-                     + f", du cycle {cyc[i].get('cycle')} au cycle {cyc[i + 1].get('cycle')} : {len(ps)} personne{'s' if len(ps) > 1 else ''}"
-                     + ("" if stay else " (" + ", ".join(str(p) for p in ps[:12]) + ("…" if len(ps) > 12 else "") + ")"))
-            g.append(f'<path class="rib{" stay" if stay else ""}" d="M{x0:.1f} {s0:.1f}C{xm:.1f} {s0:.1f} {xm:.1f} {e0:.1f} {x1:.1f} {e0:.1f}'
-                     f'L{x1:.1f} {e0 + w:.1f}C{xm:.1f} {e0 + w:.1f} {xm:.1f} {s0 + w:.1f} {x0:.1f} {s0 + w:.1f}Z" fill="var(--t{h(ta)})">'
-                     f'<title>{h(title)}</title></path>')
-    for i, col in enumerate(blocks):
-        for k, y0, y1, t in col:
-            np_ = len(k.get("people") or [])
-            solo = np_ == 1
-            title = f"campement {k.get('id')}, tribu {t}, à la fin du cycle {cyc[i].get('cycle')} : {np_} personne{'s' if np_ > 1 else ''}" + (" (un solitaire)" if solo else "")
-            g.append(f'<rect x="{colx[i] - 7:.1f}" y="{y0:.1f}" width="14" height="{y1 - y0:.1f}" rx="2" fill="{"#6f6b63" if solo else f"var(--t{h(t)})"}"><title>{h(title)}</title></rect>')
-            if y1 - y0 >= 10:
-                g.append(f'<text x="{colx[i] + 10:.1f}" y="{(y0 + y1) / 2 + 3.5:.1f}" font-size="9.5" fill="var(--ink2)" pointer-events=none>{k.get("id")}</text>')
+    yd = reading.year_days(d)
+    last = max(1, reading.run_days(d) or 1)
+    W, L, R, T, RH = 1000, 34, 12, 24, 15
+    Hh = T + RH * len(rows) + 8
+    X = lambda day: L + (W - L - R) * min(max(day, 0), last) / last
+    Y = {k: T + RH * i + RH / 2 for i, k in enumerate(rows)}
+    peak = max([n for life in lives.values() for n in life["counts"].values()] + [1])
+    g = [f'<svg class="chart lines" viewBox="0 0 {W} {Hh}" role=img aria-label="la vie de chaque campement et les départs de l’un à l’autre">']
+    for c in range(0, math.ceil(last / yd) + 1):
+        x = X(c * yd)
+        g.append(f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{T - 6}" y2="{Hh - 6}" stroke="var(--line)" stroke-width=".8"/>')
+        if c * yd < last:
+            g.append(f'<text x="{X(min(c * yd + yd / 2, last - 22 * last / (W - L - R))):.1f}" y="13" text-anchor=middle font-size="11" font-weight="600">cycle {c + 1}</text>')
+    for k in rows:
+        life, y = lives[k], Y[k]
+        num, t = life["num"], life["tribe"]
+        g.append(f'<text x="{L - 6}" y="{y + 3.5:.1f}" text-anchor=end font-size="10" font-weight="700" fill="var(--t{h(t)})">{num}</text>')
+        c0, c1 = int(life["start"] // yd) + 1, int(max(life["start"], life["end"] - 1) // yd) + 1
+        prev = 1
+        for c in range(c0, c1 + 1):
+            a, b = max(life["start"], (c - 1) * yd), min(life["end"], c * yd)
+            if b <= a:
+                continue
+            n = life["counts"].get(c)
+            known = n is not None
+            n = n if known else prev
+            prev = n
+            th = 2 + 10 * math.sqrt(max(0, n - 1) / max(1, peak - 1))
+            col = "#6f6b63" if n <= 1 else f"var(--t{h(t)})"
+            tip = f"campement {num}, tribu {t}, cycle {c} : " + (f"{n} personne{'s' if n > 1 else ''} à la fin du cycle" if known else "éteint avant la fin du cycle")
+            g.append(f'<rect x="{X(a):.1f}" y="{y - th / 2:.1f}" width="{max(.8, X(b) - X(a)):.1f}" height="{th:.1f}" fill="{col}" fill-opacity="{.85 if known else .45}"><title>{h(tip)}</title></rect>')
+    for i, m in enumerate(groups):
+        x = X(m["day"])
+        f, t2 = m["camp_from"], m["camp_to"]
+        if t2 not in Y:
+            continue
+        y2 = Y[t2]
+        n = len(m["bodies"])
+        tip = (f"journée {m['day']} : {n} adulte{'s' if n > 1 else ''} ({', '.join(str(b) for b in m['bodies'][:12])}{'…' if n > 12 else ''}), "
+               f"campement {m['camp_from_n'] or '?'} → {m['camp_to_n']} — cliquer : le voir dans le fil et sur la carte")
+        col = f"var(--t{h(m['tribe'])})"
+        if f in Y and f != t2:
+            y1 = Y[f]
+            dy = 1 if y2 > y1 else -1
+            g.append(f'<g class=mva data-mv="{i}" data-t="{h(m["tribe"] or "")}" data-c="{m["cycle"]}"><title>{h(tip)}</title>'
+                     f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{y1:.1f}" y2="{y2:.1f}" stroke="transparent" stroke-width="7"/>'
+                     f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{y1:.1f}" y2="{y2 - dy * 4:.1f}" stroke="{col}" stroke-width="{1.2 + min(n, 8) * .25:.2f}"/>'
+                     f'<path d="M{x:.1f} {y2:.1f}l-3 {-dy * 5}h6z" fill="{col}"/>'
+                     + (f'<text x="{x + 3:.1f}" y="{(y1 + y2) / 2 + 3:.1f}" font-size="9" font-weight="700" fill="{col}" stroke="var(--surface)" stroke-width="2.5" paint-order="stroke">{n}</text>' if n > 1 else "")
+                     + '</g>')
+        else:
+            g.append(f'<g class=mva data-mv="{i}" data-t="{h(m["tribe"] or "")}" data-c="{m["cycle"]}"><title>{h(tip)}</title>'
+                     f'<circle cx="{x:.1f}" cy="{y2:.1f}" r="5" fill="transparent"/><circle cx="{x:.1f}" cy="{y2:.1f}" r="2.2" fill="var(--surface)" stroke="{col}" stroke-width="1.4"/></g>')
     g.append("</svg>")
     return "".join(g)
 
@@ -2097,9 +2127,10 @@ END_FR = {"stayed": "restés", "back": "revenus", "again": "repartis"}
 def moves_html(d):
     """The moves: a count a cycle, the flows between campements, and the thread of departures with
     a small map of the one clicked."""
-    groups = moves_groups(d)
-    if groups is None:
+    got = moves_groups(d)
+    if got is None:
         return '<p class=muted>Les changements de foyer ne sont pas mesurés dans ce run (il est plus ancien que cette mesure).</p>'
+    groups, lives = got
     if not groups:
         return "<p>Personne n’a changé de foyer.</p>"
     yd = reading.year_days(d)
@@ -2125,18 +2156,22 @@ def moves_html(d):
         for i, r in enumerate(counts))
     out.append(f'<div class=mvcount>{cells}</div><p class=caption><i class=sw style="background:var(--tA)"></i>départs en groupe '
                '<i class=sw style="background:#6f6b63"></i>départs seuls <i class=sw style="background:var(--want)"></i>retours à l’ancien foyer, cycle par cycle.</p>')
-    flux = moves_flux_svg(d)
-    if flux:
-        out.append('<h3>Les flux entre campements</h3>' + flux
-                   + '<p class=caption>Une colonne par fin de cycle ; chaque campement un bloc, haut comme ses habitants, son numéro à côté '
-                   '(gris : un solitaire). Un ruban : les gens d’un campement retrouvés dans un autre au cycle suivant ; '
-                   'le ruban pâle, ceux qui sont restés. Survoler : combien, et qui.</p>')
+    lines = moves_lines_svg(d, groups, lives)
+    if lines:
+        measured = any(g["measured"] for g in groups)
+        out.append('<h3>La vie des campements</h3><div class=lnbox>' + lines + '</div>'
+                   + '<p class=caption>Une ligne par campement, numéroté dans l’ordre de sa naissance, de sa naissance à sa fin ; '
+                   'épaisse comme ses habitants à la fin de chaque cycle (gris : un solitaire ; pâle : éteint avant la fin du cycle). '
+                   'Une flèche : un départ, à sa journée, du campement quitté au campement rejoint, avec le nombre d’adultes ; '
+                   'un rond : un départ sans campement quitté connu, ou dans le même campement. Cliquer une flèche : le départ dans le fil et sur la carte.'
+                   + ('' if measured else ' Ce run est plus ancien que la mesure du campement au départ : les campements sont lus aux fins de cycle, d’après les huttes à moins de 30 m.')
+                   + '</p>')
     # the thread
     rows = []
     data = []
     for i, g in enumerate(groups):
-        frm = str(g["camp_from"]) if g["camp_from"] is not None else "?"
-        to = (f'{g["camp_to"]} <span class=muted>(nouveau)</span>' if g["new"] else str(g["camp_to"])) if g["camp_to"] is not None else "?"
+        frm = str(g["camp_from_n"]) if g["camp_from_n"] is not None else "?"
+        to = (f'{g["camp_to_n"]} <span class=muted>(nouveau)</span>' if g["new"] else str(g["camp_to_n"])) if g["camp_to_n"] is not None else "?"
         bs = g["bodies"]
         who = ", ".join(f'<a class=who data-person="{b}" href="#fiche-{b}">{b}</a>' for b in bs[:5]) + (f' <span class=muted>+ {len(bs) - 5}</span>' if len(bs) > 5 else "")
         span = max(0, g["end_day"] - g["day"])
@@ -2146,8 +2181,8 @@ def moves_html(d):
         fires = {}
         for cy in (d.get("campements") or {}).get("cycles") or []:
             if cy.get("cycle") in (g["cycle"] - 1, g["cycle"]):
-                fires[str(cy.get("cycle"))] = [[k.get("id"), (k.get("fire") or [0, 0])[0], (k.get("fire") or [0, 0])[1], len(k.get("people") or [])] for k in cy.get("camps") or []]
-        data.append({"f": g["from"], "t": g["to"], "c": g["cycle"], "b": g["bodies"], "cf": g["camp_from"], "ct": g["camp_to"],
+                fires[str(cy.get("cycle"))] = [[(lives.get(k.get("id")) or {}).get("num") or "", (k.get("fire") or [0, 0])[0], (k.get("fire") or [0, 0])[1], len(k.get("people") or [])] for k in cy.get("camps") or []]
+        data.append({"f": g["from"], "t": g["to"], "c": g["cycle"], "b": g["bodies"], "cf": g["camp_from_n"], "ct": g["camp_to_n"],
                      "fires": fires, "day": g["day"], "end": g["end"]})
     seg_t = "".join(f'<button type=button data-mvt="{h(k)}" aria-pressed="{"true" if k == "" else "false"}">{"tous" if k == "" else "tribu " + h(k)}</button>' for k in [""] + ts)
     seg_c = '<select data-mvc aria-label="cycle"><option value="">tous les cycles</option>' + "".join(f'<option value="{c}">cycle {c}</option>' for c in range(1, ncy + 1)) + "</select>"
@@ -2161,7 +2196,7 @@ def moves_html(d):
                '<figcaption class=muted>Cliquer un départ pour le voir ici : la flèche d’où à où, les campements à la fin du cycle d’avant (gris) '
                'et du cycle du départ (couleur), le fond de la carte.</figcaption></figure></div>'
                '<p class=caption>Un départ : les adultes qui ont changé de foyer le même jour vers des huttes à moins de 30 m les unes des autres '
-               '(les enfants suivent sans être comptés). Les campements sont ceux de la fin du cycle d’avant et de la fin du cycle du départ (« ? » : pas encore de campement mesuré, ou parti avant la fin du cycle). « Revenus » : le premier d’entre eux reprend un foyer à moins de 30 m de l’ancien. '
+               '(les enfants suivent sans être comptés). Les numéros des campements sont ceux de « La vie des campements » (« ? » : aucun campement trouvé). « Revenus » : le premier d’entre eux reprend un foyer à moins de 30 m de l’ancien. '
                'Le pourquoi viendra quand le jeu enregistrera le raisonnement de chaque déménagement.</p>'
                f'<script type="application/json" data-mvdata>{json.dumps(data, separators=(",", ":"))}</script>')
     return "".join(out)
@@ -2175,8 +2210,10 @@ MOVES_JS = r"""
   const D = JSON.parse(raw.textContent), svg = fig.querySelector('svg'), [TW, TH] = fig.dataset.tiles.split(',').map(Number);
   const bar = document.querySelector('.mvbar');
   let T = '', C = '';
+  const lines = document.querySelector('svg.lines');
   function filter() {
     list.querySelectorAll('tr[data-mv]').forEach(r => r.hidden = (T && r.dataset.t !== T) || (C && r.dataset.c !== C));
+    if (lines) lines.querySelectorAll('.mva').forEach(a => a.classList.toggle('off', !!((T && a.dataset.t !== T) || (C && a.dataset.c !== C))));
   }
   bar.querySelectorAll('[data-mvt]').forEach(b => b.addEventListener('click', () => {
     T = b.dataset.mvt; bar.querySelectorAll('[data-mvt]').forEach(x => x.setAttribute('aria-pressed', x === b)); filter(); }));
@@ -2204,6 +2241,7 @@ MOVES_JS = r"""
     const m = D[i]; if (!m) return; cur = i;
     list.querySelectorAll('tr.on').forEach(r => r.classList.remove('on'));
     const row = list.querySelector(`tr[data-mv="${i}"]`); if (row) row.classList.add('on');
+    if (lines) { lines.querySelectorAll('.mva.on').forEach(a => a.classList.remove('on')); const a = lines.querySelector(`.mva[data-mv="${i}"]`); if (a) a.classList.add('on'); }
     const xs = [m.f[0], m.t[0]], ys = [m.f[1], m.t[1]];
     const pad = Math.max(250, Math.hypot(m.t[0] - m.f[0], m.t[1] - m.f[1]) * .45);
     let x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad, w = Math.max(...xs) - Math.min(...xs) + 2 * pad, hh = Math.max(...ys) - Math.min(...ys) + 2 * pad;
@@ -2232,6 +2270,12 @@ MOVES_JS = r"""
     fig.querySelector('figcaption').textContent = `Journée ${m.day}, cycle ${m.c} : ${m.b.length} adulte${m.b.length > 1 ? 's' : ''} (${m.b.join(', ')}). `
       + 'Rond blanc : d’où ; flèche : où. Points gris : les campements à la fin du cycle d’avant ; bleus : à la fin du cycle du départ.';
   }
+  if (lines) lines.addEventListener('click', e => {
+    const a = e.target.closest('.mva'); if (!a) return;
+    show(+a.dataset.mv);
+    const row = list.querySelector(`tr[data-mv="${a.dataset.mv}"]`);
+    if (row) { list.scrollTop = row.offsetTop - list.clientHeight / 3; fig.closest('.mvgrid').scrollIntoView({behavior: 'smooth', block: 'start'}); }
+  });
   list.addEventListener('click', e => { if (e.target.closest('[data-person]')) return; const r = e.target.closest('tr[data-mv]'); if (r) show(+r.dataset.mv); });
   list.addEventListener('keydown', e => { if (e.key === 'Enter') { const r = e.target.closest('tr[data-mv]'); if (r) show(+r.dataset.mv); } });
   const first = D.findIndex(m => m.b.length > 1);
@@ -2243,7 +2287,7 @@ SECTIONS_CSS = """
 .mvcount{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:.5em;margin:.6em 0 .2em}
 .mvc{background:var(--surface);border:1px solid var(--edge);border-radius:8px;padding:.35em .55em;font-size:.82em}
 .mvb{display:flex;align-items:center;gap:.4em;margin:.15em 0}.mvb i{display:block;height:.6em;border-radius:3px;min-width:2px}.mvb em{font-style:normal;color:var(--ink2);font-variant-numeric:tabular-nums}
-svg.flux .rib{fill-opacity:.38}svg.flux .rib.stay{fill-opacity:.13}svg.flux .rib:hover{fill-opacity:.7}
+.lnbox{max-height:80vh;overflow:auto;background:var(--surface);border:1px solid var(--edge);border-radius:10px;padding:.3em}svg.lines .mva{cursor:pointer}svg.lines .mva:hover line,svg.lines .mva.on line{stroke-width:3.5}svg.lines .mva.on circle{r:4}svg.lines .mva.off{opacity:.12}
 .mvbar{display:flex;gap:.8em;align-items:center;flex-wrap:wrap;margin:.4em 0}.mvbar .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .mvbar .seg button{border:0;border-radius:0;padding:.2em .7em;font-size:.88em;background:var(--surface);color:var(--ink)}.mvbar .seg button[aria-pressed=true]{background:var(--ink);color:var(--page)}
 .mvgrid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:1em;align-items:start}
