@@ -98,3 +98,30 @@ fn a_patch_driven_to_turn_turns_whole() {
         );
     }
 }
+
+#[test]
+fn the_recorder_writes_the_tissue_into_a_history() {
+    let mut g = globe(Net::sphere(&Sphere::new()));
+    for i in 0..300 {
+        g.set_continent(i);
+    }
+    g.set_age(5_000, 42);
+    // One link opening in the ocean marks its two cells as a ridge.
+    let l = g.net.at[5_000][0] as usize;
+    g.mode[l] = Mode::Opens;
+    let mut rec = record::Recorder::default();
+    rec.record(&g);
+    rec.record(&g);
+    let h = rec.finish();
+    assert_eq!(h.plate.len(), 2);
+    assert_eq!(h.class[1][0], crate::history::CONTINENT);
+    assert_eq!(h.class[1][5_000], crate::history::OCEAN);
+    assert_eq!(h.age[1][5_000], 42);
+    let ridge = crate::today::Kind::Ridge as u8 + 1;
+    assert_eq!(h.kind[1][5_000], ridge);
+    assert_eq!(h.kind[1][10_000], 0);
+    // A continent 35 km thick, the ocean's crust 7 km (tenths of a km).
+    assert_eq!(h.thick_at[1][0], 350);
+    assert_eq!(h.thick_at[1][5_000], 70);
+    assert!(h.continental_km2[1] > 0);
+}

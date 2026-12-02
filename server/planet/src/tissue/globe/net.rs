@@ -112,6 +112,9 @@ pub struct Link {
     /// The cell behind `i` (away from `j`) and the cell beyond `j`, or
     /// `u32::MAX`: the slopes of the matter's flux.
     pub opp: [u32; 2],
+    /// A diagonal link (cells sharing a corner, not a side): it carries
+    /// force, never matter.
+    pub diag: bool,
 }
 
 /// A cell's side with no neighbour.
@@ -360,6 +363,9 @@ impl Net {
         let mut edges = Vec::new();
         for l in &self.links {
             let (a, b) = (new[l.i as usize], new[l.j as usize]);
+            if l.diag && (a == u32::MAX || b == u32::MAX) {
+                continue;
+            }
             match (a != u32::MAX, b != u32::MAX) {
                 (true, true) => {
                     let mut m = *l;
@@ -407,6 +413,86 @@ impl Net {
         net
     }
 
+    /// The same grid with a link more between every two cells that share
+    /// a corner but not a side (two side neighbours in common): eight
+    /// links a cell, seven at the cube's corners. A diagonal link's face
+    /// is its length over two (a side over √2): with it, the strength of
+    /// a straight cut is the same along the grid's lines and at 45° to
+    /// them, whatever the link's strengths (the cut's kinematic bound,
+    /// Σ over the links it crosses of √(open² cos² + slide² sin²)); a
+    /// fault across the grid is no longer stronger than one along it.
+    /// Diagonals carry no matter (no flux).
+    #[must_use]
+    pub fn with_diagonals(mut self) -> Self {
+        let n = self.len();
+        let plane = self.shape == Shape::Plane;
+        let mut found: std::collections::BTreeMap<(u32, u32), W> =
+            std::collections::BTreeMap::new();
+        let mut side = std::collections::HashSet::new();
+        for l in &self.links {
+            if !l.diag {
+                side.insert((l.i.min(l.j), l.i.max(l.j)));
+            }
+        }
+        for a in 0..n {
+            // Each pair of a's side neighbours: (b, c from a to b).
+            let near: Vec<(u32, W)> = self.at[a]
+                .iter()
+                .filter(|&&l| !self.links[l as usize].diag)
+                .map(|&l| {
+                    let (b, c) = self.across(l as usize, a);
+                    (b as u32, c)
+                })
+                .collect();
+            for (p, &(b, cb)) in near.iter().enumerate() {
+                for &(d, cd) in &near[p + 1..] {
+                    if b == d || side.contains(&(b.min(d), b.max(d))) {
+                        continue;
+                    }
+                    // b and d share the side neighbour a: across a's corner
+                    // when a second common neighbour exists, as the cell
+                    // beyond a; the link from b to d is cd − cb.
+                    let key = (b.min(d), b.max(d));
+                    let c = if b < d { wsub(cd, cb) } else { wsub(cb, cd) };
+                    found.entry(key).or_insert(c);
+                }
+            }
+        }
+        // Keep the pairs met twice (through two common neighbours).
+        let mut count: std::collections::HashMap<(u32, u32), u32> =
+            std::collections::HashMap::new();
+        for a in 0..n {
+            let near: Vec<u32> = self.at[a]
+                .iter()
+                .filter(|&&l| !self.links[l as usize].diag)
+                .map(|&l| self.across(l as usize, a).0 as u32)
+                .collect();
+            for (p, &b) in near.iter().enumerate() {
+                for &d in &near[p + 1..] {
+                    *count.entry((b.min(d), b.max(d))).or_default() += 1;
+                }
+            }
+        }
+        for ((i, j), c) in found {
+            if count.get(&(i, j)).copied().unwrap_or(0) < 2 || side.contains(&(i, j)) {
+                continue;
+            }
+            let xi = self.x[i as usize];
+            let xj = if plane {
+                wadd(xi, c)
+            } else {
+                self.x[j as usize]
+            };
+            let mut l = link_of(xi, xj, i, j, plane);
+            l.face_km = l.km / 2;
+            l.diag = true;
+            self.links.push(l);
+        }
+        self.links.sort_unstable_by_key(|l| (l.i, l.j));
+        self.index();
+        self
+    }
+
     /// The links of each cell, and each link's cells behind and beyond.
     fn index(&mut self) {
         let n = self.x.len();
@@ -423,7 +509,7 @@ impl Net {
             let behind = |me: u32, toward: W| -> u32 {
                 let mut best = (i128::MAX, u32::MAX);
                 for &m in &self.at[me as usize] {
-                    if m as usize == k {
+                    if m as usize == k || self.links[m as usize].diag {
                         continue;
                     }
                     let o = &self.links[m as usize];
@@ -451,6 +537,15 @@ impl Net {
             (k.j as usize, k.c)
         } else {
             (k.i as usize, k.c.map(|v| -v))
+        }
+    }
+
+    /// The outward unit normal of a side with no neighbour, in 3D.
+    #[must_use]
+    pub fn outward(&self, e: &Edge) -> W {
+        match self.shape {
+            Shape::Sphere => wunit(wcross(e.flux, self.x[e.cell as usize])),
+            Shape::Plane => wunit(e.flux),
         }
     }
 
@@ -508,6 +603,22 @@ impl Net {
     }
 }
 
+/// A link's middle as a [`ONE`]-scaled direction (its up vector; on
+/// the flat sheet, the middle of its cells' places).
+#[must_use]
+pub fn middle(net: &Net, l: usize) -> [i64; 3] {
+    let k = &net.links[l];
+    match net.shape {
+        Shape::Sphere => {
+            k.u.map(|v| (i128::from(v) * i128::from(ONE) / i128::from(GS)) as i64)
+        }
+        Shape::Plane => {
+            let (a, b) = (net.x[k.i as usize], net.x[k.j as usize]);
+            [0, 1, 2].map(|q| i64::midpoint(a[q], b[q]))
+        }
+    }
+}
+
 /// A link's geometry from its cells' centres.
 fn link_of(xi: W, xj: W, i: u32, j: u32, plane: bool) -> Link {
     let c = wsub(xj, xi);
@@ -534,12 +645,31 @@ fn link_of(xi: W, xj: W, i: u32, j: u32, plane: bool) -> Link {
         face_km: 0,
         flux: [0; 3],
         opp: [u32::MAX; 2],
+        diag: false,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_its_diagonals_a_cell_has_eight_links() {
+        let net = Net::sphere(&Sphere::new()).with_diagonals();
+        // A diagonal for each corner where four cells meet (60,002 corners,
+        // 8 of them where three meet), two at each.
+        assert_eq!(net.links.len(), 2 * CELLS + 2 * (CELLS + 2 - 8));
+        let seven = net.at.iter().filter(|a| a.len() == 7).count();
+        assert_eq!(seven, 24);
+        assert!(net.at.iter().all(|a| a.len() == 7 || a.len() == 8));
+        for l in net.links.iter().filter(|l| l.diag) {
+            assert_eq!(l.flux, [0; 3]);
+            assert!((100..=170).contains(&l.km), "{}", l.km);
+        }
+        // On a wrapping sheet, across the seam too.
+        let sheet = Net::plane(6, 5, true).with_diagonals();
+        assert!(sheet.at.iter().all(|a| a.len() == 8 || a.len() == 5));
+    }
 
     #[test]
     fn every_cell_of_the_planet_has_four_neighbours() {

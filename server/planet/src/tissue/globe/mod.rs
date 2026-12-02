@@ -324,6 +324,52 @@ impl Globe {
         self.k
     }
 
+    /// A link's strength now, at no slip (its brittle layer and its
+    /// ductile layer at the rate's floor).
+    #[must_use]
+    pub fn link_strength(&self, l: usize) -> Strength {
+        self.strength(l, 0, None)
+    }
+
+    /// The mantle's drag on cell `i` moving at `v` (µm a year, its
+    /// frame), forces' units: what a force must be to drive it so.
+    #[must_use]
+    pub fn drag_force(&self, s: &Settings, i: usize, v: [i64; 2]) -> [i64; 2] {
+        let class = if self.continental(i) {
+            CONTINENT
+        } else {
+            OCEAN
+        };
+        let d0 = (i128::from(self.net.area_m2[i]) * i128::from(drag_of(s, class)) / 1_000_000_000)
+            as i64;
+        let (_, f, _) = own_terms(d0, 0, self.v0, v[0] * VS, v[1] * VS);
+        [f[0] / VS, f[1] / VS]
+    }
+
+    /// Each link's load: where its force stands against its strength
+    /// (the ellipse of [`respond`]: 1,000 at the strength), ‰, at the
+    /// cells' velocities, the turns read through the links that join.
+    #[must_use]
+    pub fn loads(&self, s: &Settings, drive: Drive) -> Vec<i64> {
+        let m = self.net.links.len();
+        let k = self.coeffs(s, drive);
+        let through: Vec<bool> = (0..m).map(|l| self.joined(l)).collect();
+        let spins = self.spins(&through);
+        let rows = self.rows(&spins, &vec![true; m]);
+        (0..m)
+            .map(|l| {
+                let (dn, ds) = rows[l].at(&self.v);
+                let r = respond(k.kl[l], &k.st[l], dn, ds, k.vref);
+                let so = if dn > 0 { k.st[l].open } else { k.st[l].close };
+                let (a, b) = (
+                    i128::from(r.fo) * 1000 / (i128::from(so) * i128::from(VS)).max(1),
+                    i128::from(r.fs) * 1000 / (i128::from(k.st[l].slide) * i128::from(VS)).max(1),
+                );
+                (a * a + b * b).cast_unsigned().isqrt() as i64
+            })
+            .collect()
+    }
+
     /// A cell's velocity, µm a year, in its frame.
     #[must_use]
     pub fn velocity(&self, i: usize) -> [i64; 2] {

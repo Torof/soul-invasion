@@ -46,7 +46,7 @@ pub const DAMAGE_FULL: i64 = 10_000;
 /// A link whose damage passes this is a weak zone (half its weakening).
 pub const WEAK: i64 = DAMAGE_FULL / 2;
 /// Velocities are solved in this fraction of a µm a year.
-const VS: i64 = 1024;
+pub const VS: i64 = 1024;
 /// Fixed point of the solver's step lengths.
 const FP: u32 = 24;
 /// At most this many Newton steps of the balance, and conjugate-gradient
