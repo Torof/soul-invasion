@@ -46,9 +46,19 @@ pub enum Gesture {
     /// Lay a thing carried on a thing lying within reach (2 December
     /// 2026, the fire lived; T-a of the study of fire): both then lie on
     /// one tile. What comes of it is the world's: nearly always nothing;
-    /// a thing that burns against a thing that does may catch.
+    /// a thing that burns against a thing that does may catch. Since
+    /// piece 3 of fire (2 December 2026), also against a standing tree.
     LayOn,
+    /// Break a branch off a standing tree with the bare hands (piece 3 of
+    /// fire, 2 December 2026): anyone may pull at a branch. What comes of
+    /// it is the world's: a living branch bends and nothing comes; a
+    /// charred branch of a tree that burns breaks away, burning.
+    BreakOff,
 }
+
+/// The thing a gesture of the bare hands is made with: none (a break
+/// off, piece 3 of fire). No item ever has this id.
+pub const BARE_HANDS: ItemId = ItemId(u64::MAX);
 
 /// A part of a standing tree a cut is made on (D57, amended 27 November
 /// 2026): what the eye sees of a tree, never what to do with it.
@@ -121,7 +131,7 @@ const STRIKE_MASS: u64 = 10;
 
 impl Gesture {
     /// Every gesture, in a fixed order.
-    pub const ALL: [Gesture; 7] = [
+    pub const ALL: [Gesture; 8] = [
         Gesture::PickUp,
         Gesture::Cut,
         Gesture::Fold,
@@ -129,6 +139,7 @@ impl Gesture {
         Gesture::TakeOut,
         Gesture::Strike,
         Gesture::LayOn,
+        Gesture::BreakOff,
     ];
 
     /// Its name, as the vivarium writes it.
@@ -142,6 +153,7 @@ impl Gesture {
             Gesture::TakeOut => "take out",
             Gesture::Strike => "strike",
             Gesture::LayOn => "lay on",
+            Gesture::BreakOff => "break off",
         }
     }
 }
@@ -563,6 +575,195 @@ impl World {
         );
     }
 
+    /// `id` lays `item`, carried, against the standing `tree` of `chunk`
+    /// within its reach (piece 3 of fire, 2 December 2026): the gesture
+    /// "lay on", its target a trunk; busy the content's minutes, whatever
+    /// comes of it ([`World::lay_against_gives`]).
+    pub(crate) fn lay_against(
+        &mut self,
+        id: BodyId,
+        item: ItemId,
+        (chunk, tree): (ChunkPos, TreeKey),
+        rules: &Content,
+        events: &mut Vec<Event>,
+    ) {
+        let refuse = |events: &mut Vec<Event>, reason| {
+            events.push(Event::GestureRefused {
+                body: id,
+                gesture: Gesture::LayOn,
+                reason,
+            });
+        };
+        let Some(index) = self.index_of(id) else {
+            return refuse(events, Refusal::Unknown);
+        };
+        if !self.carries(index, item) {
+            return refuse(events, Refusal::NotCarried);
+        }
+        if self.tree_in_reach(index, (chunk, tree)).is_none() {
+            return refuse(events, Refusal::OutOfReach);
+        }
+        if !self.hands_free(index, Gesture::LayOn, &[item], events) {
+            return;
+        }
+        let until = Tick(self.tick.0 + self.gesture_ticks(index, rules));
+        self.begin(
+            index,
+            Making {
+                gesture: Gesture::LayOn,
+                item,
+                into: None,
+                tree: Some((chunk, tree)),
+                part: Part::Trunk,
+                water: None,
+                until,
+            },
+            events,
+        );
+    }
+
+    /// `id` pulls at a branch of the standing `tree` of `chunk` within its
+    /// reach with its bare hands (piece 3 of fire, 2 December 2026): busy
+    /// the content's minutes, its hands free, whatever comes of it
+    /// ([`World::break_gives`]).
+    pub(crate) fn break_off(
+        &mut self,
+        id: BodyId,
+        (chunk, tree): (ChunkPos, TreeKey),
+        rules: &Content,
+        events: &mut Vec<Event>,
+    ) {
+        let refuse = |events: &mut Vec<Event>, reason| {
+            events.push(Event::GestureRefused {
+                body: id,
+                gesture: Gesture::BreakOff,
+                reason,
+            });
+        };
+        let Some(index) = self.index_of(id) else {
+            return refuse(events, Refusal::Unknown);
+        };
+        if self.tree_in_reach(index, (chunk, tree)).is_none() {
+            return refuse(events, Refusal::OutOfReach);
+        }
+        if !self.hands_free(index, Gesture::BreakOff, &[], events) {
+            return;
+        }
+        let until = Tick(self.tick.0 + self.gesture_ticks(index, rules));
+        self.begin(
+            index,
+            Making {
+                gesture: Gesture::BreakOff,
+                item: BARE_HANDS,
+                into: None,
+                tree: Some((chunk, tree)),
+                part: Part::Branch,
+                water: None,
+                until,
+            },
+            events,
+        );
+    }
+
+    /// The trunk tile of `tree` of `chunk`, standing within the reach of
+    /// the body at `index` (as a cut's).
+    fn tree_in_reach(&self, index: usize, (chunk, tree): (ChunkPos, TreeKey)) -> Option<Pos> {
+        let found = self
+            .trees_in(chunk)
+            .iter()
+            .find(|t| t.key == tree)
+            .copied()?;
+        if self
+            .changes_in(chunk)
+            .is_some_and(|c| c.felled.contains(&found.key))
+        {
+            return None;
+        }
+        let at = self.bodies[index].at;
+        let (dx, dy) = (i64::from(at.x - found.at.x), i64::from(at.y - found.at.y));
+        (dx * dx + dy * dy <= GATHER_REACH_MM * GATHER_REACH_MM).then(|| found.at.tile())
+    }
+
+    /// What laying `item` against a tree gives ([`World::lay_against`]):
+    /// `item` lies at the trunk's foot (its tile), as a thing set down;
+    /// then, against the trunk the gesture's minutes, it may catch from
+    /// the tree when the tree burns ([`World::caught_against_tree`]):
+    /// what caught, else nothing.
+    fn lay_against_gives(
+        &mut self,
+        index: usize,
+        (item, chunk, tree): (ItemId, ChunkPos, TreeKey),
+        rules: &Content,
+        events: &mut Vec<Event>,
+    ) -> Option<ItemId> {
+        let at = self.tree_in_reach(index, (chunk, tree))?;
+        if !self.carries(index, item) {
+            return None;
+        }
+        self.set_down_at(index, item, at, rules, events)?;
+        let minutes = u64::from(rules.needs.hands.gesture_minutes);
+        let id = self.bodies[index].id;
+        self.caught_against_tree(id, (item, at), minutes, rules)
+    }
+
+    /// What a pull at a branch gives ([`World::break_off`]): a charred
+    /// branch of a tree that burns, in the hand, burning
+    /// ([`World::break_off_tree`]); else nothing.
+    fn break_gives(
+        &mut self,
+        index: usize,
+        (chunk, tree): (ChunkPos, TreeKey),
+        rules: &Content,
+        events: &mut Vec<Event>,
+    ) -> Option<ItemId> {
+        let at = self.tree_in_reach(index, (chunk, tree))?;
+        let id = self.bodies[index].id;
+        let (material, mass_g, fire) = self.break_off_tree(id, at, rules)?;
+        let branch = self.gain(index, &material, mass_g, rules, events);
+        self.burn_for(branch, fire, rules);
+        if let Some(i) = self.index_of(id) {
+            self.refresh_load(i, rules);
+        }
+        Some(branch)
+    }
+
+    /// The body at `index` lays `item` it carries on the ground at `at`
+    /// (a thing laid on or against another): told as a thing set down.
+    fn set_down_at(
+        &mut self,
+        index: usize,
+        item: ItemId,
+        at: Pos,
+        rules: &Content,
+        events: &mut Vec<Event>,
+    ) -> Option<()> {
+        let id = self.bodies[index].id;
+        self.set_down_inside(index, item, events);
+        let was_held = self.bodies[index].held == Some(item);
+        self.bodies[index].let_go(item);
+        let laid = self.items.get_mut(&item)?;
+        laid.place = Place::Ground { pos: at };
+        laid.within = None;
+        let material = laid.material.clone();
+        let mass_g = laid.mass_g;
+        self.lay(item, at.chunk());
+        events.push(Event::ItemAdded {
+            item,
+            material,
+            mass_g,
+            at,
+            version: self.chunk_version(at.chunk()),
+        });
+        self.inventory_changed(index, rules, events);
+        if was_held {
+            events.push(Event::BodyHolds {
+                body: id,
+                item: None,
+            });
+        }
+        Some(())
+    }
+
     /// Whether `on` lies on the ground within reach of the body at
     /// `index`: its tile or one of the eight around.
     fn lies_in_reach(&self, index: usize, on: ItemId) -> bool {
@@ -590,29 +791,7 @@ impl World {
         }
         let at = self.item(on)?.pos()?;
         let id = self.bodies[index].id;
-        self.set_down_inside(index, item, events);
-        let was_held = self.bodies[index].held == Some(item);
-        self.bodies[index].let_go(item);
-        let laid = self.items.get_mut(&item)?;
-        laid.place = Place::Ground { pos: at };
-        laid.within = None;
-        let material = laid.material.clone();
-        let mass_g = laid.mass_g;
-        self.lay(item, at.chunk());
-        events.push(Event::ItemAdded {
-            item,
-            material,
-            mass_g,
-            at,
-            version: self.chunk_version(at.chunk()),
-        });
-        self.inventory_changed(index, rules, events);
-        if was_held {
-            events.push(Event::BodyHolds {
-                body: id,
-                item: None,
-            });
-        }
+        self.set_down_at(index, item, at, rules, events)?;
         let minutes = u64::from(rules.needs.hands.gesture_minutes);
         self.caught_by_contact(id, (item, on), minutes, rules)
     }
@@ -1106,13 +1285,17 @@ impl World {
             }
             let making = self.bodies[index].making.take().expect("a gesture");
             let on = match making.gesture {
-                Gesture::Cut => making.tree.and_then(|(chunk, key)| {
+                Gesture::Cut | Gesture::BreakOff => making.tree.and_then(|(chunk, key)| {
                     let species = self.trees_in(chunk).iter().find(|t| t.key == key)?.species;
                     Some(self.species.get(species)?.id.clone())
                 }),
                 Gesture::PutIn if making.water.is_some() => {
                     rules.water().map(|w| w.material.clone())
                 }
+                Gesture::LayOn if making.tree.is_some() => making.tree.and_then(|(chunk, key)| {
+                    let species = self.trees_in(chunk).iter().find(|t| t.key == key)?.species;
+                    Some(self.species.get(species)?.id.clone())
+                }),
                 Gesture::LayOn => making
                     .into
                     .and_then(|on| self.item(on))
@@ -1147,9 +1330,19 @@ impl World {
                     false,
                 ),
                 Gesture::LayOn => (
+                    match (making.into, making.tree) {
+                        (Some(on), _) => self.lay_gives(index, (making.item, on), rules, events),
+                        (None, Some((chunk, tree))) => {
+                            self.lay_against_gives(index, (making.item, chunk, tree), rules, events)
+                        }
+                        (None, None) => None,
+                    },
+                    false,
+                ),
+                Gesture::BreakOff => (
                     making
-                        .into
-                        .and_then(|on| self.lay_gives(index, (making.item, on), rules, events)),
+                        .tree
+                        .and_then(|tree| self.break_gives(index, tree, rules, events)),
                     false,
                 ),
                 Gesture::PickUp => (None, false),
@@ -1160,7 +1353,8 @@ impl World {
                 item: making.item,
                 on,
                 into: making.into,
-                part: (making.gesture == Gesture::Cut).then_some(making.part),
+                part: matches!(making.gesture, Gesture::Cut | Gesture::BreakOff)
+                    .then_some(making.part),
                 gave,
                 broke,
             });
@@ -1686,6 +1880,110 @@ mod tests {
             }
         }
         panic!("no gesture ended");
+    }
+
+    /// The sample rules with the repository's laws of fire, no ground
+    /// that burns and no branch dropped by a struck tree: the tree alone.
+    fn fire_rules() -> Content {
+        let mut rules = rules()
+            .with_burning(include_str!("../../../content/burning.ron"))
+            .unwrap();
+        let law = rules.burning.as_mut().unwrap();
+        law.dry_permille = crate::content::BySeason {
+            spring: 0,
+            summer: 0,
+            autumn: 0,
+            winter: 0,
+        };
+        law.tree.drops = 0;
+        rules
+    }
+
+    #[test]
+    fn a_branch_laid_against_a_burning_trunk_catches_and_one_broken_off_it_burns_in_the_hand() {
+        // Piece 3 of fire (2 December 2026): the struck trunk is
+        // touchable. On a living tree nothing comes of either gesture.
+        let rules = fire_rules();
+        let (mut world, id, chunk, tree) = by_a(&rules, "oak");
+        let at = world
+            .trees_in(chunk)
+            .iter()
+            .find(|t| t.key == tree)
+            .unwrap()
+            .at
+            .tile();
+        let lay = |world: &mut World, branch: ItemId| {
+            world.queue(Intention::LayAgainst {
+                body: id,
+                item: branch,
+                chunk,
+                tree,
+            });
+            gesture_ends(world, &rules, id)
+        };
+        let pull = |world: &mut World| {
+            world.queue(Intention::BreakOff {
+                body: id,
+                chunk,
+                tree,
+            });
+            gesture_ends(world, &rules, id)
+        };
+        // By day: a sleeper makes no gesture.
+        world.advance(9 * 60, &rules, &mut Vec::new());
+        let branch = picked(&mut world, &rules, id, "branch", 1500);
+        assert_eq!(lay(&mut world, branch), None, "a living trunk: nothing");
+        assert_eq!(
+            world.item(branch).unwrap().pos(),
+            Some(at),
+            "laid at its foot"
+        );
+        assert_eq!(world.burning(branch), None);
+        assert_eq!(pull(&mut world), None, "a living branch bends");
+        assert!(body(&world, id).inventory().next().is_none());
+        // Struck: an hour of flames, then it smoulders.
+        world.strike_tree(at, &rules);
+        assert_eq!(world.tree_burning(at), Some(true));
+        let mut events = Vec::new();
+        world.advance(90, &rules, &mut events);
+        assert_eq!(world.tree_burning(at), Some(false), "it smoulders");
+        // The branch lay at its foot: it caught from it there.
+        assert!(world.burning(branch).is_some(), "it caught lying there");
+        let other = picked(&mut world, &rules, id, "branch", 1500);
+        assert_eq!(
+            lay(&mut world, other),
+            Some(other),
+            "laid against it, it catches"
+        );
+        assert_eq!(world.burning(other), Some(true));
+        let brand = pull(&mut world).expect("a charred branch comes away");
+        assert!(body(&world, id).has(brand), "in the hand");
+        assert_eq!(world.item(brand).unwrap().material(), "branch");
+        assert_eq!(world.burning(brand), Some(true), "a brand in flames");
+        let log = world.fire_log();
+        let lays: Vec<_> = log
+            .lays
+            .iter()
+            .map(|l| (l.tree, l.on_fire, l.caught.is_some()))
+            .collect();
+        assert_eq!(lays, vec![(true, false, false), (true, true, true)]);
+        let breaks: Vec<_> = log.breaks.iter().map(|b| (b.on_fire, b.gave)).collect();
+        assert_eq!(breaks, vec![(false, false), (true, true)]);
+        assert_eq!(log.fires[0].fed, 1, "fed by the laying");
+        // Its branches run out (each brand taken away from the hand).
+        let gone = |world: &mut World, item: ItemId| {
+            let index = world.index_of(id).unwrap();
+            world.bodies[index].let_go(item);
+            world.remove_item(item);
+            world.refresh_load(index, &rules);
+        };
+        gone(&mut world, brand);
+        let law = rules.burning.as_ref().unwrap();
+        for _ in 1..law.tree.breaks {
+            let brand = pull(&mut world).expect("another");
+            gone(&mut world, brand);
+        }
+        assert_eq!(pull(&mut world), None, "none left to break off");
     }
 
     /// What a cut of a tree of `species` gives with a piece of `tool`.

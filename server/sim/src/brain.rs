@@ -114,8 +114,8 @@ mod worth;
 #[cfg(test)]
 mod worth_tests;
 pub use handwork::{
-    BRANCH, DEEDS, Deed, Deeds, EMBERS, FLAMES, HOLLOW, Handwork, NOTHING, container_deeds,
-    cut_part, cut_species, kind_burning, kind_hollow, kind_material,
+    BRANCH, DEEDS, Deed, Deeds, EMBERS, FLAMES, HOLLOW, Handwork, NOTHING, TREE, container_deeds,
+    cut_part, cut_species, kind_burning, kind_hollow, kind_material, kind_tree,
 };
 use learning::SetOff;
 pub use learning::{BeliefHeld, Forgot, LearnStep, Learner, TrialEnd};

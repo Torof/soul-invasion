@@ -69,7 +69,7 @@
 
 use crate::content::{Content, Folded, Form};
 use crate::r#gen::scatter::{self, purpose};
-use crate::hands::{Gesture, Part};
+use crate::hands::{BARE_HANDS, Gesture, Part};
 use crate::map::{ChunkPos, FinePos, Pos};
 use crate::memory::{Record, Store};
 use crate::trees::TreeKey;
@@ -115,10 +115,37 @@ pub const EMBERS: u16 = 0x1000;
 /// The bits of a kind of thing that tell its form, not its material.
 const FORM: u16 = HOLLOW | FLAMES | EMBERS;
 
-/// The species' index of the tree a cut names, its part left out.
+/// A standing tree as what a thing is laid against (piece 3 of fire, 2
+/// December 2026): a species' index with this bit, and its forms in
+/// flames or smouldering, is no material: a laying on a tree is told
+/// apart from a laying on a thing.
+pub const TREE: u16 = 0x0800;
+
+/// The species' index of the tree a cut, a break off or a laying against
+/// a tree names, its part and forms left out.
 #[must_use]
 pub fn cut_species(on: u16) -> usize {
-    usize::from(on & !BRANCH)
+    usize::from(on & !(BRANCH | FORM | TREE))
+}
+
+/// Whether a kind names a standing tree laid against.
+#[must_use]
+pub fn kind_tree(kind: u16) -> bool {
+    kind != NOTHING && kind & TREE != 0
+}
+
+/// A standing tree of `species` on `at`, as the eye sees it (piece 3 of
+/// fire, 2 December 2026): its species, in flames ([`FLAMES`]) or
+/// smouldering ([`EMBERS`]) when it burns.
+fn tree_kind(world: &World, species: usize, at: Pos) -> Option<u16> {
+    let on = u16::try_from(species).ok().filter(|&s| s < TREE)?;
+    Some(
+        on | match world.tree_burning(at) {
+            Some(true) => FLAMES,
+            Some(false) => EMBERS,
+            None => 0,
+        },
+    )
 }
 
 /// The part of the tree a cut names.
@@ -283,6 +310,22 @@ pub(super) enum HandTarget {
         /// Where that one lies.
         at: Pos,
     },
+    /// A thing it carries, to lay against a standing tree (piece 3 of
+    /// fire, 2 December 2026).
+    LayTree {
+        /// The thing laid.
+        item: ItemId,
+        chunk: ChunkPos,
+        key: TreeKey,
+        at: FinePos,
+    },
+    /// A standing tree to pull a branch off with the bare hands (piece 3
+    /// of fire, 2 December 2026).
+    Break {
+        chunk: ChunkPos,
+        key: TreeKey,
+        at: FinePos,
+    },
 }
 
 /// A thing it could not reach or work today: left alone till tomorrow.
@@ -315,7 +358,9 @@ impl HandTarget {
             | HandTarget::Take { item }
             | HandTarget::Lay { on: item, .. }
             | HandTarget::PutWater { into: item, .. } => Barred::Item(item),
-            HandTarget::Tree { chunk, key, .. } => Barred::Tree(chunk, key),
+            HandTarget::Tree { chunk, key, .. }
+            | HandTarget::LayTree { chunk, key, .. }
+            | HandTarget::Break { chunk, key, .. } => Barred::Tree(chunk, key),
         }
     }
 }
@@ -637,8 +682,10 @@ impl Handwork {
             Some(HandTarget::PutWater { into, .. }) => [None, Some(into)],
             Some(HandTarget::Strike { item, with }) => [Some(item), Some(with)],
             Some(HandTarget::Lay { item, on, .. }) => [Some(item), Some(on)],
-            Some(HandTarget::Tree { with, .. }) => [Some(with), None],
-            None => [None, None],
+            Some(HandTarget::Tree { with, .. } | HandTarget::LayTree { item: with, .. }) => {
+                [Some(with), None]
+            }
+            Some(HandTarget::Break { .. }) | None => [None, None],
         };
         if deed.gesture == Gesture::PutIn {
             self.thread
@@ -668,7 +715,7 @@ impl Handwork {
         let mut last = ItemId(first);
         for (next, deed) in (first + 1..).zip(deeds) {
             let (used, gave) = match deed.gesture {
-                Gesture::PickUp => ([None, None], ItemId(next)),
+                Gesture::PickUp | Gesture::BreakOff => ([None, None], ItemId(next)),
                 Gesture::Cut | Gesture::Strike => ([Some(last), None], ItemId(next)),
                 Gesture::Fold | Gesture::TakeOut => ([Some(last), None], last),
                 Gesture::PutIn => ([Some(ItemId(next)), Some(last)], last),
@@ -1101,6 +1148,19 @@ fn product(rules: &Content, deed: Deed) -> Option<u16> {
         // A thing laid on another: what caught, the one that did not
         // burn and burns, when the other burnt (2 December 2026, the
         // world's law of catching); else nothing.
+        // A pull at a branch: a charred branch of a tree that burns,
+        // burning (piece 3 of fire, 2 December 2026); of any other,
+        // nothing.
+        Gesture::BreakOff => {
+            kind_burning(deed.on)?;
+            let tree = &rules.burning.as_ref()?.tree;
+            (tree.breaks > 0)
+                .then(|| material_index(rules, &tree.drop_material))
+                .flatten()
+                .map(|m| m | FLAMES)
+        }
+        // A tree laid against is no material: only what was laid may
+        // catch from it, the tree never from what was laid.
         Gesture::LayOn => {
             let flammable = |k: u16| stuff(rules, k).is_some_and(|m| m.flammable);
             match (kind_burning(deed.on), kind_burning(deed.with)) {
@@ -1139,8 +1199,9 @@ fn used(rules: &Content, deeds: &[Deed]) -> Vec<u16> {
         // A put-in holds the thing it puts in, not what it puts there.
         if !matches!(
             deed.gesture,
-            Gesture::Cut | Gesture::PutIn | Gesture::TakeOut
-        ) {
+            Gesture::Cut | Gesture::PutIn | Gesture::TakeOut | Gesture::BreakOff
+        ) && !kind_tree(deed.on)
+        {
             out.push(deed.on);
         }
         if deed.with != NOTHING {
@@ -2228,6 +2289,7 @@ fn draw(
             Gesture::TakeOut => !plausible.takes.is_empty(),
             Gesture::Strike => !plausible.strikes.is_empty(),
             Gesture::LayOn => !plausible.lays.is_empty(),
+            Gesture::BreakOff => !plausible.breaks.is_empty(),
         })
         .collect();
     if plausible.skipped > 0 || plausible.known > 0 {
@@ -2248,6 +2310,7 @@ fn draw(
         Gesture::TakeOut => &plausible.takes,
         Gesture::Strike => &plausible.strikes,
         Gesture::LayOn => &plausible.lays,
+        Gesture::BreakOff => &plausible.breaks,
     };
     let drawn = among.get(pick(among.len())).copied()?;
     if plausible.again.contains(&drawn.1) {
@@ -2285,8 +2348,13 @@ struct Plausible {
     /// can hit with.
     strikes: Vec<(HandTarget, Deed)>,
     /// A laying of each thing carried on each thing lying within reach
-    /// (2 December 2026, the fire lived): any thing on any thing.
+    /// (2 December 2026, the fire lived): any thing on any thing; and
+    /// against the nearest tree of each kind within its hands' sight
+    /// (piece 3 of fire).
     lays: Vec<(HandTarget, Deed)>,
+    /// A pull at a branch of the nearest tree of each kind within its
+    /// hands' sight, bare-handed (piece 3 of fire, 2 December 2026).
+    breaks: Vec<(HandTarget, Deed)>,
     /// The different gestures set aside for a failure remembered.
     skipped: u32,
     /// The different gestures set aside because it knows the thing they
@@ -2394,6 +2462,9 @@ impl Plausible {
             .extend(water_puts(world, rules, here, have, &mut remembered));
         out.strikes = strikes(world, rules, have, &mut remembered);
         out.lays = lays(world, rules, (here, have), mind, &mut remembered);
+        let (against, breaks) = at_trees(world, (here, have, near), mind, &mut remembered);
+        out.lays.extend(against);
+        out.breaks = breaks;
         out.takes = takes_out(world, have, &mut remembered);
         let failed = aside.iter().filter(|d| mind.handwork.failed(**d)).count();
         out.skipped = u32::try_from(failed).unwrap_or(u32::MAX);
@@ -2602,6 +2673,90 @@ fn lays(
     out
 }
 
+/// Gestures a body sees as plausible, each on its target.
+type Targets = Vec<(HandTarget, Deed)>;
+
+/// The gestures a body sees as plausible on the standing trees within its
+/// hands' sight (piece 3 of fire, 2 December 2026), the nearest tree of
+/// each kind as the eye sees it (a tree in flames or smouldering is a
+/// kind of its own): each thing it carries laid against it, and a pull
+/// at its branches with the bare hands; those `remembered` set aside.
+/// What comes of it the world answers: a living tree, nothing.
+fn at_trees(
+    world: &World,
+    (here, have, near): (Pos, &[(ItemId, u16)], i32),
+    mind: &Mind,
+    remembered: &mut impl FnMut(Deed) -> bool,
+) -> (Targets, Targets) {
+    let (mut lays, mut breaks) = (Vec::new(), Vec::new());
+    let carried: Vec<(ItemId, u16)> = have
+        .iter()
+        .copied()
+        .filter(|&(i, _)| {
+            world
+                .item(i)
+                .is_some_and(|t| t.within().is_none() && t.pos().is_none())
+        })
+        .collect();
+    let mut kinds: Vec<u16> = Vec::new();
+    for (chunk, key, at, species) in trees_near(world, here, near, mind) {
+        let Some(on) = tree_kind(world, species, at.tile()) else {
+            continue;
+        };
+        if kinds.contains(&on) {
+            continue;
+        }
+        kinds.push(on);
+        let pull = Deed {
+            gesture: Gesture::BreakOff,
+            on,
+            with: NOTHING,
+        };
+        if !remembered(pull) {
+            breaks.push((HandTarget::Break { chunk, key, at }, pull));
+        }
+        for &(item, with) in &carried {
+            let deed = Deed {
+                gesture: Gesture::LayOn,
+                on: on | TREE,
+                with,
+            };
+            if !remembered(deed) {
+                lays.push((
+                    HandTarget::LayTree {
+                        item,
+                        chunk,
+                        key,
+                        at,
+                    },
+                    deed,
+                ));
+            }
+        }
+    }
+    (lays, breaks)
+}
+
+/// The nearest standing tree within its hands' sight that `deed`, a
+/// laying against a tree or a pull at its branches, is done on: of the
+/// kind it names, as the eye sees it now, not one it remembers did not
+/// give what the deed was done for (piece 3 of fire, 2 December 2026).
+fn tree_for(
+    world: &World,
+    (here, near): (Pos, i32),
+    deed: Deed,
+    mind: &Mind,
+) -> Option<(ChunkPos, TreeKey, FinePos)> {
+    let want = deed.on & !TREE;
+    trees_near(world, here, near, mind)
+        .into_iter()
+        .find(|&(chunk, key, at, species)| {
+            tree_kind(world, species, at.tile()) == Some(want)
+                && !mind.handwork.amiss(deed, Barred::Tree(chunk, key))
+        })
+        .map(|(chunk, key, at, _)| (chunk, key, at))
+}
+
 /// The blows a body sees as plausible (D57, amended 27 November 2026):
 /// any thing in the hand may be struck with a thing one can hit with, a
 /// block or a stick, no food, no sheet, no strand; those `remembered` as
@@ -2699,6 +2854,7 @@ pub(super) fn something_new(
         &plausible.puts,
         &plausible.cuts,
         &plausible.lays,
+        &plausible.breaks,
     ]
     .into_iter()
     .flatten()
@@ -2936,7 +3092,7 @@ fn ends(rules: &Content, mind: &Mind, after: After) -> Vec<Deed> {
     let rank = |d: &Deed| match d.gesture {
         Gesture::PutIn | Gesture::LayOn => 0,
         Gesture::Fold => 1,
-        Gesture::Cut => 2,
+        Gesture::Cut | Gesture::BreakOff => 2,
         Gesture::Strike => 3,
         Gesture::PickUp => 4,
         Gesture::TakeOut => 5,
@@ -3011,7 +3167,11 @@ fn needed(
                 }
                 chain.deed(end)
             }
-            Gesture::PickUp | Gesture::Cut | Gesture::Fold | Gesture::Strike => {
+            Gesture::PickUp
+            | Gesture::Cut
+            | Gesture::Fold
+            | Gesture::Strike
+            | Gesture::BreakOff => {
                 let lacked = product(rules, end).is_some_and(|p| {
                     descendants(rules, deeds, p)
                         .iter()
@@ -3076,7 +3236,7 @@ impl Chain<'_> {
             .get_or_insert_with(|| {
                 let mut kinds: Vec<u16> = Vec::new();
                 for d in deeds {
-                    if d.gesture != Gesture::Cut {
+                    if !matches!(d.gesture, Gesture::Cut | Gesture::BreakOff) && !kind_tree(d.on) {
                         kinds.push(d.on);
                     }
                     if d.with != NOTHING {
@@ -3131,6 +3291,31 @@ impl Chain<'_> {
             Step::Have => {}
             step => return step,
         }
+        // Against a tree that burns as it did (piece 3 of fire).
+        if kind_tree(deed.on) {
+            let Some((chunk, key, at)) =
+                tree_for(self.world, (self.here, self.near), deed, self.mind)
+            else {
+                return Step::Cannot;
+            };
+            return self.have.iter().find(|&&(_, k)| k == deed.with).map_or(
+                Step::Cannot,
+                |&(item, _)| {
+                    Step::Do(
+                        (
+                            HandTarget::LayTree {
+                                item,
+                                chunk,
+                                key,
+                                at,
+                            },
+                            deed,
+                        ),
+                        false,
+                    )
+                },
+            );
+        }
         let Some((on, at)) = self.lying(deed.on) else {
             return Step::Cannot;
         };
@@ -3152,6 +3337,10 @@ impl Chain<'_> {
         match deed.gesture {
             Gesture::TakeOut => Step::Cannot,
             Gesture::LayOn => self.lay_on(deed),
+            Gesture::BreakOff => tree_for(world, (self.here, self.near), deed, mind)
+                .map_or(Step::Cannot, |(chunk, key, at)| {
+                    Step::Do((HandTarget::Break { chunk, key, at }, deed), false)
+                }),
             Gesture::PutIn if is_water(self.rules, deed.on) => {
                 // Water is put in where it is: at a drinking place
                 // within reach (amended 29 November 2026). Elsewhere the
@@ -3303,7 +3492,9 @@ fn go_do(
             .filter(|&p| walkable(world.map(), rules, p))
             .min_by_key(|&p| (super::far(p, here), p.y, p.x))
             .unwrap_or(at),
-        HandTarget::Tree { at, .. } => {
+        HandTarget::Tree { at, .. }
+        | HandTarget::LayTree { at, .. }
+        | HandTarget::Break { at, .. } => {
             // A trunk takes its tile: it stands beside it.
             let tile = at.tile();
             AROUND
@@ -3387,6 +3578,7 @@ fn act_on(
                 why: Why::Hands,
             });
         }
+        HandTarget::LayTree { .. } | HandTarget::Break { .. } => at_tree(id, body.at(), target)?,
         HandTarget::Tree {
             chunk,
             key,
@@ -3441,6 +3633,47 @@ fn act_on(
     Some(Decision {
         intention,
         why: Why::Hands,
+    })
+}
+
+/// The gesture at a standing tree of `target`, a laying against it or a
+/// pull at its branches (piece 3 of fire), when the tree stands within
+/// the reach of the body at `from`: its intention, the things its hands
+/// hold for it, the thing it is done with.
+fn at_tree(
+    id: BodyId,
+    from: FinePos,
+    target: HandTarget,
+) -> Option<(Intention, Vec<ItemId>, ItemId)> {
+    let (HandTarget::LayTree { chunk, key, at, .. } | HandTarget::Break { chunk, key, at }) =
+        target
+    else {
+        return None;
+    };
+    let (dx, dy) = (i64::from(from.x - at.x), i64::from(from.y - at.y));
+    if dx * dx + dy * dy > GATHER_REACH_MM * GATHER_REACH_MM {
+        return None;
+    }
+    Some(match target {
+        HandTarget::LayTree { item, .. } => (
+            Intention::LayAgainst {
+                body: id,
+                item,
+                chunk,
+                tree: key,
+            },
+            vec![item],
+            item,
+        ),
+        _ => (
+            Intention::BreakOff {
+                body: id,
+                chunk,
+                tree: key,
+            },
+            Vec::new(),
+            BARE_HANDS,
+        ),
     })
 }
 
@@ -3752,9 +3985,12 @@ fn back_from(
             Gesture::PutIn => {
                 took_part(step) && step.used[1].is_some_and(|into| useful.contains(&into))
             }
-            Gesture::PickUp | Gesture::Cut | Gesture::Fold | Gesture::Strike | Gesture::LayOn => {
-                useful.contains(&step.gave)
-            }
+            Gesture::PickUp
+            | Gesture::Cut
+            | Gesture::Fold
+            | Gesture::Strike
+            | Gesture::LayOn
+            | Gesture::BreakOff => useful.contains(&step.gave),
         };
         if !took_part {
             continue;
@@ -3773,21 +4009,30 @@ fn back_from(
 /// For the measures only, read by no decision: the deeds of `thread` on
 /// the chain of a deed the written way names for the problem `problem`
 /// (a put-in of loose food for `full`, [`answers`]; of water for
-/// `thirst`, [`quenches`]; none for any other kind), whether or not it
-/// served. A kept deed not among them is counted a superstition.
+/// `thirst`, [`quenches`]; for `cold`, a deed that gave a thing that
+/// burns, piece 3 of fire, 2 December 2026; none for any other kind),
+/// whether or not it served. A kept deed not among them is counted a
+/// superstition.
 fn named(rules: &Content, thread: &[Made], problem: Option<u8>) -> Vec<Deed> {
     let refusal = problem
         .and_then(|k| rules.needs.problems.kind(k))
         .map(|k| k.refusal.as_str());
+    let warms = |d: Deed| product(rules, d).is_some_and(|p| kind_burning(p).is_some());
     let names = |d: Deed| match refusal {
         Some("full") => answers(rules, d),
         Some("thirst") => quenches(rules, d),
+        Some("cold") => warms(d),
         _ => false,
     };
+    // The seeds of the chain: the thing a named put-in filled; for the
+    // cold, the burning thing a named deed gave.
     let seeds: Vec<ItemId> = thread
         .iter()
-        .filter(|m| m.deed.gesture == Gesture::PutIn && names(m.deed))
-        .filter_map(|m| m.used[1])
+        .filter(|m| names(m.deed))
+        .filter_map(|m| match m.deed.gesture {
+            Gesture::PutIn => m.used[1],
+            _ => Some(m.gave),
+        })
         .collect();
     let mut out = Vec::new();
     back_from(thread, &seeds, |m| names(m.deed), &mut out);
@@ -3828,9 +4073,11 @@ fn resolve(
         let came = mind.handwork.gave;
         let as_told = match product(rules, deed) {
             Some(told) => {
+                // A laying's product lies where it was laid, not in
+                // the hands (piece 3 of fire, 2 December 2026).
                 worked
                     && came.is_some_and(|t| {
-                        body.has(t)
+                        (body.has(t) || deed.gesture == Gesture::LayOn)
                             && world.item(t).and_then(|i| kind_of(world, rules, i)) == Some(told)
                     })
             }
@@ -4102,6 +4349,173 @@ mod tests {
             think(&world, &mut brains),
             Some(Intention::LayOn { .. })
         ));
+    }
+
+    #[test]
+    fn a_burning_tree_is_a_kind_of_its_own_whose_branches_are_pulled_and_laid_against() {
+        // Piece 3 of fire (2 December 2026): a struck tree in flames or
+        // smouldering is a kind never done to the eye; its branches may be
+        // pulled with the bare hands and a thing carried laid against it,
+        // as at any tree; the world answers. A pull kept is done again
+        // when a thing in flames is lacked, by the rule that remakes a
+        // torn hollow.
+        let (rules, mut world, mut brains, id, birch) = by_a_birch();
+        let mut rules = rules
+            .with_burning(include_str!("../../../../content/burning.ron"))
+            .unwrap();
+        let law = rules.burning.as_mut().unwrap();
+        law.tree.drops = 0;
+        law.dry_permille = crate::content::BySeason {
+            spring: 0,
+            summer: 0,
+            autumn: 0,
+            winter: 0,
+        };
+        let here = world.body(id).unwrap().pos();
+        let near = i32::try_from(rules.needs.hands.near_tiles).unwrap();
+        let carried_branch = picked(&mut world, &rules, id, "branch");
+        let branch = material(&rules, "branch");
+        let mind = &brains.minds[&id];
+        let have = carried(&world, &rules, id);
+        let (lays, breaks) = at_trees(&world, (here, &have, near), mind, &mut |_| false);
+        let (chunk, key, at, _) = trees_near(&world, here, near, mind)
+            .into_iter()
+            .find(|t| t.3 == usize::from(birch))
+            .unwrap();
+        assert!(breaks.iter().any(|(_, d)| d.on == birch));
+        assert!(
+            lays.iter()
+                .any(|(_, d)| d.on == birch | TREE && d.with == branch)
+        );
+        // Of a living tree, nothing: no product told.
+        let pull = |on: u16| Deed {
+            gesture: Gesture::BreakOff,
+            on,
+            with: NOTHING,
+        };
+        let against = |on: u16, with: u16| Deed {
+            gesture: Gesture::LayOn,
+            on: on | TREE,
+            with,
+        };
+        assert_eq!(product(&rules, pull(birch)), None);
+        assert_eq!(product(&rules, against(birch, branch)), None);
+        world.strike_tree(at.tile(), &rules);
+        let mind = &brains.minds[&id];
+        let (lays, breaks) = at_trees(&world, (here, &have, near), mind, &mut |_| false);
+        let lit = birch | FLAMES;
+        assert!(
+            breaks
+                .iter()
+                .any(|(t, d)| d.on == lit && *t == HandTarget::Break { chunk, key, at })
+        );
+        assert!(lays.iter().any(|(_, d)| *d == against(lit, branch)));
+        assert_eq!(product(&rules, pull(lit)), Some(branch | FLAMES));
+        assert_eq!(product(&rules, pull(birch | EMBERS)), Some(branch | FLAMES));
+        assert_eq!(product(&rules, against(lit, branch)), Some(branch | FLAMES));
+        assert_eq!(
+            product(&rules, against(birch, branch | FLAMES)),
+            None,
+            "a living tree does not catch from a brand"
+        );
+        // A pull kept, the tree smouldering, its hands empty of flames.
+        world.advance(90, &rules, &mut Vec::new());
+        assert_eq!(world.tree_burning(at.tile()), Some(false));
+        let mut events = Vec::new();
+        world.queue(Intention::Drop {
+            body: id,
+            item: carried_branch,
+        });
+        world.advance(1, &rules, &mut events);
+        brains
+            .minds
+            .get_mut(&id)
+            .unwrap()
+            .ways
+            .hands
+            .add(pull(birch | EMBERS));
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.idle = false;
+        let decided = match hands_turn(&world, &rules, (id, here), mind, (7, &mut Vec::new())) {
+            HandsTurn::Decide(Some(d)) => Some(d.intention),
+            _ => None,
+        };
+        assert_eq!(
+            decided,
+            Some(Intention::BreakOff {
+                body: id,
+                chunk,
+                tree: key
+            })
+        );
+    }
+
+    #[test]
+    fn for_the_measures_a_deed_kept_from_the_cold_is_true_on_the_chain_of_a_thing_that_burned() {
+        // Piece 3 of fire (2 December 2026), read by no decision: of a
+        // trial begun from the cold, the deeds on the chain of a thing
+        // that burned are the true answer; any other deed kept with them
+        // is a superstition, counted as such.
+        let (rules, _, _, _, birch) = by_a_birch();
+        let rules = rules
+            .with_burning(include_str!("../../../../content/burning.ron"))
+            .unwrap();
+        let cold = (0..=u8::MAX)
+            .find(|&k| {
+                rules
+                    .needs
+                    .problems
+                    .kind(k)
+                    .is_some_and(|p| p.refusal == "cold")
+            })
+            .unwrap();
+        let branch = material(&rules, "branch");
+        let pull = Deed {
+            gesture: Gesture::BreakOff,
+            on: birch | EMBERS,
+            with: NOTHING,
+        };
+        let take = Deed {
+            gesture: Gesture::PickUp,
+            on: branch,
+            with: NOTHING,
+        };
+        let lay = Deed {
+            gesture: Gesture::LayOn,
+            on: branch | FLAMES,
+            with: branch,
+        };
+        let stone = Deed {
+            gesture: Gesture::PickUp,
+            on: material(&rules, "flint"),
+            with: NOTHING,
+        };
+        let thread = [
+            Made {
+                deed: pull,
+                used: [None, None],
+                gave: ItemId(1),
+            },
+            Made {
+                deed: stone,
+                used: [None, None],
+                gave: ItemId(2),
+            },
+            Made {
+                deed: take,
+                used: [None, None],
+                gave: ItemId(3),
+            },
+            Made {
+                deed: lay,
+                used: [Some(ItemId(3)), Some(ItemId(1))],
+                gave: ItemId(3),
+            },
+        ];
+        let answer = named(&rules, &thread, Some(cold));
+        assert!(answer.contains(&pull) && answer.contains(&take) && answer.contains(&lay));
+        assert!(!answer.contains(&stone), "a superstition");
+        assert_eq!(named(&rules, &thread, None), Vec::new());
     }
 
     #[test]
@@ -6160,6 +6574,10 @@ mod tests {
             mind.handwork.barred = (day, Vec::new());
             mind.handwork.to = None;
             mind.handwork.pending = None;
+            // A pull at a branch drawn lays the flint down first, the
+            // world not run here: forgotten for the next draw.
+            mind.handwork.clearing = None;
+            mind.handwork.laid.clear();
             mind.doing = Doing::Nothing;
             if let HandsTurn::Decide(Some(d)) =
                 hands_turn(&world, &rules, (id, here), mind, (seed, &mut Vec::new()))
@@ -6223,12 +6641,17 @@ mod tests {
             "{news:?}"
         );
         // The pebble is the one thing it may take here (a cut needs an
-        // edge carried, a fold a thing that folds): it goes for it.
+        // edge carried, a fold a thing that folds); bare hands may also
+        // pull at the birch's branches (piece 3 of fire, 2 December 2026):
+        // it goes for one or the other.
         assert!(
             matches!(
                 decision.intention,
                 Intention::PickUp { item, .. } if item == pebble
-            ) || matches!(decision.intention, Intention::MoveTo { .. }),
+            ) || matches!(
+                decision.intention,
+                Intention::MoveTo { .. } | Intention::BreakOff { .. }
+            ),
             "{decision:?}"
         );
         assert!(mind.handwork.drew);

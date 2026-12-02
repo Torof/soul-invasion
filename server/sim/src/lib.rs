@@ -1384,6 +1384,31 @@ pub enum Intention {
         /// The item it is laid on.
         on: ItemId,
     },
+    /// Lay the item `item` it carries against the standing tree `tree` of
+    /// `chunk` within its reach (piece 3 of fire, 2 December 2026): the
+    /// gesture "lay on", its target a trunk; a gesture of the content's
+    /// minutes, whatever comes of it.
+    LayAgainst {
+        /// Who.
+        body: BodyId,
+        /// The item laid.
+        item: ItemId,
+        /// The chunk of the tree.
+        chunk: ChunkPos,
+        /// The tree.
+        tree: trees::TreeKey,
+    },
+    /// Pull at a branch of the standing tree `tree` of `chunk` within its
+    /// reach with the bare hands (piece 3 of fire, 2 December 2026): a
+    /// gesture of the content's minutes, whatever comes of it.
+    BreakOff {
+        /// Who.
+        body: BodyId,
+        /// The chunk of the tree.
+        chunk: ChunkPos,
+        /// The tree.
+        tree: trees::TreeKey,
+    },
     /// Put the water of the drinking place `from`, on the body's tile
     /// or next to it, in the thing `into`, carried or lying within reach
     /// (D57, amended 29 November 2026): the gesture "put in", done with
@@ -1448,6 +1473,8 @@ impl Intention {
             | Intention::TakeOut { body, .. }
             | Intention::Strike { body, .. }
             | Intention::LayOn { body, .. }
+            | Intention::LayAgainst { body, .. }
+            | Intention::BreakOff { body, .. }
             | Intention::PutWater { body, .. }
             | Intention::DrinkFrom { body, .. } => body,
         }
@@ -4125,6 +4152,17 @@ impl World {
                 part,
             } => self.cut(id, with, (chunk, tree, part), rules, events),
             Intention::Fold { body: id, item } => self.fold(id, item, rules, events),
+            Intention::LayAgainst {
+                body: id,
+                item,
+                chunk,
+                tree,
+            } => self.lay_against(id, item, (chunk, tree), rules, events),
+            Intention::BreakOff {
+                body: id,
+                chunk,
+                tree,
+            } => self.break_off(id, (chunk, tree), rules, events),
             Intention::PutIn { .. }
             | Intention::TakeOut { .. }
             | Intention::Strike { .. }

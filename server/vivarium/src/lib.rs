@@ -2852,6 +2852,9 @@ pub fn run_watched(
     // The heaps put down at a hearth (D58), each with its putter's tribe,
     // until the world lays it there.
     let mut hearth_put: BTreeMap<ItemId, u8> = BTreeMap::new();
+    // Meals of the food a burn left (piece 3 of fire): who, the journée,
+    // the grams.
+    let mut burn_meals: Vec<(BodyId, u64, u32)> = Vec::new();
     // What a work still going at a year's end had picked, counted then as
     // gathered in that year (1 December 2026: with the night by the dark,
     // a body may be picking when the year or the run ends).
@@ -3215,6 +3218,9 @@ pub fn run_watched(
                         balance.hearth_out_j += joules(content, material, *grams);
                     }
                     // --- end of the hearth's pooling ---
+                    if world.fire_log().left_food.contains_key(item) {
+                        burn_meals.push((*body, day, *grams));
+                    }
                     let person = people.entry(*body).or_default();
                     person.meals.0 += 1;
                     person.meals.1 += grams;
@@ -4119,6 +4125,7 @@ pub fn run_watched(
         campements: camps_probe,
         burning: burning::json(
             content.burning.as_ref().map(|_| world.fire_log()),
+            &burn_meals,
             world.calendar().ticks_per_day(),
             world.time().day,
             u64::from(world.calendar().days_per_cycle()),

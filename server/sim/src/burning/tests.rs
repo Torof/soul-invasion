@@ -457,3 +457,89 @@ fn a_fire_keeps_the_night_cold_off_those_close_to_it() {
     assert!(w.fire_log().warm_nights.iter().any(|(b, _)| *b == near));
     assert!(!w.fire_log().warm_nights.iter().any(|(b, _)| *b == far));
 }
+
+#[test]
+fn a_burn_leaves_roasted_seeds_and_nuts_and_the_small_animals_it_killed_and_soft_fruit_burns() {
+    // Piece 3 of fire (2 December 2026): the burn feeds, as in the real
+    // world. A struck hazel's ripe nuts fall roasted beside its trunk,
+    // half of them; a burnt cereal's ripe grain lies roasted on its
+    // tile; a raspberry burns whole; a tile of grass that burns leaves
+    // the small animals it killed by the litter's count a hectare.
+    let with_fire = |content: Content| {
+        content
+            .with_burning(include_str!("../../../../content/burning.ron"))
+            .unwrap()
+    };
+    let lying = |w: &World, material: &str| -> Vec<(Pos, u32)> {
+        w.fire_log()
+            .left_food
+            .keys()
+            .filter_map(|id| w.item(*id))
+            .filter(|i| i.material() == material)
+            .map(|i| (i.pos().unwrap(), i.mass_g()))
+            .collect()
+    };
+    // The hazel, struck in autumn.
+    let (mut w, content, chunk, hazel) = crate::crops::tests::valley_with("hazel");
+    let content = with_fire(content);
+    crate::crops::tests::run_to(&mut w, &content, 30);
+    let crop = content
+        .crops
+        .iter()
+        .position(|c| c.gives == "hazelnuts")
+        .unwrap();
+    let (_, ripe) = w.ripe_of_crop(chunk, hazel.source, hazel.at, crop).unwrap();
+    let trunk = hazel.at.tile();
+    w.strike_tree(trunk, &content);
+    assert_eq!(w.ripe_of_crop(chunk, hazel.source, hazel.at, crop), None);
+    let nuts = lying(&w, "hazelnuts");
+    assert_eq!(nuts.len(), 1);
+    assert_eq!(nuts[0].1, ripe / 2, "half the ripe nuts, roasted");
+    let (p, _) = nuts[0];
+    assert!((p.x - trunk.x).abs() <= 1 && (p.y - trunk.y).abs() <= 1 && p != trunk);
+    assert_eq!(w.fire_log().fires[0].roasted_g, u64::from(ripe / 2));
+    // The cereal and the raspberry, ripe, their ground burning.
+    for (kind, gives, day, kept) in [
+        ("wild_cereal", "grain", 25, true),
+        ("raspberry", "raspberries", 20, false),
+    ] {
+        let (mut w, content, chunk, plant) = crate::crops::tests::valley_with(kind);
+        let mut content = with_fire(content);
+        let law = content.burning.as_mut().unwrap();
+        law.dry_permille.spring = 1000;
+        law.dry_permille.summer = 1000;
+        law.dry_permille.autumn = 1000;
+        law.forest.killed_per_ha_milli = 0;
+        law.grass.killed_per_ha_milli = 0;
+        crate::crops::tests::run_to(&mut w, &content, day);
+        let crop = content.crops.iter().position(|c| c.gives == gives).unwrap();
+        let (_, ripe) = w
+            .ripe_of_crop(chunk, plant.source, plant.at, crop)
+            .expect("ripe");
+        let tile = plant.at.tile();
+        let law = content.burning.clone().unwrap();
+        let fire = w.new_fire(Cause::Set, tile, false);
+        w.ignite_ground(tile, fire, &law, &content);
+        let left = lying(&w, gives);
+        if kept {
+            assert_eq!(left, vec![(tile, ripe / 2)], "{gives}");
+        } else {
+            assert!(left.is_empty(), "{gives} burn whole");
+        }
+    }
+    // Grass that burns, every tile killing (the count raised for the
+    // test): a vole of meat lies on it.
+    let mut rules = rules();
+    let law = rules.burning.as_mut().unwrap();
+    law.grass.killed_per_ha_milli = 10_000_000;
+    let mut w = world_of(Terrain::Grass, 8);
+    let law = rules.burning.clone().unwrap();
+    let fire = w.new_fire(Cause::Set, Pos::new(3, 3), false);
+    w.ignite_ground(Pos::new(3, 3), fire, &law, &rules);
+    let feeds = law.feeds.as_ref().unwrap();
+    assert_eq!(
+        lying(&w, &feeds.animal_material),
+        vec![(Pos::new(3, 3), feeds.animal_g)]
+    );
+    assert_eq!(w.fire_log().fires[0].animals, 1);
+}

@@ -55,10 +55,23 @@
     // of the Alps: median about 0.1 ha, most under 1 ha; EUSALP white
     // paper). 600 at first, 2 December 2026: nearly every summer fire ran
     // to the bound on the first runs (seeds 94, 95).
-    forest: (fuel_g_m2: 1000, flame_minutes: 2, ember_minutes: 20, spread_permille: 450),
+    // killed_per_ha_milli (piece 3 of fire, 2 December 2026): the small
+    // animals a fire kills on a hectare, in thousandths: their density
+    // times the 3 % a fire kills on average (1 to 9 %; under 10 % even in
+    // severe fires: Jolly et al. 2022, Global Change Biology, systematic
+    // review). Wood mice and voles under trees about 30 a hectare (from
+    // memory): 0.9.
+    forest: (fuel_g_m2: 1000, flame_minutes: 2, ember_minutes: 20, spread_permille: 450,
+        killed_per_ha_milli: 900),
     // Open grass: 2 to 5 t/ha (from memory); it flashes and runs: in
     // summer 600 x 0.8 = 480, near the threshold (700 at first).
-    grass: (fuel_g_m2: 400, flame_minutes: 1, ember_minutes: 2, spread_permille: 600),
+    // Voles in temperate grass 50 to 300 a hectare by the year (from
+    // memory), 100 taken: 3 killed a hectare. The extreme: a ring fire on
+    // 2.7 ha of Illinois prairie killed 57 voles and a shrew, about 21 a
+    // hectare, the ring closing before they fled (Harty et al. 1991,
+    // Natural Areas Journal 11:114).
+    grass: (fuel_g_m2: 400, flame_minutes: 1, ember_minutes: 2, spread_permille: 600,
+        killed_per_ha_milli: 3000),
     // The most tiles one fire burns: 1 ha, a large lightning fire of the
     // Alps. Stands for the rain the world does not have.
     most_tiles: 10000,
@@ -89,6 +102,11 @@
         drop_material: "branch",
         drop_g: 1500,
         drop_m: 3,
+        // Charred branches bare hands can break off it while it flames
+        // or smoulders (piece 3 of fire, 2 December 2026; supposed: a
+        // crown holds dozens of branches, the fire took most). Each a
+        // drop_material of drop_g, burning.
+        breaks: 12,
     ),
     // Heat: wood gives 17.5 +- 2.5 MJ/kg (Babrauskas); a flame radiates
     // 30 to 40 % of its power (EPRI/NRC fire workshop 2017). A body turns
@@ -112,4 +130,17 @@
     // pain wakes a sleeper and the body steps off a burning tile: reflexes,
     // not ideas. No limb, no scar: vitality comes back as after any harm.
     hurt: Some((flames_points: 10, embers_points: 4)),
+    // What a burn leaves to eat (piece 3 of fire, approved by the project
+    // lead on 2 December 2026; the study
+    // lot-5/etude-feu-garde-2026-12-02.md). A litter fire is low and slow:
+    // the ripe seeds and nuts on and under the plants roast rather than
+    // burn (roasted hazelnuts by the thousand at Mesolithic Staosnaig,
+    // from memory); half are left, supposed (no figure found); soft
+    // fruits, leaves and mushrooms burn whole. A small animal killed is a
+    // vole of about 30 g (from memory). Chimpanzees at Fongoli forage on
+    // the burnt ground of the dry season (Pruetz and Herzog 2017, Current
+    // Anthropology 58 S16:S337); the Martu hunt better on burnt ground
+    // (478 to 656 kcal an hour: Bliege Bird et al. 2008, PNAS 105:14796),
+    // a gain of finding prey, not of prey the fire killed.
+    feeds: Some((roasted_percent: 50, animal_material: "meat", animal_g: 30)),
 )
