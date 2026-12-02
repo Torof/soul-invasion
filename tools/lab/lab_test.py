@@ -848,7 +848,7 @@ class SeriesReading(unittest.TestCase):
         order = [run.index(f"<section id={k} ") for k, _t in plain.PARTS] + [run.index("<section id=reste ")]
         self.assertEqual(order, sorted(order))
         self.assertEqual(run.count("<p class=lead>"), len(plain.PARTS) + 1)       # every part opens with its sentence
-        for part in ("data-maps6", 'class="winter"', 'aria-label="naissances et morts sur une frise"', "<dialog id=fiche",
+        for part in ("data-maps6", '<title>hiver du cycle 1</title>', '>cycle 2</text>', 'aria-label="naissances et morts sur une frise"', "<dialog id=fiche",
                      'data-lazy="annexes"'):
             self.assertIn(part, run)
         for raw in ("nights_apart", "home_changes", "wall_s", "days_per_year"):
@@ -1157,10 +1157,14 @@ class OnePage(unittest.TestCase):
 
     def test_the_pyramid_counts_the_living_and_the_families_fold(self):
         d = self.data()
-        start = panels.pyramid(d, 1, "Au départ")
-        self.assertIn("· 4 vivants", start)                    # person 3 is born on day 30
-        self.assertIn("· 3 vivants", panels.pyramid(d, 95, "À la fin"))   # persons 3 and 4 are dead
-        self.assertIn("dix années d’âge", panels.pyramids_html(d))
+        alive = lambda day: sum(c["man"] + c["woman"] for c in panels.age_counts(d, day).values())
+        self.assertEqual(alive(1), 4)                          # person 3 is born on day 30
+        self.assertEqual(alive(95), 3)                         # persons 3 and 4 are dead
+        ages = panels.pyramids_html(d)
+        self.assertIn("dix années d’âge", ages)
+        self.assertIn("enfants sous 16 ans", ages)             # the stacked area of the ages
+        self.assertIn("stroke-dasharray", ages)                # the start's pyramid as a dotted outline
+        self.assertIn('fill="#dde6ee"', ages)                  # the seasons as backgrounds
         self.assertEqual(panels.families_fold(d), "")                         # nobody has a mother or a father
         d["people"][2]["mother"], d["people"][2]["father"] = 1, 2
         self.assertIn("Les 1 familles, une carte chacune", panels.families_fold(d))

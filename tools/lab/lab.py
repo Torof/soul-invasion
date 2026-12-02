@@ -793,13 +793,13 @@ class Lab:
 CSS = """
 :root{color-scheme:light;--page:#efeee9;--edge:#cbc7bd;--surface:#fff;--ink:#1f2328;--ink2:#52514e;--muted:#6b6a65;--line:#e6e4df;--zebra:#f6f5f1;
 --chip:#eceae4;--want:#d03b3b;--bg-death:#898781;--kept:#008300;--rumour:#eda100;--birth:#d55181;--fire:#6250d6;--camp:#1baf7a;--try:#898781;
---good-bg:#d8efd3;--good-ink:#1f6b2a;--bad-bg:#f6d3cf;--bad-ink:#8a2a22;--link:#1f6f8b;--shadow:0 1px 2px rgba(0,0,0,.07),0 4px 12px rgba(0,0,0,.05);--tA:#2a78d6;--tB:#eb6834;--winter:#dde6ee}
+--good-bg:#d8efd3;--good-ink:#1f6b2a;--bad-bg:#f6d3cf;--bad-ink:#8a2a22;--link:#1f6f8b;--shadow:0 1px 2px rgba(0,0,0,.07),0 4px 12px rgba(0,0,0,.05);--tA:#2a78d6;--tB:#eb6834;--spring:#e3f1dc;--summer:#fbf1cc;--autumn:#f8e0cc;--winter:#dde6ee;--man:#3b74b8;--woman:#c2577f}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--page:#0b0b0b;--edge:#46463f;--surface:#1a1a19;--ink:#f0efec;--ink2:#c3c2b7;
 --muted:#a3a299;--line:#2c2c2a;--zebra:#222220;--chip:#2c2c2a;--want:#e66767;--bg-death:#898781;--kept:#0ca30c;--rumour:#c98500;--birth:#d55181;
---fire:#9085e9;--camp:#199e70;--try:#898781;--good-bg:#173b1a;--good-ink:#9bd89b;--bad-bg:#4a1e1c;--bad-ink:#f2aaa5;--link:#6cb6d4;--shadow:none;--tA:#3987e5;--tB:#d95926;--winter:#1f2b36}}
+--fire:#9085e9;--camp:#199e70;--try:#898781;--good-bg:#173b1a;--good-ink:#9bd89b;--bad-bg:#4a1e1c;--bad-ink:#f2aaa5;--link:#6cb6d4;--shadow:none;--tA:#3987e5;--tB:#d95926;--spring:#1c2a1d;--summer:#2b2816;--autumn:#2f2119;--winter:#1f2b36;--man:#5b93d6;--woman:#d9779c}}
 :root[data-theme="dark"]{color-scheme:dark;--page:#0b0b0b;--edge:#46463f;--surface:#1a1a19;--ink:#f0efec;--ink2:#c3c2b7;--muted:#a3a299;--line:#2c2c2a;
 --zebra:#222220;--chip:#2c2c2a;--want:#e66767;--bg-death:#898781;--kept:#0ca30c;--rumour:#c98500;--birth:#d55181;--fire:#9085e9;--camp:#199e70;
---try:#898781;--good-bg:#173b1a;--good-ink:#9bd89b;--bad-bg:#4a1e1c;--bad-ink:#f2aaa5;--link:#6cb6d4;--shadow:none;--tA:#3987e5;--tB:#d95926;--winter:#1f2b36}
+--try:#898781;--good-bg:#173b1a;--good-ink:#9bd89b;--bad-bg:#4a1e1c;--bad-ink:#f2aaa5;--link:#6cb6d4;--shadow:none;--tA:#3987e5;--tB:#d95926;--spring:#1c2a1d;--summer:#2b2816;--autumn:#2f2119;--winter:#1f2b36;--man:#5b93d6;--woman:#d9779c}
 body{font:16px/1.5 system-ui,sans-serif;margin:0;background:var(--page);color:var(--ink)}
 header{background:var(--surface);border-bottom:1px solid var(--line);padding:.7em 1.5em;display:flex;gap:1.6em;align-items:baseline}
 header strong{color:var(--ink);font-size:1.05em}
