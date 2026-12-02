@@ -317,6 +317,40 @@ pub struct Log {
     pub backarc_flips: u32,
 }
 
+/// The rigid model's start as the tissue takes it (the hybrid plan's
+/// working start): each cell's plate (`u8::MAX` for none), its floor's
+/// age, My, and the trenches' plates, sinking then riding.
+#[derive(Debug, Clone)]
+pub struct StartPlates {
+    /// Each cell's plate.
+    pub plate: Vec<u8>,
+    /// Each cell's floor's age, My.
+    pub age_my: Vec<i64>,
+    /// The trenches' plates: (sinking, riding).
+    pub trenches: Vec<(u8, u8)>,
+}
+
+/// The rigid model's start of the planet born from `seed`, for the
+/// tissue.
+#[must_use]
+pub fn start_plates(seed: u64, s: &Settings, sphere: &Sphere) -> StartPlates {
+    let (_, mosaic) = Mosaic::draw(seed, sphere);
+    let mut w = start::begin(seed, s, sphere, &mosaic);
+    w.look();
+    let trenches = w
+        .net
+        .lines
+        .iter()
+        .filter(|l| l.kind == LineKind::Trench)
+        .map(|l| (l.sinking(), l.riding()))
+        .collect();
+    StartPlates {
+        plate: w.plate.clone(),
+        age_my: w.age.clone(),
+        trenches,
+    }
+}
+
 /// The history of the planet born from `seed`, by the rigid model.
 pub fn run(seed: u64, s: &Settings, sphere: &Sphere, mosaic: &Mosaic) -> History {
     let mut w = start::begin(seed, s, sphere, mosaic);

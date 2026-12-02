@@ -229,7 +229,8 @@ mod trenches;
 mod wear;
 
 pub use self::rigid::{
-    LINE_COLLISION, LINE_FRONT, LINE_RIDGE, LINE_TRENCH, LineShape, Log as RigidLog,
+    LINE_COLLISION, LINE_FRONT, LINE_RIDGE, LINE_TRENCH, LineShape, Log as RigidLog, StartPlates,
+    start_plates,
 };
 use self::{bounds::*, heat::*, plates::*, rifts::*, start::*, state::*};
 pub use self::{

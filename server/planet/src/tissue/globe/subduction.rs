@@ -297,6 +297,81 @@ impl Globe {
         (self.area[c] - self.cont[c] / (i64::from(CONTINENT_THICK) * 100)).max(0)
     }
 
+    /// The rigid model's start posed on the tissue (the hybrid plan's
+    /// working start): each cell's floor at its age; the links between two
+    /// plates damaged through (the start's edges); on each link of a
+    /// start trench, a slab of the sinking plate's floor, hanging as deep
+    /// as its plate is thick (the rigid start's new trench); the ridges'
+    /// push and step 4's laws on.
+    #[must_use]
+    pub fn from_start(
+        net: super::net::Net,
+        start: &crate::history::StartPlates,
+        setup: crate::tissue::Setup,
+        s: &crate::history::Settings,
+    ) -> Self {
+        let scene = super::Scene {
+            push: true,
+            ..super::Scene::default()
+        };
+        let mut g = Self::new(net, setup, scene, s);
+        let n = g.net.len();
+        for i in 0..n {
+            g.set_age(i, start.age_my[i].max(0));
+        }
+        let trench: std::collections::BTreeSet<(u8, u8)> = start.trenches.iter().copied().collect();
+        let mut slabs = Vec::new();
+        for (l, k) in g.net.links.iter().enumerate() {
+            let (i, j) = (k.i as usize, k.j as usize);
+            let (p, q) = (start.plate[i], start.plate[j]);
+            if p == q {
+                continue;
+            }
+            g.dmg[i] = DAMAGE_FULL * g.area[i];
+            g.dmg[j] = DAMAGE_FULL * g.area[j];
+            if k.diag || p == u8::MAX || q == u8::MAX {
+                continue;
+            }
+            let under = if trench.contains(&(p, q)) {
+                i
+            } else if trench.contains(&(q, p)) {
+                j
+            } else {
+                continue;
+            };
+            let over = if under == i { j } else { i };
+            let age = start.age_my[under].max(0);
+            let down = crate::history::rigid_laws::plate_m(age);
+            slabs.push(Slab {
+                dip: wunit(wsub(g.net.x[under], g.net.x[over])),
+                link: l as u32,
+                over: over as u32,
+                under: under as u32,
+                km: k.face_km,
+                down_m: down,
+                age_mm: age * down,
+                light_mm: 0,
+                born_kyr: 0,
+                contact_kyr: None,
+            });
+        }
+        g.slabs = slabs;
+        g.subduction = true;
+        g.lay_slabs();
+        g
+    }
+
+    /// The area the ledger cannot account for, m² (0 when nothing is
+    /// lost or made from nothing).
+    #[must_use]
+    pub fn area_error(&self) -> i128 {
+        let l = &self.ledger;
+        let w: i128 = self.wait.iter().map(|w| i128::from(w[0])).sum();
+        self.area.iter().map(|&a| i128::from(a)).sum::<i128>() + w + l.area_out + l.area_short
+            - l.area_new
+            - l.area0
+    }
+
     /// What waits at cell `c`'s trench joins it.
     pub(crate) fn release(&mut self, c: usize) {
         let w = std::mem::take(&mut self.wait[c]);

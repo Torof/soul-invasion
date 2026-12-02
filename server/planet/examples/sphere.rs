@@ -155,6 +155,11 @@ fn main() {
             "square" => square(&out, &s, &planet(), pictures, side),
             "square-look" => square_look(&s, &planet()),
             "transport" => transport(&out, &s, planet(), pictures),
+            "bench" => {
+                let my: i64 = arg("--my").map_or(200, |v| v.parse().expect("a number"));
+                let seed: u64 = arg("--seed").map_or(1021, |v| v.parse().expect("a number"));
+                bench(&out, &s, planet(), pictures, seed, my)
+            }
             other => panic!("no scene {other}"),
         };
         let wall = clock.elapsed().as_secs_f64();
@@ -171,6 +176,11 @@ fn main() {
             }
         } else if scene == "transport" && !FOLLOW.load(Ordering::Relaxed) {
             "bilan-transport-drive-at-start.txt".into()
+        } else if scene == "bench" {
+            format!(
+                "bilan-bench-{}.txt",
+                arg("--seed").unwrap_or_else(|| "1021".into())
+            )
         } else if scene == "square" && side != 50 {
             format!("bilan-square-{side}.txt")
         } else {
@@ -910,6 +920,169 @@ fn rigid(s: &Settings, planet: Net) -> String {
         if pass { "pass" } else { "FAIL" },
         cost.line()
     );
+    rep
+}
+
+/// The bench of step 4 (the hybrid plan): the rigid model's start of
+/// `seed` posed on the tissue, run `my` My under today's mantle, read
+/// every 5 My against the plan's table: trenches (closing slab links, a
+/// crossing each), plates (all, and of 10 cells or more), ridges and
+/// collisions (yielding links' sides: a band two links wide counts
+/// twice), slabs broken and plates torn (STEP), welds (old plates of 20
+/// cells or more whose cells mostly went to a plate another such old
+/// plate also went to), the floor's mean age and the share older than
+/// 180 My, the area error.
+fn bench(out: &Path, s: &Settings, planet: Net, pictures: bool, seed: u64, my: i64) -> String {
+    let mut rep = String::new();
+    let start = planet::history::start_plates(seed, s, &Sphere::new());
+    let mut g = Globe::from_start(planet, &start, Setup::default(), s);
+    g.primal_dual = !OLD_SOLVER.load(Ordering::Relaxed);
+    let _ = writeln!(
+        rep,
+        "seed {seed}: {} start plates, {} start trench lines, {} slabs laid",
+        start
+            .plate
+            .iter()
+            .filter(|&&p| p != u8::MAX)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        start.trenches.len(),
+        g.slabs.len()
+    );
+    let pull = Drive {
+        pull: true,
+        angle_deg: 0,
+    };
+    let map = globe_draw::map_cells(&Sphere::new(), 720, 360);
+    let mut frames = Vec::new();
+    let mut h = Hybrid::new(g, 5_000);
+    let (mut broken, mut steps, mut born, mut welds, mut evals) = (0, 0, 0, 0, 0);
+    let mut was: Option<Vec<u32>> = None;
+    let clock = Instant::now();
+    let read = |g: &Globe| -> (String, Vec<u32>) {
+        let n = g.net.len();
+        let (labels, _) = g.plates();
+        let mut size = std::collections::BTreeMap::<u32, usize>::new();
+        for &p in &labels {
+            *size.entry(p).or_default() += 1;
+        }
+        let big = size.values().filter(|&&c| c >= 10).count();
+        let side = |f: &dyn Fn(usize) -> bool| -> i64 {
+            (0..g.net.links.len())
+                .filter(|&l| !g.net.links[l].diag && f(l))
+                .map(|l| g.net.links[l].face_km)
+                .sum()
+        };
+        let trench: i64 = g
+            .slabs
+            .iter()
+            .filter(|sl| g.mode[sl.link as usize] == Mode::Closes)
+            .map(|sl| sl.km)
+            .sum();
+        let slabs_km: i64 = g.slabs.iter().map(|sl| sl.km).sum();
+        let ridge = side(&|l| g.mode[l] == Mode::Opens);
+        let collision = side(&|l| g.mode[l] == Mode::Closes && !g.on_slab[l]);
+        let fault = side(&|l| g.mode[l] == Mode::Slides);
+        let sea: Vec<usize> = (0..n).filter(|&i| !g.continental(i)).collect();
+        let sea_area: i128 = sea.iter().map(|&i| i128::from(g.area[i])).sum();
+        let agem: i128 = sea.iter().map(|&i| i128::from(g.agem[i])).sum();
+        let old: i128 = sea
+            .iter()
+            .filter(|&&i| g.age_my(i) > 180)
+            .map(|&i| i128::from(g.area[i]))
+            .sum();
+        let land = n - sea.len();
+        let speed = (0..n)
+            .map(|i| {
+                let v = g.velocity(i);
+                i128::from(v[0]).pow(2) + i128::from(v[1]).pow(2)
+            })
+            .map(|q| (q as f64).sqrt())
+            .sum::<f64>()
+            / n as f64
+            / 1000.0;
+        let thick = (0..n)
+            .filter(|&i| g.continental(i))
+            .map(|i| g.cont[i] / g.area[i].max(1))
+            .max()
+            .unwrap_or(0);
+        (
+            format!(
+                "plates {big} of 10+ cells ({} in all), mean speed {speed:.1} mm/yr, trenches {trench} km (slabs {slabs_km} km), ridges {ridge} km, faults {fault} km, collisions {collision} km, floor {} My mean, {}‰ over 180 My, continental cells {land}, thickest crust {} km, area error {}",
+                size.len(),
+                agem / sea_area.max(1) / 1000,
+                old * 1000 / sea_area.max(1),
+                thick / 1000,
+                g.area_error()
+            ),
+            labels,
+        )
+    };
+    let (line, labels) = read(&h.globe);
+    let _ = writeln!(rep, "  0 My: {line}");
+    was = was.or(Some(labels));
+    if pictures {
+        frames.push(globe_draw::planet_frame(
+            &h.globe,
+            &map,
+            720,
+            360,
+            &format!("seed {seed}, 0 My"),
+        ));
+    }
+    let mut next_read = 5_000;
+    while h.t_kyr() < my * 1000 {
+        let st = h.step(s, pull, 1000);
+        let g = &h.globe;
+        broken += g.trenches.broken;
+        steps += g.trenches.steps;
+        born += g.trenches.born;
+        evals += usize::from(st.evaluated);
+        if st.evaluated && h.t_kyr() >= next_read {
+            next_read = h.t_kyr() / 5_000 * 5_000 + 5_000;
+            let (line, labels) = read(g);
+            // Welds: old plates (20+ cells) by where most of their cells went.
+            if let Some(old) = &was {
+                let mut count =
+                    std::collections::BTreeMap::<u32, std::collections::BTreeMap<u32, usize>>::new(
+                    );
+                for (i, &o) in old.iter().enumerate() {
+                    *count.entry(o).or_default().entry(labels[i]).or_default() += 1;
+                }
+                let mut into = std::collections::BTreeMap::<u32, usize>::new();
+                for to in count.values() {
+                    if to.values().sum::<usize>() >= 20 {
+                        let (&best, _) = to.iter().max_by_key(|e| *e.1).expect("cells");
+                        *into.entry(best).or_default() += 1;
+                    }
+                }
+                welds += into.values().map(|&k| k.saturating_sub(1)).sum::<usize>();
+            }
+            was = Some(labels);
+            let _ = writeln!(
+                rep,
+                "{:>3} My: {line}, broken {broken}, STEP {steps}, born {born}, welds {welds}, evaluations {evals}, {:.0} s",
+                h.t_kyr() / 1000,
+                clock.elapsed().as_secs_f64()
+            );
+            println!(
+                "seed {seed} {} My: {line}, broken {broken}, welds {welds}",
+                h.t_kyr() / 1000
+            );
+            if pictures && [50, 100, 200].contains(&(h.t_kyr() / 1000)) {
+                frames.push(globe_draw::planet_frame(
+                    g,
+                    &map,
+                    720,
+                    360,
+                    &format!("seed {seed}, {} My", h.t_kyr() / 1000),
+                ));
+            }
+        }
+    }
+    if pictures {
+        save(&out.join(format!("bench-{seed}.png")), &frames);
+    }
     rep
 }
 
