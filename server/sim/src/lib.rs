@@ -172,6 +172,9 @@ pub enum Death {
     Illness,
     /// The background death of an old body (D49).
     OldAge,
+    /// Vitality burnt away: a body that stood in a fire or held what
+    /// burnt (the burn, D62 amended 2 December 2026).
+    Burnt,
 }
 
 /// The state of a body: what hurts and what kills (D34).
@@ -1807,6 +1810,21 @@ pub enum Event {
         mass_g: u32,
         /// The tile it is kept at.
         at: Pos,
+    },
+    /// A body was burnt this minute (the burn, D62 amended 2 December
+    /// 2026): standing where something burns, or holding a thing burnt
+    /// down to its hand, which it let go.
+    Burnt {
+        /// Who.
+        body: BodyId,
+        /// The tile it was burnt on.
+        at: Pos,
+        /// In flames, else embers.
+        flames: bool,
+        /// The thing burnt down to its hand, let go at its feet.
+        held: Option<ItemId>,
+        /// It was asleep: the pain woke it.
+        asleep: bool,
     },
     /// An item is gone from the ground.
     ItemRemoved {

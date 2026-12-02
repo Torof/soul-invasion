@@ -108,6 +108,25 @@ pub struct Burning {
     pub heat: Heat,
     /// Its light.
     pub light: FireLight,
+    /// What touching what burns does to a body (the burn, F5 of the
+    /// study of 1 December; approved 2 December 2026). Absent: nothing
+    /// burns a body, as before.
+    #[serde(default)]
+    pub hurt: Option<Hurt>,
+}
+
+/// The burn (F5; the project lead, 2 December 2026: "a body in or
+/// touching flames is hurt"): what a body loses of its vitality each
+/// minute of the clock it stands on a tile where something burns, or
+/// holds a thing burnt down to its hand. Simple and said: no limb, no
+/// scar; vitality comes back as after any harm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hurt {
+    /// Points of vitality (of 100) a minute standing in flames.
+    pub flames_points: u32,
+    /// Points a minute standing on embers, or holding a thing in embers
+    /// (the fire has reached the hand: a brand burnt down to it).
+    pub embers_points: u32,
 }
 
 /// How a ground's fuel burns.
@@ -316,6 +335,27 @@ pub struct FireLog {
     pub warmth_minutes_permille: u64,
     /// The burning things a body carried, and the first who did.
     pub brands: BTreeMap<ItemId, BodyId>,
+    /// Each burn (the law of [`Hurt`]): who, the journée, in flames
+    /// (else embers), by what it held (else by what burnt under it),
+    /// asleep when it was burnt.
+    pub burns: Vec<BurnRecord>,
+    /// The bodies a burn killed.
+    pub burnt_dead: BTreeSet<BodyId>,
+}
+
+/// A burn, for the measures (`docs/10`, `burning`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct BurnRecord {
+    /// Who.
+    pub body: BodyId,
+    /// The journée.
+    pub day: u64,
+    /// In flames, else embers.
+    pub flames: bool,
+    /// By a thing it held, let go.
+    pub held: bool,
+    /// It was asleep.
+    pub asleep: bool,
 }
 
 /// A thing that burns.
@@ -731,6 +771,7 @@ impl World {
         self.burn_trees(law, rules);
         self.burn_ground(law, rules);
         self.burn_things(law, rules, events);
+        self.burn_bodies(law, rules, events);
         self.catch(law, rules);
         self.gather_sources(law);
         self.warm_and_watch(law, rules);
@@ -1107,6 +1148,171 @@ impl World {
                     }
                 }
             }
+        }
+    }
+
+    /// The burn (F5; approved 2 December 2026), each minute something
+    /// burns: a body standing on a tile where something burns (the
+    /// ground, a thing lying in flames or embers) loses the vitality of
+    /// [`Hurt`] for flames or embers; a body carrying a thing burnt down
+    /// to embers (the fire has reached the hand) loses the embers' and
+    /// lets it go at its feet. A thing in flames is held by its cold end
+    /// and does not burn. The body's reflexes, not ideas: the pain wakes
+    /// it, and it steps off a burning tile to the nearest open tile
+    /// around where nothing burns. A burn told by [`Event::Burnt`]; one
+    /// that empties its vitality kills ([`crate::Death::Burnt`]).
+    fn burn_bodies(&mut self, law: &Burning, rules: &Content, events: &mut Vec<Event>) {
+        let Some(hurt) = law.hurt else {
+            return;
+        };
+        let now = self.tick.0;
+        // The tiles where something burns: in flames, or embers only.
+        let mut tiles: BTreeMap<Pos, bool> = BTreeMap::new();
+        for (pos, g) in &self.fires.ground {
+            *tiles.entry(*pos).or_default() |= now < g.flames_end;
+        }
+        let mut held: Vec<(BodyId, ItemId)> = Vec::new();
+        for (id, b) in &self.fires.things {
+            match self.items.get(id).map(|i| i.place) {
+                Some(Place::Ground { pos }) => {
+                    *tiles.entry(pos).or_default() |= now < b.flames_end;
+                }
+                Some(Place::Carried { body }) if now >= b.flames_end => held.push((body, *id)),
+                _ => {}
+            }
+        }
+        if tiles.is_empty() && held.is_empty() {
+            return;
+        }
+        let day = self.time().day;
+        let mut burnt: BTreeMap<BodyId, (u32, bool, Option<ItemId>)> = BTreeMap::new();
+        for body in &self.bodies {
+            if let Some(&flames) = tiles.get(&body.pos()) {
+                let points = if flames {
+                    hurt.flames_points
+                } else {
+                    hurt.embers_points
+                };
+                burnt.insert(body.id, (points, flames, None));
+            }
+        }
+        for (body, item) in held {
+            let e = burnt.entry(body).or_insert((0, false, None));
+            e.0 += hurt.embers_points;
+            e.2.get_or_insert(item);
+        }
+        let mut dead = Vec::new();
+        for (id, (points, flames, item)) in burnt {
+            let Some(index) = self.index_of(id) else {
+                continue;
+            };
+            let asleep = self.bodies[index].condition.asleep;
+            if let Some(item) = item {
+                // The hand lets go what burns it: the thing falls at its
+                // feet, as a thing laid down.
+                if self
+                    .items
+                    .get(&item)
+                    .is_some_and(|i| i.place == Place::Carried { body: id })
+                {
+                    self.drop(id, item, rules, events);
+                }
+            }
+            let at = self.bodies[index].pos();
+            let c = &mut self.bodies[index].condition;
+            c.vitality
+                .lower(u64::from(points.min(crate::GAUGE_MAX)) * crate::GAUGE_SCALE);
+            self.wake(index, events);
+            if tiles.contains_key(&at) {
+                self.step_off(index, &tiles, rules, events);
+            }
+            self.fires.log.burns.push(BurnRecord {
+                body: id,
+                day,
+                flames,
+                held: item.is_some(),
+                asleep,
+            });
+            events.push(Event::Burnt {
+                body: id,
+                at,
+                flames,
+                held: item,
+                asleep,
+            });
+            if self.bodies[index].condition.vitality.is_empty() {
+                dead.push(id);
+            } else {
+                let c = &self.bodies[index].condition;
+                events.push(Event::ConditionChanged {
+                    body: id,
+                    summary: c.summary(),
+                });
+            }
+        }
+        for id in dead {
+            self.fires.log.burnt_dead.insert(id);
+            self.die(id, crate::Death::Burnt, rules, events);
+        }
+    }
+
+    /// The body at `index` steps off its burning tile (a reflex, the
+    /// burn's): to the nearest open tile of the eight around where
+    /// nothing of `tiles` burns, its walk dropped; it stays when there is
+    /// none.
+    fn step_off(
+        &mut self,
+        index: usize,
+        tiles: &BTreeMap<Pos, bool>,
+        rules: &Content,
+        events: &mut Vec<Event>,
+    ) {
+        let here = self.bodies[index].pos();
+        let open = {
+            let trunks = self.trunks();
+            [
+                (0, -1),
+                (1, 0),
+                (0, 1),
+                (-1, 0),
+                (1, -1),
+                (1, 1),
+                (-1, 1),
+                (-1, -1),
+            ]
+            .into_iter()
+            .map(|(dx, dy)| Pos::new(here.x + dx, here.y + dy))
+            .find(|p| {
+                !tiles.contains_key(p)
+                    && self
+                        .map
+                        .get(*p)
+                        .is_some_and(|t| rules.movement.cost(t).is_some())
+                    && !trunks.blocks(*p)
+            })
+        };
+        let Some(tile) = open else {
+            return;
+        };
+        let id = self.bodies[index].id;
+        let body = &mut self.bodies[index];
+        let had_route = !body.route.is_empty();
+        body.route.clear();
+        body.forget_way();
+        body.at = tile.centre();
+        if tile.chunk() != here.chunk() {
+            self.leave_chunk(id, here.chunk());
+            self.enter_chunk(id, tile.chunk());
+        }
+        let at = self.bodies[index].at;
+        events.push(Event::BodyMoved {
+            body: id,
+            to: tile,
+            at,
+            remaining: 0,
+        });
+        if had_route {
+            events.push(Event::BodyStopped { body: id, at });
         }
     }
 

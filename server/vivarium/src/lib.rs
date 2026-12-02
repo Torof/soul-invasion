@@ -1990,7 +1990,7 @@ pub struct Year {
     /// Born in the year.
     pub births: u32,
     /// Died in the year, by cause, in the order of [`DEATHS`].
-    pub deaths: [u32; 6],
+    pub deaths: [u32; 7],
     /// The season of each death of hunger.
     pub hunger_seasons: Vec<String>,
     /// Days between a birth of the year and its mother's birth before it.
@@ -2014,13 +2014,14 @@ pub struct Year {
 }
 
 /// The causes of death, in the order of [`Year::deaths`].
-pub const DEATHS: [Death; 6] = [
+pub const DEATHS: [Death; 7] = [
     Death::Illness,
     Death::OldAge,
     Death::Childbirth,
     Death::Starved,
     Death::Dehydrated,
     Death::Froze,
+    Death::Burnt,
 ];
 
 /// "of hunger", "in childbirth".
@@ -2032,6 +2033,7 @@ fn cause_words(cause: Death) -> &'static str {
         Death::Childbirth => "in childbirth",
         Death::Illness => "of illness",
         Death::OldAge => "of old age",
+        Death::Burnt => "of burns",
     }
 }
 

@@ -111,11 +111,12 @@ fn wood_laid_on_embers_catches_and_flames_again() {
 }
 
 #[test]
-fn a_brand_burns_on_in_the_hand_and_is_gone_when_spent() {
+fn a_brand_burns_on_in_the_hand_then_burns_the_hand_and_is_let_go() {
     let rules = rules();
-    // Rock cannot be walked: a body stands on a tile of grass alone.
+    // Rock cannot be walked: a body stands on a strip of grass.
     let mut map = Map::filled(8, 8, Terrain::Rock);
     map.set(Pos::new(2, 2), Terrain::Grass);
+    map.set(Pos::new(3, 2), Terrain::Grass);
     let mut w = World::empty(calendar(), map);
     let body = w.spawn_body(Pos::new(2, 2));
     let branch = w.spawn_item("branch", 1500, Pos::new(2, 2));
@@ -123,18 +124,74 @@ fn a_brand_burns_on_in_the_hand_and_is_gone_when_spent() {
     w.queue(Intention::PickUp { body, item: branch });
     run(&mut w, &rules, 1);
     assert!(w.body(body).unwrap().has(branch), "taken by its cold end");
-    run(&mut w, &rules, minutes(20));
+    let events = run(&mut w, &rules, minutes(20));
     assert_eq!(w.burning(branch), Some(true), "it burns on in the hand");
     assert!(w.fire_log().brands.contains_key(&branch));
     let load = w.body(body).unwrap().load_g();
     assert!(load < 1500, "lighter as it burns: {load}");
-    run(&mut w, &rules, minutes(100));
-    assert!(w.item(branch).is_none());
     assert!(
-        !w.body(body).unwrap().has(branch),
-        "spent, it leaves the hand"
+        !events.iter().any(|e| matches!(e, Event::Burnt { .. })),
+        "held by its cold end, its flames do not burn"
     );
-    assert_eq!(w.body(body).unwrap().load_g(), 0);
+    assert_eq!(w.body(body).unwrap().condition().vitality.points(), 100);
+    // At 37 minutes it is embers: the fire has reached the hand.
+    let events = run(&mut w, &rules, minutes(20));
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Event::Burnt { body: b, held: Some(h), flames: false, .. } if *b == body && *h == branch
+        )),
+        "burnt in the hand"
+    );
+    assert!(!w.body(body).unwrap().has(branch), "let go");
+    assert_eq!(w.item(branch).unwrap().pos(), Some(Pos::new(2, 2)));
+    assert_eq!(
+        w.body(body).unwrap().pos(),
+        Pos::new(3, 2),
+        "it stepped off the embers at its feet"
+    );
+    let vitality = w.body(body).unwrap().condition().vitality.points();
+    assert!(vitality < 100 && vitality > 80, "{vitality}");
+    assert!(w.fire_log().burns.iter().any(|b| b.body == body && b.held));
+}
+
+#[test]
+fn a_sleeper_in_flames_is_burnt_wakes_and_steps_off() {
+    let rules = rules();
+    let mut w = world_of(Terrain::Grass, 8);
+    let body = w.spawn_body(Pos::new(4, 4));
+    let index = w.index_of(body).unwrap();
+    // Tired out: it sleeps on through the day.
+    w.bodies[index].condition.asleep = true;
+    w.bodies[index].condition.fatigue = crate::Gauge::at(90);
+    let branch = w.spawn_item("branch", 1500, Pos::new(4, 4));
+    w.set_burning(branch, &rules);
+    let events = run(&mut w, &rules, minutes(1));
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Event::Burnt { body: b, flames: true, asleep: true, held: None, .. } if *b == body
+        )),
+        "{events:?}"
+    );
+    // The pain woke it (it may sleep again where it stepped).
+    assert!(events.iter().any(
+        |e| matches!(e, Event::ConditionChanged { body: b, summary } if *b == body && !summary.5)
+    ));
+    let b = w.body(body).unwrap();
+    assert_ne!(b.pos(), Pos::new(4, 4), "it stepped off the fire");
+    assert!(b.condition().vitality.points() <= 90);
+    // Without the law of the burn, a sleeper lies in a fire unharmed, as
+    // before.
+    let mut none = rules.clone();
+    none.burning.as_mut().unwrap().hurt = None;
+    let mut w = world_of(Terrain::Grass, 8);
+    let body = w.spawn_body(Pos::new(4, 4));
+    let branch = w.spawn_item("branch", 1500, Pos::new(4, 4));
+    w.set_burning(branch, &none);
+    let events = run(&mut w, &none, minutes(5));
+    assert!(!events.iter().any(|e| matches!(e, Event::Burnt { .. })));
+    assert_eq!(w.body(body).unwrap().pos(), Pos::new(4, 4));
 }
 
 #[test]
