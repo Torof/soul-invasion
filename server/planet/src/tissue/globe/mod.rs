@@ -40,8 +40,8 @@ use super::{
 };
 use crate::history::rigid_laws::{
     BEND_AT_UM, BEND_SHARE, CRUST_M, FLAT_MY, MANTLE_K, MECHANICAL_C, SLAB_DRAIN_UM, TOROIDAL_KM,
-    drag_of, erfinv_micro, into_slab_km, melt_m, plate_m, range_kg_m, ridge_kg_m, slab_full,
-    slab_kg_m,
+    drag_of, erfinv_micro, heat_gain_mk, into_slab_km, mantle_kw, melt_m, plate_m, range_kg_m,
+    ridge_kg_m, slab_full, slab_kg_m, viscosity_of,
 };
 use crate::history::{CONTINENT, CONTINENT_THICK, OCEAN, SLAB_FULL_KM, Settings};
 use crate::math::RADIUS_KM;
@@ -95,6 +95,21 @@ pub struct Trench {
     /// brakes act on them (step 5); none for a scene's slab (the square's
     /// coupled hinge).
     pub rider: Option<u32>,
+}
+
+/// The mantle under the tissue (step 5, 2 December 2026): how much
+/// hotter than today's it is, mK, and how long before today the tissue's
+/// time 0 lies, My. With `cools`, its heat budget runs at every step, as
+/// the rigid model's (`Rigid::cool`). By default today's mantle, which
+/// does not change.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Mantle {
+    /// Its heat over today's mantle, mK.
+    pub excess_mk: i64,
+    /// How long before today the tissue's time 0 lies, My.
+    pub start_before_my: i64,
+    /// Whether its heat budget runs.
+    pub cools: bool,
 }
 
 /// What is laid on the grid: forces imposed on cells, the trench.
@@ -165,7 +180,13 @@ pub struct Globe {
     pub on_slab: Vec<bool>,
     /// The tears running along the slabs from where one broke off.
     pub tears: Vec<subduction::Tear>,
+    /// The mantle under the tissue: its heat and its budget.
+    pub mantle: Mantle,
     held: Vec<bool>,
+    /// The mantle's viscosity, ‰ of today's, and the excess, K, that it
+    /// and the strengths (`erfinv`, `columns`) were last read at.
+    visc: i64,
+    heat_k: i64,
     columns: super::ductile::Columns,
     k: i64,
     full: i64,
@@ -363,7 +384,10 @@ impl Globe {
             on_slab: vec![false; m],
             tears: Vec::new(),
             held,
-            columns: super::ductile::Columns::new(erfinv),
+            mantle: Mantle::default(),
+            visc: 1000,
+            heat_k: 0,
+            columns: super::ductile::Columns::new(erfinv, MANTLE_K),
             k: 0,
             full,
             whole,
@@ -471,8 +495,9 @@ impl Globe {
         } else {
             OCEAN
         };
-        let d0 = (i128::from(self.net.area_m2[i]) * i128::from(drag_of(s, class)) / 1_000_000_000)
-            as i64;
+        let d0 = (i128::from(self.net.area_m2[i]) * i128::from(drag_of(s, class)) / 1_000_000_000
+            * i128::from(self.visc)
+            / 1000) as i64;
         let (_, f, _) = own_terms(d0, 0, self.v0, v[0] * VS, v[1] * VS);
         [f[0] / VS, f[1] / VS]
     }
@@ -533,6 +558,52 @@ impl Globe {
     #[must_use]
     pub fn damage(&self, i: usize) -> i64 {
         self.dmg[i] / self.area[i].max(1)
+    }
+
+    /// How much hotter than today's the mantle is, K.
+    #[must_use]
+    pub fn excess_k(&self) -> i64 {
+        self.mantle.excess_mk / 1000
+    }
+
+    /// The mantle under the tissue: its viscosity and the lithosphere's
+    /// strengths follow it (the rigid model's laws: Arrhenius for the
+    /// viscosity, the mechanical isotherm for the brittle depth, the
+    /// half-space under the mantle's temperature for the creep).
+    pub fn set_mantle(&mut self, mantle: Mantle) {
+        self.mantle = mantle;
+        self.read_mantle();
+    }
+
+    /// The viscosity and the strengths at the mantle's heat, read again
+    /// when it changed by a kelvin.
+    fn read_mantle(&mut self) {
+        let x_k = self.excess_k();
+        self.heat_k = x_k;
+        self.visc = viscosity_of(x_k);
+        self.erfinv =
+            erfinv_micro(MECHANICAL_C * 1_000_000 / (MANTLE_K + x_k).max(MECHANICAL_C + 1));
+        self.columns = super::ductile::Columns::new(self.erfinv, MANTLE_K + x_k);
+    }
+
+    /// One step of the mantle's heat budget over `dt` thousand years:
+    /// what decays in it and what the core gives, less what leaves
+    /// through the floor at its age and through the continents' roots
+    /// (the rigid model's `cool`).
+    fn cool(&mut self, dt: i64) {
+        if !self.mantle.cools {
+            return;
+        }
+        let before_my = (self.mantle.start_before_my - self.t_kyr / 1000).max(0);
+        let cells = (0..self.net.len()).map(|i| {
+            let km2 = self.area[i] / 1_000_000;
+            (km2, (!self.continental(i)).then(|| self.age_my(i)))
+        });
+        let [heat, core, ocean, land] = mantle_kw(self.excess_k(), before_my, cells);
+        self.mantle.excess_mk += heat_gain_mk(i128::from(heat + core - ocean - land), dt);
+        if self.excess_k() != self.heat_k {
+            self.read_mantle();
+        }
     }
 
     /// See [`Globe::age_my`].
@@ -659,7 +730,7 @@ impl Globe {
         } else {
             self.age_my(i)
         };
-        (i128::from(ridge_kg_m(age, 0)) * i128::from(self.full) * i128::from(CELL_KM)
+        (i128::from(ridge_kg_m(age, self.excess_k())) * i128::from(self.full) * i128::from(CELL_KM)
             / i128::from(self.whole)) as i64
     }
 
@@ -676,15 +747,19 @@ impl Globe {
     fn slab_of(&self, s: &Settings, km: i64, hang: Option<[i64; 3]>) -> (i64, i64) {
         let [age, down, light] = hang.unwrap_or([s.slab_age_my, SLAB_FULL_KM, 0]);
         let full = i128::from(self.full);
-        let pull = full * i128::from(subduction::held_net(self.whole, age, down, light)) / 1000
+        let x_k = self.excess_k();
+        let pull = full * i128::from(subduction::held_net(self.whole, age, down, light, x_k))
+            / 1000
             * i128::from(km);
         // Its sinking's drag: Stokes, as the length that hangs (the rigid
         // model's `slab_brakes`; a whole slab sinks free at
-        // `SLAB_DRAIN_UM`); step 5, 2 December.
+        // `SLAB_DRAIN_UM`) and the mantle's viscosity; step 5, 2 December.
         let k_slab = full * i128::from(km) / i128::from(SLAB_DRAIN_UM)
             * i128::from(down.clamp(0, SLAB_FULL_KM))
-            / i128::from(SLAB_FULL_KM);
-        let h = i128::from(plate_m(age).max(melt_m(0)));
+            / i128::from(SLAB_FULL_KM)
+            * i128::from(self.visc)
+            / 1000;
+        let h = i128::from(plate_m(age).max(melt_m(x_k)));
         let h0 = i128::from(plate_m(s.slab_age_my).max(1));
         let k_bend = full * i128::from(BEND_SHARE) / 1000 * h * h / h0 * h / h0 / h0
             * i128::from(km)
@@ -706,7 +781,9 @@ impl Globe {
                 let down = t.hang.map_or(SLAB_FULL_KM, |h| h[1]);
                 let k_stokes = i128::from(self.full) * i128::from(t.km) / i128::from(SLAB_DRAIN_UM)
                     * i128::from(down.clamp(0, SLAB_FULL_KM))
-                    / i128::from(SLAB_FULL_KM);
+                    / i128::from(SLAB_FULL_KM)
+                    * i128::from(self.visc)
+                    / 1000;
                 let dir = [0, 1].map(|a| {
                     (i128::from(t.into[a]) * i128::from(cos)
                         + i128::from(t.turn[a]) * i128::from(sin))
@@ -851,7 +928,9 @@ impl Globe {
                 } else {
                     OCEAN
                 };
-                (i128::from(net.area_m2[i]) * i128::from(drag_of(s, class)) / 1_000_000_000) as i64
+                (i128::from(net.area_m2[i]) * i128::from(drag_of(s, class)) / 1_000_000_000
+                    * i128::from(self.visc)
+                    / 1000) as i64
             })
             .collect();
         Coeffs {
@@ -1298,6 +1377,7 @@ impl Globe {
             self.dmg[i] =
                 (i128::from(self.dmg[i]) * i128::from(heal - dt).max(0) / i128::from(heal)) as i64;
         }
+        self.cool(dt);
         self.t_kyr += dt;
         log.t_kyr = self.t_kyr;
         log.dt_kyr = dt;

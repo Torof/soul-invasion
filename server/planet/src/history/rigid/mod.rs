@@ -56,8 +56,8 @@ pub(crate) mod laws {
     };
     pub(crate) use super::motion::SLAB_DRAIN_UM;
     pub(crate) use super::{
-        CONDUCTIVITY_MW, CRUST_HEAT_MW, CRUST_M, MANTLE_K, MECHANICAL_C, ROOT_M, erf_micro,
-        erfinv_micro, exp_milli,
+        CONDUCTIVITY_MW, CRUST_HEAT_MW, CRUST_M, HISTORY_MY, MANTLE_K, MECHANICAL_C, ROOT_M,
+        START_EXCESS_K, erf_micro, erfinv_micro, exp_milli, heat_gain_mk, mantle_kw, viscosity_of,
     };
 }
 
@@ -112,6 +112,52 @@ const ISOTOPES: [(i64, i64); 4] = [(377, 155), (17, 985), (414, 49), (192, 554)]
 /// A tick lasts as long as the fastest plate takes to go this far, km,
 /// between a tenth of a million years and a million.
 pub(crate) const TICK_KM: i64 = 100;
+
+/// The mantle's viscosity when it is `excess_k` hotter than today's, ‰
+/// of today's (Arrhenius: e^(E/R (1/T − 1/T₀))).
+pub(crate) fn viscosity_of(excess_k: i64) -> i64 {
+    exp_milli(-ACTIVATION_K * excess_k * 1000 / (MANTLE_ABS_K * (MANTLE_ABS_K + excess_k)).max(1))
+}
+
+/// The mantle's heat budget, kW, when it is `excess_k` hotter than
+/// today's and `before_my` before today: what decays in it, what the
+/// core gives, what leaves through the ocean's floor (a half-space
+/// cooling at its age, q = kΔT / √(πκt)) and through the continents'
+/// roots. `cells`: each cell's area, km², and its floor's age, My (none
+/// for a continent).
+pub(crate) fn mantle_kw(
+    excess_k: i64,
+    before_my: i64,
+    cells: impl Iterator<Item = (i64, Option<i64>)>,
+) -> [i64; 4] {
+    let dt = MANTLE_K + excess_k;
+    let decay: i64 = ISOTOPES
+        .iter()
+        .map(|&(share, lambda)| share * exp_milli(lambda * before_my / 1000) / 1000)
+        .sum();
+    let (mut ocean_kw, mut land_kw, mut land_km2) = (0_i64, 0_i64, 0_i64);
+    let one_my = |a: i64| (a.max(0) * 1_000_000).isqrt();
+    for (area, floor) in cells {
+        if let Some(a) = floor {
+            // A cell of age a holds floor of a to a + 1 My: the mean of
+            // 1/√t over it, 2 (√(a+1) − √a), with √(πκ · 1 My) = 9,957 m.
+            let ds = one_my(a + 1) - one_my(a);
+            ocean_kw += area * (2 * CONDUCTIVITY_MW * dt / 1000 * ds / 9_957);
+        } else {
+            land_kw += area * CONDUCTIVITY_MW * dt / ROOT_M;
+            land_km2 += area;
+        }
+    }
+    let heat_kw = (BSE_KW - CRUST_HEAT_MW * land_km2) / 1000 * decay;
+    [heat_kw, CORE_KW, ocean_kw, land_kw]
+}
+
+/// What a net heat flow into the mantle, kW, does to its temperature
+/// over `dt_kyr` thousand years, mK (kW × s / (kJ a K) → K, × 1000).
+pub(crate) fn heat_gain_mk(net_kw: i128, dt_kyr: i64) -> i64 {
+    (net_kw * i128::from(dt_kyr) * 31_560_000_000_000_000 / i128::from(TICKS_MY) / MANTLE_KJ_K)
+        as i64
+}
 
 /// `1000 × e^(x / 1000)`, |x| up to 30,000: halved until small, a
 /// Taylor series, squared back.
@@ -822,8 +868,7 @@ impl Rigid<'_> {
     /// The mantle's viscosity, ‰ of today's (Arrhenius:
     /// e^(E/R (1/T − 1/T₀))).
     pub(crate) fn viscosity(&self) -> i64 {
-        let x = self.excess_k();
-        exp_milli(-ACTIVATION_K * x * 1000 / (MANTLE_ABS_K * (MANTLE_ABS_K + x)).max(1))
+        viscosity_of(self.excess_k())
     }
 
     /// What the lithosphere holds, ‰ of today's: as deep as its
@@ -839,39 +884,18 @@ impl Rigid<'_> {
     /// half-space cooling at its age, q = kΔT / √(πκt)) and through the
     /// continents' roots.
     pub(crate) fn cool(&mut self) {
-        let dt = MANTLE_K + self.excess_k();
         let before_my = (self.history_my - i64::from(self.tick) / TICKS_MY).max(0);
-        let decay: i64 = ISOTOPES
-            .iter()
-            .map(|&(share, lambda)| share * exp_milli(lambda * before_my / 1000) / 1000)
-            .sum();
-        let (mut ocean_kw, mut land_kw, mut land_km2) = (0_i64, 0_i64, 0_i64);
-        let one_my = |a: i64| (a.max(0) * 1_000_000).isqrt();
-        for c in 0..CELLS {
-            if self.plate[c] == NONE || self.empty[c] {
-                continue;
-            }
-            let area = i64::from(self.sphere.area_km2[c]);
-            if self.class[c] == OCEAN {
-                // A cell of age a holds floor of a to a + 1 My: the mean
-                // of 1/√t over it, 2 (√(a+1) − √a), with √(πκ · 1 My) =
-                // 9,957 m.
-                let a = self.age[c];
-                let ds = one_my(a + 1) - one_my(a);
-                ocean_kw += area * (2 * CONDUCTIVITY_MW * dt / 1000 * ds / 9_957);
-            } else {
-                land_kw += area * CONDUCTIVITY_MW * dt / ROOT_M;
-                land_km2 += area;
-            }
-        }
-        let heat_kw = (BSE_KW - CRUST_HEAT_MW * land_km2) / 1000 * decay;
-        let net = i128::from(heat_kw + CORE_KW - ocean_kw - land_kw);
-        // kW × s / (kJ a K) → K, × 1000 → mK.
-        let d = net * i128::from(self.tick_my) * 31_560_000_000_000_000
-            / i128::from(TICKS_MY)
-            / MANTLE_KJ_K;
-        self.excess_mk += d as i64;
-        self.heat_flow = [heat_kw, CORE_KW, ocean_kw, land_kw];
+        let cells = (0..CELLS)
+            .filter(|&c| self.plate[c] != NONE && !self.empty[c])
+            .map(|c| {
+                let area = i64::from(self.sphere.area_km2[c]);
+                (area, (self.class[c] == OCEAN).then_some(self.age[c]))
+            });
+        let flow = mantle_kw(self.excess_k(), before_my, cells);
+        let [heat_kw, core_kw, ocean_kw, land_kw] = flow;
+        let net = i128::from(heat_kw + core_kw - ocean_kw - land_kw);
+        self.excess_mk += heat_gain_mk(net, self.tick_my);
+        self.heat_flow = flow;
     }
 
     /// The ocean's crust over the mantle as it is, m.

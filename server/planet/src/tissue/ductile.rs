@@ -34,7 +34,7 @@
 use super::{ZONE_KM, anderson};
 use crate::history::rigid_laws::{
     CONDUCTIVITY_MW, CONTINENT_BRITTLE_M, CONTINENT_KG, CRUST_HEAT_MW, DIFFUSION_M, FLAT_MY,
-    MANTLE_K, OCEAN_KG, ROOT_M, brittle_m, erf_micro, exp_milli,
+    OCEAN_KG, ROOT_M, brittle_m, erf_micro, exp_milli,
 };
 
 /// A link begins to creep at the rate of a slow plate boundary slipping
@@ -95,8 +95,9 @@ fn creep_kpa(quartz: bool, weight_kpa: i64, t_c: i64) -> i64 {
 }
 
 impl Columns {
-    /// The columns, with the brittle law's `erfinv` (`erf⁻¹(600 / ΔT)`).
-    pub fn new(erfinv: i64) -> Self {
+    /// The columns, with the brittle law's `erfinv` (`erf⁻¹(600 / ΔT)`),
+    /// over a mantle at `mantle_k` °C.
+    pub fn new(erfinv: i64, mantle_k: i64) -> Self {
         let mut cols = Vec::new();
         for age in 0..=FLAT_MY {
             let top = brittle_m(age, erfinv);
@@ -104,9 +105,9 @@ impl Columns {
             let width = 2 * DIFFUSION_M * (age * 1_000_000).isqrt() / 1000;
             let temp = |z: i64| {
                 if width == 0 {
-                    MANTLE_K
+                    mantle_k
                 } else {
-                    MANTLE_K * erf_micro(z * 1_000_000 / width) / 1_000_000
+                    mantle_k * erf_micro(z * 1_000_000 / width) / 1_000_000
                 }
             };
             cols.push(slices(top, OCEAN_BASE_M, |z| {
@@ -121,7 +122,7 @@ impl Columns {
         let h = i64::from(crate::history::CONTINENT_THICK) * 100;
         let ah = CRUST_HEAT_MW;
         let k = CONDUCTIVITY_MW;
-        let qm_x1000 = (MANTLE_K * 1000 - ah * h * 1000 / (2 * k)) * k / ROOT_M;
+        let qm_x1000 = (mantle_k * 1000 - ah * h * 1000 / (2 * k)) * k / ROOT_M;
         let qs_x1000 = qm_x1000 + ah * 1000;
         let temp = |z: i64| (qs_x1000 * z - ah * 1000 * z * z / (2 * h)) / (k * 1000);
         cols.push(slices(CONTINENT_BRITTLE_M, h, |z| {
@@ -231,10 +232,10 @@ pub fn link_kgm(cols: &Columns, walls: [usize; 2], mu: i64, rate: (i64, i64)) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::rigid_laws::{MECHANICAL_C, erfinv_micro};
+    use crate::history::rigid_laws::{MANTLE_K, MECHANICAL_C, erfinv_micro};
 
     fn cols() -> Columns {
-        Columns::new(erfinv_micro(MECHANICAL_C * 1_000_000 / MANTLE_K))
+        Columns::new(erfinv_micro(MECHANICAL_C * 1_000_000 / MANTLE_K), MANTLE_K)
     }
 
     /// Olivine at 600 °C under 42 km creeps at some gigapascals at 10⁻¹⁴ s⁻¹;

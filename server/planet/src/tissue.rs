@@ -881,7 +881,10 @@ impl Tissue {
             t_kyr: 0,
             ledger: Ledger::default(),
             hinge: Vec::new(),
-            columns: ductile::Columns::new(erfinv_micro(MECHANICAL_C * 1_000_000 / MANTLE_K)),
+            columns: ductile::Columns::new(
+                erfinv_micro(MECHANICAL_C * 1_000_000 / MANTLE_K),
+                MANTLE_K,
+            ),
             k: 0,
             full: slab_full(s),
             whole: slab_kg_m(s.slab_age_my, SLAB_FULL_KM, 0),

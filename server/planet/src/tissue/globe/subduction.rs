@@ -33,7 +33,9 @@ use std::collections::HashMap;
 
 use super::net::{GS, W, wdot, wnorm, wsub, wunit};
 use super::{Globe, Trench};
-use crate::history::rigid_laws::{CONTINENT_KG, OCEAN_KG, breaks_ticks, slab_kg_m};
+use crate::history::rigid_laws::{
+    CONTINENT_KG, HISTORY_MY, OCEAN_KG, START_EXCESS_K, breaks_ticks, slab_kg_m,
+};
 use crate::history::{CONTINENT_THICK, SLAB_FULL_KM};
 use crate::math::RADIUS_KM;
 use crate::tissue::DAMAGE_FULL;
@@ -157,11 +159,12 @@ pub const TEAR_M_KYR: i64 = 125;
 /// continental crust pushed in pulls with, ‰ of `whole` (a whole slab
 /// of the settings' age, kg a m): its net weight less the crust's buoyancy, 500 kg/m³
 /// (2,800 against 3,300) × its section (Cloos 1993; the rigid model's
-/// `held_net`). Nothing once the crust holds it all.
+/// `held_net`), over a mantle `excess_k` hotter than today's. Nothing
+/// once the crust holds it all.
 #[must_use]
-pub fn held_net(whole: i64, age_my: i64, down_km: i64, light_m2: i64) -> i64 {
+pub fn held_net(whole: i64, age_my: i64, down_km: i64, light_m2: i64, excess_k: i64) -> i64 {
     let whole = i128::from(whole);
-    let me = i128::from(slab_kg_m(age_my, down_km.min(SLAB_FULL_KM), 0))
+    let me = i128::from(slab_kg_m(age_my, down_km.min(SLAB_FULL_KM), excess_k))
         - i128::from(OCEAN_KG - CONTINENT_KG) * i128::from(light_m2);
     (me * 1000 / whole.max(1)).max(0) as i64
 }
@@ -180,7 +183,7 @@ impl Globe {
         if self.light(c) {
             return None;
         }
-        let w = slab_kg_m(self.age_my(c), 1, 0);
+        let w = slab_kg_m(self.age_my(c), 1, self.excess_k());
         (w > 0).then_some(w)
     }
 
@@ -315,6 +318,14 @@ impl Globe {
             ..super::Scene::default()
         };
         let mut g = Self::new(net, setup, scene, s);
+        // The start's mantle: the rigid model's young planet, hotter than
+        // today's by its start's excess, cooling by its budget from the
+        // start's date (step 5).
+        g.set_mantle(super::Mantle {
+            excess_mk: START_EXCESS_K * 1000,
+            start_before_my: HISTORY_MY,
+            cools: true,
+        });
         let n = g.net.len();
         for i in 0..n {
             g.set_age(i, start.age_my[i].max(0));
@@ -620,7 +631,13 @@ impl Globe {
                     .find(|&l| net.across(l, c).0 == u)
                     .map(|l| self.intact_slide(l));
                 let pull = i128::from(self.full)
-                    * i128::from(held_net(self.whole, sl.age_my(), sl.down_km(), sl.light_mm))
+                    * i128::from(held_net(
+                        self.whole,
+                        sl.age_my(),
+                        sl.down_km(),
+                        sl.light_mm,
+                        self.excess_k(),
+                    ))
                     / 1000
                     * i128::from(sl.km);
                 if sl.light_mm == 0 && plate.is_some_and(|p| pull > i128::from(p)) {
@@ -1383,6 +1400,26 @@ mod tests {
     #[test]
     #[ignore = "a run; read with --nocapture"]
     fn a_plate_thick_slab_starts_or_not() {
+        // Today's mantle, then the start's (the rigid model's young
+        // planet's excess). Its budget does not run: it is the whole
+        // planet's, and this sheet is a small part of one.
+        for mantle in [
+            super::super::Mantle::default(),
+            super::super::Mantle {
+                excess_mk: START_EXCESS_K * 1000,
+                start_before_my: HISTORY_MY,
+                cools: false,
+            },
+        ] {
+            println!(
+                "--- mantle {} K hotter than today's",
+                mantle.excess_mk / 1000
+            );
+            starts_or_not(mantle);
+        }
+    }
+
+    fn starts_or_not(mantle: super::super::Mantle) {
         let (cols, rows, edge) = (46_usize, 48_usize, 23_usize);
         let s = Settings::default();
         let pull = Drive {
@@ -1420,6 +1457,7 @@ mod tests {
                 }
             })
             .collect();
+        g.set_mantle(mantle);
         g.lay_slabs();
         g.scene.force = vec![[0, 0]; g.net.len()];
         g.subduction = true;
@@ -1434,12 +1472,13 @@ mod tests {
                 let km: i64 = g.slabs.iter().map(|sl| sl.km).sum();
                 let down = g.slabs.iter().map(|sl| sl.down_m * sl.km).sum::<i64>() / km.max(1);
                 println!(
-                    "{:>3} My{}: plate {} mm/yr, slab {} km, {} closing",
+                    "{:>3} My{}: plate {} mm/yr, slab {} km, {} closing, mantle +{} K",
                     last,
                     if st.evaluated { "*" } else { " " },
                     g.velocity(24 * cols + 5)[0] / 1000,
                     down / 1000,
-                    g.trenches.closing
+                    g.trenches.closing,
+                    g.excess_k()
                 );
             }
         }

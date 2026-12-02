@@ -1008,12 +1008,13 @@ fn bench(out: &Path, s: &Settings, planet: Net, pictures: bool, seed: u64, my: i
             .unwrap_or(0);
         (
             format!(
-                "plates {big} of 10+ cells ({} in all), mean speed {speed:.1} mm/yr, trenches {trench} km (slabs {slabs_km} km), ridges {ridge} km, faults {fault} km, collisions {collision} km, floor {} My mean, {}‰ over 180 My, continental cells {land}, thickest crust {} km, area error {}",
+                "plates {big} of 10+ cells ({} in all), mean speed {speed:.1} mm/yr, trenches {trench} km (slabs {slabs_km} km), ridges {ridge} km, faults {fault} km, collisions {collision} km, floor {} My mean, {}‰ over 180 My, continental cells {land}, thickest crust {} km, area error {}, mantle +{} K",
                 size.len(),
                 agem / sea_area.max(1) / 1000,
                 old * 1000 / sea_area.max(1),
                 thick / 1000,
-                g.area_error()
+                g.area_error(),
+                g.excess_k()
             ),
             labels,
         )
