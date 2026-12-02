@@ -205,6 +205,9 @@ impl Row {
 /// The tangents at a point of the balance.
 pub(crate) struct Tangents {
     pub(crate) picard: bool,
+    /// Not Picard's: the share of the tangent in the links' matrices,
+    /// ppm, the rest the secant's (a damped Newton's; `PPM` is Newton's).
+    pub(crate) blend: i64,
     pub(crate) cell: Vec<[i64; 3]>,
     pub(crate) link: Vec<[i64; 3]>,
     pub(crate) holds: Vec<bool>,
@@ -793,7 +796,21 @@ impl Globe {
             energy += r.energy;
             row.scatter(r.fo, r.fs, &mut g);
             if let Some(t) = tan.as_deref_mut() {
-                t.link[l] = if t.picard { r.secant } else { r.t };
+                t.link[l] = if t.picard {
+                    r.secant
+                } else if t.blend >= PPM_64 {
+                    r.t
+                } else {
+                    let mix = |a: i64, b: i64| {
+                        a + ((i128::from(b) - i128::from(a)) * i128::from(t.blend)
+                            / i128::from(PPM_64)) as i64
+                    };
+                    [
+                        mix(r.secant[0], r.t[0]),
+                        mix(r.secant[1], r.t[1]),
+                        mix(r.secant[2], r.t[2]),
+                    ]
+                };
                 t.holds[l] = !r.yields;
             }
         }
@@ -1162,6 +1179,11 @@ impl Globe {
 // steps solved by conjugate gradients preconditioned by a multigrid whose
 // coarse levels are rigid motions.
 
+/// Conjugate-gradient steps between two readings of the true residual.
+const CG_CHECK: usize = 10;
+/// [`PPM`] as an `i64`.
+const PPM_64: i64 = 1_000_000;
+
 /// The multigrid of an evaluation: the cells (two unknowns each, damped
 /// block-Jacobi on their own 2 × 2 blocks of the whole tangent), then the
 /// rigid motions of boxes of cells within each cluster of holding links,
@@ -1173,6 +1195,8 @@ pub(crate) struct Fine<'a> {
     basis: Vec<[[i64; 3]; 2]>,
     agg: Vec<u32>,
     ladder: Ladder,
+    /// The smoother's damping, ppm.
+    omega: i128,
 }
 
 impl<'a> Fine<'a> {
@@ -1233,7 +1257,12 @@ impl<'a> Fine<'a> {
         let basis: Vec<[[i64; 3]; 2]> = (0..n).map(|i| g.rigid_basis(i)).collect();
         let m = keys.len();
         let mut cdiag = vec![[0_i128; 9]; m];
-        // Own terms: Pᵀ H P / GS².
+        // The coarse blocks are kept × GS (one division by GS, not two):
+        // a weak cell's block is then exact to 10⁻¹⁶ instead of 10⁻⁷, far
+        // under the lift that stands for the turn a lone cell cannot make
+        // ([`levels::Inv`]); at 10⁻⁷ the rounding equalled the lift and the
+        // block came out singular or indefinite (step 2b).
+        // Own terms: Pᵀ H P / GS.
         for i in 0..n {
             let [a, b, c] = t.cell[i].map(i128::from);
             let p = basis[i];
@@ -1246,13 +1275,12 @@ impl<'a> Fine<'a> {
                         i128::from(p[0][s]),
                         i128::from(p[1][s]),
                     );
-                    let v = (p0r * a + p1r * c) / i128::from(GS) * p0s
-                        + (p0r * c + p1r * b) / i128::from(GS) * p1s;
+                    let v = (p0r * a + p1r * c) * p0s + (p0r * c + p1r * b) * p1s;
                     blk[r * 3 + s] += v / i128::from(GS);
                 }
             }
         }
-        // Links: J_A = Σ_{k∈A} R_k P_k (2 × 3, × GS), JᵀTJ / GS².
+        // Links: J_A = Σ_{k∈A} R_k P_k (2 × 3, × GS), JᵀTJ / GS.
         let mut at: HashMap<(u32, u32), usize> = HashMap::new();
         let mut off: Vec<(u32, u32, B3)> = Vec::new();
         for (l, bl) in blocks.iter().enumerate() {
@@ -1289,8 +1317,8 @@ impl<'a> Fine<'a> {
                     for r in 0..3 {
                         // T J_B column... (J_Aᵀ T J_B)[r][s]
                         let (na, sa) = (ja[0][r], ja[1][r]);
-                        let xx = (na * tn + sa * tc) / i128::from(GS);
-                        let yy = (na * tc + sa * ts) / i128::from(GS);
+                        let xx = na * tn + sa * tc;
+                        let yy = na * tc + sa * ts;
                         for s in 0..3 {
                             blk[r * 3 + s] = (xx * jb[0][s] + yy * jb[1][s]) / i128::from(GS);
                         }
@@ -1324,24 +1352,56 @@ impl<'a> Fine<'a> {
             }
         }
         let ladder = Ladder::new(RLevel::new(cdiag, off, keys));
-        Self {
+        let mut fine = Self {
             t,
             rows,
             diag,
             basis,
             agg,
             ladder,
+            omega: 0,
+        };
+        // Damped Jacobi converges for ω < 2 / λmax(D⁻¹H): the damping is
+        // 4 / (3 λmax), λmax read by power iteration (2/3 when λmax = 2, as
+        // for a Laplacian; the turns' wide rows reach 3.4).
+        let mut x: Vec<[i64; 2]> = (0..n)
+            .map(|i| [0, 1].map(|a| (crate::hash(&[0x5eed, i as u64, a]) % 2001) as i64 - 1000))
+            .collect();
+        let mut lam = levels::Power::default();
+        for _ in 0..levels::POWER_STEPS {
+            let h = Globe::hess(fine.t, fine.rows, &x);
+            let y: Vec<[i64; 2]> = (0..n).map(|i| fine.jacobi(i, h[i])).collect();
+            lam.read(
+                x.iter().flatten().map(|&v| i128::from(v)),
+                y.iter().flatten().map(|&v| i128::from(v)),
+            );
+            x = y
+                .iter()
+                .map(|w| w.map(|a| lam.down(i128::from(a)) as i64))
+                .collect();
         }
+        fine.omega = lam.omega();
+        fine
+    }
+
+    /// `D_i⁻¹ e` on cell `i`'s own block.
+    fn jacobi(&self, i: usize, e: [i64; 2]) -> [i64; 2] {
+        let [a, b, c, det] = self.diag[i];
+        let (ex, ey) = (i128::from(e[0]), i128::from(e[1]));
+        [
+            ((b * ex - c * ey) / det) as i64,
+            ((a * ey - c * ex) / det) as i64,
+        ]
     }
 
     fn smooth(&self, r: &[[i64; 2]], z: &mut [[i64; 2]], sweeps: usize) {
         for _ in 0..sweeps {
             let h = Globe::hess(self.t, self.rows, z);
             for i in 0..z.len() {
-                let [a, b, c, det] = self.diag[i];
-                let (ex, ey) = (i128::from(r[i][0] - h[i][0]), i128::from(r[i][1] - h[i][1]));
-                z[i][0] += ((b * ex - c * ey) * 2 / (3 * det)) as i64;
-                z[i][1] += ((a * ey - c * ex) * 2 / (3 * det)) as i64;
+                let d = self.jacobi(i, [r[i][0] - h[i][0], r[i][1] - h[i][1]]);
+                for a in 0..2 {
+                    z[i][a] += (i128::from(d[a]) * self.omega / levels::PPM) as i64;
+                }
             }
         }
     }
@@ -1358,8 +1418,8 @@ impl<'a> Fine<'a> {
             let p = self.basis[i];
             let a = self.agg[i] as usize;
             for q in 0..3 {
-                c[a][q] +=
-                    (i128::from(p[0][q]) * e[0] + i128::from(p[1][q]) * e[1]) / i128::from(GS);
+                // × GS, as the coarse blocks.
+                c[a][q] += i128::from(p[0][q]) * e[0] + i128::from(p[1][q]) * e[1];
             }
         }
         let e = self.ladder.vcycle(0, &c);
@@ -1374,61 +1434,63 @@ impl<'a> Fine<'a> {
         self.smooth(r, &mut z, 2);
         z
     }
-
-    /// The rounding's floor of a solve.
-    pub(crate) fn floor(&self) -> i128 {
-        self.diag
-            .iter()
-            .map(|d| d[0].max(d[1]).pow(2))
-            .fold(0_i128, i128::saturating_add)
-    }
 }
 
 impl Globe {
-    /// Conjugate gradients on `H δ = r`, preconditioned by [`Fine`], to
-    /// `eta` ppm of the start's residual (or the rounding's floor),
-    /// keeping its best iterate.
+    /// Conjugate gradients on `H δ = r`, preconditioned by [`Fine`] (a
+    /// symmetric positive V-cycle), from zero, to `eta` ppm of the start's
+    /// preconditioned residual, at most `cap` steps. The true residual
+    /// `r − H δ` replaces the recurrence's every [`CG_CHECK`] steps; when
+    /// it has grown four times the carried one, the solve is at its
+    /// rounding's noise (velocities in whole quanta) and the best iterate
+    /// so far is returned (residual replacement, van der Vorst and Ye
+    /// 2000). Every iterate from zero is a descent direction.
     pub(crate) fn cg(
-        &self,
-        t: &Tangents,
-        rows: &[Row],
+        pre: &Fine<'_>,
         r0: &[[i64; 2]],
         eta: i128,
         cap: usize,
     ) -> (Vec<[i64; 2]>, usize) {
         let n = r0.len();
-        let pre = Fine::new(self, t, rows);
+        let (t, rows) = (pre.t, pre.rows);
         let dot = |a: &[[i64; 2]], b: &[[i64; 2]]| -> i128 {
             (0..n)
                 .map(|i| {
                     i128::from(a[i][0]) * i128::from(b[i][0])
                         + i128::from(a[i][1]) * i128::from(b[i][1])
                 })
-                .sum()
+                .fold(0_i128, i128::saturating_add)
         };
         let mut d = vec![[0_i64; 2]; n];
         let mut r = r0.to_vec();
         let r00 = dot(r0, r0);
-        let floor = pre.floor().max(i128::from(4 * self.k).pow(2) * n as i128);
-        let tol = (r00 / 1_000_000 * eta / 1_000_000 * eta / 1_000_000 * 1_000_000).max(floor);
-        let mut best = (r00, Vec::new());
+        let mut best = (r00, d.clone());
         let mut p = pre.vcycle(&r);
         let mut rz = dot(&r, &p);
+        // Done when the preconditioned residual `rᵀ M⁻¹ r` (near the
+        // error's energy norm) has fallen to `eta`² of the start's: the
+        // plain residual is ruled by the stiff links and says nothing of
+        // the slow, soft motions that carry the energy.
+        let rz_tol = rz / 1_000_000 * eta / 1_000_000 * eta;
         for it in 0..cap {
-            if it > 0 && it % 50 == 0 {
+            if it > 0 && it % CG_CHECK == 0 {
+                let carried = dot(&r, &r);
                 let h = Self::hess(t, rows, &d);
                 for i in 0..n {
                     r[i] = [r0[i][0] - h[i][0], r0[i][1] - h[i][1]];
                 }
+                let rr = dot(&r, &r);
+                if rr < best.0 {
+                    best = (rr, d.clone());
+                }
+                // The true residual four times the carried one (twice in
+                // norm): the rounding's noise has caught up with the solve.
+                if rr > carried.saturating_mul(4) {
+                    return (best.1, it);
+                }
             }
-            let rr = dot(&r, &r);
-            if rr <= tol || rz <= 0 {
+            if rz <= rz_tol || rz <= 0 {
                 return (d, it);
-            }
-            if rr < best.0 {
-                best = (rr, d.clone());
-            } else if rr > best.0.saturating_mul(100) {
-                break;
             }
             let h = Self::hess(t, rows, &p);
             let php = dot(&p, &h);
@@ -1452,20 +1514,25 @@ impl Globe {
             }
             rz = rz1;
         }
-        if best.1.is_empty() {
-            return (vec![[0; 2]; n], cap);
-        }
-        (best.1, cap)
+        (d, cap)
     }
 
     /// The balance of forces on every cell, from the cells' velocities:
-    /// Newton's method (Picard's steps first) with a line search on the
-    /// energy's slope and a trust region, as the square's.
+    /// Newton's method on the energy (Picard's secant steps first), each
+    /// step solved by preconditioned conjugate gradients (an inexact
+    /// Newton step), then an exact line search along it (the energy is
+    /// convex along any line: bracketing, then bisection on its slope).
+    /// Done when every cell's force is balanced to its tolerance (the
+    /// drag of 0.2 mm a year) plus its rounding floor; stopped if the
+    /// energy can no longer go down, or after [`NEWTON_MAX`] steps.
     pub(crate) fn balance(&mut self, k: &Coeffs, rows: &[Row], log: &mut Log) {
+        /// The line search's unit step, in its fixed point.
+        const ONE: i64 = 1 << 20;
         let n = self.net.len();
         let m = self.net.links.len();
         let mut tan = Tangents {
             picard: true,
+            blend: PPM_64,
             cell: vec![[0; 3]; n],
             link: vec![[0; 3]; m],
             holds: vec![false; m],
@@ -1477,75 +1544,187 @@ impl Globe {
             .iter()
             .map(|&a| a / 1_000_000 * 200 * VS)
             .collect();
-        let mut full = 0;
+        let along = |g: &[[i64; 2]], d: &[[i64; 2]]| -> i128 {
+            (0..n)
+                .map(|i| {
+                    i128::from(g[i][0]) * i128::from(d[i][0])
+                        + i128::from(g[i][1]) * i128::from(d[i][1])
+                })
+                .fold(0_i128, i128::saturating_add)
+        };
+        // Picard's (Kačanov's) secant steps first, Newton's after two full
+        // ones (as the square's); only Newton's decrement says the balance
+        // is found (the secant is stiffer than the tangent along a band
+        // that slips: its decrement reads less than the energy left), so a
+        // small Picard decrement calls a Newton step to confirm it.
+        let (mut full, mut blend) = (0, 0_i64);
+        log.converged = false;
         for it in 0..NEWTON_MAX {
             log.picard = it + 1;
-            tan.picard = full < 2;
+            if blend == 0 && full >= 2 {
+                blend = PPM_64;
+            }
+            tan.picard = blend == 0;
+            tan.blend = blend;
             let (_, g) = self.eval(k, rows, &v, Some(&mut tan));
-            if (0..n).all(|i| g[i][0].abs().max(g[i][1].abs()) <= tol[i]) {
+            let pre = Fine::new(self, &tan, rows);
+            // The worst cell's force over its tolerance (the drag of 0.2 mm
+            // a year), ‰: read, not a test of the end (a stiff link rounds
+            // to more than that; a slow motion of many cells is wrong long
+            // before any cell shows it).
+            let worst = (0..n)
+                .map(|i| {
+                    let e = i128::from(g[i][0].abs().max(g[i][1].abs()));
+                    e * 1000 / i128::from(tol[i]).max(1)
+                })
+                .max()
+                .unwrap_or(0);
+            log.residual = worst.min(i128::from(i64::MAX)) as i64;
+            if worst == 0 {
+                log.converged = true;
                 break;
             }
-            let r: Vec<[i64; 2]> = g.iter().map(|w| [-w[0], -w[1]]).collect();
-            let (mut d, its) = self.cg(&tan, rows, &r, 50_000, super::CG_MAX);
+            // The step is solved in a finer fixed point than the cells'
+            // velocities: the residual raised by 2^sh, so that the largest
+            // force stays under 2^52 (the products fit their 64 bits), and
+            // the step comes back in 2^-sh quanta. In whole quanta, near the
+            // balance the preconditioner's output kept one or two digits
+            // and the solve stalled in its own rounding.
+            let top = g
+                .iter()
+                .flatten()
+                .map(|x| x.unsigned_abs())
+                .max()
+                .unwrap_or(0);
+            let sh = 52_u32.saturating_sub(64 - top.leading_zeros()).min(24);
+            let r: Vec<[i64; 2]> = g.iter().map(|w| [-w[0] << sh, -w[1] << sh]).collect();
+            let (mut d, its) = Self::cg(&pre, &r, 50_000, super::CG_MAX);
             log.cg += its;
-            let along = |g: &[[i64; 2]], d: &[[i64; 2]]| -> i128 {
-                (0..n)
-                    .map(|i| {
-                        i128::from(g[i][0]) * i128::from(d[i][0])
-                            + i128::from(g[i][1]) * i128::from(d[i][1])
-                    })
-                    .sum()
-            };
             if along(&g, &d) >= 0 {
-                // The solve failed: each cell's force over its own block.
-                d = Fine::new(self, &tan, rows).vcycle(&r);
+                // No step from the solve: the preconditioner's own (a
+                // descent, since it is positive).
+                d = pre.vcycle(&r);
                 if along(&g, &d) >= 0 {
                     break;
                 }
             }
-            let big = d
-                .iter()
-                .map(|w| w[0].abs().max(w[1].abs()))
-                .max()
-                .unwrap_or(0);
-            if big > blocks::STEP_CAP {
-                for w in &mut d {
-                    for a in 0..2 {
-                        w[a] = (i128::from(w[a]) * i128::from(blocks::STEP_CAP) / i128::from(big))
-                            as i64;
-                    }
+            let s0 = along(&g, &d) >> sh;
+            // The Newton decrement: −gᵀd estimates twice the energy left to
+            // gain (Boyd and Vandenberghe 2004, § 9.5.1). Done when that is
+            // under what every cell off by a quarter of [`SETTLED_UM`]
+            // against its own drag would leave (the root mean square error
+            // 5 µm a year, the worst cell's then under the 20 µm a year the
+            // old test on the step's size allowed).
+            let enough = (0..n)
+                .map(|i| {
+                    let own = i128::from(tan.cell[i][0].max(tan.cell[i][1])).max(1);
+                    own * i128::from(SETTLED_UM * VS / 4).pow(2) / 2
+                })
+                .fold(0_i128, i128::saturating_add);
+            if -s0 <= 2 * enough {
+                if blend == PPM_64 {
+                    log.converged = true;
+                    break;
                 }
+                blend = PPM_64;
             }
-            let (mut lo, mut hi) = (0_i64, 1024_i64);
             let mut tv = v.clone();
-            let at = |a: i64, tv: &mut Vec<[i64; 2]>| -> i128 {
+            let slope = |a: i64, tv: &mut Vec<[i64; 2]>| -> i128 {
                 for i in 0..n {
-                    tv[i] = [v[i][0] + d[i][0] * a / 1024, v[i][1] + d[i][1] * a / 1024];
+                    for c in 0..2 {
+                        tv[i][c] =
+                            v[i][c] + ((i128::from(d[i][c]) * i128::from(a)) >> (20 + sh)) as i64;
+                    }
                 }
                 let (_, g1) = self.eval(k, rows, tv, None);
-                along(&g1, &d)
+                along(&g1, &d) >> sh
             };
-            if at(hi, &mut tv) > 0 {
-                for _ in 0..10 {
-                    let mid = i64::midpoint(lo, hi);
-                    if at(mid, &mut tv) > 0 {
-                        hi = mid;
+            // The slope is close enough to zero when under a tenth of the
+            // start's (a strong Wolfe condition, c₂ = 0.1; Nocedal and
+            // Wright 2006, § 3.1); a looser one (½) halves the error of a
+            // quadratic at each step.
+            let flat = |x: i128| x.abs() <= s0.abs() / 10;
+            // Bracket the minimum along d: φ'(lo) ≤ 0 < φ'(hi) (hi = 0:
+            // none found above lo); the convex φ' rises along the line.
+            let (mut lo, mut s_lo, mut hi, mut s_hi) = (0_i64, s0, 0_i64, 0_i128);
+            let s1 = slope(ONE, &mut tv);
+            if s1 <= 0 {
+                (lo, s_lo) = (ONE, s1);
+                let mut a = 2 * ONE;
+                while !flat(s_lo) && a <= 64 * ONE {
+                    let sa = slope(a, &mut tv);
+                    if sa <= 0 {
+                        (lo, s_lo) = (a, sa);
+                        a *= 2;
                     } else {
-                        lo = mid;
+                        (hi, s_hi) = (a, sa);
+                        break;
                     }
                 }
-                at(lo.max(1), &mut tv);
+            } else {
+                (hi, s_hi) = (ONE, s1);
+                let mut a = ONE / 2;
+                while a > 0 {
+                    let sa = slope(a, &mut tv);
+                    if sa <= 0 {
+                        (lo, s_lo) = (a, sa);
+                        break;
+                    }
+                    (hi, s_hi) = (a, sa);
+                    a /= 2;
+                }
             }
-            let newton = !tan.picard || self.setup.viscous_mm == 0;
-            full = if hi == 1024 && lo == 0 { full + 1 } else { 0 };
-            let moved = (0..n)
-                .map(|i| (tv[i][0] - v[i][0]).abs().max((tv[i][1] - v[i][1]).abs()))
-                .max()
-                .unwrap_or(0);
-            v = tv;
-            if moved <= SETTLED_UM * VS && newton {
+            // Then the root of φ' inside the bracket by regula falsi
+            // (Illinois: an end kept twice has its slope halved), each
+            // guess kept a sixteenth of the bracket from its ends.
+            let mut cuts = 0;
+            let mut kept = 0_i32;
+            while hi > 0 && !flat(s_lo) && cuts < 8 {
+                let w = hi - lo;
+                if w < 2 {
+                    break;
+                }
+                let guess = i128::from(lo) + i128::from(w) * (-s_lo) / (s_hi - s_lo).max(1);
+                let a = (guess as i64).clamp(lo + (w / 16).max(1), hi - (w / 16).max(1));
+                let sa = slope(a, &mut tv);
+                if sa <= 0 {
+                    (lo, s_lo) = (a, sa);
+                    kept = if kept > 0 { kept + 1 } else { 1 };
+                    if kept >= 2 {
+                        s_hi /= 2;
+                    }
+                } else {
+                    (hi, s_hi) = (a, sa);
+                    kept = if kept < 0 { kept - 1 } else { -1 };
+                    if kept <= -2 {
+                        s_lo /= 2;
+                    }
+                }
+                cuts += 1;
+            }
+            if lo == 0 {
+                // The energy goes up at once: nothing left to gain.
                 break;
             }
+            for i in 0..n {
+                for c in 0..2 {
+                    tv[i][c] =
+                        v[i][c] + ((i128::from(d[i][c]) * i128::from(lo)) >> (20 + sh)) as i64;
+                }
+            }
+            full = if lo >= ONE { full + 1 } else { 0 };
+            if !tan.picard && lo < ONE / 2 {
+                // A Newton step cut to less than half: the tangent's share
+                // a quarter (Picard's again under a 256th).
+                blend = if blend / 4 < PPM_64 / 256 {
+                    0
+                } else {
+                    blend / 4
+                };
+            } else if !tan.picard && lo >= ONE {
+                blend = (blend * 4).min(PPM_64);
+            }
+            v = tv;
         }
         self.v = v;
     }
@@ -1603,5 +1782,7 @@ impl Globe {
     }
 }
 
+#[cfg(test)]
+mod study;
 #[cfg(test)]
 mod tests;

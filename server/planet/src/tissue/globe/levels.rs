@@ -101,17 +101,90 @@ pub(crate) struct RLevel {
     pub(crate) off: Vec<(u32, u32, B3)>,
     pub(crate) key: Vec<Key>,
     inv: Vec<Inv>,
+    /// The smoother's damping, ppm.
+    omega: i128,
+}
+
+/// Millionths.
+pub(crate) const PPM: i128 = 1_000_000;
+/// Power iterations that read a level's `λmax(D⁻¹ A)`.
+pub(crate) const POWER_STEPS: usize = 12;
+
+/// A power iteration on `D⁻¹ A` (Golub and Van Loan, § 8.2): its last
+/// ratio `|y| / |x|`, and the scale that brings `y` back to about a
+/// thousand a component.
+#[derive(Debug, Default)]
+pub(crate) struct Power {
+    lam_ppm: i128,
+    big: i128,
+}
+
+/// A vector's sum of squares, its entries shifted down by `sh` first.
+fn squares(v: &[i128], sh: u32) -> i128 {
+    v.iter()
+        .map(|&a| (a >> sh) * (a >> sh))
+        .fold(0_i128, i128::saturating_add)
+}
+
+impl Power {
+    /// Reads `|y| / |x|`.
+    pub(crate) fn read(&mut self, x: impl Iterator<Item = i128>, y: impl Iterator<Item = i128>) {
+        let (x, y): (Vec<i128>, Vec<i128>) = (x.collect(), y.collect());
+        let top = |v: &[i128]| v.iter().map(|a| a.unsigned_abs()).max().unwrap_or(0);
+        let (tx, ty) = (top(&x), top(&y));
+        self.big = ty.min(i128::MAX.cast_unsigned()).cast_signed().max(1);
+        // Both shifted alike to 30 bits at most, so the squares fit
+        // (times 10¹², for a ratio in 10⁻¹²).
+        let sh = (128 - tx.max(ty).leading_zeros()).saturating_sub(30);
+        let (nx, ny) = (squares(&x, sh), squares(&y, sh));
+        self.lam_ppm = if nx == 0 {
+            0
+        } else {
+            (ny.saturating_mul(PPM * PPM) / nx)
+                .cast_unsigned()
+                .isqrt()
+                .cast_signed()
+        };
+    }
+
+    /// An entry of `y` brought back to about a thousand at most.
+    pub(crate) fn down(&self, a: i128) -> i128 {
+        a * 1000 / self.big
+    }
+
+    /// The damping `4 / (3 λmax)`, ppm, λmax read a tenth high (a power
+    /// iteration reads it from below) and never under ½.
+    pub(crate) fn omega(&self) -> i128 {
+        let lam = (self.lam_ppm * 11 / 10).max(PPM / 2);
+        4 * PPM * PPM / (3 * lam)
+    }
 }
 
 impl RLevel {
     pub(crate) fn new(diag: Vec<B3>, off: Vec<(u32, u32, B3)>, key: Vec<Key>) -> Self {
         let inv = diag.iter().map(Inv::new).collect();
-        Self {
+        let mut lv = Self {
             diag,
             off,
             key,
             inv,
+            omega: 0,
+        };
+        let n = lv.len();
+        let mut x: Vec<[i128; 3]> = (0..n)
+            .map(|i| {
+                [0, 1, 2].map(|a| i128::from(crate::hash(&[0x5eed, i as u64, a]) % 2001) - 1000)
+            })
+            .collect();
+        let mut lam = Power::default();
+        for _ in 0..POWER_STEPS {
+            let h = lv.apply(&x);
+            let y: Vec<[i128; 3]> = (0..n).map(|i| lv.inv[i].solve(h[i])).collect();
+            lam.read(x.iter().flatten().copied(), y.iter().flatten().copied());
+            x = y.iter().map(|w| w.map(|a| lam.down(a))).collect();
         }
+        lv.omega = lam.omega();
+        lv
     }
 
     /// The nodes.
@@ -134,7 +207,8 @@ impl RLevel {
         h
     }
 
-    /// Damped block-Jacobi sweeps on `A z = r`, from `z` (ω = 2/3).
+    /// Damped block-Jacobi sweeps on `A z = r`, from `z` (ω = 4 / (3
+    /// λmax(D⁻¹ A)), read when the level is built).
     pub(crate) fn smooth(&self, r: &[[i128; 3]], z: &mut [[i128; 3]], sweeps: usize) {
         for _ in 0..sweeps {
             let h = self.apply(z);
@@ -142,7 +216,7 @@ impl RLevel {
                 let e = [r[i][0] - h[i][0], r[i][1] - h[i][1], r[i][2] - h[i][2]];
                 let d = self.inv[i].solve(e);
                 for k in 0..3 {
-                    z[i][k] += d[k] * 2 / 3;
+                    z[i][k] += d[k] * self.omega / PPM;
                 }
             }
         }

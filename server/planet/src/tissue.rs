@@ -205,6 +205,12 @@ pub struct Log {
     pub clusters: usize,
     /// The fastest cell, µm a year.
     pub vmax: i64,
+    /// Whether the last balance (an evaluation on the planet's grid)
+    /// met its tolerance, and its worst cell's force over its tolerance,
+    /// ‰.
+    pub converged: bool,
+    /// See [`Log::converged`].
+    pub residual: i64,
     /// Ledgers that must be zero: area, ocean crust, continental crust.
     pub area_err: i128,
     /// See [`Log::area_err`].
