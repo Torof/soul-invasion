@@ -1372,6 +1372,17 @@ pub enum Intention {
         /// The item it is struck with.
         with: ItemId,
     },
+    /// Lay the item `item` it carries on the item `on` lying within its
+    /// reach (2 December 2026, the fire lived): a gesture of the
+    /// content's minutes, whatever comes of it.
+    LayOn {
+        /// Who.
+        body: BodyId,
+        /// The item laid.
+        item: ItemId,
+        /// The item it is laid on.
+        on: ItemId,
+    },
     /// Put the water of the drinking place `from`, on the body's tile
     /// or next to it, in the thing `into`, carried or lying within reach
     /// (D57, amended 29 November 2026): the gesture "put in", done with
@@ -1435,6 +1446,7 @@ impl Intention {
             | Intention::PutIn { body, .. }
             | Intention::TakeOut { body, .. }
             | Intention::Strike { body, .. }
+            | Intention::LayOn { body, .. }
             | Intention::PutWater { body, .. }
             | Intention::DrinkFrom { body, .. } => body,
         }
@@ -4096,7 +4108,10 @@ impl World {
                 part,
             } => self.cut(id, with, (chunk, tree, part), rules, events),
             Intention::Fold { body: id, item } => self.fold(id, item, rules, events),
-            Intention::PutIn { .. } | Intention::TakeOut { .. } | Intention::Strike { .. } => {
+            Intention::PutIn { .. }
+            | Intention::TakeOut { .. }
+            | Intention::Strike { .. }
+            | Intention::LayOn { .. } => {
                 self.on_carried(intention, rules, events);
             }
             Intention::PutWater { .. } | Intention::DrinkFrom { .. } => {

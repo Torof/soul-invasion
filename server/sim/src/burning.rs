@@ -545,6 +545,34 @@ impl World {
             .map(|b| self.tick.0 < b.flames_end)
     }
 
+    /// Whether something flames within `tiles` of `pos` on each axis: a
+    /// thing lying or carried, the ground, a tree (the evident sight of a
+    /// flame near, 2 December 2026).
+    #[must_use]
+    pub fn flames_near(&self, pos: Pos, tiles: i32) -> bool {
+        if self.fires.quiet() {
+            return false;
+        }
+        let now = self.tick.0;
+        let near = |p: Pos| (p.x - pos.x).abs() <= tiles && (p.y - pos.y).abs() <= tiles;
+        self.fires.things.iter().any(|(id, b)| {
+            now < b.flames_end
+                && self.items.get(id).is_some_and(|i| match i.place {
+                    Place::Ground { pos } => near(pos),
+                    Place::Carried { body } => self.body(body).is_some_and(|c| near(c.pos())),
+                })
+        }) || self
+            .fires
+            .ground
+            .iter()
+            .any(|(p, g)| now < g.flames_end && near(*p))
+            || self
+                .fires
+                .trees
+                .iter()
+                .any(|t| now < t.flames_end && near(t.at))
+    }
+
     /// Whether the ground of `pos` burns now, and in flames or embers.
     #[must_use]
     pub fn ground_burning(&self, pos: Pos) -> Option<bool> {
@@ -665,6 +693,39 @@ impl World {
         };
         let fire = self.new_fire(Cause::Set, at, false);
         self.ignite_thing(item, fire, law, rules)
+    }
+
+    /// Two things against each other `minutes` minutes of the clock (a
+    /// thing laid on another, 2 December 2026): when one burns (flames or
+    /// embers) and the other is flammable and does not, the other may
+    /// catch, each minute with the chance of one over its minutes to
+    /// catch, as a thing lying where something burns does ([`Wood`]); it
+    /// then burns for the same fire. What caught, if anything.
+    pub(crate) fn caught_by_contact(
+        &mut self,
+        (a, b): (ItemId, ItemId),
+        minutes: u64,
+        rules: &Content,
+    ) -> Option<ItemId> {
+        let law = rules.burning.as_ref()?;
+        let (fire, other) = match (self.fires.things.get(&a), self.fires.things.get(&b)) {
+            (Some(burn), None) => (burn.fire, b),
+            (None, Some(burn)) => (burn.fire, a),
+            _ => return None,
+        };
+        let grams = self.item(other)?.mass_g;
+        if !rules
+            .material(&self.item(other)?.material)
+            .is_some_and(|m| m.flammable)
+        {
+            return None;
+        }
+        let per = minutes_by_mass(law.wood.catch_minutes_per_sqrt_kg, grams);
+        let now = self.tick.0;
+        let dice = self.life_dice();
+        let caught =
+            (0..minutes.max(1)).any(|m| throw(dice, &[11, other.0, now, m]).is_multiple_of(per));
+        (caught && self.ignite_thing(other, fire, law, rules)).then_some(other)
     }
 
     /// Opens the record of a new fire at `at`; its number.

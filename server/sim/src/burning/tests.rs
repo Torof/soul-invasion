@@ -156,6 +156,59 @@ fn a_brand_burns_on_in_the_hand_then_burns_the_hand_and_is_let_go() {
 }
 
 #[test]
+fn a_branch_laid_on_embers_catches_and_a_stone_laid_on_them_gives_nothing() {
+    // The gesture "lay on" (2 December 2026): the world says what comes
+    // of it, by the law of catching, over the gesture's ten minutes.
+    let rules = rules();
+    // Rock cannot be walked: the body stands on grass beside the embers.
+    let mut map = Map::filled(8, 8, Terrain::Rock);
+    map.set(Pos::new(3, 3), Terrain::Grass);
+    let mut w = World::empty(calendar(), map);
+    let body = w.spawn_body(Pos::new(3, 3));
+    let embers = w.spawn_item("branch", 1500, Pos::new(4, 3));
+    w.set_burning(embers, &rules);
+    run(&mut w, &rules, minutes(40));
+    assert_eq!(w.burning(embers), Some(false), "embers");
+    let lay = |w: &mut World, material: &str| {
+        let item = w.spawn_item(material, 1500, Pos::new(3, 3));
+        w.queue(Intention::PickUp { body, item });
+        run(w, &rules, 1);
+        w.queue(Intention::LayOn {
+            body,
+            item,
+            on: embers,
+        });
+        let events = run(w, &rules, minutes(11));
+        let gave = events.iter().find_map(|e| match e {
+            Event::Gestured {
+                gesture: crate::hands::Gesture::LayOn,
+                gave,
+                ..
+            } => Some(*gave),
+            _ => None,
+        });
+        (item, gave.expect("the gesture ended"))
+    };
+    let (stone, gave) = lay(&mut w, "flint");
+    assert_eq!(gave, None, "a stone does not catch");
+    assert_eq!(
+        w.item(stone).unwrap().pos(),
+        Some(Pos::new(4, 3)),
+        "laid on them"
+    );
+    assert_eq!(w.burning(stone), None);
+    let (branch, gave) = lay(&mut w, "branch");
+    assert_eq!(gave, Some(branch), "the branch caught");
+    assert_eq!(w.item(branch).unwrap().pos(), Some(Pos::new(4, 3)));
+    assert_eq!(
+        w.burning(branch),
+        Some(true),
+        "it flames: the fire lives on"
+    );
+    assert!(!w.body(body).unwrap().has(branch));
+}
+
+#[test]
 fn a_sleeper_in_flames_is_burnt_wakes_and_steps_off() {
     let rules = rules();
     let mut w = world_of(Terrain::Grass, 8);

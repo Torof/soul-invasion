@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use sim::brain::{
-    Brains, Deed, HOLLOW, HOME_TILES, News, Way, cut_part, cut_species, kind_hollow, kind_material,
+    Brains, Deed, HOLLOW, HOME_TILES, News, Way, cut_part, cut_species, kind_burning, kind_hollow,
+    kind_material,
 };
 use sim::content::Content;
 use sim::hands::{Gesture, Part};
@@ -1103,10 +1104,15 @@ pub(crate) fn deed_name(content: &Content, deed: Deed) -> String {
             .materials
             .get(kind_material(m))
             .map_or("?", |m| m.id.as_str());
+        let fire = match kind_burning(m) {
+            Some(true) => "flaming ",
+            Some(false) => "glowing ",
+            None => "",
+        };
         if kind_hollow(m) {
-            format!("hollow {id}")
+            format!("{fire}hollow {id}")
         } else {
-            id.to_owned()
+            format!("{fire}{id}")
         }
     };
     match deed.gesture {
@@ -1124,6 +1130,7 @@ pub(crate) fn deed_name(content: &Content, deed: Deed) -> String {
         Gesture::PutIn => format!("put {} in {}", material(deed.on), material(deed.with)),
         Gesture::Strike => format!("strike {} with {}", material(deed.on), material(deed.with)),
         Gesture::TakeOut => format!("take {} out of {}", material(deed.on), material(deed.with)),
+        Gesture::LayOn => format!("lay {} on {}", material(deed.with), material(deed.on)),
         g => format!("{} {}", g.key(), material(deed.on)),
     }
 }

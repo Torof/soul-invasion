@@ -273,6 +273,16 @@ pub(super) enum HandTarget {
         /// The thing it is put in.
         into: ItemId,
     },
+    /// A thing it carries, to lay on a thing lying at `at` (2 December
+    /// 2026, the fire lived).
+    Lay {
+        /// The thing laid.
+        item: ItemId,
+        /// The thing it is laid on.
+        on: ItemId,
+        /// Where that one lies.
+        at: Pos,
+    },
 }
 
 /// A thing it could not reach or work today: left alone till tomorrow.
@@ -290,7 +300,9 @@ impl HandTarget {
     /// folded, struck or taken out, the hollow put into.
     fn thing(self) -> Barred {
         match self {
-            HandTarget::Put { into, .. } | HandTarget::PutWater { into, .. } => Barred::Item(into),
+            HandTarget::Put { into, .. }
+            | HandTarget::PutWater { into, .. }
+            | HandTarget::Lay { on: into, .. } => Barred::Item(into),
             other => other.barred(),
         }
     }
@@ -301,6 +313,7 @@ impl HandTarget {
             | HandTarget::Put { item, .. }
             | HandTarget::Strike { item, .. }
             | HandTarget::Take { item }
+            | HandTarget::Lay { on: item, .. }
             | HandTarget::PutWater { into: item, .. } => Barred::Item(item),
             HandTarget::Tree { chunk, key, .. } => Barred::Tree(chunk, key),
         }
@@ -623,6 +636,7 @@ impl Handwork {
             Some(HandTarget::Put { item, into }) => [Some(item), Some(into)],
             Some(HandTarget::PutWater { into, .. }) => [None, Some(into)],
             Some(HandTarget::Strike { item, with }) => [Some(item), Some(with)],
+            Some(HandTarget::Lay { item, on, .. }) => [Some(item), Some(on)],
             Some(HandTarget::Tree { with, .. }) => [Some(with), None],
             None => [None, None],
         };
@@ -658,6 +672,7 @@ impl Handwork {
                 Gesture::Cut | Gesture::Strike => ([Some(last), None], ItemId(next)),
                 Gesture::Fold | Gesture::TakeOut => ([Some(last), None], last),
                 Gesture::PutIn => ([Some(ItemId(next)), Some(last)], last),
+                Gesture::LayOn => ([Some(ItemId(next)), Some(last)], ItemId(next)),
             };
             self.made(deed, used, gave);
             last = gave;
@@ -1083,6 +1098,17 @@ fn product(rules: &Content, deed: Deed) -> Option<u16> {
         // A put-in makes no kind of thing: the same things, one in the
         // other. Nor does a take-out.
         Gesture::PutIn | Gesture::TakeOut => None,
+        // A thing laid on another: what caught, the one that did not
+        // burn and burns, when the other burnt (2 December 2026, the
+        // world's law of catching); else nothing.
+        Gesture::LayOn => {
+            let flammable = |k: u16| stuff(rules, k).is_some_and(|m| m.flammable);
+            match (kind_burning(deed.on), kind_burning(deed.with)) {
+                (Some(_), None) if flammable(deed.with) => Some(deed.with | FLAMES),
+                (None, Some(_)) if flammable(deed.on) => Some(deed.on | FLAMES),
+                _ => None,
+            }
+        }
     }
 }
 
@@ -2201,6 +2227,7 @@ fn draw(
             Gesture::PutIn => !plausible.puts.is_empty(),
             Gesture::TakeOut => !plausible.takes.is_empty(),
             Gesture::Strike => !plausible.strikes.is_empty(),
+            Gesture::LayOn => !plausible.lays.is_empty(),
         })
         .collect();
     if plausible.skipped > 0 || plausible.known > 0 {
@@ -2220,6 +2247,7 @@ fn draw(
         Gesture::PutIn => &plausible.puts,
         Gesture::TakeOut => &plausible.takes,
         Gesture::Strike => &plausible.strikes,
+        Gesture::LayOn => &plausible.lays,
     };
     let drawn = among.get(pick(among.len())).copied()?;
     if plausible.again.contains(&drawn.1) {
@@ -2256,6 +2284,9 @@ struct Plausible {
     /// A blow on each thing carried with each other thing carried one
     /// can hit with.
     strikes: Vec<(HandTarget, Deed)>,
+    /// A laying of each thing carried on each thing lying within reach
+    /// (2 December 2026, the fire lived): any thing on any thing.
+    lays: Vec<(HandTarget, Deed)>,
     /// The different gestures set aside for a failure remembered.
     skipped: u32,
     /// The different gestures set aside because it knows the thing they
@@ -2362,6 +2393,7 @@ impl Plausible {
         out.puts
             .extend(water_puts(world, rules, here, have, &mut remembered));
         out.strikes = strikes(world, rules, have, &mut remembered);
+        out.lays = lays(world, rules, (here, have), mind, &mut remembered);
         out.takes = takes_out(world, have, &mut remembered);
         let failed = aside.iter().filter(|d| mind.handwork.failed(**d)).count();
         out.skipped = u32::try_from(failed).unwrap_or(u32::MAX);
@@ -2519,6 +2551,57 @@ fn picks(
     out
 }
 
+/// The layings a body sees as plausible (2 December 2026, the fire lived;
+/// T-a of the study of fire): each thing it carries, on each thing lying
+/// within its reach, whatever they are; those `remembered` set aside.
+/// What comes of it (nearly always nothing) it does not see: the world
+/// answers.
+fn lays(
+    world: &World,
+    rules: &Content,
+    (here, have): (Pos, &[(ItemId, u16)]),
+    mind: &Mind,
+    remembered: &mut impl FnMut(Deed) -> bool,
+) -> Vec<(HandTarget, Deed)> {
+    let mut out = Vec::new();
+    let carried: Vec<(ItemId, u16)> = have
+        .iter()
+        .copied()
+        .filter(|&(i, _)| {
+            world
+                .item(i)
+                .is_some_and(|t| t.within().is_none() && t.pos().is_none())
+        })
+        .collect();
+    if carried.is_empty() {
+        return out;
+    }
+    let wet = rules.water().map(|w| w.material.as_str());
+    for (thing, pos, _) in things_near(world, (here, 1), mind, wet) {
+        let Some(on) = world.item(thing).and_then(|t| kind_of(world, rules, t)) else {
+            continue;
+        };
+        for &(item, with) in &carried {
+            let deed = Deed {
+                gesture: Gesture::LayOn,
+                on,
+                with,
+            };
+            if !remembered(deed) {
+                out.push((
+                    HandTarget::Lay {
+                        item,
+                        on: thing,
+                        at: pos,
+                    },
+                    deed,
+                ));
+            }
+        }
+    }
+    out
+}
+
 /// The blows a body sees as plausible (D57, amended 27 November 2026):
 /// any thing in the hand may be struck with a thing one can hit with, a
 /// block or a stick, no food, no sheet, no strand; those `remembered` as
@@ -2615,6 +2698,7 @@ pub(super) fn something_new(
         &plausible.folds,
         &plausible.puts,
         &plausible.cuts,
+        &plausible.lays,
     ]
     .into_iter()
     .flatten()
@@ -2658,8 +2742,10 @@ fn feeds(rules: &Content, wanted: &[Deed], deed: Deed) -> bool {
     product(rules, deed).is_some_and(|p| {
         wanted.iter().any(|k| {
             k.with == p
-                || (matches!(k.gesture, Gesture::Fold | Gesture::PutIn | Gesture::Strike)
-                    && k.on == p)
+                || (matches!(
+                    k.gesture,
+                    Gesture::Fold | Gesture::PutIn | Gesture::Strike | Gesture::LayOn
+                ) && k.on == p)
         })
     })
 }
@@ -2848,7 +2934,7 @@ fn ends(rules: &Content, mind: &Mind, after: After) -> Vec<Deed> {
         out.extend(hands.seen.iter().filter(|d| after.answers(rules, **d)));
     }
     let rank = |d: &Deed| match d.gesture {
-        Gesture::PutIn => 0,
+        Gesture::PutIn | Gesture::LayOn => 0,
         Gesture::Fold => 1,
         Gesture::Cut => 2,
         Gesture::Strike => 3,
@@ -2916,6 +3002,15 @@ fn needed(
             // has room; nothing sends it to water for it.
             Gesture::PutIn if is_water(rules, end.on) => chain.deed(end),
             Gesture::PutIn | Gesture::TakeOut => Step::Cannot,
+            // A laying that gives a thing in flames (2 December 2026,
+            // the fire lived): done again when no flame is within its
+            // hands' sight, the thing it lays on lying there.
+            Gesture::LayOn => {
+                if product(rules, end).is_none() || world.flames_near(here, near) {
+                    continue;
+                }
+                chain.deed(end)
+            }
             Gesture::PickUp | Gesture::Cut | Gesture::Fold | Gesture::Strike => {
                 let lacked = product(rules, end).is_some_and(|p| {
                     descendants(rules, deeds, p)
@@ -3035,6 +3130,23 @@ impl Chain<'_> {
         let (world, mind, have) = (self.world, self.mind, self.have);
         match deed.gesture {
             Gesture::TakeOut => Step::Cannot,
+            Gesture::LayOn => {
+                match self.thing(deed.with, false) {
+                    Step::Have => {}
+                    step => return step,
+                }
+                let Some((on, at)) = self.lying(deed.on) else {
+                    return Step::Cannot;
+                };
+                if mind.handwork.amiss(deed, Barred::Item(on)) {
+                    return Step::Cannot;
+                }
+                have.iter()
+                    .find(|&&(i, k)| k == deed.with && i != on)
+                    .map_or(Step::Cannot, |&(item, _)| {
+                        Step::Do((HandTarget::Lay { item, on, at }, deed), false)
+                    })
+            }
             Gesture::PutIn if is_water(self.rules, deed.on) => {
                 // Water is put in where it is: at a drinking place
                 // within reach (amended 29 November 2026). Elsewhere the
@@ -3177,6 +3289,15 @@ fn go_do(
         | HandTarget::Strike { .. }
         | HandTarget::PutWater { .. } => here,
         HandTarget::Item(_, pos) => pos,
+        // Beside the thing it lays on, within reach: what lies there may
+        // burn.
+        HandTarget::Lay { at, .. } => AROUND
+            .iter()
+            .filter(|&&(dx, dy)| (dx, dy) != (0, 0))
+            .map(|&(dx, dy)| Pos::new(at.x + dx, at.y + dy))
+            .filter(|&p| walkable(world.map(), rules, p))
+            .min_by_key(|&p| (super::far(p, here), p.y, p.x))
+            .unwrap_or(at),
         HandTarget::Tree { at, .. } => {
             // A trunk takes its tile: it stands beside it.
             let tile = at.tile();
@@ -3241,6 +3362,12 @@ fn act_on(
             item,
         ),
         HandTarget::PutWater { from, into } => put_water(id, from, into),
+        HandTarget::Lay { item, on, at } => {
+            if !in_reach(at, here) {
+                return None;
+            }
+            (Intention::LayOn { body: id, item, on }, vec![item], item)
+        }
         HandTarget::Take { item } => (
             Intention::TakeOut { body: id, item },
             std::iter::once(item)
@@ -3591,7 +3718,7 @@ fn back_from(
             Gesture::PutIn => {
                 took_part(step) && step.used[1].is_some_and(|into| useful.contains(&into))
             }
-            Gesture::PickUp | Gesture::Cut | Gesture::Fold | Gesture::Strike => {
+            Gesture::PickUp | Gesture::Cut | Gesture::Fold | Gesture::Strike | Gesture::LayOn => {
                 useful.contains(&step.gave)
             }
         };
@@ -3654,9 +3781,12 @@ fn resolve(
     let worked = match deed.gesture {
         Gesture::PickUp if body.has(item) => true,
         Gesture::PickUp => return None,
-        Gesture::Cut | Gesture::Fold | Gesture::PutIn | Gesture::TakeOut | Gesture::Strike => {
-            mind.handwork.done.take()?
-        }
+        Gesture::Cut
+        | Gesture::Fold
+        | Gesture::PutIn
+        | Gesture::TakeOut
+        | Gesture::Strike
+        | Gesture::LayOn => mind.handwork.done.take()?,
     };
     mind.handwork.pending = None;
     // A deed done for what it gives, on a thing that did not give it
@@ -3885,6 +4015,63 @@ mod tests {
         assert_eq!(glow, plain | EMBERS);
         assert_eq!(kind_burning(glow), Some(false));
         assert_eq!(kind_burning(plain), None);
+    }
+
+    #[test]
+    fn a_laying_kept_is_done_again_when_embers_lie_at_hand_and_no_flame_is_near() {
+        // "Lay a branch on embers" kept (2 December 2026, the fire lived):
+        // redone when what it gives, a thing in flames, is lacked: embers
+        // within reach and no flame within its hands' sight. Nothing
+        // names feeding a fire: the rule that remakes a torn hollow.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let rules = rules
+            .with_burning(include_str!("../../../../content/burning.ron"))
+            .unwrap();
+        let here = world.body(id).unwrap().pos();
+        let carried = picked(&mut world, &rules, id, "branch");
+        let at = Pos::new(here.x + 1, here.y);
+        let embers = world.spawn_item("branch", 1500, at);
+        assert!(world.set_burning(embers, &rules));
+        let deed = Deed {
+            gesture: Gesture::LayOn,
+            on: material(&rules, "branch") | EMBERS,
+            with: material(&rules, "branch"),
+        };
+        assert_eq!(
+            product(&rules, deed),
+            Some(material(&rules, "branch") | FLAMES)
+        );
+        brains.minds.get_mut(&id).unwrap().ways.hands.add(deed);
+        let think = |world: &World, brains: &mut Brains| {
+            let mind = brains.minds.get_mut(&id).unwrap();
+            mind.handwork.idle = false;
+            match hands_turn(world, &rules, (id, here), mind, (7, &mut Vec::new())) {
+                HandsTurn::Decide(Some(d)) => Some(d.intention),
+                _ => None,
+            }
+        };
+        // In flames: nothing lacked.
+        assert!(!matches!(
+            think(&world, &mut brains),
+            Some(Intention::LayOn { .. })
+        ));
+        world.advance(40, &rules, &mut Vec::new());
+        assert_eq!(world.burning(embers), Some(false));
+        assert_eq!(
+            think(&world, &mut brains),
+            Some(Intention::LayOn {
+                body: id,
+                item: carried,
+                on: embers
+            })
+        );
+        // A flame near, it lays nothing.
+        let other = world.spawn_item("branch", 1500, Pos::new(here.x - 1, here.y));
+        assert!(world.set_burning(other, &rules));
+        assert!(!matches!(
+            think(&world, &mut brains),
+            Some(Intention::LayOn { .. })
+        ));
     }
 
     #[test]
