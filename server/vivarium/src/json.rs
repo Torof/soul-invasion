@@ -77,8 +77,6 @@ const fn cause_key(cause: Death) -> &'static str {
 /// The kind of a step as a key.
 const fn step_key(step: Step) -> &'static str {
     match step {
-        Step::Wider => "wider",
-        Step::Narrower => "narrower",
         Step::SleepOut => "sleep_out",
         Step::SleepHome => "sleep_home",
         Step::StoreMore => "store_more",
@@ -91,7 +89,6 @@ const fn step_key(step: Step) -> &'static str {
 /// `[x, y]`.
 const fn way_key(way: Way) -> &'static str {
     match way {
-        Way::WorthHalfMinutes => "worth_half_minutes",
         Way::SleepOut => "sleep_out",
         Way::StockKj => "stock_kj",
         Way::Home => "home",
@@ -973,7 +970,6 @@ impl Report {
                     "ways": (y.ways.minds > 0).then(|| json!({
                         "minds": y.ways.minds,
                         "sleep_out": y.ways.sleep_out,
-                        "median_worth_minutes": y.ways.median_worth_minutes,
                         "median_stock_kj": y.ways.median_stock_kj,
                         "home_grade_permille": y.ways.home_grades.map(|[min, median, max]| json!({"min": min, "median": median, "max": max})),
                         "stock_kj": {
@@ -1101,7 +1097,6 @@ impl Report {
                 "day": access.day,
             })).collect::<Vec<_>>(),
             "ways": person.ways.as_ref().map(|w| json!({
-                "worth_half_minutes": w.worth_half_minutes,
                 "sleep_out": w.sleep_out,
                 "stock_kj": w.stock_kj,
                 "home": pos(w.home),

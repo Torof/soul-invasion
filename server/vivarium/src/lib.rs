@@ -648,10 +648,6 @@ pub enum Told {
 /// so the page can say which techniques came out of a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Step {
-    /// Searches wider: `worth_half_minutes` up.
-    Wider,
-    /// Searches narrower: `worth_half_minutes` down.
-    Narrower,
     /// Sleeps out where night finds it.
     SleepOut,
     /// Comes home to sleep.
@@ -667,9 +663,7 @@ pub enum Step {
 }
 
 /// Every [`Step`], in the order of the page.
-pub const STEPS: [Step; 8] = [
-    Step::Wider,
-    Step::Narrower,
+pub const STEPS: [Step; 6] = [
     Step::SleepOut,
     Step::SleepHome,
     Step::StoreMore,
@@ -683,10 +677,6 @@ impl Step {
     #[must_use]
     pub fn of(way: Way, before: &Ways, after: &Ways) -> Self {
         match way {
-            Way::WorthHalfMinutes if after.worth_half_minutes > before.worth_half_minutes => {
-                Self::Wider
-            }
-            Way::WorthHalfMinutes => Self::Narrower,
             Way::SleepOut if after.sleep_out => Self::SleepOut,
             Way::SleepOut => Self::SleepHome,
             Way::StockKj if after.stock_kj > before.stock_kj => Self::StoreMore,
@@ -702,7 +692,6 @@ impl Step {
     #[must_use]
     pub const fn of_way(way: Way) -> Self {
         match way {
-            Way::WorthHalfMinutes => Self::Wider,
             Way::SleepOut => Self::SleepOut,
             Way::StockKj => Self::StoreMore,
             Way::Home => Self::HomeMoved,
@@ -714,8 +703,6 @@ impl Step {
     #[must_use]
     pub const fn words(self) -> &'static str {
         match self {
-            Self::Wider => "search wider",
-            Self::Narrower => "search narrower",
             Self::SleepOut => "sleep out",
             Self::SleepHome => "sleep at home",
             Self::StoreMore => "store more",
@@ -1913,8 +1900,6 @@ pub struct WaysInUse {
     pub minds: u32,
     /// How many sleep out.
     pub sleep_out: u32,
-    /// The median of `worth_half_minutes`.
-    pub median_worth_minutes: u64,
     /// The median of `stock_kj`.
     pub median_stock_kj: u64,
     /// The quartiles of `stock_kj`: the first, the median, the third.
@@ -4250,12 +4235,6 @@ fn thought(intention: &Intention, why: Why) -> String {
 pub fn step_words(way: Way, before: &Ways, after: &Ways) -> String {
     let twice = |a: u64, b: u64| if b > a { "twice" } else { "half" };
     match way {
-        Way::WorthHalfMinutes => format!(
-            "searches {} as wide (worth halved at a walk of {} game minutes instead of {})",
-            twice(before.worth_half_minutes, after.worth_half_minutes),
-            after.worth_half_minutes,
-            before.worth_half_minutes
-        ),
         Way::StockKj => format!(
             "stores {} as much ({} kJ instead of {})",
             twice(before.stock_kj, after.stock_kj),
@@ -4271,10 +4250,6 @@ pub fn step_words(way: Way, before: &Ways, after: &Ways) -> String {
 #[must_use]
 pub fn way_words(way: Way, ways: &Ways) -> String {
     match way {
-        Way::WorthHalfMinutes => format!(
-            "searches with worth halved at a walk of {} game minutes",
-            ways.worth_half_minutes
-        ),
         Way::SleepOut if ways.sleep_out => "sleeps out where night finds it".to_owned(),
         Way::SleepOut => "comes home to sleep".to_owned(),
         Way::StockKj => format!("stores {} kJ before resting", ways.stock_kj),
@@ -4317,8 +4292,6 @@ fn ways_in_use_of(
         values[values.len() / 2]
     };
     let mid = ways.len() / 2;
-    ways.sort_by_key(|w| w.worth_half_minutes);
-    let median_worth_minutes = ways[mid].worth_half_minutes;
     ways.sort_by_key(|w| w.stock_kj);
     let median_stock_kj = ways[mid].stock_kj;
     let last = ways.len() - 1;
@@ -4336,7 +4309,6 @@ fn ways_in_use_of(
     WaysInUse {
         minds: u32::try_from(ways.len()).unwrap_or(u32::MAX),
         sleep_out: u32::try_from(ways.iter().filter(|w| w.sleep_out).count()).unwrap_or(u32::MAX),
-        median_worth_minutes,
         median_stock_kj,
         stock_kj_quartiles,
         camp: Some(camp),
@@ -6518,11 +6490,8 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
                 "—".to_owned()
             } else {
                 format!(
-                    "{} of {} sleep out; worth halved at a walk of {} game minutes, store {} kJ (medians)",
-                    y.ways.sleep_out,
-                    y.ways.minds,
-                    y.ways.median_worth_minutes,
-                    y.ways.median_stock_kj
+                    "{} of {} sleep out; store {} kJ (medians)",
+                    y.ways.sleep_out, y.ways.minds, y.ways.median_stock_kj
                 )
             };
             let camp = y
@@ -6608,8 +6577,7 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
         if let Some(ways) = &person.ways {
             let _ = write!(
                 h,
-                "<p>Its ways (D50) at the end: worth halved at a walk of {} game minutes, {}, stores {} kJ before resting, home at ({}, {}); {} trials, {} ways copied.</p>",
-                ways.worth_half_minutes,
+                "<p>Its ways (D50) at the end: {}, stores {} kJ before resting, home at ({}, {}); {} trials, {} ways copied.</p>",
                 if ways.sleep_out {
                     "sleeps out where night finds it"
                 } else {
@@ -7622,11 +7590,11 @@ mod tests {
             .people
             .values()
             .flat_map(|p| p.trials.iter())
-            .find(|t| t.way == Way::WorthHalfMinutes)
+            .find(|t| t.way == Way::StockKj)
             .map(|t| t.step.clone());
         if let Some(step) = twice {
             assert!(
-                step.contains("searches twice as wide") || step.contains("searches half as wide"),
+                step.contains("stores twice as much") || step.contains("stores half as much"),
                 "{step}"
             );
         }
