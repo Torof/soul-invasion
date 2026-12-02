@@ -1344,6 +1344,7 @@ fn decisions_json(dec: &DecisionYear) -> Value {
             "rock": dec.home_walks_stopped[1],
             "none_seen": dec.home_walks_stopped[2],
             "by_remembered_way": dec.home_walks_stopped[3],
+            "no_way": dec.home_walks_stopped[4],
         },
         "absent": dec.absent,
         "groups": {

@@ -133,13 +133,18 @@ pub const THIRSTY: u32 = 50;
 /// Thirst from which a sleeping body wakes to drink: it would not
 /// otherwise last the night.
 pub const PARCHED: u32 = 80;
-/// Fatigue at or above which a sleeping body stays down even parched: it
-/// collapsed of fatigue (the world lays a body down at 100 wherever it
-/// stands) and does not rise before it has slept a tenth of its gauge off
-/// (48 game minutes at the content's rest); then thirst drives it on.
-/// Without it, a parched body collapsed on its way rose at each order
-/// of its pilot and fell again a tick later: eight thousand decisions a
-/// day and no progress (22 November 2026).
+/// Without the content's law of sleep, the fatigue at or above which a
+/// sleeping body stays down even parched: it collapsed of fatigue (that
+/// rule lays a body down at 100 wherever it stands) and does not rise
+/// before it has slept a tenth of its gauge off (48 game minutes at the
+/// content's rest); then thirst drives it on. Without it, a parched body
+/// collapsed on its way rose at each order of its pilot and fell again a
+/// tick later: eight thousand decisions a day and no progress (22
+/// November 2026). Under the law of sleep (D34, amended 1 December 2026)
+/// the threshold is the law's own ([`World::sleep_holds`]; B9, amended
+/// 2 December 2026): woken under its upper threshold at rest, a body
+/// stays up; at or over it, the world lays it down again at once, and the
+/// same flicker came back between that threshold and this one.
 pub const COLLAPSED: u32 = 90;
 /// Hunger from which a body goes to eat; it counts as fed again only
 /// under the content's `thought.fed_under` (D53: a hysteresis, so that it
@@ -2967,6 +2972,10 @@ pub struct Mind {
     /// fire (1 December 2026): its goals lie that much off. Cleared when
     /// it sees its camp or the fire, and when the dark ends.
     astray: Option<(i32, i32)>,
+    /// The tick it got lost in this dark ([`lost_in_the_dark`]): it knows
+    /// it, and lies where it is till the light, unless it sees or hears
+    /// its camp (B7, amended 2 December 2026). Cleared in the light.
+    lost_dark: Option<u64>,
     /// The journée it chose, in the dark, to lie where it stood rather
     /// than walk home (1 December 2026).
     lay_out: Option<u64>,
@@ -3242,6 +3251,7 @@ impl Mind {
             trail_home: home,
             back_to: None,
             astray: None,
+            lost_dark: None,
             lay_out: None,
             home_ways: HomeWays::at(home),
             drank_at: 0,
@@ -6091,7 +6101,11 @@ impl Brains {
             if body.condition().cold.is_full() {
                 mind.cold_night = true;
             }
-            let past = pasts_of(body, rules, mind.past.2);
+            // The light back, it is no longer lost (B7).
+            if mind.lost_dark.is_some() && !too_dark(world, rules, body.pos()) {
+                mind.lost_dark = None;
+            }
+            let past = pasts_of(world, body, rules, mind.past.2);
             if past != mind.past {
                 if past.3 && !mind.past.3 {
                     fell_asleep.push(id);
@@ -6564,9 +6578,10 @@ impl Brains {
     /// company it had (D53, amended 24 November 2026): the others at its
     /// fire's circle, anyone counting alike; and wherever it lay (amended
     /// 25 November 2026, the project lead: "company felt where one actually
-    /// sleeps, counting those lying near"), the others asleep within the
-    /// fire's reach of it (`trials.imitate_tiles`), at a fire or not: a
-    /// band lying out together is not alone. What too few left it lacking enters its
+    /// sleeps, counting those lying near"), the others within the fire's
+    /// reach of it (`trials.imitate_tiles`), at a fire or not, asleep or
+    /// already woken (B10, amended 2 December 2026): a band lying out
+    /// together is not alone. What too few left it lacking enters its
     /// night as [`Sense::Company`], by its sociability
     /// ([`crate::content::Company::lacking_permille`]). Only with the fire
     /// lit: without it there is no gathering to feel. It grades the place
@@ -6578,14 +6593,14 @@ impl Brains {
         let company = &rules.needs.company;
         let day = u32::try_from(today(world).saturating_sub(1)).unwrap_or(u32::MAX);
         let reach = i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
-        // Who lies where: the living past infancy, asleep.
+        // Who lies where: the living past infancy, asleep or woken (B10,
+        // amended 2 December 2026: under the law of sleep some wake before
+        // the dawn's reading, and a spouse awake by it was neither there
+        // nor away).
         let lying: Vec<(BodyId, Pos)> = world
             .bodies()
             .iter()
-            .filter(|b| {
-                let c = b.condition();
-                c.asleep && c.vitality.points() > 0 && !world.is_infant(b, rules)
-            })
+            .filter(|b| b.condition().vitality.points() > 0 && !world.is_infant(b, rules))
             .map(|b| (b.id(), b.pos()))
             .collect();
         let mut circle_of: BTreeMap<BodyId, &[BodyId]> = BTreeMap::new();
@@ -9149,7 +9164,7 @@ impl Brains {
                         if !thought.wake_asleep
                             && world
                                 .body(*id)
-                                .is_some_and(|b| sleeps_on(b, rules, mind.past.2))
+                                .is_some_and(|b| sleeps_on(world, b, rules, mind.past.2))
                         {
                             continue;
                         }
@@ -9190,7 +9205,7 @@ impl Brains {
                 let heard = thought.wake_asleep
                     || !world
                         .body(body)
-                        .is_some_and(|b| sleeps_on(b, rules, mind.past.2));
+                        .is_some_and(|b| sleeps_on(world, b, rules, mind.past.2));
                 if heard {
                     mind.due = true;
                 } else {
@@ -9254,8 +9269,10 @@ impl Brains {
 }
 
 /// Which thresholds the body's gauges are past: (thirsty, parched,
-/// hungry, asleep, collapsed). Collapsed: asleep with its fatigue at
-/// [`COLLAPSED`] or more; it thinks again when it has slept under it.
+/// hungry, asleep, collapsed). Collapsed: asleep, and the law of sleep
+/// would lay it down again if it rose ([`World::sleep_holds`]); without
+/// the law, its fatigue at [`COLLAPSED`] or more. It thinks again when
+/// it has slept under it.
 /// Hungry: at [`HUNGRY`] or more, and, `was_hungry` (hungry when it last
 /// thought), until its hunger falls under the content's
 /// `thought.fed_under` (D53).
@@ -9268,12 +9285,17 @@ fn pasts(
     world
         .body(id)
         .map_or((false, false, false, false, false), |body| {
-            pasts_of(body, rules, was_hungry)
+            pasts_of(world, body, rules, was_hungry)
         })
 }
 
 /// [`pasts`] of a body already found.
-fn pasts_of(body: &Body, rules: &Content, was_hungry: bool) -> (bool, bool, bool, bool, bool) {
+fn pasts_of(
+    world: &World,
+    body: &Body,
+    rules: &Content,
+    was_hungry: bool,
+) -> (bool, bool, bool, bool, bool) {
     let c = body.condition();
     let hunger = c.hunger.points();
     (
@@ -9281,7 +9303,10 @@ fn pasts_of(body: &Body, rules: &Content, was_hungry: bool) -> (bool, bool, bool
         c.thirst.points() >= PARCHED,
         hunger >= HUNGRY || (was_hungry && hunger >= rules.needs.thought.fed_under),
         c.asleep,
-        c.asleep && c.fatigue.points() >= COLLAPSED,
+        c.asleep
+            && world
+                .sleep_holds(body, rules)
+                .unwrap_or(c.fatigue.points() >= COLLAPSED),
     )
 }
 
@@ -9304,8 +9329,8 @@ fn echo(event: &Event, thought: &crate::content::Thought, handed: &BTreeSet<Body
 /// Whether a body asleep sleeps on whatever it would think (D45): asleep,
 /// and not parched, or parched but collapsed of fatigue. Such a body's
 /// thought only lays down what it was about.
-fn sleeps_on(body: &Body, rules: &Content, was_hungry: bool) -> bool {
-    let (_, parched, _, asleep, collapsed) = pasts_of(body, rules, was_hungry);
+fn sleeps_on(world: &World, body: &Body, rules: &Content, was_hungry: bool) -> bool {
+    let (_, parched, _, asleep, collapsed) = pasts_of(world, body, rules, was_hungry);
     asleep && (!parched || collapsed)
 }
 
@@ -10357,7 +10382,17 @@ fn decide_own(
             }
             return None;
         }
-        if let Some(target) = way_back(mind, camp) {
+        // A point of its way under its feet is reached, not where it
+        // got lost: it walks on to the next (B6, amended 2 December 2026:
+        // before, it was counted lost there, by day too).
+        let mut next = way_back(mind, camp);
+        while let Some(target) = next
+            && target == here
+            && target != camp
+        {
+            next = way_back(mind, camp);
+        }
+        if let Some(target) = next {
             let aim = in_the_dark(world, rules, (id, here, camp, target), mind);
             if aim != here {
                 return decision(
@@ -10387,6 +10422,25 @@ fn decide_own(
             return decision(Intention::Sleep { body: id }, Why::Night);
         }
         // Nothing to do: by night it sleeps on, by day it stays there.
+        if !c.asleep {
+            mind.slot.say(Means::Idle);
+        }
+        return None;
+    }
+    // Lost already in this dark, it knows it: woken, it lies down again
+    // where it is, unless it now sees or hears its camp (B7, amended 2
+    // December 2026: before, it walked again to the point it stood on
+    // and was counted lost a second time).
+    if mind.lost_dark.is_some()
+        && too_dark(world, rules, here)
+        && !within(camp, here, sight_at(world, rules, here))
+        && !hears_camp(world, rules, (id, here, camp))
+    {
+        mind.doing = Doing::Nothing;
+        if night && !c.asleep {
+            mind.slot.say(Means::Sleep);
+            return decision(Intention::Sleep { body: id }, Why::Night);
+        }
         if !c.asleep {
             mind.slot.say(Means::Idle);
         }
@@ -13029,6 +13083,7 @@ fn lost_in_the_dark(
     (memory, news): (&mut Store, &mut Vec<News>),
 ) {
     mind.doing = Doing::Nothing;
+    mind.lost_dark = Some(world.tick().0);
     let day = today_u32(world);
     let set_off = mind
         .learner
@@ -15598,6 +15653,55 @@ mod tests {
     }
 
     #[test]
+    fn by_day_a_point_of_its_way_under_its_feet_is_reached_not_lost() {
+        // B6 (amended 2 December 2026): walking home by the way it came,
+        // stopped on a point of it, it walks on to the next; before, it
+        // was counted lost in the dark, in full daylight.
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        rules.needs.learning = Some(crate::content::Learning::placeholders());
+        rules.needs.problems = crate::content::Problems::placeholders();
+        (rules.needs.thirst_per_day, rules.needs.hunger_per_day) = (0, 0);
+        let mut world = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(1300, 1000, Terrain::Grass),
+        );
+        let (camp, here, before) = (Pos::new(500, 500), Pos::new(860, 520), Pos::new(700, 510));
+        let id = world.spawn_body(here);
+        world.advance(1200, &rules, &mut Vec::new());
+        assert!(!too_dark(&world, &rules, here));
+        let mut brains = piloted_with(&world, &rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.ways.home = camp;
+        (mind.trail_home, mind.trail) = (camp, vec![before, here]);
+        (mind.doing, mind.stopped, mind.back_to, mind.blocked) = (Doing::Home, true, None, None);
+        let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
+        let mut food = food_now(&world, &rules);
+        let (mut memory, mut news) = (Store::new(), Vec::new());
+        let mut land = Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            food: &mut food,
+            memory: &mut memory,
+            news: &mut news,
+            reserves: &mut pooling::Reserves::default(),
+        };
+        let decision = decide(&world, &rules, &mut land, id, mind, 7);
+        assert!(
+            !news.iter().any(|n| matches!(n, News::LostInTheDark { .. })),
+            "{news:?}"
+        );
+        assert_eq!(
+            decision.map(|d| d.intention),
+            Some(Intention::MoveTo {
+                body: id,
+                target: before
+            })
+        );
+    }
+
+    #[test]
     fn walking_home_in_the_dark_it_comes_where_it_thought_its_camp_was_and_is_lost() {
         // The brain audit of 1 December 2026 (B2): a walk set straight for
         // its camp, ended where its stray took it, its camp not seen there:
@@ -15672,6 +15776,26 @@ mod tests {
                 ..
             }
         )));
+        // Awake again in the same dark (B7, amended 2 December 2026): it
+        // knows it is lost and lies down again; it does not set off for
+        // its camp again, to be counted lost a second time.
+        news.clear();
+        mind.stopped = false;
+        let mut land = Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            food: &mut food,
+            memory: &mut memory,
+            news: &mut news,
+            reserves: &mut pooling::Reserves::default(),
+        };
+        let decision = decide(&world, &rules, &mut land, id, mind, 7);
+        assert!(
+            matches!(decision.map(|d| d.intention), Some(Intention::Sleep { .. })),
+            "{news:?}"
+        );
+        assert!(!news.iter().any(|n| matches!(n, News::LostInTheDark { .. })));
     }
 
     /// Runs `ticks` ticks with the brain piloting every body: each tick's
@@ -18348,6 +18472,36 @@ mod tests {
     }
 
     #[test]
+    fn under_the_law_of_sleep_a_parched_sleeper_rises_only_when_the_law_lets_it_stay_up() {
+        // B9 (amended 2 December 2026): at night, parched, its fatigue
+        // under the old `COLLAPSED` but over the law's upper threshold at
+        // rest: woken, the world lays it down again at once. It is
+        // collapsed for the brain too, and nothing wakes it.
+        let mut rules = rules();
+        let needs: crate::content::Needs =
+            ron::from_str(include_str!("../../../content/needs.ron")).unwrap();
+        rules.needs.sleep = needs.sleep;
+        let mut world = field(64, 40, Pos::new(5, 5));
+        let per_day = world.calendar().ticks_per_day();
+        world.tick.0 = per_day * 10 + per_day * 3 / 24;
+        world.bodies[0].condition.asleep = true;
+        world.bodies[0].condition.fatigue = Gauge::at(COLLAPSED - 5);
+        thirst(&mut world, PARCHED);
+        let body = &world.bodies[0];
+        assert_eq!(world.sleep_holds(body, &rules), Some(true));
+        assert!(pasts_of(&world, body, &rules, false).4, "collapsed");
+        assert!(sleeps_on(&world, body, &rules, false));
+        // What the world does to it woken: down again in its first tick.
+        world.bodies[0].condition.asleep = false;
+        world.step(&rules, &mut Vec::new());
+        assert!(world.bodies[0].condition.asleep);
+        // Slept under the threshold, it may rise.
+        world.bodies[0].condition.fatigue = Gauge::at(10);
+        assert_eq!(world.sleep_holds(&world.bodies[0], &rules), Some(false));
+        assert!(!pasts_of(&world, &world.bodies[0], &rules, false).4);
+    }
+
+    #[test]
     fn a_sleeper_wakes_only_when_parched() {
         let mut world = field(64, 40, Pos::new(5, 5));
         // Asleep and tired, short of collapsed: it would sleep on (a rested
@@ -20790,7 +20944,10 @@ mod tests {
             mind.sociable = sociable;
             mind.night = Some(night_with([0; SENSES], 0, Vec::new()));
         }
-        // Three at the fire (two others each), the fourth not.
+        // Three at the fire (two others each), the fourth not, away from
+        // them (B10, amended 2 December 2026: awake near them, it is
+        // company).
+        world.bodies[3].at = Pos::new(50, 50).centre();
         night(&mut world, &rules, &mut brains, &ids[..3]);
         let lacked = |id: &BodyId| {
             let mind = &brains.minds[id];
@@ -20866,6 +21023,44 @@ mod tests {
         // Each at the fire has the other there, counted once; the two out
         // have each other; the lone one nobody.
         assert_eq!(others, vec![1, 1, 1, 1, 0]);
+    }
+
+    #[test]
+    fn company_at_dawn_counts_one_lying_near_already_awake() {
+        // B10 (amended 2 December 2026): of two lying out together, the
+        // one asleep at dawn had nobody when the other had woken first.
+        let mut rules = fire_rules();
+        rules.needs.company = crate::content::Company::placeholders();
+        let (mut world, mut brains) = camp_of(3, &rules);
+        let ids: Vec<BodyId> = brains.minds.keys().copied().collect();
+        for id in &ids {
+            let mind = brains.minds.get_mut(id).unwrap();
+            mind.sociable = 100;
+            mind.night = Some(night_with([0; SENSES], 0, Vec::new()));
+        }
+        world.advance(
+            world.calendar().ticks_per_day() / 2,
+            &rules,
+            &mut Vec::new(),
+        );
+        for (i, at) in [(1, Pos::new(40, 40)), (2, Pos::new(43, 41))] {
+            world.bodies[i].at = at.centre();
+        }
+        for body in &mut world.bodies {
+            body.condition.asleep = true;
+        }
+        world.bodies[2].condition.asleep = false;
+        brains.vigil(&world, &rules);
+        let news = brains.news();
+        let others = |id: BodyId| {
+            news.iter()
+                .find_map(|n| match n {
+                    News::Company { body, others, .. } if *body == id => Some(*others),
+                    _ => None,
+                })
+                .expect("its company felt")
+        };
+        assert_eq!((others(ids[1]), others(ids[2])), (1, 1));
     }
 
     /// Company grades places and gives no order (D53, amended 24 November
