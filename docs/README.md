@@ -1,10 +1,10 @@
 # Soul Invasion — Design Corpus
 
-*Working title. Version 0.1 — November 1, 2026.*
+*Working title. Begun on 1 November 2026, kept current with every decision; last tidied on 2 December 2026.*
 
 This folder gathers the vision, lore, game systems and architecture decisions of **Soul Invasion**, produced during the design sessions.
 
-It is the project's **shared reference**: every work session starts by re-reading these documents. Any important decision must be added or updated here.
+It is the project's **shared reference**: every work session starts from this index and reads the documents its task touches. Any important decision must be added or updated here.
 
 ## Contents
 
@@ -20,6 +20,7 @@ It is the project's **shared reference**: every work session starts by re-readin
 | `08-midjourney-prompts.md` | The prompts for producing scenery, animals and camp elements |
 | `09-visual-production.md` | Visual production: the rendering choice, the format contract every image obeys, what is produced and when |
 | `10-vivarium-data.md` | The vivarium's report as data: every key of the JSON file written beside each page, its unit, since when |
+| `LICENSE` | The licence of these documents |
 
 The validated images live in `content/art/` (content, CC BY-NC-SA), each with a note giving its prompt and date.
 
