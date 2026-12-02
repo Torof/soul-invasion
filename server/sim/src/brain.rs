@@ -1214,6 +1214,94 @@ impl Seasons {
     }
 }
 
+/// What a body remembers of the sky's day (K7, K8 of the study
+/// `content/ai-reserve/review/vivarium/lot-5/etude-savoir-appris-2026-12-02.md`;
+/// the project lead, 2 December 2026: "on ne souffle pas"): when it last
+/// saw the sky lighten and darken, and how long the light and the night it
+/// last lived lasted, in game ticks. Never the calendar: a body knows the
+/// length of the season's light by the day it lived yesterday, and finds a
+/// season's change a journée late. A founder starts with a recent day's
+/// ([`Sky::recalled`]); a newborn has lived none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Sky {
+    /// The tick it last saw the sky lighten: the dawn.
+    dawn: Option<u64>,
+    /// The tick it last saw the sky darken: the nightfall.
+    dusk: Option<u64>,
+    /// The light it last lived, dawn to nightfall, in ticks.
+    light: Option<u64>,
+    /// The night it last lived, nightfall to dawn, in ticks.
+    night: Option<u64>,
+}
+
+impl Sky {
+    /// It saw the sky darken at `now`: the light since its dawn is the
+    /// day's light.
+    fn darkened(&mut self, now: u64) {
+        if let Some(dawn) = self.dawn {
+            self.light = Some(now.saturating_sub(dawn));
+        }
+        self.dusk = Some(now);
+    }
+
+    /// It saw the sky lighten at `now`: the dark since its nightfall is
+    /// the night's length.
+    fn lightened(&mut self, now: u64) {
+        if let Some(dusk) = self.dusk {
+            self.night = Some(now.saturating_sub(dusk));
+        }
+        self.dawn = Some(now);
+    }
+
+    /// The light of a day as it remembers it, in ticks; a body that never
+    /// lived a whole one (a newborn's first journée) takes the whole day
+    /// (`per_day`) for light.
+    fn light_ticks(self, per_day: u64) -> u64 {
+        self.light.unwrap_or(per_day)
+    }
+
+    /// The night as it remembers it, in ticks; none lived yet, none.
+    fn night_ticks(self) -> u64 {
+        self.night.unwrap_or(0)
+    }
+
+    /// A founder's memory of the day before the world began (the project
+    /// lead, 2 December 2026: the founders start with the knowledge as the
+    /// memory a lived day leaves, roughly right and varied by person): the
+    /// season's light and night now, each by a factor drawn for it in the
+    /// content's `learning.starting_spread_permille` (exact without it).
+    fn recalled(world: &World, rules: &Content, seed: u64, id: BodyId) -> Sky {
+        let per_day = world.calendar().ticks_per_day();
+        let light =
+            per_day * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100;
+        let spread =
+            |what: u64, value: u64| value * starting_permille(rules, seed, id, what) / 1000;
+        Sky {
+            dawn: None,
+            dusk: None,
+            light: Some(spread(0, light)),
+            night: Some(spread(1, per_day - light)),
+        }
+    }
+}
+
+/// The factor, in thousandths, by which a founder's starting memory of a
+/// length (`what`: the light, the night, a kind's season) is off the
+/// truth: drawn for it from the run's seed in the content's
+/// `learning.starting_spread_permille`; exactly the truth without it.
+fn starting_permille(rules: &Content, seed: u64, id: BodyId, what: u64) -> u64 {
+    let Some((low, high)) = rules
+        .needs
+        .learning
+        .as_ref()
+        .and_then(|l| l.starting_spread_permille)
+    else {
+        return 1000;
+    };
+    let span = u64::from(high.saturating_sub(low)) + 1;
+    u64::from(low) + scatter::roll(seed, purpose::LEARN_LENGTH, &[u64::from(id.0), what]) % span
+}
+
 /// The land a body found bare around its camp (D53, amended 25 November
 /// 2026; the project lead: "Hier j'ai fait le tour près du camp et il n'y
 /// avait rien, alors aujourd'hui je vais directement plus loin"): for
@@ -3009,6 +3097,9 @@ pub struct Mind {
     /// What it believes of each kind's season (no telepathy, amended 1
     /// December 2026).
     seasons: Seasons,
+    /// What it remembers of the sky's last day and night (K7, K8, 2
+    /// December 2026).
+    sky: Sky,
     /// What it weighed beside the place when it joined a move (amended 30
     /// November 2026): the company and the family of its balance
     /// ([`weigh_move`]), added to the new home's grade when its trial is
@@ -3263,6 +3354,7 @@ impl Mind {
             bare: Bare::fresh(home, 0),
             bare_left: None,
             seasons: Seasons::default(),
+            sky: Sky::default(),
             joined_ties: 0,
             leg: None,
             out: None,
@@ -5960,6 +6052,12 @@ impl Brains {
                 mind.due = false;
                 mind.wake_at = Some(first);
             }
+            // A body that lived before the world began remembers its last
+            // day's light and night (K7, K8, 2 December 2026); a newborn
+            // has lived none.
+            if given {
+                mind.sky = Sky::recalled(world, rules, run_seed, body);
+            }
             mind
         });
         // Thirst the new way (D60, second step): nothing is given at
@@ -6191,6 +6289,10 @@ impl Brains {
         self.learn_unseen(world, rules);
         let mut due = self.sweep_minds(world, rules, now);
         if std::mem::take(&mut self.dusk) {
+            // Each body saw the sky darken (K7, 2 December 2026).
+            for mind in self.minds.values_mut() {
+                mind.sky.darkened(now);
+            }
             self.close_day(world, rules);
             self.evening = Some(
                 world
@@ -6202,6 +6304,10 @@ impl Brains {
             );
         }
         if std::mem::take(&mut self.dawn) {
+            // Each body saw the sky lighten (K8, 2 December 2026).
+            for mind in self.minds.values_mut() {
+                mind.sky.lightened(now);
+            }
             self.vigil(world, rules);
             self.evening = None;
         }
@@ -11294,7 +11400,7 @@ fn night_of(
         .map()
         .get(body.pos())
         .map_or(0, |t| rules.movement.speed_cm_per_s(t));
-    mind.day_tiles = light_walk(world, rules, body, ground);
+    mind.day_tiles = light_walk(world, rules, (body, mind.sky), ground);
     let felt = if ground > 0 {
         ground
     } else {
@@ -15346,25 +15452,27 @@ fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Op
 
 /// How far `body` walks in a day of the season, in tiles (D56, amended
 /// 24 November 2026): its pace on the reference ground through the hours
-/// of light. What "within a day" means to it.
-fn day_walk_tiles(world: &World, rules: &Content, body: &Body) -> i64 {
+/// of light it remembers of its last day (`sky`, K7, 2 December 2026).
+/// What "within a day" means to it.
+fn day_walk_tiles(world: &World, rules: &Content, body: &Body, sky: Sky) -> i64 {
     let reference = rules.movement.walk_speed_cm_per_s;
-    i64::try_from(light_walk(world, rules, body, reference)).unwrap_or(i64::MAX)
+    i64::try_from(light_walk(world, rules, (body, sky), reference)).unwrap_or(i64::MAX)
 }
 
-/// How far `body` walks through the season's hours of light at its pace
-/// on a ground of `speed_cm` per second (the reference ground's when it
-/// cannot be walked), in tiles.
-fn light_walk(world: &World, rules: &Content, body: &Body, speed_cm: u32) -> u64 {
+/// How far `body` walks through a day's light at its pace on a ground of
+/// `speed_cm` per second (the reference ground's when it cannot be
+/// walked), in tiles: the light it lived its last day (`sky`, K7, 2
+/// December 2026; before, the season's read on the calendar).
+fn light_walk(world: &World, rules: &Content, (body, sky): (&Body, Sky), speed_cm: u32) -> u64 {
     let speed_cm = if speed_cm > 0 {
         speed_cm
     } else {
         rules.movement.walk_speed_cm_per_s
     };
     let speed_cm = paced_cm(rules, body, speed_cm);
-    let light = u64::from(world.calendar().seconds_per_day())
-        * u64::from(rules.needs.night_from_percent.get(world.time().season))
-        / 100;
+    let calendar = world.calendar();
+    let light =
+        sky.light_ticks(calendar.ticks_per_day()) / u64::from(calendar.ticks_per_second()).max(1);
     speed_cm * light / 100
 }
 
@@ -15399,8 +15507,14 @@ fn tile_umin(world: &World, speed_cm: u64) -> u64 {
 const REFERENCE_TILE_UMIN: u64 = 62_160;
 
 /// Whether `to` lies farther from `at` than `body` walks in a day.
-fn beyond_a_day(world: &World, rules: &Content, body: &Body, at: Pos, to: Pos) -> bool {
-    let day = day_walk_tiles(world, rules, body);
+fn beyond_a_day(
+    world: &World,
+    rules: &Content,
+    (body, sky): (&Body, Sky),
+    at: Pos,
+    to: Pos,
+) -> bool {
+    let day = day_walk_tiles(world, rules, body, sky);
     far(at, to) > day.saturating_mul(day)
 }
 
@@ -15408,7 +15522,7 @@ fn beyond_a_day(world: &World, rules: &Content, body: &Body, at: Pos, to: Pos) -
 /// goal held while the walk is beyond a day, with the load it carries.
 fn set_goal(world: &World, rules: &Content, id: BodyId, mind: &mut Mind, to: Pos) -> Option<News> {
     let body = world.body(id)?;
-    if !beyond_a_day(world, rules, body, body.pos(), to) {
+    if !beyond_a_day(world, rules, (body, mind.sky), body.pos(), to) {
         return None;
     }
     let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
@@ -15467,7 +15581,7 @@ fn goal_ends(
         return Some(GoalEnd::Hunger);
     }
     if thirsty && water_by(world.map(), here).is_none() {
-        let day = day_walk_tiles(world, rules, body);
+        let day = day_walk_tiles(world, rules, body, mind.sky);
         let reach = day.saturating_mul(day);
         if !mind.water.values().any(|w| far(w.stand, here) <= reach) {
             return Some(GoalEnd::Thirst);
@@ -15715,6 +15829,48 @@ mod tests {
         assert!(too_dark(&world, &rules, open));
         let body = world.body(id).unwrap().clone();
         assert_eq!(light_left_tiles(&world, &rules, &body), 0);
+    }
+
+    #[test]
+    fn the_light_and_the_night_a_body_counts_on_are_those_it_lived_not_the_calendar() {
+        // K7, K8 (2 December 2026): a day a season, 72 ticks a day; the
+        // sample's light is 58 % of a spring day, 64 % of a summer's, 58 %
+        // of an autumn's.
+        let rules = rules();
+        let map = Map::filled(16, 16, Terrain::Grass).with_camp(5, 5);
+        let calendar = Calendar::new(1, 72).unwrap().with_cycle(4, 1).unwrap();
+        let mut world = World::empty(calendar, map);
+        let id = world.spawn_body(Pos::new(5, 5));
+        let mut brains = piloted_with(&world, &rules);
+        // A founder remembers the day before the world began, near the
+        // truth: spring's light, 41 ticks, within 0.7 to 1.3 times.
+        let sky = brains.minds[&id].sky;
+        assert!((28..=55).contains(&sky.light.unwrap()), "{sky:?}");
+        assert!((21..=40).contains(&sky.night.unwrap()), "{sky:?}");
+        let mut events = Vec::new();
+        while world.time().day < 3 {
+            events.clear();
+            world.step(&rules, &mut events);
+            brains.think(&world, &rules, &events);
+        }
+        // Autumn's first morning: it counts on the summer day it lived,
+        // 47 ticks of light and 25 of night (the dark comes at the first
+        // tick past 64 %), not on autumn's 42 and 30.
+        let sky = brains.minds[&id].sky;
+        assert_eq!((sky.light, sky.night), (Some(47), Some(25)), "{sky:?}");
+        let body = world.body(id).unwrap();
+        let reference = rules.movement.walk_speed_cm_per_s;
+        let lived = paced_cm(&rules, body, reference) * 47 / 100;
+        assert_eq!(
+            day_walk_tiles(&world, &rules, body, sky),
+            i64::try_from(lived).unwrap()
+        );
+        let autumn = 72 * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100;
+        assert!(autumn < 47, "the season changed");
+        // Its rest tonight: the night it lived.
+        let short = worth::rested(&world, &rules, body, sky.night_ticks());
+        let long = worth::rested(&world, &rules, body, 72);
+        assert!(short >= long, "{short} {long}");
     }
 
     #[test]
@@ -22870,7 +23026,8 @@ mod tests {
         let id = world.spawn_body(Pos::new(5, 5));
         let mut brains = piloted_with(&world, &rules);
         let body = world.body(id).unwrap();
-        let day = i32::try_from(day_walk_tiles(&world, &rules, body)).unwrap();
+        let day =
+            i32::try_from(day_walk_tiles(&world, &rules, body, brains.minds[&id].sky)).unwrap();
         assert!((40..80).contains(&day), "{day}");
         let (near, to) = (Pos::new(5 + day / 2, 5), Pos::new(5 + 3 * day, 5));
         let mind = brains.minds.get_mut(&id).unwrap();
@@ -22996,7 +23153,8 @@ mod tests {
         let id = world.spawn_body(Pos::new(5, 5));
         let mut brains = piloted_with(&world, &rules);
         let body = world.body(id).unwrap();
-        let day = i32::try_from(day_walk_tiles(&world, &rules, body)).unwrap();
+        let day =
+            i32::try_from(day_walk_tiles(&world, &rules, body, brains.minds[&id].sky)).unwrap();
         let old = Pos::new(5 + 3 * day, 5);
         let mind = brains.minds.get_mut(&id).unwrap();
         let mut before = mind.ways;

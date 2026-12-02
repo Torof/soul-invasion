@@ -2057,6 +2057,13 @@ pub struct Learning {
     /// learning leaves. Empty: nobody holds anything at birth.
     #[serde(default)]
     pub starting: Vec<StartingBelief>,
+    /// How far off the truth a founder remembers the lengths it lived
+    /// before the world began (2 December 2026; the project lead: roughly
+    /// right, varied by person): the light and the night of the day
+    /// before, how long each kind bore and kept ripening, each by a factor
+    /// drawn for it between the two, in thousandths. Absent: exactly.
+    #[serde(default)]
+    pub starting_spread_permille: Option<(u32, u32)>,
 }
 
 /// Lost in the dark lived as a problem (1 December 2026; the study
@@ -2309,6 +2316,7 @@ impl Learning {
                 strength: (30, 60),
                 from_years: 16,
             }],
+            starting_spread_permille: Some((700, 1300)),
         }
     }
 
@@ -2422,6 +2430,9 @@ impl Learning {
             || self.counter_examples == 0
             || !(1..=100).contains(&self.copy_credit)
             || self.told_per_night > 64
+            || self
+                .starting_spread_permille
+                .is_some_and(|(low, high)| low == 0 || low > high || high > 10_000)
         {
             return Err(ContentError::Needs(
                 "learning: clues of CLUES once each with a kind of CLUE_KINDS; episodes_kept 1 to 64; \
@@ -2431,7 +2442,7 @@ impl Learning {
                  each with a kind of CLUE_KINDS (the illness's kind where both note one), \
                  unlived_copy_credit 1 to 100, loaded_percent to 100, woods_permille to 1000; \
                  starting: suspects each a CLUES name and a value it takes, strength low to high \
-                 to 100",
+                 to 100; starting_spread_permille low 1 to high, high at most 10,000",
             ));
         }
         Ok(())

@@ -70,6 +70,12 @@ fn turned(
     let body = &world.bodies[0];
     let id = body.id();
     let mut mind = Mind::new(Pos::new(5, 5));
+    // It lived the season's night before (K8, 2 December 2026).
+    let per_day = world.calendar().ticks_per_day();
+    let light = per_day * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100;
+    mind.sky.lightened(0);
+    mind.sky.darkened(light);
+    mind.sky.lightened(per_day);
     let mut food = Food::default();
     food.refresh(world, rules);
     let mut news = Vec::new();
