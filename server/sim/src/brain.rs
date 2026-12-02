@@ -2908,6 +2908,10 @@ pub struct Mind {
     /// The grams of food its arms and containers could still take at its
     /// last thought: the load of its next trip ([`load`]).
     room_g: u32,
+    /// The day's light left at its last thought, in millionths of a game
+    /// minute, read on the sky ([`light_left_umin`]): what a trip it sets
+    /// off on now can gather in ([`Mind::trip_now`]).
+    light_umin: u64,
     /// The places its notebook forgot for want of room, and the tiles from
     /// home they lay at, summed: a measure.
     forgotten: (u64, u64),
@@ -3215,6 +3219,7 @@ impl Mind {
             tile_umin: REFERENCE_TILE_UMIN,
             effort_j: (0, 0),
             room_g: 0,
+            light_umin: u64::MAX,
             forgotten: (0, 0),
             gathered: (0, 0),
             habit: Vec::new(),
@@ -3343,6 +3348,19 @@ impl Mind {
             home: self.ways.home,
             walk_j_per_tile: self.effort_j.0,
             gather_j_per_hour: self.effort_j.1,
+            light_umin: u64::MAX,
+        }
+    }
+
+    /// How it weighs a trip it would set off on now: as [`Mind::trip`],
+    /// with the day's light left at its last thought, the time its
+    /// gathering has before the dark (2 December 2026). A place weighed
+    /// for another day (told at the fire, forgotten, planned for
+    /// tomorrow) is weighed by [`Mind::trip`], in a whole day's light.
+    fn trip_now(&self) -> Trip {
+        Trip {
+            light_umin: self.light_umin,
+            ..self.trip()
         }
     }
 
@@ -9897,6 +9915,7 @@ fn decide_own(
     // The world refuses a gather to a body whose arms and containers are
     // full (D57).
     mind.room_g = body.food_room_g(&rules.movement);
+    mind.light_umin = light_left_umin(world, rules);
     let can_carry = mind.room_g > 0;
     // Night is the dark it perceives, not an hour (1 December 2026): too
     // dark to see fruit within a hand's reach.
@@ -10713,6 +10732,9 @@ struct Trip {
     home: Pos,
     walk_j_per_tile: u64,
     gather_j_per_hour: u64,
+    /// The light left for the trip, in millionths of a game minute
+    /// (`u64::MAX`: a whole day's).
+    light_umin: u64,
 }
 
 /// A game hour, in millionths of a game minute.
@@ -10734,10 +10756,27 @@ const HOUR_UMIN: u64 = 60_000_000;
 /// burns more than it brings. It replaces a worth halved at a walk of
 /// 30 game minutes (the way `worth_half_minutes`), which was the gross
 /// rate of an hour's gathering with a walk back to where one weighed.
+///
+/// Fruit is not seen in the dark (amended 2 December 2026): the
+/// gathering lasts at most the light its walk there leaves of
+/// `trip.light_umin`, and gives that share of its load. A trip whose
+/// walk there takes the light left gathers nothing and only burns. The
+/// walk home may end in the dark: its time and energy count, its risk is
+/// not weighed here.
 fn worth((kj, gathered_umin): (u64, u64), from: Pos, to: Pos, trip: Trip) -> i64 {
     let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b)).unwrap_or(0).isqrt();
-    let walked = tiles(from, to).saturating_add(tiles(to, trip.home));
+    let there = tiles(from, to);
+    let walked = there.saturating_add(tiles(to, trip.home));
     let walk_umin = walked.saturating_mul(trip.tile_umin);
+    let light = trip
+        .light_umin
+        .saturating_sub(there.saturating_mul(trip.tile_umin));
+    let (kj, gathered_umin) = if gathered_umin > light {
+        let share = u128::from(kj) * u128::from(light) / u128::from(gathered_umin);
+        (u64::try_from(share).unwrap_or(u64::MAX), light)
+    } else {
+        (kj, gathered_umin)
+    };
     let spent_j = walked
         .saturating_mul(trip.walk_j_per_tile)
         .saturating_add(trip.gather_j_per_hour.saturating_mul(gathered_umin) / HOUR_UMIN);
@@ -12030,7 +12069,7 @@ fn place_to_gather(
                 load(mind.seasons.now(seen.kind), seen.best_kj, mind.room_g),
                 here,
                 place_centre(*key, side),
-                mind.trip(),
+                mind.trip_now(),
             );
             Some((*key, worth, seen.holding))
         })
@@ -12254,7 +12293,7 @@ fn pick_in_place<'a>(
     let side = place_side(rules);
     let chunk = place_centre(key, side).chunk();
     let (x0, y0) = (key.0 * side, key.1 * side);
-    let trip = mind.trip();
+    let trip = mind.trip_now();
     let reach = patch_reach(rules);
     let PlaceRead {
         picks,
@@ -13619,15 +13658,31 @@ pub fn carried_kj(world: &World, rules: &Content, id: BodyId) -> u64 {
 /// in the content, the night by the hour.
 fn light_left_tiles(world: &World, rules: &Content, body: &Body) -> u64 {
     let calendar = world.calendar();
+    let ticks = light_left_ticks(world, rules);
+    let seconds = ticks / u64::from(calendar.ticks_per_second()).max(1);
+    paced_cm(rules, body, rules.movement.walk_speed_cm_per_s) * seconds / 100
+}
+
+/// The game ticks of the day's light left, read on the sky as
+/// [`light_left_tiles`] reads it (none at night).
+fn light_left_ticks(world: &World, rules: &Content) -> u64 {
+    let calendar = world.calendar();
     let now = world.time();
-    let ticks = world.open_light_left_ticks(rules).unwrap_or_else(|| {
+    world.open_light_left_ticks(rules).unwrap_or_else(|| {
         let night_at = calendar.ticks_per_day()
             * u64::from(rules.needs.night_from_percent.get(now.season))
             / 100;
         night_at.saturating_sub(now.tick_of_day)
-    });
-    let seconds = ticks / u64::from(calendar.ticks_per_second()).max(1);
-    paced_cm(rules, body, rules.movement.walk_speed_cm_per_s) * seconds / 100
+    })
+}
+
+/// The day's light left ([`light_left_ticks`]), in millionths of a game
+/// minute (a 1,440th of the game day): the time a trip set off on now has
+/// to gather in (2 December 2026).
+fn light_left_umin(world: &World, rules: &Content) -> u64 {
+    let per_day = world.calendar().ticks_per_day().max(1);
+    let umin = u128::from(light_left_ticks(world, rules)) * 1_440_000_000 / u128::from(per_day);
+    u64::try_from(umin).unwrap_or(u64::MAX)
 }
 
 /// Whether `body` standing at `here` is past its point of no return
@@ -16184,6 +16239,7 @@ mod tests {
             home,
             walk_j_per_tile: 130,
             gather_j_per_hour: 620_000,
+            light_umin: u64::MAX,
         };
         let crumb = (190, gather_umin(190, 2850));
         let full = (2850, HOUR_UMIN);
@@ -16221,11 +16277,50 @@ mod tests {
             home,
             walk_j_per_tile: 130,
             gather_j_per_hour: 620_000,
+            light_umin: u64::MAX,
         };
         let far_off = Pos::new(480, 0);
         let by_arms = worth(load(Some(pears), 9600, 1000), home, far_off, trip);
         let by_hour = worth(load(None, 9600, 1000), home, far_off, trip);
         assert_eq!((by_arms, by_hour), (1696, 4427));
+    }
+
+    #[test]
+    fn a_trip_gathers_only_while_the_light_lasts() {
+        // A quarter of an hour fills the arms: 2,400 kJ of a rich plant
+        // 240 tiles off (a quarter of an hour's walk), 600 kJ of crumbs
+        // 32 tiles off.
+        let home = Pos::new(0, 0);
+        let day = Trip {
+            tile_umin: 62_500,
+            home,
+            walk_j_per_tile: 130,
+            gather_j_per_hour: 620_000,
+            light_umin: u64::MAX,
+        };
+        let (rich, crumbs) = ((2400, 15_000_000), (600, 15_000_000));
+        let (far_off, near) = (Pos::new(240, 0), Pos::new(32, 0));
+        // By day the rich plant is worth the walk.
+        assert!(worth(rich, home, far_off, day) > worth(crumbs, home, near, day));
+        // Twenty minutes before the dark, its walk there leaves five
+        // minutes of light to gather in: the crumbs at hand are worth
+        // more, and they are worth what they were by day.
+        let dusk = Trip {
+            light_umin: 20_000_000,
+            ..day
+        };
+        assert!(worth(rich, home, far_off, dusk) < worth(crumbs, home, near, dusk));
+        assert_eq!(
+            worth(crumbs, home, near, dusk),
+            worth(crumbs, home, near, day)
+        );
+        // Its walk there taking the light left, it gathers nothing: the
+        // trip only burns.
+        let late = Trip {
+            light_umin: 10_000_000,
+            ..day
+        };
+        assert!(worth(rich, home, far_off, late) < 0);
     }
 
     #[test]
@@ -16428,6 +16523,9 @@ mod tests {
         let at = world.body(id).unwrap().pos();
         brains.adopt_at(&world, &rules, id, at);
         near_sighted(&mut brains, id);
+        // Near-sighted at six minutes a tile, not an hour: the day's light
+        // left (2 December 2026) would end its trips a few tiles out.
+        brains.minds.get_mut(&id).unwrap().tile_umin = HOUR_UMIN / 10;
         (world, rules, id, brains)
     }
 
@@ -16788,6 +16886,7 @@ mod tests {
             home,
             walk_j_per_tile: 130,
             gather_j_per_hour: 620_000,
+            light_umin: u64::MAX,
         };
         // At home: an hour of a plant giving 2,500 kJ nets 1,880.
         assert_eq!(worth((2500, HOUR_UMIN), home, home, trip), 1880);
@@ -19832,6 +19931,7 @@ mod tests {
                                     home: here,
                                     walk_j_per_tile: 0,
                                     gather_j_per_hour: 0,
+                                    light_umin: u64::MAX,
                                 },
                             ),
                         )),
