@@ -129,7 +129,7 @@ clock, the only field no seed decides.
 | `years[].home_moves[].body` | Whose | integer |
 | `years[].home_moves[].from` | The home before | `[x, y]` |
 | `years[].home_moves[].to` | The home after | `[x, y]` |
-| `years[].home_moves[].how` | `"trial"` (a trial of the home starts), `"copy"` (copied from a camp-mate), `"reverted"` (the trial given up: the home goes back, not counted in `homes_moved`) | string |
+| `years[].home_moves[].how` | `"trial"` (a trial of the home starts), `"copy"` (copied from a camp-mate), `"reverted"` (the trial given up and its home gone back, not counted in `homes_moved`; since 2 December 2026 only when it never lived at the new home or gave up on the way: a home given up where it lived stays, and leaving it is a new `"trial"`) | string |
 | `years[].ways.minds` | Minds read at the year's end among the living; the whole object is `null` when none | count |
 | `years[].ways.home_grade_permille.min` | How the tribe's living grade their own home by their notebook at the year's end (D53, amended 24 November 2026), the lowest; the whole object `null` when none slept at home | per mille of a day of need |
 | `years[].ways.home_grade_permille.median` | Its median | per mille of a day of need |

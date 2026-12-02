@@ -3832,6 +3832,11 @@ pub(super) fn cut_short(
     mind: &mut Mind,
     trial: &super::Trial,
 ) -> Option<News> {
+    if trial.way == Way::Home {
+        // It keeps the home it lives in (amended 2 December 2026).
+        super::home_unkept(rules, mind, trial);
+        return None;
+    }
     if trial.way != Way::Hands {
         leave_not_kept(mind, trial);
         return None;
@@ -7489,7 +7494,7 @@ mod tests {
             3,
             &said,
             (&moves, &followed),
-            &BTreeMap::new(),
+            (&BTreeMap::new(), &[]),
         );
         let mind = &idle.minds[&id];
         assert!(mind.trial.is_some_and(|t| t.way == Way::Home), "it follows");
@@ -7515,7 +7520,7 @@ mod tests {
             3,
             &said,
             (&moves, &followed),
-            &BTreeMap::new(),
+            (&BTreeMap::new(), &[]),
         );
         let mind = &brains.minds[&id];
         assert!(mind.trial.is_some_and(|t| t.way == Way::Home), "it follows");
