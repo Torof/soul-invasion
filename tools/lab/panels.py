@@ -201,7 +201,43 @@ def map_base(d):
             "sides": {t: reading.tribe_side(d, t) for t in ts}, "boxes": boxes,
             "stays": {t: camp_sites(stays[t]) for t in ts},
             "cell": cell, "presence": presence, "peak": peak,
-            "people": {str(p.get("id")): p.get("tribe") for p in d.get("people", [])}, "life": life_of(d), "lives": lives_of(d)}
+            "people": {str(p.get("id")): p.get("tribe") for p in d.get("people", [])}, "life": life_of(d), "lives": lives_of(d),
+            "cmp": campements_map(d)}
+
+
+def campements_map(d):
+    """The campements for the map (D64), when the run has them, else None:
+    `{"camps": {id: {"first", "last", "tribe", "at": {cycle: [fire_x, fire_y, living, by_tribe, homes, lived, solitaire_id]}}},
+    "events": [[cycle, kind, camp, other]]}`; `lived` counts everyone seen living there at a
+    cycle's end up to that cycle."""
+    c = d.get("campements") or {}
+    if not c.get("cycles"):
+        return None
+    ts = reading.tribes(d)
+    yd = reading.year_days(d)
+    camps, people = {}, {}
+    for cy in sorted(c["cycles"], key=lambda x: x.get("cycle") or 0):
+        y = cy.get("cycle") or 1
+        for k in cy.get("camps") or []:
+            i = k.get("id")
+            info = camps.setdefault(i, {"first": y, "last": y, "at": {}, "sum": [0] * len(ts)})
+            ps = k.get("people") or []
+            people.setdefault(i, set()).update(ps)
+            bt = (k.get("by_tribe") or []) + [0] * (len(ts) - len(k.get("by_tribe") or []))
+            info["sum"] = [a + b for a, b in zip(info["sum"], bt)]
+            info["last"] = y
+            info["at"][y] = [(k.get("fire") or [0, 0])[0], (k.get("fire") or [0, 0])[1], len(ps), bt[:len(ts)],
+                             k.get("homes") or [], len(people[i]), ps[0] if len(ps) == 1 else None]
+    for info in camps.values():
+        best = max(range(len(ts)), key=lambda j: info["sum"][j]) if ts else 0
+        info["tribe"] = ts[best] if ts else "?"
+        del info["sum"]
+    events = []
+    for e in c.get("events") or []:
+        other = e.get("other", e.get("new", e.get("from")))
+        day = e.get("day") or 0
+        events.append([max(1, (day - 1) // yd + 1) if day else 1, e.get("kind"), e.get("camp"), other])
+    return {"camps": {str(i): v for i, v in camps.items()}, "events": events}
 
 
 SITE_TILES = 100   # a camp that drifts less than this from where it settled is the same camp
@@ -402,9 +438,8 @@ def maps_html():
             '<button type=button data-z=1 aria-label="zoomer">+</button><button type=button data-z=-1 aria-label="dézoomer">−</button></div></div>'
             '<div class=frise6 data-frise6></div></figure>'
             '<aside class=side6><div class=lay6 data-lay6 aria-label="calques"></div><div class=leg6 data-leg6></div></aside></div>'
-            '<p class="caption">Une seule carte : les calques cochés à droite se superposent. Les camps : vert s’il est fondé au cycle montré, '
-            'bleu s’il est établi, gris s’il est abandonné ; le nombre, les personnes de la tribu qui y ont vécu jusqu’à ce cycle. '
-            'Sous la carte, la frise : une ligne par tribu, chaque camp de son premier à son dernier cycle ; cliquer la frise choisit le cycle, les flèches ← → du clavier aussi. '
+            '<p class="caption">Une seule carte : les calques cochés à droite se superposent ; la légende à droite dit ce que montre chacun. '
+            'Sous la carte, la frise : chaque campement (sur les runs d’avant le 2 décembre, chaque camp) de son premier à son dernier cycle ; cliquer la frise choisit le cycle, les flèches ← → du clavier aussi. '
             'Glisser pour déplacer, molette ou + − pour zoomer. Survoler : ce qu’il y a ; cliquer une personne : sa fiche.</p></div>')
 
 
@@ -618,7 +653,7 @@ MAPS6_JS = r"""
       ['Les gens', [['presence', false, `<i class=sw6 style="background:linear-gradient(90deg,${ts.join(',')});opacity:.75"></i> où ils passent leurs midis`],
         ['tracks', false, sw(`<path d="M1 12L6 5L10 9L15 3" fill=none stroke="${tc(B.tribes[0])}" stroke-width=2/>`) + ' trajets du cycle'],
         ['known', false, `<i class=sw6 style="background:${tc(B.tribes[0])};opacity:.35"></i> lieux qu’ils connaissent`]]],
-      ['Les événements', [['camps', true, sw(`<rect x=1 y=4 width=14 height=8 rx=4 fill="${STATE.old}"/>`) + ' camps'],
+      ['Les événements', [['camps', true, sw(`<rect x=1 y=4 width=14 height=8 rx=4 fill="${STATE.old}"/>`) + ' campements'],
         ['births', true, sw(`<circle cx=8 cy=8 r=5 fill="${css('--birth')}" stroke="#fff"/>`) + ' naissances'],
         ['deaths', true, sw(`<path d="M3 3L13 13M3 13L13 3" stroke="${css('--want')}" stroke-width=3/>`) + ' morts'],
         ['moves', false, sw(`<path d="M2 13L13 3M13 3h-6M13 3v6" fill=none stroke="${css('--camp')}" stroke-width=2/>`) + ' maisons déplacées']]],
@@ -807,6 +842,7 @@ MAPS6_JS = r"""
     return [hw, hh];
   }
   function drawCamps(g, px) {
+    if (B.cmp) return drawCampements(g, px);
     const now = [];
     for (const t of TS()) {
       const st = started(t);
@@ -818,6 +854,83 @@ MAPS6_JS = r"""
       const n = livedIn(t, s), [hw, hh] = pill(g, s[2][0], s[2][1], px, `${t} · ${n}`, state);
       m.camps.push({x: s[2][0], y: s[2][1], hw, hh, t, s, state, n});
     }
+  }
+
+  // --- the campements (D64): at the cycle shown, each at its fire, its homes around, the solitaires apart
+  const SOLO = '#6f6b63';
+  const cAt = (k, y) => { const c = B.cmp.camps[k]; if (!c) return null; if (c.at[y]) return c.at[y]; let best = null; for (const z in c.at) if (+z <= y) best = c.at[z]; return best; };
+  const cShown = r => r[3].some((n, i) => n && shown(B.tribes[i]));
+  const cState = c => c.last < Y ? 'gone' : c.first === Y ? 'new' : 'old';
+  function arrow(g, a, b, px, dash) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+    if (L < 1) return;
+    const ux = dx / L, uy = dy / L, e = [b[0] - ux * 10 * px, b[1] - uy * 10 * px];
+    g.strokeStyle = css('--ink2'); g.lineWidth = 1.8 * px; g.setLineDash(dash ? [5 * px, 4 * px] : []);
+    g.beginPath(); g.moveTo(a[0] + ux * 10 * px, a[1] + uy * 10 * px); g.lineTo(e[0], e[1]); g.stroke(); g.setLineDash([]);
+    g.beginPath(); g.moveTo(e[0] + ux * 6 * px, e[1] + uy * 6 * px); g.lineTo(e[0] - uy * 4 * px, e[1] + ux * 4 * px); g.lineTo(e[0] + uy * 4 * px, e[1] - ux * 4 * px); g.closePath(); g.fillStyle = css('--ink2'); g.fill();
+  }
+  function drawCampements(g, px) {
+    m.camps = [];
+    const gone = [], now = [];
+    for (const k in B.cmp.camps) {
+      const c = B.cmp.camps[k];
+      if (c.first > Y) continue;
+      const r = cAt(k, Y);
+      if (!r || !cShown(r)) continue;
+      const state = cState(c);
+      if (state === 'gone') { if (r[5] > 1) gone.push([k, c, r, state]); } else now.push([k, c, r, state]);
+    }
+    for (const [ , kind, a, b] of B.cmp.events.filter(e => e[0] === Y && e[3] !== null && e[3] !== undefined)) {
+      const ra = cAt(String(a), Y), rb = cAt(String(b), Y);
+      if (!ra || !rb || !(cShown(ra) || cShown(rb))) continue;
+      if (kind === 'fused') arrow(g, rb, ra, px, false); else if (kind === 'split' || kind === 'left_alone') arrow(g, ra, rb, px, true);
+    }
+    for (const [k, c, r, state] of gone) { const [hw, hh] = pill(g, r[0], r[1], px, `${c.tribe} · ${r[5]}`, state); m.camps.push({x: r[0], y: r[1], hw, hh, k, c, r, state, cmp: true}); }
+    for (const [k, c, r, state] of now) {
+      g.fillStyle = css('--ink'); g.globalAlpha = .55;
+      for (const [hx, hy] of r[4]) { g.beginPath(); g.arc(hx + .5, hy + .5, 2.2 * px, 0, 7); g.fill(); }
+      g.globalAlpha = 1;
+      if (r[2] === 1) {
+        const s = 8 * px; g.beginPath(); g.moveTo(r[0], r[1] - s); g.lineTo(r[0] + s, r[1]); g.lineTo(r[0], r[1] + s); g.lineTo(r[0] - s, r[1]); g.closePath();
+        g.fillStyle = SOLO; g.fill(); g.lineWidth = 1.5 * px; g.strokeStyle = '#fff'; g.stroke();
+        m.camps.push({x: r[0], y: r[1], hw: s, hh: s, k, c, r, state, cmp: true, solo: true});
+      } else { const [hw, hh] = pill(g, r[0], r[1], px, `${c.tribe} · ${r[2]}`, state); m.camps.push({x: r[0], y: r[1], hw, hh, k, c, r, state, cmp: true}); }
+    }
+  }
+  const EV_FR = {born: 'naît', fused: 'un autre le rejoint', split: 'une part s’en va', left_alone: 'un solitaire s’en va', died: 'abandonné'};
+  function campTip(h) {
+    const {k, c, r, state} = h, bt = r[3].map((n, i) => n ? `${esc(B.tribes[i])} ${n}` : '').filter(Boolean).join(', ');
+    if (h.solo) return `<b>solitaire</b> · ${who(r[6])} · tribu ${esc(c.tribe)}<br>vit seul, sans autre maison à moins de 30 m<br>campement ${k}, depuis le cycle ${c.first}`;
+    const ev = B.cmp.events.filter(e => e[0] === Y && (String(e[2]) === k || String(e[3]) === k)).map(e => {
+      const mine = String(e[2]) === k, o = mine ? e[3] : e[2];
+      if (e[1] === 'split') return mine ? `une part s’en va : campement ${o}` : `part du campement ${o}`;
+      if (e[1] === 'left_alone') return mine ? `un solitaire s’en va (campement ${o})` : `solitaire parti du campement ${o}`;
+      if (e[1] === 'fused') return mine ? `le campement ${o} le rejoint` : `rejoint le campement ${o}`;
+      return EV_FR[e[1]] || e[1];
+    });
+    const uniq = [...new Set(ev)];
+    return `<b>campement ${k}</b> · ${STATE_FR[state]}<br>`
+      + (state === 'gone' ? `du cycle ${c.first} au cycle ${c.last}<br><b>${r[5]}</b> personnes y ont vécu` : `<b>${r[2]}</b> vivants, ${r[4].length} maison${r[4].length > 1 ? 's' : ''} · <b>${r[5]}</b> y ont vécu jusqu’au cycle ${Y}<br>tribu ${bt} · né au cycle ${c.first}`)
+      + (uniq.length ? `<br><span class=m>au cycle ${Y} : ${uniq.map(esc).join(' ; ')}</span>` : '');
+  }
+  function drawFriseC() {
+    const rows = Object.entries(B.cmp.camps).filter(([, c]) => Object.values(c.at).some(r => r[2] > 1) && shown(c.tribe))
+      .sort((a, b) => B.tribes.indexOf(a[1].tribe) - B.tribes.indexOf(b[1].tribe) || a[1].first - b[1].first || a[0] - b[0]);
+    const n = B.years, Wd = Math.max(300, frise.clientWidth || 600), L = 26, iw = Wd - L - 8, rowH = 13, top = 4;
+    const Hh = top + rows.length * rowH + 16, X = y => L + (y - 1) / n * iw;
+    FR = {L, iw, n};
+    let s = '', lastT = null;
+    rows.forEach(([k, c], i) => {
+      const y0 = top + i * rowH;
+      if (c.tribe !== lastT) { s += `<text x="${L - 8}" y="${y0 + 10}" text-anchor=end font-weight=700 fill="${tc(c.tribe)}">${esc(c.tribe)}</text>`; lastT = c.tribe; }
+      const x0 = X(c.first) + .75, x1 = X(c.last + 1) - .75, later = c.first > Y, state = later ? null : cState(c), r = later ? null : cAt(k, Math.min(Y, c.last));
+      const tip = later ? `campement ${k} (tribu ${c.tribe}), du cycle ${c.first} au cycle ${c.last} (plus tard)` : `campement ${k} (tribu ${c.tribe}), du cycle ${c.first} au cycle ${c.last}, ${STATE_FR[state]} : ${r[5]} personnes y ont vécu jusqu’au cycle ${Math.min(Y, c.last)}`;
+      s += `<rect x="${x0.toFixed(1)}" y="${y0 + 1}" width="${Math.max(2, x1 - x0).toFixed(1)}" height="${rowH - 3}" rx=3 fill="${later ? 'none' : STATE[state]}" stroke="${later ? 'var(--line)' : 'none'}"><title>${esc(tip)}</title></rect>`;
+    });
+    const xm = X(Y + .5), every = n > 30 ? 5 : n > 15 ? 2 : 1;
+    s += `<line x1="${xm.toFixed(1)}" x2="${xm.toFixed(1)}" y1="0" y2="${top + rows.length * rowH}" stroke="var(--ink)" stroke-width=2/>`;
+    for (let y = 1; y <= n; y++) if (y === 1 || y % every === 0) s += `<text x="${X(y + .5).toFixed(1)}" y="${Hh - 3}" text-anchor=middle${y === Y ? ' font-weight=700 fill="var(--ink)"' : ''}>${y}</text>`;
+    frise.innerHTML = `<svg viewBox="0 0 ${Wd} ${Hh}" width="${Wd}" height="${Hh}" role=img aria-label="les campements, cycle par cycle (sans les solitaires)">${s}</svg>`;
   }
   function cross(g, x, y, px, color) {
     const r = 5 * px; g.lineCap = 'round';
@@ -896,6 +1009,7 @@ MAPS6_JS = r"""
   // --- the frieze: one line a tribe, each camp a bar from its first cycle to its last
   function drawFrise() {
     if (!B) return;
+    if (B.cmp) return drawFriseC();
     const n = B.years, Wd = Math.max(300, frise.clientWidth || 600), L = 26, iw = Wd - L - 8, rowH = 22, top = 4;
     const Hh = top + TS().length * rowH + 16, X = y => L + (y - 1) / n * iw;
     FR = {L, iw, n};
@@ -972,7 +1086,10 @@ MAPS6_JS = r"""
     const [wx, wy] = toWorld(px, py), near = nearest(wx, wy);
     let html = '';
     delete m.cv.dataset.person;
-    if (near && near.camp) {
+    if (near && near.camp && near.camp.cmp) {
+      html = campTip(near.camp);
+      m.hover = null;
+    } else if (near && near.camp) {
       const c = near.camp;
       html = `<b>camp de la tribu ${esc(c.t)}</b> · ${STATE_FR[c.state]}<br>${spanFr(c.s, c.state)}<br><b>${c.n}</b> personnes y ont vécu jusqu’au cycle ${Y}`;
       m.hover = null;
@@ -1001,7 +1118,8 @@ MAPS6_JS = r"""
   function legend() {
     const out = [], yd = years[Y], span = m.on.cum ? `du cycle 1 au cycle ${Y}` : `au cycle ${Y}`;
     const chip = c => `<i class=chip6 style="background:${c}"></i>`;
-    if (m.on.camps) out.push(`<span>Camps au cycle ${Y} : ${chip(STATE.new)}fondé à ce cycle ${chip(STATE.old)}établi ${chip(STATE.gone)}abandonné. Le nombre : les personnes de la tribu qui y ont vécu jusqu’au cycle ${Y}. Le tireté relie les camps d’une même tribu.</span>`);
+    if (m.on.camps && B.cmp) out.push(`<span>Campements au cycle ${Y} : ${chip(STATE.new)}né à ce cycle ${chip(STATE.old)}établi ${chip(STATE.gone)}abandonné <i class=chip6 style="background:${SOLO};transform:rotate(45deg);border-radius:1px"></i> solitaire (seul, sans autre maison à moins de 30 m). Le nombre : qui y vit à la fin du cycle ; abandonné, combien y ont vécu. Les points : ses maisons. Flèches du cycle : tiretée, une part ou un solitaire s’en va ; pleine, deux campements se rejoignent. La frise ne montre pas les solitaires.</span>`);
+    else if (m.on.camps) out.push(`<span>Camps au cycle ${Y} : ${chip(STATE.new)}fondé à ce cycle ${chip(STATE.old)}établi ${chip(STATE.gone)}abandonné. Le nombre : les personnes de la tribu qui y ont vécu jusqu’au cycle ${Y}. Le tireté relie les camps d’une même tribu.</span>`);
     if (m.on.births || m.on.deaths) {
       const L = lifeOf(), want = L.deaths.filter(e => e[5]).length, bits = [];
       if (m.on.births) bits.push(`<b>${L.births.length}</b> naissances (magenta)`);
