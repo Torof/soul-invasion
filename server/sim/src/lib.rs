@@ -15,6 +15,7 @@
 pub mod ahead;
 pub mod brain;
 pub mod burning;
+pub mod campement;
 pub mod changes;
 pub mod content;
 pub mod crops;
@@ -2134,6 +2135,11 @@ pub struct World {
     /// amended 24 November 2026). Never persisted.
     #[serde(skip)]
     homes: BTreeMap<BodyId, Pos>,
+    /// The campement of each mind's home and its fire, as the brains last
+    /// told ([`World::set_camps`], D64): the hearth's key for the
+    /// weddings and the contagion. Never persisted.
+    #[serde(skip)]
+    camps: BTreeMap<BodyId, (u32, Pos)>,
     /// The last bodies dead, as they were when they died, the latest last,
     /// [`FALLEN_KEPT`] at most: who they were kin of is read after they
     /// left the world ([`World::fallen`], amended 30 November 2026). Never
@@ -2281,6 +2287,7 @@ impl<'de> serde::Deserialize<'de> for World {
             searches: Searches::default(),
             piloted: BTreeSet::new(),
             homes: BTreeMap::new(),
+            camps: BTreeMap::new(),
             fallen: VecDeque::new(),
             fouling: stored
                 .fouling
@@ -2410,6 +2417,7 @@ impl World {
             searches: Searches::default(),
             piloted: BTreeSet::new(),
             homes: BTreeMap::new(),
+            camps: BTreeMap::new(),
             fallen: VecDeque::new(),
             fouling: BTreeMap::new(),
             hearths: illness::Hearths::default(),
@@ -3555,6 +3563,13 @@ impl World {
     /// else by where they stand: one sleeping out keeps the couple.
     pub fn set_homes(&mut self, homes: impl IntoIterator<Item = (BodyId, Pos)>) {
         self.homes = homes.into_iter().collect();
+    }
+
+    /// Tells the world the campement of each mind's home and its fire
+    /// (D64): the brains' input, never persisted. A body of no campement
+    /// has the hearth of its home's place, as before.
+    pub fn set_camps(&mut self, camps: impl IntoIterator<Item = (BodyId, u32, Pos)>) {
+        self.camps = camps.into_iter().map(|(b, c, f)| (b, (c, f))).collect();
     }
 
     /// The lane of a body's searches.

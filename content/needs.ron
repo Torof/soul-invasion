@@ -1036,6 +1036,23 @@
         giver_kin_only_fat_percent: 25,
         giver_starving_fat_percent: 15,
     ),
+    // The campements (D64; the study etude-campement-2026-12-02, validated
+    // by the project lead on 2 December 2026). Placeholders (D30), each
+    // beside the real figure it stands for.
+    // chain_tiles: 30 — two homes less than 30 m apart are of one
+    //              campement, from one to the next (a chain). The real:
+    //              !Kung huts stand some 4 to 8 m apart, a whole camp
+    //              holds in 15 to 30 m, and camps lie kilometres from
+    //              each other (Yellen 1977, Lee 1979): anything between 20
+    //              and 200 m tells them apart; 64 m starts to weld
+    //              distinct camps when one spreads.
+    // hut_tiles: (4, 8) — one who joins a campement sets its hut on a
+    //              free tile 4 to 8 m from the nearest home there, and no
+    //              nearer than 4 m to any (Yellen's buffer between huts).
+    camps: (
+        chain_tiles: 30,
+        hut_tiles: (4, 8),
+    ),
     // The gestures of the hands (D57; the project lead, 24 November 2026:
     // "C'est parfait"): pick up, cut with what is in hand, fold, put a
     // thing in another. No

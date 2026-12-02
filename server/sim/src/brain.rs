@@ -1667,6 +1667,10 @@ struct Lived {
     /// What walking there from home and back cost, in per mille of a day's
     /// food: what living there would have saved.
     saved: u64,
+    /// The tile it last slept on there, else the one it last drank or
+    /// gathered on (D64, 2 December 2026): where it sets its home if it
+    /// moves there alone. Before, a home went to the place's middle.
+    stand: Option<Pos>,
 }
 
 impl Lived {
@@ -1862,6 +1866,9 @@ struct DayAct {
     gains: [u64; SENSES],
     /// The drinks it took there at a bank.
     banks: u64,
+    /// The tile it last drank or gathered on there (D64): where it would
+    /// set its home, if it never slept there.
+    tile: Option<Pos>,
 }
 
 /// A night to note at the next dawn, where the body lies.
@@ -4131,11 +4138,18 @@ fn season_view(notes: &[Lived], season: Option<u8>) -> Vec<Lived> {
         return notes.iter().filter(|l| l.season == s).copied().collect();
     }
     let mut merged: Vec<Lived> = Vec::new();
+    // The nights of the note each merged stand came from: the most slept.
+    let mut stood: Vec<u64> = Vec::new();
     for l in notes {
-        if let Some(m) = merged
-            .iter_mut()
-            .find(|m| m.place == l.place && m.grove == l.grove)
+        if let Some(i) = merged
+            .iter()
+            .position(|m| m.place == l.place && m.grove == l.grove)
         {
+            let m = &mut merged[i];
+            if l.stand.is_some() && (m.stand.is_none() || l.nights > stood[i]) {
+                m.stand = l.stand;
+                stood[i] = l.nights;
+            }
             m.nights += l.nights;
             m.days += l.days;
             m.walk += l.walk;
@@ -4149,6 +4163,7 @@ fn season_view(notes: &[Lived], season: Option<u8>) -> Vec<Lived> {
             }
         } else {
             merged.push(Lived { season: 0, ..*l });
+            stood.push(l.nights);
         }
     }
     merged
@@ -4686,7 +4701,19 @@ impl Mind {
                 saved,
                 gains,
                 banks: 0,
+                tile: None,
             });
+        }
+    }
+
+    /// The tile it drank or gathered on at `place` today (D64).
+    fn acted_on(&mut self, (place, grove): (PlaceKey, bool), tile: Pos) {
+        if let Some(act) = self
+            .day_places
+            .iter_mut()
+            .find(|a| a.place == place && a.grove == grove)
+        {
+            act.tile = Some(tile);
         }
     }
 
@@ -4735,6 +4762,11 @@ impl Mind {
             let l = self.lived_slot(act.place, act.grove, (season, side));
             if act.grove || act.place != place {
                 l.days += 1000;
+            }
+            if l.nights == 0
+                && let Some(tile) = act.tile
+            {
+                l.stand = Some(tile);
             }
             l.saved += act.saved * 1000;
             for (sum, g) in l.gains.iter_mut().zip(act.gains) {
@@ -5625,10 +5657,11 @@ pub struct Brains {
     /// Each camp's hearth: the nights of its last `fire.hearth_seasons`
     /// ([`Fire::hearth_nights`]), the oldest first.
     hearths: BTreeMap<Pos, Vec<RecordId>>,
-    /// Who lay down at each camp tonight, by the place of their home at
-    /// dusk (`place_tiles`, D55 amended 24 November 2026): the fire's
-    /// circle, neighbours a few metres apart sharing one.
-    at_fire: BTreeMap<PlaceKey, BTreeSet<BodyId>>,
+    /// Who lay down at each camp tonight, by the fire of their home's
+    /// campement at dusk (D64, 2 December 2026; before, the 16-tile place
+    /// of the home): the fire's circle, a campement's neighbours sharing
+    /// one.
+    at_fire: BTreeMap<Pos, BTreeSet<BodyId>>,
     /// From nightfall to dawn, who was already asleep when the night fell
     /// (D55, amended 2 December 2026): the circle gathers then, and a
     /// sleeper does not hear it; `None` by day.
@@ -6460,12 +6493,14 @@ impl Brains {
         self.shores.widen(chunks);
         self.learn_unseen(world, rules);
         let mut due = self.sweep_minds(world, rules, now);
+        self.sync_camps(world, rules);
         if std::mem::take(&mut self.dusk) {
             // Each body saw the sky darken (K7, 2 December 2026).
             for mind in self.minds.values_mut() {
                 mind.sky.darkened(now);
             }
             self.close_day(world, rules);
+            self.sync_camps(world, rules);
             self.evening = Some(
                 world
                     .bodies()
@@ -6692,6 +6727,7 @@ impl Brains {
                         );
                         let spot = place_of(b.pos(), side);
                         mind.acted_at((spot, false, spot), saved, gains);
+                        mind.acted_on((spot, false), b.pos());
                         // At a bank (D53, amended 29 November 2026).
                         if !hollow
                             && let Some(act) = mind
@@ -6723,6 +6759,7 @@ impl Brains {
                                 saved,
                                 gains,
                             );
+                            mind.acted_on((place_of(b.pos(), grove), true), b.pos());
                         }
                     }
                 }
@@ -6760,7 +6797,7 @@ impl Brains {
         let day = today(world);
         let now = world.tick().0;
         self.food.refresh(world, rules);
-        let (kin, season) = temper_today(world, rules, day, &self.minds);
+        let (kin, season) = temper_today(world, rules, day, (&self.minds, &self.reserves));
         let ids: Vec<BodyId> = self.minds.keys().copied().collect();
         let follows = self.follows_today(world, rules, day);
         let indirect: BTreeSet<BodyId> = follows
@@ -6996,7 +7033,15 @@ impl Brains {
             };
             let yesterday = yesterday_of(&night, closed, near, grove);
             mind.yesterday = Some(yesterday);
-            mind.note_night(place_of(body.pos(), side), &night, keep, (season, side));
+            let (slept, place) = (body.pos(), place_of(body.pos(), side));
+            mind.note_night(place, &night, keep, (season, side));
+            if let Some(l) = mind
+                .lived
+                .iter_mut()
+                .find(|l| !l.grove && l.place == place && l.season == season)
+            {
+                l.stand = Some(slept);
+            }
         }
     }
 
@@ -7204,9 +7249,10 @@ impl Brains {
 
     /// `id` lies down or falls asleep at its camp for the night (D55): it
     /// joins the fire's circle of its camp if it lies within
-    /// `imitate_tiles` of its home at dusk. The circle gathers by the
-    /// home's place (`place_tiles`, D55 amended 24 November 2026), not by
-    /// its tile: neighbours living a few metres apart share one fire. The
+    /// `imitate_tiles` of its home at dusk or of its campement's fire. The
+    /// circle gathers at the fire of the home's campement (D64, 2 December
+    /// 2026: the home of its oldest resident; before, the home's 16-tile
+    /// place): the homes chained within 30 m share one fire. The
     /// circle is read at dawn ([`Brains::vigil`]); whoever sleeps out,
     /// collapses on the way or never reaches the camp before dawn misses
     /// the night. The tales are told in the evening, before sleep (amended
@@ -7220,19 +7266,182 @@ impl Brains {
             return;
         };
         let here = body.pos();
-        let camp = mind.home_at_dusk;
+        let (home, fire) = (mind.home_at_dusk, self.fire_of(mind.home_at_dusk));
         let reach = i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
-        if (here.x - camp.x).abs() > reach || (here.y - camp.y).abs() > reach {
+        let within = |at: Pos| (here.x - at.x).abs() <= reach && (here.y - at.y).abs() <= reach;
+        if !within(home) && !within(fire) {
             return;
         }
-        let circle = self
-            .at_fire
-            .entry(place_of(camp, place_side(rules)))
-            .or_default();
+        let circle = self.at_fire.entry(fire).or_default();
         circle.insert(id);
         // The infants it carries lie there with it (D58, amended 1
         // December 2026): one weaned at the dawn is of that hearth.
         circle.extend(self.carried.get(&id).into_iter().flatten().copied());
+    }
+
+    /// The fire of the campement a home at `home` is of (D64): the home of
+    /// its oldest resident; a home no sync has seen yet is its own.
+    fn fire_of(&self, home: Pos) -> Pos {
+        self.reserves.camps.fire_of_home(home).unwrap_or(home)
+    }
+
+    /// At dawn, each body that slept at its campement (within
+    /// `imitate_tiles` of its home or of its fire) counts a night there
+    /// (D64): who slept most is the oldest resident, who holds the fire.
+    fn count_camp_nights(&mut self, world: &World, rules: &Content) {
+        let reach = i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
+        let slept: Vec<BodyId> = self
+            .minds
+            .iter()
+            .filter(|(id, m)| {
+                world.body(**id).is_some_and(|b| {
+                    let here = b.pos();
+                    let within =
+                        |at: Pos| (here.x - at.x).abs() <= reach && (here.y - at.y).abs() <= reach;
+                    within(m.home_at_dusk) || within(self.fire_of(m.home_at_dusk))
+                })
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in slept {
+            self.reserves.camps.slept(id);
+        }
+    }
+
+    /// The campements are taken again from the homes the minds hold, when
+    /// one moved (D64): a home set within the chain's reach of others is
+    /// placed on a free tile near the nearest (a child under sixteen keeps
+    /// its parent's hut; one who followed a call is placed after those
+    /// who lead), and the hearths and reserves of fires that moved follow
+    /// them.
+    fn sync_camps(&mut self, world: &World, rules: &Content) {
+        let homes: Vec<crate::campement::Home> = self
+            .minds
+            .iter()
+            .map(|(&body, m)| {
+                let child = world.body(body).is_none_or(|b| world.age_milli(b) < 16_000);
+                let settle = if child {
+                    crate::campement::Settle::Fixed
+                } else if m.trial.is_some_and(|t| t.caller.is_some()) {
+                    crate::campement::Settle::Joins
+                } else {
+                    crate::campement::Settle::Leads
+                };
+                crate::campement::Home {
+                    body,
+                    at: m.ways.home,
+                    settle,
+                }
+            })
+            .collect();
+        let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
+        let Some(synced) = self
+            .reserves
+            .camps
+            .sync(&rules.needs.camps, world.map(), &homes, day)
+        else {
+            return;
+        };
+        for (body, at) in synced.placed {
+            if let Some(mind) = self.minds.get_mut(&body) {
+                // A goal held for the home it asked follows its hut.
+                if let Some(goal) = mind.goal.as_mut()
+                    && goal.to == GoalTo::Home(mind.ways.home)
+                {
+                    goal.to = GoalTo::Home(at);
+                }
+                mind.ways.home = at;
+            }
+        }
+        if synced.rekeys.is_empty() {
+            return;
+        }
+        let moves: Vec<(Pos, Pos)> = synced
+            .rekeys
+            .iter()
+            .filter_map(|r| match *r {
+                crate::campement::Rekey::Moved { from, to } => Some((from, to)),
+                crate::campement::Rekey::Copied { .. } => None,
+            })
+            .collect();
+        self.reserves.rekey(&moves);
+        self.rekey_hearths(world, rules, &synced.rekeys);
+    }
+
+    /// The hearths of fires that moved (D64): a fire moved or fused takes
+    /// its nights to the new fire; a campement split away keeps a copy of
+    /// the nights it lived. Merged by their day, the last
+    /// `fire.hearth_seasons` kept.
+    fn rekey_hearths(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        rekeys: &[crate::campement::Rekey],
+    ) {
+        use crate::campement::Rekey;
+        let taken: Vec<(Pos, Vec<RecordId>, bool)> = rekeys
+            .iter()
+            .map(|r| match *r {
+                Rekey::Moved { from, to } => (
+                    to,
+                    self.hearths.get(&from).cloned().unwrap_or_default(),
+                    true,
+                ),
+                Rekey::Copied { from, to } => (
+                    to,
+                    self.hearths.get(&from).cloned().unwrap_or_default(),
+                    false,
+                ),
+            })
+            .collect();
+        for r in rekeys {
+            if let Rekey::Moved { from, .. } = r {
+                self.hearths.remove(from);
+            }
+        }
+        let keep = usize::try_from(
+            rules
+                .needs
+                .fire
+                .hearth_nights(world.calendar().days_per_cycle()),
+        )
+        .unwrap_or(usize::MAX);
+        for (to, nights, moved) in taken {
+            let hearth = self.hearths.entry(to).or_default();
+            for night in nights {
+                if hearth.contains(&night) {
+                    if moved {
+                        self.memory.release(night);
+                    }
+                } else {
+                    if !moved {
+                        self.memory.hold(night);
+                    }
+                    hearth.push(night);
+                }
+            }
+            let memory = &self.memory;
+            hearth.sort_by_key(|&r| match memory.get(r) {
+                Some(Record::Night { day, .. }) => (*day, r),
+                _ => (0, r),
+            });
+            while hearth.len() > keep {
+                let oldest = hearth.remove(0);
+                self.memory.release(oldest);
+            }
+        }
+    }
+
+    /// The campements (D64): the world's and the vivarium's, nobody's
+    /// knowledge.
+    #[must_use]
+    pub fn campements(&self) -> &crate::campement::Campements {
+        &self.reserves.camps
+    }
+
+    /// What happened to the campements since the last call (a measure).
+    pub fn take_camp_events(&mut self) -> Vec<crate::campement::CampEvent> {
+        self.reserves.camps.take_events()
     }
 
     /// The night's fires, at dawn (D55): at each camp where two or more
@@ -7253,25 +7462,30 @@ impl Brains {
     /// calendar: last, every mind's places heard age ([`Brains::age_heard`]).
     fn vigil(&mut self, world: &World, rules: &Content) {
         let fire = &rules.needs.fire;
-        let side = place_side(rules);
+        self.count_camp_nights(world, rules);
         let at_fire = std::mem::take(&mut self.at_fire);
-        // The circles: the living grown at the place of their home at
-        // dusk, the camp a place's middle.
-        let circles: Vec<(Pos, Vec<BodyId>)> = at_fire
+        // The circles: the living grown at the fire of their home's
+        // campement at dusk, the camp the fire's tile (D64), read now: a
+        // fire passed on in the night (its holder died) gathers its
+        // circle where it is at dawn.
+        let mut by_fire: BTreeMap<Pos, Vec<BodyId>> = BTreeMap::new();
+        for id in at_fire.into_values().flatten() {
+            let alive = world
+                .body(id)
+                .is_some_and(|b| b.condition().vitality.points() > 0 && !world.is_infant(b, rules));
+            if let Some(m) = self.minds.get(&id).filter(|_| alive) {
+                by_fire
+                    .entry(self.fire_of(m.home_at_dusk))
+                    .or_default()
+                    .push(id);
+            }
+        }
+        let circles: Vec<(Pos, Vec<BodyId>)> = by_fire
             .into_iter()
-            .map(|(key, circle)| {
-                let present = circle
-                    .into_iter()
-                    .filter(|id| {
-                        world.body(*id).is_some_and(|b| {
-                            b.condition().vitality.points() > 0 && !world.is_infant(b, rules)
-                        }) && self
-                            .minds
-                            .get(id)
-                            .is_some_and(|m| place_of(m.home_at_dusk, side) == key)
-                    })
-                    .collect();
-                (place_centre(key, side), present)
+            .map(|(camp, mut present)| {
+                present.sort_unstable();
+                present.dedup();
+                (camp, present)
             })
             .collect();
         self.feel_company(world, rules, &circles);
@@ -7293,7 +7507,7 @@ impl Brains {
                 continue;
             }
             let (told, denied, fared) =
-                self.fire_tell(world, rules, (camp, side, day, now), &present);
+                self.fire_tell(world, rules, (camp, place_side(rules), day, now), &present);
             let full_told = told.iter().any(|&(record, _)| {
                 matches!(self.memory.get(record), Some(Record::Place { states, .. })
                     if states.iter().any(|&(_, bucket)| bucket >= 2))
@@ -8679,7 +8893,7 @@ impl Brains {
             self.minds
                 .iter()
                 .filter(|(id, m)| {
-                    place_of(m.home_at_dusk, side) == place_of(camp, side)
+                    self.fire_of(m.home_at_dusk) == camp
                         && !present.contains(id)
                         && world.body(**id).is_some_and(|b| {
                             b.condition().vitality.points() > 0 && !world.is_infant(b, rules)
@@ -10542,8 +10756,14 @@ fn decide_own(
         }
     }
     // Its search for an absent kin (D56, amended 27 November 2026).
-    if let Turn::Decide(decision) = search::turn(world, rules, (id, body, here), mind, night, news)
-    {
+    if let Turn::Decide(decision) = search::turn(
+        world,
+        rules,
+        (id, body, here),
+        mind,
+        night,
+        (news, &reserves.camps),
+    ) {
         return mind.says(decision, Means::SearchKin);
     }
     // A calm thought its hands reach is a free moment for its things to
@@ -12014,14 +12234,14 @@ fn temper_today(
     world: &World,
     rules: &Content,
     day: u64,
-    minds: &BTreeMap<BodyId, Mind>,
+    (minds, reserves): (&BTreeMap<BodyId, Mind>, &pooling::Reserves),
 ) -> (BTreeMap<BodyId, bool>, bool) {
     if !rules.needs.temperance.on() {
         return (BTreeMap::new(), false);
     }
     let season = u64::from(world.calendar().days_per_cycle() / 4).max(1);
     (
-        kin_fed(world, rules, minds),
+        kin_fed(world, rules, minds, reserves),
         day > 0 && day.is_multiple_of(season),
     )
 }
@@ -12034,6 +12254,7 @@ fn kin_fed(
     world: &World,
     rules: &Content,
     minds: &BTreeMap<BodyId, Mind>,
+    reserves: &pooling::Reserves,
 ) -> BTreeMap<BodyId, bool> {
     let young = u64::from(rules.needs.decisions.follows_mother_years) * 1000;
     let seen_only = rules.needs.temperance.kin_seen;
@@ -12041,8 +12262,8 @@ fn kin_fed(
         minds.get(&parent).is_some_and(|mind| {
             world
                 .body(parent)
-                .is_some_and(|p| pooling::at_camp(rules, p.pos(), mind))
-                && pooling::at_camp(rules, child.pos(), mind)
+                .is_some_and(|p| pooling::at_camp(reserves, p.pos(), mind))
+                && pooling::at_camp(reserves, child.pos(), mind)
         })
     };
     let mut fed: BTreeMap<BodyId, bool> = BTreeMap::new();
@@ -15743,7 +15964,8 @@ fn home_fare(rules: &Content, mind: &Mind) -> Option<i64> {
 /// at home a day, and its greatest surprise there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Candidate {
-    /// The walkable tile nearest the place's middle.
+    /// Where it slept, drank or gathered there (D64); else the walkable
+    /// tile nearest the place's middle.
     at: Pos,
     /// Its grade less the home's, season against season, per mille of a
     /// day of need.
@@ -15802,8 +16024,16 @@ fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Op
         .filter(|(net, ..)| *net > MARGIN_PERMILLE)?;
     let (_, gain, best) = ranked;
     let side = if best.grove { sides.1 } else { sides.0 };
-    let centre = place_centre(best.place, side);
     let map = world.map();
+    // Where it slept, drank or gathered there (D64): a real tile.
+    if let Some(at) = best.stand.filter(|&at| map.is_passable(at)) {
+        return Some(Candidate {
+            at,
+            gain,
+            surprise_max: best.surprise_max,
+        });
+    }
+    let centre = place_centre(best.place, side);
     (0..=side / 2)
         .flat_map(|r| ring(centre, r))
         .find(|&at| map.is_passable(at))
@@ -21860,16 +22090,17 @@ mod tests {
 
     // Company and the fire by place (D53, D55 amended 24 November 2026).
 
-    /// The circle gathers by the home's place, not its tile: two
-    /// neighbours a few tiles apart in one place of `place_tiles` sit at
-    /// one fire, written once in the hearth at the place's middle.
+    /// The circle gathers by the campement, not by a square (D64): two
+    /// neighbours 20 tiles apart, on either side of a 16-tile place's edge
+    /// (where the circle split in two before 2 December 2026), sit at one
+    /// fire, written once in the hearth at the oldest resident's home.
     #[test]
-    fn neighbours_in_one_place_share_one_fire() {
+    fn neighbours_in_one_campement_share_one_fire() {
         let rules = fire_rules();
         let (mut world, mut brains) = camp_of(2, &rules);
         let ids: Vec<BodyId> = brains.minds.keys().copied().collect();
-        // (5, 5) and (9, 10): two tiles, one place of 16.
-        for (id, home) in ids.iter().zip([Pos::new(5, 5), Pos::new(9, 10)]) {
+        // (5, 5) and (24, 10): places (0, 0) and (1, 0), 19.6 tiles apart.
+        for (id, home) in ids.iter().zip([Pos::new(5, 5), Pos::new(24, 10)]) {
             let mind = brains.minds.get_mut(id).unwrap();
             mind.ways.home = home;
             mind.home_at_dusk = home;
@@ -21882,7 +22113,8 @@ mod tests {
             "one fire: {:?}",
             brains.hearths()
         );
-        let hearth = &brains.hearths()[&Pos::new(8, 8)];
+        // Nobody slept there before: the lower id holds the fire.
+        let hearth = &brains.hearths()[&Pos::new(5, 5)];
         let Some(Record::Night { present, .. }) = brains.memory.get(hearth[0]) else {
             panic!("a night in the hearth");
         };
@@ -21901,6 +22133,34 @@ mod tests {
                 .all(|n| matches!(n, News::Company { at_fire: true, .. })),
             "each told in its circle (a measure, 2 December 2026)"
         );
+    }
+
+    /// Homes 36 tiles apart are two campements (D64, `camps.chain_tiles`
+    /// 30): two fires, each pair in its own circle, the hearth of each at
+    /// its oldest resident's home.
+    #[test]
+    fn homes_beyond_the_chain_are_two_fires() {
+        let rules = fire_rules();
+        let mut world = field(64, 60, Pos::new(5, 5));
+        for at in [Pos::new(6, 5), Pos::new(45, 5), Pos::new(46, 5)] {
+            world.spawn_body(at);
+        }
+        world.advance(world.calendar().ticks_per_day(), &rules, &mut Vec::new());
+        let mut brains = piloted_with(&world, &rules);
+        let ids: Vec<BodyId> = brains.minds.keys().copied().collect();
+        let homes = [(5, 5), (9, 5), (45, 5), (49, 5)].map(|(x, y)| Pos::new(x, y));
+        for (id, home) in ids.iter().zip(homes) {
+            let mind = brains.minds.get_mut(id).unwrap();
+            mind.ways.home = home;
+            mind.home_at_dusk = home;
+            mind.night = Some(night_with([0; SENSES], 0, Vec::new()));
+        }
+        night(&mut world, &rules, &mut brains, &ids);
+        let fires: Vec<Pos> = brains.hearths().keys().copied().collect();
+        assert_eq!(fires, vec![Pos::new(5, 5), Pos::new(45, 5)]);
+        let camps = brains.campements();
+        assert_eq!(camps.of(ids[0]), camps.of(ids[1]));
+        assert_ne!(camps.of(ids[1]), camps.of(ids[2]));
     }
 
     /// Being at the fire is being at one's camp at night, however one
@@ -24252,6 +24512,9 @@ mod tests {
         brains: &mut Brains,
         present: &[BodyId],
     ) -> Vec<News> {
+        // The campements from the homes the minds hold, as every turn
+        // takes them (D64).
+        brains.sync_camps(world, rules);
         for &id in present {
             brains.join_fire(world, rules, id);
         }
@@ -24535,7 +24798,10 @@ mod tests {
         // The tellers hold their own record, the listener its access, and
         // the night its two tellings.
         assert_eq!(brains.memory.refs(record), 5);
-        assert_eq!(brains.hearths()[&Pos::new(8, 8)].len(), 1);
+        assert_eq!(
+            brains.hearths().values().map(Vec::len).collect::<Vec<_>>(),
+            vec![1]
+        );
     }
 
     #[test]
@@ -25645,6 +25911,7 @@ mod tests {
             saved,
             gains: [0, drunk, 0, 0],
             banks: 0,
+            tile: None,
         }
     }
 
@@ -25657,6 +25924,7 @@ mod tests {
             saved,
             gains: [gathered, 0, 0, 0],
             banks: 0,
+            tile: None,
         }
     }
 
@@ -26202,6 +26470,42 @@ mod tests {
         assert_eq!(goes(&world, &rules, &mind).map(|g| g.0), Some((2, 2)));
     }
 
+    /// One who moves to a place it lived sets its home on a real tile
+    /// (D64): where it slept there, else where it drank or gathered; no
+    /// longer the place's middle.
+    #[test]
+    fn a_home_moved_to_goes_where_it_slept_or_drank_there() {
+        let mut rules = rules();
+        rules.needs.trials.home_nights_by_will = vec![(0, 3), (70, 1)];
+        let world = field(256, 250, Pos::new(5, 5));
+        let fed = vec![drank((0, 0), 0, 1000), picked((0, 0), 0, 1000)];
+        let mut mind = Mind::new(Pos::new(5, 5));
+        mind.will = 90;
+        lived_at(
+            &mut mind,
+            (0, 0),
+            3,
+            &night_with(LONELY, 0, fed.clone()),
+            1000,
+        );
+        lived_at(&mut mind, (1, 0), 1, &night_with([0; SENSES], 0, fed), 1000);
+        // The dawn notes the tile it lay on there.
+        for l in mind.lived.iter_mut().filter(|l| l.place == (1, 0)) {
+            l.stand = Some(Pos::new(19, 3));
+        }
+        let chosen = lived_best(&world, &rules, &Store::new(), &mind).unwrap();
+        assert_eq!(chosen.at, Pos::new(19, 3));
+        // A place it only drank at keeps the tile it drank from.
+        let mut mind = Mind::new(Pos::new(5, 5));
+        let day = vec![DayAct {
+            tile: Some(Pos::new(130, 140)),
+            ..drank((8, 8), 0, 1000)
+        }];
+        lived_at(&mut mind, (0, 0), 1, &night_with([0; SENSES], 0, day), 1000);
+        let water = mind.lived.iter().find(|l| l.place == (8, 8)).unwrap();
+        assert_eq!(water.stand, Some(Pos::new(130, 140)));
+    }
+
     #[test]
     fn a_home_trial_is_kept_by_its_grade_over_a_season_despite_worse_first_days() {
         let mut rules = rules();
@@ -26417,10 +26721,13 @@ mod tests {
             saved,
             50 * 130 * 1000 / body.condition().need_j_per_day(&rules.needs)
         );
+        let stand = body.pos();
         let mind = brains.minds.get_mut(&me).unwrap();
-        // A drink at a bank (D53, amended 29 November 2026).
+        // A drink at a bank (D53, amended 29 November 2026), on the tile
+        // it drank from (D64).
         let at_bank = |banks| DayAct {
             banks,
+            tile: Some(stand),
             ..drank(here, saved, 500)
         };
         assert_eq!(mind.day_places, vec![at_bank(1)]);

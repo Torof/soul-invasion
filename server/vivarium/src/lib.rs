@@ -61,6 +61,8 @@ pub mod fatigue;
 // --- end of gain, cost and risk ---
 // --- who is at the evening fire (2 December 2026) ---
 pub mod fire;
+// --- the campements (D64, 2 December 2026) ---
+pub mod camps;
 // --- end of the search for an absent kin ---
 pub mod journal;
 pub mod json;
@@ -2175,6 +2177,9 @@ pub struct Report {
     pub fatigue: fatigue::FatigueProbe,
     /// Who is at the evening fire, by age band (D55, 2 December 2026).
     pub fire_presence: fire::FirePresence,
+    /// The campements (D64, 2 December 2026): each at every cycle's end,
+    /// and their births, fusions, fissions and deaths.
+    pub campements: camps::Camps,
     /// Fire in the world (D62): the `burning` block, worked out from the
     /// world's record of its fires at the run's end.
     pub burning: serde_json::Value,
@@ -2871,6 +2876,7 @@ pub fn run_watched(
     let mut water_probe = water::WaterProbe::new(content);
     let mut fatigue_probe = fatigue::FatigueProbe::default();
     let mut fire_probe = fire::FirePresence::default();
+    let mut camps_probe = camps::Camps::default();
     let days_per_age_year = u64::from(calendar.days_per_age_year().max(1));
     let ticks_per_age_year = calendar.ticks_per_day() * days_per_age_year;
     let mut goals: Vec<GoalRow> = Vec::new();
@@ -2942,6 +2948,14 @@ pub fn run_watched(
                 .filter_map(|b| brains.mind(b.id()).map(|m| (b.id(), m.home())))
                 .collect();
             world.set_homes(homes);
+            // Their campements and fires (D64): the hearths of the
+            // weddings and of the contagion.
+            let camps: Vec<(BodyId, u32, Pos)> = brains
+                .campements()
+                .camps()
+                .flat_map(|c| c.members.iter().map(move |&m| (m, c.id, c.fire)))
+                .collect();
+            world.set_camps(camps);
         }
         // --- the conceptions (25 November 2026) ---
         conception.before(&world, content, &people);
@@ -3335,6 +3349,7 @@ pub fn run_watched(
             }
         }
         let decisions = brains.think(&world, content, &events);
+        camps_probe.tick(&mut brains);
         // A spouse learnt the death (D49, amended 1 December 2026).
         for id in brains.take_widowed() {
             world.widow(id);
@@ -3923,6 +3938,7 @@ pub fn run_watched(
                 objectives_probe.end((&world, content), &brains);
             }
             settlements.insert(year, settlements_of(&world, &brains, &people));
+            camps_probe.cycle_end(&brains, &people, year);
             for b in world.bodies() {
                 let Some(work) = b.work() else { continue };
                 let ahead = picked_ahead.entry(b.id()).or_insert(0);
@@ -4100,6 +4116,7 @@ pub fn run_watched(
         water: water_probe,
         fatigue: fatigue_probe,
         fire_presence: fire_probe,
+        campements: camps_probe,
         burning: burning::json(
             content.burning.as_ref().map(|_| world.fire_log()),
             world.calendar().ticks_per_day(),
@@ -6076,6 +6093,7 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
             png::base64(&self.map_png)
         );
         h.push_str(&self.settlements_section());
+        h.push_str(&self.campements.section());
         h.push_str(&self.reach_section());
         h.push_str("<h2>The curves</h2>");
         h.push_str(&self.curves());
@@ -7073,6 +7091,7 @@ img.map{{image-rendering:pixelated;border:1px solid #999;max-width:100%}}</style
             png::base64(&self.map_png)
         );
         h.push_str(&self.settlements_section());
+        h.push_str(&self.campements.section());
         format!("{h}{}</body></html>\n", self.timing())
     }
 

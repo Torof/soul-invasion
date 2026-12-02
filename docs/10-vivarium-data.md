@@ -964,6 +964,23 @@ clock, the only field no seed decides.
 | `fire_presence.by_age.*.at_camp` | Of them, lying at its camp at dawn: within the fire's reach (`trials.imitate_tiles`) of its home on either axis | dawns |
 | `fire_presence.by_age.*.missed` | At its camp at dawn but out of the circle | dawns |
 | `fire_presence.by_age.*.missed_asleep_at_dusk` | Of those, already asleep when the night fell (read by the vivarium at the tick of nightfall) | dawns |
+| `campements` | The campements (D64), its own block, last (2 December 2026): the homes chained within `camps.chain_tiles` (30) of each other, numbered by the world, read from the brain's own table. The older `years[].camp` and `settlements` are kept, unchanged, for the lab only | |
+| `campements.cycles` | At each cycle's end (and the run's last tick), every campement | |
+| `campements.cycles[].cycle` | The cycle | cycle |
+| `campements.cycles[].camps` | Its campements, by number | |
+| `campements.cycles[].camps[].id` | The campement's number | |
+| `campements.cycles[].camps[].fire` | Its fire: the home of its oldest resident (who slept most nights there), `[x, y]` | tiles |
+| `campements.cycles[].camps[].homes` | Its homes, each tile once, `[x, y]` | tiles |
+| `campements.cycles[].camps[].people` | The ids of who lives there (every mind whose home is one of them) | ids |
+| `campements.cycles[].camps[].by_tribe` | Its people by tribe (the vivarium's label: the mother's at birth), first then second | people |
+| `campements.events` | Every change of a campement, in order | |
+| `campements.events[].day` | Its day | day |
+| `campements.events[].kind` | `born` (a home set far from every other, or the homes of a campement that died set elsewhere), `fused` (`other` touched `camp`, older, and is now of it), `split` (a part of `camp` went apart as `other`; one leaving alone to an empty place is such a part), `died` (its last home left) | |
+| `campements.events[].camp` | The campement: the one born, the one that keeps its number, the one that died | |
+| `campements.events[].other` | `born`: the campement its people came from when that one died meanwhile, else null; `fused`: the one fused into `camp`; `split`: the part gone apart; `died`: null | |
+| `campements.counts` | How many of each kind | |
+| `campements.counts.*` | `born`, `fused`, `split`, `died` | count |
+| `campements.rebuilds` | How many times the chain was built again (only when a home moved) | count |
 | `burning` | Fire in the world (D62), its own block, last (2 December 2026, `etude-feu-monde-2026-12-02.md`): what the world alone did; the brain does not use fire yet. Read from the world's record of its fires at the run's end (`sim::burning::FireLog`). A run whose content has no `burning.ron` writes `{"on": false}` alone | |
 | `burning.on` | Whether the content had the laws of fire | bool |
 | `burning.fires` | The fires: each from its start (a lightning strike that lit something) to its last ember | count |
