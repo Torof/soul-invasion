@@ -250,7 +250,11 @@ fn woke(
             .iter()
             .find(|p| p.kind == kind)
             .map_or(trial.started_day, |p| p.day);
-        if season_bounds(world, lived_on).0 == season_bounds(world, day).0 {
+        // A dawn ends the night before it: the season judged is the
+        // night's, so that the first dawn of a milder season, after the
+        // last cold night of the one before, is not its deed's outcome.
+        let night = |dawn: u64| season_bounds(world, dawn.saturating_sub(1)).0;
+        if night(lived_on) == night(day) {
             let now = world.tick().0;
             news.extend(came_again(rules, (id, day, now), (kind, !cold), mind));
         }
@@ -1136,7 +1140,7 @@ mod tests {
         // A mild dawn of another season cures nothing: no occasion.
         let today = brains.minds[&id].problems[0].day;
         brains.minds.get_mut(&id).unwrap().problems[0].day =
-            today + u64::from(world.calendar().days_per_cycle() / 4);
+            today + u64::from(world.calendar().days_per_cycle() / 4) + 1;
         set(&mut world, 20);
         let _ = brains.news();
         brains.wake_cold(&world, &rules);
@@ -1150,6 +1154,48 @@ mod tests {
         assert!(mind.trial.is_none());
         assert!(mind.ways.hands.contains(take));
         assert!(mind.carries(cold), "still on its list: lived twice");
+    }
+
+    #[test]
+    fn the_first_warm_dawn_of_a_new_season_is_the_season_not_the_deed() {
+        // The cold lived at the first dawn of summer came of the last
+        // night of spring: the next dawn, warm, is summer's, and keeps
+        // nothing (2 December 2026, on the tiny test's first runs).
+        let (rules, mut world, mut brains, id) = valley();
+        willing(&mut brains, id, 100);
+        flint_here(&mut world, id);
+        let summer = season_bounds(&world, 0).1 + 1;
+        let per_day = world.calendar().ticks_per_day();
+        let set = |world: &mut World, points: u32| {
+            let b = world.bodies.iter_mut().find(|b| b.id == id).unwrap();
+            b.condition.cold = crate::Gauge::at(points);
+        };
+        world.tick = crate::Tick(summer * per_day);
+        set(&mut world, 80);
+        brains.wake_cold(&world, &rules);
+        assert!(brains.minds[&id].trial.is_some(), "a trial from the cold");
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.gestured = true;
+        let take = Deed {
+            gesture: Gesture::PickUp,
+            on: 0,
+            with: NOTHING,
+        };
+        mind.handwork.made(take, [None, None], crate::ItemId(9));
+        let _ = brains.news();
+        world.tick = crate::Tick((summer + 1) * per_day);
+        set(&mut world, 20);
+        brains.wake_cold(&world, &rules);
+        assert!(!steps(&brains.news()).contains(&ProblemStep::Kept));
+        assert!(brains.minds[&id].trial.is_some(), "not its occasion");
+        // Cold again on a summer night, then warm: the season's own.
+        world.tick = crate::Tick((summer + 2) * per_day);
+        set(&mut world, 80);
+        brains.wake_cold(&world, &rules);
+        world.tick = crate::Tick((summer + 3) * per_day);
+        set(&mut world, 20);
+        brains.wake_cold(&world, &rules);
+        assert!(steps(&brains.news()).contains(&ProblemStep::Kept));
     }
 
     #[test]
