@@ -180,6 +180,53 @@ impl Brains {
     }
 }
 
+impl Brains {
+    /// At dawn, the night's cold as each body feels it (D57, amended 2
+    /// December 2026, the fire lived): the cold gauge at
+    /// `problems.cold_woke_points` or more is lived as the problem
+    /// `cold`, pushed on its things to think about and, by the chance of
+    /// its will, tried there and then if it is free and something new
+    /// lies around, as the thirst it walked for is ([`lived`]). The
+    /// carried infants live no day of their own. Nothing here names a
+    /// fire: a night by one is only a night less cold.
+    pub(super) fn wake_cold(&mut self, world: &World, rules: &Content) {
+        let Some(kind) = rules.needs.problems.kind_of("cold") else {
+            return;
+        };
+        let line = rules.needs.problems.cold_woke_points;
+        let ids: Vec<BodyId> = self.minds.keys().copied().collect();
+        for id in ids {
+            let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
+                continue;
+            };
+            if world.is_infant(body, rules) {
+                continue;
+            }
+            let cold = body.condition().cold.points() >= line;
+            let within = (&self.memory, self.seed);
+            let news = woke(world, rules, within, (id, body, kind), cold, mind);
+            self.news.extend(news);
+        }
+    }
+}
+
+/// `id` woke at dawn, its night `cold` or not (D57, amended 2 December
+/// 2026): lived when cold ([`lived`]). The news.
+fn woke(
+    world: &World,
+    rules: &Content,
+    within: (&Store, u64),
+    (id, body, kind): (BodyId, &Body, u8),
+    cold: bool,
+    mind: &mut Mind,
+) -> Vec<News> {
+    let mut news = Vec::new();
+    if cold {
+        lived(world, rules, within, (id, body, kind), mind, &mut news);
+    }
+    news
+}
+
 /// Thirst called `mind` where it stands (D57, amended 29 November 2026):
 /// it remembers where the first time, until it drinks; a walk decided
 /// for anything else and its thirst waits, the place forgotten. What
@@ -973,6 +1020,33 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn waking_cold_is_lived_as_a_problem_and_a_mild_night_is_not() {
+        // The fire lived (2 December 2026): the night's cold felt at
+        // dawn, at half the gauge or more, is the problem `cold`.
+        let (rules, mut world, mut brains, id) = valley();
+        let cold = rules.needs.problems.kind_of("cold").unwrap();
+        let line = rules.needs.problems.cold_woke_points;
+        assert_eq!(line, 50);
+        let set = |world: &mut World, points: u32| {
+            let b = world.bodies.iter_mut().find(|b| b.id == id).unwrap();
+            b.condition.cold = crate::Gauge::at(points);
+        };
+        set(&mut world, line - 1);
+        brains.wake_cold(&world, &rules);
+        assert!(
+            !brains.minds[&id].carries(cold),
+            "a mild night is no problem"
+        );
+        set(&mut world, line);
+        brains.wake_cold(&world, &rules);
+        assert!(brains.minds[&id].carries(cold));
+        assert!(brains.news.iter().any(|n| matches!(
+            n,
+            News::Problem { body, kind, step: ProblemStep::Lived, .. } if *body == id && *kind == cold
+        )));
     }
 
     #[test]

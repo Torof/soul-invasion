@@ -114,8 +114,8 @@ mod worth;
 #[cfg(test)]
 mod worth_tests;
 pub use handwork::{
-    BRANCH, DEEDS, Deed, Deeds, HOLLOW, Handwork, NOTHING, container_deeds, cut_part, cut_species,
-    kind_hollow, kind_material,
+    BRANCH, DEEDS, Deed, Deeds, EMBERS, FLAMES, HOLLOW, Handwork, NOTHING, container_deeds,
+    cut_part, cut_species, kind_burning, kind_hollow, kind_material,
 };
 use learning::SetOff;
 pub use learning::{BeliefHeld, Forgot, LearnStep, Learner, TrialEnd};
@@ -6480,6 +6480,7 @@ impl Brains {
             for mind in self.minds.values_mut() {
                 mind.sky.lightened(now);
             }
+            self.wake_cold(world, rules);
             self.vigil(world, rules);
             self.evening = None;
         }

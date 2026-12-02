@@ -102,6 +102,19 @@ pub const HOLLOW: u16 = 0x8000;
 /// the way a hollow is, a flag on the kind).
 pub const BRANCH: u16 = 0x4000;
 
+/// A kind of thing in flames, as the eye sees it (D62, amended 2
+/// December 2026: the brain lives fire): a form of the thing, as the
+/// hollow is, no material of its own. A branch in flames is a kind of
+/// thing another than a branch: a thing never done, the novelty a trial
+/// of the hands begins on.
+pub const FLAMES: u16 = 0x2000;
+
+/// A kind of thing glowing in embers, as the eye sees it: another form.
+pub const EMBERS: u16 = 0x1000;
+
+/// The bits of a kind of thing that tell its form, not its material.
+const FORM: u16 = HOLLOW | FLAMES | EMBERS;
+
 /// The species' index of the tree a cut names, its part left out.
 #[must_use]
 pub fn cut_species(on: u16) -> usize {
@@ -121,7 +134,22 @@ pub fn cut_part(on: u16) -> Part {
 /// The material's index of a kind of thing, its form left out.
 #[must_use]
 pub fn kind_material(kind: u16) -> usize {
-    usize::from(kind & !HOLLOW)
+    usize::from(kind & !FORM)
+}
+
+/// Whether a kind of thing is one burning (in flames or embers), and in
+/// flames: `None` when it does not burn.
+#[must_use]
+pub fn kind_burning(kind: u16) -> Option<bool> {
+    if kind == NOTHING {
+        None
+    } else if kind & FLAMES != 0 {
+        Some(true)
+    } else if kind & EMBERS != 0 {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Whether a kind of thing is one folded into a hollow.
@@ -1106,19 +1134,22 @@ fn carried(world: &World, rules: &Content, id: BodyId) -> Vec<(ItemId, u16)> {
         return Vec::new();
     };
     body.inventory()
-        .filter_map(|item| {
-            let thing = world.item(item)?;
-            let m = material_index(rules, thing.material())?;
-            Some((item, if thing.hollow_ml() > 0 { m | HOLLOW } else { m }))
-        })
+        .filter_map(|item| Some((item, kind_of(world, rules, world.item(item)?)?)))
         .collect()
 }
 
 /// The kind of `thing`, as the hands name it: its material's index and
-/// its form ([`HOLLOW`]).
-fn kind_of(rules: &Content, thing: &crate::Item) -> Option<u16> {
+/// its forms: a hollow ([`HOLLOW`]), in flames ([`FLAMES`]) or glowing
+/// ([`EMBERS`]), as the eye sees them now (D62, amended 2 December 2026).
+pub(super) fn kind_of(world: &World, rules: &Content, thing: &crate::Item) -> Option<u16> {
     let m = material_index(rules, thing.material())?;
-    Some(if thing.hollow_ml() > 0 { m | HOLLOW } else { m })
+    let hollow = if thing.hollow_ml() > 0 { HOLLOW } else { 0 };
+    let fire = match world.burning(thing.id()) {
+        Some(true) => FLAMES,
+        Some(false) => EMBERS,
+        None => 0,
+    };
+    Some(m | hollow | fire)
 }
 
 /// The things lying within `near` tiles of `here`, nearest first, but
@@ -1240,7 +1271,7 @@ fn nearest_kinds(
         if mind.handwork.barred(Barred::Item(id)) || heavy(world, mind, id) {
             continue;
         }
-        let Some(kind) = world.item(id).and_then(|t| kind_of(rules, t)) else {
+        let Some(kind) = world.item(id).and_then(|t| kind_of(world, rules, t)) else {
             continue;
         };
         if !kinds.contains(&kind) {
@@ -1356,7 +1387,7 @@ fn holding(
         .filter_map(|food| {
             let hollow = food.within()?;
             let (thing, kind) = have.iter().find(|(i, _)| *i == hollow).copied()?;
-            Some((thing, kind, kind_of(rules, food)?))
+            Some((thing, kind, kind_of(world, rules, food)?))
         })
         .collect()
 }
@@ -1435,7 +1466,7 @@ pub(super) fn note_quenched(
         return false;
     }
     hands.eased_by(hollow, water);
-    if let Some(kind) = world.item(hollow).and_then(|t| kind_of(rules, t)) {
+    if let Some(kind) = world.item(hollow).and_then(|t| kind_of(world, rules, t)) {
         hands.serve(kind);
     }
     true
@@ -1877,7 +1908,7 @@ fn at_hand(
         }
         if let Some(thing) = world.item(laid.item)
             && thing.place() == (crate::Place::Ground { pos: laid.at })
-            && let Some(kind) = kind_of(rules, thing)
+            && let Some(kind) = kind_of(world, rules, thing)
         {
             in_arms.push((laid.item, kind));
         }
@@ -1968,7 +1999,7 @@ fn laid_choice(
         }
         let Some((thing, kind)) = world
             .item(laid.item)
-            .and_then(|t| Some((t, kind_of(rules, t)?)))
+            .and_then(|t| Some((t, kind_of(world, rules, t)?)))
         else {
             continue;
         };
@@ -2467,8 +2498,14 @@ fn picks(
         {
             continue;
         }
-        let Some(on) = material_index(rules, material) else {
+        let Some(mut on) = material_index(rules, material) else {
             continue;
+        };
+        // A thing burning shows it (D62, amended 2 December 2026).
+        on |= match world.burning(thing) {
+            Some(true) => FLAMES,
+            Some(false) => EMBERS,
+            None => 0,
         };
         let deed = Deed {
             gesture: Gesture::PickUp,
@@ -3633,7 +3670,8 @@ fn resolve(
             Some(told) => {
                 worked
                     && came.is_some_and(|t| {
-                        body.has(t) && world.item(t).and_then(|i| kind_of(rules, i)) == Some(told)
+                        body.has(t)
+                            && world.item(t).and_then(|i| kind_of(world, rules, i)) == Some(told)
                     })
             }
             None => worked,
@@ -3810,6 +3848,43 @@ mod tests {
         world.queue(Intention::PickUp { body: id, item });
         world.advance(1, rules, &mut events);
         item
+    }
+
+    #[test]
+    fn a_thing_burning_is_a_kind_of_its_own_to_the_eye_in_flames_then_embers() {
+        // The fire lived (2 December 2026): a branch in flames is not a
+        // branch to the hands' eye; it is a thing never done.
+        let (rules, mut world, brains, id, _) = by_a_birch();
+        let rules = rules
+            .with_burning(include_str!("../../../../content/burning.ron"))
+            .unwrap();
+        let here = world.body(id).unwrap().pos();
+        let branch = world.spawn_item("branch", 1500, here);
+        let plain = kind_of(&world, &rules, world.item(branch).unwrap()).unwrap();
+        assert_eq!(plain, material(&rules, "branch"));
+        assert!(world.set_burning(branch, &rules));
+        let lit = kind_of(&world, &rules, world.item(branch).unwrap()).unwrap();
+        assert_eq!(lit, plain | FLAMES);
+        assert_eq!(kind_burning(lit), Some(true));
+        assert_eq!(kind_material(lit), usize::from(plain));
+        let mind = &brains.minds[&id];
+        let near = i32::try_from(rules.needs.hands.near_tiles).unwrap();
+        let seen = picks(&world, &rules, (here, near), mind, &mut |_| false);
+        assert!(
+            seen.iter()
+                .any(|(t, d)| *t == HandTarget::Item(branch, here) && d.on == plain | FLAMES),
+            "its taking up is of a branch in flames"
+        );
+        // Its flames spent (37 minutes for 1.5 kg), it glows.
+        world.advance(
+            40 * world.calendar().ticks_per_day() / 1440,
+            &rules,
+            &mut Vec::new(),
+        );
+        let glow = kind_of(&world, &rules, world.item(branch).unwrap()).unwrap();
+        assert_eq!(glow, plain | EMBERS);
+        assert_eq!(kind_burning(glow), Some(false));
+        assert_eq!(kind_burning(plain), None);
     }
 
     #[test]

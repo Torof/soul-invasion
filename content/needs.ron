@@ -1348,6 +1348,25 @@
     //                      where thirst called is a walk thirst cost (a
     //                      game minute of walking); nearer, the body drank
     //                      where it stood. A D30 placeholder.
+    // cold:               cold at waking (D57, amended 2 December 2026, the
+    //                      fire lived; the study lot-5/etude-feu-vecu-
+    //                      2026-12-02.md): a dawn with the cold gauge at
+    //                      cold_woke_points or more, the night's cold felt.
+    //                      Tried like `thirst`, with whatever its hands can
+    //                      do, nothing favoured. Its occasion: each dawn of
+    //                      the season it was last lived in; woken under the
+    //                      line, the problem was not there. Nothing names
+    //                      fire, nor any warmth.
+    // cold_woke_points:   50 — half the gauge: a night some ten degrees
+    //                      under 20 °C, one shivers. With the nights of
+    //                      cold_season_percent: a winter night fills the
+    //                      gauge, a spring one reaches about 67, an autumn
+    //                      one 57, a summer one 24: cold three seasons of
+    //                      four. A D30 placeholder; 0 with a kind `cold`
+    //                      is refused.
+    // burnt:              a burn lived (the law of content/burning.ron),
+    //                      believed through the learning's `burn`, never
+    //                      tried with the hands.
     // judge_on_outcome:   true (D57, amended 29 November 2026, on by
     //                      default the same evening; the project lead:
     //                      "qu'ils trouvent le geste en réponse à un
@@ -1396,11 +1415,28 @@
                 trials_per_season: 0,
                 gives_up_seasons: 1,
             ),
+            // Cold at waking (2 December 2026, the fire lived): a dawn
+            // with the cold gauge at cold_woke_points or more; tried as
+            // the thirst is, judged on its outcome. After the others:
+            // they keep their index.
+            (
+                refusal: "cold",
+                trials_per_season: 1,
+                gives_up_seasons: 1,
+            ),
+            // Burnt (2 December 2026): a burn lived; believed, no trial
+            // of the hands.
+            (
+                refusal: "burnt",
+                trials_per_season: 0,
+                gives_up_seasons: 1,
+            ),
         ],
         fades_seasons: 2,
         mind_slots: 3,
         thirst_walk_tiles: 16,
         judge_on_outcome: true,
+        cold_woke_points: 50,
     ),
     // The point of no return and the trips (D53, D56, amended 25 November
     // 2026; the project lead: "réfléchir à faire demi-tour, quand c'est

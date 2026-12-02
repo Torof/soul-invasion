@@ -2948,6 +2948,11 @@ pub struct Problems {
     /// the code names the deed that answers each problem.
     #[serde(default)]
     pub judge_on_outcome: bool,
+    /// The refusal `cold` (D57, amended 2 December 2026, the fire
+    /// lived): a dawn with the cold gauge at these points or more is
+    /// lived as cold at waking. Read only with a kind `cold`.
+    #[serde(default)]
+    pub cold_woke_points: u32,
 }
 
 /// One kind of problem (D50, amended 26 November 2026).
@@ -2987,7 +2992,15 @@ impl ProblemKind {
 }
 
 /// The refusals a problem may name (D50, amended 26 November 2026).
-const PROBLEM_REFUSALS: [&str; 5] = ["full", "ill_gut", "ill_chest", "thirst", "lost_dark"];
+const PROBLEM_REFUSALS: [&str; 7] = [
+    "full",
+    "ill_gut",
+    "ill_chest",
+    "thirst",
+    "lost_dark",
+    "cold",
+    "burnt",
+];
 
 impl Problems {
     /// The placeholders of `content/needs.ron` (D30).
@@ -3012,11 +3025,20 @@ impl Problems {
                 // Lost in the dark (1 December 2026): believed, no trial of
                 // the hands.
                 ProblemKind::felt("lost_dark"),
+                // Cold at waking and burnt (2 December 2026, the fire
+                // lived).
+                ProblemKind {
+                    refusal: "cold".to_owned(),
+                    trials_per_season: 1,
+                    gives_up_seasons: 1,
+                },
+                ProblemKind::felt("burnt"),
             ],
             fades_seasons: 2,
             mind_slots: 3,
             thirst_walk_tiles: 16,
             judge_on_outcome: true,
+            cold_woke_points: 50,
         }
     }
 
@@ -3063,6 +3085,7 @@ impl Problems {
             || self.fades_seasons == 0
             || !(1..=255).contains(&self.mind_slots)
             || (self.kind_of("thirst").is_some() && self.thirst_walk_tiles == 0)
+            || (self.kind_of("cold").is_some() && !(1..=100).contains(&self.cold_woke_points))
             || !self
                 .kinds
                 .iter()
@@ -5485,7 +5508,7 @@ impl Content {
     /// Checks what the gestures of the hands read (D57): the scales of
     /// a material, and that a tree's bark is a material.
     fn validate_gestures(&self, ids: &BTreeSet<&str>) -> Result<(), ContentError> {
-        if self.materials.len() >= usize::from(crate::brain::HOLLOW) {
+        if self.materials.len() >= usize::from(crate::brain::EMBERS) {
             return Err(ContentError::Needs("too many materials"));
         }
         if self.species.len() >= usize::from(crate::brain::BRANCH) {
