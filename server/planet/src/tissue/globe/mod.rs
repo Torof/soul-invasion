@@ -41,7 +41,6 @@ use super::{
 use crate::history::rigid_laws::{
     BEND_AT_UM, BEND_SHARE, CRUST_M, FLAT_MY, MANTLE_K, MECHANICAL_C, SLAB_DRAIN_UM, TOROIDAL_KM,
     drag_of, erfinv_micro, into_slab_km, melt_m, plate_m, ridge_kg_m, slab_full, slab_kg_m,
-    slab_net,
 };
 use crate::history::{CONTINENT, CONTINENT_THICK, OCEAN, SLAB_FULL_KM, Settings};
 use crate::math::RADIUS_KM;
@@ -86,10 +85,10 @@ pub struct Trench {
     pub into: [i64; 2],
     /// See [`Trench::into`].
     pub turn: [i64; 2],
-    /// Its own slab (step 4): the floor's age, My, and the length gone
-    /// down, km; none for a slab laid by a scene (the settings' age, a
-    /// whole slab).
-    pub hang: Option<[i64; 2]>,
+    /// Its own slab (step 4): the floor's age, My, the length gone
+    /// down, km, and the section of light crust pushed in, m²; none for a
+    /// slab laid by a scene (the settings' age, a whole slab, no crust).
+    pub hang: Option<[i64; 3]>,
 }
 
 /// What is laid on the grid: forces imposed on cells, the trench.
@@ -158,6 +157,8 @@ pub struct Globe {
     /// The links a slab sits on: the plates' interface, a fault as weak
     /// as a fully damaged one.
     pub on_slab: Vec<bool>,
+    /// The tears running along the slabs from where one broke off.
+    pub tears: Vec<subduction::Tear>,
     held: Vec<bool>,
     columns: super::ductile::Columns,
     k: i64,
@@ -354,6 +355,7 @@ impl Globe {
             trenches: subduction::Trenches::default(),
             wait: vec![[0; 5]; n],
             on_slab: vec![false; m],
+            tears: Vec::new(),
             held,
             columns: super::ductile::Columns::new(erfinv),
             k: 0,
@@ -601,6 +603,27 @@ impl Globe {
         )
     }
 
+    /// What link `l` holds against sliding undamaged, at its slip: the
+    /// plate a slab must tear across where it was never broken (a STEP,
+    /// step 4; the damage is the cells', and a suture's would weaken the
+    /// tear's way too).
+    pub(crate) fn intact_slide(&self, l: usize) -> i64 {
+        let k = &self.net.links[l];
+        let (i, j) = (k.i as usize, k.j as usize);
+        let wall = |c: usize| (self.continental(c), self.age_my(c));
+        strength_of(
+            &self.laws(),
+            &self.setup,
+            [wall(i), wall(j)],
+            0,
+            self.noise[i] + self.noise[j],
+            self.link_slip(l),
+            None,
+            k.face_km,
+        )
+        .slide
+    }
+
     /// The ridge's push of a cell per km of side, forces' units × 92
     /// (the square's per link).
     fn push(&self, i: usize) -> i64 {
@@ -623,10 +646,11 @@ impl Globe {
 
     /// [`Globe::slab`] for a slab of its own (`hang`: the floor's age,
     /// My, and the length gone down, km), or the settings' whole slab.
-    fn slab_of(&self, s: &Settings, km: i64, hang: Option<[i64; 2]>) -> (i64, i64) {
-        let [age, down] = hang.unwrap_or([s.slab_age_my, SLAB_FULL_KM]);
+    fn slab_of(&self, s: &Settings, km: i64, hang: Option<[i64; 3]>) -> (i64, i64) {
+        let [age, down, light] = hang.unwrap_or([s.slab_age_my, SLAB_FULL_KM, 0]);
         let full = i128::from(self.full);
-        let pull = full * i128::from(slab_net(s, age, down, 0)) / 1000 * i128::from(km);
+        let pull = full * i128::from(subduction::held_net(self.whole, age, down, light)) / 1000
+            * i128::from(km);
         let k_slab = full * i128::from(km) / i128::from(SLAB_DRAIN_UM);
         let h = i128::from(plate_m(age).max(melt_m(0)));
         let h0 = i128::from(plate_m(s.slab_age_my).max(1));
@@ -1166,6 +1190,9 @@ impl Globe {
         self.advect(dt);
         if self.subduction {
             self.trenches.hopped = self.hop_slabs();
+            let (broken, steps) = self.break_slabs(dt);
+            self.trenches.broken = broken;
+            self.trenches.steps = steps;
         }
         let heal = self.setup.heal_my * 1000;
         for i in 0..n {
@@ -1359,6 +1386,7 @@ impl Globe {
         // the floor, never the continental crust.
         let first_down = flux.len();
         let mut down_of = Vec::new();
+        let mut light_in = Vec::new();
         for (a, s) in self.slabs.iter().enumerate() {
             if self.mode[s.link as usize] != Mode::Closes {
                 continue;
@@ -1369,8 +1397,13 @@ impl Globe {
                 continue;
             }
             // The floor packed against the trench goes down at the
-            // convergence's rate, however little of the cell is left.
-            let area = sw.min(self.area[u]);
+            // convergence's rate, however little of the cell is left; the
+            // cell's continental crust (the area it would cover at a
+            // continent's thickness) stays, and what the convergence
+            // brings beyond the floor pushes it into the trench.
+            let floor = (self.area[u] - self.cont[u] / (i64::from(CONTINENT_THICK) * 100)).max(0);
+            let area = sw.min(floor);
+            light_in.push(sw - area);
             let mut q = [0_i64; 4];
             for fi in [0, 2, 3] {
                 q[fi] = (((i128::from(area) * i128::from(dens(fi, u).max(0))) >> 10) as i64)
@@ -1409,14 +1442,17 @@ impl Globe {
             }
         }
         let mut down_m2 = 0_i64;
-        for (&a, &(from, _, area, _)) in down_of.iter().zip(&flux[first_down..]) {
+        for ((&a, &(from, _, area, _)), &rest) in
+            down_of.iter().zip(&flux[first_down..]).zip(&light_in)
+        {
             let s = &mut self.slabs[a];
             let u = from as usize;
-            // m² over the trench's m: m gone down.
-            let dm = (i128::from(area) / i128::from((s.km * 1000).max(1))) as i64;
+            // m² over the trench's m: m gone down, m of crust pushed in.
+            let per_m = |x: i64| (i128::from(x) / i128::from((s.km * 1000).max(1))) as i64;
+            let dm = per_m(area);
             s.down_m += dm;
             s.age_mm += self.agem[u] / self.area[u].max(1) / 1000 * dm;
-            s.light_mm += self.cont[u] / self.area[u].max(1) * dm;
+            s.light_mm += self.cont[u] / self.area[u].max(1) * per_m(rest);
             down_m2 += area;
         }
         self.trenches.down_m2 = down_m2;

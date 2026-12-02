@@ -33,8 +33,10 @@ use std::collections::HashMap;
 
 use super::net::{GS, W, wdot, wnorm, wsub, wunit};
 use super::{Globe, Trench};
-use crate::history::rigid_laws::slab_kg_m;
+use crate::history::SLAB_FULL_KM;
+use crate::history::rigid_laws::{CONTINENT_KG, OCEAN_KG, slab_kg_m};
 use crate::math::RADIUS_KM;
+use crate::tissue::DAMAGE_FULL;
 use crate::tissue::Mode;
 
 /// Continental or arc crust thicker than this, m, is too light to go down
@@ -129,6 +131,37 @@ pub struct Trenches {
     pub collisions: usize,
     /// Area gone down this step, m².
     pub down_m2: i64,
+    /// Slabs broken off this step (held up by their crust, or torn).
+    pub broken: usize,
+    /// Tears stopped this step by a slab that tears its plate (STEP).
+    pub steps: usize,
+}
+
+/// A tear's front, running along the slabs from one that broke off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tear {
+    /// The dipping cell of the last slab it broke.
+    pub cell: u32,
+    /// How far it has run past that slab, m.
+    pub reach_m: i64,
+}
+
+/// A tear runs along its slab this fast, m a thousand years (100 to 150
+/// mm a year after a collision, van Hunen and Allen 2011, 3-D models; the
+/// middle, under today's mantle: the tissue has no mantle heat yet).
+pub const TEAR_M_KYR: i64 = 125;
+
+/// What a slab `age_my` old, `down_km` long, with `light_m2` of
+/// continental crust pushed in pulls with, ‰ of `whole` (a whole slab
+/// of the settings' age, kg a m): its net weight less the crust's buoyancy, 500 kg/m³
+/// (2,800 against 3,300) × its section (Cloos 1993; the rigid model's
+/// `held_net`). Nothing once the crust holds it all.
+#[must_use]
+pub fn held_net(whole: i64, age_my: i64, down_km: i64, light_m2: i64) -> i64 {
+    let whole = i128::from(whole);
+    let me = i128::from(slab_kg_m(age_my, down_km.min(SLAB_FULL_KM), 0))
+        - i128::from(OCEAN_KG - CONTINENT_KG) * i128::from(light_m2);
+    (me * 1000 / whole.max(1)).max(0) as i64
 }
 
 impl Globe {
@@ -411,10 +444,113 @@ impl Globe {
                             self.age_my(u)
                         },
                         s.down_km(),
+                        s.light_mm,
                     ]),
                 }
             })
             .collect();
+    }
+
+    /// Whether slab `s`'s crust pushed in holds up its whole weight.
+    fn held_up(s: &Slab) -> bool {
+        s.light_mm > 0
+            && slab_kg_m(s.age_my(), s.down_km().min(SLAB_FULL_KM), 0)
+                <= (OCEAN_KG - CONTINENT_KG) * s.light_mm
+    }
+
+    /// The slabs break off where their crust holds them up, and the tears
+    /// from there run along the slabs they touch over `dt` thousands of
+    /// years, breaking each they pass, until a slab that pulls more than
+    /// the dipping plate holds in sliding: the plate tears there (STEP),
+    /// its front cell damaged through. A broken slab's link is no longer
+    /// a slab; its two cells are damaged through (the suture, to heal).
+    /// The slabs broken and the plates torn.
+    pub(crate) fn break_slabs(&mut self, dt: i64) -> (usize, usize) {
+        let mut gone: Vec<usize> = (0..self.slabs.len())
+            .filter(|&a| Self::held_up(&self.slabs[a]))
+            .collect();
+        let mut tears = std::mem::take(&mut self.tears);
+        for t in &mut tears {
+            t.reach_m += TEAR_M_KYR * dt;
+        }
+        for &a in &gone {
+            tears.push(Tear {
+                cell: self.slabs[a].under,
+                reach_m: 0,
+            });
+        }
+        let mut steps = 0;
+        let mut broke = vec![false; self.slabs.len()];
+        for &a in &gone {
+            broke[a] = true;
+        }
+        let net = &self.net;
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < tears.len() {
+            let t = tears[at];
+            at += 1;
+            let c = t.cell as usize;
+            let mut near = vec![c];
+            near.extend(net.at[c].iter().map(|&l| net.across(l as usize, c).0));
+            let next: Vec<usize> = (0..self.slabs.len())
+                .filter(|&b| {
+                    !broke[b]
+                        && (near.contains(&(self.slabs[b].under as usize))
+                            || near.contains(&(self.slabs[b].over as usize)))
+                })
+                .collect();
+            if next.is_empty() {
+                continue; // the slab's end: the tear stops
+            }
+            let mut waits = false;
+            for b in next {
+                let sl = self.slabs[b];
+                let u = sl.under as usize;
+                // The dipping plate between the front and this slab.
+                let plate = net.at[c]
+                    .iter()
+                    .map(|&l| l as usize)
+                    .find(|&l| net.across(l, c).0 == u)
+                    .map(|l| self.intact_slide(l));
+                let pull = i128::from(self.full)
+                    * i128::from(held_net(self.whole, sl.age_my(), sl.down_km(), sl.light_mm))
+                    / 1000
+                    * i128::from(sl.km);
+                if plate.is_some_and(|p| pull > i128::from(p)) {
+                    self.dmg[c] = DAMAGE_FULL * self.area[c];
+                    steps += 1;
+                    continue;
+                }
+                if t.reach_m < sl.km * 1000 {
+                    waits = true;
+                    continue;
+                }
+                broke[b] = true;
+                gone.push(b);
+                tears.push(Tear {
+                    cell: sl.under,
+                    reach_m: t.reach_m - sl.km * 1000,
+                });
+            }
+            if waits {
+                out.push(t);
+            }
+        }
+        self.tears = out;
+        let broken = gone.len();
+        if broken > 0 {
+            gone.sort_unstable();
+            for &a in gone.iter().rev() {
+                let sl = self.slabs.remove(a);
+                for c in [sl.over as usize, sl.under as usize] {
+                    self.release(c);
+                    self.dmg[c] = DAMAGE_FULL * self.area[c];
+                }
+            }
+            self.lay_slabs();
+        }
+        (broken, steps)
     }
 
     /// The area cell `under` pushes down across slab `s`'s link this
@@ -922,5 +1058,149 @@ mod tests {
                 assert_eq!(p.down_m, p.at_stop_m, "the short slab went on");
             }
         }
+    }
+
+    /// The plan's collision test of step 4: an old slab laid on a trench
+    /// of 4,400 km (48 rows), its plate free, led by the slab alone; a
+    /// continent on the plate's northern half, three cells from the
+    /// trench. The checks are the ledger's (nothing lost, the old side
+    /// dipping); the contact, the break, the tear's run and the plate torn
+    /// (STEP) are read.
+    #[test]
+    #[ignore = "a long run; read with --nocapture"]
+    fn a_continent_breaks_its_slab_off() {
+        let (cols, rows, edge) = (46_usize, 48_usize, 23_usize);
+        let s = Settings::default();
+        let pull = Drive {
+            pull: true,
+            angle_deg: 0,
+        };
+        let mut g = Globe::new(
+            Net::plane(cols, rows, false),
+            Setup::default(),
+            Scene::default(),
+            &s,
+        );
+        for i in 0..g.net.len() {
+            let (r, c) = (i / cols, i % cols);
+            g.set_age(i, if c < edge { 80 } else { 30 });
+            if r < rows / 2 && (14..20).contains(&c) {
+                g.set_continent(i);
+            }
+        }
+        let first: i64 = 400_000;
+        g.slabs = (0..g.net.links.len())
+            .filter(|&l| {
+                let k = &g.net.links[l];
+                !k.diag && k.i as usize % cols + 1 == edge && k.j as usize % cols == edge
+            })
+            .map(|l| {
+                let k = g.net.links[l];
+                Slab {
+                    dip: wunit(wsub(g.net.x[k.i as usize], g.net.x[k.j as usize])),
+                    link: l as u32,
+                    over: k.j,
+                    under: k.i,
+                    km: k.face_km,
+                    down_m: first,
+                    age_mm: 80 * first,
+                    light_mm: 0,
+                    born_kyr: 0,
+                }
+            })
+            .collect();
+        g.lay_slabs();
+        g.scene.force = vec![[0, 0]; g.net.len()];
+        g.subduction = true;
+        let mut h = Hybrid::new(g, 5_000);
+        let row_of = |sl: &Slab| sl.over as usize / cols;
+        let (mut contact, mut broken) = (vec![None; rows], vec![None; rows]);
+        let (mut wrong_side, mut steps, mut reborn) = (0_usize, 0_usize, 0_usize);
+        let mut lines = Vec::new();
+        while h.t_kyr() < 80_000 {
+            let st = h.step(&s, pull, 1000);
+            let t = h.t_kyr();
+            let g = &h.globe;
+            steps += g.trenches.steps;
+            reborn += g.trenches.born;
+            let mut here = vec![false; rows];
+            for sl in &g.slabs {
+                // A slab born later may dip the other way (the overriding
+                // plate's floor under the continent: a reversal).
+                if sl.born_kyr == 0 && sl.under as usize % cols >= sl.over as usize % cols {
+                    wrong_side += 1;
+                }
+                if sl.born_kyr > 0 {
+                    continue;
+                }
+                let r = row_of(sl);
+                here[r] = true;
+                if sl.light_mm > 0 && contact[r].is_none() {
+                    contact[r] = Some(t);
+                }
+            }
+            for r in 0..rows {
+                if !here[r] && broken[r].is_none() {
+                    broken[r] = Some(t);
+                }
+            }
+            if t % 1000 == 0 {
+                let v = |r: usize| g.velocity(r * cols + 5)[0] / 1000;
+                let thick = (0..g.net.len())
+                    .filter(|&i| g.continental(i))
+                    .map(|i| g.cont[i] / g.area[i].max(1))
+                    .max()
+                    .unwrap_or(0);
+                let light: Vec<i64> = [5, 20, 30, 40]
+                    .iter()
+                    .map(|&r| {
+                        g.slabs
+                            .iter()
+                            .find(|sl| row_of(sl) == r)
+                            .map_or(-1, |sl| sl.light_mm / 1_000_000)
+                    })
+                    .collect();
+                lines.push(format!(
+                    "{:>3} My{}: {} slabs, broken {}, tears {}, STEP {steps}, born {reborn}, plate north {} south {} mm/yr, crust in (km², rows 5/20/30/40) {light:?}, thickest crust {} km",
+                    t / 1000,
+                    if st.evaluated { "*" } else { " " },
+                    g.slabs.len(),
+                    broken.iter().filter(|b| b.is_some()).count(),
+                    g.tears.len(),
+                    v(10),
+                    v(40),
+                    thick / 1000
+                ));
+            }
+        }
+        for l in &lines {
+            println!("{l}");
+        }
+        let my = |x: Option<i64>| x.map_or("-".to_string(), |t| format!("{}", t / 1000));
+        for r in (0..rows).filter(|&r| r % 4 == 0 || broken[r].is_some()) {
+            println!(
+                "row {r:>2}: contact {} My, broken {} My",
+                my(contact[r]),
+                my(broken[r])
+            );
+        }
+        let g = &h.globe;
+        for sl in g.slabs.iter().filter(|sl| row_of(sl) % 8 == 5) {
+            println!(
+                "row {}: slab {} km of {} My, weighs {} kg/m, its crust holds {} kg/m ({} km² pushed in)",
+                row_of(sl),
+                sl.down_km(),
+                sl.age_my(),
+                slab_kg_m(sl.age_my(), sl.down_km().min(SLAB_FULL_KM), 0),
+                (OCEAN_KG - CONTINENT_KG) * sl.light_mm,
+                sl.light_mm / 1_000_000
+            );
+        }
+        println!(
+            "wrong side {wrong_side}, STEP {steps}, area error {}",
+            st_err(g)
+        );
+        assert_eq!(st_err(g), 0);
+        assert_eq!(wrong_side, 0);
     }
 }
