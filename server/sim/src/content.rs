@@ -3968,15 +3968,10 @@ pub struct Fire {
     /// knows is the union of them. A long duration, written in seasons
     /// (D09); see [`Fire::hearth_nights`].
     pub hearth_seasons: u32,
-    /// How many days a told state of a kind is worth believing for each
-    /// hour of work one of its plants holds (its crop's `grams` of a usual
-    /// year over `per_hour_g`, `crops.ron`): over that many days of the
-    /// record's age a listener's credit loses its 50 points of age, never
-    /// over more days than the crop has left in its season (lot 5a, D55
-    /// amended). Leaves picked in minutes are old news by the next
-    /// evening, nuts keep for weeks.
-    pub told_days_per_hour: u32,
-    /// The most days a told state is worth believing, whatever it bears.
+    /// The most journées a told state is worth believing, whatever the
+    /// listener remembers its kind bore (K12, 2 December 2026: before, a
+    /// number of days for each hour of work a plant holds,
+    /// `told_days_per_hour`, read in the content).
     pub told_days_max: u32,
     /// How many denials a present body tells a night at most, besides its
     /// `told_per_night`: places it found bare where the record it held
@@ -3994,7 +3989,6 @@ impl Default for Fire {
             heard_by_age: vec![(0, 0)],
             place_buckets: (1, 4),
             hearth_seasons: 0,
-            told_days_per_hour: 4,
             told_days_max: 20,
             denied_per_night: 0,
         }
@@ -4018,7 +4012,6 @@ impl Fire {
             heard_by_age: vec![(2, 6), (8, 12), (14, 20), (16, 24)],
             place_buckets: (1, 4),
             hearth_seasons: 4,
-            told_days_per_hour: 4,
             told_days_max: 20,
             denied_per_night: 6,
         }
@@ -4079,9 +4072,9 @@ impl Fire {
                 "fire: hearth_seasons is a season or more when the fire is on",
             ));
         }
-        if self.on() && (self.told_days_per_hour == 0 || self.told_days_max == 0) {
+        if self.on() && self.told_days_max == 0 {
             return Err(ContentError::Needs(
-                "fire: told_days_per_hour and told_days_max are a day or more when the fire is on",
+                "fire: told_days_max is a day or more when the fire is on",
             ));
         }
         Ok(())

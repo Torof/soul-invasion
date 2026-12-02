@@ -4255,54 +4255,41 @@ fn copy_way(
     lost
 }
 
-/// How many days a told state of a kind bearing `crop` is worth believing
-/// (D55, amended by lot 5a): `fire.told_days_per_hour` for each hour of
-/// work one of its plants holds in a usual cycle (its crop's grams of a
-/// cycle, [`crops::cycle_grams`], over `per_hour_g`), at most
-/// `fire.told_days_max`, at least one. A kind the listener believes
-/// bearing nothing now is old news. No telepathy (amended 30 November and
-/// 1 December 2026): the season's true end is known to nobody; what the
-/// listener believes of the kind is its own ([`Seasons`]).
-fn told_days(world: &World, rules: &Content, crop: Option<usize>) -> u32 {
-    let fire = &rules.needs.fire;
-    let Some(crop) = crop else {
-        return 1;
-    };
-    let crop = &rules.crops[crop];
-    let usual = crops::cycle_grams(crop, world.calendar()).1;
-    let held_milli = u64::from(usual) * 1000 / u64::from(crop.per_hour_g.max(1));
-    let days = held_milli * u64::from(fire.told_days_per_hour) / 1000;
-    u32::try_from(days.min(u64::from(fire.told_days_max)).max(1)).unwrap_or(1)
+/// How many journées a told state of `kind` is worth believing to a
+/// listener who believes the seasons `known` (D55, amended on 2 December
+/// 2026, K12 of the study
+/// `content/ai-reserve/review/vivarium/lot-5/etude-savoir-appris-2026-12-02.md`):
+/// as long as it remembers the kind's last crop bore
+/// ([`CropsLived::bore`], lived, told or a founder's memory), at most
+/// `fire.told_days_max`, at least one; one that never lived a crop of the
+/// kind believes it as any tale, [`memory::TRUST_DAYS`]. Before, the hours
+/// of work a plant holds read in the content (its crop's grams of a cycle
+/// over `per_hour_g`). No telepathy (amended 30 November and 1 December
+/// 2026): the season's true end is known to nobody.
+fn told_days(rules: &Content, known: &Seasons, kind: u16) -> u32 {
+    let max = rules.needs.fire.told_days_max;
+    known
+        .lived(kind)
+        .and_then(|l| l.bore)
+        .map_or(memory::TRUST_DAYS, |bore| bore.clamp(1, max.max(1)))
 }
 
-/// The days of [`told_days`] by kind and by the crop believed, asked once
-/// a turn: many hear the same kinds.
-type KindDays = BTreeMap<(u16, Option<usize>), u32>;
-
-/// How many days the record `record` is worth believing to a listener who
-/// believes the seasons `known`: a place, as long as the longest-lasting
-/// kind it tells bearing ([`told_days`]); anything else,
-/// [`memory::TRUST_DAYS`]. A kind told bearing is believed in season as
-/// told (the crop the teller saw), unless the listener saw or heard it
-/// since the record's day: then what it holds.
-fn record_days(
-    (world, rules, food): (&World, &Content, &Food),
-    record: Option<&Record>,
-    known: &Seasons,
-    cache: &mut KindDays,
-) -> u32 {
+/// How many journées the record `record` is worth believing to a listener
+/// who believes the seasons `known`: a place, as long as the
+/// longest-lasting kind it tells bearing ([`told_days`]); anything else,
+/// [`memory::TRUST_DAYS`]. A kind the listener saw or heard bearing
+/// nothing since the record's day is old news: a journée.
+fn record_days(rules: &Content, record: Option<&Record>, known: &Seasons) -> u32 {
     match record {
         Some(Record::Place { states, day, .. }) => states
             .iter()
             .filter(|&&(_, bucket)| bucket > 0)
             .map(|&(kind, _)| {
-                let crop = known
-                    .since(kind, *day)
-                    .map_or_else(|| food.on_day(rules, kind, *day), |k| k.1)
-                    .map(|b| b.crop);
-                *cache
-                    .entry((kind, crop))
-                    .or_insert_with(|| told_days(world, rules, crop))
+                if known.since(kind, *day).is_some_and(|k| k.1.is_none()) {
+                    1
+                } else {
+                    told_days(rules, known, kind)
+                }
             })
             .max()
             .unwrap_or(memory::TRUST_DAYS),
@@ -7606,8 +7593,6 @@ impl Brains {
         self.food.refresh(world, rules);
         let (memory, food) = (&self.memory, &self.food);
         let rep = &rules.needs.reputation;
-        // A kind's lasting, once a dawn: many hold the same.
-        let mut lasting = KindDays::new();
         for (&id, mind) in &mut self.minds {
             let will = mind.will;
             // What it has seen of each teller, not the teller's will.
@@ -7620,12 +7605,7 @@ impl Brains {
                 else {
                     continue;
                 };
-                let days = record_days(
-                    (world, rules, food),
-                    Some(record),
-                    &mind.seasons,
-                    &mut lasting,
-                );
+                let days = record_days(rules, Some(record), &mind.seasons);
                 let credit = memory::credit_lasting(
                     seed,
                     (id, will),
@@ -7938,7 +7918,6 @@ impl Brains {
         // it bears (lot 5a, D55), and by what the listener saw itself
         // (amended 30 November 2026).
         self.food.refresh(world, rules);
-        let mut lasting = KindDays::new();
         let mut found: BTreeSet<(BodyId, RecordId)> = BTreeSet::new();
         for &id in present {
             let Some(body) = world.body(id) else {
@@ -7963,12 +7942,7 @@ impl Brains {
                         (id, own_will),
                         (teller, standing_in(&reputed, teller)),
                         (rec_day, day, dawn),
-                        record_days(
-                            (world, rules, &self.food),
-                            self.memory.get(record),
-                            &listener.seasons,
-                            &mut lasting,
-                        ),
+                        record_days(rules, self.memory.get(record), &listener.seasons),
                     );
                     Some((
                         std::cmp::Reverse(credit),
@@ -24248,10 +24222,9 @@ mod tests {
             (from, 0),
             (1, 1, 2),
             record_days(
-                (&world, &rules, &brains.food),
+                &rules,
                 brains.memory.get(record),
                 &brains.mind(listener).unwrap().seasons,
-                &mut KindDays::new(),
             ),
         );
         assert_eq!(heard[0], again);
@@ -24262,19 +24235,28 @@ mod tests {
     }
 
     #[test]
-    fn a_place_heard_is_believed_less_as_it_ages_as_fast_as_what_it_bears_goes() {
+    fn a_place_heard_is_believed_less_as_it_ages_as_long_as_the_listener_lived_its_kind_bear() {
+        // K12 (2 December 2026): the listener remembers the leaves' last
+        // crop over in a journée, the roots' after fifteen.
         let rules = fire_rules();
         let (mut world, mut brains) = camp_of(2, &rules);
         let (teller, listener) = (BodyId(1), BodyId(2));
         let leaves = brains.food.numbers["dandelion"];
         let roots = brains.food.numbers["cattail"];
         brains.food.refresh(&world, &rules);
-        let crop = |kind| brains.food.now(kind).map(|b| b.crop);
-        let quick = told_days(&world, &rules, crop(leaves));
-        let slow = told_days(&world, &rules, crop(roots));
-        assert!(
-            quick < slow,
-            "leaves picked in minutes are old news before roots: {quick} {slow} days"
+        let known = &mut brains.minds.get_mut(&listener).unwrap().seasons;
+        known.lived_mut(leaves).bore = Some(1);
+        known.lived_mut(roots).bore = Some(15);
+        let known = &brains.minds[&listener].seasons;
+        let (quick, slow) = (
+            told_days(&rules, known, leaves),
+            told_days(&rules, known, roots),
+        );
+        assert_eq!((quick, slow), (1, 15));
+        // One that never lived a crop of the kind: any tale's ten.
+        assert_eq!(
+            told_days(&rules, &Seasons::default(), roots),
+            memory::TRUST_DAYS
         );
         saw_place(&world, &rules, &mut brains, teller, (2, 2), leaves, 5);
         saw_place(&world, &rules, &mut brains, teller, (3, 3), roots, 5);
@@ -27481,18 +27463,10 @@ mod tests {
         let mind = &brains.minds[&listener];
         let record = mind.places[&(3, 3)].access.unwrap().record;
         assert!(mind.seasons.now(roots).is_some(), "told bearing");
-        let days = |known: &Seasons| {
-            record_days(
-                (&world, &rules, &brains.food),
-                brains.memory.get(record),
-                known,
-                &mut KindDays::new(),
-            )
-        };
-        let crop = brains.food.now(roots).map(|b| b.crop);
+        let days = |known: &Seasons| record_days(&rules, brains.memory.get(record), known);
         assert_eq!(
             days(&mind.seasons),
-            told_days(&world, &rules, crop),
+            told_days(&rules, &mind.seasons, roots),
             "as told"
         );
         let mut since = mind.seasons.clone();
