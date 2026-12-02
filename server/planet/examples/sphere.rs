@@ -1071,6 +1071,9 @@ fn bench(out: &Path, s: &Settings, planet: Net, pictures: bool, seed: u64, my: i
                 "seed {seed} {} My: {line}, broken {broken}, welds {welds}",
                 h.t_kyr() / 1000
             );
+            if h.t_kyr() < 10_000 || (h.t_kyr() >= 50_000 && h.t_kyr() < 55_000) {
+                let _ = write!(rep, "{}", plate_table(g));
+            }
             if pictures && h.t_kyr() >= next_frame {
                 next_frame += 50_000;
                 frames.push(globe_draw::planet_frame(
@@ -1087,6 +1090,80 @@ fn bench(out: &Path, s: &Settings, planet: Net, pictures: bool, seed: u64, my: i
         save(&out.join(format!("bench-{seed}.png")), &frames);
     }
     rep
+}
+
+/// The bench's plates of 100+ cells: their size, floor age, the trench
+/// they sink at (as the sinking plate) and ride over, how far their slabs
+/// hang, the collisions on their rim and their speed: what drives each
+/// and what holds it.
+fn plate_table(g: &Globe) -> String {
+    let n = g.net.len();
+    let (labels, np) = g.plates();
+    let mut cells = vec![0_i64; np];
+    let mut age = vec![0_i64; np];
+    let mut speed = vec![0_f64; np];
+    for i in 0..n {
+        let p = labels[i] as usize;
+        cells[p] += 1;
+        age[p] += g.age_my(i);
+        let v = g.velocity(i);
+        speed[p] += ((i128::from(v[0]).pow(2) + i128::from(v[1]).pow(2)) as f64).sqrt() / 1000.0;
+    }
+    let (mut under, mut over, mut down) = (vec![0_i64; np], vec![0_i64; np], vec![0_i64; np]);
+    let (mut torque, mut torque_abs) = (vec![[0_f64; 3]; np], vec![0_f64; np]);
+    for sl in &g.slabs {
+        if g.mode[sl.link as usize] != Mode::Closes {
+            continue;
+        }
+        let u = labels[sl.under as usize] as usize;
+        under[u] += sl.km;
+        // The torque of its pull on the sinking plate, as a unit pull per
+        // km: x × the dip, toward the trench.
+        let x = g.net.x[sl.under as usize].map(|c| c as f64 / GS as f64);
+        let d = sl.dip.map(|c| c as f64 / GS as f64);
+        let t = [
+            x[1] * d[2] - x[2] * d[1],
+            x[2] * d[0] - x[0] * d[2],
+            x[0] * d[1] - x[1] * d[0],
+        ];
+        let km = sl.km as f64;
+        for q in 0..3 {
+            torque[u][q] += t[q] * km;
+        }
+        torque_abs[u] += (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt() * km;
+        down[u] += sl.down_m / 1000 * sl.km;
+        over[labels[sl.over as usize] as usize] += sl.km;
+    }
+    let mut collide = vec![0_i64; np];
+    for (l, k) in g.net.links.iter().enumerate() {
+        if k.diag || g.on_slab[l] || g.mode[l] != Mode::Closes {
+            continue;
+        }
+        for c in [k.i, k.j] {
+            collide[labels[c as usize] as usize] += k.face_km;
+        }
+    }
+    let mut out = String::from(
+        "    plate  cells  floor My  sinks at km  slab down km  rides over km  collisions km  speed mm/yr  pulls kept ‰\n",
+    );
+    for p in 0..np {
+        if cells[p] < 100 {
+            continue;
+        }
+        let _ = writeln!(
+            out,
+            "    {p:>5}  {:>5}  {:>8}  {:>11}  {:>12}  {:>13}  {:>13}  {:>11.1}  {:>12.0}",
+            cells[p],
+            age[p] / cells[p],
+            under[p],
+            down[p] / under[p].max(1),
+            over[p],
+            collide[p],
+            speed[p] / cells[p] as f64,
+            torque[p].iter().map(|c| c * c).sum::<f64>().sqrt() * 1000.0 / torque_abs[p].max(1e-9)
+        );
+    }
+    out
 }
 
 /// The rim of the cap: intact (80 My floor), damaged, or damaged and hot.
