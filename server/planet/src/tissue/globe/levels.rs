@@ -296,15 +296,6 @@ impl RLevel {
             return Some((Self::new(diag, off, keys), up));
         }
     }
-
-    /// The rounding's floor of a solve on this level: each node's
-    /// stiffness over one unit, squared and summed.
-    pub(crate) fn floor(&self) -> i128 {
-        self.diag
-            .iter()
-            .map(|d| (d[0].max(d[4]).max(d[8]) >> 20).pow(2))
-            .fold(0_i128, i128::saturating_add)
-    }
 }
 
 pub(crate) fn transpose(t: &B3) -> B3 {
@@ -358,9 +349,24 @@ impl Ladder {
     }
 }
 
-/// Conjugate gradients on `A δ = r` for the first level of `mg`,
-/// preconditioned by its V-cycle, to `share` ppm of the start's residual
-/// norm (or the rounding's floor), at most `cap` steps.
+/// The conjugate gradient on the plates' level, preconditioned by the
+/// V-cycle, from zero: done when the preconditioned residual rᵀM⁻¹r has
+/// fallen by `share` ppm squared (its scale is the step's, whatever the
+/// forces'). Every ten steps the residual is computed again from the
+/// operator (residual replacement, van der Vorst and Ye 2000): the
+/// carried one drifts in the rounding; if the true one has grown past
+/// four times it, the best iterate so far is returned. Its steps.
+///
+/// Its products of a force by a motion shift each by its own scale,
+/// fixed at the start (a motion is small beside a force: both shifted
+/// alike, the motion read zero and the solve stopped at once).
+/// `a / b` in 2^-24 fixed point, both shifted down alike first if `a`
+/// would overflow.
+fn ratio24(a: i128, b: i128) -> i128 {
+    let s = (128 - a.unsigned_abs().leading_zeros() + 25).saturating_sub(126);
+    ((a >> s) << 24) / (b >> s).max(1)
+}
+
 pub(crate) fn pcg(
     mg: &Ladder,
     r0: &[[i128; 3]],
@@ -369,42 +375,77 @@ pub(crate) fn pcg(
 ) -> (Vec<[i128; 3]>, usize) {
     let a = &mg.levels[0];
     let n = r0.len();
-    let dot = |x: &[[i128; 3]], y: &[[i128; 3]]| -> i128 {
-        // Scaled down so a sum of squares of forces fits.
-        (0..n)
-            .map(|i| {
-                (0..3)
-                    .map(|k| (x[i][k] >> 16) * (y[i][k] >> 16))
-                    .sum::<i128>()
-            })
-            .fold(0_i128, i128::saturating_add)
+    let bits = |x: &[[i128; 3]]| -> u32 {
+        128 - x
+            .iter()
+            .flatten()
+            .map(|v| v.unsigned_abs())
+            .max()
+            .unwrap_or(0)
+            .leading_zeros()
     };
     let mut d = vec![[0_i128; 3]; n];
     let mut r = r0.to_vec();
-    let rr0 = dot(r0, r0);
-    let tol = (rr0 / 1_000_000 * share / 1_000_000 * share).max(a.floor() >> 32);
     let mut p = mg.vcycle(0, &r);
+    let (sf, sv) = (bits(r0).saturating_sub(52), bits(&p).saturating_sub(52));
+    // A force by a motion; a force by a force (shifted 4 bits more).
+    let dot = |f: &[[i128; 3]], v: &[[i128; 3]]| -> i128 {
+        (0..n)
+            .map(|i| {
+                (0..3)
+                    .map(|k| (f[i][k] >> sf).saturating_mul(v[i][k] >> sv))
+                    .fold(0_i128, i128::saturating_add)
+            })
+            .fold(0_i128, i128::saturating_add)
+    };
+    let sq = |f: &[[i128; 3]]| -> i128 {
+        (0..n)
+            .map(|i| {
+                (0..3)
+                    .map(|k| (f[i][k] >> (sf + 4)).pow(2))
+                    .fold(0_i128, i128::saturating_add)
+            })
+            .fold(0_i128, i128::saturating_add)
+    };
     let mut rz = dot(&r, &p);
+    let tol = rz / 1_000_000 * share / 1_000_000 * share;
+    let (mut best, mut best_rr) = (d.clone(), sq(r0));
     for it in 0..cap {
-        if dot(&r, &r) <= tol || rz <= 0 {
+        if rz <= tol || rz <= 0 {
             return (d, it);
         }
         let h = a.apply(&p);
-        let php = dot(&p, &h);
+        let php = dot(&h, &p);
         if php <= 0 {
             return (d, it);
         }
         // α = rz / php in 2^-24 fixed point.
-        let alpha = (rz << 24) / php;
+        let alpha = ratio24(rz, php);
         for i in 0..n {
             for k in 0..3 {
                 d[i][k] += (alpha * p[i][k]) >> 24;
                 r[i][k] -= (alpha * h[i][k]) >> 24;
             }
         }
+        if (it + 1) % 10 == 0 {
+            let ad = a.apply(&d);
+            let carried = sq(&r);
+            for i in 0..n {
+                for k in 0..3 {
+                    r[i][k] = r0[i][k] - ad[i][k];
+                }
+            }
+            let rr = sq(&r);
+            if rr < best_rr {
+                (best, best_rr) = (d.clone(), rr);
+            }
+            if rr > carried.saturating_mul(4) && rr > best_rr {
+                return (best, it + 1);
+            }
+        }
         let z = mg.vcycle(0, &r);
         let rz1 = dot(&r, &z);
-        let beta = (rz1 << 24) / rz;
+        let beta = ratio24(rz1, rz);
         for i in 0..n {
             for k in 0..3 {
                 p[i][k] = z[i][k] + ((beta * p[i][k]) >> 24);

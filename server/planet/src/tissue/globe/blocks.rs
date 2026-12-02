@@ -12,9 +12,6 @@ use super::{Coeffs, Globe, Row, find};
 use crate::history::Settings;
 use crate::tissue::{Drive, Log, Mode, SETTLED_UM, VS, isqrt2, own_terms, respond};
 
-/// The largest change of a cell's velocity in one Newton step, µm a year
-/// × VS.
-pub(crate) const STEP_CAP: i64 = 100_000 * VS;
 /// At most this many Newton steps of the plates' balance.
 const RIGID_NEWTON_MAX: usize = 60;
 
@@ -266,6 +263,8 @@ impl<'a> Plates<'a> {
     /// motions of each plate, from `w`. Its Newton and conjugate-gradient
     /// steps.
     fn solve(&self, mut w: Vec<[i128; 3]>) -> (Vec<[i128; 3]>, usize, usize) {
+        /// The line search's unit step, in its fixed point.
+        const ONE: i64 = 1 << 20;
         let m = self.m;
         let g = self.g;
         let tol: Vec<i128> = self
@@ -276,23 +275,34 @@ impl<'a> Plates<'a> {
         let (mut newton, mut cgs, mut full) = (0, 0, 0);
         let along = |gr: &[[i128; 3]], d: &[[i128; 3]]| -> i128 {
             (0..m)
-                .map(|p| {
-                    (0..3)
-                        .map(|q| (gr[p][q] >> 8) * (d[p][q] >> 8))
-                        .sum::<i128>()
-                })
+                .map(|p| (0..3).map(|q| (gr[p][q] >> 16) * d[p][q]).sum::<i128>())
                 .sum()
         };
+        // Picard's (Kačanov's) secant steps first, Newton's after two full
+        // ones; a Newton step cut to less than half goes back to Picard's.
+        // Only Newton's decrement says the balance is found (as the
+        // evaluation's, [`Globe::balance`]).
+        let mut use_newton = false;
         for it in 0..RIGID_NEWTON_MAX {
             newton = it + 1;
-            let full_before = full;
-            let (gr, level) = self.gradient(&w, Some(full < 2));
+            let picard = !use_newton && full < 2 && g.setup.viscous_mm > 0;
+            let (gr, level) = self.gradient(&w, Some(picard));
             if (0..m).all(|p| gr[p].iter().all(|x| x.abs() <= tol[p])) {
                 break;
             }
             let level = level.expect("asked");
             let mg = Ladder::new(level);
-            let r: Vec<[i128; 3]> = gr.iter().map(|x| x.map(|v| -v)).collect();
+            // The step solved in a finer fixed point than the motions
+            // (as the evaluation's): the residual raised by 2^sh to some
+            // 2^60, the step back in 2^-sh quanta.
+            let top = gr
+                .iter()
+                .flatten()
+                .map(|x| x.unsigned_abs())
+                .max()
+                .unwrap_or(0);
+            let sh = 60_u32.saturating_sub(128 - top.leading_zeros()).min(30);
+            let r: Vec<[i128; 3]> = gr.iter().map(|x| x.map(|v| -v << sh)).collect();
             let (mut d, its) = pcg(&mg, &r, 50_000, 400);
             cgs += its;
             if along(&gr, &d) >= 0 {
@@ -301,56 +311,105 @@ impl<'a> Plates<'a> {
                     break;
                 }
             }
-            // A trust region on the cells' velocities.
-            let big = (0..g.net.len())
+            let s0 = along(&gr, &d) >> sh;
+            // The Newton decrement against every cell off by a quarter of
+            // [`SETTLED_UM`] against its own drag (Boyd and Vandenberghe
+            // 2004, § 9.5.1), in `along`'s scale (2^-16).
+            let enough = (0..g.net.len())
                 .map(|i| {
-                    let v = pw(&self.basis[i], d[self.plate[i] as usize]);
-                    v[0].abs().max(v[1].abs())
+                    let p = self.plate[i] as usize;
+                    let v = pw(&self.basis[i], w[p]);
+                    let (_, _, h) = own_terms(self.k.drag0[i], self.k.lin[i], g.v0, v[0], v[1]);
+                    i128::from(h[0].max(h[1])).max(1) * i128::from(SETTLED_UM * VS / 4).pow(2) / 2
                 })
-                .max()
-                .unwrap_or(0);
-            if big > STEP_CAP {
-                for x in &mut d {
-                    *x = x.map(|v| v * i128::from(STEP_CAP) / i128::from(big));
+                .sum::<i128>()
+                >> 16;
+            if -s0 <= 2 * enough {
+                if !picard {
+                    break;
                 }
+                use_newton = true;
             }
-            let (mut lo, mut hi) = (0_i64, 1024_i64);
+            // The step along d to a slope a tenth of the start's (strong
+            // Wolfe, c₂ = 0.1; Nocedal and Wright 2006, § 3.1): bracketed,
+            // then regula falsi (Illinois), each guess a sixteenth of the
+            // bracket from its ends; no cap, no forced step.
             let mut tw = w.clone();
-            let at = |a: i64, tw: &mut Vec<[i128; 3]>| -> i128 {
+            let slope = |a: i64, tw: &mut Vec<[i128; 3]>| -> i128 {
                 for p in 0..m {
                     for q in 0..3 {
-                        tw[p][q] = w[p][q] + d[p][q] * i128::from(a) / 1024;
+                        tw[p][q] = w[p][q] + ((d[p][q] * i128::from(a)) >> (20 + sh));
                     }
                 }
                 let (g1, _) = self.gradient(tw, None);
-                along(&g1, &d)
+                along(&g1, &d) >> sh
             };
-            if at(hi, &mut tw) > 0 {
-                for _ in 0..10 {
-                    let mid = i64::midpoint(lo, hi);
-                    if at(mid, &mut tw) > 0 {
-                        hi = mid;
+            let flat = |x: i128| x.abs() <= s0.abs() / 10;
+            let (mut lo, mut s_lo, mut hi, mut s_hi) = (0_i64, s0, 0_i64, 0_i128);
+            let s1 = slope(ONE, &mut tw);
+            if s1 <= 0 {
+                (lo, s_lo) = (ONE, s1);
+                let mut a = 2 * ONE;
+                while !flat(s_lo) && a <= 64 * ONE {
+                    let sa = slope(a, &mut tw);
+                    if sa <= 0 {
+                        (lo, s_lo) = (a, sa);
+                        a *= 2;
                     } else {
-                        lo = mid;
+                        (hi, s_hi) = (a, sa);
+                        break;
                     }
                 }
-                at(lo.max(1), &mut tw);
+            } else {
+                (hi, s_hi) = (ONE, s1);
+                let mut a = ONE / 2;
+                while a > 0 {
+                    let sa = slope(a, &mut tw);
+                    if sa <= 0 {
+                        (lo, s_lo) = (a, sa);
+                        break;
+                    }
+                    (hi, s_hi) = (a, sa);
+                    a /= 2;
+                }
             }
-            full = if hi == 1024 && lo == 0 { full + 1 } else { 0 };
-            let moved = (0..g.net.len())
-                .map(|i| {
-                    let p = self.plate[i] as usize;
-                    let a = pw(&self.basis[i], tw[p]);
-                    let b = pw(&self.basis[i], w[p]);
-                    (a[0] - b[0]).abs().max((a[1] - b[1]).abs())
-                })
-                .max()
-                .unwrap_or(0);
-            w = tw;
-            let picard = full_before < 2 && g.setup.viscous_mm > 0;
-            if moved <= SETTLED_UM * VS && !picard {
+            let (mut cuts, mut kept) = (0, 0_i32);
+            while hi > 0 && !flat(s_lo) && cuts < 8 {
+                let span = hi - lo;
+                if span < 2 {
+                    break;
+                }
+                let guess = i128::from(lo) + i128::from(span) * (-s_lo) / (s_hi - s_lo).max(1);
+                let a = (guess as i64).clamp(lo + (span / 16).max(1), hi - (span / 16).max(1));
+                let sa = slope(a, &mut tw);
+                if sa <= 0 {
+                    (lo, s_lo) = (a, sa);
+                    kept = if kept > 0 { kept + 1 } else { 1 };
+                    if kept >= 2 {
+                        s_hi /= 2;
+                    }
+                } else {
+                    (hi, s_hi) = (a, sa);
+                    kept = if kept < 0 { kept - 1 } else { -1 };
+                    if kept <= -2 {
+                        s_lo /= 2;
+                    }
+                }
+                cuts += 1;
+            }
+            if lo == 0 {
                 break;
             }
+            for p in 0..m {
+                for q in 0..3 {
+                    tw[p][q] = w[p][q] + ((d[p][q] * i128::from(lo)) >> (20 + sh));
+                }
+            }
+            full = if lo >= ONE { full + 1 } else { 0 };
+            if !picard && lo < ONE / 2 {
+                use_newton = false;
+            }
+            w = tw;
         }
         (w, newton, cgs)
     }
