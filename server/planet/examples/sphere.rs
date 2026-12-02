@@ -95,6 +95,28 @@ fn main() {
             "rigid" => rigid(&s, planet()),
             "cap" => cap(&out, &s, planet(), pictures, true),
             "cap-intact" => cap(&out, &s, planet(), pictures, false),
+            "cap-look" => {
+                let r = cap(&out, &s, planet(), false, true);
+                r.lines().next().unwrap_or("").to_string() + "\n"
+            }
+            "cap-cut" => {
+                // The rim's band taken out: the cap and the rest apart.
+                let whole = planet();
+                let c = unit([2.0, 1.0, 3.0]);
+                let (rim, cell) = (30.0_f64.to_radians(), CELL_KM as f64 / RADIUS_KM);
+                let kept: Vec<usize> = (0..whole.len())
+                    .filter(|&i| {
+                        ((dot(f3(whole.x[i]), c).clamp(-1.0, 1.0).acos() - rim) / cell).abs() > 1.0
+                    })
+                    .collect();
+                cap(
+                    &out,
+                    &s,
+                    whole.piece(&kept, |_, _| Outer::Wall),
+                    false,
+                    false,
+                )
+            }
             "square" => square(&out, &s, &planet(), pictures),
             "square-look" => square_look(&s, &planet()),
             "transport" => transport(&out, &s, planet(), pictures),
@@ -421,7 +443,7 @@ fn pull_apart(
     }
     // A fixed pull (`load` > 0) for 3 My, or a pull growing from half the
     // cut's strength by 5 % a My until a band crosses most of the disc
-    // (as many yielding links as 80 % of its width in cells), then held
+    // (its yielding links reaching over 80 % of its width), then held
     // 2 My.
     let ramp = load <= 0.0;
     let across = width_km / CELL_KM as f64 * 0.8;
@@ -447,7 +469,27 @@ fn pull_apart(
         let clock = Instant::now();
         let st = h.step(s, calm(), 250);
         cost.add(st.evaluated, clock.elapsed().as_secs_f64() * 1000.0);
-        if ramp && broke.is_none() && st.log.yielding as f64 >= across {
+        // Across: the yielding links reach over 80 % of the disc's width
+        // along the cut (their count would not do: a band crosses more
+        // links a cell with the diagonals).
+        let reach = {
+            let g = &h.globe;
+            let along: Vec<f64> = g
+                .net
+                .links
+                .iter()
+                .enumerate()
+                .filter(|&(l, _)| g.mode[l] != Mode::Holds)
+                .map(|(_, k)| {
+                    let (a, b) = (place(x3(g, k.i as usize)), place(x3(g, k.j as usize)));
+                    f64::midpoint(a[0], b[0])
+                })
+                .collect();
+            let lo = along.iter().copied().fold(f64::MAX, f64::min);
+            let hi = along.iter().copied().fold(f64::MIN, f64::max);
+            if along.is_empty() { 0.0 } else { hi - lo }
+        };
+        if ramp && broke.is_none() && reach >= across && st.log.yielding > 0 {
             broke = Some((h.t_kyr(), now));
         }
     }
@@ -727,14 +769,50 @@ fn cap(out: &Path, s: &Settings, planet: Net, pictures: bool, weak_rim: bool) ->
             }
         }
     }
+    // The torques about the axis: what the cap's forces give, and the
+    // most the links across the rim can hold (sliding at their strength
+    // at no slip, each at its lever).
+    {
+        let lever = |x: F3| cross(axis, x);
+        let mut drive = 0.0;
+        for i in 0..n {
+            if inside[i] {
+                let f = g.scene.force[i];
+                let f3d = f3(g.net.lift(i, f)).map(|v| v * GS as f64);
+                drive += dot(f3d, unit(lever(x3(&g, i)))) * norm(lever(x3(&g, i)));
+            }
+        }
+        let (mut hold, mut hold_mid) = (0.0, 0.0);
+        for (l, k) in g.net.links.iter().enumerate() {
+            let (a, b) = (angle(x3(&g, k.i as usize)), angle(x3(&g, k.j as usize)));
+            let mid = unit(add(x3(&g, k.i as usize), x3(&g, k.j as usize)));
+            let st = g.link_strength(l);
+            let arm = norm(lever(mid));
+            if (a < rim) != (b < rim) {
+                hold += st.slide as f64 * arm;
+            }
+            if (a < rim - cell) != (b < rim - cell) {
+                hold_mid += st.slide as f64 * arm;
+            }
+        }
+        let _ = writeln!(
+            rep,
+            "torques about the axis (forces' units × radius): the cap's forces {drive:.3e}; the links across the rim can hold {hold:.3e} (across a circle one cell inside, intact: {hold_mid:.3e})"
+        );
+    }
     let mut h = Hybrid::new(g, 0);
     let mut cost = Cost::default();
     let mut frames = Vec::new();
     let map = globe_draw::map_cells(&Sphere::new(), 720, 360);
     let mut readings = Vec::new();
-    while h.t_kyr() < 5_000 {
+    let until = if n < 60_000 || !pictures { 500 } else { 5_000 };
+    while h.t_kyr() < until {
         let clock = Instant::now();
         let st = h.step(s, calm(), 500);
+        println!(
+            "# cap step: {} picard, {} cg, {} yielding",
+            st.log.picard, st.log.cg, st.log.yielding
+        );
         cost.add(st.evaluated, clock.elapsed().as_secs_f64() * 1000.0);
         let g = &h.globe;
         // Where the links yield: distance of their middle to the rim, cells.
@@ -1200,6 +1278,9 @@ fn transport(out: &Path, s: &Settings, planet: Net, pictures: bool) -> String {
             .max(st.log.ocean_err.abs())
             .max(st.log.cont_err.abs());
         let t = h.t_kyr();
+        if t % 10_000 == 0 {
+            println!("# transport {} My: {}", t / 1000, cost.line());
+        }
         if t % 50_000 == 0 {
             let g = &h.globe;
             let turned = um * t as f64 / 1e3 / (RADIUS_KM * 1e6);
