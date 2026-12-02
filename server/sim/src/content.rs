@@ -852,6 +852,114 @@ pub struct Needs {
     /// no slot, nothing told, bit for bit as before.
     #[serde(default, deserialize_with = "present")]
     pub objective: Option<ObjectiveSlot>,
+    /// The count of what follows (D66): each deed a body's hands keep
+    /// from a problem carries a count of the occasions of that problem,
+    /// done or not done, followed by the good or the bad; a deed that
+    /// does no better than without it, less what it costs, falls; the
+    /// count is told at the fire and heard at a weight. Absent: nothing
+    /// is counted, bit for bit as before.
+    #[serde(default, deserialize_with = "present")]
+    pub causes: Option<Causes>,
+}
+
+/// How long before an occasion a body looks at what it did (D66): the
+/// window of a kind of outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Window {
+    /// So many game days (journées).
+    Journees(u32),
+    /// So many seasons of the world's cycle (D09).
+    Seasons(u32),
+}
+
+/// The count of what follows (D66; the study
+/// `content/ai-reserve/review/vivarium/lot-5/etude-causes-2026-12-02.md`,
+/// its first step, approved by the project lead on 2 December 2026).
+/// Every value is a D30 placeholder, named and explained in
+/// `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Causes {
+    /// The occasions each side of a count (done, not done) needs before
+    /// the count may make its thing fall (the study's *m*).
+    pub each_side: u32,
+    /// A count heard weighs this percent of a lived one, times the
+    /// listener's credit in the teller (Yaniv 2004: about 70 against 30;
+    /// the project lead, 2 December 2026).
+    pub heard_percent: u32,
+    /// The counts a body tells at a fire, at most.
+    pub told_per_night: u32,
+    /// The window of each problem's occasion, by its refusal: a deed done
+    /// that long before the occasion or less was done for it. A problem
+    /// without a window counts nothing.
+    pub windows: Vec<(String, Window)>,
+    /// A deed neither done again nor heard of counts whole this many
+    /// seasons from its last renewal, then at half for `half_seasons`
+    /// more, then is forgotten (D59's law for a belief).
+    pub whole_seasons: u32,
+    /// See `whole_seasons`.
+    pub half_seasons: u32,
+}
+
+impl Causes {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            each_side: 3,
+            heard_percent: 30,
+            told_per_night: 2,
+            windows: vec![
+                ("full".to_owned(), Window::Seasons(1)),
+                ("thirst".to_owned(), Window::Seasons(1)),
+                ("cold".to_owned(), Window::Journees(1)),
+            ],
+            whole_seasons: 4,
+            half_seasons: 4,
+        }
+    }
+
+    /// The window of the refusal `refusal`, in game days, in a cycle of
+    /// `days_per_cycle` days; `None` when it has none.
+    #[must_use]
+    pub fn window_days(&self, refusal: &str, days_per_cycle: u32) -> Option<u32> {
+        self.windows
+            .iter()
+            .find(|(r, _)| r == refusal)
+            .map(|(_, w)| match *w {
+                Window::Journees(d) => d,
+                Window::Seasons(s) => season_days(s, days_per_cycle),
+            })
+    }
+
+    /// The days a count counts whole, and in all, without renewal, in a
+    /// cycle of `days_per_cycle` days.
+    #[must_use]
+    pub fn whole_days(&self, days_per_cycle: u32) -> (u32, u32) {
+        let whole = season_days(self.whole_seasons, days_per_cycle).max(1);
+        (
+            whole,
+            whole + season_days(self.half_seasons, days_per_cycle),
+        )
+    }
+
+    fn validate(&self) -> Result<(), ContentError> {
+        let windows = self.windows.iter().all(|(_, w)| match *w {
+            Window::Journees(d) => (1..=400).contains(&d),
+            Window::Seasons(s) => (1..=8).contains(&s),
+        });
+        if !(1..=20).contains(&self.each_side)
+            || self.heard_percent > 100
+            || self.told_per_night > 8
+            || !windows
+            || self.whole_seasons == 0
+        {
+            return Err(ContentError::Needs(
+                "causes: each_side 1 to 20, heard_percent at most 100, told_per_night at most 8, \
+                 windows of 1 to 400 journées or 1 to 8 seasons, whole_seasons at least 1",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The objective slot (D60; the project lead, 28 November 2026: "le
@@ -5132,6 +5240,9 @@ impl Needs {
         if let Some(objective) = &self.objective {
             objective.validate()?;
         }
+        if let Some(causes) = &self.causes {
+            causes.validate()?;
+        }
         self.hands.validate()
     }
 
@@ -6820,6 +6931,27 @@ mod bounds_tests {
         .unwrap()
         .validate_bounds()
         .unwrap();
+    }
+
+    #[test]
+    fn the_count_of_what_follows_is_the_repository_s_and_checked() {
+        let repo = crate::crops::tests::content();
+        let causes = repo.needs.causes.clone().expect("the section is on");
+        assert_eq!(causes, Causes::placeholders());
+        // A vivarium cycle of 64 days: a season is 16, the cold a journée.
+        assert_eq!(causes.window_days("cold", 64), Some(1));
+        assert_eq!(causes.window_days("full", 64), Some(16));
+        assert_eq!(causes.window_days("ill_gut", 64), None);
+        assert_eq!(causes.whole_days(64), (64, 128));
+        let mut c = Causes::placeholders();
+        c.each_side = 0;
+        assert!(c.validate().is_err(), "a count needs an occasion a side");
+        c = Causes::placeholders();
+        c.heard_percent = 101;
+        assert!(c.validate().is_err());
+        c = Causes::placeholders();
+        c.windows.push(("full".to_owned(), Window::Journees(0)));
+        assert!(c.validate().is_err(), "a window lasts");
     }
 
     #[test]

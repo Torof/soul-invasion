@@ -2047,4 +2047,57 @@
         give_up_minutes_by_will: [(0, 360), (100, 1440)],
         behind_tiles: 4,
     ),
+    // The count of what follows (D66, 2 December 2026; the study
+    // content/ai-reserve/review/vivarium/lot-5/etude-causes-2026-12-02.md,
+    // its first step; Rescorla 1968: one learns that a thing comes more
+    // often after than without). Each deed a body's hands keep from a
+    // problem (full, thirst, cold) counts, at each occasion of that
+    // problem (the moment its judge already reads: a gathering stopped,
+    // thirst come far from water, a dawn of the season it was lived in),
+    // whether the deed was done within its window, and whether the
+    // occasion went well (the problem not there) or badly. Its balance is
+    // what it changes (the share of good occasions when done less when
+    // not done; nothing while the count is mixed, the difference under
+    // the root of one over the occasions done plus one over those not
+    // done) times what the
+    // bad costs the body as it felt it (the time the felt cold takes to
+    // undo, the walk thirst cost, the walk home and back with the arms
+    // full), less the minutes the deed took it (from setting out to the
+    // gesture's end). With `each_side` occasions or more on both sides
+    // and a balance under zero, the deed falls: its hands no longer keep
+    // it (it is remembered as seen), and it is told as "it does not
+    // work". A deed that costs nothing and changes nothing stays (Foster
+    // and Kokko 2009). Its count is told at the fire the night after it
+    // moved; a listener who keeps the same deed hears it as its own
+    // heard count, `heard_percent` of a lived one times its credit in the
+    // teller, kept apart from its lived count. D30 placeholders:
+    //   each_side: 3 — the study's m: three occasions each side
+    //                (Tversky and Kahneman 1971: people trust small
+    //                samples);
+    //   heard_percent: 30 — Yaniv 2004, about 70 against 30, the
+    //                project lead's answer of 2 December 2026;
+    //   told_per_night: 2 — the counts a body tells at a fire, at most,
+    //                the fallen first, then the freshest;
+    //   windows — what was done this long before the occasion counts as
+    //                done for it: the cold, a journée (the day and the
+    //                night before the dawn; the study's nightfall-to-dawn
+    //                would never see the deeds, which are done by day);
+    //                the full arms and thirst, a season (a container made
+    //                days before still serves);
+    //   whole_seasons, half_seasons: 4, 4 — a deed neither done again
+    //                nor heard of counts whole a cycle, at half another,
+    //                then is forgotten (D59's law for a belief).
+    // The section absent: nothing is counted, bit for bit as before.
+    causes: (
+        each_side: 3,
+        heard_percent: 30,
+        told_per_night: 2,
+        windows: [
+            ("full", Seasons(1)),
+            ("thirst", Seasons(1)),
+            ("cold", Journees(1)),
+        ],
+        whole_seasons: 4,
+        half_seasons: 4,
+    ),
 )

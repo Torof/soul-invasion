@@ -98,6 +98,7 @@ mod acting;
 mod carer;
 #[cfg(test)]
 mod carer_tests;
+mod causes;
 mod handwork;
 mod learning;
 mod objective;
@@ -113,6 +114,7 @@ mod wake_tests;
 mod worth;
 #[cfg(test)]
 mod worth_tests;
+pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
 pub use handwork::{
     BRANCH, DEEDS, Deed, Deeds, EMBERS, FLAMES, HOLLOW, Handwork, NOTHING, TREE, container_deeds,
     cut_part, cut_species, kind_burning, kind_hollow, kind_material, kind_tree,
@@ -2557,6 +2559,20 @@ pub enum News {
         /// The tick.
         at: u64,
     },
+    /// What happened to `body`'s count of `deed` (D66): it fell, was
+    /// forgotten, told or heard. A measure.
+    Count {
+        /// Who.
+        body: BodyId,
+        /// The deed held.
+        deed: Deed,
+        /// The problem it was kept from.
+        problem: Option<u8>,
+        /// What happened.
+        step: CountStep,
+        /// The tick.
+        at: u64,
+    },
     /// `body`'s hands keep `deed` from now on (D57, amended 28 November
     /// 2026): it belongs to a chain that relieved a problem it lived.
     /// Said at its hands' next thought after the trial's end.
@@ -3310,6 +3326,9 @@ pub struct Mind {
     problems: Vec<Problem>,
     /// Its episodes and beliefs, and what it perceived for them (D59).
     learner: Learner,
+    /// The counts of what follows of the things it holds for causes
+    /// (D66).
+    counts: Counts,
     /// Where and when it last saw each close one it sat with at a fire
     /// (D56, amended 27 November 2026); empty without the search.
     kin: BTreeMap<BodyId, search::KinSeen>,
@@ -3548,6 +3567,7 @@ impl Mind {
             handwork: Handwork::default(),
             problems: Vec::new(),
             learner: Learner::default(),
+            counts: Counts::default(),
             slot: objective::Slot::default(),
             carer: carer::Carer::default(),
             kin: BTreeMap::new(),
@@ -3671,6 +3691,12 @@ impl Mind {
     /// Its hands (D57): the deeds it tries and how often it did each.
     pub fn handwork(&self) -> &Handwork {
         &self.handwork
+    }
+
+    /// The counts of what follows of the things it holds (D66).
+    #[must_use]
+    pub fn counts(&self) -> &Counts {
+        &self.counts
     }
 
     /// Its will, 0 to 100 (D50).
@@ -6516,6 +6542,7 @@ impl Brains {
                 mind.sky.lightened(now);
             }
             self.wake_cold(world, rules);
+            self.fade_counts(world, rules);
             self.vigil(world, rules);
             self.evening = None;
         }
@@ -7496,6 +7523,7 @@ impl Brains {
         if !fire.on() {
             return;
         }
+        self.tell_counts(world, rules, &circles);
         self.away_surprise(world, rules, &circles);
         let sat = rules.needs.search.is_some().then(|| circles.clone());
         let dawn = u32::try_from(today(world)).unwrap_or(u32::MAX);
