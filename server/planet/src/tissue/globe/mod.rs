@@ -539,6 +539,22 @@ impl Globe {
         self.net.lift(i, self.velocity(i))
     }
 
+    /// Each cell's own forces at this state, forces' units: what drives
+    /// it (pushes, pulls, imposed forces) and what its own brakes hold at
+    /// its velocity (the mantle's drag, its slab's and its plate's edge
+    /// brakes). What its links carry is the rest (a reading for benches).
+    #[must_use]
+    pub fn own_forces(&self, s: &Settings, drive: Drive) -> Vec<([i64; 2], [i64; 2])> {
+        let k = self.coeffs(s, drive);
+        (0..self.net.len())
+            .map(|i| {
+                let v = self.v[i];
+                let (_, f, _) = own_terms(k.drag0[i], k.lin[i], self.v0, v[0], v[1]);
+                ([k.b[i][0] / VS, k.b[i][1] / VS], [f[0] / VS, f[1] / VS])
+            })
+            .collect()
+    }
+
     /// Sets every cell's velocity to a rigid motion `r` (as
     /// [`Net::rigid`], µm a year × VS at one radius).
     pub fn set_rigid(&mut self, r: [i64; 3]) {
