@@ -10307,6 +10307,30 @@ fn decide_own(
         return mind.says(decision, Means::GatherStore);
     }
     let home = (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES;
+    // Nothing worth a step by day, its store not met (O3, amended 2
+    // December 2026: before, it walked home, the order "nothing to do,
+    // home"): it goes home only when home brings it something it weighs.
+    // A walk home it set off on for its reason goes on.
+    if gathers
+        && !full
+        && !home
+        && mind.doing != Doing::Home
+        && !nothing_home(world, rules, reserves, (id, hungry), mind)
+    {
+        mind.doing = Doing::Nothing;
+        mind.slot.say(Means::Idle);
+        if body.is_walking() || body.is_pausing() {
+            // Walking (home, or to a place gone): it stops where it is.
+            return decision(
+                Intention::MoveTo {
+                    body: id,
+                    target: here,
+                },
+                Why::Gather,
+            );
+        }
+        return None;
+    }
     // Out by its choice by day (amended 25 November 2026), it does not
     // walk home: going on, it looks farther; staying, or with nothing to
     // go on to, it stays where it stands until the night.
@@ -10495,6 +10519,30 @@ fn decide_own(
         mind.stop = Some((reason, carried_kj(world, rules, id)));
     }
     decision(Intention::MoveTo { body: id, target }, why)
+}
+
+/// Whether `id`, by day with nothing it knows worth a step and its store
+/// not met, goes home now rather than stay where it stands (O3, amended
+/// 2 December 2026; D61's frame). Staying gains nothing now and going
+/// costs the walk home, the walk it will make before the night either
+/// way: what tips it is what home holds for it. The food it carries,
+/// whose place is its hearth (the central place, Orians and Pearson
+/// 1979: a trip ends when nothing left is worth gathering, and the load
+/// goes home); hungry, its hearth's reserve it knows of. Carrying
+/// nothing, not hungry, it stays: a place it left for later may open
+/// again, and the evening's choice (the point of no return, the
+/// lever of a belief of the dark) takes it home. What it may do at home
+/// by day (its hands, its company) is not weighed: home brings no more
+/// than it brings anywhere.
+fn nothing_home(
+    world: &World,
+    rules: &Content,
+    reserves: &pooling::Reserves,
+    (id, hungry): (BodyId, bool),
+    mind: &Mind,
+) -> bool {
+    carried_kj(world, rules, id) > 0
+        || (hungry && pooling::known_share_kj(world, rules, reserves, mind) > 0)
 }
 
 /// A tree or plant to gather from, and the material its crop gives.
@@ -18369,9 +18417,11 @@ mod tests {
             "it drank at the river"
         );
         assert!(world.bodies[0].condition.thirst.points() < THIRSTY);
+        // Nothing to carry home, it stays by the water (O3, amended 2
+        // December 2026: before, it walked home after).
         assert!(
-            decided.iter().any(|(_, d)| d.why == Why::Home),
-            "and walks home after: {decided:?}"
+            decided.iter().all(|(_, d)| d.why != Why::Home),
+            "it stays: {decided:?}"
         );
         let mind = brains.mind(BodyId(1)).unwrap();
         assert!(
@@ -18444,12 +18494,42 @@ mod tests {
     }
 
     #[test]
+    fn by_day_with_nothing_worth_a_step_it_goes_home_only_for_what_home_holds() {
+        // O3, amended 2 December 2026: before, it walked home.
+        let mut world = field(64, 60, Pos::new(30, 30));
+        let rules = rules();
+        let id = world.bodies[0].id();
+        let mut mind = Mind::new(Pos::new(5, 5));
+        // Not hungry, knowing nothing to gather, carrying nothing: it
+        // stays where it stands.
+        assert_eq!(decide_alone(&world, &rules, id, &mut mind), None);
+        assert_eq!(mind.doing, Doing::Nothing);
+        // Carrying food, its trip is over: the load goes home.
+        laden(&mut world, &rules, id);
+        let mut mind = Mind::new(Pos::new(5, 5));
+        assert_eq!(
+            decide_alone(&world, &rules, id, &mut mind),
+            Some(Decision {
+                intention: Intention::MoveTo {
+                    body: id,
+                    target: Pos::new(5, 5)
+                },
+                why: Why::Home
+            })
+        );
+    }
+
+    #[test]
     fn at_night_it_walks_home_and_sleeps_there() {
         let mut world = field(64, 60, Pos::new(30, 30));
         let mut brains = piloted(&world);
-        // Born away from the camp by day: home first.
+        // Born away from the camp by day, nothing to carry home: it stays
+        // there (O3, amended 2 December 2026: before, home first).
         let (_, decided) = run(&mut world, &mut brains, 1);
-        assert_eq!(decided[0].1.why, Why::Home);
+        assert!(
+            decided.iter().all(|(_, d)| d.why != Why::Home),
+            "{decided:?}"
+        );
         let (events, decided) = run(&mut world, &mut brains, 7200);
         assert!(events.iter().any(|e| matches!(e, Event::NightFell { .. })));
         assert!(
@@ -18603,6 +18683,19 @@ mod tests {
 
     /// A field of 128 tiles, a lake from x 40 to 47 down to y 99, a body
     /// at `at`, its homes `a` (10, 50) and `b` (90, 50) on either side.
+    /// `id` picks up 100 g of berries where it stands: a load for its
+    /// hearth (O3, amended 2 December 2026).
+    fn laden(world: &mut World, rules: &Content, id: BodyId) {
+        let at = world.body(id).unwrap().pos();
+        let berries = world.spawn_item("berries", 100, at);
+        world.queue(Intention::PickUp {
+            body: id,
+            item: berries,
+        });
+        world.step(rules, &mut Vec::new());
+        assert!(carried_kj(world, rules, id) > 0);
+    }
+
     fn lake_between(at: Pos) -> (World, Pos, Pos) {
         let mut map = Map::filled(128, 128, Terrain::Grass);
         for x in 40..48 {
@@ -18635,7 +18728,10 @@ mod tests {
         // lake; its home going back to A, it sets off by that way, never
         // straight into the lake.
         let rules = trips_rules(0);
-        let (world, a, b) = lake_between(Pos::new(90, 50));
+        let (mut world, a, b) = lake_between(Pos::new(90, 50));
+        // A load for its hearth takes it home (O3, amended 2 December 2026).
+        let first_body = world.bodies[0].id();
+        laden(&mut world, &rules, first_body);
         let map = world.map();
         assert!(!clear_line(map, b, a), "the straight line is barred");
         let id = world.bodies[0].id();
@@ -18703,7 +18799,10 @@ mod tests {
     #[test]
     fn with_no_way_walked_between_its_homes_a_body_walks_home_straight_as_before() {
         let rules = trips_rules(0);
-        let (world, a, b) = lake_between(Pos::new(90, 50));
+        let (mut world, a, b) = lake_between(Pos::new(90, 50));
+        // A load for its hearth takes it home (O3, amended 2 December 2026).
+        let first_body = world.bodies[0].id();
+        laden(&mut world, &rules, first_body);
         let id = world.bodies[0].id();
         let mut brains = piloted_with(&world, &rules);
         let mind = brains.minds.get_mut(&id).unwrap();
