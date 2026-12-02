@@ -1097,18 +1097,37 @@ fn bench(out: &Path, s: &Settings, planet: Net, pictures: bool, seed: u64, my: i
 /// they sink at (as the sinking plate) and ride over, how far their slabs
 /// hang, the collisions on their rim and their speed: what drives each
 /// and what holds it.
+/// How much of the torque `d` the torque `b` holds, ‰ (its projection).
+fn share(d: &[f64; 3], b: &[f64; 3]) -> f64 {
+    let dd = d.iter().map(|c| c * c).sum::<f64>();
+    (d[0] * b[0] + d[1] * b[1] + d[2] * b[2]) * 1000.0 / dd.max(1e-9)
+}
+
 fn plate_table(g: &Globe, s: &Settings, drive: Drive) -> String {
     let n = g.net.len();
     let (labels, np) = g.plates();
     // Each plate's torques: what drives it, what its cells' own brakes
     // hold at its motion; the links carry the rest.
     let own = g.own_forces(s, drive);
+    let by_kind = g.link_forces_by_kind(s, drive);
     let mut t_drive = vec![[0_f64; 3]; np];
     let mut t_brake = vec![[0_f64; 3]; np];
+    // What the links hold, by what they do: locked below their strength,
+    // or yielding and opening (ridges), sliding (transforms), closing off a
+    // slab (collisions) or over one; then the yielding ones too slow to
+    // count as moving, again.
+    let mut t_kind = vec![[[0_f64; 3]; 6]; np];
     for i in 0..n {
         let p = labels[i] as usize;
         let x = g.net.x[i].map(|c| c as f64 / GS as f64);
-        for (f, t) in [(own[i].0, &mut t_drive[p]), (own[i].1, &mut t_brake[p])] {
+        let (tk, rest) = (
+            &mut t_kind[p],
+            [(own[i].0, &mut t_drive[p]), (own[i].1, &mut t_brake[p])],
+        );
+        let parts = rest
+            .into_iter()
+            .chain(by_kind[i].iter().copied().zip(tk.iter_mut()));
+        for (f, t) in parts {
             let w = g.net.lift(i, f).map(|c| c as f64);
             let c = [
                 x[1] * w[2] - x[2] * w[1],
@@ -1165,7 +1184,7 @@ fn plate_table(g: &Globe, s: &Settings, drive: Drive) -> String {
         }
     }
     let mut out = String::from(
-        "    plate  cells  floor My  sinks at km  slab down km  rides over km  collisions km  speed mm/yr  pulls kept ‰  own brakes / drive ‰\n",
+        "    plate  cells  floor My  sinks at km  slab down km  rides over km  collisions km  speed mm/yr  pulls kept ‰  own brakes / drive ‰  held by links ‰: locked  ridges  transforms  collisions  slabs  (of which creeping)\n",
     );
     for p in 0..np {
         if cells[p] < 100 {
@@ -1173,7 +1192,7 @@ fn plate_table(g: &Globe, s: &Settings, drive: Drive) -> String {
         }
         let _ = writeln!(
             out,
-            "    {p:>5}  {:>5}  {:>8}  {:>11}  {:>12}  {:>13}  {:>13}  {:>11.1}  {:>12.0}  {:>20.0}",
+            "    {p:>5}  {:>5}  {:>8}  {:>11}  {:>12}  {:>13}  {:>13}  {:>11.1}  {:>12.0}  {:>20.0}  {:>22.0}  {:>6.0}  {:>10.0}  {:>10.0}  {:>5.0}  {:>6.0}",
             cells[p],
             age[p] / cells[p],
             under[p],
@@ -1186,7 +1205,13 @@ fn plate_table(g: &Globe, s: &Settings, drive: Drive) -> String {
                 let (d, b) = (t_drive[p], t_brake[p]);
                 let dd = d.iter().map(|c| c * c).sum::<f64>();
                 (d[0] * b[0] + d[1] * b[1] + d[2] * b[2]) * 1000.0 / dd.max(1e-9)
-            }
+            },
+            share(&t_drive[p], &t_kind[p][0]),
+            share(&t_drive[p], &t_kind[p][1]),
+            share(&t_drive[p], &t_kind[p][2]),
+            share(&t_drive[p], &t_kind[p][3]),
+            share(&t_drive[p], &t_kind[p][4]),
+            share(&t_drive[p], &t_kind[p][5]),
         );
     }
     out

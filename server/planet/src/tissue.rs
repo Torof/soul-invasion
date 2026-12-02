@@ -31,6 +31,7 @@ use crate::history::rigid_laws::{
 use crate::history::{CONTINENT, CONTINENT_THICK, OCEAN, SLAB_FULL_KM, Settings};
 
 pub mod bench;
+pub mod channel;
 pub mod ductile;
 pub mod globe;
 pub mod hybrid;

@@ -486,6 +486,46 @@ impl Globe {
             .collect()
     }
 
+    /// What the links carry on each cell at the cells' velocities,
+    /// forces' units, split by what each link does: holds below its
+    /// strength, or yields and opens, slides, closes off a slab, closes
+    /// over one (by the direction of its slip, however slow); the sixth,
+    /// the yielding links slipping too slowly to count as moving, again
+    /// (a part of the four before). A reading for benches; the same signs
+    /// as [`Globe::own_forces`]' brakes.
+    #[must_use]
+    pub fn link_forces_by_kind(&self, s: &Settings, drive: Drive) -> Vec<[[i64; 2]; 6]> {
+        let n = self.net.len();
+        let m = self.net.links.len();
+        let k = self.coeffs(s, drive);
+        let through: Vec<bool> = (0..m).map(|l| self.joined(l)).collect();
+        let spins = self.spins(&through);
+        let rows = self.rows(&spins, &vec![true; m]);
+        let mut kinds: Vec<Vec<[i64; 2]>> = vec![vec![[0; 2]; n]; 6];
+        for (l, row) in rows.iter().enumerate() {
+            let (dn, ds) = row.at(&self.v);
+            let r = respond(k.kl[l], &k.st[l], dn, ds, k.vref);
+            let kind = if !r.yields {
+                0
+            } else if dn.abs() * 1000 <= ds.abs() * 364 {
+                2
+            } else if dn > 0 {
+                1
+            } else if self.on_slab[l] {
+                4
+            } else {
+                3
+            };
+            row.scatter(r.fo, r.fs, &mut kinds[kind]);
+            if r.yields && isqrt2(dn, ds) / VS < MOVING_UM {
+                row.scatter(r.fo, r.fs, &mut kinds[5]);
+            }
+        }
+        (0..n)
+            .map(|i| std::array::from_fn(|q| [kinds[q][i][0] / VS, kinds[q][i][1] / VS]))
+            .collect()
+    }
+
     /// The mantle's drag on cell `i` moving at `v` (µm a year, its
     /// frame), forces' units: what a force must be to drive it so.
     #[must_use]
@@ -1381,6 +1421,7 @@ impl Globe {
             self.trenches = self.follow_slabs();
         }
         self.advect(dt);
+        self.flow_crust(dt);
         if self.subduction {
             self.trenches.hopped = self.hop_slabs();
             let (broken, steps) = self.break_slabs(dt);
@@ -1700,6 +1741,64 @@ impl Globe {
                     self.area[i] = keep.max(0);
                 }
             }
+        }
+    }
+}
+
+impl Globe {
+    /// The lower crust's flow over `dt` thousand years
+    /// ([`super::channel`]): across each side between two continental
+    /// cells, the flux down the difference of their crusts' weight, from
+    /// the thicker to the thinner, all sides at once from the crust at the
+    /// step's start; never through the two cells of a closing trench. A side moves no more than would level its two cells,
+    /// shared among either cell's sides (the explicit step's stability:
+    /// a flow faster than the step levels the crust within it).
+    fn flow_crust(&mut self, dt: i64) {
+        let net = &self.net;
+        let n = net.len();
+        // The two cells of a closing trench are the trench's, not columns:
+        // the floor sinking under the one is a wall to the channel, and the
+        // other, the fore-arc over the slab's cold nose, is cold (its heat
+        // flow the lowest of any margin); the trench carries their crust.
+        let mut cont: Vec<bool> = (0..n).map(|i| self.continental(i)).collect();
+        for sl in &self.slabs {
+            if self.mode[sl.link as usize] == Mode::Closes {
+                cont[sl.under as usize] = false;
+                cont[sl.over as usize] = false;
+            }
+        }
+        let mut sides = vec![0_i64; n];
+        for k in &net.links {
+            if !k.diag && cont[k.i as usize] && cont[k.j as usize] {
+                sides[k.i as usize] += 1;
+                sides[k.j as usize] += 1;
+            }
+        }
+        let h: Vec<i64> = (0..n).map(|i| self.cont[i] / self.area[i].max(1)).collect();
+        let mut table = super::channel::Table::new(MANTLE_K + self.excess_k());
+        let mut moves: Vec<(usize, usize, i64)> = Vec::new();
+        for k in &net.links {
+            let (a, b) = (k.i as usize, k.j as usize);
+            if k.diag || !cont[a] || !cont[b] || h[a] == h[b] {
+                continue;
+            }
+            let (from, to) = if h[a] > h[b] { (a, b) } else { (b, a) };
+            let q = table.flux_mm2(h[from], h[to], k.km);
+            if q == 0 {
+                continue;
+            }
+            // m³: thousandths of m² a year × the side's km × the thousands
+            // of years: × 1000 × 1000 / 1000.
+            let v = i128::from(q) * i128::from(k.face_km) * i128::from(dt) * 1000;
+            let (af, at) = (i128::from(self.area[from]), i128::from(self.area[to]));
+            let level = i128::from(h[from] - h[to]) * af * at
+                / (af + at).max(1)
+                / i128::from(sides[from].max(sides[to]).max(1));
+            moves.push((from, to, v.min(level) as i64));
+        }
+        for (from, to, v) in moves {
+            self.cont[from] -= v;
+            self.cont[to] += v;
         }
     }
 }

@@ -115,16 +115,8 @@ impl Columns {
                 (w, creep_kpa(false, w, temp(z)), false)
             }));
         }
-        // A continent's steady geotherm: heat A h made in its crust h
-        // thick, the mantle's q_m through its root L to the mantle's
-        // temperature: q_m = (T_m − A h / 2k) k / L; in the crust, T =
-        // (q_s z − A h z² / 2h) / k, q_s = q_m + A h.
         let h = i64::from(crate::history::CONTINENT_THICK) * 100;
-        let ah = CRUST_HEAT_MW;
-        let k = CONDUCTIVITY_MW;
-        let qm_x1000 = (mantle_k * 1000 - ah * h * 1000 / (2 * k)) * k / ROOT_M;
-        let qs_x1000 = qm_x1000 + ah * 1000;
-        let temp = |z: i64| (qs_x1000 * z - ah * 1000 * z * z / (2 * h)) / (k * 1000);
+        let temp = continent_temp(h, mantle_k);
         cols.push(slices(CONTINENT_BRITTLE_M, h, |z| {
             let w = CONTINENT_KG * G_MM * z / 1_000_000;
             (w, creep_kpa(true, w, temp(z)), true)
@@ -157,6 +149,23 @@ impl Columns {
         // kPa × m = 1000 N a m; over g.
         (sum * 1_000_000 / i128::from(G_MM)) as i64
     }
+}
+
+/// A continent's steady geotherm, °C at a depth in m, for a crust `h_m`
+/// thick over a mantle at `mantle_k` °C: heat A h made in its crust (the
+/// same heat a m³ as a continent's whole crust, [`CRUST_HEAT_MW`]), the
+/// mantle's heat qm through its root L to the mantle's temperature: qm =
+/// (Tm − A h / 2k) k / L; in the crust, T = (qs z − A h z² / 2h) / k,
+/// qs = qm + A h.
+pub(crate) fn continent_temp(h_m: i64, mantle_k: i64) -> impl Fn(i64) -> i64 {
+    let h = h_m.max(1);
+    let whole = i64::from(crate::history::CONTINENT_THICK) * 100;
+    // A h, µW a m².
+    let ah = CRUST_HEAT_MW * 1000 * h / whole;
+    let k = CONDUCTIVITY_MW;
+    let qm_x1000 = (mantle_k * 1000 - ah * h / (2 * k)) * k / ROOT_M;
+    let qs_x1000 = qm_x1000 + ah;
+    move |z: i64| (qs_x1000 * z - ah * z * z / (2 * h)) / (k * 1000)
 }
 
 /// The slices under `top`, m, down to `base`: `at(z)` gives the weight,
