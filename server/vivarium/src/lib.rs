@@ -3517,8 +3517,15 @@ pub fn run_watched(
                     kept,
                     ..
                 } => {
+                    // A home given up where it lived stays (amended 2
+                    // December 2026): reverted only when its home went
+                    // back, never lived at the new one.
                     if let Some((before, after)) = home_trials.remove(body)
                         && !kept
+                        && brains.mind(*body).is_some_and(|m| {
+                            let home = m.ways().home;
+                            tiles_apart(home, before) < tiles_apart(home, after)
+                        })
                     {
                         home_moves.push(home_move(*body, after, before, "reverted"));
                     }
