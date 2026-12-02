@@ -568,7 +568,7 @@ impl World {
     fn lies_in_reach(&self, index: usize, on: ItemId) -> bool {
         let here = self.bodies[index].pos();
         self.item(on)
-            .and_then(|i| i.pos())
+            .and_then(super::Item::pos)
             .is_some_and(|p| (p.x - here.x).abs() <= 1 && (p.y - here.y).abs() <= 1)
     }
 
@@ -614,7 +614,7 @@ impl World {
             });
         }
         let minutes = u64::from(rules.needs.hands.gesture_minutes);
-        self.caught_by_contact((item, on), minutes, rules)
+        self.caught_by_contact(id, (item, on), minutes, rules)
     }
 
     /// `id` strikes `item` with `with`, both carried (D57, amended 27

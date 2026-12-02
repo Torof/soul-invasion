@@ -312,6 +312,14 @@ pub struct FireRecord {
     pub flared: bool,
     /// The bodies that saw it.
     pub seen_by: BTreeSet<BodyId>,
+    /// The things hands made catch for it: laid on it and caught, or
+    /// caught in turn from only such things (2 December 2026).
+    pub fed: u32,
+    /// The bodies whose laying made something of it catch.
+    pub fed_by: BTreeSet<BodyId>,
+    /// The tick nothing of it burnt any more but what hands made catch:
+    /// its natural death, when hands kept it beyond.
+    pub wild_out_tick: Option<u64>,
 }
 
 /// What fire did, for the measures (`docs/10`, `burning`).
@@ -341,6 +349,23 @@ pub struct FireLog {
     pub burns: Vec<BurnRecord>,
     /// The bodies a burn killed.
     pub burnt_dead: BTreeSet<BodyId>,
+    /// Each laying of a thing on another (the gesture `lay on`): who, the
+    /// journée, whether the thing laid on burnt, and the fire that caught
+    /// from it, if any.
+    pub lays: Vec<LayRecord>,
+}
+
+/// A thing laid on another, for the measures (`docs/10`, `burning`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct LayRecord {
+    /// Who laid it.
+    pub body: BodyId,
+    /// The journée.
+    pub day: u64,
+    /// Whether one of the two burnt.
+    pub on_fire: bool,
+    /// The fire the thing caught for, if it caught.
+    pub caught: Option<u32>,
 }
 
 /// A burn, for the measures (`docs/10`, `burning`).
@@ -362,6 +387,8 @@ pub struct BurnRecord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Burn {
     fire: u32,
+    /// Caught by hands: laid on the fire, or caught from only such things.
+    fed: bool,
     lit: u64,
     start_g: u32,
     flames_end: u64,
@@ -420,6 +447,10 @@ pub struct Glow {
 
 /// A flammable thing lying on the ground: its id, its tile, its grams.
 type Lying = (ItemId, Pos, u32);
+
+/// The fire burning on a tile, and whether all of it there was caught
+/// by hands.
+type FireHere = (u32, bool);
 
 /// Everything that burns in the world now; never persisted.
 #[derive(Debug, Clone, Default)]
@@ -703,29 +734,68 @@ impl World {
     /// then burns for the same fire. What caught, if anything.
     pub(crate) fn caught_by_contact(
         &mut self,
+        body: BodyId,
         (a, b): (ItemId, ItemId),
         minutes: u64,
         rules: &Content,
     ) -> Option<ItemId> {
         let law = rules.burning.as_ref()?;
+        let day = self.time().day;
         let (fire, other) = match (self.fires.things.get(&a), self.fires.things.get(&b)) {
             (Some(burn), None) => (burn.fire, b),
             (None, Some(burn)) => (burn.fire, a),
-            _ => return None,
+            (on_a, _) => {
+                self.fires.log.lays.push(LayRecord {
+                    body,
+                    day,
+                    on_fire: on_a.is_some(),
+                    caught: None,
+                });
+                return None;
+            }
         };
-        let grams = self.item(other)?.mass_g;
-        if !rules
-            .material(&self.item(other)?.material)
-            .is_some_and(|m| m.flammable)
-        {
+        let caught = self.contact_catches(other, fire, minutes, rules, law);
+        self.fires.log.lays.push(LayRecord {
+            body,
+            day,
+            on_fire: true,
+            caught: caught.then_some(fire),
+        });
+        if !caught {
             return None;
+        }
+        if let Some(burn) = self.fires.things.get_mut(&other) {
+            burn.fed = true;
+        }
+        let record = self.record(fire);
+        record.fed += 1;
+        record.fed_by.insert(body);
+        Some(other)
+    }
+
+    /// Whether `other`, flammable, catches from fire `fire` against it
+    /// `minutes` minutes; it then burns.
+    fn contact_catches(
+        &mut self,
+        other: ItemId,
+        fire: u32,
+        minutes: u64,
+        rules: &Content,
+        law: &Burning,
+    ) -> bool {
+        let Some(item) = self.item(other) else {
+            return false;
+        };
+        let grams = item.mass_g;
+        if !rules.material(&item.material).is_some_and(|m| m.flammable) {
+            return false;
         }
         let per = minutes_by_mass(law.wood.catch_minutes_per_sqrt_kg, grams);
         let now = self.tick.0;
         let dice = self.life_dice();
         let caught =
             (0..minutes.max(1)).any(|m| throw(dice, &[11, other.0, now, m]).is_multiple_of(per));
-        (caught && self.ignite_thing(other, fire, law, rules)).then_some(other)
+        caught && self.ignite_thing(other, fire, law, rules)
     }
 
     /// Opens the record of a new fire at `at`; its number.
@@ -749,6 +819,9 @@ impl World {
             food_g: 0,
             flared: false,
             seen_by: BTreeSet::new(),
+            fed: 0,
+            fed_by: BTreeSet::new(),
+            wild_out_tick: None,
         });
         id
     }
@@ -795,6 +868,7 @@ impl World {
             id,
             Burn {
                 fire,
+                fed: false,
                 lit: now,
                 start_g: grams,
                 flames_end: now + flames,
@@ -1382,19 +1456,23 @@ impl World {
     /// burns, each minute with the chance of one over its minutes to
     /// catch.
     fn catch(&mut self, law: &Burning, rules: &Content) {
-        let mut tiles: BTreeMap<Pos, u32> = BTreeMap::new();
+        // Each tile where something burns: the fire, and whether all that
+        // burns there was caught by hands (what catches from it then is
+        // too).
+        let mut tiles: BTreeMap<Pos, FireHere> = BTreeMap::new();
         for (pos, g) in &self.fires.ground {
-            tiles.insert(*pos, g.fire);
+            tiles.insert(*pos, (g.fire, false));
         }
         for t in &self.fires.trees {
-            tiles.insert(t.at, t.fire);
+            tiles.insert(t.at, (t.fire, false));
         }
         for (id, burn) in &self.fires.things {
             if let Some(Place::Ground { pos }) = self.items.get(id).map(|i| i.place) {
-                tiles.entry(pos).or_insert(burn.fire);
+                let tile = tiles.entry(pos).or_insert((burn.fire, burn.fed));
+                tile.1 &= burn.fed;
             }
         }
-        let mut by_chunk: BTreeMap<ChunkPos, Vec<(Pos, u32)>> = BTreeMap::new();
+        let mut by_chunk: BTreeMap<ChunkPos, Vec<(Pos, FireHere)>> = BTreeMap::new();
         for (pos, fire) in tiles {
             by_chunk.entry(pos.chunk()).or_default().push((pos, fire));
         }
@@ -1446,8 +1524,13 @@ impl World {
         self.fires
             .natural
             .retain(|chunk, _| by_chunk.contains_key(chunk));
-        for (id, fire) in caught {
-            self.ignite_thing(id, fire, law, rules);
+        for (id, (fire, fed)) in caught {
+            if self.ignite_thing(id, fire, law, rules) && fed {
+                if let Some(burn) = self.fires.things.get_mut(&id) {
+                    burn.fed = true;
+                }
+                self.record(fire).fed += 1;
+            }
         }
     }
 
@@ -1650,10 +1733,22 @@ impl World {
             .chain(self.fires.ground.values().map(|g| g.fire))
             .chain(self.fires.trees.iter().map(|t| t.fire))
             .collect();
+        let wild: BTreeSet<u32> = self
+            .fires
+            .things
+            .values()
+            .filter(|b| !b.fed)
+            .map(|b| b.fire)
+            .chain(self.fires.ground.values().map(|g| g.fire))
+            .chain(self.fires.trees.iter().map(|t| t.fire))
+            .collect();
         let now = self.tick.0;
         for record in &mut self.fires.log.fires {
             if record.out_tick.is_none() && !alive.contains(&record.id) {
                 record.out_tick = Some(now);
+            }
+            if record.wild_out_tick.is_none() && !wild.contains(&record.id) {
+                record.wild_out_tick = Some(now);
             }
         }
         if self.fires.quiet() {

@@ -156,7 +156,7 @@ fn a_brand_burns_on_in_the_hand_then_burns_the_hand_and_is_let_go() {
 }
 
 #[test]
-fn a_branch_laid_on_embers_catches_and_a_stone_laid_on_them_gives_nothing() {
+fn a_branch_laid_on_embers_catches_and_feeds_the_fire_past_its_death_and_a_stone_gives_nothing() {
     // The gesture "lay on" (2 December 2026): the world says what comes
     // of it, by the law of catching, over the gesture's ten minutes.
     let rules = rules();
@@ -206,6 +206,20 @@ fn a_branch_laid_on_embers_catches_and_a_stone_laid_on_them_gives_nothing() {
         "it flames: the fire lives on"
     );
     assert!(!w.body(body).unwrap().has(branch));
+    // The measures: two layings on the fire, one caught; the fire fed by
+    // that body; once the first branch's embers die, the fire lives on
+    // by what hands made catch alone, beyond its natural death.
+    let log = w.fire_log();
+    let lays: Vec<_> = log.lays.iter().map(|l| (l.on_fire, l.caught)).collect();
+    assert_eq!(lays, vec![(true, None), (true, Some(1))]);
+    assert_eq!(log.fires[0].fed, 1);
+    assert!(log.fires[0].fed_by.contains(&body));
+    assert_eq!(log.fires[0].wild_out_tick, None);
+    run(&mut w, &rules, minutes(60));
+    assert_eq!(w.burning(embers), None, "the first branch is ash");
+    let fire = &w.fire_log().fires[0];
+    assert!(fire.wild_out_tick.is_some(), "its natural death");
+    assert_eq!(fire.out_tick, None, "it burns on, fed");
 }
 
 #[test]

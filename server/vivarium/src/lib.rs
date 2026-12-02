@@ -184,6 +184,11 @@ pub struct Settings {
     /// first N founders of each tribe know the deeds of a container from
     /// birth, read from the content. 0, the experiment: nobody knows.
     pub hands_known: u32,
+    /// Lightning placed by hand (`--strike D`, 2 December 2026): a strike
+    /// falls by camp A at mid-afternoon of each journée listed, as a
+    /// natural one would ([`sim::World::lightning_strike`]), for a scene
+    /// of fire beside the band; none by default.
+    pub strikes: Vec<u32>,
     /// The evening fire and the common memory (D55); false is the control
     /// run beside each run with the fire (`--no-fire`): the content's
     /// `fire` section is replaced by one where nobody tells anything.
@@ -359,6 +364,7 @@ impl Default for Settings {
             fed: false,
             trials: true,
             hands_known: 0,
+            strikes: Vec::new(),
             fire: true,
             decisions: true,
             moves: true,
@@ -2939,6 +2945,20 @@ pub fn run_watched(
         // --- the conceptions (25 November 2026) ---
         conception.before(&world, content, &people);
         // --- end of the conceptions ---
+        // Lightning placed by hand (`--strike`): at mid-afternoon of the
+        // journées asked, by camp A.
+        if let Some(law) = content.burning.as_ref() {
+            let next = world.tick().0 + 1;
+            let afternoon = ticks_per_day * 15 / 24;
+            if next % ticks_per_day == afternoon
+                && settings
+                    .strikes
+                    .iter()
+                    .any(|d| u64::from(*d) == next / ticks_per_day + 1)
+            {
+                world.lightning_strike(camps[0], law, content);
+            }
+        }
         world.step(content, &mut events);
         // --- the conceptions (25 November 2026) ---
         conception.after(&world, content, &events);
@@ -7256,6 +7276,7 @@ mod tests {
             fed: false,
             trials: true,
             hands_known: 0,
+            strikes: Vec::new(),
             fire: true,
             decisions: true,
             moves: true,
@@ -8003,7 +8024,7 @@ mod tests {
             (5 + 1 + 1 + 1, 5 + 1 + 1 + 1)
         );
         assert_eq!(y.births, 2);
-        assert_eq!(y.deaths, [1, 0, 0, 0, 0, 0]);
+        assert_eq!(y.deaths, [1, 0, 0, 0, 0, 0, 0]);
         assert_eq!(
             y.intervals_days,
             vec![1],

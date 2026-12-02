@@ -2543,7 +2543,7 @@ pub(super) mod tests {
             under: false,
             asleep: true,
         };
-        brains.learn_events(&[event.clone()], &world, &rules);
+        brains.learn_events(std::slice::from_ref(&event), &world, &rules);
         assert!(brains.minds[&id].carries(kind));
         let episodes = episodes(&brains, id, kind);
         assert_eq!(episodes.len(), 1);

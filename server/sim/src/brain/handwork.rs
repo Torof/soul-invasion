@@ -3124,29 +3124,34 @@ impl Chain<'_> {
         Step::Cannot
     }
 
+    /// A laying on (2 December 2026): the thing laid in hand first, then
+    /// the thing it is laid on, lying near; laid there.
+    fn lay_on(&mut self, deed: Deed) -> Step {
+        match self.thing(deed.with, false) {
+            Step::Have => {}
+            step => return step,
+        }
+        let Some((on, at)) = self.lying(deed.on) else {
+            return Step::Cannot;
+        };
+        if self.mind.handwork.amiss(deed, Barred::Item(on)) {
+            return Step::Cannot;
+        }
+        self.have
+            .iter()
+            .find(|&&(i, k)| k == deed.with && i != on)
+            .map_or(Step::Cannot, |&(item, _)| {
+                Step::Do((HandTarget::Lay { item, on, at }, deed), false)
+            })
+    }
+
     /// The deed `deed`: done here when it holds what it is done on and
     /// with; else the first of those it lacks, sought in turn.
     fn deed(&mut self, deed: Deed) -> Step {
         let (world, mind, have) = (self.world, self.mind, self.have);
         match deed.gesture {
             Gesture::TakeOut => Step::Cannot,
-            Gesture::LayOn => {
-                match self.thing(deed.with, false) {
-                    Step::Have => {}
-                    step => return step,
-                }
-                let Some((on, at)) = self.lying(deed.on) else {
-                    return Step::Cannot;
-                };
-                if mind.handwork.amiss(deed, Barred::Item(on)) {
-                    return Step::Cannot;
-                }
-                have.iter()
-                    .find(|&&(i, k)| k == deed.with && i != on)
-                    .map_or(Step::Cannot, |&(item, _)| {
-                        Step::Do((HandTarget::Lay { item, on, at }, deed), false)
-                    })
-            }
+            Gesture::LayOn => self.lay_on(deed),
             Gesture::PutIn if is_water(self.rules, deed.on) => {
                 // Water is put in where it is: at a drinking place
                 // within reach (amended 29 November 2026). Elsewhere the
@@ -3362,12 +3367,8 @@ fn act_on(
             item,
         ),
         HandTarget::PutWater { from, into } => put_water(id, from, into),
-        HandTarget::Lay { item, on, at } => {
-            if !in_reach(at, here) {
-                return None;
-            }
-            (Intention::LayOn { body: id, item, on }, vec![item], item)
-        }
+        HandTarget::Lay { item, on, at } => in_reach(at, here)
+            .then(|| (Intention::LayOn { body: id, item, on }, vec![item], item))?,
         HandTarget::Take { item } => (
             Intention::TakeOut { body: id, item },
             std::iter::once(item)
@@ -3814,12 +3815,8 @@ fn resolve(
     let worked = match deed.gesture {
         Gesture::PickUp if body.has(item) => true,
         Gesture::PickUp => return None,
-        Gesture::Cut
-        | Gesture::Fold
-        | Gesture::PutIn
-        | Gesture::TakeOut
-        | Gesture::Strike
-        | Gesture::LayOn => mind.handwork.done.take()?,
+        // Every other gesture: what the world said came of it.
+        _ => mind.handwork.done.take()?,
     };
     mind.handwork.pending = None;
     // A deed done for what it gives, on a thing that did not give it
