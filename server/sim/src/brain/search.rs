@@ -120,7 +120,7 @@ pub enum Quiet {
 enum Sight {
     /// Alive, there; and the home it says when met.
     Alive(Pos, Pos),
-    /// Its body dead, or its infant lying alone, there.
+    /// Its body dead, lying there.
     Dead,
 }
 
@@ -224,7 +224,8 @@ pub enum SearchStep {
     },
     /// It saw the absent alive.
     FoundAlive,
-    /// It saw the absent's body, or its infant lying alone.
+    /// It saw the absent's body (amended 2 December 2026, B19: not its
+    /// infant lying alone).
     FoundDead,
     /// It stood at the place and saw nothing of it (`reached`), or was
     /// stopped short of the place.
@@ -442,10 +443,17 @@ impl Brains {
                 })
                 .filter_map(|id| world.body(*id).map(Body::pos))
                 .collect();
+            // Who is on no search; or on its way to look for the infant's
+            // mother (B19, amended 2 December 2026: her infant seen alone
+            // was read as her death).
             let seers: Vec<BodyId> = self
                 .minds
                 .iter()
-                .filter(|(_, m)| m.search.is_none())
+                .filter(|(_, m)| {
+                    m.search.is_none_or(|s| {
+                        s.stage == Stage::Going && mother.is_some_and(|mo| mo == s.who)
+                    })
+                })
                 .map(|(&id, _)| id)
                 .collect();
             for id in seers {
@@ -454,12 +462,19 @@ impl Brains {
                 };
                 let here = body.pos();
                 let sight = sight_at(world, rules, here);
+                // A searcher who sees her body there reads her death
+                // first ([`Brains::watch_searches`]), then fetches.
                 if body.condition().asleep
                     || body.carried_by().is_some()
                     || world.age_milli(body) < grown
                     || !alive(body)
                     || !within(at, here, sight)
                     || going.iter().any(|&g| within(g, here, sight))
+                    || self
+                        .minds
+                        .get(&id)
+                        .and_then(|m| m.search)
+                        .is_some_and(|s| body_within(&self.corpses, world, s.who, (here, sight)))
                 {
                     continue;
                 }
@@ -533,26 +548,20 @@ impl Brains {
             let here = body.pos();
             let sight = sight_at(world, rules, here);
             let who = search.who;
-            search.seen = if let Some(b) = world.body(who).filter(|b| alive(b)) {
-                within(b.pos(), here, sight)
-                    .then(|| Sight::Alive(b.pos(), homes.get(&who).copied().unwrap_or(b.pos())))
-            } else {
-                let corpse = corpses
-                    .get(&who)
-                    .and_then(|c| world.item(*c))
-                    .is_some_and(|item| {
-                        matches!(item.place(), Place::Ground { pos } if within(pos, here, sight))
-                    });
-                let orphan = || {
-                    world.bodies().iter().any(|b| {
-                        b.mother() == Some(who)
-                            && b.carried_by().is_none()
-                            && alive(b)
-                            && world.is_infant(b, rules)
-                            && within(b.pos(), here, sight)
-                    })
-                };
-                (corpse || orphan()).then_some(Sight::Dead)
+            // What it sees, never what the world knows (B19, amended 2
+            // December 2026): her alive within its sight, or her body
+            // lying there. Her infant lying alone is not her death: it
+            // is taken up as any infant seen alone
+            // ([`Brains::watch_lone_infants`]).
+            search.seen = match world
+                .body(who)
+                .filter(|b| alive(b) && within(b.pos(), here, sight))
+            {
+                Some(b) => Some(Sight::Alive(
+                    b.pos(),
+                    homes.get(&who).copied().unwrap_or(b.pos()),
+                )),
+                None => body_within(corpses, world, who, (here, sight)).then_some(Sight::Dead),
             };
             if search.seen.is_some() {
                 mind.due = true;
@@ -1020,6 +1029,18 @@ impl Brains {
     pub fn search_nanos(&self) -> u64 {
         self.search_nanos
     }
+}
+
+/// Whether the body of `who`, dead, lies within `sight` of `here`.
+fn body_within(
+    corpses: &BTreeMap<BodyId, crate::ItemId>,
+    world: &World,
+    who: BodyId,
+    (here, sight): (Pos, i32),
+) -> bool {
+    corpses.get(&who).and_then(|c| world.item(*c)).is_some_and(
+        |item| matches!(item.place(), Place::Ground { pos } if within(pos, here, sight)),
+    )
 }
 
 /// Nanoseconds since `started`, saturated.

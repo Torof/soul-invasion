@@ -4035,7 +4035,7 @@ fn record_days(
             .map(|&(kind, _)| {
                 let crop = known
                     .since(kind, *day)
-                    .map_or_else(|| food.last(kind), |k| k.1)
+                    .map_or_else(|| food.on_day(rules, kind, *day), |k| k.1)
                     .map(|b| b.crop);
                 *cache
                     .entry((kind, crop))
@@ -5087,10 +5087,12 @@ impl Mind {
                     }
                 }
                 // A kind told bearing there was in season on the record's
-                // day: the crop the teller saw (amended 1 December 2026).
+                // day: the crop the teller saw (amended 1 December 2026;
+                // B17, 2 December 2026: that day's, not today's).
                 for &(kind, bucket) in &states {
                     if bucket > 0 {
-                        self.seasons.learn(kind, food.last(kind), rec_day, true);
+                        self.seasons
+                            .learn(kind, food.on_day(rules, kind, rec_day), rec_day, true);
                     }
                 }
                 let place = self.places.entry(key).or_default();
@@ -5391,8 +5393,14 @@ pub struct Brains {
     /// The kin who have not learnt a death yet (D59, amended 29 November
     /// 2026: no telepathy): (kin, dead, its problem).
     unmourned: Vec<(BodyId, BodyId, u8)>,
-    /// The deaths told at the fire this turn: (listener, dead).
+    /// The deaths learnt this turn by word or by finding the body:
+    /// (who learnt it, dead). Told at the fire, or found by a searcher
+    /// (B20, amended 2 December 2026).
     told_dead: Vec<(BodyId, BodyId)>,
+    /// The ways copied out of their teller's sight (B13, amended 2
+    /// December 2026): (who copied, its teller, the day). The teller
+    /// learns it was listened to when the two sit at a fire again.
+    copied: Vec<(BodyId, BodyId, u32)>,
     /// The spouses who have not learnt their spouse's death yet (D49,
     /// amended 1 December 2026): (spouse, dead, the tick of the death).
     unwidowed: Vec<(BodyId, BodyId, u64)>,
@@ -5443,9 +5451,11 @@ struct Food {
     /// it. A measure of the world since 1 December 2026: a body holds its
     /// own ([`Seasons::comings`]).
     comings: u32,
-    /// What each kind bore last, now or before: the crop a teller saw
-    /// (amended 1 December 2026).
+    /// What each kind bore last, now or before (amended 1 December 2026).
     last: Vec<Option<Bears>>,
+    /// The world's calendar, held at the last refresh: what a kind bore
+    /// on a day told is read from it ([`Food::on_day`]).
+    calendar: Option<crate::Calendar>,
     /// The tick each kind's crop last came on or ended: a measure of how
     /// late a body learns it ([`News::SeasonLearnt`]).
     changed: Vec<u64>,
@@ -5498,6 +5508,7 @@ impl Food {
             return;
         }
         self.tick = Some(tick.0);
+        self.calendar = Some(*world.calendar());
         let now = self
             .crops
             .iter()
@@ -5541,6 +5552,38 @@ impl Food {
     /// What `kind` bore last, now or before.
     fn last(&self, kind: u16) -> Option<Bears> {
         self.last.get(usize::from(kind)).copied().flatten()
+    }
+
+    /// What `kind` bore on `day`: the crop a teller saw that day (B17,
+    /// amended 2 December 2026: before, the crop the world showed on the
+    /// day it was heard). The first of its food crops in season at the
+    /// day's middle, else at its start or its end (a crop's span is
+    /// counted in days, D45); with none in season that day (fruit seen
+    /// hanging past its span), the last that was, a cycle back at most;
+    /// with no calendar yet, what it bore last.
+    fn on_day(&self, rules: &Content, kind: u16, day: u32) -> Option<Bears> {
+        let Some(calendar) = self.calendar.as_ref() else {
+            return self.last(kind);
+        };
+        let per_day = calendar.ticks_per_day().max(1);
+        let start = u64::from(day) * per_day;
+        let crops = self.crops.get(usize::from(kind))?;
+        let back = (1..=u64::from(calendar.days_per_cycle()))
+            .map_while(|d| start.checked_sub(d * per_day))
+            .map(|t| t + per_day / 2);
+        [start + per_day / 2, start, start + per_day - 1]
+            .into_iter()
+            .chain(back)
+            .find_map(|tick| {
+                crops.iter().find_map(|&i| {
+                    let year = crops::in_season(&rules.crops[i], calendar, crate::Tick(tick))?;
+                    Some(Bears {
+                        crop: i,
+                        year,
+                        kj: self.crop_kj[i],
+                    })
+                })
+            })
     }
 
     /// What `kind` bears at the tick last [refreshed](Self::refresh).
@@ -5802,6 +5845,7 @@ impl Brains {
             corpses: BTreeMap::new(),
             unmourned: Vec::new(),
             told_dead: Vec::new(),
+            copied: Vec::new(),
             unwidowed: Vec::new(),
             left_lying: BTreeMap::new(),
             widowed: Vec::new(),
@@ -6163,6 +6207,7 @@ impl Brains {
         };
         let mut used = 0;
         self.waiting = 0;
+        let told_from = land.news.len();
         let mut lay_down = Vec::new();
         let mut pending = Vec::new();
         for (i, &id) in due.iter().enumerate() {
@@ -6216,6 +6261,19 @@ impl Brains {
         self.owed += used.saturating_sub(allowance);
         self.work = used;
         self.pending.extend(pending);
+        // Who found a body learnt the death itself (B20, amended 2
+        // December 2026): it grieves, or is widowed, at the next turn.
+        for n in &self.news[told_from..] {
+            if let News::Search {
+                body,
+                who,
+                step: SearchStep::FoundDead,
+                ..
+            } = n
+            {
+                self.told_dead.push((*body, *who));
+            }
+        }
         for id in lay_down {
             if rules.needs.fire.on() {
                 self.join_fire(world, rules, id);
@@ -6962,8 +7020,9 @@ impl Brains {
             }
             self.fire_surprise(world, rules, (camp, day, now), &present);
             self.fire_decide(world, rules, (camp, day, now), &present, full_told);
+            self.copies_told(world, rules, &present);
             for &id in &present {
-                self.imitate(world, rules, id);
+                self.imitate(world, rules, id, &present);
             }
         }
         // Who drew a home of its own and was at no fire: it goes alone,
@@ -8772,7 +8831,11 @@ impl Brains {
     /// said, never what it did not hear: nobody reads another's mind. A
     /// body under a trial copies nothing: the world is judging it.
     /// Copying the home moves the body's home: that is how a camp moves.
-    fn imitate(&mut self, world: &World, rules: &Content, id: BodyId) {
+    /// Its teller learns it was listened to when it sees it, at this fire
+    /// (`present`), or else when it is told, at the next fire the two
+    /// share ([`Brains::copies_told`]; B13, amended 2 December 2026:
+    /// before, a teller nights and leagues away gained will at once).
+    fn imitate(&mut self, world: &World, rules: &Content, id: BodyId, present: &[BodyId]) {
         let trials = &rules.needs.trials;
         let day = today(world);
         let today32 = u32::try_from(day).unwrap_or(u32::MAX);
@@ -8849,10 +8912,44 @@ impl Brains {
             after: mind.ways,
             at: world.tick().0,
         });
-        // Its teller was listened to (D56).
-        if let Some(teller) = self.minds.get_mut(&from) {
-            teller.listened(&rules.needs.temperance, None);
+        // Its teller was listened to (D56), and knows it when it sees it.
+        if present.contains(&from) {
+            if let Some(teller) = self.minds.get_mut(&from) {
+                teller.listened(&rules.needs.temperance, None);
+            }
+        } else {
+            self.copied.push((id, from, today32));
         }
+    }
+
+    /// The ways copied out of their teller's sight, told at a fire where
+    /// the one who copied and its teller sit together (B13, amended 2
+    /// December 2026): the teller was listened to. One untold for as long
+    /// as a thing heard lives (the content's belief days, `heard_days`),
+    /// or whose teller or copier is gone, is let go.
+    fn copies_told(&mut self, world: &World, rules: &Content, present: &[BodyId]) {
+        if self.copied.is_empty() {
+            return;
+        }
+        let today = today(world);
+        let (_, total) = heard_days(world, rules);
+        let temper = &rules.needs.temperance;
+        let minds = &mut self.minds;
+        self.copied.retain(|&(copier, teller, day)| {
+            if today.saturating_sub(u64::from(day)) > total
+                || !minds.contains_key(&copier)
+                || !minds.contains_key(&teller)
+            {
+                return false;
+            }
+            if !(present.contains(&copier) && present.contains(&teller)) {
+                return true;
+            }
+            if let Some(mind) = minds.get_mut(&teller) {
+                mind.listened(temper, None);
+            }
+            false
+        });
     }
 
     /// The control without the fire (`--no-fire`, D55): the imitation of
@@ -19804,7 +19901,7 @@ mod tests {
             let news = nightfall(&world, &rules, &mut brains);
             assert!(news.is_empty(), "{news:?}");
             for id in [BodyId(1), BodyId(2)] {
-                brains.imitate(&world, &rules, id);
+                brains.imitate(&world, &rules, id, &[BodyId(1), BodyId(2)]);
             }
         }
         let news = brains.news();
@@ -23406,13 +23503,13 @@ mod tests {
         }];
         m.ways.sleep_out = true;
         m.will = 100;
-        brains.imitate(&world, &rules, me);
+        brains.imitate(&world, &rules, me, &[me, mate]);
         assert!(brains.news().is_empty(), "nobody reads another's mind");
         assert!(!brains.mind(me).unwrap().ways().sleep_out);
         // Heard it said at the fire that it kept its night out: copied.
         let theirs = *brains.mind(mate).unwrap().ways();
         heard_kept(&mut brains, (me, mate, 1), Way::SleepOut, theirs, 100);
-        brains.imitate(&world, &rules, me);
+        brains.imitate(&world, &rules, me, &[me, mate]);
         let news = brains.news();
         assert!(
             matches!(news[..], [News::Copied { body, from, way: Way::SleepOut, .. }] if body == me && from == mate),
@@ -23426,7 +23523,7 @@ mod tests {
         home.home = Pos::new(9, 9);
         let before = brains.mind(me).unwrap().home();
         heard_kept(&mut brains, (me, mate, 2), Way::Home, home, 100);
-        brains.imitate(&world, &rules, me);
+        brains.imitate(&world, &rules, me, &[me, mate]);
         assert_eq!(brains.mind(me).unwrap().home(), before, "no home copied");
         assert_eq!(brains.news(), Vec::new());
         let mut wide = theirs;
@@ -23438,7 +23535,7 @@ mod tests {
             r
         };
         heard_kept(&mut brains, (me, mate, 4), Way::WorthHalfMinutes, wide, 100);
-        brains.imitate(&world, &rules, me);
+        brains.imitate(&world, &rules, me, &[me, mate]);
         let news = brains.news();
         assert_eq!(
             brains.mind(me).unwrap().ways().worth_half_minutes,
@@ -23456,8 +23553,49 @@ mod tests {
             caller: None,
             problem: None,
         });
-        brains.imitate(&world, &rules, me);
+        brains.imitate(&world, &rules, me, &[me, mate]);
         assert!(brains.news().is_empty(), "under a trial, it copies nothing");
+    }
+
+    #[test]
+    fn a_teller_learns_it_was_copied_when_it_sees_it_or_is_told_not_before() {
+        // B13 (amended 2 December 2026): copied at a fire it was not at,
+        // its will moves only when the two sit at a fire again.
+        let mut rules = fire_rules();
+        rules.needs.reputation = crate::content::Reputation::placeholders();
+        assert!(rules.needs.temperance.on());
+        let (world, mut brains) = camp_of(2, &rules);
+        let (me, mate) = (BodyId(1), BodyId(2));
+        let rep = rules.needs.reputation.clone();
+        let day32 = u32::try_from(today(&world)).unwrap();
+        let mind = brains.minds.get_mut(&me).unwrap();
+        mind.believe(
+            (me, me),
+            (activity_index("gather"), mate),
+            100,
+            (&mut brains.memory, &rep, day32),
+        );
+        let m = brains.minds.get_mut(&mate).unwrap();
+        m.will = 40;
+        m.will_rest = 0;
+        let mut theirs = *brains.mind(mate).unwrap().ways();
+        theirs.sleep_out = true;
+        heard_kept(&mut brains, (me, mate, 1), Way::SleepOut, theirs, 100);
+        let will = |brains: &Brains| {
+            let m = brains.mind(mate).unwrap();
+            (m.will, m.will_rest)
+        };
+        // Copied at a fire the teller is not at.
+        brains.imitate(&world, &rules, me, &[me]);
+        assert!(brains.mind(me).unwrap().ways().sleep_out, "copied");
+        assert_eq!(will(&brains), (40, 0), "it saw nothing, was told nothing");
+        // A fire without the copier tells it nothing either.
+        brains.copies_told(&world, &rules, &[mate]);
+        assert_eq!(will(&brains), (40, 0));
+        // The two at one fire: told, it was listened to.
+        brains.copies_told(&world, &rules, &[me, mate]);
+        assert!(will(&brains) > (40, 0), "{:?}", will(&brains));
+        assert_eq!(brains.copied, Vec::new());
     }
 
     /// The brain's daily draws (D50, amended 24 November 2026) come from
@@ -25888,6 +26026,45 @@ mod tests {
         assert!(ripe_known(&mind));
         assert!(mind.places[&(0, 0)].bearing(&mind.seasons).is_some());
         assert_eq!(mind.seasons.comings, comings + 1);
+    }
+
+    #[test]
+    fn a_place_heard_teaches_the_crop_the_teller_saw_not_todays() {
+        // B17 (amended 2 December 2026): told a cycle later of a place
+        // seen bearing, the listener learns that day's crop, not the one
+        // the world shows on the night it hears.
+        let (mut world, rules, mut brains, bramble, camp) = deciding(1);
+        brains.food.refresh(&world, &rules);
+        let seen_day = u32::try_from(today(&world)).unwrap();
+        let then = brains.food.now(bramble).expect("ripe on the day seen");
+        let cycle = u64::from(world.calendar().days_per_cycle());
+        world.tick.0 += cycle * world.calendar().ticks_per_day();
+        brains.food.refresh(&world, &rules);
+        let now = brains.food.now(bramble).expect("ripe again a cycle later");
+        assert_ne!(now.year, then.year);
+        let (record, _) = brains.memory.intern(Record::Place {
+            place: (3, 3),
+            day: seen_day,
+            witness: BodyId(9),
+            states: vec![(bramble, 2)],
+        });
+        let mut mind = Mind::new(camp);
+        let day = u32::try_from(today(&world)).unwrap();
+        let fire = rules.needs.fire.clone();
+        mind.hear(
+            &fire,
+            &brains.food,
+            (camp, day),
+            (100, record, BodyId(9)),
+            &mut brains.memory,
+            &rules,
+        );
+        let held = mind.seasons.kinds.iter().find(|k| k.0 == bramble).copied();
+        assert_eq!(
+            held.and_then(|k| k.1).map(|b| b.year),
+            Some(then.year),
+            "{held:?}"
+        );
     }
 
     #[test]

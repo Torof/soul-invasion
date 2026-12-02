@@ -478,12 +478,29 @@ fn young_ahead(
     }
     let grown = !rules.needs.pooling.young_first(age);
     let seen = rules.needs.pooling.young_seen;
+    // A young one dead out of its sight is still ahead of it (B24,
+    // amended 2 December 2026: before, its death was known at once,
+    // wherever it lay): until it sees it lying, or the next dawn's circle
+    // lists the young it sees.
+    let dead_unseen = |y: BodyId| {
+        world.fallen(y).filter(|fallen| {
+            seen && !super::within(
+                fallen.pos(),
+                body.pos(),
+                super::sight_at(world, rules, body.pos()),
+            )
+        })
+    };
     reserves.young.get(&camp).map_or(0, |young| {
         young
             .iter()
             .filter(|&&(y, fed)| y != body.id() && (grown || fed))
-            .filter_map(|&(y, _)| world.body(y))
-            .filter(|y| y.condition().vitality.points() > 0)
+            .filter_map(|&(y, _)| {
+                world
+                    .body(y)
+                    .filter(|y| y.condition().vitality.points() > 0)
+                    .or_else(|| dead_unseen(y))
+            })
             .map(|y| {
                 // Seen, a young one's stomach is not read, at the camp or
                 // away (D58: "on voit les jeunes, pas leur estomac";
@@ -1972,6 +1989,34 @@ mod tests {
             };
             assert_eq!(ahead, expected, "young_seen {seen}");
         }
+    }
+
+    #[test]
+    fn a_young_one_dead_out_of_sight_is_still_ahead_until_seen_lying() {
+        // B24 (amended 2 December 2026): its death is not known at once.
+        let mut rules = pooled();
+        rules.needs.pooling.young_seen = true;
+        rules.movement.sight_tiles.insert(Terrain::Grass, 10);
+        let at = Pos::new(5, 5);
+        let (mut world, mut brains, ids) = field(&rules, &[(at, 30), (at, 5)]);
+        let (grown, child) = (ids[0], ids[1]);
+        let camp = camp_of(&rules, at);
+        brains.see_hearths(&world, &rules, &[(camp, ids.clone())]);
+        let need = need_kj_per_day(&rules, world.body(child).unwrap());
+        world.teleport(child, Pos::new(50, 50), &rules, &mut Vec::new());
+        world.die(child, crate::Death::Starved, &rules, &mut Vec::new());
+        assert!(world.body(child).is_none());
+        let ahead = |world: &World| {
+            young_ahead(
+                world,
+                &rules,
+                &brains.reserves,
+                (camp, world.body(grown).unwrap()),
+            )
+        };
+        assert_eq!(ahead(&world), need, "dead out of its sight");
+        world.teleport(grown, Pos::new(48, 50), &rules, &mut Vec::new());
+        assert_eq!(ahead(&world), 0, "seen lying");
     }
 
     #[test]
