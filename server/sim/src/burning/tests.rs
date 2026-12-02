@@ -299,3 +299,30 @@ fn a_fire_lights_the_night_by_the_square_of_the_distance() {
     // A body sees it from afar under the open sky.
     assert_ne!(w.burning_seen_from(Pos::new(60, 60), &rules), []);
 }
+
+#[test]
+fn a_fire_keeps_the_night_cold_off_those_close_to_it() {
+    let rules = rules();
+    let mut map = Map::filled(32, 8, Terrain::Rock);
+    for x in 0..32 {
+        map.set(Pos::new(x, 4), Terrain::Grass);
+    }
+    let mut w = World::empty(calendar(), map);
+    let near = w.spawn_body(Pos::new(3, 4));
+    let far = w.spawn_body(Pos::new(30, 4));
+    // At dusk, a log burning a metre from the first, on rock.
+    run(&mut w, &rules, minutes(1000));
+    let log = w.spawn_item("log", 25_000, Pos::new(3, 3));
+    w.set_burning(log, &rules);
+    run(&mut w, &rules, minutes(240));
+    let cold = |w: &World, b| w.body(b).unwrap().condition().cold.points();
+    assert!(cold(&w, far) > 0, "the night is cold");
+    assert!(
+        cold(&w, near) * 2 < cold(&w, far),
+        "{} {}",
+        cold(&w, near),
+        cold(&w, far)
+    );
+    assert!(w.fire_log().warm_nights.iter().any(|(b, _)| *b == near));
+    assert!(!w.fire_log().warm_nights.iter().any(|(b, _)| *b == far));
+}

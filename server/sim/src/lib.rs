@@ -3839,7 +3839,11 @@ impl World {
                 day.thirst.1 += rise;
             }
             if night {
-                c.cold.raise(step(night_cold(needs, season)));
+                // What burns near it keeps part of the night's cold off
+                // (D62): the share of the warmth it needs that it receives.
+                let spared = u64::from(self.fires.warmth_of(body.id).min(1000));
+                c.cold
+                    .raise(step(night_cold(needs, season)) * (1000 - spared) / 1000);
             } else {
                 c.cold.lower(step(needs.cold_relief_per_day));
             }

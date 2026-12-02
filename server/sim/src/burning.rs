@@ -479,6 +479,11 @@ impl Fires {
             && self.strikes.is_empty()
     }
 
+    /// The thousandths of the night's cold `body` is spared by the fires
+    /// near it now.
+    pub(crate) fn warmth_of(&self, body: BodyId) -> u32 {
+        self.warmth.get(&body).copied().unwrap_or(0)
+    }
 }
 
 /// The ticks of `minutes` minutes of the clock in a day of `per_day`.
