@@ -87,6 +87,13 @@ pub enum Clue {
     Alone,
     /// It carried a load: half what its arms and containers hold, or more.
     Loaded,
+    /// What it held when it was burnt (2 December 2026, the fire lived):
+    /// the kind of thing, as the hands name it, a form of fire included.
+    Held(u16),
+    /// Something burnt under its feet when it was burnt.
+    Underfoot,
+    /// It was asleep when it was burnt.
+    Asleep,
 }
 
 impl Clue {
@@ -108,6 +115,9 @@ impl Clue {
             Clue::Moon => "moon",
             Clue::Alone => "alone",
             Clue::Loaded => "loaded",
+            Clue::Held(_) => "held",
+            Clue::Underfoot => "underfoot",
+            Clue::Asleep => "asleep",
         }
     }
 
@@ -136,6 +146,8 @@ impl Clue {
             "moon" => flag(Clue::Moon),
             "alone" => flag(Clue::Alone),
             "loaded" => flag(Clue::Loaded),
+            "underfoot" => flag(Clue::Underfoot),
+            "asleep" => flag(Clue::Asleep),
             _ => None,
         }
     }

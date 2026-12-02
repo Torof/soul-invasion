@@ -1962,7 +1962,7 @@ impl Passages {
 /// The circumstances a body may note in an episode (D59), each a thing it
 /// perceives itself: the code knows how to perceive each, the content
 /// says which are noted and of what kind each is.
-pub const CLUES: [&str; 14] = [
+pub const CLUES: [&str; 17] = [
     "camp",
     "camp_age",
     "season",
@@ -1977,12 +1977,15 @@ pub const CLUES: [&str; 14] = [
     "moon",
     "alone",
     "loaded",
+    "held",
+    "underfoot",
+    "asleep",
 ];
 
 /// The kinds of cause a circumstance may be of (D59): recorded with a
 /// belief, read by nothing yet (its lever comes in the second step).
-pub const CLUE_KINDS: [&str; 9] = [
-    "place", "season", "weather", "company", "food", "water", "gesture", "light", "way",
+pub const CLUE_KINDS: [&str; 10] = [
+    "place", "season", "weather", "company", "food", "water", "gesture", "light", "way", "touch",
 ];
 
 /// Learning causes, its first step: believe without acting (D59; the
@@ -2051,6 +2054,11 @@ pub struct Learning {
     /// perceived of that walk. Absent: getting lost marks nobody.
     #[serde(default, deserialize_with = "present")]
     pub lost: Option<Lost>,
+    /// A burn lived as a problem (2 December 2026, the fire lived): the
+    /// burn marks the body, its episode holds what it perceived then.
+    /// Absent: a burn marks nobody.
+    #[serde(default, deserialize_with = "present")]
+    pub burn: Option<BurnMark>,
     /// The beliefs the founding people hold at the world's birth (the
     /// project lead, 1 December 2026: "on veut qu'il l'ait appris"):
     /// content, never a rule, each the same record a belief come to by
@@ -2122,6 +2130,38 @@ impl Lost {
             loaded_percent: 50,
             unlived_copy_credit: 70,
             margin_minutes_per_point: 1,
+        }
+    }
+}
+
+/// A burn lived as a problem (2 December 2026, the fire lived; the study
+/// `content/ai-reserve/review/vivarium/lot-5/etude-feu-vecu-2026-12-02.md`),
+/// on the model of [`Lost`]. Every value is a D30 placeholder, named and
+/// explained in `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BurnMark {
+    /// The problem (a refusal of `problems.kinds`) it is lived as.
+    pub problem: String,
+    /// The circumstances noted in its episode, each a name of [`CLUES`]
+    /// and its kind, a name of [`CLUE_KINDS`].
+    pub clues: Vec<(String, String)>,
+}
+
+impl BurnMark {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            problem: "burnt".to_owned(),
+            clues: [
+                ("held", "touch"),
+                ("underfoot", "touch"),
+                ("asleep", "gesture"),
+                ("season", "season"),
+            ]
+            .iter()
+            .map(|&(a, b)| (a.to_owned(), b.to_owned()))
+            .collect(),
         }
     }
 }
@@ -2212,6 +2252,7 @@ impl Acting {
                 ("gesture", "otherwise"),
                 ("light", "set_off_early"),
                 ("way", "otherwise"),
+                ("touch", "avoid"),
             ]
             .iter()
             .map(|&(k, l)| (k.to_owned(), l.to_owned()))
@@ -2310,6 +2351,7 @@ impl Learning {
             child_years: 16,
             acting: Some(Acting::placeholders()),
             lost: Some(Lost::placeholders()),
+            burn: Some(BurnMark::placeholders()),
             starting: vec![StartingBelief {
                 problem: "lost_dark".to_owned(),
                 suspects: vec![("set_off_light".to_owned(), "dark".to_owned())],
@@ -2334,6 +2376,7 @@ impl Learning {
     pub fn marks(&self, refusal: &str) -> bool {
         self.ailments.iter().any(|(_, p)| p == refusal)
             || self.lost.as_ref().is_some_and(|l| l.problem == refusal)
+            || self.burn.as_ref().is_some_and(|b| b.problem == refusal)
     }
 
     /// The kind of the clue named `clue` (its index in [`CLUE_KINDS`]),
@@ -2341,7 +2384,13 @@ impl Learning {
     #[must_use]
     pub fn kind_of(&self, clue: &str) -> Option<u8> {
         let lost = self.lost.iter().flat_map(|l| l.clues.iter());
-        let (_, kind) = self.clues.iter().chain(lost).find(|(c, _)| c == clue)?;
+        let burn = self.burn.iter().flat_map(|b| b.clues.iter());
+        let (_, kind) = self
+            .clues
+            .iter()
+            .chain(lost)
+            .chain(burn)
+            .find(|(c, _)| c == clue)?;
         CLUE_KINDS
             .iter()
             .position(|k| k == kind)
@@ -2410,6 +2459,20 @@ impl Learning {
                 && l.loaded_percent <= 100
                 && l.woods_permille <= 1000
         });
+        // The burn's the same way.
+        let burn_known = self.burn.as_ref().is_none_or(|b| {
+            b.clues.iter().enumerate().all(|(i, (c, k))| {
+                CLUES.contains(&c.as_str())
+                    && CLUE_KINDS.contains(&k.as_str())
+                    && b.clues[..i].iter().all(|(o, _)| o != c)
+                    && self.clues.iter().all(|(o, ok)| o != c || ok == k)
+                    && self
+                        .lost
+                        .iter()
+                        .flat_map(|l| l.clues.iter())
+                        .all(|(o, ok)| o != c || ok == k)
+            })
+        });
         let starting_known = self.starting.iter().all(|b| {
             !b.suspects.is_empty()
                 && b.strength.0 <= b.strength.1
@@ -2420,6 +2483,7 @@ impl Learning {
         });
         if !clues_known
             || !lost_known
+            || !burn_known
             || !starting_known
             || self.episodes_kept == 0
             || self.episodes_kept > 64

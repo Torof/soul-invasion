@@ -1835,6 +1835,8 @@ pub enum Event {
         flames: bool,
         /// The thing burnt down to its hand, let go at its feet.
         held: Option<ItemId>,
+        /// Something burnt under its feet.
+        under: bool,
         /// It was asleep: the pain woke it.
         asleep: bool,
     },

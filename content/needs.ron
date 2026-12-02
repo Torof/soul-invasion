@@ -1843,6 +1843,7 @@
                 ("gesture", "otherwise"),
                 ("light", "set_off_early"),
                 ("way", "otherwise"),
+                ("touch", "avoid"),
             ],
         ),
         // Lost in the dark lived as a problem (1 December 2026; the study
@@ -1902,6 +1903,26 @@
             loaded_percent: 50,
             unlived_copy_credit: 70,
             margin_minutes_per_point: 1,
+        ),
+        // A burn lived (2 December 2026, the fire lived; the study
+        // lot-5/etude-feu-vecu-2026-12-02.md), on the model of getting
+        // lost: the burn of content/burning.ron marks the body with the
+        // problem `problem`; its episode holds what it perceived then:
+        // the kind of thing its hand held when it was burnt, as its hands
+        // name it (`held`: a glowing branch...), something burning under
+        // its feet (`underfoot`), its sleep (`asleep`), the season.
+        // Noticing, cross-checking, telling and the tradition are the
+        // illness's. The kind `touch` is its own; its lever (`avoid`) is
+        // not built: a belief of the burn is held and told, and changes
+        // nothing done yet. Absent: a burn marks nobody.
+        burn: (
+            problem: "burnt",
+            clues: [
+                ("held", "touch"),
+                ("underfoot", "touch"),
+                ("asleep", "gesture"),
+                ("season", "season"),
+            ],
         ),
         // The starting memory: the beliefs the founding people hold when the
         // world is born (the project lead, 1 December 2026: "Tous les

@@ -1299,6 +1299,7 @@ impl World {
                 at,
                 flames,
                 held: item,
+                under: tiles.contains_key(&at),
                 asleep,
             });
             if self.bodies[index].condition.vitality.is_empty() {

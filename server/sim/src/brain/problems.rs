@@ -1625,6 +1625,63 @@ mod tests {
     }
 
     #[test]
+    fn a_laying_told_with_the_cold_is_tried_first_by_a_listener_who_wakes_cold() {
+        // The tale at the fire (D50, D55) carries a kept laying as any
+        // kept deed: "cold, lay a branch on embers, it worked". Only a
+        // listener carrying the cold has a reason to try it.
+        let (rules, mut world, mut brains, id) = valley();
+        let cold = rules.needs.problems.kind_of("cold").unwrap();
+        let branch = u16::try_from(
+            rules
+                .materials
+                .iter()
+                .position(|m| m.id == "branch")
+                .unwrap(),
+        )
+        .unwrap();
+        let deed = Deed {
+            gesture: Gesture::LayOn,
+            on: branch | handwork::EMBERS,
+            with: branch,
+        };
+        let mut theirs = Ways::at(Pos::new(5, 5));
+        theirs.hands = Deeds::default();
+        theirs.hands.add(deed);
+        let (record, _) = brains.memory.intern(Record::Trial {
+            body: BodyId(99),
+            day: 0,
+            way: Way::Hands,
+            after: theirs,
+            up: true,
+            kept: true,
+            will: 50,
+            before: Lately::default(),
+            during: Lately::default(),
+            problem: Some(cold),
+        });
+        willing(&mut brains, id, 100);
+        brains.minds.get_mut(&id).unwrap().heard_ways.push(Access {
+            record,
+            by: BodyId(99),
+            day: 0,
+        });
+        flint_here(&mut world, id);
+        let b = world.bodies.iter_mut().find(|b| b.id == id).unwrap();
+        b.condition.cold = crate::Gauge::at(80);
+        brains.wake_cold(&world, &rules);
+        let mind = &brains.minds[&id];
+        assert!(
+            mind.trial
+                .is_some_and(|t| t.problem.is_some_and(|a| a.kind == cold))
+        );
+        assert!(mind.handwork.aim.contains(deed), "the deed told, first");
+        assert!(steps(&brains.news()).contains(&ProblemStep::Began {
+            heard: true,
+            later: false
+        }));
+    }
+
+    #[test]
     fn a_trial_from_a_problem_never_back_lapses_unjudged_when_its_time_is_out() {
         let (rules, mut world, mut brains, id) = valley();
         willing(&mut brains, id, 100);
