@@ -705,6 +705,7 @@ fn grieve(
     };
     episode.1 = GRAVE_DEATH;
     let record = episode.0.record;
+    mind.learner.mourned = Some((day, kind));
     let clues: &[Clue] = match memory.get(record) {
         Some(Record::Episode { clues, .. }) => clues,
         _ => &[],

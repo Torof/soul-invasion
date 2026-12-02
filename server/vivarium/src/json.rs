@@ -551,6 +551,7 @@ impl Report {
         value["water"] = self.water.json(self.ticks_per_day());
         // --- end of water held in a hollow ---
         value["fatigue"] = self.fatigue.json();
+        value["fire_presence"] = self.fire_presence.json();
         // --- end of learning causes ---
         // --- the search for an absent kin (27 November 2026) ---
         value["search"] = self.search.json();
@@ -647,6 +648,9 @@ impl Report {
         // --- gain, cost and risk: fatigue (30 November 2026): last ---
         out.push_str(",\n  \"fatigue\": ");
         layout(&value["fatigue"], 1, &mut out);
+        // --- who is at the evening fire (2 December 2026): last ---
+        out.push_str(",\n  \"fire_presence\": ");
+        layout(&value["fire_presence"], 1, &mut out);
         out.push_str("\n}\n");
         out
     }

@@ -680,6 +680,10 @@ clock, the only field no seed decides.
 | `learning.listeners` | The others present at those tellings, summed | count |
 | `learning.copied` | Beliefs taken by a listener | count |
 | `learning.copied_tradition` | Of them, taken without carrying the problem: by a child, the tradition (a grown who never got lost and takes a belief of the dark believing its teller enough, 1 December 2026, is counted in `copied`, not here) | count |
+| `learning.told_away` | Of `told`, told by a parent to its children lying by it out of a circle they shared (D59, amended 2 December 2026) | count |
+| `learning.copied_away` | Of `copied`, taken so from a parent | count |
+| `learning.told_again` | Of `told`, told again, not fresh, the evening's situation recalling its problem (D59, amended 2 December 2026) | count |
+| `learning.copied_again` | Of `copied`, taken from such a telling | count |
 | `learning.forgotten.*` | Beliefs let go, by why: `faded` (not renewed in `whole_seasons` + `half_seasons`), `countered` (`counter_examples` episodes without its suspects), `replaced` (by its holder's own new one, or one heard believed more). Beliefs gone with their holder's death are not counted | count |
 | `learning.beliefs[].belief` | A belief by its content, the problem then its suspects joined by ` + `: `camp` (its camp, whichever), `camp_age:new`/`settled`/`old`, `season:spring` … `winter`, `crowd:few`/`some`/`many`, `cold_night`, `sick_at_fire`, `ate:<material>`, `drank_there` (where it drank, whichever); for `lost_dark` (1 December 2026): `set_off:high_sun`/`low_sun`/`twilight`/`dark`, `walk:near`/`far`, `woods`, `moon`, `alone`, `loaded`; the most born first | text |
 | `learning.beliefs[].verdict` | Its verdict, as in `born_by_verdict`; for `lost_dark`, against the dark's stray: setting off in the dark and a way under trees true, the twilight and a far walk partly, the rest false | `true`, `partly`, `false` |
@@ -954,6 +958,14 @@ clock, the only field no seed decides.
 | `fatigue.periods[].tried.*.kept` | The trials judged in the period, by way: those kept | count |
 | `fatigue.periods[].tried.*.back` | Those given back | count |
 | `fatigue.periods[].copied.*` | The copies in the period, by way | count |
+| `fire_presence` | Who is at the evening fire (D55), its own block, last (2 December 2026, the study of the tradition: before it the circles were read only through their proxies). Counted at each dawn from the brain's own circles (`News::Company`, its `at_fire`), for each living body past infancy | |
+| `fire_presence.nights` | The dawns that told a night | count |
+| `fire_presence.by_age.*` | By age band at that dawn: `under_8` (past infancy), `8_12`, `12_16`, `grown` | |
+| `fire_presence.by_age.*.dawns` | Its dawns | dawns |
+| `fire_presence.by_age.*.present` | Of them, in its camp's circle that night | dawns |
+| `fire_presence.by_age.*.at_camp` | Of them, lying at its camp at dawn: within the fire's reach (`trials.imitate_tiles`) of its home on either axis | dawns |
+| `fire_presence.by_age.*.missed` | At its camp at dawn but out of the circle | dawns |
+| `fire_presence.by_age.*.missed_asleep_at_dusk` | Of those, already asleep when the night fell (read by the vivarium at the tick of nightfall) | dawns |
 
 ## Beside the data: the lab's series file
 
