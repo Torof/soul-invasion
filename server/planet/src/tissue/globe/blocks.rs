@@ -525,7 +525,10 @@ impl Hybrid {
         let m = self.globe.net.links.len();
         let mut out = Step::default();
         let k = self.globe.coeffs(s, drive);
-        let evaluate = self.globe.t_kyr >= self.next_kyr;
+        // A trench that moved a cell asks for the balance at once: its
+        // interface is a new link, which the plates of the last balance
+        // do not know (step 4).
+        let evaluate = self.globe.t_kyr >= self.next_kyr || self.globe.trenches.hopped > 0;
         let (plate, np) = self.globe.plates();
         let g = &mut self.globe;
         let (mode, jump) = if evaluate {
@@ -566,7 +569,9 @@ impl Hybrid {
         let dt = g.dt_for(dt_cap_kyr, &mut log);
         let mut inc = vec![0_i64; n];
         for (l, kk) in g.net.links.iter().enumerate() {
-            if mode[l] != Mode::Holds {
+            // A slab's interface is weak as a slab's, not by its cells'
+            // damage: its slip damages neither plate (step 4).
+            if mode[l] != Mode::Holds && !g.on_slab[l] {
                 let slip = isqrt2(jump[l][0], jump[l][1]) / VS;
                 let d = g.damage_of(slip, dt);
                 let (i, j) = (kk.i as usize, kk.j as usize);

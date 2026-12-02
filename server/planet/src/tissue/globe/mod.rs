@@ -51,6 +51,7 @@ pub(crate) mod levels;
 pub mod net;
 pub mod par;
 pub mod record;
+pub mod subduction;
 
 use levels::{B3, Ladder, RLevel};
 use net::{GS, Net, Outer, Shape, W, wcross, wdot, wnorm};
@@ -85,6 +86,10 @@ pub struct Trench {
     pub into: [i64; 2],
     /// See [`Trench::into`].
     pub turn: [i64; 2],
+    /// Its own slab (step 4): the floor's age, My, and the length gone
+    /// down, km; none for a slab laid by a scene (the settings' age, a
+    /// whole slab).
+    pub hang: Option<[i64; 2]>,
 }
 
 /// What is laid on the grid: forces imposed on cells, the trench.
@@ -140,6 +145,19 @@ pub struct Globe {
     pub ledger: Ledger,
     /// Each trench cell's hinge velocity, µm a year, in its frame.
     pub hinge: Vec<[i64; 2]>,
+    /// Trenches born from the tissue (step 4): off, only a scene's.
+    pub subduction: bool,
+    /// The slabs (step 4).
+    pub slabs: Vec<subduction::Slab>,
+    /// What the last step did at the trenches.
+    pub trenches: subduction::Trenches,
+    /// What waits at a trench to take a cell's place, as it goes down or
+    /// away (area, ocean crust, continental crust, age, damage, as
+    /// [`Globe::area`]).
+    pub wait: Vec<[i64; 5]>,
+    /// The links a slab sits on: the plates' interface, a fault as weak
+    /// as a fully damaged one.
+    pub on_slab: Vec<bool>,
     held: Vec<bool>,
     columns: super::ductile::Columns,
     k: i64,
@@ -331,6 +349,11 @@ impl Globe {
             t_kyr: 0,
             ledger: Ledger::default(),
             hinge: Vec::new(),
+            subduction: false,
+            slabs: Vec::new(),
+            trenches: subduction::Trenches::default(),
+            wait: vec![[0; 5]; n],
+            on_slab: vec![false; m],
             held,
             columns: super::ductile::Columns::new(erfinv),
             k: 0,
@@ -512,6 +535,9 @@ impl Globe {
     /// The damage of a link: its cells' mean.
     #[must_use]
     pub fn link_damage(&self, l: usize) -> i64 {
+        if self.on_slab[l] {
+            return DAMAGE_FULL;
+        }
         let k = &self.net.links[l];
         i64::midpoint(self.damage(k.i as usize), self.damage(k.j as usize))
     }
@@ -566,11 +592,17 @@ impl Globe {
     /// ([`super::Tissue::slab`]) for a side `km` long.
     #[must_use]
     pub fn slab(&self, s: &Settings, km: i64) -> (i64, i64) {
+        self.slab_of(s, km, None)
+    }
+
+    /// [`Globe::slab`] for a slab of its own (`hang`: the floor's age,
+    /// My, and the length gone down, km), or the settings' whole slab.
+    fn slab_of(&self, s: &Settings, km: i64, hang: Option<[i64; 2]>) -> (i64, i64) {
+        let [age, down] = hang.unwrap_or([s.slab_age_my, SLAB_FULL_KM]);
         let full = i128::from(self.full);
-        let pull =
-            full * i128::from(slab_net(s, s.slab_age_my, SLAB_FULL_KM, 0)) / 1000 * i128::from(km);
+        let pull = full * i128::from(slab_net(s, age, down, 0)) / 1000 * i128::from(km);
         let k_slab = full * i128::from(km) / i128::from(SLAB_DRAIN_UM);
-        let h = i128::from(plate_m(s.slab_age_my).max(melt_m(0)));
+        let h = i128::from(plate_m(age).max(melt_m(0)));
         let h0 = i128::from(plate_m(s.slab_age_my).max(1));
         let k_bend = full * i128::from(BEND_SHARE) / 1000 * h * h / h0 * h / h0 / h0
             * i128::from(km)
@@ -586,7 +618,7 @@ impl Globe {
             .trench
             .iter()
             .map(|t| {
-                let (pull, sink) = self.slab(s, t.km);
+                let (pull, sink) = self.slab_of(s, t.km, t.hang);
                 let k_stokes = i128::from(self.full) * i128::from(t.km) / i128::from(SLAB_DRAIN_UM);
                 let dir = [0, 1].map(|a| {
                     (i128::from(t.into[a]) * i128::from(cos)
@@ -1102,7 +1134,13 @@ impl Globe {
             }
         }
         self.measure(log);
+        if self.subduction {
+            self.trenches = self.follow_slabs();
+        }
         self.advect(dt);
+        if self.subduction {
+            self.trenches.hopped = self.hop_slabs();
+        }
         let heal = self.setup.heal_my * 1000;
         for i in 0..n {
             self.agem[i] += self.area[i] * dt;
@@ -1114,9 +1152,11 @@ impl Globe {
         log.dt_kyr = dt;
         let l = &self.ledger;
         let sum = |v: &[i64]| -> i128 { v.iter().map(|&a| i128::from(a)).sum() };
-        log.area_err = sum(&self.area) + l.area_out + l.area_short - l.area_new - l.area0;
-        log.ocean_err = sum(&self.ocean) + l.ocean_out - l.ocean_new - l.ocean0;
-        log.cont_err = sum(&self.cont) + l.cont_out - l.cont0;
+        let waits = |f: usize| -> i128 { self.wait.iter().map(|w| i128::from(w[f])).sum() };
+        log.area_err =
+            sum(&self.area) + waits(0) + l.area_out + l.area_short - l.area_new - l.area0;
+        log.ocean_err = sum(&self.ocean) + waits(1) + l.ocean_out - l.ocean_new - l.ocean0;
+        log.cont_err = sum(&self.cont) + waits(2) + l.cont_out - l.cont0;
     }
 
     /// The counts of a step.
@@ -1186,6 +1226,18 @@ impl Globe {
         let through: Vec<bool> = (0..net.links.len()).map(|l| self.joined(l)).collect();
         let spins = self.spins(&through);
         let rot = self.rotations(&spins);
+        // Each cell's motion as the flux reads it.
+        let omega: Vec<W> = match net.shape {
+            Shape::Sphere => rot.clone(),
+            Shape::Plane => (0..n).map(|c| net.lift(c, self.v[c])).collect(),
+        };
+        // A closing trench's side moves with its overriding cell (step 4).
+        let mut over_of = vec![u32::MAX; net.links.len()];
+        for s in &self.slabs {
+            if self.mode[s.link as usize] == Mode::Closes {
+                over_of[s.link as usize] = s.over;
+            }
+        }
         // Swept area of a side, m², positive from i to j (or outward).
         let swept = |o: W, f: W| -> i64 {
             (wdot(o, f) * i128::from(RADIUS_KM) * i128::from(dt)
@@ -1212,9 +1264,15 @@ impl Globe {
             || (),
             |(), range| {
                 let mut flux: Vec<(u32, u32, i64, [i64; 4])> = Vec::with_capacity(range.len());
-                for k in &net.links[range] {
+                for l in range {
+                    let k = &net.links[l];
                     let (i, j) = (k.i as usize, k.j as usize);
-                    let sw = swept(side(i, j, k.flux), k.flux);
+                    let o = over_of[l];
+                    let sw = if o == u32::MAX {
+                        swept(side(i, j, k.flux), k.flux)
+                    } else {
+                        swept(omega[o as usize], k.flux)
+                    };
                     if sw == 0 {
                         continue;
                     }
@@ -1240,6 +1298,9 @@ impl Globe {
                         let amount = ((i128::from(area) * i128::from(face.max(0))) >> 10) as i64;
                         q[fi] = amount.min(field[from]);
                     }
+                    // Across a trench, what moves waits to take the other
+                    // cell's place.
+                    let to = if o == u32::MAX { to } else { to | WAITS };
                     flux.push((from as u32, to as u32, area, q));
                 }
                 flux
@@ -1267,6 +1328,29 @@ impl Globe {
                 q[fi] = q[fi].min(field[c]);
             }
             flux.push((c as u32, u32::MAX, area, q));
+        }
+        // What the closing trenches push down from their dipping cells:
+        // the floor, never the continental crust.
+        let first_down = flux.len();
+        let mut down_of = Vec::new();
+        for (a, s) in self.slabs.iter().enumerate() {
+            if self.mode[s.link as usize] != Mode::Closes {
+                continue;
+            }
+            let u = s.under as usize;
+            let sw = self.pushed_down(s, &omega, dt);
+            if sw == 0 {
+                continue;
+            }
+            let area =
+                (i128::from(sw) * i128::from(self.area[u]) / i128::from(net.area_m2[u])) as i64;
+            let mut q = [0_i64; 4];
+            for fi in [0, 2, 3] {
+                q[fi] = (((i128::from(area) * i128::from(dens(fi, u).max(0))) >> 10) as i64)
+                    .min(fields[fi][u]);
+            }
+            flux.push((u as u32, u32::MAX, area, q));
+            down_of.push(a);
         }
         // Each cell's outflow capped by what it holds (area and fields).
         let mut out = vec![[0_i64; 5]; n];
@@ -1297,6 +1381,18 @@ impl Globe {
                 cap(&mut q[fi], fi + 1);
             }
         }
+        let mut down_m2 = 0_i64;
+        for (&a, &(from, _, area, _)) in down_of.iter().zip(&flux[first_down..]) {
+            let s = &mut self.slabs[a];
+            let u = from as usize;
+            // m² over the trench's m: m gone down.
+            let dm = (i128::from(area) / i128::from((s.km * 1000).max(1))) as i64;
+            s.down_m += dm;
+            s.age_mm += self.agem[u] / self.area[u].max(1) / 1000 * dm;
+            s.light_mm += self.cont[u] / self.area[u].max(1) * dm;
+            down_m2 += area;
+        }
+        self.trenches.down_m2 = down_m2;
         for (from, to, area, q) in flux {
             let ci = from as usize;
             self.area[ci] -= area;
@@ -1308,6 +1404,12 @@ impl Globe {
                 self.ledger.area_out += i128::from(area);
                 self.ledger.ocean_out += i128::from(q[0]);
                 self.ledger.cont_out += i128::from(q[1]);
+            } else if to & (WAITS as u32) != 0 {
+                let w = &mut self.wait[(to & !(WAITS as u32)) as usize];
+                w[0] += area;
+                for fi in 0..4 {
+                    w[fi + 1] += q[fi];
+                }
             } else {
                 let cj = to as usize;
                 self.area[cj] += area;
@@ -1318,19 +1420,23 @@ impl Globe {
             }
         }
         for i in 0..n {
-            let (a, full) = (self.area[i], self.net.area_m2[i]);
+            let (a, full) = (self.area[i] + self.wait[i][0], self.net.area_m2[i]);
             if a < full {
                 let d = full - a;
                 self.ocean[i] += d * CRUST_M;
                 self.ledger.area_new += i128::from(d);
                 self.ledger.ocean_new += i128::from(d) * i128::from(CRUST_M);
-                self.area[i] = full;
+                self.area[i] += d;
             } else if a > full {
-                self.ledger.area_short += i128::from(a - full);
-                let rescale = |v: i64| (i128::from(v) * i128::from(full) / i128::from(a)) as i64;
-                self.agem[i] = rescale(self.agem[i]);
-                self.dmg[i] = rescale(self.dmg[i]);
-                self.area[i] = full;
+                let (own, keep) = (self.area[i], full - self.wait[i][0]);
+                if own > keep {
+                    self.ledger.area_short += i128::from(own - keep.max(0));
+                    let rescale =
+                        |v: i64| (i128::from(v) * i128::from(keep.max(0)) / i128::from(own)) as i64;
+                    self.agem[i] = rescale(self.agem[i]);
+                    self.dmg[i] = rescale(self.dmg[i]);
+                    self.area[i] = keep.max(0);
+                }
             }
         }
     }
@@ -1350,6 +1456,9 @@ pub(crate) enum CgEnd {
     Flat,
     Cap,
 }
+
+/// A flux's destination marked as waiting at that cell's trench.
+const WAITS: usize = 1 << 31;
 
 /// Conjugate-gradient steps between two readings of the true residual.
 const CG_CHECK: usize = 10;

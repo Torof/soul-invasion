@@ -1267,6 +1267,7 @@ fn square_scene(
             edges_km: [d, total - d],
             into: into2.map(ppm),
             turn: turn.map(ppm),
+            hang: None,
         });
     }
     let scene = Scene {
