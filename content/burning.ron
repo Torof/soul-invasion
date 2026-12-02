@@ -1,0 +1,100 @@
+// Fire in the world (D62; the study
+// content/ai-reserve/review/vivarium/lot-5/etude-feu-monde-2026-12-02.md).
+// World content, not hidden rules (D30 does not apply): the real values,
+// each with where it comes from; "from memory" marks a value not read
+// again for the study. Read by the vivarium only: the game's server does
+// not read this file yet (no client shows a flame).
+//
+// Times are in minutes or hours of a journée's clock (1,440 minutes a
+// journée), whatever the ticks of the day.
+(
+    // Lightning fires per 1,000 km2 and per year in the real world, in
+    // thousandths, by biome (snake_case, as open_ground.ron names them);
+    // "valley" for a world with no biome. Boreal Sweden and Finland 0.1
+    // to 1 (BoLtFire, ESSD 17:2249, 2025); Mediterranean Europe 1.2;
+    // Switzerland about 1.1 per 1,000 km2 of forest (Pezzatti et al. 2019:
+    // 14.6 fires a year); the worst of the western United States about 9.
+    // Steppe and grassland 2: from memory, the most burnt of the
+    // temperate world. A biome not listed has none (the sea, the lakes).
+    lightning_milli: {
+        "valley": 1000,
+        "broadleaf": 600,
+        "mixed_forest": 800,
+        "conifer": 1000,
+        "jungle": 100,
+        "grassland": 2000,
+        "wooded_steppe": 2000,
+        "steppe": 2000,
+        "desert": 100,
+        "marsh": 200,
+        "tundra": 100,
+        "alpine": 300,
+    },
+    // How many times the real rate the world sees (the study, question
+    // 1): what a band sees in a life. A real band ranges 100 to 500 km2
+    // and lives fifty years; the vivarium's lives in six cycles on about
+    // 19 km2: (200 / 19) x (50 / 6) is about 90.
+    compression: 100,
+    // The share of a year's lightning fires in each season: 64 % of
+    // Europe's thunderstorms fall from June to August (Meteorage 2025);
+    // lightning fires mainly in high summer in the Alps (waldwissen.net).
+    lightning_season_percent: (spring: 20, summer: 65, autumn: 15, winter: 0),
+    // How far a tall tree draws a strike, in metres (from memory: tens
+    // of metres for a tree of 20 m).
+    attract_m: 30,
+    // How dry the litter and grass are, by season, in thousandths, for
+    // want of weather: wet in winter, dry in summer.
+    dry_permille: (spring: 300, summer: 800, autumn: 500, winter: 0),
+    // The share of its chance a ground fire keeps by night (the night's
+    // damp lays fires down; from memory).
+    night_spread_percent: 50,
+    // The forest floor's litter: 5 to 15 t/ha in temperate forests (from
+    // memory); a litter fire creeps 0.5 to 2 m a minute. The chance to
+    // pass sits just under the square lattice's threshold of 500: most
+    // fires die small, a few run (lightning fires of the Alps: median
+    // about 0.1 ha, most under 1 ha; EUSALP white paper).
+    forest: (fuel_g_m2: 1000, flame_minutes: 2, ember_minutes: 20, spread_permille: 600),
+    // Open grass: 2 to 5 t/ha (from memory); it flashes and runs.
+    grass: (fuel_g_m2: 400, flame_minutes: 1, ember_minutes: 2, spread_permille: 700),
+    // The most tiles one fire burns: 1 ha, a large lightning fire of the
+    // Alps. Stands for the rain the world does not have.
+    most_tiles: 10000,
+    // A piece of wood: its times by the square root of its mass (its
+    // thickness, for a stick: wood chars about 0.65 mm a minute, from
+    // memory). A branch of 1.5 kg flames 37 minutes and glows 73; a log
+    // of 25 kg flames 2 h 30 and glows 5 h. The flames burn three
+    // quarters of it, the embers the rest (half to two thirds of wood's
+    // heat goes in flames: Babrauskas, FPL 1992). A dry branch catches on
+    // embers in about 6 minutes, a log in about 25.
+    wood: (
+        flame_minutes_per_sqrt_kg: 30,
+        ember_minutes_per_sqrt_kg: 60,
+        catch_minutes_per_sqrt_kg: 5,
+        flame_mass_percent: 75,
+    ),
+    // A tree struck: it flames an hour (from memory), drops burning
+    // branches, then smoulders: the holdover of lightning fires, median
+    // 1.4 to 53.6 h by region (Moris et al., ESSD 15:1151, 2023), 2.65
+    // journées in the boreal forest (BoLtFire), sometimes weeks.
+    tree: (
+        flame_minutes: 60,
+        flame_kw: 300,
+        smoulder_hours_median: 48,
+        smoulder_days_most: 14,
+        smoulder_kw: 5,
+        drops: 3,
+        drop_material: "branch",
+        drop_g: 1500,
+        drop_m: 3,
+    ),
+    // Heat: wood gives 17.5 +- 2.5 MJ/kg (Babrauskas); a flame radiates
+    // 30 to 40 % of its power (EPRI/NRC fire workshop 2017). A body turns
+    // about half a square metre to a fire; lightly clad at rest on a
+    // night near zero it loses about 80 W more than it makes (from
+    // memory, the study of 1 December).
+    heat: (wood_kj_per_g: 16, radiant_percent: 30, body_face_dm2: 50, warm_w: 80),
+    // Light: a candle gives about 1 cd for about 80 W, 0.15 lm a watt
+    // (from memory); embers glow dull red. Farther than where it gives a
+    // thousandth of a lux, a fire's light is left out of the ground's.
+    light: (lumen_per_kw: 150, ember_percent: 3, least_micro_lux: 1000, ember_seen_tiles: 5),
+)

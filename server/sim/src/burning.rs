@@ -1,0 +1,1480 @@
+//! Fire in the world (D62; the study `etude-feu-monde-2026-12-02.md`,
+//! after `etude-feu-2026-12-01.md`): what burning really does, and
+//! nothing a mind knows of it. The project lead's rule, 1 December 2026:
+//! « On ne souffle pas le feu, on ne le suggère pas, on veut qu'ils le
+//! découvrent. »
+//!
+//! Six laws, each a real physics simplified and said so:
+//!
+//! - **Lightning** strikes a few times a cycle, mostly in summer, in the
+//!   afternoon, at a random point of the world that goes to the tallest
+//!   tree near it; the tree flames an hour, drops burning branches, then
+//!   smoulders for days (a "holdover" fire) and dies or flares again.
+//! - **A thing burns**: a flammable item (a branch, a log, bark) flames,
+//!   losing its mass, then glows as embers, then is ash and gone. Its
+//!   times follow the square root of its mass (its thickness, for a
+//!   stick). Carried, it burns on in the hand (a brand) and is gone when
+//!   spent.
+//! - **A thing catches** when it lies on a tile where something burns,
+//!   flames or embers: wood laid on embers flames again.
+//! - **The ground burns** where its litter or grass is dry, by season
+//!   (there is no weather yet): a tile flames a minute or two, then its
+//!   fire may pass to each of its four neighbours, half as often by
+//!   night; water, rock and the ground burnt this cycle stop it. A burnt
+//!   tile loses its plants' crop of the cycle. A fire burns 1 ha at most:
+//!   the one bound without physics, standing for the rain the world lacks.
+//! - **Light**: each thing that burns is a source of candelas, read by
+//!   [`World::lux_at`], by the square of the distance.
+//! - **Warmth**: what a body receives from what burns near it lowers how
+//!   much the night's cold rises (the cold gauge of D34, nothing more).
+//!
+//! Nothing here is persisted: a world read back has no fire, as it has no
+//! cold nights counted (no storage change). The game's server does not
+//! read `content/burning.ron` yet: no client shows a flame.
+//!
+//! Light and warmth are not generation (D24): they are worked out with
+//! floats, as [`crate::sky`] is, with no function but the square root
+//! (exact on every platform); the warmth is rounded to whole thousandths
+//! before the cold gauge reads it. Every draw is an integer's.
+#![allow(
+    clippy::float_arithmetic,
+    clippy::disallowed_methods,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "light and warmth are not generation (D24): float maths, rounded to whole \
+              thousandths before the simulation reads them"
+)]
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::content::{BySeason, Content};
+use crate::r#gen::scatter;
+use crate::map::{ChunkPos, Pos, Terrain};
+use crate::plan::Biome;
+use crate::time::Season;
+use crate::{BodyId, Event, ItemId, Place, World, crops};
+
+/// The minutes of a journée's clock (1,440): a minute here is one of
+/// them, whatever the ticks of the day.
+const MINUTES_A_DAY: u64 = 1440;
+
+/// How far, in tiles, the warmth of what burns is counted: at 10 m a
+/// campfire gives a hundredth of what it gives at 1 m.
+const WARMTH_TILES: i32 = 10;
+
+/// The light a body counts as "in a fire's light", in lux: the full
+/// moon's on open ground (0.1 to 0.3 lux).
+pub const IN_LIGHT_LUX: f64 = 0.1;
+
+/// The laws of fire in the world (`content/burning.ron`, D27, D62): real
+/// values, cited there, and one named compression.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Burning {
+    /// Lightning fires per 1,000 km² and per year in the real world, in
+    /// thousandths, by biome (`snake_case`, as `open_ground.ron` names
+    /// them); `valley` for a world with no biome. A biome not listed has
+    /// none.
+    pub lightning_milli: BTreeMap<String, u32>,
+    /// How many times the real rate the world sees: what a band sees in a
+    /// life, on a world far smaller than a real band's range and in a life
+    /// of six cycles (the study, question 1).
+    pub compression: u32,
+    /// The share of a year's lightning fires in each season, in percent.
+    pub lightning_season_percent: BySeason<u32>,
+    /// How far a tall tree draws the strike of a point near it, in metres.
+    pub attract_m: u32,
+    /// How dry the ground's litter and grass are, by season, in
+    /// thousandths: what a ground fire's passing is multiplied by, and the
+    /// chance a smouldering tree flares again when its smouldering ends.
+    pub dry_permille: BySeason<u32>,
+    /// The share of its chance a ground fire keeps by night, in percent
+    /// (the night's damp: fires "lie down").
+    pub night_spread_percent: u32,
+    /// The forest floor's litter.
+    pub forest: Litter,
+    /// Open grass.
+    pub grass: Litter,
+    /// The most tiles one fire burns: 1 ha, a large lightning fire of the
+    /// Alps; stands for the rain the world does not have.
+    pub most_tiles: u32,
+    /// How a piece of wood burns.
+    pub wood: Wood,
+    /// A tree struck by lightning.
+    pub tree: StruckTree,
+    /// What a fire gives off.
+    pub heat: Heat,
+    /// Its light.
+    pub light: FireLight,
+}
+
+/// How a ground's fuel burns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Litter {
+    /// Dry fuel on a square metre, in grams.
+    pub fuel_g_m2: u32,
+    /// How long a tile flames, in minutes of the clock.
+    pub flame_minutes: u32,
+    /// How long it glows after, in minutes.
+    pub ember_minutes: u32,
+    /// The chance its fire passes to each of its four neighbours when its
+    /// flames end, at full dryness, in thousandths.
+    pub spread_permille: u32,
+}
+
+/// How a piece of wood (any flammable thing) burns, by the square root of
+/// its mass in kilograms (its thickness, for a stick of a length).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wood {
+    /// Minutes of flames for a kilogram.
+    pub flame_minutes_per_sqrt_kg: u32,
+    /// Minutes of embers after them, for a kilogram it began with.
+    pub ember_minutes_per_sqrt_kg: u32,
+    /// Minutes, on average, a kilogram lying where something burns takes
+    /// to catch.
+    pub catch_minutes_per_sqrt_kg: u32,
+    /// The share of its mass the flames burn, in percent; the embers burn
+    /// the rest.
+    pub flame_mass_percent: u32,
+}
+
+/// A tree struck by lightning.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StruckTree {
+    /// How long it flames, in minutes.
+    pub flame_minutes: u32,
+    /// Its fire's power while it flames, in kilowatts.
+    pub flame_kw: u32,
+    /// The median of how long it then smoulders, in hours of the clock
+    /// (the "holdover" of lightning fires).
+    pub smoulder_hours_median: u32,
+    /// The longest it smoulders, in journées.
+    pub smoulder_days_most: u32,
+    /// Its power while it smoulders, in kilowatts.
+    pub smoulder_kw: u32,
+    /// How many burning branches it drops when it flames.
+    pub drops: u32,
+    /// What it drops: a material of `materials.ron`, flammable.
+    pub drop_material: String,
+    /// How heavy each, in grams.
+    pub drop_g: u32,
+    /// How far from its trunk they fall, in metres at most.
+    pub drop_m: u32,
+}
+
+/// What a fire gives off as heat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Heat {
+    /// The heat of a gram of dry wood burnt, in kilojoules.
+    pub wood_kj_per_g: u32,
+    /// The share of a fire's power it radiates, in percent.
+    pub radiant_percent: u32,
+    /// The face a body turns to a fire, in square decimetres.
+    pub body_face_dm2: u32,
+    /// What a body must receive, in watts, for the night's cold to rise
+    /// no more.
+    pub warm_w: u32,
+}
+
+/// A fire's light.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FireLight {
+    /// Lumens a kilowatt of flames gives.
+    pub lumen_per_kw: u32,
+    /// The share of the light of flames embers give, in percent.
+    pub ember_percent: u32,
+    /// The least light counted, in millionths of a lux: farther, a fire's
+    /// light is left out of what lights the ground.
+    pub least_micro_lux: u32,
+    /// How far embers are seen, in tiles.
+    pub ember_seen_tiles: u32,
+}
+
+impl Burning {
+    /// The values of `content/burning.ron`, for the tests.
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            lightning_milli: BTreeMap::from([
+                ("valley".to_owned(), 1000),
+                ("broadleaf".to_owned(), 600),
+                ("mixed_forest".to_owned(), 800),
+                ("conifer".to_owned(), 1000),
+                ("grassland".to_owned(), 2000),
+            ]),
+            compression: 100,
+            lightning_season_percent: BySeason {
+                spring: 20,
+                summer: 65,
+                autumn: 15,
+                winter: 0,
+            },
+            attract_m: 30,
+            dry_permille: BySeason {
+                spring: 300,
+                summer: 800,
+                autumn: 500,
+                winter: 0,
+            },
+            night_spread_percent: 50,
+            forest: Litter {
+                fuel_g_m2: 1000,
+                flame_minutes: 2,
+                ember_minutes: 20,
+                spread_permille: 600,
+            },
+            grass: Litter {
+                fuel_g_m2: 400,
+                flame_minutes: 1,
+                ember_minutes: 2,
+                spread_permille: 700,
+            },
+            most_tiles: 10_000,
+            wood: Wood {
+                flame_minutes_per_sqrt_kg: 30,
+                ember_minutes_per_sqrt_kg: 60,
+                catch_minutes_per_sqrt_kg: 5,
+                flame_mass_percent: 75,
+            },
+            tree: StruckTree {
+                flame_minutes: 60,
+                flame_kw: 300,
+                smoulder_hours_median: 48,
+                smoulder_days_most: 14,
+                smoulder_kw: 5,
+                drops: 3,
+                drop_material: "branch".to_owned(),
+                drop_g: 1500,
+                drop_m: 3,
+            },
+            heat: Heat {
+                wood_kj_per_g: 16,
+                radiant_percent: 30,
+                body_face_dm2: 50,
+                warm_w: 80,
+            },
+            light: FireLight {
+                lumen_per_kw: 150,
+                ember_percent: 3,
+                least_micro_lux: 1000,
+                ember_seen_tiles: 5,
+            },
+        }
+    }
+
+    /// What is senseless in these laws, if anything: a share over a
+    /// whole, a time of zero, a dropped material that is none or does not
+    /// burn.
+    ///
+    /// # Errors
+    /// The first senseless value, named.
+    pub fn check(&self, content: &Content) -> Result<(), &'static str> {
+        let seasons = |s: BySeason<u32>| [s.spring, s.summer, s.autumn, s.winter];
+        if seasons(self.lightning_season_percent).iter().sum::<u32>() > 100 {
+            return Err("lightning_season_percent: the seasons share at most 100 percent");
+        }
+        if seasons(self.dry_permille).iter().any(|d| *d > 1000) {
+            return Err("dry_permille: at most 1000");
+        }
+        if self.night_spread_percent > 100 || self.wood.flame_mass_percent > 100 {
+            return Err("night_spread_percent, flame_mass_percent: at most 100");
+        }
+        if self.heat.radiant_percent > 100 || self.light.ember_percent > 100 {
+            return Err("radiant_percent, ember_percent: at most 100");
+        }
+        for litter in [self.forest, self.grass] {
+            if litter.spread_permille > 1000 || litter.flame_minutes == 0 {
+                return Err("a litter: spread_permille at most 1000, flame_minutes above 0");
+            }
+        }
+        if self.wood.flame_minutes_per_sqrt_kg == 0
+            || self.wood.catch_minutes_per_sqrt_kg == 0
+            || self.tree.flame_minutes == 0
+            || self.heat.warm_w == 0
+        {
+            return Err("wood and tree minutes, warm_w: above 0");
+        }
+        if self.compression > 1_000_000 || self.lightning_milli.values().any(|r| *r > 1_000_000) {
+            return Err("compression, lightning_milli: at most a million");
+        }
+        if !content
+            .material(&self.tree.drop_material)
+            .is_some_and(|m| m.flammable)
+        {
+            return Err("tree.drop_material: a flammable material of materials.ron");
+        }
+        Ok(())
+    }
+
+    /// The litter of `terrain`, if it burns.
+    fn litter(&self, terrain: Option<Terrain>) -> Option<Litter> {
+        match terrain {
+            Some(Terrain::Forest) => Some(self.forest),
+            Some(Terrain::Grass) => Some(self.grass),
+            _ => None,
+        }
+    }
+}
+
+/// What started a fire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cause {
+    /// A lightning strike.
+    Lightning,
+    /// A thing set burning by hand (the tests; later, men).
+    Set,
+}
+
+/// One fire, from its start to its last ember: what the vivarium counts
+/// (`docs/10`, `burning`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FireRecord {
+    /// Its number, from 1.
+    pub id: u32,
+    /// What started it.
+    pub cause: Cause,
+    /// The tick it started.
+    pub lit_tick: u64,
+    /// Where.
+    pub at: Pos,
+    /// The biome there (`snake_case`), `valley` on a world with none.
+    pub biome: String,
+    /// Whether it began in a tree.
+    pub tree: bool,
+    /// The season it started in.
+    pub season: Season,
+    /// The cycle (from 1).
+    pub cycle: u64,
+    /// The last tick anything of it flamed.
+    pub last_flame_tick: u64,
+    /// The tick its last ember died, if it did.
+    pub out_tick: Option<u64>,
+    /// The tiles of ground it burnt.
+    pub tiles: u32,
+    /// Whether it reached the bound of tiles.
+    pub bounded: bool,
+    /// The things it set burning (branches, logs).
+    pub things: u32,
+    /// The grams of crops it burnt on the plants.
+    pub food_g: u64,
+    /// Whether its smouldering tree flared again.
+    pub flared: bool,
+    /// The bodies that saw it.
+    pub seen_by: BTreeSet<BodyId>,
+}
+
+/// What fire did, for the measures (`docs/10`, `burning`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct FireLog {
+    /// Every fire, in order.
+    pub fires: Vec<FireRecord>,
+    /// Strikes that fell where nothing burns (water, rock, wet ground).
+    pub struck_nothing: u32,
+    /// Strikes by biome, whether they lit anything or not.
+    pub strikes: BTreeMap<String, u32>,
+    /// The bodies that saw a fire, by journée.
+    pub seen: BTreeSet<(BodyId, u64)>,
+    /// The bodies that stood in a fire's light at night
+    /// ([`IN_LIGHT_LUX`] at least), by journée of the night.
+    pub lit_nights: BTreeSet<(BodyId, u64)>,
+    /// The bodies a fire warmed at night, by journée of the night.
+    pub warm_nights: BTreeSet<(BodyId, u64)>,
+    /// The thousandths of the night's cold that fires kept off, summed
+    /// over the bodies and the minutes warmed.
+    pub warmth_minutes_permille: u64,
+    /// The burning things a body carried, and the first who did.
+    pub brands: BTreeMap<ItemId, BodyId>,
+}
+
+/// A thing that burns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Burn {
+    fire: u32,
+    lit: u64,
+    start_g: u32,
+    flames_end: u64,
+    embers_end: u64,
+}
+
+/// A tile of ground that burns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct GroundBurn {
+    fire: u32,
+    lit: u64,
+    fuel_g: u32,
+    flames_end: u64,
+    embers_end: u64,
+    /// Which of its four neighbours its fire passes to when its flames
+    /// end, a bit each (north, east, south, west); cleared once passed.
+    next: u8,
+}
+
+/// A tree struck, flaming or smouldering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TreeBurn {
+    fire: u32,
+    at: Pos,
+    flames_end: u64,
+    smoulder_end: u64,
+    flared: bool,
+}
+
+/// A source of light and warmth, as the step last found it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Source {
+    /// Where, in metres.
+    x: f64,
+    y: f64,
+    /// Candelas.
+    cd: f64,
+    /// Radiated watts.
+    radiant_w: f64,
+    /// Whether it flames (else it glows).
+    flames: bool,
+    /// Whether it stands under trees.
+    forest: bool,
+    /// Whose fire.
+    fire: u32,
+}
+
+/// A fire a body sees ([`World::burning_seen_from`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Glow {
+    /// The tile it burns on (the middle of a ground fire's chunk).
+    pub at: Pos,
+    /// Flames (else embers).
+    pub flames: bool,
+}
+
+/// Everything that burns in the world now; never persisted.
+#[derive(Debug, Clone, Default)]
+pub struct Fires {
+    things: BTreeMap<ItemId, Burn>,
+    ground: BTreeMap<Pos, GroundBurn>,
+    trees: Vec<TreeBurn>,
+    /// The tiles burnt, by chunk: the cycle and a bit a tile.
+    burnt: BTreeMap<ChunkPos, (u64, [u64; 16])>,
+    /// The strikes still to fall today: the tick and the point.
+    strikes: Vec<(u64, Pos)>,
+    /// Light sources, one a chunk for the ground's fire and one a thing
+    /// or tree, as the last step found them.
+    light: Vec<Source>,
+    /// Every source exactly, for the warmth.
+    heat: Vec<Source>,
+    /// The thousandths of the night's cold each body is spared now.
+    warmth: BTreeMap<BodyId, u32>,
+    /// What fire did.
+    log: FireLog,
+}
+
+impl Fires {
+    /// Whether nothing burns and no strike waits.
+    fn quiet(&self) -> bool {
+        self.things.is_empty()
+            && self.ground.is_empty()
+            && self.trees.is_empty()
+            && self.strikes.is_empty()
+    }
+
+}
+
+/// The ticks of `minutes` minutes of the clock in a day of `per_day`.
+fn ticks_of(minutes: u64, per_day: u64) -> u64 {
+    (minutes * per_day / MINUTES_A_DAY).max(1)
+}
+
+/// `per_sqrt_kg` minutes times the square root of `grams` in kilograms.
+fn minutes_by_mass(per_sqrt_kg: u32, grams: u32) -> u64 {
+    // √(g / 1000) = √(g × 1000) / 1000.
+    (u64::from(per_sqrt_kg) * (u64::from(grams) * 1000).isqrt() / 1000).max(1)
+}
+
+/// The purpose of the fire's dice (the day's lightning, a smouldering
+/// tree's holdover, a fire passing from tile to tile, a thing that
+/// catches; told apart by their first key). Kept here, not among
+/// `scatter`'s purposes, so that the land's code and its kept files do
+/// not change (`vivarium/src/lands.rs`); a test checks it is none of
+/// theirs.
+const BURNING: u64 = 0x0d62_f12e;
+
+/// A throw of the fire's dice: the run's, a kind and keys.
+fn throw(dice: u64, keys: &[u64]) -> u64 {
+    scatter::roll(dice, BURNING, keys)
+}
+
+/// A biome's name in `snake_case`, as `open_ground.ron` and
+/// `burning.ron` write it.
+fn biome_key(biome: Biome) -> &'static str {
+    match biome {
+        Biome::Sea => "sea",
+        Biome::Lake => "lake",
+        Biome::Desert => "desert",
+        Biome::Steppe => "steppe",
+        Biome::WoodedSteppe => "wooded_steppe",
+        Biome::Grassland => "grassland",
+        Biome::Broadleaf => "broadleaf",
+        Biome::Jungle => "jungle",
+        Biome::MixedForest => "mixed_forest",
+        Biome::Conifer => "conifer",
+        Biome::Marsh => "marsh",
+        Biome::Tundra => "tundra",
+        Biome::Alpine => "alpine",
+    }
+}
+
+/// A tile's bit in its chunk's 1,024.
+fn bit_of(pos: Pos) -> (usize, u64) {
+    let side = i32::try_from(crate::map::CHUNK_SIZE).expect("small");
+    let (x, y) = (pos.x.rem_euclid(side), pos.y.rem_euclid(side));
+    let n = usize::try_from(y * side + x).expect("inside the chunk");
+    (n / 64, 1 << (n % 64))
+}
+
+/// A position as a key of the dice.
+fn key(pos: Pos) -> u64 {
+    (u64::from(pos.x.cast_unsigned()) << 32) | u64::from(pos.y.cast_unsigned())
+}
+
+/// The four neighbours, north, east, south, west.
+fn four(pos: Pos) -> [Pos; 4] {
+    [
+        Pos::new(pos.x, pos.y - 1),
+        Pos::new(pos.x + 1, pos.y),
+        Pos::new(pos.x, pos.y + 1),
+        Pos::new(pos.x - 1, pos.y),
+    ]
+}
+
+impl World {
+    /// What fire did so far ([`FireLog`]).
+    #[must_use]
+    pub fn fire_log(&self) -> &FireLog {
+        &self.fires.log
+    }
+
+    /// Whether `item` burns now, and in flames (`Some(true)`) or embers.
+    #[must_use]
+    pub fn burning(&self, item: ItemId) -> Option<bool> {
+        self.fires
+            .things
+            .get(&item)
+            .map(|b| self.tick.0 < b.flames_end)
+    }
+
+    /// Whether the ground of `pos` burns now, and in flames or embers.
+    #[must_use]
+    pub fn ground_burning(&self, pos: Pos) -> Option<bool> {
+        self.fires
+            .ground
+            .get(&pos)
+            .map(|g| self.tick.0 < g.flames_end)
+    }
+
+    /// Whether the ground of `pos` burnt this cycle.
+    #[must_use]
+    pub fn burnt(&self, pos: Pos) -> bool {
+        let (word, bit) = bit_of(pos);
+        self.fires
+            .burnt
+            .get(&pos.chunk())
+            .is_some_and(|(cycle, bits)| *cycle == self.time().cycle && bits[word] & bit != 0)
+    }
+
+    /// The fires a body standing on `pos` sees now: an evident
+    /// perception, the light of a flame or a glow (the study, 2.4). By
+    /// day, flames within its sight; by night, flames anywhere under an
+    /// open sky (a point of light is seen for kilometres) and within the
+    /// forest's sight under trees; embers within
+    /// [`FireLight::ember_seen_tiles`]. A ground fire is seen as one
+    /// glow a chunk.
+    #[must_use]
+    pub fn burning_seen_from(&self, pos: Pos, rules: &Content) -> Vec<Glow> {
+        let Some(law) = rules.burning.as_ref() else {
+            return Vec::new();
+        };
+        if self.fires.light.is_empty() {
+            return Vec::new();
+        }
+        let night = self.is_night(rules);
+        let here_forest = self.map.get(pos) == Some(Terrain::Forest);
+        let day_sight = f64::from(self.sight_tiles_at(pos, rules));
+        let forest_sight = f64::from(rules.movement.sight_tiles(Terrain::Forest));
+        let (bx, by) = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 0.5);
+        let mut seen = Vec::new();
+        for s in &self.fires.light {
+            let d = dist(s.x - bx, s.y - by);
+            let reach = if !s.flames {
+                f64::from(law.light.ember_seen_tiles)
+            } else if !night {
+                day_sight
+            } else if here_forest || s.forest {
+                forest_sight
+            } else {
+                f64::INFINITY
+            };
+            if d <= reach {
+                let at = Pos::new(s.x.floor() as i32, s.y.floor() as i32);
+                if !seen
+                    .iter()
+                    .any(|g: &Glow| g.at == at && g.flames == s.flames)
+                {
+                    seen.push(Glow {
+                        at,
+                        flames: s.flames,
+                    });
+                }
+            }
+        }
+        seen
+    }
+
+    /// The light of what burns falling on `pos` now, in lux: each source
+    /// by the square of its distance (at least a metre), as far as it
+    /// gives the least light counted, and under trees no farther than
+    /// the forest's sight (trunks hide it).
+    pub(crate) fn fire_lux(&self, pos: Pos, rules: &Content) -> f64 {
+        let Some(law) = rules.burning.as_ref() else {
+            return 0.0;
+        };
+        if self.fires.light.is_empty() {
+            return 0.0;
+        }
+        let least = f64::from(law.light.least_micro_lux.max(1)) / 1_000_000.0;
+        let forest_sight = f64::from(rules.movement.sight_tiles(Terrain::Forest));
+        let here_forest = self.map.get(pos) == Some(Terrain::Forest);
+        let (bx, by) = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 0.5);
+        self.fires
+            .light
+            .iter()
+            .filter_map(|s| {
+                let d = dist(s.x - bx, s.y - by);
+                let reach = (s.cd / least).sqrt();
+                let hidden = (here_forest || s.forest) && d > forest_sight;
+                (d <= reach && !hidden).then(|| s.cd / (d.max(1.0) * d.max(1.0)))
+            })
+            .sum()
+    }
+
+    /// Sets `item` burning as a fire of its own (the tests; later, what
+    /// men do): nothing when it does not burn or burns already.
+    pub fn set_burning(&mut self, item: ItemId, rules: &Content) -> bool {
+        let Some(law) = rules.burning.as_ref() else {
+            return false;
+        };
+        let at = match self.items.get(&item).map(|i| i.place) {
+            Some(Place::Ground { pos }) => pos,
+            Some(Place::Carried { body }) => match self.body(body) {
+                Some(b) => b.pos(),
+                None => return false,
+            },
+            None => return false,
+        };
+        let fire = self.new_fire(Cause::Set, at, false);
+        self.ignite_thing(item, fire, law, rules)
+    }
+
+    /// Opens the record of a new fire at `at`; its number.
+    fn new_fire(&mut self, cause: Cause, at: Pos, tree: bool) -> u32 {
+        let now = self.time();
+        let id = u32::try_from(self.fires.log.fires.len() + 1).unwrap_or(u32::MAX);
+        self.fires.log.fires.push(FireRecord {
+            id,
+            cause,
+            lit_tick: self.tick.0,
+            at,
+            biome: self.biome_name(at),
+            tree,
+            season: now.season,
+            cycle: now.cycle,
+            last_flame_tick: self.tick.0,
+            out_tick: None,
+            tiles: 0,
+            bounded: false,
+            things: 0,
+            food_g: 0,
+            flared: false,
+            seen_by: BTreeSet::new(),
+        });
+        id
+    }
+
+    /// The record of fire `fire`.
+    fn record(&mut self, fire: u32) -> &mut FireRecord {
+        let index = usize::try_from(fire).expect("small") - 1;
+        &mut self.fires.log.fires[index]
+    }
+
+    /// The biome of `pos` as the content names it, `valley` with none.
+    fn biome_name(&self, pos: Pos) -> String {
+        self.map
+            .biome(pos)
+            .map_or_else(|| "valley".to_owned(), |b| biome_key(b).to_owned())
+    }
+
+    /// Sets the item `id` burning, for fire `fire`: a flammable thing not
+    /// burning yet, lying or carried. A natural item becomes a stored one
+    /// first. Whether it caught.
+    fn ignite_thing(&mut self, id: ItemId, fire: u32, law: &Burning, rules: &Content) -> bool {
+        if self.fires.things.contains_key(&id) {
+            return false;
+        }
+        self.materialise(id);
+        let Some(item) = self.items.get(&id) else {
+            return false;
+        };
+        if !rules.material(&item.material).is_some_and(|m| m.flammable) {
+            return false;
+        }
+        let per_day = self.calendar.ticks_per_day();
+        let grams = item.mass_g;
+        let flames = ticks_of(
+            minutes_by_mass(law.wood.flame_minutes_per_sqrt_kg, grams),
+            per_day,
+        );
+        let embers = ticks_of(
+            minutes_by_mass(law.wood.ember_minutes_per_sqrt_kg, grams),
+            per_day,
+        );
+        let now = self.tick.0;
+        self.fires.things.insert(
+            id,
+            Burn {
+                fire,
+                lit: now,
+                start_g: grams,
+                flames_end: now + flames,
+                embers_end: now + flames + embers,
+            },
+        );
+        self.record(fire).things += 1;
+        true
+    }
+
+    /// The fire's step, each tick: lightning drawn at dawn; then, once a
+    /// minute of the clock and only while something burns or a strike
+    /// waits, the strikes, the trees, the ground, the things, what
+    /// catches, the light and the warmth.
+    pub(crate) fn burn(&mut self, rules: &Content, events: &mut Vec<Event>) {
+        let Some(law) = rules.burning.as_ref() else {
+            return;
+        };
+        if self.time().is_day_start() {
+            self.draw_lightning(law, rules);
+        }
+        if self.fires.quiet() {
+            if !self.fires.light.is_empty() || !self.fires.warmth.is_empty() {
+                self.fires.light.clear();
+                self.fires.heat.clear();
+                self.fires.warmth.clear();
+            }
+            return;
+        }
+        let per_day = self.calendar.ticks_per_day();
+        if !self.tick.0.is_multiple_of(ticks_of(1, per_day)) {
+            return;
+        }
+        self.strike_due(law, rules);
+        self.burn_trees(law, rules);
+        self.burn_ground(law, rules);
+        self.burn_things(law, rules, events);
+        self.catch(law, rules);
+        self.gather_sources(law);
+        self.warm_and_watch(law, rules);
+        self.close_fires();
+    }
+
+    /// The day's strikes, drawn at dawn: how many by the world's area,
+    /// the highest rate of its biomes, the compression and the season's
+    /// share over its journées; each kept by its own biome's rate, at a
+    /// tick between noon and dusk.
+    fn draw_lightning(&mut self, law: &Burning, rules: &Content) {
+        let now = self.time();
+        let share = u128::from(law.lightning_season_percent.get(now.season));
+        let most = u128::from(law.lightning_milli.values().copied().max().unwrap_or(0));
+        if share == 0 || most == 0 {
+            return;
+        }
+        let (w, h) = (self.map.width(), self.map.height());
+        let days_a_season = u128::from(self.calendar.days_per_cycle().max(4) / 4);
+        // Fires a journée, in millionths: rate (thousandths per 1,000 km²
+        // = 10⁹ m², a year) × area (m², a tile a metre) × compression ×
+        // share (percent) ÷ the season's journées.
+        let micro = most * u128::from(w) * u128::from(h) * u128::from(law.compression) * share
+            / (1000 * 1_000_000_000 * 100 * days_a_season / 1_000_000);
+        let dice = self.life_dice();
+        let day = now.day;
+        let whole = micro / 1_000_000;
+        let part = u128::from(throw(dice, &[1, day]) % 1_000_000);
+        let count = u64::try_from(whole + u128::from(part < micro % 1_000_000)).unwrap_or(0);
+        let per_day = self.calendar.ticks_per_day();
+        let dusk = per_day * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
+        let start = self.tick.0;
+        for k in 0..count.min(64) {
+            let r = throw(dice, &[2, day, k]);
+            let pos = Pos::new(
+                i32::try_from(r % u64::from(w.max(1))).expect("map fits"),
+                i32::try_from((r >> 32) % u64::from(h.max(1))).expect("map fits"),
+            );
+            let rate = law
+                .lightning_milli
+                .get(&self.biome_name(pos))
+                .copied()
+                .unwrap_or(0);
+            if throw(dice, &[3, day, k]) % u64::try_from(most).unwrap_or(1) >= u64::from(rate) {
+                continue;
+            }
+            let tick = start + dusk / 2 + throw(dice, &[4, day, k]) % (dusk / 2).max(1);
+            self.fires.strikes.push((tick, pos));
+        }
+    }
+
+    /// Lets fall the strikes whose tick has come.
+    fn strike_due(&mut self, law: &Burning, rules: &Content) {
+        let now = self.tick.0;
+        let due: Vec<Pos> = self
+            .fires
+            .strikes
+            .iter()
+            .filter(|(t, _)| *t <= now)
+            .map(|(_, p)| *p)
+            .collect();
+        self.fires.strikes.retain(|(t, _)| *t > now);
+        for pos in due {
+            self.lightning_strike(pos, law, rules);
+        }
+    }
+
+    /// A strike near `pos`: it goes to the tallest tree within
+    /// [`Burning::attract_m`], which flames; with none, it lights the
+    /// ground if the ground there burns; else nothing.
+    pub fn lightning_strike(&mut self, pos: Pos, law: &Burning, rules: &Content) {
+        let biome = self.biome_name(pos);
+        *self.fires.log.strikes.entry(biome).or_default() += 1;
+        if let Some(at) = self.tallest_near(pos, law.attract_m) {
+            let fire = self.new_fire(Cause::Lightning, at, true);
+            self.flame_tree(fire, at, false, law, rules);
+            return;
+        }
+        let dry = law.dry_permille.get(self.time().season);
+        if dry > 0 && law.litter(self.map.get(pos)).is_some() && !self.burnt(pos) {
+            let fire = self.new_fire(Cause::Lightning, pos, false);
+            self.ignite_ground(pos, fire, law, rules);
+        } else {
+            self.fires.log.struck_nothing += 1;
+        }
+    }
+
+    /// The trunk tile of the tallest tree within `metres` of `pos`, the
+    /// nearest of the tallest.
+    fn tallest_near(&self, pos: Pos, metres: u32) -> Option<Pos> {
+        let r = i32::try_from(metres).unwrap_or(i32::MAX);
+        let side = i32::try_from(crate::map::CHUNK_SIZE).expect("small");
+        let reach = r.div_euclid(side) + 1;
+        let home = pos.chunk();
+        let mut best: Option<(u32, i64, Pos)> = None;
+        for cy in home.y - reach..=home.y + reach {
+            for cx in home.x - reach..=home.x + reach {
+                let chunk = ChunkPos::new(cx, cy);
+                let changes = self.changes_in(chunk);
+                for tree in self.trees_in(chunk).iter() {
+                    if changes.is_some_and(|c| c.felled.contains(&tree.key)) {
+                        continue;
+                    }
+                    let at = tree.at.tile();
+                    let (dx, dy) = (i64::from(at.x - pos.x), i64::from(at.y - pos.y));
+                    let d2 = dx * dx + dy * dy;
+                    if d2 > i64::from(r) * i64::from(r) {
+                        continue;
+                    }
+                    let height = self
+                        .species
+                        .get(tree.species)
+                        .map_or(0, |s| (s.height_m * 10.0) as u32);
+                    let better = best.is_none_or(|(h, d, p)| {
+                        (height, -d2, std::cmp::Reverse(key(at)))
+                            > (h, -d, std::cmp::Reverse(key(p)))
+                    });
+                    if better {
+                        best = Some((height, d2, at));
+                    }
+                }
+            }
+        }
+        best.map(|(_, _, at)| at)
+    }
+
+    /// Sets the tree on `at` flaming for fire `fire`: its crop of the
+    /// cycle burns, it drops burning branches around it, then it will
+    /// smoulder (or, flared again, go out after its flames).
+    fn flame_tree(&mut self, fire: u32, at: Pos, flared: bool, law: &Burning, rules: &Content) {
+        let per_day = self.calendar.ticks_per_day();
+        let now = self.tick.0;
+        let flames_end = now + ticks_of(u64::from(law.tree.flame_minutes), per_day);
+        let smoulder_end = if flared {
+            flames_end
+        } else {
+            // The holdover: each hour it goes on smouldering with the
+            // chance that gives its median (½ = (1 − p)^median), at most
+            // the content's journées.
+            let median = u64::from(law.tree.smoulder_hours_median.max(1));
+            let most_h = u64::from(law.tree.smoulder_days_most) * 24;
+            // 693 thousandths: ln 2.
+            let dies = (693_000 / median).clamp(1, 1_000_000);
+            let dice = self.life_dice();
+            let hours = (0..most_h)
+                .find(|h| throw(dice, &[5, u64::from(fire), *h]) % 1_000_000 < dies)
+                .unwrap_or(most_h);
+            flames_end + hours * per_day / 24
+        };
+        if let Some(tree) = self.fires.trees.iter_mut().find(|t| t.at == at) {
+            tree.flames_end = flames_end;
+            tree.smoulder_end = smoulder_end;
+            tree.flared = flared;
+        } else {
+            self.fires.trees.push(TreeBurn {
+                fire,
+                at,
+                flames_end,
+                smoulder_end,
+                flared,
+            });
+        }
+        self.burn_crops_at(at, true, fire);
+        let r = i32::try_from(law.tree.drop_m.min(1000)).expect("small");
+        let span = u64::from(law.tree.drop_m.min(1000)) * 2 + 1;
+        for k in 0..law.tree.drops {
+            let roll = throw(self.life_dice(), &[6, u64::from(fire), u64::from(k), now]);
+            let dx = i32::try_from(roll % span).expect("small") - r;
+            let dy = i32::try_from((roll >> 32) % span).expect("small") - r;
+            let p = Pos::new(at.x + dx, at.y + dy);
+            if self.map.get(p).is_none() {
+                continue;
+            }
+            let id = self.spawn_item(&law.tree.drop_material, law.tree.drop_g, p);
+            self.ignite_thing(id, fire, law, rules);
+        }
+    }
+
+    /// The struck trees: flames end in smouldering; smouldering ends in
+    /// flames again when the ground is dry that day (a holdover fire
+    /// coming out), else the tree goes out.
+    fn burn_trees(&mut self, law: &Burning, rules: &Content) {
+        let now = self.tick.0;
+        let dry = law.dry_permille.get(self.time().season);
+        let ended: Vec<TreeBurn> = self
+            .fires
+            .trees
+            .iter()
+            .filter(|t| t.smoulder_end <= now)
+            .copied()
+            .collect();
+        self.fires.trees.retain(|t| t.smoulder_end > now);
+        for tree in ended {
+            if tree.flared {
+                continue;
+            }
+            let roll = throw(self.life_dice(), &[7, u64::from(tree.fire)]) % 1000;
+            if roll < u64::from(dry) {
+                self.record(tree.fire).flared = true;
+                self.flame_tree(tree.fire, tree.at, true, law, rules);
+                if law.litter(self.map.get(tree.at)).is_some() {
+                    self.ignite_ground(tree.at, tree.fire, law, rules);
+                }
+            }
+        }
+    }
+
+    /// Sets the ground of `pos` burning for fire `fire`, if it burns: a
+    /// litter, dry, not burnt this cycle, the fire under its bound. Its
+    /// plants' crops burn, and its passing to each neighbour is thrown
+    /// now (by night at its share).
+    fn ignite_ground(&mut self, pos: Pos, fire: u32, law: &Burning, rules: &Content) {
+        let Some(litter) = law.litter(self.map.get(pos)) else {
+            return;
+        };
+        let dry = law.dry_permille.get(self.time().season);
+        if dry == 0 || self.burnt(pos) || self.fires.ground.contains_key(&pos) {
+            return;
+        }
+        if self.record(fire).tiles >= law.most_tiles {
+            self.record(fire).bounded = true;
+            return;
+        }
+        let cycle = self.time().cycle;
+        let (word, bit) = bit_of(pos);
+        let entry = self
+            .fires
+            .burnt
+            .entry(pos.chunk())
+            .or_insert((cycle, [0; 16]));
+        if entry.0 != cycle {
+            *entry = (cycle, [0; 16]);
+        }
+        entry.1[word] |= bit;
+        self.record(fire).tiles += 1;
+        let night = if self.is_night(rules) {
+            u64::from(law.night_spread_percent)
+        } else {
+            100
+        };
+        let chance = u64::from(litter.spread_permille) * u64::from(dry) * night / 100_000;
+        let now = self.tick.0;
+        let dice = self.life_dice();
+        let mut next = 0_u8;
+        for (k, _) in four(pos).iter().enumerate() {
+            if throw(dice, &[8, key(pos), now, k as u64]) % 1000 < chance {
+                next |= 1 << k;
+            }
+        }
+        let per_day = self.calendar.ticks_per_day();
+        let flames_end = now + ticks_of(u64::from(litter.flame_minutes), per_day);
+        self.fires.ground.insert(
+            pos,
+            GroundBurn {
+                fire,
+                lit: now,
+                fuel_g: litter.fuel_g_m2,
+                flames_end,
+                embers_end: flames_end + ticks_of(u64::from(litter.ember_minutes), per_day),
+                next,
+            },
+        );
+        self.burn_crops_at(pos, false, fire);
+    }
+
+    /// The ground: tiles whose flames ended pass their fire on; tiles
+    /// whose embers died are out.
+    fn burn_ground(&mut self, law: &Burning, rules: &Content) {
+        let now = self.tick.0;
+        let passing: Vec<(Pos, u32, u8)> = self
+            .fires
+            .ground
+            .iter_mut()
+            .filter(|(_, g)| g.flames_end <= now && g.next != 0)
+            .map(|(p, g)| {
+                let next = std::mem::take(&mut g.next);
+                (*p, g.fire, next)
+            })
+            .collect();
+        for (pos, fire, next) in passing {
+            for (k, to) in four(pos).into_iter().enumerate() {
+                if next & (1 << k) != 0 {
+                    self.ignite_ground(to, fire, law, rules);
+                }
+            }
+        }
+        self.fires.ground.retain(|_, g| g.embers_end > now);
+    }
+
+    /// The things that burn: their mass burns down; spent, they are ash
+    /// and gone; lying in water, they go out; flaming on dry ground, they
+    /// may light it, as a burning tile lights its neighbour over its
+    /// flames.
+    fn burn_things(&mut self, law: &Burning, rules: &Content, events: &mut Vec<Event>) {
+        let now = self.tick.0;
+        let dry = law.dry_permille.get(self.time().season);
+        let ids: Vec<(ItemId, Burn)> = self.fires.things.iter().map(|(i, b)| (*i, *b)).collect();
+        let mut carriers = BTreeSet::new();
+        for (id, burn) in ids {
+            let Some(place) = self.items.get(&id).map(|i| i.place) else {
+                self.fires.things.remove(&id);
+                continue;
+            };
+            if burn.embers_end <= now {
+                self.fires.things.remove(&id);
+                self.burn_away(id, rules, events);
+                continue;
+            }
+            let left = left_g(&burn, law, now);
+            if let Some(item) = self.items.get_mut(&id) {
+                item.mass_g = left.max(1);
+            }
+            match place {
+                Place::Carried { body } => {
+                    carriers.insert(body);
+                    self.fires.log.brands.entry(id).or_insert(body);
+                }
+                Place::Ground { pos } => {
+                    let terrain = self.map.get(pos);
+                    if matches!(
+                        terrain,
+                        Some(Terrain::Water | Terrain::Ford | Terrain::Brook)
+                    ) {
+                        self.fires.things.remove(&id);
+                        continue;
+                    }
+                    if now < burn.flames_end
+                        && let Some(litter) = law.litter(terrain)
+                    {
+                        let chance = u64::from(litter.spread_permille) * u64::from(dry)
+                            / 1000
+                            / u64::from(litter.flame_minutes.max(1));
+                        if throw(self.life_dice(), &[9, id.0, now]) % 1000 < chance {
+                            self.ignite_ground(pos, burn.fire, law, rules);
+                        }
+                    }
+                }
+            }
+        }
+        for body in carriers {
+            if let Some(index) = self.index_of(body) {
+                self.refresh_load(index, rules);
+            }
+        }
+    }
+
+    /// Takes a thing burnt to ash out of the world, as a thing spoilt is
+    /// ([`World::spoil`]): what lay in it spills.
+    fn burn_away(&mut self, id: ItemId, rules: &Content, events: &mut Vec<Event>) {
+        let Some(item) = self.remove_item(id) else {
+            return;
+        };
+        match item.place {
+            Place::Ground { pos } => {
+                for thing in self.inside_on_ground(id, pos) {
+                    if let Some(thing) = self.items.get_mut(&thing) {
+                        thing.within = None;
+                    }
+                }
+                events.push(Event::ItemRemoved {
+                    item: id,
+                    at: pos,
+                    version: self.chunk_version(pos.chunk()),
+                });
+            }
+            Place::Carried { body } => {
+                if let Some(index) = self.index_of(body) {
+                    self.spill(index, id, rules, events);
+                    let was_held = self.bodies[index].held == Some(id);
+                    self.bodies[index].let_go(id);
+                    self.inventory_changed(index, rules, events);
+                    if was_held {
+                        events.push(Event::BodyHolds { body, item: None });
+                    }
+                }
+            }
+        }
+    }
+
+    /// What catches: a flammable thing lying on a tile where something
+    /// burns, each minute with the chance of one over its minutes to
+    /// catch.
+    fn catch(&mut self, law: &Burning, rules: &Content) {
+        let mut tiles: BTreeMap<Pos, u32> = BTreeMap::new();
+        for (pos, g) in &self.fires.ground {
+            tiles.insert(*pos, g.fire);
+        }
+        for t in &self.fires.trees {
+            tiles.insert(t.at, t.fire);
+        }
+        for (id, burn) in &self.fires.things {
+            if let Some(Place::Ground { pos }) = self.items.get(id).map(|i| i.place) {
+                tiles.entry(pos).or_insert(burn.fire);
+            }
+        }
+        let mut by_chunk: BTreeMap<ChunkPos, Vec<(Pos, u32)>> = BTreeMap::new();
+        for (pos, fire) in tiles {
+            by_chunk.entry(pos.chunk()).or_default().push((pos, fire));
+        }
+        let now = self.tick.0;
+        let dice = self.life_dice();
+        let mut caught = Vec::new();
+        for (chunk, here) in by_chunk {
+            for item in self.items_in(chunk) {
+                let Some(pos) = item.pos() else { continue };
+                let Some((_, fire)) = here.iter().find(|(p, _)| *p == pos) else {
+                    continue;
+                };
+                if self.fires.things.contains_key(&item.id)
+                    || !rules.material(&item.material).is_some_and(|m| m.flammable)
+                {
+                    continue;
+                }
+                let minutes = minutes_by_mass(law.wood.catch_minutes_per_sqrt_kg, item.mass_g);
+                if throw(dice, &[10, item.id.0, now]).is_multiple_of(minutes) {
+                    caught.push((item.id, *fire));
+                }
+            }
+        }
+        for (id, fire) in caught {
+            self.ignite_thing(id, fire, law, rules);
+        }
+    }
+
+    /// The sources of light and warmth now: each thing and tree, each
+    /// tile of ground for the warmth, and the ground's tiles gathered a
+    /// chunk for the light.
+    fn gather_sources(&mut self, law: &Burning) {
+        let now = self.tick.0;
+        let per_day = self.calendar.ticks_per_day() as f64;
+        let kj = f64::from(law.heat.wood_kj_per_g);
+        let radiant = f64::from(law.heat.radiant_percent) / 100.0;
+        let lumen = f64::from(law.light.lumen_per_kw);
+        let ember_light = f64::from(law.light.ember_percent) / 100.0;
+        let flame_share = f64::from(law.wood.flame_mass_percent) / 100.0;
+        // Watts of burning `grams` over `ticks`.
+        let watts = |grams: f64, ticks: u64| {
+            grams * kj * 1000.0 / (ticks.max(1) as f64 * 86_400.0 / per_day)
+        };
+        let source = |at: (f64, f64), w: f64, flames: bool, forest: bool, fire: u32| {
+            let cd = w / 1000.0 * lumen / (4.0 * std::f64::consts::PI)
+                * if flames { 1.0 } else { ember_light };
+            Source {
+                x: at.0,
+                y: at.1,
+                cd,
+                radiant_w: w * radiant,
+                flames,
+                forest,
+                fire,
+            }
+        };
+        let mut heat = Vec::new();
+        for (id, b) in &self.fires.things {
+            let Some(item) = self.items.get(id) else {
+                continue;
+            };
+            let pos = match item.place {
+                Place::Ground { pos } => pos,
+                Place::Carried { body } => match self.body(body) {
+                    Some(c) => c.pos(),
+                    None => continue,
+                },
+            };
+            let flames = now < b.flames_end;
+            let start = f64::from(b.start_g);
+            let w = if flames {
+                watts(start * flame_share, b.flames_end - b.lit)
+            } else {
+                watts(start * (1.0 - flame_share), b.embers_end - b.flames_end)
+            };
+            let forest = self.map.get(pos) == Some(Terrain::Forest);
+            heat.push(source(centre(pos), w, flames, forest, b.fire));
+        }
+        for t in &self.fires.trees {
+            let flames = now < t.flames_end;
+            let kw = if flames {
+                law.tree.flame_kw
+            } else {
+                law.tree.smoulder_kw
+            };
+            let forest = self.map.get(t.at) == Some(Terrain::Forest);
+            heat.push(source(
+                centre(t.at),
+                f64::from(kw) * 1000.0,
+                flames,
+                forest,
+                t.fire,
+            ));
+        }
+        let mut light: Vec<Source> = heat.clone();
+        let mut chunks: BTreeMap<(ChunkPos, bool), Source> = BTreeMap::new();
+        for (pos, g) in &self.fires.ground {
+            let flames = now < g.flames_end;
+            let fuel = f64::from(g.fuel_g);
+            let w = if flames {
+                watts(fuel * flame_share, g.flames_end - g.lit)
+            } else {
+                watts(fuel * (1.0 - flame_share), g.embers_end - g.flames_end)
+            };
+            let forest = self.map.get(*pos) == Some(Terrain::Forest);
+            let s = source(centre(*pos), w, flames, forest, g.fire);
+            heat.push(s);
+            chunks
+                .entry((pos.chunk(), flames))
+                .and_modify(|c| {
+                    let all = c.cd + s.cd;
+                    if all > 0.0 {
+                        c.x = (c.x * c.cd + s.x * s.cd) / all;
+                        c.y = (c.y * c.cd + s.y * s.cd) / all;
+                    }
+                    c.cd = all;
+                    c.radiant_w += s.radiant_w;
+                    c.forest |= s.forest;
+                })
+                .or_insert(s);
+        }
+        light.extend(chunks.into_values());
+        self.fires.heat = heat;
+        self.fires.light = light;
+    }
+
+    /// The warmth each body receives at night, and what the measures
+    /// count: who sees a fire, who stands in its light at night, whom it
+    /// warms; when a fire last flamed.
+    fn warm_and_watch(&mut self, law: &Burning, rules: &Content) {
+        let night = self.is_night(rules);
+        let day = self.time().day;
+        let face = f64::from(law.heat.body_face_dm2) / 100.0;
+        let warm_w = f64::from(law.heat.warm_w);
+        let now = self.tick.0;
+        let mut warmth = BTreeMap::new();
+        let mut seen = Vec::new();
+        let mut lit = Vec::new();
+        let near: BTreeSet<ChunkPos> = self
+            .fires
+            .heat
+            .iter()
+            .map(|s| Pos::new(s.x.floor() as i32, s.y.floor() as i32).chunk())
+            .collect();
+        for body in &self.bodies {
+            let pos = body.pos();
+            let glows = self.burning_seen_from(pos, rules);
+            if !glows.is_empty() {
+                seen.push((body.id, glows));
+            }
+            if !night {
+                continue;
+            }
+            let (bx, by) = (
+                f64::from(body.at().x) / 1000.0,
+                f64::from(body.at().y) / 1000.0,
+            );
+            let c = pos.chunk();
+            let close = (-1..=1)
+                .any(|dy| (-1..=1).any(|dx| near.contains(&ChunkPos::new(c.x + dx, c.y + dy))));
+            if close {
+                let w: f64 = self
+                    .fires
+                    .heat
+                    .iter()
+                    .filter(|s| {
+                        (s.x - bx).abs() <= f64::from(WARMTH_TILES)
+                            && (s.y - by).abs() <= f64::from(WARMTH_TILES)
+                    })
+                    .map(|s| {
+                        let d = dist(s.x - bx, s.y - by).max(1.0);
+                        s.radiant_w * face / (4.0 * std::f64::consts::PI * d * d)
+                    })
+                    .sum();
+                let share = ((w / warm_w).min(1.0) * 1000.0).round() as u32;
+                if share > 0 {
+                    warmth.insert(body.id, share);
+                }
+            }
+            if self.fire_lux(pos, rules) >= IN_LIGHT_LUX {
+                lit.push(body.id);
+            }
+        }
+        for (body, glows) in seen {
+            self.fires.log.seen.insert((body, day));
+            for glow in glows {
+                let fire = self
+                    .fires
+                    .light
+                    .iter()
+                    .find(|s| Pos::new(s.x.floor() as i32, s.y.floor() as i32) == glow.at)
+                    .map(|s| s.fire);
+                if let Some(fire) = fire {
+                    self.record(fire).seen_by.insert(body);
+                }
+            }
+        }
+        for body in lit {
+            self.fires.log.lit_nights.insert((body, day));
+        }
+        for (body, share) in &warmth {
+            self.fires.log.warm_nights.insert((*body, day));
+            self.fires.log.warmth_minutes_permille += u64::from(*share);
+        }
+        self.fires.warmth = warmth;
+        let flaming: BTreeSet<u32> = self
+            .fires
+            .heat
+            .iter()
+            .filter(|s| s.flames)
+            .map(|s| s.fire)
+            .collect();
+        for fire in flaming {
+            self.record(fire).last_flame_tick = now;
+        }
+    }
+
+    /// Closes the record of every fire with nothing left burning.
+    fn close_fires(&mut self) {
+        let alive: BTreeSet<u32> = self
+            .fires
+            .things
+            .values()
+            .map(|b| b.fire)
+            .chain(self.fires.ground.values().map(|g| g.fire))
+            .chain(self.fires.trees.iter().map(|t| t.fire))
+            .collect();
+        let now = self.tick.0;
+        for record in &mut self.fires.log.fires {
+            if record.out_tick.is_none() && !alive.contains(&record.id) {
+                record.out_tick = Some(now);
+            }
+        }
+        if self.fires.quiet() {
+            self.fires.warmth.clear();
+            self.fires.light.clear();
+            self.fires.heat.clear();
+        }
+    }
+
+    /// Burns the crops of the cycle on the plants standing on `pos` (and
+    /// the tree's own, when `tree`): counted as taken, as a pick is, so
+    /// that they come back with the next cycle's crop.
+    fn burn_crops_at(&mut self, pos: Pos, tree: bool, fire: u32) {
+        let chunk = pos.chunk();
+        let cycle = self.time().cycle;
+        let bearers: Vec<crops::Bearer> = self
+            .bearers_in(chunk)
+            .iter()
+            .filter(|b| b.at.tile() == pos)
+            .filter(|b| matches!(b.source, crops::Source::Plant(_)) || tree)
+            .cloned()
+            .collect();
+        let mut burnt = 0_u64;
+        for bearer in bearers {
+            for crop in 0..self.crops.len() {
+                if *self.crops[crop].on != *bearer.kind {
+                    continue;
+                }
+                let gives = self.crops[crop].gives.clone();
+                let (year, grams) = match self.ripe_of_crop(chunk, bearer.source, bearer.at, crop) {
+                    Some((year, left)) => (year, left),
+                    None => (cycle, self.bears_of_crop(&bearer, crop, cycle).unwrap_or(0)),
+                };
+                if grams > 0 {
+                    burnt += u64::from(grams);
+                    self.record_pick(chunk, bearer.source, &gives, year, grams);
+                }
+            }
+        }
+        self.record(fire).food_g += burnt;
+    }
+}
+
+/// The length of `(dx, dy)`, by the square root alone.
+fn dist(dx: f64, dy: f64) -> f64 {
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// The middle of a tile, in metres.
+fn centre(pos: Pos) -> (f64, f64) {
+    (f64::from(pos.x) + 0.5, f64::from(pos.y) + 0.5)
+}
+
+/// What is left of a thing burning by `burn` at `now`, in grams: the
+/// flames burn their share of it evenly, then the embers the rest.
+fn left_g(burn: &Burn, law: &Burning, now: u64) -> u32 {
+    let start = u64::from(burn.start_g);
+    let flamed = start * u64::from(law.wood.flame_mass_percent) / 100;
+    let rest = start - flamed;
+    let g = if now < burn.flames_end {
+        let span = (burn.flames_end - burn.lit).max(1);
+        start - flamed * (now - burn.lit) / span
+    } else {
+        let span = (burn.embers_end - burn.flames_end).max(1);
+        rest * burn.embers_end.saturating_sub(now) / span
+    };
+    u32::try_from(g).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests;
