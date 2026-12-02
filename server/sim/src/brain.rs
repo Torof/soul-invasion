@@ -21,7 +21,7 @@
 //!    (what spoils first, first); else, by day or while its reserve is
 //!    weak, the nearest food it saw lying; else it goes to the **place**
 //!    it knows bearing food now (D45, D53) worth most: the net rate of a
-//!    trip there and home ([`worth`]); standing there, it picks the tree
+//!    trip there and home (`worth`); standing there, it picks the tree
 //!    or plant worth most by what is left on it and the time it takes
 //!    (a plant short of the trip's hour counted with its **patch**, the
 //!    plants of its kind around it, picked one after the other: one
