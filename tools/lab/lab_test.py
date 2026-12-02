@@ -1180,7 +1180,10 @@ class OnePage(unittest.TestCase):
         self.assertEqual((g["camp_from_n"], g["camp_to_n"], g["new"]), (1, 2, True))
         tree = panels.camp_tree_html(d, groups, lives)
         self.assertLess(tree.index('data-cn="1"'), tree.index('data-cn="2"'))
-        self.assertIn("<ul><li><button type=button class=\"cnode\" data-cn=\"2\"", tree)   # 2 hangs under 1
+        self.assertIn('<ul><li><div class="cnode alive"><button type=button class=chead data-cx="2"', tree)   # 2 hangs under 1
+        self.assertIn("en se séparant du campement 1", tree)
+        self.assertIn("Fondé journée 70 par", tree)
+        self.assertIn("du campement 1, dont il est né", tree)
         self.assertIn("né journée 70 (cycle 2)", tree)
         d["home_changes"][0].update(camp_from=7, camp_to=8)   # the game's own measure wins
         self.assertEqual(panels.moves_groups(d)[0][0]["camp_from"], 7)
