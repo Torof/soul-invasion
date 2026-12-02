@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Soul Invasion — try a branch the AI is working on, live.
+#
+#   soul-try [--small] [NAME]
+#
+# NAME picks a sandbox: the folder soul-invasion-NAME beside your own
+# (without it, the list of sandboxes). Each sandbox runs on
+# its own port, so two can be compared side by side:
+#   - a test server, rebuilt and restarted by cargo watch whenever the
+#     server's code or the content changes;
+#   - a client connected to it that restarts itself whenever its own
+#     files change, and reconnects when the server restarts.
+# Your own game (your folder, port 7777) is not touched.
+# Close the client window or press Ctrl-C here to stop everything; if a
+# terminal was closed with things still running, `soul-stop` stops them.
+#
+#   --small  a 768×768 valley (starts in seconds)
+#   --night  days and nights as the game has them (2 h days); without it,
+#            an endless day like your own server's, so colours are judged
+#            in daylight (the night's dimming is still provisional)
+#   --wayland the client on Wayland directly instead of through XWayland
+#            (the frame pacing test of 11 November 2026)
+#   --latest the sandbox whose branch changed last (the atelier's button)
+#   soul-try --list   the sandboxes there are
+set -u
+# The repository holding this script (tools/bin/), wherever it is linked from.
+REPO_OF_SCRIPT=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+# Sandboxes are the folders soul-invasion-NAME beside the game's folder.
+BASE=$(dirname "${SOUL_GAME:-$REPO_OF_SCRIPT}")
+SIZE=()
+DAYS=(--seconds-per-day 31536000)
+NAME=
+DISPLAY_DRIVER=x11
+for a in "$@"; do
+    case "$a" in
+        --small) SIZE=(--valley-size 768) ;;
+        --night) DAYS=() ;;
+        --wayland) DISPLAY_DRIVER=wayland ;;
+        --latest)
+            # The sandbox whose last commit is the newest.
+            NAME=$(for d in "$BASE"/soul-invasion-*/; do
+                d=${d%/}
+                case "$d" in *-target) continue ;; esac
+                [ -d "$d/client" ] || continue
+                echo "$(git -C "$d" log -1 --format=%ct 2>/dev/null || echo 0) ${d#"$BASE"/soul-invasion-}"
+            done | sort -rn | head -1 | cut -d' ' -f2-)
+            [ -n "$NAME" ] || { echo "No sandbox to try (soul-sandboxes makes one)."; exit 1; } ;;
+        --list) ls -d "$BASE"/soul-invasion-*/ 2>/dev/null | grep -v -- '-target/$' | sed "s|$BASE/soul-invasion-||; s|/$||"; exit 0 ;;
+        *) NAME="$a" ;;
+    esac
+done
+if [ -z "$NAME" ]; then
+    echo "Which sandbox? soul-try NAME — they are:"; ls -d "$BASE"/soul-invasion-*/ 2>/dev/null | grep -v -- '-target/$' | sed "s|$BASE/soul-invasion-|  |; s|/$||"
+    echo "(or the window: soul-sandboxes)"; exit 1
+fi
+WORK="$BASE/soul-invasion-$NAME"
+TARGET="$BASE/soul-invasion-$NAME-target"
+[ -d "$WORK/client" ] || { echo "No sandbox named $NAME (soul-try --list)"; exit 1; }
+# One port per sandbox: 7779 for "work"; for the others, from 7790-7839 by
+# its name, the next free one if taken. Written down for the sandbox
+# window (soul-sandboxes).
+if [ "$NAME" = work ]; then
+    PORT=7779
+else
+    PORT=$((7790 + $(printf '%s' "$NAME" | cksum | cut -d' ' -f1) % 50))
+    while ss -ltn | grep -q "127.0.0.1:$PORT "; do PORT=$(( (PORT - 7790 + 1) % 50 + 7790 )); done
+fi
+mkdir -p "$TARGET" && echo "$PORT" > "$TARGET/.soul-port"
+# A sandbox's own server options, if any: one line in
+# $TARGET/.soul-server-args (e.g. "--world plan:7" for the relief look test).
+EXTRA=()
+[ -f "$TARGET/.soul-server-args" ] && read -ra EXTRA < "$TARGET/.soul-server-args"
+
+# Ctrl-C, or the last client window closed: soul-stop stops this sandbox's
+# clients, its cargo watch and its server, once, and the script ends.
+STOPPED=
+finish() {
+    [ -n "$STOPPED" ] && return
+    STOPPED=1
+    echo "Stopping sandbox '$NAME'…"
+    soul-stop "$NAME"
+}
+trap 'finish; exit 130' INT TERM
+trap finish EXIT
+echo "Trying sandbox '$NAME', branch $(git -C "$WORK" branch --show-current), port $PORT"
+cd "$WORK/server" || exit 1
+CARGO_TARGET_DIR="$TARGET" cargo watch -q -w server -w sim -w protocol -w ../content \
+    -x "run -q --release -p server -- --ephemeral --dev --listen 127.0.0.1:$PORT ${SIZE[*]} ${DAYS[*]} ${EXTRA[*]}" &
+# Import only when a file of the client changed since the last import.
+STAMP="$WORK/client/.godot/.soul-imported"
+if [ ! -f "$STAMP" ] || [ -n "$(find "$WORK/client" -path "$WORK/client/.godot" -prune -o -type f -newer "$STAMP" -print -quit)" ]; then
+    echo "Importing the client…"
+    godot --headless --path "$WORK/client" --import >/dev/null 2>&1 && touch "$STAMP"
+fi
+SOUL_INVASION_URL="ws://127.0.0.1:$PORT" SOUL_INVASION_WATCH=1 godot --display-driver "$DISPLAY_DRIVER" --path "$WORK/client" &
+# The client restarts itself on a change (a new process): wait for as long
+# as one of them is open, then stop the server with it. Only the clients
+# this command starts count (SOUL_INVASION_WATCH), never a Godot editor.
+client_open() {
+    local pid
+    for pid in $(pgrep -x godot); do
+        tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qx 'SOUL_INVASION_WATCH=1' || continue
+        tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qx -e "$WORK/client" -e "$WORK/client/" && return 0
+    done
+    return 1
+}
+sleep 5
+while client_open; do sleep 1; done

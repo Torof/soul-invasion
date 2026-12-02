@@ -1,0 +1,14 @@
+; Soul Invasion — sandbox manager (a local tool, tools/sandboxes/; run from
+; ~/.local/share/soul-launcher, where tools/bin/install.sh links these files).
+config_version=5
+
+[application]
+config/name="Soul Invasion — sandboxes"
+run/main_scene="res://main.tscn"
+
+[display]
+window/size/viewport_width=1900
+window/size/viewport_height=1200
+
+[rendering]
+renderer/rendering_method="gl_compatibility"

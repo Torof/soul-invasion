@@ -4,6 +4,10 @@
     python3 -I tools/lab/lab.py [--port 8765] [--runs-dir ~/.cache/soul-sim/runs]
                                 [--binary PATH] [--content DIR] [--jobs N]
 
+The first page opens on « L'atelier » (atelier.py): one card per tool of the
+project, a button each, some launching a whitelisted local command through
+`POST /atelier/lancer` (Host, Origin and a per-run token checked).
+
 Serves three pages on 127.0.0.1 only: "Nouvelle série" (a form that writes a
 plan and launches it), "En cours" (every series under the runs directory,
 with its live table, refreshed every two seconds) and "Lire / Comparer"
@@ -48,6 +52,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:  # `-I` leaves the script's own folder out of the path
     sys.path.insert(0, HERE)
+import atelier  # noqa: E402
 import panels  # noqa: E402
 import plain  # noqa: E402
 import reading  # noqa: E402
@@ -851,7 +856,7 @@ details.detail>summary::after{content:" — tout le reste : réglages, autres co
 ul.lines{font-size:.8em;columns:2;margin:.2em 0}.controls{background:var(--surface);border-radius:12px;padding:.7em 1.2em;margin:.6em 0 1em;box-shadow:0 1px 3px rgba(0,0,0,.06)}
 form.inline{display:inline-block;margin:.2em 1em .2em 0}form.inline select{max-width:28em}
 .plans input[type=text]{width:16em}
-"""+reading.RUN_CSS+panels.PANELS_CSS+panels.HOME_CSS+panels.SECTIONS_CSS+plain.PLAIN_CSS
+"""+reading.RUN_CSS+panels.PANELS_CSS+panels.HOME_CSS+panels.SECTIONS_CSS+plain.PLAIN_CSS+atelier.ATELIER_CSS
 
 
 def page(title, body, tab, port):
@@ -984,6 +989,7 @@ def compare_page(lab, a, b, port):
 class Handler(BaseHTTPRequestHandler):
     lab = None
     port = 0
+    atelier = atelier.Atelier()  # the token is this process's: one per run of the server
     server_version = "soul-lab/1"
     sys_version = ""
 
@@ -1021,7 +1027,29 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         q = urllib.parse.parse_qs(url.query)
         if url.path == "/":
-            self._page(page("Les séries", panels.home_body(self.lab, standard_plan), "cours", self.port))
+            notice = atelier.notice_for((q.get("lance") or [""])[0], self.atelier)
+            self._page(page("L’atelier", atelier.section(self.atelier, notice) + panels.home_body(self.lab, standard_plan),
+                            "cours", self.port))
+        elif url.path == "/atelier/syntheses":
+            self._page(page("Les synthèses", atelier.syntheses_body(self.lab.runs_dir), "cours", self.port))
+        elif url.path == "/atelier/cerveau":
+            body = atelier.cerveau_page()
+            if body is None:
+                self._page(page("Introuvable", "<h1>La page du cerveau est introuvable</h1><p>tools/cerveau/ manque.</p>", "", self.port), 404)
+            else:
+                self._page(body)
+        elif url.path == "/atelier/agents":
+            self._page(page("Les agents", atelier.live_body(
+                "Le tableau des agents", "Ce que fait chaque agent de l’IA, rafraîchi toutes les trois secondes "
+                "(le pourcentage et le temps restant sont des estimations).", "/atelier/agents.txt", 3000), "cours", self.port))
+        elif url.path == "/atelier/agents.txt":
+            self._send(200, atelier.agents_text(), "text/plain; charset=utf-8")
+        elif url.path == "/atelier/avancement":
+            self._page(page("L’avancement", atelier.live_body(
+                "L’avancement", "Où en est la tâche en cours de l’IA, rafraîchi toutes les deux secondes.",
+                "/atelier/avancement.txt", 2000), "cours", self.port))
+        elif url.path == "/atelier/avancement.txt":
+            self._send(200, atelier.progress_text(), "text/plain; charset=utf-8")
         elif url.path == "/nouvelle":
             fields, error = {}, ""
             name = (q.get("plan") or [""])[0]
@@ -1118,7 +1146,33 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length).decode(errors="replace")
         return {k: v[0] for k, v in urllib.parse.parse_qs(raw, keep_blank_values=True).items()}
 
+    def _launch(self):
+        """`POST /atelier/lancer`: one whitelisted key, from the lab's own page only (atelier.py)."""
+        try:
+            fields = self._fields()
+            key = self.atelier.check(self.headers, fields, self.port)
+        except ValueError as e:
+            self._page(page("Refusé", f"<h1>Refusé</h1><p>{html.escape(str(e))}</p>", "", self.port), 400)
+            return
+        except atelier.Refused as e:
+            self._page(page("Refusé", f"<h1>Refusé</h1><p>{html.escape(str(e))}</p>", "", self.port), e.code)
+            return
+        self.atelier.launch(key)
+        if key == "livre" and not self.atelier.dry_run:
+            url = self.atelier.book_url()
+            if url:
+                self._redirect(url)
+                return
+            tail = html.escape(self.atelier.log_tail(key))
+            self._page(page("Le livre", f"<h1>Le livre ne répond pas encore</h1><p>Son journal, {html.escape(self.atelier.log_path(key))} :</p>"
+                                        f'<pre class="board">{tail}</pre><p><a href="/">Retour à l’atelier</a></p>', "", self.port), 504)
+            return
+        self._redirect(f"/?lance={urllib.parse.quote(key)}#atelier")
+
     def do_POST(self):
+        if urllib.parse.urlsplit(self.path).path == "/atelier/lancer":
+            self._launch()
+            return
         if not self._same_origin():
             self._page(page("Refusé", "<h1>Refusé</h1><p>Requête d'une autre origine.</p>", "", self.port), 403)
             return
@@ -1252,9 +1306,12 @@ def main(argv=None):
     ap.add_argument("--content", default=DEFAULT_CONTENT)
     ap.add_argument("--jobs", type=int, default=DEFAULT_JOBS, help="runs at a time when the plan says nothing")
     ap.add_argument("--worktree", help="the git worktree the binary was built from, recorded as the version of every series launched here")
+    ap.add_argument("--atelier-dry-run", action="store_true",
+                    help="the atelier's buttons record what they would launch and start nothing (to test the lab)")
     a = ap.parse_args(argv)
     lab = Lab(a.runs_dir, a.binary, a.content, a.jobs, a.worktree)
     Handler.lab = lab
+    Handler.atelier = atelier.Atelier(dry_run=a.atelier_dry_run)
     Handler.port = a.port
     server = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     server.daemon_threads = True

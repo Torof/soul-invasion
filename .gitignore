@@ -36,3 +36,7 @@ client/.dev/
 
 # Python bytecode
 __pycache__/
+
+# The sandbox window (tools/sandboxes/) runs from ~/.local/share/soul-launcher;
+# opened from here, Godot would write its cache beside it.
+/tools/sandboxes/.godot/

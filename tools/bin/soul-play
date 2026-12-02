@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Soul Invasion — your game, from your folder.
+#
+# - If no server answers on port 7777, starts yours, as you run it by hand:
+#   from server/, under cargo watch (rebuilt and restarted when the code or
+#   the content changes, after a git pull say), with your world posing.sqlite
+#   reset at each start, very long days, development tools on.
+# - Starts the client, which restarts itself when its files change and
+#   reconnects when the server restarts.
+# Close the client window or press Ctrl-C here to stop what it started; if
+# a terminal was closed with things still running, `soul-stop` stops them.
+set -u
+# The repository holding this script (tools/bin/), wherever it is linked from.
+REPO_OF_SCRIPT=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+GAME="${SOUL_GAME:-$REPO_OF_SCRIPT}"
+# Ctrl-C, or the last client window closed: soul-stop stops the clients,
+# and the server too if this command started it, once; the script ends.
+STARTED=
+STOPPED=
+finish() {
+    [ -n "$STOPPED" ] && return
+    STOPPED=1
+    echo "Stopping…"
+    if [ -n "$STARTED" ]; then
+        soul-stop game
+    else
+        # Not our server: only the clients. soul-stop's client lookup,
+        # with the server left alone.
+        for pid in $(pgrep -x godot); do
+            tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qx 'SOUL_INVASION_WATCH=1' || continue
+            tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qx -e "$GAME/client" -e "$GAME/client/" && kill "$pid"
+        done
+    fi
+}
+trap 'finish; exit 130' INT TERM
+trap finish EXIT
+if ss -ltn | grep -q '127.0.0.1:7777 '; then
+    echo "A server already answers on port 7777: using it."
+else
+    echo "Starting your server on port 7777 (the valley takes a minute or two)…"
+    STARTED=1
+    (cd "$GAME/server" && cargo watch -q -w . -w ../content -i 'art/**' \
+        -x 'run -- --data posing.sqlite --reset --seconds-per-day 31536000 --dev') &
+fi
+# Import only when a file of the client changed since the last import.
+STAMP="$GAME/client/.godot/.soul-imported"
+if [ ! -f "$STAMP" ] || [ -n "$(find "$GAME/client" -path "$GAME/client/.godot" -prune -o -type f -newer "$STAMP" -print -quit)" ]; then
+    echo "Importing the client…"
+    godot --headless --path "$GAME/client" --import >/dev/null 2>&1 && touch "$STAMP"
+fi
+SOUL_INVASION_WATCH=1 godot --display-driver x11 --path "$GAME/client" &
+# The client restarts itself on a change (a new process): wait for as long
+# as one of them is open. Only the clients this command starts count
+# (SOUL_INVASION_WATCH), never a Godot editor.
+client_open() {
+    local pid
+    for pid in $(pgrep -x godot); do
+        tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qx 'SOUL_INVASION_WATCH=1' || continue
+        tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qx -e "$GAME/client" -e "$GAME/client/" && return 0
+    done
+    return 1
+}
+sleep 5
+while client_open; do sleep 1; done

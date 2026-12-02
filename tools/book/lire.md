@@ -19,8 +19,9 @@ avec lui.
    nourriture, le corps et la maladie, le plan en cours.
 5. **L'art** : la bible de style, la production des images, les prompts, les
    personnages.
-6. **Les outils** : le laboratoire, les données du vivarium, les plans et les
-   modèles de compte rendu.
+6. **Les outils** : l'atelier et une page par outil (comment l'ouvrir, ce
+   qu'on veut y ajouter), le laboratoire, les données du vivarium, les plans
+   et les modèles de compte rendu.
 7. **Références** : ce que l'on sait des chasseurs-cueilleurs réels, pour
    juger la simulation, une page par société.
 8. **Archives** : l'histoire du projet, rangée par sujet puis par date.

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Soul Invasion — run a Godot client (captures, measurements) on an
+# invisible screen, never on the lead's own screens.
+#
+#   [ENV=…] soul-offscreen [--size 3072x1728] godot --path client ...
+#
+# Every window the AI's agents open goes through this. It starts a private
+# headless Weston on the real GPU (Wayland, its own socket), runs Godot in
+# it, and stops it after: nothing appears on the lead's desktop, nothing
+# takes his focus, and frames run at full GPU speed (captures in seconds,
+# frame timings meaningful). Without Weston it falls back to Xvfb (CPU
+# only, about 1 frame a second with our ground: captures crawl). With
+# neither, it refuses rather than open a window.
+set -u
+SIZE=3072x1728
+if [ "${1:-}" = "--size" ]; then SIZE="$2"; shift 2; fi
+W=${SIZE%x*}
+H=${SIZE#*x}
+if [ "${1:-}" = godot ]; then shift; fi
+if command -v weston >/dev/null; then
+    SOCKET="soul-offscreen-$$"
+    env -u WAYLAND_DISPLAY -u DISPLAY weston --backend=headless --renderer=gl \
+        --width="$W" --height="$H" --socket="$SOCKET" --idle-time=0 \
+        >/dev/null 2>&1 &
+    WESTON=$!
+    trap 'kill $WESTON 2>/dev/null' EXIT INT TERM
+    for _ in $(seq 50); do
+        [ -S "$XDG_RUNTIME_DIR/$SOCKET" ] && break
+        sleep 0.1
+    done
+    env -u DISPLAY WAYLAND_DISPLAY="$SOCKET" godot --display-driver wayland \
+        --resolution "$SIZE" "$@"
+    exit $?
+fi
+if command -v xvfb-run >/dev/null; then
+    unset WAYLAND_DISPLAY
+    exec xvfb-run -a -s "-screen 0 ${SIZE}x24" godot --display-driver x11 "$@"
+fi
+echo "soul-offscreen: neither Weston nor Xvfb is installed." >&2
+echo "Refusing to open a window on the lead's screens." >&2
+exit 3

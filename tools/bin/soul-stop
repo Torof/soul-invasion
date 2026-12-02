@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Soul Invasion — stop what soul-play or soul-try started, cleanly.
+#
+#   soul-stop          everything: your game and every sandbox
+#   soul-stop NAME     one sandbox (soul-try NAME), or "game" for soul-play
+#   soul-stop --running   prints what runs: "game" and sandbox names, one a line
+#
+# Stops, in order: the clients (only those these commands started, never a
+# Godot editor), the cargo watch that rebuilds the server, then the server
+# itself (it saves and stops on Ctrl-C). Whatever has not stopped after a
+# few seconds is killed.
+set -u
+# The repository holding this script (tools/bin/), wherever it is linked from.
+REPO_OF_SCRIPT=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+# Sandboxes are the folders soul-invasion-NAME beside the game's folder.
+GAME="${SOUL_GAME:-$REPO_OF_SCRIPT}"
+BASE=$(dirname "$GAME")
+if [ "${1:-}" = --running ]; then RUNNING=1; set -- all; else RUNNING=; fi
+case "${1:-all}" in
+    all) ROOTS=("$GAME" "$BASE"/soul-invasion-*) ;;
+    game) ROOTS=("$GAME") ;;
+    *) ROOTS=("$BASE/soul-invasion-$1") ;;
+esac
+
+under_roots() { # is path $1 inside one of the roots?
+    local r
+    for r in "${ROOTS[@]}"; do
+        case "$1" in "$r"/*|"$r") return 0 ;; esac
+    done
+    return 1
+}
+
+# Clients: godot processes started with SOUL_INVASION_WATCH (by these
+# commands), whose project is in one of the roots.
+clients() {
+    local pid cmd
+    for pid in $(pgrep -x godot); do
+        tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qx 'SOUL_INVASION_WATCH=1' || continue
+        cmd=$(tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -A1 -x -- '--path' | tail -1)
+        under_roots "${cmd%/}" && echo "$pid"
+    done
+}
+
+# cargo watch processes running in one of the roots.
+watchers() {
+    local pid cwd
+    for pid in $(pgrep -x cargo-watch); do
+        cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null) || continue
+        under_roots "$cwd" && echo "$pid"
+    done
+}
+
+# Servers built from one of the roots (by their binary's path), listening.
+servers() {
+    local pid exe
+    for pid in $(pgrep -x server); do
+        exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || continue
+        under_roots "$exe" || under_roots "${exe%-target/*}" && echo "$pid"
+    done
+}
+
+# Sends $1 to the pids, waits up to $2 seconds for them to end, kills the rest.
+stop() {
+    local sig=$1 wait=$2; shift 2
+    [ $# -eq 0 ] && return
+    kill "-$sig" "$@" 2>/dev/null
+    local end=$(( $(date +%s) + wait )) pid alive
+    while :; do
+        alive=()
+        for pid in "$@"; do kill -0 "$pid" 2>/dev/null && alive+=("$pid"); done
+        [ ${#alive[@]} -eq 0 ] && return
+        [ "$(date +%s)" -ge "$end" ] && break
+        sleep 0.2
+    done
+    kill -KILL "${alive[@]}" 2>/dev/null
+}
+
+if [ -n "$RUNNING" ]; then
+    ALL=("${ROOTS[@]}")
+    for root in "${ALL[@]}"; do
+        case "$root" in *-target) continue ;; esac
+        ROOTS=("$root")
+        if [ "$root" = "$GAME" ]; then
+            name=game
+            ss -ltn | grep -q '127.0.0.1:7777 ' && { echo game; continue; }
+        else
+            name=${root#"$BASE"/soul-invasion-}
+            ROOTS=("$root" "$root-target")
+        fi
+        [ -n "$(clients)$(watchers)$(servers)" ] && echo "$name"
+    done
+    exit 0
+fi
+
+stop TERM 5 $(clients)
+# cargo watch stops its server itself on Ctrl-C: let it, then the server.
+stop INT 8 $(watchers)
+stop INT 15 $(servers)

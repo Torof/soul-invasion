@@ -1,0 +1,2573 @@
+{
+ "moment": "Une pensée, c'est un regard autour de soi suivi d'une seule décision (aller, boire, manger, cueillir, faire un geste, dormir) ; une personne ne pense que quand quelque chose change pour elle (une jauge passe un seuil, elle s'arrête ou est bloquée, on lui refuse un acte, elle a bu ou mangé, un geste se termine, le jour se lève ou la nuit tombe), et entre deux pensées elle ne coûte rien. Deux fois par journée s'ajoute un travail collectif qui n'est pas une pensée individuelle : la tombée de la nuit ferme la journée de chacun, et l'aube joue le feu du soir.",
+ "boucle": [
+  {
+   "etape": "Ce qui s'est passé",
+   "dit": "Le monde vient d'avancer d'un pas ; le cerveau lit ce qui est arrivé à chacun (arrêt, refus, repas, geste fini, aube, nuit) et marque ceux pour qui quelque chose a changé.",
+   "code": "brain.rs:notice"
+  },
+  {
+   "etape": "Les faits vécus",
+   "dit": "Sans pensée, il note ce que chacun a cueilli, les bras pleins, les maladies, les proches aperçus, la nourriture posée au foyer.",
+   "code": "brain.rs:think (count_gathers, live_problems, learn_events, search_events, hearth_events)"
+  },
+  {
+   "etape": "Les seuils du corps",
+   "dit": "Pour chaque personne, il regarde si la soif, la faim ou le sommeil ont passé un seuil depuis la dernière fois ; un dormeur n'est pas réveillé pour penser, sauf assoiffé.",
+   "code": "brain.rs:sweep_minds"
+  },
+  {
+   "etape": "La nuit ou l'aube, pour tous",
+   "dit": "Si la nuit vient de tomber, la journée de chacun est fermée (détresse, essais jugés ou commencés) ; si le jour vient de se lever, le feu de la veille est joué (raconter, entendre, décider du lendemain).",
+   "code": "brain.rs:close_day, brain.rs:vigil"
+  },
+  {
+   "etape": "Chacun son tour",
+   "dit": "Ceux qui doivent penser passent un par un, dans la limite d'un budget de travail par seconde ; les autres attendent le tour suivant.",
+   "code": "brain.rs:think (THOUGHT_WORK_PER_SECOND)"
+  },
+  {
+   "etape": "Regarder",
+   "dit": "La personne regarde autour d'elle : l'eau, la nourriture par terre, les arbres et plantes qui portent ; sa mémoire des lieux est mise à jour, ce qui a disparu est oublié.",
+   "code": "brain.rs:look"
+  },
+  {
+   "etape": "Décider par ordre de priorité",
+   "dit": "Dans l'ordre : continuer ce qu'elle fait si rien ne presse, boire, nourrir un jeune vu affamé, poser au foyer, manger, chercher un proche absent, penser à un problème, faire un geste des mains, suivre le plan dit au feu, faire sa provision, rentrer, dormir.",
+   "code": "brain.rs:decide"
+  },
+  {
+   "etape": "Une intention au corps",
+   "dit": "La décision part comme une demande au corps, avec sa raison ; le monde l'exécutera ou la refusera au pas suivant, et ce refus sera à son tour une raison de penser.",
+   "code": "brain.rs:Decision, brain.rs:Why"
+  },
+  {
+   "etape": "Se coucher au camp",
+   "dit": "Celui qui se couche à son camp pour la nuit rejoint le cercle du feu, qui sera lu à l'aube.",
+   "code": "brain.rs:join_fire"
+  }
+ ],
+ "familles": [
+  {
+   "nom": "Le corps et ses besoins",
+   "role": "Ce que le corps impose : c'est le monde qui le calcule, le cerveau ne fait que le lire.",
+   "pieces": [
+    {
+     "nom": "La faim et la réserve de graisse",
+     "dit": "Le corps brûle chaque journée son besoin d'énergie et puise dans sa graisse ; la faim est un appétit, elle ne blesse pas. Maigre sous la moitié de sa réserve, faible sous un cinquième (il marche et cueille alors à 70 %), il ne meurt que la réserve vide.",
+     "entre": [
+      "le temps qui passe",
+      "ce qu'il mange",
+      "la distance marchée"
+     ],
+     "sort": [
+      "la jauge de faim",
+      "maigre ou faible",
+      "la vitalité quand la réserve est vide"
+     ],
+     "reglages": [
+      {
+       "nom": "réserve d'un homme adulte",
+       "valeur": "300 000 kJ",
+       "code": "reserve_kj"
+      },
+      {
+       "nom": "maigre / faible",
+       "valeur": "sous 50 % / sous 20 % de la réserve",
+       "code": "thin_percent, weak_percent"
+      },
+      {
+       "nom": "coût de la marche",
+       "valeur": "130 J par mètre",
+       "code": "walk_j_per_m"
+      },
+      {
+       "nom": "seuil où il va manger",
+       "valeur": "faim à 50 sur 100, rassasié sous 30",
+       "code": "HUNGRY (constante du code), thought.fed_under"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D46, amendé le 25 novembre 2026",
+     "doute": "Le seuil de faim (50) et celui de soif sont écrits dans le code, pas dans le fichier des réglages comme le reste.",
+     "code": "lib.rs:Condition, lib.rs:3380-3480"
+    },
+    {
+     "nom": "La soif",
+     "dit": "La soif monte en une journée, plus vite l'été et quand on marche ou travaille ; pleine, elle vide la vitalité et tue en deux journées environ.",
+     "entre": [
+      "le temps",
+      "la saison",
+      "marche ou travail en cours"
+     ],
+     "sort": [
+      "la jauge de soif",
+      "la vitalité quand elle est pleine"
+     ],
+     "reglages": [
+      {
+       "nom": "montée par journée",
+       "valeur": "100 points (jauge pleine)",
+       "code": "thirst_per_day"
+      },
+      {
+       "nom": "en été",
+       "valeur": "× 1,4",
+       "code": "thirst_heat_percent"
+      },
+      {
+       "nom": "en marchant ou travaillant",
+       "valeur": "× 1,5",
+       "code": "thirst_effort_percent"
+      },
+      {
+       "nom": "seuils : va boire / se réveille pour boire",
+       "valeur": "50 / 80 sur 100",
+       "code": "THIRSTY, PARCHED (constantes du code)"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D34",
+     "code": "lib.rs:thirst_raise"
+    },
+    {
+     "nom": "Le froid de la nuit",
+     "dit": "Le froid monte la nuit selon la saison et redescend le jour ; plein, il vide vite la vitalité. Rien de ce que fait une personne ne le change : ni feu, ni abri, ni vêtement, ni se serrer.",
+     "entre": [
+      "la nuit",
+      "la saison"
+     ],
+     "sort": [
+      "la jauge de froid",
+      "la marque nuit froide de la journée"
+     ],
+     "reglages": [
+      {
+       "nom": "montée la nuit (hiver)",
+       "valeur": "300 points par journée de nuit",
+       "code": "cold_per_day_at_night"
+      },
+      {
+       "nom": "part selon la saison",
+       "valeur": "printemps 74 %, été 32 %, automne 63 %, hiver 100 %",
+       "code": "cold_season_percent"
+      },
+      {
+       "nom": "baisse le jour",
+       "valeur": "600 points par journée",
+       "code": "cold_relief_per_day"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "24 novembre 2026",
+     "doute": "Le froid compte comme détresse et entre dans le juge des essais, alors qu'aucun essai ne peut le changer ; il est sorti de la note des lieux pour cette raison, mais pas du juge.",
+     "code": "lib.rs:night_cold, brain.rs:Lately::better_than"
+    },
+    {
+     "nom": "La fatigue et le sommeil",
+     "dit": "La fatigue monte avec le temps passé éveillé et descend en dormant ; pleine, le corps s'endort là où il est, même en chemin. Reposé, il dort jusqu'au jour.",
+     "entre": [
+      "le temps éveillé",
+      "le temps endormi"
+     ],
+     "sort": [
+      "la jauge de fatigue",
+      "endormi ou non",
+      "un arrêt de la marche"
+     ],
+     "reglages": [
+      {
+       "nom": "montée éveillé",
+       "valeur": "120 points par journée",
+       "code": "fatigue_per_day_awake"
+      },
+      {
+       "nom": "repos endormi",
+       "valeur": "300 points par journée",
+       "code": "rest_per_day_asleep"
+      },
+      {
+       "nom": "effondré : ne se relève pas avant",
+       "valeur": "fatigue sous 90",
+       "code": "COLLAPSED (constante du code)"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D34",
+     "doute": "Marcher toute la journée ou rester assis fatigue pareil.",
+     "code": "lib.rs:3434-3455"
+    },
+    {
+     "nom": "L'effort qui fatigue",
+     "dit": "Décidé, pas construit : aujourd'hui l'effort donne soif et coûte de l'énergie, mais ne fatigue pas.",
+     "entre": [],
+     "sort": [],
+     "reglages": [],
+     "etat": "pas encore",
+     "code": "lib.rs:3397 (effort ne touche que la soif)"
+    },
+    {
+     "nom": "La vitalité et la mort",
+     "dit": "La vitalité remonte doucement quand rien ne la vide ; à zéro le corps meurt (de faim, de soif, de froid), et il peut aussi mourir d'une maladie ou de vieillesse. Le mort devient un corps au sol, ses affaires tombent.",
+     "entre": [
+      "faim, soif et froid au maximum",
+      "maladie",
+      "âge"
+     ],
+     "sort": [
+      "la mort",
+      "veuvage, orphelins"
+     ],
+     "reglages": [
+      {
+       "nom": "regain",
+       "valeur": "50 points par journée",
+       "code": "vitality_regain_per_day"
+      },
+      {
+       "nom": "perte : faim / soif / froid",
+       "valeur": "100 / 50 / 400 points par journée",
+       "code": "starving_per_day, dehydration_per_day, freezing_per_day"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D34, D49",
+     "code": "lib.rs:die"
+    },
+    {
+     "nom": "Les âges",
+     "dit": "Le besoin, l'allure et la réserve suivent l'âge et le sexe : un enfant de moins de 12 ans et un ancien de plus de 55 ans vont à 70 % ; le nourrisson est porté et allaité jusqu'à 2 ans et ne pense pas.",
+     "entre": [
+      "l'âge",
+      "le sexe"
+     ],
+     "sort": [
+      "le besoin par journée",
+      "l'allure",
+      "qui est porté"
+     ],
+     "reglages": [
+      {
+       "nom": "lent avant / après",
+       "valeur": "12 ans / 55 ans, à 70 %",
+       "code": "ages.slow_under_years, slow_over_years, slow_pace_percent"
+      },
+      {
+       "nom": "sevré à",
+       "valeur": "2 ans",
+       "code": "ages.weaned_years"
+      },
+      {
+       "nom": "réserve d'une femme",
+       "valeur": "140 % de celle d'un homme",
+       "code": "ages.woman_reserve_percent"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D47, amendé le 25 novembre 2026",
+     "code": "lib.rs:grow, brain.rs:decide (is_infant)"
+    },
+    {
+     "nom": "Les blessures",
+     "dit": "Chaque membre peut porter une blessure, mais rien n'en donne : la liste reste vide tant qu'il n'y a ni combat ni accident.",
+     "entre": [],
+     "sort": [],
+     "reglages": [],
+     "etat": "pas encore",
+     "depuis": "D33, D34",
+     "code": "lib.rs:145 (Wound)"
+    }
+   ]
+  },
+  {
+   "nom": "Quand on pense",
+   "role": "Garder la pensée rare : ne penser que sur un changement, et jamais en dormant.",
+   "pieces": [
+    {
+     "nom": "Ce qui réveille une pensée",
+     "dit": "Un arrêt de marche, un obstacle, un acte refusé, avoir bu ou mangé, une cueillette qui s'arrête, un geste fini, de la nourriture qui pourrit dans ses mains, un seuil de faim ou de soif franchi, l'aube, la nuit.",
+     "entre": [
+      "les événements du monde",
+      "les seuils du corps"
+     ],
+     "sort": [
+      "qui pense au prochain tour"
+     ],
+     "reglages": [
+      {
+       "nom": "étalement des réveils à l'aube et à la nuit",
+       "valeur": "sur 60 secondes de jeu",
+       "code": "WAKE_SPREAD_SECONDS"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "audit des réveils, 26 novembre 2026",
+     "code": "brain.rs:notice, brain.rs:pasts_of"
+    },
+    {
+     "nom": "Le dormeur ne pense pas",
+     "dit": "Endormi, on n'entend ni l'aube ni le crépuscule ni rien ; on lâche ce qu'on faisait et on pensera au réveil. Seule une grande soif réveille.",
+     "entre": [
+      "endormi ou non",
+      "soif"
+     ],
+     "sort": [
+      "aucune pensée"
+     ],
+     "reglages": [
+      {
+       "nom": "réveiller les dormeurs",
+       "valeur": "non",
+       "code": "thought.wake_asleep"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "26 novembre 2026",
+     "code": "brain.rs:sweep_minds, brain.rs:sleeps_on"
+    },
+    {
+     "nom": "Le coup d'œil sans pensée",
+     "dit": "Celui qui mène un groupe jette un œil derrière lui, celui qui attend guette le départ : ce n'est une pensée que si ce qu'il attend arrive.",
+     "entre": [
+      "la position des membres du groupe"
+     ],
+     "sort": [
+      "une pensée seulement si besoin"
+     ],
+     "reglages": [
+      {
+       "nom": "coup d'œil plutôt que pensée",
+       "valeur": "oui",
+       "code": "decisions.behind_glance"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "26 novembre 2026",
+     "code": "brain.rs:glance"
+    },
+    {
+     "nom": "Le budget de pensée",
+     "dit": "Chaque seconde, le cerveau n'accorde qu'une quantité de travail ; s'il y a trop de monde à faire penser, les suivants attendent leur tour, toujours dans le même ordre.",
+     "entre": [
+      "le nombre de personnes à faire penser",
+      "le coût de chaque regard"
+     ],
+     "sort": [
+      "qui pense maintenant, qui attend"
+     ],
+     "reglages": [
+      {
+       "nom": "travail par seconde",
+       "valeur": "100 000 unités",
+       "code": "THOUGHT_WORK_PER_SECOND"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D51, D53",
+     "doute": "Quand le budget est dépassé, une personne assoiffée attend comme les autres : l'ordre de passage ne tient pas compte de l'urgence.",
+     "code": "brain.rs:think"
+    }
+   ]
+  },
+  {
+   "nom": "La perception",
+   "role": "Ce qu'une personne voit de là où elle est : tout le reste lui est inconnu.",
+   "pieces": [
+    {
+     "nom": "Voir l'eau et la nourriture",
+     "dit": "Elle voit aussi loin que le terrain le permet : le point d'eau le plus proche de chaque coin de carte, la nourriture posée par terre. Elle ne regarde à nouveau l'eau qu'après quelques pas.",
+     "entre": [
+      "le terrain sous ses pieds",
+      "ce qui est en vue"
+     ],
+     "sort": [
+      "les points d'eau connus",
+      "la nourriture vue"
+     ],
+     "reglages": [
+      {
+       "nom": "portée de vue",
+       "valeur": "selon le terrain (fichier des déplacements)",
+       "code": "movement.ron:sight_tiles"
+      },
+      {
+       "nom": "regarde à nouveau l'eau tous les",
+       "valeur": "8 mètres",
+       "code": "LOOK_STEP"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D41, D53",
+     "code": "brain.rs:look"
+    },
+    {
+     "nom": "Voir les plantes de près",
+     "dit": "On ne distingue pas les baies d'un buisson à l'horizon : arbres et plantes qui portent ne sont vus qu'à 30 mètres. Une petite plante est comptée avec ses voisines : on cueille un coin de pissenlits, pas un pissenlit.",
+     "entre": [
+      "les plantes à moins de 30 mètres",
+      "la saison"
+     ],
+     "sort": [
+      "les lieux à nourriture retenus"
+     ],
+     "reglages": [
+      {
+       "nom": "vue des plantes",
+       "valeur": "30 mètres",
+       "code": "thought.plant_sight_tiles"
+      },
+      {
+       "nom": "taille d'un coin de plantes",
+       "valeur": "4 mètres",
+       "code": "thought.patch_tiles"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "22 et 25 novembre 2026",
+     "code": "brain.rs:look, brain.rs:see_patches"
+    },
+    {
+     "nom": "Voir son foyer",
+     "dit": "Éveillée à son camp, elle voit ce que la réserve commune contient ; à l'aube elle voit la faim de son conjoint et de ses enfants présents. Elle voit qu'un jeune a faim près d'elle, pas son estomac à distance.",
+     "entre": [
+      "la réserve du foyer",
+      "les siens présents"
+     ],
+     "sort": [
+      "ce qu'elle cueillera en plus aujourd'hui"
+     ],
+     "reglages": [
+      {
+       "nom": "regard retenu sur la réserve",
+       "valeur": "oui",
+       "code": "pooling.hearth_look"
+      },
+      {
+       "nom": "les jeunes sont vus",
+       "valeur": "oui",
+       "code": "pooling.young_seen"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "26 novembre 2026",
+     "code": "pooling.rs:see_hearths, pooling.rs:see_reserve"
+    },
+    {
+     "nom": "Ce qu'une chose montre à l'œil",
+     "dit": "Elle voit qu'une chose a un tranchant, qu'elle est une feuille ou cède dans la main, qu'elle fait un creux : cela rend un geste plausible. Si ça marche, elle ne le sait qu'en essayant.",
+     "entre": [
+      "ce qu'elle porte",
+      "ce qui traîne à 4 mètres"
+     ],
+     "sort": [
+      "les gestes plausibles ici"
+     ],
+     "reglages": [
+      {
+       "nom": "tranchant visible à partir de",
+       "valeur": "3 sur l'échelle",
+       "code": "hands.edge_seen"
+      },
+      {
+       "nom": "souplesse sentie à partir de",
+       "valeur": "5 sur l'échelle",
+       "code": "hands.supple_seen"
+      },
+      {
+       "nom": "ce qui est à portée",
+       "valeur": "4 mètres",
+       "code": "hands.near_tiles"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "27 novembre 2026",
+     "code": "handwork.rs:cuts_to_the_eye, bends_to_the_eye, holds_to_the_eye"
+    },
+    {
+     "nom": "Voir les malades au feu",
+     "dit": "Au feu, chacun voit qui est malade, y compris le nourrisson dans les bras ; pour un proche (conjoint, enfant, parent) c'est une marque qui compte.",
+     "entre": [
+      "les présents au feu"
+     ],
+     "sort": [
+      "une marque",
+      "un épisode gardé"
+     ],
+     "reglages": [
+      {
+       "nom": "malade vu pendant",
+       "valeur": "2 nuits",
+       "code": "learning.sick_seen_nights"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "27 novembre 2026",
+     "code": "learning.rs:see_sick"
+    }
+   ]
+  },
+  {
+   "nom": "La mémoire des lieux",
+   "role": "Ce que chacun retient du pays, et la mémoire commune où les récits sont écrits une seule fois.",
+   "pieces": [
+    {
+     "nom": "Le carnet des lieux",
+     "dit": "Elle retient des carrés de 16 mètres où elle a vu de quoi manger, avec quoi et combien, 48 au plus ; au-delà, ceux qui valent le moins depuis chez elle sont oubliés. Un lieu trouvé vide est laissé jusqu'à la prochaine récolte.",
+     "entre": [
+      "ce qu'elle voit",
+      "ce qu'elle entend au feu"
+     ],
+     "sort": [
+      "où aller cueillir",
+      "quoi raconter"
+     ],
+     "reglages": [
+      {
+       "nom": "taille d'un lieu",
+       "valeur": "16 mètres",
+       "code": "thought.place_tiles"
+      },
+      {
+       "nom": "lieux retenus",
+       "valeur": "48",
+       "code": "thought.places_remembered"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D53, 22 au 26 novembre 2026",
+     "code": "brain.rs:remember_places, brain.rs:trim_places"
+    },
+    {
+     "nom": "Les points d'eau",
+     "dit": "Un point d'eau par coin de carte, le plus proche ; un point où boire a été refusé est oublié.",
+     "entre": [
+      "ce qu'elle voit",
+      "ce qu'elle entend"
+     ],
+     "sort": [
+      "où aller boire"
+     ],
+     "reglages": [],
+     "etat": "construit",
+     "depuis": "D41",
+     "code": "brain.rs:nearest_drinking_place, brain.rs:trim_water"
+    },
+    {
+     "nom": "Vu, pas atteint, et les passages",
+     "dit": "Un lieu de l'autre côté d'une rivière ou d'une falaise est marqué vu mais pas atteint ; quand elle trouve un gué, elle retient le passage, marche en deux temps par lui, et le raconte.",
+     "entre": [
+      "ce qui l'a bloquée",
+      "le chemin qui a marché"
+     ],
+     "sort": [
+      "les lieux barrés",
+      "les passages connus et racontés"
+     ],
+     "reglages": [
+      {
+       "nom": "un passage s'efface en",
+       "valeur": "4 saisons",
+       "code": "passages.fade_seasons"
+      },
+      {
+       "nom": "passages racontés par nuit",
+       "valeur": "2",
+       "code": "passages.told_per_night"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "24 et 26 novembre 2026",
+     "code": "brain.rs:bar, brain.rs:via_target, brain.rs:tell_passages"
+    },
+    {
+     "nom": "Le chemin du retour",
+     "dit": "Elle retient le chemin par où elle est venue depuis chez elle et rentre par là, point par point. Elle sait quand elle passe le point de non-retour : plus assez de jour pour rentrer.",
+     "entre": [
+      "ses pas depuis le camp",
+      "le jour qui reste"
+     ],
+     "sort": [
+      "le chemin du retour",
+      "le moment de choisir : rentrer, rester, continuer"
+     ],
+     "reglages": [
+      {
+       "nom": "un point retenu tous les",
+       "valeur": "16 mètres, 1 024 points au plus",
+       "code": "TRAIL_STEP_TILES, TRAIL_MAX"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "25 novembre 2026",
+     "code": "brain.rs:past_no_return, brain.rs:Mind.trail"
+    },
+    {
+     "nom": "Les notes des lieux où l'on a dormi",
+     "dit": "Pour chaque endroit où elle a passé des nuits (8 au plus), elle garde ce qu'elle y a cueilli et bu dans la journée et ce qui lui a manqué la nuit, saison par saison ; les vieilles notes pâlissent.",
+     "entre": [
+      "la journée fermée",
+      "où elle se couche"
+     ],
+     "sort": [
+      "la note d'un lieu pour y vivre"
+     ],
+     "reglages": [
+      {
+       "nom": "endroits notés",
+       "valeur": "8",
+       "code": "LIVED_MAX"
+      },
+      {
+       "nom": "ce qui reste d'une note chaque journée",
+       "valeur": "95 %",
+       "code": "trials.lived_keep_permille"
+      },
+      {
+       "nom": "taille d'un bosquet",
+       "valeur": "64 mètres",
+       "code": "trials.grove_tiles"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "23 et 24 novembre 2026",
+     "code": "brain.rs:note_night, brain.rs:fare"
+    },
+    {
+     "nom": "Les journées habituelles",
+     "dit": "Elle garde ce que donnent d'ordinaire ses journées dans chaque saison, et ses journées récentes ; l'écart entre les deux est la poussée : ici, ça ne va plus.",
+     "entre": [
+      "marche pour la même récolte",
+      "marche pour boire",
+      "faim et soif restées le soir"
+     ],
+     "sort": [
+      "la poussée ressentie le soir"
+     ],
+     "reglages": [
+      {
+       "nom": "mémoire des journées récentes",
+       "valeur": "70 % gardés chaque journée",
+       "code": "moving.recent_keep_permille"
+      },
+      {
+       "nom": "mémoire des journées habituelles",
+       "valeur": "95 % gardés chaque journée",
+       "code": "moving.usual_keep_permille"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "24 novembre 2026",
+     "code": "brain.rs:push_of"
+    },
+    {
+     "nom": "Le puits",
+     "dit": "Chaque chose sue est écrite une seule fois, datée et signée par le premier qui l'a vue ; les gens ne portent que des renvois (la personne 14 connaît la mémoire 227). Oublier, c'est lâcher le renvoi.",
+     "entre": [
+      "ce qui est raconté au feu"
+     ],
+     "sort": [
+      "ce que chacun sait par ouï-dire"
+     ],
+     "reglages": [
+      {
+       "nom": "le foyer garde ses nuits pendant",
+       "valeur": "4 saisons",
+       "code": "fire.hearth_seasons"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D55, 22 novembre 2026",
+     "code": "memory.rs:Store"
+    }
+   ]
+  },
+  {
+   "nom": "Les besoins qui commandent",
+   "role": "L'ordre des priorités d'une pensée : ce que la personne fait, maintenant, quand rien de plus fin ne s'applique.",
+   "pieces": [
+    {
+     "nom": "Boire d'abord",
+     "dit": "Assoiffée, elle boit si elle est au bord de l'eau, sinon va au point d'eau le plus proche qu'elle connaît ; n'en connaissant pas, elle part chercher. Bloquée loin du camp, elle repasse par le camp, d'où elle connaît le chemin.",
+     "entre": [
+      "la soif",
+      "les points d'eau connus"
+     ],
+     "sort": [
+      "boire, marcher vers l'eau, chercher"
+     ],
+     "reglages": [
+      {
+       "nom": "seuil",
+       "valeur": "soif à 50 sur 100",
+       "code": "THIRSTY"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D41",
+     "code": "brain.rs:decide"
+    },
+    {
+     "nom": "Manger",
+     "dit": "Affamée, dans l'ordre : la réserve du foyer si elle est au camp, ce qu'elle porte, la nourriture vue par terre, le lieu connu qui vaut le plus, et sinon chercher, seulement de jour et si quelque chose est mûr quelque part. La nuit elle dort sur sa faim, sauf faible.",
+     "entre": [
+      "la faim",
+      "ce qu'elle porte",
+      "la réserve",
+      "le carnet des lieux",
+      "la saison"
+     ],
+     "sort": [
+      "manger, cueillir, chercher, ou supporter sa faim au camp"
+     ],
+     "reglages": [
+      {
+       "nom": "seuil / rassasiée",
+       "valeur": "faim à 50 / sous 30",
+       "code": "HUNGRY, thought.fed_under"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D45, D53, D58",
+     "code": "brain.rs:decide"
+    },
+    {
+     "nom": "Choisir où cueillir",
+     "dit": "Un lieu vaut ce qu'une heure de sa meilleure plante donne, divisé par deux à chaque demi-heure de marche ; elle garde son choix une heure au lieu de rechoisir à chaque pas, et ne se déplace pas pour moins de dix minutes de cueillette.",
+     "entre": [
+      "le carnet des lieux",
+      "son allure",
+      "ce qui porte en ce moment"
+     ],
+     "sort": [
+      "le lieu puis la plante visés"
+     ],
+     "reglages": [
+      {
+       "nom": "la valeur est divisée par deux à",
+       "valeur": "30 minutes de marche",
+       "code": "WORTH_HALF_MINUTES (une manière, modifiable par essai)"
+      },
+      {
+       "nom": "choix gardé",
+       "valeur": "1 heure",
+       "code": "thought.plant_choice_hours"
+      },
+      {
+       "nom": "cueillette minimale",
+       "valeur": "10 minutes",
+       "code": "GATHER_MIN_MINUTES"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "24 et 26 novembre 2026",
+     "code": "brain.rs:worth, brain.rs:goal, brain.rs:place_to_gather"
+    },
+    {
+     "nom": "Faire sa provision",
+     "dit": "De jour, sans besoin pressant, elle cueille jusqu'à avoir sa provision (ce qu'elle porte plus sa part de la réserve du foyer), ou les bras pleins ; puis elle rentre.",
+     "entre": [
+      "ce qu'elle porte",
+      "sa part de la réserve",
+      "ce qu'elle doit aux siens"
+     ],
+     "sort": [
+      "cueillir encore ou rentrer"
+     ],
+     "reglages": [
+      {
+       "nom": "provision",
+       "valeur": "30 000 kJ, environ trois journées",
+       "code": "STOCK_KJ (une manière, modifiable par essai)"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D41, amendé le 25 novembre 2026",
+     "code": "brain.rs:decide, pooling.rs:store_short"
+    },
+    {
+     "nom": "Chercher",
+     "dit": "Sans lieu connu, elle marche en spirale autour du camp, huit branches par tour, chaque tour une portée de vue plus loin, en regardant au bout de chaque branche ; la terre trouvée nue dans une direction est retenue.",
+     "entre": [
+      "le camp",
+      "ce qui a déjà été trouvé nu"
+     ],
+     "sort": [
+      "une marche d'exploration"
+     ],
+     "reglages": [],
+     "etat": "construit",
+     "depuis": "25 novembre 2026",
+     "doute": "La première direction est tirée au sort, pas choisie d'après le paysage.",
+     "code": "brain.rs:explore, brain.rs:go_looking"
+    },
+    {
+     "nom": "Rester dehors ou rentrer",
+     "dit": "Loin du camp, une fois par journée, elle choisit : rentrer, rester où elle est, ou continuer plus loin ; les plus volontaires restent et continuent davantage. Ce qu'elle trouve en sortie peut devenir un endroit où vivre.",
+     "entre": [
+      "la distance au camp",
+      "la volonté",
+      "le jour qui reste"
+     ],
+     "sort": [
+      "rentrer, rester, continuer",
+      "dormir dehors"
+     ],
+     "reglages": [
+      {
+       "nom": "chance de rester dehors",
+       "valeur": "30 % (volonté 0) à 90 % (volonté 100)",
+       "code": "trips.stay_percent_by_will"
+      },
+      {
+       "nom": "chance de continuer",
+       "valeur": "0 % à 60 % selon la volonté",
+       "code": "trips.go_on_percent_by_will"
+      },
+      {
+       "nom": "le choix se pose au-delà de",
+       "valeur": "30 minutes de marche du camp",
+       "code": "trips.choice_beyond_minutes"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "25 novembre 2026",
+     "code": "brain.rs:trip_turn"
+    },
+    {
+     "nom": "La nuit : rentrer et dormir",
+     "dit": "La nuit elle rentre au camp et s'y couche, à 6 mètres près ; trop loin, en sortie ou en route vers un but, elle se couche où elle est. À moins d'une demi-heure du camp elle rentre même après la tombée de la nuit.",
+     "entre": [
+      "la nuit",
+      "la distance au camp",
+      "sa manière de dormir dehors ou non"
+     ],
+     "sort": [
+      "marcher vers le camp, dormir"
+     ],
+     "reglages": [
+      {
+       "nom": "être chez soi",
+       "valeur": "à 6 mètres du camp",
+       "code": "HOME_TILES"
+      },
+      {
+       "nom": "début de la nuit",
+       "valeur": "à 62 % (hiver) à 75 % (été) de la journée",
+       "code": "night_from_percent"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "25 novembre 2026",
+     "doute": "La nuit n'apporte ni peur ni danger : seulement le froid et l'heure de dormir.",
+     "code": "brain.rs:decide"
+    }
+   ]
+  },
+  {
+   "nom": "La volonté et les traits",
+   "role": "Ce qui distingue une personne d'une autre : qui ose essayer, qui suit, qui se soucie des jeunes.",
+   "pieces": [
+    {
+     "nom": "La volonté innée",
+     "dit": "Chacun naît avec une volonté de 0 à 100, tirée au sort du monde ; la plupart en ont peu, quelques-uns beaucoup. C'est elle qui donne la chance d'essayer, de partir voir, de parler en premier au feu.",
+     "entre": [
+      "le tirage du monde",
+      "l'identité de la personne"
+     ],
+     "sort": [
+      "la volonté de départ",
+      "les confiances de départ"
+     ],
+     "reglages": [
+      {
+       "nom": "répartition",
+       "valeur": "80 % des gens à 20 ou moins, 7 % au-dessus de 40",
+       "code": "trials.will_innate"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "23 et 24 novembre 2026",
+     "doute": "C'est un bouche-trou en attendant la Volonté des âmes ; les enfants n'héritent rien de leurs parents.",
+     "code": "brain.rs:set_innate"
+    },
+    {
+     "nom": "La volonté acquise",
+     "dit": "Un essai gardé la monte de 5, un essai abandonné la baisse de 5 ; à chaque fin de saison elle revient vers l'inné.",
+     "entre": [
+      "le verdict de ses essais"
+     ],
+     "sort": [
+      "sa volonté du moment"
+     ],
+     "reglages": [
+      {
+       "nom": "gain / perte par essai",
+       "valeur": "+5 / −5 points",
+       "code": "trials.will_step_kept, will_step_lost"
+      },
+      {
+       "nom": "retour vers l'inné à chaque saison",
+       "valeur": "la moitié de l'écart",
+       "code": "temperance.relax_permille"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "23 novembre 2026",
+     "code": "brain.rs:learn_will, brain.rs:temper_will"
+    },
+    {
+     "nom": "La confiance par activité",
+     "dit": "Elle a une confiance pour explorer, pour cueillir et pour rester : un échec la baisse, une réussite la remonte d'autant plus qu'elle était improbable. Ne rien dire au feu est jugé sur ses enfants : ont-ils mangé ?",
+     "entre": [
+      "sortie qui a trouvé un lieu ou non",
+      "journée de cueillette pleine ou non",
+      "enfants nourris ou non"
+     ],
+     "sort": [
+      "le penchant à partir voir ou à cueillir"
+     ],
+     "reglages": [
+      {
+       "nom": "activités et leurs chances de réussite supposées",
+       "valeur": "explorer 75, cueillir 50, rester 90",
+       "code": "temperance.activities"
+      },
+      {
+       "nom": "échecs supportés",
+       "valeur": "2 (volonté innée 0) à 6 (100)",
+       "code": "temperance.bears_by_innate"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "23 novembre 2026",
+     "code": "brain.rs:Confidence, brain.rs:close_habit"
+    },
+    {
+     "nom": "L'habitude",
+     "dit": "Ce qu'elle a fait ses dernières journées (partir voir, cueillir seule, suivre, appeler) pèse sur ce qu'elle dira demain, sans jamais l'interdire.",
+     "entre": [
+      "ses journées passées"
+     ],
+     "sort": [
+      "le poids de chaque choix au feu"
+     ],
+     "reglages": [
+      {
+       "nom": "mémoire de l'habitude",
+       "valeur": "4 saisons",
+       "code": "decisions.habit_seasons"
+      },
+      {
+       "nom": "poids / plancher",
+       "valeur": "50 / 10",
+       "code": "decisions.habit_weight, habit_floor"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "23 novembre 2026",
+     "code": "brain.rs:lean_to_look"
+    },
+    {
+     "nom": "Sociabilité et soin des jeunes",
+     "dit": "Deux traits innés, tirés à la naissance pour la vie : combien de monde il lui faut autour d'elle la nuit, et combien elle se soucie des jours à venir des jeunes du foyer.",
+     "entre": [
+      "le tirage du monde"
+     ],
+     "sort": [
+      "le manque de compagnie",
+      "ce qu'elle cueille pour les jeunes"
+     ],
+     "reglages": [
+      {
+       "nom": "compagnie suffisante",
+       "valeur": "2 personnes (solitaire) à 6 (sociable)",
+       "code": "company.enough_loner, enough_sociable"
+      },
+      {
+       "nom": "soin des jeunes",
+       "valeur": "0 à 100, doublé pour ses propres enfants",
+       "code": "pooling.care_percent, own_care_percent"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "24 et 25 novembre 2026",
+     "code": "brain.rs:Mind.sociable, Mind.care"
+    }
+   ]
+  },
+  {
+   "nom": "Les essais des manières",
+   "role": "Comment une personne change sa façon de vivre : elle essaie une chose à la fois, le monde juge, et les autres copient.",
+   "pieces": [
+    {
+     "nom": "Les manières",
+     "dit": "Chacun porte quatre réglages de vie à lui : jusqu'où une plante vaut le déplacement, dormir dehors ou rentrer, combien stocker, où est la maison ; plus les gestes que ses mains gardent.",
+     "entre": [
+      "essais",
+      "copies"
+     ],
+     "sort": [
+      "sa façon de passer la journée"
+     ],
+     "reglages": [
+      {
+       "nom": "valeurs de départ",
+       "valeur": "30 minutes de marche, rentrer dormir, 30 000 kJ",
+       "code": "WORTH_HALF_MINUTES, STOCK_KJ"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D50, 22 novembre 2026",
+     "code": "brain.rs:Ways"
+    },
+    {
+     "nom": "La détresse d'une journée",
+     "dit": "À la tombée de la nuit, la journée est marquée : maigre, assoiffée, affamée, nuit froide la veille, ou rien cueilli du tout. Une seule marque fait une journée de détresse.",
+     "entre": [
+      "l'état du corps le soir",
+      "ce qui a été cueilli"
+     ],
+     "sort": [
+      "le compte des journées de détresse à la suite"
+     ],
+     "reglages": [],
+     "etat": "construit",
+     "depuis": "22 novembre 2026",
+     "code": "brain.rs:close_day, brain.rs:Day::distress"
+    },
+    {
+     "nom": "Commencer un essai",
+     "dit": "Après trois journées de détresse à la suite, elle a chaque soir une chance d'essayer, selon sa volonté : une manière bougée d'un cran (le double ou la moitié, dormir dehors ou rentrer), tirée au sort. Un volontaire peut aussi essayer sans que rien n'aille mal.",
+     "entre": [
+      "journées de détresse",
+      "volonté",
+      "leçons entendues"
+     ],
+     "sort": [
+      "un essai en cours"
+     ],
+     "reglages": [
+      {
+       "nom": "détresse avant d'essayer",
+       "valeur": "3 journées",
+       "code": "trials.trial_after_days"
+      },
+      {
+       "nom": "chance par journée en détresse",
+       "valeur": "0 % (volonté 0) à 30 % (volonté 100)",
+       "code": "trials.try_percent_by_will"
+      },
+      {
+       "nom": "chance par journée sans souci",
+       "valeur": "0 sous 40 de volonté, 2 % à 100",
+       "code": "trials.calm_try_permille_by_will"
+      },
+      {
+       "nom": "plancher pour tous",
+       "valeur": "1 pour mille par journée",
+       "code": "trials.try_floor_permille"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "24 et 25 novembre 2026",
+     "doute": "L'essai calme et le plancher font essayer sans problème vécu : c'est le contraire de la règle 5, pas encore décidée.",
+     "code": "brain.rs:wants_to_try, brain.rs:start_trial"
+    },
+    {
+     "nom": "Les leçons entendues pèsent le tirage",
+     "dit": "Chaque essai entendu au feu du même changement rend ce changement plus probable s'il a été gardé, moins s'il a été abandonné ; les volontaires écoutent moins les leçons. Jamais une interdiction.",
+     "entre": [
+      "les essais racontés au feu",
+      "volonté"
+     ],
+     "sort": [
+      "le poids de chaque changement possible"
+     ],
+     "reglages": [
+      {
+       "nom": "poids d'une leçon",
+       "valeur": "50 (sur une base de 100)",
+       "code": "trials.lesson_weight"
+      },
+      {
+       "nom": "durée d'une leçon",
+       "valeur": "4 saisons entière, 4 à moitié",
+       "code": "trials.lesson_seasons"
+      },
+      {
+       "nom": "écoute selon la volonté",
+       "valeur": "100 % (volonté 0) à 30 % (100)",
+       "code": "trials.lesson_heed_by_will"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "23 novembre 2026",
+     "code": "brain.rs:lessons"
+    },
+    {
+     "nom": "Le juge d'un essai",
+     "dit": "Après cinq journées (une saison ou plus pour le stock et la maison), le monde a jugé : la manière est gardée si rien n'a empiré et qu'une chose s'est améliorée, comparée aux voisins de camp qui n'ont rien changé pendant ces journées ; sinon on revient en arrière.",
+     "entre": [
+      "ses journées d'essai",
+      "les journées racontées par les voisins"
+     ],
+     "sort": [
+      "manière gardée ou annulée",
+      "la volonté qui monte ou baisse",
+      "un récit pour le feu"
+     ],
+     "reglages": [
+      {
+       "nom": "durée d'un essai court",
+       "valeur": "5 journées",
+       "code": "trials.trial_days"
+      },
+      {
+       "nom": "durée selon la manière",
+       "valeur": "stock 3 saisons, dormir dehors 1, maison 1",
+       "code": "trials.horizon_seasons"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "23 et 25 novembre 2026",
+     "doute": "Sans voisin entendu, elle se compare à ses propres journées d'avant : une saison qui change peut alors décider du verdict à sa place.",
+     "code": "brain.rs:judge, brain.rs:Lately::better_than"
+    },
+    {
+     "nom": "Copier une manière entendue",
+     "dit": "Au feu, elle peut copier une manière gardée qu'elle a entendu raconter, de préférence celle du conteur qui s'en est le mieux sorti ; parfois la copie est imparfaite et tombe à mi-chemin.",
+     "entre": [
+      "les manières racontées",
+      "la volonté du conteur",
+      "le crédit qu'elle lui donne"
+     ],
+     "sort": [
+      "une manière changée sans essai"
+     ],
+     "reglages": [
+      {
+       "nom": "chance de copier",
+       "valeur": "20 %, à proportion de la volonté du conteur",
+       "code": "trials.imitate_percent"
+      },
+      {
+       "nom": "copie imparfaite",
+       "valeur": "25 % des fois",
+       "code": "trials.imitate_loss_percent"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "23 novembre 2026",
+     "doute": "Une manière copiée n'est jugée par personne : elle reste jusqu'au prochain essai.",
+     "code": "brain.rs:imitate, brain.rs:copy_way"
+    },
+    {
+     "nom": "Pas d'essai sans problème vécu (règle 5)",
+     "dit": "Pas décidée, pas construite : aujourd'hui on peut essayer par simple audace.",
+     "entre": [],
+     "sort": [],
+     "reglages": [],
+     "etat": "pas encore",
+     "code": "brain.rs:wants_to_try (essai calme présent)"
+    }
+   ]
+  },
+  {
+   "nom": "Les problèmes vécus et les mains",
+   "role": "Comment naît une invention : une limite rencontrée, des gestes essayés sur ce qui traîne, et seulement ce qui a servi est gardé.",
+   "pieces": [
+    {
+     "nom": "Le problème vécu : les bras pleins",
+     "dit": "Quand une cueillette s'arrête les bras pleins alors que la plante porte encore, c'est un problème vécu ; elle le garde en tête, trois au plus, le dernier au-dessus. Ce n'est pas une envie ajoutée : c'est un refus du monde.",
+     "entre": [
+      "une cueillette arrêtée pleine",
+      "tomber malade",
+      "voir un proche malade"
+     ],
+     "sort": [
+      "la liste des choses auxquelles penser"
+     ],
+     "reglages": [
+      {
+       "nom": "problèmes gardés en tête",
+       "valeur": "3",
+       "code": "problems.mind_slots"
+      },
+      {
+       "nom": "oubli d'un problème non revécu",
+       "valeur": "2 saisons",
+       "code": "problems.fades_seasons"
+      },
+      {
+       "nom": "essais par saison pour les bras pleins",
+       "valeur": "1",
+       "code": "problems.kinds.trials_per_season"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "26 novembre 2026",
+     "doute": "Un seul problème mène à des gestes (les bras pleins) ; les deux maladies sont des problèmes sans essai des mains.",
+     "code": "problems.rs:stopped_full, problems.rs:push"
+    },
+    {
+     "nom": "Le moment libre",
+     "dit": "Elle y repense quand elle est libre : ni faim ni soif, de jour, pas en train de rentrer, ou le soir. S'il y a autour d'elle de quoi faire un geste que ses mains ne connaissent pas, elle commence un essai des mains ; sinon le problème attend.",
+     "entre": [
+      "la liste des problèmes",
+      "volonté",
+      "ce qui traîne autour"
+     ],
+     "sort": [
+      "un essai des mains commencé"
+     ],
+     "reglages": [
+      {
+       "nom": "abandon si rien ne bouge en",
+       "valeur": "1 saison",
+       "code": "problems.kinds.gives_up_seasons"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "26 novembre 2026",
+     "code": "problems.rs:free_moment, problems.rs:begin"
+    },
+    {
+     "nom": "Les six gestes",
+     "dit": "Ramasser, couper un arbre avec ce qu'on tient, plier, mettre dans, sortir de, frapper une chose avec une autre. Aucune recette : le monde calcule ce qui sort d'après la dureté, le tranchant, la souplesse, la solidité et la forme des matières ; un geste peut ne rien donner ou casser la chose.",
+     "entre": [
+      "le geste",
+      "les matières en jeu"
+     ],
+     "sort": [
+      "une chose nouvelle, rien, ou une chose cassée"
+     ],
+     "reglages": [
+      {
+       "nom": "durée d'un geste",
+       "valeur": "10 minutes",
+       "code": "hands.gesture_minutes"
+      },
+      {
+       "nom": "se plie sans casser à partir de",
+       "valeur": "souplesse 5",
+       "code": "hands.fold_suppleness"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D57, 24 au 28 novembre 2026",
+     "code": "hands.rs:Gesture, hands.rs:make"
+    },
+    {
+     "nom": "Tirer un geste",
+     "dit": "En essai, elle tire au sort un geste et une chose parmi ce qu'elle porte et ce qui traîne, à condition que ce soit plausible à l'œil ; quatre tentatives par journée au plus. Rien ne lui souffle le bon geste.",
+     "entre": [
+      "les gestes plausibles ici",
+      "les échecs retenus"
+     ],
+     "sort": [
+      "un geste demandé au corps"
+     ],
+     "reglages": [
+      {
+       "nom": "tentatives par journée",
+       "valeur": "4",
+       "code": "hands.tries_per_day"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "27 novembre 2026",
+     "doute": "Le tirage est à l'aveugle : une chaîne de sept gestes ne se trouve que par chance et par ce qui est déjà en main.",
+     "code": "handwork.rs:draw"
+    },
+    {
+     "nom": "Vu n'est pas gardé",
+     "dit": "Un geste qui donne une chose est seulement vu : ceci donne cela. Ses mains ne gardent que la chaîne de gestes qui a soulagé le problème vécu, c'est-à-dire de la nourriture mise dans un creux pendant qu'elle portait plus que ses bras seuls ; et, en remontant, les gestes dont le produit a servi à ceux-là.",
+     "entre": [
+      "les gestes vus pendant l'essai",
+      "le creux qui a servi"
+     ],
+     "sort": [
+      "les gestes gardés par ses mains"
+     ],
+     "reglages": [
+      {
+       "nom": "gestes vus retenus",
+       "valeur": "32",
+       "code": "hands.seen_kept"
+      },
+      {
+       "nom": "gestes gardés au plus",
+       "valeur": "16",
+       "code": "DEEDS (constante du code)"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "28 novembre 2026",
+     "doute": "La seule réponse reconnue à un problème est écrite dans le code : mettre de la nourriture dans une chose. Un autre problème demandera une autre ligne de code.",
+     "code": "handwork.rs:keep_what_served, handwork.rs:answers"
+    },
+    {
+     "nom": "Refaire ce qu'on garde",
+     "dit": "Elle refait un geste gardé seulement quand il lui manque ce qu'il donnait : le strict minimum, jamais un but. Les bras pleins, elle met sa cueillette dans le creux qu'elle porte sans y penser.",
+     "entre": [
+      "les gestes gardés",
+      "ce qu'elle porte",
+      "ce qui traîne"
+     ],
+     "sort": [
+      "un geste, ou ramasser l'outil qu'il faut"
+     ],
+     "reglages": [],
+     "etat": "construit",
+     "depuis": "27 et 28 novembre 2026",
+     "code": "handwork.rs:wanted, handwork.rs:needed, handwork.rs:put_again"
+    },
+    {
+     "nom": "La mémoire des échecs",
+     "dit": "Un geste qui n'a rien donné ou a cassé la chose est retenu et n'est plus tiré ; la liste est courte, le plus ancien sort quand elle est pleine.",
+     "entre": [
+      "le résultat d'un geste"
+     ],
+     "sort": [
+      "les gestes écartés du tirage"
+     ],
+     "reglages": [
+      {
+       "nom": "échecs retenus",
+       "valeur": "16",
+       "code": "hands.failures_kept"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "27 novembre 2026",
+     "code": "handwork.rs:fail"
+    },
+    {
+     "nom": "Les échecs qui s'effacent avec le temps (règle 4)",
+     "dit": "Pas construit : un échec ne s'oublie que poussé dehors par un plus récent, jamais avec le temps.",
+     "entre": [],
+     "sort": [],
+     "reglages": [],
+     "etat": "pas encore",
+     "code": "handwork.rs:fail (liste bornée, aucune date)"
+    },
+    {
+     "nom": "Essayer un geste entendu",
+     "dit": "Un geste raconté au feu qu'elle ne connaît pas lui donne une chance de plus de l'essayer, d'autant plus que plusieurs personnes l'ont raconté ; elle prend alors l'outil que le récit nomme. Raconté avec son problème, il n'intéresse que ceux qui portent le même problème.",
+     "entre": [
+      "les gestes racontés",
+      "le nombre de conteurs",
+      "volonté"
+     ],
+     "sort": [
+      "un essai des mains visant ces gestes"
+     ],
+     "reglages": [
+      {
+       "nom": "chance multipliée",
+       "valeur": "× 5 (un conteur), × 10 (deux ou trois), × 20 (quatre ou plus)",
+       "code": "trials.heard_factor_by_tellers"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "25 et 26 novembre 2026",
+     "code": "handwork.rs:heard_deeds, brain.rs:start_heard_deeds, problems.rs:told_with"
+    },
+    {
+     "nom": "Un seul verdict pour un essai",
+     "dit": "En cours : aujourd'hui un essai des mains passe deux juges à la fois (les journées ont-elles été meilleures, et une chaîne a-t-elle servi) ; il n'y en aura plus qu'un : gardé si et seulement si sa chaîne a servi le problème vécu.",
+     "entre": [],
+     "sort": [],
+     "reglages": [],
+     "etat": "en cours",
+     "code": "handwork.rs:judge_trial, problems.rs:judge"
+    },
+    {
+     "nom": "Le geste entendu qui ne donne pas ce qu'on a dit",
+     "dit": "En cours : celui qui essaie un geste raconté et n'obtient pas ce qui était annoncé s'en souviendra comme tel. Aujourd'hui ce geste est seulement mis de côté jusqu'à ce qu'on le lui raconte de nouveau.",
+     "entre": [],
+     "sort": [],
+     "reglages": [],
+     "etat": "en cours",
+     "code": "handwork.rs:heard_deeds"
+    },
+    {
+     "nom": "Les mains libres",
+     "dit": "En cours : poser ce qu'on porte, faire le geste, reprendre. Aujourd'hui elle lâche seulement, une chose par pensée, ce que ses mains ne gardent plus.",
+     "entre": [],
+     "sort": [],
+     "reglages": [],
+     "etat": "en cours",
+     "code": "handwork.rs:hands_turn"
+    },
+    {
+     "nom": "La ressemblance",
+     "dit": "Pas construit : rien ne lui fait dire que les copeaux sont du bois et que le bois brûle ; chaque matière est essayée pour elle-même.",
+     "entre": [],
+     "sort": [],
+     "reglages": [],
+     "etat": "pas encore",
+     "code": "aucun"
+    },
+    {
+     "nom": "Le feu à découvrir",
+     "dit": "Pas construit : aucun feu ne brûle dans le monde. Le feu du soir est un rassemblement qui existe dès le premier soir, sans bois, sans flamme et sans chaleur.",
+     "entre": [],
+     "sort": [],
+     "reglages": [],
+     "etat": "pas encore",
+     "code": "aucun (content.rs:Fire est le rassemblement)"
+    }
+   ]
+  },
+  {
+   "nom": "Le feu du soir",
+   "role": "Le seul endroit où le savoir passe d'une personne à l'autre : raconter, entendre, décider du lendemain.",
+   "pieces": [
+    {
+     "nom": "Le cercle",
+     "dit": "Ceux qui se couchent à leur camp, à 12 mètres de chez eux, forment le cercle du feu ; les voisins d'un même carré partagent un feu. Il faut être deux au moins. Qui dort dehors manque la soirée.",
+     "entre": [
+      "où chacun se couche"
+     ],
+     "sort": [
+      "qui est présent au feu"
+     ],
+     "reglages": [
+      {
+       "nom": "portée du feu",
+       "valeur": "12 mètres",
+       "code": "trials.imitate_tiles"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "22 et 24 novembre 2026",
+     "doute": "Le feu de la veille est joué d'un seul coup à l'aube, pas pendant la soirée.",
+     "code": "brain.rs:join_fire, brain.rs:vigil"
+    },
+    {
+     "nom": "Raconter",
+     "dit": "Chacun dit ce qui a changé pour lui dans la journée, six choses au plus : sa manière jugée, l'eau trouvée, les lieux changés, les plus précieux d'abord ; et à part, les démentis : là où on disait qu'il y avait à manger, il n'y a rien.",
+     "entre": [
+      "sa journée",
+      "son carnet"
+     ],
+     "sort": [
+      "des récits écrits dans la mémoire commune"
+     ],
+     "reglages": [
+      {
+       "nom": "choses racontées par nuit",
+       "valeur": "6",
+       "code": "fire.told_per_night"
+      },
+      {
+       "nom": "démentis par nuit",
+       "valeur": "6",
+       "code": "fire.denied_per_night"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "22 et 23 novembre 2026",
+     "code": "brain.rs:fire_tell, brain.rs:tell"
+    },
+    {
+     "nom": "Entendre",
+     "dit": "Chacun retient les premiers récits de ceux qu'il croit le plus, d'autant plus qu'il est âgé : six pour un petit, vingt-quatre pour un adulte. Un lieu entendu vaut moins qu'un lieu vu, selon le crédit donné au conteur.",
+     "entre": [
+      "les récits de la nuit",
+      "le crédit donné au conteur",
+      "l'âge"
+     ],
+     "sort": [
+      "des lieux, de l'eau, des manières connus par ouï-dire"
+     ],
+     "reglages": [
+      {
+       "nom": "récits retenus selon l'âge",
+       "valeur": "6 à 2 ans, 12 à 8 ans, 20 à 14 ans, 24 à 16 ans",
+       "code": "fire.heard_by_age"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "22 novembre 2026",
+     "code": "brain.rs:fire_hear, brain.rs:hear"
+    },
+    {
+     "nom": "Le crédit et qui est cru savoir",
+     "dit": "Le crédit donné à un récit est une impression jugée une fois, la nuit même : un volontaire croit moins les autres, un conteur volontaire est plus cru. Par activité, chacun retient qui il croit le meilleur ; ce crédit monte quand on l'a suivi et qu'on est rentré nourri, s'use sinon.",
+     "entre": [
+      "volonté de l'auditeur et du conteur",
+      "ce qu'on a vécu en le suivant"
+     ],
+     "sort": [
+      "qui on écoute",
+      "qui on suit",
+      "à qui on demande"
+     ],
+     "reglages": [
+      {
+       "nom": "gain vu / entendu",
+       "valeur": "+20 / +10",
+       "code": "reputation.seen_gain, heard_gain"
+      },
+      {
+       "nom": "usure après un retour vide",
+       "valeur": "−15",
+       "code": "reputation.wear"
+      },
+      {
+       "nom": "effacement",
+       "valeur": "1 point par journée",
+       "code": "reputation.fade_per_day"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "23 novembre 2026",
+     "code": "memory.rs:credit, brain.rs:believe, brain.rs:fire_accounts"
+    },
+    {
+     "nom": "Dire ce qu'on fera demain",
+     "dit": "Chacun parle à son tour, les plus volontaires d'abord : partir voir du pays, aller à un de ses trois meilleurs lieux en appelant les autres s'il l'a vu lui-même, rejoindre un appel s'il reste de la place, ou ne rien dire. Personne ne lit le monde : chacun parle de mémoire.",
+     "entre": [
+      "volonté",
+      "habitude",
+      "carnet",
+      "ce que les autres viennent de dire"
+     ],
+     "sort": [
+      "le plan de la journée de chacun"
+     ],
+     "reglages": [
+      {
+       "nom": "lieux pesés",
+       "valeur": "3",
+       "code": "decisions.choices"
+      },
+      {
+       "nom": "chance de partir voir",
+       "valeur": "0 % (volonté 0) à 40 % (100)",
+       "code": "decisions.look_percent_by_will"
+      },
+      {
+       "nom": "taille d'un groupe",
+       "valeur": "une personne pour 2 plantes, 6 au plus",
+       "code": "decisions.plants_per_gatherer, group_max"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D56, 23 novembre 2026",
+     "code": "brain.rs:fire_decide"
+    },
+    {
+     "nom": "Demander où il y a à manger",
+     "dit": "Celui qui n'a nulle part où aller demande à celui qu'il croit le meilleur ; l'autre répond son meilleur lieu pas encore pris.",
+     "entre": [
+      "qui il croit le meilleur"
+     ],
+     "sort": [
+      "un lieu de plus connu par ouï-dire"
+     ],
+     "reglages": [
+      {
+       "nom": "questions par nuit",
+       "valeur": "4",
+       "code": "reputation.questions_per_night"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "23 novembre 2026",
+     "code": "brain.rs:ask"
+    },
+    {
+     "nom": "Le groupe de la journée",
+     "dit": "Ceux qui ont rejoint un appel marchent derrière celui qui a appelé ; il regarde derrière lui et attend les traînards, et rappelle le groupe quand lui-même ou la moitié des autres ont les bras pleins. Le groupe ne dure qu'une journée.",
+     "entre": [
+      "le plan dit au feu",
+      "la position des autres"
+     ],
+     "sort": [
+      "suivre, attendre, rentrer ensemble"
+     ],
+     "reglages": [
+      {
+       "nom": "attend un traînard",
+       "valeur": "à 24 mètres, 30 minutes au plus",
+       "code": "decisions.behind_tiles, behind_wait_minutes"
+      },
+      {
+       "nom": "retour quand sont pleins",
+       "valeur": "50 % du groupe",
+       "code": "decisions.home_when_full_percent"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "23 novembre 2026",
+     "code": "brain.rs:group_turn, brain.rs:follow_or_wait"
+    },
+    {
+     "nom": "La revue du soir",
+     "dit": "Celui qui a mené juge ses compagnons sur leurs dernières sorties : les bons, il les appelle en premier par leur nom ; à ceux qui ont mal fait plusieurs fois, il dit pas avec nous demain, ce qui entame leur confiance. Jamais à son propre enfant.",
+     "entre": [
+      "les faits retenus sur chaque compagnon"
+     ],
+     "sort": [
+      "qui est appelé, qui est écarté"
+     ],
+     "reglages": [
+      {
+       "nom": "sorties regardées / mauvaises pour écarter",
+       "valeur": "3 / 2",
+       "code": "decisions.review_outings, review_bad"
+      },
+      {
+       "nom": "faits retenus",
+       "valeur": "32",
+       "code": "decisions.facts_kept"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "23 novembre 2026",
+     "code": "brain.rs:review_at_fire"
+    },
+    {
+     "nom": "Penser à plusieurs avec un meneur",
+     "dit": "Pas construit : celui qui appelle un groupe ne mène qu'une marche d'une journée ; il n'y a ni chef, ni décision prise pour les autres, ni réflexion commune.",
+     "entre": [],
+     "sort": [],
+     "reglages": [],
+     "etat": "pas encore",
+     "code": "brain.rs:Group (seulement l'appelant d'une journée)"
+    }
+   ]
+  },
+  {
+   "nom": "Où vivre",
+   "role": "Comment un camp se déplace : jamais par tirage, toujours parce que quelqu'un a vécu mieux ailleurs et que chacun pèse s'il suit.",
+   "pieces": [
+    {
+     "nom": "La surprise vécue",
+     "dit": "Une journée où elle a cueilli loin de chez elle nettement plus que ceux restés près du camp est une surprise, notée pour ce bosquet et cette saison. Racontée au feu, elle fait aller voir, jamais déménager.",
+     "entre": [
+      "sa cueillette de la journée",
+      "celle des autres présents"
+     ],
+     "sort": [
+      "une note de surprise",
+      "d'autres qui vont voir"
+     ],
+     "reglages": [
+      {
+       "nom": "seuil de surprise",
+       "valeur": "un quart de journée de besoin en plus",
+       "code": "moving.surprise_permille"
+      },
+      {
+       "nom": "chance d'aller voir",
+       "valeur": "20 % (volonté 0) à 80 % (100)",
+       "code": "moving.see_percent_by_will"
+      },
+      {
+       "nom": "la journée du conjoint compte pour",
+       "valeur": "80 %",
+       "code": "moving.spouse_day_percent"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "24 et 25 novembre 2026",
+     "code": "brain.rs:fire_surprise, brain.rs:away_surprise"
+    },
+    {
+     "nom": "Appeler un déménagement",
+     "dit": "Le soir, elle appelle à déménager seulement vers un lieu où elle a elle-même vécu des surprises, qui rembourse le voyage, et si elle se sent poussée ici ou si la surprise était énorme. Les timides veulent trois journées de surprise, les audacieux une.",
+     "entre": [
+      "ses notes des lieux",
+      "la poussée",
+      "volonté"
+     ],
+     "sort": [
+      "un appel dit au feu : je vais vivre là, qui vient ?"
+     ],
+     "reglages": [
+      {
+       "nom": "poussée nécessaire",
+       "valeur": "un dixième de journée de besoin",
+       "code": "moving.push_permille"
+      },
+      {
+       "nom": "surprise énorme",
+       "valeur": "4 fois le seuil",
+       "code": "moving.huge_times"
+      },
+      {
+       "nom": "journées de surprise demandées",
+       "valeur": "3 (volonté 0) à 1 (volonté 70)",
+       "code": "trials.home_nights_by_will"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "24 novembre 2026",
+     "code": "brain.rs:call_move, brain.rs:lived_best"
+    },
+    {
+     "nom": "Chacun pèse pour soi",
+     "dit": "Pas de vote : chaque présent pèse le gain annoncé fois sa confiance dans l'appelant, plus la compagnie qu'il perdrait ici ou trouverait là-bas, plus sa famille ; en plusieurs tours, chacun connaissant les réponses des autres. Le conjoint tire fort sans forcer.",
+     "entre": [
+      "le gain annoncé",
+      "le crédit dans l'appelant",
+      "qui part et qui reste",
+      "ses propres notes s'il connaît le lieu"
+     ],
+     "sort": [
+      "je viens ou je reste"
+     ],
+     "reglages": [
+      {
+       "nom": "poids du conjoint / de chaque enfant",
+       "valeur": "un quart / un dixième de journée de besoin",
+       "code": "family.spouse_permille, child_permille"
+      },
+      {
+       "nom": "le conjoint compte comme",
+       "valeur": "3 compagnons",
+       "code": "company.spouse_counts"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "24 novembre 2026",
+     "code": "brain.rs:weigh_in_rounds, brain.rs:weigh_move, brain.rs:family_left"
+    },
+    {
+     "nom": "Le but tenu",
+     "dit": "Un déménagement à plus d'une journée de marche est un but tenu sur plusieurs journées : elle dort en route et repart ; elle renonce si elle a perdu la moitié de sa charge, a faim sans rien, ou soif sans eau connue.",
+     "entre": [
+      "la distance",
+      "l'état du corps"
+     ],
+     "sort": [
+      "continuer ou abandonner le voyage"
+     ],
+     "reglages": [],
+     "etat": "construit",
+     "depuis": "24 novembre 2026",
+     "code": "brain.rs:set_goal, brain.rs:goal_ends"
+    },
+    {
+     "nom": "L'essai de maison",
+     "dit": "La nouvelle maison est provisoire : jugée sur une saison par la note qu'elle y obtient ; pas mieux, elle revient à l'ancienne. Chaque suiveur a son propre essai et peut revenir seul.",
+     "entre": [
+      "ses notes là-bas, saison contre saison"
+     ],
+     "sort": [
+      "maison gardée ou retour"
+     ],
+     "reglages": [
+      {
+       "nom": "durée du jugement",
+       "valeur": "1 saison",
+       "code": "trials.horizon_seasons (home)"
+      },
+      {
+       "nom": "le déménagement doit se rembourser en",
+       "valeur": "1 saison",
+       "code": "trials.move_repay_seasons"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "24 novembre 2026",
+     "code": "brain.rs:start_move, brain.rs:season_grades"
+    },
+    {
+     "nom": "La compagnie ressentie",
+     "dit": "À l'aube, elle ressent si elle a eu assez de monde autour d'elle pour la nuit ; ce manque baisse la note de l'endroit où elle a dormi. Cela note les lieux, cela ne commande rien.",
+     "entre": [
+      "ceux qui dormaient près d'elle",
+      "sa sociabilité"
+     ],
+     "sort": [
+      "la note du lieu"
+     ],
+     "reglages": [
+      {
+       "nom": "manque d'une nuit seule",
+       "valeur": "une journée de besoin entière",
+       "code": "company.alone_permille"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "24 et 25 novembre 2026",
+     "doute": "C'est le seul ressenti du cerveau qui ne vient pas du corps ; il pèse aussi lourd qu'une journée sans manger.",
+     "code": "brain.rs:feel_company"
+    }
+   ]
+  },
+  {
+   "nom": "Le foyer et les siens",
+   "role": "Ce qu'une personne fait pour les autres : mettre en commun, nourrir les jeunes, suivre sa mère, chercher l'absent.",
+   "pieces": [
+    {
+     "nom": "Mettre en commun",
+     "dit": "Rentrée au camp, avant de manger, elle pose à la réserve du foyer ce qu'elle porte pour les siens et ce qui dépasse sa provision. La réserve est un tas par nourriture, tenu comme un livre de comptes ; elle pourrit comme ailleurs.",
+     "entre": [
+      "ce qu'elle porte",
+      "ce qu'elle doit au foyer"
+     ],
+     "sort": [
+      "la réserve commune"
+     ],
+     "reglages": [
+      {
+       "nom": "regroupement des tas",
+       "valeur": "par journée de péremption",
+       "code": "pooling.heap_days"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D58, 25 et 26 novembre 2026",
+     "code": "pooling.rs:put_down"
+    },
+    {
+     "nom": "Les jeunes d'abord",
+     "dit": "Affamée au camp, elle mange à la réserve avant de toucher à ce qu'elle porte, mais seulement ce qui dépasse ce que les jeunes du foyer peuvent encore manger aujourd'hui.",
+     "entre": [
+      "la réserve",
+      "les jeunes du foyer"
+     ],
+     "sort": [
+      "ce qu'elle a le droit de manger"
+     ],
+     "reglages": [
+      {
+       "nom": "jeune jusqu'à",
+       "valeur": "12 ans",
+       "code": "pooling.young_first_until_years"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "25 novembre 2026",
+     "code": "pooling.rs:eat_at_hearth, pooling.rs:young_ahead"
+    },
+    {
+     "nom": "La barre de la faim",
+     "dit": "Personne ne meurt de faim avec de la nourriture en main : sous la moitié de sa graisse, elle mange ce qu'elle portait pour le foyer, sauf si sa volonté la retient ; sous le quart, elle le mange toujours.",
+     "entre": [
+      "la part de graisse restante",
+      "volonté"
+     ],
+     "sort": [
+      "manger la part des autres ou la rapporter"
+     ],
+     "reglages": [
+      {
+       "nom": "très faim / affamée",
+       "valeur": "sous 50 % / sous 25 % de la graisse",
+       "code": "pooling.very_hungry_fat_percent, starving_fat_percent"
+      },
+      {
+       "nom": "chance de se retenir",
+       "valeur": "10 % (volonté 0) à 90 % (100)",
+       "code": "pooling.keep_percent_by_will"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "25 novembre 2026",
+     "code": "pooling.rs:gives_way"
+    },
+    {
+     "nom": "Cueillir pour les siens",
+     "dit": "À l'aube, si elle voit les siens affamés et la réserve courte, elle cueille aussi pour eux ; et selon son soin des jeunes, elle compte dans sa provision ce qui manque aux jeunes pour les deux journées à venir.",
+     "entre": [
+      "la réserve vue à l'aube",
+      "la faim des siens",
+      "son soin des jeunes"
+     ],
+     "sort": [
+      "ce qu'elle cueille en plus aujourd'hui"
+     ],
+     "reglages": [
+      {
+       "nom": "journées à venir couvertes",
+       "valeur": "2",
+       "code": "pooling.care_days"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "25 novembre 2026",
+     "code": "pooling.rs:see_hearths"
+    },
+    {
+     "nom": "Nourrir un jeune vu affamé",
+     "dit": "Éveillée, elle voit un jeune du foyer affamé près d'elle et le nourrit, de ce qu'elle porte ou d'une poignée de la réserve. À court elle-même, elle donne selon son soin : volontiers à son enfant ou petit-enfant, rarement à un autre.",
+     "entre": [
+      "un jeune affamé en vue",
+      "sa propre graisse",
+      "son soin"
+     ],
+     "sort": [
+      "marcher vers lui, le nourrir"
+     ],
+     "reglages": [
+      {
+       "nom": "donneuse à court sous",
+       "valeur": "50 % de graisse ; les siens seulement sous 25 % ; plus personne sous 15 %",
+       "code": "pooling.giver_short_fat_percent, giver_kin_only_fat_percent, giver_starving_fat_percent"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "26 novembre 2026",
+     "code": "pooling.rs:feed_young, pooling.rs:cares_enough"
+    },
+    {
+     "nom": "Les enfants",
+     "dit": "Jusqu'à 8 ans le foyer nourrit l'enfant, qui ne cueille pas seul ; jusqu'à 12 ans il prend la décision de sa mère au feu ; chaque soir il prend la maison de sa mère, ou de son père s'il n'a plus de mère. Le nourrisson porté suit sa porteuse.",
+     "entre": [
+      "l'âge",
+      "la mère, le père, la porteuse"
+     ],
+     "sort": [
+      "sa maison",
+      "son plan de la journée"
+     ],
+     "reglages": [
+      {
+       "nom": "nourri par le foyer jusqu'à",
+       "valeur": "8 ans",
+       "code": "pooling.fed_until_years"
+      },
+      {
+       "nom": "suit sa mère jusqu'à",
+       "valeur": "12 ans",
+       "code": "decisions.follows_mother_years"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "25 novembre 2026",
+     "code": "brain.rs:children_follow, pooling.rs:fed_by_hearth"
+    },
+    {
+     "nom": "Le couple",
+     "dit": "C'est le monde qui marie, pas le cerveau : deux célibataires qui dorment près l'un de l'autre six nuits se mettent ensemble ; séparés douze journées, ils se quittent ; une femme qui reprend de la graisse conçoit plus souvent. Le cerveau, lui, fait peser le conjoint dans les départs.",
+     "entre": [
+      "où chacun dort",
+      "la graisse de la femme"
+     ],
+     "sort": [
+      "couples, naissances"
+     ],
+     "reglages": [
+      {
+       "nom": "nuits ensemble avant le couple",
+       "valeur": "6",
+       "code": "life.together_nights"
+      },
+      {
+       "nom": "séparation après",
+       "valeur": "12 journées",
+       "code": "life.part_after_days"
+      },
+      {
+       "nom": "distance pour être ensemble",
+       "valeur": "64 mètres",
+       "code": "life.mate_within_tiles"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D49, 24 et 25 novembre 2026",
+     "doute": "Personne ne choisit son conjoint : c'est le plus proche qui convient.",
+     "code": "life.rs:court, life.rs:part, life.rs:conceive"
+    },
+    {
+     "nom": "Remarquer l'absent et le chercher",
+     "dit": "Au feu, un proche (conjoint, parent, enfant) pas vu depuis deux nuits est remarqué ; un adulte part voir là où il avait dit aller, sinon là où il l'a vu la dernière fois, jamais là où il est vraiment. Ce qu'il trouve est raconté au feu suivant.",
+     "entre": [
+      "où et quand il a vu chaque proche",
+      "ce que l'autre avait dit au feu"
+     ],
+     "sort": [
+      "une recherche",
+      "un récit"
+     ],
+     "reglages": [
+      {
+       "nom": "absent après",
+       "valeur": "2 nuits",
+       "code": "search.after_nights"
+      },
+      {
+       "nom": "cherche à partir de",
+       "valeur": "16 ans",
+       "code": "search.from_years"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "27 novembre 2026",
+     "code": "search.rs:fire_absent, search.rs:turn"
+    },
+    {
+     "nom": "L'orphelin recueilli",
+     "dit": "Près d'un mort, celui qui cherche regarde s'il y a un nourrisson seul, le prend et le rapporte ; une femme qui a du lait l'allaite, un homme le remet à une femme du camp.",
+     "entre": [
+      "ce qu'il voit en cherchant"
+     ],
+     "sort": [
+      "un nourrisson porté au camp"
+     ],
+     "reglages": [],
+     "etat": "construit",
+     "depuis": "27 novembre 2026",
+     "code": "search.rs:lone_infant, search.rs:turn"
+    }
+   ]
+  },
+  {
+   "nom": "La maladie, la peur et le danger",
+   "role": "Ce qui existe vraiment du côté de la peur : la maladie, et la croyance qu'un lieu rend malade ; rien d'autre ne menace.",
+   "pieces": [
+    {
+     "nom": "Tomber malade",
+     "dit": "Deux maladies, le ventre (surtout l'été) et la poitrine (surtout l'hiver) : la saleté d'un camp habité longtemps, la foule, les malades du foyer, le froid et le jeune âge font tomber malade ; le corps (âge, maigreur) décide si on en meurt. Malade, on va à 70 %.",
+     "entre": [
+      "nuits passées au camp par tous",
+      "nombre de gens au foyer",
+      "saison, froid, âge"
+     ],
+     "sort": [
+      "un épisode de maladie",
+      "parfois la mort"
+     ],
+     "reglages": [
+      {
+       "nom": "durée ventre / poitrine",
+       "valeur": "2 / 4 journées",
+       "code": "illness.gut_days, chest_days"
+      },
+      {
+       "nom": "allure malade",
+       "valeur": "70 %",
+       "code": "illness.sick_pace_percent"
+      },
+      {
+       "nom": "mortalité maigre / faible",
+       "valeur": "× 2,5 / × 5",
+       "code": "illness.thin_death_percent, weak_death_percent"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "26 novembre 2026",
+     "doute": "Personne ne soigne, n'isole ni n'évite un malade : aucun sentiment n'a été ajouté, c'est voulu.",
+     "code": "illness.rs:fall_chances, illness.rs:death_ppm"
+    },
+    {
+     "nom": "La marque et l'épisode",
+     "dit": "Tomber malade ou voir un proche malade au feu est une marque : elle garde un épisode, c'est-à-dire ce qu'elle percevait alors (le camp, depuis combien de nuits, la saison, la foule, nuit froide, un malade au feu, ce qu'elle a mangé, où elle a bu). Huit épisodes au plus.",
+     "entre": [
+      "la maladie vécue ou vue",
+      "sa mémoire et ses sens"
+     ],
+     "sort": [
+      "un épisode gardé",
+      "un problème en tête"
+     ],
+     "reglages": [
+      {
+       "nom": "épisodes gardés",
+       "valeur": "8",
+       "code": "learning.episodes_kept"
+      },
+      {
+       "nom": "circonstances notées",
+       "valeur": "8 sortes",
+       "code": "learning.clues"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "D59, 27 novembre 2026",
+     "code": "learning.rs:mark, learning.rs:perceive"
+    },
+    {
+     "nom": "Remarquer et recouper",
+     "dit": "À partir de trois épisodes, à chaque nouvelle marque elle a une petite chance de remarquer (cinq fois plus pour les volontaires) : elle met ses épisodes côte à côte, trois pour une timide, huit pour une volontaire, et ce qui était là à chaque fois devient suspect. La croyance peut être fausse.",
+     "entre": [
+      "ses épisodes",
+      "volonté"
+     ],
+     "sort": [
+      "une croyance : c'est ce lieu, cette saison, cette eau"
+     ],
+     "reglages": [
+      {
+       "nom": "épisodes avant de remarquer",
+       "valeur": "3",
+       "code": "learning.notice_from"
+      },
+      {
+       "nom": "chance de remarquer",
+       "valeur": "1 % (volonté 0) à 20 % (100)",
+       "code": "learning.notice_percent_by_will"
+      },
+      {
+       "nom": "épisodes comparés",
+       "valeur": "3 à 8 selon la volonté",
+       "code": "learning.depth_by_will"
+      },
+      {
+       "nom": "suspects au plus",
+       "valeur": "2",
+       "code": "learning.suspects_max"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "27 novembre 2026",
+     "code": "learning.rs:cross_check"
+    },
+    {
+     "nom": "La croyance et la tradition",
+     "dit": "Une croyance vaut pleinement quatre saisons, à moitié quatre de plus, puis s'oublie ; trois épisodes sans ses suspects la font tomber. Racontée au feu, elle est prise par ceux qui portent le même problème et croient assez le conteur, et par les enfants sans l'avoir vécue : c'est la tradition.",
+     "entre": [
+      "les marques qui confirment ou contredisent",
+      "ce qui est raconté"
+     ],
+     "sort": [
+      "croyances transmises"
+     ],
+     "reglages": [
+      {
+       "nom": "durée",
+       "valeur": "4 saisons pleine + 4 à moitié",
+       "code": "learning.whole_seasons, half_seasons"
+      },
+      {
+       "nom": "contre-exemples pour la faire tomber",
+       "valeur": "3",
+       "code": "learning.counter_examples"
+      },
+      {
+       "nom": "crédit pour la prendre",
+       "valeur": "50",
+       "code": "learning.copy_credit"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "27 novembre 2026",
+     "code": "learning.rs:tell_beliefs, learning.rs:hear_belief"
+    },
+    {
+     "nom": "La peur d'un lieu",
+     "dit": "C'est la seule peur qui existe : une croyance qui accuse un lieu pousse à le quitter. Sa force vient du plus grave vécu : la mort d'un proche, plus que sa propre maladie, plus qu'un malade vu. Elle pèse dans tout déménagement pesé au feu, et peut faire appeler un départ.",
+     "entre": [
+      "la croyance",
+      "une marque qui la confirme",
+      "volonté"
+     ],
+     "sort": [
+      "un poids pour partir",
+      "un appel à déménager"
+     ],
+     "reglages": [
+      {
+       "nom": "force : mort d'un proche / sa maladie / malade vu",
+       "valeur": "100 / 60 / 30",
+       "code": "learning.acting.strength_kin_death, strength_own, strength_seen"
+      },
+      {
+       "nom": "croyance entendue",
+       "valeur": "moitié de la force du conteur",
+       "code": "learning.acting.heard_percent"
+      },
+      {
+       "nom": "poids de la peur",
+       "valeur": "5 pour mille de journée de besoin par point de force",
+       "code": "learning.acting.fear_tenths"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "27 novembre 2026",
+     "doute": "Un lieu craint et raconté de génération en génération garde son poids sur ceux qui ne l'ont jamais vécu : rien n'arrête un tabou.",
+     "code": "acting.rs:move_weight, acting.rs:belief_call, acting.rs:mourn"
+    },
+    {
+     "nom": "Juger le départ",
+     "dit": "Partir est un essai d'une saison : après huit nuits ailleurs au moins, si elle a perçu au plus la moitié des maladies de la saison d'avant, la croyance est confirmée et racontée comme leçon ; sinon elle est contredite.",
+     "entre": [
+      "les maladies qu'elle perçoit : les siennes, celles des siens, celles vues au feu"
+     ],
+     "sort": [
+      "croyance renforcée ou affaiblie"
+     ],
+     "reglages": [
+      {
+       "nom": "nuits ailleurs avant de juger",
+       "valeur": "8",
+       "code": "learning.acting.judge_nights"
+      },
+      {
+       "nom": "gardé si les maladies tombent à",
+       "valeur": "50 % ou moins",
+       "code": "learning.acting.keep_percent"
+      }
+     ],
+     "etat": "construit",
+     "depuis": "27 novembre 2026",
+     "doute": "Une saison est comparée à la précédente : la poitrine frappe l'hiver, le ventre l'été, donc la saison peut fausser le verdict.",
+     "code": "acting.rs:judge"
+    },
+    {
+     "nom": "Les autres réponses à une croyance",
+     "dit": "Seul partir est construit. Se préparer à une saison, se tenir à l'écart d'un malade, éviter une nourriture, boire ailleurs, faire autrement : le cerveau note seulement qu'il l'aurait fait. Et rien ne donne encore de croyance heureuse (ceci fait du bien).",
+     "entre": [
+      "la sorte de suspect"
+     ],
+     "sort": [
+      "une note, aucune action"
+     ],
+     "reglages": [
+      {
+       "nom": "réponses prévues",
+       "valeur": "6 dont 1 construite",
+       "code": "learning.acting.levers"
+      }
+     ],
+     "etat": "partiel",
+     "depuis": "27 novembre 2026",
+     "code": "acting.rs:after_mark, acting.rs:levers_of"
+    },
+    {
+     "nom": "Les animaux",
+     "dit": "Pas construit : aucun animal dans le monde, ni proie ni prédateur.",
+     "entre": [],
+     "sort": [],
+     "reglages": [],
+     "etat": "pas encore",
+     "code": "aucun"
+    },
+    {
+     "nom": "Le combat",
+     "dit": "Pas construit : décidé sur le papier (échanges lents, blessures par membre), rien dans le code, personne ne peut frapper personne.",
+     "entre": [],
+     "sort": [],
+     "reglages": [],
+     "etat": "pas encore",
+     "depuis": "D33",
+     "code": "aucun"
+    }
+   ]
+  }
+ ],
+ "liens": [
+  {
+   "de": "La faim et la réserve de graisse",
+   "vers": "Manger",
+   "dit": "le seuil de faim réveille la pensée"
+  },
+  {
+   "de": "La soif",
+   "vers": "Boire d'abord",
+   "dit": "le seuil de soif passe avant tout"
+  },
+  {
+   "de": "La fatigue et le sommeil",
+   "vers": "Le dormeur ne pense pas",
+   "dit": "endormi, aucune pensée"
+  },
+  {
+   "de": "Voir les plantes de près",
+   "vers": "Le carnet des lieux",
+   "dit": "les lieux vus, avec quoi et combien"
+  },
+  {
+   "de": "Le carnet des lieux",
+   "vers": "Choisir où cueillir",
+   "dit": "les lieux candidats et leur valeur"
+  },
+  {
+   "de": "Le carnet des lieux",
+   "vers": "Raconter",
+   "dit": "les lieux changés dans la journée"
+  },
+  {
+   "de": "Entendre",
+   "vers": "Le carnet des lieux",
+   "dit": "des lieux connus par ouï-dire, valant moins"
+  },
+  {
+   "de": "La détresse d'une journée",
+   "vers": "Commencer un essai",
+   "dit": "trois journées de détresse à la suite"
+  },
+  {
+   "de": "La volonté innée",
+   "vers": "Commencer un essai",
+   "dit": "la chance d'essayer"
+  },
+  {
+   "de": "Le juge d'un essai",
+   "vers": "La volonté acquise",
+   "dit": "gardé : +5 ; abandonné : −5"
+  },
+  {
+   "de": "Le juge d'un essai",
+   "vers": "Raconter",
+   "dit": "la manière jugée, gardée ou non"
+  },
+  {
+   "de": "Raconter",
+   "vers": "Les leçons entendues pèsent le tirage",
+   "dit": "les essais des autres"
+  },
+  {
+   "de": "Raconter",
+   "vers": "Copier une manière entendue",
+   "dit": "les manières gardées"
+  },
+  {
+   "de": "Le problème vécu : les bras pleins",
+   "vers": "Le moment libre",
+   "dit": "une chose à laquelle penser"
+  },
+  {
+   "de": "Le moment libre",
+   "vers": "Tirer un geste",
+   "dit": "un essai des mains commence"
+  },
+  {
+   "de": "Ce qu'une chose montre à l'œil",
+   "vers": "Tirer un geste",
+   "dit": "les gestes plausibles ici"
+  },
+  {
+   "de": "Tirer un geste",
+   "vers": "Vu n'est pas gardé",
+   "dit": "ce que chaque geste a donné"
+  },
+  {
+   "de": "Vu n'est pas gardé",
+   "vers": "Refaire ce qu'on garde",
+   "dit": "la chaîne qui a servi"
+  },
+  {
+   "de": "Vu n'est pas gardé",
+   "vers": "Essayer un geste entendu",
+   "dit": "le geste gardé, raconté avec son problème"
+  },
+  {
+   "de": "Le crédit et qui est cru savoir",
+   "vers": "Dire ce qu'on fera demain",
+   "dit": "qui rejoindre, à qui demander"
+  },
+  {
+   "de": "Dire ce qu'on fera demain",
+   "vers": "Le groupe de la journée",
+   "dit": "le plan : qui va où, avec qui"
+  },
+  {
+   "de": "Les journées habituelles",
+   "vers": "Appeler un déménagement",
+   "dit": "la poussée : ici ça ne va plus"
+  },
+  {
+   "de": "La surprise vécue",
+   "vers": "Appeler un déménagement",
+   "dit": "le lieu candidat et son gain"
+  },
+  {
+   "de": "Sociabilité et soin des jeunes",
+   "vers": "Chacun pèse pour soi",
+   "dit": "le manque de compagnie ici et là-bas"
+  },
+  {
+   "de": "Tomber malade",
+   "vers": "La marque et l'épisode",
+   "dit": "la maladie vécue ou vue au feu"
+  },
+  {
+   "de": "Remarquer et recouper",
+   "vers": "La peur d'un lieu",
+   "dit": "la croyance et son suspect"
+  },
+  {
+   "de": "La peur d'un lieu",
+   "vers": "Chacun pèse pour soi",
+   "dit": "un poids pour quitter le lieu craint"
+  },
+  {
+   "de": "Voir son foyer",
+   "vers": "Cueillir pour les siens",
+   "dit": "la réserve courte, les siens affamés"
+  },
+  {
+   "de": "Mettre en commun",
+   "vers": "Faire sa provision",
+   "dit": "sa part de la réserve compte dans sa provision"
+  }
+ ],
+ "principes": [
+  {
+   "principe": "On ne souffle pas",
+   "tenu": "en partie",
+   "dit": "Le geste d'un essai est tiré au sort sans rien peser vers la réponse et l'étiquette qui reliait un problème à une matière a été retirée ; mais la seule réponse reconnue aux bras pleins (de la nourriture mise dans une chose) est écrite dans le code, et un outil de diagnostic fait naître des fondateurs qui connaissent déjà la chaîne."
+  },
+  {
+   "principe": "Pas de télépathie",
+   "tenu": "oui",
+   "dit": "On ne copie que ce qu'on a entendu au feu, on cherche l'absent là où on l'a vu et jamais là où il est, on voit la faim d'un jeune seulement de près ; seule exception trouvée, le témoin sans feu qui lit les manières du voisin, gardé exprès pour comparer."
+  },
+  {
+   "principe": "Peu pensent, beaucoup copient",
+   "tenu": "en partie",
+   "dit": "La volonté décide bien qui essaie, qui part voir, qui remarque une cause, et quatre personnes sur cinq en ont très peu ; mais un plancher donne à tout le monde une chance d'essai chaque journée, et tous pensent autant de fois pour les besoins du corps."
+  },
+  {
+   "principe": "Les humains sont paresseux",
+   "tenu": "oui",
+   "dit": "Un geste gardé n'est refait que quand son produit manque, on arrête de cueillir sa provision faite, hors saison on supporte sa faim au camp au lieu de chercher."
+  },
+  {
+   "principe": "Un succès a servi un problème vécu",
+   "tenu": "en partie",
+   "dit": "Pour les mains, depuis le 28 novembre, seule la chaîne qui a soulagé les bras pleins est gardée ; mais l'essai passe encore aussi par le juge des journées (en cours de correction), et les essais de manières sont jugés sur les journées, pas sur un problème."
+  },
+  {
+   "principe": "Pas de ressenti fabriqué pour pousser au résultat",
+   "tenu": "en partie",
+   "dit": "La maladie n'ajoute aucun sentiment et les problèmes sont des refus du monde ; la compagnie ressentie la nuit et la poussée du soir sont des ressentis calculés, validés par le lead, qui notent des lieux sans rien ordonner."
+  },
+  {
+   "principe": "La perception de l'évident est voulue",
+   "tenu": "oui",
+   "dit": "Une personne voit qu'une chose coupe, plie ou fait un creux, voit sa réserve, voit un jeune affamé près d'elle et un malade au feu, sans tirage ni volonté."
+  },
+  {
+   "principe": "La faim et le danger sont le moteur",
+   "tenu": "en partie",
+   "dit": "La faim, la soif et la maladie déclenchent essais, déménagements et croyances ; il n'y a aucun danger (ni bêtes, ni combat, ni nuit dangereuse) et le froid ne déclenche rien qu'on puisse résoudre."
+  },
+  {
+   "principe": "Le déménagement est une conséquence, jamais un tirage",
+   "tenu": "oui",
+   "dit": "La maison n'est jamais tirée dans un essai ni copiée d'un récit : il faut avoir vécu des surprises sur place, et chacun pèse pour lui-même."
+  },
+  {
+   "principe": "Les règles cachées sont du contenu, pas du code",
+   "tenu": "en partie",
+   "dit": "Environ 180 valeurs du cerveau sont dans le fichier des réglages, mais les seuils de faim et de soif, la provision de départ, la portée du camp et une vingtaine d'autres nombres sont des constantes dans le code."
+  },
+  {
+   "principe": "Tout est reproductible",
+   "tenu": "oui",
+   "dit": "Chaque tirage vient de la graine du monde, de l'identité de la personne et de la journée : le même monde redonne les mêmes pensées."
+  }
+ ],
+ "absents": [
+  {
+   "nom": "La peur (hors maladie)",
+   "dit": "Aucune peur de la nuit, de l'inconnu, de la mort, des autres : le mot n'existe dans le code que pour la croyance qu'un lieu rend malade.",
+   "verifie": "grep fear, afraid, scared, flee, danger, threat dans server/sim/src : fear seulement dans learning, acting et leurs réglages ; les autres 0"
+  },
+  {
+   "nom": "Le bonheur, l'humeur, le moral",
+   "dit": "Aucune jauge ni mémoire d'être bien ou mal ; le seul ressenti hors corps est le manque de compagnie la nuit.",
+   "verifie": "grep happy, happiness, joy, mood, morale : 0"
+  },
+  {
+   "nom": "Le danger",
+   "dit": "Rien ne menace un corps à part la faim, la soif, le froid, la maladie et l'âge : ni chute, ni noyade, ni bête, ni personne.",
+   "verifie": "grep danger, threat, predator, attack ; causes de mort dans lib.rs (Starved, Froze, Dehydrated, maladie, âge, couches)"
+  },
+  {
+   "nom": "La chaleur",
+   "dit": "Rien ne réchauffe : le sens chaleur est prévu dans la note des lieux mais rien ne le donne, le froid est le même partout.",
+   "verifie": "brain.rs:Sense::Warmth (commentaire : nothing gives it yet) ; lib.rs tick des besoins"
+  },
+  {
+   "nom": "Un vrai feu",
+   "dit": "Aucun objet feu, aucun bois brûlé, aucune lumière : le feu du soir est un cercle de gens.",
+   "verifie": "grep kindle, ignite, flame, lit dans lib.rs, hands.rs, items.rs, brain : 0 ; content.rs:Fire"
+  },
+  {
+   "nom": "L'abri, le vêtement",
+   "dit": "On dort à même le sol, toute l'année.",
+   "verifie": "grep shelter, tent, cloth dans le code du cerveau et des gestes : aucun mécanisme"
+  },
+  {
+   "nom": "Le chef",
+   "dit": "Personne ne commande : le mot meneur désigne celui qui a appelé un groupe pour une journée.",
+   "verifie": "grep leader, chief dans brain.rs : seulement Group.leader"
+  },
+  {
+   "nom": "Le mensonge, la dispute, la jalousie",
+   "dit": "Tout ce qui est raconté est sincère ; on peut se tromper (croyance fausse, lieu vidé depuis), jamais tromper.",
+   "verifie": "memory.rs en-tête : lot 4 has none ; grep liar, deceiv"
+  },
+  {
+   "nom": "Donner hors du foyer, échanger",
+   "dit": "On ne donne qu'aux jeunes de son foyer et à la réserve commune ; pas de don à un adulte, pas d'échange, pas de propriété.",
+   "verifie": "pooling.rs en-tête (giving outside the hearth is not built) ; grep trade, barter, gift : 0 dans le cerveau"
+  },
+  {
+   "nom": "Enseigner",
+   "dit": "Personne ne montre un geste à quelqu'un : on raconte au feu, et l'autre doit réussir de ses propres mains.",
+   "verifie": "grep teach, taught : seulement teach_hands (outil de diagnostic)"
+  },
+  {
+   "nom": "Le deuil et les morts",
+   "dit": "La mort d'un proche renforce une croyance sur la maladie, rien d'autre : pas de chagrin, pas d'enterrement, le corps reste au sol.",
+   "verifie": "acting.rs:mourn ; grep bury, burial : 0"
+  },
+  {
+   "nom": "Prévoir l'hiver",
+   "dit": "Personne ne pense à la saison à venir : la provision est un nombre fixe, la nourriture stockée pourrit, rien ne se conserve.",
+   "verifie": "grep preserve, smoke, dry dans brain et hands : aucun mécanisme ; levier prepare noté non construit"
+  },
+  {
+   "nom": "Le jeu, le repos choisi, l'ennui",
+   "dit": "Quand rien ne presse, la personne attend au camp sans rien faire, sauf si un problème en tête lui fait essayer un geste.",
+   "verifie": "brain.rs:decide (dernière branche : rentrer et attendre)"
+  },
+  {
+   "nom": "Les niveaux de compétence",
+   "dit": "Un geste est connu ou non ; le compte des fois où il a été pratiqué existe mais ne change ni la vitesse ni la réussite.",
+   "verifie": "handwork.rs:practised (compteur lu par le rapport seulement) ; à confirmer par l'audit"
+  }
+ ],
+ "chiffres": {
+  "lignes_de_code": {
+   "brain.rs": "21 153 lignes, dont 12 376 de code et 8 777 de tests",
+   "brain/handwork.rs": "3 785, dont 1 932 de code",
+   "brain/pooling.rs": "2 439, dont 1 246 de code",
+   "brain/learning.rs": "1 760, dont 1 228 de code",
+   "brain/problems.rs": "1 185, dont 584 de code",
+   "brain/acting.rs": "1 138, dont 705 de code",
+   "brain/search.rs": "1 074, tout en code",
+   "brain/search_tests.rs": "661, tests",
+   "brain/wake_tests.rs": "291, tests",
+   "hands.rs": "2 609, dont 1 269 de code",
+   "illness.rs": "744, dont 392 de code",
+   "life.rs": "1 870, dont 669 de code",
+   "memory.rs": "694, dont 570 de code",
+   "lib.rs": "9 042 (le monde entier ; les besoins du corps tiennent en 150 lignes environ)",
+   "content/needs.ron": "1 450 lignes, surtout des commentaires",
+   "total_cerveau_seul": "33 486 lignes dans brain.rs et brain/, dont 19 145 de code et 271 tests"
+  },
+  "familles": 12,
+  "pieces": 90,
+  "reglages": "249 valeurs dans le fichier des besoins, dont 178 lues par le cerveau (essais 22, pensée 9, feu 8, décisions 17, tempérance 9, réputation 7, compagnie 4, déménagement 7, famille 2, mise en commun 15, mains 22, problèmes 12, sorties 4, passages 2, apprentissage 31, recherche 7) et 71 par le corps et le monde (besoins 22, âges 12, vie 18, maladie 19) ; plus une vingtaine de constantes écrites dans le code",
+  "pieces_par_etat": {
+   "construit": 77,
+   "pas encore": 9,
+   "en cours": 3,
+   "partiel": 1
+  }
+ },
+ "a_auditer": [
+  "Qu'est-ce qu'un succès, partout ? Les mains jugent sur le problème vécu, les manières sur les journées comparées aux voisins, le départ sur les maladies perçues : trois juges différents, dont deux sensibles à la saison qui change.",
+  "La réponse à un problème est-elle vraiment découverte ? La seule réponse reconnue (de la nourriture dans une chose) est écrite dans le code : comment un deuxième problème trouvera-t-il sa réponse sans une ligne de plus ?",
+  "Le froid sert-il à quelque chose ? Il compte comme détresse et dans le juge, mais rien de ce que fait une personne ne le change.",
+  "Qui pense vraiment ? Mesurer combien de pensées par journée viennent du corps (boire, manger, rentrer) et combien de la volonté, et si le plancher d'essai pour tous contredit peu pensent.",
+  "Les copies de manières ne sont jamais jugées, et les leçons ne pèsent que le tirage : une mauvaise manière peut-elle se répandre dans un camp sans que personne ne la remette en cause ?",
+  "Les croyances fausses et les tabous : une croyance transmise aux enfants garde son poids sans avoir été vécue ; combien de camps quittent un bon lieu pour une cause fausse, et en reviennent-ils ?",
+  "Quels nombres du cerveau sont encore dans le code plutôt que dans les réglages (seuils de faim et de soif, provision, portée du camp, attentes de groupe), et lesquels devraient devenir des manières propres à chacun ?",
+  "Le feu joué d'un bloc à l'aube : l'ordre de parole par volonté et les plafonds (6 récits, 24 entendus) laissent-ils passer les nouvelles rares, comme un geste gardé, devant les lieux à nourriture ?",
+  "Le budget de pensée et la file d'attente : à quelle taille de population des pensées urgentes (soif) attendent-elles plusieurs tours ?",
+  "Que fait une personne quand rien ne presse ? Elle attend au camp : est-ce le temps mort où devraient se loger l'effort, la ressemblance et la pensée à plusieurs ?"
+ ]
+}

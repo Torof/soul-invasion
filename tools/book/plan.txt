@@ -115,7 +115,20 @@
   - Ma lecture des planches | content/ai-reserve/review/personnages-2026-11-21/preuves/lecture-moi.md
 
 = Les outils
-- Le laboratoire | tools/lab/README.md | split=##
+- Les outils | tools/book/outils/README.md
+  - Le laboratoire | tools/book/outils/laboratoire.md
+  - Les synthèses des séries | tools/book/outils/syntheses.md
+  - Le cerveau d'un PNJ | tools/book/outils/cerveau.md
+  - Jouer | tools/book/outils/jouer.md
+  - Essayer la branche en cours | tools/book/outils/essayer.md
+  - Tout arrêter | tools/book/outils/arreter.md
+  - Les sandboxes | tools/book/outils/sandboxes.md
+  - Le tableau des agents | tools/book/outils/agents.md
+  - L'avancement | tools/book/outils/avancement.md
+  - Le livre | tools/book/outils/livre.md
+  - Les commandes de l'IA, sans bouton | tools/book/outils/commandes-ia.md
+- Le laboratoire, mode d'emploi | tools/lab/README.md | split=##
+- Le cerveau d'un PNJ, ses données | tools/cerveau/README.md
 - Les données du vivarium | docs/10-vivarium-data.md | split=##
 - Le plan du vivarium, version 3 | content/ai-reserve/review/vivarium/PLAN-v3.md
 - Le modèle de compte rendu | content/ai-reserve/review/vivarium/MODELE-compte-rendu.md

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Run a heavy command (cargo test, vivarium series) in its own memory cage:
+# a runaway process is killed alone instead of taking VS Code with it.
+# SOUL_MEM overrides the ceiling (default 8G).
+exec systemd-run --user --scope --quiet -p MemoryMax="${SOUL_MEM:-8G}" -p MemorySwapMax=0 "$@"
