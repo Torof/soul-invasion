@@ -32,6 +32,7 @@ use crate::history::{CONTINENT, CONTINENT_THICK, OCEAN, SLAB_FULL_KM, Settings};
 
 pub mod bench;
 pub mod ductile;
+pub mod globe;
 pub mod hybrid;
 
 /// A cell's side, km and m, and its area, km² and m².
@@ -669,6 +670,96 @@ fn vcycle(levels: &[Level], rx: &[i64], ry: &[i64]) -> (Vec<i64>, Vec<i64>) {
     (zx, zy)
 }
 
+/// The laws' constants a link's strength needs ([`strength_of`]).
+pub(crate) struct Laws<'a> {
+    pub(crate) columns: &'a ductile::Columns,
+    pub(crate) full: i64,
+    pub(crate) whole: i64,
+    pub(crate) erfinv: i64,
+}
+
+/// A link's strength between two cells (each continental or not, and
+/// its age, My), `face_km` long: Coulomb's friction on the rock over its
+/// brittle depth, μ ρ g H² / 2 (the rigid model's fault law,
+/// [`shear_kg_m`], μ taken out of it), in Anderson's three regimes
+/// ([`anderson`]), with a friction that falls from intact to damaged
+/// with the link's `damage`, the two cells' noise (`noise2`, their sum,
+/// ‰ each); and with [`Setup::ductile`], the ductile layer under it at a
+/// slip of `slip_um` µm a year ([`ductile`]). `memo` keeps the ductile
+/// parts already summed in a step.
+#[allow(clippy::too_many_arguments, reason = "the law's inputs, one by one")]
+pub(crate) fn strength_of(
+    laws: &Laws<'_>,
+    setup: &Setup,
+    walls: [(bool, i64); 2],
+    damage: i64,
+    noise2: i64,
+    slip_um: i64,
+    memo: Option<&mut Memo>,
+    face_km: i64,
+) -> Strength {
+    let wall = |w: (bool, i64)| if w.0 { (CONTINENT, 0) } else { (OCEAN, w.1) };
+    let base = i128::from(shear_kg_m([wall(walls[0]), wall(walls[1])], laws.erfinv))
+        * i128::from(1000 / FAULT_FRICTION);
+    let d = i128::from(damage.min(DAMAGE_FULL));
+    let (mi, md) = (i128::from(setup.mu_intact), i128::from(setup.mu_damaged));
+    let mu = ((mi - (mi - md) * d / i128::from(DAMAGE_FULL)) * 1000) as i64;
+    let (o, c, sl) = anderson(mu);
+    let noise = i128::from(noise2) / 2;
+    let duct = if setup.ductile {
+        let col = |w: (bool, i64)| ductile::Columns::index(w.0, w.1);
+        let (a, b) = (
+            col(walls[0]).min(col(walls[1])),
+            col(walls[0]).max(col(walls[1])),
+        );
+        let slip = slip_um.max(ductile::FLOOR_UM);
+        let get = || ductile::link_kgm(laws.columns, [a, b], mu, ductile::rate_factors(slip));
+        match memo {
+            Some(m) => *m.entry((a, b, mu, slip)).or_insert_with(get),
+            None => get(),
+        }
+    } else {
+        [0; 3]
+    };
+    let to = |f: i64, d: i64| -> i64 {
+        ((base * i128::from(f) / 1_000_000 + i128::from(d))
+            * i128::from(laws.full)
+            * i128::from(face_km)
+            / i128::from(laws.whole)
+            * noise
+            / 1000) as i64
+    };
+    Strength {
+        open: to(o, duct[0]),
+        close: to(c, duct[1]),
+        slide: to(sl, duct[2]),
+    }
+}
+
+/// A cell's own terms of the balance at velocity `(x, y)` (VS units):
+/// the mantle's drag `d0`, growing with speed (D v (1 + v/v₀)), and a
+/// linear part `lin` (the slab's brakes on a trench cell, the weld to a
+/// held edge). Its energy (E units, force × µm a year × VS²), its force
+/// × VS, and its tangent (force per µm a year: xx, yy, xy).
+pub(crate) fn own_terms(d0: i64, lin: i64, v0: i64, x: i64, y: i64) -> (i128, [i64; 2], [i64; 3]) {
+    let (xi, yi) = (i128::from(x), i128::from(y));
+    let sp = i128::from(isqrt2(x, y));
+    let (d, vs, v0) = (i128::from(d0), i128::from(VS), i128::from(v0.max(1)));
+    let lin = i128::from(lin);
+    let energy = (d + lin) * (xi * xi + yi * yi) / 2 + d * sp * sp * sp / (3 * v0 * vs);
+    let m = d + d * sp / (vs * v0) + lin; // force per µm a year along v
+    let fx = (m * xi) as i64;
+    let fy = (m * yi) as i64;
+    let (mut hxx, mut hyy, mut hxy) = (m, m, 0_i128);
+    if sp > 0 {
+        let q = sp * vs * v0;
+        hxx += d * xi * xi / q;
+        hyy += d * yi * yi / q;
+        hxy += d * xi * yi / q;
+    }
+    (energy, [fx, fy], [hxx as i64, hyy as i64, hxy as i64])
+}
+
 impl Tissue {
     /// A sheet of old ocean floor with its continent, at rest.
     pub fn new(setup: Setup, s: &Settings) -> Self {
@@ -780,47 +871,26 @@ impl Tissue {
     /// ductile layer's under it at that rate ([`ductile`]). `memo` keeps
     /// the ductile parts already summed in a step.
     fn strength_at(&self, i: usize, j: usize, slip_um: i64, memo: Option<&mut Memo>) -> Strength {
-        let wall = |c: usize| {
-            if self.continental(c) {
-                (CONTINENT, 0)
-            } else {
-                (OCEAN, self.age_my(c))
-            }
-        };
-        let base = i128::from(shear_kg_m([wall(i), wall(j)], self.erfinv))
-            * i128::from(1000 / FAULT_FRICTION);
-        let d = i128::from(self.link_damage(i, j).min(DAMAGE_FULL));
-        let (mi, md) = (
-            i128::from(self.setup.mu_intact),
-            i128::from(self.setup.mu_damaged),
-        );
-        let mu = ((mi - (mi - md) * d / i128::from(DAMAGE_FULL)) * 1000) as i64;
-        let (o, c, sl) = anderson(mu);
-        let noise = i128::from(self.noise[i] + self.noise[j]) / 2;
-        let duct = if self.setup.ductile {
-            let col = |c: usize| ductile::Columns::index(self.continental(c), self.age_my(c));
-            let (a, b) = (col(i).min(col(j)), col(i).max(col(j)));
-            let slip = slip_um.max(ductile::FLOOR_UM);
-            let get = || ductile::link_kgm(&self.columns, [a, b], mu, ductile::rate_factors(slip));
-            match memo {
-                Some(m) => *m.entry((a, b, mu, slip)).or_insert_with(get),
-                None => get(),
-            }
-        } else {
-            [0; 3]
-        };
-        let to = |f: i64, d: i64| -> i64 {
-            ((base * i128::from(f) / 1_000_000 + i128::from(d))
-                * i128::from(self.full)
-                * i128::from(CELL_KM)
-                / i128::from(self.whole)
-                * noise
-                / 1000) as i64
-        };
-        Strength {
-            open: to(o, duct[0]),
-            close: to(c, duct[1]),
-            slide: to(sl, duct[2]),
+        let wall = |c: usize| (self.continental(c), self.age_my(c));
+        strength_of(
+            &self.laws(),
+            &self.setup,
+            [wall(i), wall(j)],
+            self.link_damage(i, j),
+            self.noise[i] + self.noise[j],
+            slip_um,
+            memo,
+            CELL_KM,
+        )
+    }
+
+    /// The laws' constants of this sheet.
+    fn laws(&self) -> Laws<'_> {
+        Laws {
+            columns: &self.columns,
+            full: self.full,
+            whole: self.whole,
+            erfinv: self.erfinv,
         }
     }
 
@@ -917,28 +987,14 @@ impl Tissue {
     /// force × VS, and its tangent (force per µm a year: xx, yy, xy).
     fn own(&self, i: usize, d0: i64, brake: i64, x: i64, y: i64) -> (i128, [i64; 2], [i64; 3]) {
         let c = i % self.setup.cols;
-        let (xi, yi) = (i128::from(x), i128::from(y));
-        let sp = i128::from(isqrt2(x, y));
-        let (d, vs, v0) = (i128::from(d0), i128::from(VS), i128::from(self.v0.max(1)));
-        let mut lin = 0_i128;
+        let mut lin = 0;
         if c == 0 {
-            lin += i128::from(brake);
+            lin += brake;
         }
         if c + 1 == self.setup.cols && self.setup.held_east {
-            lin += i128::from(self.k);
+            lin += self.k;
         }
-        let energy = (d + lin) * (xi * xi + yi * yi) / 2 + d * sp * sp * sp / (3 * v0 * vs);
-        let m = d + d * sp / (vs * v0) + lin; // force per µm a year along v
-        let fx = (m * xi) as i64;
-        let fy = (m * yi) as i64;
-        let (mut hxx, mut hyy, mut hxy) = (m, m, 0_i128);
-        if sp > 0 {
-            let q = sp * vs * v0;
-            hxx += d * xi * xi / q;
-            hyy += d * yi * yi / q;
-            hxy += d * xi * yi / q;
-        }
-        (energy, [fx, fy], [hxx as i64, hyy as i64, hxy as i64])
+        own_terms(d0, lin, self.v0, x, y)
     }
 
     /// The whole balance at velocities `(vx, vy)`: its energy (the links'

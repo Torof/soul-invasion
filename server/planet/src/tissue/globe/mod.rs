@@ -1,0 +1,1561 @@
+//! The tissue on the planet (step 2 of the hybrid plan, 2 December 2026):
+//! the square's law on any grid of linked cells ([`net::Net`]), the
+//! planet's 60,000 cells first.
+//!
+//! What the sphere adds to the square:
+//!
+//! - **A link blind to rigid rotation.** On a sphere every rigid motion
+//!   is a rotation `Ω × x`, and two neighbours of a rotating plate slide
+//!   past each other by `|c| Ω · u` (the rotation's part about the local
+//!   vertical times the link's length): up to 1.6 mm a year for a plate
+//!   turning 1° a My, which a holding link (25 times its strength per
+//!   0.7 mm a year) would never carry. A link measures the deformation:
+//!   its velocity jump less the turn the two cells share. Each cell's
+//!   turn about the vertical is read on its neighbours across the links
+//!   that held at the step before (the least-squares turn of a rigid
+//!   motion through them: exact for any rigid motion), so a fault, whose
+//!   links yield, never lends its slip to the turn of the cells beside it.
+//!   The measure stays linear in the velocities: the energy stays convex,
+//!   its minimum unique. A cell with one such neighbour takes that
+//!   neighbour's turn; a cell with none, no turn.
+//! - **Plates turn about a pole**: between evaluations each plate moves
+//!   as a block with three unknowns (`Ω`; on the flat sheet a
+//!   translation and a turn), and the evaluation's multigrid has these
+//!   rigid motions as its coarse levels, down to whole plates
+//!   ([`levels`]).
+//! - **Matter flows across each side**: the flux of a side is the side's
+//!   chord against the two cells' rotations, exact for any rigid motion
+//!   (a rotation carries nothing out of a cell), upwind with a limited
+//!   slope, every side at once.
+//!
+//! Integers only (D24). A probe: not plugged into the planet's history
+//! (the provisional recorder, [`record`], writes its layers).
+
+use std::collections::HashMap;
+
+use super::{
+    CELL_KM, DAMAGE_FULL, DEFORMING_UM, Drive, FP, Laws, Ledger, Log, MOVING_UM, Memo, Mode,
+    NEWTON_MAX, SETTLED_UM, Setup, SlabRow, Strength, VS, WEAK, ZONE_KM, isqrt2, minmod, own_terms,
+    ratio_fp, respond, strength_of,
+};
+use crate::history::rigid_laws::{
+    BEND_AT_UM, BEND_SHARE, CRUST_M, FLAT_MY, MANTLE_K, MECHANICAL_C, SLAB_DRAIN_UM, TOROIDAL_KM,
+    drag_of, erfinv_micro, into_slab_km, melt_m, plate_m, ridge_kg_m, slab_full, slab_kg_m,
+    slab_net,
+};
+use crate::history::{CONTINENT, CONTINENT_THICK, OCEAN, SLAB_FULL_KM, Settings};
+use crate::math::RADIUS_KM;
+
+pub mod blocks;
+pub(crate) mod levels;
+pub mod net;
+pub mod record;
+
+use levels::{B3, Ladder, RLevel};
+use net::{GS, Net, Outer, Shape, W, wcross, wdot, wnorm};
+
+/// Fixed point of the links' rows.
+const FX: u32 = 32;
+/// A cell is continental when its continental crust is at least half a
+/// continent's thickness, m.
+const CONTINENT_HALF_M: i64 = CONTINENT_THICK as i64 * 50;
+/// A µm a year in m/s × 10²⁷, and gravity × the m in a km (the square's).
+const UM_YEAR_MS_E27: i128 = 31_688_087_814_029;
+const G_M_KM: i128 = 9_810;
+
+/// A cell of the trench: where a slab hangs.
+#[derive(Debug, Clone, Copy)]
+pub struct Trench {
+    /// The cell.
+    pub cell: u32,
+    /// Km of trench it holds.
+    pub km: i64,
+    /// Its distance to the slab's nearer and farther edges, km.
+    pub edges_km: [i64; 2],
+    /// The pull's direction at angle 0 (into the trench), and the
+    /// direction it turns toward, unit vectors of the cell's frame, ppm.
+    pub into: [i64; 2],
+    /// See [`Trench::into`].
+    pub turn: [i64; 2],
+}
+
+/// What is laid on the grid: forces imposed on cells, the trench.
+#[derive(Debug, Clone, Default)]
+pub struct Scene {
+    /// Forces on each cell, forces' units, in its frame (empty: none).
+    pub force: Vec<[i64; 2]>,
+    /// The trench's cells.
+    pub trench: Vec<Trench>,
+    /// Whether the ridge's push acts (the gradient of the floor's age).
+    pub push: bool,
+}
+
+/// The tissue on a grid.
+#[derive(Debug, Clone)]
+pub struct Globe {
+    /// The grid.
+    pub net: Net,
+    /// The laws (its `cols`, `rows`, `continent` and `held_east` unused).
+    pub setup: Setup,
+    /// What is laid on it.
+    pub scene: Scene,
+    /// Whether cells and plates turn about the vertical (off: the
+    /// square's links, which see a turn as a slip, and plates that only
+    /// translate; the port's check against the square).
+    pub turns: bool,
+    /// Each cell's sheet area, m², ocean crust and continental crust, m³,
+    /// age × area, thousands of years × m², damage × area.
+    pub area: Vec<i64>,
+    /// See [`Globe::area`].
+    pub ocean: Vec<i64>,
+    /// See [`Globe::area`].
+    pub cont: Vec<i64>,
+    /// See [`Globe::area`].
+    pub agem: Vec<i64>,
+    /// See [`Globe::area`].
+    pub dmg: Vec<i64>,
+    noise: Vec<i64>,
+    /// Each cell's velocity, µm a year × [`VS`], in its frame.
+    pub(crate) v: Vec<[i64; 2]>,
+    /// What each link does.
+    pub mode: Vec<Mode>,
+    /// Each link's deformation at the end of the step (opening, sliding),
+    /// µm a year.
+    pub jump: Vec<[i64; 2]>,
+    /// Time, thousands of years.
+    pub t_kyr: i64,
+    /// The ledgers, as the square's.
+    pub ledger: Ledger,
+    /// Each trench cell's hinge velocity, µm a year, in its frame.
+    pub hinge: Vec<[i64; 2]>,
+    held: Vec<bool>,
+    columns: super::ductile::Columns,
+    k: i64,
+    full: i64,
+    whole: i64,
+    erfinv: i64,
+    v0: i64,
+}
+
+/// The forces of a step.
+pub(crate) struct Coeffs {
+    pub(crate) b: Vec<[i64; 2]>,
+    pub(crate) drag0: Vec<i64>,
+    pub(crate) lin: Vec<i64>,
+    pub(crate) vref: i64,
+    pub(crate) st: Vec<Strength>,
+    pub(crate) kl: Vec<i64>,
+    pub(crate) slab: Vec<SlabRow>,
+}
+
+/// A link's row: the cells its opening and its slide read, with their
+/// coefficients (× 2^[`FX`], on the cell's two components).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Row {
+    pub(crate) dn: Vec<(u32, [i64; 2])>,
+    pub(crate) ds: Vec<(u32, [i64; 2])>,
+}
+
+impl Row {
+    /// The opening and the slide at velocities `v`.
+    pub(crate) fn at(&self, v: &[[i64; 2]]) -> (i64, i64) {
+        let f = |r: &[(u32, [i64; 2])]| -> i64 {
+            let s: i128 = r
+                .iter()
+                .map(|&(k, c)| {
+                    let w = v[k as usize];
+                    i128::from(c[0]) * i128::from(w[0]) + i128::from(c[1]) * i128::from(w[1])
+                })
+                .sum();
+            (s >> FX) as i64
+        };
+        (f(&self.dn), f(&self.ds))
+    }
+
+    /// Adds the force `(fo, fs)` (force × VS) to each cell it reads.
+    pub(crate) fn scatter(&self, fo: i64, fs: i64, g: &mut [[i64; 2]]) {
+        for &(k, c) in &self.dn {
+            for a in 0..2 {
+                g[k as usize][a] += ((i128::from(c[a]) * i128::from(fo)) >> FX) as i64;
+            }
+        }
+        for &(k, c) in &self.ds {
+            for a in 0..2 {
+                g[k as usize][a] += ((i128::from(c[a]) * i128::from(fs)) >> FX) as i64;
+            }
+        }
+    }
+
+    /// The cells it reads, with their 2 × 2 blocks (rows: opening, slide).
+    pub(crate) fn blocks(&self) -> Vec<(u32, [[i64; 2]; 2])> {
+        let mut out: Vec<(u32, [[i64; 2]; 2])> = Vec::with_capacity(self.ds.len());
+        for &(k, c) in &self.dn {
+            out.push((k, [c, [0, 0]]));
+        }
+        for &(k, c) in &self.ds {
+            match out.iter_mut().find(|o| o.0 == k) {
+                Some(o) => o.1[1] = c,
+                None => out.push((k, [[0, 0], c])),
+            }
+        }
+        out
+    }
+}
+
+/// The tangents at a point of the balance.
+pub(crate) struct Tangents {
+    pub(crate) picard: bool,
+    pub(crate) cell: Vec<[i64; 3]>,
+    pub(crate) link: Vec<[i64; 3]>,
+    pub(crate) holds: Vec<bool>,
+}
+
+/// The root of `x` in a union-find, its path halved.
+pub(crate) fn find(up: &mut [usize], mut x: usize) -> usize {
+    while up[x] != x {
+        up[x] = up[up[x]];
+        x = up[x];
+    }
+    x
+}
+
+/// A coefficient list: adds `w × c` for each entry into `out`.
+fn add_scaled(out: &mut Vec<(u32, [i64; 2])>, list: &[(u32, [i64; 2])], num: i128, den: i128) {
+    for &(k, c) in list {
+        let add = [
+            (i128::from(c[0]) * num / den) as i64,
+            (i128::from(c[1]) * num / den) as i64,
+        ];
+        match out.iter_mut().find(|o| o.0 == k) {
+            Some(o) => {
+                o.1[0] += add[0];
+                o.1[1] += add[1];
+            }
+            None => out.push((k, add)),
+        }
+    }
+}
+
+impl Globe {
+    /// A grid of floor `setup.floor_my` old, at rest.
+    #[must_use]
+    pub fn new(net: Net, setup: Setup, scene: Scene, s: &Settings) -> Self {
+        let n = net.len();
+        let held = {
+            let mut h = vec![false; n];
+            for e in &net.edges {
+                if e.outer == Outer::Held {
+                    h[e.cell as usize] = true;
+                }
+            }
+            h
+        };
+        let erfinv = erfinv_micro(MECHANICAL_C * 1_000_000 / MANTLE_K);
+        let full = slab_full(s);
+        let whole = slab_kg_m(s.slab_age_my, SLAB_FULL_KM, 0);
+        let m = net.links.len();
+        let mut g = Self {
+            area: net.area_m2.clone(),
+            ocean: net.area_m2.iter().map(|&a| a * CRUST_M).collect(),
+            cont: vec![0; n],
+            agem: net
+                .area_m2
+                .iter()
+                .map(|&a| setup.floor_my * 1000 * a)
+                .collect(),
+            dmg: vec![0; n],
+            noise: (0..n)
+                .map(|i| {
+                    let h = crate::hash(&[setup.seed, 0x7155_0e00, i as u64]);
+                    1000 - setup.noise + (h % (2 * setup.noise as u64 + 1)) as i64
+                })
+                .collect(),
+            v: vec![[0; 2]; n],
+            mode: vec![Mode::Holds; m],
+            jump: vec![[0; 2]; m],
+            t_kyr: 0,
+            ledger: Ledger::default(),
+            hinge: Vec::new(),
+            held,
+            columns: super::ductile::Columns::new(erfinv),
+            k: 0,
+            full,
+            whole,
+            erfinv,
+            v0: s.mantle_drag_mm * 1000,
+            net,
+            setup,
+            scene,
+            turns: true,
+        };
+        g.k = (i128::from(setup.stiff) * UM_YEAR_MS_E27 * i128::from(full)
+            / (i128::from(whole) * G_M_KM)) as i64;
+        g.start_ledger();
+        g
+    }
+
+    /// The ledgers' totals at the start (after the crust is laid).
+    pub fn start_ledger(&mut self) {
+        let sum = |v: &[i64]| -> i128 { v.iter().map(|&a| i128::from(a)).sum() };
+        self.ledger.area0 = sum(&self.area);
+        self.ledger.ocean0 = sum(&self.ocean);
+        self.ledger.cont0 = sum(&self.cont);
+    }
+
+    /// Makes cell `i` continental (a continent's thickness of crust).
+    pub fn set_continent(&mut self, i: usize) {
+        self.cont[i] = i64::from(CONTINENT_THICK) * 100 * self.area[i];
+        self.ocean[i] = 0;
+    }
+
+    /// Sets cell `i`'s age, My.
+    pub fn set_age(&mut self, i: usize, my: i64) {
+        self.agem[i] = my * 1000 * self.area[i];
+    }
+
+    /// Damages every link of cell `i` fully (a weak zone laid at the start).
+    pub fn set_damage(&mut self, i: usize, d: i64) {
+        self.dmg[i] = d.min(DAMAGE_FULL) * self.area[i];
+    }
+
+    /// A holding link's stiffness, forces' units per µm a year.
+    #[must_use]
+    pub fn stiffness(&self) -> i64 {
+        self.k
+    }
+
+    /// A cell's velocity, µm a year, in its frame.
+    #[must_use]
+    pub fn velocity(&self, i: usize) -> [i64; 2] {
+        [self.v[i][0] / VS, self.v[i][1] / VS]
+    }
+
+    /// A cell's velocity in 3D, µm a year (scaled by nothing: a tangent
+    /// vector whose length is the speed).
+    #[must_use]
+    pub fn velocity3(&self, i: usize) -> W {
+        self.net.lift(i, self.velocity(i))
+    }
+
+    /// Sets every cell's velocity to a rigid motion `r` (as
+    /// [`Net::rigid`], µm a year × VS at one radius).
+    pub fn set_rigid(&mut self, r: [i64; 3]) {
+        for i in 0..self.net.len() {
+            self.v[i] = self.net.rigid(i, r);
+        }
+    }
+
+    /// A cell's age, My, damage (of [`DAMAGE_FULL`]) and whether it is
+    /// continental.
+    #[must_use]
+    pub fn age_my(&self, i: usize) -> i64 {
+        self.agem[i] / self.area[i].max(1) / 1000
+    }
+
+    /// See [`Globe::age_my`].
+    #[must_use]
+    pub fn damage(&self, i: usize) -> i64 {
+        self.dmg[i] / self.area[i].max(1)
+    }
+
+    /// See [`Globe::age_my`].
+    #[must_use]
+    pub fn continental(&self, i: usize) -> bool {
+        self.cont[i] / self.area[i].max(1) >= CONTINENT_HALF_M
+    }
+
+    /// A cell's continental crust, ‰ of a continent's thickness.
+    #[must_use]
+    pub fn cont_permil(&self, i: usize) -> i64 {
+        self.cont[i] * 10 / (i64::from(CONTINENT_THICK) * self.area[i].max(1))
+    }
+
+    /// The damage of a link: its cells' mean.
+    #[must_use]
+    pub fn link_damage(&self, l: usize) -> i64 {
+        let k = &self.net.links[l];
+        i64::midpoint(self.damage(k.i as usize), self.damage(k.j as usize))
+    }
+
+    /// Whether a link joins its cells into one plate: it held at the last
+    /// step and is not weak.
+    #[must_use]
+    pub fn joined(&self, l: usize) -> bool {
+        self.mode[l] == Mode::Holds && self.link_damage(l) < WEAK
+    }
+
+    fn laws(&self) -> Laws<'_> {
+        Laws {
+            columns: &self.columns,
+            full: self.full,
+            whole: self.whole,
+            erfinv: self.erfinv,
+        }
+    }
+
+    /// A link's strength at a slip of `slip_um` µm a year.
+    pub(crate) fn strength(&self, l: usize, slip_um: i64, memo: Option<&mut Memo>) -> Strength {
+        let k = &self.net.links[l];
+        let (i, j) = (k.i as usize, k.j as usize);
+        let wall = |c: usize| (self.continental(c), self.age_my(c));
+        strength_of(
+            &self.laws(),
+            &self.setup,
+            [wall(i), wall(j)],
+            self.link_damage(l),
+            self.noise[i] + self.noise[j],
+            slip_um,
+            memo,
+            k.face_km,
+        )
+    }
+
+    /// The ridge's push of a cell per km of side, forces' units × 92
+    /// (the square's per link).
+    fn push(&self, i: usize) -> i64 {
+        let age = if self.continental(i) {
+            FLAT_MY
+        } else {
+            self.age_my(i)
+        };
+        (i128::from(ridge_kg_m(age, 0)) * i128::from(self.full) * i128::from(CELL_KM)
+            / i128::from(self.whole)) as i64
+    }
+
+    /// The slab's pull on `km` of trench, forces' units, and its brakes
+    /// (Stokes and bending), forces' units per µm a year: the square's
+    /// ([`super::Tissue::slab`]) for a side `km` long.
+    #[must_use]
+    pub fn slab(&self, s: &Settings, km: i64) -> (i64, i64) {
+        let full = i128::from(self.full);
+        let pull =
+            full * i128::from(slab_net(s, s.slab_age_my, SLAB_FULL_KM, 0)) / 1000 * i128::from(km);
+        let k_slab = full * i128::from(km) / i128::from(SLAB_DRAIN_UM);
+        let h = i128::from(plate_m(s.slab_age_my).max(melt_m(0)));
+        let h0 = i128::from(plate_m(s.slab_age_my).max(1));
+        let k_bend = full * i128::from(BEND_SHARE) / 1000 * h * h / h0 * h / h0 / h0
+            * i128::from(km)
+            / i128::from(BEND_AT_UM);
+        (pull as i64, (k_slab + k_bend) as i64)
+    }
+
+    /// Each trench cell's slab at `angle_deg`: its pull, its sinking's
+    /// brakes and its hinge's (the square's, [`super::Tissue::slab_rows`]).
+    pub(crate) fn slab_rows(&self, s: &Settings, angle_deg: i64) -> Vec<SlabRow> {
+        let (cos, sin) = super::angle(angle_deg);
+        self.scene
+            .trench
+            .iter()
+            .map(|t| {
+                let (pull, sink) = self.slab(s, t.km);
+                let k_stokes = i128::from(self.full) * i128::from(t.km) / i128::from(SLAB_DRAIN_UM);
+                let dir = [0, 1].map(|a| {
+                    (i128::from(t.into[a]) * i128::from(cos)
+                        + i128::from(t.turn[a]) * i128::from(sin))
+                        / 1_000_000
+                });
+                SlabRow {
+                    pull: dir.map(|d| (i128::from(pull) * d / 1_000_000) as i64),
+                    sink,
+                    hinge: (k_stokes * i128::from(into_slab_km(t.edges_km[0], t.edges_km[1]))
+                        / i128::from(TOROIDAL_KM)) as i64,
+                }
+            })
+            .collect()
+    }
+
+    /// The links' strengths and the forces of this state and drive.
+    pub(crate) fn coeffs(&self, s: &Settings, drive: Drive) -> Coeffs {
+        let net = &self.net;
+        let (n, m) = (net.len(), net.links.len());
+        let mut memo = HashMap::new();
+        let st: Vec<Strength> = (0..m)
+            .map(|l| {
+                let k = &net.links[l];
+                let d = net::wsub(self.velocity3(k.j as usize), self.velocity3(k.i as usize));
+                let slip = wnorm(d);
+                self.strength(l, slip, Some(&mut memo))
+            })
+            .collect();
+        let kl: Vec<i64> = net
+            .links
+            .iter()
+            .map(|k| (i128::from(self.k) * i128::from(k.face_km) / i128::from(k.km.max(1))) as i64)
+            .collect();
+        let mut b = vec![[0_i64; 2]; n];
+        if !self.scene.force.is_empty() {
+            for i in 0..n {
+                b[i] = [self.scene.force[i][0] * VS, self.scene.force[i][1] * VS];
+            }
+        }
+        if self.scene.push {
+            let push: Vec<i64> = (0..n).map(|i| self.push(i)).collect();
+            for k in &net.links {
+                let (i, j) = (k.i as usize, k.j as usize);
+                let f = i128::from(push[j] - push[i]) * i128::from(k.face_km) / i128::from(CELL_KM)
+                    * i128::from(VS);
+                let (fj, fi) = (net.lower(j, k.n), net.lower(i, k.n));
+                for a in 0..2 {
+                    b[j][a] += (f * i128::from(fj[a]) / i128::from(GS)) as i64;
+                    b[i][a] -= (f * i128::from(fi[a]) / i128::from(GS)) as i64;
+                }
+            }
+        }
+        let mut lin = vec![0_i64; n];
+        for i in 0..n {
+            if self.held[i] {
+                lin[i] += self.k;
+            }
+        }
+        let slab = if drive.pull {
+            self.slab_rows(s, drive.angle_deg)
+        } else {
+            Vec::new()
+        };
+        for (t, sr) in self.scene.trench.iter().zip(&slab) {
+            let i = t.cell as usize;
+            let (kk, kh) = (i128::from(sr.sink), i128::from(sr.hinge));
+            let share = |x: i64| -> i64 {
+                if self.setup.coupled {
+                    (i128::from(x) * kh / (kk + kh).max(1)) as i64
+                } else {
+                    x
+                }
+            };
+            b[i][0] += share(sr.pull[0]) * VS;
+            b[i][1] += share(sr.pull[1]) * VS;
+            lin[i] += share(sr.sink);
+        }
+        let drag0: Vec<i64> = (0..n)
+            .map(|i| {
+                let class = if self.continental(i) {
+                    CONTINENT
+                } else {
+                    OCEAN
+                };
+                (i128::from(net.area_m2[i]) * i128::from(drag_of(s, class)) / 1_000_000_000) as i64
+            })
+            .collect();
+        Coeffs {
+            b,
+            drag0,
+            lin,
+            vref: self.setup.viscous_mm * 1000,
+            st,
+            kl,
+            slab,
+        }
+    }
+
+    /// Each trench cell's hinge velocity at the cells' velocities.
+    pub(crate) fn hinges(&mut self, k: &Coeffs) {
+        self.hinge = self
+            .scene
+            .trench
+            .iter()
+            .zip(&k.slab)
+            .map(|(t, sr)| {
+                if !self.setup.coupled {
+                    return [0, 0];
+                }
+                let i = t.cell as usize;
+                let kk = i128::from(sr.sink);
+                let all = (kk + i128::from(sr.hinge)).max(1);
+                let v = self.v[i];
+                [0, 1].map(|a| {
+                    ((kk * i128::from(v[a]) / i128::from(VS) - i128::from(sr.pull[a])) / all) as i64
+                })
+            })
+            .collect();
+    }
+
+    /// Each cell's turn about the vertical as coefficients on the cells'
+    /// velocities (× 2^[`FX`]; the turn in velocity units at one radius),
+    /// read on its neighbours across the links `through` lets through.
+    pub(crate) fn spins(&self, through: &[bool]) -> Vec<Vec<(u32, [i64; 2])>> {
+        let net = &self.net;
+        let n = net.len();
+        if !self.turns {
+            return vec![Vec::new(); n];
+        }
+        let near: Vec<Vec<(usize, W)>> = (0..n)
+            .map(|i| {
+                net.at[i]
+                    .iter()
+                    .filter(|&&l| through[l as usize])
+                    .map(|&l| net.across(l as usize, i))
+                    .collect()
+            })
+            .collect();
+        let up = [0, 0, GS];
+        let fit = |i: usize| -> Vec<(u32, [i64; 2])> {
+            let xi = net.x[i];
+            let mut gs: Vec<(usize, W, W)> = Vec::new();
+            for &(k, c) in &near[i] {
+                match net.shape {
+                    Shape::Sphere => {
+                        let xk = net.x[k];
+                        let g = wcross(xi, xk);
+                        let r = wcross(wcross(xk, g), xi);
+                        gs.push((k, g, r));
+                    }
+                    Shape::Plane => {
+                        let g = wcross(up, c);
+                        gs.push((k, g, g));
+                    }
+                }
+            }
+            let den: i128 = gs.iter().map(|&(_, g, _)| wdot(g, g)).sum::<i128>().max(1);
+            let coef = |w: W| -> W {
+                w.map(|v| (i128::from(v) * i128::from(GS) * (1_i128 << FX) / den) as i64)
+            };
+            let mut out: Vec<(u32, [i64; 2])> = Vec::new();
+            let mut own = [0_i64; 3];
+            for &(k, g, r) in &gs {
+                let a = coef(g);
+                out.push((k as u32, net.lower(k, a)));
+                let b = coef(r);
+                for q in 0..3 {
+                    own[q] -= b[q];
+                }
+            }
+            out.push((i as u32, net.lower(i, own)));
+            out
+        };
+        let mut sp: Vec<Vec<(u32, [i64; 2])>> = (0..n)
+            .map(|i| {
+                if near[i].is_empty() {
+                    Vec::new()
+                } else {
+                    fit(i)
+                }
+            })
+            .collect();
+        // A cell with one neighbour through takes its neighbour's turn
+        // (the same rigid motion), if that one has more to read.
+        for i in 0..n {
+            if near[i].len() != 1 {
+                continue;
+            }
+            let (k, _) = near[i][0];
+            if near[k].len() < 2 {
+                continue;
+            }
+            let mut out = Vec::new();
+            match net.shape {
+                Shape::Sphere => {
+                    // Ω_k · x_i = V_k · (x_i × x_k) + σ_k (x_k · x_i).
+                    let (xi, xk) = (net.x[i], net.x[k]);
+                    let w = wcross(xi, xk)
+                        .map(|v| (i128::from(v) * (1_i128 << FX) / i128::from(GS)) as i64);
+                    out.push((k as u32, net.lower(k, w)));
+                    add_scaled(
+                        &mut out,
+                        &sp[k],
+                        wdot(xk, xi),
+                        i128::from(GS) * i128::from(GS),
+                    );
+                }
+                Shape::Plane => add_scaled(&mut out, &sp[k], 1, 1),
+            }
+            sp[i] = out;
+        }
+        sp
+    }
+
+    /// The links' rows: the opening and the slide less the turn the two
+    /// cells share, `|c| (Ω_i · u + Ω_j · u) / 2`, `Ω_m · u` the cell's
+    /// rotation about the link's vertical (on the sphere its turn and its
+    /// own velocity's rotation, `(x × V) · u + σ x · u`; on the flat
+    /// sheet its turn). Only for the links `which` asks.
+    pub(crate) fn rows(&self, spins: &[Vec<(u32, [i64; 2])>], which: &[bool]) -> Vec<Row> {
+        let net = &self.net;
+        net.links
+            .iter()
+            .enumerate()
+            .map(|(l, k)| {
+                if !which[l] {
+                    return Row::default();
+                }
+                let (i, j) = (k.i as usize, k.j as usize);
+                let lift =
+                    |cell: usize, w: W| -> [i64; 2] { net.lower(cell, w).map(|v| v << (FX - 30)) };
+                let dn = vec![
+                    (i as u32, lift(i, k.n.map(|v| -v))),
+                    (j as u32, lift(j, k.n)),
+                ];
+                let mut ds = vec![
+                    (i as u32, lift(i, k.s.map(|v| -v))),
+                    (j as u32, lift(j, k.s)),
+                ];
+                if self.turns {
+                    let c = i128::from(wnorm(k.c));
+                    for m in [i, j] {
+                        match net.shape {
+                            Shape::Sphere => {
+                                // −|c|/2 × (u × x_m) · V_m.
+                                let w = wcross(k.u, net.x[m]).map(|v| {
+                                    (-c * i128::from(v) * (1_i128 << FX)
+                                        / (2 * i128::from(GS) * i128::from(GS)))
+                                        as i64
+                                });
+                                add_scaled(&mut ds, &[(m as u32, net.lower(m, w))], 1, 1);
+                                let xu = wdot(net.x[m], k.u) / i128::from(GS);
+                                add_scaled(
+                                    &mut ds,
+                                    &spins[m],
+                                    -c * xu,
+                                    2 * i128::from(GS) * i128::from(GS),
+                                );
+                            }
+                            Shape::Plane => {
+                                add_scaled(&mut ds, &spins[m], -c, 2 * i128::from(GS));
+                            }
+                        }
+                    }
+                }
+                Row { dn, ds }
+            })
+            .collect()
+    }
+
+    /// The whole balance at velocities `v`: its energy, its gradient
+    /// (force × VS left unbalanced), and if asked, the tangents.
+    pub(crate) fn eval(
+        &self,
+        k: &Coeffs,
+        rows: &[Row],
+        v: &[[i64; 2]],
+        mut tan: Option<&mut Tangents>,
+    ) -> (i128, Vec<[i64; 2]>) {
+        let n = v.len();
+        let mut g = vec![[0_i64; 2]; n];
+        let mut energy = 0_i128;
+        for i in 0..n {
+            let (e, f, h) = own_terms(k.drag0[i], k.lin[i], self.v0, v[i][0], v[i][1]);
+            energy += e
+                - i128::from(k.b[i][0]) * i128::from(v[i][0])
+                - i128::from(k.b[i][1]) * i128::from(v[i][1]);
+            g[i] = [f[0] - k.b[i][0], f[1] - k.b[i][1]];
+            if let Some(t) = tan.as_deref_mut() {
+                t.cell[i] = h;
+            }
+        }
+        for (l, row) in rows.iter().enumerate() {
+            let (dn, ds) = row.at(v);
+            let r = respond(k.kl[l], &k.st[l], dn, ds, k.vref);
+            energy += r.energy;
+            row.scatter(r.fo, r.fs, &mut g);
+            if let Some(t) = tan.as_deref_mut() {
+                t.link[l] = if t.picard { r.secant } else { r.t };
+                t.holds[l] = !r.yields;
+            }
+        }
+        (energy, g)
+    }
+
+    /// `H p`.
+    pub(crate) fn hess(t: &Tangents, rows: &[Row], p: &[[i64; 2]]) -> Vec<[i64; 2]> {
+        let mut h: Vec<[i64; 2]> = (0..p.len())
+            .map(|i| {
+                let [a, b, c] = t.cell[i];
+                [a * p[i][0] + c * p[i][1], c * p[i][0] + b * p[i][1]]
+            })
+            .collect();
+        for (l, row) in rows.iter().enumerate() {
+            let (dn, ds) = row.at(p);
+            let [a, b, c] = t.link[l];
+            let fo = (i128::from(a) * i128::from(dn) + i128::from(c) * i128::from(ds)) as i64;
+            let fs = (i128::from(c) * i128::from(dn) + i128::from(b) * i128::from(ds)) as i64;
+            row.scatter(fo, fs, &mut h);
+        }
+        h
+    }
+
+    /// The prolongation of a rigid motion to cell `i` (2 × 3, × [`GS`]):
+    /// its velocity under each unit rotation (or translation and turn).
+    pub(crate) fn rigid_basis(&self, i: usize) -> [[i64; 3]; 2] {
+        let mut p = [[0_i64; 3]; 2];
+        for a in 0..3 {
+            if a == 2 && !self.turns {
+                continue;
+            }
+            let mut r = [0_i64; 3];
+            r[a] = GS;
+            let v = self.net.rigid(i, r);
+            p[0][a] = v[0];
+            p[1][a] = v[1];
+        }
+        p
+    }
+
+    /// The step's length: `cap` thousand years, or as long as the fastest
+    /// cell takes to cross half a cell.
+    pub(crate) fn dt_for(&self, cap: i64, log: &mut Log) -> i64 {
+        let vmax = self
+            .v
+            .iter()
+            .map(|w| isqrt2(w[0], w[1]) / VS)
+            .max()
+            .unwrap_or(0);
+        let mut dt = cap;
+        if vmax > 0 {
+            dt = dt.min((46_000_000_000 / vmax / 1000).max(1));
+        }
+        log.vmax = vmax;
+        dt
+    }
+
+    /// What link `l` does at the deformation `(dn, ds)` (VS units), and
+    /// its slip, µm a year.
+    pub(crate) fn classify(&self, st: &Strength, kl: i64, dn: i64, ds: i64) -> (Mode, i64) {
+        let slip = isqrt2(dn, ds) / VS;
+        let vref = self.setup.viscous_mm * 1000;
+        let mode = if !respond(kl, st, dn, ds, vref).yields || slip < MOVING_UM {
+            Mode::Holds
+        } else if dn.abs() * 1000 <= ds.abs() * 364 {
+            Mode::Slides
+        } else if dn > 0 {
+            Mode::Opens
+        } else {
+            Mode::Closes
+        };
+        (mode, slip)
+    }
+
+    /// The damage a link slipping `slip` µm a year leaves over `dt`.
+    pub(crate) fn damage_of(&self, slip: i64, dt: i64) -> i64 {
+        let strain = slip * dt / ZONE_KM;
+        strain * DAMAGE_FULL / (self.setup.strain_full * 1000)
+    }
+
+    /// Each cell's plate: the cells joined by links that hold and are not
+    /// weak, numbered from 0 in the order of their first cell; and their
+    /// count.
+    #[must_use]
+    pub fn plates(&self) -> (Vec<u32>, usize) {
+        let n = self.net.len();
+        let mut up: Vec<usize> = (0..n).collect();
+        let find = |up: &mut Vec<usize>, mut x: usize| {
+            while up[x] != x {
+                up[x] = up[up[x]];
+                x = up[x];
+            }
+            x
+        };
+        for (l, k) in self.net.links.iter().enumerate() {
+            if self.joined(l) {
+                let (a, b) = (find(&mut up, k.i as usize), find(&mut up, k.j as usize));
+                let (lo, hi) = (a.min(b), a.max(b));
+                up[hi] = lo;
+            }
+        }
+        let mut id = vec![u32::MAX; n];
+        let mut out = vec![0_u32; n];
+        let mut m = 0_u32;
+        for i in 0..n {
+            let r = find(&mut up, i);
+            if id[r] == u32::MAX {
+                id[r] = m;
+                m += 1;
+            }
+            out[i] = id[r];
+        }
+        (out, m as usize)
+    }
+
+    /// The end of a step: the links' modes and deformations and the damage
+    /// they left, the counts, then the matter's flux, the ages, the
+    /// healing and the ledgers.
+    pub(crate) fn settle(
+        &mut self,
+        mode: Vec<Mode>,
+        jump: Vec<[i64; 2]>,
+        inc: &[i64],
+        dt: i64,
+        log: &mut Log,
+    ) {
+        let n = self.net.len();
+        self.mode = mode;
+        self.jump = jump;
+        for i in 0..n {
+            if inc[i] > 0 {
+                let d = (self.damage(i) + inc[i]).min(DAMAGE_FULL);
+                self.dmg[i] = d * self.area[i];
+            }
+        }
+        self.measure(log);
+        self.advect(dt);
+        let heal = self.setup.heal_my * 1000;
+        for i in 0..n {
+            self.agem[i] += self.area[i] * dt;
+            self.dmg[i] =
+                (i128::from(self.dmg[i]) * i128::from(heal - dt).max(0) / i128::from(heal)) as i64;
+        }
+        self.t_kyr += dt;
+        log.t_kyr = self.t_kyr;
+        log.dt_kyr = dt;
+        let l = &self.ledger;
+        let sum = |v: &[i64]| -> i128 { v.iter().map(|&a| i128::from(a)).sum() };
+        log.area_err = sum(&self.area) + l.area_out + l.area_short - l.area_new - l.area0;
+        log.ocean_err = sum(&self.ocean) + l.ocean_out - l.ocean_new - l.ocean0;
+        log.cont_err = sum(&self.cont) + l.cont_out - l.cont0;
+    }
+
+    /// The counts of a step.
+    fn measure(&self, log: &mut Log) {
+        let n = self.net.len();
+        let mut touched = vec![false; n];
+        let mut fast = vec![false; n];
+        for (l, k) in self.net.links.iter().enumerate() {
+            let (i, j) = (k.i as usize, k.j as usize);
+            if self.mode[l] != Mode::Holds {
+                touched[i] = true;
+                touched[j] = true;
+                log.yielding += 1;
+            }
+            let [a, b] = self.jump[l];
+            if isqrt2(a, b) / VS * CELL_KM > DEFORMING_UM * k.km {
+                fast[i] = true;
+                fast[j] = true;
+            }
+        }
+        log.deforming = touched.iter().filter(|&&b| b).count();
+        log.fast = fast.iter().filter(|&&b| b).count();
+        let (id, m) = self.plates();
+        let mut size = vec![0_usize; m];
+        for &p in &id {
+            size[p as usize] += 1;
+        }
+        log.plates = size.iter().filter(|&&s| s >= 25).count();
+        log.clusters = m;
+    }
+
+    /// Each cell's whole rotation (a rotation at one radius on the
+    /// sphere; the translation and turn on the flat sheet), µm a year ×
+    /// VS, at the cells' velocities: its velocity's rotation and its turn
+    /// read on its neighbours.
+    pub(crate) fn rotations(&self, spins: &[Vec<(u32, [i64; 2])>]) -> Vec<W> {
+        let net = &self.net;
+        (0..net.len())
+            .map(|i| {
+                let sigma: i128 = spins[i]
+                    .iter()
+                    .map(|&(k, c)| {
+                        let w = self.v[k as usize];
+                        i128::from(c[0]) * i128::from(w[0]) + i128::from(c[1]) * i128::from(w[1])
+                    })
+                    .sum::<i128>()
+                    >> FX;
+                let vi = net.lift(i, self.v[i]);
+                match net.shape {
+                    Shape::Sphere => {
+                        let h = wcross(net.x[i], vi);
+                        let x = net.x[i];
+                        [0, 1, 2].map(|q| h[q] + (sigma * i128::from(x[q]) / i128::from(GS)) as i64)
+                    }
+                    Shape::Plane => [vi[0], vi[1], sigma as i64],
+                }
+            })
+            .collect()
+    }
+
+    /// The matter's flux over `dt` thousand years: each side's swept area
+    /// from its two cells' rotations (exact for a rigid motion), the
+    /// upwind cell's density with a limited slope, every side at once
+    /// (each cell's outflow capped by what it holds); then new floor where
+    /// the sheet opened and thickening where it closed.
+    fn advect(&mut self, dt: i64) {
+        let net = &self.net;
+        let n = net.len();
+        let through: Vec<bool> = (0..net.links.len()).map(|l| self.joined(l)).collect();
+        let spins = self.spins(&through);
+        let rot = self.rotations(&spins);
+        // Swept area of a side, m², positive from i to j (or outward).
+        let swept = |o: W, f: W| -> i64 {
+            (wdot(o, f) * i128::from(RADIUS_KM) * i128::from(dt)
+                / (i128::from(GS) * i128::from(VS))) as i64
+        };
+        let side = |a: usize, b: usize, f: W| -> W {
+            match net.shape {
+                Shape::Sphere => [0, 1, 2].map(|q| i64::midpoint(rot[a][q], rot[b][q])),
+                Shape::Plane => {
+                    let (va, vb) = (net.lift(a, self.v[a]), net.lift(b, self.v[b]));
+                    let _ = f;
+                    [0, 1, 2].map(|q| i64::midpoint(va[q], vb[q]))
+                }
+            }
+        };
+        let fields: [&Vec<i64>; 4] = [&self.ocean, &self.cont, &self.agem, &self.dmg];
+        let dens = |fi: usize, c: usize| -> i64 {
+            ((i128::from(fields[fi][c]) << 10) / i128::from(self.area[c].max(1))) as i64
+        };
+        // (from, to or MAX for down the trench, area, fields)
+        let mut flux: Vec<(u32, u32, i64, [i64; 4])> = Vec::with_capacity(net.links.len());
+        for k in &net.links {
+            let (i, j) = (k.i as usize, k.j as usize);
+            let sw = swept(side(i, j, k.flux), k.flux);
+            if sw == 0 {
+                continue;
+            }
+            let (from, to, behind) = if sw > 0 {
+                (i, j, k.opp[0])
+            } else {
+                (j, i, k.opp[1])
+            };
+            let a = self.area[from];
+            let area =
+                (i128::from(sw.abs()) * i128::from(a) / i128::from(net.area_m2[from])) as i64;
+            let courant = i128::from(sw.abs()) * 1_000_000 / i128::from(net.area_m2[from]);
+            let mut q = [0_i64; 4];
+            for (fi, field) in fields.iter().enumerate() {
+                let here = dens(fi, from);
+                let slope = if behind == u32::MAX {
+                    0
+                } else {
+                    minmod(here - dens(fi, behind as usize), dens(fi, to) - here)
+                };
+                let half = (i128::from(slope) * (1_000_000 - courant) / 2_000_000) as i64;
+                let face = here + half;
+                let amount = ((i128::from(area) * i128::from(face.max(0))) >> 10) as i64;
+                q[fi] = amount.min(field[from]);
+            }
+            flux.push((from as u32, to as u32, area, q));
+        }
+        for e in &net.edges {
+            if e.outer != Outer::Trench {
+                continue;
+            }
+            let c = e.cell as usize;
+            let o = match net.shape {
+                Shape::Sphere => rot[c],
+                Shape::Plane => net.lift(c, self.v[c]),
+            };
+            let sw = swept(o, e.flux);
+            if sw <= 0 {
+                continue; // nothing comes in across the trench
+            }
+            let a = self.area[c];
+            let area = (i128::from(sw) * i128::from(a) / i128::from(net.area_m2[c])) as i64;
+            let mut q = [0_i64; 4];
+            for (fi, field) in fields.iter().enumerate() {
+                q[fi] = ((i128::from(area) * i128::from(dens(fi, c).max(0))) >> 10) as i64;
+                q[fi] = q[fi].min(field[c]);
+            }
+            flux.push((c as u32, u32::MAX, area, q));
+        }
+        // Each cell's outflow capped by what it holds (area and fields).
+        let mut out = vec![[0_i64; 5]; n];
+        for &(from, _, area, q) in &flux {
+            let o = &mut out[from as usize];
+            o[0] += area;
+            for fi in 0..4 {
+                o[fi + 1] += q[fi];
+            }
+        }
+        let have = |c: usize, fi: usize| -> i64 {
+            if fi == 0 {
+                self.area[c]
+            } else {
+                fields[fi - 1][c]
+            }
+        };
+        for (from, _, area, q) in &mut flux {
+            let c = *from as usize;
+            let cap = |x: &mut i64, fi: usize| {
+                let (tot, h) = (out[c][fi], have(c, fi));
+                if tot > h && tot > 0 {
+                    *x = (i128::from(*x) * i128::from(h) / i128::from(tot)) as i64;
+                }
+            };
+            cap(area, 0);
+            for fi in 0..4 {
+                cap(&mut q[fi], fi + 1);
+            }
+        }
+        for (from, to, area, q) in flux {
+            let ci = from as usize;
+            self.area[ci] -= area;
+            self.ocean[ci] -= q[0];
+            self.cont[ci] -= q[1];
+            self.agem[ci] -= q[2];
+            self.dmg[ci] -= q[3];
+            if to == u32::MAX {
+                self.ledger.area_out += i128::from(area);
+                self.ledger.ocean_out += i128::from(q[0]);
+                self.ledger.cont_out += i128::from(q[1]);
+            } else {
+                let cj = to as usize;
+                self.area[cj] += area;
+                self.ocean[cj] += q[0];
+                self.cont[cj] += q[1];
+                self.agem[cj] += q[2];
+                self.dmg[cj] += q[3];
+            }
+        }
+        for i in 0..n {
+            let (a, full) = (self.area[i], self.net.area_m2[i]);
+            if a < full {
+                let d = full - a;
+                self.ocean[i] += d * CRUST_M;
+                self.ledger.area_new += i128::from(d);
+                self.ledger.ocean_new += i128::from(d) * i128::from(CRUST_M);
+                self.area[i] = full;
+            } else if a > full {
+                self.ledger.area_short += i128::from(a - full);
+                let rescale = |v: i64| (i128::from(v) * i128::from(full) / i128::from(a)) as i64;
+                self.agem[i] = rescale(self.agem[i]);
+                self.dmg[i] = rescale(self.dmg[i]);
+                self.area[i] = full;
+            }
+        }
+    }
+}
+
+// --- The balance of an evaluation: Newton's method on every cell, its
+// steps solved by conjugate gradients preconditioned by a multigrid whose
+// coarse levels are rigid motions.
+
+/// The multigrid of an evaluation: the cells (two unknowns each, damped
+/// block-Jacobi on their own 2 × 2 blocks of the whole tangent), then the
+/// rigid motions of boxes of cells within each cluster of holding links,
+/// down to the plates.
+pub(crate) struct Fine<'a> {
+    t: &'a Tangents,
+    rows: &'a [Row],
+    diag: Vec<[i128; 4]>,
+    basis: Vec<[[i64; 3]; 2]>,
+    agg: Vec<u32>,
+    ladder: Ladder,
+}
+
+impl<'a> Fine<'a> {
+    pub(crate) fn new(g: &'a Globe, t: &'a Tangents, rows: &'a [Row]) -> Self {
+        let n = g.net.len();
+        // The whole tangent's 2 × 2 diagonal blocks.
+        let mut d: Vec<[i128; 3]> = t
+            .cell
+            .iter()
+            .map(|&[a, b, c]| [i128::from(a), i128::from(b), i128::from(c)])
+            .collect();
+        let blocks: Vec<Vec<(u32, [[i64; 2]; 2])>> = rows.iter().map(Row::blocks).collect();
+        for (l, bl) in blocks.iter().enumerate() {
+            let [tn, ts, tc] = t.link[l].map(i128::from);
+            for &(k, [rn, rs]) in bl {
+                // Rᵀ T R for R = [rn; rs] (rows), × 2^-2FX.
+                let col = |a: usize| -> (i128, i128) { (i128::from(rn[a]), i128::from(rs[a])) };
+                let q = |a: usize, b: usize| -> i128 {
+                    let ((na, sa), (nb, sb)) = (col(a), col(b));
+                    // (na, sa) T (nb, sb)ᵀ
+                    let x = (na * tn + sa * tc) >> FX;
+                    let y = (na * tc + sa * ts) >> FX;
+                    (x * nb + y * sb) >> FX
+                };
+                let e = &mut d[k as usize];
+                e[0] += q(0, 0);
+                e[1] += q(1, 1);
+                e[2] += q(0, 1);
+            }
+        }
+        let diag = d
+            .iter()
+            .map(|&[a, b, c]| [a, b, c, (a * b - c * c).max(1)])
+            .collect();
+        // Clusters of the links that hold at this point.
+        let mut up: Vec<usize> = (0..n).collect();
+        for (l, k) in g.net.links.iter().enumerate() {
+            if t.holds[l] {
+                let (a, b) = (find(&mut up, k.i as usize), find(&mut up, k.j as usize));
+                up[a.max(b)] = a.min(b);
+            }
+        }
+        let group: Vec<u32> = (0..n).map(|i| find(&mut up, i) as u32).collect();
+        // The first coarse level: boxes of 2 × 2 cells of a cluster.
+        let mut ids: HashMap<levels::Key, u32> = HashMap::new();
+        let mut keys = Vec::new();
+        let agg: Vec<u32> = (0..n)
+            .map(|i| {
+                let (f, a, b) = g.net.key[i];
+                let k = (f, u32::from(a) / 2, u32::from(b) / 2, group[i]);
+                let next = keys.len() as u32;
+                *ids.entry(k).or_insert_with(|| {
+                    keys.push(k);
+                    next
+                })
+            })
+            .collect();
+        let basis: Vec<[[i64; 3]; 2]> = (0..n).map(|i| g.rigid_basis(i)).collect();
+        let m = keys.len();
+        let mut cdiag = vec![[0_i128; 9]; m];
+        // Own terms: Pᵀ H P / GS².
+        for i in 0..n {
+            let [a, b, c] = t.cell[i].map(i128::from);
+            let p = basis[i];
+            let blk = &mut cdiag[agg[i] as usize];
+            for r in 0..3 {
+                for s in 0..3 {
+                    let (p0r, p1r, p0s, p1s) = (
+                        i128::from(p[0][r]),
+                        i128::from(p[1][r]),
+                        i128::from(p[0][s]),
+                        i128::from(p[1][s]),
+                    );
+                    let v = (p0r * a + p1r * c) / i128::from(GS) * p0s
+                        + (p0r * c + p1r * b) / i128::from(GS) * p1s;
+                    blk[r * 3 + s] += v / i128::from(GS);
+                }
+            }
+        }
+        // Links: J_A = Σ_{k∈A} R_k P_k (2 × 3, × GS), JᵀTJ / GS².
+        let mut at: HashMap<(u32, u32), usize> = HashMap::new();
+        let mut off: Vec<(u32, u32, B3)> = Vec::new();
+        for (l, bl) in blocks.iter().enumerate() {
+            let [tn, ts, tc] = t.link[l].map(i128::from);
+            let mut js: Vec<(u32, [[i128; 3]; 2])> = Vec::with_capacity(4);
+            for &(k, [rn, rs]) in bl {
+                let p = basis[k as usize];
+                let mut j = [[0_i128; 3]; 2];
+                for c in 0..3 {
+                    j[0][c] = (i128::from(rn[0]) * i128::from(p[0][c])
+                        + i128::from(rn[1]) * i128::from(p[1][c]))
+                        >> FX;
+                    j[1][c] = (i128::from(rs[0]) * i128::from(p[0][c])
+                        + i128::from(rs[1]) * i128::from(p[1][c]))
+                        >> FX;
+                }
+                let a = agg[k as usize];
+                match js.iter_mut().find(|x| x.0 == a) {
+                    Some(x) => {
+                        for r in 0..2 {
+                            for c in 0..3 {
+                                x.1[r][c] += j[r][c];
+                            }
+                        }
+                    }
+                    None => js.push((a, j)),
+                }
+            }
+            for x in 0..js.len() {
+                for y in x..js.len() {
+                    let (a, ja) = js[x];
+                    let (b, jb) = js[y];
+                    let mut blk = [0_i128; 9];
+                    for r in 0..3 {
+                        // T J_B column... (J_Aᵀ T J_B)[r][s]
+                        let (na, sa) = (ja[0][r], ja[1][r]);
+                        let xx = (na * tn + sa * tc) / i128::from(GS);
+                        let yy = (na * tc + sa * ts) / i128::from(GS);
+                        for s in 0..3 {
+                            blk[r * 3 + s] = (xx * jb[0][s] + yy * jb[1][s]) / i128::from(GS);
+                        }
+                    }
+                    if a == b {
+                        let d = &mut cdiag[a as usize];
+                        for r in 0..3 {
+                            for s in 0..3 {
+                                d[r * 3 + s] += if x == y {
+                                    blk[r * 3 + s]
+                                } else {
+                                    blk[r * 3 + s] + blk[s * 3 + r]
+                                };
+                            }
+                        }
+                    } else {
+                        let (lo, hi, bb) = if a < b {
+                            (a, b, blk)
+                        } else {
+                            (b, a, levels::transpose(&blk))
+                        };
+                        let e = *at.entry((lo, hi)).or_insert_with(|| {
+                            off.push((lo, hi, [0; 9]));
+                            off.len() - 1
+                        });
+                        for q in 0..9 {
+                            off[e].2[q] += bb[q];
+                        }
+                    }
+                }
+            }
+        }
+        let ladder = Ladder::new(RLevel::new(cdiag, off, keys));
+        Self {
+            t,
+            rows,
+            diag,
+            basis,
+            agg,
+            ladder,
+        }
+    }
+
+    fn smooth(&self, r: &[[i64; 2]], z: &mut [[i64; 2]], sweeps: usize) {
+        for _ in 0..sweeps {
+            let h = Globe::hess(self.t, self.rows, z);
+            for i in 0..z.len() {
+                let [a, b, c, det] = self.diag[i];
+                let (ex, ey) = (i128::from(r[i][0] - h[i][0]), i128::from(r[i][1] - h[i][1]));
+                z[i][0] += ((b * ex - c * ey) * 2 / (3 * det)) as i64;
+                z[i][1] += ((a * ey - c * ex) * 2 / (3 * det)) as i64;
+            }
+        }
+    }
+
+    /// A V-cycle on `H z = r`.
+    pub(crate) fn vcycle(&self, r: &[[i64; 2]]) -> Vec<[i64; 2]> {
+        let n = r.len();
+        let mut z = vec![[0_i64; 2]; n];
+        self.smooth(r, &mut z, 2);
+        let h = Globe::hess(self.t, self.rows, &z);
+        let mut c = vec![[0_i128; 3]; self.ladder.levels[0].len()];
+        for i in 0..n {
+            let e = [i128::from(r[i][0] - h[i][0]), i128::from(r[i][1] - h[i][1])];
+            let p = self.basis[i];
+            let a = self.agg[i] as usize;
+            for q in 0..3 {
+                c[a][q] +=
+                    (i128::from(p[0][q]) * e[0] + i128::from(p[1][q]) * e[1]) / i128::from(GS);
+            }
+        }
+        let e = self.ladder.vcycle(0, &c);
+        for i in 0..n {
+            let p = self.basis[i];
+            let w = e[self.agg[i] as usize];
+            for a in 0..2 {
+                z[i][a] += ((0..3).map(|q| i128::from(p[a][q]) * w[q]).sum::<i128>()
+                    / i128::from(GS)) as i64;
+            }
+        }
+        self.smooth(r, &mut z, 2);
+        z
+    }
+
+    /// The rounding's floor of a solve.
+    pub(crate) fn floor(&self) -> i128 {
+        self.diag
+            .iter()
+            .map(|d| d[0].max(d[1]).pow(2))
+            .fold(0_i128, i128::saturating_add)
+    }
+}
+
+impl Globe {
+    /// Conjugate gradients on `H δ = r`, preconditioned by [`Fine`], to
+    /// `eta` ppm of the start's residual (or the rounding's floor),
+    /// keeping its best iterate.
+    pub(crate) fn cg(
+        &self,
+        t: &Tangents,
+        rows: &[Row],
+        r0: &[[i64; 2]],
+        eta: i128,
+        cap: usize,
+    ) -> (Vec<[i64; 2]>, usize) {
+        let n = r0.len();
+        let pre = Fine::new(self, t, rows);
+        let dot = |a: &[[i64; 2]], b: &[[i64; 2]]| -> i128 {
+            (0..n)
+                .map(|i| {
+                    i128::from(a[i][0]) * i128::from(b[i][0])
+                        + i128::from(a[i][1]) * i128::from(b[i][1])
+                })
+                .sum()
+        };
+        let mut d = vec![[0_i64; 2]; n];
+        let mut r = r0.to_vec();
+        let r00 = dot(r0, r0);
+        let floor = pre.floor().max(i128::from(4 * self.k).pow(2) * n as i128);
+        let tol = (r00 / 1_000_000 * eta / 1_000_000 * eta / 1_000_000 * 1_000_000).max(floor);
+        let mut best = (r00, Vec::new());
+        let mut p = pre.vcycle(&r);
+        let mut rz = dot(&r, &p);
+        for it in 0..cap {
+            if it > 0 && it % 50 == 0 {
+                let h = Self::hess(t, rows, &d);
+                for i in 0..n {
+                    r[i] = [r0[i][0] - h[i][0], r0[i][1] - h[i][1]];
+                }
+            }
+            let rr = dot(&r, &r);
+            if rr <= tol || rz <= 0 {
+                return (d, it);
+            }
+            if rr < best.0 {
+                best = (rr, d.clone());
+            } else if rr > best.0.saturating_mul(100) {
+                break;
+            }
+            let h = Self::hess(t, rows, &p);
+            let php = dot(&p, &h);
+            if php <= 0 {
+                return (d, it);
+            }
+            let alpha = ratio_fp(rz, php);
+            for i in 0..n {
+                for a in 0..2 {
+                    d[i][a] += ((alpha * i128::from(p[i][a])) >> FP) as i64;
+                    r[i][a] -= ((alpha * i128::from(h[i][a])) >> FP) as i64;
+                }
+            }
+            let z = pre.vcycle(&r);
+            let rz1 = dot(&r, &z);
+            let beta = ratio_fp(rz1, rz);
+            for i in 0..n {
+                for a in 0..2 {
+                    p[i][a] = z[i][a] + ((beta * i128::from(p[i][a])) >> FP) as i64;
+                }
+            }
+            rz = rz1;
+        }
+        if best.1.is_empty() {
+            return (vec![[0; 2]; n], cap);
+        }
+        (best.1, cap)
+    }
+
+    /// The balance of forces on every cell, from the cells' velocities:
+    /// Newton's method (Picard's steps first) with a line search on the
+    /// energy's slope and a trust region, as the square's.
+    pub(crate) fn balance(&mut self, k: &Coeffs, rows: &[Row], log: &mut Log) {
+        let n = self.net.len();
+        let m = self.net.links.len();
+        let mut tan = Tangents {
+            picard: true,
+            cell: vec![[0; 3]; n],
+            link: vec![[0; 3]; m],
+            holds: vec![false; m],
+        };
+        let mut v = self.v.clone();
+        let tol: Vec<i64> = self
+            .net
+            .area_m2
+            .iter()
+            .map(|&a| a / 1_000_000 * 200 * VS)
+            .collect();
+        let mut full = 0;
+        for it in 0..NEWTON_MAX {
+            log.picard = it + 1;
+            tan.picard = full < 2;
+            let (_, g) = self.eval(k, rows, &v, Some(&mut tan));
+            if (0..n).all(|i| g[i][0].abs().max(g[i][1].abs()) <= tol[i]) {
+                break;
+            }
+            let r: Vec<[i64; 2]> = g.iter().map(|w| [-w[0], -w[1]]).collect();
+            let (mut d, its) = self.cg(&tan, rows, &r, 50_000, super::CG_MAX);
+            log.cg += its;
+            let along = |g: &[[i64; 2]], d: &[[i64; 2]]| -> i128 {
+                (0..n)
+                    .map(|i| {
+                        i128::from(g[i][0]) * i128::from(d[i][0])
+                            + i128::from(g[i][1]) * i128::from(d[i][1])
+                    })
+                    .sum()
+            };
+            if along(&g, &d) >= 0 {
+                // The solve failed: each cell's force over its own block.
+                d = Fine::new(self, &tan, rows).vcycle(&r);
+                if along(&g, &d) >= 0 {
+                    break;
+                }
+            }
+            let big = d
+                .iter()
+                .map(|w| w[0].abs().max(w[1].abs()))
+                .max()
+                .unwrap_or(0);
+            if big > blocks::STEP_CAP {
+                for w in &mut d {
+                    for a in 0..2 {
+                        w[a] = (i128::from(w[a]) * i128::from(blocks::STEP_CAP) / i128::from(big))
+                            as i64;
+                    }
+                }
+            }
+            let (mut lo, mut hi) = (0_i64, 1024_i64);
+            let mut tv = v.clone();
+            let at = |a: i64, tv: &mut Vec<[i64; 2]>| -> i128 {
+                for i in 0..n {
+                    tv[i] = [v[i][0] + d[i][0] * a / 1024, v[i][1] + d[i][1] * a / 1024];
+                }
+                let (_, g1) = self.eval(k, rows, tv, None);
+                along(&g1, &d)
+            };
+            if at(hi, &mut tv) > 0 {
+                for _ in 0..10 {
+                    let mid = i64::midpoint(lo, hi);
+                    if at(mid, &mut tv) > 0 {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                at(lo.max(1), &mut tv);
+            }
+            let newton = !tan.picard || self.setup.viscous_mm == 0;
+            full = if hi == 1024 && lo == 0 { full + 1 } else { 0 };
+            let moved = (0..n)
+                .map(|i| (tv[i][0] - v[i][0]).abs().max((tv[i][1] - v[i][1]).abs()))
+                .max()
+                .unwrap_or(0);
+            v = tv;
+            if moved <= SETTLED_UM * VS && newton {
+                break;
+            }
+        }
+        self.v = v;
+    }
+
+    /// An evaluation: the balance on every cell, the turns read through
+    /// the links that joined plates at the step before; a link that
+    /// yields now stops lending its slip to its cells' turns, and the
+    /// balance is found again (at most three times) until no more do.
+    /// Each link's mode and slip.
+    pub(crate) fn evaluate(&mut self, k: &Coeffs, log: &mut Log) -> (Vec<Mode>, Vec<[i64; 2]>) {
+        let m = self.net.links.len();
+        let mut through: Vec<bool> = (0..m).map(|l| self.joined(l)).collect();
+        let all = vec![true; m];
+        let mut out = (Vec::new(), Vec::new());
+        for pass in 0..3 {
+            let spins = self.spins(&through);
+            let rows = self.rows(&spins, &all);
+            self.balance(k, &rows, log);
+            out = self.modes(k, &rows, &all);
+            let mut more = false;
+            for l in 0..m {
+                if through[l] && out.0[l] != Mode::Holds {
+                    through[l] = false;
+                    more = true;
+                }
+            }
+            if !more || !self.turns || pass == 2 {
+                break;
+            }
+        }
+        out
+    }
+
+    /// Each link's mode and deformation (µm a year × VS) at the cells'
+    /// velocities, for the links `which` asks (the others hold, still).
+    pub(crate) fn modes(
+        &self,
+        k: &Coeffs,
+        rows: &[Row],
+        which: &[bool],
+    ) -> (Vec<Mode>, Vec<[i64; 2]>) {
+        let m = self.net.links.len();
+        let mut mode = vec![Mode::Holds; m];
+        let mut jump = vec![[0; 2]; m];
+        for l in 0..m {
+            if !which[l] {
+                continue;
+            }
+            let (dn, ds) = rows[l].at(&self.v);
+            let (md, _) = self.classify(&k.st[l], k.kl[l], dn, ds);
+            mode[l] = md;
+            jump[l] = [dn, ds];
+        }
+        (mode, jump)
+    }
+}
+
+#[cfg(test)]
+mod tests;
