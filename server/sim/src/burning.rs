@@ -113,6 +113,28 @@ pub struct Burning {
     /// burns a body, as before.
     #[serde(default)]
     pub hurt: Option<Hurt>,
+    /// What a burn leaves to eat (piece 3 of fire, 2 December 2026):
+    /// absent, the crop burnt is gone and nothing is killed, as before.
+    #[serde(default)]
+    pub feeds: Option<Feeds>,
+}
+
+/// What a burn leaves to eat on the ground (piece 3 of fire, approved by
+/// the project lead on 2 December 2026: "the burn feeds, as in the real
+/// world"): the ripe seeds and nuts of the plants it burns, fallen and
+/// roasted, and the small animals it kills (the litter's
+/// [`Litter::killed_per_ha_milli`]). Soft fruits, leaves and mushrooms
+/// burn whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Feeds {
+    /// The share of a ripe crop that keeps for seasons (seeds and nuts)
+    /// left on the ground roasted, in percent; the rest burns.
+    pub roasted_percent: u32,
+    /// What a small animal killed leaves: a material of
+    /// `materials.ron`, food.
+    pub animal_material: String,
+    /// Its grams.
+    pub animal_g: u32,
 }
 
 /// The burn (F5; the project lead, 2 December 2026: "a body in or
@@ -141,6 +163,11 @@ pub struct Litter {
     /// The chance its fire passes to each of its four neighbours when its
     /// flames end, at full dryness, in thousandths.
     pub spread_permille: u32,
+    /// The small animals a fire kills on a hectare of it, in thousandths
+    /// (piece 3 of fire, 2 December 2026): their density times the share
+    /// a fire kills; read only with [`Burning::feeds`].
+    #[serde(default)]
+    pub killed_per_ha_milli: u32,
 }
 
 /// How a piece of wood (any flammable thing) burns, by the square root of
@@ -259,6 +286,17 @@ impl Burning {
         {
             return Err("tree.drop_material: a flammable material of materials.ron");
         }
+        if let Some(feeds) = &self.feeds
+            && (feeds.roasted_percent > 100
+                || feeds.animal_g == 0
+                || content
+                    .material(&feeds.animal_material)
+                    .is_none_or(|m| m.food.is_none()))
+        {
+            return Err(
+                "feeds: roasted_percent at most 100, animal_material a food, animal_g above 0",
+            );
+        }
         Ok(())
     }
 
@@ -314,6 +352,11 @@ pub struct FireRecord {
     pub things: u32,
     /// The grams of crops it burnt on the plants.
     pub food_g: u64,
+    /// The grams of seeds and nuts it left roasted on the ground (piece 3
+    /// of fire), of them.
+    pub roasted_g: u64,
+    /// The small animals it killed, left on the ground.
+    pub animals: u32,
     /// Whether its smouldering tree flared again.
     pub flared: bool,
     /// The bodies that saw it.
@@ -962,6 +1005,8 @@ impl World {
             bounded: false,
             things: 0,
             food_g: 0,
+            roasted_g: 0,
+            animals: 0,
             flared: false,
             seen_by: BTreeSet::new(),
             fed: 0,
@@ -1216,7 +1261,7 @@ impl World {
                 broken: 0,
             });
         }
-        self.burn_crops_at(at, true, fire);
+        self.burn_crops_at(at, true, fire, rules);
         let r = i32::try_from(law.tree.drop_m.min(1000)).expect("small");
         let span = u64::from(law.tree.drop_m.min(1000)) * 2 + 1;
         for k in 0..law.tree.drops {
@@ -1316,7 +1361,17 @@ impl World {
                 next,
             },
         );
-        self.burn_crops_at(pos, false, fire);
+        self.burn_crops_at(pos, false, fire, rules);
+        // The small animals it kills (piece 3 of fire): by the litter's
+        // count a hectare, a tile a ten-thousandth of it.
+        if let Some(feeds) = law.feeds.as_ref()
+            && throw(dice, &[12, key(pos), now]) % 10_000_000
+                < u64::from(litter.killed_per_ha_milli)
+        {
+            let id = self.spawn_item(&feeds.animal_material, feeds.animal_g, pos);
+            self.fires.log.left_food.insert(id, fire);
+            self.record(fire).animals += 1;
+        }
     }
 
     /// The ground: tiles whose flames ended pass their fire on; tiles
@@ -1941,8 +1996,16 @@ impl World {
 
     /// Burns the crops of the cycle on the plants standing on `pos` (and
     /// the tree's own, when `tree`): counted as taken, as a pick is, so
-    /// that they come back with the next cycle's crop.
-    fn burn_crops_at(&mut self, pos: Pos, tree: bool, fire: u32) {
+    /// that they come back with the next cycle's crop. With
+    /// [`Burning::feeds`] (piece 3 of fire), the ripe seeds and nuts (a
+    /// food that keeps seasons) fall roasted, their share of them lying on
+    /// the tile (beside a tree's trunk, for a tree); the rest burns.
+    fn burn_crops_at(&mut self, pos: Pos, tree: bool, fire: u32, rules: &Content) {
+        let roast = rules
+            .burning
+            .as_ref()
+            .and_then(|l| l.feeds.as_ref())
+            .map_or(0, |f| f.roasted_percent.min(100));
         let chunk = pos.chunk();
         let cycle = self.time().cycle;
         let bearers: Vec<crops::Bearer> = self
@@ -1959,7 +2022,9 @@ impl World {
                     continue;
                 }
                 let gives = self.crops[crop].gives.clone();
-                let (year, grams) = match self.ripe_of_crop(chunk, bearer.source, bearer.at, crop) {
+                let ripe_now = self.ripe_of_crop(chunk, bearer.source, bearer.at, crop);
+                let was_ripe = ripe_now.is_some();
+                let (year, grams) = match ripe_now {
                     Some((year, left)) => (year, left),
                     None => (cycle, self.bears_of_crop(&bearer, crop, cycle).unwrap_or(0)),
                 };
@@ -1967,9 +2032,51 @@ impl World {
                     burnt += u64::from(grams);
                     self.record_pick(chunk, bearer.source, &gives, year, grams);
                 }
+                let ripe = was_ripe && grams > 0;
+                let hard = rules
+                    .material(&gives)
+                    .and_then(|m| m.food)
+                    .is_some_and(|f| f.keeps_seasons > 0);
+                let left = u32::try_from(u64::from(grams) * u64::from(roast) / 100).unwrap_or(0);
+                if ripe && hard && left > 0 {
+                    let at = if tree {
+                        self.beside_trunk(pos, rules)
+                    } else {
+                        pos
+                    };
+                    let id = self.spawn_item(&gives, left, at);
+                    self.fires.log.left_food.insert(id, fire);
+                    self.record(fire).roasted_g += u64::from(left);
+                }
             }
         }
         self.record(fire).food_g += burnt;
+    }
+
+    /// The open tile beside the trunk on `pos` where what falls from its
+    /// crown lies: the first of the eight around one can stand on, else
+    /// `pos`.
+    fn beside_trunk(&self, pos: Pos, rules: &Content) -> Pos {
+        let trunks = self.trunks();
+        [
+            (0, 1),
+            (1, 0),
+            (0, -1),
+            (-1, 0),
+            (1, 1),
+            (-1, 1),
+            (1, -1),
+            (-1, -1),
+        ]
+        .into_iter()
+        .map(|(dx, dy)| Pos::new(pos.x + dx, pos.y + dy))
+        .find(|p| {
+            self.map
+                .get(*p)
+                .is_some_and(|t| rules.movement.cost(t).is_some())
+                && !trunks.blocks(*p)
+        })
+        .unwrap_or(pos)
     }
 }
 
