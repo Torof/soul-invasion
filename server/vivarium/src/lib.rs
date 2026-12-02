@@ -850,8 +850,10 @@ pub struct DecisionYear {
     pub lost_in_dark: u32,
     /// Walks home stopped short with no way left the body knew (D53,
     /// amended 30 November 2026), by what stopped them: water, rock, none
-    /// seen; and those of them walked by a remembered way.
-    pub home_walks_stopped: [u32; 4],
+    /// seen; and those of them walked by a remembered way; then, apart
+    /// from "none seen" (B5, amended 2 December 2026), no way found where
+    /// nothing barred the walk ahead (`Blockage::NoWay`).
+    pub home_walks_stopped: [u32; 5],
     /// Groups that moved on from a place found bare.
     pub moved_on: u32,
     /// The stretch of the groups at their place, summed, in ticks, and
@@ -5082,7 +5084,8 @@ fn barred_news(
             counts.home_walks_stopped[match cause {
                 Some(Blockage::Water) => 0,
                 Some(Blockage::Rock) => 1,
-                _ => 2,
+                Some(Blockage::NoWay) => 4,
+                None => 2,
             }] += 1;
             counts.home_walks_stopped[3] += u32::from(*remembered);
             return true;
@@ -7189,6 +7192,24 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_walk_home_with_no_way_is_counted_apart_from_none_seen() {
+        // B5 (amended 2 December 2026): "no way" was counted "none seen".
+        let mut tally = FireTally::default();
+        let people = BTreeMap::new();
+        for cause in [Some(Blockage::NoWay), None, Some(Blockage::Water)] {
+            let news = News::HomeWalkStopped {
+                body: BodyId(1),
+                tiles: 9,
+                cause,
+                remembered: false,
+                at: 0,
+            };
+            assert!(barred_news(&news, 0, &people, &mut tally));
+        }
+        assert_eq!(tally.decisions[&(0, 0)].home_walks_stopped, [1, 0, 1, 0, 1]);
+    }
 
     /// The content, read once from the repository's `content/`.
     fn content() -> &'static Content {

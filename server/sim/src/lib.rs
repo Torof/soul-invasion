@@ -5590,6 +5590,23 @@ impl World {
         sky::moon_lights(light, now.day, now.tick_of_day, per_day, dusk)
     }
 
+    /// Whether `body`, woken and standing still now, would fall asleep
+    /// again at once by the law of sleep (D34, amended 2 December 2026):
+    /// its pressure at or over the upper threshold of a body at rest, at
+    /// this hour of its clock and with its hunger or thirst. `None`
+    /// without the law in the content.
+    #[must_use]
+    pub fn sleep_holds(&self, body: &Body, rules: &Content) -> Option<bool> {
+        let sleep = rules.needs.sleep.as_ref()?;
+        let per_day = self.calendar.ticks_per_day();
+        let now = self.time();
+        let dusk = per_day * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
+        let hour = sleep.hour_milli(now.tick_of_day, per_day, dusk);
+        let c = &body.condition;
+        let need = c.hunger.points().max(c.thirst.points());
+        Some(c.fatigue.0 / (GAUGE_SCALE / 10) >= sleep.onset_tenths(hour, false, need))
+    }
+
     /// How far a body standing on `pos` sees a body, a camp or a landmark
     /// by the light there now, in tiles; [`u32::MAX`] without a light in
     /// the content. A body sees no farther than its sight by day

@@ -27,7 +27,8 @@
 //! told at its next fire, and the kin who hear it take it. Noticed by
 //! children alone, the fire hears it: a grown kin who knows says why it
 //! does not worry, else each grown one answers by its own care for the
-//! young and the first to stand up goes; the others see it go.
+//! young and the first to stand up goes; the others see it go. A grown
+//! kin who missed it too but stays for its own reason stops nobody.
 //!
 //! Nothing here without the content's `search` section.
 
@@ -119,7 +120,7 @@ pub enum Quiet {
 enum Sight {
     /// Alive, there; and the home it says when met.
     Alive(Pos, Pos),
-    /// Its body dead, or its infant lying alone, there.
+    /// Its body dead, lying there.
     Dead,
 }
 
@@ -223,7 +224,8 @@ pub enum SearchStep {
     },
     /// It saw the absent alive.
     FoundAlive,
-    /// It saw the absent's body, or its infant lying alone.
+    /// It saw the absent's body (amended 2 December 2026, B19: not its
+    /// infant lying alone).
     FoundDead,
     /// It stood at the place and saw nothing of it (`reached`), or was
     /// stopped short of the place.
@@ -441,10 +443,17 @@ impl Brains {
                 })
                 .filter_map(|id| world.body(*id).map(Body::pos))
                 .collect();
+            // Who is on no search; or on its way to look for the infant's
+            // mother (B19, amended 2 December 2026: her infant seen alone
+            // was read as her death).
             let seers: Vec<BodyId> = self
                 .minds
                 .iter()
-                .filter(|(_, m)| m.search.is_none())
+                .filter(|(_, m)| {
+                    m.search.is_none_or(|s| {
+                        s.stage == Stage::Going && mother.is_some_and(|mo| mo == s.who)
+                    })
+                })
                 .map(|(&id, _)| id)
                 .collect();
             for id in seers {
@@ -453,12 +462,19 @@ impl Brains {
                 };
                 let here = body.pos();
                 let sight = sight_at(world, rules, here);
+                // A searcher who sees her body there reads her death
+                // first ([`Brains::watch_searches`]), then fetches.
                 if body.condition().asleep
                     || body.carried_by().is_some()
                     || world.age_milli(body) < grown
                     || !alive(body)
                     || !within(at, here, sight)
                     || going.iter().any(|&g| within(g, here, sight))
+                    || self
+                        .minds
+                        .get(&id)
+                        .and_then(|m| m.search)
+                        .is_some_and(|s| body_within(&self.corpses, world, s.who, (here, sight)))
                 {
                     continue;
                 }
@@ -532,26 +548,20 @@ impl Brains {
             let here = body.pos();
             let sight = sight_at(world, rules, here);
             let who = search.who;
-            search.seen = if let Some(b) = world.body(who).filter(|b| alive(b)) {
-                within(b.pos(), here, sight)
-                    .then(|| Sight::Alive(b.pos(), homes.get(&who).copied().unwrap_or(b.pos())))
-            } else {
-                let corpse = corpses
-                    .get(&who)
-                    .and_then(|c| world.item(*c))
-                    .is_some_and(|item| {
-                        matches!(item.place(), Place::Ground { pos } if within(pos, here, sight))
-                    });
-                let orphan = || {
-                    world.bodies().iter().any(|b| {
-                        b.mother() == Some(who)
-                            && b.carried_by().is_none()
-                            && alive(b)
-                            && world.is_infant(b, rules)
-                            && within(b.pos(), here, sight)
-                    })
-                };
-                (corpse || orphan()).then_some(Sight::Dead)
+            // What it sees, never what the world knows (B19, amended 2
+            // December 2026): her alive within its sight, or her body
+            // lying there. Her infant lying alone is not her death: it
+            // is taken up as any infant seen alone
+            // ([`Brains::watch_lone_infants`]).
+            search.seen = match world
+                .body(who)
+                .filter(|b| alive(b) && within(b.pos(), here, sight))
+            {
+                Some(b) => Some(Sight::Alive(
+                    b.pos(),
+                    homes.get(&who).copied().unwrap_or(b.pos()),
+                )),
+                None => body_within(corpses, world, who, (here, sight)).then_some(Sight::Dead),
             };
             if search.seen.is_some() {
                 mind.due = true;
@@ -812,36 +822,41 @@ impl Brains {
     }
 
     /// A child noticed `who` absent and nobody of its kin goes: it tells
-    /// the fire. A grown one present who holds `who` as a close one and
-    /// did not miss it has its reasons, and says them: the children take
-    /// what it knows (how long `who` stays out, where it lives), nobody
-    /// goes. With none, each grown one present, free today, answers the
-    /// child by its own care for the young (D58, its innate care: the
-    /// chance, in per cent, that it stands up); the first on its feet goes
-    /// to the place the child says, and the others see it go (no
-    /// telepathy, amended 1 December 2026: before, the code sent the one
-    /// whose hidden care was highest). Who went, and for which child; or
-    /// why nobody.
+    /// the fire. The grown kin present hear it and each decides by what it
+    /// knows itself; knowing of the absence is not going (the brain audit
+    /// of 1 December 2026, B15). One who missed `who` too (`missed`) and
+    /// stays for its own reason (a goal, a move) has nothing to say
+    /// against the worry: it does not go, and does not stop the others.
+    /// One who did not miss it has its reason, and says it: when it last
+    /// saw it and where it was going, where it lives, how long it stays
+    /// out; each child takes what it was told when it is newer or longer
+    /// than what it held, as a finding told at the fire is taken, and
+    /// nobody goes. With none, each grown one present, free today,
+    /// answers the child by its own care for the young (D58, its innate
+    /// care: the chance, in per cent, that it stands up); the first on its
+    /// feet goes to the place the child says, and the others see it go
+    /// (no telepathy, amended 1 December 2026: before, the code sent the
+    /// one whose hidden care was highest). Who went, and for which child;
+    /// or why nobody.
     fn child_tells(
         &mut self,
         world: &World,
         rules: &Content,
         (camp, present): (Pos, &[BodyId]),
-        who: BodyId,
+        (who, missed): (BodyId, &[(Tie, BodyId)]),
         young: &[BodyId],
     ) -> Result<(BodyId, BodyId), Stayed> {
         let grown = |brains: &Self, p: BodyId| {
             !young.contains(&p) && brains.stays(world, rules, p) != Some(Stayed::Young)
         };
-        let knows = present
+        let calm = present
             .iter()
-            .filter(|&&p| grown(self, p))
+            .filter(|&&p| grown(self, p) && !missed.iter().any(|&(_, m)| m == p))
             .find_map(|p| self.minds.get(p)?.kin.get(&who).copied());
-        if let Some(known) = knows {
+        if let Some(told) = calm {
             for child in young {
                 if let Some(seen) = self.minds.get_mut(child).and_then(|m| m.kin.get_mut(&who)) {
-                    (seen.usual, seen.usual_day) = (known.usual, known.usual_day);
-                    seen.lives = known.lives;
+                    hear_calm(seen, &told);
                 }
             }
             return Err(Stayed::AdultKnows);
@@ -970,7 +985,7 @@ impl Brains {
                     });
                 }
                 if !gone && !young.is_empty() {
-                    match self.child_tells(world, rules, (*camp, present), who, &young) {
+                    match self.child_tells(world, rules, (*camp, present), (who, &by), &young) {
                         Ok((helper, child)) => {
                             gone = true;
                             let seen = self.minds.get(&child).and_then(|m| m.kin.get(&who));
@@ -1016,6 +1031,18 @@ impl Brains {
     }
 }
 
+/// Whether the body of `who`, dead, lies within `sight` of `here`.
+fn body_within(
+    corpses: &BTreeMap<BodyId, crate::ItemId>,
+    world: &World,
+    who: BodyId,
+    (here, sight): (Pos, i32),
+) -> bool {
+    corpses.get(&who).and_then(|c| world.item(*c)).is_some_and(
+        |item| matches!(item.place(), Place::Ground { pos } if within(pos, here, sight)),
+    )
+}
+
 /// Nanoseconds since `started`, saturated.
 fn elapsed_nanos(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
@@ -1032,6 +1059,26 @@ fn found(rules: &Content, mind: &mut Mind, who: BodyId, at: Pos, day: u32, what:
         .len()
         .saturating_sub(usize::try_from(kept).unwrap_or(usize::MAX));
     mind.findings.drain(..over);
+}
+
+/// What a child takes of the reason a grown kin gave it at the fire not
+/// to worry about an absent (B15, amended 2 December 2026): when the
+/// grown one last saw it, where, and where it said it was going, if later
+/// than its own; where it lives, if learnt later; how long it stays out,
+/// if longer than the child knew. What it held already and was not told
+/// better stays.
+fn hear_calm(seen: &mut KinSeen, told: &KinSeen) {
+    if told.day > seen.day {
+        (seen.day, seen.at, seen.going) = (told.day, told.at, told.going);
+    }
+    if let Some((home, since)) = told.lives
+        && seen.lives.is_none_or(|(_, held)| since > held)
+    {
+        seen.lives = Some((home, since));
+    }
+    if told.usual > seen.usual {
+        (seen.usual, seen.usual_day) = (told.usual, told.usual_day);
+    }
 }
 
 /// A close one seen within its sight, as it thinks: where, and today.

@@ -328,6 +328,74 @@ fn by_her_body_it_takes_up_her_infant_carries_it_home_and_gives_it_to_a_woman() 
     assert!(world.body(infant).unwrap().condition().thirst.is_empty());
 }
 
+/// Her husband searches her; she died at (120, 8), her infant left
+/// lying there: the world, the rules, the brains, the husband, the wife,
+/// the infant.
+fn she_died_out_there() -> (World, Content, Brains, BodyId, BodyId, BodyId) {
+    let (mut world, rules, mut brains, husband, wife) = couple();
+    let infant = world.spawn_body(Pos::new(6, 6));
+    world.set_birth(infant, 20, Sex::Female);
+    world.set_parents(infant, Some(wife), Some(husband));
+    assert!(world.carry(wife, infant));
+    says(
+        &world,
+        &rules,
+        brains.minds.get_mut(&wife).unwrap(),
+        Pos::new(150, 5),
+    );
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
+    put(&mut world, &rules, wife, Pos::new(120, 8));
+    world.step(&rules, &mut Vec::new());
+    let mut events = Vec::new();
+    world.die(wife, Death::Dehydrated, &rules, &mut events);
+    brains.search_events(&events, &rules);
+    brains.widows(&events, &world, &rules);
+    next_day(&mut world);
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
+    assert!(brains.minds[&husband].search.is_some());
+    steps(&mut brains);
+    (world, rules, brains, husband, wife, infant)
+}
+
+#[test]
+fn her_infant_seen_alone_is_taken_up_but_is_not_her_death() {
+    // B19 (amended 2 December 2026): the searcher reads her death only
+    // from her body; seeing her infant alone, it goes for the infant.
+    let (mut world, rules, mut brains, husband, wife, infant) = she_died_out_there();
+    put(&mut world, &rules, infant, Pos::new(42, 5));
+    put(&mut world, &rules, husband, Pos::new(40, 5));
+    brains.watch_searches(&world, &rules);
+    let (_, told) = turn(&world, &rules, &mut brains, husband);
+    assert!(!told.contains(&SearchStep::FoundDead), "{told:?}");
+    let told = steps(&mut brains);
+    assert!(
+        told.iter().any(|t| matches!(
+            t,
+            (s, _, SearchStep::InfantSeen { infant: i, .. }) if *s == husband && *i == infant
+        )),
+        "{told:?}"
+    );
+    assert!(
+        brains.minds[&husband].kin.contains_key(&wife),
+        "still waited for"
+    );
+}
+
+#[test]
+fn who_finds_her_body_learns_her_death_itself() {
+    // B20 (amended 2 December 2026): the finder learns the death it
+    // found, as one told it, wherever it then stands.
+    let (mut world, rules, mut brains, husband, wife, _) = she_died_out_there();
+    put(&mut world, &rules, husband, Pos::new(110, 8));
+    brains.minds.get_mut(&husband).unwrap().due = true;
+    brains.think(&world, &rules, &[]);
+    assert!(
+        brains.told_dead.contains(&(husband, wife)),
+        "{:?}",
+        brains.news()
+    );
+}
+
 #[test]
 fn a_woman_who_finds_it_keeps_and_nurses_it() {
     let (mut world, rules, mut brains, husband, wife) = couple();
@@ -660,6 +728,45 @@ fn a_child_tells_the_fire_and_a_grown_kin_who_knows_she_stays_out_says_so() {
             .all(|t| matches!(t.2, SearchStep::Unnoticed { .. })),
         "{told:?}"
     );
+}
+
+#[test]
+fn a_grown_kin_who_misses_her_too_but_holds_a_goal_stops_nobody() {
+    // Knowing is not going (B15, amended 2 December 2026): her husband
+    // missed her as the child did, but holds a goal and stays; before,
+    // his knowing of her alone kept the whole fire seated.
+    let (mut world, rules, mut brains, husband, wife) = couple();
+    let child = kin_of(&mut world, &rules, &mut brains, (10, wife, Some(husband)));
+    let stranger = world.spawn_body(Pos::new(4, 4));
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    world.set_birth(stranger, 30 * per_year, Sex::Male);
+    brains.adopt_at(&world, &rules, stranger, CAMP);
+    brains.minds.get_mut(&stranger).unwrap().care = 100;
+    says(
+        &world,
+        &rules,
+        brains.minds.get_mut(&wife).unwrap(),
+        Pos::new(150, 5),
+    );
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, child])]);
+    put(&mut world, &rules, wife, FAR);
+    next_day(&mut world);
+    brains.minds.get_mut(&husband).unwrap().goal = Some(super::HeldGoal {
+        to: super::GoalTo::Home(Pos::new(100, 100)),
+        day: 0,
+        load_kj: 0,
+    });
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, stranger, child])]);
+    let told = steps(&mut brains);
+    assert!(
+        told.iter().any(|t| matches!(
+            t,
+            (s, m, SearchStep::Begun { child: Some(c), .. })
+                if *s == stranger && *m == wife && *c == child
+        )),
+        "{told:?}"
+    );
+    assert!(brains.minds[&husband].search.is_none());
 }
 
 #[test]
