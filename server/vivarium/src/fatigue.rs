@@ -120,9 +120,8 @@ struct Period {
     /// The grown bodies' days, counted at nightfall.
     days: u64,
     /// The ways looked at, once at the period's first noon: how many
-    /// bodies, by `worth_half_minutes`, and holding the sleep-out way.
+    /// bodies, and holding the sleep-out way.
     looked: u64,
-    worth_half: BTreeMap<u64, u64>,
     sleep_out: u64,
     /// Gatherings begun by grown bodies, and their tiles from home summed.
     gathers: u64,
@@ -141,7 +140,6 @@ struct Period {
 
 fn way_name(way: Way) -> &'static str {
     match way {
-        Way::WorthHalfMinutes => "worth_half_minutes",
         Way::SleepOut => "sleep_out",
         Way::StockKj => "stock_kj",
         Way::Home => "home",
@@ -306,7 +304,6 @@ impl FatigueProbe {
         }
         self.day = day;
         let (mut looked, mut sleep_out) = (0, 0);
-        let mut worth_half = BTreeMap::new();
         for b in world.bodies() {
             let Some(mind) = brains.mind(b.id()) else {
                 continue;
@@ -316,11 +313,10 @@ impl FatigueProbe {
             }
             let ways = mind.ways();
             looked += 1;
-            *worth_half.entry(ways.worth_half_minutes).or_default() += 1;
             sleep_out += u64::from(ways.sleep_out);
         }
         let p = self.period(day);
-        (p.looked, p.worth_half, p.sleep_out) = (looked, worth_half, sleep_out);
+        (p.looked, p.sleep_out) = (looked, sleep_out);
     }
 
     /// The brain's news: the trip choices, the rests, the trips set off,
@@ -416,9 +412,6 @@ impl FatigueProbe {
                     "from_day": from_day,
                     "grown_days": p.days,
                     "looked": p.looked,
-                    "worth_half_minutes": p.worth_half.iter()
-                        .map(|(k, v)| (k.to_string(), json!(v)))
-                        .collect::<serde_json::Map<_, _>>(),
                     "sleep_out": p.sleep_out,
                     "gathers": p.gathers,
                     "gather_tiles_mean": p.gather_tiles.checked_div(p.gathers),

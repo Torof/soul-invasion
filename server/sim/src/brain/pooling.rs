@@ -1382,10 +1382,13 @@ mod tests {
             world.step(&rules, &mut Vec::new());
             hungry(&mut world, &rules, id, 70);
             let mut brains = Brains::new(7);
-            brains.adopt(&world, &rules, id);
+            // Its home by the bramble: the walk home weighs every plant
+            // alike (the net rate, D53 amended 2 December 2026).
+            let at = world.body(id).unwrap().pos();
+            brains.adopt_at(&world, &rules, id, at);
             let mind = brains.minds.get_mut(&id).unwrap();
-            // Halved at a game minute of walk, a tile taking a game minute.
-            (mind.ways.worth_half_minutes, mind.tile_umin) = (1, 1_000_000);
+            // A tile of walk takes it a game hour: nearness weighs hard.
+            mind.tile_umin = crate::brain::HOUR_UMIN;
             if let Some(lay) = circle {
                 brains.reserves.dawned = true;
                 if lay {
@@ -1690,10 +1693,12 @@ mod tests {
         run_to(&mut world, &rules, 28);
         let id = body_by(&mut world, &bramble);
         let mut brains = Brains::new(7);
-        brains.adopt(&world, &rules, id);
+        // Its home by the bramble (as `near_sighted`): the bramble beside
+        // it stays its choice.
+        let at = world.body(id).unwrap().pos();
+        brains.adopt_at(&world, &rules, id, at);
         let mind = brains.minds.get_mut(&id).unwrap();
-        // The bramble beside it stays its choice (as `near_sighted`).
-        (mind.ways.worth_half_minutes, mind.tile_umin) = (1, 1_000_000);
+        mind.tile_umin = crate::brain::HOUR_UMIN;
         mind.ways.stock_kj = stock;
         let home = mind.ways.home;
         let camp = camp_of(&rules, home);
@@ -1805,7 +1810,7 @@ mod tests {
             let mut brains = Brains::new(7);
             brains.adopt_at(&world, &rules, id, home);
             let mind = brains.minds.get_mut(&id).unwrap();
-            (mind.ways.worth_half_minutes, mind.tile_umin) = (1, 1_000_000);
+            mind.tile_umin = crate::brain::HOUR_UMIN;
             mind.ways.stock_kj = stock;
             brains.see_hearths(&world, &rules, &[(camp_of(&rules, home), vec![id])]);
             let day = world.calendar().ticks_per_day();

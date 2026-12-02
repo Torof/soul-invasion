@@ -20,13 +20,12 @@
 //!    the content's `thought.fed_under`, D53): it eats what it carries
 //!    (what spoils first, first); else, by day or while its reserve is
 //!    weak, the nearest food it saw lying; else it goes to the **place**
-//!    it knows bearing food now (D45, D53) worth most: what an hour of
-//!    its best kind gives, less the farther; standing there, it picks
-//!    the tree or plant worth most by what is left on it, none holding
-//!    less than [`GATHER_MIN_MINUTES`] of work (a small plant counted
-//!    with its **patch**, the plants of its kind around it, picked one
-//!    after the other: one picks a patch of dandelions, not a
-//!    dandelion); knowing none, it goes
+//!    it knows bearing food now (D45, D53) worth most: the net rate of a
+//!    trip there and home (`worth`); standing there, it picks the tree
+//!    or plant worth most by what is left on it and the time it takes
+//!    (a plant short of the trip's hour counted with its **patch**, the
+//!    plants of its kind around it, picked one after the other: one
+//!    picks a patch of dandelions, not a dandelion); knowing none, it goes
 //!    looking. A hungry body whose reserve is not weak sleeps at
 //!    night like the others (the D47 trial of 21 November 2026: hungry
 //!    all day, a body never slept and walked twenty-two hours a day).
@@ -158,16 +157,6 @@ pub const HOME_TILES: i32 = 6;
 /// water nearest its home or its notebook's places, the food nearest the
 /// camp.
 pub const MEMORY_PLACES: usize = 64;
-/// How long a walk halves a plant's worth, in game minutes (a 1,440th of
-/// the game day): a body weighs what an hour of gathering gives against
-/// the walk there (to the place it remembers, D53; the places worth most
-/// from where it last looked are kept, the content's
-/// `thought.places_remembered` of them). Half an hour: the walk there and
-/// back then takes the hour of gathering it buys (`thought.plant_choice_hours`).
-/// It was 32 tiles, some 2 game minutes on the reference ground, until 26
-/// November 2026 (the project lead: "Faut le passer non en mètres, mais en
-/// temps de marche").
-pub const WORTH_HALF_MINUTES: u64 = 30;
 /// How long a walk from home a grove lies within to count as near it, in
 /// game minutes: a day gathered there is no news at the fire (amended 26
 /// November 2026). It was a grove's side, 64 tiles on each axis, until the
@@ -190,13 +179,6 @@ pub const STOCK_KJ: u64 = 30_000;
 pub const RETRY_HOURS: u64 = 1;
 /// How many refused trees and plants a body holds in mind at most.
 const LEFT_ALONE: usize = 16;
-/// A plant holding less than this many minutes of gathering is not
-/// worth the walk: with the fruit ripening along its season (D48), a
-/// meadow holds a trickle on each of thousands of plants, and a body
-/// that ranked them by what an hour of a full one gives spent its days
-/// walking from crumb to crumb (the D47 trial of 21 November 2026: one
-/// to thirty grams a gather, 400 to 2,000 kJ an hour of gathering).
-pub const GATHER_MIN_MINUTES: u32 = 10;
 /// The dawn and the nightfall make every mind think, not all in one
 /// tick: each within this many game seconds after, by its body's id (a
 /// dawn cost up to 116 ms with every mind at once). So does a gauge
@@ -448,8 +430,8 @@ struct Seen {
     /// How many of it stand there, at most (a place seen from its edge
     /// shows part of itself).
     plants: u16,
-    /// How many held [`GATHER_MIN_MINUTES`] of food or more when it last
-    /// looked, alone or with their patch (D53, amended 25 November 2026).
+    /// How many held food when it last looked (D53, amended 25 November
+    /// 2026 and 2 December 2026: no floor of ten minutes' work).
     holding: u16,
     /// What an hour of the fullest of them gave when it last looked, in
     /// kilojoules ([`kj_of_an_hour`]); 0 when none held food.
@@ -602,9 +584,6 @@ fn at_place(tile: Pos, key: PlaceKey, side: i32) -> bool {
 /// never by a rule named after its result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ways {
-    /// How long a walk halves a plant's worth, in game minutes
-    /// ([`WORTH_HALF_MINUTES`]).
-    pub worth_half_minutes: u64,
     /// Whether it sleeps where it stands at night (true), or goes home
     /// first (false, the constants' way).
     pub sleep_out: bool,
@@ -631,7 +610,6 @@ impl Ways {
     #[must_use]
     pub fn at(home: Pos) -> Self {
         Self {
-            worth_half_minutes: WORTH_HALF_MINUTES,
             sleep_out: false,
             stock_kj: STOCK_KJ,
             home,
@@ -643,8 +621,6 @@ impl Ways {
 /// A way a trial or a copy may move (D50): one of [`Ways`]' fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Way {
-    /// [`Ways::worth_half_minutes`], twice or half.
-    WorthHalfMinutes,
     /// [`Ways::sleep_out`], flipped.
     SleepOut,
     /// [`Ways::stock_kj`], twice or half.
@@ -657,18 +633,11 @@ pub enum Way {
 
 impl Way {
     /// Every way, in a fixed order.
-    pub const ALL: [Way; 5] = [
-        Way::WorthHalfMinutes,
-        Way::SleepOut,
-        Way::StockKj,
-        Way::Home,
-        Way::Hands,
-    ];
+    pub const ALL: [Way; 4] = [Way::SleepOut, Way::StockKj, Way::Home, Way::Hands];
 
     /// Its value in `ways` set to its value in `from`.
     fn copy(self, ways: &mut Ways, from: &Ways) {
         match self {
-            Way::WorthHalfMinutes => ways.worth_half_minutes = from.worth_half_minutes,
             Way::SleepOut => ways.sleep_out = from.sleep_out,
             Way::StockKj => ways.stock_kj = from.stock_kj,
             Way::Home => ways.home = from.home,
@@ -679,9 +648,8 @@ impl Way {
     /// Its name in the content ([`crate::content::TRIAL_WAYS`]).
     #[must_use]
     pub fn key(self) -> &'static str {
-        let [worth, sleep, stock, home, hands] = crate::content::TRIAL_WAYS;
+        let [sleep, stock, home, hands] = crate::content::TRIAL_WAYS;
         match self {
-            Way::WorthHalfMinutes => worth,
             Way::SleepOut => sleep,
             Way::StockKj => stock,
             Way::Home => home,
@@ -692,7 +660,6 @@ impl Way {
     /// Whether it is the same in `a` and `b`.
     fn same(self, a: &Ways, b: &Ways) -> bool {
         match self {
-            Way::WorthHalfMinutes => a.worth_half_minutes == b.worth_half_minutes,
             Way::SleepOut => a.sleep_out == b.sleep_out,
             Way::StockKj => a.stock_kj == b.stock_kj,
             Way::Home => a.home == b.home,
@@ -1052,7 +1019,6 @@ struct Judged {
 /// narrower, more store or less, out or home, a home moved (always up).
 fn step_up(way: Way, before: &Ways, after: &Ways) -> bool {
     match way {
-        Way::WorthHalfMinutes => after.worth_half_minutes > before.worth_half_minutes,
         Way::StockKj => after.stock_kj > before.stock_kj,
         Way::SleepOut => after.sleep_out,
         Way::Home | Way::Hands => true,
@@ -2935,6 +2901,13 @@ pub struct Mind {
     /// adoption ([`Mind::walk_milliminutes`]; the project lead, 24 November
     /// 2026: "Faut le passer non en mètres, mais en temps de marche").
     tile_umin: u64,
+    /// What its effort costs it above its rest, at its size, as it felt it
+    /// at its last nightfall or its adoption (D61): joules a tile walked
+    /// unloaded, joules an hour gathered ([`Trip`]).
+    effort_j: (u64, u64),
+    /// The grams of food its arms and containers could still take at its
+    /// last thought: the load of its next trip ([`load`]).
+    room_g: u32,
     /// The places its notebook forgot for want of room, and the tiles from
     /// home they lay at, summed: a measure.
     forgotten: (u64, u64),
@@ -3240,6 +3213,8 @@ impl Mind {
             walk_kilotile: 0,
             day_tiles: 0,
             tile_umin: REFERENCE_TILE_UMIN,
+            effort_j: (0, 0),
+            room_g: 0,
             forgotten: (0, 0),
             gathered: (0, 0),
             habit: Vec::new(),
@@ -3359,11 +3334,16 @@ impl Mind {
         tiles.saturating_mul(self.tile_umin) / 1000
     }
 
-    /// Its way of weighing a walk ([`worth`]): the game minutes that halve
-    /// a plant's worth, and the millionths of a game minute a tile of its
-    /// walk takes.
-    fn walk_worth(&self) -> (u64, u64) {
-        (self.ways.worth_half_minutes, self.tile_umin)
+    /// How it weighs a trip to gather ([`worth`]): its walk's pace, its
+    /// home (where the load goes, and where it walks back at night when it
+    /// ate there) and what its effort costs it.
+    fn trip(&self) -> Trip {
+        Trip {
+            tile_umin: self.tile_umin,
+            home: self.ways.home,
+            walk_j_per_tile: self.effort_j.0,
+            gather_j_per_hour: self.effort_j.1,
+        }
     }
 
     /// Its notebook (D53), a measure: how many places it holds, and the
@@ -3986,14 +3966,10 @@ fn copy_way(
     keys: &[u64],
     trials: &Trials,
 ) -> bool {
-    let lost = matches!(way, Way::WorthHalfMinutes | Way::StockKj)
+    let lost = way == Way::StockKj
         && scatter::roll(seed, purpose::TRIAL_COPY_LOSS, keys) % 100
             < u64::from(trials.imitate_loss_percent);
     match (way, lost) {
-        (Way::WorthHalfMinutes, true) => {
-            mind.ways.worth_half_minutes =
-                halfway(mind.ways.worth_half_minutes, theirs.worth_half_minutes);
-        }
         (Way::StockKj, true) => {
             mind.ways.stock_kj = halfway(mind.ways.stock_kj, theirs.stock_kj);
         }
@@ -4120,9 +4096,9 @@ impl Place {
         food: &Food,
         memory: &Store,
         from: Pos,
-        walk: (u64, u64),
+        trip: Trip,
         side: i32,
-    ) -> u64 {
+    ) -> i64 {
         let seen = self
             .kinds
             .iter()
@@ -4137,9 +4113,13 @@ impl Place {
             _ => None,
         };
         worth(
-            seen.unwrap_or(0).max(told.unwrap_or(0)).max(self.rumour_kj),
-            far(place_centre(key, side), from),
-            walk,
+            (
+                seen.unwrap_or(0).max(told.unwrap_or(0)).max(self.rumour_kj),
+                HOUR_UMIN,
+            ),
+            from,
+            place_centre(key, side),
+            trip,
         )
     }
 }
@@ -4850,7 +4830,7 @@ impl Mind {
         let most = usize::try_from(fire.told_per_night).unwrap_or(usize::MAX);
         let forgotten = self.forget_untold(day);
         let mut told: Vec<RecordId> = self.tell_judged(me, day, memory).into_iter().collect();
-        let half = self.walk_worth();
+        let trip = self.trip();
         let looked: Vec<PlaceKey> = self
             .places
             .iter()
@@ -4876,7 +4856,7 @@ impl Mind {
             })
             .collect();
         self.denials.extend(own_denials);
-        let mut changed: Vec<(std::cmp::Reverse<u64>, PlaceKey)> = self
+        let mut changed: Vec<(std::cmp::Reverse<i64>, PlaceKey)> = self
             .places
             .iter()
             .filter(|(_, place)| place.looked_day.is_some() && place.changed(fire, memory))
@@ -4884,7 +4864,7 @@ impl Mind {
             .filter(|(key, _)| !self.denials.iter().any(|d| d.place == **key))
             .map(|(&key, place)| {
                 (
-                    std::cmp::Reverse(place.value_from(key, food, memory, camp, half, side)),
+                    std::cmp::Reverse(place.value_from(key, food, memory, camp, trip, side)),
                     key,
                 )
             })
@@ -5262,7 +5242,7 @@ fn trim_places(food: &Food, rules: &Content, mind: &mut Mind, memory: &mut Store
     if mind.places.len() <= keep {
         return;
     }
-    let (half, side) = (mind.walk_worth(), place_side(rules));
+    let (trip, side) = (mind.trip(), place_side(rules));
     let mut ranked: Vec<Rank> = mind
         .places
         .iter()
@@ -5270,7 +5250,7 @@ fn trim_places(food: &Food, rules: &Content, mind: &mut Mind, memory: &mut Store
             rank_place(
                 (food, &mind.seasons),
                 mind.ways.home,
-                half,
+                trip,
                 side,
                 *key,
                 place,
@@ -5480,6 +5460,8 @@ struct Bears {
     year: u64,
     /// What an hour of it gives, in kilojoules.
     kj: u64,
+    /// The grams an hour of it gives (its crop's `per_hour_g`).
+    per_hour_g: u32,
 }
 
 impl Food {
@@ -5529,6 +5511,7 @@ impl Food {
                         crop: i,
                         year,
                         kj: self.crop_kj[i],
+                        per_hour_g: rules.crops[i].per_hour_g,
                     })
                 })
             })
@@ -5591,6 +5574,7 @@ impl Food {
                         crop: i,
                         year,
                         kj: self.crop_kj[i],
+                        per_hour_g: rules.crops[i].per_hour_g,
                     })
                 })
             })
@@ -5938,6 +5922,7 @@ impl Brains {
             if let Some(b) = world.body(body) {
                 let reference = rules.movement.walk_speed_cm_per_s;
                 mind.tile_umin = tile_umin(world, paced_cm(rules, b, reference));
+                mind.effort_j = effort_j(rules, b);
             }
             // Its sociability (D53, amended 24 November 2026): even from
             // 0 to 100, from the run's seed and its id, never inherited.
@@ -9667,12 +9652,12 @@ fn count_plants(
         let kj = left.and_then(|(bears, left_g)| {
             kj_of_an_hour(bears.kj, rules.crops[bears.crop].per_hour_g, left_g)
         });
-        if by_patch && let Some((_, left_g)) = left.filter(|l| l.1 > 0) {
+        if by_patch && let Some((bears, left_g)) = left.filter(|l| l.1 > 0) {
             patched.push(Patched {
                 tile,
                 kind,
                 left_g,
-                alone: kj.is_some(),
+                alone: fills_an_hour(rules.crops[bears.crop].per_hour_g, left_g),
             });
         }
         let place = place_of(tile, side);
@@ -9702,11 +9687,11 @@ fn count_plants(
     true
 }
 
-/// The small plants `patched` in sight not worth a step alone, weighed by
-/// their patch ([`patch_grams`], D53 amended 25 November 2026): each whose
-/// patch holds [`GATHER_MIN_MINUTES`] of work counts as holding food at
-/// its place in `seen`, the patch's hour its worth. A patch is seen from
-/// any of its plants, so it counts at each place it spreads over.
+/// The small plants `patched` in sight not filling the trip's hour alone,
+/// weighed by their patch ([`patch_grams`], D53 amended 25 November 2026
+/// and 2 December 2026): the patch's hour is their worth at their place in
+/// `seen` (each already counts as holding food). A patch is seen from any
+/// of its plants, so it counts at each place it spreads over.
 fn see_patches(
     rules: &Content,
     food: &Food,
@@ -9731,7 +9716,7 @@ fn see_patches(
                 Seen {
                     kind: plant.kind,
                     plants: 0,
-                    holding: 1,
+                    holding: 0,
                     best_kj: kj,
                 },
             );
@@ -9755,25 +9740,28 @@ fn add_seen(kinds: &mut Vec<Seen>, one: Seen) {
 
 /// A place's rank in a memory ([`remember_places`]): the lower, the
 /// better kept; total, the key breaking ties.
-type Rank = (std::cmp::Reverse<(bool, u64)>, PlaceKey);
+type Rank = (std::cmp::Reverse<(bool, i64)>, PlaceKey);
 
-/// The rank of the place `key`, for a body at `at` whose way halves a
-/// plant's worth at a walk of `walk` ([`worth`]): what it believes bears
-/// now ([`Seasons`]) comes first, by
-/// what an hour of its best kind gives, less the farther the place; then
+/// The rank of the place `key`, for a body at `at` weighing a trip by
+/// `trip` ([`worth`]): what it believes bears now ([`Seasons`]) comes
+/// first, by the net rate of a trip there for an hour of its best kind;
+/// then
 /// the rest by their best crop: a fruit corner out of season does not
 /// crowd out the spring's leaves.
 fn rank_place(
     (food, known): (&Food, &Seasons),
     at: Pos,
-    walk: (u64, u64),
+    trip: Trip,
     side: i32,
     key: PlaceKey,
     place: &Place,
 ) -> Rank {
     let (now, kj) = place.rank_kj(food, known);
     (
-        std::cmp::Reverse((now, worth(kj, far(place_centre(key, side), at), walk))),
+        std::cmp::Reverse((
+            now,
+            worth((kj, HOUR_UMIN), at, place_centre(key, side), trip),
+        )),
         key,
     )
 }
@@ -9908,7 +9896,8 @@ fn decide_own(
     }
     // The world refuses a gather to a body whose arms and containers are
     // full (D57).
-    let can_carry = body.food_room_g(&rules.movement) > 0;
+    mind.room_g = body.food_room_g(&rules.movement);
+    let can_carry = mind.room_g > 0;
     // Night is the dark it perceives, not an hour (1 December 2026): too
     // dark to see fruit within a hand's reach.
     let night = too_dark(world, rules, here);
@@ -10577,12 +10566,42 @@ fn kj_per_hour(rules: &Content, kind: &str, gives: Option<&str>) -> u64 {
 
 /// What an hour of a plant giving `kj_per_hour` of a full one, gathered
 /// at `per_hour_g`, gives when `left_g` is left on it: an hour of it or
-/// all of it, and nothing under [`GATHER_MIN_MINUTES`] of work.
+/// all of it; nothing when it holds nothing. A crumb is worth what it
+/// holds, and the time it takes ([`gather_umin`]) weighs it (D53, amended
+/// 2 December 2026: no floor of ten minutes).
 fn kj_of_an_hour(kj_per_hour: u64, per_hour_g: u32, left_g: u32) -> Option<u64> {
-    if u64::from(left_g) * 60 < u64::from(per_hour_g) * u64::from(GATHER_MIN_MINUTES) {
-        return None;
+    (left_g > 0)
+        .then(|| kj_per_hour * u64::from(left_g.min(per_hour_g)) / u64::from(per_hour_g.max(1)))
+}
+
+/// Whether a plant gathered at `per_hour_g` holding `left_g` fills the
+/// trip's hour by itself; one that does not is weighed with its patch,
+/// the plants of its kind beside it picked one after the other.
+fn fills_an_hour(per_hour_g: u32, left_g: u32) -> bool {
+    left_g >= per_hour_g
+}
+
+/// A trip's load (Orians and Pearson 1979: one gathers until the load is
+/// full, and goes home): of a plant, a patch or a place of `bears` holding
+/// `kj_held` (an hour of it at most, [`kj_of_an_hour`]), what the arms and
+/// containers' `room_g` take, and how long gathering it takes. A kind
+/// whose crop it does not know, or no room known: what it holds, in an
+/// hour (D53, amended 2 December 2026).
+fn load(bears: Option<Bears>, kj_held: u64, room_g: u32) -> (u64, u64) {
+    match bears {
+        Some(b) if room_g > 0 => {
+            let room_kj = b.kj.saturating_mul(u64::from(room_g)) / u64::from(b.per_hour_g.max(1));
+            let kj = kj_held.min(room_kj);
+            (kj, gather_umin(kj, b.kj))
+        }
+        _ => (kj_held, HOUR_UMIN),
     }
-    Some(kj_per_hour * u64::from(left_g.min(per_hour_g)) / u64::from(per_hour_g.max(1)))
+}
+
+/// How long gathering `kj` of a plant giving `kj_per_hour` takes, in
+/// millionths of a game minute: an hour at most.
+fn gather_umin(kj: u64, kj_per_hour: u64) -> u64 {
+    (kj.saturating_mul(HOUR_UMIN) / kj_per_hour.max(1)).min(HOUR_UMIN)
 }
 
 /// How far a patch reaches, in tiles on each axis (`thought.patch_tiles`,
@@ -10593,7 +10612,7 @@ fn patch_reach(rules: &Content) -> i32 {
 
 /// A plant bearing food now, as a patch is summed from it (D53, amended
 /// 25 November 2026): where it stands, its kind, the grams left on it,
-/// and whether it holds [`GATHER_MIN_MINUTES`] of work alone.
+/// and whether it fills the trip's hour alone ([`fills_an_hour`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Patched {
     tile: Pos,
@@ -10602,10 +10621,10 @@ struct Patched {
     alone: bool,
 }
 
-/// For each of `plants` not worth a step alone, the grams left on its
-/// **patch**: on every plant of its kind within `reach` tiles of it on
-/// each axis, itself counted (a kind bears one crop at a time, so the
-/// same crop); 0 for those worth a step alone, weighed alone as before.
+/// For each of `plants` not filling the trip's hour alone, the grams left
+/// on its **patch**: on every plant of its kind within `reach` tiles of it
+/// on each axis, itself counted (a kind bears one crop at a time, so the
+/// same crop); 0 for those filling it alone, weighed alone as before.
 /// A forager picks a patch of dandelions, not a dandelion. The plants are
 /// sorted once into squares of `reach`, so each sum reads the nine
 /// squares around it, not every plant: three rows of three squares
@@ -10672,9 +10691,9 @@ fn patch_grams(plants: &[Patched], reach: i32) -> Vec<u32> {
 }
 
 /// What an hour of a plant of `kind` gives, `alone` what it gives by
-/// itself ([`kj_of_an_hour`]) and `patch_g` the grams left on its patch
-/// ([`patch_grams`]): a plant worth a step alone is weighed alone, as
-/// before; one that is not, by its patch.
+/// itself when it fills the trip's hour ([`kj_of_an_hour`]) and `patch_g`
+/// the grams left on its patch ([`patch_grams`]): a plant filling the
+/// hour is weighed alone, as before; one that does not, by its patch.
 fn kj_with_patch(rules: &Content, bears: Bears, alone: Option<u64>, patch_g: u32) -> Option<u64> {
     alone.or_else(|| {
         (patch_g > 0)
@@ -10683,20 +10702,50 @@ fn kj_with_patch(rules: &Content, bears: Bears, alone: Option<u64>, patch_g: u32
     })
 }
 
-/// What a plant giving `kj_per_hour` is worth at `far_squared` (the
-/// squared distance [`far`] gives) for a body whose way is `walk`: the
-/// game minutes that halve the worth ([`Ways::worth_half_minutes`]) and
-/// the millionths of a game minute a tile of its walk takes
-/// ([`Mind::walk_worth`]). Halved at that walk: the brain counts in
-/// walking time (the project lead, 24 November 2026: "Faut le passer non
-/// en mètres, mais en temps de marche"), no longer at 32 tiles. Until 22
-/// November 2026 the squared distance was taken for tiles (the brain
-/// audit's P7).
-fn worth(kj_per_hour: u64, far_squared: i64, (half_minutes, tile_umin): (u64, u64)) -> u64 {
-    let tiles = u64::try_from(far_squared).unwrap_or(0).isqrt();
-    let walk = tiles.saturating_mul(tile_umin) / 1000;
-    let half = half_minutes.max(1).saturating_mul(1000);
-    kj_per_hour.saturating_mul(half) / half.saturating_add(walk)
+/// How a body weighs a trip to gather ([`worth`]): what a tile of its walk
+/// takes, in millionths of a game minute ([`Mind::walk_milliminutes`]);
+/// its home, where the load goes and where it walks back at night; and
+/// what its effort costs it above its rest, at its size: joules a tile
+/// walked, joules an hour gathered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Trip {
+    tile_umin: u64,
+    home: Pos,
+    walk_j_per_tile: u64,
+    gather_j_per_hour: u64,
+}
+
+/// A game hour, in millionths of a game minute.
+const HOUR_UMIN: u64 = 60_000_000;
+
+/// What a trip from `from` to gather at `to` `kj` in `gathered_umin` (an
+/// hour of a plant, or what a smaller one holds and the time it takes,
+/// [`gather_umin`]) is worth to a body weighing it by `trip`: its **net
+/// rate**, in
+/// kilojoules a game hour (D53, amended 2 December 2026; the study
+/// `content/ai-reserve/review/vivarium/lot-5/etude-cueillette-rendement-2026-12-02.md`).
+/// The energy the gathering gives, less what the walk and the gathering
+/// burn above rest, over the whole time the trip takes: the walk there,
+/// the time gathered, and the walk from there to its home,
+/// where the load goes (the marginal value theorem, Charnov 1976, with
+/// the central place, Orians and Pearson 1979). A hungry body eats it
+/// there, but walks home at night all the same: its walk back from the
+/// place counts too. Below zero when the trip
+/// burns more than it brings. It replaces a worth halved at a walk of
+/// 30 game minutes (the way `worth_half_minutes`), which was the gross
+/// rate of an hour's gathering with a walk back to where one weighed.
+fn worth((kj, gathered_umin): (u64, u64), from: Pos, to: Pos, trip: Trip) -> i64 {
+    let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b)).unwrap_or(0).isqrt();
+    let walked = tiles(from, to).saturating_add(tiles(to, trip.home));
+    let walk_umin = walked.saturating_mul(trip.tile_umin);
+    let spent_j = walked
+        .saturating_mul(trip.walk_j_per_tile)
+        .saturating_add(trip.gather_j_per_hour.saturating_mul(gathered_umin) / HOUR_UMIN);
+    let net_j = i128::from(kj.saturating_mul(1000)) - i128::from(spent_j);
+    let rate = net_j * i128::from(HOUR_UMIN)
+        / i128::from(gathered_umin.saturating_add(walk_umin).max(1))
+        / 1000;
+    i64::try_from(rate).unwrap_or(if rate < 0 { i64::MIN } else { i64::MAX })
 }
 
 /// Is the choice made at `Mind::chose_at` still fresh: less than the
@@ -11115,6 +11164,18 @@ fn wants_to_try(trials: &Trials, seed: u64, (id, day): (BodyId, u64), mind: &Min
 
 /// What walking `tiles` costs `body`, in per mille of a day's food (D50,
 /// amended 24 November 2026: walking costs energy).
+/// What `body`'s effort costs it above its rest, at its size (D61): joules
+/// a tile walked unloaded (`walk_j_per_m`), joules an hour gathered
+/// (`gather_kj_per_hour`).
+fn effort_j(rules: &Content, body: &Body) -> (u64, u64) {
+    let size = u64::from(body.condition().size_permille.min(1000));
+    let per_tile_mm = u64::from(crate::map::MM_PER_TILE.unsigned_abs());
+    (
+        u64::from(rules.needs.walk_j_per_m) * per_tile_mm / 1000 * size / 1000,
+        u64::from(rules.needs.gather_kj_per_hour) * size,
+    )
+}
+
 fn walk_permille(rules: &Content, body: &Body, tiles: u64) -> u64 {
     let c = body.condition();
     let j =
@@ -11151,6 +11212,7 @@ fn night_of(
         rules.movement.walk_speed_cm_per_s
     };
     mind.tile_umin = tile_umin(world, paced_cm(rules, body, felt));
+    mind.effort_j = effort_j(rules, body);
     let keep = u64::from(rules.needs.trials.lived_keep_permille);
     let got = gathered_kj * 1000 / need_kj_per_day(rules, body).max(1);
     let (sum, days) = mind.gathered;
@@ -11941,9 +12003,9 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
 }
 
 /// The place it knows bearing food now worth most, open
-/// ([`place_open`]), but for `not` if given: what an hour of the fullest
-/// plant seen there gave, less the farther (`Ways::worth_half_minutes`),
-/// the more plants holding food breaking ties; with its worth. Nothing
+/// ([`place_open`]), but for `not` if given: by the net rate of a trip
+/// there for an hour of the fullest plant seen there ([`worth`]), the
+/// more plants holding food breaking ties; with its worth. Nothing
 /// of the world is read: a memory, and the seasons it saw or was told.
 fn place_to_gather(
     world: &World,
@@ -11952,7 +12014,7 @@ fn place_to_gather(
     now: u64,
     side: i32,
     not: Option<PlaceKey>,
-) -> Option<(PlaceKey, u64)> {
+) -> Option<(PlaceKey, i64)> {
     let today = today(world);
     mind.places
         .iter()
@@ -11965,9 +12027,10 @@ fn place_to_gather(
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
             let worth = worth(
-                seen.best_kj,
-                far(place_centre(*key, side), here),
-                mind.walk_worth(),
+                load(mind.seasons.now(seen.kind), seen.best_kj, mind.room_g),
+                here,
+                place_centre(*key, side),
+                mind.trip(),
             );
             Some((*key, worth, seen.holding))
         })
@@ -12000,7 +12063,7 @@ fn choices(
     let side = place_side(rules);
     let today = today(world);
     let now = world.tick().0;
-    let mut ranked: Vec<(u64, u32, PlaceKey, u32, bool)> = mind
+    let mut ranked: Vec<(i64, u32, PlaceKey, u32, bool)> = mind
         .places
         .iter()
         .filter(|(key, place)| {
@@ -12011,9 +12074,10 @@ fn choices(
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
             let worth = worth(
-                seen.best_kj,
-                far(place_centre(*key, side), camp),
-                mind.walk_worth(),
+                load(mind.seasons.now(seen.kind), seen.best_kj, mind.room_g),
+                camp,
+                place_centre(*key, side),
+                mind.trip(),
             );
             let room = (place.bearing_count(&mind.seasons) / dec.plants_per_gatherer.max(1))
                 .clamp(1, dec.group_max.max(1));
@@ -12153,18 +12217,18 @@ fn read_place(
 /// How a plant ranks at its place ([`pick_in_place`]): its worth, the
 /// nearer first, the key breaking ties.
 type PickRank = (
-    u64,
+    i64,
     std::cmp::Reverse<i64>,
     std::cmp::Reverse<(ChunkPos, Source)>,
 );
 
 /// Standing at the place `key`, the tree or plant there worth most now,
 /// with that worth: of a kind bearing now and not spent there, not left
-/// alone, by what an hour of it gives of what is left on it, less the
-/// farther, and none holding less than [`GATHER_MIN_MINUTES`] of work. A
-/// small plant not worth a step alone is weighed by its **patch**, the
-/// plants of its kind around it ([`patch_grams`], D53 amended 25 November
-/// 2026): the patch's grams pass the floor and give its hour, and the
+/// alone, by the net rate of what is left on it, at most an hour of it,
+/// over the time it takes and the walk ([`worth`]). A plant short of the
+/// trip's hour is weighed by its **patch**, the plants of its kind around
+/// it ([`patch_grams`], D53 amended 25 November 2026 and 2 December 2026):
+/// the patch's grams give its hour, and the
 /// body walks to the nearest plant of the best patch; that one picked
 /// bare, the next choice here takes the next, so it picks the patch
 /// plant after plant. The look refreshes what the place is remembered to hold
@@ -12186,11 +12250,11 @@ fn pick_in_place<'a>(
     key: PlaceKey,
     here: Pos,
     now: u64,
-) -> Option<(Target<'a>, u64)> {
+) -> Option<(Target<'a>, i64)> {
     let side = place_side(rules);
     let chunk = place_centre(key, side).chunk();
     let (x0, y0) = (key.0 * side, key.1 * side);
-    let half = mind.walk_worth();
+    let trip = mind.trip();
     let reach = patch_reach(rules);
     let PlaceRead {
         picks,
@@ -12199,15 +12263,10 @@ fn pick_in_place<'a>(
         left_alone,
         mate_at,
     } = read_place(world, rules, (food, bearers), mind, taken, (key, now))?;
-    let alone: Vec<Option<u64>> = picks
-        .iter()
-        .map(|&(_, bears, left_g)| {
-            kj_of_an_hour(bears.kj, rules.crops[bears.crop].per_hour_g, left_g)
-        })
-        .collect();
+    let (own, alone) = own_and_alone(rules, &picks);
     let by_patch = reach > 0 && alone.iter().any(Option::is_none);
     if by_patch {
-        // Only when a plant here is not worth a step alone.
+        // Only when a plant here does not fill the hour alone.
         patch_beside(
             world,
             rules,
@@ -12223,8 +12282,8 @@ fn pick_in_place<'a>(
         vec![0; picks.len()]
     };
     let mut best: Option<(PickRank, Target<'a>)> = None;
-    for ((&(aim, bears, _), kj), grams) in picks.iter().zip(alone).zip(grams) {
-        let Some(kj) = kj_with_patch(rules, bears, kj, grams) else {
+    for (((&(aim, bears, _), kj), own), grams) in picks.iter().zip(alone).zip(own).zip(grams) {
+        let Some(kj) = kj_with_patch(rules, bears, kj, grams).or(own) else {
             continue;
         };
         let i = bearing
@@ -12235,7 +12294,12 @@ fn pick_in_place<'a>(
         bearing[i].3 = bearing[i].3.max(kj);
         let d = far(aim.at.tile(), here);
         let rank = (
-            worth(kj, d, half),
+            worth(
+                load(Some(bears), kj, mind.room_g),
+                here,
+                aim.at.tile(),
+                trip,
+            ),
             std::cmp::Reverse(d),
             std::cmp::Reverse(aim.key),
         );
@@ -12341,6 +12405,28 @@ fn patch_beside(
             }
         }
     }
+}
+
+/// What plants give alone, and the same for those filling the hour.
+type OwnAlone = (Vec<Option<u64>>, Vec<Option<u64>>);
+
+/// What each of `picks` gives alone (an hour of it at most), and the
+/// same only for those that fill the trip's hour alone ([`fills_an_hour`]).
+fn own_and_alone(rules: &Content, picks: &[(Aim, Bears, u32)]) -> OwnAlone {
+    let own: Vec<Option<u64>> = picks
+        .iter()
+        .map(|&(_, bears, left_g)| {
+            kj_of_an_hour(bears.kj, rules.crops[bears.crop].per_hour_g, left_g)
+        })
+        .collect();
+    let alone = picks
+        .iter()
+        .zip(&own)
+        .map(|(&(_, bears, left_g), kj)| {
+            kj.filter(|_| fills_an_hour(rules.crops[bears.crop].per_hour_g, left_g))
+        })
+        .collect();
+    (own, alone)
 }
 
 /// The grams of the patch of each of `picks` (a plant of the place, its
@@ -14414,13 +14500,6 @@ fn start_trial(
     let before = mind.ways;
     let before_days = before_trial(world, trials, mind, way, day);
     match way {
-        Way::WorthHalfMinutes => {
-            mind.ways.worth_half_minutes = if up {
-                before.worth_half_minutes.saturating_mul(2)
-            } else {
-                (before.worth_half_minutes / 2).max(1)
-            };
-        }
         Way::SleepOut => mind.ways.sleep_out = !before.sleep_out,
         Way::StockKj => {
             mind.ways.stock_kj = if up {
@@ -14459,8 +14538,7 @@ fn start_trial(
 }
 
 /// The steps `mind` may try on `day`, each with its weight (D50, amended
-/// by the lessons of D55): the worth distance twice or half, the night
-/// out or home, the store twice or half; never the home (amended 24
+/// by the lessons of D55): the night out or home, the store twice or half; never the home (amended 24
 /// November 2026: a move is a consequence, [`call_move`]). Each starts at
 /// 100; each trial heard at the fire of the same
 /// change (the same way, the same direction) adds `lesson_weight` if it
@@ -14478,8 +14556,6 @@ fn lessons(
     let trials = &rules.needs.trials;
     let heed = trials.heed_percent(mind.will);
     let mut candidates: Vec<(Way, bool, u64)> = vec![
-        (Way::WorthHalfMinutes, true, 100),
-        (Way::WorthHalfMinutes, false, 100),
         (Way::SleepOut, !mind.ways.sleep_out, 100),
         (Way::StockKj, true, 100),
         (Way::StockKj, false, 100),
@@ -15937,22 +16013,22 @@ mod tests {
             u64::from(hunger) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
         body.condition.hunger = Gauge::at(hunger);
         let mut brains = Brains::new(7);
-        brains.adopt(&world, &rules, id);
+        let at = world.body(id).unwrap().pos();
+        brains.adopt_at(&world, &rules, id, at);
         near_sighted(&mut brains, id);
         (world, rules, id, brains)
     }
 
-    /// Makes `id` weigh nearness hard (a plant's worth halved at a tile):
-    /// the bramble beside it stays its choice, while the valley holds
-    /// richer plants a short walk away that the default way (halved at 32
-    /// tiles, [`worth_is_halved_at_half_an_hour_of_walk_not_at_its_square`]) would
-    /// send it to. The tests on the bramble are about hunger, stores and
-    /// night, not about the choice of plant.
+    /// Makes `id` weigh nearness hard (a tile of walk takes it a game
+    /// hour, [`a_trip_is_worth_its_net_rate_the_walk_home_counted`], and
+    /// its effort is free): the bramble beside it stays its choice, while
+    /// the valley holds richer plants a short walk away that its own pace
+    /// would send it to. The tests on the bramble are about hunger, stores
+    /// and night, not about the choice of plant.
     fn near_sighted(brains: &mut Brains, id: BodyId) {
         let mind = brains.minds.get_mut(&id).unwrap();
-        // Halved at a walk of a game minute, a tile taking a game minute.
-        mind.ways.worth_half_minutes = 1;
-        mind.tile_umin = 1_000_000;
+        mind.tile_umin = HOUR_UMIN;
+        mind.effort_j = (0, 0);
     }
 
     #[test]
@@ -15987,7 +16063,7 @@ mod tests {
     fn by_day_carrying_little_it_gathers_a_store() {
         let (mut world, rules, id, mut brains) = by_a_ripe_bramble(0);
         assert_eq!(carried_kj(&world, &rules, id), 0);
-        let (_, decided) = run_valley(&mut world, &rules, &mut brains, 30);
+        let (events, decided) = run_valley(&mut world, &rules, &mut brains, 30);
         assert!(
             matches!(
                 decided[0].1,
@@ -15999,9 +16075,18 @@ mod tests {
             "{:?}",
             decided[0]
         );
+        // Its home at the bramble (a store gathered is a load home), it
+        // lays what it picks at its hearth or carries it.
+        let picked: u32 = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::WorkStopped { body, grams, .. } if *body == id => Some(*grams),
+                _ => None,
+            })
+            .sum();
         assert!(
-            carried_kj(&world, &rules, id) > 0,
-            "it carries what it picked"
+            carried_kj(&world, &rules, id) > 0 || picked > 0,
+            "it carries what it picked, or laid it down"
         );
     }
 
@@ -16087,9 +16172,64 @@ mod tests {
     }
 
     #[test]
-    fn it_leaves_a_plant_holding_crumbs_and_ranks_the_rest_by_what_is_left() {
-        // An hour of a full dandelion gives 1,500 g; ten minutes, 250 g.
-        assert_eq!(kj_of_an_hour(2850, 1500, 249), None, "crumbs");
+    fn a_crumb_is_worth_what_it_holds_over_the_time_it_takes() {
+        // An hour of a full dandelion gives 1,500 g, 2,850 kJ: 100 g of
+        // crumbs give 190 kJ in four minutes.
+        assert_eq!(kj_of_an_hour(2850, 1500, 0), None, "nothing");
+        assert_eq!(kj_of_an_hour(2850, 1500, 100), Some(190), "crumbs");
+        assert_eq!(gather_umin(190, 2850), 4_000_000, "four minutes");
+        let home = Pos::new(0, 0);
+        let trip = Trip {
+            tile_umin: 62_500,
+            home,
+            walk_j_per_tile: 130,
+            gather_j_per_hour: 620_000,
+        };
+        let crumb = (190, gather_umin(190, 2850));
+        let full = (2850, HOUR_UMIN);
+        // At hand, the crumbs beat a full plant half an hour off; half an
+        // hour off, they are worth far less than it.
+        let far_off = Pos::new(480, 0);
+        assert!(worth(crumb, home, home, trip) > worth(full, home, far_off, trip));
+        assert!(worth(crumb, home, far_off, trip) < worth(full, home, far_off, trip) / 10);
+    }
+
+    #[test]
+    fn a_trip_brings_what_its_arms_take_not_an_hour() {
+        // Pears: 4,000 g an hour, 9,600 kJ. Arms taking a kilogram fill
+        // in a quarter of an hour with 2,400 kJ; with no room known, an
+        // hour of it.
+        let pears = Bears {
+            crop: 0,
+            year: 1,
+            kj: 9600,
+            per_hour_g: 4000,
+        };
+        assert_eq!(load(Some(pears), 9600, 1000), (2400, 15_000_000));
+        assert_eq!(
+            load(Some(pears), 1200, 1000),
+            (1200, 7_500_000),
+            "less left"
+        );
+        assert_eq!(load(None, 9600, 1000), (9600, HOUR_UMIN));
+        assert_eq!(load(Some(pears), 9600, 0), (9600, HOUR_UMIN));
+        // Half an hour off and back, the load's quarter of an hour weighs
+        // the walk four times as much as an hour's gathering would.
+        let home = Pos::new(0, 0);
+        let trip = Trip {
+            tile_umin: 62_500,
+            home,
+            walk_j_per_tile: 130,
+            gather_j_per_hour: 620_000,
+        };
+        let far_off = Pos::new(480, 0);
+        let by_arms = worth(load(Some(pears), 9600, 1000), home, far_off, trip);
+        let by_hour = worth(load(None, 9600, 1000), home, far_off, trip);
+        assert_eq!((by_arms, by_hour), (1696, 4427));
+    }
+
+    #[test]
+    fn it_ranks_the_plants_by_what_is_left() {
         assert_eq!(kj_of_an_hour(2850, 1500, 250), Some(475), "ten minutes");
         assert_eq!(kj_of_an_hour(2850, 1500, 750), Some(1425), "half an hour");
         assert_eq!(
@@ -16236,20 +16376,20 @@ mod tests {
             ],
             "each small plant's patch, itself counted; one worth a step alone is weighed alone"
         );
-        // The floor is the patch's: a small plant passes with its patch,
-        // one passing alone is weighed alone.
+        // A small plant is weighed with its patch, one filling the hour
+        // alone is weighed alone.
         let bears = Bears {
             crop: 0,
             year: 1,
             kj: 2850,
+            per_hour_g: 1500,
         };
         let rules = crate::crops::tests::content();
         let per_hour = rules.crops[0].per_hour_g;
-        let floor = per_hour * GATHER_MIN_MINUTES / 60;
-        assert_eq!(kj_with_patch(&rules, bears, None, floor - 1), None);
+        assert_eq!(kj_with_patch(&rules, bears, None, 0), None);
         assert_eq!(
-            kj_with_patch(&rules, bears, None, floor),
-            kj_of_an_hour(2850, per_hour, floor)
+            kj_with_patch(&rules, bears, None, per_hour / 6),
+            kj_of_an_hour(2850, per_hour, per_hour / 6)
         );
         assert_eq!(kj_with_patch(&rules, bears, Some(7), per_hour), Some(7));
     }
@@ -16284,13 +16424,15 @@ mod tests {
         body.condition.deficit_j = 60 * u64::from(rules.needs.kj_per_hunger_point) * 1000;
         body.condition.hunger = Gauge::at(60);
         let mut brains = Brains::new(7);
-        brains.adopt(&world, &rules, id);
+        // Its home by the nettles: the walk home weighs every plant alike.
+        let at = world.body(id).unwrap().pos();
+        brains.adopt_at(&world, &rules, id, at);
         near_sighted(&mut brains, id);
         (world, rules, id, brains)
     }
 
     #[test]
-    fn a_patch_of_small_plants_passes_the_floor_where_one_alone_does_not() {
+    fn a_patch_of_small_plants_holds_more_of_the_hour_than_one_alone() {
         // Standing at its first nettle's place, what it sees of the
         // nettles there: how many hold food worth a step, and what an
         // hour of the best gives.
@@ -16321,18 +16463,24 @@ mod tests {
                 .expect("the nettles seen");
             (seen.holding, seen.best_kj)
         };
-        assert_eq!(nettles(0), (0, 0), "each nettle alone: none worth a step");
+        // Each nettle alone holds its crumbs; with its patch, more of the
+        // trip's hour.
+        let (holding, alone_kj) = nettles(0);
+        assert!(
+            holding >= 2 && alone_kj > 0,
+            "{holding} nettles, {alone_kj} kJ"
+        );
         let (holding, best_kj) = nettles(4);
         assert!(
-            holding >= 2 && best_kj > 0,
-            "the patch holds ten minutes of work: {holding} nettles, {best_kj} kJ an hour"
+            holding >= 2 && best_kj > alone_kj,
+            "the patch holds more: {holding} nettles, {best_kj} kJ an hour"
         );
     }
 
     #[test]
     fn a_body_picks_a_patch_plant_after_plant_in_one_go() {
         // A quarter of a day by the nettles: the plants it picked bare,
-        // each holding less than ten minutes' work alone.
+        // each holding less than the trip's hour alone.
         let small_picked = |patch_tiles: u32| {
             let (mut world, rules, id, mut brains) = by_a_nettle(patch_tiles);
             let ticks = world.calendar().ticks_per_day() / 4;
@@ -16347,18 +16495,15 @@ mod tests {
                         why: crate::WorkEnd::Bare,
                     } if *body == id => {
                         let crop = rules.crops.iter().find(|c| c.gives == *gives)?;
-                        let floor = crop.per_hour_g * GATHER_MIN_MINUTES / 60;
-                        (*grams < floor).then(|| gives.clone())
+                        // Less than an hour's work: a plant of a patch.
+                        (*grams < crop.per_hour_g).then(|| gives.clone())
                     }
                     _ => None,
                 })
                 .collect::<Vec<String>>()
         };
-        assert_eq!(
-            small_picked(0),
-            Vec::<String>::new(),
-            "each plant alone: no small one is worth a step"
-        );
+        // Each plant alone, a small one at hand is worth its crumbs.
+        assert!(!small_picked(0).is_empty(), "small plants picked alone too");
         let picked = small_picked(4);
         assert!(
             picked.len() >= 3,
@@ -16633,31 +16778,40 @@ mod tests {
     }
 
     #[test]
-    fn worth_is_halved_at_half_an_hour_of_walk_not_at_its_square() {
-        // Sixteen tiles a game minute: 480 tiles off is half an hour of
-        // walk, the worth halved; 6 tiles off it is barely dented.
-        let walk = (WORTH_HALF_MINUTES, 62_500);
-        assert_eq!(
-            worth(1000, far(Pos::new(0, 0), Pos::new(480, 0)), walk),
-            500
+    fn a_trip_is_worth_its_net_rate_the_walk_home_counted() {
+        // Sixteen tiles a game minute (62,500 millionths of a minute a
+        // tile), the home at the origin, walking 130 J a tile and
+        // gathering 620 kJ an hour above rest.
+        let home = Pos::new(0, 0);
+        let trip = Trip {
+            tile_umin: 62_500,
+            home,
+            walk_j_per_tile: 130,
+            gather_j_per_hour: 620_000,
+        };
+        // At home: an hour of a plant giving 2,500 kJ nets 1,880.
+        assert_eq!(worth((2500, HOUR_UMIN), home, home, trip), 1880);
+        // From home, 480 tiles off (half an hour each way): the hour's
+        // gathering less the walk's 125 kJ, over two hours.
+        assert_eq!(worth((2500, HOUR_UMIN), home, Pos::new(480, 0), trip), 877);
+        // Away 480 tiles east, a place 480 tiles farther east (its walk
+        // home 960 tiles) is worth less than one on the way home (the
+        // same walk there, home 0 tiles from it).
+        let away = Pos::new(480, 0);
+        let beyond = worth((2500, HOUR_UMIN), away, Pos::new(960, 0), trip);
+        let on_the_way = worth((2500, HOUR_UMIN), away, home, trip);
+        assert!(on_the_way > beyond, "{on_the_way} > {beyond}");
+        assert_eq!(on_the_way, 1211);
+        // A plant giving less than gathering it burns is worth less than
+        // nothing, even beside the body.
+        assert!(worth((500, HOUR_UMIN), home, home, trip) < 0);
+        assert!(
+            worth((500, HOUR_UMIN), home, home, trip)
+                < worth((700, HOUR_UMIN), home, Pos::new(960, 0), trip)
         );
-        assert_eq!(worth(1000, far(Pos::new(0, 0), Pos::new(6, 0)), walk), 987);
-        // Twice as far (an hour) is worth a third, not a fifth.
-        assert_eq!(
-            worth(1000, far(Pos::new(0, 0), Pos::new(960, 0)), walk),
-            333
-        );
-        // A way reaching twice as far halves at an hour.
-        assert_eq!(
-            worth(1000, far(Pos::new(0, 0), Pos::new(960, 0)), (60, 62_500)),
-            500
-        );
-        // A slower walk (the forest's 0.95 m/s, some 10.7 tiles a game
-        // minute) halves it nearer: at some 320 tiles.
-        assert_eq!(
-            worth(1000, far(Pos::new(0, 0), Pos::new(320, 0)), (30, 93_567)),
-            500
-        );
+        // The walk costs time: twice as far is worth less, not half.
+        let far_off = worth((2500, HOUR_UMIN), home, Pos::new(960, 0), trip);
+        assert!(far_off < 877 && far_off > 877 / 2, "{far_off}");
     }
 
     #[test]
@@ -17951,9 +18105,10 @@ mod tests {
         // is under the threshold it is still hungry, and goes on eating.
         let (mut world, rules, id, mut brains) = by_a_ripe_bramble(HUNGRY + 2);
         let mut ticks = 0;
+        // A tick at a time: the first mouthful that takes it under.
         while world.body(id).unwrap().condition().hunger.points() >= HUNGRY {
-            run_valley(&mut world, &rules, &mut brains, 10);
-            ticks += 10;
+            run_valley(&mut world, &rules, &mut brains, 1);
+            ticks += 1;
             assert!(ticks < 3000, "it never ate under the threshold");
         }
         assert!(
@@ -19669,9 +19824,15 @@ mod tests {
                         std::cmp::Reverse((
                             now,
                             worth(
-                                best,
-                                far(place_centre(*key, side), here),
-                                (WORTH_HALF_MINUTES, REFERENCE_TILE_UMIN),
+                                (best, HOUR_UMIN),
+                                here,
+                                place_centre(*key, side),
+                                Trip {
+                                    tile_umin: REFERENCE_TILE_UMIN,
+                                    home: here,
+                                    walk_j_per_tile: 0,
+                                    gather_j_per_hour: 0,
+                                },
                             ),
                         )),
                         *key,
@@ -19948,7 +20109,6 @@ mod tests {
         let twice = |x: u64, y: u64| y == x * 2 || y == (x / 2).max(1);
         others
             && match way {
-                Way::WorthHalfMinutes => twice(a.worth_half_minutes, b.worth_half_minutes),
                 Way::StockKj => twice(a.stock_kj, b.stock_kj),
                 Way::SleepOut => a.sleep_out != b.sleep_out,
                 Way::Home => a.home != b.home,
@@ -19957,12 +20117,11 @@ mod tests {
     }
 
     #[test]
-    fn the_ways_default_to_the_constants_and_the_worth_is_the_old_one() {
+    fn the_ways_default_to_the_constants() {
         let home = Pos::new(5, 5);
         assert_eq!(
             Ways::at(home),
             Ways {
-                worth_half_minutes: WORTH_HALF_MINUTES,
                 sleep_out: false,
                 stock_kj: STOCK_KJ,
                 home,
@@ -19972,18 +20131,6 @@ mod tests {
         let mind = Mind::new(home);
         assert_eq!(*mind.ways(), Ways::at(home));
         assert_eq!(mind.home(), home);
-        // A tile a game minute: the worth reads the walk's minutes.
-        for tiles in [0, 1, 32, 1000] {
-            assert_eq!(
-                worth(2850, tiles * tiles, (WORTH_HALF_MINUTES, 1_000_000)),
-                2850 * WORTH_HALF_MINUTES / (WORTH_HALF_MINUTES + u64::try_from(tiles).unwrap())
-            );
-        }
-        assert_eq!(
-            worth(1000, 60 * 60, (60, 1_000_000)),
-            500,
-            "a way twice as wide halves at an hour"
-        );
         // The content's trials absent: nobody tries nor copies.
         assert!(!rules().needs.trials.on());
     }
@@ -20128,7 +20275,7 @@ mod tests {
             );
             *ways_tried.entry(*way).or_insert(0) += 1;
         }
-        assert!(ways_tried.len() >= 3, "the draws spread: {ways_tried:?}");
+        assert!(ways_tried.len() >= 2, "the draws spread: {ways_tried:?}");
         // Under a trial, no second one.
         let news = nightfall(&world, &rules, &mut brains);
         assert!(news.is_empty(), "{news:?}");
@@ -20170,9 +20317,9 @@ mod tests {
         let mut brains = piloted(&world);
         let mind = brains.minds.get_mut(&id).unwrap();
         let ways = *mind.ways();
-        mind.ways.worth_half_minutes *= 2;
+        mind.ways.stock_kj *= 2;
         mind.trial = Some(Trial {
-            way: Way::WorthHalfMinutes,
+            way: Way::StockKj,
             before: ways,
             started_day: 0,
             before_days: before,
@@ -20190,14 +20337,14 @@ mod tests {
             [
                 News::Tried {
                     body,
-                    way: Way::WorthHalfMinutes,
+                    way: Way::StockKj,
                     kept,
                     ..
                 },
             ] if body == id => kept,
             _ => panic!("{news:?}"),
         };
-        (kept, mind.ways().worth_half_minutes)
+        (kept, mind.ways().stock_kj)
     }
 
     #[test]
@@ -20335,7 +20482,7 @@ mod tests {
         // the second.
         mind.days = vec![gathered(400), gathered(600), bare];
         assert_eq!(
-            before_trial(&world, trials, &mind, Way::WorthHalfMinutes, 4),
+            before_trial(&world, trials, &mind, Way::StockKj, 4),
             Lately {
                 distress_days: 2,
                 ..Lately::default()
@@ -20345,7 +20492,7 @@ mod tests {
         // Day 5, in the same season as day 4: the two days, as before.
         mind.days.push(bare);
         assert_eq!(
-            before_trial(&world, trials, &mind, Way::WorthHalfMinutes, 5),
+            before_trial(&world, trials, &mind, Way::StockKj, 5),
             mind.lately(2)
         );
         // A way judged on its horizon keeps its days, whatever the season.
@@ -20356,16 +20503,16 @@ mod tests {
             mind.lately(4)
         );
         assert!(trial_fits(&world, &slow.needs.trials, Way::StockKj, 3));
-        assert!(!trial_fits(&world, trials, Way::WorthHalfMinutes, 3));
-        assert!(trial_fits(&world, trials, Way::WorthHalfMinutes, 17));
-        assert!(!trial_fits(&world, trials, Way::WorthHalfMinutes, 18));
+        assert!(!trial_fits(&world, trials, Way::StockKj, 3));
+        assert!(trial_fits(&world, trials, Way::StockKj, 17));
+        assert!(!trial_fits(&world, trials, Way::StockKj, 18));
         // A season too short to hold a trial: the rule cannot hold, the
         // trial begins and is judged as before.
         let tiny = World::empty(
             Calendar::new(1, 7200).unwrap().with_cycle(8, 1).unwrap(),
             Map::filled(16, 16, Terrain::Grass),
         );
-        assert!(trial_fits(&tiny, trials, Way::WorthHalfMinutes, 1));
+        assert!(trial_fits(&tiny, trials, Way::StockKj, 1));
     }
 
     #[test]
@@ -20414,22 +20561,22 @@ mod tests {
         // More a day, thin no more often: kept.
         assert_eq!(
             judged(before, day(1500, false), 1500, true, false, false),
-            (true, WORTH_HALF_MINUTES * 2)
+            (true, STOCK_KJ * 2)
         );
         // More a day but thin more often: reverted.
         assert_eq!(
             judged(before, day(1500, true), 1500, true, false, false),
-            (false, WORTH_HALF_MINUTES)
+            (false, STOCK_KJ)
         );
         // Nothing better: reverted.
         assert_eq!(
             judged(before, day(1000, true), 1000, false, false, false),
-            (false, WORTH_HALF_MINUTES)
+            (false, STOCK_KJ)
         );
         // The same a day, thin less often: kept.
         assert_eq!(
             judged(before, day(1000, false), 1000, false, false, false),
-            (true, WORTH_HALF_MINUTES * 2)
+            (true, STOCK_KJ * 2)
         );
     }
 
@@ -20448,12 +20595,12 @@ mod tests {
         // one thirsty day where there was none: reverted.
         assert_eq!(
             judged(before, day(1500), 1500, false, true, false),
-            (false, WORTH_HALF_MINUTES)
+            (false, STOCK_KJ)
         );
         // More a day, cold no more often (one night, as before): kept.
         assert_eq!(
             judged(before, day(1500), 1500, false, false, true),
-            (true, WORTH_HALF_MINUTES * 2)
+            (true, STOCK_KJ * 2)
         );
         // More a day, but cold two nights where it was one: reverted.
         assert_eq!(
@@ -20468,12 +20615,12 @@ mod tests {
                 false,
                 true
             ),
-            (false, WORTH_HALF_MINUTES)
+            (false, STOCK_KJ)
         );
         // The same a day, no cold night where there was one: kept.
         assert_eq!(
             judged(before, day(1000), 1000, false, false, false),
-            (true, WORTH_HALF_MINUTES * 2)
+            (true, STOCK_KJ * 2)
         );
         // The days as closed carry every distress, and a day of any is a
         // day of distress.
@@ -20586,37 +20733,29 @@ mod tests {
             brains.minds.get_mut(&me).unwrap().days = vec![day(1000)];
             let m = brains.minds.get_mut(&mate).unwrap();
             m.days = vec![day(3000)];
-            m.ways.worth_half_minutes = WORTH_HALF_MINUTES * 2;
+            m.ways.stock_kj = STOCK_KJ * 2;
             m.will = 100;
             // Farther than imitate_tiles, gathering most of all: not a mate tonight.
             let f = brains.minds.get_mut(&far).unwrap();
             f.days = vec![day(9000)];
-            f.ways.stock_kj = 1;
+            f.ways.sleep_out = true;
             brains.minds.get_mut(&far).unwrap().home_at_dusk = Pos::new(50, 5);
             brains.imitate_at_camp(&world, rules, me);
             (brains.news(), *brains.mind(me).unwrap().ways())
         };
         let (news, ways) = copy(&trials_at(100, 0));
-        assert_eq!(
-            ways.worth_half_minutes,
-            WORTH_HALF_MINUTES * 2,
-            "copied whole"
-        );
+        assert_eq!(ways.stock_kj, STOCK_KJ * 2, "copied whole");
         assert!(
-            matches!(news[..], [News::Copied { body, from, way: Way::WorthHalfMinutes, lost: false, .. }] if body == me && from == mate),
+            matches!(news[..], [News::Copied { body, from, way: Way::StockKj, lost: false, .. }] if body == me && from == mate),
             "{news:?}"
         );
         let (news, ways) = copy(&trials_at(100, 100));
-        assert_eq!(
-            ways.worth_half_minutes,
-            WORTH_HALF_MINUTES * 3 / 2,
-            "halfway: one and a half"
-        );
+        assert_eq!(ways.stock_kj, STOCK_KJ * 3 / 2, "halfway: one and a half");
         assert!(
             matches!(news[..], [News::Copied { lost: true, .. }]),
             "{news:?}"
         );
-        assert_eq!(ways.stock_kj, STOCK_KJ, "the far one's way not copied");
+        assert!(!ways.sleep_out, "the far one's way not copied");
         // The chance scaled by the mate's will: at will 0, never.
         let mut brains = piloted(&world);
         brains.minds.get_mut(&mate).unwrap().days = vec![Day {
@@ -22731,9 +22870,9 @@ mod tests {
             if id == BodyId(2) || id == BodyId(4) {
                 // Under a trial of its worth distance.
                 let before = mind.ways;
-                mind.ways.worth_half_minutes *= 2;
+                mind.ways.stock_kj *= 2;
                 mind.trial = Some(Trial {
-                    way: Way::WorthHalfMinutes,
+                    way: Way::StockKj,
                     before,
                     started_day: 0,
                     before_days: Lately::default(),
@@ -22762,7 +22901,7 @@ mod tests {
         // Its trial ended unjudged: the way back, the will as it was, its
         // home trial toward the call begun.
         let mind = &brains.minds[&BodyId(2)];
-        assert_eq!(mind.ways.worth_half_minutes, WORTH_HALF_MINUTES);
+        assert_eq!(mind.ways.stock_kj, STOCK_KJ);
         assert_eq!(mind.will, 10);
         let trial = mind.trial.unwrap();
         assert_eq!(
@@ -23857,23 +23996,23 @@ mod tests {
         assert_eq!(brains.mind(me).unwrap().home(), before, "no home copied");
         assert_eq!(brains.news(), Vec::new());
         let mut wide = theirs;
-        wide.worth_half_minutes = WORTH_HALF_MINUTES * 2;
+        wide.stock_kj = STOCK_KJ * 2;
         // A lost step lands halfway.
         let rules = {
             let mut r = fire_rules();
             r.needs.trials.imitate_loss_percent = 100;
             r
         };
-        heard_kept(&mut brains, (me, mate, 4), Way::WorthHalfMinutes, wide, 100);
+        heard_kept(&mut brains, (me, mate, 4), Way::StockKj, wide, 100);
         brains.imitate(&world, &rules, me, &[me, mate]);
         let news = brains.news();
         assert_eq!(
-            brains.mind(me).unwrap().ways().worth_half_minutes,
-            WORTH_HALF_MINUTES * 3 / 2,
+            brains.mind(me).unwrap().ways().stock_kj,
+            STOCK_KJ * 3 / 2,
             "{news:?}"
         );
         let mind = brains.minds.get_mut(&me).unwrap();
-        mind.ways.worth_half_minutes = WORTH_HALF_MINUTES;
+        mind.ways.stock_kj = STOCK_KJ;
         mind.trial = Some(Trial {
             way: Way::StockKj,
             before: mind.ways,
@@ -24065,7 +24204,9 @@ mod tests {
     /// A trial of `me` judged at nightfall with `heard` days of unchanged
     /// mates summed, its own last day gathering `kj`: kept?
     fn judged_against(heard: HeardDays, before: Lately, kj: u64) -> bool {
-        let rules = fire_rules();
+        // The store judged on `trial_days`, not on its seasons.
+        let mut rules = fire_rules();
+        rules.needs.trials.horizon_seasons.clear();
         let mut world = World::empty(
             Calendar::new(1, 7200).unwrap(),
             Map::filled(64, 64, Terrain::Grass).with_camp(5, 5),
@@ -24077,9 +24218,9 @@ mod tests {
         let me = BodyId(1);
         let mind = brains.minds.get_mut(&me).unwrap();
         let ways = mind.ways;
-        mind.ways.worth_half_minutes *= 2;
+        mind.ways.stock_kj *= 2;
         mind.trial = Some(Trial {
-            way: Way::WorthHalfMinutes,
+            way: Way::StockKj,
             before: ways,
             started_day: 0,
             before_days: before,
@@ -24334,6 +24475,8 @@ mod tests {
         // The fixed steps: the rule without the content's temperance.
         let mut rules = fire_rules();
         rules.needs.temperance = Temperance::default();
+        // The store judged on `trial_days`, not on its seasons.
+        rules.needs.trials.horizon_seasons.clear();
         let judged = |will: u8, kept: bool| {
             let mut world = World::empty(
                 Calendar::new(1, 7200).unwrap(),
@@ -24346,9 +24489,9 @@ mod tests {
             let mind = brains.minds.get_mut(&BodyId(1)).unwrap();
             mind.will = will;
             let ways = mind.ways;
-            mind.ways.worth_half_minutes *= 2;
+            mind.ways.stock_kj *= 2;
             mind.trial = Some(Trial {
-                way: Way::WorthHalfMinutes,
+                way: Way::StockKj,
                 before: ways,
                 started_day: 0,
                 before_days: Lately {
@@ -24469,8 +24612,9 @@ mod tests {
         };
         let before = weights(&brains, 0, 10);
         assert!(before.iter().all(|c| c.2 == 100), "{before:?}");
-        // Five ways, and the hands (D57).
-        assert_eq!(before.len(), 6);
+        // Three steps (the night out, the store up or down), and the
+        // hands (D57).
+        assert_eq!(before.len(), 4);
         assert!(before.iter().any(|c| c.0 == Way::Hands));
         assert!(
             before.iter().all(|c| c.0 != Way::Home),
@@ -24530,8 +24674,6 @@ mod tests {
         // Every change but one heard given up, twice each (a teller judges
         // one trial of a way a day: each on its own day).
         for (i, (way, up)) in [
-            (Way::WorthHalfMinutes, true),
-            (Way::WorthHalfMinutes, false),
             (Way::SleepOut, true),
             (Way::StockKj, true),
             (Way::Home, true),
