@@ -41,6 +41,32 @@ use crate::tissue::Mode;
 /// (Cloos 1993: about 15 km).
 pub const LIGHT_M: i64 = 15_000;
 
+/// The megathrust, the fault a slab slides down under the overriding
+/// plate: an effective friction of 0.03, pore pressure included (0.03 to
+/// 0.05: Wang and Hu 2006; Gao and Wang 2014), ppm; on the lithostatic
+/// load of a forearc of 2,800 kg/m³; down to 40 km, where the interface
+/// stops sticking; along a plane dipping 20° (the seismogenic megathrust
+/// dips 10 to 30°, Hayes et al. 2018, Slab2). No ductile layer: the hot
+/// mantle wedge under it does not hold. Its mean shear stress, μ'ρgD/2,
+/// is 16.5 megapascals (Lamb 2006 found 7 to 15 from the forearcs' relief).
+pub const MEGATHRUST_MU_PPM: i64 = 30_000;
+/// See [`MEGATHRUST_MU_PPM`].
+pub const FOREARC_KG_M3: i64 = 2_800;
+/// See [`MEGATHRUST_MU_PPM`].
+pub const MEGATHRUST_KM: i64 = 40;
+/// sin 20°, ppm. See [`MEGATHRUST_MU_PPM`].
+pub const MEGATHRUST_SIN_PPM: i64 = 342_020;
+
+/// What the megathrust holds against the slab's slip, kg a m of trench
+/// (force over g): μ' ρ D² / (2 sin θ), the friction on the load summed
+/// down the plane to the depth D.
+#[must_use]
+pub fn megathrust_kg_m() -> i64 {
+    let d = i128::from(MEGATHRUST_KM * 1000);
+    (i128::from(MEGATHRUST_MU_PPM) * i128::from(FOREARC_KG_M3) * d * d
+        / (2 * i128::from(MEGATHRUST_SIN_PPM))) as i64
+}
+
 /// A slab: what has gone down at a stretch of trench.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slab {
@@ -432,7 +458,6 @@ mod tests {
     /// length gone down within 5 % of what the floor lost to it), its
     /// dipping side kept everywhere, its band steady.
     #[test]
-    #[ignore = "fails, a question for the project lead (step 4): the trench's interface holds as much as the continent behind it, which breaks instead"]
     fn a_retreating_trench_keeps_its_slab() {
         let (cols, rows, edge) = (46_usize, 8_usize, 20_usize);
         let s = Settings::default();
@@ -488,16 +513,25 @@ mod tests {
             })
             .map(|l| g.link_strength_at(l, 30_000).close)
             .sum();
-        let per = band / (edge * rows) as i64;
-        g.scene.force = (0..g.net.len())
-            .map(|i| {
-                if i % cols >= edge {
-                    return [0, 0];
-                }
-                let (_, f, _) = own_terms(k0.drag0[i], k0.lin[i], g.v0, 30_000 * VS, 0);
-                [f[0] / VS + per, f[1] / VS]
-            })
-            .collect();
+        // The drive follows the continent (the project lead's rule for the
+        // transport, 2 December): each continental cell, wherever it is
+        // now, gets its drag at 30 mm a year and its share of the band.
+        let (d0, l0, v0) = (k0.drag0[0], k0.lin[0], g.v0);
+        let drive = move |g: &mut Globe| {
+            let n = g.net.len();
+            let land = (0..n).filter(|&i| g.continental(i)).count().max(1) as i64;
+            let (_, f, _) = own_terms(d0, l0, v0, 30_000 * VS, 0);
+            g.scene.force = (0..n)
+                .map(|i| {
+                    if g.continental(i) {
+                        [f[0] / VS + band / land, f[1] / VS]
+                    } else {
+                        [0, 0]
+                    }
+                })
+                .collect();
+        };
+        drive(&mut g);
         g.subduction = true;
         let mut h = Hybrid::new(g, 5_000);
         let mut was: Option<Vec<(usize, usize)>> = None;
@@ -505,6 +539,7 @@ mod tests {
         let mut lines = Vec::new();
         let mut hops = 0;
         while moved_km < 20 * crate::tissue::CELL_KM && h.t_kyr() < 200_000 {
+            drive(&mut h.globe);
             let st = h.step(&s, pull, 1000);
             let g = &h.globe;
             moved_km += g.velocity(0)[0] * st.log.dt_kyr / 1_000_000;
@@ -535,6 +570,15 @@ mod tests {
                     worst_jaccard = worst_jaccard.min(best);
                 }
                 was = Some(now);
+            }
+            if h.t_kyr() == 61_000 {
+                let short = (g.ledger.area_short
+                    / i128::from(rows as i64 * crate::tissue::CELL_KM * 1000))
+                    as i64;
+                lines.push(format!(
+                    "      at 61 My: lost to closing {} km",
+                    short / 1000
+                ));
             }
             let km: i64 = g.slabs.iter().map(|sl| sl.km).sum();
             let down: i64 = g.slabs.iter().map(|sl| sl.down_m * sl.km).sum::<i64>() / km.max(1);
@@ -621,13 +665,43 @@ mod tests {
             "slab {down} m, floor lost {lost} m, wrong side {wrong_side}, worst band Jaccard {worst_jaccard}‰, moved {moved_km} km, {hops} hops, area error {}",
             st_err(g)
         );
-        assert!(
-            moved_km >= 20 * crate::tissue::CELL_KM * 9 / 10,
-            "the trench moved {moved_km} km"
+        let short =
+            (g.ledger.area_short / i128::from(rows as i64 * crate::tissue::CELL_KM * 1000)) as i64;
+        println!("lost to closing (not gone down) {short} m");
+        let land: i64 = (0..g.net.len())
+            .filter(|&i| g.continental(i))
+            .map(|i| g.area[i] + g.wait[i][0])
+            .sum();
+        let thick: i64 = (0..g.net.len())
+            .filter(|&i| g.continental(i))
+            .map(|i| g.cont[i] / g.area[i].max(1))
+            .max()
+            .unwrap_or(0);
+        let sea: i64 = (0..g.net.len())
+            .filter(|&i| !g.continental(i))
+            .map(|i| g.area[i] + g.wait[i][0])
+            .sum();
+        let short_sea: i64 = (0..g.net.len())
+            .filter(|&i| !g.continental(i) && i % cols < edge + 20)
+            .count() as i64;
+        println!(
+            "floor: {} km² ({} at the start), {} km² made new, cells of floor {short_sea}",
+            sea / 1_000_000,
+            ((cols - edge) * rows) as i64 * g.net.area_m2[0] / 1_000_000,
+            g.ledger.area_new / 1_000_000
+        );
+        println!(
+            "continent: {} km² ({} at the start), thickest crust {thick} m",
+            land / 1_000_000,
+            (edge * rows) as i64 * g.net.area_m2[0] / 1_000_000
         );
         assert!(
-            (down - lost).abs() * 20 <= lost,
-            "slab {down} m, floor lost {lost} m"
+            moved_km >= 20 * crate::tissue::CELL_KM,
+            "the plate moved {moved_km} km"
+        );
+        assert!(
+            (down - first - lost).abs() * 20 <= lost,
+            "slab {down} m ({first} laid), floor lost {lost} m"
         );
         assert_eq!(wrong_side, 0);
         assert!(worst_jaccard >= 900, "band Jaccard {worst_jaccard}‰");

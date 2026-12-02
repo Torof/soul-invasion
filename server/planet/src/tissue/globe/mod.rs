@@ -562,6 +562,32 @@ impl Globe {
     pub(crate) fn strength(&self, l: usize, slip_um: i64, memo: Option<&mut Memo>) -> Strength {
         let k = &self.net.links[l];
         let (i, j) = (k.i as usize, k.j as usize);
+        if self.on_slab[l] {
+            // A slab's interface: the megathrust, not the plates' columns
+            // (step 4).
+            let f = (i128::from(subduction::megathrust_kg_m())
+                * i128::from(self.full)
+                * i128::from(k.face_km)
+                / i128::from(self.whole)
+                * i128::from(self.noise[i] + self.noise[j])
+                / 2000) as i64;
+            let mut st = strength_of(
+                &self.laws(),
+                &self.setup,
+                [
+                    (self.continental(i), self.age_my(i)),
+                    (self.continental(j), self.age_my(j)),
+                ],
+                self.link_damage(l),
+                self.noise[i] + self.noise[j],
+                slip_um,
+                memo,
+                k.face_km,
+            );
+            st.close = f;
+            st.slide = f;
+            return st;
+        }
         let wall = |c: usize| (self.continental(c), self.age_my(c));
         strength_of(
             &self.laws(),
@@ -1342,8 +1368,9 @@ impl Globe {
             if sw == 0 {
                 continue;
             }
-            let area =
-                (i128::from(sw) * i128::from(self.area[u]) / i128::from(net.area_m2[u])) as i64;
+            // The floor packed against the trench goes down at the
+            // convergence's rate, however little of the cell is left.
+            let area = sw.min(self.area[u]);
             let mut q = [0_i64; 4];
             for fi in [0, 2, 3] {
                 q[fi] = (((i128::from(area) * i128::from(dens(fi, u).max(0))) >> 10) as i64)
