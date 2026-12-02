@@ -1178,9 +1178,10 @@ class OnePage(unittest.TestCase):
         self.assertEqual(len(groups), 1)                     # two adults, one departure
         g = groups[0]
         self.assertEqual((g["camp_from_n"], g["camp_to_n"], g["new"]), (1, 2, True))
-        svg = panels.moves_lines_svg(d, groups, lives)
-        self.assertIn('class=mva data-mv="0"', svg)
-        self.assertIn("campement 1 → 2", svg)
+        tree = panels.camp_tree_html(d, groups, lives)
+        self.assertLess(tree.index('data-cn="1"'), tree.index('data-cn="2"'))
+        self.assertIn("<ul><li><button type=button class=\"cnode\" data-cn=\"2\"", tree)   # 2 hangs under 1
+        self.assertIn("né journée 70 (cycle 2)", tree)
         d["home_changes"][0].update(camp_from=7, camp_to=8)   # the game's own measure wins
         self.assertEqual(panels.moves_groups(d)[0][0]["camp_from"], 7)
 
