@@ -127,6 +127,21 @@ pub struct JudgeProbe {
     pub minutes_true: u64,
     /// Game minutes of the superstitions done again.
     pub minutes_superstition: u64,
+    /// What became of each deed kept (piece 3 of fire, 2 December 2026:
+    /// does experience undo a superstition?): the problem its trial began
+    /// from, the day kept, the day its body no longer held it while
+    /// alive, the times it was done again.
+    fate: BTreeMap<(BodyId, Deed), Fate>,
+}
+
+/// What became of a deed kept ([`JudgeProbe::fate`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Fate {
+    problem: Option<u8>,
+    superstition: bool,
+    kept_day: u64,
+    dropped_day: Option<u64>,
+    redone: u64,
 }
 
 impl JudgeProbe {
@@ -172,6 +187,16 @@ impl JudgeProbe {
                         .mind(*body)
                         .map_or(0, |m| m.handwork().practised(*deed));
                     self.tracked.insert((*body, *deed), (*superstition, done));
+                    self.fate.insert(
+                        (*body, *deed),
+                        Fate {
+                            problem: *problem,
+                            superstition: *superstition,
+                            kept_day: day,
+                            dropped_day: None,
+                            redone: 0,
+                        },
+                    );
                     let name = (deed_name(content, *deed), *superstition);
                     match self.kept.last_mut() {
                         Some(k) if k.body == *body && k.at == *at => k.deeds.push(name),
@@ -225,6 +250,15 @@ impl JudgeProbe {
                 .map_or(*last, |m| m.handwork().practised(*deed));
             let again = u64::from(done.saturating_sub(*last));
             *last = done;
+            if let Some(fate) = self.fate.get_mut(&(*body, *deed)) {
+                fate.redone += again;
+                let held = brains
+                    .mind(*body)
+                    .is_some_and(|m| m.ways().hands.contains(*deed));
+                if !held && fate.dropped_day.is_none() {
+                    fate.dropped_day = Some(day);
+                }
+            }
             let minutes = if deed.gesture == Gesture::PickUp {
                 0
             } else {
@@ -309,9 +343,11 @@ impl JudgeProbe {
             bodies.dedup();
             bodies.len()
         };
+        let fates = self.fates(&refusal);
         json!({
             "on_outcome": self.on_outcome,
             "kinds": kinds,
+            "fates": fates,
             "first_true_keep": first,
             "kept_trials": kept,
             "redone": {
@@ -327,6 +363,36 @@ impl JudgeProbe {
                     self.minutes_superstition.saturating_mul(1000) / person_days.max(1),
             },
         })
+    }
+
+    /// What became of the deeds kept, by the problem kept from: true or
+    /// superstition, dropped later while their body lived, never done
+    /// again (piece 3 of fire, 2 December 2026).
+    fn fates(&self, refusal: &dyn Fn(Option<u8>) -> String) -> Vec<Value> {
+        // By the problem kept from: the deeds kept, true or superstition,
+        // dropped later while their body lived, never done again.
+        let mut fates: BTreeMap<String, [u64; 6]> = BTreeMap::new();
+        for f in self.fate.values() {
+            let row = fates.entry(refusal(f.problem)).or_default();
+            let at = if f.superstition { 0 } else { 3 };
+            row[at] += 1;
+            row[at + 1] += u64::from(f.dropped_day.is_some());
+            row[at + 2] += u64::from(f.redone == 0);
+        }
+        fates
+            .iter()
+            .map(|(refusal, r)| {
+                json!({
+                    "refusal": refusal,
+                    "superstitions": r[0],
+                    "superstitions_dropped": r[1],
+                    "superstitions_never_redone": r[2],
+                    "true": r[3],
+                    "true_dropped": r[4],
+                    "true_never_redone": r[5],
+                })
+            })
+            .collect()
     }
 }
 

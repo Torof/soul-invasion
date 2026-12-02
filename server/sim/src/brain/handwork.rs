@@ -4009,21 +4009,30 @@ fn back_from(
 /// For the measures only, read by no decision: the deeds of `thread` on
 /// the chain of a deed the written way names for the problem `problem`
 /// (a put-in of loose food for `full`, [`answers`]; of water for
-/// `thirst`, [`quenches`]; none for any other kind), whether or not it
-/// served. A kept deed not among them is counted a superstition.
+/// `thirst`, [`quenches`]; for `cold`, a deed that gave a thing that
+/// burns, piece 3 of fire, 2 December 2026; none for any other kind),
+/// whether or not it served. A kept deed not among them is counted a
+/// superstition.
 fn named(rules: &Content, thread: &[Made], problem: Option<u8>) -> Vec<Deed> {
     let refusal = problem
         .and_then(|k| rules.needs.problems.kind(k))
         .map(|k| k.refusal.as_str());
+    let warms = |d: Deed| product(rules, d).is_some_and(|p| kind_burning(p).is_some());
     let names = |d: Deed| match refusal {
         Some("full") => answers(rules, d),
         Some("thirst") => quenches(rules, d),
+        Some("cold") => warms(d),
         _ => false,
     };
+    // The seeds of the chain: the thing a named put-in filled; for the
+    // cold, the burning thing a named deed gave.
     let seeds: Vec<ItemId> = thread
         .iter()
-        .filter(|m| m.deed.gesture == Gesture::PutIn && names(m.deed))
-        .filter_map(|m| m.used[1])
+        .filter(|m| names(m.deed))
+        .filter_map(|m| match m.deed.gesture {
+            Gesture::PutIn => m.used[1],
+            _ => Some(m.gave),
+        })
         .collect();
     let mut out = Vec::new();
     back_from(thread, &seeds, |m| names(m.deed), &mut out);
@@ -4439,6 +4448,74 @@ mod tests {
                 tree: key
             })
         );
+    }
+
+    #[test]
+    fn for_the_measures_a_deed_kept_from_the_cold_is_true_on_the_chain_of_a_thing_that_burned() {
+        // Piece 3 of fire (2 December 2026), read by no decision: of a
+        // trial begun from the cold, the deeds on the chain of a thing
+        // that burned are the true answer; any other deed kept with them
+        // is a superstition, counted as such.
+        let (rules, _, _, _, birch) = by_a_birch();
+        let rules = rules
+            .with_burning(include_str!("../../../../content/burning.ron"))
+            .unwrap();
+        let cold = (0..=u8::MAX)
+            .find(|&k| {
+                rules
+                    .needs
+                    .problems
+                    .kind(k)
+                    .is_some_and(|p| p.refusal == "cold")
+            })
+            .unwrap();
+        let branch = material(&rules, "branch");
+        let pull = Deed {
+            gesture: Gesture::BreakOff,
+            on: birch | EMBERS,
+            with: NOTHING,
+        };
+        let take = Deed {
+            gesture: Gesture::PickUp,
+            on: branch,
+            with: NOTHING,
+        };
+        let lay = Deed {
+            gesture: Gesture::LayOn,
+            on: branch | FLAMES,
+            with: branch,
+        };
+        let stone = Deed {
+            gesture: Gesture::PickUp,
+            on: material(&rules, "flint"),
+            with: NOTHING,
+        };
+        let thread = [
+            Made {
+                deed: pull,
+                used: [None, None],
+                gave: ItemId(1),
+            },
+            Made {
+                deed: stone,
+                used: [None, None],
+                gave: ItemId(2),
+            },
+            Made {
+                deed: take,
+                used: [None, None],
+                gave: ItemId(3),
+            },
+            Made {
+                deed: lay,
+                used: [Some(ItemId(3)), Some(ItemId(1))],
+                gave: ItemId(3),
+            },
+        ];
+        let answer = named(&rules, &thread, Some(cold));
+        assert!(answer.contains(&pull) && answer.contains(&take) && answer.contains(&lay));
+        assert!(!answer.contains(&stone), "a superstition");
+        assert_eq!(named(&rules, &thread, None), Vec::new());
     }
 
     #[test]
@@ -6497,6 +6574,10 @@ mod tests {
             mind.handwork.barred = (day, Vec::new());
             mind.handwork.to = None;
             mind.handwork.pending = None;
+            // A pull at a branch drawn lays the flint down first, the
+            // world not run here: forgotten for the next draw.
+            mind.handwork.clearing = None;
+            mind.handwork.laid.clear();
             mind.doing = Doing::Nothing;
             if let HandsTurn::Decide(Some(d)) =
                 hands_turn(&world, &rules, (id, here), mind, (seed, &mut Vec::new()))
@@ -6560,12 +6641,17 @@ mod tests {
             "{news:?}"
         );
         // The pebble is the one thing it may take here (a cut needs an
-        // edge carried, a fold a thing that folds): it goes for it.
+        // edge carried, a fold a thing that folds); bare hands may also
+        // pull at the birch's branches (piece 3 of fire, 2 December 2026):
+        // it goes for one or the other.
         assert!(
             matches!(
                 decision.intention,
                 Intention::PickUp { item, .. } if item == pebble
-            ) || matches!(decision.intention, Intention::MoveTo { .. }),
+            ) || matches!(
+                decision.intention,
+                Intention::MoveTo { .. } | Intention::BreakOff { .. }
+            ),
             "{decision:?}"
         );
         assert!(mind.handwork.drew);

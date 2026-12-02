@@ -8,6 +8,7 @@
 //! the fires hands kept beyond their natural death.
 
 use serde_json::{Value, json};
+use sim::BodyId;
 use sim::burning::{Cause, FireLog, FireRecord};
 use sim::time::Season;
 
@@ -43,7 +44,14 @@ fn median(values: &mut [u64]) -> u64 {
 /// `per_day` is the calendar's ticks a journée, `days` the journées run,
 /// `days_per_cycle` the cycle's.
 #[must_use]
-pub fn json(log: Option<&FireLog>, per_day: u64, days: u64, days_per_cycle: u64) -> Value {
+#[allow(clippy::too_many_lines, reason = "one key of the block a line")]
+pub fn json(
+    log: Option<&FireLog>,
+    meals: &[(BodyId, u64, u32)],
+    per_day: u64,
+    days: u64,
+    days_per_cycle: u64,
+) -> Value {
     let Some(log) = log else {
         return json!({"on": false});
     };
@@ -95,6 +103,8 @@ pub fn json(log: Option<&FireLog>, per_day: u64, days: u64, days_per_cycle: u64)
             "bounded": f.bounded,
             "things": f.things,
             "food_g": f.food_g,
+            "roasted_g": f.roasted_g,
+            "animals": f.animals,
             "flared": f.flared,
             "seen_by": f.seen_by.len(),
             "fed": f.fed,
@@ -141,6 +151,7 @@ pub fn json(log: Option<&FireLog>, per_day: u64, days: u64, days_per_cycle: u64)
         },
         "list": list,
         "hands": hands(log, &kept),
+        "feeds": feeds(log, meals),
     })
 }
 
@@ -165,8 +176,20 @@ fn hands(log: &FireLog, kept: &dyn Fn(&FireRecord) -> u64) -> Value {
         "bodies": log.lays.iter().map(|l| l.body).collect::<std::collections::BTreeSet<_>>().len(),
         "on_fire": log.lays.iter().filter(|l| l.on_fire).count(),
         "caught": log.lays.iter().filter(|l| l.caught.is_some()).count(),
+        "against_trees": log.lays.iter().filter(|l| l.tree).count(),
+        "against_burning_trees": log.lays.iter().filter(|l| l.tree && l.on_fire).count(),
+        "caught_from_trees": log.lays.iter().filter(|l| l.tree && l.caught.is_some()).count(),
         "list": log.lays.iter().filter(|l| l.on_fire).map(|l| json!({
-            "body": l.body.0, "day": l.day, "caught": l.caught,
+            "body": l.body.0, "day": l.day, "caught": l.caught, "tree": l.tree,
+        })).collect::<Vec<_>>(),
+    },
+    "breaks": {
+        "count": log.breaks.len(),
+        "bodies": log.breaks.iter().map(|b| b.body).collect::<std::collections::BTreeSet<_>>().len(),
+        "on_fire": log.breaks.iter().filter(|b| b.on_fire).count(),
+        "brands": log.breaks.iter().filter(|b| b.gave).count(),
+        "list": log.breaks.iter().filter(|b| b.on_fire).map(|b| json!({
+            "body": b.body.0, "day": b.day, "gave": b.gave,
         })).collect::<Vec<_>>(),
     },
     "fed_fires": log.fires.iter().filter(|f| f.fed > 0).count(),
@@ -175,5 +198,21 @@ fn hands(log: &FireLog, kept: &dyn Fn(&FireRecord) -> u64) -> Value {
         "sum": log.fires.iter().map(kept).sum::<u64>(),
         "most": log.fires.iter().map(kept).max().unwrap_or(0),
     },
+    })
+}
+
+/// What burns left to eat and who ate it (piece 3 of fire, 2 December
+/// 2026): the roasted seeds and nuts and the small animals killed, and
+/// the meals of them, the bodies drawn to eat there.
+fn feeds(log: &FireLog, meals: &[(BodyId, u64, u32)]) -> Value {
+    let eaters: std::collections::BTreeSet<BodyId> = meals.iter().map(|m| m.0).collect();
+    json!({
+        "roasted_g": log.fires.iter().map(|f| f.roasted_g).sum::<u64>(),
+        "animals": log.fires.iter().map(|f| f.animals).sum::<u32>(),
+        "things": log.left_food.len(),
+        "meals": meals.len(),
+        "eaten_g": meals.iter().map(|m| u64::from(m.2)).sum::<u64>(),
+        "eaters": eaters.len(),
+        "eater_days": meals.iter().map(|m| (m.0, m.1)).collect::<std::collections::BTreeSet<_>>().len(),
     })
 }
