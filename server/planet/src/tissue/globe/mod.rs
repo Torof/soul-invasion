@@ -56,6 +56,13 @@ use net::{GS, Net, Outer, Shape, W, wcross, wdot, wnorm};
 
 /// Fixed point of the links' rows.
 const FX: u32 = 32;
+/// The evaluation's continuation starts with the yielding links' `vref`
+/// this many tenfolds under the law's ([`Globe::continued`]). None: step
+/// 2c tried three (1 mm a year first) and it did not converge where the
+/// rim yields (the damaged cap 0 steps in 10, the hot cap 4 in 10 against
+/// 3) at 6.4 to 6.8 times the cost; the last stage, started from the balance a
+/// tenfold under, still took 18 to 40 Newton steps.
+const CONTINUATION_DECADES: u32 = 0;
 /// A cell is continental when its continental crust is at least half a
 /// continent's thickness, m.
 const CONTINENT_HALF_M: i64 = CONTINENT_THICK as i64 * 50;
@@ -773,6 +780,7 @@ impl Globe {
     pub(crate) fn eval(
         &self,
         k: &Coeffs,
+        vref: i64,
         rows: &[Row],
         v: &[[i64; 2]],
         mut tan: Option<&mut Tangents>,
@@ -792,7 +800,7 @@ impl Globe {
         }
         for (l, row) in rows.iter().enumerate() {
             let (dn, ds) = row.at(v);
-            let r = respond(k.kl[l], &k.st[l], dn, ds, k.vref);
+            let r = respond(k.kl[l], &k.st[l], dn, ds, vref);
             energy += r.energy;
             row.scatter(r.fo, r.fs, &mut g);
             if let Some(t) = tan.as_deref_mut() {
@@ -1517,7 +1525,8 @@ impl Globe {
         (d, cap)
     }
 
-    /// The balance of forces on every cell, from the cells' velocities:
+    /// The balance of forces on every cell, from the cells' velocities
+    /// (through [`Globe::continued`], with [`CONTINUATION_DECADES`]):
     /// Newton's method on the energy (Picard's secant steps first), each
     /// step solved by preconditioned conjugate gradients (an inexact
     /// Newton step), then an exact line search along it (the energy is
@@ -1526,6 +1535,59 @@ impl Globe {
     /// drag of 0.2 mm a year) plus its rounding floor; stopped if the
     /// energy can no longer go down, or after [`NEWTON_MAX`] steps.
     pub(crate) fn balance(&mut self, k: &Coeffs, rows: &[Row], log: &mut Log) {
+        self.continued(k, rows, log, CONTINUATION_DECADES);
+    }
+
+    /// [`Globe::balance`] by continuation on the yielding links' viscous
+    /// part (a homotopy in the regularisation: Nocedal and Wright 2006,
+    /// § 11.3; Allgower and Georg 2003; for viscoplastic flows, Frigaard
+    /// and Nouar 2005): the balance found first with `vref` `decades`
+    /// tenfolds under its value (a yielding link's tangent then falls 10
+    /// to 10³ times below a holding one's, not 10⁴ to 10⁶), then with ten
+    /// times more at each stage, each from the one before, the last with
+    /// the law's own. A stage whose balance has no link yielding is
+    /// already the law's balance (the energies are the same wherever no
+    /// link yields, and convex): the next stage is the last. Each stage's
+    /// `vref`, Newton steps and whether it converged.
+    pub(crate) fn continued(
+        &mut self,
+        k: &Coeffs,
+        rows: &[Row],
+        log: &mut Log,
+        decades: u32,
+    ) -> Vec<(i64, usize, bool)> {
+        let mut decade = if k.vref > 0 { decades } else { 0 };
+        let mut stages = Vec::new();
+        let mut steps = 0;
+        loop {
+            let vref = k.vref / 10_i64.pow(decade);
+            self.newton(k, vref, rows, log);
+            stages.push((vref, log.picard, log.converged));
+            steps += log.picard;
+            if decade == 0 {
+                break;
+            }
+            decade = if self.yields_at(k, vref, rows) {
+                decade - 1
+            } else {
+                0
+            };
+        }
+        log.picard = steps;
+        stages
+    }
+
+    /// Whether any link yields at the cells' velocities.
+    fn yields_at(&self, k: &Coeffs, vref: i64, rows: &[Row]) -> bool {
+        rows.iter().enumerate().any(|(l, row)| {
+            let (dn, ds) = row.at(&self.v);
+            respond(k.kl[l], &k.st[l], dn, ds, vref).yields
+        })
+    }
+
+    /// One stage of [`Globe::balance`]: Newton's method at `vref`, from
+    /// the cells' velocities.
+    fn newton(&mut self, k: &Coeffs, vref: i64, rows: &[Row], log: &mut Log) {
         /// The line search's unit step, in its fixed point.
         const ONE: i64 = 1 << 20;
         let n = self.net.len();
@@ -1566,7 +1628,7 @@ impl Globe {
             }
             tan.picard = blend == 0;
             tan.blend = blend;
-            let (_, g) = self.eval(k, rows, &v, Some(&mut tan));
+            let (_, g) = self.eval(k, vref, rows, &v, Some(&mut tan));
             let pre = Fine::new(self, &tan, rows);
             // The worst cell's force over its tolerance (the drag of 0.2 mm
             // a year), ‰: read, not a test of the end (a stiff link rounds
@@ -1636,7 +1698,7 @@ impl Globe {
                             v[i][c] + ((i128::from(d[i][c]) * i128::from(a)) >> (20 + sh)) as i64;
                     }
                 }
-                let (_, g1) = self.eval(k, rows, tv, None);
+                let (_, g1) = self.eval(k, vref, rows, tv, None);
                 along(&g1, &d) >> sh
             };
             // The slope is close enough to zero when under a tenth of the

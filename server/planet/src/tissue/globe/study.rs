@@ -152,7 +152,7 @@ impl Case {
 
 /// The energy and the largest residual over its tolerance at `v`.
 fn state(g: &Globe, k: &Coeffs, rows: &[Row], v: &[[i64; 2]]) -> (i128, f64) {
-    let (e, gr) = g.eval(k, rows, v, None);
+    let (e, gr) = g.eval(k, k.vref, rows, v, None);
     let worst = (0..v.len())
         .map(|i| {
             let tol = (g.net.area_m2[i] / 1_000_000 * 200 * VS) as f64;
@@ -177,7 +177,7 @@ fn tangent_here(g: &Globe, k: &Coeffs, mode: &[Mode]) -> (Tangents, Vec<Row>) {
         link: vec![[0; 3]; m],
         holds: vec![false; m],
     };
-    g.eval(k, &rows, &g.v, Some(&mut t));
+    g.eval(k, k.vref, &rows, &g.v, Some(&mut t));
     (t, rows)
 }
 
@@ -333,6 +333,31 @@ fn study_vcycle_symmetry() {
             (x - y).abs() / x.abs(),
             (hx - hy).abs() / hx.abs(),
             pre.omega
+        );
+    }
+}
+
+#[test]
+#[ignore = "a study, run by hand"]
+fn study_continuation() {
+    // Step 2c: the balance by continuation on `vref` (three tenfolds
+    // under first) against Newton's method at once, on the weak rim.
+    let s = Settings::default();
+    for decades in [0, 3] {
+        let mut c = small_cap(12, 7.0, true);
+        let m = c.g.net.links.len();
+        let k = c.g.coeffs(&s, calm());
+        let through: Vec<bool> = (0..m).map(|l| c.g.joined(l)).collect();
+        let spins = c.g.spins(&through);
+        let rows = c.g.rows(&spins, &vec![true; m]);
+        let mut log = Log::default();
+        let stages = c.g.continued(&k, &rows, &mut log, decades);
+        let (ins, outs) = c.share();
+        let (e, r) = state(&c.g, &k, &rows, &c.g.v.clone());
+        println!(
+            "{decades} tenfolds under: stages (vref µm a year, newton, converged) {stages:?}; \
+             cg {}; inside {ins:.3}, outside {outs:.3}; E {e:.5e} (residual {r:.1} × tol)",
+            log.cg
         );
     }
 }
