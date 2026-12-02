@@ -183,6 +183,34 @@ fn cpu_s() -> f64 {
         .unwrap_or(0.0)
 }
 
+/// A fingerprint of the whole state (FNV-1a over every cell's velocity,
+/// crust, age and damage and every link's mode and deformation): two runs
+/// with the same are the same to the bit.
+fn fingerprint(g: &Globe) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |x: i64| {
+        for b in x.to_le_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for i in 0..g.net.len() {
+        let v = g.velocity(i);
+        for x in [
+            v[0], v[1], g.area[i], g.ocean[i], g.cont[i], g.agem[i], g.dmg[i],
+        ] {
+            eat(x);
+        }
+    }
+    for l in 0..g.net.links.len() {
+        eat(g.mode[l] as i64);
+        eat(g.jump[l][0]);
+        eat(g.jump[l][1]);
+    }
+    eat(g.t_kyr);
+    h
+}
+
 // --- Small vector arithmetic in floats (the probe's readings only).
 
 type F3 = [f64; 3];
@@ -954,6 +982,7 @@ fn cap(out: &Path, s: &Settings, planet: Net, pictures: bool, ring: Rim) -> Stri
     while h.t_kyr() < until {
         let clock = Instant::now();
         let st = h.step(s, calm(), 500);
+        println!("# cap state fingerprint {:016x}", fingerprint(&h.globe));
         println!(
             "# cap step: {} newton ({} cut under half), {} cg, converged {}, {} yielding, {:.1} s",
             st.log.picard,
@@ -1641,6 +1670,11 @@ fn transport(out: &Path, s: &Settings, planet: Net, pictures: bool) -> String {
                 }
             }
             let l = &g.ledger;
+            println!(
+                "# transport {} My: state fingerprint {:016x}",
+                t / 1000,
+                fingerprint(g)
+            );
             lines.push(format!(
                 "{:3} My: turned {:.0} km; continent {:.4} of its first area, {:.2} % of it on the wrong side of the coast; \
                  stripes: {off} of {checked} middle cells more than 2.5 My off (worst {worst:.2} My); \
