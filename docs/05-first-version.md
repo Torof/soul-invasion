@@ -792,6 +792,17 @@ alive 96.8 → 91.7, two collapses of tribe B by its water (seeds 1 and 4,
 35 and 32 dead of hunger in a season), deaths of want 1.0 → 7.8, the
 cause not yet found.
 
+**Since 25 November 2026** the simulation phase goes on decision by
+decision in `04`, each with its runs: the hands, three gestures and two
+materials (D57); food pooled at the hearth, the young first (D58);
+learning causes, believing before acting (D59); the objective slot
+(D60); gain, cost and risk, fatigue first (D61). On 2 December 2026,
+**fire in the world** (D62, #418): lightning, wood and ground that burn,
+embers, light and warmth, in the vivarium only and known to nobody, to
+be discovered by trial; and **learned lengths** (D53 amended, #419): a
+body counts on the light and the night it lived and on the crops it saw
+come, not on the calendar. The vivarium's measures are listed in `10`.
+
 Beside the vivarium, **the mountain** (decided 13 and 14 November 2026)
 is built in three pull requests: the heights in the chunks (D43), the
 slopes drawn by the client from them (D44), then the relief in the
