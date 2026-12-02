@@ -633,10 +633,8 @@ def couples_html(d):
         out.append(f"<p>Les journées où une femme pouvait tomber enceinte : <b>{fmt(bc.get('met') or 0)}</b> fois son mari était près d’elle et elle assez nourrie, "
                    f"<b>{fmt(bc.get('apart') or 0)}</b> fois il était trop loin, <b>{fmt(bc.get('thin') or 0)}</b> fois elle était trop maigre, "
                    f"<b>{fmt(bc.get('apart_and_thin') or 0)}</b> fois les deux.</p>")
-    fams = panels.families(d)
-    if fams:
-        out.append(panels.families_fold(d, fams))
-    return "".join(out)
+    return out[0] + panels.couples_frise_html(d) + (
+        f'<details class=fold><summary>Les matins ensemble ou séparés, et pourquoi</summary>{"".join(out[1:])}</details>' if len(out) > 1 else "")
 
 
 def moves_html(d):
@@ -686,8 +684,8 @@ LEADS = {
     "population": "Combien de vivants compte chaque tribu, journée après journée ; les bandes pâles sont les hivers.",
     "frise": "Chaque naissance au-dessus de la ligne et chaque mort en dessous, à la journée où elle arrive, sur le même temps que la courbe.",
     "ages": "Combien d’enfants, d’adultes et d’anciens vivent au fil du run, puis les hommes et les femmes de chaque âge à la fin, le départ en pointillé.",
-    "couples": "Combien de couples se forment ou se séparent, et si mari et femme se réveillent l’un près de l’autre : "
-               "sans cela, pas d’enfant.",
+    "couples": "Chaque couple sur une ligne, de son mariage à sa fin, ses enfants à leur naissance ; "
+               "cliquer un enfant ouvre sa fiche et sa famille.",
     "foyer": pooling.LEAD,
     "demenagements": "Chaque fois qu’un adulte change de foyer : quand, qui, à quelle distance et dans quelle direction, seul ou avec d’autres.",
     "chronique": "Ce qui s’est passé, dans l’ordre : d’abord les faits qui comptent, puis, à déplier, chaque fait un par un.",

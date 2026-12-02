@@ -1855,7 +1855,102 @@ def families_fold(d, fams=None):
     return f'<details class=fold><summary>Les {len(fams)} familles, une carte chacune</summary><div class=fams>{"".join(cards)}</div></details>'
 
 
+
+# --- the couples as a frieze: a line a couple, its children at their birth ------------------------
+
+def couples_frise_svg(d, rows, W=1000, L=84, R=14, rowh=12):
+    """One SVG: the seasons behind, a line a couple from wedding to parting or death, its children
+    as dots at their birth (blue a boy, pink a girl, a cross a child dead), hover for words."""
+    days = reading.run_days(d) or 1
+    yd = reading.year_days(d)
+    x = reading.Scale(0, days, L, W - R)
+    top = 4
+    Hh = top + max(1, len(rows)) * rowh + 4
+    g = [f'<svg class="chart cpl" viewBox="0 0 {W} {Hh}" role=img aria-label="les couples, de leur mariage à leur fin">']
+    for _c, si, a, b in reading.season_spans(days, yd):
+        g.append(f'<rect x="{x(a - 1):.1f}" y="0" width="{x(b) - x(a - 1):.1f}" height="{Hh}" fill="{reading.SEASON_FILL[si]}"/>')
+    for c in range(0, math.ceil(days / yd)):
+        g.append(f'<line x1="{x(c * yd):.1f}" x2="{x(c * yd):.1f}" y1="0" y2="{Hh}" stroke="{reading.CYCLE_LINE}" stroke-width="1.3"/>')
+    for i, r in enumerate(rows):
+        y = top + i * rowh + rowh / 2
+        a = x(max(0, r["start"] - 1))
+        b = x(r["end"] if r["end"] is not None else days)
+        t = r["tribe"] or "A"
+        kids = r["kids"]
+        dead = sum(1 for k in kids if k.get("died"))
+        end = ("ensemble à la fin" if r["how"] is None else
+               f"séparés {reading.day_fr(d, r['end'])}" if r["how"] == "parted" else
+               f"jusqu’à la mort de {reading.person_fr(r['who_died'])}, {reading.day_fr(d, r['end'])}")
+        title = (f"couple {r['n']} · {reading.person_fr(r['woman'])} et {reading.person_fr(r['man'])}, tribu {' et '.join(r['tribes'])} · "
+                 f"mariés {'au départ' if r['start'] <= 1 else reading.day_fr(d, r['start'])} · {end} · "
+                 f"{len(kids)} enfant{'s' if len(kids) > 1 else ''}" + (f" ({dead} mort{'s' if dead > 1 else ''})" if dead else ""))
+        g.append(f'<g class=crow><text x="{L - 8}" y="{y + 3.5:.1f}" text-anchor=end font-size="10">couple {r["n"]}</text>'
+                 f'<circle cx="{L - 4}" cy="{y:.1f}" r="2.6" fill="var(--t{h(t)})"/>'
+                 f'<rect x="{a:.1f}" y="{y - 3:.1f}" width="{max(1.5, b - a):.1f}" height="6" rx="3" fill="var(--t{h(t)})" fill-opacity=".45"><title>{h(title)}</title></rect>')
+        if r["how"] == "parted":
+            g.append(f'<line x1="{b:.1f}" x2="{b:.1f}" y1="{y - 5:.1f}" y2="{y + 5:.1f}" stroke="var(--ink2)" stroke-width="2"><title>{h(title)}</title></line>')
+        elif r["how"] == "died":
+            g.append(f'<text x="{b + 2:.1f}" y="{y + 3.5:.1f}" font-size="10" fill="var(--ink2)">†<title>{h(title)}</title></text>')
+        for k in kids:
+            kx = x(k["born_day"] - .5)
+            col = "var(--man)" if k.get("sex") == "man" else "var(--woman)"
+            kt = (f"{reading.person_fr(k.get('id'))}, {'fils' if k.get('sex') == 'man' else 'fille'} du couple {r['n']}, né{'e' if k.get('sex') == 'woman' else ''} {reading.day_fr(d, k['born_day'])}"
+                  + (f", mort{'e' if k.get('sex') == 'woman' else ''} {reading.day_fr(d, (k.get('died') or {}).get('day'))}" if k.get("died") else "")
+                  + " : cliquer pour sa fiche")
+            if k.get("died"):
+                mark = (f'<path d="M{kx - 3:.1f} {y - 3:.1f}L{kx + 3:.1f} {y + 3:.1f}M{kx - 3:.1f} {y + 3:.1f}L{kx + 3:.1f} {y - 3:.1f}" '
+                        f'stroke="{col}" stroke-width="2" stroke-linecap="round"/>')
+            else:
+                mark = f'<circle cx="{kx:.1f}" cy="{y:.1f}" r="3.4" fill="{col}" stroke="var(--surface)" stroke-width="1"/>'
+            g.append(f'<g class=kid data-person="{int(k.get("id"))}" style="cursor:pointer">{mark}<title>{h(kt)}</title></g>')
+        g.append("</g>")
+    g.append("</svg>")
+    return "".join(g)
+
+
+def couples_frise_html(d):
+    """The couples' frieze with its head (the cycles named), a filter by tribe, a scroll box."""
+    rows = reading.couples_list(d)
+    if not rows:
+        return '<p class=muted>Aucun couple dans ce run.</p>'
+    days = reading.run_days(d) or 1
+    yd = reading.year_days(d)
+    W, L, R = 1000, 84, 14
+    x = reading.Scale(0, days, L, W - R)
+    head = [f'<svg class="chart cpl cplh" viewBox="0 0 {W} 22" aria-hidden=true>']
+    every = 1 if days / yd <= 12 else 2 if days / yd <= 30 else 5
+    for c in range(0, math.ceil(days / yd)):
+        if c % every == 0:
+            head.append(f'<text x="{x(c * yd) + 4:.1f}" y="15" font-size="11" font-weight="600">cycle {c + 1}</text>')
+        head.append(f'<line x1="{x(c * yd):.1f}" x2="{x(c * yd):.1f}" y1="4" y2="22" stroke="{reading.CYCLE_LINE}" stroke-width="1.3"/>')
+    head.append("</svg>")
+    ts = reading.tribes(d)
+    frames = [("tous", rows)] + [(t, [r for r in rows if t in r["tribes"]]) for t in ts]
+    seg = "".join(f'<button type=button data-cplf="{h(k)}" aria-pressed="{"true" if i == 0 else "false"}">'
+                  f'{"tous" if k == "tous" else "tribu " + h(k)} <small>{len(v)}</small></button>' for i, (k, v) in enumerate(frames))
+    bodies = "".join(f'<div class=cplb data-cplb="{h(k)}"{"" if i == 0 else " hidden"}>{couples_frise_svg(d, v)}</div>' for i, (k, v) in enumerate(frames))
+    legend = ('<i class=sw style="background:var(--man)"></i>un fils, <i class=sw style="background:var(--woman)"></i>une fille, '
+              '✕ un enfant mort ; la barre, du mariage à la séparation (┃) ou à la mort d’un des deux (†) ; '
+              'à droite sans marque : ensemble à la fin. Survoler une barre : le couple ; cliquer un enfant : sa fiche, et dans la fiche, sa famille.')
+    return (f'<div class=cplbox><div class=cplbar><span class=seg role=group aria-label="couples montrés">{seg}</span></div>'
+            f'{"".join(head)}<div class=cplscroll>{bodies}</div></div>'
+            + reading.season_legend_html() + f'<p class=caption>{legend}</p>'
+            + """<script>(()=>{const b=document.currentScript.previousElementSibling.previousElementSibling.previousElementSibling;
+b.querySelectorAll('[data-cplf]').forEach(x=>x.addEventListener('click',()=>{b.querySelectorAll('[data-cplf]').forEach(y=>y.setAttribute('aria-pressed',y===x));
+b.querySelectorAll('[data-cplb]').forEach(y=>y.hidden=y.dataset.cplb!==x.dataset.cplf);}));})();</script>""")
+
 SECTIONS_CSS = """
+.cplbox{background:var(--surface);border:1px solid var(--edge);border-radius:12px;box-shadow:var(--shadow);padding:.4em .5em;margin:.6em 0}
+.cplbar{margin:.1em 0 .3em}.cplbox .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.cplbox .seg button{border:0;border-radius:0;padding:.2em .7em;font-size:.88em;background:var(--surface);color:var(--ink)}
+.cplbox .seg button[aria-pressed=true]{background:var(--ink);color:var(--page)}
+.cplscroll{max-height:70vh;overflow-y:auto}svg.chart.cpl{border-radius:0;box-shadow:none;display:block}
+svg.cpl .crow:hover rect{fill-opacity:.8}svg.cpl .kid:hover circle{r:5}
+.ptree{display:flex;flex-direction:column;gap:.35em;margin:.3em 0 .8em}.ptr{display:flex;gap:.6em;align-items:baseline}
+.ptl{flex:0 0 7.5em;font-size:.82em;color:var(--muted);text-align:right}.ptc{display:flex;flex-wrap:wrap;gap:.35em .8em}
+.ptp{display:inline-flex;gap:.3em;align-items:baseline;flex-wrap:wrap}
+a.pt{padding:.05em .45em;border-radius:6px;border:1px solid var(--edge);border-left:4px solid var(--muted);text-decoration:none;color:var(--ink);font-size:.9em}
+a.pt.m{border-left-color:var(--man)}a.pt.w{border-left-color:var(--woman)}a.pt.dead{color:var(--muted)}a.pt:hover{background:var(--zebra)}
 .ytiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:.7em;margin:.8em 0 1em}
 .yt{background:var(--surface);border:1px solid var(--edge);border-radius:10px;padding:.55em .8em;box-shadow:var(--shadow)}
 .yt .k{font-size:.82em;color:var(--ink2);font-weight:600}.yt .v{font-size:1.5em;font-weight:700;font-variant-numeric:tabular-nums}.yt .s{font-size:.78em;color:var(--muted)}

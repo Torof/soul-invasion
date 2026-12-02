@@ -68,6 +68,12 @@ def season_spans(days, yd):
     return out
 
 
+def season_legend_html():
+    """The four season swatches in a caption line."""
+    return ('<p class=caption>' + " ".join(f'<i class=sw style="background:var(--{v})"></i>{n}' for n, v in
+            (("printemps", "spring"), ("été", "summer"), ("automne", "autumn"), ("hiver", "winter"))) + "</p>")
+
+
 def season_legend_svg(x, y):
     """The four season swatches, in a row from (x, y)."""
     g = []
@@ -2520,7 +2526,6 @@ def person_card(d, pid):
                  f"{'personne ne l’a cru' if not le['believers'] else plural(len(le['believers']), 'personne') + ' l’ont cru' if len(le['believers']) > 1 else '1 personne l’a cru'}</li>"
                  for le in lessons)
     cl = "".join(f"<li>journée {c['day']} : copie {person_link(c['from'])} : {h(c['way'])}{' (en perdant un cran)' if c['loss'] else ''}</li>" for c in copies)
-    kids = [k for k in d.get("people", []) if pid in (k.get("mother"), k.get("father"))]
     ways = p.get("ways") or {}
     way_txt = (f"{'dort dehors' if ways.get('sleep_out') else 'rentre dormir au camp'}, {search_fr(ways)}"
                f"garde {fmt(ways.get('stock_kj'))} kJ avant le repos") if ways else "esprit jamais lu"
@@ -2532,14 +2537,108 @@ def person_card(d, pid):
             f'<p>{born}. {fate}.</p>{frise_svg(d, p, copies, lessons)}'
             f'<p class=caption><i class="g c-try">○</i>essai <i class="g c-kept">◆</i>gardé <i class="g c-fire">▲</i>raconté ou copié au feu '
             f'<i class="g c-birth">●</i>un enfant <i class="g c-bg">■</i>sa mort</p>'
-            f'<p><b>Volonté</b> {h(will)} · <b>À la fin</b> : {h(way_txt)} · <b>Enfants</b> : '
-            f'{", ".join(person_link(k.get("id")) for k in kids) or "aucun"}.</p>'
+            f'<h4>Sa famille</h4>{family_tree_html(d, pid)}'
+            f'<p><b>Volonté</b> {h(will)} · <b>À la fin</b> : {h(way_txt)}.</p>'
             f'<p><b>Ce qu’{pron} a fait</b> : {fmt(p.get("gathered_kj"))} kJ cueillis, {fmt(p.get("meals"))} repas ; '
             f'{fmt(hours_to_days(p.get("thin_hours")))} journées maigres ; {plural(len(heard), "leçon")} entendue{"s" if len(heard) > 1 else ""} au feu et crue{"s" if len(heard) > 1 else ""} ; '
             f'copié{e} {fmt(len(copied_from_me))} fois par d’autres ; {fmt(len(bel))} lieux en tête à la fin ({fmt(nseen)} vus, {fmt(len(bel) - nseen)} entendus).</p>'
             + sec(f"Ce qu’{pron} a essayé ({len(trials)}, {plural(len(kept), 'gardé')})", tl, "rien essayé")
             + sec(f"Ce qu’{pron} a raconté au feu ({len(lessons)})", ll, "rien raconté")
             + sec(f"Ce qu’{pron} a copié ({len(copies)})", cl, "rien copié"))
+
+
+def couples_list(d):
+    """Every couple of the run, a row each in the order of their wedding: `{"n", "woman", "man",
+    "tribe", "start", "end", "how", "who_died", "kids"}`. `end` is the first parting of the pair
+    or the first death of one of them after the wedding (None: together at the end); a pair wed
+    twice is two rows; a child born in the run goes to the latest row of its parents begun before
+    its birth."""
+    people = {p.get("id"): p for p in d.get("people", [])}
+    weds = set()
+    for p in d.get("people", []):
+        for sp in p.get("spouses") or []:
+            if sp.get("id") in people:
+                weds.add((tuple(sorted((p.get("id"), sp.get("id")))), sp.get("day") or 1))
+    rows = []
+    for pair, day in sorted(weds, key=lambda k: (k[1], k[0])):
+        a, b = people[pair[0]], people[pair[1]]
+        woman, man = (a, b) if a.get("sex") == "woman" else (b, a)
+        ends = []
+        for x, y in ((woman, man), (man, woman)):
+            ends += [(pt["day"], "parted", None) for pt in x.get("parted") or []
+                     if pt.get("id") == y.get("id") and isinstance(pt.get("day"), int) and pt["day"] >= day]
+        for x in (woman, man):
+            dd = (x.get("died") or {}).get("day")
+            if isinstance(dd, int) and dd >= day:
+                ends.append((dd, "died", x.get("id")))
+        end = min(ends) if ends else (None, None, None)
+        rows.append({"woman": woman.get("id"), "man": man.get("id"), "tribe": woman.get("tribe") or man.get("tribe"),
+                     "tribes": sorted({woman.get("tribe"), man.get("tribe")} - {None}),
+                     "start": day, "end": end[0], "how": end[1], "who_died": end[2], "kids": []})
+    by_pair = {}
+    for r in rows:
+        by_pair.setdefault((r["woman"], r["man"]), []).append(r)
+    for k in d.get("people", []):
+        if k.get("born") == "start" or not isinstance(k.get("born_day"), int):
+            continue
+        rs = by_pair.get((k.get("mother"), k.get("father")))
+        if rs:
+            begun = [r for r in rs if r["start"] <= k["born_day"]]
+            (begun[-1] if begun else rs[0])["kids"].append(k)
+    for i, r in enumerate(rows):
+        r["n"] = i + 1
+        r["kids"].sort(key=lambda k: k.get("born_day") or 0)
+    return rows
+
+
+def family_tree_html(d, pid):
+    """A person's family for its card: grandparents, parents, the person with its couples,
+    children and grandchildren, a row a generation; every name opens its own card."""
+    people = {p.get("id"): p for p in d.get("people", [])}
+    p = people.get(pid) or {}
+    couples = couples_list(d)
+
+    def chip(i, extra=""):
+        x = people.get(i)
+        if x is None:
+            return f'<span class="pt unk">{h(person_fr(i))}</span>'
+        dead = " dead" if x.get("died") else ""
+        sex = " m" if x.get("sex") == "man" else " w" if x.get("sex") == "woman" else ""
+        return (f'<a class="pt{sex}{dead}" data-person="{int(i)}" href="#fiche-{int(i)}">{h(person_fr(i))}'
+                f'{" †" if dead else ""}{extra}</a>')
+
+    def pair(m, f):
+        if m is None and f is None:
+            return ""
+        return '<span class=ptp>' + " ♥ ".join(chip(i) for i in (m, f) if i is not None) + "</span>"
+
+    def row(label, inner):
+        return f'<div class=ptr><span class=ptl>{label}</span><div class=ptc>{inner}</div></div>' if inner else ""
+
+    mo, fa = p.get("mother"), p.get("father")
+    grand = "".join(pair((people.get(x) or {}).get("mother"), (people.get(x) or {}).get("father")) for x in (mo, fa) if x is not None)
+    mine = [c for c in couples if pid in (c["woman"], c["man"])]
+    yd = year_days(d)
+    def wed(c):
+        other = c["man"] if c["woman"] == pid else c["woman"]
+        span = f'couple {c["n"]}, marié{"e" if p.get("sex") == "woman" else ""} au cycle {(c["start"] - 1) // yd + 1}'
+        if c["how"] == "parted":
+            span += f', séparés au cycle {(c["end"] - 1) // yd + 1}'
+        elif c["how"] == "died":
+            woman = p.get("sex") == "woman"
+            what = ("morte" if woman else "mort") if c["who_died"] == pid else ("veuve" if woman else "veuf")
+            span += f', {what} au cycle {(c["end"] - 1) // yd + 1}'
+        return f'<span class=ptp>{chip(other)} <small class=muted>({h(span)})</small></span>'
+    kids = sorted((k for k in d.get("people", []) if pid in (k.get("mother"), k.get("father"))), key=lambda k: k.get("born_day") or 0)
+    kid_ids = {k.get("id") for k in kids}
+    gkids = [k for k in d.get("people", []) if k.get("mother") in kid_ids or k.get("father") in kid_ids]
+    return ('<div class=ptree>'
+            + row("grands-parents", grand)
+            + row("parents", pair(mo, fa) or '<span class=muted>là au départ, parents inconnus</span>')
+            + row("conjoints", "".join(wed(c) for c in mine) or '<span class=muted>jamais marié' + ("e" if p.get("sex") == "woman" else "") + "</span>")
+            + row("enfants", "".join(chip(k.get("id")) for k in kids) or '<span class=muted>aucun</span>')
+            + row("petits-enfants", "".join(chip(k.get("id")) for k in gkids))
+            + "</div>")
 
 
 FICHE_JS = """
