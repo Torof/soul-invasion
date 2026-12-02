@@ -1124,6 +1124,23 @@ class OnePage(unittest.TestCase):
         self.assertFalse(json.loads(panels.piece(old, "relief", 1)[0])["known"])
         self.assertEqual(json.loads(panels.piece(old, "nourriture", 1)[0])["cells"], [])
 
+    def test_the_campements_for_the_map(self):
+        d = {"meta": {"days_per_year": 64}, "people": [{"id": 1, "tribe": "A"}, {"id": 2, "tribe": "B"}],
+             "years": [{"year": 1, "tribe": "A", "last_day": 64}, {"year": 1, "tribe": "B", "last_day": 64}],
+             "campements": {"cycles": [
+                 {"cycle": 1, "camps": [{"id": 0, "fire": [10, 10], "homes": [[10, 10], [14, 10]], "people": [1, 3, 4], "by_tribe": [3, 0]}]},
+                 {"cycle": 2, "camps": [{"id": 0, "fire": [10, 10], "homes": [[10, 10]], "people": [1, 5], "by_tribe": [2, 0]},
+                                        {"id": 2, "fire": [90, 90], "homes": [[90, 90]], "people": [2], "by_tribe": [0, 1]}]}],
+                 "events": [{"day": 0, "kind": "born", "camp": 0, "other": None},
+                            {"day": 70, "kind": "left_alone", "camp": 0, "other": 2}]}}
+        m = panels.campements_map(d)
+        self.assertEqual((m["camps"]["0"]["first"], m["camps"]["0"]["last"], m["camps"]["0"]["tribe"]), (1, 2, "A"))
+        self.assertEqual(m["camps"]["0"]["at"][2][5], 4)            # 1, 3, 4 then 5: four have lived there
+        self.assertEqual(m["camps"]["2"]["at"][2][6], 2)            # a solitaire: its one person
+        self.assertEqual(m["camps"]["2"]["tribe"], "B")
+        self.assertEqual(m["events"], [[1, "born", 0, None], [2, "left_alone", 0, 2]])
+        self.assertIsNone(panels.campements_map({"people": []}))   # an older run: the old camps
+
     def test_a_drifting_camp_stays_one_camp_and_a_far_move_starts_another(self):
         stays = [(1, 1, (0, 0)), (2, 3, (60, 0)), (4, 4, (90, 0)), (5, 6, (400, 0))]
         self.assertEqual(panels.camp_sites(stays), [[1, 4, [50, 0]], [5, 6, [400, 0]]])
