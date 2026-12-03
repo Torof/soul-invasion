@@ -1149,17 +1149,12 @@
        "nom": "chance de copier",
        "valeur": "20 %, à proportion de la volonté du conteur",
        "code": "trials.imitate_percent"
-      },
-      {
-       "nom": "copie imparfaite",
-       "valeur": "25 % des fois",
-       "code": "trials.imitate_loss_percent"
       }
      ],
      "etat": "construit",
      "depuis": "23 novembre 2026",
      "doute": "Une manière copiée n'est jugée par personne : elle reste jusqu'au prochain essai.",
-     "code": "brain.rs:imitate, brain.rs:copy_way"
+     "code": "brain.rs:imitate, Way::copy"
     },
     {
      "nom": "Pas d'essai sans problème vécu (règle 5)",

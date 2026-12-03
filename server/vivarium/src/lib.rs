@@ -3846,7 +3846,6 @@ pub fn run_watched(
                     body,
                     from,
                     way,
-                    lost,
                     before,
                     after,
                     ..
@@ -3854,10 +3853,9 @@ pub fn run_watched(
                     let person = people.entry(*body).or_default();
                     person.copied += 1;
                     let what = format!(
-                        "{} copies {}{}: {}",
+                        "{} copies {}: {}",
                         name(*body),
                         name(*from),
-                        if *lost { ", losing a step" } else { "" },
                         way_words(*way, after)
                     );
                     (
@@ -7752,7 +7750,6 @@ mod tests {
 
             imitate_tiles: 12,
             imitate_percent: 100,
-            imitate_loss_percent: 50,
             ..Trials::default()
         };
         content
