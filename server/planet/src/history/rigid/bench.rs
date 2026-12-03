@@ -140,9 +140,9 @@ pub(crate) const EARTH: [Reference; 20] = [
     },
     Reference {
         column: "col-max",
-        earth: "the thickest crust, Tibet and the Andes' Altiplano, ~70 to 75 km; over 60 km only under the highest ranges",
-        source: "textbook values",
-        checked: false,
+        earth: "the thickest crust, under the Tibetan plateau: 60 to 75 km, 70 to 75 under southern Tibet, the deepest Moho ~70 to 85 km; over 60 km only under the highest plateaus",
+        source: "Zhang et al. 2011, J. Asian Earth Sci. 40, review of 35 years of deep seismic soundings, abstract",
+        checked: true,
     },
     Reference {
         column: "slab-tear",
