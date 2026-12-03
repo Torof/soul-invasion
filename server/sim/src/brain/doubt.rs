@@ -20,15 +20,26 @@
 //!   feeling: read at the moment of deciding.
 //! - **Three outcomes** (the project lead, 2 December 2026): when the truth
 //!   of the tale decides (one would go if the place is as told, not if it
-//!   is not), the body goes to see first when the cheaper of the two blind
-//!   errors (going on a false tale, the doubt; staying on a true one, the
-//!   belief) times what the decision changes over its days costs more than
-//!   going to see (the walk there and back and the day: [`check_cost`];
-//!   [`goes_to_see`]: the value of information, simplified). Otherwise it decides on what it believes: a low doubt
-//!   accepts (it goes), a high one refuses without going.
+//!   is not), the body goes to see first when what it expects to lose by
+//!   deciding blind costs more than going to see (the walk there and back
+//!   and the day: [`check_cost`]). Blind, it takes the cheaper error:
+//!   staying on a true tale loses what the place would give, believed at
+//!   its trust; going on a false one loses what the move costs, at its
+//!   doubt; each over the days the decision holds, and a body in lack
+//!   loses more ([`goes_to_see`]: the value of information). Otherwise it
+//!   decides on what it believes: a low doubt accepts (it goes), a high
+//!   one refuses without going.
 //! - **Verifying**: a day gathering at the place ([`Checking`]), then, at
-//!   the next fire, its own notes decide, and what they found moves its
+//!   the next fire, its own notes decide: the tale is found as told when
+//!   the place, as it saw it, is worth the move; what they found moves its
 //!   record of the teller.
+//! - **No written threshold** (amended 3 December 2026, N9; the project
+//!   lead: « On retire les seuils écrits et on fait une estimation. »):
+//!   the reach was half a day's light, a check was held three journées, a
+//!   tale was confirmed at half the gain told. Now the walk weighs in the
+//!   cost and only a day too short for it bars the way; a check is
+//!   dropped at the fire after its journée if it saw nothing; found as
+//!   told is what the decision needs.
 //!
 //! Lightness: a record is eight bytes a teller (sixteen tellers at most), a
 //! check twenty-four; nothing runs by tick.
@@ -222,36 +233,61 @@ pub(super) fn vouched_in(
     i16::try_from(sum.checked_div(n).unwrap_or(0)).unwrap_or(0)
 }
 
-/// Whether a body goes to see before deciding (D67): when the cheaper of
-/// the two blind errors, the `doubt` (going on a false tale) or the belief
-/// (staying on a true one), times the `stake` (what the decision changes
-/// over its days), costs more than `check`, going there and back; never
-/// with no way to see it (`None`). The value of information (Howard 1966),
-/// simplified: either blind error costs the whole stake.
+/// Whether a body goes to see before deciding (D67, amended 3 December
+/// 2026, N9: an estimate, no written threshold): when what it expects to
+/// lose by deciding blind costs more than `check`, going there and back;
+/// never with no way to see it (`None`). Deciding blind, it takes the
+/// cheaper of two errors: staying when the tale is true misses what the
+/// place would give a day more (`missed`, believed at a hundred less the
+/// `doubt`); going when it is false wastes the move there and the walk
+/// back once it finds it so (`wasted` a day, at the `doubt`); each over the
+/// `days` the decision holds (the stake's horizon), and either costs a
+/// body in lack its `urgency` besides (a wrong turn weighs more on one
+/// already short). The value of information (Howard 1966).
 #[must_use]
-pub(super) fn goes_to_see(doubt: u8, stake: i64, check: Option<i64>) -> bool {
+pub(super) fn goes_to_see(
+    doubt: u8,
+    (missed, wasted): (i64, i64),
+    (days, urgency): (i64, i64),
+    check: Option<i64>,
+) -> bool {
     let Some(check) = check else {
         return false;
     };
-    let doubt = doubt.min(100);
-    let least = i64::from(doubt.min(100 - doubt));
-    stake.saturating_mul(least) / 100 > check
+    let doubt = i64::from(doubt.min(100));
+    let missed = missed
+        .max(0)
+        .saturating_mul(days)
+        .saturating_add(urgency.max(0));
+    let wasted = wasted
+        .max(0)
+        .saturating_mul(days)
+        .saturating_add(urgency.max(0));
+    let least = (missed.saturating_mul(100 - doubt)).min(wasted.saturating_mul(doubt)) / 100;
+    least > check
 }
 
 /// The three outcomes of a tale weighed (D67): `if_true` and `if_false`,
 /// what the place is worth a day if it is as told or no better than home;
 /// above `margin` it is worth going. The truth not deciding:
-/// [`Doubted::Moot`]; else to see ([`goes_to_see`]), or decided on what it
-/// believes: `believed` worth it, accepted; not, refused.
+/// [`Doubted::Moot`]; else to see ([`goes_to_see`]: over `days`, with
+/// the body's `urgency`; going on a false tale costs the move there and
+/// back, twice what `if_false` loses), or decided on what it believes:
+/// `believed` worth it, accepted; not, refused.
 #[must_use]
 pub(super) fn doubted(
     (if_true, if_false, margin): (i64, i64, i64),
-    (doubt, stake, check): (u8, i64, Option<i64>),
+    (doubt, days, urgency, check): (u8, i64, i64, Option<i64>),
     believed: bool,
 ) -> Doubted {
     if if_true <= margin || if_false > margin {
         Doubted::Moot
-    } else if goes_to_see(doubt, stake, check) {
+    } else if goes_to_see(
+        doubt,
+        (if_true - margin, if_false.saturating_mul(-2)),
+        (days, urgency),
+        check,
+    ) {
         Doubted::Verify
     } else if believed {
         Doubted::Accepted
@@ -263,13 +299,15 @@ pub(super) fn doubted(
 /// What going to see a place `tiles` away costs a body (D67), in per mille
 /// of a day of need: the walk there and back ([`Walk::round_trip`]) and
 /// its day, a day of gathering there instead of here (what a day is worth
-/// to it; the study's table, §6.4); `None` when the walk there and back
-/// takes more than half its day's light, leaving no half day there to see
-/// it: out of its body's reach in a day (no age written: a small child's
-/// legs and day do not carry it).
+/// to it; the study's table, §6.4); `None` when its day's walk does not
+/// hold the walk there and back, leaving no light there to see it: out of
+/// its body's reach in a day (no age written: a small child's legs and
+/// day do not carry it). Amended 3 December 2026 (N9): the reach was half
+/// its day's light, a number written; now the walk weighs in the cost, and
+/// only a day too short for it bars the way.
 #[must_use]
 pub(super) fn check_cost(walk: Walk, tiles: u64) -> Option<i64> {
-    if walk.day_tiles == 0 || tiles.saturating_mul(4) > walk.day_tiles {
+    if walk.day_tiles == 0 || tiles.saturating_mul(2) >= walk.day_tiles {
         return None;
     }
     i64::try_from(walk.round_trip(tiles).saturating_add(walk.day_worth)).ok()
@@ -395,10 +433,13 @@ impl Brains {
     /// its day at a place it went to see. Its own memory checked: it
     /// weighs its move again on its notes now ([`weigh_moving`]), and may
     /// call it at this fire. A call checked: its own day there against the
-    /// gain told moves its record of the caller (`doubt.found_percent`),
-    /// then it weighs the move on its own notes, with the caller if it is
-    /// here; those who go, go now (as a call kept for a spouse, D56). A
-    /// check not done within three journées is dropped. The news.
+    /// gain told moves its record of the caller: found as told when what
+    /// it saw there makes the move worth it to it (amended 3 December
+    /// 2026, N9: before, at half the gain told, a number written), then it
+    /// weighs the move on its own notes, with the caller if it is here;
+    /// those who go, go now (as a call kept for a spouse, D56). A check
+    /// whose journée passed without its seeing the place is dropped at the
+    /// fire after (N9: before, held three journées). The news.
     #[allow(clippy::too_many_lines, reason = "one fire's checks, in order")]
     pub(super) fn checks_due(
         &mut self,
@@ -457,25 +498,25 @@ impl Brains {
             let own = seen_around(rules, mind, c.to, c.day)
                 .and_then(|at| own_gain_since(rules, mind, at, (1, c.day)));
             let Some(found) = own else {
-                if c.day + 3 < today {
-                    news.push(News::Verified {
-                        body: id,
-                        from: c.caller,
-                        kind: Checked::Call,
-                        told: c.gain,
-                        found: None,
-                        confirmed: false,
-                        trust: (0, 0),
-                        to: c.to,
-                        at: now,
-                    });
-                } else {
-                    mind.checking = Some(c);
-                }
+                news.push(News::Verified {
+                    body: id,
+                    from: c.caller,
+                    kind: Checked::Call,
+                    told: c.gain,
+                    found: None,
+                    confirmed: false,
+                    trust: (0, 0),
+                    to: c.to,
+                    at: now,
+                });
                 continue;
             };
-            let confirmed =
-                i128::from(found) * 100 >= i128::from(c.gain) * i128::from(doubt.found_percent);
+            // Found as told when the place, as it saw it, is worth the
+            // move to it: what the tale was about.
+            let worth = found
+                - super::move_cost(world, rules, mind, (mind.ways.home, c.to))
+                - super::acting::there_weight(world, rules, &self.memory, mind, c.to);
+            let confirmed = worth > super::MARGIN_PERMILLE;
             let delta = if confirmed {
                 i16::try_from(doubt.confirmed_points).unwrap_or(0)
             } else {
@@ -619,25 +660,58 @@ mod tests {
 
     #[test]
     fn it_goes_to_see_only_when_the_cheaper_blind_error_costs_more_than_the_walk() {
-        // A stake of 10,000 (a gain of 200 a day over 50 days), a walk
-        // there and back of 1,000.
-        let (stake, walk) = (10_000, Some(1_000));
-        assert!(!goes_to_see(0, stake, walk), "no doubt: nothing to see");
-        assert!(!goes_to_see(5, stake, walk), "little doubt: 500 < 1,000");
-        assert!(goes_to_see(30, stake, walk), "3,000 > 1,000");
-        assert!(goes_to_see(50, stake, walk));
-        assert!(goes_to_see(80, stake, walk), "2,000 > 1,000");
+        // True, the place gives 200 a day more than home; false, going
+        // there and back wastes 40 a day; the decision holds 50 days; the walk there and
+        // back costs 1,000. Blind, staying misses 10,000 at its belief,
+        // going wastes 2,000 at its doubt.
+        let (values, walk) = ((200, 40), Some(1_000));
+        let (days, calm) = ((50, 0), (50, 0));
         assert!(
-            !goes_to_see(95, stake, walk),
-            "the belief too small to look"
+            !goes_to_see(0, values, days, walk),
+            "no doubt: nothing to see"
         );
-        assert!(!goes_to_see(50, stake, None), "out of reach");
-        assert!(!goes_to_see(50, 1_500, walk), "a small stake: 750 < 1,000");
+        assert!(
+            !goes_to_see(30, values, days, walk),
+            "2,000 x 30 %: 600 < 1,000"
+        );
+        assert!(
+            goes_to_see(60, values, calm, walk),
+            "min(4,000, 1,200) > 1,000"
+        );
+        assert!(
+            goes_to_see(80, values, calm, walk),
+            "min(2,000, 1,600) > 1,000"
+        );
+        assert!(
+            !goes_to_see(95, values, calm, walk),
+            "the belief too small to look: 500 < 1,000"
+        );
+        assert!(!goes_to_see(60, values, calm, None), "out of reach");
+        // A body in lack: a wrong turn costs it 1,500 more either way.
+        assert!(goes_to_see(30, values, (50, 1_500), walk), "3,500 x 30 %");
+        // A short horizon: little to lose.
+        assert!(!goes_to_see(60, values, (5, 0), walk));
+    }
+
+    #[test]
+    fn its_reach_is_its_days_walk_there_and_back_no_written_half() {
+        let walk = Walk {
+            day_tiles: 1_000,
+            day_worth: 1_000,
+            kilotile: 0,
+            ..Walk::default()
+        };
+        // A third of its day's walk each way: once a written half day of
+        // light barred it; now it costs more and is weighed.
+        let near = check_cost(walk, 100).unwrap();
+        let far = check_cost(walk, 330).unwrap();
+        assert!(far > near, "{far} > {near}");
+        assert_eq!(check_cost(walk, 500), None, "no light left there");
     }
 
     #[test]
     fn the_truth_not_deciding_the_tale_is_moot() {
-        let check = (40, 10_000, Some(1_000));
+        let check = (40, 50, 0, Some(1_000));
         assert_eq!(doubted((5, -100, 10), check, false), Doubted::Moot);
         assert_eq!(doubted((300, 20, 10), check, true), Doubted::Moot);
         assert_eq!(doubted((300, -100, 10), check, true), Doubted::Verify);

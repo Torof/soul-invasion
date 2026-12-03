@@ -16089,6 +16089,17 @@ fn weigh_moving(
     news
 }
 
+/// The urgency of a decision to `id` (N9, 3 December 2026), in per mille
+/// of a day of need: the fat its body lacks, as days of its need (a body
+/// feels its thinness). A wrong turn weighs more on one already short.
+/// Sickness is not read yet (the sick body is another chantier).
+fn urgency(world: &World, rules: &Content, id: BodyId) -> i64 {
+    world.body(id).map_or(0, |body| {
+        let need = need_kj_per_day(rules, body).max(1);
+        i64::try_from(body.condition().deficit_j / need).unwrap_or(i64::MAX)
+    })
+}
+
 /// Its own memory of the place `c` it would call a move to, doubted (D67,
 /// the study's §6.10; the project lead: "ils vont vérifier si leur
 /// souvenir est bon"): its doubt ([`doubt::own_doubt`]: how old its last
@@ -16118,10 +16129,10 @@ fn own_memory_weighed(
     let today = u32::try_from(day).unwrap_or(u32::MAX);
     // Gone to see its own memory already: the call waits for what it sees
     // there, weighed at the next fire ([`Brains::checks_due`]), not doubted
-    // again each evening; a check no fire ever closed is dropped after
-    // three journées.
+    // again each evening; a check the fire after its journée did not close
+    // is dropped (N9, 3 December 2026: before, after three journées).
     if let Some(k) = mind.checking.filter(|k| k.caller == id) {
-        if k.day.saturating_add(3) >= today {
+        if k.day.saturating_add(1) >= today {
             return false;
         }
         mind.checking = None;
@@ -16148,7 +16159,7 @@ fn own_memory_weighed(
     let believed = c.gain * i64::from(100 - unlikely) / 100 - cost - there;
     let doubted = doubt::doubted(
         (c.gain - cost - there, -cost - there, MARGIN_PERMILLE),
-        (unlikely, c.gain.saturating_mul(days), check),
+        (unlikely, days, urgency(world, rules, id), check),
         believed > MARGIN_PERMILLE,
     );
     news.push(News::OwnDoubt {
@@ -16470,7 +16481,7 @@ fn weigh_move(
             // weigh after, whatever the doubt.
             doubt::doubted(
                 (gain - cost + feared, -cost + feared, MARGIN_PERMILLE),
-                (doubt, gain.saturating_mul(days), check),
+                (doubt, days, urgency(world, rules, id), check),
                 weighed.worth > MARGIN_PERMILLE,
             )
         };
@@ -28855,7 +28866,7 @@ mod tests {
                 &rules,
                 (&memory, 7, 3),
                 (me, mind),
-                (caller, 150, Pos::new(40, 40), Some((2, 2))),
+                (caller, 300, Pos::new(40, 40), Some((2, 2))),
                 (&[me], &|b| b == caller, 0),
             )
             .unwrap()
@@ -28869,8 +28880,9 @@ mod tests {
         assert_eq!((t.doubted, t.joined), (Doubted::Accepted, true), "{t:?}");
         assert_eq!((s.doubted, s.joined), (Doubted::Verify, false), "{s:?}");
         assert_eq!((l.doubted, l.joined), (Doubted::Refused, false), "{l:?}");
-        // The walk there and back beyond half its day's light, it cannot
-        // go to see: it decides on what it believes.
+        // A short day's walk: the walk there and back takes most of its
+        // day, it costs more than the doubt (N9: no written half day):
+        // it decides on what it believes.
         mind.day_tiles = 150;
         assert_ne!(heard(&mind, stranger).doubted, Doubted::Verify);
         // Without the content's doubt, nothing changes.
@@ -28931,8 +28943,8 @@ mod tests {
         // D67: gone to see a place it remembers, it waits for what it sees
         // there instead of doubting it again each evening (in the series of
         // 3 December 2026, one body chose to go four evenings running and
-        // never saw it); a check no fire closed is dropped after three
-        // journées.
+        // never saw it); a check the fire after its journée did not close
+        // is dropped (N9: before, after three journées).
         let (world, mut rules, brains, _, _) = deciding(1);
         rules.needs.doubt = Some(crate::content::Doubt::placeholders());
         let mut mind = Mind::new(Pos::new(5, 5));
@@ -28959,10 +28971,10 @@ mod tests {
         );
         assert!(news.is_empty(), "nothing doubted again");
         assert!(mind.checking.is_some());
-        weigh(&mut mind, 14, &mut news);
+        weigh(&mut mind, 12, &mut news);
         assert!(
             mind.checking.is_none_or(|k| k.day != 10),
-            "the old check is dropped after three journées"
+            "the old check is dropped once the fire after its journée passed"
         );
         assert!(!news.is_empty(), "and the memory is doubted afresh");
     }

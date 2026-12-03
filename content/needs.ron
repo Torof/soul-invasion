@@ -2131,15 +2131,15 @@
     //                its news (a place picked since is nobody's lie);
     //   fade_per_day: 1 — the record fades a point a journée, as a
     //                reputation does;
-    //   tellers: 16 — the tellers a body keeps a record of;
-    //   found_percent: 50 — a place gone to see confirms the tale when
-    //                its own day there gives at least half the gain told.
+    //   tellers: 16 — the tellers a body keeps a record of.
+    // A place gone to see confirms the tale when, as the body saw it, it
+    // is worth the move (N9, 3 December 2026: before, `found_percent`,
+    // half the gain told, a number written).
     // The section absent: no doubt, bit for bit as before.
     doubt: (
         confirmed_points: 10,
         refuted_points: 20,
         fade_per_day: 1,
         tellers: 16,
-        found_percent: 50,
     ),
 )

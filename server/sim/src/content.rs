@@ -886,9 +886,6 @@ pub struct Doubt {
     /// The tellers a body keeps a record of, at most; past it the record
     /// nearest nothing is forgotten.
     pub tellers: u32,
-    /// A place gone to see confirms a tale when the body's own day there
-    /// gives at least this percent of the gain told.
-    pub found_percent: u32,
 }
 
 impl Doubt {
@@ -900,7 +897,6 @@ impl Doubt {
             refuted_points: 20,
             fade_per_day: 1,
             tellers: 16,
-            found_percent: 50,
         }
     }
 
@@ -908,10 +904,9 @@ impl Doubt {
         if self.confirmed_points > 100
             || self.refuted_points > 100
             || !(1..=64).contains(&self.tellers)
-            || self.found_percent > 100
         {
             return Err(ContentError::Needs(
-                "doubt: points at most 100, tellers 1 to 64, found_percent at most 100",
+                "doubt: points at most 100, tellers 1 to 64",
             ));
         }
         Ok(())
