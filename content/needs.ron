@@ -1095,12 +1095,9 @@
     //              each other (Yellen 1977, Lee 1979): anything between 20
     //              and 200 m tells them apart; 64 m starts to weld
     //              distinct camps when one spreads.
-    // hut_tiles: (4, 8) — one who joins a campement sets its hut on a
-    //              free tile 4 to 8 m from the nearest home there, and no
-    //              nearer than 4 m to any (Yellen's buffer between huts).
+    // Nothing places a home (D70): it is where one lies.
     camps: (
         chain_tiles: 30,
-        hut_tiles: (4, 8),
     ),
     // The gestures of the hands (D57; the project lead, 24 November 2026:
     // "C'est parfait"): pick up, cut with what is in hand, fold, put a
@@ -2220,5 +2217,27 @@
         refuted_points: 20,
         fade_per_day: 1,
         tellers: 16,
+    ),
+    // Where one lies (D70, step b of the campement): a body does not lie
+    // on a tile where another lies (a carried infant lies with its
+    // carrier); a sleeper near one who lies down or gets up may wake; each
+    // mind keeps the spot that serves it by its count (D66). D30
+    // placeholders beside the real they stand for.
+    // wake_permille_by_tiles: [(1, 150), (2, 50)] — the chance a sleeper
+    //              wakes when a body lies down or gets up within 1 tile
+    //              (side by side) or 2. The real: in one bed, about a
+    //              third of one partner's movements in sleep come within
+    //              the same 30 s as the other's (Pankhurst and Horne
+    //              1994, wrist actigraphy, 46 couples); a movement is not
+    //              a waking, and no study gives the share of full wakings
+    //              by distance: 150 and 50 are placeholders under that
+    //              third.
+    // sick_window_nights: 4 — falling ill within 4 journées of a night
+    //              lain near one seen sick counts against that night: the
+    //              chest's incubation (D68), 1 to 3 journées, and the
+    //              journée of its first signs.
+    place: (
+        wake_permille_by_tiles: [(1, 150), (2, 50)],
+        sick_window_nights: 4,
     ),
 )

@@ -71,6 +71,7 @@ pub mod json;
 pub mod land_food;
 pub mod lands;
 // --- the hearth's pooling (25 November 2026): its own module ---
+pub mod place;
 pub mod pooling;
 // --- end of the hearth's pooling ---
 pub mod png;
@@ -1519,7 +1520,10 @@ impl WhyProbe {
             .filter_map(|b| {
                 let (from, _) = *self.homes.get(&b.id())?;
                 let (to, tribe) = *now.get(&b.id())?;
-                (from != to).then_some((b.id(), from, to, tribe))
+                // The spot one lies on shifting within its home's reach
+                // is no move (D70): a home follows where one lies.
+                let reach = u32::try_from(sim::brain::HOME_TILES).unwrap_or(0);
+                (tiles_apart(from, to) > reach).then_some((b.id(), from, to, tribe))
             })
             .collect();
         if !movers.is_empty() {
@@ -2223,6 +2227,10 @@ pub struct Report {
     pub children: children::ChildrenProbe,
     /// Who is at the evening fire, by age band (D55, 2 December 2026).
     pub fire_presence: fire::FirePresence,
+    /// Where one lies (D70, 3 December 2026): the distances between
+    /// sleepers, spouses, a mother and her small child, families; the
+    /// tiles shared; the wakings by a neighbour.
+    pub place: place::PlaceProbe,
     /// The reserve learnt (O11, 3 December 2026): what the living believe
     /// of food's keep and of their journée's eating at the end, and what
     /// was learnt in the run.
@@ -2933,6 +2941,7 @@ pub fn run_watched(
     let mut water_probe = water::WaterProbe::new(content);
     water_probe.founders(&world, &brains);
     let mut fatigue_probe = fatigue::FatigueProbe::default();
+    let mut place_probe = place::PlaceProbe::default();
     let mut children_probe = children::ChildrenProbe::default();
     let mut fire_probe = fire::FirePresence::default();
     let mut camps_probe = camps::Camps::default();
@@ -3065,6 +3074,7 @@ pub fn run_watched(
         illness_probe.tick((&world, content), &events);
         water_probe.tick((&world, &brains, content), &events);
         fatigue_probe.tick((&world, &brains, content), &events);
+        place_probe.tick(&world, &events);
         children_probe.tick((&world, &brains, content), &events);
         fire_probe.tick(&world, &events);
         // --- end of the hearth's pooling ---
@@ -4225,6 +4235,7 @@ pub fn run_watched(
         effort: effort_json(&brains.effort_measure(&world)),
         children: children_probe,
         fire_presence: fire_probe,
+        place: place_probe,
         campements: camps_probe,
         burning: burning::json(
             content.burning.as_ref().map(|_| world.fire_log()),
@@ -7877,12 +7888,12 @@ mod tests {
                 .values()
                 .all(|p| p.trials.is_empty() && p.copied == 0)
         );
-        assert!(
-            control
-                .people
-                .values()
-                .all(|p| p.ways == Some(Ways::at(control.camps[0])))
-        );
+        // Its home where it lay (D70), within its camp's reach.
+        assert!(control.people.values().all(|p| p.ways.is_some_and(|w| {
+            let (h, c) = (w.home, control.camps[0]);
+            (h.x - c.x).abs().max((h.y - c.y).abs()) <= sim::brain::HOME_TILES
+                && Ways { home: c, ..w } == Ways::at(c)
+        })));
         let html = control.fixed();
         assert!(!html.contains(" tries a way: "));
         assert!(html.contains("<b>The trials</b> (D50): off"));
@@ -8730,6 +8741,11 @@ mod tests {
             // patch's camps are four tiles apart, nearer than
             // [`HOME_TILES`].
             let lives = person.ways.unwrap().home;
+            // Unless it tried another home (a way, D50): the place
+            // (D70) changed who tries what in four days.
+            if person.trials.iter().any(|t| t.way == Way::Home) {
+                continue;
+            }
             assert!(
                 far(lives, home) <= sim::brain::HOME_TILES,
                 "it lives at its own camp: {lives:?}, its camp {home:?}"

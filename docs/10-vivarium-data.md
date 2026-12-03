@@ -505,7 +505,7 @@ clock, the only field no seed decides.
 | `partings[].dawns[].apart` | The spouses apart where they woke | tiles |
 | `partings[].dawns[].from_home` | Each one from its own home, the lower id first | `[tiles, tiles]` |
 | `partings[].dawns[].homes_apart` | Their two homes apart | tiles |
-| `home_changes[]` | Each grown body's home changed between two dawns, whatever moved it (24 November 2026, why daughter villages), against the settlements of the dawn before: the others' homes linked within `SETTLEMENT_TILES` (64) on each axis, link by link; a village is such a settlement of 10 or more that does not reach the old home | list |
+| `home_changes[]` | Each grown body's home changed between two dawns, whatever moved it (24 November 2026, why daughter villages); since D70 (3 December 2026) only a change of more than `HOME_TILES` (6) tiles on an axis: the spot one lies on shifting within its home's reach is no move, against the settlements of the dawn before: the others' homes linked within `SETTLEMENT_TILES` (64) on each axis, link by link; a village is such a settlement of 10 or more that does not reach the old home | list |
 | `home_changes[].day` | The dawn it was seen | day |
 | `home_changes[].body` | Who | id |
 | `home_changes[].tribe` | Its tribe | 0 or 1 |
@@ -1057,7 +1057,7 @@ clock, the only field no seed decides.
 | `campements.cycles[].cycle` | The cycle | cycle |
 | `campements.cycles[].camps` | Its campements, by number | |
 | `campements.cycles[].camps[].id` | The campement's number | |
-| `campements.cycles[].camps[].fire` | Its fire: the home of its oldest resident (who slept most nights there), `[x, y]` | tiles |
+| `campements.cycles[].camps[].fire` | Its fire: where the home of its oldest resident (who slept most nights there) stood when the fire passed to it; it stays there while that one holds it (D70) `[x, y]` | tiles |
 | `campements.cycles[].camps[].homes` | Its homes, each tile once, `[x, y]` | tiles |
 | `campements.cycles[].camps[].people` | The ids of who lives there (every mind whose home is one of them) | ids |
 | `campements.cycles[].camps[].by_tribe` | Its people by tribe (the vivarium's label: the mother's at birth), first then second | people |
@@ -1069,6 +1069,17 @@ clock, the only field no seed decides.
 | `campements.counts` | How many of each kind | |
 | `campements.counts.*` | `born`, `fused`, `split`, `left_alone`, `died` | count |
 | `campements.rebuilds` | How many times the chain was built again (only when a home moved) | count |
+| `place` | Where one lies (D70), its own block, last (3 December 2026): an hour before each dawn, every living body lying, a carried infant apart (it lies with its carrier). Distances are straight, tile to tile, in tenths of a metre; each summary is over the whole run (`run`) and over its last 16 journées (`last_16`). A measure: no rule reads it; the real to compare with is the study's § b.5 (1–2 m in the Ju/'hoansi ring, 4.8 m Efe, 7.8 m !Kung between neighbouring hearths) | |
+| `place.sleepers` | Sleepers counted, a body an hour before a dawn | person-dawns |
+| `place.carried` | Carried infants at those hours (not among the sleepers) | person-dawns |
+| `place.nearest_sleeper.*.*` | Each sleeper's distance to the nearest other: `run` and `last_16`, each `n`, `p25_dm`, `median_dm`, `p75_dm`, `within_1m_permille`, `within_2m_permille`, `within_8m_permille` (absent but `n` when none) | dm, ‰ |
+| `place.nearest_other_family.*.*` | The same, to the nearest sleeper of another family: a child under sixteen is its living mother's family, a married body its couple's, any other its own (the measure's definition, no rule) | dm, ‰ |
+| `place.spouses.*.*` | The same, between two spouses both lying, once a couple | dm, ‰ |
+| `place.mother_small_child.*.*` | The same, between a child under five not carried and its mother, both lying | dm, ‰ |
+| `place.shared_tiles` | Tile-dawns holding two sleepers or more | count |
+| `place.most_on_a_tile` | The most sleepers seen on one tile | count |
+| `place.woken_by_neighbour.*` | Sleepers woken when a body lay down or got up `one_tile` or `two_tiles` from them (`farther` if the content reaches farther) | count |
+| `place.place_taken` | Bodies the world refused a tile another lay on (the brain looks first: only two choosing one tile in one tick) | count |
 | `burning` | Fire in the world (D62), its own block, last (2 December 2026, `etude-feu-monde-2026-12-02.md`): what the world alone did; the brain does not use fire yet. Read from the world's record of its fires at the run's end (`sim::burning::FireLog`). A run whose content has no `burning.ron` writes `{"on": false}` alone | |
 | `burning.on` | Whether the content had the laws of fire | bool |
 | `burning.fires` | The fires: each from its start (a lightning strike that lit something) to its last ember | count |

@@ -893,6 +893,12 @@ pub struct Needs {
     /// no doubt, bit for bit as before.
     #[serde(default, deserialize_with = "present")]
     pub doubt: Option<Doubt>,
+    /// Where one lies (D70, step b of the campement): a body does not lie
+    /// on a tile where another lies; a sleeper near one who lies down or
+    /// gets up may wake; each mind keeps the spot that serves it by its
+    /// count (D66). Absent: none of it, bit for bit as before.
+    #[serde(default, deserialize_with = "present")]
+    pub place: Option<Place>,
 }
 
 /// Doubt and verification (D67; the study
@@ -4273,24 +4279,18 @@ fn yes() -> bool {
 
 /// The campements (D64, the study `etude-campement-2026-12-02`, validated
 /// by the project lead on 2 December 2026): the homes chained within
-/// `chain_tiles` of each other are one campement; one who joins sets its
-/// hut `hut_tiles` (least, most) from the nearest home there.
+/// `chain_tiles` of each other are one campement. Where a home stands is
+/// where one lies (D70): nothing places it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Camps {
     /// The chain's reach, in tiles: two homes nearer are of one campement.
     pub chain_tiles: u32,
-    /// How far from the nearest home of a campement one joining it sets
-    /// its hut, in tiles: at least the first, at most the second.
-    pub hut_tiles: (u32, u32),
 }
 
 impl Default for Camps {
     /// The placeholders of `content/needs.ron`.
     fn default() -> Self {
-        Self {
-            chain_tiles: 30,
-            hut_tiles: (4, 8),
-        }
+        Self { chain_tiles: 30 }
     }
 }
 
@@ -4299,11 +4299,64 @@ impl Camps {
         if self.chain_tiles == 0 || self.chain_tiles > 1024 {
             return Err(ContentError::Needs("camps: chain_tiles is 1 to 1024 tiles"));
         }
-        let (least, most) = self.hut_tiles;
-        if least == 0 || least > most || most >= self.chain_tiles {
+        Ok(())
+    }
+}
+
+/// Where one lies (D70, step b of the campement, the study
+/// `etude-campement-2026-12-02` § b): two laws of the world and of the
+/// body, and the window of the count of the spot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    /// The chance, in thousandths, that a sleeper wakes when a body lies
+    /// down or gets up this many tiles from it at most (the greater
+    /// distance on either axis), nearest first: `(tiles, permille)`.
+    /// Beyond the last, none.
+    pub wake_permille_by_tiles: Vec<(u32, u32)>,
+    /// The journées after a night lain near one seen sick in which
+    /// falling ill counts against that night (the count of the spot,
+    /// D66's window).
+    pub sick_window_nights: u32,
+}
+
+impl Place {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            wake_permille_by_tiles: vec![(1, 150), (2, 50)],
+            sick_window_nights: 4,
+        }
+    }
+
+    /// The chance a sleeper `tiles` away wakes, in thousandths.
+    #[must_use]
+    pub fn wake_permille(&self, tiles: u32) -> u32 {
+        self.wake_permille_by_tiles
+            .iter()
+            .find(|&&(t, _)| tiles <= t)
+            .map_or(0, |&(_, p)| p)
+    }
+
+    /// The farthest a sleeper may be woken from, in tiles.
+    #[must_use]
+    pub fn reach_tiles(&self) -> u32 {
+        self.wake_permille_by_tiles.last().map_or(0, |&(t, _)| t)
+    }
+
+    fn validate(&self) -> Result<(), ContentError> {
+        let w = &self.wake_permille_by_tiles;
+        if w.is_empty()
+            || w.len() > 8
+            || w.iter().any(|&(t, p)| t == 0 || t > 8 || p > 1000)
+            || w.windows(2).any(|p| p[0].0 >= p[1].0)
+        {
             return Err(ContentError::Needs(
-                "camps: hut_tiles is (least, most), 1 <= least <= most < chain_tiles",
+                "place: wake_permille_by_tiles is 1 to 8 rising (tiles 1..=8, permille <= 1000)",
             ));
+        }
+        if self.sick_window_nights == 0 || self.sick_window_nights > 16 {
+            return Err(ContentError::Needs("place: sick_window_nights is 1 to 16"));
         }
         Ok(())
     }
@@ -5497,6 +5550,9 @@ impl Needs {
         }
         if let Some(doubt) = &self.doubt {
             doubt.validate()?;
+        }
+        if let Some(place) = &self.place {
+            place.validate()?;
         }
         if let Some(causes) = &self.causes {
             causes.validate()?;

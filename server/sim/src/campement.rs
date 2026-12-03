@@ -21,31 +21,17 @@
 //!   home of the oldest resident, the one who slept most nights in the
 //!   campement; it keeps it while it lives there, then it passes to the
 //!   next. No computed point.
-//! - **A home set**: one whose new home lies within the chain's reach of
-//!   others joins them, and sets its hut on a free tile `hut_tiles` (4 to 8
-//!   by default) from the nearest home there; one alone keeps the tile it
-//!   chose (where it slept, drank or gathered). A new mind (a founder, a
-//!   newborn) keeps the home it is given.
+//! - **A home set**: where its mind holds it, nothing placed (D70: a home
+//!   is where one lies; the 4 to 8 m of D64 is a measure now, no rule).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::BodyId;
 use crate::content::Camps;
-use crate::map::{Map, Pos};
+use crate::map::Pos;
 
 /// A campement's number.
 pub type CampId = u32;
-
-/// What a home's change asks of its placing ([`Campements::sync`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Settle {
-    /// Kept as given: a child sharing its parent's hut, a new mind.
-    Fixed,
-    /// Chose its tile itself (a caller, one going alone): placed first.
-    Leads,
-    /// Followed another there: placed after those who lead.
-    Joins,
-}
 
 /// A home as the minds hold it, told to [`Campements::sync`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,8 +40,6 @@ pub struct Home {
     pub body: BodyId,
     /// The tile its mind holds.
     pub at: Pos,
-    /// How it is placed, if it moved.
-    pub settle: Settle,
 }
 
 /// One campement.
@@ -149,12 +133,9 @@ pub enum Rekey {
     },
 }
 
-/// What a sync changed: the homes it placed elsewhere than asked, and the
-/// fires that moved.
+/// What a sync changed: the fires that moved.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Synced {
-    /// The homes set elsewhere than their minds asked, and where.
-    pub placed: Vec<(BodyId, Pos)>,
     /// The fires that moved.
     pub rekeys: Vec<Rekey>,
 }
@@ -187,51 +168,6 @@ fn cell(at: Pos, side: i32) -> (i32, i32) {
 fn dist2(a: Pos, b: Pos) -> i64 {
     let (dx, dy) = (i64::from(a.x - b.x), i64::from(a.y - b.y));
     dx * dx + dy * dy
-}
-
-/// The homes placed so far, on a grid of the chain's reach.
-struct Grid {
-    side: i32,
-    cells: BTreeMap<(i32, i32), Vec<Pos>>,
-}
-
-impl Grid {
-    fn new(side: i32) -> Self {
-        Self {
-            side,
-            cells: BTreeMap::new(),
-        }
-    }
-
-    fn add(&mut self, at: Pos) {
-        self.cells.entry(cell(at, self.side)).or_default().push(at);
-    }
-
-    /// The homes within `reach` tiles of `at` (`reach` at most the side).
-    fn near(&self, at: Pos, reach: i32) -> impl Iterator<Item = Pos> + '_ {
-        let (cx, cy) = cell(at, self.side);
-        let r2 = i64::from(reach) * i64::from(reach);
-        (cy - 1..=cy + 1)
-            .flat_map(move |y| (cx - 1..=cx + 1).map(move |x| (x, y)))
-            .filter_map(|c| self.cells.get(&c))
-            .flatten()
-            .copied()
-            .filter(move |&p| dist2(p, at) <= r2)
-    }
-
-    /// The nearest home within `reach` of `at`.
-    fn nearest(&self, at: Pos, reach: i32) -> Option<Pos> {
-        self.near(at, reach).min_by_key(|&p| (dist2(p, at), p))
-    }
-}
-
-/// The tiles at `r` tiles on each axis around `centre` (a square ring).
-fn ring(centre: Pos, r: i32) -> impl Iterator<Item = Pos> {
-    (-r..=r).flat_map(move |dy| {
-        (-r..=r)
-            .filter(move |dx| dx.abs() == r || dy.abs() == r)
-            .map(move |dx| Pos::new(centre.x + dx, centre.y + dy))
-    })
 }
 
 impl Campements {
@@ -291,13 +227,12 @@ impl Campements {
     }
 
     /// Takes the homes the minds hold now, on `day`. Nothing happens when
-    /// none moved since the last sync. Otherwise each moved home is placed
-    /// ([`Settle`]: within the chain's reach of others, on a free tile
-    /// `hut_tiles` from the nearest of them), the homes are chained again,
-    /// the campements numbered by the homes that stayed, and each fire set
-    /// at its oldest resident's home. What changed, for the minds to take
-    /// the homes placed and the hearths their fires.
-    pub fn sync(&mut self, rules: &Camps, map: &Map, homes: &[Home], day: u32) -> Option<Synced> {
+    /// none moved since the last sync. Otherwise the homes, where the
+    /// minds hold them (D70), are chained again, the campements numbered
+    /// by the homes that stayed, and each fire set at its oldest
+    /// resident's home. What changed, for the minds to take the hearths
+    /// their fires.
+    pub fn sync(&mut self, rules: &Camps, homes: &[Home], day: u32) -> Option<Synced> {
         if homes.len() == self.homes.len()
             && homes.iter().all(|h| self.homes.get(&h.body) == Some(&h.at))
         {
@@ -306,29 +241,7 @@ impl Campements {
         self.rebuilds += 1;
         let reach = i32::try_from(rules.chain_tiles).unwrap_or(i32::MAX).max(1);
         let mut synced = Synced::default();
-        // The homes that stayed, or are kept as given, first; then those
-        // who lead, then those who follow, each by id.
-        let mut grid = Grid::new(reach);
-        let mut placed: BTreeMap<BodyId, Pos> = BTreeMap::new();
-        let mut moving: Vec<Home> = Vec::new();
-        for h in homes {
-            let stayed = self.homes.get(&h.body) == Some(&h.at);
-            if stayed || h.settle == Settle::Fixed || !self.homes.contains_key(&h.body) {
-                grid.add(h.at);
-                placed.insert(h.body, h.at);
-            } else {
-                moving.push(*h);
-            }
-        }
-        moving.sort_by_key(|h| (h.settle, h.body));
-        for h in moving {
-            let at = settle(rules, map, &grid, (h.body, h.at), reach);
-            if at != h.at {
-                synced.placed.push((h.body, at));
-            }
-            grid.add(at);
-            placed.insert(h.body, at);
-        }
+        let placed: BTreeMap<BodyId, Pos> = homes.iter().map(|h| (h.body, h.at)).collect();
         let parts = chain(&placed, reach);
         self.number(&placed, &parts, day, &mut synced);
         self.homes = placed;
@@ -438,7 +351,13 @@ impl Campements {
                     id,
                     born: old_camps.get(&id).map_or(day, |c| c.born),
                     holder,
-                    fire: placed[&holder],
+                    // The fire stays where it was while its holder holds
+                    // it (D70: a home follows where one lies, a hearth
+                    // does not); passed on, at its new holder's home.
+                    fire: old_camps
+                        .get(&id)
+                        .filter(|c| c.holder == holder)
+                        .map_or(placed[&holder], |c| c.fire),
                     members: part.clone(),
                     homes: part
                         .iter()
@@ -511,45 +430,6 @@ impl Campements {
     }
 }
 
-/// Where a home asked at `at` is set: alone, there; within `reach` of
-/// others, there if the nearest stands `hut_tiles` from it and none
-/// nearer than their least, else on the first such free tile around the
-/// nearest (a ring turned by the body's id, so that huts spread), else
-/// where it was asked.
-fn settle(rules: &Camps, map: &Map, grid: &Grid, (body, at): (BodyId, Pos), reach: i32) -> Pos {
-    let Some(anchor) = grid.nearest(at, reach) else {
-        return at;
-    };
-    let (least, most) = (
-        i32::try_from(rules.hut_tiles.0).unwrap_or(4),
-        i32::try_from(rules.hut_tiles.1).unwrap_or(8),
-    );
-    let (l2, m2) = (
-        i64::from(least) * i64::from(least),
-        i64::from(most) * i64::from(most),
-    );
-    let free = |p: Pos| map.is_passable(p) && grid.near(p, least).all(|o| dist2(o, p) >= l2);
-    let d = dist2(anchor, at);
-    if (l2..=m2).contains(&d) && free(at) {
-        return at;
-    }
-    for r in least..=most {
-        let tiles: Vec<Pos> = ring(anchor, r).collect();
-        let turn = usize::try_from(body.0).unwrap_or(0) % tiles.len().max(1);
-        if let Some(p) = tiles
-            .iter()
-            .cycle()
-            .skip(turn)
-            .take(tiles.len())
-            .copied()
-            .find(|&p| (l2..=m2).contains(&dist2(anchor, p)) && free(p))
-        {
-            return p;
-        }
-    }
-    at
-}
-
 /// The root of `i` in the union `up`, its path halved.
 fn root(up: &mut [usize], mut i: usize) -> usize {
     while up[i] != i {
@@ -604,22 +484,15 @@ fn chain(homes: &BTreeMap<BodyId, Pos>, reach: i32) -> Vec<Vec<BodyId>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::map::Terrain;
-
-    fn map() -> Map {
-        Map::filled(400, 400, Terrain::Grass)
-    }
-
-    fn home(body: u32, x: i32, y: i32, settle: Settle) -> Home {
+    fn home(body: u32, x: i32, y: i32) -> Home {
         Home {
             body: BodyId(body),
             at: Pos::new(x, y),
-            settle,
         }
     }
 
     fn sync(c: &mut Campements, homes: &[Home], day: u32) -> Option<Synced> {
-        c.sync(&Camps::default(), &map(), homes, day)
+        c.sync(&Camps::default(), homes, day)
     }
 
     #[test]
@@ -627,10 +500,10 @@ mod tests {
         let mut c = Campements::default();
         // 0 - 1 at 25 tiles, 1 - 2 at 25: one chain 50 long; 3 at 40 of 2.
         let homes = [
-            home(0, 10, 10, Settle::Fixed),
-            home(1, 35, 10, Settle::Fixed),
-            home(2, 60, 10, Settle::Fixed),
-            home(3, 100, 10, Settle::Fixed),
+            home(0, 10, 10),
+            home(1, 35, 10),
+            home(2, 60, 10),
+            home(3, 100, 10),
         ];
         sync(&mut c, &homes, 1).unwrap();
         assert_eq!(c.of(BodyId(0)), c.of(BodyId(2)));
@@ -659,11 +532,7 @@ mod tests {
     #[test]
     fn the_fire_is_at_the_oldest_residents_home_and_passes_on_when_it_leaves() {
         let mut c = Campements::default();
-        let mut homes = vec![
-            home(0, 10, 10, Settle::Fixed),
-            home(1, 16, 10, Settle::Fixed),
-            home(2, 22, 10, Settle::Fixed),
-        ];
+        let mut homes = vec![home(0, 10, 10), home(1, 16, 10), home(2, 22, 10)];
         sync(&mut c, &homes, 1);
         for _ in 0..3 {
             c.slept(BodyId(2));
@@ -674,7 +543,6 @@ mod tests {
         assert_eq!((camp.holder, camp.fire), (BodyId(0), Pos::new(10, 10)));
         // It leaves far away: the fire goes to who slept most there.
         homes[0].at = Pos::new(300, 300);
-        homes[0].settle = Settle::Leads;
         let synced = sync(&mut c, &homes, 2).unwrap();
         let camp = c.camp(c.of(BodyId(2)).unwrap()).unwrap();
         assert_eq!((camp.holder, camp.fire), (BodyId(2), Pos::new(22, 10)));
@@ -691,16 +559,13 @@ mod tests {
     #[test]
     fn two_chains_that_touch_fuse_and_the_older_keeps_its_number() {
         let mut c = Campements::default();
-        let mut homes = vec![
-            home(0, 10, 10, Settle::Fixed),
-            home(1, 70, 10, Settle::Fixed),
-        ];
+        let mut homes = vec![home(0, 10, 10), home(1, 70, 10)];
         sync(&mut c, &homes[..1], 1);
         sync(&mut c, &homes, 2);
         let (old, young) = (c.of(BodyId(0)).unwrap(), c.of(BodyId(1)).unwrap());
         c.take_events();
         // A third home between them, within the chain of both.
-        homes.push(home(2, 40, 10, Settle::Fixed));
+        homes.push(home(2, 40, 10));
         let synced = sync(&mut c, &homes, 3).unwrap();
         assert_eq!(c.of(BodyId(1)), Some(old));
         assert_eq!(c.camps().count(), 1);
@@ -723,12 +588,12 @@ mod tests {
         let mut c = Campements::default();
         // 0, 1, 2 at one end, 3 in the middle, 4 and 5 at the other end.
         let mut homes = vec![
-            home(0, 10, 10, Settle::Fixed),
-            home(1, 14, 10, Settle::Fixed),
-            home(2, 18, 10, Settle::Fixed),
-            home(3, 40, 10, Settle::Fixed),
-            home(4, 65, 10, Settle::Fixed),
-            home(5, 69, 10, Settle::Fixed),
+            home(0, 10, 10),
+            home(1, 14, 10),
+            home(2, 18, 10),
+            home(3, 40, 10),
+            home(4, 65, 10),
+            home(5, 69, 10),
         ];
         sync(&mut c, &homes, 1);
         let camp = c.of(BodyId(0)).unwrap();
@@ -736,7 +601,7 @@ mod tests {
         c.take_events();
         // The middle home goes far alone: two parts, three people and two,
         // and a solitaire.
-        homes[3] = home(3, 300, 300, Settle::Leads);
+        homes[3] = home(3, 300, 300);
         let synced = sync(&mut c, &homes, 5).unwrap();
         assert_eq!(c.of(BodyId(0)), Some(camp));
         let new = c.of(BodyId(4)).unwrap();
@@ -759,11 +624,11 @@ mod tests {
     #[test]
     fn a_campement_dies_when_its_last_home_leaves() {
         let mut c = Campements::default();
-        let mut homes = vec![home(0, 10, 10, Settle::Fixed)];
+        let mut homes = vec![home(0, 10, 10)];
         sync(&mut c, &homes, 1);
         let camp = c.of(BodyId(0)).unwrap();
         c.take_events();
-        homes[0] = home(0, 200, 200, Settle::Leads);
+        homes[0] = home(0, 200, 200);
         sync(&mut c, &homes, 2);
         let events = c.take_events();
         assert!(events.contains(&CampEvent::Died { camp, day: 2 }));
@@ -778,44 +643,18 @@ mod tests {
     }
 
     #[test]
-    fn one_who_joins_sets_its_hut_four_to_eight_tiles_from_the_nearest_home() {
+    fn a_home_is_set_where_its_mind_holds_it_even_on_another_s_tile() {
+        // D70: nothing places a home; two followers onto a caller's very
+        // tile keep it (the place they lie in is the world's law).
         let mut c = Campements::default();
-        let mut homes = vec![
-            home(0, 100, 100, Settle::Fixed),
-            home(1, 50, 50, Settle::Fixed),
-            home(2, 52, 50, Settle::Fixed),
-        ];
+        let mut homes = vec![home(0, 100, 100), home(1, 50, 50), home(2, 52, 50)];
         sync(&mut c, &homes, 1);
-        // Two follow a caller onto its very tile, the caller leads.
-        homes[1] = home(1, 100, 100, Settle::Joins);
-        homes[2] = home(2, 100, 100, Settle::Joins);
-        let synced = sync(&mut c, &homes, 2).unwrap();
-        assert_eq!(synced.placed.len(), 2, "{synced:?}");
-        let all: Vec<Pos> = [Pos::new(100, 100)]
-            .into_iter()
-            .chain(synced.placed.iter().map(|&(_, at)| at))
-            .collect();
-        for &(_, at) in &synced.placed {
-            let nearest = all
-                .iter()
-                .filter(|&&o| o != at)
-                .map(|&o| dist2(o, at))
-                .min()
-                .unwrap();
-            assert!((16..=64).contains(&nearest), "{at:?} at {nearest}");
-        }
+        homes[1] = home(1, 100, 100);
+        homes[2] = home(2, 100, 100);
+        sync(&mut c, &homes, 2).unwrap();
         assert_eq!(c.of(BodyId(1)), c.of(BodyId(0)));
-        // The minds take the huts placed.
-        for (body, at) in synced.placed {
-            homes[usize::try_from(body.0).unwrap()].at = at;
-        }
-        // One alone keeps the tile it chose; a child its parent's hut.
-        homes.push(home(3, 300, 300, Settle::Fixed));
-        sync(&mut c, &homes, 3);
-        homes[3] = home(3, 250, 300, Settle::Leads);
-        homes.push(home(4, 100, 100, Settle::Fixed));
-        let synced = sync(&mut c, &homes, 4).unwrap();
-        assert!(synced.placed.is_empty(), "{synced:?}");
+        assert_eq!(c.of(BodyId(2)), c.of(BodyId(0)));
+        assert_eq!(c.camps().count(), 1);
     }
 
     #[test]
@@ -824,7 +663,7 @@ mod tests {
         // each home compared with the nine cells around it only.
         let mut c = Campements::default();
         let homes: Vec<Home> = (0..10_000)
-            .map(|i| home(i, i32::try_from(i).unwrap() * 20, 0, Settle::Fixed))
+            .map(|i| home(i, i32::try_from(i).unwrap() * 20, 0))
             .collect();
         sync(&mut c, &homes, 1);
         assert_eq!(c.camps().count(), 1);

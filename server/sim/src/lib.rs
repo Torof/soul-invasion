@@ -1613,6 +1613,24 @@ pub enum Event {
         /// What it sees barring its way.
         reason: Blockage,
     },
+    /// A body ordered to lie down did not: another lies on its tile
+    /// (D70, the place a body takes; a carried infant lies with its
+    /// carrier). It stands where it is.
+    PlaceTaken {
+        /// Who.
+        body: BodyId,
+        /// The tile taken.
+        at: Pos,
+    },
+    /// A sleeper woke when a body near it lay down or got up (D70).
+    WokenBy {
+        /// Who woke.
+        body: BodyId,
+        /// Who moved.
+        by: BodyId,
+        /// How far, in tiles (the greater distance on either axis).
+        tiles: u32,
+    },
     /// Night fell: cold rises until dawn.
     NightFell {
         /// The day it ends.
@@ -3604,8 +3622,11 @@ impl World {
             // on its feet (amended 3 December 2026).
             if !matches!(intention, Intention::Sleep { .. } | Intention::Wake { .. })
                 && let Some(index) = self.index_of(intention.body())
+                && self.bodies[index].lying
             {
                 self.bodies[index].lying = false;
+                // Getting up stirs those asleep near it (D70).
+                self.stir(index, rules, events);
             }
             if infant {
                 if let Intention::MoveTo { body, target } | Intention::Follow { body, target, .. } =
@@ -4302,11 +4323,26 @@ impl World {
         let Some(index) = self.index_of(id) else {
             return;
         };
-        let body = &mut self.bodies[index];
         let at_once = rules.needs.sleep.is_none();
-        if at_once && body.condition.asleep {
+        if at_once && self.bodies[index].condition.asleep {
             return;
         }
+        // The place a body takes (D70): it does not lie where another
+        // lies; it stands where it is, stopped.
+        let at = self.bodies[index].pos();
+        let rising = !self.bodies[index].lying;
+        if rising && rules.needs.place.is_some() && self.lying_on(at, id).is_some() {
+            let body = &mut self.bodies[index];
+            body.forget_way();
+            body.route.clear();
+            events.push(Event::PlaceTaken { body: id, at });
+            return;
+        }
+        if rising {
+            // Lying down stirs those asleep near it (D70).
+            self.stir(index, rules, events);
+        }
+        let body = &mut self.bodies[index];
         body.forget_way();
         body.lying = true;
         if !body.route.is_empty() {
@@ -5898,6 +5934,71 @@ impl World {
                 u32::try_from(slowest + (1000 - slowest) * seen / sight).unwrap_or(1000)
             }
             _ => 1000,
+        }
+    }
+
+    /// Who lies on `at` but `except` (D70): a living body lying, not
+    /// carried (a carried infant lies with its carrier).
+    #[must_use]
+    pub fn lying_on(&self, at: Pos, except: BodyId) -> Option<BodyId> {
+        self.bodies
+            .iter()
+            .find(|b| {
+                b.lying
+                    && b.id != except
+                    && b.carried_by.is_none()
+                    && b.condition.vitality.points() > 0
+                    && b.pos() == at
+            })
+            .map(|b| b.id)
+    }
+
+    /// The body at `index` lay down or got up (D70): each asleep within
+    /// the content's reach of it may wake, by the chance of its distance.
+    /// A carried infant does not stir anyone (it moves with its carrier)
+    /// nor is woken apart from it.
+    fn stir(&mut self, index: usize, rules: &Content, events: &mut Vec<Event>) {
+        let Some(place) = &rules.needs.place else {
+            return;
+        };
+        let (by, at) = (self.bodies[index].id, self.bodies[index].pos());
+        if self.bodies[index].carried_by.is_some() {
+            return;
+        }
+        let reach = place.reach_tiles();
+        let dice = self.life_dice();
+        let tick = self.tick().0;
+        for b in &mut self.bodies {
+            if b.id == by
+                || !b.condition.asleep
+                || b.carried_by.is_some()
+                || b.condition.vitality.points() == 0
+            {
+                continue;
+            }
+            let p = b.pos();
+            let tiles = p.x.abs_diff(at.x).max(p.y.abs_diff(at.y));
+            if tiles > reach {
+                continue;
+            }
+            let roll = r#gen::scatter::roll(
+                dice,
+                r#gen::scatter::purpose::WOKEN_BY_NEIGHBOUR,
+                &[tick, u64::from(b.id.0), u64::from(by.0)],
+            ) % 1000;
+            if roll >= u64::from(place.wake_permille(tiles)) {
+                continue;
+            }
+            b.condition.asleep = false;
+            events.push(Event::ConditionChanged {
+                body: b.id,
+                summary: b.condition.summary(),
+            });
+            events.push(Event::WokenBy {
+                body: b.id,
+                by,
+                tiles,
+            });
         }
     }
 
@@ -8139,6 +8240,52 @@ mod tests {
         w.bodies[0].lying = true;
         w.advance(800, &rules, &mut events);
         assert_eq!(sleeps_over(&mut w, &rules, 4), Vec::new());
+    }
+
+    #[test]
+    fn a_body_does_not_lie_where_another_lies_and_lying_down_by_a_sleeper_may_wake_it() {
+        // D70: the place a body takes, a law of the world; a sleeper by
+        // one who lies down may wake (here, surely, at one tile).
+        let (mut w, mut rules) = under_the_law_of_sleep();
+        rules.needs.place = Some(content::Place {
+            wake_permille_by_tiles: vec![(1, 1000)],
+            sick_window_nights: 4,
+        });
+        let a = w.bodies[0].id;
+        let b = w.spawn_body(Pos::new(1, 1));
+        let c = w.spawn_body(Pos::new(2, 1));
+        let far = w.spawn_body(Pos::new(3, 3));
+        let mut events = Vec::new();
+        w.queue(Intention::Sleep { body: a });
+        w.step(&rules, &mut events);
+        assert!(w.body(a).unwrap().is_lying());
+        w.bodies[0].condition.fatigue = Gauge::at(90);
+        w.bodies[0].condition.asleep = true;
+        events.clear();
+        w.queue(Intention::Sleep { body: b });
+        w.step(&rules, &mut events);
+        assert!(!w.body(b).unwrap().is_lying(), "its tile is taken");
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::PlaceTaken { body, .. } if *body == b))
+        );
+        assert!(condition(&w).asleep, "a refused body stirs nobody");
+        events.clear();
+        w.queue(Intention::Sleep { body: c });
+        w.queue(Intention::Sleep { body: far });
+        w.step(&rules, &mut events);
+        assert!(w.body(c).unwrap().is_lying());
+        let woken: Vec<(BodyId, BodyId, u32)> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::WokenBy { body, by, tiles } => Some((*body, *by, *tiles)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(woken, vec![(a, c, 1)], "two tiles away, none");
+        // Its pressure high, it fell asleep again in the same tick: a
+        // waking costs what the law of sleep says (D34, D61).
     }
 
     #[test]
