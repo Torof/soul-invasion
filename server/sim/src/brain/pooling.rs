@@ -209,9 +209,6 @@ pub(super) struct Reserves {
     /// telepathy: each counts the meals it saw, never one count for all),
     /// by (who saw, the young).
     young_ate: BTreeMap<(BodyId, BodyId), u64>,
-    /// What each laid lately at each reserve (the dependence count, the
-    /// children's lot, 3 December 2026): whose food a meal there was.
-    pub(super) laid: BTreeMap<Pos, super::dependence::Laid>,
     /// The food a body set out to feed a young one by hand, by the item,
     /// with the giver (the dependence count): the meal it makes is the
     /// giver's gift. Cleared at nightfall.
@@ -937,9 +934,6 @@ pub(super) fn put_down(
     };
     if near(tile, here) {
         reserves.put(camp, tile, spare.item);
-        if rules.needs.dependence.on() {
-            reserves.laid.entry(camp).or_default().laid(id, spare.kj);
-        }
         mind.hearth_put_kj += spare.kj;
         // Its caller of the day sees it lay it, if it stands in sight
         // (D56, amended 1 December 2026).
@@ -1218,9 +1212,10 @@ impl Brains {
 impl Brains {
     /// A meal of `kj` eaten by `body` off `item` counted (the dependence
     /// count, the children's lot, 3 December 2026): handed by one who
-    /// fed it, that one's; from the reserve of `camp`, shared among those
-    /// who laid there lately by what each laid (its own share fed
-    /// itself); else it fed itself.
+    /// fed it, that one's; from the reserve of `camp`, its hearth's as a
+    /// whole, never split among those who filled it (D69, step 2, amended
+    /// 3 December 2026: the pot is the hearth's, not a person's); else it
+    /// fed itself.
     fn count_meal(
         &mut self,
         world: &World,
@@ -1240,35 +1235,18 @@ impl Brains {
             .get(&item)
             .copied()
             .filter(|&giver| giver != body);
-        let shares = if let Some(giver) = handed {
-            vec![(giver, kj)]
-        } else {
-            camp.and_then(|c| self.reserves.laid.get(&c))
-                .map_or_else(Vec::new, |laid| laid.shares(kj))
+        let Some(mind) = self.minds.get_mut(&body) else {
+            return;
         };
-        let given: u64 = shares.iter().map(|s| s.1).sum();
-        for (who, share) in shares {
-            if who == body {
-                if let Some(mind) = self.minds.get_mut(&body) {
-                    mind.dependence.fed_self(share);
+        match (handed, camp) {
+            (Some(giver), _) => {
+                mind.dependence.fed_by(dep, need, giver, kj);
+                if let Some(giver) = self.minds.get_mut(&giver) {
+                    giver.dependence.gave_to(dep, body, kj);
                 }
-                continue;
             }
-            if let Some(mind) = self.minds.get_mut(&body) {
-                mind.dependence.fed_by(dep, need, who, share);
-            }
-            if let Some(giver) = self.minds.get_mut(&who) {
-                giver.dependence.gave_to(dep, body, share);
-            }
-        }
-        if let Some(mind) = self.minds.get_mut(&body) {
-            // A reserve's heap nobody laid lately is given all the same,
-            // by nobody it can name (D69, step 2).
-            if camp.is_some() && handed.is_none() {
-                mind.dependence.fed_by_hearth(kj - given);
-            } else {
-                mind.dependence.fed_self(kj - given);
-            }
+            (None, Some(_)) => mind.dependence.fed_by_hearth(kj),
+            (None, None) => mind.dependence.fed_self(kj),
         }
     }
 
@@ -2484,10 +2462,11 @@ mod tests {
     }
 
     #[test]
-    fn a_meal_laid_by_another_is_counted_its_gift_both_ways() {
-        // The dependence count (the children's lot, 3 December 2026): the
-        // child that eats what the grown laid at the reserve (or handed)
-        // was fed by it, and the grown gave it.
+    fn a_meal_at_the_reserve_is_the_hearths_gift_never_its_fillers() {
+        // The dependence count (D69, step 2, amended 3 December 2026): the
+        // child that eats what the grown laid at the reserve was fed by
+        // its hearth as a whole; the grown that filled it gave it nothing
+        // by hand, and is not its person.
         let mut rules = pooled();
         rules.needs.thought.hearth_wakes = true;
         rules.needs.dependence = crate::content::Dependence {
@@ -2499,9 +2478,14 @@ mod tests {
         let (ate, _, brains, grown, child) = put_down_for_a_waiting_child_counted(&rules);
         assert!(ate);
         let count = &brains.minds[&child].dependence;
-        assert_eq!(count.by.first().map(|g| g.who), Some(grown), "{count:?}");
-        assert!(count.strength_permille() > 0, "{count:?}");
-        assert!(brains.minds[&grown].dependence.given_to(child) > 0);
+        assert!(count.hearth_kj > 0, "{count:?}");
+        assert!(count.by.iter().all(|g| g.fed_kj == 0), "{count:?}");
+        assert_eq!(
+            count.tie(1000),
+            Some(super::super::dependence::Bond::Hearth)
+        );
+        assert_eq!(count.strength_permille(), 1000, "{count:?}");
+        assert_eq!(brains.minds[&grown].dependence.given_to(child), 0);
     }
 
     #[test]

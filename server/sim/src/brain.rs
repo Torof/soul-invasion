@@ -121,7 +121,7 @@ mod worth;
 mod worth_tests;
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
 pub use deaths::DeathLearnt;
-pub use dependence::{Count as DependenceCount, Giver};
+pub use dependence::{Bond, Count as DependenceCount, Giver};
 pub use doubt::{Checked, Doubted};
 pub use handwork::{
     BRANCH, DEEDS, Deed, Deeds, EMBERS, FLAMES, HOLLOW, Handwork, NOTHING, TREE, container_deeds,
@@ -4206,7 +4206,9 @@ fn alarm_permille(body: &Body, dark: bool) -> u64 {
 /// Whom `body`, with `mind`, keeps to (D69, step 2): its person by its
 /// dependence count, alive, when what others give it, raised by its
 /// alarm, is enough ([`dependence::Count::keeps_to`]); never when it is
-/// carried (its carrier holds it).
+/// carried (its carrier holds it). One its hearth feeds more than any
+/// one person keeps to no one: it holds to its hearth, its campement,
+/// keeping its home (amended 3 December 2026).
 fn keeps_to(
     world: &World,
     rules: &Content,
@@ -4223,6 +4225,10 @@ fn keeps_to(
             need_kj_per_day(rules, body),
             alarm_permille(body, dark),
         )
+        .and_then(|tie| match tie {
+            dependence::Bond::Person(p) => Some(p),
+            dependence::Bond::Hearth => None,
+        })
         .filter(|&p| {
             world
                 .body(p)
@@ -4237,7 +4243,11 @@ fn keeps_to(
 /// it goes and holds it here if it stays, by what it gave it a journée
 /// (the food it would lose), times its innate attachment, raised by the
 /// alarm its body feels (the dark of the fire's evening aside: every
-/// listener hears in it).
+/// listener hears in it). Its hearth, what it ate from the reserve,
+/// pulls it alike by the share of the others present who go less the
+/// share who stay (amended 3 December 2026: the reserve is filled by the
+/// campement as a whole; its food goes with those who fill it, a
+/// simplification named, the heaps left behind aside).
 fn attachment(
     world: &World,
     rules: &Content,
@@ -4263,6 +4273,14 @@ fn attachment(
         let weight = gift * u64::from(mind.attach) / 100 * raise / 100;
         let weight = i64::try_from(weight).unwrap_or(i64::MAX);
         pull += if goes { weight } else { -weight };
+    }
+    let hearth = mind.dependence.hearth_gift_permille(dep, need);
+    let others = present.iter().filter(|&&o| o != body.id());
+    let (go, all) = others.fold((0i64, 0i64), |(g, a), &o| (g + i64::from(going(o)), a + 1));
+    if hearth > 0 && all > 0 {
+        let weight = hearth * u64::from(mind.attach) / 100 * raise / 100;
+        let weight = i64::try_from(weight).unwrap_or(i64::MAX);
+        pull += weight * (2 * go - all) / all;
     }
     pull
 }
@@ -7407,7 +7425,6 @@ impl Brains {
         for mind in self.minds.values_mut() {
             mind.dependence.fade(dep);
         }
-        self.reserves.laid.retain(|_, laid| laid.fade(dep));
         self.reserves.feeding.clear();
         for b in world.bodies() {
             let Some(carrier) = b.carried_by() else {
@@ -7493,19 +7510,16 @@ impl Brains {
         self.minds.get(&id).map(|m| &m.dependence)
     }
 
-    /// The person of `id` by its dependence count, and the strength of
-    /// its tie in thousandths (the children's lot, 3 December 2026), a
-    /// measure for the vivarium.
+    /// The tie of `id` by its dependence count (its person, or its
+    /// hearth), and the strength of its tie in thousandths (the
+    /// children's lot, 3 December 2026), a measure for the vivarium.
     #[must_use]
-    pub fn person_of(&self, world: &World, rules: &Content, id: BodyId) -> (Option<BodyId>, u64) {
+    pub fn person_of(&self, world: &World, rules: &Content, id: BodyId) -> (Option<Bond>, u64) {
         let (Some(mind), Some(body)) = (self.minds.get(&id), world.body(id)) else {
             return (None, 0);
         };
         let d = &mind.dependence;
-        (
-            d.person(need_kj_per_day(rules, body)),
-            d.strength_permille(),
-        )
+        (d.tie(need_kj_per_day(rules, body)), d.strength_permille())
     }
 
     /// At dawn, before the night is noted, each grown body feels the
@@ -24902,6 +24916,64 @@ mod tests {
             weighed_of(&news).iter().any(|w| w.body == c),
             "the big one weighs the call as anyone"
         );
+    }
+
+    #[test]
+    fn one_its_hearth_feeds_keeps_to_no_one_keeps_its_home_and_goes_with_most_of_its_hearth() {
+        // The reserve is the hearth's (D69, step 2, amended 3 December
+        // 2026): a body fed three quarters by its hearth's reserve keeps to
+        // no filler; at dawn it keeps its home though it lay by another
+        // whose home is elsewhere; at a move, its hearth pulls it where
+        // most of the others go. Handed most of its food by that other, it
+        // keeps to it and takes its home.
+        let (world, mut rules, mut brains, _, _) = deciding(6);
+        rules.needs.dependence = crate::content::Dependence {
+            days: 8,
+            near_tiles: 2,
+            people: 4,
+            attachment_percent: (100, 100),
+            alarm_percent: 100,
+            keeps_to_permille: 500,
+        };
+        let dep = rules.needs.dependence.clone();
+        let (id, other) = (BodyId(1), BodyId(2));
+        let need = need_kj_per_day(&rules, world.body(id).unwrap());
+        let elsewhere = Pos::new(3, 3);
+        brains.minds.get_mut(&other).unwrap().ways.home = elsewhere;
+        let own = brains.minds[&id].ways.home;
+        assert_ne!(own, elsewhere);
+        {
+            let m = brains.minds.get_mut(&id).unwrap();
+            m.attach = 100;
+            m.dependence.fed_by_hearth(need * 6);
+            m.dependence.fed_self(need * 2);
+        }
+        let body = world.body(id).unwrap();
+        let mind = &brains.minds[&id];
+        assert_eq!(keeps_to(&world, &rules, (body, mind), false), None);
+        let present: Vec<BodyId> = (1..=6).map(BodyId).collect();
+        let most = |b: BodyId| (2..=5).contains(&b.0);
+        let few = |b: BodyId| b == other;
+        assert!(attachment(&world, &rules, (body, mind), (&present, &most)) > 0);
+        assert!(attachment(&world, &rules, (body, mind), (&present, &few)) < 0);
+        brains.dependence_nights(&world, &rules);
+        assert_eq!(brains.minds[&id].ways.home, own, "it holds to its hearth");
+        brains
+            .minds
+            .get_mut(&id)
+            .unwrap()
+            .dependence
+            .fed_by(&dep, need, other, need * 7);
+        brains.dependence_nights(&world, &rules);
+        let near = world
+            .body(other)
+            .is_some_and(|o| within(o.pos(), body.pos(), 2));
+        if near {
+            assert_eq!(
+                brains.minds[&id].ways.home, elsewhere,
+                "it keeps to who hands it food"
+            );
+        }
     }
 
     #[test]

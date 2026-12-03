@@ -260,7 +260,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 87] = [
+    pub(crate) const ALL: [u64; 88] = [
         LIFE_SEED,
         TREE_CELL,
         TREE_GAP,

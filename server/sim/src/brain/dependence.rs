@@ -8,26 +8,29 @@
 //! feeds itself. Nothing here reads an age: each body keeps, for the few
 //! others that gave it most these last journées,
 //!
-//! - the **kilojoules** each gave it: at the breast while it was carried
-//!   (the carrier's milk, a day's need a journée carried), or eaten from a
-//!   reserve, shared among those who laid food there lately by what each
-//!   laid (the reserve is a ledger of heaps, D58: who laid a bite is not
-//!   kept, so each layer's share of the camp's recent laying stands for
-//!   it, a simplification named);
+//! - the **kilojoules** each gave it **directly**: at the breast while it
+//!   was carried (the carrier's milk, a day's need a journée carried), or
+//!   handed by one who fed it;
 //! - the **journées** it was carried by each;
 //! - the **nights** it lay nearest each (`dependence.near_tiles`);
 //!
-//! and what it fed itself (what it ate that it gathered, carried or not
-//! from a reserve). Each body also keeps whom it gave most to (the
-//! parent's side). Every count fades by a `dependence.days`-th each nightfall: a
-//! mean over some `dependence.days` journées.
+//! what it ate from its hearth's reserve (D58), given by the hearth as a
+//! whole and never split among those who filled it (D69, step 2, amended
+//! 3 December 2026: the first build counted a reserve's meal as given by
+//! those who laid there lately, and grown bodies eating at the reserve
+//! kept to its biggest filler and took its house every dawn); and what it
+//! fed itself (what it ate that it gathered). Each body also keeps whom it
+//! gave most to, by hand or at the breast (the parent's side). Every count
+//! fades by a `dependence.days`-th each nightfall: a mean over some
+//! `dependence.days` journées.
 //!
-//! **Its person** is, of those who fed or carried it, the one that gave
-//! most (the days of need it gave, the journées it carried), the nights
-//! deciding between equals. **The strength of
-//! the tie** is the share of what it ate that others gave it: whole for a
-//! nursed infant, falling as it feeds itself. Measured only in this first
-//! step (PR 1 of 3): nothing decides by it yet.
+//! **Its tie** is to whoever fed it most: **its person**, of those who fed
+//! or carried it, the one that gave most (the days of need it gave, the
+//! journées it carried), the nights deciding between equals, when it gave
+//! at least what the hearth gave; else **its hearth**, the campement that
+//! fills the reserve. **The strength of the tie** is the share of what it
+//! ate that others gave it, the hearth among them: whole for a nursed
+//! infant, falling as it feeds itself.
 
 use crate::BodyId;
 use crate::content::Dependence as Rules;
@@ -63,6 +66,16 @@ impl Giver {
     }
 }
 
+/// Whom a body is tied to: one who fed it by hand, at the breast or
+/// carrying it, or its hearth as a whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bond {
+    /// One who gave it directly, more than its hearth did.
+    Person(BodyId),
+    /// Its hearth's reserve fed it most, by nobody in particular.
+    Hearth,
+}
+
 /// A body's dependence count, both ways.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Count {
@@ -71,8 +84,8 @@ pub struct Count {
     pub by: Vec<Giver>,
     /// What it fed itself, in kilojoules, faded.
     pub own_kj: u64,
-    /// What it ate from a reserve where nobody laid lately (older heaps),
-    /// in kilojoules, faded: given, by nobody it can name (D69, step 2).
+    /// What it ate from its hearth's reserve, in kilojoules, faded: given
+    /// by the hearth as a whole, by nobody it can name (D69, step 2).
     pub hearth_kj: u64,
     /// Whom it gave food to, with the kilojoules, faded, the most first.
     pub gave: Vec<(BodyId, u64)>,
@@ -127,7 +140,7 @@ impl Count {
         self.own_kj += kj;
     }
 
-    /// It ate `kj` from a reserve where nobody laid lately.
+    /// It ate `kj` from its hearth's reserve.
     pub fn fed_by_hearth(&mut self, kj: u64) {
         self.hearth_kj += kj;
     }
@@ -202,12 +215,33 @@ impl Count {
         })
     }
 
-    /// Whom it keeps to (D69, step 2): its person, when the share of what
-    /// it ate that others gave it, raised by its alarm (`alarm` in
-    /// thousandths of a full gauge, times `alarm_percent`), reaches
-    /// `keeps_to_permille`.
+    /// Whom it is tied to: its person when it gave it at least what the
+    /// hearth gave, else its hearth when the hearth fed it, else its
+    /// person if any (one that only carried it, or none).
     #[must_use]
-    pub fn keeps_to(&self, rules: &Rules, need_kj: u64, alarm: u64) -> Option<BodyId> {
+    pub fn tie(&self, need_kj: u64) -> Option<Bond> {
+        let person = self.person(need_kj);
+        let gave = |p: BodyId| self.by.iter().find(|t| t.who == p).map_or(0, |t| t.fed_kj);
+        match person {
+            Some(p) if gave(p) >= self.hearth_kj => Some(Bond::Person(p)),
+            _ if self.hearth_kj > 0 => Some(Bond::Hearth),
+            p => p.map(Bond::Person),
+        }
+    }
+
+    /// What its hearth gave it a journée lately, in thousandths of its day
+    /// of need (`need_kj`).
+    #[must_use]
+    pub fn hearth_gift_permille(&self, rules: &Rules, need_kj: u64) -> u64 {
+        self.hearth_kj * 1000 / (need_kj.max(1) * u64::from(rules.days.max(1)))
+    }
+
+    /// Whom it keeps to (D69, step 2): its tie ([`Count::tie`]), when the
+    /// share of what it ate that others gave it, raised by its alarm
+    /// (`alarm` in thousandths of a full gauge, times `alarm_percent`),
+    /// reaches `keeps_to_permille`.
+    #[must_use]
+    pub fn keeps_to(&self, rules: &Rules, need_kj: u64, alarm: u64) -> Option<Bond> {
         if rules.keeps_to_permille == 0 {
             return None;
         }
@@ -217,7 +251,7 @@ impl Count {
         if raised < u64::from(rules.keeps_to_permille) {
             return None;
         }
-        self.person(need_kj)
+        self.tie(need_kj)
     }
 
     /// What it gave `whom` lately, in kilojoules.
@@ -227,53 +261,6 @@ impl Count {
             .iter()
             .find(|(w, _)| *w == whom)
             .map_or(0, |g| g.1)
-    }
-}
-
-/// What each laid lately at one reserve, in kilojoules, faded alike: the
-/// shares a meal eaten there is counted to.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Laid {
-    by: Vec<(BodyId, u64)>,
-}
-
-impl Laid {
-    /// `who` laid `kj` there.
-    pub fn laid(&mut self, who: BodyId, kj: u64) {
-        if let Some(l) = self.by.iter_mut().find(|(w, _)| *w == who) {
-            l.1 += kj;
-        } else {
-            self.by.push((who, kj));
-            self.by.sort_unstable();
-        }
-    }
-
-    /// A meal of `kj` eaten there, shared among the layers by what each
-    /// laid: (who, kilojoules), the rest of the division to the first.
-    #[must_use]
-    pub fn shares(&self, kj: u64) -> Vec<(BodyId, u64)> {
-        let all: u64 = self.by.iter().map(|l| l.1).sum();
-        if all == 0 {
-            return Vec::new();
-        }
-        let mut shares: Vec<(BodyId, u64)> =
-            self.by.iter().map(|&(w, l)| (w, kj * l / all)).collect();
-        let rest = kj - shares.iter().map(|s| s.1).sum::<u64>();
-        if let Some(first) = shares.first_mut() {
-            first.1 += rest;
-        }
-        shares.retain(|s| s.1 > 0);
-        shares
-    }
-
-    /// The nightfall's fading; whether anything is left.
-    pub fn fade(&mut self, rules: &Rules) -> bool {
-        let days = u64::from(rules.days.max(1));
-        for l in &mut self.by {
-            l.1 -= l.1.div_ceil(days);
-        }
-        self.by.retain(|l| l.1 > 0);
-        !self.by.is_empty()
     }
 }
 
@@ -355,12 +342,28 @@ mod tests {
     }
 
     #[test]
-    fn a_meal_at_a_reserve_is_shared_by_what_each_laid() {
-        let r = rules();
-        let mut laid = Laid::default();
-        laid.laid(BodyId(2), 300);
-        laid.laid(BodyId(1), 100);
-        assert_eq!(laid.shares(100), vec![(BodyId(1), 25), (BodyId(2), 75)]);
-        assert!(laid.fade(&r));
+    fn a_reserve_feeds_by_the_hearth_never_by_its_fillers() {
+        let r = Rules {
+            keeps_to_permille: 500,
+            ..rules()
+        };
+        let mut t = Count::default();
+        // A grown body eating mostly at the reserve: tied to its hearth,
+        // to nobody.
+        t.fed_by_hearth(3000);
+        t.fed_self(1000);
+        t.night_near(&r, 4000, BodyId(3));
+        assert_eq!(t.person(4000), None);
+        assert_eq!(t.tie(4000), Some(Bond::Hearth));
+        assert_eq!(t.keeps_to(&r, 4000, 0), Some(Bond::Hearth));
+        assert_eq!(t.hearth_gift_permille(&r, 4000), 93);
+        // Its mother hands it more than the hearth gives: her.
+        t.fed_by(&r, 4000, BodyId(1), 3500);
+        assert_eq!(t.tie(4000), Some(Bond::Person(BodyId(1))));
+        // A grown body feeding itself keeps to nobody.
+        let mut g = Count::default();
+        g.fed_by_hearth(1000);
+        g.fed_self(4000);
+        assert_eq!(g.keeps_to(&r, 4000, 0), None);
     }
 }
