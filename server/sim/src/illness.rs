@@ -86,7 +86,7 @@ pub struct Sickness {
 /// never its ailment, only its signs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Sign {
+pub enum Symptom {
     /// It coughs, heard a few metres off, even at night.
     Coughs,
     /// It shivers, hot to the touch.
@@ -97,7 +97,7 @@ pub enum Sign {
     Runs,
 }
 
-impl Sign {
+impl Symptom {
     /// The signs of the gut, then of the chest.
     pub const OF_GUT: [Self; 2] = [Self::Vomits, Self::Runs];
     /// See `OF_GUT`.
@@ -122,11 +122,11 @@ fn yes() -> bool {
 impl Sickness {
     /// What others see of it: nothing while it incubates.
     #[must_use]
-    pub fn signs(&self) -> &'static [Sign] {
+    pub fn symptoms(&self) -> &'static [Symptom] {
         match (self.showing, self.ailment) {
             (false, _) => &[],
-            (true, Ailment::Gut) => &Sign::OF_GUT,
-            (true, Ailment::Chest) => &Sign::OF_CHEST,
+            (true, Ailment::Gut) => &Symptom::OF_GUT,
+            (true, Ailment::Chest) => &Symptom::OF_CHEST,
         }
     }
 
@@ -1250,13 +1250,13 @@ mod tests {
             [Event::IllnessEnded { dry: true, .. }]
         ));
         let s = Sickness::showing(Ailment::Chest, 3);
-        assert_eq!(s.signs(), &[Sign::Coughs, Sign::Shivers]);
-        assert!(s.signs().iter().all(|g| g.felt_in() == Ailment::Chest));
+        assert_eq!(s.symptoms(), &[Symptom::Coughs, Symptom::Shivers]);
+        assert!(s.symptoms().iter().all(|g| g.felt_in() == Ailment::Chest));
         let silent = Sickness {
             showing: false,
             ..s
         };
-        assert_eq!(silent.signs(), &[] as &[Sign]);
+        assert_eq!(silent.symptoms(), &[] as &[Symptom]);
         let _ = id;
     }
 

@@ -51,7 +51,7 @@ pub use content::{
     Needs, Sex, Spawn,
 };
 pub use geology::{Geology, Rock};
-pub use illness::{Ailment, HearthCount, Immunity, Route, Sickness, Sign, Source};
+pub use illness::{Ailment, HearthCount, Immunity, Route, Sickness, Source, Symptom};
 pub use life::Pregnancy;
 pub use map::{
     CHUNK_SIZE, ChunkPos, FinePos, MM_PER_TILE, Map, MapSpec, Pos, Side, Terrain, line_clear,

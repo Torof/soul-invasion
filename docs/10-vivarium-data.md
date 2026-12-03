@@ -700,7 +700,8 @@ clock, the only field no seed decides.
 | `illness.episodes_per_person` | Episodes shown by each body seen at a dawn: `[episodes, bodies]` pairs (D68) | rows |
 | `illness.gauges_at_dawn[].*` | At each dawn, by `who` (`healthy`, `gut`, `chest`: the sick whose signs show): `body_dawns`, the mean `thirst_hundredths` and `fatigue_hundredths` (gauge points × 100) | body-dawns, points × 100 |
 | `illness.walks_grown[].*` | The grown's days (16 and more, not infants) read at their last tick, by `who` (`healthy`, `sick`: its signs shown at that tick): `body_days`, `walking_ticks` and `walked_kj` summed — the study's test (c), how far the sick walk (D68, amended 3 December 2026) | body-days, ticks, kJ |
-| `illness.dried_healed`, `illness.dried_died` | Episodes ended dried (a dawn of the episode at `dry_thirst_points` of thirst or more), healed and died (D68, amended 3 December 2026) | episodes |
+| `illness.dried_healed` | Episodes ended healed that had dried (a dawn of the episode at `dry_thirst_points` of thirst or more; D68, amended 3 December 2026) | episodes |
+| `illness.dried_died` | Episodes ended in death that had dried | episodes |
 | `learning.on` | Learning causes, believe without acting (D59, 27 November 2026), its own block, last: whether the content holds a `learning` section (`content/needs.ron`); `false`, and no other key, without it (or in the control run `--no-learning`). Its bands of will: `timid` under 20, `middle` 20 to 49, `willing` 50 and more, the will of the body at the step | bool |
 | `learning.marks.*.own` | Marks lived, by problem (`ill_gut`, `ill_chest`, `lost_dark`, `burnt`): falling ill (`Event::FellIll`); for `lost_dark` (1 December 2026), a walk home that ended lost in the dark; for `burnt` (2 December 2026, D63), a burn (`Event::Burnt`) | count |
 | `learning.marks.*.kin` | The same: a kin (spouse, child under 16, parent) seen sick at its fire at dawn | count |
