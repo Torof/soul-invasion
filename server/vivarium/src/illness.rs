@@ -163,6 +163,12 @@ pub struct IllnessProbe {
     thirst: BTreeMap<BodyId, u32>,
     /// The road of each catch not yet ended.
     roads: BTreeMap<BodyId, Route>,
+    /// The grown's days at their last tick, [healthy, sick whose signs
+    /// show]: (body-days, ticks walked, joules walked) — the study's test
+    /// (c), how far the sick walk.
+    walks: [(u64, u64, u64); 2],
+    /// Episodes ended dried (D68, amended 3 December 2026): (healed, died).
+    dried: (u32, u32),
     /// Episodes ended by ailment, age band and thinness: (healed, died).
     pub ends: BTreeMap<(Ailment, usize, usize), (u32, u32)>,
     /// The deaths of illness, in order.
@@ -208,20 +214,7 @@ impl IllnessProbe {
                     route,
                     source,
                     ..
-                } => {
-                    *self.caught.entry((ailment, route)).or_default() += 1;
-                    self.roads.insert(body, route);
-                    if let (Some(source), Some(b)) = (source, world.body(body)) {
-                        let home = |id| world.home_of(id);
-                        self.breaths.push(BreathRow {
-                            day,
-                            body,
-                            band: band(world.age_milli(b)),
-                            source,
-                            one_home: home(body).is_some() && home(body) == home(source.from),
-                        });
-                    }
-                }
+                } => self.infected(world, body, (ailment, route), source, day),
                 Event::FellIll { body, ailment, .. } => {
                     let caught = self.roads.get(&body) == Some(&Route::Breath);
                     *self.per_body.entry(body).or_default() += 1;
@@ -254,7 +247,15 @@ impl IllnessProbe {
                     died,
                     reserve_percent,
                     age_milli,
+                    dry,
                 } => {
+                    if dry {
+                        if died {
+                            self.dried.1 += 1;
+                        } else {
+                            self.dried.0 += 1;
+                        }
+                    }
                     let needs = &content.needs;
                     let thinness = if reserve_percent < needs.weak_percent {
                         2
@@ -292,6 +293,46 @@ impl IllnessProbe {
                 Event::DayStarted { .. } => self.dawn((world, content), day),
                 _ => {}
             }
+        }
+        if (world.tick().0 + 1).is_multiple_of(world.calendar().ticks_per_day()) {
+            self.walked((world, content));
+        }
+    }
+
+    /// A catch (D68): its road, and from whom by the breath.
+    fn infected(
+        &mut self,
+        world: &World,
+        body: BodyId,
+        (ailment, route): (Ailment, Route),
+        source: Option<Source>,
+        day: u64,
+    ) {
+        *self.caught.entry((ailment, route)).or_default() += 1;
+        self.roads.insert(body, route);
+        if let (Some(source), Some(b)) = (source, world.body(body)) {
+            let home = |id| world.home_of(id);
+            self.breaths.push(BreathRow {
+                day,
+                body,
+                band: band(world.age_milli(b)),
+                source,
+                one_home: home(body).is_some() && home(body) == home(source.from),
+            });
+        }
+    }
+
+    /// The day's walking of the grown, read at its last tick.
+    fn walked(&mut self, (world, content): (&World, &Content)) {
+        for b in world.bodies() {
+            if world.age_milli(b) < 16_000 || world.is_infant(b, content) {
+                continue;
+            }
+            let e = world.effort_today(b.id());
+            let w = &mut self.walks[usize::from(b.condition().showing().is_some())];
+            w.0 += 1;
+            w.1 += u64::from(e.walking);
+            w.2 += e.walked_j;
         }
     }
 
@@ -518,7 +559,15 @@ impl IllnessProbe {
                 })
             })
             .collect();
+        let walks: Vec<Value> = ["healthy", "sick"]
+            .iter()
+            .zip(&self.walks)
+            .map(|(who, w)| json!({ "who": who, "body_days": w.0, "walking_ticks": w.1, "walked_kj": w.2 / 1000 }))
+            .collect();
         json!({
+            "walks_grown": walks,
+            "dried_healed": self.dried.0,
+            "dried_died": self.dried.1,
             "caught_by": caught_by,
             "breaths_columns": ["day", "body", "age", "from", "nights", "hours", "tiles", "one_home"],
             "breaths": breaths,

@@ -72,10 +72,47 @@ pub struct Sickness {
     /// stored before D68: showing already).
     #[serde(default)]
     pub onset_day: i64,
-    /// Whether its signs show: the body feels ill, goes slower, and others
-    /// may see it. False while it incubates.
+    /// Whether its signs show: the body feels ill, its body changes, and
+    /// others may see it. False while it incubates.
     #[serde(default = "yes")]
     pub showing: bool,
+    /// Whether it dried while its signs showed: a dawn at the content's
+    /// `dry_thirst_points` of thirst or more (D68, amended 3 December 2026).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry: bool,
+}
+
+/// What others see or hear of a sick body (D68, amended 3 December 2026):
+/// never its ailment, only its signs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Symptom {
+    /// It coughs, heard a few metres off, even at night.
+    Coughs,
+    /// It shivers, hot to the touch.
+    Shivers,
+    /// It vomits.
+    Vomits,
+    /// It goes off to relieve itself again and again.
+    Runs,
+}
+
+impl Symptom {
+    /// The signs of the gut, then of the chest.
+    pub const OF_GUT: [Self; 2] = [Self::Vomits, Self::Runs];
+    /// See `OF_GUT`.
+    pub const OF_CHEST: [Self; 2] = [Self::Coughs, Self::Shivers];
+
+    /// Where the body that shows it feels its own ill: a cough and a fever
+    /// in the chest, a vomit and a flux in the belly. What a seer reads of
+    /// it, as the body itself feels the gut from the chest (D59).
+    #[must_use]
+    pub fn felt_in(self) -> Ailment {
+        match self {
+            Self::Coughs | Self::Shivers => Ailment::Chest,
+            Self::Vomits | Self::Runs => Ailment::Gut,
+        }
+    }
 }
 
 fn yes() -> bool {
@@ -83,6 +120,16 @@ fn yes() -> bool {
 }
 
 impl Sickness {
+    /// What others see of it: nothing while it incubates.
+    #[must_use]
+    pub fn symptoms(&self) -> &'static [Symptom] {
+        match (self.showing, self.ailment) {
+            (false, _) => &[],
+            (true, Ailment::Gut) => &Symptom::OF_GUT,
+            (true, Ailment::Chest) => &Symptom::OF_CHEST,
+        }
+    }
+
     /// An episode whose signs show already, ending on `until_day`.
     #[must_use]
     pub fn showing(ailment: Ailment, until_day: i64) -> Self {
@@ -91,6 +138,7 @@ impl Sickness {
             until_day,
             onset_day: 0,
             showing: true,
+            dry: false,
         }
     }
 
@@ -284,6 +332,16 @@ impl World {
             return;
         };
         let keep = u64::from(illness.fouling_keep_permille);
+        // A sick body whose thirst reached the content's mark dries.
+        for body in &mut self.bodies {
+            let thirst = body.condition.thirst.points();
+            if let Some(s) = &mut body.condition.sick
+                && s.showing
+                && thirst >= illness.dry_thirst_points
+            {
+                s.dry = true;
+            }
+        }
         for fouling in self.fouling.values_mut() {
             *fouling = *fouling * keep / 1000;
         }
@@ -479,6 +537,7 @@ impl World {
             until_day: onset_day + i64::from(illness.days(ailment)),
             onset_day,
             showing: false,
+            dry: false,
         });
         let (route, source) = match (ailment, caught) {
             (Ailment::Gut, _) => (Route::Swallowed, None),
@@ -519,7 +578,15 @@ impl World {
         let c = &self.bodies[index].condition;
         let reserve_percent =
             u32::try_from(c.reserve_left_j(needs) * 100 / c.reserve_j(needs).max(1)).unwrap_or(100);
-        let ppm = death_ppm(illness, (c.is_thin(needs), c.is_weak(needs)), age, rules);
+        let dry = c.sick.is_some_and(|s| s.dry);
+        let ppm = death_ppm(illness, (c.is_thin(needs), c.is_weak(needs)), age, rules)
+            * if dry {
+                u64::from(illness.dry_death_percent)
+            } else {
+                100
+            }
+            / 100;
+        let ppm = ppm.min(MILLION);
         let day = u64::try_from(today).unwrap_or(0);
         let died = ppm > 0
             && scatter::roll(
@@ -534,6 +601,7 @@ impl World {
             died,
             reserve_percent,
             age_milli: age,
+            dry,
         });
         if !died {
             let c = &mut self.bodies[index].condition;
@@ -953,6 +1021,7 @@ mod tests {
             until_day: 14,
             onset_day: 10,
             showing: false,
+            dry: false,
         };
         assert!(!caught.breathes(8));
         assert!(caught.breathes(9));
@@ -1019,7 +1088,8 @@ mod tests {
                     Event::FellIll { body, .. } if body == id => {
                         fell = Some(w.today());
                         let c = &w.body(id).unwrap().condition;
-                        assert_eq!(c.pace_percent(&rules.needs), 70);
+                        assert_eq!(c.showing(), Some(Ailment::Chest));
+                        assert_eq!(c.pace_percent(&rules.needs), 100, "no slower pace written");
                     }
                     _ => {}
                 }
@@ -1054,6 +1124,7 @@ mod tests {
             until_day: today + 5,
             onset_day: today + 1,
             showing: false,
+            dry: false,
         });
         let mut near = BTreeSet::new();
         let mut far = BTreeSet::new();
@@ -1093,6 +1164,100 @@ mod tests {
         }
         assert_eq!(far_cases, 0, "none caught beyond two tiles");
         assert!(near_cases >= 1, "the near catch it: {near_cases}");
+    }
+
+    /// The sick body (D68, amended 3 December 2026): its fever burns 15 %
+    /// of its need more, it can eat three quarters of a day, its fatigues
+    /// rise half as fast again; nothing while it incubates.
+    #[test]
+    fn a_sick_body_burns_more_eats_less_and_tires_faster() {
+        let rules = rules();
+        let needs = &rules.needs;
+        let ill = illness(&rules);
+        let mut c = crate::Condition::healthy();
+        let need = c.need_j_per_day(needs);
+        let rest = crate::content::Exertion::Rest {
+            asleep: false,
+            fed: true,
+        };
+        let healthy_burn = c.burn_j_per_day(needs, rest);
+        c.deficit_j = c.reserve_j(needs);
+        let healthy_room = c.room_j(needs);
+        c.sick = Some(Sickness {
+            showing: false,
+            ..Sickness::showing(Ailment::Chest, 10)
+        });
+        assert_eq!(c.burn_j_per_day(needs, rest), healthy_burn, "incubating");
+        c.sick = Some(Sickness::showing(Ailment::Chest, 10));
+        assert_eq!(
+            c.burn_j_per_day(needs, rest),
+            healthy_burn + need * u64::from(ill.fever_percent) / 100
+        );
+        assert_eq!(
+            c.room_j(needs),
+            healthy_room * u64::from(ill.sick_appetite_percent) / 100
+        );
+        let before = c.spent();
+        let mut after = before;
+        after.short += 1000;
+        after.deep += 2000;
+        c.set_spent(needs, before, after);
+        assert_eq!((c.tiredness.0, c.weariness.0), (1500, 3000));
+        // A fall comes as it comes.
+        c.set_spent(needs, c.spent(), before);
+        assert_eq!((c.tiredness.0, c.weariness.0), (0, 0));
+    }
+
+    /// The gut loses water: its thirst rises 175 % as fast as a healthy
+    /// body's beside it.
+    #[test]
+    fn a_sick_body_of_the_gut_thirsts_faster() {
+        let mut rules = rules();
+        rules.needs.thirst_per_day = 100;
+        let mut w = world_in(0);
+        let sick = person_at(&mut w, 3, 5);
+        let well = person_at(&mut w, 30, 5);
+        let i = index(&w, sick);
+        w.bodies[i].condition.sick = Some(Sickness::showing(Ailment::Gut, 99));
+        w.fare(&rules, false, false, &mut Vec::new());
+        let thirst = |w: &World, id| w.body(id).unwrap().condition.thirst.0;
+        let percent = 100 + u64::from(illness(&rules).gut_thirst_percent);
+        let (s, h) = (thirst(&w, sick), thirst(&w, well));
+        assert!(h > 0);
+        assert!(s.abs_diff(h * percent / 100) <= 1, "{s} against {h}");
+    }
+
+    /// Dried at a dawn of its episode, an episode kills three times as
+    /// often; others see its signs, never while it incubates.
+    #[test]
+    fn a_dried_body_dies_more_and_others_see_signs_alone() {
+        let mut rules = rules();
+        rules.needs.illness.as_mut().unwrap().death_real_ppm_by_age = vec![(0, 2_000)];
+        let mut w = world_in(0);
+        let id = person(&mut w, 0, 30);
+        let today = w.today();
+        w.bodies[0].condition.sick = Some(Sickness::showing(Ailment::Gut, today));
+        let dry_at = illness(&rules).dry_thirst_points;
+        w.bodies[0].condition.thirst = Gauge::at(dry_at);
+        w.illness_dawn(&rules);
+        assert!(w.bodies[0].condition.sick.unwrap().dry);
+        let mut events = Vec::new();
+        let age = w.age_milli(&w.bodies[0]);
+        let ill = rules.needs.illness.clone().unwrap();
+        w.illness_day(0, (&rules, &ill), age, &mut events);
+        assert!(matches!(
+            events[..],
+            [Event::IllnessEnded { dry: true, .. }]
+        ));
+        let s = Sickness::showing(Ailment::Chest, 3);
+        assert_eq!(s.symptoms(), &[Symptom::Coughs, Symptom::Shivers]);
+        assert!(s.symptoms().iter().all(|g| g.felt_in() == Ailment::Chest));
+        let silent = Sickness {
+            showing: false,
+            ..s
+        };
+        assert_eq!(silent.symptoms(), &[] as &[Symptom]);
+        let _ = id;
     }
 
     #[test]
@@ -1180,7 +1345,7 @@ mod tests {
                         fell = Some(w.today());
                         assert!(w.body(id).unwrap().condition.sick.is_some());
                         let pace = w.body(id).unwrap().condition.pace_percent(&rules.needs);
-                        assert_eq!(pace, 70, "a sick body goes slower");
+                        assert_eq!(pace, 100, "slower by its fatigue alone, rested here");
                     }
                     Event::BodyDied { body, cause, .. } if body == id => {
                         assert_eq!(cause, Death::Illness);
