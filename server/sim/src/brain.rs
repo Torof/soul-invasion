@@ -30,7 +30,8 @@
 //!    night like the others (the D47 trial of 21 November 2026: hungry
 //!    all day, a body never slept and walked twenty-two hours a day).
 //! 3. **Night**: home to the camp, and sleeps within [`HOME_TILES`] of it.
-//! 4. **By day, a store**: while it carries less than [`STOCK_KJ`] and
+//! 4. **By day, a store**: while it carries less than the reserve it
+//!    wants (what it believes it will eat before it rots, O11) and
 //!    its load is not full, it gathers from the nearest tree or plant it
 //!    knows bearing food now.
 //!    It works at it until the plant is bare or its load full (or night,
@@ -114,6 +115,7 @@ mod problems;
 mod search;
 #[cfg(test)]
 mod search_tests;
+mod store;
 #[cfg(test)]
 mod wake_tests;
 mod worth;
@@ -121,7 +123,7 @@ mod worth;
 mod worth_tests;
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
 pub use deaths::DeathLearnt;
-pub use dependence::{Count as DependenceCount, Giver};
+pub use dependence::{Bond, Count as DependenceCount, Giver};
 pub use doubt::{Checked, Doubted};
 pub use handwork::{
     BRANCH, DEEDS, Deed, Deeds, EMBERS, FLAMES, HOLLOW, Handwork, NOTHING, TREE, container_deeds,
@@ -132,8 +134,10 @@ pub use learning::{BeliefHeld, Forgot, LearnStep, Learner, TrialEnd};
 pub use objective::{
     Means, Objective, ObjectiveEnd, ObjectiveStep, Origin, Quenched, Root, Spot, Thing, Want,
 };
+pub use pooling::FireMoves;
 pub use problems::{Problem, ProblemAim, ProblemStep};
 pub use search::{Quiet, SearchStep, Stayed, Tie};
+pub use store::{How as KeepHow, Keep, Stores, StoresLearnt, StoresMeasure};
 
 /// Thirst from which a body goes to drink: half a game day without
 /// water (thirst rises 100 points a day), so it drinks before the night
@@ -191,9 +195,6 @@ pub const GROVE_NEAR_MINUTES: u64 = 4;
 /// thousands of tiles of water, a meadow thousands of plants, and its
 /// sight is far wider than that.
 pub const LOOK_STEP: i32 = 8;
-/// The food a body gathers by day before it rests, in kilojoules: three
-/// days of a person's needs.
-pub const STOCK_KJ: u64 = 30_000;
 /// How long, in game hours, a body leaves alone a plant whose gather was
 /// refused: asked again at once, the same refusal came back every tick
 /// (a plant picked bare while it ripens, a load already full), a
@@ -615,9 +616,6 @@ pub struct Ways {
     /// Whether it sleeps where it stands at night (true), or goes home
     /// first (false, the constants' way).
     pub sleep_out: bool,
-    /// The food it gathers by day before it rests, in kilojoules
-    /// ([`STOCK_KJ`]).
-    pub stock_kj: u64,
     /// Its home (D50, amended 24 November 2026; the lead: "maintenant
     /// c'est ma maison, ce n'est plus celle-là. C'est là où il va
     /// revenir"): **one at a time**, the place it returns to at dusk,
@@ -639,7 +637,6 @@ impl Ways {
     pub fn at(home: Pos) -> Self {
         Self {
             sleep_out: false,
-            stock_kj: STOCK_KJ,
             home,
             hands: Deeds::default(),
         }
@@ -651,8 +648,6 @@ impl Ways {
 pub enum Way {
     /// [`Ways::sleep_out`], flipped.
     SleepOut,
-    /// [`Ways::stock_kj`], twice or half.
-    StockKj,
     /// [`Ways::home`], moved.
     Home,
     /// [`Ways::hands`], a deed more (D57).
@@ -661,13 +656,12 @@ pub enum Way {
 
 impl Way {
     /// Every way, in a fixed order.
-    pub const ALL: [Way; 4] = [Way::SleepOut, Way::StockKj, Way::Home, Way::Hands];
+    pub const ALL: [Way; 3] = [Way::SleepOut, Way::Home, Way::Hands];
 
     /// Its value in `ways` set to its value in `from`.
     fn copy(self, ways: &mut Ways, from: &Ways) {
         match self {
             Way::SleepOut => ways.sleep_out = from.sleep_out,
-            Way::StockKj => ways.stock_kj = from.stock_kj,
             Way::Home => ways.home = from.home,
             Way::Hands => ways.hands = from.hands,
         }
@@ -676,10 +670,9 @@ impl Way {
     /// Its name in the content ([`crate::content::TRIAL_WAYS`]).
     #[must_use]
     pub fn key(self) -> &'static str {
-        let [sleep, stock, home, hands] = crate::content::TRIAL_WAYS;
+        let [sleep, home, hands] = crate::content::TRIAL_WAYS;
         match self {
             Way::SleepOut => sleep,
-            Way::StockKj => stock,
             Way::Home => home,
             Way::Hands => hands,
         }
@@ -689,7 +682,6 @@ impl Way {
     fn same(self, a: &Ways, b: &Ways) -> bool {
         match self {
             Way::SleepOut => a.sleep_out == b.sleep_out,
-            Way::StockKj => a.stock_kj == b.stock_kj,
             Way::Home => a.home == b.home,
             Way::Hands => a.hands == b.hands,
         }
@@ -1049,10 +1041,9 @@ struct Judged {
 }
 
 /// The direction of a step of `way` from `before` to `after`: wider or
-/// narrower, more store or less, out or home, a home moved (always up).
-fn step_up(way: Way, before: &Ways, after: &Ways) -> bool {
+/// out or home, a home moved, a deed of the hands (always up).
+fn step_up(way: Way, _before: &Ways, after: &Ways) -> bool {
     match way {
-        Way::StockKj => after.stock_kj > before.stock_kj,
         Way::SleepOut => after.sleep_out,
         Way::Home | Way::Hands => true,
     }
@@ -3379,6 +3370,9 @@ pub struct Mind {
     /// drawn from the seed and its id at adoption, never inherited, fixed
     /// for life.
     care: u8,
+    /// Its innate attachment, in per cent (D69, step 2): drawn from the
+    /// seed and its id at adoption, never inherited, fixed for life.
+    attach: u8,
     /// What it gathers today beyond its own store for its hearth (D58),
     /// in kilojoules: set at dawn by what it saw there, lowered by what it
     /// puts down.
@@ -3404,6 +3398,13 @@ pub struct Mind {
     /// The day it could not reach its hearth's reserve: not again that
     /// day (D58).
     hearth_barred: Option<u64>,
+    /// What it believes food keeps and it eats in a day, and the reserve
+    /// it wants from them (O11).
+    stores: store::Stores,
+    /// Where it last saw its campement's reserve, by its fire (N2a, 3
+    /// December 2026): seen from where it stood, or sitting at the fire.
+    /// Where it walks to lay food; nothing seen yet, its own home.
+    fire_seen: Option<Pos>,
     /// How many times it went looking today: the next direction and the
     /// ring. The spiral starts again by the camp each day (fixed on 25
     /// November 2026: counted over a whole life, the rings only widened,
@@ -3685,6 +3686,7 @@ impl Mind {
             yesterday: None,
             to_see: None,
             care: 0,
+            attach: 0,
             hearth_extra_kj: 0,
             hearth_put_kj: 0,
             put_seen_kj: 0,
@@ -3692,6 +3694,8 @@ impl Mind {
             hearth_seen: None,
             hearth_meal: None,
             hearth_barred: None,
+            stores: store::Stores::default(),
+            fire_seen: None,
             walks: 0,
             walks_day: 0,
             bare: Bare::fresh(home, 0),
@@ -3752,6 +3756,12 @@ impl Mind {
     #[must_use]
     pub fn marks_held(&self) -> u32 {
         u32::try_from(self.places.values().filter(|p| p.is_barred()).count()).unwrap_or(u32::MAX)
+    }
+
+    /// What it believes food keeps and it eats in a day (O11).
+    #[must_use]
+    pub fn stores(&self) -> &Stores {
+        &self.stores
     }
 
     /// The drinking places it knows.
@@ -4183,6 +4193,104 @@ impl Mind {
 
 /// What `body` burns a day, in kilojoules: what its gathered kJ are set
 /// against when the fire compares days (a child needs less, D47).
+/// The alarm `body` feels, in thousandths (D69, step 2; Bowlby's natural
+/// clues to danger): its fullest gauge of hunger, thirst, cold and
+/// fatigue, whole when it is sick or `dark`.
+fn alarm_permille(body: &Body, dark: bool) -> u64 {
+    let c = body.condition();
+    if dark || c.sick.is_some() {
+        return 1000;
+    }
+    [c.hunger, c.thirst, c.cold, c.fatigue]
+        .iter()
+        .map(|g| u64::from(g.points()) * 10)
+        .max()
+        .unwrap_or(0)
+        .min(1000)
+}
+
+/// Whom `body`, with `mind`, keeps to (D69, step 2): its person by its
+/// dependence count, alive, when what others give it, raised by its
+/// alarm, is enough ([`dependence::Count::keeps_to`]); never when it is
+/// carried (its carrier holds it). One its hearth feeds more than any
+/// one person keeps to no one: it holds to its hearth, its campement,
+/// keeping its home (amended 3 December 2026).
+fn keeps_to(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    dark: bool,
+) -> Option<BodyId> {
+    let dep = &rules.needs.dependence;
+    if !dep.decides() || body.carried_by().is_some() {
+        return None;
+    }
+    mind.dependence
+        .keeps_to(
+            dep,
+            need_kj_per_day(rules, body),
+            alarm_permille(body, dark),
+        )
+        .and_then(|tie| match tie {
+            dependence::Bond::Person(p) => Some(p),
+            dependence::Bond::Hearth => None,
+        })
+        .filter(|&p| {
+            world
+                .body(p)
+                .is_some_and(|b| b.condition().vitality.points() > 0)
+        })
+}
+
+/// What `id`'s attachment weighs in its weighing of a move, in per mille
+/// of a day of need (D69, step 2; the project lead, 3 December 2026:
+/// attachment an innate trait, weighed in the frame like the other
+/// drives): each who fed it lately, present or going, pulls it there if
+/// it goes and holds it here if it stays, by what it gave it a journée
+/// (the food it would lose), times its innate attachment, raised by the
+/// alarm its body feels (the dark of the fire's evening aside: every
+/// listener hears in it). Its hearth, what it ate from the reserve,
+/// pulls it alike by the share of the others present who go less the
+/// share who stay (amended 3 December 2026: the reserve is filled by the
+/// campement as a whole; its food goes with those who fill it, a
+/// simplification named, the heaps left behind aside).
+fn attachment(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    (present, going): (&[BodyId], &dyn Fn(BodyId) -> bool),
+) -> i64 {
+    let dep = &rules.needs.dependence;
+    if !dep.decides() || mind.attach == 0 {
+        return 0;
+    }
+    let need = need_kj_per_day(rules, body);
+    let raise = 100 + u64::from(dep.alarm_percent) * alarm_permille(body, false) / 1000;
+    let mut pull = 0i64;
+    for giver in &mind.dependence.by {
+        let alive = world
+            .body(giver.who)
+            .is_some_and(|g| g.condition().vitality.points() > 0);
+        let goes = going(giver.who);
+        if !alive || (!goes && !present.contains(&giver.who)) {
+            continue;
+        }
+        let gift = mind.dependence.gift_permille(dep, need, giver.who);
+        let weight = gift * u64::from(mind.attach) / 100 * raise / 100;
+        let weight = i64::try_from(weight).unwrap_or(i64::MAX);
+        pull += if goes { weight } else { -weight };
+    }
+    let hearth = mind.dependence.hearth_gift_permille(dep, need);
+    let others = present.iter().filter(|&&o| o != body.id());
+    let (go, all) = others.fold((0i64, 0i64), |(g, a), &o| (g + i64::from(going(o)), a + 1));
+    if hearth > 0 && all > 0 {
+        let weight = hearth * u64::from(mind.attach) / 100 * raise / 100;
+        let weight = i64::try_from(weight).unwrap_or(i64::MAX);
+        pull += weight * (2 * go - all) / all;
+    }
+    pull
+}
+
 fn need_kj_per_day(rules: &Content, body: &Body) -> u64 {
     body.condition().need_j_per_day(&rules.needs) / 1000
 }
@@ -4494,16 +4602,11 @@ fn copy_way(
     keys: &[u64],
     trials: &Trials,
 ) -> bool {
-    let lost = way == Way::StockKj
-        && scatter::roll(seed, purpose::TRIAL_COPY_LOSS, keys) % 100
-            < u64::from(trials.imitate_loss_percent);
-    match (way, lost) {
-        (Way::StockKj, true) => {
-            mind.ways.stock_kj = halfway(mind.ways.stock_kj, theirs.stock_kj);
-        }
-        _ => way.copy(&mut mind.ways, theirs),
-    }
-    lost
+    // No numeric way is left to land halfway (O11, 3 December 2026: the
+    // store is learnt, no longer a way).
+    let _ = (seed, keys, trials);
+    way.copy(&mut mind.ways, theirs);
+    false
 }
 
 /// How many journées a told state of `kind` is worth believing to a
@@ -5294,6 +5397,10 @@ impl Mind {
     /// Holds a heard trial (a kept way, a lesson): at most `heard_max`,
     /// the oldest dropped.
     fn hold_way(&mut self, access: Access, fire: &Fire, memory: &mut Store) {
+        // A novelty told names what it made (O47).
+        if let Some(Record::Deed { deed, made, .. }) = memory.get(access.record) {
+            self.handwork.heard_made(*deed, *made);
+        }
         self.heard_ways.push(access);
         let keep = usize::try_from(fire.heard_max).unwrap_or(usize::MAX).max(1);
         while self.heard_ways.len() > keep {
@@ -5955,6 +6062,8 @@ fn trim_water(mind: &mut Mind, rules: &Content) {
 pub struct Brains {
     minds: BTreeMap<BodyId, Mind>,
     seed: u64,
+    /// What the bodies learnt of food's keep, counted (O11).
+    stores_learnt: store::StoresLearnt,
     /// The drinking places around each camp, found once (O66, 3 December
     /// 2026): one a chunk, the nearest first; the rings of chunks read
     /// around the camp's, all those within their tiles found.
@@ -6464,6 +6573,7 @@ impl Brains {
         Self {
             minds: BTreeMap::new(),
             seed,
+            stores_learnt: store::StoresLearnt::default(),
             camp_waters: BTreeMap::new(),
             bearers: Placed::new(),
             shores: Lru::new(BEARER_CHUNKS),
@@ -6591,6 +6701,11 @@ impl Brains {
             mind.care = rules.needs.pooling.care_at(
                 scatter::roll(run_seed, purpose::HEARTH_CARE, &[u64::from(body.0)]) % 1001,
             );
+            // Its attachment (D69, step 2): even in the content's range,
+            // from the run's seed and its id, never inherited.
+            mind.attach = rules.needs.dependence.attachment_at(
+                scatter::roll(run_seed, purpose::ATTACHMENT, &[u64::from(body.0)]) % 1001,
+            );
             if first > now + 1 {
                 mind.due = false;
                 mind.wake_at = Some(first);
@@ -6601,6 +6716,8 @@ impl Brains {
             if given {
                 mind.sky = Sky::recalled(world, rules, run_seed, body);
                 mind.seasons.spans = crops_lived;
+                // What food keeps and what it eats in a day (O11).
+                mind.stores = store::Stores::kit(world, rules, run_seed, body);
             }
             mind
         });
@@ -6715,6 +6832,12 @@ impl Brains {
         &self.hearths
     }
 
+    /// The fires that passed and what the minds made of it (N2a).
+    #[must_use]
+    pub fn fire_moves(&self) -> &pooling::FireMoves {
+        &self.reserves.fire_moves
+    }
+
     /// The mind of `body`, if the brain pilots it.
     pub fn mind(&self, body: BodyId) -> Option<&Mind> {
         self.minds.get(&body)
@@ -6729,6 +6852,10 @@ impl Brains {
         };
         for deed in deeds.iter() {
             mind.ways.hands.add(deed);
+            // Given as lived: what each gives is known (O47).
+            if !mind.handwork.seen.contains(&deed) {
+                mind.handwork.seen.push(deed);
+            }
         }
         true
     }
@@ -6886,6 +7013,7 @@ impl Brains {
         self.notice(events, world, rules);
         self.hearth_events(events, world, rules);
         self.count_gathers(events, world, rules);
+        self.stores_events(events, world, rules);
         self.live_problems(events, world, rules);
         self.learn_events(events, world, rules);
         self.search_events(events, rules);
@@ -7303,7 +7431,7 @@ impl Brains {
         self.review_day(world, rules, day, &follows);
         self.end_groups(now, u64::from(world.calendar().ticks_per_second()));
         self.dependence_at_nightfall(world, rules);
-        self.children_follow(world, &ids);
+        self.children_follow(world, rules, &ids);
     }
 
     /// The dependence count at nightfall (the children's lot, 3 December
@@ -7318,7 +7446,6 @@ impl Brains {
         for mind in self.minds.values_mut() {
             mind.dependence.fade(dep);
         }
-        self.reserves.laid.retain(|_, laid| laid.fade(dep));
         self.reserves.feeding.clear();
         for b in world.bodies() {
             let Some(carrier) = b.carried_by() else {
@@ -7366,6 +7493,35 @@ impl Brains {
                     .night_near(dep, need_kj_per_day(rules, b), who);
             }
         }
+        // A home is where one lives (D69, step 2; the study, § 5: "la
+        // maison d'un enfant devient celle près de qui il s'est couché"):
+        // one that keeps to its person and lay near it takes its home.
+        if !dep.decides() {
+            return;
+        }
+        let mut homes: Vec<(BodyId, Pos)> = Vec::new();
+        for b in &lying {
+            let Some(mind) = self.minds.get(&b.id()) else {
+                continue;
+            };
+            let Some(p) = keeps_to(world, rules, (b, mind), false) else {
+                continue;
+            };
+            let near = world
+                .body(p)
+                .is_some_and(|pb| within(pb.pos(), b.pos(), reach));
+            if let Some(home) = self.minds.get(&p).map(|m| m.ways.home)
+                && near
+                && home != mind.ways.home
+            {
+                homes.push((b.id(), home));
+            }
+        }
+        for (id, home) in homes {
+            if let Some(mind) = self.minds.get_mut(&id) {
+                mind.ways.home = home;
+            }
+        }
     }
 
     /// The dependence count of `id` (the children's lot, 3 December
@@ -7375,19 +7531,16 @@ impl Brains {
         self.minds.get(&id).map(|m| &m.dependence)
     }
 
-    /// The person of `id` by its dependence count, and the strength of
-    /// its tie in thousandths (the children's lot, 3 December 2026), a
-    /// measure for the vivarium.
+    /// The tie of `id` by its dependence count (its person, or its
+    /// hearth), and the strength of its tie in thousandths (the
+    /// children's lot, 3 December 2026), a measure for the vivarium.
     #[must_use]
-    pub fn person_of(&self, world: &World, rules: &Content, id: BodyId) -> (Option<BodyId>, u64) {
+    pub fn person_of(&self, world: &World, rules: &Content, id: BodyId) -> (Option<Bond>, u64) {
         let (Some(mind), Some(body)) = (self.minds.get(&id), world.body(id)) else {
             return (None, 0);
         };
         let d = &mind.dependence;
-        (
-            d.person(need_kj_per_day(rules, body)),
-            d.strength_permille(),
-        )
+        (d.tie(need_kj_per_day(rules, body)), d.strength_permille())
     }
 
     /// At dawn, before the night is noted, each grown body feels the
@@ -7572,7 +7725,7 @@ impl Brains {
     /// The children follow (D50, D47): a child takes its mother's home
     /// (its father's without one), a carried infant its carrier's; then
     /// each mind notes its home for the night's camp-mates.
-    fn children_follow(&mut self, world: &World, ids: &[BodyId]) {
+    fn children_follow(&mut self, world: &World, rules: &Content, ids: &[BodyId]) {
         self.carried.clear();
         for &id in ids {
             if let Some(carrier) = world.body(id).and_then(Body::carried_by) {
@@ -7585,6 +7738,10 @@ impl Brains {
                 let body = world.body(id)?;
                 let leader = match body.carried_by() {
                     Some(carrier) => carrier,
+                    // With the dependence count deciding (D69, step 2), a
+                    // child lives where it lies by the one it keeps to
+                    // ([`Brains::dependence_nights`]), never by an age.
+                    None if rules.needs.dependence.decides() => return None,
                     None if world.age_milli(body) < 16_000 => body
                         .mother()
                         .filter(|m| self.minds.contains_key(m))
@@ -7796,6 +7953,16 @@ impl Brains {
         if !within(home) && !within(fire) {
             return;
         }
+        // Sitting at the circle, it sees where the fire and the reserve
+        // are (N2a).
+        let tile = self.reserves.tile_of(fire);
+        if let Some(mind) = self.minds.get_mut(&id) {
+            if mind.fire_seen.is_some_and(|f| f != tile) {
+                self.reserves.fire_moves.learnt_by_sight += 1;
+                self.reserves.fire_moves.learnt_at_circle += 1;
+            }
+            mind.fire_seen = Some(tile);
+        }
         let circle = self.at_fire.entry(fire).or_default();
         circle.insert(id);
         // The infants it carries lie there with it (D58, amended 1
@@ -7859,6 +8026,12 @@ impl Brains {
             })
             .collect();
         let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
+        let fires: Vec<(crate::campement::CampId, Pos)> = self
+            .reserves
+            .camps
+            .camps()
+            .map(|c| (c.id, c.fire))
+            .collect();
         let Some(synced) = self
             .reserves
             .camps
@@ -7866,6 +8039,14 @@ impl Brains {
         else {
             return;
         };
+        // The fires that passed to another home of their campement (N2a,
+        // a measure).
+        for (id, was) in fires {
+            if let Some(c) = self.reserves.camps.camp(id).filter(|c| c.fire != was) {
+                let residents = u32::try_from(c.members.len()).unwrap_or(u32::MAX);
+                self.reserves.fire_moves.passed.push((day, residents));
+            }
+        }
         for (body, at) in synced.placed {
             if let Some(mind) = self.minds.get_mut(&body) {
                 // A goal held for the home it asked follows its hut.
@@ -8060,6 +8241,7 @@ impl Brains {
             self.fire_surprise(world, rules, (camp, day, now), &present);
             self.fire_decide(world, rules, (camp, day, now), &present, full_told);
             self.copies_told(world, rules, &present);
+            self.stores_told(&present);
             self.deaths_told(world, rules, &present);
             for &id in &present {
                 self.imitate(world, rules, id, &present);
@@ -8917,8 +9099,22 @@ impl Brains {
                     .body(id)
                     .is_some_and(|b| rules.needs.pooling.fed(world.age_milli(b)))
         };
+        // Whom a child keeps to: by its dependence count when it decides
+        // (D69, step 2; the dark of the evening raises its alarm), else
+        // its mother under `follows_mother_years`.
+        let kept: BTreeMap<BodyId, BodyId> = present
+            .iter()
+            .filter_map(|&id| {
+                let (body, mind) = (world.body(id)?, self.minds.get(&id)?);
+                let p = keeps_to(world, rules, (body, mind), true)?;
+                present.contains(&p).then_some((id, p))
+            })
+            .collect();
         let mother_of = |id: BodyId| -> Option<BodyId> {
             let body = world.body(id)?;
+            if rules.needs.dependence.decides() {
+                return kept.get(&id).copied();
+            }
             if world.age_milli(body) >= child_years {
                 return None;
             }
@@ -9105,7 +9301,7 @@ impl Brains {
             }
             if carried_kj(world, rules, id)
                 + pooling::known_share_kj(world, rules, &self.reserves, mind)
-                >= mind.ways.stock_kj + need_kj_per_day(rules, body)
+                >= mind.stores.wanted() + mind.stores.need_kj()
             {
                 // It holds what it wants for tomorrow and tomorrow's
                 // meals on top, carried or its share of its hearth's
@@ -9285,12 +9481,47 @@ impl Brains {
         // then lived the day alone). Only its mother's move home is its
         // own too, as a small child's (amended 30 November 2026): a home
         // is the family's.
+        // With the dependence count deciding (D69, step 2), such a child
+        // weighs a move called tonight itself, as any listener, its
+        // attachment pulling it after those who fed it; nobody's move is
+        // its own by a rule.
+        let deciding = rules.needs.dependence.decides();
+        let mut weighed_children: Vec<(BodyId, BodyId)> = Vec::new();
+        if deciding && let Some(&(caller, to, gain, _)) = call.as_ref() {
+            let goes = |b: BodyId| {
+                b == caller
+                    || matches!(said.get(&b), Some((Act::Joined | Act::Moves, None, Some(l), _)) if *l == caller)
+            };
+            for &id in present {
+                if said.contains_key(&id) || (mother_of(id).is_none() && !small(id)) {
+                    continue;
+                }
+                let joins = self.minds.get(&id).and_then(|mind| {
+                    weigh_move(
+                        world,
+                        rules,
+                        (&self.memory, seed, today),
+                        (id, mind),
+                        (caller, gain, to, None),
+                        (present, &goes, 0),
+                    )
+                });
+                if joins.is_some_and(|w| w.joined) && moves_to.contains_key(&caller) {
+                    weighed_children.push((id, caller));
+                }
+            }
+        }
+        for (id, caller) in weighed_children {
+            said.insert(id, (Act::Joined, None, Some(caller), 0));
+            followed.insert(id, caller);
+        }
         for &id in present {
             let mother = mother_of(id);
-            if mother.is_none() && !small(id) {
+            if said.contains_key(&id) || (mother.is_none() && !small(id)) {
                 continue;
             }
             let choice = match mother.and_then(|m| said.get(&m).copied()) {
+                _ if deciding => (Act::Nothing, None, None, 0),
                 Some((Act::Called | Act::Joined | Act::Moves, None, Some(leader), _))
                     if moves_to.contains_key(&leader) =>
                 {
@@ -9571,8 +9802,9 @@ impl Brains {
                     heard: true,
                     at: now,
                 });
-            } else if child {
-                // A child takes its mother's home, as every nightfall.
+            } else if child && !rules.needs.dependence.decides() {
+                // A child takes its mother's home, as every nightfall
+                // (without the dependence count deciding, D69).
                 mind.ways.home = to;
             } else if let Some((_, news)) =
                 go_to_live(rules, id, mind, (today, now), &mut self.news)
@@ -11418,7 +11650,16 @@ fn decide_own(
     // Its store, and what it saw its hearth needs of it (D58).
     // Its store counts what is laid at home (D58, amended 25 November
     // 2026): what it carries and its share of its hearth's reserve.
-    let store = mind.ways.stock_kj + mind.hearth_owed();
+    // The reserve it wants, by what it believes (O11).
+    store::refresh_store(world, rules, id, mind);
+    // Knowing nothing yet of what it eats in a journée (no start kit, no
+    // journée lived), it has nothing to count by: it gathers what its
+    // arms hold.
+    let store = if mind.stores.need_how().is_none() {
+        u64::MAX
+    } else {
+        mind.stores.wanted() + mind.hearth_owed()
+    };
     let carried = carried_kj(world, rules, id);
     let full = !can_carry
         || carried >= store
@@ -15616,13 +15857,6 @@ fn explore(
     }
 }
 
-/// Halfway between two values, rounded down: a copy that lost a step
-/// (D50): 32 copying 64 lands on 48, a search one and a half times as
-/// wide instead of twice.
-fn halfway(own: u64, theirs: u64) -> u64 {
-    own.midpoint(theirs)
-}
-
 /// The eight directions, east first, turning clockwise on the screen.
 const DIRECTIONS: [(i32, i32); 8] = [
     (1, 0),
@@ -15898,7 +16132,7 @@ fn start_trial(
         let last = candidates.last().expect("a candidate at least");
         (last.0, last.1)
     };
-    let (way, up) = draw(&candidates, r);
+    let (way, _) = draw(&candidates, r);
     if !trial_fits(world, trials, way, day) {
         return None;
     }
@@ -15906,13 +16140,6 @@ fn start_trial(
     let before_days = before_trial(world, trials, mind, way, day);
     match way {
         Way::SleepOut => mind.ways.sleep_out = !before.sleep_out,
-        Way::StockKj => {
-            mind.ways.stock_kj = if up {
-                before.stock_kj.saturating_mul(2)
-            } else {
-                (before.stock_kj / 2).max(1)
-            };
-        }
         // Never drawn: a move is a consequence ([`call_move`]).
         Way::Home => {}
         // Nothing moves yet (D57): what it draws and does in the days of
@@ -15960,11 +16187,7 @@ fn lessons(
 ) -> Vec<(Way, bool, u64)> {
     let trials = &rules.needs.trials;
     let heed = trials.heed_percent(mind.will);
-    let mut candidates: Vec<(Way, bool, u64)> = vec![
-        (Way::SleepOut, !mind.ways.sleep_out, 100),
-        (Way::StockKj, true, 100),
-        (Way::StockKj, false, 100),
-    ];
+    let mut candidates: Vec<(Way, bool, u64)> = vec![(Way::SleepOut, !mind.ways.sleep_out, 100)];
     // The hands (D57): a gesture tried on what lies around, when the
     // content has them.
     if rules.needs.hands.on() {
@@ -16552,7 +16775,12 @@ fn weigh_move(
     // Under a trial, only a spouse hears it (the project lead, 24 November
     // 2026): if it joins, its trial ends unjudged. The caller weighs its
     // own going whatever (amended 30 November 2026).
-    if (mind.trial.is_some() && spouse.is_none() && caller != id) || world.age_milli(body) < 16_000
+    // A child weighs it too (D69, step 2; before, under sixteen its home
+    // was its mother's): only one carried does not.
+    let child_rule = !rules.needs.dependence.decides() && world.age_milli(body) < 16_000;
+    if (mind.trial.is_some() && spouse.is_none() && caller != id)
+        || child_rule
+        || body.carried_by().is_some()
     {
         return None;
     }
@@ -16601,8 +16829,10 @@ fn weigh_move(
     // What its beliefs of a place weigh (D59, amended 27 November 2026):
     // 0 without acting.
     let feared = acting::move_weight(world, rules, memory, mind, to);
-    let besides =
-        lack(here) - lack(there) + family_left(world, rules, (id, spouse), going) + feared;
+    let besides = lack(here) - lack(there)
+        + family_left(world, rules, (id, mind, spouse), going)
+        + attachment(world, rules, (body, mind), (present, going))
+        + feared;
     let balance = gain * i64::from(trust) / 100 - cost + besides;
     let mut weighed = Weighed {
         body: id,
@@ -16794,10 +17024,16 @@ fn own_gain_since(
 /// `family.spouse_permille`; each of its children too young to weigh a
 /// move (under sixteen) `family.child_permille`, on its mother's side: a
 /// child of `id`'s own body goes with it, and weighs nothing either way.
+/// With the dependence count deciding (D69, step 2; the project lead, 3
+/// December 2026: the count the only measure of the tie, both ways), no
+/// age: each it fed lately weighs `family.child_permille` times the share
+/// of its need it gave it, by its going; one it feeds enough to keep to
+/// it (`dependence.keeps_to_permille`) goes with it and weighs nothing,
+/// as it has seen.
 fn family_left(
     world: &World,
     rules: &Content,
-    (id, spouse): (BodyId, Option<BodyId>),
+    (id, mind, spouse): (BodyId, &Mind, Option<BodyId>),
     going: &dyn Fn(BodyId) -> bool,
 ) -> i64 {
     let family = &rules.needs.family;
@@ -16811,7 +17047,25 @@ fn family_left(
         if goes { weight } else { -weight }
     };
     let mut pull = spouse.map_or(0, |s| side(family.spouse_permille, going(s)));
-    if family.child_permille > 0 {
+    let dep = &rules.needs.dependence;
+    if family.child_permille > 0 && dep.decides() {
+        for &(fed, kj) in &mind.dependence.gave {
+            let Some(child) = world
+                .body(fed)
+                .filter(|b| b.condition().vitality.points() > 0)
+            else {
+                continue;
+            };
+            let share = (kj * 1000
+                / (need_kj_per_day(rules, child) * u64::from(dep.days.max(1))).max(1))
+            .min(1000);
+            if share >= u64::from(dep.keeps_to_permille) {
+                continue;
+            }
+            let weight = u64::from(family.child_permille) * share / 1000;
+            pull += side(u32::try_from(weight).unwrap_or(u32::MAX), going(fed));
+        }
+    } else if family.child_permille > 0 {
         for child in world.bodies() {
             let young = world.age_milli(child) < 16_000;
             let ours = child.mother() == Some(id) || child.father() == Some(id);
@@ -22138,10 +22392,8 @@ mod tests {
     /// Only `way` differs between `a` and `b`, and as a step would move it.
     fn one_step(way: Way, a: &Ways, b: &Ways) -> bool {
         let others = Way::ALL.iter().filter(|w| **w != way).all(|w| w.same(a, b));
-        let twice = |x: u64, y: u64| y == x * 2 || y == (x / 2).max(1);
         others
             && match way {
-                Way::StockKj => twice(a.stock_kj, b.stock_kj),
                 Way::SleepOut => a.sleep_out != b.sleep_out,
                 Way::Home => a.home != b.home,
                 Way::Hands => a.hands != b.hands,
@@ -22155,7 +22407,6 @@ mod tests {
             Ways::at(home),
             Ways {
                 sleep_out: false,
-                stock_kj: STOCK_KJ,
                 home,
                 hands: Deeds::default(),
             }
@@ -22307,7 +22558,9 @@ mod tests {
             );
             *ways_tried.entry(*way).or_insert(0) += 1;
         }
-        assert!(ways_tried.len() >= 2, "the draws spread: {ways_tried:?}");
+        // The night out, one step; the hands are not on in these rules,
+        // and the store is no way to try any more (O11, 3 December 2026).
+        assert!(!ways_tried.is_empty(), "{ways_tried:?}");
         // Under a trial, no second one.
         let news = nightfall(&world, &rules, &mut brains);
         assert!(news.is_empty(), "{news:?}");
@@ -22329,7 +22582,7 @@ mod tests {
         thin: bool,
         thirsty: bool,
         cold: bool,
-    ) -> (bool, u64) {
+    ) -> (bool, bool) {
         let rules = trials_at(0, 0);
         let id = BodyId(1);
         let mut world = World::empty(
@@ -22349,9 +22602,9 @@ mod tests {
         let mut brains = piloted(&world);
         let mind = brains.minds.get_mut(&id).unwrap();
         let ways = *mind.ways();
-        mind.ways.stock_kj *= 2;
+        mind.ways.sleep_out = true;
         mind.trial = Some(Trial {
-            way: Way::StockKj,
+            way: Way::SleepOut,
             before: ways,
             started_day: 0,
             before_days: before,
@@ -22369,20 +22622,20 @@ mod tests {
             [
                 News::Tried {
                     body,
-                    way: Way::StockKj,
+                    way: Way::SleepOut,
                     kept,
                     ..
                 },
             ] if body == id => kept,
             _ => panic!("{news:?}"),
         };
-        (kept, mind.ways().stock_kj)
+        (kept, mind.ways().sleep_out)
     }
 
     #[test]
     fn a_slow_way_is_judged_on_its_horizon_not_on_trial_days() {
         let mut rules = trials_at(0, 0);
-        rules.needs.trials.horizon_seasons = vec![("stock_kj".to_owned(), 1)];
+        rules.needs.trials.horizon_seasons = vec![("sleep_out".to_owned(), 1)];
         let id = BodyId(1);
         let mut world = World::empty(
             Calendar::new(1, 7200).unwrap().with_cycle(16, 1).unwrap(),
@@ -22395,9 +22648,9 @@ mod tests {
         let mut brains = piloted(&world);
         let mind = brains.minds.get_mut(&id).unwrap();
         let ways = *mind.ways();
-        mind.ways.stock_kj *= 2;
+        mind.ways.sleep_out = true;
         mind.trial = Some(Trial {
-            way: Way::StockKj,
+            way: Way::SleepOut,
             before: ways,
             started_day: today - 2,
             before_days: Lately::default(),
@@ -22418,7 +22671,7 @@ mod tests {
             matches!(
                 news[..],
                 [News::Tried {
-                    way: Way::StockKj,
+                    way: Way::SleepOut,
                     ..
                 }]
             ),
@@ -22514,7 +22767,7 @@ mod tests {
         // the second.
         mind.days = vec![gathered(400), gathered(600), bare];
         assert_eq!(
-            before_trial(&world, trials, &mind, Way::StockKj, 4),
+            before_trial(&world, trials, &mind, Way::SleepOut, 4),
             Lately {
                 distress_days: 2,
                 ..Lately::default()
@@ -22524,27 +22777,27 @@ mod tests {
         // Day 5, in the same season as day 4: the two days, as before.
         mind.days.push(bare);
         assert_eq!(
-            before_trial(&world, trials, &mind, Way::StockKj, 5),
+            before_trial(&world, trials, &mind, Way::SleepOut, 5),
             mind.lately(2)
         );
         // A way judged on its horizon keeps its days, whatever the season.
         let mut slow = rules.clone();
-        slow.needs.trials.horizon_seasons = vec![("stock_kj".to_owned(), 1)];
+        slow.needs.trials.horizon_seasons = vec![("sleep_out".to_owned(), 1)];
         assert_eq!(
-            before_trial(&world, &slow.needs.trials, &mind, Way::StockKj, 4),
+            before_trial(&world, &slow.needs.trials, &mind, Way::SleepOut, 4),
             mind.lately(4)
         );
-        assert!(trial_fits(&world, &slow.needs.trials, Way::StockKj, 3));
-        assert!(!trial_fits(&world, trials, Way::StockKj, 3));
-        assert!(trial_fits(&world, trials, Way::StockKj, 17));
-        assert!(!trial_fits(&world, trials, Way::StockKj, 18));
+        assert!(trial_fits(&world, &slow.needs.trials, Way::SleepOut, 3));
+        assert!(!trial_fits(&world, trials, Way::SleepOut, 3));
+        assert!(trial_fits(&world, trials, Way::SleepOut, 17));
+        assert!(!trial_fits(&world, trials, Way::SleepOut, 18));
         // A season too short to hold a trial: the rule cannot hold, the
         // trial begins and is judged as before.
         let tiny = World::empty(
             Calendar::new(1, 7200).unwrap().with_cycle(8, 1).unwrap(),
             Map::filled(16, 16, Terrain::Grass),
         );
-        assert!(trial_fits(&tiny, trials, Way::StockKj, 1));
+        assert!(trial_fits(&tiny, trials, Way::SleepOut, 1));
     }
 
     #[test]
@@ -22593,22 +22846,22 @@ mod tests {
         // More a day, thin no more often: kept.
         assert_eq!(
             judged(before, day(1500, false), 1500, true, false, false),
-            (true, STOCK_KJ * 2)
+            (true, true)
         );
         // More a day but thin more often: reverted.
         assert_eq!(
             judged(before, day(1500, true), 1500, true, false, false),
-            (false, STOCK_KJ)
+            (false, false)
         );
         // Nothing better: reverted.
         assert_eq!(
             judged(before, day(1000, true), 1000, false, false, false),
-            (false, STOCK_KJ)
+            (false, false)
         );
         // The same a day, thin less often: kept.
         assert_eq!(
             judged(before, day(1000, false), 1000, false, false, false),
-            (true, STOCK_KJ * 2)
+            (true, true)
         );
     }
 
@@ -22627,12 +22880,12 @@ mod tests {
         // one thirsty day where there was none: reverted.
         assert_eq!(
             judged(before, day(1500), 1500, false, true, false),
-            (false, STOCK_KJ)
+            (false, false)
         );
         // More a day, cold no more often (one night, as before): kept.
         assert_eq!(
             judged(before, day(1500), 1500, false, false, true),
-            (true, STOCK_KJ * 2)
+            (true, true)
         );
         // More a day, but cold two nights where it was one: reverted.
         assert_eq!(
@@ -22647,12 +22900,12 @@ mod tests {
                 false,
                 true
             ),
-            (false, STOCK_KJ)
+            (false, false)
         );
         // The same a day, no cold night where there was one: kept.
         assert_eq!(
             judged(before, day(1000), 1000, false, false, false),
-            (true, STOCK_KJ * 2)
+            (true, true)
         );
         // The days as closed carry every distress, and a day of any is a
         // day of distress.
@@ -22705,7 +22958,7 @@ mod tests {
             m.will = 100;
             let m = brains.minds.get_mut(&b).unwrap();
             m.days = vec![b_day];
-            m.ways.stock_kj = STOCK_KJ * 2;
+            m.ways.sleep_out = true;
             m.will = 100;
             brains.imitate_at_camp(&world, &rules, me);
             (brains.news(), *brains.mind(me).unwrap().ways())
@@ -22722,7 +22975,7 @@ mod tests {
         assert!(news.is_empty(), "{news:?}");
         assert_eq!(ways, Ways::at(Pos::new(5, 5)));
         // A gathered most but froze one night; B, less, in no distress:
-        // B fared best, its store is copied.
+        // B fared best, its night out is copied.
         let (news, ways) = camp(
             Day {
                 cold: true,
@@ -22731,11 +22984,10 @@ mod tests {
             day(2000),
         );
         assert!(
-            matches!(news[..], [News::Copied { body, from, way: Way::StockKj, .. }] if body == me && from == b),
+            matches!(news[..], [News::Copied { body, from, way: Way::SleepOut, .. }] if body == me && from == b),
             "{news:?}"
         );
-        assert_eq!(ways.stock_kj, STOCK_KJ * 2);
-        assert!(!ways.sleep_out);
+        assert!(ways.sleep_out);
         // Neither in distress: the gathered kJ break the tie, A's night out
         // is copied.
         let (news, ways) = camp(day(3000), day(2000));
@@ -22751,7 +23003,7 @@ mod tests {
         clippy::too_many_lines,
         reason = "one camp's evening, the copy and its exceptions, in order"
     )]
-    fn without_the_fire_a_body_at_the_camp_copies_the_best_mates_way_losing_a_step_at_times() {
+    fn without_the_fire_a_body_at_the_camp_copies_the_best_mates_way() {
         let mut world = field(64, 40, Pos::new(5, 5));
         world.spawn_body(Pos::new(6, 5));
         world.spawn_body(Pos::new(7, 5));
@@ -22765,7 +23017,7 @@ mod tests {
             brains.minds.get_mut(&me).unwrap().days = vec![day(1000)];
             let m = brains.minds.get_mut(&mate).unwrap();
             m.days = vec![day(3000)];
-            m.ways.stock_kj = STOCK_KJ * 2;
+            m.ways.home = Pos::new(9, 9);
             m.will = 100;
             // Farther than imitate_tiles, gathering most of all: not a mate tonight.
             let f = brains.minds.get_mut(&far).unwrap();
@@ -22776,15 +23028,9 @@ mod tests {
             (brains.news(), *brains.mind(me).unwrap().ways())
         };
         let (news, ways) = copy(&trials_at(100, 0));
-        assert_eq!(ways.stock_kj, STOCK_KJ * 2, "copied whole");
+        assert_eq!(ways.home, Pos::new(9, 9), "copied whole");
         assert!(
-            matches!(news[..], [News::Copied { body, from, way: Way::StockKj, lost: false, .. }] if body == me && from == mate),
-            "{news:?}"
-        );
-        let (news, ways) = copy(&trials_at(100, 100));
-        assert_eq!(ways.stock_kj, STOCK_KJ * 3 / 2, "halfway: one and a half");
-        assert!(
-            matches!(news[..], [News::Copied { lost: true, .. }]),
+            matches!(news[..], [News::Copied { body, from, way: Way::Home, lost: false, .. }] if body == me && from == mate),
             "{news:?}"
         );
         assert!(!ways.sleep_out, "the far one's way not copied");
@@ -22826,7 +23072,7 @@ mod tests {
         brains.minds.get_mut(&mate).unwrap().ways.sleep_out = true;
         let mind = brains.minds.get_mut(&me).unwrap();
         mind.trial = Some(Trial {
-            way: Way::StockKj,
+            way: Way::Hands,
             before: mind.ways,
             started_day: 0,
             before_days: Lately::default(),
@@ -24427,7 +24673,7 @@ mod tests {
         for id in ids {
             let mind = brains.minds.get_mut(&BodyId(id)).unwrap();
             mind.trial = Some(Trial {
-                way: Way::StockKj,
+                way: Way::Hands,
                 before: mind.ways,
                 started_day: 0,
                 before_days: Lately::default(),
@@ -24540,6 +24786,8 @@ mod tests {
         let second = |family: bool, spouse: bool, children: u32| {
             let (mut world, mut rules, mut brains, _, camp) = deciding(6 + children);
             rules.needs.company = crate::content::Company::placeholders();
+            // The family by age, without the dependence count (D69).
+            rules.needs.dependence = crate::content::Dependence::default();
             rules.needs.family = if family {
                 crate::content::Family::placeholders()
             } else {
@@ -24598,6 +24846,166 @@ mod tests {
     }
 
     #[test]
+    fn a_mother_moves_the_small_one_follows_the_one_its_grandmother_feeds_may_stay_the_big_one_weighs()
+     {
+        // The children's lot, step 2 (D69; the study's small test): a
+        // mother calls a move far east. A, three, fed by her, follows her;
+        // B, nine, fed mostly by its grandmother who stays, stays with
+        // her; C, fifteen, who feeds itself, weighs the call as anyone.
+        use crate::content::Sex;
+        let (mut world, mut rules, mut brains, _, camp) = deciding(7);
+        rules.needs.company = crate::content::Company::placeholders();
+        rules.needs.family = crate::content::Family::placeholders();
+        rules.needs.dependence = crate::content::Dependence {
+            days: 8,
+            near_tiles: 2,
+            people: 4,
+            attachment_percent: (100, 100),
+            alarm_percent: 100,
+            keeps_to_permille: 500,
+        };
+        let per_year = u64::from(world.calendar().days_per_age_year());
+        let (mother, gran, a, b, c) = (BodyId(1), BodyId(2), BodyId(3), BodyId(4), BodyId(5));
+        for (id, years, sex) in [
+            (mother, 30, Sex::Female),
+            (gran, 55, Sex::Female),
+            (a, 3, Sex::Male),
+            (b, 9, Sex::Female),
+            (c, 15, Sex::Male),
+            (BodyId(6), 30, Sex::Male),
+            (BodyId(7), 30, Sex::Female),
+        ] {
+            world.set_birth(id, years * per_year, sex);
+        }
+        world.set_parents(mother, Some(gran), None);
+        for child in [a, b, c] {
+            world.set_parents(child, Some(mother), None);
+        }
+        for mind in brains.minds.values_mut() {
+            mind.sociable = 0;
+            mind.attach = 100;
+        }
+        brains.minds.get_mut(&mother).unwrap().will = 90;
+        rules.needs.trials.move_repay_seasons = 100_000;
+        let dep = rules.needs.dependence.clone();
+        let need = |id| need_kj_per_day(&rules, world.body(id).unwrap());
+        let feed = |brains: &mut Brains, (who, whom): (BodyId, BodyId), permille: u64| {
+            let kj = need(whom) * permille / 1000 * 8;
+            brains
+                .minds
+                .get_mut(&whom)
+                .unwrap()
+                .dependence
+                .fed_by(&dep, need(whom), who, kj);
+            brains
+                .minds
+                .get_mut(&who)
+                .unwrap()
+                .dependence
+                .gave_to(&dep, whom, kj);
+        };
+        feed(&mut brains, (mother, a), 800);
+        feed(&mut brains, (gran, b), 600);
+        feed(&mut brains, (mother, b), 100);
+        for (child, own) in [(a, 200), (b, 300), (c, 1000)] {
+            brains
+                .minds
+                .get_mut(&child)
+                .unwrap()
+                .dependence
+                .fed_self(need(child) * own / 1000 * 8);
+        }
+        let to = Pos::new(camp.x + 40, camp.y);
+        calling_at(&world, &mut brains, mother, to, 100);
+        // The grandmother is busy with a home trial of her own: she does
+        // not hear it, she stays.
+        let day = today(&world);
+        let g = brains.minds.get_mut(&gran).unwrap();
+        g.trial = Some(Trial {
+            way: Way::Home,
+            before: g.ways,
+            started_day: day,
+            before_days: Lately::default(),
+            heard: HeardDays::default(),
+            caller: None,
+            problem: None,
+        });
+        let present: Vec<BodyId> = (1..=7).map(BodyId).collect();
+        let news = decide_evening(&world, &rules, &mut brains, camp, &present);
+        let home = |id| brains.mind(id).unwrap().home();
+        assert_eq!(home(mother), to, "the caller goes");
+        assert_eq!(home(a), to, "the small one follows the one who feeds it");
+        assert_eq!(home(gran), camp, "the grandmother stays");
+        assert_eq!(
+            home(b),
+            camp,
+            "the one its grandmother feeds stays with her"
+        );
+        assert!(
+            weighed_of(&news).iter().any(|w| w.body == c),
+            "the big one weighs the call as anyone"
+        );
+    }
+
+    #[test]
+    fn one_its_hearth_feeds_keeps_to_no_one_keeps_its_home_and_goes_with_most_of_its_hearth() {
+        // The reserve is the hearth's (D69, step 2, amended 3 December
+        // 2026): a body fed three quarters by its hearth's reserve keeps to
+        // no filler; at dawn it keeps its home though it lay by another
+        // whose home is elsewhere; at a move, its hearth pulls it where
+        // most of the others go. Handed most of its food by that other, it
+        // keeps to it and takes its home.
+        let (world, mut rules, mut brains, _, _) = deciding(6);
+        rules.needs.dependence = crate::content::Dependence {
+            days: 8,
+            near_tiles: 2,
+            people: 4,
+            attachment_percent: (100, 100),
+            alarm_percent: 100,
+            keeps_to_permille: 500,
+        };
+        let dep = rules.needs.dependence.clone();
+        let (id, other) = (BodyId(1), BodyId(2));
+        let need = need_kj_per_day(&rules, world.body(id).unwrap());
+        let elsewhere = Pos::new(3, 3);
+        brains.minds.get_mut(&other).unwrap().ways.home = elsewhere;
+        let own = brains.minds[&id].ways.home;
+        assert_ne!(own, elsewhere);
+        {
+            let m = brains.minds.get_mut(&id).unwrap();
+            m.attach = 100;
+            m.dependence.fed_by_hearth(need * 6);
+            m.dependence.fed_self(need * 2);
+        }
+        let body = world.body(id).unwrap();
+        let mind = &brains.minds[&id];
+        assert_eq!(keeps_to(&world, &rules, (body, mind), false), None);
+        let present: Vec<BodyId> = (1..=6).map(BodyId).collect();
+        let most = |b: BodyId| (2..=5).contains(&b.0);
+        let few = |b: BodyId| b == other;
+        assert!(attachment(&world, &rules, (body, mind), (&present, &most)) > 0);
+        assert!(attachment(&world, &rules, (body, mind), (&present, &few)) < 0);
+        brains.dependence_nights(&world, &rules);
+        assert_eq!(brains.minds[&id].ways.home, own, "it holds to its hearth");
+        brains
+            .minds
+            .get_mut(&id)
+            .unwrap()
+            .dependence
+            .fed_by(&dep, need, other, need * 7);
+        brains.dependence_nights(&world, &rules);
+        let near = world
+            .body(other)
+            .is_some_and(|o| within(o.pos(), body.pos(), 2));
+        if near {
+            assert_eq!(
+                brains.minds[&id].ways.home, elsewhere,
+                "it keeps to who hands it food"
+            );
+        }
+    }
+
+    #[test]
     fn one_with_its_own_call_weighs_going_alone_with_its_family() {
         // Eight at the fire, nobody sociable: company weighs nothing. 1,
         // the boldest, calls east for too little for anyone; 2 holds its
@@ -24606,6 +25014,8 @@ mod tests {
         let second = |family: bool| {
             let (mut world, mut rules, mut brains, _, camp) = deciding(8);
             rules.needs.company = crate::content::Company::placeholders();
+            // The family by age, without the dependence count (D69).
+            rules.needs.dependence = crate::content::Dependence::default();
             rules.needs.family = if family {
                 crate::content::Family::placeholders()
             } else {
@@ -24932,11 +25342,11 @@ mod tests {
             mind.sociable = 0;
             mind.will = if id == BodyId(1) { 90 } else { 10 };
             if id == BodyId(2) || id == BodyId(4) {
-                // Under a trial of its worth distance.
+                // Under a trial of a night out.
                 let before = mind.ways;
-                mind.ways.stock_kj *= 2;
+                mind.ways.sleep_out = true;
                 mind.trial = Some(Trial {
-                    way: Way::StockKj,
+                    way: Way::SleepOut,
                     before,
                     started_day: 0,
                     before_days: Lately::default(),
@@ -24965,7 +25375,7 @@ mod tests {
         // Its trial ended unjudged: the way back, the will as it was, its
         // home trial toward the call begun.
         let mind = &brains.minds[&BodyId(2)];
-        assert_eq!(mind.ways.stock_kj, STOCK_KJ);
+        assert!(!mind.ways.sleep_out);
         assert_eq!(mind.will, 10);
         let trial = mind.trial.unwrap();
         assert_eq!(
@@ -26130,26 +26540,9 @@ mod tests {
         brains.imitate(&world, &rules, me, &[me, mate]);
         assert_eq!(brains.mind(me).unwrap().home(), before, "no home copied");
         assert_eq!(brains.news(), Vec::new());
-        let mut wide = theirs;
-        wide.stock_kj = STOCK_KJ * 2;
-        // A lost step lands halfway.
-        let rules = {
-            let mut r = fire_rules();
-            r.needs.trials.imitate_loss_percent = 100;
-            r
-        };
-        heard_kept(&mut brains, (me, mate, 4), Way::StockKj, wide, 100);
-        brains.imitate(&world, &rules, me, &[me, mate]);
-        let news = brains.news();
-        assert_eq!(
-            brains.mind(me).unwrap().ways().stock_kj,
-            STOCK_KJ * 3 / 2,
-            "{news:?}"
-        );
         let mind = brains.minds.get_mut(&me).unwrap();
-        mind.ways.stock_kj = STOCK_KJ;
         mind.trial = Some(Trial {
-            way: Way::StockKj,
+            way: Way::Hands,
             before: mind.ways,
             started_day: 0,
             before_days: Lately::default(),
@@ -26240,8 +26633,8 @@ mod tests {
         let (world, mut brains) = camp_of(2, &rules);
         let (me, mate) = (BodyId(1), BodyId(2));
         let mut theirs = *brains.mind(mate).unwrap().ways();
-        theirs.stock_kj = STOCK_KJ * 2;
-        heard_kept(&mut brains, (me, mate, 1), Way::StockKj, theirs, 50);
+        theirs.sleep_out = true;
+        heard_kept(&mut brains, (me, mate, 1), Way::SleepOut, theirs, 50);
         let mind = brains.minds.get_mut(&me).unwrap();
         let news = start_trial(
             &world,
@@ -26252,10 +26645,10 @@ mod tests {
             (3, &mut Vec::new()),
         );
         assert!(
-            matches!(news, Some(News::Trying { way: Way::StockKj, after, .. }) if after.stock_kj == STOCK_KJ * 2),
+            matches!(news, Some(News::Trying { way: Way::SleepOut, after, .. }) if after.sleep_out),
             "{news:?}"
         );
-        assert_eq!(mind.trial.unwrap().way, Way::StockKj);
+        assert_eq!(mind.trial.unwrap().way, Way::SleepOut);
         // A moved home heard is never tried (amended 24 November 2026: a
         // move is a consequence): a way of its own.
         let mut mind = Mind::new(Pos::new(5, 5));
@@ -26353,9 +26746,9 @@ mod tests {
         let me = BodyId(1);
         let mind = brains.minds.get_mut(&me).unwrap();
         let ways = mind.ways;
-        mind.ways.stock_kj *= 2;
+        mind.ways.sleep_out = true;
         mind.trial = Some(Trial {
-            way: Way::StockKj,
+            way: Way::SleepOut,
             before: ways,
             started_day: 0,
             before_days: before,
@@ -26444,7 +26837,7 @@ mod tests {
         let mind = brains.minds.get_mut(&me).unwrap();
         mind.days = vec![day(100)];
         mind.trial = Some(Trial {
-            way: Way::StockKj,
+            way: Way::Hands,
             before: mind.ways,
             started_day: 1,
             before_days: Lately::default(),
@@ -26479,7 +26872,7 @@ mod tests {
         }
         let mind = brains.minds.get_mut(&teller).unwrap();
         mind.judged = Some(Judged {
-            way: Way::StockKj,
+            way: Way::SleepOut,
             after: mind.ways,
             up: true,
             kept: true,
@@ -26624,9 +27017,9 @@ mod tests {
             let mind = brains.minds.get_mut(&BodyId(1)).unwrap();
             mind.will = will;
             let ways = mind.ways;
-            mind.ways.stock_kj *= 2;
+            mind.ways.sleep_out = true;
             mind.trial = Some(Trial {
-                way: Way::StockKj,
+                way: Way::SleepOut,
                 before: ways,
                 started_day: 0,
                 before_days: Lately {
@@ -26747,27 +27140,22 @@ mod tests {
         };
         let before = weights(&brains, 0, 10);
         assert!(before.iter().all(|c| c.2 == 100), "{before:?}");
-        // Three steps (the night out, the store up or down), and the
-        // hands (D57).
-        assert_eq!(before.len(), 4);
+        // The night out and the hands (D57); the store is no way to try
+        // any more (O11, 3 December 2026).
+        assert_eq!(before.len(), 2);
         assert!(before.iter().any(|c| c.0 == Way::Hands));
         assert!(
             before.iter().all(|c| c.0 != Way::Home),
             "a move is never drawn (amended 24 November 2026)"
         );
-        // A failure heard of storing more, a success of sleeping out.
-        heard_lesson(&mut brains, me, (Way::StockKj, true, false, 10));
+        // A failure heard of the hands, a success of sleeping out.
+        heard_lesson(&mut brains, me, (Way::Hands, true, false, 10));
         heard_lesson(&mut brains, me, (Way::SleepOut, true, true, 10));
         let timid = weights(&brains, 0, 10);
         assert_eq!(
-            weight_of(&timid, Way::StockKj, true),
+            weight_of(&timid, Way::Hands, true),
             50,
             "a failure: half the weight"
-        );
-        assert_eq!(
-            weight_of(&timid, Way::StockKj, false),
-            100,
-            "not the other direction"
         );
         assert_eq!(
             weight_of(&timid, Way::SleepOut, true),
@@ -26776,16 +27164,16 @@ mod tests {
         );
         let bold = weights(&brains, 100, 10);
         assert_eq!(
-            weight_of(&bold, Way::StockKj, true),
+            weight_of(&bold, Way::Hands, true),
             85,
             "an adventurer heeds 30 %"
         );
         assert_eq!(weight_of(&bold, Way::SleepOut, true), 115);
         // Two failures more: never under the floor.
-        heard_lesson(&mut brains, me, (Way::StockKj, true, false, 11));
-        heard_lesson(&mut brains, me, (Way::StockKj, true, false, 12));
+        heard_lesson(&mut brains, me, (Way::Hands, true, false, 11));
+        heard_lesson(&mut brains, me, (Way::Hands, true, false, 12));
         assert_eq!(
-            weight_of(&weights(&brains, 0, 12), Way::StockKj, true),
+            weight_of(&weights(&brains, 0, 12), Way::Hands, true),
             10,
             "a weight, never a ban"
         );
@@ -26806,16 +27194,12 @@ mod tests {
         let rules = fire_rules();
         let (world, mut brains) = camp_of(1, &rules);
         let me = BodyId(1);
-        // Every change but one heard given up, twice each (a teller judges
-        // one trial of a way a day: each on its own day).
-        for (i, (way, up)) in [
-            (Way::SleepOut, true),
-            (Way::StockKj, true),
-            (Way::Home, true),
-            (Way::Hands, true),
-        ]
-        .into_iter()
-        .enumerate()
+        // The hands and the home heard given up, twice each (a teller
+        // judges one trial of a way a day: each on its own day); the night
+        // out not.
+        for (i, (way, up)) in [(Way::Home, true), (Way::Hands, true)]
+            .into_iter()
+            .enumerate()
         {
             let day = u32::try_from(i).unwrap();
             heard_lesson(&mut brains, me, (way, up, false, 1 + 2 * day));
@@ -26835,7 +27219,8 @@ mod tests {
                     me,
                     &mut mind,
                     (day, &mut Vec::new()),
-                ) && (way != Way::StockKj || step_up(way, &before, &after))
+                ) && way == Way::Hands
+                    && step_up(way, &before, &after)
                 {
                     given_up += 1;
                 }

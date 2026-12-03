@@ -403,13 +403,9 @@
     //                    sleeping out or at the camp (sleep_out) over one
     //                    season, sixteen days of the 64-day cycle; a home
     //                    (24 November 2026) over one season too, judged by
-    //                    its grade there against the old home's; a stock
-    //                    kept (stock_kj) over three seasons since the life
-    //                    lot (25 November 2026, one before): what is kept
-    //                    in autumn feeds only at the end of winter and in
-    //                    spring, so a store begun any day of autumn is
-    //                    judged through the next spring (two seasons would
-    //                    end before the spring for one begun early).
+    //                    its grade there against the old home's. The
+    //                    stock (stock_kj) is no longer a way (O11, 3
+    //                    December 2026): the reserve wanted is learnt.
     // move_repay_seasons: 1 — a move must repay the walk there and a day of
     //                    settling within a season (24 November 2026, the
     //                    lead: "il faut vraiment que le déménagement
@@ -458,7 +454,7 @@
         lesson_seasons: 4,
         lesson_floor: 10,
         lesson_heed_by_will: [(0, 100), (100, 30)],
-        horizon_seasons: [("stock_kj", 3), ("sleep_out", 1), ("home", 1)],
+        horizon_seasons: [("sleep_out", 1), ("home", 1)],
         move_repay_seasons: 1,
         // A deed heard is tried more readily than an invention (D57, the
         // project lead, 25 November 2026: "hearing makes one think of it
@@ -836,8 +832,24 @@
     // or from a reserve where the other laid), carried it and lay nearest
     // it, and whom it fed; each count fades by an eighth each nightfall,
     // a mean over some eight journées. The nearest lying within two tiles
-    // is the night's. Four others at most each way. Placeholders (D30).
-    dependence: (days: 8, near_tiles: 2, people: 4),
+    // is the night's. Four others at most each way. Step 2 (D69): the
+    // count decides. Attachment is innate (Bowlby 1969, Ainsworth 1978),
+    // drawn for each body from 50 to 150 %: in its weighing of a move,
+    // each who fed it lately pulls it after it, or holds it, by what it
+    // gave it a journée (the food it would lose), times that per cent,
+    // raised by up to 100 % more by the alarm its body feels (hunger,
+    // thirst, cold, fatigue, sickness, the dark). A body keeps to its
+    // person (walks with it, stays within its sight, lies down by it,
+    // lives at its home) while what others give it, its alarm counted,
+    // is half or more of what it eats. Placeholders (D30).
+    dependence: (
+        days: 8,
+        near_tiles: 2,
+        people: 4,
+        attachment_percent: (50, 150),
+        alarm_percent: 100,
+        keeps_to_permille: 500,
+    ),
     // Company, a sense of the night's notebook (D53, D55 amended; the
     // project lead, 24 November 2026): a need of the body felt only at
     // night at the fire, where anyone present counts and family weighs no

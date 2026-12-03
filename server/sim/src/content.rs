@@ -3546,6 +3546,24 @@ pub struct Dependence {
     /// How many others a body counts at most, each way: the least weighed
     /// goes when another comes.
     pub people: u32,
+    /// Its innate attachment (D69, step 2): the per cent of what those
+    /// who fed it give it a day that their going or staying weighs in its
+    /// own weighing of a move, drawn even in this range for each body
+    /// (Bowlby 1969; Ainsworth 1978: the system is innate, its strength
+    /// varies between children). (0, 0): attachment weighs nothing.
+    #[serde(default)]
+    pub attachment_percent: (u32, u32),
+    /// The alarm its body feels (hunger, thirst, cold, fatigue, sickness,
+    /// the dark; Bowlby's natural clues to danger) raises its attachment
+    /// by up to this per cent, at a full gauge.
+    #[serde(default)]
+    pub alarm_percent: u32,
+    /// The share of what it ate that others gave it, in thousandths, its
+    /// alarm counted, from which a body keeps to its person: it walks
+    /// with it, stays within its sight, lies down by it, and lives at its
+    /// home. 0: nobody keeps to anyone by the count.
+    #[serde(default)]
+    pub keeps_to_permille: u32,
 }
 
 impl Dependence {
@@ -3553,6 +3571,23 @@ impl Dependence {
     #[must_use]
     pub fn on(&self) -> bool {
         self.days > 0 && self.people > 0
+    }
+
+    /// Whether the count decides (D69, step 2): who keeps to whom, and
+    /// attachment in a move's weighing.
+    #[must_use]
+    pub fn decides(&self) -> bool {
+        self.on() && self.keeps_to_permille > 0
+    }
+
+    /// The innate attachment at a draw of 0 to 1000, in per cent.
+    #[must_use]
+    pub fn attachment_at(&self, draw: u64) -> u8 {
+        let (lo, hi) = (
+            u64::from(self.attachment_percent.0),
+            u64::from(self.attachment_percent.1),
+        );
+        u8::try_from(lo + hi.saturating_sub(lo) * draw.min(1000) / 1000).unwrap_or(u8::MAX)
     }
 }
 
@@ -4550,7 +4585,7 @@ pub struct Trials {
 }
 
 /// The ways a trial may move, as the content names them (D50).
-pub const TRIAL_WAYS: [&str; 4] = ["sleep_out", "stock_kj", "home", "hands"];
+pub const TRIAL_WAYS: [&str; 3] = ["sleep_out", "home", "hands"];
 
 impl Default for Trials {
     /// Nobody tries anything nor copies anybody.
@@ -6850,14 +6885,14 @@ mod tests {
     fn a_slow_way_is_tried_on_its_horizon_in_seasons_and_never_under_trial_days() {
         let mut trials = Trials {
             trial_days: 5,
-            horizon_seasons: vec![("stock_kj".to_owned(), 1), ("sleep_out".to_owned(), 2)],
+            horizon_seasons: vec![("hands".to_owned(), 1), ("sleep_out".to_owned(), 2)],
             ..Trials::default()
         };
-        assert_eq!(trials.days_for("stock_kj", 50), 12, "a season of 50 days");
-        assert_eq!(trials.days_for("stock_kj", 365), 91, "the year sets it");
+        assert_eq!(trials.days_for("hands", 50), 12, "a season of 50 days");
+        assert_eq!(trials.days_for("hands", 365), 91, "the year sets it");
         assert_eq!(trials.days_for("sleep_out", 50), 25);
-        assert_eq!(trials.days_for("stock_kj", 8), 5, "never under trial_days");
-        assert_eq!(trials.days_for("hands", 50), 5, "not named: trial_days");
+        assert_eq!(trials.days_for("hands", 8), 5, "never under trial_days");
+        assert_eq!(trials.days_for("anything", 50), 5, "not named: trial_days");
         assert_eq!(
             trials.days_for("home", 50),
             5,
@@ -6868,7 +6903,7 @@ mod tests {
         assert!(trials.validate().is_ok());
         trials.horizon_seasons.push(("hunting".to_owned(), 1));
         assert!(trials.validate().is_err(), "an unknown way");
-        trials.horizon_seasons = vec![("stock_kj".to_owned(), 0)];
+        trials.horizon_seasons = vec![("hands".to_owned(), 0)];
         assert!(trials.validate().is_err(), "no seasons");
     }
 

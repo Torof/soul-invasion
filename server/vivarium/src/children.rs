@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use sim::brain::Brains;
+use sim::brain::{Bond, Brains};
 use sim::content::Content;
 use sim::{Body, BodyId, Event, Pos, World};
 
@@ -31,13 +31,14 @@ const CHILD_MILLI: u64 = 16_000;
 const NEAR_TILES: i32 = 2;
 
 /// Whom a child's person is to it.
-const RELATIONS: [&str; 6] = [
+const RELATIONS: [&str; 7] = [
     "mother",
     "father",
     "grandparent",
     "sibling",
     "other",
     "none",
+    "hearth",
 ];
 
 fn band(age_milli: u64) -> usize {
@@ -59,10 +60,10 @@ struct Band {
     /// Of those, its camp not its mother's.
     camp_apart: u64,
     /// Its person, by relation.
-    person: [u64; 6],
+    person: [u64; 7],
     /// Its person, by relation, on the dawns its camp is not its
     /// mother's.
-    apart_person: [u64; 6],
+    apart_person: [u64; 7],
     /// The strength of its tie, summed, in thousandths.
     strength: u64,
     /// The dawns no living grown body lay within `NEAR_TILES` of it.
@@ -92,7 +93,7 @@ struct Last {
     tick: u64,
     age_milli: u64,
     mother: Option<BodyId>,
-    person: Option<BodyId>,
+    person: Option<Bond>,
     strength: u64,
 }
 
@@ -124,13 +125,11 @@ fn alive(b: &Body) -> bool {
 
 /// Whom `person` is to the child `id` of `mother` (its father read from
 /// the world while it lives, from its mother's spouse never).
-fn relation(
-    world: &World,
-    (id, mother): (BodyId, Option<BodyId>),
-    person: Option<BodyId>,
-) -> usize {
-    let Some(p) = person else {
-        return 5;
+fn relation(world: &World, (id, mother): (BodyId, Option<BodyId>), person: Option<Bond>) -> usize {
+    let p = match person {
+        None => return 5,
+        Some(Bond::Hearth) => return 6,
+        Some(Bond::Person(p)) => p,
     };
     if mother == Some(p) {
         return 0;
@@ -211,7 +210,10 @@ impl ChildrenProbe {
             .map(|m| tiles(m.pos(), at));
         let person_tiles = last
             .person
-            .and_then(|p| world.body(p))
+            .and_then(|t| match t {
+                Bond::Person(p) => world.body(p),
+                Bond::Hearth => None,
+            })
             .filter(|p| alive(p))
             .map(|p| tiles(p.pos(), at));
         self.deaths.push(Death {
@@ -313,7 +315,7 @@ impl ChildrenProbe {
 
     /// The `children` section of the JSON.
     pub fn json(&self) -> Value {
-        let rel = |counts: &[u64; 6]| -> Value {
+        let rel = |counts: &[u64; 7]| -> Value {
             RELATIONS
                 .iter()
                 .zip(counts)

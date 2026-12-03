@@ -32,6 +32,18 @@ fn mother_and_child(years: u64) -> (World, Content, Brains, BodyId, BodyId) {
     for id in [mother, child] {
         brains.adopt_at(&world, &rules, id, CAMP);
     }
+    // The dependence count (D69, step 2): a young child fed by its mother
+    // these last journées (four fifths of its need), an older one feeding
+    // itself.
+    let dep = rules.needs.dependence.clone();
+    let need = super::need_kj_per_day(&rules, world.body(child).unwrap());
+    let count = &mut brains.minds.get_mut(&child).unwrap().dependence;
+    if years < 12 {
+        count.fed_by(&dep, need, mother, need * 8 * 4 / 5);
+        count.fed_self(need * 8 / 5);
+    } else {
+        count.fed_self(need * 8);
+    }
     (world, rules, brains, mother, child)
 }
 
