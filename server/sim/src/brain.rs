@@ -16571,6 +16571,18 @@ fn ties_now(
 /// lived a day or more in the grove or the place of `to` (amended 24
 /// November 2026: a listener who knows the place uses its own notes).
 fn own_gain(rules: &Content, mind: &Mind, to: Pos) -> Option<i64> {
+    own_gain_since(rules, mind, to, (1000, 0))
+}
+
+/// [`own_gain`] on notes of at least `least` per mille of a day lived
+/// there, the last of them on `since` or after: the day it went to see a
+/// place (D67) is a part of a day there, its own notes of that day.
+fn own_gain_since(
+    rules: &Content,
+    mind: &Mind,
+    to: Pos,
+    (least, since): (u64, u32),
+) -> Option<i64> {
     let sides = (place_side(rules), grove_side(rules));
     let home = place_of(mind.ways.home, sides.0);
     let walk = mind.walk(rules);
@@ -16585,7 +16597,11 @@ fn own_gain(rules: &Content, mind: &Mind, to: Pos) -> Option<i64> {
             .filter(|l| l.place == key && l.grove == grove)
             .map(Lived::lived)
             .sum::<u64>()
-            >= 1000
+            >= least
+            && mind
+                .lived
+                .iter()
+                .any(|l| l.place == key && l.grove == grove && l.last >= since)
     })
     .find_map(|at| {
         graded(
@@ -28450,6 +28466,33 @@ mod tests {
         let own = own_gain(&rules, &mind, to).unwrap();
         assert!(own > MARGIN_PERMILLE, "{own}");
         assert_eq!(own_gain(&rules, &mind, place_centre((9, 9), 16)), None);
+    }
+
+    #[test]
+    fn a_part_of_a_day_gone_to_see_is_its_own_notes_of_that_day() {
+        // D67: the day it went to see a place called is half a day's light
+        // there at most; that part of a day is what it saw, if its notes of
+        // the place are of that day (in the series of 3 December 2026, the
+        // whole day asked left 8 checks of 11 "never there").
+        let rules = moving_rules();
+        let mut mind = better_next_door();
+        for l in mind.lived.iter_mut().filter(|l| l.place == (1, 0)) {
+            l.nights = 0;
+            l.days = 400;
+            l.last = 12;
+        }
+        let to = place_centre((1, 0), 16);
+        assert_eq!(
+            own_gain_since(&rules, &mind, to, (1000, 12)),
+            None,
+            "not a whole day"
+        );
+        assert!(own_gain_since(&rules, &mind, to, (1, 12)).is_some());
+        assert_eq!(
+            own_gain_since(&rules, &mind, to, (1, 13)),
+            None,
+            "notes of before its day there"
+        );
     }
 
     // No telepathy (29 November 2026): a body knows what it sees, what it

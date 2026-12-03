@@ -35,7 +35,7 @@
 
 use super::{
     Brains, Content, Mind, News, PlaceKey, Pos, Said, Store, Walk, Weighed, activity_index, far,
-    grove_side, lived_best, own_gain, place_centre, place_of, place_side, weigh_in_rounds,
+    grove_side, lived_best, own_gain_since, place_centre, place_of, place_side, weigh_in_rounds,
     weigh_moving,
 };
 use crate::BodyId;
@@ -436,7 +436,9 @@ impl Brains {
             // Its own day there: at the place called, else where it
             // gathered to see it.
             let gathered = place_centre(c.spot, place_side(rules));
-            let own = own_gain(rules, mind, c.to).or_else(|| own_gain(rules, mind, gathered));
+            // Any part of a day there counts, if it is of its day gone to see.
+            let there_then = |at: Pos| own_gain_since(rules, mind, at, (1, c.day));
+            let own = there_then(c.to).or_else(|| there_then(gathered));
             let Some(found) = own else {
                 if c.day + 3 < today {
                     news.push(News::Verified {
