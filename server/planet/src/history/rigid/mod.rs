@@ -29,6 +29,7 @@ use crate::longitude;
 
 mod backarc;
 mod bench;
+mod channel;
 mod content;
 mod events;
 mod forces;

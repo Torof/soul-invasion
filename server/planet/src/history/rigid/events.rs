@@ -261,10 +261,6 @@ fn born_of_front(w: &mut Rigid, k: usize) {
     w.log.trenches_born_front += 1;
 }
 
-/// A pile of crust thicker than this flows out at its base, tenths of a
-/// km (60 km: twice a continent's crust and more).
-const FLOWS: u16 = 600;
-
 pub(crate) fn after_motion(w: &mut Rigid) {
     let mut ck = std::time::Instant::now();
     w.relabel();
@@ -555,59 +551,65 @@ fn nearest_col(w: &Rigid, q: u8, x: V3, reach: i64) -> Option<usize> {
     best.map(|(_, i)| i)
 }
 
-/// A pile thicker than [`FLOWS`] spreads a quarter of its excess to the
-/// thinner crust around it in its frame, each neighbour taking as much
-/// as it is thinner: its hot lower crust flows down the pressure its
-/// weight makes (Bird 1991), whatever the crust beside it is. Crust that
-/// grows past [`motion::FLOATS_THICK`] so is continental. (Only to
-/// continental neighbours before: an arc's pile, a cell wide on ocean
-/// floor, never spread, and grew past 200 km.)
+/// The lower crust flows between the columns of light crust of a frame,
+/// down the pressure their weight makes ([`super::channel`]; step R2 of
+/// the rigid plan, 3 December 2026): the thicker and hotter, the faster;
+/// a shield's stays, a plateau's levels out; never into thin ocean floor.
+/// Crust that grows past [`motion::FLOATS_THICK`] so is continental.
+/// (Before: a pile past 60 km gave a quarter of its excess to every
+/// thinner neighbour, ocean floor too.)
 fn flow(w: &mut Rigid) {
     let sphere = w.sphere;
-    let thick: Vec<usize> = (0..w.carried.cols.len())
-        .filter(|&i| {
-            w.carried.cols[i].alive
-                && w.carried.cols[i].rock.class != OCEAN
-                && w.carried.cols[i].rock.thick > FLOWS
-        })
-        .collect();
-    for i in thick {
-        let (f, at, h) = (
-            w.carried.cols[i].frame,
-            w.carried.cols[i].at,
-            i64::from(w.carried.cols[i].rock.thick),
-        );
-        let around: Vec<(usize, i64)> = sphere.links[at as usize]
-            .iter()
-            .filter_map(|&(n, _)| w.carried.slot.get(&slot_key(f, n)).map(|&j| j as usize))
-            .filter(|&j| w.carried.cols[j].alive)
-            .map(|j| (j, h - i64::from(w.carried.cols[j].rock.thick)))
-            .filter(|&(_, d)| d > 0)
-            .collect();
-        let drop: i64 = around.iter().map(|&(_, d)| d).sum();
-        if drop == 0 {
+    let mut table = super::channel::Table::new(MANTLE_K + w.excess_k());
+    let light = super::channel::LIGHT_THICK;
+    let ticks = w.tick_my;
+    let mut delta: Vec<(usize, i64)> = Vec::new();
+    for i in 0..w.carried.cols.len() {
+        let ci = &w.carried.cols[i];
+        if !ci.alive || ci.rock.thick < light {
             continue;
         }
-        let area_i = i64::from(w.carried.cols[i].area.max(1));
-        let give = (h - i64::from(FLOWS)) / 4;
-        let mut given = 0;
-        for (j, d) in around {
-            // Volume kept: tenths over this column's area, laid over the
-            // neighbour's.
-            let part = give * d / drop;
-            if part == 0 {
+        let (f, at, hi) = (ci.frame, ci.at as usize, i64::from(ci.rock.thick));
+        let ai = i64::from(ci.area.max(1));
+        // Across the cell's sides (not its corners): the nearest
+        // neighbours.
+        let near = sphere.links[at].iter().map(|l| l.1).min().unwrap_or(0);
+        let side = i64::from(sphere.area_km2[at]).isqrt();
+        for &(n, km) in &sphere.links[at] {
+            if km * 10 > near * 12 {
                 continue;
             }
-            let area_j = i64::from(w.carried.cols[j].area.max(1));
-            let r = &mut w.carried.cols[j].rock;
-            r.thick = (i64::from(r.thick) + part * area_i / area_j).min(i64::from(u16::MAX)) as u16;
-            if r.thick >= motion::FLOATS_THICK && r.class == OCEAN {
-                r.class = CONTINENT;
+            let Some(&j) = w.carried.slot.get(&slot_key(f, n)) else {
+                continue;
+            };
+            let cj = &w.carried.cols[j as usize];
+            if !cj.alive || cj.rock.thick < light {
+                continue;
             }
-            given += part;
+            let v = super::channel::exchange_km3(
+                &mut table,
+                (hi, i64::from(cj.rock.thick)),
+                (ai, i64::from(cj.area.max(1))),
+                (side, i64::from(km)),
+                ticks,
+            );
+            if v > 0 {
+                delta.push((i, -v));
+                delta.push((j as usize, v));
+            }
         }
-        let r = &mut w.carried.cols[i].rock;
-        r.thick = (i64::from(r.thick) - given).max(0) as u16;
+    }
+    for (i, v) in delta {
+        let c = &mut w.carried.cols[i];
+        let area = i64::from(c.area.max(1));
+        let all = v + c.spare_km3;
+        let tenths = all * 10 / area;
+        c.spare_km3 = all - tenths * area / 10;
+        let r = &mut c.rock;
+        r.thick = (i64::from(r.thick) + tenths).clamp(0, i64::from(u16::MAX)) as u16;
+        if r.thick >= motion::FLOATS_THICK && r.class == OCEAN {
+            r.class = CONTINENT;
+        }
     }
 }
 

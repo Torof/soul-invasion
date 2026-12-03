@@ -387,7 +387,7 @@ const FAULT_FRICTION: i64 = 100;
 /// the 600 °C isotherm in the ocean's mantle (oceanic transforms quake no
 /// deeper, Abercrombie and Ekström 2001), some 15 to 20 km in continental
 /// crust (quartz flows past ~350 °C). Decided by us: 20 km, m.
-const CONTINENT_BRITTLE_M: i64 = 20_000;
+pub(crate) const CONTINENT_BRITTLE_M: i64 = 20_000;
 /// Rock densities over the brittle depth, kg/m³: the ocean's lithosphere
 /// (mostly mantle), continental crust.
 const OCEAN_KG: i64 = 3_300;
