@@ -1076,7 +1076,8 @@ clock, the only field no seed decides.
 | `burning.hands.kept_minutes.*` | Those minutes beyond: the `sum` over the fires, the `most` of one | minutes |
 | `children` | The children under glass (the children's lot, 3 December 2026, D68), its own block, last: each dawn (two ticks after it), each living body under sixteen by age band (the measure's bands, never a rule); each death under sixteen; each mother's change of camp with her children | |
 | `children.near_tiles` | How near, on either axis, lying near another counts | tiles |
-| `children.bands[]` | One a band, `band` its ages in years (`0-1`, `2-4`, `5-7`, `8-11`, `12-15`) | list |
+| `children.bands[]` | One a band | list |
+| `children.bands[].band` | Its ages in years (`0-1`, `2-4`, `5-7`, `8-11`, `12-15`) | text |
 | `children.bands[].dawns` | Child-dawns of the band | count |
 | `children.bands[].mother_alive` | Of them, its mother alive | count |
 | `children.bands[].near_mother` | Of those, lying within `near_tiles` of her | count |
@@ -1085,7 +1086,8 @@ clock, the only field no seed decides.
 | `children.bands[].person.*` | Its person by the dependence count (D68): `mother`, `father`, `grandparent`, `sibling`, `other`, `none` | count |
 | `children.bands[].apart_person.*` | The same, on the dawns its camp is not its mother's: with whom it lives apart | count |
 | `children.bands[].strength_permille` | The mean strength of its tie: the share of what it ate that others gave it (D68) | ‰ |
-| `children.bands[].went_with_mother`, `.stayed_behind` | At a mother's change of camp (dawn to dawn), her children of the band whose camp is hers after it, or not | count |
+| `children.bands[].went_with_mother` | At a mother's change of camp (dawn to dawn), her children of the band whose camp is hers after it | count |
+| `children.bands[].stayed_behind` | Those whose camp is not hers after it | count |
 | `children.mother_moves` | Mothers' changes of camp with a living child under sixteen | count |
 | `children.deaths[]` | Each death under sixteen: `body`, `day`, `age_milli`, `cause` (the `people[].died.cause` keys), `nearest_grown_tiles` (to the nearest living body of sixteen or more; null if none), `mother_tiles` (null if she is dead or unknown), `person` and `person_tiles` (its person by the dependence count and how far), `strength_permille` | list |
 
