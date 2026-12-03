@@ -3821,6 +3821,7 @@ impl Mind {
             gather_j_per_hour: self.effort_j.1,
             light_umin: u64::MAX,
             dark_kj: 0,
+            return_permille: 1000,
         }
     }
 
@@ -12329,6 +12330,24 @@ fn load(bears: Option<Bears>, kj_held: u64, room_g: u32) -> (u64, u64) {
     }
 }
 
+/// The share of the room left in its arms, `room_g`, that a load of `kj`
+/// of `bears` fills, in per mille (3 December 2026, P7 of the paths
+/// study): the share of the walk home the trip pays. The walk home is
+/// paid once a load (the central place, Orians and Pearson 1979): the
+/// place that fills the arms pays it whole, a place that fills a tenth of
+/// them a tenth, the rest of the load gathered on from there. A kind
+/// whose crop it does not know, or no room known: the whole walk, as
+/// before.
+fn armful_permille(bears: Option<Bears>, kj: u64, room_g: u32) -> u64 {
+    match bears {
+        Some(b) if room_g > 0 && b.kj > 0 => {
+            let grams = kj.saturating_mul(u64::from(b.per_hour_g)) / b.kj;
+            (grams.saturating_mul(1000) / u64::from(room_g)).min(1000)
+        }
+        _ => 1000,
+    }
+}
+
 /// How long gathering `kj` of a plant giving `kj_per_hour` takes, in
 /// millionths of a game minute: an hour at most.
 fn gather_umin(kj: u64, kj_per_hour: u64) -> u64 {
@@ -12451,6 +12470,11 @@ struct Trip {
     /// kilojoules ([`dark_kj`]): 0 but for a walk home it believes ends
     /// lost (2 December 2026).
     dark_kj: u64,
+    /// The share of the walk from the place to its home the trip pays,
+    /// in per mille (3 December 2026, P7 of the paths study): the share
+    /// of the room left in its arms the load fills ([`armful_permille`]);
+    /// 1000, all of it, for a load not known.
+    return_permille: u64,
 }
 
 /// A body's belief of the dark as it weighs a trip (2 December 2026; the
@@ -12603,10 +12627,13 @@ fn worth_now(
     world: &World,
     rules: &Content,
     mind: &Mind,
-    load: (u64, u64),
+    (load, return_permille): ((u64, u64), u64),
     (from, to): (Pos, Pos),
 ) -> i64 {
-    let trip = mind.trip_now();
+    let trip = Trip {
+        return_permille,
+        ..mind.trip_now()
+    };
     let fear = mind.dark_fear.as_ref();
     let dark_kj = dark_kj(world, rules, fear, (from, to), load.1, trip);
     worth(load, from, to, Trip { dark_kj, ..trip })
@@ -12642,7 +12669,8 @@ const HOUR_UMIN: u64 = 60_000_000;
 fn worth((kj, gathered_umin): (u64, u64), from: Pos, to: Pos, trip: Trip) -> i64 {
     let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b)).unwrap_or(0).isqrt();
     let there = tiles(from, to);
-    let walked = there.saturating_add(tiles(to, trip.home));
+    let back = tiles(to, trip.home).saturating_mul(trip.return_permille.min(1000)) / 1000;
+    let walked = there.saturating_add(back);
     let walk_umin = walked.saturating_mul(trip.tile_umin);
     let light = trip
         .light_umin
@@ -13956,8 +13984,16 @@ fn place_to_gather(
         })
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
-            let load = load(mind.seasons.now(seen.kind), seen.best_kj, mind.room_g);
-            let worth = worth_now(world, rules, mind, load, (here, place_centre(*key, side)));
+            let bears = mind.seasons.now(seen.kind);
+            let load = load(bears, seen.best_kj, mind.room_g);
+            let share = armful_permille(bears, load.0, mind.room_g);
+            let worth = worth_now(
+                world,
+                rules,
+                mind,
+                (load, share),
+                (here, place_centre(*key, side)),
+            );
             Some((*key, worth, seen.holding))
         })
         .max_by_key(|&(key, worth, holding)| (worth, holding, std::cmp::Reverse(key)))
@@ -13999,11 +14035,17 @@ fn choices(
         })
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
+            let bears = mind.seasons.now(seen.kind);
+            let load = load(bears, seen.best_kj, mind.room_g);
+            let return_permille = armful_permille(bears, load.0, mind.room_g);
             let worth = worth(
-                load(mind.seasons.now(seen.kind), seen.best_kj, mind.room_g),
+                load,
                 camp,
                 place_centre(*key, side),
-                mind.trip(),
+                Trip {
+                    return_permille,
+                    ..mind.trip()
+                },
             );
             let room = (place.bearing_count(&mind.seasons) / dec.plants_per_gatherer.max(1))
                 .clamp(1, dec.group_max.max(1));
@@ -14219,8 +14261,9 @@ fn pick_in_place<'a>(
         bearing[i].3 = bearing[i].3.max(kj);
         let d = far(aim.at.tile(), here);
         let load = load(Some(bears), kj, mind.room_g);
+        let share = armful_permille(Some(bears), load.0, mind.room_g);
         let rank = (
-            worth_now(world, rules, mind, load, (here, aim.at.tile())),
+            worth_now(world, rules, mind, (load, share), (here, aim.at.tile())),
             std::cmp::Reverse(d),
             std::cmp::Reverse(aim.key),
         );
@@ -18685,6 +18728,7 @@ mod tests {
             gather_j_per_hour: 620_000,
             light_umin: u64::MAX,
             dark_kj: 0,
+            return_permille: 1000,
         };
         let crumb = (190, gather_umin(190, 2850));
         let full = (2850, HOUR_UMIN);
@@ -18724,6 +18768,7 @@ mod tests {
             gather_j_per_hour: 620_000,
             light_umin: u64::MAX,
             dark_kj: 0,
+            return_permille: 1000,
         };
         let far_off = Pos::new(480, 0);
         let by_arms = worth(load(Some(pears), 9600, 1000), home, far_off, trip);
@@ -18744,6 +18789,7 @@ mod tests {
             gather_j_per_hour: 620_000,
             light_umin: u64::MAX,
             dark_kj: 0,
+            return_permille: 1000,
         };
         let (rich, crumbs) = ((2400, 15_000_000), (600, 15_000_000));
         let (far_off, near) = (Pos::new(240, 0), Pos::new(32, 0));
@@ -19323,6 +19369,47 @@ mod tests {
     }
 
     #[test]
+    fn the_walk_home_is_paid_once_a_load_by_the_share_of_the_arms_it_fills() {
+        // 3 December 2026 (P7 of the paths study): every place paid the
+        // whole walk home, so a place by the camp cost about what one at
+        // its side did, and a body 480 tiles out crossed the camp from one
+        // to the other. A load paying a tenth of the walk home, the place
+        // at its side is worth far more than the one by the camp.
+        let home = Pos::new(0, 0);
+        let away = Pos::new(480, 0);
+        let whole = Trip {
+            tile_umin: 62_500,
+            home,
+            walk_j_per_tile: 130,
+            gather_j_per_hour: 620_000,
+            light_umin: u64::MAX,
+            dark_kj: 0,
+            return_permille: 1000,
+        };
+        let tenth = Trip {
+            return_permille: 100,
+            ..whole
+        };
+        let (beside, by_camp) = (Pos::new(490, 0), Pos::new(10, 0));
+        let gap = |trip| {
+            worth((2500, HOUR_UMIN), away, beside, trip)
+                - worth((2500, HOUR_UMIN), away, by_camp, trip)
+        };
+        assert!(gap(whole).abs() < 50, "{}", gap(whole));
+        assert!(gap(tenth) > 500, "{}", gap(tenth));
+        // The share: what a load fills of the room left in the arms.
+        let bears = Bears {
+            crop: 0,
+            year: 0,
+            kj: 2000,
+            per_hour_g: 1000,
+        };
+        assert_eq!(armful_permille(Some(bears), 200, 1000), 100);
+        assert_eq!(armful_permille(Some(bears), 4000, 1000), 1000);
+        assert_eq!(armful_permille(None, 200, 1000), 1000);
+    }
+
+    #[test]
     fn a_trip_is_worth_its_net_rate_the_walk_home_counted() {
         // Sixteen tiles a game minute (62,500 millionths of a minute a
         // tile), the home at the origin, walking 130 J a tile and
@@ -19335,6 +19422,7 @@ mod tests {
             gather_j_per_hour: 620_000,
             light_umin: u64::MAX,
             dark_kj: 0,
+            return_permille: 1000,
         };
         // At home: an hour of a plant giving 2,500 kJ nets 1,880.
         assert_eq!(worth((2500, HOUR_UMIN), home, home, trip), 1880);
@@ -22535,6 +22623,7 @@ mod tests {
                                     gather_j_per_hour: 0,
                                     light_umin: u64::MAX,
                                     dark_kj: 0,
+                                    return_permille: 1000,
                                 },
                             ),
                         )),
