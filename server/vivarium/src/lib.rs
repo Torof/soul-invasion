@@ -46,6 +46,7 @@ pub mod meetings;
 // --- the passages (26 November 2026): its own module ---
 pub mod passages;
 // --- end of the passages ---
+pub mod children;
 pub mod continents;
 pub mod hands;
 pub mod illness;
@@ -2223,6 +2224,9 @@ pub struct Report {
     /// Fatigue (D61): the gauges at noon and nightfall, the collapses,
     /// the trip choices with what the frame weighed.
     pub fatigue: fatigue::FatigueProbe,
+    /// The children (3 December 2026): near whom each lay, its camp and
+    /// its mother's, its person by the dependence count, its death.
+    pub children: children::ChildrenProbe,
     /// Who is at the evening fire, by age band (D55, 2 December 2026).
     pub fire_presence: fire::FirePresence,
     /// The campements (D64, 2 December 2026): each at every cycle's end,
@@ -2928,6 +2932,7 @@ pub fn run_watched(
     let mut water_probe = water::WaterProbe::new(content);
     water_probe.founders(&world, &brains);
     let mut fatigue_probe = fatigue::FatigueProbe::default();
+    let mut children_probe = children::ChildrenProbe::default();
     let mut fire_probe = fire::FirePresence::default();
     let mut camps_probe = camps::Camps::default();
     let days_per_age_year = u64::from(calendar.days_per_age_year().max(1));
@@ -3059,6 +3064,7 @@ pub fn run_watched(
         illness_probe.tick((&world, content), &events);
         water_probe.tick((&world, &brains, content), &events);
         fatigue_probe.tick((&world, &brains, content), &events);
+        children_probe.tick((&world, &brains, content), &events);
         fire_probe.tick(&world, &events);
         // --- end of the hearth's pooling ---
         // --- the food carried home (25 November 2026) ---
@@ -4213,6 +4219,7 @@ pub fn run_watched(
         learnt: learnt_json(&brains, &world),
         ties_deaths: ties_deaths_json(&brains, world.calendar().ticks_per_day()),
         fatigue: fatigue_probe,
+        children: children_probe,
         fire_presence: fire_probe,
         campements: camps_probe,
         burning: burning::json(

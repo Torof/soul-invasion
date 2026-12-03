@@ -100,6 +100,7 @@ mod carer;
 mod carer_tests;
 mod causes;
 mod deaths;
+mod dependence;
 mod doubt;
 mod handwork;
 #[cfg(test)]
@@ -120,6 +121,7 @@ mod worth;
 mod worth_tests;
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
 pub use deaths::DeathLearnt;
+pub use dependence::{Count as DependenceCount, Giver};
 pub use doubt::{Checked, Doubted};
 pub use handwork::{
     BRANCH, DEEDS, Deed, Deeds, EMBERS, FLAMES, HOLLOW, Handwork, NOTHING, TREE, container_deeds,
@@ -3480,6 +3482,9 @@ pub struct Mind {
     /// A young child: what its eyes give of its carer (O16, amended 1
     /// December 2026).
     carer: carer::Carer,
+    /// Its dependence count (the children's lot, 3 December 2026): who
+    /// fed, carried and lay near it lately, and whom it fed.
+    dependence: dependence::Count,
 }
 
 /// A confidence moved by the four rules of temperance (D50 amended,
@@ -3714,6 +3719,7 @@ impl Mind {
             counts: Counts::default(),
             slot: objective::Slot::default(),
             carer: carer::Carer::default(),
+            dependence: dependence::Count::default(),
             kin: BTreeMap::new(),
             search: None,
             findings: Vec::new(),
@@ -7316,7 +7322,92 @@ impl Brains {
         }
         self.review_day(world, rules, day, &follows);
         self.end_groups(now, u64::from(world.calendar().ticks_per_second()));
+        self.dependence_at_nightfall(world, rules);
         self.children_follow(world, &ids);
+    }
+
+    /// The dependence count at nightfall (the children's lot, 3 December
+    /// 2026): every count fades by a `days`-th; then each body carried
+    /// now was carried and nursed by its carrier the journée (a
+    /// simplification, named: carried at nightfall stands for the day).
+    fn dependence_at_nightfall(&mut self, world: &World, rules: &Content) {
+        let dep = &rules.needs.dependence;
+        if !dep.on() {
+            return;
+        }
+        for mind in self.minds.values_mut() {
+            mind.dependence.fade(dep);
+        }
+        self.reserves.laid.retain(|_, laid| laid.fade(dep));
+        self.reserves.feeding.clear();
+        for b in world.bodies() {
+            let Some(carrier) = b.carried_by() else {
+                continue;
+            };
+            if b.condition().vitality.points() == 0 {
+                continue;
+            }
+            let need = need_kj_per_day(rules, b);
+            if let Some(mind) = self.minds.get_mut(&b.id()) {
+                mind.dependence.carried_by(dep, need, carrier);
+            }
+            if let Some(giver) = self.minds.get_mut(&carrier) {
+                giver.dependence.gave_to(dep, b.id(), need);
+            }
+        }
+    }
+
+    /// The nights of the dependence count, at dawn (the children's lot,
+    /// 3 December 2026): each living body not carried lay nearest the
+    /// living one nearest it within `dependence.near_tiles`, if any (the
+    /// lower id between two as near).
+    fn dependence_nights(&mut self, world: &World, rules: &Content) {
+        let dep = &rules.needs.dependence;
+        if !dep.on() {
+            return;
+        }
+        let reach = i32::try_from(dep.near_tiles).unwrap_or(i32::MAX);
+        let lying: Vec<&Body> = world
+            .bodies()
+            .iter()
+            .filter(|b| b.condition().vitality.points() > 0 && b.carried_by().is_none())
+            .collect();
+        for b in &lying {
+            let here = b.pos();
+            let nearest = lying
+                .iter()
+                .filter(|o| o.id() != b.id() && within(o.pos(), here, reach))
+                .min_by_key(|o| (far(o.pos(), here), o.id()))
+                .map(|o| o.id());
+            if let Some(who) = nearest
+                && let Some(mind) = self.minds.get_mut(&b.id())
+            {
+                mind.dependence
+                    .night_near(dep, need_kj_per_day(rules, b), who);
+            }
+        }
+    }
+
+    /// The dependence count of `id` (the children's lot, 3 December
+    /// 2026), a measure for the vivarium.
+    #[must_use]
+    pub fn dependence_of(&self, id: BodyId) -> Option<&DependenceCount> {
+        self.minds.get(&id).map(|m| &m.dependence)
+    }
+
+    /// The person of `id` by its dependence count, and the strength of
+    /// its tie in thousandths (the children's lot, 3 December 2026), a
+    /// measure for the vivarium.
+    #[must_use]
+    pub fn person_of(&self, world: &World, rules: &Content, id: BodyId) -> (Option<BodyId>, u64) {
+        let (Some(mind), Some(body)) = (self.minds.get(&id), world.body(id)) else {
+            return (None, 0);
+        };
+        let d = &mind.dependence;
+        (
+            d.person(need_kj_per_day(rules, body)),
+            d.strength_permille(),
+        )
     }
 
     /// At dawn, before the night is noted, each grown body feels the
@@ -7966,6 +8057,7 @@ impl Brains {
             })
             .collect();
         self.feel_company(world, rules, &circles);
+        self.dependence_nights(world, rules);
         self.note_nights(world, rules);
         self.see_hearths(world, rules, &circles);
         self.learn_at_dawn(world, rules, &circles);

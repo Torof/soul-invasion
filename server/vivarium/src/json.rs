@@ -63,7 +63,7 @@ const ORDER: [&str; 28] = [
 pub const FORMAT: u32 = 2;
 
 /// The cause of a death as a key: the page's column heads.
-const fn cause_key(cause: Death) -> &'static str {
+pub(crate) const fn cause_key(cause: Death) -> &'static str {
     match cause {
         Death::Illness => "illness",
         Death::OldAge => "old_age",
@@ -576,6 +576,8 @@ impl Report {
         value["fatigue"] = self.fatigue.json();
         value["fire_presence"] = self.fire_presence.json();
         value["campements"] = self.campements.json();
+        // --- the children (3 December 2026) ---
+        value["children"] = self.children.json();
         // --- fire in the world (2 December 2026) ---
         value["burning"] = self.burning.clone();
         // --- end of learning causes ---
@@ -680,6 +682,9 @@ impl Report {
         // --- the campements (D64, 2 December 2026): last ---
         out.push_str(",\n  \"campements\": ");
         layout(&value["campements"], 1, &mut out);
+        // --- the children (3 December 2026): last ---
+        out.push_str(",\n  \"children\": ");
+        layout(&value["children"], 1, &mut out);
         // --- fire in the world (2 December 2026): last ---
         out.push_str(",\n  \"burning\": ");
         layout(&value["burning"], 1, &mut out);
