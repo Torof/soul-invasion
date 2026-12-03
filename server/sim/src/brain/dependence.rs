@@ -87,6 +87,9 @@ pub struct Count {
     /// What it ate from its hearth's reserve, in kilojoules, faded: given
     /// by the hearth as a whole, by nobody it can name (D69, step 2).
     pub hearth_kj: u64,
+    /// What it laid at its hearth's reserve, in kilojoules, faded (D69,
+    /// step 3): what it ate there up to this much was its own.
+    pub laid_kj: u64,
     /// Whom it gave food to, with the kilojoules, faded, the most first.
     pub gave: Vec<(BodyId, u64)>,
 }
@@ -145,6 +148,19 @@ impl Count {
         self.hearth_kj += kj;
     }
 
+    /// It laid `kj` at its hearth's reserve.
+    pub fn laid_at_hearth(&mut self, kj: u64) {
+        self.laid_kj += kj;
+    }
+
+    /// What its hearth gave it beyond what it laid there, in kilojoules:
+    /// a producer eating at the pot it filled is fed by itself (Kaplan et
+    /// al. 2000: a net producer or a net consumer).
+    #[must_use]
+    pub fn hearth_net_kj(&self) -> u64 {
+        self.hearth_kj.saturating_sub(self.laid_kj)
+    }
+
     /// It gave `kj` to `whom`.
     pub fn gave_to(&mut self, rules: &Rules, whom: BodyId, kj: u64) {
         match self.gave.iter_mut().find(|(w, _)| *w == whom) {
@@ -169,6 +185,7 @@ impl Count {
             .retain(|t| t.fed_kj + t.carried_milli + t.nights_milli > 0);
         self.own_kj = keep(self.own_kj);
         self.hearth_kj = keep(self.hearth_kj);
+        self.laid_kj = keep(self.laid_kj);
         for g in &mut self.gave {
             g.1 = keep(g.1);
         }
@@ -201,8 +218,9 @@ impl Count {
     /// that others gave it. 0 when it ate nothing counted.
     #[must_use]
     pub fn strength_permille(&self) -> u64 {
-        let given: u64 = self.by.iter().map(|t| t.fed_kj).sum::<u64>() + self.hearth_kj;
-        let all = given + self.own_kj;
+        let hearth = self.hearth_net_kj();
+        let given: u64 = self.by.iter().map(|t| t.fed_kj).sum::<u64>() + hearth;
+        let all = given + self.own_kj + (self.hearth_kj - hearth);
         (given * 1000).checked_div(all).unwrap_or(0)
     }
 
@@ -223,8 +241,8 @@ impl Count {
         let person = self.person(need_kj);
         let gave = |p: BodyId| self.by.iter().find(|t| t.who == p).map_or(0, |t| t.fed_kj);
         match person {
-            Some(p) if gave(p) >= self.hearth_kj => Some(Bond::Person(p)),
-            _ if self.hearth_kj > 0 => Some(Bond::Hearth),
+            Some(p) if gave(p) >= self.hearth_net_kj() => Some(Bond::Person(p)),
+            _ if self.hearth_net_kj() > 0 => Some(Bond::Hearth),
             p => p.map(Bond::Person),
         }
     }
@@ -233,7 +251,7 @@ impl Count {
     /// of need (`need_kj`).
     #[must_use]
     pub fn hearth_gift_permille(&self, rules: &Rules, need_kj: u64) -> u64 {
-        self.hearth_kj * 1000 / (need_kj.max(1) * u64::from(rules.days.max(1)))
+        self.hearth_net_kj() * 1000 / (need_kj.max(1) * u64::from(rules.days.max(1)))
     }
 
     /// Whom it keeps to (D69, step 2): its tie ([`Count::tie`]), when the
@@ -252,6 +270,17 @@ impl Count {
             return None;
         }
         self.tie(need_kj)
+    }
+
+    /// Whether it depends on others (D69, step 3): with the count
+    /// deciding, the share of what it ate that others gave it is
+    /// `keeps_to_permille` or more, its alarm aside (what it is, not
+    /// what it feels this hour). It replaces the written ages of who is
+    /// fed by its hearth, eats first, is a parent's own and is grown.
+    #[must_use]
+    pub fn depends(&self, rules: &Rules) -> bool {
+        rules.keeps_to_permille > 0
+            && self.strength_permille() >= u64::from(rules.keeps_to_permille)
     }
 
     /// What it gave `whom` lately, in kilojoules.
@@ -339,6 +368,31 @@ mod tests {
         }
         let kept: Vec<u32> = t.by.iter().map(|x| x.who.0).collect();
         assert_eq!(kept, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn what_it_laid_at_the_pot_is_its_own_when_it_eats_there() {
+        // D69, step 3: a producer eating at the reserve it filled feeds
+        // itself; a child that lays nothing is fed by its hearth.
+        let r = Rules {
+            keeps_to_permille: 500,
+            ..rules()
+        };
+        let mut grown = Count::default();
+        grown.fed_by_hearth(3000);
+        grown.laid_at_hearth(5000);
+        grown.fed_self(1000);
+        assert_eq!(grown.hearth_net_kj(), 0);
+        assert_eq!(grown.strength_permille(), 0);
+        assert!(!grown.depends(&r));
+        assert_eq!(grown.tie(4000), None);
+        let mut child = Count::default();
+        child.fed_by_hearth(3000);
+        child.laid_at_hearth(500);
+        child.fed_self(500);
+        assert_eq!(child.strength_permille(), 714);
+        assert!(child.depends(&r));
+        assert_eq!(child.tie(4000), Some(Bond::Hearth));
     }
 
     #[test]

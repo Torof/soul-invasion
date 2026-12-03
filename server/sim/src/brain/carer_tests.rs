@@ -38,6 +38,8 @@ fn mother_and_child(years: u64) -> (World, Content, Brains, BodyId, BodyId) {
     let dep = rules.needs.dependence.clone();
     let need = super::need_kj_per_day(&rules, world.body(child).unwrap());
     let count = &mut brains.minds.get_mut(&child).unwrap().dependence;
+    // The world's start gave it its mother's care (D69, step 3): set anew.
+    *count = super::DependenceCount::default();
     if years < 12 {
         count.fed_by(&dep, need, mother, need * 8 * 4 / 5);
         count.fed_self(need * 8 / 5);

@@ -333,6 +333,13 @@ pub struct LearningProbe {
     pub seconds: f64,
 }
 
+/// The measure's child, in thousandths of a year: the content's
+/// `learning.child_years`, or sixteen when the dependence count decides
+/// and the content writes none (D69, step 3; a measure's band, not a rule).
+fn child_milli(child_years: u32) -> u64 {
+    u64::from(if child_years == 0 { 16 } else { child_years }) * 1000
+}
+
 impl LearningProbe {
     /// A probe for a run on `content`.
     #[must_use]
@@ -601,7 +608,7 @@ impl LearningProbe {
                 s.tradition += 1;
                 let child = world
                     .body(held.body)
-                    .is_some_and(|b| world.age_milli(b) < u64::from(self.child_years) * 1000);
+                    .is_some_and(|b| world.age_milli(b) < child_milli(self.child_years));
                 s.children_tradition += u32::from(child);
             }
             if let Some(born) = self.records.get(&held.record) {
