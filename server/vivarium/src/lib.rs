@@ -7388,6 +7388,10 @@ fn learnt_json(brains: &Brains, world: &World) -> serde_json::Value {
             "told": products[1],
             "unknown": products[2],
         },
+        "meal_order": {
+            "taken": brains.meal_order().0,
+            "not_the_worlds_first": brains.meal_order().1,
+        },
     })
 }
 
