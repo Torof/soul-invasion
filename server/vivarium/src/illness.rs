@@ -3,15 +3,19 @@
 //! body-days, the share caught from a hearth's sick, the fouling of each
 //! hearth's place day by day, and the camps moved while a hearth had sick
 //! members: what the lead will read to see whether a fouled camp makes
-//! people sick, and whether those who leave it fare better. Section
-//! `illness` of the JSON (`docs/10`), new keys only; `on` false and
-//! nothing else under the old rule.
+//! people sick, and whether those who leave it fare better. Since D68
+//! (3 December 2026): by what road each episode was caught, from whom by
+//! the breath, after how many nights and hours near, at what distance;
+//! the episodes a person; the thirst and fatigue of the sick against the
+//! healthy, and of each death at its last dawn. Section `illness` of the
+//! JSON (`docs/10`), new keys only; `on` false and nothing else under the
+//! old rule.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use sim::content::Content;
-use sim::{Ailment, BodyId, Event, HearthCount, World};
+use sim::{Ailment, BodyId, Event, HearthCount, Route, Source, World};
 
 /// A hearth's place: the square of `thought.place_tiles` it lies in.
 type Place = (i32, i32);
@@ -55,11 +59,45 @@ fn name(ailment: Ailment) -> &'static str {
     }
 }
 
+fn route_name(route: Route) -> &'static str {
+    match route {
+        Route::Swallowed => "swallowed",
+        Route::Carried => "carried",
+        Route::Breath => "breath",
+    }
+}
+
 /// Where an episode began: its hearth that day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Began {
     members: u32,
     fouling: u64,
+}
+
+/// A catch by the breath (D68).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BreathRow {
+    /// The day it was caught (the draw), not the day its signs showed.
+    pub day: u64,
+    /// Who caught it.
+    pub body: BodyId,
+    /// Its age band.
+    pub band: usize,
+    /// Whom from, how long near, how near.
+    pub source: Source,
+    /// Whether the two had one home (one hut: one family's sleeping place).
+    pub one_home: bool,
+}
+
+/// A body's state at a dawn, for the sick against the healthy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Gauges {
+    /// Body-dawns counted.
+    n: u64,
+    /// Thirst summed, in points.
+    thirst: u64,
+    /// Fatigue (the need of sleep) summed, in points.
+    fatigue: u64,
 }
 
 /// A death of illness.
@@ -79,6 +117,10 @@ pub struct DeathRow {
     pub members: u32,
     /// Its hearth's fouling that day, in body-nights.
     pub fouling: u64,
+    /// Its thirst at its last dawn, in points.
+    pub thirst: u32,
+    /// The road it caught it by.
+    pub route: Option<Route>,
 }
 
 /// A camp moved: the homes of a hearth's members moved, the same dawn,
@@ -106,8 +148,21 @@ pub struct MoveRow {
 pub struct IllnessProbe {
     /// Whether the run lives by illness as episodes.
     pub on: bool,
-    /// Episodes begun by ailment, season and age band: (all, caught).
+    /// Episodes begun (their signs shown) by ailment, season and age band:
+    /// (all, caught by the breath).
     pub episodes: BTreeMap<(Ailment, usize, usize), (u32, u32)>,
+    /// Catches (D68) by ailment and road.
+    pub caught: BTreeMap<(Ailment, Route), u32>,
+    /// The catches by the breath, in order.
+    pub breaths: Vec<BreathRow>,
+    /// Episodes shown by body, over every body seen at a dawn.
+    pub per_body: BTreeMap<BodyId, u32>,
+    /// The gauges at dawn: [healthy, sick of the gut, sick of the chest].
+    gauges: [Gauges; 3],
+    /// Each body's thirst at its last dawn.
+    thirst: BTreeMap<BodyId, u32>,
+    /// The road of each catch not yet ended.
+    roads: BTreeMap<BodyId, Route>,
     /// Episodes ended by ailment, age band and thinness: (healed, died).
     pub ends: BTreeMap<(Ailment, usize, usize), (u32, u32)>,
     /// The deaths of illness, in order.
@@ -147,12 +202,29 @@ impl IllnessProbe {
         let day = world.time().day;
         for event in events {
             match *event {
-                Event::FellIll {
+                Event::Infected {
                     body,
                     ailment,
-                    caught,
+                    route,
+                    source,
                     ..
                 } => {
+                    *self.caught.entry((ailment, route)).or_default() += 1;
+                    self.roads.insert(body, route);
+                    if let (Some(source), Some(b)) = (source, world.body(body)) {
+                        let home = |id| world.home_of(id);
+                        self.breaths.push(BreathRow {
+                            day,
+                            body,
+                            band: band(world.age_milli(b)),
+                            source,
+                            one_home: home(body).is_some() && home(body) == home(source.from),
+                        });
+                    }
+                }
+                Event::FellIll { body, ailment, .. } => {
+                    let caught = self.roads.get(&body) == Some(&Route::Breath);
+                    *self.per_body.entry(body).or_default() += 1;
                     let age = world.body(body).map_or(0, |b| world.age_milli(b));
                     let season = season_index(world.time().season);
                     let e = self
@@ -194,6 +266,7 @@ impl IllnessProbe {
                         .entry((ailment, band(age_milli), thinness))
                         .or_default();
                     let began = self.open.remove(&body);
+                    let route = self.roads.remove(&body);
                     if died {
                         e.1 += 1;
                         self.deaths.push(DeathRow {
@@ -204,6 +277,8 @@ impl IllnessProbe {
                             reserve_percent,
                             members: began.map_or(0, |b| b.members),
                             fouling: began.map_or(0, |b| b.fouling),
+                            thirst: self.thirst.get(&body).copied().unwrap_or(0),
+                            route,
                         });
                     } else {
                         e.0 += 1;
@@ -211,6 +286,8 @@ impl IllnessProbe {
                 }
                 Event::BodyDied { body, .. } => {
                     self.open.remove(&body);
+                    self.roads.remove(&body);
+                    self.thirst.remove(&body);
                 }
                 Event::DayStarted { .. } => self.dawn((world, content), day),
                 _ => {}
@@ -224,10 +301,18 @@ impl IllnessProbe {
         let mut places = BTreeMap::new();
         let mut counts = BTreeMap::new();
         for b in world.bodies() {
-            if let Some(sick) = b.condition().sick {
+            let c = b.condition();
+            let shown = c.sick.filter(|s| s.showing);
+            if let Some(sick) = shown {
                 self.sick_days[sick.ailment.index()] += 1;
             }
             self.body_days += 1;
+            self.per_body.entry(b.id()).or_default();
+            let g = &mut self.gauges[shown.map_or(0, |s| 1 + s.ailment.index())];
+            g.n += 1;
+            g.thirst += u64::from(c.thirst.points());
+            g.fatigue += u64::from(c.fatigue.points());
+            self.thirst.insert(b.id(), c.thirst.points());
             // The hearth where its fire is (D64: its campement's, at the
             // home of the oldest resident; a body of none, its home's
             // place), one place a hearth.
@@ -319,7 +404,9 @@ impl IllnessProbe {
                     THINNESS[d.thinness],
                     d.reserve_percent,
                     d.members,
-                    d.fouling
+                    d.fouling,
+                    d.thirst,
+                    d.route.map(route_name)
                 ])
             })
             .collect();
@@ -357,7 +444,7 @@ impl IllnessProbe {
         let caught: u32 = self.episodes.values().map(|e| e.1).sum();
         let all: u32 = self.episodes.values().map(|e| e.0).sum();
         let places: BTreeSet<(i32, i32)> = self.hearths.iter().map(|h| h.1).collect();
-        json!({
+        let mut section = json!({
             "on": true,
             "body_days": self.body_days,
             "sick_body_days": { "gut": self.sick_days[0], "chest": self.sick_days[1] },
@@ -365,7 +452,7 @@ impl IllnessProbe {
             "episodes_caught": caught,
             "episodes": episodes,
             "ends": ends,
-            "deaths_columns": ["day", "ailment", "age", "thinness", "reserve_percent", "hearth_members", "hearth_fouling"],
+            "deaths_columns": ["day", "ailment", "age", "thinness", "reserve_percent", "hearth_members", "hearth_fouling", "thirst", "route"],
             "deaths": deaths,
             "hearth_places": places.len(),
             "hearths_columns": ["day", "x", "y", "members", "sick_gut", "sick_chest", "fouling"],
@@ -374,6 +461,69 @@ impl IllnessProbe {
             "moves_with_sick": with_sick,
             "moves_columns": ["day", "from_x", "from_y", "to_x", "to_y", "movers", "members_before", "sick_gut_before", "sick_chest_before", "fouling_left", "fouling_reached"],
             "moves": moves,
+        });
+        Self::extend(&mut section, self.roads_json());
+        section
+    }
+
+    fn extend(section: &mut Value, more: Value) {
+        if let (Value::Object(section), Value::Object(more)) = (section, more) {
+            section.extend(more);
+        }
+    }
+
+    /// The roads of D68: the catches by road, the breaths, the episodes a
+    /// person, the gauges of the sick and the healthy at dawn.
+    fn roads_json(&self) -> Value {
+        let caught_by: Vec<Value> = self
+            .caught
+            .iter()
+            .map(|(&(a, r), &n)| json!({ "ailment": name(a), "route": route_name(r), "caught": n }))
+            .collect();
+        let breaths: Vec<Value> = self
+            .breaths
+            .iter()
+            .map(|b| {
+                json!([
+                    b.day,
+                    b.body.0,
+                    BANDS[b.band].1,
+                    b.source.from.0,
+                    b.source.nights,
+                    b.source.hours,
+                    b.source.tiles,
+                    b.one_home
+                ])
+            })
+            .collect();
+        let mut per_person: BTreeMap<u32, u32> = BTreeMap::new();
+        for &n in self.per_body.values() {
+            *per_person.entry(n).or_default() += 1;
+        }
+        let per_person: Vec<Value> = per_person.iter().map(|(n, b)| json!([n, b])).collect();
+        let mean = |g: &Gauges, of: u64| {
+            (of * 100)
+                .checked_div(g.n)
+                .map_or(Value::Null, |m| json!(m))
+        };
+        let gauges: Vec<Value> = ["healthy", "gut", "chest"]
+            .iter()
+            .zip(&self.gauges)
+            .map(|(who, g)| {
+                json!({
+                    "who": who,
+                    "body_dawns": g.n,
+                    "thirst_hundredths": mean(g, g.thirst),
+                    "fatigue_hundredths": mean(g, g.fatigue),
+                })
+            })
+            .collect();
+        json!({
+            "caught_by": caught_by,
+            "breaths_columns": ["day", "body", "age", "from", "nights", "hours", "tiles", "one_home"],
+            "breaths": breaths,
+            "episodes_per_person": per_person,
+            "gauges_at_dawn": gauges,
         })
     }
 }

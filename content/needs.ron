@@ -271,10 +271,21 @@
     // curve kills alone, as before; the old still fall ill and pass it on.
     // The gut's exposure: 1 + the body-nights slept at its hearth's place
     // (fading to 958 thousandths a dawn: half in 16 days) over 400 (25
-    // bodies a season); an infant nursed by a carrier not weak, 30 %. The
-    // chest's: 1 + the hearth's members over 25, by 25; 150 % after a
-    // night whose cold reached 100 (a winter night in the open). Each sick
-    // of the hearth adds 1 % a day to falling ill of the same, 20 % at most.
+    // bodies a season), a night slept by one sick of the gut fouling it as
+    // 3 (amended 3 December 2026, D68); an infant nursed by a carrier not
+    // weak, 30 %. The chest's: 150 % after a night whose cold reached 100
+    // (a winter night in the open); and the breath of the sick (D68,
+    // replacing the hearth's sick and its crowd): a night lying within 2
+    // tiles of one sick of the chest passes it at 5 % (about 30 % over its
+    // five or six contagious nights, as in a household), an hour awake
+    // within 2 tiles of one awake at 1 %; nothing beyond 2 tiles. Caught,
+    // the signs come 1 to 2 journées later for the gut, 1 to 3 for the
+    // chest (Lessler 2009), and the sick of the chest breathes it from the
+    // journée before its signs to its end. The deaths an episode are the
+    // real ones (about 0.5 % for an infant, Tsimane estimates) times 40,
+    // the clock's compression, named (the study etude-maladie-2026-12-03.md
+    // § 2.4, approved by the project lead on 3 December 2026): episodes
+    // shorter and fewer a life than the real ones, each 40 times as deadly.
     // Calibrated on paper (a hearth of 25 moved each season, all fat):
     // about 0.7 episodes an age-year for the grown, 0.9 for the weaned
     // young, 0.75 for the infants, so that the deaths an age-year stay the
@@ -283,10 +294,11 @@
     illness: (
         gut_by_age: [(0, 500), (4, 500), (5, 200)],
         chest_by_age: [(0, 500), (4, 500), (5, 200)],
-        death_by_age: [
-            (0, 200), (1, 70), (2, 55), (4, 55), (5, 15), (39, 15),
-            (40, 30), (54, 30), (55, 75),
+        death_real_ppm_by_age: [
+            (0, 5000), (1, 1750), (2, 1375), (4, 1375), (5, 375), (39, 375),
+            (40, 750), (54, 750), (55, 1875),
         ],
+        death_compression: 40,
         thin_death_percent: 250,
         weak_death_percent: 500,
         gut_days: 2,
@@ -296,11 +308,14 @@
         fouling_reference: 400,
         fouling_keep_permille: 958,
         nursed_gut_percent: 30,
-        crowd_reference: 25,
         cold_chest_percent: 150,
         cold_points: 100,
-        contagion_permille: 10,
-        contagion_max_permille: 200,
+        near_tiles: 2,
+        night_near_permille: 50,
+        day_near_permille: 10,
+        gut_incubation_days: (1, 2),
+        chest_incubation_days: (1, 3),
+        gut_sick_fouling_nights: 3,
         immune_days: 4,
         sick_pace_percent: 70,
     ),
