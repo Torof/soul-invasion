@@ -350,6 +350,13 @@ pub(super) const STEP_MINUTES: u64 = 2;
 /// pace: what lies beyond is the same whatever it does now.
 const FORESEEN_MINUTES: u64 = 480;
 
+/// The notch of deep fatigue, in points, by which a body knows its rhythm
+/// of pauses ([`Ahead::cycle`]).
+const DEEP_NOTCH: u64 = 2;
+
+/// The notch of a minute sat's weight, in per cent ([`Ahead::cycle`]).
+const SAT_NOTCH: u64 = 10;
+
 /// The pauses a body weighs, in game minutes.
 const PAUSES: [u64; 10] = [2, 4, 6, 8, 10, 13, 16, 20, 25, 30];
 
@@ -479,11 +486,21 @@ impl Ahead<'_> {
     /// the best a cycle gives, and pauses when it falls under it (the
     /// marginal value theorem of the foragers, Charnov 1976).
     ///
-    /// Read from what was weighed before (a pure memo): the deep fatigue
-    /// known to the point, the load to a twentieth of the capacity, the
-    /// cycle itself weighed thousands of steps of the law at a time.
+    /// A habit of the body (amended 3 December 2026): it knows its rhythm
+    /// for its state by notches ([`DEEP_NOTCH`] points of deep fatigue,
+    /// [`SAT_NOTCH`] per cent of a minute sat, that is ten points of
+    /// hunger or thirst), and weighs it again only when its body has
+    /// changed a notch: read from what was weighed before (a pure memo),
+    /// the load to a twentieth of the capacity, the cycle itself weighed
+    /// thousands of steps of the law at a time. Before, the deep fatigue
+    /// and the hunger were taken to the point, and the memo, missing
+    /// almost every time, made this 18 to 21 % of a run (the waste hunt,
+    /// 3 December 2026).
     fn cycle(&self, deep: u64) -> Option<Cycle> {
-        let deep = deep / SPENT_POINT * SPENT_POINT;
+        // The nearest notch.
+        let notch = DEEP_NOTCH * SPENT_POINT;
+        let deep = (deep + notch / 2) / notch * notch;
+        let sat_percent = (self.sat_percent + SAT_NOTCH / 2) / SAT_NOTCH * SAT_NOTCH;
         let (kind, exertion) = match self.exertion {
             Exertion::Walk {
                 load_permille,
@@ -509,15 +526,7 @@ impl Ahead<'_> {
             } => (load_permille, m_per_hour),
             _ => (0, 0),
         };
-        let key = (
-            kind,
-            load,
-            speed,
-            deep,
-            self.sat_percent,
-            self.per_day,
-            self.fed,
-        );
+        let key = (kind, load, speed, deep, sat_percent, self.per_day, self.fed);
         let n = self.needs;
         let energy = [
             n.gather_kj_per_hour,
@@ -534,9 +543,14 @@ impl Ahead<'_> {
                 *law = Some((self.tiredness.clone(), energy));
                 known.clear();
             }
-            *known
-                .entry(key)
-                .or_insert_with(|| Ahead { exertion, ..*self }.cycle_weighed(deep))
+            *known.entry(key).or_insert_with(|| {
+                Ahead {
+                    exertion,
+                    sat_percent,
+                    ..*self
+                }
+                .cycle_weighed(deep)
+            })
         })
     }
 

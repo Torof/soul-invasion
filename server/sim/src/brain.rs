@@ -3230,6 +3230,11 @@ pub struct Mind {
     looked_from: Option<Pos>,
     /// Where it last looked for trees and plants bearing food from.
     plants_from: Option<Pos>,
+    /// Its looks of the journée (amended 3 December 2026): where it looked
+    /// around from, and the state of the ground it saw in view ([`view_of`]);
+    /// back there with nothing changed, it remembers what it saw instead of
+    /// looking it all over again. Forgotten at nightfall.
+    looks: Vec<(Pos, u64)>,
     /// Where its last leg of looking around set off from.
     set_off_from: Option<Pos>,
     /// The drinking places it knows, one a chunk.
@@ -3653,6 +3658,7 @@ impl Mind {
             looked_from: None,
             set_off_from: None,
             plants_from: None,
+            looks: Vec::new(),
             water: BTreeMap::new(),
             food: BTreeMap::new(),
             places: BTreeMap::new(),
@@ -7159,6 +7165,7 @@ impl Brains {
             // Each body saw the sky darken (K7, 2 December 2026).
             for mind in self.minds.values_mut() {
                 mind.sky.darkened(now);
+                mind.looks.clear();
             }
             self.close_day(world, rules);
             self.sync_camps(world, rules);
@@ -11174,50 +11181,64 @@ fn look(
             Pos::new(at.x - sight, at.y - sight).chunk(),
             Pos::new(at.x + sight, at.y + sight).chunk(),
         );
-        // The nearest chunks first: a turn may not place them all.
-        let mut chunks: Vec<ChunkPos> = (low.y..=high.y)
-            .flat_map(|cy| (low.x..=high.x).map(move |cx| ChunkPos::new(cx, cy)))
-            .collect();
-        read = u64::try_from(chunks.len()).expect("fits");
-        let own = at.chunk();
-        chunks.sort_by_key(|c| ((c.x - own.x).abs().max((c.y - own.y).abs()), c.y, c.x));
-        let mut seen = BTreeMap::new();
-        let mut patched = Vec::new();
-        for chunk in chunks {
-            if !count_plants(
-                world,
-                rules,
-                land.bearers,
+        // Back where it looked around this journée, nothing changed in
+        // view: it remembers what it saw (amended 3 December 2026).
+        let view = view_of(world, (low, high));
+        let remembered = mind.looks.iter().any(|&(from, v)| {
+            v == view && (from.x - at.x).abs().max((from.y - at.y).abs()) < LOOK_STEP
+        });
+        if !remembered {
+            // The nearest chunks first: a turn may not place them all.
+            let mut chunks: Vec<ChunkPos> = (low.y..=high.y)
+                .flat_map(|cy| (low.x..=high.x).map(move |cx| ChunkPos::new(cx, cy)))
+                .collect();
+            read = u64::try_from(chunks.len()).expect("fits");
+            let own = at.chunk();
+            chunks.sort_by_key(|c| ((c.x - own.x).abs().max((c.y - own.y).abs()), c.y, c.x));
+            let mut seen = BTreeMap::new();
+            let mut patched = Vec::new();
+            for chunk in chunks {
+                if !count_plants(
+                    world,
+                    rules,
+                    land.bearers,
+                    land.food,
+                    (&mut seen, &mut patched),
+                    (chunk, at, sight),
+                ) {
+                    mind.unseen.push(chunk);
+                }
+            }
+            see_patches(rules, land.food, &patched, &mut seen);
+            let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
+            let now = world.tick().0;
+            // Each kind it sees plants of shows whether it bears: fruit on a
+            // bush, or none (no telepathy, amended 1 December 2026).
+            let kinds: BTreeSet<u16> = seen
+                .values()
+                .flatten()
+                .filter(|k| k.plants > 0 || k.holding > 0)
+                .map(|k| k.kind)
+                .collect();
+            for kind in kinds {
+                mind.seasons.learn(kind, land.food.now(kind), day, false);
+            }
+            remember_places(
                 land.food,
-                (&mut seen, &mut patched),
-                (chunk, at, sight),
-            ) {
-                mind.unseen.push(chunk);
+                rules,
+                (id, day, now, at),
+                mind,
+                seen,
+                land.memory,
+                land.news,
+            );
+            if mind.unseen.is_empty() {
+                if mind.looks.len() >= LOOKS_KEPT {
+                    mind.looks.remove(0);
+                }
+                mind.looks.push((at, view));
             }
         }
-        see_patches(rules, land.food, &patched, &mut seen);
-        let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
-        let now = world.tick().0;
-        // Each kind it sees plants of shows whether it bears: fruit on a
-        // bush, or none (no telepathy, amended 1 December 2026).
-        let kinds: BTreeSet<u16> = seen
-            .values()
-            .flatten()
-            .filter(|k| k.plants > 0 || k.holding > 0)
-            .map(|k| k.kind)
-            .collect();
-        for kind in kinds {
-            mind.seasons.learn(kind, land.food.now(kind), day, false);
-        }
-        remember_places(
-            land.food,
-            rules,
-            (id, day, now, at),
-            mind,
-            seen,
-            land.memory,
-            land.news,
-        );
     }
     // Kept small: the water nearest home or its places, the food nearest
     // the camp.
@@ -11238,6 +11259,25 @@ fn look(
         }
     }
     read
+}
+
+/// The looks of a journée a mind keeps ([`Mind::looks`]).
+const LOOKS_KEPT: usize = 8;
+
+/// The state of the ground in view over the chunks `low` to `high`: their
+/// versions, mixed. A plant picked, a tree felled, a thing laid down or
+/// taken changes it (amended 3 December 2026).
+fn view_of(world: &World, (low, high): (ChunkPos, ChunkPos)) -> u64 {
+    let mut view = 0_u64;
+    for cy in low.y..=high.y {
+        for cx in low.x..=high.x {
+            let version = u64::from(world.chunk_version(ChunkPos::new(cx, cy)));
+            view = view
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(version + 1);
+        }
+    }
+    view
 }
 
 /// What a body at `at` seeing `sight` tiles sees of the trees and plants
@@ -21211,6 +21251,46 @@ mod tests {
                 .any(|e| matches!(e, Event::BodyAte { item, .. } if *item == berries)),
             "it ate the berries: {decided:?}"
         );
+    }
+
+    #[test]
+    fn back_where_it_looked_around_this_journee_it_remembers_what_it_saw() {
+        // Amended 3 December 2026: 57 % of the cost of looking was looking
+        // again, the same journée, at a place it had looked at.
+        let world = field(64, 60, Pos::new(5, 5));
+        let rules = rules();
+        let id = world.bodies[0].id();
+        let mut mind = Mind::new(Pos::new(5, 5));
+        let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
+        let mut food = food_now(&world, &rules);
+        let (mut memory, mut news) = (Store::new(), Vec::new());
+        let mut land = Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            food: &mut food,
+            memory: &mut memory,
+            news: &mut news,
+            reserves: &mut pooling::Reserves::default(),
+        };
+        let (here, there) = (Pos::new(20, 20), Pos::new(40, 20));
+        assert!(
+            look(&world, &rules, id, here, &mut mind, &mut land) > 0,
+            "it looks around"
+        );
+        assert!(
+            look(&world, &rules, id, there, &mut mind, &mut land) > 0,
+            "and there"
+        );
+        assert_eq!(
+            look(&world, &rules, id, here, &mut mind, &mut land),
+            0,
+            "back, nothing changed: it remembers"
+        );
+        // At nightfall it forgets: the next journée it looks again.
+        mind.looks.clear();
+        mind.plants_from = None;
+        assert!(look(&world, &rules, id, here, &mut mind, &mut land) > 0);
     }
 
     #[test]
