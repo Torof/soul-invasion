@@ -206,6 +206,19 @@ pub struct WaterProbe {
     /// Each body's trips to drink and its journées (its dawns).
     trips_by: BTreeMap<BodyId, u64>,
     days_by: BTreeMap<BodyId, u64>,
+    /// The founders who walk (O66): the waters each remembered at the
+    /// start, its camp, and its first drink: the tick and the metres from
+    /// its camp.
+    founders: BTreeMap<BodyId, Founder>,
+}
+
+/// A founder's waters (O66).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Founder {
+    held: u32,
+    nearest_m: Option<u32>,
+    home: Pos,
+    first: Option<(u64, u32)>,
 }
 
 impl WaterProbe {
@@ -219,6 +232,33 @@ impl WaterProbe {
                 ..Thirst::default()
             },
             ..Self::default()
+        }
+    }
+
+    /// The founders the brain pilots, not carried, at the start (O66):
+    /// the waters each remembers and the nearest one's metres from its
+    /// camp.
+    pub fn founders(&mut self, world: &World, brains: &Brains) {
+        for b in world.bodies() {
+            let Some(mind) = brains.mind(b.id()).filter(|_| b.carried_by().is_none()) else {
+                continue;
+            };
+            let home = mind.home();
+            let metres = |at: Pos| {
+                let (dx, dy) = (i64::from(at.x - home.x), i64::from(at.y - home.y));
+                u32::try_from((dx * dx + dy * dy).isqrt()).unwrap_or(u32::MAX)
+            };
+            let mut stands: Vec<Pos> = mind.drinking_places().map(|p| p.stand).collect();
+            stands.extend(mind.water_memory().iter().map(|q| q.place.stand));
+            self.founders.insert(
+                b.id(),
+                Founder {
+                    held: u32::try_from(stands.len()).unwrap_or(u32::MAX),
+                    nearest_m: stands.into_iter().map(metres).min(),
+                    home,
+                    first: None,
+                },
+            );
         }
     }
 
@@ -453,6 +493,14 @@ impl WaterProbe {
                         }
                         _ => Source::Bank,
                     };
+                    if let Some(f) = self.founders.get_mut(&body).filter(|f| f.first.is_none())
+                        && let Some(b) = world.body(body)
+                    {
+                        let at = b.pos();
+                        let (dx, dy) = (i64::from(at.x - f.home.x), i64::from(at.y - f.home.y));
+                        let metres = u32::try_from((dx * dx + dy * dy).isqrt()).unwrap_or(u32::MAX);
+                        f.first = Some((world.tick().0, metres));
+                    }
                     let band = &mut self.bands[Self::band_of(world, body)];
                     band.drinks[from as usize] += 1;
                     if let Some(trip) = self.trips.remove(&body) {
@@ -664,6 +712,13 @@ impl WaterProbe {
                 "gut_episodes_all": self.gut,
             },
             "camp_to_water": camp,
+            "founders": self.founders.iter().map(|(id, f)| json!({
+                "body": id.0,
+                "held": f.held,
+                "nearest_m": f.nearest_m,
+                "first_drink_minutes": f.first.map(|(t, _)| minutes(t)),
+                "first_drink_m": f.first.map(|(_, m)| m),
+            })).collect::<Vec<_>>(),
             "moves": self.moves_json(),
             "thirst_problem": self.thirst_json(),
         })

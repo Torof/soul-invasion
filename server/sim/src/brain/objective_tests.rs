@@ -295,8 +295,8 @@ fn a_founder_starts_with_the_memory_of_its_camps_water_and_makes_it_its_own_by_d
     let id = world.bodies()[0].id();
     brains.start_memory(&world, &rules, id);
     let memory = brains.mind(id).unwrap().water_memory().to_vec();
-    assert_eq!(memory.len(), 1);
-    assert!(memory[0].given && memory[0].times == 0);
+    assert!(!memory.is_empty(), "its own waters, remembered (O66)");
+    assert!(memory.iter().all(|m| m.given && m.times == 0));
     let ran = run(&mut world, &rules, &mut brains, 3000);
     assert_eq!(
         ran.thirsts(id),
@@ -381,7 +381,7 @@ fn a_thirsty_child_with_no_memory_walks_behind_its_mother_it_sees_and_learns_the
     // holds the place as its own from then on.
     let rules = rules(true);
     let (mut world, mut brains, mother, child) = woman_and_child(&rules, true);
-    assert_eq!(brains.mind(mother).unwrap().water_memory().len(), 1);
+    assert_ne!(brains.mind(mother).unwrap().water_memory().len(), 0);
     assert_eq!(
         brains.mind(child).unwrap().water_memory(),
         [],
