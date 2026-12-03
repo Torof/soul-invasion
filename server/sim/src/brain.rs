@@ -3352,6 +3352,9 @@ pub struct Mind {
     habit: Vec<u8>,
     /// Places it went to and found bare today.
     bare_today: u32,
+    /// The corner it picks plant after plant (D53, amended 3 December
+    /// 2026): the hand goes on to the next without weighing it again.
+    corner: Option<Corner>,
     /// Whom it believes best at each activity of the content's
     /// `reputation` (D56, PR 1 ter): one at most an activity.
     reputed: Vec<Belief>,
@@ -3683,6 +3686,7 @@ impl Mind {
             gathered: (0, 0),
             habit: Vec::new(),
             bare_today: 0,
+            corner: None,
             reputed: Vec::new(),
             companions: Vec::new(),
             stop: None,
@@ -12755,9 +12759,12 @@ fn goal<'a>(
             {
                 // The look on arrival refreshed what this place holds:
                 // another remembered fuller, less the walk, is gone to
-                // instead.
-                if let Some((other, better)) =
-                    place_to_gather(world, rules, here, mind, now, side, Some(key))
+                // instead; its corner kept, the other places are not
+                // weighed again (amended 3 December 2026).
+                let kept = mind.corner.is_some_and(|c| c.key == key && c.weighed < now);
+                if !kept
+                    && let Some((other, better)) =
+                        place_to_gather(world, rules, here, mind, now, side, Some(key))
                     && better > worth
                 {
                     fresh = true;
@@ -14173,6 +14180,75 @@ fn read_place(
     Some(read)
 }
 
+/// A corner of plants weighed whole at a place (D53, amended 3 December
+/// 2026): the kind chosen there, its worth then, what its plants of that
+/// kind held, and when. Its hand goes on to the nearest plant of that
+/// kind without weighing the corner again, until the corner yields less
+/// (its plants hold less than half of what they held) or the hour is
+/// over: then the corner and the other places are weighed again
+/// (Charnov's marginal value: one leaves a patch when it yields less).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Corner {
+    key: PlaceKey,
+    kind: u16,
+    worth: i64,
+    held_g: u64,
+    weighed: u64,
+}
+
+impl Corner {
+    /// The corner of `kind` at `key` weighed whole at `now`, worth `worth`,
+    /// what its plants of that kind among `picks` hold.
+    fn weighed(
+        picks: &[(Aim, Bears, u32)],
+        (key, kind): (PlaceKey, u16),
+        worth: i64,
+        now: u64,
+    ) -> Self {
+        let held_g = picks
+            .iter()
+            .filter(|p| p.0.kind == kind)
+            .map(|p| u64::from(p.2))
+            .sum();
+        Corner {
+            key,
+            kind,
+            worth,
+            held_g,
+            weighed: now,
+        }
+    }
+}
+
+/// Its corner at `key` still held now (D53, amended 3 December 2026): the
+/// nearest plant of its kind among `picks`, with the corner's worth, or
+/// `None` and the corner forgotten, to be weighed again.
+fn corner_kept(
+    mind: &mut Mind,
+    picks: &[(Aim, Bears, u32)],
+    (key, here, now, hour): (PlaceKey, Pos, u64, u64),
+) -> Option<(Aim, Bears, i64)> {
+    let c = mind.corner.filter(|c| c.key == key)?;
+    let held: u64 = picks
+        .iter()
+        .filter(|p| p.0.kind == c.kind)
+        .map(|p| u64::from(p.2))
+        .sum();
+    let next = picks
+        .iter()
+        .filter(|p| p.0.kind == c.kind)
+        .min_by_key(|p| (far(p.0.at.tile(), here), p.0.key));
+    match next {
+        Some(&(aim, bears, _)) if now < c.weighed + hour && held * 2 >= c.held_g => {
+            Some((aim, bears, c.worth))
+        }
+        _ => {
+            mind.corner = None;
+            None
+        }
+    }
+}
+
 /// How a plant ranks at its place ([`pick_in_place`]): its worth, the
 /// nearer first, the key breaking ties.
 type PickRank = (
@@ -14221,6 +14297,12 @@ fn pick_in_place<'a>(
         left_alone,
         mate_at,
     } = read_place(world, rules, (food, bearers), mind, taken, (key, now))?;
+    // Plant after plant in its corner, the hand goes on (amended 3
+    // December 2026).
+    if let Some((aim, bears, worth)) = corner_kept(mind, &picks, (key, here, now, hour(world))) {
+        let gives = rules.crops[bears.crop].gives.as_str();
+        return Some((Target { aim, gives }, worth));
+    }
     let (own, alone) = own_and_alone(rules, &picks);
     let by_patch = reach > 0 && alone.iter().any(Option::is_none);
     if by_patch {
@@ -14273,6 +14355,7 @@ fn pick_in_place<'a>(
     }
     place.looked_day = Some(u32::try_from(today(world)).unwrap_or(u32::MAX));
     if let Some((rank, target)) = best {
+        mind.corner = Some(Corner::weighed(&picks, (key, target.aim.kind), rank.0, now));
         return Some((target, rank.0));
     }
     // Nothing worth a step here.
@@ -19090,6 +19173,52 @@ mod tests {
             picked.windows(2).any(|w| w[0] == w[1]),
             "two of the same patch in a row: {picked:?}"
         );
+    }
+
+    #[test]
+    fn in_its_corner_the_hand_goes_on_until_the_corner_yields_less() {
+        let (world, rules, id, mut brains) = by_a_nettle(4);
+        let here = world.body(id).unwrap().pos();
+        let key = place_of(here, place_side(&rules));
+        let food = food_now(&world, &rules);
+        let nettle = food.numbers["nettle"];
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.places.insert(key, place_with(&food, nettle, 1));
+        let mut pick = |mind: &mut Mind, now: u64| {
+            pick_in_place(
+                &world,
+                &rules,
+                &food,
+                &mut brains.bearers,
+                mind,
+                &[],
+                key,
+                here,
+                now,
+            )
+            .map(|(target, worth)| (target.aim, worth))
+            .expect("a nettle")
+        };
+        let first = pick(mind, 0);
+        let corner = mind.corner.expect("its corner weighed");
+        assert_eq!(
+            (corner.key, corner.kind, corner.weighed),
+            (key, first.0.kind, 0)
+        );
+        // The next thought: the hand goes on, nothing weighed again.
+        assert_eq!(pick(mind, 1), first);
+        assert_eq!(mind.corner.map(|c| c.weighed), Some(0));
+        // The corner yields less than half what it held: weighed again.
+        mind.corner = Some(Corner {
+            held_g: corner.held_g * 3,
+            ..corner
+        });
+        pick(mind, 2);
+        assert_eq!(mind.corner.map(|c| c.weighed), Some(2));
+        // The hour over, likewise.
+        let later = 2 + hour(&world);
+        pick(mind, later);
+        assert_eq!(mind.corner.map(|c| c.weighed), Some(later));
     }
 
     #[test]
