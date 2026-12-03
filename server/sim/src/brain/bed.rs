@@ -41,6 +41,18 @@
 //!   are coupled, yet the nights together are the ones they rate better;
 //!   Mosko et al. 1997: a mother and her infant sleeping side by side wake
 //!   together). The room was learnt from the others' wakings.
+//! - **By its spouse, felt** (amended 4 December 2026, the project lead:
+//!   no whisper, an innate drive and a count): its innate pair bond
+//!   (`Mind::bond`, drawn skewed at birth; Hazan and Shaver 1987, Fisher
+//!   1998, Young and Wang 2004) makes a night apart from its spouse felt
+//!   as missing the partner's presence on that share of its nights
+//!   (Diamond, Hicks and Otter-Henderson 2008). Missing it, its spouse
+//!   is one of its own every night (the nearest of its own lying is
+//!   sought, no one of them first). Its count: nights lain by it
+//!   (side by side, the felt reach) or not, felt good (nothing woke it,
+//!   its own neither; no cold; not missed) or bad; by a spouse seen sick,
+//!   judged by the cough caught within the window. A spouse who wakes it,
+//!   a bond weak enough, a sick spouse make it fall, couple by couple.
 //!
 //! Each falls as D66's deeds do: both sides counted `each_side` times,
 //! the difference shown by the count's size, and doing it worse. Its cost
@@ -86,6 +98,17 @@ pub(super) struct Lay {
     glow: bool,
     /// It lay towards the flames.
     toward: bool,
+    /// Its spouse showed signs of an illness as it lay down, in its sight.
+    mate_sick: bool,
+}
+
+/// Its spouse at dawn (D70, amended 4 December 2026): lying within the
+/// felt reach of it (`by`), or apart and missed (`missed`, at the chance
+/// of its innate bond).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Mate {
+    pub(super) by: bool,
+    pub(super) missed: bool,
 }
 
 /// A night lain near one seen sick, judged when an illness shows or when
@@ -99,6 +122,10 @@ struct Pending {
 
 /// Where a mind lies, and the counts of its spot (D70).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "its levers and what its night was, each a yes or no"
+)]
 pub(super) struct Bed {
     /// The room it keeps around itself when it lies down, in tiles (no
     /// other sleeper nearer); 0, none.
@@ -107,18 +134,29 @@ pub(super) struct Bed {
     pub(super) shun: u8,
     /// It lies towards the flames it sees.
     pub(super) warms: bool,
+    /// It lies by its spouse when it sees it lying (D70, amended 4
+    /// December 2026).
+    pub(super) mate: bool,
     /// The count of keeping its room.
     pub(super) apart: Tally,
     /// The count of keeping away from the sick seen.
     pub(super) sick: Tally,
     /// The count of lying towards the flames.
     pub(super) warm: Tally,
+    /// The count of the nights by its spouse: lain by it or not, felt
+    /// good or bad.
+    pub(super) together: Tally,
     /// Tonight, as it lay down.
     tonight: Option<Lay>,
     /// The nearest who woke it tonight, in tiles.
     woken: Option<u32>,
     /// The nights lain near one seen sick, not judged yet.
     pending: Vec<Pending>,
+    /// The nights lain by its spouse seen sick, not judged yet: the
+    /// journée, and whether the night was felt good.
+    mate_pending: Vec<(u32, bool)>,
+    /// Anybody woke it tonight, its own too.
+    stirred: bool,
     /// Tonight, the ones it is bound to (its spouse, its person, the
     /// ones it fed lately), sought in the night's alarm.
     own: Vec<BodyId>,
@@ -140,9 +178,11 @@ impl Bed {
             room: self.room,
             shun: self.shun,
             warms: self.warms,
+            mate: self.mate,
             apart: heard(&self.apart),
             sick: heard(&self.sick),
             warm: heard(&self.warm),
+            together: heard(&self.together),
             ..Self::default()
         }
     }
@@ -150,6 +190,7 @@ impl Bed {
     /// Woken tonight by `by`, `tiles` away (`World`'s `WokenBy`): by one
     /// of its own, nothing held against the night.
     pub(super) fn woken_by(&mut self, by: BodyId, tiles: u32) {
+        self.stirred = true;
         if self.own.contains(&by) {
             return;
         }
@@ -178,7 +219,7 @@ fn falls(t: &Tally, each_side: u32) -> bool {
 }
 
 /// The greater distance on either axis, in tiles.
-fn tiles(a: Pos, b: Pos) -> u32 {
+pub(super) fn tiles(a: Pos, b: Pos) -> u32 {
     a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
 }
 
@@ -362,6 +403,27 @@ pub(super) fn place(
         .body(id)
         .map(|b| own_ones(world, rules, b, mind))
         .unwrap_or_default();
+    // Its spouse, one of its own tonight when its lever says so (amended
+    // 4 December 2026), the nearest of its own sought as in the alarm: no
+    // one of them before another. Seen sick or not.
+    let sight = u32::try_from(sight_at(world, rules, here)).unwrap_or(0);
+    let spouse = world
+        .body(id)
+        .and_then(crate::Body::spouse)
+        .and_then(|s| world.body(s))
+        .filter(|s| {
+            s.is_lying()
+                && s.carried_by().is_none()
+                && s.condition().vitality.points() > 0
+                && tiles(s.pos(), here) <= sight
+        });
+    let mate_sick =
+        spouse.is_some_and(|s| s.condition().sick.is_some_and(|k| !k.symptoms().is_empty()));
+    if let Some(s) = spouse.filter(|_| mind.bed.mate)
+        && !mind.bed.own.contains(&s.id())
+    {
+        mind.bed.own.push(s.id());
+    }
     let seen = around(world, rules, (id, here, &mind.bed.own), claimed);
     // The flames in its sight, the nearest within its home's reach.
     let glow = if at_home {
@@ -429,6 +491,7 @@ pub(super) fn place(
         away: bed.shun > 0 && seen.shun_ok(here, bed.shun),
         glow: glow.is_some(),
         toward: bed.warms && glow.is_some() && by_own.is_none(),
+        mate_sick,
     });
     Some(d)
 }
@@ -436,12 +499,14 @@ pub(super) fn place(
 /// What a dawn tells a mind of its spot (D70): the night counted, the
 /// levers moved, the home where it lay. `cold`: its dawn cold as it felt
 /// it; `showing`: an illness shows on it; `lay`: where it lay, if it lay
-/// within its home's reach. The new home, if it moved.
+/// within its home's reach; `mate`: its living spouse's presence, felt or
+/// missed. The new home, if it moved.
 pub(super) fn dawn(
     rules: &Content,
     mind: &mut Mind,
     day: u32,
     (cold, showing, lay): (bool, bool, Option<Pos>),
+    mate: Option<Mate>,
 ) -> Option<Pos> {
     let place = rules.needs.place.as_ref()?;
     let each_side = rules.needs.causes.as_ref().map_or(3, |c| c.each_side);
@@ -449,6 +514,7 @@ pub(super) fn dawn(
     let bed = &mut mind.bed;
     let tonight = bed.tonight.take();
     let woken = bed.woken.take();
+    let stirred = std::mem::take(&mut bed.stirred);
     let onset = showing && !bed.was_sick;
     bed.was_sick = showing;
     if let Some(l) = tonight {
@@ -478,7 +544,37 @@ pub(super) fn dawn(
         if l.glow && cold && !l.toward && !falls(&bed.warm, each_side) {
             bed.warms = true;
         }
+        // By its spouse (amended 4 December 2026): the night felt good
+        // when nothing harmed it (no waking, its own's too; no cold) and
+        // the partner's presence was not missed; by a spouse seen sick,
+        // judged when the window passes or an illness shows.
+        if let Some(m) = mate.filter(|_| !place.bond_innate.is_empty()) {
+            let good = !stirred && !cold && !m.missed;
+            if m.by && l.mate_sick {
+                bed.mate_pending.push((day, good));
+            } else {
+                count(&mut bed.together, m.by, good);
+            }
+            // Missing it, it does otherwise: it lies by it, unless its
+            // count says that serves nothing.
+            if m.missed && !bed.mate && !falls(&bed.together, each_side) {
+                bed.mate = true;
+            }
+        }
     }
+    // The nights by a spouse seen sick: a cough caught, or the window
+    // passed.
+    bed.mate_pending.retain(|&(d, good)| {
+        if onset {
+            count(&mut bed.together, true, false);
+            false
+        } else if day.saturating_sub(d) >= window {
+            count(&mut bed.together, true, good);
+            false
+        } else {
+            true
+        }
+    });
     // The nights near the sick: its illness shows, or their window passed.
     let mut near_ill: Option<u8> = None;
     bed.pending.retain(|p| {
@@ -511,6 +607,9 @@ pub(super) fn dawn(
     if bed.warms && falls(&bed.warm, each_side) {
         bed.warms = false;
     }
+    if bed.mate && falls(&bed.together, each_side) {
+        bed.mate = false;
+    }
     // Its home is where it lay (D70): nothing places it.
     let at = lay?;
     (at != mind.ways.home).then_some(at)
@@ -537,6 +636,7 @@ mod tests {
             away: false,
             glow: false,
             toward: false,
+            mate_sick: false,
         }
     }
 
@@ -548,7 +648,10 @@ mod tests {
         mind.bed.tonight = Some(night());
         mind.bed.woken_by(BodyId(90), 2);
         mind.bed.woken_by(BodyId(91), 1);
-        assert_eq!(dawn(&rules, &mut mind, 1, (false, false, Some(home))), None);
+        assert_eq!(
+            dawn(&rules, &mut mind, 1, (false, false, Some(home)), None),
+            None
+        );
         assert_eq!(mind.bed.room, 2, "the nearest who woke it, plus one");
         // Its home taken by a sleeper, another one tile from it: it walks to
         // the nearest tile with nobody within its room, around its home.
@@ -657,11 +760,11 @@ mod tests {
         // Woken by its spouse, nothing held; by the other, its room grows.
         mind.bed.tonight = Some(night());
         mind.bed.woken_by(spouse, 1);
-        dawn(&rules, &mut mind, 1, (false, false, None));
+        dawn(&rules, &mut mind, 1, (false, false, None), None);
         assert_eq!(mind.bed.room, 2);
         mind.bed.tonight = Some(night());
         mind.bed.woken_by(other, 2);
-        dawn(&rules, &mut mind, 2, (false, false, None));
+        dawn(&rules, &mut mind, 2, (false, false, None), None);
         assert_eq!(mind.bed.room, 3);
     }
 
@@ -684,7 +787,7 @@ mod tests {
         });
         let lay = Pos::new(10, 9);
         assert_eq!(
-            dawn(&rules, &mut mind, 1, (false, false, Some(lay))),
+            dawn(&rules, &mut mind, 1, (false, false, Some(lay)), None),
             Some(lay)
         );
         assert_eq!(mind.bed.room, 0, "{:?}", mind.bed.apart);
@@ -697,6 +800,136 @@ mod tests {
     }
 
     #[test]
+    fn missing_its_spouse_it_lies_by_it_in_daylight_and_a_spouse_who_wakes_it_parts_them() {
+        let rules = rules();
+        let home = Pos::new(8, 8);
+        let mut w = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(20, 20, Terrain::Grass),
+        );
+        let me = w.spawn_body(home);
+        let spouse = w.spawn_body(Pos::new(11, 8));
+        let other = w.spawn_body(Pos::new(11, 9));
+        w.bodies[0].spouse = Some(spouse);
+        w.bodies[1].spouse = Some(me);
+        w.bodies[1].lying = true;
+        w.bodies[2].lying = true;
+        w.tick.0 = w.calendar().ticks_per_day() / 2;
+        assert!(!super::super::too_dark(&w, &rules, home), "day");
+        let mut mind = Mind::new(home);
+        mind.fire_seen = Some(home);
+        mind.bed.room = 2;
+        let sleep = || {
+            Some(Decision {
+                intention: Intention::Sleep { body: me },
+                why: Why::Night,
+            })
+        };
+        // Its alarm not whole and its lever off: it lies by its fire.
+        let d = place(
+            &w,
+            &rules,
+            (me, home, false),
+            &mut mind,
+            sleep(),
+            &mut BTreeSet::new(),
+        )
+        .unwrap();
+        assert!(matches!(d.intention, Intention::Sleep { .. }), "{d:?}");
+        // A night apart felt as missing it: it does otherwise.
+        let apart = Some(Mate {
+            by: false,
+            missed: true,
+        });
+        dawn(&rules, &mut mind, 1, (false, false, None), apart);
+        assert!(mind.bed.mate);
+        assert_eq!(mind.bed.together.lived[NOT_BAD], 1);
+        let d = place(
+            &w,
+            &rules,
+            (me, home, false),
+            &mut mind,
+            sleep(),
+            &mut BTreeSet::new(),
+        )
+        .unwrap();
+        let Intention::MoveTo { target, .. } = d.intention else {
+            panic!("{d:?}");
+        };
+        assert_eq!(tiles(target, Pos::new(11, 8)), 1, "by it: {target:?}");
+        assert!(
+            tiles(target, Pos::new(11, 9)) >= 2,
+            "its room from the other"
+        );
+        // Its spouse wakes it night after night, its nights apart good: the
+        // count says lying by it serves nothing, and it falls.
+        for day in 2..6 {
+            mind.bed.tonight = Some(night());
+            mind.bed.woken_by(spouse, 1);
+            let by = Some(Mate {
+                by: true,
+                missed: false,
+            });
+            dawn(&rules, &mut mind, day, (false, false, None), by);
+            assert_eq!(mind.bed.room, 2, "its own's waking not held on its room");
+        }
+        for day in 6..10 {
+            mind.bed.tonight = Some(night());
+            let apart = Some(Mate {
+                by: false,
+                missed: false,
+            });
+            dawn(&rules, &mut mind, day, (false, false, None), apart);
+        }
+        assert!(!mind.bed.mate, "{:?}", mind.bed.together);
+        assert_ne!(other, me);
+    }
+
+    #[test]
+    fn a_night_by_a_spouse_seen_sick_is_judged_by_the_cough_caught() {
+        let rules = rules();
+        let mut mind = Mind::new(Pos::new(8, 8));
+        mind.bed.tonight = Some(Lay {
+            mate_sick: true,
+            ..night()
+        });
+        let by = Some(Mate {
+            by: true,
+            missed: false,
+        });
+        dawn(&rules, &mut mind, 1, (false, false, None), by);
+        assert_eq!(mind.bed.together.lived, [0; 4], "not judged yet");
+        dawn(&rules, &mut mind, 2, (false, true, None), None);
+        assert_eq!(mind.bed.together.lived[DONE_BAD], 1);
+    }
+
+    #[test]
+    fn the_bond_is_drawn_skewed_and_absent_without_a_table() {
+        let p = Place::placeholders();
+        assert_eq!(p.bond_at(0), 5);
+        assert_eq!(p.bond_at(250), 20);
+        assert_eq!(p.bond_at(1000), 100);
+        assert!(p.bond_at(500) < 50);
+        let none = Place {
+            bond_innate: Vec::new(),
+            ..Place::placeholders()
+        };
+        assert_eq!(none.bond_at(900), 0);
+        // Without a table, no night by a spouse is counted.
+        let mut rules = rules();
+        rules.needs.place = Some(none);
+        let mut mind = Mind::new(Pos::new(8, 8));
+        mind.bed.tonight = Some(night());
+        let apart = Some(Mate {
+            by: false,
+            missed: true,
+        });
+        dawn(&rules, &mut mind, 1, (false, false, None), apart);
+        assert!(!mind.bed.mate);
+        assert_eq!(mind.bed.together.lived, [0; 4]);
+    }
+
+    #[test]
     fn ill_after_nights_by_one_seen_sick_it_keeps_away_from_the_sick() {
         let rules = rules();
         let mut mind = Mind::new(Pos::new(8, 8));
@@ -704,9 +937,9 @@ mod tests {
             sick_tiles: Some(1),
             ..night()
         });
-        dawn(&rules, &mut mind, 1, (false, false, None));
+        dawn(&rules, &mut mind, 1, (false, false, None), None);
         assert_eq!(mind.bed.shun, 0);
-        dawn(&rules, &mut mind, 3, (false, true, None));
+        dawn(&rules, &mut mind, 3, (false, true, None), None);
         assert_eq!(mind.bed.shun, 2, "one tile from the sick, then two");
         assert_eq!(mind.bed.sick.lived[NOT_BAD], 1);
     }

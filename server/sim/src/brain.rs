@@ -3403,6 +3403,11 @@ pub struct Mind {
     /// Its innate attachment, in per cent (D69, step 2): drawn from the
     /// seed and its id at adoption, never inherited, fixed for life.
     attach: u8,
+    /// Its innate pair bond, in per cent (D70, amended 4 December 2026):
+    /// the share of its nights apart from its spouse it feels as missing
+    /// the partner's presence; drawn skewed from the seed and its id at
+    /// adoption, never inherited, fixed for life.
+    bond: u8,
     /// What it gathers today beyond its own store for its hearth (D58),
     /// in kilojoules: set at dawn by what it saw there, lowered by what it
     /// puts down.
@@ -3732,6 +3737,7 @@ impl Mind {
             to_see: None,
             care: 0,
             attach: 0,
+            bond: 0,
             hearth_extra_kj: 0,
             hearth_put_kj: 0,
             put_seen_kj: 0,
@@ -6793,6 +6799,12 @@ impl Brains {
             mind.attach = rules.needs.dependence.attachment_at(
                 scatter::roll(run_seed, purpose::ATTACHMENT, &[u64::from(body.0)]) % 1001,
             );
+            // Its pair bond (D70, amended 4 December 2026): skewed on the
+            // content's table, from the run's seed and its id, never
+            // inherited.
+            mind.bond = rules.needs.place.as_ref().map_or(0, |p| {
+                p.bond_at(scatter::roll(run_seed, purpose::BOND, &[u64::from(body.0)]) % 1001)
+            });
             if first > now + 1 {
                 mind.due = false;
                 mind.wake_at = Some(first);
@@ -7763,6 +7775,7 @@ impl Brains {
             return;
         }
         let line = rules.needs.problems.cold_woke_points;
+        let felt_tiles = rules.needs.place.as_ref().map_or(1, |p| p.bond_felt_tiles);
         let day = today_u32(world);
         for b in world.bodies() {
             if b.carried_by().is_some() || b.condition().vitality.points() == 0 {
@@ -7775,7 +7788,26 @@ impl Brains {
             let showing = b.condition().sick.is_some_and(|s| !s.symptoms().is_empty());
             let lay =
                 (b.is_lying() && within(b.pos(), mind.ways.home, HOME_TILES)).then(|| b.pos());
-            if let Some(at) = bed::dawn(rules, mind, day, (cold, showing, lay)) {
+            // Its spouse's presence, felt or missed (D70, amended 4
+            // December 2026): lying within the felt reach of it; apart, a
+            // night missed at the chance of its innate bond.
+            let mate = b
+                .spouse()
+                .and_then(|s| world.body(s))
+                .filter(|s| s.condition().vitality.points() > 0)
+                .map(|s| {
+                    let by =
+                        b.is_lying() && s.is_lying() && bed::tiles(s.pos(), b.pos()) <= felt_tiles;
+                    let missed = !by
+                        && scatter::roll(
+                            self.seed,
+                            purpose::BOND_NIGHT,
+                            &[u64::from(b.id().0), u64::from(day)],
+                        ) % 100
+                            < u64::from(mind.bond);
+                    bed::Mate { by, missed }
+                });
+            if let Some(at) = bed::dawn(rules, mind, day, (cold, showing, lay), mate) {
                 // A goal held for its home follows it.
                 if let Some(goal) = mind.goal.as_mut()
                     && goal.to == GoalTo::Home(mind.ways.home)

@@ -4317,6 +4317,19 @@ pub struct Place {
     /// falling ill counts against that night (the count of the spot,
     /// D66's window).
     pub sick_window_nights: u32,
+    /// The innate pair bond (D70, amended 4 December 2026), drawn skewed
+    /// for each body: by percentile of the bodies (0 to 100), the per
+    /// cent of its nights apart from its spouse that it feels as missing
+    /// the partner's presence (Hazan and Shaver 1987: the mate as an
+    /// attachment figure, its styles unevenly shared; Diamond, Hicks and
+    /// Otter-Henderson 2008: partners sleep worse apart, the anxiously
+    /// attached most). Empty: no bond felt, bit for bit as before.
+    #[serde(default)]
+    pub bond_innate: Vec<(u32, u32)>,
+    /// How near a spouse lies, in tiles on either axis, for its presence
+    /// to be felt in the night (touch, warmth, breath: side by side).
+    #[serde(default = "Place::default_felt_tiles")]
+    pub bond_felt_tiles: u32,
 }
 
 impl Place {
@@ -4326,7 +4339,24 @@ impl Place {
         Self {
             wake_permille_by_tiles: vec![(1, 150), (2, 50)],
             sick_window_nights: 4,
+            bond_innate: vec![(0, 5), (25, 20), (81, 60), (100, 100)],
+            bond_felt_tiles: 1,
         }
+    }
+
+    fn default_felt_tiles() -> u32 {
+        1
+    }
+
+    /// The innate pair bond at a draw of 0 to 1000, in per cent; 0
+    /// without a table.
+    #[must_use]
+    pub fn bond_at(&self, permille: u64) -> u8 {
+        if self.bond_innate.is_empty() {
+            return 0;
+        }
+        u8::try_from(along(&self.bond_innate, permille.min(1000) * 100, 1).min(100))
+            .expect("under 101")
     }
 
     /// The chance a sleeper `tiles` away wakes, in thousandths.
@@ -4357,6 +4387,15 @@ impl Place {
         }
         if self.sick_window_nights == 0 || self.sick_window_nights > 16 {
             return Err(ContentError::Needs("place: sick_window_nights is 1 to 16"));
+        }
+        if self.bond_innate.windows(2).any(|p| p[0].0 >= p[1].0)
+            || self.bond_innate.iter().any(|p| p.0 > 100 || p.1 > 100)
+            || self.bond_felt_tiles == 0
+            || self.bond_felt_tiles > 8
+        {
+            return Err(ContentError::Needs(
+                "place: bond_innate rising, every value at most 100; bond_felt_tiles 1 to 8",
+            ));
         }
         Ok(())
     }

@@ -77,6 +77,9 @@ pub struct PlaceProbe {
     woken: [u64; 3],
     /// Bodies refused a place another lay on.
     taken: u64,
+    /// Each couple's nights both lying, by journée: the night's distance
+    /// (the lower id first).
+    couples: BTreeMap<(BodyId, BodyId), Vec<(u64, u32)>>,
 }
 
 /// The straight distance between two tiles, in tenths of a metre
@@ -167,7 +170,12 @@ impl PlaceProbe {
             if let Some(s) = b.spouse().and_then(|s| free.iter().find(|o| o.id() == s))
                 && b.id() < s.id()
             {
-                self.spouses.push(day, dm(b.pos(), s.pos()));
+                let d = dm(b.pos(), s.pos());
+                self.spouses.push(day, d);
+                self.couples
+                    .entry((b.id(), s.id()))
+                    .or_default()
+                    .push((day, d));
             }
             if world.age_milli(b) < SMALL_CHILD_MILLI
                 && let Some(m) = b.mother().and_then(|m| free.iter().find(|o| o.id() == m))
@@ -203,6 +211,33 @@ impl PlaceProbe {
                 "farther": self.woken[2],
             },
             "place_taken": self.taken,
+            "couples_last_16": self.couples_json(from),
+        })
+    }
+
+    /// The couples over the last 16 journées, each with at least four
+    /// nights both lying: by its share of nights within 2 m, together
+    /// (half or more), apart (under a tenth), the rest between.
+    fn couples_json(&self, from: u64) -> Value {
+        let mut shares = Vec::new();
+        for nights in self.couples.values() {
+            let last: Vec<u32> = nights
+                .iter()
+                .filter(|(d, _)| *d >= from)
+                .map(|&(_, x)| x)
+                .collect();
+            if last.len() >= 4 {
+                let near = last.iter().filter(|&&x| x <= 20).count();
+                shares.push(near * 1000 / last.len());
+            }
+        }
+        shares.sort_unstable();
+        json!({
+            "couples": shares.len(),
+            "together": shares.iter().filter(|&&s| s >= 500).count(),
+            "between": shares.iter().filter(|&&s| (100..500).contains(&s)).count(),
+            "apart": shares.iter().filter(|&&s| s < 100).count(),
+            "within_2m_permille_by_couple": shares,
         })
     }
 }

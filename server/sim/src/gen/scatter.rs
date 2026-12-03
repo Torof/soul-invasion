@@ -199,6 +199,14 @@ pub(crate) mod purpose {
     /// 2026): drawn even from the content's range, from the run's seed and
     /// its id, never inherited, fixed for life.
     pub(crate) const ATTACHMENT: u64 = 0x0d68_a77a;
+    /// A body's innate pair bond (D70, amended 4 December 2026): drawn
+    /// skewed from the content's table, from the run's seed and its id,
+    /// never inherited, fixed for life.
+    pub(crate) const BOND: u64 = 0x0d70_b04d;
+    /// Whether a night apart from its spouse is felt as missing it (D70,
+    /// amended 4 December 2026): from the run's seed, its id and the
+    /// journée, at the chance of its innate bond.
+    pub(crate) const BOND_NIGHT: u64 = 0x0d70_b0a1;
 
     /// Moving as a consequence (D56, amended 24 November 2026): whether a
     /// listener who believes a surprise told at the fire goes and sees it.
@@ -264,7 +272,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 88] = [
+    pub(crate) const ALL: [u64; 90] = [
         LIFE_SEED,
         TREE_CELL,
         TREE_GAP,
@@ -337,6 +345,8 @@ pub(crate) mod purpose {
         FIRE_REPUTE,
         SOCIABILITY,
         ATTACHMENT,
+        BOND,
+        BOND_NIGHT,
         FIRE_SEE,
         HANDS_GESTURE,
         HANDS_THING,
