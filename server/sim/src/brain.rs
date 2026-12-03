@@ -11648,7 +11648,7 @@ fn decide_own(
         |mind: &mut Mind, bearers: &mut Placed, groups: &mut BTreeMap<BodyId, Group>| {
             *chosen.get_or_insert_with(|| {
                 planned(world, rules, food, bearers, groups, (id, here), mind, now)
-                    .unwrap_or_else(|| goal(world, rules, food, bearers, here, mind, now))
+                    .unwrap_or_else(|| goal(world, rules, food, bearers, (id, here), mind, now))
             })
         };
     // Asleep, it sleeps on unless parched (D45: a parched body does not
@@ -12705,14 +12705,18 @@ fn goal<'a>(
     rules: &'a Content,
     food: &Food,
     bearers: &mut Placed,
-    here: Pos,
+    (id, here): (BodyId, Pos),
     mind: &mut Mind,
     now: u64,
 ) -> (Option<Goal<'a>>, bool) {
     let side = place_side(rules);
     let kept = still_chosen(world, rules, mind, now);
+    // The plants it sees another at work on (D45, amended 3 December
+    // 2026): one does not go to a bush someone is picking.
+    let taken = seen_at_work(world, rules, id, here);
     if let Doing::ToGather(aim) = mind.doing
         && kept
+        && !taken.contains(&aim.key)
         && let Some(bears) = mind.seasons.now(aim.kind)
         && mind
             .left_alone
@@ -12744,7 +12748,7 @@ fn goal<'a>(
         }
         if at_place(here, key, side) {
             if let Some((target, worth)) =
-                pick_in_place(world, rules, food, bearers, mind, &[], key, here, now)
+                pick_in_place(world, rules, food, bearers, mind, &taken, key, here, now)
             {
                 // The look on arrival refreshed what this place holds:
                 // another remembered fuller, less the walk, is gone to
@@ -12815,6 +12819,24 @@ fn seen_clear(map: &Map, eyes: &[(Pos, i32)], (a, b): (Pos, Pos)) -> bool {
     crate::map::line_clear(a.centre(), b.centre(), |p| {
         map.is_passable(p) || !eyes.iter().any(|&(at, sight)| within(p, at, sight))
     })
+}
+
+/// The plants the body `id` standing at `here` sees another at work on
+/// (D45, amended 3 December 2026): seen picking a bush, a body counts it
+/// taken, as a group's mate at one (D56). A perception, not a whisper:
+/// the picker is in sight.
+fn seen_at_work(world: &World, rules: &Content, id: BodyId, here: Pos) -> Vec<(ChunkPos, Source)> {
+    let sight = plant_sight_at(world, rules, here);
+    let mut taken = Vec::new();
+    for b in world.bodies() {
+        if b.id() != id
+            && within(b.pos(), here, sight)
+            && let Some(work) = b.work()
+        {
+            taken.push((work.chunk, work.bearer.source));
+        }
+    }
+    taken
 }
 
 /// Whether `a` and `b` stand within `tiles` of each other on each axis.
@@ -12901,7 +12923,7 @@ fn planned<'a>(
         // telepathy, amended 29 November 2026): a mate out of sight is
         // not known to be on a bush.
         let sight = plant_sight_at(world, rules, here);
-        let taken: Vec<(ChunkPos, Source)> = group.as_deref().map_or_else(Vec::new, |g| {
+        let mut taken: Vec<(ChunkPos, Source)> = group.as_deref().map_or_else(Vec::new, |g| {
             g.taken
                 .iter()
                 .filter(|(m, _)| {
@@ -12913,6 +12935,8 @@ fn planned<'a>(
                 .map(|(_, k)| *k)
                 .collect()
         });
+        // And those it sees anyone at work on (amended 3 December 2026).
+        taken.extend(seen_at_work(world, rules, id, here));
         if let Some(g) = group.as_deref_mut() {
             g.arrived.entry(id).or_insert(now);
         }
@@ -18379,6 +18403,30 @@ mod tests {
     }
 
     #[test]
+    fn a_bush_seen_picked_by_another_is_taken_not_gone_to() {
+        use crate::crops::tests::{body_by, run_to, valley_with};
+        let (mut world, rules, chunk, bramble) = valley_with("bramble");
+        run_to(&mut world, &rules, 28);
+        let (picker, onlooker) = (body_by(&mut world, &bramble), body_by(&mut world, &bramble));
+        let here = world.body(onlooker).unwrap().pos();
+        assert_eq!(seen_at_work(&world, &rules, onlooker, here), vec![]);
+        world.queue(Intention::Gather {
+            body: picker,
+            chunk,
+            source: bramble.source,
+            gives: "blackberries".to_owned(),
+        });
+        let mut events = Vec::new();
+        world.step(&rules, &mut events);
+        assert!(world.body(picker).unwrap().work().is_some(), "{events:?}");
+        let key = (chunk, bramble.source);
+        assert_eq!(seen_at_work(&world, &rules, onlooker, here), vec![key]);
+        // Its own bush is no other's.
+        let there = world.body(picker).unwrap().pos();
+        assert_eq!(seen_at_work(&world, &rules, picker, there), vec![]);
+    }
+
+    #[test]
     fn a_hungry_body_gathers_the_ripe_bramble_beside_it_and_eats() {
         let (mut world, rules, id, mut brains) = by_a_ripe_bramble(60);
         let (events, decided) = run_valley(&mut world, &rules, &mut brains, 30);
@@ -19610,7 +19658,7 @@ mod tests {
             &rules,
             &brains.food,
             &mut brains.bearers,
-            here,
+            (id, here),
             mind,
             world.tick().0,
         );
@@ -19623,7 +19671,7 @@ mod tests {
             &rules,
             &brains.food,
             &mut brains.bearers,
-            here,
+            (id, here),
             mind,
             world.tick().0,
         );
