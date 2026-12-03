@@ -646,6 +646,32 @@ pub(super) fn known_share_kj(
         .unwrap_or(0)
 }
 
+/// Who hands `body` its share at its hearth's pot (D69, amended 3
+/// December 2026): its person by its count ([`super::dependence::Count::person`],
+/// the one that fed it most directly lately), alive, awake and within
+/// `dependence.near_tiles` of it; none else. No age read: a child its
+/// mother fed is served by her while she is by it at the meal.
+fn server_at_pot(
+    world: &World,
+    rules: &Content,
+    body: BodyId,
+    count: &super::dependence::Count,
+    need: u64,
+) -> Option<BodyId> {
+    let here = world.body(body)?.pos();
+    let reach = i32::try_from(rules.needs.dependence.near_tiles).unwrap_or(i32::MAX);
+    count.person(need).filter(|&p| {
+        p != body
+            && world.body(p).is_some_and(|b| {
+                let c = b.condition();
+                c.vitality.points() > 0
+                    && !c.asleep
+                    && b.carried_by().is_none()
+                    && super::within(b.pos(), here, reach)
+            })
+    })
+}
+
 /// A body awake at `here` sees its hearth's reserve when it stands at its
 /// camp ([`at_camp`]: within six tiles of its home, or on its home's
 /// place), with `pooling.hearth_look` (step 4 of the audit of wakes).
@@ -1437,7 +1463,33 @@ impl Brains {
                     giver.dependence.gave_to(dep, body, kj);
                 }
             }
-            (None, Some(_)) => mind.dependence.fed_by_hearth(kj),
+            (None, Some(_)) => {
+                // Served at the pot (D69, amended 3 December 2026, the
+                // project lead: the one who hands a child its share at the
+                // common pot feeds it, a direct gesture): its person,
+                // awake within reach, hands it what the hearth gives
+                // beyond what it laid there (a producer serves itself,
+                // Kaplan et al. 2000); with nobody to serve it, the hearth
+                // as a whole.
+                let own = mind
+                    .dependence
+                    .laid_kj
+                    .saturating_sub(mind.dependence.hearth_kj)
+                    .min(kj);
+                let server = (kj > own)
+                    .then(|| server_at_pot(world, rules, body, &mind.dependence, need))
+                    .flatten();
+                match server {
+                    Some(server) => {
+                        mind.dependence.fed_by_hearth(own);
+                        mind.dependence.fed_by(dep, need, server, kj - own);
+                        if let Some(server) = self.minds.get_mut(&server) {
+                            server.dependence.gave_to(dep, body, kj - own);
+                        }
+                    }
+                    None => mind.dependence.fed_by_hearth(kj),
+                }
+            }
             (None, None) => mind.dependence.fed_self(kj),
         }
     }
@@ -2819,14 +2871,16 @@ mod tests {
     /// within 300 ticks; then whether it ate it within 300 ticks of its
     /// own next wake.
     fn put_down_for_a_waiting_child(rules: &Content) -> (bool, bool) {
-        let (at_once, at_its_wake, ..) = put_down_for_a_waiting_child_counted(rules);
+        let (at_once, at_its_wake, ..) = put_down_for_a_waiting_child_counted(rules, false);
         (at_once, at_its_wake)
     }
 
     /// [`put_down_for_a_waiting_child`], with the brains and the two
-    /// bodies, the grown first.
+    /// bodies, the grown first; `fed_by_her`: the child's count says the
+    /// grown fed it by hand these journées (its person).
     fn put_down_for_a_waiting_child_counted(
         rules: &Content,
+        fed_by_her: bool,
     ) -> (bool, bool, Brains, BodyId, BodyId) {
         let at = Pos::new(5, 5);
         let (mut world, mut brains, ids) = field(rules, &[(at, 30), (Pos::new(7, 6), 5)]);
@@ -2837,6 +2891,16 @@ mod tests {
         hungry(&mut world, rules, child, 70);
         // Her store is what she carries: she keeps it until it is owed.
         brains.minds.get_mut(&grown).unwrap().stores = super::super::Stores::wanting(1000);
+        if fed_by_her {
+            let dep = rules.needs.dependence.clone();
+            let need = need_kj_per_day(rules, world.body(child).unwrap());
+            brains
+                .minds
+                .get_mut(&child)
+                .unwrap()
+                .dependence
+                .fed_by(&dep, need, grown, need * 4);
+        }
         let mut events = Vec::new();
         let mut run = |world: &mut World, brains: &mut Brains, ticks: u32| {
             let mut ate = false;
@@ -2877,7 +2941,7 @@ mod tests {
             people: 4,
             ..crate::content::Dependence::default()
         };
-        let (ate, _, brains, grown, child) = put_down_for_a_waiting_child_counted(&rules);
+        let (ate, _, brains, grown, child) = put_down_for_a_waiting_child_counted(&rules, false);
         assert!(ate);
         let count = &brains.minds[&child].dependence;
         assert!(count.hearth_kj > 0, "{count:?}");
@@ -2888,6 +2952,32 @@ mod tests {
         );
         assert_eq!(count.strength_permille(), 1000, "{count:?}");
         assert_eq!(brains.minds[&grown].dependence.given_to(child), 0);
+    }
+
+    #[test]
+    fn its_person_by_it_at_the_pot_hands_it_its_share() {
+        // D69, amended 3 December 2026 (the project lead): the one who
+        // hands a child its share at the common pot feeds it, a direct
+        // gesture. The same child, the same meal of the reserve: its
+        // person by it serves it; one it never had is no server, and the
+        // hearth gave it.
+        let mut rules = pooled();
+        rules.needs.thought.hearth_wakes = true;
+        rules.needs.dependence = crate::content::Dependence {
+            days: 8,
+            near_tiles: 2,
+            people: 4,
+            ..crate::content::Dependence::default()
+        };
+        let (ate, _, brains, grown, child) = put_down_for_a_waiting_child_counted(&rules, true);
+        assert!(ate);
+        let count = &brains.minds[&child].dependence;
+        assert_eq!(count.hearth_kj, 0, "{count:?}");
+        assert!(brains.minds[&grown].dependence.given_to(child) > 0);
+        assert_eq!(
+            count.tie(1000),
+            Some(super::super::dependence::Bond::Person(grown))
+        );
     }
 
     #[test]
