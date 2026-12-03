@@ -570,6 +570,7 @@ impl Report {
         value["learning"] = self.learning.json();
         // --- water held in a hollow (29 November 2026) ---
         value["water"] = self.water.json(self.ticks_per_day());
+        value["ties_deaths"] = self.ties_deaths.clone();
         // --- end of water held in a hollow ---
         value["fatigue"] = self.fatigue.json();
         value["fire_presence"] = self.fire_presence.json();
@@ -681,6 +682,9 @@ impl Report {
         // --- fire in the world (2 December 2026): last ---
         out.push_str(",\n  \"burning\": ");
         layout(&value["burning"], 1, &mut out);
+        // --- the deaths of a home left (N8, 3 December 2026): last ---
+        out.push_str(",\n  \"ties_deaths\": ");
+        layout(&value["ties_deaths"], 1, &mut out);
         out.push_str("\n}\n");
         out
     }
