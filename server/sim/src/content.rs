@@ -1746,6 +1746,16 @@ pub struct Sleep {
     /// both thresholds: a hungry or thirsty body falls asleep later and
     /// wakes sooner.
     pub need_points: Vec<(u32, u32)>,
+    /// The pressure, in points, at which a body that stands or walks is
+    /// overcome where it is (amended 3 December 2026): under it, only a
+    /// body lying down falls asleep, at the upper threshold. Exhaustion.
+    #[serde(default = "upright_collapse_points")]
+    pub upright_collapse_points: u32,
+}
+
+/// [`Sleep::upright_collapse_points`] when the content does not say it.
+fn upright_collapse_points() -> u32 {
+    95
 }
 
 impl Sleep {
@@ -1778,6 +1788,7 @@ impl Sleep {
             wake_gap: 50,
             toil_points: 30,
             need_points: vec![(0, 0), (50, 0), (100, 20)],
+            upright_collapse_points: upright_collapse_points(),
         }
     }
 

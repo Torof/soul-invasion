@@ -620,6 +620,12 @@ pub struct Body {
     /// time is up. Absent from a snapshot when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     making: Option<hands::Making>,
+    /// Lying down, by its pilot's order to sleep (amended 3 December
+    /// 2026): only a body lying down falls asleep at the law's threshold;
+    /// one standing or walking is overcome only exhausted. It rises at
+    /// any other order. Absent from an older snapshot: standing.
+    #[serde(default)]
+    lying: bool,
     /// The day it was born, counted from the world's first (before it:
     /// negative). Lot 3 B.
     #[serde(default = "born_grown")]
@@ -869,6 +875,13 @@ impl Body {
     /// The waypoints still ahead, nearest first.
     pub fn route(&self) -> impl Iterator<Item = FinePos> + '_ {
         self.route.iter().copied()
+    }
+
+    /// Is the body lying down, by its pilot's order to sleep (amended 3
+    /// December 2026)?
+    #[must_use]
+    pub fn is_lying(&self) -> bool {
+        self.lying
     }
 
     /// Is the body walking somewhere?
@@ -3303,6 +3316,7 @@ impl World {
             stowed_g: 0,
             work: None,
             making: None,
+            lying: false,
             born_day: -25 * i64::from(self.calendar.days_per_age_year()),
             sex: Sex::Male,
             carried_by: None,
@@ -3582,6 +3596,13 @@ impl World {
             let infant = self
                 .body(intention.body())
                 .is_some_and(|b| self.is_infant(b, rules));
+            // Any order but to sleep or to be woken gets a body lying down
+            // on its feet (amended 3 December 2026).
+            if !matches!(intention, Intention::Sleep { .. } | Intention::Wake { .. })
+                && let Some(index) = self.index_of(intention.body())
+            {
+                self.bodies[index].lying = false;
+            }
             if infant {
                 if let Intention::MoveTo { body, target } | Intention::Follow { body, target, .. } =
                     intention
@@ -3884,7 +3905,17 @@ impl World {
             BTreeMap::new()
         };
         let mut died = Vec::new();
+        let (today, per_age_year) = (
+            self.today(),
+            u64::from(self.calendar.days_per_age_year().max(1)),
+        );
         for body in &mut self.bodies {
+            // An infant sleeps where it is carried or laid (amended 3
+            // December 2026: it lies as one lying down).
+            let infant = needs
+                .ages
+                .is_infant(u64::try_from(today - body.born_day).unwrap_or(0) * 1000 / per_age_year);
+            let lying = body.lying || infant;
             let before = body.condition.summary();
             let effort = !body.route.is_empty() || body.work.is_some();
             let toil = body.toil(rules);
@@ -4011,7 +4042,13 @@ impl World {
                     if tenths <= sleep.wake_tenths(hour, need) {
                         c.asleep = false;
                     }
-                } else if tenths >= sleep.onset_tenths(hour, toil.toiling, need) {
+                } else if tenths >= sleep.onset_tenths(hour, toil.toiling, need)
+                    && (lying || tenths >= u64::from(sleep.upright_collapse_points) * 10)
+                {
+                    // Only lying down does a body fall asleep at its
+                    // threshold; standing or walking, only exhausted
+                    // (amended 3 December 2026): one falls asleep at rest,
+                    // lying, never on its feet but overcome.
                     c.asleep = true;
                     // Overcome on its way, it stops there: told as any
                     // stop, or those who saw it set off would walk it on.
@@ -4267,6 +4304,7 @@ impl World {
             return;
         }
         body.forget_way();
+        body.lying = true;
         if !body.route.is_empty() {
             body.route.clear();
             events.push(Event::BodyStopped {
@@ -7980,6 +8018,9 @@ mod tests {
         // the pressure has fallen to the lower threshold, near dawn. No
         // sleep by day after a night's sleep.
         let (mut w, rules) = under_the_law_of_sleep();
+        // Lying down (amended 3 December 2026): standing, it is not
+        // overcome at its threshold.
+        w.bodies[0].lying = true;
         let turns = sleeps_over(&mut w, &rules, 50);
         assert_eq!(turns.len(), 4, "{turns:?}");
         for (i, &(asleep, tenth)) in turns.iter().enumerate() {
@@ -8009,6 +8050,7 @@ mod tests {
         w.advance(800 - 1, &rules, &mut events); // 14 h of its clock
         assert!(!condition(&w).asleep);
         w.bodies[0].condition.fatigue = Gauge::at(80);
+        w.bodies[0].lying = true;
         let turns = sleeps_over(&mut w, &rules, 8);
         assert_eq!(turns.first().map(|t| t.0), Some(true), "{turns:?}");
         let woke = turns.get(1).map_or(0, |t| t.1);
@@ -8018,8 +8060,46 @@ mod tests {
         );
         // Rested, at the same hour: awake.
         let (mut w, rules) = under_the_law_of_sleep();
+        w.bodies[0].lying = true;
         w.advance(800, &rules, &mut events);
         assert_eq!(sleeps_over(&mut w, &rules, 4), Vec::new());
+    }
+
+    #[test]
+    fn standing_a_body_falls_asleep_only_exhausted_and_lying_down_at_its_threshold() {
+        // Amended 3 December 2026: one falls asleep lying down, never on
+        // one's feet but overcome. Awake all night and standing at 2 p.m.
+        // of its clock, at 80 points: lying down it would sleep; standing
+        // it does not, until its pressure reaches the collapse.
+        let (mut w, rules) = under_the_law_of_sleep();
+        let mut events = Vec::new();
+        w.advance(800 - 1, &rules, &mut events);
+        w.bodies[0].condition.fatigue = Gauge::at(80);
+        assert_eq!(w.sleep_holds(&w.bodies[0], &rules), Some(true), "drowsy");
+        w.advance(200, &rules, &mut events);
+        assert!(!condition(&w).asleep, "standing, awake");
+        assert!(!w.bodies[0].is_lying());
+        // Its order to sleep lies it down: it falls asleep.
+        let id = w.bodies[0].id;
+        w.queue(Intention::Sleep { body: id });
+        w.advance(2, &rules, &mut events);
+        assert!(w.bodies[0].is_lying());
+        assert!(condition(&w).asleep, "lying, asleep");
+        // Rested and woken, any other order gets it on its feet.
+        w.bodies[0].condition.fatigue = Gauge::at(10);
+        w.queue(Intention::Wake { body: id });
+        w.advance(1, &rules, &mut events);
+        w.queue(Intention::MoveTo {
+            body: id,
+            target: w.bodies[0].pos(),
+        });
+        w.advance(1, &rules, &mut events);
+        assert!(!w.bodies[0].is_lying());
+        // Standing at the collapse, it is overcome where it stands.
+        let collapse = rules.needs.sleep.as_ref().unwrap().upright_collapse_points;
+        w.bodies[0].condition.fatigue = Gauge::at(collapse);
+        w.advance(2, &rules, &mut events);
+        assert!(condition(&w).asleep, "exhausted, overcome standing");
     }
 
     #[test]
