@@ -227,6 +227,12 @@ pub(crate) fn regions(net: &Net) -> i64 {
 pub(crate) struct Forces {
     pub(crate) drag: Vec<[[i128; 3]; 3]>,
     pub(crate) tq: Vec<[[i128; 3]; 4]>,
+    /// The part of the drag that is the mantle's brake on the hinges a
+    /// plate rides (its slabs' toroidal flow).
+    pub(crate) tor: Vec<[[i128; 3]; 3]>,
+    /// What the couples give each plate, by kind: slab links, faults,
+    /// fronts, collisions, megathrusts.
+    pub(crate) by_couple: Vec<[[i128; 3]; 5]>,
     pub(crate) couples: Vec<[i128; 3]>,
     pub(crate) capped: Vec<u32>,
     pub(crate) last: Vec<i64>,
@@ -488,6 +494,7 @@ pub(crate) fn report(w: &Rigid) {
     land(w, &t);
     ARCS_KM3.fetch_add(t.arc_given, std::sync::atomic::Ordering::Relaxed);
     earth(w, plates, pieces, &t);
+    super::bench::report(w);
     eprintln!(
         "TIME my {my} {}",
         START

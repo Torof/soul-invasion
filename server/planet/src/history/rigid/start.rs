@@ -174,6 +174,17 @@ pub(crate) fn begin<'a>(
         .flat_map(|l| l.v.iter().map(|v| (sphere.cell_of(v.p), 0)))
         .collect();
     let (from_ridge, _) = sphere.spread(&ridge_cells, |a, b| plate[a] == plate[b], 40_000);
+    // A plate with no ridge of its own (only trenches and fronts around
+    // it) took its floor from the nearest ridge beyond its edges: its age
+    // is read from there, not left at the spread's reach (which made
+    // floors of 800 My, older than the start's whole history; measured on
+    // the tissue's bench, 2 December 2026).
+    let (from_any, _) = sphere.spread(&ridge_cells, |_, _| true, 40_000);
+    let from_ridge: Vec<u32> = from_ridge
+        .iter()
+        .zip(&from_any)
+        .map(|(&own, &any)| if own == u32::MAX { any } else { own })
+        .collect();
     for c in 0..CELLS {
         let mut near: Vec<(u8, usize)> = vec![(plate[c], c)];
         for &n in &rings[c] {

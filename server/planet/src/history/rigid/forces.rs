@@ -761,11 +761,13 @@ pub(crate) fn solve(w: &mut Rigid) {
     }
     w.parts = parts;
     let one = i128::from(ONE);
+    let mut tor = vec![[[0_i128; 3]; 3]; MAXP];
     for (p, m, k) in slabs {
         let mm = m.map(i128::from);
         for i in 0..3 {
             for j in 0..3 {
                 drag[p as usize][i][j] += k * mm[i] * mm[j] / (one * one);
+                tor[p as usize][i][j] += k * mm[i] * mm[j] / (one * one);
             }
         }
     }
@@ -786,7 +788,19 @@ pub(crate) fn solve(w: &mut Rigid) {
         // What the couples give each plate at the turns found.
         let mut capped = vec![0_u32; MAXP];
         let mut ctq = vec![[0_i128; 3]; MAXP];
+        // The same by kind: slab links, faults, fronts, collisions,
+        // megathrusts (across and along their trench).
+        let mut by_couple = vec![[[0_i128; 3]; 5]; MAXP];
         for c in &couples {
+            let kind = if w.net.lines[c.line].kind == LineKind::Trench {
+                4
+            } else if c.shear {
+                1
+            } else if w.net.lines[c.line].kind == LineKind::Collision {
+                3
+            } else {
+                2
+            };
             let closing = closing(&omega, c);
             if closing <= 0 && !c.shear {
                 continue;
@@ -802,8 +816,10 @@ pub(crate) fn solve(w: &mut Rigid) {
             for j in 0..3 {
                 let f = force * i128::from(c.m[j]) / i128::from(ONE);
                 ctq[c.right as usize][j] -= f;
+                by_couple[c.right as usize][kind][j] -= f;
                 if c.left != NONE {
                     ctq[c.left as usize][j] += f;
+                    by_couple[c.left as usize][kind][j] += f;
                 }
             }
         }
@@ -814,12 +830,16 @@ pub(crate) fn solve(w: &mut Rigid) {
                 let f = force * i128::from(lk.m[j]) / i128::from(ONE);
                 ctq[lk.b as usize][j] -= f;
                 ctq[lk.a as usize][j] += f;
+                by_couple[lk.b as usize][0][j] -= f;
+                by_couple[lk.a as usize][0][j] += f;
             }
         }
         let last = vec![if settled { 0 } else { 1000 * rounds as i64 }; MAXP];
         *super::probe::F.lock().expect("probe") = Some(super::probe::Forces {
             drag: drag.clone(),
             tq: by_kind,
+            tor,
+            by_couple,
             couples: ctq,
             capped,
             last,
