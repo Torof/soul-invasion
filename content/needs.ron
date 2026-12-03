@@ -167,8 +167,15 @@
     // through a lean season and bear children; forager women hold some
     // 1.3 to 1.6 times men's fat by weight). A woman nursing
     // needs 25 % more, and her infant burns nothing of its own; weaned at
-    // two, it walks and gathers for itself. Children under twelve and the
-    // old past fifty-five go at 70 % of the pace. An infant weighs 3.5 kg
+    // two, it walks and gathers for itself. A child's pace grows with its
+    // legs (the children's lot, 3 December 2026, no step at an age): a
+    // walk's natural speed goes with the root of the leg's length (Froude
+    // scaling, Alexander 1984), and children walk at about 0.9 to 1 m/s at
+    // two to three against 1.3 to 1.4 for grown bodies, near a grown
+    // body's by eleven or twelve (Dusing and Thorpe 2007): 65 % at two,
+    // 75 % at four, 85 % at seven, 95 % at eleven, whole at fifteen. Its
+    // gathering goes at the same pace. The old past fifty-five go at 70 %
+    // of the pace. An infant weighs 3.5 kg
     // at birth, 12 kg weaned, on whoever carries it, and slows it to 75 %
     // of its pace (D56, the lead, 23 November 2026: a gesture of the body,
     // never "the mothers stay"). An orphan lies where its carrier died
@@ -180,7 +187,7 @@
         woman_reserve_percent: 140,
         nursing_percent: 125,
         weaned_years: 2,
-        slow_under_years: 12,
+        young_pace_by_age: [(2, 65), (4, 75), (7, 85), (11, 95), (15, 100)],
         slow_over_years: 55,
         slow_pace_percent: 70,
         carrying_pace_percent: 75,
@@ -796,6 +803,14 @@
         join_percent: 100,
         questions_per_night: 4,
     ),
+    // The dependence count (the children's lot, decided by the project
+    // lead on 3 December 2026; the study etude-enfants-2026-12-03.md, § 4):
+    // for each body, with no age, who fed it (at the breast while carried,
+    // or from a reserve where the other laid), carried it and lay nearest
+    // it, and whom it fed; each count fades by an eighth each nightfall,
+    // a mean over some eight journées. The nearest lying within two tiles
+    // is the night's. Four others at most each way. Placeholders (D30).
+    dependence: (days: 8, near_tiles: 2, people: 4),
     // Company, a sense of the night's notebook (D53, D55 amended; the
     // project lead, 24 November 2026): a need of the body felt only at
     // night at the fire, where anyone present counts and family weighs no

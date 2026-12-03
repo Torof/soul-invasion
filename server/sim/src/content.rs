@@ -761,6 +761,11 @@ pub struct Needs {
     /// fire weighs in the notebook. Absent: nobody feels it.
     #[serde(default)]
     pub company: Company,
+    /// The dependence count (the children's lot, 3 December 2026): who
+    /// fed, carried and lay near each body these last journées, and whom
+    /// each fed. Absent: nobody counts.
+    #[serde(default)]
+    pub dependence: Dependence,
     /// Moving home as a consequence (D50, D53, D56, amended 24 November
     /// 2026): the push felt here, the surprise lived there, the tale that
     /// makes others go and see. Absent: nobody ever moves home.
@@ -3505,6 +3510,35 @@ pub struct Company {
     pub spouse_counts: u32,
 }
 
+/// The dependence count (the children's lot, decided by the project lead
+/// on 3 December 2026, the study `etude-enfants-2026-12-03.md` § 4): for
+/// each body, with no age, the kilojoules each other gave it (at the
+/// breast while it was carried, or eaten from a reserve where the other
+/// laid food), the journées it was carried by each and the nights it lay
+/// nearest each; and for each body, what it gave each other. Each count
+/// fades by a `days`-th each nightfall: a mean over some `days`
+/// journées. Every value is a D30 placeholder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Dependence {
+    /// The journées the count looks back on: each fades by this part each
+    /// nightfall. 0: nobody counts.
+    pub days: u32,
+    /// How near another must lie, in tiles on either axis, for a night
+    /// near it: the nearest within this reach is counted.
+    pub near_tiles: u32,
+    /// How many others a body counts at most, each way: the least weighed
+    /// goes when another comes.
+    pub people: u32,
+}
+
+impl Dependence {
+    /// Whether anybody counts.
+    #[must_use]
+    pub fn on(&self) -> bool {
+        self.days > 0 && self.people > 0
+    }
+}
+
 impl Default for Company {
     /// Off: nobody feels company.
     fn default() -> Self {
@@ -4736,12 +4770,17 @@ pub struct Ages {
     /// The age an infant is weaned at: until then it is carried, does not
     /// walk, and lives on its carrier's milk.
     pub weaned_years: u32,
-    /// Children under this age and the old over `slow_over_years` walk
-    /// and gather at `slow_pace_percent` of a grown body's pace.
-    pub slow_under_years: u32,
-    /// See `slow_under_years`.
+    /// A child's pace by its age, in percent of a grown body's: (years,
+    /// percent), the ages rising, straight lines between them, the first
+    /// held before and the last after (the children's lot, 3 December
+    /// 2026: a law of the body in a curve, no step at an age). Its walk
+    /// and its gathering go at it. Empty: every age at 100.
+    #[serde(default)]
+    pub young_pace_by_age: Vec<(u32, u32)>,
+    /// The old from this age walk and gather at `slow_pace_percent` of a
+    /// grown body's pace.
     pub slow_over_years: u32,
-    /// See `slow_under_years`.
+    /// See `slow_over_years`.
     pub slow_pace_percent: u32,
     /// One carrying an infant walks and gathers at this per cent of its
     /// pace (D56, decided by the project lead on 23 November 2026): a
@@ -4762,7 +4801,7 @@ impl Default for Ages {
             woman_reserve_percent: 100,
             nursing_percent: 100,
             weaned_years: 0,
-            slow_under_years: 0,
+            young_pace_by_age: Vec::new(),
             slow_over_years: u32::MAX,
             slow_pace_percent: 100,
             carrying_pace_percent: 100,
@@ -5202,15 +5241,25 @@ impl Ages {
         age_milli < u64::from(self.weaned_years) * 1000
     }
 
-    /// Its pace from its age, in percent.
+    /// Its pace from its age, in percent: the old's, else the young's
+    /// curve.
     #[must_use]
     pub fn age_pace_percent(&self, age_milli: u64) -> u32 {
-        let years = age_milli / 1000;
-        if years < u64::from(self.slow_under_years) || years >= u64::from(self.slow_over_years) {
+        if age_milli / 1000 >= u64::from(self.slow_over_years) {
             self.slow_pace_percent
-        } else {
+        } else if self.young_pace_by_age.is_empty() {
             100
+        } else {
+            u32::try_from(along(&self.young_pace_by_age, age_milli, 1)).unwrap_or(100)
         }
+    }
+
+    /// Its strength from its age, in thousandths of a grown body's: its
+    /// size by age, the same for both sexes (a simplification, named: a
+    /// woman digs as well as a man of her age here).
+    #[must_use]
+    pub fn strength_permille(&self, age_milli: u64) -> u32 {
+        self.size_permille(age_milli, Sex::Male)
     }
 
     /// An infant's mass at that age, in grams.
@@ -6039,7 +6088,8 @@ impl Content {
             WEIGHT,
         )?;
         let ages = &needs.ages;
-        for &(years, percent) in &ages.need_by_age {
+        // The young's pace in percent as the need (the children's lot).
+        for &(years, percent) in ages.need_by_age.iter().chain(&ages.young_pace_by_age) {
             at_most("needs.ron", "ages.need_by_age (years)", years, THOUSAND)?;
             at_most("needs.ron", "ages.need_by_age (percent)", percent, WEIGHT)?;
         }
@@ -6055,7 +6105,6 @@ impl Content {
         for (field, value) in [
             ("ages.woman_from_years", ages.woman_from_years),
             ("ages.weaned_years", ages.weaned_years),
-            ("ages.slow_under_years", ages.slow_under_years),
         ] {
             at_most("needs.ron", field, value, THOUSAND)?;
         }
