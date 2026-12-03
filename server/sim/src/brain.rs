@@ -11532,7 +11532,13 @@ fn decide_own(
     // Back at its camp (home from the day, or at night), its hunger met
     // first, it puts down at its hearth's reserve what it carries beyond
     // what it keeps (D58).
-    let at_home = (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES;
+    // At the reserve it walked to from its camp, it is at its camp too
+    // (amended 3 December 2026): the hearth's reserve lies at the fire,
+    // which may stand beyond the few tiles of its own home; before, it
+    // walked there, was no longer home, walked home, and walked to the
+    // reserve again, every few seconds, never laying anything.
+    let at_home = (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES
+        || pooling::at_reserve_walked_to(here, mind);
     if at_home
         && (night
             || mind.doing == Doing::Home
