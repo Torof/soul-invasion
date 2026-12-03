@@ -24,6 +24,12 @@ const HOLDS_MY: i64 = 10;
 /// than 10° (cos, at [`ONE`]).
 const TURNED_COS: i64 = 984_808;
 
+/// A trench's line is drawn taut through the floor that gave way,
+/// bending only where the front bends more than this, km: a front laid
+/// as a ridge's staircase is no hinge's line (its transforms would cross
+/// as the hinge moves).
+const TRENCH_TAUT_KM: i64 = 100;
+
 /// A trench whose slab pulls less than this, ‰ of a whole old slab, on
 /// the whole of its length, two steps running, dies.
 const TRENCH_DIES: i64 = 100;
@@ -212,7 +218,7 @@ pub(crate) fn bent_km(km: i64, closing_um: i64, pushed: bool, drain_um: i64, tic
 /// pushed harder than it holds and its heavier floor's edge, bent as deep
 /// as its plate is thick, weighs more than its crust floats, that floor
 /// goes down as the plates close across the front; a run of it bent that
-/// deep is a slab, and the front there a trench, its line as it lies. The
+/// deep is a slab, and the front there a trench, its line drawn taut through it. The
 /// slab then grows from what converges ([`motion::advance`]) and lives
 /// while it pulls ([`TRENCH_DIES`]): a short push leaves a slab too short
 /// to go on alone. (Before: a front that had failed over 300 km for 10 My
@@ -255,6 +261,10 @@ fn bend_fronts(w: &mut Rigid) {
             if !hit {
                 continue;
             }
+            let pts: Vec<V3> = w.net.lines[j].v.iter().map(|v| v.p).collect();
+            let keep = square::taut(&pts, TRENCH_TAUT_KM);
+            let v: Vec<Vx> = keep.iter().map(|&i| w.net.lines[j].v[i]).collect();
+            motion::reshape(w, j, v);
             let l = &mut w.net.lines[j];
             if l.sutured {
                 w.log.sutures_subducted += 1;
@@ -271,6 +281,20 @@ fn bend_fronts(w: &mut Rigid) {
                 v.pressed = 0;
             }
             w.log.trenches_born_front += 1;
+            if std::env::var_os("RIGID_DEBUG").is_some() {
+                let l = &w.net.lines[j];
+                eprintln!(
+                    "  trench born my {} line {} plates {}/{} sinks_left {} km {} of front {} points {}",
+                    i64::from(w.tick) / TICKS_MY,
+                    l.name,
+                    l.left,
+                    l.right,
+                    l.sinks_left,
+                    l.km(),
+                    k,
+                    l.v.len()
+                );
+            }
         }
     }
 }

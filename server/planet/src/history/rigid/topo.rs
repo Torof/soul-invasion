@@ -145,6 +145,30 @@ pub(crate) fn mend(w: &mut Rigid) {
         return;
     }
     w.log.mends += 1;
+    if std::env::var_os("RIGID_XDBG").is_some() && !all.is_empty() {
+        let mut seen = std::collections::BTreeMap::new();
+        for c in &all {
+            let (l1, l2) = (&w.net.lines[c.k], &w.net.lines[c.k2]);
+            let key = (l1.name, l2.name);
+            *seen.entry(key).or_insert(0) += 1;
+        }
+        for ((n1, n2), c) in seen {
+            let f = |n: u32| {
+                let l = w.net.lines.iter().find(|l| l.name == n).expect("line");
+                format!(
+                    "{}:{:?}{}/{} born{} km{} pts{}",
+                    n,
+                    l.kind,
+                    l.left,
+                    l.right,
+                    l.born,
+                    l.km(),
+                    l.v.len()
+                )
+            };
+            eprintln!("  XCROSS tick {} x{} [{}] [{}]", w.tick, c, f(n1), f(n2));
+        }
+    }
     // A cut moves a line onto the crossing's point: cut again until no
     // line crosses another.
     for _ in 0..8 {
