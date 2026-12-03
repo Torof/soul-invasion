@@ -65,9 +65,10 @@ fn truth(illness: Option<&Illness>, ailment: Option<Ailment>, clue: Clue) -> u8 
                 0
             }
         }
+        // A crowd raises the chest no more by itself (D68): only through
+        // more bodies lying near the sick.
         Clue::Crowd(c) => match (gut, c) {
-            (false, 2) => 2,
-            (false, 1) | (true, 2) => 1,
+            (false, 1 | 2) | (true, 2) => 1,
             _ => 0,
         },
         Clue::ColdNight => {
@@ -77,12 +78,11 @@ fn truth(illness: Option<&Illness>, ailment: Option<Ailment>, clue: Clue) -> u8 
                 0
             }
         }
+        // The breath passes within `near_tiles` (D68): a sick of the chest
+        // at the fire passes it to those lying or sitting near it, not to
+        // the whole circle; the gut never by the breath.
         Clue::SickAtFire => {
-            if illness.contagion_permille > 0 {
-                2
-            } else {
-                0
-            }
+            u8::from(!gut && illness.night_near_permille + illness.day_near_permille > 0)
         }
         Clue::Ate(_)
         | Clue::SetOffLight(_)
