@@ -22,8 +22,9 @@
 //! parent's side). Every count fades by a `dependence.days`-th each nightfall: a
 //! mean over some `dependence.days` journées.
 //!
-//! **Its person** is the one weighed most: the days of need it gave, the
-//! journées it carried, the nights it lay near, alike. **The strength of
+//! **Its person** is, of those who fed or carried it, the one that gave
+//! most (the days of need it gave, the journées it carried), the nights
+//! deciding between equals. **The strength of
 //! the tie** is the share of what it ate that others gave it: whole for a
 //! nursed infant, falling as it feeds itself. Measured only in this first
 //! step (PR 1 of 3): nothing decides by it yet.
@@ -161,15 +162,23 @@ impl Count {
         self.gave.retain(|g| g.1 > 0);
     }
 
-    /// Its person: the one weighed most, if any (a body's day of need
-    /// `need_kj`).
+    /// Its person: of those who fed or carried it, the one that gave most
+    /// (the days of need it gave, the journées it carried), the nights it
+    /// lay near it deciding between equals; none when nobody fed it (D68,
+    /// step 2: the first build weighed a night as a day of need, and a
+    /// sibling lying nearest every night was the person of a child of
+    /// five its mother and the hearth fed; who cares for a child is who
+    /// feeds it, Hrdy 2009).
     #[must_use]
     pub fn person(&self, need_kj: u64) -> Option<BodyId> {
+        let care = |t: &Giver| t.fed_kj * 1000 / need_kj.max(1) + t.carried_milli;
         self.by
             .iter()
+            .filter(|t| care(t) > 0)
             .max_by(|a, b| {
-                a.weight(need_kj)
-                    .cmp(&b.weight(need_kj))
+                care(a)
+                    .cmp(&care(b))
+                    .then(a.nights_milli.cmp(&b.nights_milli))
                     .then(b.who.cmp(&a.who))
             })
             .map(|t| t.who)
@@ -300,6 +309,13 @@ mod tests {
             t.night_near(&r, 4000, gran);
         }
         assert_eq!(t.person(4000), Some(gran));
+        // A sibling lying nearest every night feeds it nothing: not its
+        // person.
+        for _ in 0..8 {
+            t.night_near(&r, 4000, BodyId(9));
+        }
+        assert_eq!(t.person(4000), Some(gran));
+        assert_eq!(Count::default().person(4000), None);
     }
 
     #[test]
