@@ -1627,6 +1627,7 @@ dialog.fiche h3{margin:0 0 .2em;font-size:1.3em;display:flex;align-items:center;
 dialog.fiche h4{margin:1em 0 .3em;font-size:.95em}
 dialog.fiche .close{position:sticky;top:0;float:right;margin:-.2em -.3em 0 .5em}
 dialog.fiche ul{margin:.2em 0;padding-left:1.2em}dialog.fiche li{margin:.15em 0}
+dialog.cplcard .cplstory{margin-left:1em}dialog.cplcard .cplstory p{margin:.2em 0}
 svg.frise{width:100%;height:auto;display:block;margin:.6em 0 .2em}
 @media (max-width:980px){.map2{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:860px){.runpage{display:block}body:has(.runpage){padding-left:0}main:has(.runpage){padding-left:1em;padding-right:1em}
