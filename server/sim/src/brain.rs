@@ -16116,6 +16116,16 @@ fn own_memory_weighed(
     }
     let per_year = world.calendar().days_per_cycle();
     let today = u32::try_from(day).unwrap_or(u32::MAX);
+    // Gone to see its own memory already: the call waits for what it sees
+    // there, weighed at the next fire ([`Brains::checks_due`]), not doubted
+    // again each evening; a check no fire ever closed is dropped after
+    // three journées.
+    if let Some(k) = mind.checking.filter(|k| k.caller == id) {
+        if k.day.saturating_add(3) >= today {
+            return false;
+        }
+        mind.checking = None;
+    }
     let sides = (place_side(rules), grove_side(rules));
     let doubt = doubt::own_doubt(mind, c.at, sides, today, per_year / 4);
     if doubt == 0 {
@@ -28871,6 +28881,47 @@ mod tests {
             100,
             "never lived"
         );
+    }
+
+    #[test]
+    fn its_own_memory_gone_to_see_is_not_doubted_again_until_seen() {
+        // D67: gone to see a place it remembers, it waits for what it sees
+        // there instead of doubting it again each evening (in the series of
+        // 3 December 2026, one body chose to go four evenings running and
+        // never saw it); a check no fire closed is dropped after three
+        // journées.
+        let (world, mut rules, brains, _, _) = deciding(1);
+        rules.needs.doubt = Some(crate::content::Doubt::placeholders());
+        let mut mind = Mind::new(Pos::new(5, 5));
+        let id = BodyId(0);
+        mind.checking = Some(doubt::Checking {
+            to: Pos::new(40, 40),
+            gain: 300,
+            caller: id,
+            day: 10,
+            spot: (2, 2),
+        });
+        let c = Candidate {
+            at: Pos::new(40, 40),
+            gain: 300,
+            surprise_max: 0,
+        };
+        let mut news = Vec::new();
+        let weigh = |mind: &mut Mind, day: u64, news: &mut Vec<News>| {
+            own_memory_weighed(&world, &rules, &brains.memory, (id, day, 0), mind, &c, news)
+        };
+        assert!(
+            !weigh(&mut mind, 11, &mut news),
+            "it waits for what it sees"
+        );
+        assert!(news.is_empty(), "nothing doubted again");
+        assert!(mind.checking.is_some());
+        weigh(&mut mind, 14, &mut news);
+        assert!(
+            mind.checking.is_none_or(|k| k.day != 10),
+            "the old check is dropped after three journées"
+        );
+        assert!(!news.is_empty(), "and the memory is doubted afresh");
     }
 
     #[test]

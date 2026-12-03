@@ -409,13 +409,15 @@ impl Brains {
             let mind = self.minds.get_mut(&id).expect("its mind");
             mind.checking = None;
             if c.caller == id {
-                // Its own memory: weighed again on its notes now.
-                if said.contains_key(&id) || mind.calling.is_some() {
-                    continue;
-                }
+                // Its own memory: weighed again on its notes now, unless it
+                // has called or spoken already tonight.
                 let day = u64::from(today.saturating_sub(1));
                 let best = lived_best(world, rules, &self.memory, mind);
-                let called = weigh_moving(world, rules, &self.memory, (id, day, now), mind, true);
+                let called = if said.contains_key(&id) || mind.calling.is_some() {
+                    Vec::new()
+                } else {
+                    weigh_moving(world, rules, &self.memory, (id, day, now), mind, true)
+                };
                 let to = mind.calling.map(|k| k.to);
                 news.push(News::Verified {
                     body: id,
