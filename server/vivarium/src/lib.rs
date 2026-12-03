@@ -586,6 +586,9 @@ pub struct Person {
     pub will_start: Option<u8>,
     /// Its ways at the end of the run, or at its death (D50).
     pub ways: Option<Ways>,
+    /// The reserve it wanted then, kJ, by its own beliefs of what food
+    /// keeps and what it eats (O11, 3 December 2026).
+    pub stock_kj: u64,
     /// Its sociability, 0 to 100 (D53, amended 24 November 2026), once a
     /// night of it was felt.
     pub sociable: Option<u8>,
@@ -675,10 +678,6 @@ pub enum Step {
     SleepOut,
     /// Comes home to sleep.
     SleepHome,
-    /// Stores more before resting.
-    StoreMore,
-    /// Stores less before resting.
-    StoreLess,
     /// Its home moved.
     HomeMoved,
     /// A deed of its hands more (D57).
@@ -686,11 +685,9 @@ pub enum Step {
 }
 
 /// Every [`Step`], in the order of the page.
-pub const STEPS: [Step; 6] = [
+pub const STEPS: [Step; 4] = [
     Step::SleepOut,
     Step::SleepHome,
-    Step::StoreMore,
-    Step::StoreLess,
     Step::HomeMoved,
     Step::Hands,
 ];
@@ -698,12 +695,10 @@ pub const STEPS: [Step; 6] = [
 impl Step {
     /// The kind of the step that took `way` from `before` to `after`.
     #[must_use]
-    pub fn of(way: Way, before: &Ways, after: &Ways) -> Self {
+    pub fn of(way: Way, _before: &Ways, after: &Ways) -> Self {
         match way {
             Way::SleepOut if after.sleep_out => Self::SleepOut,
             Way::SleepOut => Self::SleepHome,
-            Way::StockKj if after.stock_kj > before.stock_kj => Self::StoreMore,
-            Way::StockKj => Self::StoreLess,
             Way::Home => Self::HomeMoved,
             Way::Hands => Self::Hands,
         }
@@ -716,7 +711,6 @@ impl Step {
     pub const fn of_way(way: Way) -> Self {
         match way {
             Way::SleepOut => Self::SleepOut,
-            Way::StockKj => Self::StoreMore,
             Way::Home => Self::HomeMoved,
             Way::Hands => Self::Hands,
         }
@@ -728,8 +722,6 @@ impl Step {
         match self {
             Self::SleepOut => "sleep out",
             Self::SleepHome => "sleep at home",
-            Self::StoreMore => "store more",
-            Self::StoreLess => "store less",
             Self::HomeMoved => "home moved",
             Self::Hands => "try its hands",
         }
@@ -1965,9 +1957,11 @@ pub struct WaysInUse {
     pub minds: u32,
     /// How many sleep out.
     pub sleep_out: u32,
-    /// The median of `stock_kj`.
+    /// The median of the reserve the living want (O11: learnt, no longer
+    /// the way `stock_kj`).
     pub median_stock_kj: u64,
-    /// The quartiles of `stock_kj`: the first, the median, the third.
+    /// The quartiles of the reserve wanted: the first, the median, the
+    /// third.
     pub stock_kj_quartiles: [u64; 3],
     /// The camp: the median home (median x, median y).
     pub camp: Option<Pos>,
@@ -2216,6 +2210,9 @@ pub struct Report {
     /// Water: the trips to drink, the drinks, the hollows (D57, amended
     /// 29 November 2026).
     pub water: water::WaterProbe,
+    /// What was learnt instead of known (N2a, O47): the fires passed and
+    /// what the minds made of it, the products of the deeds known.
+    pub learnt: serde_json::Value,
     /// The deaths learnt by those whose ties weighed the dead (N8).
     pub ties_deaths: serde_json::Value,
     /// Fatigue (D61): the gauges at noon and nightfall, the collapses,
@@ -2226,6 +2223,10 @@ pub struct Report {
     pub children: children::ChildrenProbe,
     /// Who is at the evening fire, by age band (D55, 2 December 2026).
     pub fire_presence: fire::FirePresence,
+    /// The reserve learnt (O11, 3 December 2026): what the living believe
+    /// of food's keep and of their journée's eating at the end, and what
+    /// was learnt in the run.
+    pub stores: serde_json::Value,
     /// The campements (D64, 2 December 2026): each at every cycle's end,
     /// and their births, fusions, fissions and deaths.
     pub campements: camps::Camps,
@@ -3235,6 +3236,7 @@ pub fn run_watched(
                         person.thoughts = mind.thoughts();
                         person.will = Some(mind.will());
                         person.ways = Some(*mind.ways());
+                        person.stock_kj = mind.stores().wanted();
                     }
                 }
                 // --- the hearth's pooling (25 November 2026) ---
@@ -3402,6 +3404,7 @@ pub fn run_watched(
                 person.thoughts = mind.thoughts();
                 person.will = Some(mind.will());
                 person.ways = Some(*mind.ways());
+                person.stock_kj = mind.stores().wanted();
                 // --- the food carried home (25 November 2026) ---
                 carried.dying((&world, &brains, content), body.id());
                 // --- end of the food carried home ---
@@ -4073,6 +4076,7 @@ pub fn run_watched(
             person.will = Some(mind.will());
             person.will_start.get_or_insert(mind.will());
             person.ways = Some(*mind.ways());
+            person.stock_kj = mind.stores().wanted();
             person.believes = mind.believes().collect();
         }
         person.thoughts = brains
@@ -4213,8 +4217,10 @@ pub fn run_watched(
         search: search_probe,
         objectives: objectives_probe,
         water: water_probe,
+        learnt: learnt_json(&brains, &world),
         ties_deaths: ties_deaths_json(&brains, world.calendar().ticks_per_day()),
         fatigue: fatigue_probe,
+        stores: stores_json(&brains.stores_measure(&world, content)),
         children: children_probe,
         fire_presence: fire_probe,
         campements: camps_probe,
@@ -4408,16 +4414,8 @@ fn thought(intention: &Intention, why: Why) -> String {
 /// "searches twice as wide (worth halved at a walk of 60 game minutes instead of 30)".
 #[must_use]
 pub fn step_words(way: Way, before: &Ways, after: &Ways) -> String {
-    let twice = |a: u64, b: u64| if b > a { "twice" } else { "half" };
-    match way {
-        Way::StockKj => format!(
-            "stores {} as much ({} kJ instead of {})",
-            twice(before.stock_kj, after.stock_kj),
-            after.stock_kj,
-            before.stock_kj
-        ),
-        Way::SleepOut | Way::Home | Way::Hands => way_words(way, after),
-    }
+    let _ = before;
+    way_words(way, after)
 }
 
 /// A way in words (D50), as it stands in `ways`: "sleeps out where night
@@ -4427,7 +4425,6 @@ pub fn way_words(way: Way, ways: &Ways) -> String {
     match way {
         Way::SleepOut if ways.sleep_out => "sleeps out where night finds it".to_owned(),
         Way::SleepOut => "comes home to sleep".to_owned(),
-        Way::StockKj => format!("stores {} kJ before resting", ways.stock_kj),
         Way::Home => format!("sets its home at ({}, {})", ways.home.x, ways.home.y),
         Way::Hands if ways.hands.is_empty() => "does nothing with its hands".to_owned(),
         Way::Hands => format!("knows {} deeds of its hands", ways.hands.len()),
@@ -4458,7 +4455,9 @@ fn ways_in_use_of(
             grades[grades.len() - 1],
         ]
     });
-    let mut ways: Vec<Ways> = minds.iter().map(|m| *m.ways()).collect();
+    let mut stocks: Vec<u64> = minds.iter().map(|m| m.stores().wanted()).collect();
+    stocks.sort_unstable();
+    let ways: Vec<Ways> = minds.iter().map(|m| *m.ways()).collect();
     if ways.is_empty() {
         return WaysInUse::default();
     }
@@ -4466,15 +4465,10 @@ fn ways_in_use_of(
         values.sort_unstable();
         values[values.len() / 2]
     };
-    let mid = ways.len() / 2;
-    ways.sort_by_key(|w| w.stock_kj);
-    let median_stock_kj = ways[mid].stock_kj;
-    let last = ways.len() - 1;
-    let stock_kj_quartiles = [
-        ways[last / 4].stock_kj,
-        median_stock_kj,
-        ways[last * 3 / 4].stock_kj,
-    ];
+    // The reserve each wants, by its own beliefs (O11): no longer a way.
+    let median_stock_kj = stocks[stocks.len() / 2];
+    let last = stocks.len() - 1;
+    let stock_kj_quartiles = [stocks[last / 4], median_stock_kj, stocks[last * 3 / 4]];
     let mut xs: Vec<i64> = ways.iter().map(|w| i64::from(w.home.x)).collect();
     let mut ys: Vec<i64> = ways.iter().map(|w| i64::from(w.home.y)).collect();
     let camp = Pos::new(
@@ -6759,7 +6753,7 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
                 } else {
                     "comes home to sleep"
                 },
-                ways.stock_kj,
+                person.stock_kj,
                 ways.home.x,
                 ways.home.y,
                 person.trials.len(),
@@ -7331,6 +7325,56 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// The reserve learnt (O11, 3 December 2026), as `stores` in the JSON.
+fn stores_json(m: &sim::brain::StoresMeasure) -> serde_json::Value {
+    use serde_json::json;
+    let median = m.wanted.get(m.wanted.len() / 2).copied();
+    json!({
+        "minds": m.minds,
+        "keeps": {"kit": m.keeps[0], "told": m.keeps[1], "lived": m.keeps[2]},
+        "keep_error_permille_mean": m.keep_error_permille,
+        "need": {"kit": m.need[0], "lived": m.need[1]},
+        "need_error_permille_mean": m.need_error_permille,
+        "wanted_kj_median": median,
+        "rotted": m.learnt.rotted,
+        "ate_good": m.learnt.ate_good,
+        "told": m.learnt.told,
+    })
+}
+
+/// What was learnt instead of known (3 December 2026): the fires passed
+/// to another home of their campement and what the minds made of it
+/// (N2a); at the end, of the deeds the living keep, saw give or heard
+/// told, how many they know the product of by their hands, by a tale, or
+/// not at all (O47).
+fn learnt_json(brains: &Brains, world: &World) -> serde_json::Value {
+    let f = brains.fire_moves();
+    let mut products = [0_u32; 3];
+    for b in world.bodies() {
+        if let Some(m) = brains.mind(b.id()) {
+            for (sum, n) in products.iter_mut().zip(m.products_known()) {
+                *sum += n;
+            }
+        }
+    }
+    serde_json::json!({
+        "fire": {
+            "passed": f.passed.iter().map(|&(day, residents)| serde_json::json!({
+                "day": day,
+                "residents": residents,
+            })).collect::<Vec<_>>(),
+            "missed": f.missed,
+            "learnt_by_sight": f.learnt_by_sight,
+            "learnt_at_circle": f.learnt_at_circle,
+        },
+        "products": {
+            "lived": products[0],
+            "told": products[1],
+            "unknown": products[2],
+        },
+    })
+}
+
 /// The deaths learnt by those whose ties weighed the dead (N8, 3 December
 /// 2026): each one, told or seen, and the journées after the death (in
 /// thousandths); and those never learnt by the end.
@@ -7783,18 +7827,6 @@ mod tests {
                 );
             }
         }
-        let twice = report
-            .people
-            .values()
-            .flat_map(|p| p.trials.iter())
-            .find(|t| t.way == Way::StockKj)
-            .map(|t| t.step.clone());
-        if let Some(step) = twice {
-            assert!(
-                step.contains("stores twice as much") || step.contains("stores half as much"),
-                "{step}"
-            );
-        }
     }
 
     /// The control run (`--no-trials`, D50): nothing happens, nothing is
@@ -7903,9 +7935,8 @@ mod tests {
     /// follow: the woman heads, her husband and her children are in hers.
     /// The life lot's content (25 November 2026): « the young first » at
     /// the hearth are those that depend on others by their count (D69,
-    /// step 3; under twelve before); a stock kept is judged over
-    /// three seasons, so one begun on autumn's first day is judged
-    /// through the end of the next spring.
+    /// step 3; under twelve before). The stock is no way tried any
+    /// more (O11, 3 December 2026): the reserve wanted is learnt.
     #[test]
     fn the_life_lot_s_content_values() {
         let needs = &content().needs;
@@ -7913,10 +7944,7 @@ mod tests {
         assert_eq!(needs.pooling.fed_until_years, 0, "no age written");
         let cycle = Calendar::default().days_per_cycle();
         assert_eq!(cycle, 64);
-        let days = needs.trials.days_for("stock_kj", cycle);
-        assert_eq!(days, 48);
-        let autumn = cycle / 2;
-        assert_eq!(autumn + days, cycle + cycle / 4, "the next spring's end");
+        assert!(needs.trials.short("stock_kj"), "no horizon for a way gone");
     }
 
     /// The pyramid start (the life lot, 25 November 2026): a band of 25
@@ -8608,12 +8636,13 @@ mod tests {
         // departures: « on ne comprend pas de où à où ». Each change is
         // measured with the campement of the dawn before and the one its
         // new home is of.
-        // Seed 3: since the breath replaced the campement's contagion
-        // (D68), the five of seed 1 no longer move within forty days; on
-        // seed 3 they do (seeds 1 to 8 tried, 3 December 2026).
+        // Ten on seed 2: since the illness changed (D68), the five of seed
+        // 1 no longer move within forty days, nor those of seeds 1 to 8
+        // since the sick body; ten of seed 2 do (tried 3 December 2026).
         let settings = Settings {
             days: 40,
-            seed: 3,
+            seed: 2,
+            people: 10,
             ..small()
         };
         // The moves as before the doubt (D67): on this small run the one

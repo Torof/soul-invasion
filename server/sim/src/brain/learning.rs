@@ -970,6 +970,17 @@ fn copy_needed(
         .map(|l| l.unlived_copy_credit.max(learning.copy_credit))
 }
 
+/// Whether `body`, with `mind`, is young to its parents (D69, step 3):
+/// with the dependence count deciding, an infant or one that depends on
+/// others; `None` without the count (the written age then).
+fn young_by_count(world: &World, rules: &Content, body: &Body, mind: &Mind) -> Option<bool> {
+    rules
+        .needs
+        .dependence
+        .decides()
+        .then(|| world.is_infant(body, rules) || mind.dependence.depends(&rules.needs.dependence))
+}
+
 /// Whether `body` believes as a child, without having lived (the
 /// tradition): with the dependence count deciding, one that depends on
 /// others (D69, step 3); else under `child_years`.
@@ -1323,8 +1334,16 @@ impl Brains {
             .iter()
             .chain(carried)
             .filter_map(|&id| {
-                let s = world.body(id)?.condition().sick?;
-                s.showing.then_some((id, s.ailment))
+                // Its signs, never its ailment (D68, amended 3 December
+                // 2026): a cough read as the chest, a vomit as the belly.
+                let sign = world
+                    .body(id)?
+                    .condition()
+                    .sick?
+                    .symptoms()
+                    .first()
+                    .copied()?;
+                Some((id, sign.felt_in()))
             })
             .collect();
         if sick.is_empty() {
@@ -1362,16 +1381,8 @@ impl Brains {
             else {
                 continue;
             };
-            // Young: with the dependence count deciding, one that depends
-            // on others (D69, step 3).
-            let young = rules.needs.dependence.decides().then(|| {
-                world.is_infant(sick_body, rules)
-                    || sick_mind.dependence.depends(&rules.needs.dependence)
-            });
-            for &seer in present {
-                if seer == s {
-                    continue;
-                }
+            let young = young_by_count(world, rules, sick_body, sick_mind);
+            for &seer in present.iter().filter(|&&b| b != s) {
                 let times = kin_times(world, learning, sick_body, (seer, young));
                 let (Some(mind), Some(body)) = (self.minds.get_mut(&seer), world.body(seer)) else {
                     continue;
@@ -1525,9 +1536,8 @@ impl Brains {
         for id in present.iter().chain(carried) {
             if let Some(kind) = world
                 .body(*id)
-                .and_then(|b| b.condition().sick)
-                .filter(|s| s.showing)
-                .and_then(|s| kind_of(rules, learning, s.ailment))
+                .and_then(|b| b.condition().sick?.symptoms().first().copied())
+                .and_then(|sign| kind_of(rules, learning, sign.felt_in()))
             {
                 cues.push(kind);
             }

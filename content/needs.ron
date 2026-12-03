@@ -270,8 +270,15 @@
     // hour, a healthy body may fall ill of the gut or of the chest, with
     // its age's episodes an age-year shared over the age-year's days, times
     // the season, times its exposure, plus what its hearth's sick add.
-    // Ill, it goes at 70 % of its pace for 2 days (gut) or 4 (chest); at
-    // the end it dies with its age's chance an episode (times 2.5 thin,
+    // Ill for 2 days (gut) or 4 (chest), its body changes (D68, amended 3
+    // December 2026; no slower pace written: the slowness is its fatigue
+    // and weakness): the fever burns 15 % of its day's need more (+10 to
+    // 13 % a degree, Hart 1988), its two fatigues rise 150 % as fast, it
+    // can eat 75 % of a healthy day (Exton 1997), and the gut loses water,
+    // its thirst rising 175 % as fast (the WHO's fluids after each stool:
+    // about twice a child's day, 1 to 2 L more for a grown body); a thirst
+    // of 80 at a dawn of the episode dries it, and dried it dies three
+    // times as often (no own figure found, a placeholder). At the end it dies with its age's chance an episode (times 2.5 thin,
     // under half its reserve; times 5 weak, under a fifth: Pelletier et al.
     // 1995, 2.4 and 4.6 for mildly and moderately thin children), or heals
     // and is safe from that ailment 4 days. From the old age the death
@@ -324,7 +331,12 @@
         chest_incubation_days: (1, 3),
         gut_sick_fouling_nights: 3,
         immune_days: 4,
-        sick_pace_percent: 70,
+        fever_percent: 15,
+        sick_tire_percent: 150,
+        sick_appetite_percent: 75,
+        gut_thirst_percent: 75,
+        dry_thirst_points: 80,
+        dry_death_percent: 300,
     ),
     // Trials, selection and imitation (D50, decided by the project lead on
     // 22 November 2026): the NPCs invent by their own trials, judged by
@@ -391,13 +403,9 @@
     //                    sleeping out or at the camp (sleep_out) over one
     //                    season, sixteen days of the 64-day cycle; a home
     //                    (24 November 2026) over one season too, judged by
-    //                    its grade there against the old home's; a stock
-    //                    kept (stock_kj) over three seasons since the life
-    //                    lot (25 November 2026, one before): what is kept
-    //                    in autumn feeds only at the end of winter and in
-    //                    spring, so a store begun any day of autumn is
-    //                    judged through the next spring (two seasons would
-    //                    end before the spring for one begun early).
+    //                    its grade there against the old home's. The
+    //                    stock (stock_kj) is no longer a way (O11, 3
+    //                    December 2026): the reserve wanted is learnt.
     // move_repay_seasons: 1 — a move must repay the walk there and a day of
     //                    settling within a season (24 November 2026, the
     //                    lead: "il faut vraiment que le déménagement
@@ -446,7 +454,7 @@
         lesson_seasons: 4,
         lesson_floor: 10,
         lesson_heed_by_will: [(0, 100), (100, 30)],
-        horizon_seasons: [("stock_kj", 3), ("sleep_out", 1), ("home", 1)],
+        horizon_seasons: [("sleep_out", 1), ("home", 1)],
         move_repay_seasons: 1,
         // A deed heard is tried more readily than an invention (D57, the
         // project lead, 25 November 2026: "hearing makes one think of it
