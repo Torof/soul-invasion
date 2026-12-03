@@ -30,7 +30,8 @@
 //!    night like the others (the D47 trial of 21 November 2026: hungry
 //!    all day, a body never slept and walked twenty-two hours a day).
 //! 3. **Night**: home to the camp, and sleeps within [`HOME_TILES`] of it.
-//! 4. **By day, a store**: while it carries less than [`STOCK_KJ`] and
+//! 4. **By day, a store**: while it carries less than the reserve it
+//!    wants (what it believes it will eat before it rots, O11) and
 //!    its load is not full, it gathers from the nearest tree or plant it
 //!    knows bearing food now.
 //!    It works at it until the plant is bare or its load full (or night,
@@ -110,6 +111,7 @@ mod problems;
 mod search;
 #[cfg(test)]
 mod search_tests;
+mod store;
 #[cfg(test)]
 mod wake_tests;
 mod worth;
@@ -128,6 +130,7 @@ pub use objective::{
 };
 pub use problems::{Problem, ProblemAim, ProblemStep};
 pub use search::{Quiet, SearchStep, Stayed, Tie};
+pub use store::{How as KeepHow, Keep, Stores, StoresLearnt, StoresMeasure};
 
 /// Thirst from which a body goes to drink: half a game day without
 /// water (thirst rises 100 points a day), so it drinks before the night
@@ -185,9 +188,6 @@ pub const GROVE_NEAR_MINUTES: u64 = 4;
 /// thousands of tiles of water, a meadow thousands of plants, and its
 /// sight is far wider than that.
 pub const LOOK_STEP: i32 = 8;
-/// The food a body gathers by day before it rests, in kilojoules: three
-/// days of a person's needs.
-pub const STOCK_KJ: u64 = 30_000;
 /// How long, in game hours, a body leaves alone a plant whose gather was
 /// refused: asked again at once, the same refusal came back every tick
 /// (a plant picked bare while it ripens, a load already full), a
@@ -609,9 +609,6 @@ pub struct Ways {
     /// Whether it sleeps where it stands at night (true), or goes home
     /// first (false, the constants' way).
     pub sleep_out: bool,
-    /// The food it gathers by day before it rests, in kilojoules
-    /// ([`STOCK_KJ`]).
-    pub stock_kj: u64,
     /// Its home (D50, amended 24 November 2026; the lead: "maintenant
     /// c'est ma maison, ce n'est plus celle-là. C'est là où il va
     /// revenir"): **one at a time**, the place it returns to at dusk,
@@ -633,7 +630,6 @@ impl Ways {
     pub fn at(home: Pos) -> Self {
         Self {
             sleep_out: false,
-            stock_kj: STOCK_KJ,
             home,
             hands: Deeds::default(),
         }
@@ -645,8 +641,6 @@ impl Ways {
 pub enum Way {
     /// [`Ways::sleep_out`], flipped.
     SleepOut,
-    /// [`Ways::stock_kj`], twice or half.
-    StockKj,
     /// [`Ways::home`], moved.
     Home,
     /// [`Ways::hands`], a deed more (D57).
@@ -655,13 +649,12 @@ pub enum Way {
 
 impl Way {
     /// Every way, in a fixed order.
-    pub const ALL: [Way; 4] = [Way::SleepOut, Way::StockKj, Way::Home, Way::Hands];
+    pub const ALL: [Way; 3] = [Way::SleepOut, Way::Home, Way::Hands];
 
     /// Its value in `ways` set to its value in `from`.
     fn copy(self, ways: &mut Ways, from: &Ways) {
         match self {
             Way::SleepOut => ways.sleep_out = from.sleep_out,
-            Way::StockKj => ways.stock_kj = from.stock_kj,
             Way::Home => ways.home = from.home,
             Way::Hands => ways.hands = from.hands,
         }
@@ -670,10 +663,9 @@ impl Way {
     /// Its name in the content ([`crate::content::TRIAL_WAYS`]).
     #[must_use]
     pub fn key(self) -> &'static str {
-        let [sleep, stock, home, hands] = crate::content::TRIAL_WAYS;
+        let [sleep, home, hands] = crate::content::TRIAL_WAYS;
         match self {
             Way::SleepOut => sleep,
-            Way::StockKj => stock,
             Way::Home => home,
             Way::Hands => hands,
         }
@@ -683,7 +675,6 @@ impl Way {
     fn same(self, a: &Ways, b: &Ways) -> bool {
         match self {
             Way::SleepOut => a.sleep_out == b.sleep_out,
-            Way::StockKj => a.stock_kj == b.stock_kj,
             Way::Home => a.home == b.home,
             Way::Hands => a.hands == b.hands,
         }
@@ -1043,10 +1034,9 @@ struct Judged {
 }
 
 /// The direction of a step of `way` from `before` to `after`: wider or
-/// narrower, more store or less, out or home, a home moved (always up).
-fn step_up(way: Way, before: &Ways, after: &Ways) -> bool {
+/// out or home, a home moved, a deed of the hands (always up).
+fn step_up(way: Way, _before: &Ways, after: &Ways) -> bool {
     match way {
-        Way::StockKj => after.stock_kj > before.stock_kj,
         Way::SleepOut => after.sleep_out,
         Way::Home | Way::Hands => true,
     }
@@ -3398,6 +3388,9 @@ pub struct Mind {
     /// The day it could not reach its hearth's reserve: not again that
     /// day (D58).
     hearth_barred: Option<u64>,
+    /// What it believes food keeps and it eats in a day, and the reserve
+    /// it wants from them (O11).
+    stores: store::Stores,
     /// How many times it went looking today: the next direction and the
     /// ring. The spiral starts again by the camp each day (fixed on 25
     /// November 2026: counted over a whole life, the rings only widened,
@@ -3683,6 +3676,7 @@ impl Mind {
             hearth_seen: None,
             hearth_meal: None,
             hearth_barred: None,
+            stores: store::Stores::default(),
             walks: 0,
             walks_day: 0,
             bare: Bare::fresh(home, 0),
@@ -3742,6 +3736,12 @@ impl Mind {
     #[must_use]
     pub fn marks_held(&self) -> u32 {
         u32::try_from(self.places.values().filter(|p| p.is_barred()).count()).unwrap_or(u32::MAX)
+    }
+
+    /// What it believes food keeps and it eats in a day (O11).
+    #[must_use]
+    pub fn stores(&self) -> &Stores {
+        &self.stores
     }
 
     /// The drinking places it knows.
@@ -4484,16 +4484,11 @@ fn copy_way(
     keys: &[u64],
     trials: &Trials,
 ) -> bool {
-    let lost = way == Way::StockKj
-        && scatter::roll(seed, purpose::TRIAL_COPY_LOSS, keys) % 100
-            < u64::from(trials.imitate_loss_percent);
-    match (way, lost) {
-        (Way::StockKj, true) => {
-            mind.ways.stock_kj = halfway(mind.ways.stock_kj, theirs.stock_kj);
-        }
-        _ => way.copy(&mut mind.ways, theirs),
-    }
-    lost
+    // No numeric way is left to land halfway (O11, 3 December 2026: the
+    // store is learnt, no longer a way).
+    let _ = (seed, keys, trials);
+    way.copy(&mut mind.ways, theirs);
+    false
 }
 
 /// How many journées a told state of `kind` is worth believing to a
@@ -5948,6 +5943,8 @@ pub const CAMP_WATER_TILES: i32 = 2048;
 pub struct Brains {
     minds: BTreeMap<BodyId, Mind>,
     seed: u64,
+    /// What the bodies learnt of food's keep, counted (O11).
+    stores_learnt: store::StoresLearnt,
     /// Each camp's water, found once: its nearest drinking place.
     camp_water: BTreeMap<Pos, Option<DrinkingPlace>>,
     /// The trees and plants bearing food of each chunk a body looked at,
@@ -6452,6 +6449,7 @@ impl Brains {
         Self {
             minds: BTreeMap::new(),
             seed,
+            stores_learnt: store::StoresLearnt::default(),
             camp_water: BTreeMap::new(),
             bearers: Placed::new(),
             shores: Lru::new(BEARER_CHUNKS),
@@ -6592,6 +6590,8 @@ impl Brains {
             if given {
                 mind.sky = Sky::recalled(world, rules, run_seed, body);
                 mind.seasons.spans = crops_lived;
+                // What food keeps and what it eats in a day (O11).
+                mind.stores = store::Stores::kit(world, rules, run_seed, body);
             }
             mind
         });
@@ -6809,6 +6809,7 @@ impl Brains {
         self.notice(events, world, rules);
         self.hearth_events(events, world, rules);
         self.count_gathers(events, world, rules);
+        self.stores_events(events, world, rules);
         self.live_problems(events, world, rules);
         self.learn_events(events, world, rules);
         self.search_events(events, rules);
@@ -7896,6 +7897,7 @@ impl Brains {
             self.fire_surprise(world, rules, (camp, day, now), &present);
             self.fire_decide(world, rules, (camp, day, now), &present, full_told);
             self.copies_told(world, rules, &present);
+            self.stores_told(&present);
             for &id in &present {
                 self.imitate(world, rules, id, &present);
             }
@@ -8940,7 +8942,7 @@ impl Brains {
             }
             if carried_kj(world, rules, id)
                 + pooling::known_share_kj(world, rules, &self.reserves, mind)
-                >= mind.ways.stock_kj + need_kj_per_day(rules, body)
+                >= mind.stores.wanted() + mind.stores.need_kj()
             {
                 // It holds what it wants for tomorrow and tomorrow's
                 // meals on top, carried or its share of its hearth's
@@ -11249,7 +11251,16 @@ fn decide_own(
     // Its store, and what it saw its hearth needs of it (D58).
     // Its store counts what is laid at home (D58, amended 25 November
     // 2026): what it carries and its share of its hearth's reserve.
-    let store = mind.ways.stock_kj + mind.hearth_owed();
+    // The reserve it wants, by what it believes (O11).
+    store::refresh_store(world, rules, id, mind);
+    // Knowing nothing yet of what it eats in a journée (no start kit, no
+    // journée lived), it has nothing to count by: it gathers what its
+    // arms hold.
+    let store = if mind.stores.need_how().is_none() {
+        u64::MAX
+    } else {
+        mind.stores.wanted() + mind.hearth_owed()
+    };
     let carried = carried_kj(world, rules, id);
     let full = !can_carry
         || carried >= store
@@ -15447,13 +15458,6 @@ fn explore(
     }
 }
 
-/// Halfway between two values, rounded down: a copy that lost a step
-/// (D50): 32 copying 64 lands on 48, a search one and a half times as
-/// wide instead of twice.
-fn halfway(own: u64, theirs: u64) -> u64 {
-    own.midpoint(theirs)
-}
-
 /// The eight directions, east first, turning clockwise on the screen.
 const DIRECTIONS: [(i32, i32); 8] = [
     (1, 0),
@@ -15729,7 +15733,7 @@ fn start_trial(
         let last = candidates.last().expect("a candidate at least");
         (last.0, last.1)
     };
-    let (way, up) = draw(&candidates, r);
+    let (way, _) = draw(&candidates, r);
     if !trial_fits(world, trials, way, day) {
         return None;
     }
@@ -15737,13 +15741,6 @@ fn start_trial(
     let before_days = before_trial(world, trials, mind, way, day);
     match way {
         Way::SleepOut => mind.ways.sleep_out = !before.sleep_out,
-        Way::StockKj => {
-            mind.ways.stock_kj = if up {
-                before.stock_kj.saturating_mul(2)
-            } else {
-                (before.stock_kj / 2).max(1)
-            };
-        }
         // Never drawn: a move is a consequence ([`call_move`]).
         Way::Home => {}
         // Nothing moves yet (D57): what it draws and does in the days of
@@ -15791,11 +15788,7 @@ fn lessons(
 ) -> Vec<(Way, bool, u64)> {
     let trials = &rules.needs.trials;
     let heed = trials.heed_percent(mind.will);
-    let mut candidates: Vec<(Way, bool, u64)> = vec![
-        (Way::SleepOut, !mind.ways.sleep_out, 100),
-        (Way::StockKj, true, 100),
-        (Way::StockKj, false, 100),
-    ];
+    let mut candidates: Vec<(Way, bool, u64)> = vec![(Way::SleepOut, !mind.ways.sleep_out, 100)];
     // The hands (D57): a gesture tried on what lies around, when the
     // content has them.
     if rules.needs.hands.on() {
@@ -21969,10 +21962,8 @@ mod tests {
     /// Only `way` differs between `a` and `b`, and as a step would move it.
     fn one_step(way: Way, a: &Ways, b: &Ways) -> bool {
         let others = Way::ALL.iter().filter(|w| **w != way).all(|w| w.same(a, b));
-        let twice = |x: u64, y: u64| y == x * 2 || y == (x / 2).max(1);
         others
             && match way {
-                Way::StockKj => twice(a.stock_kj, b.stock_kj),
                 Way::SleepOut => a.sleep_out != b.sleep_out,
                 Way::Home => a.home != b.home,
                 Way::Hands => a.hands != b.hands,
@@ -21986,7 +21977,6 @@ mod tests {
             Ways::at(home),
             Ways {
                 sleep_out: false,
-                stock_kj: STOCK_KJ,
                 home,
                 hands: Deeds::default(),
             }
@@ -22138,7 +22128,9 @@ mod tests {
             );
             *ways_tried.entry(*way).or_insert(0) += 1;
         }
-        assert!(ways_tried.len() >= 2, "the draws spread: {ways_tried:?}");
+        // The night out, one step; the hands are not on in these rules,
+        // and the store is no way to try any more (O11, 3 December 2026).
+        assert!(!ways_tried.is_empty(), "{ways_tried:?}");
         // Under a trial, no second one.
         let news = nightfall(&world, &rules, &mut brains);
         assert!(news.is_empty(), "{news:?}");
@@ -22160,7 +22152,7 @@ mod tests {
         thin: bool,
         thirsty: bool,
         cold: bool,
-    ) -> (bool, u64) {
+    ) -> (bool, bool) {
         let rules = trials_at(0, 0);
         let id = BodyId(1);
         let mut world = World::empty(
@@ -22180,9 +22172,9 @@ mod tests {
         let mut brains = piloted(&world);
         let mind = brains.minds.get_mut(&id).unwrap();
         let ways = *mind.ways();
-        mind.ways.stock_kj *= 2;
+        mind.ways.sleep_out = true;
         mind.trial = Some(Trial {
-            way: Way::StockKj,
+            way: Way::SleepOut,
             before: ways,
             started_day: 0,
             before_days: before,
@@ -22200,20 +22192,20 @@ mod tests {
             [
                 News::Tried {
                     body,
-                    way: Way::StockKj,
+                    way: Way::SleepOut,
                     kept,
                     ..
                 },
             ] if body == id => kept,
             _ => panic!("{news:?}"),
         };
-        (kept, mind.ways().stock_kj)
+        (kept, mind.ways().sleep_out)
     }
 
     #[test]
     fn a_slow_way_is_judged_on_its_horizon_not_on_trial_days() {
         let mut rules = trials_at(0, 0);
-        rules.needs.trials.horizon_seasons = vec![("stock_kj".to_owned(), 1)];
+        rules.needs.trials.horizon_seasons = vec![("sleep_out".to_owned(), 1)];
         let id = BodyId(1);
         let mut world = World::empty(
             Calendar::new(1, 7200).unwrap().with_cycle(16, 1).unwrap(),
@@ -22226,9 +22218,9 @@ mod tests {
         let mut brains = piloted(&world);
         let mind = brains.minds.get_mut(&id).unwrap();
         let ways = *mind.ways();
-        mind.ways.stock_kj *= 2;
+        mind.ways.sleep_out = true;
         mind.trial = Some(Trial {
-            way: Way::StockKj,
+            way: Way::SleepOut,
             before: ways,
             started_day: today - 2,
             before_days: Lately::default(),
@@ -22249,7 +22241,7 @@ mod tests {
             matches!(
                 news[..],
                 [News::Tried {
-                    way: Way::StockKj,
+                    way: Way::SleepOut,
                     ..
                 }]
             ),
@@ -22345,7 +22337,7 @@ mod tests {
         // the second.
         mind.days = vec![gathered(400), gathered(600), bare];
         assert_eq!(
-            before_trial(&world, trials, &mind, Way::StockKj, 4),
+            before_trial(&world, trials, &mind, Way::SleepOut, 4),
             Lately {
                 distress_days: 2,
                 ..Lately::default()
@@ -22355,27 +22347,27 @@ mod tests {
         // Day 5, in the same season as day 4: the two days, as before.
         mind.days.push(bare);
         assert_eq!(
-            before_trial(&world, trials, &mind, Way::StockKj, 5),
+            before_trial(&world, trials, &mind, Way::SleepOut, 5),
             mind.lately(2)
         );
         // A way judged on its horizon keeps its days, whatever the season.
         let mut slow = rules.clone();
-        slow.needs.trials.horizon_seasons = vec![("stock_kj".to_owned(), 1)];
+        slow.needs.trials.horizon_seasons = vec![("sleep_out".to_owned(), 1)];
         assert_eq!(
-            before_trial(&world, &slow.needs.trials, &mind, Way::StockKj, 4),
+            before_trial(&world, &slow.needs.trials, &mind, Way::SleepOut, 4),
             mind.lately(4)
         );
-        assert!(trial_fits(&world, &slow.needs.trials, Way::StockKj, 3));
-        assert!(!trial_fits(&world, trials, Way::StockKj, 3));
-        assert!(trial_fits(&world, trials, Way::StockKj, 17));
-        assert!(!trial_fits(&world, trials, Way::StockKj, 18));
+        assert!(trial_fits(&world, &slow.needs.trials, Way::SleepOut, 3));
+        assert!(!trial_fits(&world, trials, Way::SleepOut, 3));
+        assert!(trial_fits(&world, trials, Way::SleepOut, 17));
+        assert!(!trial_fits(&world, trials, Way::SleepOut, 18));
         // A season too short to hold a trial: the rule cannot hold, the
         // trial begins and is judged as before.
         let tiny = World::empty(
             Calendar::new(1, 7200).unwrap().with_cycle(8, 1).unwrap(),
             Map::filled(16, 16, Terrain::Grass),
         );
-        assert!(trial_fits(&tiny, trials, Way::StockKj, 1));
+        assert!(trial_fits(&tiny, trials, Way::SleepOut, 1));
     }
 
     #[test]
@@ -22424,22 +22416,22 @@ mod tests {
         // More a day, thin no more often: kept.
         assert_eq!(
             judged(before, day(1500, false), 1500, true, false, false),
-            (true, STOCK_KJ * 2)
+            (true, true)
         );
         // More a day but thin more often: reverted.
         assert_eq!(
             judged(before, day(1500, true), 1500, true, false, false),
-            (false, STOCK_KJ)
+            (false, false)
         );
         // Nothing better: reverted.
         assert_eq!(
             judged(before, day(1000, true), 1000, false, false, false),
-            (false, STOCK_KJ)
+            (false, false)
         );
         // The same a day, thin less often: kept.
         assert_eq!(
             judged(before, day(1000, false), 1000, false, false, false),
-            (true, STOCK_KJ * 2)
+            (true, true)
         );
     }
 
@@ -22458,12 +22450,12 @@ mod tests {
         // one thirsty day where there was none: reverted.
         assert_eq!(
             judged(before, day(1500), 1500, false, true, false),
-            (false, STOCK_KJ)
+            (false, false)
         );
         // More a day, cold no more often (one night, as before): kept.
         assert_eq!(
             judged(before, day(1500), 1500, false, false, true),
-            (true, STOCK_KJ * 2)
+            (true, true)
         );
         // More a day, but cold two nights where it was one: reverted.
         assert_eq!(
@@ -22478,12 +22470,12 @@ mod tests {
                 false,
                 true
             ),
-            (false, STOCK_KJ)
+            (false, false)
         );
         // The same a day, no cold night where there was one: kept.
         assert_eq!(
             judged(before, day(1000), 1000, false, false, false),
-            (true, STOCK_KJ * 2)
+            (true, true)
         );
         // The days as closed carry every distress, and a day of any is a
         // day of distress.
@@ -22536,7 +22528,7 @@ mod tests {
             m.will = 100;
             let m = brains.minds.get_mut(&b).unwrap();
             m.days = vec![b_day];
-            m.ways.stock_kj = STOCK_KJ * 2;
+            m.ways.sleep_out = true;
             m.will = 100;
             brains.imitate_at_camp(&world, &rules, me);
             (brains.news(), *brains.mind(me).unwrap().ways())
@@ -22553,7 +22545,7 @@ mod tests {
         assert!(news.is_empty(), "{news:?}");
         assert_eq!(ways, Ways::at(Pos::new(5, 5)));
         // A gathered most but froze one night; B, less, in no distress:
-        // B fared best, its store is copied.
+        // B fared best, its night out is copied.
         let (news, ways) = camp(
             Day {
                 cold: true,
@@ -22562,11 +22554,10 @@ mod tests {
             day(2000),
         );
         assert!(
-            matches!(news[..], [News::Copied { body, from, way: Way::StockKj, .. }] if body == me && from == b),
+            matches!(news[..], [News::Copied { body, from, way: Way::SleepOut, .. }] if body == me && from == b),
             "{news:?}"
         );
-        assert_eq!(ways.stock_kj, STOCK_KJ * 2);
-        assert!(!ways.sleep_out);
+        assert!(ways.sleep_out);
         // Neither in distress: the gathered kJ break the tie, A's night out
         // is copied.
         let (news, ways) = camp(day(3000), day(2000));
@@ -22582,7 +22573,7 @@ mod tests {
         clippy::too_many_lines,
         reason = "one camp's evening, the copy and its exceptions, in order"
     )]
-    fn without_the_fire_a_body_at_the_camp_copies_the_best_mates_way_losing_a_step_at_times() {
+    fn without_the_fire_a_body_at_the_camp_copies_the_best_mates_way() {
         let mut world = field(64, 40, Pos::new(5, 5));
         world.spawn_body(Pos::new(6, 5));
         world.spawn_body(Pos::new(7, 5));
@@ -22596,7 +22587,7 @@ mod tests {
             brains.minds.get_mut(&me).unwrap().days = vec![day(1000)];
             let m = brains.minds.get_mut(&mate).unwrap();
             m.days = vec![day(3000)];
-            m.ways.stock_kj = STOCK_KJ * 2;
+            m.ways.home = Pos::new(9, 9);
             m.will = 100;
             // Farther than imitate_tiles, gathering most of all: not a mate tonight.
             let f = brains.minds.get_mut(&far).unwrap();
@@ -22607,15 +22598,9 @@ mod tests {
             (brains.news(), *brains.mind(me).unwrap().ways())
         };
         let (news, ways) = copy(&trials_at(100, 0));
-        assert_eq!(ways.stock_kj, STOCK_KJ * 2, "copied whole");
+        assert_eq!(ways.home, Pos::new(9, 9), "copied whole");
         assert!(
-            matches!(news[..], [News::Copied { body, from, way: Way::StockKj, lost: false, .. }] if body == me && from == mate),
-            "{news:?}"
-        );
-        let (news, ways) = copy(&trials_at(100, 100));
-        assert_eq!(ways.stock_kj, STOCK_KJ * 3 / 2, "halfway: one and a half");
-        assert!(
-            matches!(news[..], [News::Copied { lost: true, .. }]),
+            matches!(news[..], [News::Copied { body, from, way: Way::Home, lost: false, .. }] if body == me && from == mate),
             "{news:?}"
         );
         assert!(!ways.sleep_out, "the far one's way not copied");
@@ -22657,7 +22642,7 @@ mod tests {
         brains.minds.get_mut(&mate).unwrap().ways.sleep_out = true;
         let mind = brains.minds.get_mut(&me).unwrap();
         mind.trial = Some(Trial {
-            way: Way::StockKj,
+            way: Way::Hands,
             before: mind.ways,
             started_day: 0,
             before_days: Lately::default(),
@@ -24258,7 +24243,7 @@ mod tests {
         for id in ids {
             let mind = brains.minds.get_mut(&BodyId(id)).unwrap();
             mind.trial = Some(Trial {
-                way: Way::StockKj,
+                way: Way::Hands,
                 before: mind.ways,
                 started_day: 0,
                 before_days: Lately::default(),
@@ -24763,11 +24748,11 @@ mod tests {
             mind.sociable = 0;
             mind.will = if id == BodyId(1) { 90 } else { 10 };
             if id == BodyId(2) || id == BodyId(4) {
-                // Under a trial of its worth distance.
+                // Under a trial of a night out.
                 let before = mind.ways;
-                mind.ways.stock_kj *= 2;
+                mind.ways.sleep_out = true;
                 mind.trial = Some(Trial {
-                    way: Way::StockKj,
+                    way: Way::SleepOut,
                     before,
                     started_day: 0,
                     before_days: Lately::default(),
@@ -24796,7 +24781,7 @@ mod tests {
         // Its trial ended unjudged: the way back, the will as it was, its
         // home trial toward the call begun.
         let mind = &brains.minds[&BodyId(2)];
-        assert_eq!(mind.ways.stock_kj, STOCK_KJ);
+        assert!(!mind.ways.sleep_out);
         assert_eq!(mind.will, 10);
         let trial = mind.trial.unwrap();
         assert_eq!(
@@ -25961,26 +25946,9 @@ mod tests {
         brains.imitate(&world, &rules, me, &[me, mate]);
         assert_eq!(brains.mind(me).unwrap().home(), before, "no home copied");
         assert_eq!(brains.news(), Vec::new());
-        let mut wide = theirs;
-        wide.stock_kj = STOCK_KJ * 2;
-        // A lost step lands halfway.
-        let rules = {
-            let mut r = fire_rules();
-            r.needs.trials.imitate_loss_percent = 100;
-            r
-        };
-        heard_kept(&mut brains, (me, mate, 4), Way::StockKj, wide, 100);
-        brains.imitate(&world, &rules, me, &[me, mate]);
-        let news = brains.news();
-        assert_eq!(
-            brains.mind(me).unwrap().ways().stock_kj,
-            STOCK_KJ * 3 / 2,
-            "{news:?}"
-        );
         let mind = brains.minds.get_mut(&me).unwrap();
-        mind.ways.stock_kj = STOCK_KJ;
         mind.trial = Some(Trial {
-            way: Way::StockKj,
+            way: Way::Hands,
             before: mind.ways,
             started_day: 0,
             before_days: Lately::default(),
@@ -26071,8 +26039,8 @@ mod tests {
         let (world, mut brains) = camp_of(2, &rules);
         let (me, mate) = (BodyId(1), BodyId(2));
         let mut theirs = *brains.mind(mate).unwrap().ways();
-        theirs.stock_kj = STOCK_KJ * 2;
-        heard_kept(&mut brains, (me, mate, 1), Way::StockKj, theirs, 50);
+        theirs.sleep_out = true;
+        heard_kept(&mut brains, (me, mate, 1), Way::SleepOut, theirs, 50);
         let mind = brains.minds.get_mut(&me).unwrap();
         let news = start_trial(
             &world,
@@ -26083,10 +26051,10 @@ mod tests {
             (3, &mut Vec::new()),
         );
         assert!(
-            matches!(news, Some(News::Trying { way: Way::StockKj, after, .. }) if after.stock_kj == STOCK_KJ * 2),
+            matches!(news, Some(News::Trying { way: Way::SleepOut, after, .. }) if after.sleep_out),
             "{news:?}"
         );
-        assert_eq!(mind.trial.unwrap().way, Way::StockKj);
+        assert_eq!(mind.trial.unwrap().way, Way::SleepOut);
         // A moved home heard is never tried (amended 24 November 2026: a
         // move is a consequence): a way of its own.
         let mut mind = Mind::new(Pos::new(5, 5));
@@ -26184,9 +26152,9 @@ mod tests {
         let me = BodyId(1);
         let mind = brains.minds.get_mut(&me).unwrap();
         let ways = mind.ways;
-        mind.ways.stock_kj *= 2;
+        mind.ways.sleep_out = true;
         mind.trial = Some(Trial {
-            way: Way::StockKj,
+            way: Way::SleepOut,
             before: ways,
             started_day: 0,
             before_days: before,
@@ -26275,7 +26243,7 @@ mod tests {
         let mind = brains.minds.get_mut(&me).unwrap();
         mind.days = vec![day(100)];
         mind.trial = Some(Trial {
-            way: Way::StockKj,
+            way: Way::Hands,
             before: mind.ways,
             started_day: 1,
             before_days: Lately::default(),
@@ -26310,7 +26278,7 @@ mod tests {
         }
         let mind = brains.minds.get_mut(&teller).unwrap();
         mind.judged = Some(Judged {
-            way: Way::StockKj,
+            way: Way::SleepOut,
             after: mind.ways,
             up: true,
             kept: true,
@@ -26455,9 +26423,9 @@ mod tests {
             let mind = brains.minds.get_mut(&BodyId(1)).unwrap();
             mind.will = will;
             let ways = mind.ways;
-            mind.ways.stock_kj *= 2;
+            mind.ways.sleep_out = true;
             mind.trial = Some(Trial {
-                way: Way::StockKj,
+                way: Way::SleepOut,
                 before: ways,
                 started_day: 0,
                 before_days: Lately {
@@ -26578,27 +26546,22 @@ mod tests {
         };
         let before = weights(&brains, 0, 10);
         assert!(before.iter().all(|c| c.2 == 100), "{before:?}");
-        // Three steps (the night out, the store up or down), and the
-        // hands (D57).
-        assert_eq!(before.len(), 4);
+        // The night out and the hands (D57); the store is no way to try
+        // any more (O11, 3 December 2026).
+        assert_eq!(before.len(), 2);
         assert!(before.iter().any(|c| c.0 == Way::Hands));
         assert!(
             before.iter().all(|c| c.0 != Way::Home),
             "a move is never drawn (amended 24 November 2026)"
         );
-        // A failure heard of storing more, a success of sleeping out.
-        heard_lesson(&mut brains, me, (Way::StockKj, true, false, 10));
+        // A failure heard of the hands, a success of sleeping out.
+        heard_lesson(&mut brains, me, (Way::Hands, true, false, 10));
         heard_lesson(&mut brains, me, (Way::SleepOut, true, true, 10));
         let timid = weights(&brains, 0, 10);
         assert_eq!(
-            weight_of(&timid, Way::StockKj, true),
+            weight_of(&timid, Way::Hands, true),
             50,
             "a failure: half the weight"
-        );
-        assert_eq!(
-            weight_of(&timid, Way::StockKj, false),
-            100,
-            "not the other direction"
         );
         assert_eq!(
             weight_of(&timid, Way::SleepOut, true),
@@ -26607,16 +26570,16 @@ mod tests {
         );
         let bold = weights(&brains, 100, 10);
         assert_eq!(
-            weight_of(&bold, Way::StockKj, true),
+            weight_of(&bold, Way::Hands, true),
             85,
             "an adventurer heeds 30 %"
         );
         assert_eq!(weight_of(&bold, Way::SleepOut, true), 115);
         // Two failures more: never under the floor.
-        heard_lesson(&mut brains, me, (Way::StockKj, true, false, 11));
-        heard_lesson(&mut brains, me, (Way::StockKj, true, false, 12));
+        heard_lesson(&mut brains, me, (Way::Hands, true, false, 11));
+        heard_lesson(&mut brains, me, (Way::Hands, true, false, 12));
         assert_eq!(
-            weight_of(&weights(&brains, 0, 12), Way::StockKj, true),
+            weight_of(&weights(&brains, 0, 12), Way::Hands, true),
             10,
             "a weight, never a ban"
         );
@@ -26637,16 +26600,12 @@ mod tests {
         let rules = fire_rules();
         let (world, mut brains) = camp_of(1, &rules);
         let me = BodyId(1);
-        // Every change but one heard given up, twice each (a teller judges
-        // one trial of a way a day: each on its own day).
-        for (i, (way, up)) in [
-            (Way::SleepOut, true),
-            (Way::StockKj, true),
-            (Way::Home, true),
-            (Way::Hands, true),
-        ]
-        .into_iter()
-        .enumerate()
+        // The hands and the home heard given up, twice each (a teller
+        // judges one trial of a way a day: each on its own day); the night
+        // out not.
+        for (i, (way, up)) in [(Way::Home, true), (Way::Hands, true)]
+            .into_iter()
+            .enumerate()
         {
             let day = u32::try_from(i).unwrap();
             heard_lesson(&mut brains, me, (way, up, false, 1 + 2 * day));
@@ -26666,7 +26625,8 @@ mod tests {
                     me,
                     &mut mind,
                     (day, &mut Vec::new()),
-                ) && (way != Way::StockKj || step_up(way, &before, &after))
+                ) && way == Way::Hands
+                    && step_up(way, &before, &after)
                 {
                     given_up += 1;
                 }

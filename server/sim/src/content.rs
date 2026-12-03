@@ -4499,7 +4499,7 @@ pub struct Trials {
 }
 
 /// The ways a trial may move, as the content names them (D50).
-pub const TRIAL_WAYS: [&str; 4] = ["sleep_out", "stock_kj", "home", "hands"];
+pub const TRIAL_WAYS: [&str; 3] = ["sleep_out", "home", "hands"];
 
 impl Default for Trials {
     /// Nobody tries anything nor copies anybody.
@@ -6728,14 +6728,14 @@ mod tests {
     fn a_slow_way_is_tried_on_its_horizon_in_seasons_and_never_under_trial_days() {
         let mut trials = Trials {
             trial_days: 5,
-            horizon_seasons: vec![("stock_kj".to_owned(), 1), ("sleep_out".to_owned(), 2)],
+            horizon_seasons: vec![("hands".to_owned(), 1), ("sleep_out".to_owned(), 2)],
             ..Trials::default()
         };
-        assert_eq!(trials.days_for("stock_kj", 50), 12, "a season of 50 days");
-        assert_eq!(trials.days_for("stock_kj", 365), 91, "the year sets it");
+        assert_eq!(trials.days_for("hands", 50), 12, "a season of 50 days");
+        assert_eq!(trials.days_for("hands", 365), 91, "the year sets it");
         assert_eq!(trials.days_for("sleep_out", 50), 25);
-        assert_eq!(trials.days_for("stock_kj", 8), 5, "never under trial_days");
-        assert_eq!(trials.days_for("hands", 50), 5, "not named: trial_days");
+        assert_eq!(trials.days_for("hands", 8), 5, "never under trial_days");
+        assert_eq!(trials.days_for("anything", 50), 5, "not named: trial_days");
         assert_eq!(
             trials.days_for("home", 50),
             5,
@@ -6746,7 +6746,7 @@ mod tests {
         assert!(trials.validate().is_ok());
         trials.horizon_seasons.push(("hunting".to_owned(), 1));
         assert!(trials.validate().is_err(), "an unknown way");
-        trials.horizon_seasons = vec![("stock_kj".to_owned(), 0)];
+        trials.horizon_seasons = vec![("hands".to_owned(), 0)];
         assert!(trials.validate().is_err(), "no seasons");
     }
 

@@ -1,0 +1,651 @@
+//! The reserve learnt (O11 with K5 and K14, 3 December 2026; the study
+//! `content/ai-reserve/review/vivarium/lot-5/etude-savoir-appris-2026-12-02.md`,
+//! its PR 2, approved by the project lead; tonight: « transformer en
+//! mémoire et en apprentissage, et plus en souffler »).
+//!
+//! - **The estimate** (P1 of the list of what is still whispered): a
+//!   number learnt, never read in the law. A body believes how many
+//!   journées each food keeps ([`Keep`]) and how much it eats in a usual
+//!   journée ([`Stores::need_kj`]). The world keeps the true values.
+//! - **Learnt by living**: a food it carried that rotted in its arms at N
+//!   journées: believing more, it believes N less one; a food it ate still
+//!   good at M journées: believing less, it believes M. Who eats all before
+//!   it turns learns nothing (as the Hadza: Woodburn 1982). Its usual day's
+//!   eating: the mean of its last journées' spending, what it ate and what
+//!   its body lost besides (felt as thinner).
+//! - **Told**: a keep it lived and changed since its last fire is told
+//!   there; a listener who has not lived that food's keep takes it.
+//! - **The start kit**: a founder remembers each food's keep and its day's
+//!   eating, each off the truth by a factor drawn for it
+//!   (`learning.starting_spread_permille`, as the lengths of #419).
+//! - **The reserve wanted**: what it will eat before it rots, by its own
+//!   beliefs: its usual day's eating times the journées the food it
+//!   carries most of keeps (carrying nothing, the food it last ate). It replaces the
+//!   written 30,000 kJ and the way `stock_kj` (D50) that trials doubled or
+//!   halved.
+//!
+//! Lightness: a few bytes a food a body (a score of foods), four days of
+//! meals; read at its thought, learnt at the events that tell it.
+
+use super::{Brains, Mind, starting_permille};
+use crate::content::Content;
+use crate::{BodyId, Event, World};
+
+/// How an estimate was come by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum How {
+    /// The start kit: remembered from before the world began.
+    Kit,
+    /// Told at a fire.
+    Told,
+    /// Lived: rotted in its arms, or eaten still good.
+    Lived,
+}
+
+/// What a body believes one food keeps (K5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Keep {
+    /// The food's material, its index in the content.
+    pub material: u16,
+    /// The journées it believes it keeps.
+    pub days: u32,
+    /// How it came by it.
+    pub how: How,
+    /// Changed by its living since its last fire: told there.
+    fresh: bool,
+}
+
+/// The meals of the last journées kept for its usual day's eating.
+const DAYS_EATEN: usize = 4;
+
+/// A body's beliefs of what food keeps and what it eats (O11).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stores {
+    keeps: Vec<Keep>,
+    /// Its usual day's eating, kJ, and how it came by it.
+    need: Option<(u64, How)>,
+    /// What it ate today, kJ.
+    eaten: u64,
+    /// What it ate the last journées, the latest last.
+    days: Vec<u64>,
+    /// The reserve it wants now, kJ ([`refresh_store`]).
+    wanted: u64,
+    /// The food it last ate: what it reckons by carrying nothing.
+    last_eaten: Option<u16>,
+    /// How thin it felt at the last journée's close, kJ of fat lacking.
+    thin: Option<u64>,
+}
+
+impl Stores {
+    /// Its belief of `material`'s keep.
+    #[must_use]
+    pub fn keep(&self, material: u16) -> Option<&Keep> {
+        self.keeps.iter().find(|k| k.material == material)
+    }
+
+    /// Its beliefs of what each food keeps.
+    #[must_use]
+    pub fn keeps(&self) -> &[Keep] {
+        &self.keeps
+    }
+
+    /// Its usual day's eating, kJ, as it believes it; none known, none.
+    #[must_use]
+    pub fn need_kj(&self) -> u64 {
+        self.need.map_or(0, |n| n.0)
+    }
+
+    /// How it came by its usual day's eating.
+    #[must_use]
+    pub fn need_how(&self) -> Option<How> {
+        self.need.map(|n| n.1)
+    }
+
+    /// The reserve it wants now, kJ.
+    #[must_use]
+    pub fn wanted(&self) -> u64 {
+        self.wanted
+    }
+
+    fn set(&mut self, material: u16, days: u32, how: How) {
+        match self.keeps.iter_mut().find(|k| k.material == material) {
+            Some(k) => {
+                if k.days != days || k.how != how {
+                    k.fresh = how == How::Lived;
+                }
+                (k.days, k.how) = (days, how);
+            }
+            None => self.keeps.push(Keep {
+                material,
+                days,
+                how,
+                fresh: how == How::Lived,
+            }),
+        }
+    }
+
+    /// A food it carried rotted at `days` journées old (K5): believing
+    /// more, or none, it believes a journée less.
+    pub(super) fn rotted(&mut self, material: u16, days: u32) -> bool {
+        let believed = self.keep(material).map(|k| k.days);
+        let now = days.saturating_sub(1).max(1);
+        let learnt = believed.is_none_or(|b| b > now);
+        if learnt {
+            self.set(material, now, How::Lived);
+        }
+        learnt
+    }
+
+    /// A food it ate was still good at `days` journées old: believing
+    /// less, it believes that.
+    pub(super) fn ate_good(&mut self, material: u16, days: u32, kj: u64) -> bool {
+        self.eaten += kj;
+        self.last_eaten = Some(material);
+        let believed = self.keep(material).map(|k| k.days);
+        let learnt = days > 0 && believed.is_some_and(|b| b < days);
+        if learnt {
+            self.set(material, days, How::Lived);
+        }
+        learnt
+    }
+
+    /// A journée closed: what it spent goes to its usual day's eating
+    /// (K14), lived from its first whole journée: what it ate, and what
+    /// its body lost besides, felt as thinner than the journée before
+    /// (`thin`, kJ of fat lacking now), or less what it put on.
+    pub(super) fn day_closed(&mut self, thin: Option<u64>) {
+        let eaten = std::mem::take(&mut self.eaten);
+        let spent = match (thin, self.thin) {
+            (Some(now), Some(before)) => eaten.saturating_add(now).saturating_sub(before),
+            _ => eaten,
+        };
+        self.thin = thin;
+        self.days.push(spent);
+        if self.days.len() > DAYS_EATEN {
+            self.days.remove(0);
+        }
+        // A founder keeps its start kit's until it has lived as many
+        // journées as it counts.
+        if self.need.is_none() || self.days.len() >= DAYS_EATEN {
+            let n = u64::try_from(self.days.len()).unwrap_or(1).max(1);
+            self.need = Some((self.days.iter().sum::<u64>() / n, How::Lived));
+        }
+    }
+
+    /// A store wanting `kj` (tests): a day's eating of `kj`, no keep
+    /// known, so one journée's.
+    #[cfg(test)]
+    pub(super) fn wanting(kj: u64) -> Self {
+        Stores {
+            need: Some((kj, How::Kit)),
+            wanted: kj,
+            ..Stores::default()
+        }
+    }
+
+    /// What it heard told at a fire: a keep it has not lived it takes.
+    fn heard(&mut self, keep: Keep) -> bool {
+        let takes = self
+            .keep(keep.material)
+            .is_none_or(|k| k.how != How::Lived && k.days != keep.days);
+        if takes {
+            self.set(keep.material, keep.days, How::Told);
+        }
+        takes
+    }
+
+    /// The start kit of a founder (O11): each food's keep and its day's
+    /// eating, off the truth by a factor drawn for it.
+    pub(super) fn kit(world: &World, rules: &Content, seed: u64, id: BodyId) -> Self {
+        let per_cycle = world.calendar().days_per_cycle();
+        let mut stores = Stores::default();
+        for (i, m) in rules.materials.iter().enumerate() {
+            let (Some(food), Ok(material)) = (m.food, u16::try_from(i)) else {
+                continue;
+            };
+            let truth = u64::from(food.days_kept(per_cycle));
+            let what = KIT_KEEPS + u64::from(material);
+            let days = truth * starting_permille(rules, seed, id, what) / 1000;
+            stores.keeps.push(Keep {
+                material,
+                days: u32::try_from(days.max(1)).unwrap_or(u32::MAX),
+                how: How::Kit,
+                fresh: false,
+            });
+        }
+        if let Some(body) = world.body(id) {
+            let truth = super::need_kj_per_day(rules, body);
+            stores.need = Some((
+                truth * starting_permille(rules, seed, id, KIT_NEED) / 1000,
+                How::Kit,
+            ));
+        }
+        stores
+    }
+}
+
+/// The draws of the start kit apart from those of the lengths
+/// ([`starting_permille`]: `what` 0 and 1 the light and the night, 2 and
+/// up the kinds' seasons).
+const KIT_NEED: u64 = 1 << 20;
+/// See [`KIT_NEED`]: a food's keep, by its material.
+const KIT_KEEPS: u64 = (1 << 20) + 1;
+
+impl Brains {
+    /// What the events of the tick teach of food's keep and of a day's
+    /// eating (O11): a food rotted in its arms, a meal still good, a
+    /// journée closed.
+    pub(super) fn stores_events(&mut self, events: &[Event], world: &World, rules: &Content) {
+        let per_day = world.calendar().ticks_per_day().max(1);
+        let per_cycle = world.calendar().days_per_cycle();
+        let now = world.tick().0;
+        let index = |name: &str| {
+            rules
+                .materials
+                .iter()
+                .position(|m| m.id == name)
+                .and_then(|i| u16::try_from(i).ok())
+        };
+        for event in events {
+            match event {
+                Event::Spoiled {
+                    holder: Some(body),
+                    material,
+                    ..
+                } => {
+                    // It gathered or took what it carries and saw it rot:
+                    // at the food's keep (it remembers when it got it; a
+                    // heap taken from the reserve read the same way, a
+                    // simplification).
+                    let (Some(mind), Some(m)) = (self.minds.get_mut(body), index(material)) else {
+                        continue;
+                    };
+                    let Some(food) = rules.material(material).and_then(|m| m.food) else {
+                        continue;
+                    };
+                    if mind.stores.rotted(m, food.days_kept(per_cycle)) {
+                        self.stores_learnt.rotted += 1;
+                    }
+                }
+                Event::BodyAte {
+                    body,
+                    item,
+                    material,
+                    energy_kj,
+                    ..
+                } => {
+                    let Some(m) = index(material) else {
+                        continue;
+                    };
+                    let days = world
+                        .item(*item)
+                        .map_or(0, |i| now.saturating_sub(i.made().0) / per_day);
+                    if let Some(mind) = self.minds.get_mut(body)
+                        && mind.stores.ate_good(
+                            m,
+                            u32::try_from(days).unwrap_or(u32::MAX),
+                            u64::from(*energy_kj),
+                        )
+                    {
+                        self.stores_learnt.ate_good += 1;
+                    }
+                }
+                Event::DayStarted { .. } => {
+                    for (id, mind) in &mut self.minds {
+                        let thin = world.body(*id).map(|b| b.condition().deficit_j / 1000);
+                        mind.stores.day_closed(thin);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The keeps lived and changed since their last fire, told at this
+    /// one (O11): each present who has not lived that food's keep takes
+    /// it.
+    pub(super) fn stores_told(&mut self, present: &[BodyId]) {
+        let mut told: Vec<(BodyId, Keep)> = Vec::new();
+        for id in present {
+            if let Some(mind) = self.minds.get_mut(id) {
+                for k in &mut mind.stores.keeps {
+                    if k.fresh {
+                        k.fresh = false;
+                        told.push((*id, *k));
+                    }
+                }
+            }
+        }
+        for (teller, keep) in told {
+            for id in present.iter().filter(|&&p| p != teller) {
+                if let Some(mind) = self.minds.get_mut(id)
+                    && mind.stores.heard(keep)
+                {
+                    self.stores_learnt.told += 1;
+                }
+            }
+        }
+    }
+}
+
+/// What the bodies learnt of food's keep in a run, counted (O11).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StoresLearnt {
+    /// A keep believed shorter: the food rotted in its arms sooner.
+    pub rotted: u64,
+    /// A keep believed longer: a food eaten still good later.
+    pub ate_good: u64,
+    /// A keep taken from a tale at a fire.
+    pub told: u64,
+}
+
+/// The beliefs of the living of food's keep and of a journée's eating at
+/// a moment (O11): the vivarium's measure.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoresMeasure {
+    /// Living minds read.
+    pub minds: u32,
+    /// The keeps they believe, by how: the start kit, told, lived.
+    pub keeps: [u32; 3],
+    /// How far a keep believed is from the truth, per mille, the mean.
+    pub keep_error_permille: u64,
+    /// Their journée's eating, by how: the start kit, lived.
+    pub need: [u32; 2],
+    /// How far their journée's eating believed is from their need, per
+    /// mille, the mean.
+    pub need_error_permille: u64,
+    /// The reserve each wants, kJ, sorted.
+    pub wanted: Vec<u64>,
+    /// What was learnt in the run.
+    pub learnt: StoresLearnt,
+}
+
+impl Brains {
+    /// What the bodies learnt of food's keep in the run (O11).
+    #[must_use]
+    pub fn stores_learnt(&self) -> StoresLearnt {
+        self.stores_learnt
+    }
+
+    /// The beliefs of the living of food's keep and of a journée's
+    /// eating now, against the truth (O11).
+    #[must_use]
+    pub fn stores_measure(&self, world: &World, rules: &Content) -> StoresMeasure {
+        let per_cycle = world.calendar().days_per_cycle();
+        let mut m = StoresMeasure {
+            learnt: self.stores_learnt,
+            ..StoresMeasure::default()
+        };
+        let (mut keep_err, mut keeps) = (0u64, 0u64);
+        let (mut need_err, mut needs) = (0u64, 0u64);
+        for body in world.bodies() {
+            if body.condition().vitality.points() == 0 {
+                continue;
+            }
+            let Some(mind) = self.minds.get(&body.id()) else {
+                continue;
+            };
+            m.minds += 1;
+            m.wanted.push(mind.stores.wanted);
+            for k in &mind.stores.keeps {
+                m.keeps[k.how as usize] += 1;
+                if let Some(food) = rules
+                    .materials
+                    .get(usize::from(k.material))
+                    .and_then(|x| x.food)
+                {
+                    let truth = u64::from(food.days_kept(per_cycle)).max(1);
+                    keep_err += u64::from(k.days).abs_diff(truth) * 1000 / truth;
+                    keeps += 1;
+                }
+            }
+            if let Some((kj, how)) = mind.stores.need {
+                m.need[usize::from(how == How::Lived)] += 1;
+                let truth = super::need_kj_per_day(rules, body).max(1);
+                need_err += kj.abs_diff(truth) * 1000 / truth;
+                needs += 1;
+            }
+        }
+        m.keep_error_permille = keep_err / keeps.max(1);
+        m.need_error_permille = need_err / needs.max(1);
+        m.wanted.sort_unstable();
+        m
+    }
+}
+
+/// The reserve `mind` wants now (O11): its usual day's eating times the
+/// journées it believes the food it carries most of keeps; carrying
+/// nothing, the food it last ate (what it lives on); none known, a
+/// journée's eating. Kept in its [`Stores`] for the rules that read it.
+pub(super) fn refresh_store(world: &World, rules: &Content, id: BodyId, mind: &mut Mind) {
+    let need = mind.stores.need_kj();
+    let most = world.body(id).and_then(|b| {
+        b.inventory()
+            .filter_map(|item| world.item(item))
+            .filter_map(|item| {
+                let i = rules
+                    .materials
+                    .iter()
+                    .position(|m| m.id == item.material())?;
+                let food = rules.materials[i].food?;
+                Some((food.energy_kj(item.mass_g()), u16::try_from(i).ok()?))
+            })
+            .max()
+    });
+    let days = most
+        .map(|(_, m)| m)
+        .or(mind.stores.last_eaten)
+        .and_then(|m| mind.stores.keep(m))
+        .map_or(1, |k| k.days.max(1));
+    mind.stores.wanted = need * u64::from(days);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{How, Keep, Stores};
+    use crate::brain::Brains;
+    use crate::content::Learning;
+    use crate::content::{Content, Sex};
+    use crate::map::{Map, Terrain};
+    use crate::{Calendar, Event, Intention, Pos, World};
+
+    const CAMP: Pos = Pos::new(5, 5);
+
+    /// A field, `n` founders of thirty at the camp, a calendar of a
+    /// journée of 7,200 ticks.
+    fn camp(n: usize) -> (World, Content, Brains, Vec<crate::BodyId>) {
+        let map = Map::filled(64, 64, Terrain::Grass).with_camp(5, 5);
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let per_year = u64::from(world.calendar().days_per_age_year());
+        let mut rules = Content::sample();
+        rules.needs.learning = Some(Learning::placeholders());
+        let ids: Vec<_> = (0..n)
+            .map(|_| {
+                let id = world.spawn_body(CAMP);
+                world.set_birth(id, 30 * per_year, Sex::Female);
+                id
+            })
+            .collect();
+        let mut brains = Brains::new(7);
+        for &id in &ids {
+            brains.adopt_at(&world, &rules, id, CAMP);
+        }
+        (world, rules, brains, ids)
+    }
+
+    fn berries(rules: &Content) -> (u16, u32) {
+        let i = rules
+            .materials
+            .iter()
+            .position(|m| m.id == "berries")
+            .unwrap();
+        let keep = rules.materials[i]
+            .food
+            .unwrap()
+            .days_kept(Calendar::new(1, 7200).unwrap().days_per_cycle());
+        (u16::try_from(i).unwrap(), keep)
+    }
+
+    #[test]
+    fn a_founder_remembers_each_foods_keep_off_the_truth_its_own_way_a_newborn_nothing() {
+        let (mut world, rules, mut brains, ids) = camp(8);
+        let (material, truth) = berries(&rules);
+        let believed: Vec<u32> = ids
+            .iter()
+            .map(|id| {
+                let k = *brains.mind(*id).unwrap().stores().keep(material).unwrap();
+                assert_eq!(k.how, How::Kit);
+                k.days
+            })
+            .collect();
+        assert!(
+            believed.iter().any(|&d| d != believed[0]),
+            "each its own: {believed:?} (truth {truth})"
+        );
+        // Within the spread of the start (0.7 to 1.3 of the truth).
+        for &d in &believed {
+            assert!(
+                d * 10 >= truth * 7 - 10 && d * 10 <= truth * 13,
+                "{d} for {truth}"
+            );
+        }
+        assert!(brains.mind(ids[0]).unwrap().stores().need_kj() > 0);
+        let born = world.spawn_body(CAMP);
+        brains.adopt_born(&world, &rules, born, ids[0]);
+        let stores = brains.mind(born).unwrap().stores();
+        assert!(stores.keeps().is_empty() && stores.need_how().is_none());
+    }
+
+    #[test]
+    fn a_food_rotted_in_its_arms_teaches_a_shorter_keep_and_it_is_told_at_the_fire() {
+        let (mut world, rules, mut brains, ids) = camp(3);
+        let (material, truth) = berries(&rules);
+        let (carrier, listener, liver) = (ids[0], ids[1], ids[2]);
+        // The carrier believes berries keep far longer than they do; the
+        // third lived its own keep of them.
+        brains
+            .minds
+            .get_mut(&carrier)
+            .unwrap()
+            .stores
+            .set(material, truth * 3, How::Kit);
+        brains
+            .minds
+            .get_mut(&listener)
+            .unwrap()
+            .stores
+            .set(material, truth * 3, How::Kit);
+        brains
+            .minds
+            .get_mut(&liver)
+            .unwrap()
+            .stores
+            .set(material, truth * 2, How::Lived);
+        // Lived and told before: nothing new to tell tonight.
+        brains.stores_told(&[liver]);
+        let item = world.spawn_item("berries", 300, CAMP);
+        world.queue(Intention::PickUp {
+            body: carrier,
+            item,
+        });
+        let mut events = Vec::new();
+        world.step(&rules, &mut events);
+        assert!(world.body(carrier).unwrap().has(item), "{events:?}");
+        // It carries them until they rot in its arms.
+        let mut rotted = false;
+        for _ in 0..(truth + 2) {
+            // Fed and watered by the test: it only carries.
+            for b in &mut world.bodies {
+                b.condition.thirst = crate::Gauge::at(0);
+                b.condition.hunger = crate::Gauge::at(0);
+            }
+            let mut events = Vec::new();
+            world.advance(world.calendar().ticks_per_day(), &rules, &mut events);
+            rotted |= events
+                .iter()
+                .any(|e| matches!(e, Event::Spoiled { holder: Some(h), .. } if *h == carrier));
+            brains.stores_events(&events, &world, &rules);
+        }
+        assert!(
+            rotted,
+            "the berries rotted in its arms: carried {:?}, alive {}",
+            world.body(carrier).map(|b| b.inventory().count()),
+            world.body(carrier).is_some()
+        );
+        let k = *brains
+            .mind(carrier)
+            .unwrap()
+            .stores()
+            .keep(material)
+            .unwrap();
+        assert_eq!((k.days, k.how), ((truth - 1).max(1), How::Lived));
+        assert_eq!(brains.stores_learnt().rotted, 1);
+        // Told at the fire: the listener takes it, who lived its own does
+        // not; told once.
+        brains.stores_told(&ids);
+        let heard = *brains
+            .mind(listener)
+            .unwrap()
+            .stores()
+            .keep(material)
+            .unwrap();
+        assert_eq!((heard.days, heard.how), (k.days, How::Told));
+        let own = *brains.mind(liver).unwrap().stores().keep(material).unwrap();
+        assert_eq!((own.days, own.how), (truth * 2, How::Lived));
+        brains.stores_told(&ids);
+        assert_eq!(brains.stores_learnt().told, 1);
+    }
+
+    #[test]
+    fn a_food_eaten_still_good_teaches_a_longer_keep_and_meals_its_journees_eating() {
+        let mut s = Stores {
+            need: Some((8000, How::Kit)),
+            ..Stores::default()
+        };
+        s.set(3, 2, How::Kit);
+        assert!(!s.ate_good(3, 1, 500), "younger than believed: nothing");
+        assert!(s.ate_good(3, 4, 500), "older and still good");
+        assert_eq!(
+            s.keep(3).copied(),
+            Some(Keep {
+                material: 3,
+                days: 4,
+                how: How::Lived,
+                fresh: true
+            })
+        );
+        // A founder keeps its kit's eating until it lived four journées.
+        for _ in 0..3 {
+            s.day_closed(None);
+            s.eaten = 6000;
+        }
+        assert_eq!((s.need_kj(), s.need_how()), (8000, Some(How::Kit)));
+        s.day_closed(None);
+        assert_eq!(s.need_how(), Some(How::Lived));
+        assert_eq!(s.need_kj(), (1000 + 3 * 6000) / 4);
+        // Eating 2,000 and growing 6,000 thinner, it spent 8,000.
+        let mut s = Stores::default();
+        s.day_closed(Some(10_000));
+        s.eaten = 2000;
+        s.day_closed(Some(16_000));
+        assert_eq!(s.days, vec![0, 8000]);
+    }
+
+    #[test]
+    fn the_reserve_wanted_is_its_journees_eating_times_the_keep_of_what_it_carries() {
+        let (mut world, rules, mut brains, ids) = camp(1);
+        let id = ids[0];
+        let (material, _) = berries(&rules);
+        let need = brains.mind(id).unwrap().stores().need_kj();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        super::refresh_store(&world, &rules, id, mind);
+        assert_eq!(mind.stores.wanted(), need, "carrying nothing: a journée");
+        mind.stores.set(material, 5, How::Lived);
+        let item = world.spawn_item("berries", 300, CAMP);
+        world.queue(Intention::PickUp { body: id, item });
+        world.step(&rules, &mut Vec::new());
+        let mind = brains.minds.get_mut(&id).unwrap();
+        super::refresh_store(&world, &rules, id, mind);
+        assert_eq!(mind.stores.wanted(), need * 5);
+    }
+}
