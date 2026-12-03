@@ -367,7 +367,7 @@ pub(crate) fn report(w: &Rigid) {
     }
     let um = |x: i64| format!("{}.{}", x / 1000, x % 1000 / 100);
     eprintln!(
-        "BENCH my {my} excess {} mean {} rms {} top {} slip {} plates {} big {} plate-rms-p10 {} p50 {} p90 {} max {} sea {n_sea} {} land {n_land} {} col-km-area {}.{} col-max {}.{} col60-area {}",
+        "BENCH my {my} excess {} mean {} rms {} top {} slip {} plates {} big {} plate-rms-p10 {} p50 {} p90 {} max {} sea {n_sea} {} land {n_land} {} col-km-area {}.{} col-max {}.{} col60-area {} broken {} torn {} step-cuts {} step-failed {}",
         w.excess_k(),
         um(sp.mean),
         um(sp.rms),
@@ -386,6 +386,10 @@ pub(crate) fn report(w: &Rigid) {
         thick_max / 10,
         thick_max % 10,
         a60 * 1000 / a.max(1),
+        w.log.slabs_broken,
+        w.log.slabs_torn,
+        w.log.step_cuts,
+        w.log.step_failed,
     );
     let forces = super::probe::F.lock().expect("probe");
     let mut held: Vec<[i64; 7]> = Vec::new();

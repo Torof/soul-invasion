@@ -43,6 +43,7 @@ mod rift;
 mod sample;
 mod square;
 mod start;
+mod tear;
 mod topo;
 
 pub use self::record::{LINE_COLLISION, LINE_FRONT, LINE_RIDGE, LINE_TRENCH, LineShape};
@@ -287,6 +288,9 @@ pub(crate) struct Rigid<'a> {
     pub(crate) heat_flow: [i64; 4],
     pub(crate) log: Log,
     pub(crate) out: record::Out,
+    /// Plates a tear stopped before a slab that tears them instead (a
+    /// STEP): the plate, where, and the way into it ([`tear`]).
+    pub(crate) steps: Vec<(u8, V3, V3)>,
 }
 
 /// What happened, counted (the bilan reads it).
@@ -347,6 +351,13 @@ pub struct Log {
     pub backarc_welds: u32,
     /// Back-arc lines turned from ridge to front or back.
     pub backarc_flips: u32,
+    /// Slab points broken by a tear running along the slab.
+    pub slabs_torn: u32,
+    /// Plates torn at a tear's stop (STEP faults), and the tries that
+    /// found no cut.
+    pub step_cuts: u32,
+    /// See [`Log::step_cuts`].
+    pub step_failed: u32,
 }
 
 /// The history of the planet born from `seed`, by the rigid model.
@@ -643,6 +654,7 @@ impl Rigid<'_> {
         let v0 = probe::land_km3(self);
         let mut ck = std::time::Instant::now();
         rift::rifts(self);
+        rift::steps(self);
         probe::clock(11, &mut ck);
         backarc::backarcs(self);
         ck = std::time::Instant::now();

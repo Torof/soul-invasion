@@ -65,6 +65,11 @@ pub(crate) struct Vx {
     /// or pushed together (negative) harder than it holds, ticks
     /// ([`super::backarc`]).
     pub(crate) strained: i32,
+    /// Trench and collision: ticks since its slab broke off here (0: it
+    /// has not); a tear's tip while young ([`super::tear`]).
+    pub(crate) torn: u32,
+    /// Ticks the tear has been running toward this point.
+    pub(crate) tear: u32,
 }
 
 impl Vx {
@@ -80,6 +85,8 @@ impl Vx {
             load: 0,
             held: 0,
             strained: 0,
+            torn: 0,
+            tear: 0,
         }
     }
 
@@ -104,6 +111,12 @@ impl Vx {
             } else {
                 0
             },
+            torn: if a.torn > 0 && b.torn > 0 {
+                a.torn.min(b.torn)
+            } else {
+                0
+            },
+            tear: a.tear.min(b.tear),
         }
     }
 }

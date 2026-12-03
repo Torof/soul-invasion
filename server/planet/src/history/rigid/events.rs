@@ -488,10 +488,18 @@ fn breaks_ticks(age_my: i64, viscosity: i64) -> i64 {
     my_milli * TICKS_MY / motion::sinking_milli(viscosity).max(1)
 }
 
-/// Collisions' slabs neck and break off; a collision whose slab has
-/// broken off all along is a suture: a front, which holds what its
-/// lithosphere and its range hold ([`forces::collision_holds`]), opens
-/// into a rift, gives way to a new trench, or welds its plates.
+/// Collisions' slabs neck and break off where the crust they swallowed
+/// has held them up long enough ([`breaks_ticks`]); from there the tear
+/// runs along the slab ([`super::tear`], step R3 of the rigid plan, 3
+/// December 2026), through the collision and the trenches of the same
+/// sinking plate beside it, until it stops before a slab that tears its
+/// plate instead (a STEP, cut at the next recorded step:
+/// [`super::rift::steps`]). A run of a collision or a trench whose slab
+/// has broken off is a suture: a front, which holds what its lithosphere
+/// and its range hold ([`forces::collision_holds`]), opens into a rift,
+/// gives way to a new trench, or welds its plates. (Before: each point of
+/// a collision broke at its own clock alone, and only a collision broken
+/// all along became a suture.)
 fn break_off(w: &mut Rigid) {
     let viscosity = w.viscosity();
     let step = w.tick_my as u32;
@@ -507,23 +515,137 @@ fn break_off(w: &mut Rigid) {
             v.held = v.held.saturating_add(step);
             if i64::from(v.held) >= breaks_ticks(i64::from(v.slab_age), viscosity) {
                 v.slab_km = 0;
+                v.torn = 1;
                 broke = true;
             }
         }
         if broke {
             w.log.slabs_broken += 1;
         }
-        if l.v.iter().all(|v| v.slab_km == 0) {
+    }
+    tear_along(w, step);
+    // The broken runs become sutures.
+    let count = w.net.lines.len();
+    for k in 0..count {
+        let kind = w.net.lines[k].kind;
+        if !matches!(kind, LineKind::Trench | LineKind::Collision) {
+            continue;
+        }
+        let flag: Vec<bool> = w.net.lines[k]
+            .v
+            .iter()
+            .map(|v| v.slab_km == 0 && (kind == LineKind::Collision || v.torn > 0))
+            .collect();
+        if !flag.iter().any(|&f| f) {
+            continue;
+        }
+        for (j, hit) in runs(w, k, &flag) {
+            if !hit {
+                continue;
+            }
+            let l = &mut w.net.lines[j];
             l.kind = LineKind::Front;
             l.sutured = true;
             l.still = 0;
             l.dying = 0;
             for v in &mut l.v {
+                v.slab_km = 0;
                 v.pressed = 0;
                 v.held = 0;
                 v.crust_in = 0;
+                v.torn = v.torn.max(1);
             }
         }
+    }
+}
+
+/// The tears over a tick: the slabs' points (trenches and collisions,
+/// and the sutures' as broken points), each joined to the next along its
+/// line and, at a node, to the ends of the lines under which the same
+/// plate sinks.
+fn tear_along(w: &mut Rigid, ticks: u32) {
+    let x_k = w.excess_k();
+    let erfinv = erfinv_micro(MECHANICAL_C * 1_000_000 / (MANTLE_K + x_k).max(MECHANICAL_C + 1));
+    let mut ids: Vec<(usize, usize)> = Vec::new();
+    let mut pts: Vec<super::tear::Pt> = Vec::new();
+    let mut links: Vec<Vec<(usize, i64)>> = Vec::new();
+    let mut ends: std::collections::BTreeMap<u32, Vec<(usize, u8)>> =
+        std::collections::BTreeMap::new();
+    for (k, l) in w.net.lines.iter().enumerate() {
+        let slab = matches!(l.kind, LineKind::Trench | LineKind::Collision);
+        let suture = l.kind == LineKind::Front && l.sutured;
+        if !slab && !suture {
+            continue;
+        }
+        let first = pts.len();
+        for (i, v) in l.v.iter().enumerate() {
+            let broken = if !slab {
+                v.torn.max(1)
+            } else if v.slab_km == 0 {
+                v.torn
+            } else {
+                0
+            };
+            pts.push(super::tear::Pt {
+                broken,
+                tear: v.tear,
+                stops: slab
+                    && l.kind == LineKind::Trench
+                    && broken == 0
+                    && super::tear::tears_its_plate(w, v, erfinv),
+            });
+            ids.push((k, i));
+            let mut near = Vec::new();
+            if i > 0 {
+                near.push((first + i - 1, arc_km(l.v[i - 1].p, v.p).max(1)));
+            }
+            if i + 1 < l.v.len() {
+                near.push((first + i + 1, arc_km(l.v[i + 1].p, v.p).max(1)));
+            }
+            links.push(near);
+        }
+        let sink = l.sinking();
+        ends.entry(l.a).or_default().push((first, sink));
+        ends.entry(l.b).or_default().push((pts.len() - 1, sink));
+    }
+    for at in ends.values() {
+        for &(a, pa) in at {
+            for &(b, pb) in at {
+                if a != b && pa == pb {
+                    links[a].push((b, 1));
+                }
+            }
+        }
+    }
+    if pts.iter().all(|p| p.broken == 0) {
+        return;
+    }
+    let r = super::tear::run(&mut pts, &links, ticks);
+    for (id, p) in pts.iter().enumerate() {
+        let (k, i) = ids[id];
+        let v = &mut w.net.lines[k].v[i];
+        v.tear = p.tear;
+        if p.broken > 0 {
+            v.torn = p.broken;
+        }
+    }
+    for &id in &r.broke {
+        let (k, i) = ids[id];
+        w.net.lines[k].v[i].slab_km = 0;
+        w.log.slabs_torn += 1;
+    }
+    for &(id, from) in &r.stopped {
+        let (k, i) = ids[id];
+        let (kf, f) = ids[from];
+        let l = &w.net.lines[k];
+        let x = if kf == k {
+            mid(l.v[i].p, l.v[f].p)
+        } else {
+            l.v[i].p
+        };
+        let n = l.normal_at(i);
+        let into = if l.sinks_left { n } else { scale(n, -ONE) };
+        w.steps.push((l.sinking(), x, into));
     }
 }
 

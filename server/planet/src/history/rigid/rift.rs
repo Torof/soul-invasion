@@ -59,7 +59,7 @@ pub(crate) fn rifts(w: &mut Rigid) {
         if let Some(cut) =
             best.filter(|c| c.stress >= 1000 && std::env::var_os("X_NORIFT").is_none())
         {
-            tear(w, p as u8, &cut);
+            tear(w, p as u8, &cut, LineKind::Ridge);
         }
     }
 }
@@ -248,14 +248,14 @@ fn tangent_dir(a: V3, from: V3, dir: V3) -> V3 {
     normalize(cross(nrm, a))
 }
 
-/// Plate `p` torn along `cut`.
-fn tear(w: &mut Rigid, p: u8, cut: &Cut) {
+/// Plate `p` torn along `cut`: a ridge (a rift) or a front (a STEP).
+fn tear(w: &mut Rigid, p: u8, cut: &Cut, kind: LineKind) -> bool {
     let Some(q) = w.free_plate() else {
-        return;
+        return false;
     };
     let back = scale(cut.dir, -ONE);
     let (Some(e1), Some(e2)) = (exit(w, p, cut.spot, back), exit(w, p, cut.spot, cut.dir)) else {
-        return;
+        return false;
     };
     let nrm = normalize(cross(cut.spot, cut.dir));
     // The lines cut at the two ends (the later point first on a line cut
@@ -301,9 +301,7 @@ fn tear(w: &mut Rigid, p: u8, cut: &Cut) {
     let probe = step(cut.spot, nrm, 50);
     let new_left = left_of(a, cut.spot, probe) && left_of(cut.spot, b, probe);
     let sides = if new_left { (q, p) } else { (p, q) };
-    let k = w
-        .net
-        .add(LineKind::Ridge, sides, (nodes[0], nodes[1]), pts, w.t);
+    let k = w.net.add(kind, sides, (nodes[0], nodes[1]), pts, w.t);
     w.net.lines[k].squared = false;
     // The plate's other lines on the new side go to the new plate: its
     // edge followed from the cut's first end, on the new side, round to
@@ -328,7 +326,7 @@ fn tear(w: &mut Rigid, p: u8, cut: &Cut) {
     else {
         w.net.lines.remove(k);
         w.net.join();
-        return;
+        return false;
     };
     let mut walk = vec![first];
     let mut here = first;
@@ -355,7 +353,7 @@ fn tear(w: &mut Rigid, p: u8, cut: &Cut) {
         }
         w.net.lines.remove(k);
         w.net.join();
-        return;
+        return false;
     }
     for &kk in &walk {
         let l = &mut w.net.lines[kk];
@@ -389,7 +387,11 @@ fn tear(w: &mut Rigid, p: u8, cut: &Cut) {
         cont_km2: 0,
         died: 0,
     };
-    w.log.rifts += 1;
+    if kind == LineKind::Ridge {
+        w.log.rifts += 1;
+    } else {
+        w.log.step_cuts += 1;
+    }
     w.net.thin();
     w.look();
     if std::env::var_os("RIGID_DEBUG").is_some() {
@@ -421,6 +423,43 @@ fn tear(w: &mut Rigid, p: u8, cut: &Cut) {
             empty[q as usize],
             w.odd
         );
+    }
+    true
+}
+
+/// A plate the size of two rifts' sides at least is cut at a tear's
+/// stop (a STEP fault), km².
+const STEP_MIN_KM2: i64 = 2 * SIDE_MIN_KM2;
+
+/// The plates a tear stopped before a slab strong enough to tear them
+/// ([`super::tear`]): each is cut by a front from the tear's stop into
+/// the plate, square to its trench, a cut a step at most. The new front
+/// slides as a fault; the part of the plate with its slab goes on
+/// sinking, the part held by the collision stays. (The fault runs on with
+/// the trench on the Earth; here it is drawn once, straight, and moves
+/// with the plates as any line.)
+pub(crate) fn steps(w: &mut Rigid) {
+    let mut asked = std::mem::take(&mut w.steps);
+    asked.sort_by_key(|s| s.0);
+    asked.dedup_by_key(|s| s.0);
+    for (p, x, into) in asked {
+        let pl = w.plates[p as usize];
+        if !pl.alive || pl.km2 < STEP_MIN_KM2 {
+            continue;
+        }
+        let spot = step(x, into, 100);
+        if w.plate[w.sphere.cell_of(spot)] != p {
+            w.log.step_failed += 1;
+            continue;
+        }
+        let cut = Cut {
+            spot,
+            dir: into,
+            stress: 0,
+        };
+        if !tear(w, p, &cut, LineKind::Front) {
+            w.log.step_failed += 1;
+        }
     }
 }
 

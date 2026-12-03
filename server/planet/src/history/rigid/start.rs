@@ -248,6 +248,7 @@ pub(crate) fn begin<'a>(
         heat_flow: [0; 4],
         log: Log::default(),
         out: record::Out::default(),
+        steps: Vec::new(),
     };
     // The slabs that hung from the rim at the start: whole, of the floor
     // that sank there.
