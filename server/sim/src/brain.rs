@@ -4191,14 +4191,29 @@ impl Mind {
     }
 }
 
-/// What `body` burns a day, in kilojoules: what its gathered kJ are set
-/// against when the fire compares days (a child needs less, D47).
-/// The alarm `body` feels, in thousandths (D69, step 2; Bowlby's natural
-/// clues to danger): its fullest gauge of hunger, thirst, cold and
-/// fatigue, whole when it is sick or `dark`.
-fn alarm_permille(body: &Body, dark: bool) -> u64 {
+/// The alarm `body`, with `mind`, feels, in thousandths (D69, step 2;
+/// Bowlby's natural clues to danger): its fullest gauge of hunger,
+/// thirst, cold and fatigue; whole when it is sick, in the `dark`, alone
+/// (no other living body within its sight) or on a place it never saw
+/// (amended for step 3, the project lead, 3 December 2026: « l'alarme
+/// gagne être seul, le noir, un lieu jamais vu »). A place it knows: its
+/// home's surroundings within its sight, a place of its notebook, a
+/// drinking place's chunk it knows (a simplification, named: it keeps no
+/// list of every tile it saw).
+fn alarm_permille(world: &World, rules: &Content, (body, mind): (&Body, &Mind), dark: bool) -> u64 {
     let c = body.condition();
     if dark || c.sick.is_some() {
+        return 1000;
+    }
+    let here = body.pos();
+    let sight = sight_at(world, rules, here);
+    let alone = !world.bodies().iter().any(|o| {
+        o.id() != body.id() && o.condition().vitality.points() > 0 && within(o.pos(), here, sight)
+    });
+    let known = within(mind.ways.home, here, sight)
+        || mind.places.contains_key(&place_of(here, place_side(rules)))
+        || mind.water.contains_key(&here.chunk());
+    if alone || !known {
         return 1000;
     }
     [c.hunger, c.thirst, c.cold, c.fatigue]
@@ -4229,7 +4244,7 @@ fn keeps_to(
         .keeps_to(
             dep,
             need_kj_per_day(rules, body),
-            alarm_permille(body, dark),
+            alarm_permille(world, rules, (body, mind), dark),
         )
         .and_then(|tie| match tie {
             dependence::Bond::Person(p) => Some(p),
@@ -4240,6 +4255,27 @@ fn keeps_to(
                 .body(p)
                 .is_some_and(|b| b.condition().vitality.points() > 0)
         })
+}
+
+/// Whether `body`, with `mind`, lives by another's voice (D69, step 3,
+/// amended 3 December 2026, the project lead: « séparer nourrir et la
+/// voix »): with the dependence count deciding, it keeps to a person
+/// ([`keeps_to`]: its count and its alarm, the `dark` among it); then it
+/// says nothing of the day, calls no move, acts on no belief, believes
+/// without having lived, lives where its person lives. Being fed by
+/// others is not it (an elder, a sick one, a nursing mother). Without the
+/// count, younger than `fallback_milli`.
+fn voiced_by_other(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    dark: bool,
+    fallback_milli: u64,
+) -> bool {
+    if rules.needs.dependence.decides() {
+        return keeps_to(world, rules, (body, mind), dark).is_some();
+    }
+    world.age_milli(body) < fallback_milli
 }
 
 /// What `id`'s attachment weighs in its weighing of a move, in per mille
@@ -4265,7 +4301,8 @@ fn attachment(
         return 0;
     }
     let need = need_kj_per_day(rules, body);
-    let raise = 100 + u64::from(dep.alarm_percent) * alarm_permille(body, false) / 1000;
+    let raise = 100
+        + u64::from(dep.alarm_percent) * alarm_permille(world, rules, (body, mind), false) / 1000;
     let mut pull = 0i64;
     for giver in &mind.dependence.by {
         let alive = world
@@ -4291,6 +4328,8 @@ fn attachment(
     pull
 }
 
+/// What `body` burns a day, in kilojoules: what its gathered kJ are set
+/// against when the fire compares days (a child needs less, D47).
 fn need_kj_per_day(rules: &Content, body: &Body) -> u64 {
     body.condition().need_j_per_day(&rules.needs) / 1000
 }
@@ -7448,8 +7487,8 @@ impl Brains {
             } else if !lapsed && mind.trial.is_none() && mind.calling.is_none() {
                 // What it knows bare holds while no crop came on.
                 mind.fade_bare(mind.ways.home, mind.seasons.comings);
-                // Grown: one that does not depend on others (D69, step 3).
-                let grown = !pooling::depends(world, rules, &self.reserves, body, 16_000);
+                // Grown: one that lives by its own voice (D69, step 3).
+                let grown = !voiced_by_other(world, rules, (body, mind), false, 16_000);
                 let news = change_or_move(
                     world,
                     rules,
@@ -8124,11 +8163,12 @@ impl Brains {
             .minds
             .iter()
             .map(|(&body, m)| {
-                // A child's home is fixed: one that depends on others
-                // (D69, step 3).
-                let child = world
-                    .body(body)
-                    .is_none_or(|b| pooling::depends(world, rules, &self.reserves, b, 16_000));
+                // A child's home is fixed: a carried infant, or one that
+                // lives by another's voice (D69, step 3).
+                let child = world.body(body).is_none_or(|b| {
+                    world.is_infant(b, rules)
+                        || voiced_by_other(world, rules, (b, m), false, 16_000)
+                });
                 let settle = if child {
                     crate::campement::Settle::Fixed
                 } else if m.trial.is_some_and(|t| t.caller.is_some()) {
@@ -8419,14 +8459,15 @@ impl Brains {
         let threshold = u64::from(moving.surprise_permille);
         let season = season_of_day(world, u64::from(day));
         let side = place_side(rules);
-        // Grown: one that does not depend on others (D69, step 3).
+        // Grown: one that lives by its own voice (D69, step 3).
         let grown_ones: BTreeSet<BodyId> = present
             .iter()
             .copied()
             .filter(|&id| {
                 world
                     .body(id)
-                    .is_some_and(|b| !pooling::depends(world, rules, &self.reserves, b, 16_000))
+                    .zip(self.minds.get(&id))
+                    .is_some_and(|(b, m)| !voiced_by_other(world, rules, (b, m), true, 16_000))
             })
             .collect();
         let grown = |id: BodyId| grown_ones.contains(&id);
@@ -8564,14 +8605,15 @@ impl Brains {
         let seed = self.seed;
         let today = day + 1;
         let threshold = u64::from(moving.surprise_permille);
-        // Grown: one that does not depend on others (D69, step 3).
+        // Grown: one that lives by its own voice (D69, step 3).
         let grown_ones: BTreeSet<BodyId> = present
             .iter()
             .copied()
             .filter(|&id| {
                 world
                     .body(id)
-                    .is_some_and(|b| !pooling::depends(world, rules, &self.reserves, b, 16_000))
+                    .zip(self.minds.get(&id))
+                    .is_some_and(|(b, m)| !voiced_by_other(world, rules, (b, m), true, 16_000))
             })
             .collect();
         let grown = |id: BodyId| grown_ones.contains(&id);
@@ -9230,8 +9272,10 @@ impl Brains {
         let today = day + 1;
         let today64 = u64::from(today);
         let child_years = u64::from(dec.follows_mother_years) * 1000;
-        // A small child its hearth feeds: no plan of its own, no group
-        // (D69, step 3: one that depends on others by its count, no age).
+        // A small child: no plan of its own, no group (D69, step 3: one
+        // that lives by another's voice, its count and its alarm, no age;
+        // without the count, one its hearth feeds by age).
+        let fed_milli = u64::from(rules.needs.pooling.fed_until_years) * 1000;
         let small_ones: BTreeSet<BodyId> = present
             .iter()
             .copied()
@@ -9239,7 +9283,10 @@ impl Brains {
                 pooling::on(rules)
                     && world
                         .body(id)
-                        .is_some_and(|b| pooling::fed_young(world, rules, &self.reserves, b))
+                        .zip(self.minds.get(&id))
+                        .is_some_and(|(b, m)| {
+                            voiced_by_other(world, rules, (b, m), true, fed_milli)
+                        })
             })
             .collect();
         let small = |id: BodyId| small_ones.contains(&id);
@@ -15596,7 +15643,16 @@ fn trip_turn(
     };
     mind.turn_at = None;
     let sighted = sees_food(world, rules, (id, here), mind, food);
-    let child = rules.needs.pooling.on() && pooling::fed_by_own_count(world, rules, body, mind);
+    // A child stays not out (D69, step 3: one that lives by another's
+    // voice; without the count, one its hearth feeds by age).
+    let child = rules.needs.pooling.on()
+        && voiced_by_other(
+            world,
+            rules,
+            (body, mind),
+            false,
+            u64::from(rules.needs.pooling.fed_until_years) * 1000,
+        );
     let chance = if child || (hungry && !sighted) {
         0
     } else if sighted {
@@ -15694,7 +15750,16 @@ fn dark_turn(
     if !rules.needs.worth.on() {
         return false;
     }
-    let child = rules.needs.pooling.on() && pooling::fed_by_own_count(world, rules, body, mind);
+    // A child stays not out (D69, step 3: one that lives by another's
+    // voice; without the count, one its hearth feeds by age).
+    let child = rules.needs.pooling.on()
+        && voiced_by_other(
+            world,
+            rules,
+            (body, mind),
+            false,
+            u64::from(rules.needs.pooling.fed_until_years) * 1000,
+        );
     let away = beyond_choice(world, rules, body, (here, camp));
     let holds = holds_dark(rules, mind).is_some();
     let sighted = hungry && sees_food(world, rules, (id, here), mind, food);
@@ -24565,19 +24630,16 @@ mod tests {
             by_count: true,
             ..crate::content::Pooling::placeholders()
         };
-        // No age written (D69, step 3): 3 is fed by its mother's hands, 4
-        // and 5 by their hearth, by their counts.
+        // No age written (D69, step 3, amended 3 December 2026): the voice
+        // is lent to whom one keeps to. 3 and 4 are fed by 2's hands, 5 by
+        // 1's, by their counts.
         if rules.needs.dependence.decides() {
             let dep = rules.needs.dependence.clone();
-            for child in [3, 4, 5] {
+            for (child, by) in [(3, 2), (4, 2), (5, 1)] {
                 let need = need_kj_per_day(&rules, world.body(BodyId(child)).unwrap());
                 let count = &mut brains.minds.get_mut(&BodyId(child)).unwrap().dependence;
                 *count = DependenceCount::default();
-                if child == 3 {
-                    count.fed_by(&dep, need, BodyId(2), need * 8);
-                } else {
-                    count.fed_by_hearth(need * 8);
-                }
+                count.fed_by(&dep, need, BodyId(by), need * 8);
             }
             brains.see_dependent(&world, &rules);
         }
@@ -24590,7 +24652,7 @@ mod tests {
         );
         // 29 November 2026: children under eight took 16 % of the fire's
         // choices, gathered nothing in any, and a toddler called a group
-        // 28 times. A child its hearth feeds says nothing, its mother
+        // 28 times. A child that keeps to a person says nothing, its mother
         // there or not, and is no member of a group (amended 30 November
         // 2026).
         for small in [BodyId(4), BodyId(5)] {

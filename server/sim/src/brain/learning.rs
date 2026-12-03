@@ -1011,18 +1011,16 @@ fn young_by_count(world: &World, rules: &Content, body: &Body, mind: &Mind) -> O
 }
 
 /// Whether `body` believes as a child, without having lived (the
-/// tradition): with the dependence count deciding, one that depends on
-/// others (D69, step 3); else under `child_years`.
+/// tradition): one that lives by another's voice (D69, step 3); without
+/// the dependence count, under `child_years`.
 fn believes_as_child(
     world: &World,
     (rules, learning): (&Content, &Learning),
     body: &Body,
     mind: &Mind,
 ) -> bool {
-    if rules.needs.dependence.decides() {
-        return mind.dependence.depends(&rules.needs.dependence);
-    }
-    world.age_milli(body) < u64::from(learning.child_years) * 1000
+    let child_milli = u64::from(learning.child_years) * 1000;
+    super::voiced_by_other(world, rules, (body, mind), false, child_milli)
 }
 
 /// The kin relation of the sick `sick` to `seer` (D59): its weight in
@@ -2210,7 +2208,7 @@ pub(super) mod tests {
         ill(&mut world, &mut brains, &rules, carrier, 2);
         let record = brains.beliefs()[0].record;
         let _ = brains.news();
-        brains.raised(&world, &rules, child, None);
+        brains.raised(&world, &rules, child, Some(teller));
         on_day(&mut world, 3);
         let learning = rules.needs.learning.clone().unwrap();
         brains.tell_beliefs(&world, &rules, &learning, &ids);
@@ -2405,7 +2403,7 @@ pub(super) mod tests {
         let record = belief(&mut brains, elder, (kind, 0));
         hold(&mut brains, elder, (kind, record, elder), (40, false));
         hold(&mut brains, other, (kind, record, elder), (40, false));
-        brains.raised(&world, &rules, child, None);
+        brains.raised(&world, &rules, child, Some(other));
         on_day(&mut world, 41);
         let learning = rules.needs.learning.clone().unwrap();
         // A calm night: nothing fresh, nothing told.
@@ -2815,7 +2813,7 @@ pub(super) mod tests {
             })
             .0;
         hold(&mut brains, teller, (kind, record, teller), (2, true));
-        brains.raised(&world, &rules, child, None);
+        brains.raised(&world, &rules, child, Some(teller));
         on_day(&mut world, 3);
         let learning = rules.needs.learning.clone().unwrap();
         brains.tell_beliefs(&world, &rules, &learning, &ids);

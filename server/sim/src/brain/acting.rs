@@ -618,8 +618,8 @@ impl Brains {
             let Some(body) = world.body(id) else {
                 continue;
             };
-            // Grown: one that does not depend on others (D69, step 3).
-            let grown = !super::pooling::depends(world, rules, &self.reserves, body, 16_000);
+            // Grown: one that lives by its own voice (D69, step 3).
+            let grown = !super::voiced_by_other(world, rules, (body, mind), false, 16_000);
             let home = place_of(mind.ways.home, side);
             let will = mind.will;
             let mut said = Vec::new();

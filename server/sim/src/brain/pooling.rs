@@ -142,16 +142,19 @@ pub(super) fn depends(
     world.age_milli(body) < fallback_milli
 }
 
-/// Whether `body` is fed by its hearth, past infancy (D58's
-/// `fed_until_years`; D69, step 3): with the count deciding, it depends
-/// and its hearth fed it more than any one person; else younger than
-/// `fed_until_years`.
-pub(super) fn hearth_fed(world: &World, rules: &Content, reserves: &Reserves, body: &Body) -> bool {
-    if world.is_infant(body, rules) {
+/// Whether `body` is a child its hearth feeds by age, past infancy (D58's
+/// `fed_until_years`): it does not gather alone and is left in camp. With
+/// the dependence count deciding, none (D69, step 3, amended 3 December
+/// 2026: being fed is not the voice; one that keeps to a person walks
+/// with it and gathers within its sight, [`super::carer`]).
+pub(super) fn hearth_fed(
+    world: &World,
+    rules: &Content,
+    _reserves: &Reserves,
+    body: &Body,
+) -> bool {
+    if world.is_infant(body, rules) || rules.needs.dependence.decides() {
         return false;
-    }
-    if rules.needs.dependence.decides() {
-        return reserves.dependent.get(&body.id()) == Some(&super::dependence::Bond::Hearth);
     }
     rules.needs.pooling.fed(world.age_milli(body))
 }
@@ -1603,12 +1606,14 @@ mod tests {
     }
 
     #[test]
-    fn a_hungry_child_its_hearth_feeds_does_not_gather_one_that_feeds_itself_does() {
-        // D69, step 3: no age written. The same child of five, in its
-        // camp's circle: its count says its hearth fed it, it bears its
-        // hunger at the camp; its count says it fed itself, it gathers.
+    fn a_hungry_child_its_hearth_feeds_gathers_as_one_that_feeds_itself() {
+        // D69, step 3, amended 3 December 2026: no age written, and being
+        // fed is not the voice. The same child of five, in its camp's
+        // circle, holding to no person: fed by its hearth or by itself,
+        // hungry, it gathers (one that keeps to a person walks with it,
+        // [`super::super::carer`]).
         use crate::crops::tests::{body_by, run_to, valley_with};
-        for (by_hearth, gathers) in [(true, false), (false, true)] {
+        for (by_hearth, gathers) in [(true, true), (false, true)] {
             let (mut world, mut rules, _, bramble) = valley_with("bramble");
             rules.needs.fire = Fire::placeholders();
             rules.needs.pooling = Pooling {
@@ -1639,7 +1644,7 @@ mod tests {
             brains.reserves.dawned = true;
             let camp = camp_of(&brains.reserves, brains.minds[&id].ways.home);
             let fed = hearth_fed(&world, &rules, &brains.reserves, world.body(id).unwrap());
-            assert_eq!(fed, by_hearth);
+            assert!(!fed, "no hearth-fed status under the count");
             brains.reserves.young.insert(camp, vec![(id, fed)]);
             let (mut gathered, mut events) = (false, Vec::new());
             for _ in 0..30 {
