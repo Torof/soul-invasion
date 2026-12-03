@@ -10796,9 +10796,9 @@ impl Brains {
     fn note_place(&mut self, events: &[Event]) {
         for e in events {
             match e {
-                Event::WokenBy { body, tiles, .. } => {
+                Event::WokenBy { body, by, tiles } => {
                     if let Some(mind) = self.minds.get_mut(body) {
-                        mind.bed.woken_by(*tiles);
+                        mind.bed.woken_by(*by, *tiles);
                     }
                 }
                 Event::PlaceTaken { body, .. } => {

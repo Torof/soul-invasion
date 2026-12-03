@@ -25,6 +25,23 @@
 //!   finds room. Its count: nights with a flame seen, lain towards it or
 //!   not, followed by a cold dawn or not.
 //!
+//! - **By its own, in the night's alarm** (amended 3 December 2026, the
+//!   project lead: « les familles, ça vit et dort ensemble », by causes
+//!   in one mind): its alarm whole (the dark among it, D69), a body seeks
+//!   the ones it is bound to (Bowlby 1969: the attachment system's set
+//!   goal is nearness, strongest at night; Hazan and Shaver 1987: the
+//!   mate as an attachment figure; the caregiving system answers the
+//!   young's alarm): its spouse, its person by its count (who fed it
+//!   most), the ones it fed lately. The nearest of them it sees lying is
+//!   where it seeks its spot, before the flames and its fire. No distance
+//!   is written: the nearest free tile to them.
+//! - **Its own wake it, unheld**: its room is kept from the others, not
+//!   from its own, and a waking by one of its own is not held against
+//!   the night (Pankhurst and Horne 1994: partners' movements in one bed
+//!   are coupled, yet the nights together are the ones they rate better;
+//!   Mosko et al. 1997: a mother and her infant sleeping side by side wake
+//!   together). The room was learnt from the others' wakings.
+//!
 //! Each falls as D66's deeds do: both sides counted `each_side` times,
 //! the difference shown by the count's size, and doing it worse. Its cost
 //! (a walk of a few metres) is counted as nothing, said. The dirty ground
@@ -102,6 +119,9 @@ pub(super) struct Bed {
     woken: Option<u32>,
     /// The nights lain near one seen sick, not judged yet.
     pending: Vec<Pending>,
+    /// Tonight, the ones it is bound to (its spouse, its person, the
+    /// ones it fed lately), sought in the night's alarm.
+    own: Vec<BodyId>,
     /// It showed an illness at the last dawn.
     was_sick: bool,
 }
@@ -127,8 +147,12 @@ impl Bed {
         }
     }
 
-    /// Woken tonight by one `tiles` away (`World`'s `WokenBy`).
-    pub(super) fn woken_by(&mut self, tiles: u32) {
+    /// Woken tonight by `by`, `tiles` away (`World`'s `WokenBy`): by one
+    /// of its own, nothing held against the night.
+    pub(super) fn woken_by(&mut self, by: BodyId, tiles: u32) {
+        if self.own.contains(&by) {
+            return;
+        }
         self.woken = Some(self.woken.map_or(tiles, |t| t.min(tiles)));
     }
 }
@@ -175,21 +199,25 @@ fn ring(centre: Pos, r: i32, turn: u32) -> Vec<Pos> {
 }
 
 /// What a body sees around `here` as it lies down: the others lying
-/// (and the tiles claimed this turn), the sick in its sight.
+/// (and the tiles claimed this turn), those not its own among them, the
+/// nearest of its own lying in its sight, the sick in its sight.
 struct Around {
     lying: Vec<Pos>,
+    others: Vec<Pos>,
+    own: Option<Pos>,
     sick: Vec<Pos>,
 }
 
 fn around(
     world: &World,
     rules: &Content,
-    id: BodyId,
-    here: Pos,
+    (id, here, own): (BodyId, Pos, &[BodyId]),
     claimed: &BTreeSet<Pos>,
 ) -> Around {
     let sight = u32::try_from(sight_at(world, rules, here)).unwrap_or(0);
     let mut lying: Vec<Pos> = claimed.iter().copied().collect();
+    let mut others = lying.clone();
+    let mut near_own: Option<(u32, Pos)> = None;
     let mut sick = Vec::new();
     for b in world.bodies() {
         if b.id() == id || b.carried_by().is_some() || b.condition().vitality.points() == 0 {
@@ -197,6 +225,12 @@ fn around(
         }
         if b.is_lying() {
             lying.push(b.pos());
+            let d = tiles(b.pos(), here);
+            if !own.contains(&b.id()) {
+                others.push(b.pos());
+            } else if d <= sight && near_own.is_none_or(|n| (d, b.pos()) < n) {
+                near_own = Some((d, b.pos()));
+            }
         }
         if b.condition().sick.is_some_and(|s| !s.symptoms().is_empty())
             && tiles(b.pos(), here) <= sight
@@ -204,7 +238,40 @@ fn around(
             sick.push(b.pos());
         }
     }
-    Around { lying, sick }
+    Around {
+        lying,
+        others,
+        own: near_own.map(|n| n.1),
+        sick,
+    }
+}
+
+/// The ones `body` is bound to at night (D70, amended 3 December 2026),
+/// its alarm whole (the dark among it, D69): its spouse, its person by
+/// its count, the ones it fed lately; none when its alarm is not whole.
+fn own_ones(world: &World, rules: &Content, body: &crate::Body, mind: &Mind) -> Vec<BodyId> {
+    let dark = super::too_dark(world, rules, body.pos());
+    if super::alarm_permille(world, rules, (body, mind), dark) < 1000 {
+        return Vec::new();
+    }
+    let mut own: Vec<BodyId> = body.spouse().into_iter().collect();
+    if rules.needs.dependence.decides() {
+        own.extend(
+            mind.dependence
+                .person(super::need_kj_per_day(rules, body))
+                .filter(|p| *p != body.id()),
+        );
+        own.extend(
+            world
+                .bodies()
+                .iter()
+                .filter(|b| b.id() != body.id() && mind.dependence.given_to(b.id()) > 0)
+                .map(crate::Body::id),
+        );
+    }
+    own.sort_unstable();
+    own.dedup();
+    own
 }
 
 impl Around {
@@ -213,9 +280,9 @@ impl Around {
         world.map().is_passable(p) && !self.lying.contains(&p)
     }
 
-    /// Nobody lies within `room` tiles of `p` (0: always).
+    /// Nobody but its own lies within `room` tiles of `p` (0: always).
     fn room_ok(&self, p: Pos, room: u8) -> bool {
-        room == 0 || self.lying.iter().all(|&o| tiles(o, p) >= u32::from(room))
+        room == 0 || self.others.iter().all(|&o| tiles(o, p) >= u32::from(room))
     }
 
     /// Nobody seen sick within `shun` tiles of `p` (0: always).
@@ -291,7 +358,11 @@ pub(super) fn place(
         .watch
         .is_some_and(|(_, w)| w == super::carer::Watch::Near);
     let at_home = !by_carer && mind.blocked.is_none() && within(home, here, HOME_TILES);
-    let seen = around(world, rules, id, here, claimed);
+    mind.bed.own = world
+        .body(id)
+        .map(|b| own_ones(world, rules, b, mind))
+        .unwrap_or_default();
+    let seen = around(world, rules, (id, here, &mind.bed.own), claimed);
     // The flames in its sight, the nearest within its home's reach.
     let glow = if at_home {
         world
@@ -303,16 +374,25 @@ pub(super) fn place(
     } else {
         None
     };
+    // The nearest of its own it sees lying, sought first (amended 3
+    // December 2026).
+    let by_own = seen.own.filter(|_| at_home);
     let target = if at_home {
         // What the spot costs is the walk (the study, § b.3): from the
         // fire where it sits in the evening and lays its food, as it last
-        // saw it, the nearest tile of its home's reach; or the flames.
-        let toward = mind.fire_seen.unwrap_or(home);
-        let fire = Pos::new(
-            toward.x.clamp(home.x - HOME_TILES, home.x + HOME_TILES),
-            toward.y.clamp(home.y - HOME_TILES, home.y + HOME_TILES),
-        );
-        let anchor = glow.filter(|_| mind.bed.warms).unwrap_or(fire);
+        // saw it, the nearest tile of its home's reach; or the flames; or,
+        // before both, its own lying.
+        let reach = |p: Pos| {
+            Pos::new(
+                p.x.clamp(home.x - HOME_TILES, home.x + HOME_TILES),
+                p.y.clamp(home.y - HOME_TILES, home.y + HOME_TILES),
+            )
+        };
+        let fire = reach(mind.fire_seen.unwrap_or(home));
+        let anchor = by_own
+            .map(reach)
+            .or(glow.filter(|_| mind.bed.warms))
+            .unwrap_or(fire);
         home_spot(world, &seen, &mind.bed, (id, here, home, anchor))
     } else if seen.free(world, here) {
         Some(here)
@@ -348,7 +428,7 @@ pub(super) fn place(
             .min(),
         away: bed.shun > 0 && seen.shun_ok(here, bed.shun),
         glow: glow.is_some(),
-        toward: bed.warms && glow.is_some(),
+        toward: bed.warms && glow.is_some() && by_own.is_none(),
     });
     Some(d)
 }
@@ -466,8 +546,8 @@ mod tests {
         let home = Pos::new(8, 8);
         let mut mind = Mind::new(home);
         mind.bed.tonight = Some(night());
-        mind.bed.woken_by(2);
-        mind.bed.woken_by(1);
+        mind.bed.woken_by(BodyId(90), 2);
+        mind.bed.woken_by(BodyId(91), 1);
         assert_eq!(dawn(&rules, &mut mind, 1, (false, false, Some(home))), None);
         assert_eq!(mind.bed.room, 2, "the nearest who woke it, plus one");
         // Its home taken by a sleeper, another one tile from it: it walks to
@@ -527,6 +607,62 @@ mod tests {
         );
         let _ = d;
         assert!(mind.bed.tonight.is_some_and(|l| l.room_on));
+    }
+
+    #[test]
+    fn in_the_dark_it_lies_by_its_spouse_its_room_kept_from_the_others_only() {
+        let rules = rules();
+        let home = Pos::new(8, 8);
+        let mut w = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(20, 20, Terrain::Grass),
+        );
+        let me = w.spawn_body(home);
+        let spouse = w.spawn_body(Pos::new(11, 8));
+        let other = w.spawn_body(Pos::new(8, 9));
+        w.bodies[0].spouse = Some(spouse);
+        w.bodies[1].spouse = Some(me);
+        w.bodies[1].lying = true;
+        w.bodies[2].lying = true;
+        let per_day = w.calendar().ticks_per_day();
+        w.tick.0 = per_day - per_day / 50;
+        assert!(super::super::too_dark(&w, &rules, home), "night");
+        let mut mind = Mind::new(home);
+        mind.fire_seen = Some(home);
+        mind.bed.room = 2;
+        let d = place(
+            &w,
+            &rules,
+            (me, home, false),
+            &mut mind,
+            Some(Decision {
+                intention: Intention::Sleep { body: me },
+                why: Why::Night,
+            }),
+            &mut BTreeSet::new(),
+        )
+        .unwrap();
+        let Intention::MoveTo { target, .. } = d.intention else {
+            panic!("{d:?}");
+        };
+        assert_eq!(
+            tiles(target, Pos::new(11, 8)),
+            1,
+            "by its spouse: {target:?}"
+        );
+        assert!(
+            tiles(target, Pos::new(8, 9)) >= 2,
+            "its room from the other"
+        );
+        // Woken by its spouse, nothing held; by the other, its room grows.
+        mind.bed.tonight = Some(night());
+        mind.bed.woken_by(spouse, 1);
+        dawn(&rules, &mut mind, 1, (false, false, None));
+        assert_eq!(mind.bed.room, 2);
+        mind.bed.tonight = Some(night());
+        mind.bed.woken_by(other, 2);
+        dawn(&rules, &mut mind, 2, (false, false, None));
+        assert_eq!(mind.bed.room, 3);
     }
 
     #[test]
