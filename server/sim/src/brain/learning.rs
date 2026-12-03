@@ -55,6 +55,9 @@ use crate::r#gen::scatter::{self, purpose};
 use crate::memory::{self, Access, Clue, PlaceKey, Record, RecordId, Sign, Store, Suspect};
 use crate::{Ailment, Body, BodyId, Event, World};
 
+/// The hollows a body remembers filling, at most.
+const KEPT_HOLLOWS: usize = 8;
+
 /// What a body's learning keeps (D59).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Learner {
@@ -68,6 +71,16 @@ pub struct Learner {
     drank: Option<PlaceKey>,
     /// The last dawn it saw someone sick at its fire.
     sick_seen: Option<u32>,
+    /// The last dawn it woke near someone who coughed in the night (D68,
+    /// amended 3 December 2026).
+    cough_heard: Option<u32>,
+    /// The hollows it filled itself, and the journée it first did, the
+    /// latest few (its own gestures: water poured on older water is as
+    /// old as the older).
+    filled: Vec<(crate::ItemId, u32)>,
+    /// The last journée it drank kept water of each kind of
+    /// [`Clue::DrankKept`].
+    kept_drunk: [Option<u32>; 3],
     /// How many lay at its fire last night.
     fire_size: u32,
     /// Each problem's episodes, the oldest first.
@@ -472,6 +485,22 @@ pub(super) fn perceive(
                 .then_some(Clue::SickAtFire),
             "ate" => l.ate_yesterday.map(Clue::Ate),
             "drank" => l.drank.map(Clue::Drank),
+            "near_cough" => l
+                .cough_heard
+                .is_some_and(|heard| today.saturating_sub(heard) < learning.cough_heard_nights)
+                .then_some(Clue::NearCough),
+            "drank_kept" => {
+                let within = |kind: usize| {
+                    l.kept_drunk[kind]
+                        .is_some_and(|d| today.saturating_sub(d) < learning.kept_water_days)
+                };
+                // The oldest it knew first, then the unknown, then the
+                // fresh.
+                [2u8, 0, 1]
+                    .into_iter()
+                    .find(|&k| within(usize::from(k)))
+                    .map(Clue::DrankKept)
+            }
             _ => None,
         };
         clues.extend(clue);
@@ -1020,6 +1049,30 @@ impl Brains {
                         mind.learner.drank = Some(place_of(*at, side));
                     }
                 }
+                Event::WaterFilled { body, hollow, .. } => {
+                    if let Some(mind) = self.minds.get_mut(body) {
+                        let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
+                        let filled = &mut mind.learner.filled;
+                        if !filled.iter().any(|(h, _)| h == hollow) {
+                            if filled.len() >= KEPT_HOLLOWS {
+                                filled.remove(0);
+                            }
+                            filled.push((*hollow, day));
+                        }
+                    }
+                }
+                Event::DrankFrom { body, hollow, .. } => {
+                    if let Some(mind) = self.minds.get_mut(body) {
+                        let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
+                        let l = &mut mind.learner;
+                        let kind =
+                            l.filled
+                                .iter()
+                                .find(|(h, _)| h == hollow)
+                                .map_or(0, |&(_, d)| if day.saturating_sub(d) < 2 { 1 } else { 2 });
+                        l.kept_drunk[kind] = Some(day);
+                    }
+                }
                 Event::FellIll { body, ailment, .. } => {
                     self.fell_ill(world, rules, learning, *body, *ailment);
                 }
@@ -1270,8 +1323,44 @@ impl Brains {
         if rules.needs.fire.on() {
             self.tell_children_by(world, rules, learning, circles);
         }
+        self.hear_coughs(world, learning, dawn32);
         self.act_at_dawn(world, rules, learning, circles);
         self.learning_nanos += elapsed_nanos(started);
+    }
+
+    /// At dawn, the coughs of the night (D68, amended 3 December 2026):
+    /// each body that lay within `cough_heard_tiles` of one who coughs
+    /// heard it, wherever it slept. A cough, not an illness: what it means
+    /// is the episodes' to tell.
+    fn hear_coughs(&mut self, world: &World, learning: &Learning, dawn: u32) {
+        let near = i32::try_from(learning.cough_heard_tiles).unwrap_or(0);
+        if near == 0 {
+            return;
+        }
+        let coughers: Vec<(BodyId, crate::Pos)> = world
+            .bodies()
+            .iter()
+            .filter(|b| {
+                b.condition()
+                    .sick
+                    .is_some_and(|s| s.symptoms().contains(&crate::Symptom::Coughs))
+            })
+            .map(|b| (b.id(), b.pos()))
+            .collect();
+        if coughers.is_empty() {
+            return;
+        }
+        for (id, mind) in &mut self.minds {
+            let Some(at) = world.body(*id).map(Body::pos) else {
+                continue;
+            };
+            if coughers
+                .iter()
+                .any(|&(c, p)| c != *id && (p.x - at.x).abs() <= near && (p.y - at.y).abs() <= near)
+            {
+                mind.learner.cough_heard = Some(dawn);
+            }
+        }
     }
 
     /// At a fire at dawn (D59): who is sick there is seen by the others,
@@ -2849,6 +2938,84 @@ pub(super) mod tests {
     /// And the code itself (D59): nothing of the brain's code names a
     /// hidden number of illness; only the vivarium reads them, for its
     /// report.
+    /// A cough in the night is heard by who lies within its tiles, not by
+    /// who lies farther (D68, amended 3 December 2026), and noted in an
+    /// episode those nights.
+    #[test]
+    fn a_cough_is_heard_by_who_lies_near_and_noted() {
+        let (rules, mut world, mut brains, ids) = valley(3);
+        let (sick, near, far) = (ids[0], ids[1], ids[2]);
+        let learning = rules.needs.learning.clone().unwrap();
+        let at = world.body(sick).unwrap().pos();
+        let place = |world: &mut World, id, dx| {
+            let i = world.index_of(id).unwrap();
+            world.bodies[i].at = crate::Pos::new(at.x + dx, at.y).centre();
+        };
+        place(&mut world, near, 2);
+        place(&mut world, far, 9);
+        on_day(&mut world, 5);
+        let i = world.index_of(sick).unwrap();
+        world.bodies[i].condition.sick = Some(crate::Sickness::showing(Ailment::Chest, 9));
+        brains.hear_coughs(&world, &learning, 5);
+        let noted = |brains: &Brains, id| {
+            perceive(&world, &rules, &learning, &brains.minds[&id], 6).contains(&Clue::NearCough)
+        };
+        assert!(noted(&brains, near), "heard at two tiles");
+        assert!(!noted(&brains, far), "not at nine");
+        assert!(!noted(&brains, sick), "not its own cough");
+        assert!(
+            !perceive(&world, &rules, &learning, &brains.minds[&near], 5 + 9)
+                .contains(&Clue::NearCough),
+            "forgotten after its nights"
+        );
+    }
+
+    /// Kept water drunk is noted by what the drinker's own gestures tell
+    /// of it: a hollow it did not fill, one it filled lately, one it
+    /// filled before; the oldest known first.
+    #[test]
+    fn kept_water_drunk_is_noted_by_what_its_own_gestures_tell() {
+        let (rules, mut world, mut brains, ids) = valley(1);
+        let id = ids[0];
+        let learning = rules.needs.learning.clone().unwrap();
+        let at = world.body(id).unwrap().pos();
+        let (mine, other) = (crate::ItemId(70), crate::ItemId(71));
+        let noted = |kind: Option<u8>, brains: &Brains, world: &World, day| {
+            let clues = perceive(world, &rules, &learning, &brains.minds[&id], day);
+            assert_eq!(
+                clues
+                    .iter()
+                    .find(|c| matches!(c, Clue::DrankKept(_)))
+                    .copied(),
+                kind.map(Clue::DrankKept)
+            );
+        };
+        on_day(&mut world, 3);
+        let fill = Event::WaterFilled {
+            body: id,
+            hollow: mine,
+            ml: 500,
+            carried: true,
+        };
+        let drink = |hollow| Event::DrankFrom {
+            body: id,
+            hollow,
+            at,
+            ml: 100,
+            carried: true,
+            stale: false,
+        };
+        brains.learn_events(&[fill, drink(mine)], &world, &rules);
+        noted(Some(1), &brains, &world, 3);
+        on_day(&mut world, 6);
+        brains.learn_events(&[drink(mine)], &world, &rules);
+        noted(Some(2), &brains, &world, 6);
+        on_day(&mut world, 20);
+        noted(None, &brains, &world, 20);
+        brains.learn_events(&[drink(other)], &world, &rules);
+        noted(Some(0), &brains, &world, 20);
+    }
+
     #[test]
     fn no_line_of_the_brain_names_a_hidden_number_of_illness() {
         let sources = [
@@ -2875,6 +3042,10 @@ pub(super) mod tests {
             concat!("drank", "_stale"),
             concat!("stale", "_days"),
             concat!("stale", "_gut"),
+            // The breath and the incubation are the world's (D68).
+            concat!("breathes", "("),
+            concat!("onset", "_day"),
+            concat!(".show", "ing"),
         ];
         for source in sources {
             // Its code, the tests apart (the proof above sets a fouling).
