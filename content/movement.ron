@@ -150,6 +150,15 @@
         // open and under the trees (a simplification: the open carries
         // farther, no figure verified). 0: nothing is heard.
         voice_heard_m: 150,
+        // The pace in the dark (3 December 2026, P3 of the paths study; the
+        // project lead: the slower night pace is a law of the world, the
+        // mind holds only an estimate it learnt). A walker who sees the
+        // ground ahead 10 m or more walks at its whole pace; seeing less, it
+        // slows in proportion, to half its pace seeing nothing. Real in
+        // kind (deprived of sight, walkers shorten their steps and slow
+        // markedly), a placeholder for both levels.
+        pace_sight_mm: 10000,
+        pace_slowest_permille: 500,
     ),
     terrain_costs: {
         grass: Some(10),

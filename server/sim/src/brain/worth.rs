@@ -300,12 +300,17 @@ pub(super) fn trip_worth(
     let c = body.condition();
     let (sleep, tired) = (c.fatigue.points(), c.weariness.points());
     let minutes = walk_minutes(world, rules, body, home_tiles);
+    // The walk home now, past the light at its pace in the dark as it
+    // learnt it (3 December 2026, P3); tomorrow's, rested, by day.
+    let pace = u64::from(mind.night_pace.unwrap_or(1000).clamp(1, 1000));
+    let dark = minutes.saturating_sub(mind.light_umin / 1_000_000);
+    let minutes_now = minutes.saturating_add(dark.saturating_mul(1000 - pace) / pace);
     let mut trip = TripWorth {
         felt: rules.needs.worth.felt(sleep, tired),
         ..TripWorth::default()
     };
     let speed = m_per_hour(world, rules);
-    trip.home.cost = walk_cost(rules, (sleep, tired), minutes, speed);
+    trip.home.cost = walk_cost(rules, (sleep, tired), minutes_now, speed);
     let rest = rested(world, rules, body, mind.sky.night_ticks());
     trip.out.cost = walk_cost(rules, (0, rest), minutes, speed);
     if weighs_ties(rules) {

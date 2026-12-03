@@ -418,6 +418,26 @@ pub struct Light {
     /// the night experiment of 18–19 July 2009); 0: nothing is heard.
     #[serde(default)]
     pub voice_heard_m: u32,
+    /// How far, in millimetres, a walker must see a body (the ground
+    /// ahead, as far) to walk at its whole pace (3 December 2026, P3 of
+    /// the paths study); seeing less, it walks slower, in proportion, down
+    /// to [`Light::pace_slowest_permille`]. Absent: 10 m.
+    #[serde(default = "pace_sight_mm")]
+    pub pace_sight_mm: u32,
+    /// The share of its pace, in thousandths, a walker keeps seeing
+    /// nothing at all. Absent: 500.
+    #[serde(default = "pace_slowest_permille")]
+    pub pace_slowest_permille: u32,
+}
+
+/// [`Light::pace_sight_mm`] when the content does not say it.
+fn pace_sight_mm() -> u32 {
+    10_000
+}
+
+/// [`Light::pace_slowest_permille`] when the content does not say it.
+fn pace_slowest_permille() -> u32 {
+    500
 }
 
 impl Light {
@@ -454,6 +474,8 @@ impl Light {
             astray_open_permille: 100,
             astray_canopy_permille: 1000,
             voice_heard_m: 150,
+            pace_sight_mm: pace_sight_mm(),
+            pace_slowest_permille: pace_slowest_permille(),
         }
     }
 
