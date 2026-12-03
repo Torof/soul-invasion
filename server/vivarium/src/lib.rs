@@ -8599,8 +8599,12 @@ mod tests {
         // departures: « on ne comprend pas de où à où ». Each change is
         // measured with the campement of the dawn before and the one its
         // new home is of.
+        // Seed 3: since the breath replaced the campement's contagion
+        // (D68), the five of seed 1 no longer move within forty days; on
+        // seed 3 they do (seeds 1 to 8 tried, 3 December 2026).
         let settings = Settings {
             days: 40,
+            seed: 3,
             ..small()
         };
         // The moves as before the doubt (D67): on this small run the one

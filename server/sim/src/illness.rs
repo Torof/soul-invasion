@@ -12,6 +12,16 @@
 //! dawn; a number a place slept at (the fouling), kept while it is worth
 //! a body-night. Nothing a tick, nothing over the whole map.
 //!
+//! Each ailment passes by its real road (D68, the study
+//! `etude-maladie-2026-12-03.md`, approved by the project lead on 3
+//! December 2026): the gut by what is swallowed (a fouled place, more
+//! fouled by one sick of the gut; stale water), the chest by the breath,
+//! within `near_tiles` of one sick of it, above all lying side by side at
+//! night. What is caught shows after an incubation; the chest breathes it
+//! from the journée before its signs. The breath costs a pass at dawn
+//! over the sick of the chest and one an hour over those awake: each reads
+//! the bodies on the tiles around it, nothing over the whole map.
+//!
 //! No feeling is added (the project lead: no engineered perceptions):
 //! nobody shuns a crowd or a dirty camp. Sickness is a state of the body,
 //! slower while it lasts; the world does the rest. Played only when the
@@ -32,7 +42,7 @@ use crate::{Body, BodyId, Event, Pos, World};
 pub enum Ailment {
     /// The gut: a fouled camp and the warm season; the young weaned most.
     Gut,
-    /// The chest: the cold nights, a crowded hearth.
+    /// The chest: the cold nights, the breath of the sick near.
     Chest,
 }
 
@@ -50,14 +60,90 @@ impl Ailment {
     }
 }
 
-/// An episode under way.
+/// An episode under way, from its catching (D68): silent until its signs
+/// show, then ill until its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sickness {
     /// What of.
     pub ailment: Ailment,
     /// The day it ends, at the body's own hour: it heals or dies then.
     pub until_day: i64,
+    /// The day its signs show, at the body's own hour (0 in a snapshot
+    /// stored before D68: showing already).
+    #[serde(default)]
+    pub onset_day: i64,
+    /// Whether its signs show: the body feels ill, goes slower, and others
+    /// may see it. False while it incubates.
+    #[serde(default = "yes")]
+    pub showing: bool,
 }
+
+fn yes() -> bool {
+    true
+}
+
+impl Sickness {
+    /// An episode whose signs show already, ending on `until_day`.
+    #[must_use]
+    pub fn showing(ailment: Ailment, until_day: i64) -> Self {
+        Self {
+            ailment,
+            until_day,
+            onset_day: 0,
+            showing: true,
+        }
+    }
+
+    /// Whether it passes by the breath `today`: of the chest, from the
+    /// journée before its signs to its end (D68).
+    #[must_use]
+    pub fn breathes(&self, today: i64) -> bool {
+        self.ailment == Ailment::Chest && today + 1 >= self.onset_day
+    }
+}
+
+/// How an episode was caught (D68).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Route {
+    /// Of the gut: something swallowed (the background of the age, the
+    /// fouled place, stale water: one draw, not told apart).
+    Swallowed,
+    /// Of the chest, its own: what the nose carries, by its age and season
+    /// (until the body's history replaces the age's tables).
+    Carried,
+    /// Of the chest, from the breath of one sick near.
+    Breath,
+}
+
+/// Whom a breath came from (D68): the sick the body was nearest longest
+/// since its last draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Source {
+    /// The sick.
+    pub from: BodyId,
+    /// Nights lain within `near_tiles` of it.
+    pub nights: u32,
+    /// Hours awake within `near_tiles` of it.
+    pub hours: u32,
+    /// The nearest it was, in tiles (the larger of the two axes).
+    pub tiles: u32,
+}
+
+/// What a body breathed since its last draw (D68): the chance it escaped
+/// every sick near, and whom it was near.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Breathed {
+    /// The chance it caught nothing, in millionths (none breathed: a
+    /// million).
+    escaped: u64,
+    /// Whom it was near.
+    sources: Vec<Source>,
+}
+
+/// Every body's breath since its last draw, by body. Never persisted: a
+/// world loaded forgets a part day's breath.
+pub(crate) type Breath = BTreeMap<BodyId, Breathed>;
 
 /// The days until which a body healed cannot fall ill of each ailment
 /// again (counted from the world's first; 0 never ill).
@@ -202,10 +288,97 @@ impl World {
             *fouling = *fouling * keep / 1000;
         }
         for body in &self.bodies {
-            *self.fouling.entry(place_of(rules, body.pos())).or_insert(0) += BODY_NIGHT;
+            // One sick of the gut fouls where it slept more (D68).
+            let nights = match body.condition.sick {
+                Some(s) if s.ailment == Ailment::Gut && s.showing => {
+                    u64::from(illness.gut_sick_fouling_nights)
+                }
+                _ => 1,
+            };
+            *self.fouling.entry(place_of(rules, body.pos())).or_insert(0) += nights * BODY_NIGHT;
         }
         self.fouling.retain(|_, f| *f >= BODY_NIGHT);
         self.count_hearths(rules, true);
+        self.breathe(illness, true);
+    }
+
+    /// An hour of the day (D68): each awake within `near_tiles` of one
+    /// sick of the chest awake breathes it. Nothing without the section.
+    pub(crate) fn illness_hour(&mut self, rules: &Content) {
+        if let Some(illness) = &rules.needs.illness {
+            self.breathe(illness, false);
+        }
+    }
+
+    /// The breath passed (D68): at dawn, the night just lain, every body
+    /// within `near_tiles` of one sick of the chest where they lie;
+    /// an hour of the day, those awake near one awake. Each sick reads the
+    /// tiles around it from a table of the bodies by tile, made only when
+    /// one breathes.
+    fn breathe(&mut self, illness: &Illness, night: bool) {
+        let today = self.today();
+        let sick: Vec<usize> = (0..self.bodies.len())
+            .filter(|&i| {
+                let b = &self.bodies[i];
+                b.condition.sick.is_some_and(|s| s.breathes(today))
+                    && (night || !b.condition.asleep)
+            })
+            .collect();
+        if sick.is_empty() {
+            return;
+        }
+        let mut by_tile: BTreeMap<Pos, Vec<usize>> = BTreeMap::new();
+        for (i, b) in self.bodies.iter().enumerate() {
+            if night || !b.condition.asleep {
+                by_tile.entry(b.pos()).or_default().push(i);
+            }
+        }
+        let near = i32::try_from(illness.near_tiles).unwrap_or(0);
+        let permille = u64::from(if night {
+            illness.night_near_permille
+        } else {
+            illness.day_near_permille
+        });
+        for s in sick {
+            let (from, at) = (self.bodies[s].id, self.bodies[s].pos());
+            for dy in -near..=near {
+                for dx in -near..=near {
+                    let Some(here) = by_tile.get(&Pos::new(at.x + dx, at.y + dy)) else {
+                        continue;
+                    };
+                    let tiles = dx.unsigned_abs().max(dy.unsigned_abs());
+                    for &j in here {
+                        if j == s {
+                            continue;
+                        }
+                        let id = self.bodies[j].id;
+                        let b = self.breath.entry(id).or_insert_with(|| Breathed {
+                            escaped: MILLION,
+                            sources: Vec::new(),
+                        });
+                        b.escaped = b.escaped * (1000 - permille) / 1000;
+                        let at = if let Some(k) = b.sources.iter().position(|x| x.from == from) {
+                            k
+                        } else {
+                            b.sources.push(Source {
+                                from,
+                                nights: 0,
+                                hours: 0,
+                                tiles,
+                            });
+                            b.sources.len() - 1
+                        };
+                        let source = &mut b.sources[at];
+                        if night {
+                            source.nights += 1;
+                        } else {
+                            source.hours += 1;
+                        }
+                        source.tiles = source.tiles.min(tiles);
+                    }
+                }
+            }
+        }
     }
 
     /// The hearths counted for today, if they are not yet (a world loaded
@@ -227,7 +400,9 @@ impl World {
         for body in &self.bodies {
             let count = counts.entry(self.hearth_of(body, rules)).or_default();
             count.members += 1;
-            if let Some(sick) = body.condition.sick {
+            if let Some(sick) = body.condition.sick
+                && sick.showing
+            {
                 count.sick[sick.ailment.index()] += 1;
             }
             if dawn && body.condition.cold.points() >= cold_points {
@@ -263,34 +438,66 @@ impl World {
         events: &mut Vec<Event>,
     ) -> bool {
         let today = self.today();
+        let id = self.bodies[index].id;
+        // What it breathed since its last draw is spent on this one.
+        let breathed = self.breath.remove(&id);
         if let Some(sick) = self.bodies[index].condition.sick {
+            if !sick.showing {
+                if today >= sick.onset_day {
+                    let body = &mut self.bodies[index];
+                    body.condition.sick = Some(Sickness {
+                        showing: true,
+                        ..sick
+                    });
+                    events.push(Event::FellIll {
+                        body: id,
+                        ailment: sick.ailment,
+                        at: body.pos(),
+                    });
+                }
+                return false;
+            }
             if today < sick.until_day {
                 return false;
             }
             return self.episode_ends(index, (rules, illness), sick.ailment, age, events);
         }
-        let chances = self.fall_chances(index, (rules, illness), age);
-        let id = self.bodies[index].id;
+        let chances = self.fall_chances(index, (rules, illness), age, breathed.as_ref());
         let day = u64::try_from(today).unwrap_or(0);
-        let roll = scatter::roll(
-            self.life_dice(),
-            purpose::ILLNESS_FALL,
-            &[u64::from(id.0), day],
-        ) % MILLION;
+        let dice = self.life_dice();
+        let roll = scatter::roll(dice, purpose::ILLNESS_FALL, &[u64::from(id.0), day]) % MILLION;
         let Some((ailment, caught)) = pick(chances, roll) else {
             return false;
         };
-        let days = i64::from(illness.days(ailment));
-        let body = &mut self.bodies[index];
-        body.condition.sick = Some(Sickness {
+        let (least, most) = illness.incubation(ailment);
+        let incubation = u64::from(least)
+            + scatter::roll(dice, purpose::ILLNESS_INCUBATION, &[u64::from(id.0), day])
+                % u64::from(most - least + 1);
+        let onset_day = today + i64::try_from(incubation).unwrap_or(1);
+        self.bodies[index].condition.sick = Some(Sickness {
             ailment,
-            until_day: today + days,
+            until_day: onset_day + i64::from(illness.days(ailment)),
+            onset_day,
+            showing: false,
         });
-        events.push(Event::FellIll {
+        let (route, source) = match (ailment, caught) {
+            (Ailment::Gut, _) => (Route::Swallowed, None),
+            (Ailment::Chest, false) => (Route::Carried, None),
+            (Ailment::Chest, true) => (
+                Route::Breath,
+                breathed.and_then(|b| {
+                    b.sources
+                        .into_iter()
+                        .max_by_key(|s| (s.nights * 8 + s.hours, std::cmp::Reverse(s.from)))
+                }),
+            ),
+        };
+        events.push(Event::Infected {
             body: id,
             ailment,
-            caught,
-            at: body.pos(),
+            route,
+            source,
+            onset_day,
         });
         false
     }
@@ -338,12 +545,14 @@ impl World {
     }
 
     /// A healthy body's chances today to fall ill of each ailment, in
-    /// millionths: its own (age, season, exposure) and its hearth's sick.
+    /// millionths: its own (age, season, exposure) and what it caught from
+    /// the breath of the sick near since its last draw (D68).
     fn fall_chances(
         &self,
         index: usize,
         (rules, illness): (&Content, &Illness),
         age: u64,
+        breathed: Option<&Breathed>,
     ) -> [(u64, u64); 2] {
         let body = &self.bodies[index];
         let c = &body.condition;
@@ -351,7 +560,6 @@ impl World {
         let season = self.time().season;
         let days = u64::from(self.calendar.days_per_age_year().max(1));
         let place = self.hearth_place(body, rules);
-        let hearth = self.hearth_count(self.hearth_of(body, rules));
         let mut chances = [(0, 0); 2];
         for ailment in Ailment::ALL {
             if today < c.immune.until(ailment) {
@@ -381,21 +589,18 @@ impl World {
                     base * fouled / 1000 * u64::from(nursed) / 100 * u64::from(stale) / 100
                 }
                 Ailment::Chest => {
-                    let reference = illness.crowd_reference;
-                    let over = hearth.members.saturating_sub(reference);
-                    let crowd = 1000 + u64::from(over) * 1000 / u64::from(reference);
                     let cold = if self.hearths.cold.contains(&body.id) {
                         illness.cold_chest_percent
                     } else {
                         100
                     };
-                    base * crowd / 1000 * u64::from(cold) / 100
+                    base * u64::from(cold) / 100
                 }
             };
-            let sick = u64::from(hearth.sick[ailment.index()]);
-            let caught = (sick * u64::from(illness.contagion_permille))
-                .min(u64::from(illness.contagion_max_permille))
-                * 1000;
+            let caught = match ailment {
+                Ailment::Gut => 0,
+                Ailment::Chest => breathed.map_or(0, |b| MILLION - b.escaped),
+            };
             chances[ailment.index()] = (exposed, caught);
         }
         chances
@@ -403,8 +608,9 @@ impl World {
 }
 
 /// The chance an episode ending kills, in millionths: the content's at
-/// `age`, times `thin_death_percent` thin or `weak_death_percent` weak;
-/// none from the life rule's old age.
+/// `age` (the real one times the clock's compression), times
+/// `thin_death_percent` thin or `weak_death_percent` weak; none from the
+/// life rule's old age.
 fn death_ppm(illness: &Illness, (thin, weak): (bool, bool), age: u64, rules: &Content) -> u64 {
     if age / 1000 >= u64::from(rules.needs.life.old_age_from_years) {
         return 0;
@@ -416,12 +622,12 @@ fn death_ppm(illness: &Illness, (thin, weak): (bool, bool), age: u64, rules: &Co
     } else {
         100
     };
-    (illness.death_permille(age) * u64::from(times) * 10).min(MILLION)
+    (illness.death_ppm(age) * u64::from(times) / 100).min(MILLION)
 }
 
 /// What `roll` (under a million) falls on along the day's chances laid end
 /// to end, the gut's own and caught, then the chest's: the ailment, and
-/// whether it was caught from the hearth's sick. None past them all.
+/// whether it was caught from the sick near. None past them all.
 fn pick(chances: [(u64, u64); 2], roll: u64) -> Option<(Ailment, bool)> {
     let mut edge = 0;
     for ailment in Ailment::ALL {
@@ -488,12 +694,27 @@ mod tests {
         w.index_of(id).unwrap()
     }
 
-    /// Today's chances of `id`, the hearths counted.
+    /// Today's chances of `id`, the hearths counted, with what it breathed.
     fn chances(w: &mut World, rules: &Content, id: BodyId) -> [(u64, u64); 2] {
         w.count_hearths(rules, true);
         let i = index(w, id);
         let age = w.age_milli(&w.bodies[i]);
-        w.fall_chances(i, (rules, illness(rules)), age)
+        let breathed = w.breath.get(&id).cloned();
+        w.fall_chances(i, (rules, illness(rules)), age, breathed.as_ref())
+    }
+
+    /// Makes `id` sick of `ailment`, its signs shown, for a few days.
+    fn make_sick(w: &mut World, id: BodyId, ailment: Ailment) {
+        let i = index(w, id);
+        let until = w.today() + 4;
+        w.bodies[i].condition.sick = Some(Sickness::showing(ailment, until));
+    }
+
+    fn person_at(w: &mut World, x: i32, y: i32) -> BodyId {
+        let id = w.spawn_body(Pos::new(x, y));
+        let year = u64::from(w.calendar().days_per_age_year());
+        w.set_birth(id, 30 * year, Sex::Female);
+        id
     }
 
     #[test]
@@ -623,20 +844,6 @@ mod tests {
     }
 
     #[test]
-    fn a_crowded_hearth_raises_the_chest_alone() {
-        let rules = rules();
-        let at = |members: i32| {
-            let mut w = world_in(0);
-            let ids: Vec<_> = (0..members).map(|x| person(&mut w, x % 16, 30)).collect();
-            chances(&mut w, &rules, ids[0])
-        };
-        assert_eq!(at(10)[1].0, 25_000, "under the reference");
-        assert_eq!(at(25)[1].0, 25_000, "at it");
-        assert_eq!(at(50)[1].0, 50_000, "as many again: twice");
-        assert_eq!(at(50)[0].0, 25_000, "the gut is not the crowd's");
-    }
-
-    #[test]
     fn a_cold_night_raises_the_chest() {
         let rules = rules();
         let mut w = world_in(0);
@@ -666,72 +873,236 @@ mod tests {
         );
     }
 
+    /// The breath passes within `near_tiles` alone (D68): a night lain
+    /// near one sick of the chest, 5 %; beyond, nothing; never the gut.
     #[test]
-    fn the_hearths_sick_add_their_share_up_to_the_cap() {
+    fn a_night_near_one_sick_of_the_chest_passes_it_and_farther_nothing() {
         let rules = rules();
         let mut w = world_in(0);
-        let id = person(&mut w, 0, 30);
-        for x in 1..4 {
-            let sick = person(&mut w, x, 30);
-            let i = index(&w, sick);
-            w.bodies[i].condition.sick = Some(Sickness {
-                ailment: Ailment::Gut,
-                until_day: w.today() + 2,
-            });
-        }
-        let c = chances(&mut w, &rules, id);
-        assert_eq!(c[0].1, 30_000, "three sick of the gut, 1 % each");
-        assert_eq!(c[1].1, 0, "none of the chest");
-        for x in 4..30 {
-            let sick = person(&mut w, x % 16, 30);
-            let i = index(&w, sick);
-            w.bodies[i].condition.sick = Some(Sickness {
-                ailment: Ailment::Gut,
-                until_day: w.today() + 2,
-            });
-        }
-        assert_eq!(chances(&mut w, &rules, id)[0].1, 200_000, "the cap");
+        let sick = person_at(&mut w, 10, 5);
+        make_sick(&mut w, sick, Ailment::Chest);
+        let side = person_at(&mut w, 10, 5);
+        let two = person_at(&mut w, 12, 7);
+        let three = person_at(&mut w, 13, 5);
+        w.illness_dawn(&rules);
+        assert_eq!(chances(&mut w, &rules, side)[1].1, 50_000, "one night, 5 %");
+        assert_eq!(
+            chances(&mut w, &rules, two)[1].1,
+            50_000,
+            "two tiles is near"
+        );
+        assert_eq!(chances(&mut w, &rules, three)[1].1, 0, "three is not");
+        assert_eq!(
+            chances(&mut w, &rules, side)[0].1,
+            0,
+            "the gut never by breath"
+        );
+        let source = w.breath[&two].sources[0];
+        assert_eq!(
+            (source.from, source.nights, source.hours, source.tiles),
+            (sick, 1, 0, 2)
+        );
     }
 
-    /// The sick a body catches from are those of its campement (D64),
-    /// wherever their homes lie: three sick at the far end of its
-    /// campement count, three sick beside it in another do not; its gut
-    /// still reads the fouling of its own home's place.
+    /// Two sick near, or two nights: the chances to escape multiply.
     #[test]
-    fn the_sick_of_ones_campement_count_wherever_they_sleep() {
+    fn the_escapes_from_each_sick_multiply() {
         let rules = rules();
         let mut w = world_in(0);
-        let id = person(&mut w, 0, 30);
-        let mut camps = vec![(id, 1, Pos::new(0, 5))];
-        for (x, camp) in [(20, 1), (21, 1), (22, 1), (1, 2), (2, 2), (3, 2)] {
-            let sick = person(&mut w, x, 30);
-            let i = index(&w, sick);
-            w.bodies[i].condition.sick = Some(Sickness {
-                ailment: Ailment::Gut,
-                until_day: w.today() + 2,
-            });
-            camps.push((sick, camp, Pos::new(0, 5)));
+        for x in [9, 11] {
+            let sick = person_at(&mut w, x, 5);
+            make_sick(&mut w, sick, Ailment::Chest);
         }
-        w.set_camps(camps);
-        let c = chances(&mut w, &rules, id);
-        assert_eq!(c[0].1, 30_000, "three sick of its campement, 1 % each");
+        let between = person_at(&mut w, 10, 5);
+        w.illness_dawn(&rules);
+        // 1 − 0.95 × 0.95.
+        assert_eq!(chances(&mut w, &rules, between)[1].1, 97_500);
+    }
+
+    /// An hour awake near one sick awake, 1 %; asleep, the hour passes
+    /// nothing (the night is counted at dawn).
+    #[test]
+    fn an_hour_awake_near_one_sick_awake_passes_a_hundredth() {
+        let rules = rules();
+        let mut w = world_in(0);
+        let sick = person_at(&mut w, 10, 5);
+        make_sick(&mut w, sick, Ailment::Chest);
+        let awake = person_at(&mut w, 11, 5);
+        let asleep = person_at(&mut w, 9, 5);
+        let i = index(&w, asleep);
+        w.bodies[i].condition.asleep = true;
+        w.illness_hour(&rules);
+        assert_eq!(chances(&mut w, &rules, awake)[1].1, 10_000);
+        assert_eq!(chances(&mut w, &rules, asleep)[1].1, 0);
+        let i = index(&w, sick);
+        w.bodies[i].condition.asleep = true;
+        w.illness_hour(&rules);
         assert_eq!(
-            w.hearth_place(&w.bodies[0], &rules),
-            place_of(&rules, Pos::new(0, 5))
+            chances(&mut w, &rules, awake)[1].1,
+            10_000,
+            "the sick asleep, nothing more"
         );
+    }
+
+    /// The chest breathes from the journée before its signs to its end; the
+    /// gut never.
+    #[test]
+    fn the_chest_breathes_from_the_journee_before_its_signs() {
+        let caught = Sickness {
+            ailment: Ailment::Chest,
+            until_day: 14,
+            onset_day: 10,
+            showing: false,
+        };
+        assert!(!caught.breathes(8));
+        assert!(caught.breathes(9));
+        assert!(caught.breathes(13));
+        let gut = Sickness {
+            ailment: Ailment::Gut,
+            ..caught
+        };
+        assert!(!gut.breathes(11));
+    }
+
+    /// One sick of the gut, its signs shown, fouls where it sleeps as three.
+    #[test]
+    fn one_sick_of_the_gut_fouls_its_place_as_three() {
+        let rules = rules();
+        let nights = u64::from(illness(&rules).gut_sick_fouling_nights);
+        let mut w = world_in(0);
+        let sick = person_at(&mut w, 3, 5);
+        make_sick(&mut w, sick, Ailment::Gut);
+        person_at(&mut w, 4, 5);
+        w.illness_dawn(&rules);
+        assert_eq!(
+            w.fouling(place_of(&rules, Pos::new(3, 5))),
+            (nights + 1) * BODY_NIGHT
+        );
+    }
+
+    /// Caught, an episode is silent for its incubation: no slower pace,
+    /// nothing others see, `Infected` told; its signs show on its onset day
+    /// at the body's own hour, `FellIll` told then.
+    #[test]
+    fn a_catch_is_silent_until_its_signs_show() {
+        let mut rules = rules();
+        {
+            let ill = rules.needs.illness.as_mut().unwrap();
+            ill.gut_by_age = vec![(0, 0)];
+            ill.chest_by_age = vec![(0, 1000)];
+            ill.chest_season_percent.spring = 800;
+            ill.chest_incubation_days = (2, 2);
+            ill.death_real_ppm_by_age = vec![(0, 0)];
+        }
+        let mut w = world_in(0);
+        let id = person(&mut w, 0, 30);
+        let mut events = Vec::new();
+        let per_day = w.calendar().ticks_per_day();
+        let (mut infected, mut fell) = (None, None);
+        for _ in 0..per_day * 6 {
+            w.step(&rules, &mut events);
+            for e in events.drain(..) {
+                match e {
+                    Event::Infected {
+                        body,
+                        route,
+                        source,
+                        onset_day,
+                        ..
+                    } if body == id => {
+                        assert_eq!((route, source), (Route::Carried, None));
+                        infected = Some((w.today(), onset_day));
+                        let c = &w.body(id).unwrap().condition;
+                        assert!(!c.sick.unwrap().showing);
+                        assert_eq!(c.pace_percent(&rules.needs), 100, "nothing felt yet");
+                    }
+                    Event::FellIll { body, .. } if body == id => {
+                        fell = Some(w.today());
+                        let c = &w.body(id).unwrap().condition;
+                        assert_eq!(c.pace_percent(&rules.needs), 70);
+                    }
+                    _ => {}
+                }
+            }
+            if fell.is_some() {
+                break;
+            }
+        }
+        let (day, onset) = infected.expect("caught");
+        assert_eq!(onset, day + 2);
+        assert_eq!(fell, Some(onset));
+    }
+
+    /// The study's small test (a), in the world's own law: one sick of the
+    /// chest among bodies lying within two tiles and others farther; over
+    /// its episode, the near catch it and the far never do.
+    #[test]
+    fn a_chest_case_passes_to_those_lying_near_alone() {
+        let mut rules = rules();
+        {
+            let ill = rules.needs.illness.as_mut().unwrap();
+            ill.gut_by_age = vec![(0, 0)];
+            ill.chest_by_age = vec![(0, 0)];
+            ill.death_real_ppm_by_age = vec![(0, 0)];
+        }
+        let mut w = world_in(0);
+        let sick = person_at(&mut w, 20, 20);
+        let i = index(&w, sick);
+        let today = w.today();
+        w.bodies[i].condition.sick = Some(Sickness {
+            ailment: Ailment::Chest,
+            until_day: today + 5,
+            onset_day: today + 1,
+            showing: false,
+        });
+        let mut near = BTreeSet::new();
+        let mut far = BTreeSet::new();
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                if (dx, dy) != (0, 0) {
+                    near.insert(person_at(&mut w, 20 + dx, 20 + dy));
+                }
+                far.insert(person_at(&mut w, 40 + dx * 3, 20 + dy * 3));
+            }
+        }
+        let mut events = Vec::new();
+        let (mut near_cases, mut far_cases) = (0, 0);
+        for _ in 0..w.calendar().ticks_per_day() * 8 {
+            w.step(&rules, &mut events);
+            for e in events.drain(..) {
+                if let Event::Infected {
+                    body,
+                    route,
+                    source,
+                    ..
+                } = e
+                {
+                    assert_eq!(route, Route::Breath);
+                    let from = source.map(|s| s.from).unwrap();
+                    assert!(
+                        from == sick || near.contains(&from),
+                        "from the sick or a near caught"
+                    );
+                    if near.contains(&body) {
+                        near_cases += 1;
+                    } else if far.contains(&body) {
+                        far_cases += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(far_cases, 0, "none caught beyond two tiles");
+        assert!(near_cases >= 1, "the near catch it: {near_cases}");
     }
 
     #[test]
     fn a_healed_body_is_safe_from_that_ailment_a_while_alone() {
         let mut rules = rules();
-        rules.needs.illness.as_mut().unwrap().death_by_age = vec![(0, 0)];
+        rules.needs.illness.as_mut().unwrap().death_real_ppm_by_age = vec![(0, 0)];
         let mut w = world_in(0);
         let id = person(&mut w, 0, 30);
         let today = w.today();
-        w.bodies[0].condition.sick = Some(Sickness {
-            ailment: Ailment::Chest,
-            until_day: today,
-        });
+        w.bodies[0].condition.sick = Some(Sickness::showing(Ailment::Chest, today));
         let mut events = Vec::new();
         let age = w.age_milli(&w.bodies[0]);
         let ill = rules.needs.illness.clone().unwrap();
@@ -763,6 +1134,8 @@ mod tests {
         let rules = rules();
         let ill = illness(&rules);
         let fat = death_ppm(ill, (false, false), 30_000, &rules);
+        // 375 millionths at thirty, the real one, times the compression.
+        assert_eq!(ill.death_compression, 40);
         assert_eq!(fat, 15_000, "15 ‰ an episode at thirty");
         assert_eq!(
             death_ppm(ill, (true, false), 30_000, &rules),
@@ -790,7 +1163,7 @@ mod tests {
             ill.gut_by_age = vec![(0, 1000)];
             ill.chest_by_age = vec![(0, 0)];
             ill.gut_season_percent.spring = 800;
-            ill.death_by_age = vec![(0, 1000)];
+            ill.death_real_ppm_by_age = vec![(0, 25_000)];
         }
         let mut w = world_in(0);
         let id = person(&mut w, 0, 30);
@@ -845,10 +1218,7 @@ mod tests {
         let healthy = serde_json::to_string(&w).unwrap();
         assert!(!healthy.contains("sick") && !healthy.contains("immune"));
         assert!(!healthy.contains("fouling"));
-        w.bodies[0].condition.sick = Some(Sickness {
-            ailment: Ailment::Gut,
-            until_day: 40,
-        });
+        w.bodies[0].condition.sick = Some(Sickness::showing(Ailment::Gut, 40));
         w.bodies[0].condition.immune.set(Ailment::Chest, 33);
         w.illness_dawn(&rules);
         let back: World = serde_json::from_str(&serde_json::to_string(&w).unwrap()).unwrap();
