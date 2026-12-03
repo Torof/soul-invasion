@@ -103,6 +103,7 @@ mod causes;
 mod deaths;
 mod dependence;
 mod doubt;
+mod effort;
 mod handwork;
 #[cfg(test)]
 mod kit_tests;
@@ -125,6 +126,7 @@ pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
 pub use deaths::DeathLearnt;
 pub use dependence::{Bond, Count as DependenceCount, Giver};
 pub use doubt::{Checked, Doubted};
+pub use effort::EffortMeasure;
 pub use handwork::{
     BRANCH, DEEDS, Deed, Deeds, EMBERS, FLAMES, HOLLOW, Handwork, NOTHING, TREE, container_deeds,
     cut_part, cut_species, kind_burning, kind_hollow, kind_material, kind_tree,
@@ -3101,6 +3103,19 @@ pub enum News {
     },
 }
 
+/// What a mind last felt of its body and of the light (amended 3
+/// December 2026): each change to it makes it think.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Sensed {
+    /// Drowsy: lying down, it would fall asleep. Becoming so, it thinks
+    /// where to lie.
+    drowsy: bool,
+    /// The dark seen where it stands, looked at once a game minute: the
+    /// dark falling makes it think, as the dusk's hour does, but when it
+    /// sees it.
+    dark: bool,
+}
+
 /// One body's mind: its ways, its memory of places and what it is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mind {
@@ -3302,6 +3317,9 @@ pub struct Mind {
     /// at its last nightfall or its adoption (D61): joules a tile walked
     /// unloaded, joules an hour gathered ([`Trip`]).
     effort_j: (u64, u64),
+    /// What it believes its effort costs: innate, rough, then learnt by
+    /// the hunger that follows (K13).
+    effort: effort::Effort,
     /// The grams of food its arms and containers could still take at its
     /// last thought: the load of its next trip ([`load`]).
     room_g: u32,
@@ -3354,6 +3372,8 @@ pub struct Mind {
     /// it, and lies where it is till the light, unless it sees or hears
     /// its camp (B7, amended 2 December 2026). Cleared in the light.
     lost_dark: Option<u64>,
+    /// Its drowsiness and the dark, as it last felt them ([`Sensed`]).
+    felt: Sensed,
     /// The journée it chose, in the dark, to lie where it stood rather
     /// than walk home (1 December 2026).
     lay_out: Option<u64>,
@@ -3652,6 +3672,7 @@ impl Mind {
             day_tiles: 0,
             tile_umin: REFERENCE_TILE_UMIN,
             effort_j: (0, 0),
+            effort: effort::Effort::default(),
             room_g: 0,
             light_umin: u64::MAX,
             dark_fear: None,
@@ -3667,6 +3688,7 @@ impl Mind {
             back_to: None,
             astray: None,
             lost_dark: None,
+            felt: Sensed::default(),
             lay_out: None,
             home_ways: HomeWays::at(home),
             drank_at: 0,
@@ -6084,6 +6106,8 @@ pub struct Brains {
     seed: u64,
     /// What the bodies learnt of food's keep, counted (O11).
     stores_learnt: store::StoresLearnt,
+    /// The journées a body learnt what its effort costs from (K13).
+    effort_learnt: u64,
     /// The drinking places around each camp, found once (O66, 3 December
     /// 2026): one a chunk, the nearest first; the rings of chunks read
     /// around the camp's, all those within their tiles found.
@@ -6594,6 +6618,7 @@ impl Brains {
             minds: BTreeMap::new(),
             seed,
             stores_learnt: store::StoresLearnt::default(),
+            effort_learnt: 0,
             camp_waters: BTreeMap::new(),
             bearers: Placed::new(),
             shores: Lru::new(BEARER_CHUNKS),
@@ -6707,7 +6732,9 @@ impl Brains {
             if let Some(b) = world.body(body) {
                 let reference = rules.movement.walk_speed_cm_per_s;
                 mind.tile_umin = tile_umin(world, paced_cm(rules, b, reference));
-                mind.effort_j = effort_j(rules, b);
+                // What its effort costs, as it believes it at birth (K13).
+                mind.effort = effort::Effort::innate(run_seed, u64::from(body.0));
+                mind.effort_j = effort_j(rules, b, &mind.effort);
             }
             // Its sociability (D53, amended 24 November 2026): even from
             // 0 to 100, from the run's seed and its id, never inherited.
@@ -6984,6 +7011,7 @@ impl Brains {
         // Who is gone, and who is due: the due noted on the way, by their
         // ids, rather than swept again.
         let spread = wake_spread(world);
+        let per_minute = (world.calendar().ticks_per_day() / 1440).max(1);
         let wake_asleep = rules.needs.thought.wake_asleep;
         let mut due: Vec<BodyId> = Vec::new();
         let memory = &mut self.memory;
@@ -7006,6 +7034,24 @@ impl Brains {
             // The light back, it is no longer lost (B7).
             if mind.lost_dark.is_some() && !too_dark(world, rules, body.pos()) {
                 mind.lost_dark = None;
+            }
+            // Drowsy, it thinks where to lie (amended 3 December 2026): a
+            // body falls asleep only lying down, and lies down by its mind.
+            let drowsy = !body.condition().asleep && world.sleep_holds(body, rules) == Some(true);
+            if drowsy && !mind.felt.drowsy {
+                mind.wake(id, now, spread);
+            }
+            mind.felt.drowsy = drowsy;
+            // The dark falling, seen where it stands, once a game minute
+            // (amended 3 December 2026): before, only the dusk's hour woke
+            // a mind, some forty game minutes before the dark it acts by,
+            // and a body standing out then never thought again that night.
+            if !body.condition().asleep && (now + u64::from(id.0)).is_multiple_of(per_minute) {
+                let dark = too_dark(world, rules, body.pos());
+                if dark && !mind.felt.dark {
+                    mind.wake(id, now, spread);
+                }
+                mind.felt.dark = dark;
             }
             let past = pasts_of(world, body, rules, mind.past.2);
             if past != mind.past {
@@ -7073,6 +7119,7 @@ impl Brains {
         self.notice(events, world, rules);
         self.hearth_events(events, world, rules);
         self.count_gathers(events, world, rules);
+        self.count_effort(events, world.tick().0, rules);
         self.stores_events(events, world, rules);
         self.live_problems(events, world, rules);
         self.learn_events(events, world, rules);
@@ -7248,6 +7295,36 @@ impl Brains {
         }
     }
 
+    /// The tiles walked and the hours gathered this tick, for what each
+    /// body believes its effort costs (K13).
+    fn count_effort(&mut self, events: &[Event], now: u64, rules: &Content) {
+        for event in events {
+            let (body, start) = match event {
+                Event::BodyMoved { body, .. } => {
+                    if let Some(mind) = self.minds.get_mut(body) {
+                        mind.effort.tiles += 1;
+                    }
+                    continue;
+                }
+                Event::WorkStarted { body, gives } => {
+                    if rules.material(gives).is_none_or(|m| m.food.is_none()) {
+                        continue;
+                    }
+                    (body, true)
+                }
+                Event::WorkStopped { body, .. } => (body, false),
+                _ => continue,
+            };
+            if let Some(mind) = self.minds.get_mut(body) {
+                if start {
+                    mind.effort.gather_started(now);
+                } else {
+                    mind.effort.gather_stopped(now);
+                }
+            }
+        }
+    }
+
     /// What each body gathered this tick goes to its day's count (D50);
     /// the nightfall is noted for [`Brains::close_day`].
     fn count_gathers(&mut self, events: &[Event], world: &World, rules: &Content) {
@@ -7316,7 +7393,7 @@ impl Brains {
                         let since = now.saturating_sub(std::mem::replace(&mut mind.drank_at, now));
                         let mut gains = [0; SENSES];
                         gains[Sense::Water as usize] = (since * 1000 / per_day).min(1000);
-                        let saved = walk_permille(rules, b, mind.from_home * 2);
+                        let saved = walk_permille(rules, b, &mind.effort, mind.from_home * 2);
                         mind.drinks.from_home = Some(
                             mind.drinks
                                 .from_home
@@ -7350,7 +7427,7 @@ impl Brains {
                             let mut gains = [0; SENSES];
                             gains[Sense::Food as usize] =
                                 kj * 1000 / need_kj_per_day(rules, b).max(1);
-                            let saved = walk_permille(rules, b, mind.from_home * 2);
+                            let saved = walk_permille(rules, b, &mind.effort, mind.from_home * 2);
                             mind.acted_at(
                                 (place_of(b.pos(), grove), true, place_of(b.pos(), side)),
                                 saved,
@@ -11481,8 +11558,11 @@ fn decide_own(
     );
     let can_carry = mind.room_g > 0;
     // Night is the dark it perceives, not an hour (1 December 2026): too
-    // dark to see fruit within a hand's reach.
-    let night = too_dark(world, rules, here);
+    // dark to see fruit within a hand's reach. Drowsy, it is its body's
+    // night too (amended 3 December 2026): it falls asleep only lying
+    // down, so it chooses where to lie, at home or here, as in the dark.
+    let drowsy = !asleep && world.sleep_holds(body, rules) == Some(true);
+    let night = too_dark(world, rules, here) || drowsy;
     if !night {
         // In the light it knows where it is again.
         mind.astray = None;
@@ -12841,7 +12921,7 @@ fn planned<'a>(
         // Nothing to gather where it went: an empty visit, a day of
         // nothing in its notes of the grove (amended 24 November 2026).
         if let Some(b) = world.body(id) {
-            let saved = walk_permille(rules, b, mind.from_home * 2);
+            let saved = walk_permille(rules, b, &mind.effort, mind.from_home * 2);
             mind.acted_at(
                 (place_of(here, grove_side(rules)), true, key),
                 saved,
@@ -13004,20 +13084,30 @@ fn wants_to_try(trials: &Trials, seed: u64, (id, day): (BodyId, u64), mind: &Min
 /// What `body`'s effort costs it above its rest, at its size (D61): joules
 /// a tile walked unloaded (`walk_j_per_m`), joules an hour gathered
 /// (`gather_kj_per_hour`).
-fn effort_j(rules: &Content, body: &Body) -> (u64, u64) {
+/// What it believes its effort costs (K13): joules a tile walked
+/// unloaded, joules an hour gathered, the law at its size by its beliefs.
+fn effort_j(rules: &Content, body: &Body, believed: &effort::Effort) -> (u64, u64) {
     let size = u64::from(body.condition().size_permille.min(1000));
     let per_tile_mm = u64::from(crate::map::MM_PER_TILE.unsigned_abs());
     (
-        u64::from(rules.needs.walk_j_per_m) * per_tile_mm / 1000 * size / 1000,
-        u64::from(rules.needs.gather_kj_per_hour) * size,
+        believed.believed(
+            effort::WALK,
+            u64::from(rules.needs.walk_j_per_m) * per_tile_mm / 1000 * size / 1000,
+        ),
+        believed.believed(
+            effort::GATHER,
+            u64::from(rules.needs.gather_kj_per_hour) * size,
+        ),
     )
 }
 
-fn walk_permille(rules: &Content, body: &Body, tiles: u64) -> u64 {
+/// What it believes `tiles` walked cost it, per mille of its day's need
+/// (K13: by its belief of a tile walked).
+fn walk_permille(rules: &Content, body: &Body, believed: &effort::Effort, tiles: u64) -> u64 {
     let c = body.condition();
     let j =
         tiles * u64::from(rules.needs.walk_j_per_m) * u64::from(c.size_permille.min(1000)) / 1000;
-    j * 1000 / c.need_j_per_day(&rules.needs).max(1)
+    believed.believed(effort::WALK, j) * 1000 / c.need_j_per_day(&rules.needs).max(1)
 }
 
 /// The day closed at nightfall in `season`, to be noted where it lies at
@@ -13037,7 +13127,7 @@ fn night_of(
     let mut losses = [0; SENSES];
     losses[Sense::Food as usize] = u64::from(c.hunger.points()) * 10;
     losses[Sense::Water as usize] = u64::from(c.thirst.points()) * 10;
-    mind.walk_kilotile = walk_permille(rules, body, 1000);
+    mind.walk_kilotile = walk_permille(rules, body, &mind.effort, 1000);
     let ground = world
         .map()
         .get(body.pos())
@@ -13049,7 +13139,7 @@ fn night_of(
         rules.movement.walk_speed_cm_per_s
     };
     mind.tile_umin = tile_umin(world, paced_cm(rules, body, felt));
-    mind.effort_j = effort_j(rules, body);
+    mind.effort_j = effort_j(rules, body, &mind.effort);
     let keep = u64::from(rules.needs.trials.lived_keep_permille);
     let got = gathered_kj * 1000 / need_kj_per_day(rules, body).max(1);
     let (sum, days) = mind.gathered;
@@ -13082,7 +13172,7 @@ fn night_of(
     }
     Night {
         losses,
-        walk: walk_permille(rules, body, tiles),
+        walk: walk_permille(rules, body, &mind.effort, tiles),
         day: std::mem::take(&mut mind.day_places),
     }
 }
@@ -21189,6 +21279,7 @@ mod tests {
         let per_day = world.calendar().ticks_per_day();
         world.tick.0 = per_day * 10 + per_day * 3 / 24;
         world.bodies[0].condition.asleep = true;
+        world.bodies[0].lying = true;
         world.bodies[0].condition.fatigue = Gauge::at(COLLAPSED - 5);
         thirst(&mut world, PARCHED);
         let body = &world.bodies[0];
@@ -28635,7 +28726,7 @@ mod tests {
         };
         brains.count_gathers(std::slice::from_ref(&drink), &world, &rules);
         let here = place_of(body.pos(), side);
-        let saved = walk_permille(&rules, body, 50);
+        let saved = walk_permille(&rules, body, &effort::Effort::default(), 50);
         // 50 m at 130 J of 10,000 kJ: 6.5 J a thousandth, 0 by default.
         assert_eq!(
             saved,
@@ -28688,9 +28779,11 @@ mod tests {
         }
         assert_eq!(mind.day_places.len(), LIVED_MAX);
         mind.walked_today = 1000;
+        // As it believes its walk costs (K13).
+        let walk = walk_permille(&rules, body, &mind.effort, 1000);
         let night = night_of(&world, &rules, (body, 0, 0), mind);
         assert_eq!(night.day.len(), LIVED_MAX);
-        assert_eq!(night.walk, walk_permille(&rules, body, 1000));
+        assert_eq!(night.walk, walk);
         assert_eq!((mind.day_places.len(), mind.walked_today), (0, 0));
     }
 

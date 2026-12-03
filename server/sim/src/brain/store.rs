@@ -153,6 +153,11 @@ impl Stores {
     /// (K14), lived from its first whole journée: what it ate, and what
     /// its body lost besides, felt as thinner than the journée before
     /// (`thin`, kJ of fat lacking now), or less what it put on.
+    /// What it ate since the last dawn, kJ.
+    pub(super) fn eaten_today(&self) -> u64 {
+        self.eaten
+    }
+
     pub(super) fn day_closed(&mut self, thin: Option<u64>) {
         let eaten = std::mem::take(&mut self.eaten);
         let spent = match (thin, self.thin) {
@@ -297,8 +302,24 @@ impl Brains {
                     }
                 }
                 Event::DayStarted { .. } => {
+                    let per_day = world.calendar().ticks_per_day();
                     for (id, mind) in &mut self.minds {
-                        let thin = world.body(*id).map(|b| b.condition().deficit_j / 1000);
+                        let body = world.body(*id);
+                        let thin = body.map(|b| b.condition().deficit_j / 1000);
+                        // What its effort cost, felt by the hunger that
+                        // follows (K13), before its eating is closed.
+                        if let Some(b) = body {
+                            let e = &mut mind.effort;
+                            let laws = super::effort::laws_kj(
+                                rules,
+                                b,
+                                e.tiles,
+                                (e.gather_ticks, per_day),
+                            );
+                            if e.day_closed(mind.stores.eaten_today(), thin, laws) {
+                                self.effort_learnt += 1;
+                            }
+                        }
                         mind.stores.day_closed(thin);
                     }
                 }

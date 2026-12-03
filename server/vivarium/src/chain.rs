@@ -47,14 +47,25 @@ pub struct ChainYear {
 /// lay down last.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AwayWhy {
-    /// Collapsed of fatigue: the world laid it down, its fatigue full.
+    /// Overcome on its feet (amended 3 December 2026): asleep without
+    /// lying down, standing or walking, its pressure at the collapse; or,
+    /// without the law of sleep, its fatigue full.
     pub exhausted: u32,
-    /// Lay down by its brain with no way home left, neither by its way
-    /// nor for a goal: stopped.
-    pub stopped: u32,
-    /// Of them, by what barred its last walk since dawn: water, rock, no
-    /// way seen, or nothing told.
-    pub stopped_by: [u32; 4],
+    /// Of them, overcome while it walked.
+    pub exhausted_walking: u32,
+    /// Lay down by its mind lost in the dark (since dawn it got lost).
+    pub lost: u32,
+    /// Lay down by its mind, its walk home stopped with no way left it
+    /// knows since dawn.
+    pub no_way: u32,
+    /// Of them, by what barred that walk home: water, rock, no way seen,
+    /// or nothing told.
+    pub no_way_by: [u32; 4],
+    /// Lay down by its mind where it stood, having chosen, in the dark or
+    /// drowsy, to lie there rather than walk home.
+    pub chose_here: u32,
+    /// Lay down by its mind away for none of the reasons above.
+    pub lay_other: u32,
     /// Lay down where it stood, its way being to sleep out (D50).
     pub sleep_out: u32,
     /// Lay down where it stood, holding a goal beyond a day (D56).
@@ -76,11 +87,38 @@ pub struct AwayWhy {
     pub fatigue: (u64, u32),
 }
 
+impl AwayWhy {
+    /// Adds `w`'s dawns to these.
+    fn add(&mut self, w: &Self) {
+        self.exhausted += w.exhausted;
+        self.exhausted_walking += w.exhausted_walking;
+        self.lost += w.lost;
+        self.no_way += w.no_way;
+        self.chose_here += w.chose_here;
+        self.lay_other += w.lay_other;
+        for (sum, add) in self.no_way_by.iter_mut().zip(w.no_way_by) {
+            *sum += add;
+        }
+        self.sleep_out += w.sleep_out;
+        self.goal += w.goal;
+        self.trip += w.trip;
+        self.lay_at_home += w.lay_at_home;
+        self.awake += w.awake;
+        self.woke += w.woke;
+        self.unseen += w.unseen;
+        self.fatigue.0 += w.fatigue.0;
+        self.fatigue.1 += w.fatigue.1;
+    }
+}
+
 /// How a body lay down last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Lay {
-    Exhausted,
-    Stopped(Option<Blockage>),
+    Exhausted { walking: bool },
+    Lost,
+    NoWay(usize),
+    ChoseHere,
+    Other,
     SleepOut,
     Goal,
     Trip,
@@ -97,8 +135,9 @@ struct Track {
     rose: u64,
     /// Its last lying down, with its fatigue and the tick then.
     lay: Option<(Lay, u32, u64)>,
-    /// What barred its last walk since dawn.
-    barred: Option<Blockage>,
+    /// What its mind told of its way home since dawn (amended 3 December
+    /// 2026): lost, stopped with no way (by what), chose to lie out.
+    told: Told,
     /// The farthest it stood from home since its last day closed, on the
     /// longer axis, looked at once a game minute.
     far: u32,
@@ -199,6 +238,17 @@ pub struct Chain {
     ticks_per_minute: u64,
 }
 
+/// What a mind told since dawn of its way home (amended 3 December 2026);
+/// a walk home stopped counts only if the body has not moved since.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Told {
+    lost: bool,
+    /// Its walk home stopped with no way left, by what barred it
+    /// ([`blockage_index`]).
+    no_way: Option<usize>,
+    chose_here: bool,
+}
+
 fn blockage_index(b: Option<Blockage>) -> usize {
     match b {
         Some(Blockage::Water) => 0,
@@ -208,16 +258,17 @@ fn blockage_index(b: Option<Blockage>) -> usize {
     }
 }
 
-/// How `body` lies down now: collapsed of fatigue, else by its mind's
-/// way, goal, or home within `reach`, else stopped by what barred it.
+/// How `body` falls asleep now: overcome on its feet (not lying down,
+/// amended 3 December 2026), else by its mind's way, goal, or home within
+/// `reach`, else by what its mind told of its way home since dawn.
 fn lay_of(
     body: &sim::Body,
     mind: Option<&sim::brain::Mind>,
-    (barred, day): (Option<Blockage>, u64),
+    (told, walking, day): (Told, bool, u64),
     reach: u32,
 ) -> Lay {
-    if body.condition().fatigue.is_full() {
-        return Lay::Exhausted;
+    if !body.is_lying() || body.condition().fatigue.is_full() {
+        return Lay::Exhausted { walking };
     }
     let Some(m) = mind else {
         return Lay::AtHome;
@@ -231,8 +282,14 @@ fn lay_of(
         Lay::Goal
     } else if tiles_apart(body.pos(), m.home()) <= reach {
         Lay::AtHome
+    } else if told.lost {
+        Lay::Lost
+    } else if let Some(by) = told.no_way {
+        Lay::NoWay(by)
+    } else if told.chose_here {
+        Lay::ChoseHere
     } else {
-        Lay::Stopped(barred)
+        Lay::Other
     }
 }
 
@@ -257,19 +314,7 @@ impl Chain {
         people: &BTreeMap<BodyId, Person>,
         (tick, year): (u64, u64),
     ) {
-        let mut dawn = false;
-        for event in events {
-            match event {
-                Event::BodyBlocked { body, reason, .. }
-                | Event::MoveRefused { body, reason, .. } => {
-                    if let Some(t) = self.tracks.get_mut(body) {
-                        t.barred = Some(*reason);
-                    }
-                }
-                Event::DayStarted { .. } => dawn = true,
-                _ => {}
-            }
-        }
+        let dawn = events.iter().any(|e| matches!(e, Event::DayStarted { .. }));
         let hourly = tick.is_multiple_of(self.ticks_per_hour);
         let minute = tick.is_multiple_of(self.ticks_per_minute);
         let needs = &content.needs;
@@ -286,7 +331,7 @@ impl Chain {
                 at: b.at(),
                 asleep: c.asleep,
                 lay: None,
-                barred: None,
+                told: Told::default(),
                 far: 0,
                 out_nights: 0,
                 out_far: 0,
@@ -306,7 +351,13 @@ impl Chain {
                 }
                 y.gathering_ticks += u64::from(b.work().is_some());
             }
+            let moved = t.at != b.at();
             t.at = b.at();
+            if moved {
+                // A walk stopped earlier and taken up again is no reason
+                // to lie down tonight: only the last stop before lying is.
+                t.told.no_way = None;
+            }
             if hourly {
                 y.lived_hours += 1;
                 y.walker_hours += u64::from(walker);
@@ -317,7 +368,7 @@ impl Chain {
             let mind = || brains.mind(id);
             if c.asleep && !t.asleep {
                 let day = tick / world.calendar().ticks_per_day().max(1);
-                let lay = lay_of(b, mind(), (t.barred, day), reach);
+                let lay = lay_of(b, mind(), (t.told, moved, day), reach);
                 t.lay = Some((lay, c.fatigue.points(), tick));
             }
             if t.asleep && !c.asleep {
@@ -431,11 +482,17 @@ impl Chain {
             why.fatigue.0 += u64::from(fatigue);
             why.fatigue.1 += 1;
             match lay {
-                Lay::Exhausted => why.exhausted += 1,
-                Lay::Stopped(by) => {
-                    why.stopped += 1;
-                    why.stopped_by[blockage_index(by)] += 1;
+                Lay::Exhausted { walking } => {
+                    why.exhausted += 1;
+                    why.exhausted_walking += u32::from(walking);
                 }
+                Lay::Lost => why.lost += 1,
+                Lay::NoWay(by) => {
+                    why.no_way += 1;
+                    why.no_way_by[by] += 1;
+                }
+                Lay::ChoseHere => why.chose_here += 1,
+                Lay::Other => why.lay_other += 1,
                 Lay::SleepOut => why.sleep_out += 1,
                 Lay::Goal => why.goal += 1,
                 Lay::Trip => why.trip += 1,
@@ -445,31 +502,41 @@ impl Chain {
         if self.away.len() <= year {
             self.away.resize(year + 1, AwayWhy::default());
         }
-        let n = &mut self.away[year];
-        n.exhausted += why.exhausted;
-        n.stopped += why.stopped;
-        for (sum, add) in n.stopped_by.iter_mut().zip(why.stopped_by) {
-            *sum += add;
-        }
-        n.sleep_out += why.sleep_out;
-        n.goal += why.goal;
-        n.trip += why.trip;
-        n.lay_at_home += why.lay_at_home;
-        n.awake += why.awake;
-        n.woke += why.woke;
-        n.unseen += why.unseen;
-        n.fatigue.0 += why.fatigue.0;
-        n.fatigue.1 += why.fatigue.1;
+        self.away[year].add(&why);
         let living: BTreeSet<BodyId> = world.bodies().iter().map(sim::Body::id).collect();
         self.tracks.retain(|id, _| living.contains(id));
         for t in self.tracks.values_mut() {
-            t.barred = None;
+            t.told = Told::default();
         }
     }
 
     /// A brain's news: a day closed (`News::Habit`) ends its farthest
     /// point; a looking day's is kept.
     pub fn news(&mut self, news: &News, day: u64) {
+        // What a mind tells of its way home (amended 3 December 2026).
+        match news {
+            News::LostInTheDark { body, .. } => {
+                if let Some(t) = self.tracks.get_mut(body) {
+                    t.told.lost = true;
+                }
+            }
+            News::HomeWalkStopped { body, cause, .. } => {
+                if let Some(t) = self.tracks.get_mut(body) {
+                    t.told.no_way = Some(blockage_index(*cause));
+                }
+            }
+            News::Turned {
+                body,
+                choice: TripChoice::Stay,
+                when: TripWhen::Dark,
+                ..
+            } => {
+                if let Some(t) = self.tracks.get_mut(body) {
+                    t.told.chose_here = true;
+                }
+            }
+            _ => {}
+        }
         if let News::Turned { choice, when, .. } = news {
             let w = usize::from(*when == TripWhen::Morning);
             let c = match choice {
@@ -518,12 +585,16 @@ impl Chain {
             .map(|a| {
                 json!({
                     "exhausted": a.exhausted,
-                    "stopped": a.stopped,
-                    "stopped_by": {
-                        "water": a.stopped_by[0],
-                        "rock": a.stopped_by[1],
-                        "no_way": a.stopped_by[2],
-                        "none": a.stopped_by[3],
+                    "exhausted_walking": a.exhausted_walking,
+                    "lost": a.lost,
+                    "no_way": a.no_way,
+                    "chose_here": a.chose_here,
+                    "lay_other": a.lay_other,
+                    "no_way_by": {
+                        "water": a.no_way_by[0],
+                        "rock": a.no_way_by[1],
+                        "no_way": a.no_way_by[2],
+                        "none": a.no_way_by[3],
                     },
                     "sleep_out": a.sleep_out,
                     "goal": a.goal,
@@ -672,8 +743,15 @@ mod tests {
         let report = run(6, content());
         assert_ne!(report.chain.away, Vec::new());
         for (why, out) in report.chain.away.iter().zip(&report.nights_out) {
-            let lay =
-                why.exhausted + why.stopped + why.sleep_out + why.goal + why.trip + why.lay_at_home;
+            let lay = why.exhausted
+                + why.lost
+                + why.no_way
+                + why.chose_here
+                + why.lay_other
+                + why.sleep_out
+                + why.goal
+                + why.trip
+                + why.lay_at_home;
             assert_eq!(
                 lay + why.awake + why.woke + why.unseen,
                 out.away,
@@ -682,7 +760,8 @@ mod tests {
             // The rested wake at the dawn's tick: those still asleep are
             // among those who lay down.
             assert!(lay + why.unseen >= out.asleep, "{why:?} against {out:?}");
-            assert_eq!(why.stopped_by.iter().sum::<u32>(), why.stopped);
+            assert_eq!(why.no_way_by.iter().sum::<u32>(), why.no_way);
+            assert!(why.exhausted_walking <= why.exhausted);
             assert_eq!(why.fatigue.1, lay);
         }
         let looked: u32 = report

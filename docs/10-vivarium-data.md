@@ -42,7 +42,7 @@ clock, the only field no seed decides.
 
 | Key | Meaning | Unit or form |
 |---|---|---|
-| `meta.format` | The format marker, `1` since 22 November 2026, `2` since 26 November 2026 (the ways' `worth_half_tiles` became `worth_half_minutes`) | integer |
+| `meta.format` | The format marker, `1` since 22 November 2026, `2` since 26 November 2026 (the ways' `worth_half_tiles` became `worth_half_minutes`), `3` since 3 December 2026 (`chain.away[]`: `stopped` and `stopped_by` gone, `exhausted` now overcome on its feet) | integer |
 | `meta.settings.world` | The world; `"vivarium-wide"` the vivarium's zone twice as wide, `"vivarium-huge"` the same zone 16,384 m a side (24 November 2026) | `"vivarium"`, `"vivarium-wide"`, `"vivarium-huge"` or `"patch"` |
 | `meta.settings.side` | A patch's side; `null` on the vivarium's world | tiles |
 | `meta.settings.people` | People born at each camp: the whole band with the pyramid start, the grown alone with the founders' | count |
@@ -645,10 +645,14 @@ clock, the only field no seed decides.
 | `chain.years[].walk_kj` | What the walkers' walking cost on top of the day's need, as the world charges it (`walk_j_per_m`, less for a smaller body) | kJ |
 | `chain.years[].walked_m` | The walkers' walking: the straight stretch between their positions tick after tick, summed | metres |
 | `chain.years[].gathering_ticks` | Ticks a walker spent at a work: gathering at a plant or tree (D45); `/ ticks_per_hour` is game hours | ticks |
-| `chain.away[]` | Why a grown body away from home at dawn is there, by age-year from the first, in the order of `nights_out` (whose `away` its keys share out): by how it lay down last, asleep still or since the dawn before (the rested wake with the day, at the dawn's own tick, so `nights_out[].asleep` misses them) | list, one per year |
-| `chain.away[].exhausted` | Collapsed of fatigue: the world laid it down where it stood, its fatigue full | dawns |
-| `chain.away[].stopped` | Laid down by its brain away from home, neither by its way nor for a goal: stopped short, no way home left (water, rock, no way seen) | dawns |
-| `chain.away[].stopped_by.*` | Of them, what barred its last walk since dawn (`Event::BodyBlocked` or `MoveRefused`): `water`, `rock`, `no_way`, or `none` told | dawns |
+| `chain.away[]` | Why a grown body away from home at dawn is there, by age-year from the first, in the order of `nights_out` (whose `away` its keys share out): by how it lay down last (since 3 December 2026 what its brain was told that day, from dawn, no longer the walks barred since the dawn before: `stopped` and `stopped_by` gave way to `lost`, `no_way`, `no_way_by`, `chose_here` and `lay_other`), asleep still or since the dawn before (the rested wake with the day, at the dawn's own tick, so `nights_out[].asleep` misses them) | list, one per year |
+| `chain.away[].exhausted` | Overcome on its feet: it fell asleep without lying down, its fatigue at the law's `upright_collapse_points` (D34, amended 3 December 2026), or full | dawns |
+| `chain.away[].exhausted_walking` | Of them, overcome while walking (it had moved the tick before) | dawns |
+| `chain.away[].lost` | Lay down by its brain away from home on the day it was lost in the dark (`News::LostInTheDark`, D61), neither by its way nor for a goal | dawns |
+| `chain.away[].no_way` | Lay down by its brain away from home where a walk home stopped with no way left (`News::HomeWalkStopped`, D53), not having moved since, and not lost | dawns |
+| `chain.away[].no_way_by.*` | Of them, what stopped that walk, the last of the day: `water`, `rock`, `no_way` or `none` (nothing seen) | dawns |
+| `chain.away[].chose_here` | Lay down by its brain away from home on the day it chose to stay where it stood at the dark (`News::Turned`, `stay`, when `dark`), neither lost nor stopped | dawns |
+| `chain.away[].lay_other` | Lay down by its brain away from home with none of the above told that day (the dark or drowsiness found it on a plain errand) | dawns |
 | `chain.away[].sleep_out` | Laid down where it stood, its way being to sleep out (D50): by choice | dawns |
 | `chain.away[].goal` | Laid down where it stood, holding a goal beyond a day (D56): by choice | dawns |
 | `chain.away[].trip` | Laid down where it stood, out on a trip it chose at its point of no return or on a morning away (D53, D56, amended 25 November 2026): by choice; counted before `sleep_out` | dawns |
@@ -864,6 +868,16 @@ clock, the only field no seed decides.
 | `stores.rotted` | Over the run: a keep believed shorter, a food having rotted in the arms sooner | count |
 | `stores.ate_good` | Over the run: a keep believed longer, a food eaten still good later | count |
 | `stores.told` | Over the run: a keep taken from a tale at a fire | count |
+| `effort.minds` | What the living believe their effort costs (K13, 3 December 2026), its own block: the living minds read at the end of the run | count |
+| `effort.learning` | Of them, those who learnt from at least one journée (a dawn they were thin at, after a dusk they were thin at: the journée's spending felt) | count |
+| `effort.journees_learnt` | Over the run: the journées a body learnt what its effort costs from | count |
+| `effort.journees_mean` | The journées learnt from, the mean over the living who learnt | count |
+| `effort.innate_error_permille.rest` | How far the living's innate belief of their resting journée's cost is from the world's, the mean of the absolute differences | per mille |
+| `effort.innate_error_permille.walk` | The same, of a tile walked | per mille |
+| `effort.innate_error_permille.gather` | The same, of an hour gathered | per mille |
+| `effort.error_permille.rest` | How far their belief is from the world's at the end, the same mean: below the innate error when learning works | per mille |
+| `effort.error_permille.walk` | The same, of a tile walked | per mille |
+| `effort.error_permille.gather` | The same, of an hour gathered | per mille |
 | `water.on` | Water (D57, amended 29 November 2026), its own block, last; read by `tools/lab/journal.py RUN.json water`, several runs side by side. Whether water is a thing in this run: the content holds `hands.water` (`false` under `--no-water-held`). The trips, the drinks at a bank and the camps' distance to water are counted in every run; ratios are in thousandths and volumes in millilitres, whole numbers | boolean |
 | `water.bands[].band` | The age band: `under_4`, `4_to_7`, `8_to_15`, `adults` (16 to 54), `elders` (55 and more), by the age at the moment counted; an infant carried is in none | string |
 | `water.bands[].person_days` | The living of the band, counted each dawn, summed: its person-journées | body-days |

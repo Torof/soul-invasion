@@ -1552,6 +1552,18 @@ class ScarcityChain(unittest.TestCase):
         self.assertEqual((m["away_pct"], m["exhausted_pct"], m["stopped_pct"], m["choice_pct"], m["awake_pct"], m["other_pct"]),
                          (4.0, 1.5, 0.5, 1.0, 1.0, 0.0))
         self.assertEqual(m["away_fatigue"], 95)
+        self.assertEqual(m["stopped_by"]["water"], 1)
+
+    def test_the_away_dawns_read_the_lying_down_told_since_3_december(self):
+        d = self.chained()
+        d["chain"]["away"] = [{"exhausted": 1, "exhausted_walking": 1, "lost": 1, "no_way": 1,
+                               "no_way_by": {"water": 0, "rock": 1, "no_way": 0, "none": 0}, "chose_here": 1, "lay_other": 1,
+                               "sleep_out": 0, "goal": 0, "trip": 1, "lay_at_home": 0, "awake": 1, "woke": 0, "unseen": 0, "fatigue_mean": 80}]
+        m = scarcity.measures(d)
+        self.assertEqual((m["exhausted_pct"], m["stopped_pct"], m["choice_pct"], m["awake_pct"], m["other_pct"]),
+                         (0.5, 1.0, 1.0, 0.5, 0.5))
+        self.assertEqual(m["stopped_by"]["rock"], 1)
+        self.assertEqual(m["away_counts"]["exhausted_walking"], 1)
         self.assertEqual((m["moves"], m["move_median_m"], m["settle_far_m"]), (2, 30, 5))
         self.assertEqual((m["explore_days"], m["look_median_m"], m["look_max_m"], m["found_looking"]), (10.0, 300, 900, 6))
         self.assertEqual(m["births_per_woman"], 0.5)           # one birth over 100 fertile journées, a cycle of 50
@@ -1599,8 +1611,8 @@ class ScarcityChain(unittest.TestCase):
             self.assertLess(run.index("class=runcard"), run.index("<section id=chaine "))
             self.assertLess(run.index("<section id=chaine "), run.index("<section id=carte "))
             self.assertIn('<h3>Manger</h3><div class=big>100<small> %</small></div><p class=line>de ce qu’ils brûlent', run)
-            self.assertIn("tombés de fatigue <b>3</b>", run)
-            self.assertIn("relevés la nuit <b>1</b> · <i class=sw style=\"background:#8e44ad\"></i>tombés de fatigue <b>3</b> · "
+            self.assertIn("tombés de fatigue debout <b>3</b>", run)
+            self.assertIn("relevés la nuit <b>1</b> · <i class=sw style=\"background:#8e44ad\"></i>tombés de fatigue debout <b>3</b> · "
                           "<i class=sw style=\"background:#34495e\"></i>jamais couchés <b>1</b>", run)
             self.assertEqual(run.count("<article class=\"wcard "), 8)
             self.assertIn("l’eau 1", run)
