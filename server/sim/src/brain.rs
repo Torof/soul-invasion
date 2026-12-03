@@ -3431,6 +3431,10 @@ pub struct Mind {
     walks: u64,
     /// The day `walks` counts.
     walks_day: u64,
+    /// Where its spiral of looking turns round (3 December 2026, P6 of
+    /// the paths study): where it stood when it began it, its camp or
+    /// away; `None`, none begun today.
+    search_from: Option<Pos>,
     /// The land it found bare around its camp (amended 25 November 2026).
     bare: Bare,
     /// The land it found bare around the camp it left last (amended 30
@@ -3718,6 +3722,7 @@ impl Mind {
             fire_seen: None,
             walks: 0,
             walks_day: 0,
+            search_from: None,
             bare: Bare::fresh(home, 0),
             bare_left: None,
             seasons: Seasons::default(),
@@ -16126,12 +16131,17 @@ fn go_looking(
     ))
 }
 
-/// The body goes looking for what it needs: a spiral out of its camp,
-/// eight legs a ring, each ring a sight's length wider than the last (the
-/// first direction chosen by the seed and the body), clamped to the map;
-/// from each leg's end it looks, so the rings it walks sweep the land.
-/// The spiral starts again by the camp each day (`day`), unless the body
-/// is on a trip: it goes on with it. Looking for food (`Why::Hunger`, or
+/// The body goes looking for what it needs: a spiral out of where it
+/// stands, eight legs a ring, each ring a sight's length wider than the
+/// last (the first direction chosen by the seed and the body), clamped to
+/// the map; from each leg's end it looks, so the rings it walks sweep the
+/// land. The spiral starts again each day (`day`), unless the body is on
+/// a trip: it goes on with it. Since 3 December 2026 (P6 of the paths
+/// study `content/ai-reserve/review/vivarium/lot-5/etude-chemins-2026-12-03.md`)
+/// it turns round where the body stood when it began it, its camp or
+/// away, and begins again where it stands once it stands outside the
+/// rings it swept: before, it always turned round the camp, and a body
+/// 1.5 km out walked back to 60 m of its camp for its first leg. Looking for food (`Why::Hunger`, or
 /// `Why::Explore` going on with a trip), a leg after which it looks again
 /// found nothing worth going to: the land out to its end is known bare
 /// that way ([`Bare`]), and each leg that way starts beyond it.
@@ -16148,6 +16158,7 @@ fn explore(
         mind.walks_day = day;
         if mind.trip_from.is_none() {
             mind.walks = 0;
+            mind.search_from = None;
         }
         mind.leg = None;
     }
@@ -16207,22 +16218,26 @@ fn explore(
             why: Why::Explore,
         };
     }
+    let centre = search_centre(mind, (here, camp), reach);
     let turn = usize::try_from(mind.walks % 8).expect("under eight");
     let ring = i32::try_from(mind.walks / 8 + 1).unwrap_or(i32::MAX);
     let dir = (first + turn) % 8;
     let (dx, dy) = DIRECTIONS[dir];
     mind.walks += 1;
-    let beyond = if for_food {
+    // The land known bare is known by its direction from the camp: a
+    // spiral round the camp starts each leg beyond it, and marks it.
+    let by_camp = centre == camp;
+    let beyond = if for_food && by_camp {
         i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX)
     } else {
         0
     };
     let out = reach.saturating_mul(ring).saturating_add(beyond);
     let target = Pos::new(
-        camp.x.saturating_add(dx.saturating_mul(out)).clamp(0, w),
-        camp.y.saturating_add(dy.saturating_mul(out)).clamp(0, h),
+        centre.x.saturating_add(dx.saturating_mul(out)).clamp(0, w),
+        centre.y.saturating_add(dy.saturating_mul(out)).clamp(0, h),
     );
-    mind.leg = for_food.then(|| Leg {
+    mind.leg = (for_food && by_camp).then(|| Leg {
         dir: u8::try_from(dir).expect("under eight"),
         out: u32::try_from((target.x - camp.x).abs().max((target.y - camp.y).abs())).unwrap_or(0),
         to: target,
@@ -16232,6 +16247,30 @@ fn explore(
         intention: Intention::MoveTo { body: id, target },
         why: Why::Explore,
     }
+}
+
+/// Where `mind`'s spiral of looking turns round, standing at `here`, its
+/// camp `camp`, seeing `reach` tiles (3 December 2026, P6): where it
+/// began it today, unless it stands outside the rings it swept, or back
+/// by its camp from a spiral away; then where it stands (its camp, within
+/// a sight of it), the spiral begun again.
+fn search_centre(mind: &mut Mind, (here, camp): (Pos, Pos), reach: i32) -> Pos {
+    let swept = reach.saturating_mul(i32::try_from(mind.walks / 8 + 2).unwrap_or(i32::MAX));
+    let centre = match mind.search_from {
+        Some(c) if within(here, c, swept) && (c == camp || !within(here, camp, reach)) => c,
+        last => {
+            if last.is_some() {
+                mind.walks = 0;
+            }
+            if within(here, camp, reach) {
+                camp
+            } else {
+                here
+            }
+        }
+    };
+    mind.search_from = Some(centre);
+    centre
 }
 
 /// The eight directions, east first, turning clockwise on the screen.
@@ -21557,7 +21596,9 @@ mod tests {
     }
 
     #[test]
-    fn going_looking_it_walks_out_of_the_camp_in_rings() {
+    fn going_looking_it_walks_out_of_where_it_stands_in_rings() {
+        // Since 3 December 2026 (P6): round where it stands, 500 tiles
+        // from its camp, no longer round the camp.
         let world = field(1000, 999, Pos::new(5, 5));
         let mut mind = Mind::new(Pos::new(5, 5));
         let targets: Vec<Pos> = (0..16)
@@ -21578,7 +21619,7 @@ mod tests {
                 }
             })
             .collect();
-        let ring = |p: Pos| (p.x - 5).abs().max((p.y - 5).abs());
+        let ring = |p: Pos| (p.x - 500).abs().max((p.y - 500).abs());
         assert!(
             targets[..8].iter().all(|p| ring(*p) <= 60),
             "the first ring a sight wide: {targets:?}"
@@ -21591,7 +21632,7 @@ mod tests {
     }
 
     #[test]
-    fn the_spiral_starts_again_by_the_camp_each_day() {
+    fn the_spiral_starts_again_where_it_stands_each_day() {
         let world = field(1000, 999, Pos::new(5, 5));
         let mut mind = Mind::new(Pos::new(5, 5));
         let leg = |mind: &mut Mind, day: u64| match explore(
@@ -21608,14 +21649,14 @@ mod tests {
             Intention::MoveTo { target, .. } => target,
             other => panic!("{other:?}"),
         };
-        let ring = |p: Pos| (p.x - 5).abs().max((p.y - 5).abs());
+        let ring = |p: Pos| (p.x - 500).abs().max((p.y - 500).abs());
         let first = leg(&mut mind, 3);
         for _ in 0..40 {
             leg(&mut mind, 3);
         }
         assert!(ring(leg(&mut mind, 3)) > 60 * 5, "rings widen within a day");
         let next_day = leg(&mut mind, 4);
-        assert_eq!(next_day, first, "the next day starts by the camp again");
+        assert_eq!(next_day, first, "the next day starts where it stands again");
         assert!(ring(next_day) <= 60);
     }
 
@@ -21915,10 +21956,14 @@ mod tests {
             leg(&mut mind, Pos::new(40, 160), Why::Explore),
             Pos::new(0, 220)
         );
-        // Not going on: the spiral round the camp, as before.
+        // Not going on: the spiral round where it stands (3 December
+        // 2026, P6; before, round the camp).
         let mut day = Mind::new(camp);
         let spiral = leg(&mut day, Pos::new(300, 100), Why::Hunger);
-        assert!((spiral.x - camp.x).abs().max((spiral.y - camp.y).abs()) <= 60);
+        assert!((spiral.x - 300).abs().max((spiral.y - 100).abs()) <= 60);
+        // Back by its camp, the spiral turns round the camp again.
+        let near = leg(&mut day, Pos::new(110, 100), Why::Hunger);
+        assert!((near.x - camp.x).abs().max((near.y - camp.y).abs()) <= 60);
     }
 
     /// `rules` that learn the dark (1 December 2026): the light, the
