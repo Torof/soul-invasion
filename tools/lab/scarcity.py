@@ -146,17 +146,20 @@ def measures(d):
     aw = (d.get("chain") or {}).get("away") if isinstance(d.get("chain"), dict) else None
     if dawns and isinstance(aw, list):
         tot = lambda *ks: sum(_num(x.get(k)) for x in aw for k in ks)  # noqa: E731
+        # Since 3 December 2026 (format 3) the brain's lying down away is told by
+        # what it lived that day: lost, no way, chose here, other; before, `stopped`.
         m["exhausted_pct"] = one(100 * tot("exhausted") / dawns)
-        m["stopped_pct"] = one(100 * tot("stopped") / dawns)
-        m["choice_pct"] = one(100 * tot("sleep_out", "goal") / dawns)
+        m["stopped_pct"] = one(100 * tot("stopped", "lost", "no_way") / dawns)
+        m["choice_pct"] = one(100 * tot("sleep_out", "goal", "trip", "chose_here") / dawns)
         m["awake_pct"] = one(100 * tot("awake", "woke") / dawns)
-        m["other_pct"] = one(100 * tot("lay_at_home", "unseen") / dawns)
-        fat = [(x.get("fatigue_mean"), _num(x.get("exhausted")) + _num(x.get("stopped")) + _num(x.get("sleep_out"))
-                + _num(x.get("goal")) + _num(x.get("lay_at_home"))) for x in aw if x.get("fatigue_mean") is not None]
+        m["other_pct"] = one(100 * tot("lay_at_home", "unseen", "lay_other") / dawns)
+        lain = ("exhausted", "stopped", "lost", "no_way", "chose_here", "lay_other", "sleep_out", "goal", "trip", "lay_at_home")
+        fat = [(x.get("fatigue_mean"), sum(_num(x.get(k)) for k in lain)) for x in aw if x.get("fatigue_mean") is not None]
         n = sum(w for _f, w in fat)
         m["away_fatigue"] = round(sum(f * w for f, w in fat) / n) if n else None
-        m["away_counts"] = {k: tot(k) for k in ("exhausted", "stopped", "sleep_out", "goal", "lay_at_home", "awake", "woke", "unseen")}
-        m["stopped_by"] = {k: sum(_num((x.get("stopped_by") or {}).get(k)) for x in aw) for k in ("water", "rock", "no_way", "none")}
+        m["away_counts"] = {k: tot(k) for k in lain + ("exhausted_walking", "awake", "woke", "unseen")}
+        m["stopped_by"] = {k: sum(_num((x.get("no_way_by") or x.get("stopped_by") or {}).get(k)) for x in aw)
+                           for k in ("water", "rock", "no_way", "none")}
     else:
         for k in ("exhausted_pct", "stopped_pct", "choice_pct", "awake_pct", "other_pct", "away_fatigue", "away_counts", "stopped_by"):
             m[k] = None
@@ -429,14 +432,18 @@ def part_html(d):
     c = m.get("away_counts")
     draw, detail = "", ""
     if c:
-        parts = [("arrêtés sans chemin", c["stopped"], "#c0392b"), ("dehors par choix", c["sleep_out"] + c["goal"], "#2e8b57"),
-                 ("relevés la nuit", c["woke"], "#e3b23c"), ("tombés de fatigue", c["exhausted"], "#8e44ad"),
+        parts = [("arrêtés sans chemin", c["stopped"] + c["no_way"], "#c0392b"), ("perdus dans le noir", c["lost"], "#e67e22"),
+                 ("dehors par choix", c["sleep_out"] + c["goal"] + c["trip"], "#2e8b57"),
+                 ("couchés là par choix", c["chose_here"], "#7fb77e"), ("couchés là, sans autre raison", c["lay_other"], "#95a5a6"),
+                 ("relevés la nuit", c["woke"], "#e3b23c"), ("tombés de fatigue debout", c["exhausted"], "#8e44ad"),
                  ("jamais couchés", c["awake"], "#34495e"), ("autres", c["lay_at_home"] + c["unseen"], "#bbb")]
         parts = [p_ for p_ in parts if p_[1]]
         draw = ('<div class=wbar>' + "".join(f'<i style="flex:{n};background:{col}" title="{h(fmt(n))} {h(t)}"></i>' for t, n, col in parts)
                 + '</div><p class=wleg>' + " · ".join(f'<i class=sw style="background:{col}"></i>{h(t)} <b>{h(fmt(n))}</b>' for t, n, col in parts) + "</p>")
         if m.get("away_fatigue") is not None:
             detail = f"Leur fatigue en se couchant : {b(m['away_fatigue'])} sur 100 en moyenne."
+        if c["exhausted_walking"]:
+            detail += f" Des tombés de fatigue, {b(c['exhausted_walking'])} en marchant."
     cards.append(card("away", "Nuits dehors", m["away_pct"], " %", "des aubes d’un adulte loin de chez lui", draw, detail))
     mv = m["moves"]
     cards.append(card("move", "Déménager", mv, "", f"déménagements, de {b(m['move_median_m'], ' m')} en médiane",
@@ -452,7 +459,7 @@ def part_html(d):
     extra = ""
     if sb and sum(sb.values()):
         words = {"water": "l’eau", "rock": "la falaise", "no_way": "pas de chemin vu", "none": "rien de dit"}
-        extra = ("<p class=caption>Les arrêtés, par ce qui a barré leur dernière marche de la journée : "
+        extra = ("<p class=caption>Les arrêtés sans chemin, par ce qui a barré leur dernière marche de la journée : "
                  + ", ".join(f"{words[k]} {fmt(n)}" for k, n in sb.items() if n) + ".</p>")
     return f'<div class=wcards>{"".join(cards)}</div>{extra}'
 

@@ -3101,6 +3101,19 @@ pub enum News {
     },
 }
 
+/// What a mind last felt of its body and of the light (amended 3
+/// December 2026): each change to it makes it think.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Sensed {
+    /// Drowsy: lying down, it would fall asleep. Becoming so, it thinks
+    /// where to lie.
+    drowsy: bool,
+    /// The dark seen where it stands, looked at once a game minute: the
+    /// dark falling makes it think, as the dusk's hour does, but when it
+    /// sees it.
+    dark: bool,
+}
+
 /// One body's mind: its ways, its memory of places and what it is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mind {
@@ -3354,6 +3367,8 @@ pub struct Mind {
     /// it, and lies where it is till the light, unless it sees or hears
     /// its camp (B7, amended 2 December 2026). Cleared in the light.
     lost_dark: Option<u64>,
+    /// Its drowsiness and the dark, as it last felt them ([`Sensed`]).
+    felt: Sensed,
     /// The journée it chose, in the dark, to lie where it stood rather
     /// than walk home (1 December 2026).
     lay_out: Option<u64>,
@@ -3667,6 +3682,7 @@ impl Mind {
             back_to: None,
             astray: None,
             lost_dark: None,
+            felt: Sensed::default(),
             lay_out: None,
             home_ways: HomeWays::at(home),
             drank_at: 0,
@@ -6976,6 +6992,7 @@ impl Brains {
         // Who is gone, and who is due: the due noted on the way, by their
         // ids, rather than swept again.
         let spread = wake_spread(world);
+        let per_minute = (world.calendar().ticks_per_day() / 1440).max(1);
         let wake_asleep = rules.needs.thought.wake_asleep;
         let mut due: Vec<BodyId> = Vec::new();
         let memory = &mut self.memory;
@@ -6998,6 +7015,24 @@ impl Brains {
             // The light back, it is no longer lost (B7).
             if mind.lost_dark.is_some() && !too_dark(world, rules, body.pos()) {
                 mind.lost_dark = None;
+            }
+            // Drowsy, it thinks where to lie (amended 3 December 2026): a
+            // body falls asleep only lying down, and lies down by its mind.
+            let drowsy = !body.condition().asleep && world.sleep_holds(body, rules) == Some(true);
+            if drowsy && !mind.felt.drowsy {
+                mind.wake(id, now, spread);
+            }
+            mind.felt.drowsy = drowsy;
+            // The dark falling, seen where it stands, once a game minute
+            // (amended 3 December 2026): before, only the dusk's hour woke
+            // a mind, some forty game minutes before the dark it acts by,
+            // and a body standing out then never thought again that night.
+            if !body.condition().asleep && (now + u64::from(id.0)).is_multiple_of(per_minute) {
+                let dark = too_dark(world, rules, body.pos());
+                if dark && !mind.felt.dark {
+                    mind.wake(id, now, spread);
+                }
+                mind.felt.dark = dark;
             }
             let past = pasts_of(world, body, rules, mind.past.2);
             if past != mind.past {
@@ -11473,8 +11508,11 @@ fn decide_own(
     );
     let can_carry = mind.room_g > 0;
     // Night is the dark it perceives, not an hour (1 December 2026): too
-    // dark to see fruit within a hand's reach.
-    let night = too_dark(world, rules, here);
+    // dark to see fruit within a hand's reach. Drowsy, it is its body's
+    // night too (amended 3 December 2026): it falls asleep only lying
+    // down, so it chooses where to lie, at home or here, as in the dark.
+    let drowsy = !asleep && world.sleep_holds(body, rules) == Some(true);
+    let night = too_dark(world, rules, here) || drowsy;
     if !night {
         // In the light it knows where it is again.
         mind.astray = None;
@@ -21181,6 +21219,7 @@ mod tests {
         let per_day = world.calendar().ticks_per_day();
         world.tick.0 = per_day * 10 + per_day * 3 / 24;
         world.bodies[0].condition.asleep = true;
+        world.bodies[0].lying = true;
         world.bodies[0].condition.fatigue = Gauge::at(COLLAPSED - 5);
         thirst(&mut world, PARCHED);
         let body = &world.bodies[0];
