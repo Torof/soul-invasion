@@ -1669,7 +1669,16 @@
     //                        a hungry body falls asleep later and wakes
     //                        sooner (fasting shortens sleep in animals and
     //                        men). A placeholder for its size. Cold and
-    //                        company are not counted (not modelled yet).
+    //                        company are not counted (not modelled yet);
+    // upright_collapse_points: 95 — under 95 points of pressure only a body
+    //                        lying down falls asleep (at the upper
+    //                        threshold); one that stands or walks keeps
+    //                        awake and is overcome where it is only at 95
+    //                        (3 December 2026, the project lead: "on ne
+    //                        s'endort que couché, sauf épuisement"). Real
+    //                        in kind (sleep comes lying down; standing,
+    //                        only in extreme deprivation), a placeholder
+    //                        for its level.
     sleep: (
         dawn_hour: 6,
         dusk_hour: 18,
@@ -1682,6 +1691,7 @@
         wake_gap: 50,
         toil_points: 30,
         need_points: [(0, 0), (50, 0), (100, 20)],
+        upright_collapse_points: 95,
     ),
     // What a choice is worth (D61; the project lead, 30 November 2026:
     // "avant d'agir, chacun compare ce qu'il espère y gagner, ce que ça lui

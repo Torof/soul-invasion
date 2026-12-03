@@ -60,7 +60,7 @@ const ORDER: [&str; 28] = [
 
 /// The format marker: raised when a key changes meaning or goes; a new key
 /// does not raise it.
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 
 /// The cause of a death as a key: the page's column heads.
 pub(crate) const fn cause_key(cause: Death) -> &'static str {

@@ -8653,11 +8653,13 @@ mod tests {
         // new home is of.
         // Ten on seed 5: since the illness changed (D68), the five of seed
         // 1 no longer move within forty days, nor those of seeds 1 to 8
-        // since the sick body; ten of seed 2 did, and of seed 5 since the
-        // effort's cost believed (K13; seeds 2 to 4 tried, 3 December 2026).
+        // since the sick body; ten of seed 2 do (tried 3 December 2026).
+        // Since a body falls asleep only lying down (D34, amended 3 December
+        // 2026), none of seeds 1 to 6 nor 8 to 10 move within forty days;
+        // seed 7 does (tried the same day).
         let settings = Settings {
             days: 40,
-            seed: 5,
+            seed: 7,
             people: 10,
             ..small()
         };
