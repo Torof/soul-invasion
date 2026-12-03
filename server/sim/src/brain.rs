@@ -11106,16 +11106,22 @@ fn look(
         }
     }
     // Food: what lies in the chunks in sight, within sight; a hearth's
-    // reserve is no food lying about (D58).
+    // reserve is no food lying about (D58). Rotten food is seen and smelt
+    // for what it is (D45, amended 3 December 2026): no food to want.
     mind.food.retain(|_, pos| !in_sight(*pos));
-    let is_food = |material: &str| is_food(rules, material);
-    if rules.spawns.iter().any(|spawn| is_food(&spawn.material)) {
+    let is_food =
+        |item: &crate::Item| is_food(rules, item.material()) && !world.is_spoiled(item.id(), rules);
+    if rules
+        .spawns
+        .iter()
+        .any(|spawn| self::is_food(rules, &spawn.material))
+    {
         // The ground lays food of itself: every item of the chunks in sight.
         for cy in low.y..=high.y {
             for cx in low.x..=high.x {
                 for item in world.items_in(ChunkPos::new(cx, cy)) {
                     if let Some(pos) = item.pos().filter(|p| in_sight(*p))
-                        && is_food(item.material())
+                        && is_food(&item)
                         && land.reserves.camp_holding(item.id()).is_none()
                     {
                         mind.food.insert(item.id(), pos);
@@ -11131,7 +11137,7 @@ fn look(
             for cx in low.x..=high.x {
                 for item in world.laid_in(ChunkPos::new(cx, cy)) {
                     if let Some(pos) = item.pos().filter(|p| in_sight(*p))
-                        && is_food(item.material())
+                        && is_food(item)
                         && land.reserves.camp_holding(item.id()).is_none()
                     {
                         mind.food.insert(item.id(), pos);
@@ -20932,6 +20938,36 @@ mod tests {
                 .any(|e| matches!(e, Event::BodyAte { item, .. } if *item == berries)),
             "it ate the berries: {decided:?}"
         );
+    }
+
+    #[test]
+    fn rotten_food_lying_in_sight_is_seen_for_what_it_is() {
+        // D45, amended 3 December 2026: a rotten heap was taken for food,
+        // its eating refused, and wanted again at every tick until dawn.
+        let mut world = field(64, 60, Pos::new(5, 5));
+        let rules = rules();
+        let rotten = world.spawn_item("berries", 100, Pos::new(10, 9));
+        world.tick = crate::Tick(world.tick.0 + 4 * world.calendar().ticks_per_day());
+        let fresh = world.spawn_item("berries", 100, Pos::new(9, 9));
+        assert!(world.is_spoiled(rotten, &rules) && !world.is_spoiled(fresh, &rules));
+        let id = world.bodies[0].id();
+        let at = world.bodies[0].pos();
+        let mut mind = Mind::new(Pos::new(5, 5));
+        let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
+        let mut food = food_now(&world, &rules);
+        let (mut memory, mut news) = (Store::new(), Vec::new());
+        let mut land = Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            food: &mut food,
+            memory: &mut memory,
+            news: &mut news,
+            reserves: &mut pooling::Reserves::default(),
+        };
+        look(&world, &rules, id, at, &mut mind, &mut land);
+        assert!(mind.food.contains_key(&fresh), "the fresh berries are food");
+        assert!(!mind.food.contains_key(&rotten), "the rotten ones are not");
     }
 
     #[test]
