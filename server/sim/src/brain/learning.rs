@@ -1301,8 +1301,10 @@ impl Brains {
             .iter()
             .chain(carried)
             .filter_map(|&id| {
-                let s = world.body(id)?.condition().sick?;
-                s.showing.then_some((id, s.ailment))
+                // Its signs, never its ailment (D68, amended 3 December
+                // 2026): a cough read as the chest, a vomit as the belly.
+                let sign = world.body(id)?.condition().sick?.signs().first().copied()?;
+                Some((id, sign.felt_in()))
             })
             .collect();
         if sick.is_empty() {
@@ -1486,9 +1488,8 @@ impl Brains {
         for id in present.iter().chain(carried) {
             if let Some(kind) = world
                 .body(*id)
-                .and_then(|b| b.condition().sick)
-                .filter(|s| s.showing)
-                .and_then(|s| kind_of(rules, learning, s.ailment))
+                .and_then(|b| b.condition().sick?.signs().first().copied())
+                .and_then(|sign| kind_of(rules, learning, sign.felt_in()))
             {
                 cues.push(kind);
             }
