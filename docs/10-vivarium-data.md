@@ -865,10 +865,15 @@ clock, the only field no seed decides.
 | `stores.need.kit` | Their journée's eating from the start kit (a founder's first four journées) | count |
 | `stores.need.lived` | Their journée's eating lived: the mean of their last four journées' meals | count |
 | `stores.need_error_permille_mean` | How far that journée's eating is from the body's need, the mean of the absolute differences | per mille |
-| `stores.wanted_kj_median` | The median of the reserve the living want (a journée's eating times the journées the food they carry most of keeps); `null` with none | kJ |
+| `stores.wanted_kj_median` | The median of the reserve the living want (a journée's eating times the journées of the lean season they know, at most those the food they carry most of keeps; 3 December 2026); `null` with none | kJ |
 | `stores.rotted` | Over the run: a keep believed shorter, a food having rotted in the arms sooner | count |
 | `stores.ate_good` | Over the run: a keep believed longer, a food eaten still good later | count |
 | `stores.told` | Over the run: a keep taken from a tale at a fire | count |
+| `stores.lean.lived` | The living who know a lean season they lived: their longest stretch of hungry journées (eating less than half their usual eating; 3 December 2026) | count |
+| `stores.lean.told` | Those who know one heard told at a fire, longer than their own | count |
+| `stores.lean.none` | Those who know none: never hungry so long, nor told | count |
+| `stores.lean_days_mean` | The journées of the lean season known, the mean of those who know one (the reserve wanted is a journée's eating times this, at most the keep) | journées |
+| `stores.lean_told` | Over the run: a lean season taken from a tale at a fire | count |
 | `effort.minds` | What the living believe their effort costs (K13, 3 December 2026), its own block: the living minds read at the end of the run | count |
 | `effort.learning` | Of them, those who learnt from at least one journée (a dawn they were thin at, after a dusk they were thin at: the journée's spending felt) | count |
 | `effort.journees_learnt` | Over the run: the journées a body learnt what its effort costs from | count |
