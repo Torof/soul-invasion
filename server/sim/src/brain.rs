@@ -3431,6 +3431,11 @@ pub struct Mind {
     walks: u64,
     /// The day `walks` counts.
     walks_day: u64,
+    /// Its pace in the dark, in thousandths of its pace by day, as it felt
+    /// it the last time it walked in the dark (3 December 2026, P3 of the
+    /// paths study): the world's law, known only by having lived it.
+    /// `None`: it never walked in the dark, and counts on its pace by day.
+    night_pace: Option<u32>,
     /// Where its spiral of looking turns round (3 December 2026, P6 of
     /// the paths study): where it stood when it began it, its camp or
     /// away; `None`, none begun today.
@@ -3723,6 +3728,7 @@ impl Mind {
             walks: 0,
             walks_day: 0,
             search_from: None,
+            night_pace: None,
             bare: Bare::fresh(home, 0),
             bare_left: None,
             seasons: Seasons::default(),
@@ -3827,6 +3833,7 @@ impl Mind {
             light_umin: u64::MAX,
             dark_kj: 0,
             return_permille: 1000,
+            night_pace_permille: u64::from(self.night_pace.unwrap_or(1000)),
         }
     }
 
@@ -7058,6 +7065,11 @@ impl Brains {
                     mind.wake(id, now, spread);
                 }
                 mind.felt.dark = dark;
+                // Walking in the dark, it feels its pace (3 December 2026,
+                // P3): its own steps, not a figure told.
+                if dark && body.is_walking() {
+                    mind.night_pace = Some(world.dark_pace_permille(body.pos(), rules));
+                }
             }
             let past = pasts_of(world, body, rules, mind.past.2);
             if past != mind.past {
@@ -12480,6 +12492,11 @@ struct Trip {
     /// of the room left in its arms the load fills ([`armful_permille`]);
     /// 1000, all of it, for a load not known.
     return_permille: u64,
+    /// Its pace in the dark as it learnt it, in thousandths of its pace by
+    /// day ([`Mind::night_pace`]; 1000, its day's pace, if it never walked
+    /// in the dark): the share of the walk past the light takes that much
+    /// longer (3 December 2026, P3).
+    night_pace_permille: u64,
 }
 
 /// A body's belief of the dark as it weighs a trip (2 December 2026; the
@@ -12676,7 +12693,11 @@ fn worth((kj, gathered_umin): (u64, u64), from: Pos, to: Pos, trip: Trip) -> i64
     let there = tiles(from, to);
     let back = tiles(to, trip.home).saturating_mul(trip.return_permille.min(1000)) / 1000;
     let walked = there.saturating_add(back);
-    let walk_umin = walked.saturating_mul(trip.tile_umin);
+    // The walks past the light, at its pace in the dark as it learnt it
+    // (3 December 2026, P3): the walk there, then home after the gathering.
+    let walk_umin = walked
+        .saturating_mul(trip.tile_umin)
+        .saturating_add(dark_walk_extra_umin(there, back, gathered_umin, trip));
     let light = trip
         .light_umin
         .saturating_sub(there.saturating_mul(trip.tile_umin));
@@ -12696,6 +12717,33 @@ fn worth((kj, gathered_umin): (u64, u64), from: Pos, to: Pos, trip: Trip) -> i64
         / i128::from(gathered_umin.saturating_add(walk_umin).max(1))
         / 1000;
     i64::try_from(rate).unwrap_or(if rate < 0 { i64::MIN } else { i64::MAX })
+}
+
+/// The time the walks of a trip past the light add, in millionths of a
+/// game minute, at its pace in the dark as it learnt it (3 December 2026,
+/// P3 of the paths study): `there` tiles there, then `gathered_umin` of
+/// gathering (while the light lasts), then `back` tiles home. The part of
+/// each walk past the light takes `1000 / night_pace_permille` times as
+/// long.
+fn dark_walk_extra_umin(there: u64, back: u64, gathered_umin: u64, trip: Trip) -> u64 {
+    let pace = trip.night_pace_permille.clamp(1, 1000);
+    if pace == 1000 {
+        return 0;
+    }
+    let there_umin = there.saturating_mul(trip.tile_umin);
+    let back_umin = back.saturating_mul(trip.tile_umin);
+    let light = trip.light_umin;
+    let gathering = gathered_umin.min(light.saturating_sub(there_umin));
+    let back_from = there_umin.saturating_add(gathering);
+    let dark = there_umin
+        .saturating_sub(light.min(there_umin))
+        .saturating_add(
+            back_from
+                .saturating_add(back_umin)
+                .saturating_sub(light.max(back_from))
+                .min(back_umin),
+        );
+    dark.saturating_mul(1000 - pace) / pace
 }
 
 /// Is the choice made at `Mind::chose_at` still fresh: less than the
@@ -18768,6 +18816,7 @@ mod tests {
             light_umin: u64::MAX,
             dark_kj: 0,
             return_permille: 1000,
+            night_pace_permille: 1000,
         };
         let crumb = (190, gather_umin(190, 2850));
         let full = (2850, HOUR_UMIN);
@@ -18808,6 +18857,7 @@ mod tests {
             light_umin: u64::MAX,
             dark_kj: 0,
             return_permille: 1000,
+            night_pace_permille: 1000,
         };
         let far_off = Pos::new(480, 0);
         let by_arms = worth(load(Some(pears), 9600, 1000), home, far_off, trip);
@@ -18829,6 +18879,7 @@ mod tests {
             light_umin: u64::MAX,
             dark_kj: 0,
             return_permille: 1000,
+            night_pace_permille: 1000,
         };
         let (rich, crumbs) = ((2400, 15_000_000), (600, 15_000_000));
         let (far_off, near) = (Pos::new(240, 0), Pos::new(32, 0));
@@ -19408,6 +19459,46 @@ mod tests {
     }
 
     #[test]
+    fn the_walk_past_the_light_is_weighed_at_the_pace_in_the_dark_it_learnt() {
+        // 3 December 2026 (P3 of the paths study): the slower pace in the
+        // dark is the world's; a body that walked in the dark weighs the
+        // part of a walk past the light at the pace it felt there, one
+        // that never did at its pace by day, and is caught out.
+        let home = Pos::new(0, 0);
+        let day = Trip {
+            tile_umin: 62_500,
+            home,
+            walk_j_per_tile: 130,
+            gather_j_per_hour: 620_000,
+            light_umin: 60_000_000,
+            dark_kj: 0,
+            return_permille: 1000,
+            night_pace_permille: 1000,
+        };
+        let learnt = Trip {
+            night_pace_permille: 500,
+            ..day
+        };
+        // 480 tiles out (half an hour), an hour's light: the gathering cut
+        // at its end, the walk home all in the dark, twice as long.
+        assert_eq!(dark_walk_extra_umin(480, 480, HOUR_UMIN, day), 0);
+        assert_eq!(
+            dark_walk_extra_umin(480, 480, HOUR_UMIN, learnt),
+            30_000_000
+        );
+        let far = Pos::new(480, 0);
+        assert!(
+            worth((2500, HOUR_UMIN), home, far, learnt) < worth((2500, HOUR_UMIN), home, far, day)
+        );
+        // In a whole day's light, nothing changes.
+        let noon = Trip {
+            light_umin: u64::MAX,
+            ..learnt
+        };
+        assert_eq!(dark_walk_extra_umin(480, 480, HOUR_UMIN, noon), 0);
+    }
+
+    #[test]
     fn the_walk_home_is_paid_once_a_load_by_the_share_of_the_arms_it_fills() {
         // 3 December 2026 (P7 of the paths study): every place paid the
         // whole walk home, so a place by the camp cost about what one at
@@ -19424,6 +19515,7 @@ mod tests {
             light_umin: u64::MAX,
             dark_kj: 0,
             return_permille: 1000,
+            night_pace_permille: 1000,
         };
         let tenth = Trip {
             return_permille: 100,
@@ -19462,6 +19554,7 @@ mod tests {
             light_umin: u64::MAX,
             dark_kj: 0,
             return_permille: 1000,
+            night_pace_permille: 1000,
         };
         // At home: an hour of a plant giving 2,500 kJ nets 1,880.
         assert_eq!(worth((2500, HOUR_UMIN), home, home, trip), 1880);
@@ -22669,6 +22762,7 @@ mod tests {
                                     light_umin: u64::MAX,
                                     dark_kj: 0,
                                     return_permille: 1000,
+                                    night_pace_permille: 1000,
                                 },
                             ),
                         )),
