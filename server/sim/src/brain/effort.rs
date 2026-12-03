@@ -213,9 +213,9 @@ impl super::Brains {
                 m.learning += 1;
                 days += u64::from(e.learnt);
             }
-            for i in 0..3 {
-                innate[i] += e.innate[i].abs_diff(1000);
-                now[i] += e.factor[i].abs_diff(1000);
+            for (k, (born, believed)) in e.innate.iter().zip(&e.factor).enumerate() {
+                innate[k] += born.abs_diff(1000);
+                now[k] += believed.abs_diff(1000);
             }
         }
         let n = u64::from(m.minds).max(1);
@@ -234,8 +234,8 @@ mod tests {
     fn the_innate_belief_is_rough_and_its_own() {
         let a = Effort::innate(7, 1);
         let b = Effort::innate(7, 2);
-        for i in 0..3 {
-            assert!((700..=1300).contains(&a.factor[i]));
+        for f in &a.factor {
+            assert!((700..=1300).contains(f));
         }
         assert_ne!(a.factor, b.factor, "each its own draw");
     }
