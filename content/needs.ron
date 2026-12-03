@@ -1792,6 +1792,12 @@
     //   sick_at_fire — someone sick lay at its fire lately (below);
     //   ate          — what it ate most the day before;
     //   drank        — the place where it last drank;
+    //   near_cough   — it lay near someone who coughed in the night
+    //                  (D68, amended 3 December 2026; below);
+    //   drank_kept   — it drank water kept in a hollow: one it had not
+    //                  filled itself, one it filled that journée or the
+    //                  one before, or one it filled before (its own
+    //                  gestures; below);
     // episodes_kept: 8 — the episodes a problem keeps, the oldest dropping;
     // new_camp_nights: 4 — a camp slept at fewer nights in a row is new;
     // old_camp_seasons: 1 — more than a season in a row, old; between,
@@ -1799,6 +1805,14 @@
     // crowd_some: 6, crowd_many: 16 — a fire of fewer than 6 is a few, of
     //                16 or more many, between some;
     // sick_seen_nights: 2 — a sick body seen at its fire these two nights;
+    // cough_heard_tiles: 3, cough_heard_nights: 4 — a cough heard by who
+    //                lies within 3 tiles, noted these four nights (the
+    //                chest's 1 to 3 journées of incubation and the night
+    //                before its signs: a shorter window would never hold
+    //                the night it was caught);
+    // kept_water_days: 4 — the kept water drunk these four journées (the
+    //                stale water weighs the journée it was drunk and the
+    //                next, then the gut's 1 to 2 of incubation);
     // notice_from: 3 — no noticing with fewer than three episodes;
     // notice_percent_by_will: [(0, 1), (20, 3), (50, 8), (100, 20)] — the
     //                chance to notice at a mark with a full list (8), by
@@ -1875,6 +1889,8 @@
             ("sick_at_fire", "company"),
             ("ate", "food"),
             ("drank", "water"),
+            ("near_cough", "company"),
+            ("drank_kept", "water"),
         ],
         episodes_kept: 8,
         new_camp_nights: 4,
@@ -1882,6 +1898,9 @@
         crowd_some: 6,
         crowd_many: 16,
         sick_seen_nights: 2,
+        cough_heard_tiles: 3,
+        cough_heard_nights: 4,
+        kept_water_days: 4,
         notice_from: 3,
         notice_percent_by_will: [(0, 1), (20, 3), (50, 8), (100, 20)],
         child_times: 2,

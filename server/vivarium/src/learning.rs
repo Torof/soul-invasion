@@ -84,6 +84,24 @@ fn truth(illness: Option<&Illness>, ailment: Option<Ailment>, clue: Clue) -> u8 
         Clue::SickAtFire => {
             u8::from(!gut && illness.night_near_permille + illness.day_near_permille > 0)
         }
+        // Lying near a cough is the breath's own road (D68): true of the
+        // chest; never of the gut.
+        Clue::NearCough => {
+            if !gut && illness.night_near_permille > 0 {
+                2
+            } else {
+                0
+            }
+        }
+        // Water kept past its journées goes stale and gives the gut
+        // (D49, amended 29 November 2026): a hollow known old is the
+        // cause, one of unknown age partly, one filled the same journée
+        // or the one before never.
+        Clue::DrankKept(k) => match (gut, k) {
+            (true, 2) => 2,
+            (true, 0) => 1,
+            _ => 0,
+        },
         Clue::Ate(_)
         | Clue::SetOffLight(_)
         | Clue::Walk(_)
@@ -175,6 +193,14 @@ fn words(content: &Content, problem: &str, suspects: &[Suspect]) -> String {
         ),
         Clue::Underfoot => "underfoot".to_owned(),
         Clue::Asleep => "asleep".to_owned(),
+        Clue::NearCough => "near_cough".to_owned(),
+        Clue::DrankKept(k) => format!(
+            "drank_kept:{}",
+            sim::memory::KEPT
+                .get(usize::from(k))
+                .copied()
+                .unwrap_or("?")
+        ),
     };
     let accused: Vec<String> = suspects.iter().map(one).collect();
     format!("{problem}: {}", accused.join(" + "))

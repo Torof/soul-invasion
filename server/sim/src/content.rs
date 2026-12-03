@@ -2147,7 +2147,7 @@ impl Passages {
 /// The circumstances a body may note in an episode (D59), each a thing it
 /// perceives itself: the code knows how to perceive each, the content
 /// says which are noted and of what kind each is.
-pub const CLUES: [&str; 17] = [
+pub const CLUES: [&str; 19] = [
     "camp",
     "camp_age",
     "season",
@@ -2165,6 +2165,8 @@ pub const CLUES: [&str; 17] = [
     "held",
     "underfoot",
     "asleep",
+    "near_cough",
+    "drank_kept",
 ];
 
 /// The kinds of cause a circumstance may be of (D59): recorded with a
@@ -2200,6 +2202,18 @@ pub struct Learning {
     pub crowd_many: u32,
     /// A sick body seen at one's fire within this many nights is noted.
     pub sick_seen_nights: u32,
+    /// A cough is heard at night by a body lying within this many tiles
+    /// of who coughs (D68, amended 3 December 2026). 0: never heard.
+    #[serde(default)]
+    pub cough_heard_tiles: u32,
+    /// A cough heard within this many nights is noted as `near_cough`.
+    #[serde(default)]
+    pub cough_heard_nights: u32,
+    /// The journées over which the kept water drunk is noted as
+    /// `drank_kept` (D68, amended 3 December 2026): its window covers the
+    /// gut's incubation, or the water would never be suspected.
+    #[serde(default)]
+    pub kept_water_days: u32,
     /// Noticing is drawn only at a mark whose problem keeps this many
     /// episodes or more.
     pub notice_from: u32,
@@ -2524,6 +2538,9 @@ impl Learning {
             crowd_some: 6,
             crowd_many: 16,
             sick_seen_nights: 2,
+            cough_heard_tiles: 0,
+            cough_heard_nights: 0,
+            kept_water_days: 0,
             notice_from: 3,
             notice_percent_by_will: vec![(0, 1), (20, 3), (50, 8), (100, 20)],
             child_times: 2,
