@@ -960,6 +960,8 @@ clock, the only field no seed decides.
 | `learnt.products.lived` | At the end, over the living (O47, 3 December 2026): of the deeds each keeps, saw give a thing or heard told (a take left out), those whose product it knows by its own hands | deeds |
 | `learnt.products.told` | Of them, known by a tale that named the product | deeds |
 | `learnt.products.unknown` | Of them, not known until tried | deeds |
+| `learnt.meal_order.taken` | The meal order believed (3 December 2026): over the run, the heaps taken from a reserve to eat or to feed a young one, each the heap the taker believed spoils first (its age as seen and the keep it believes of its food, O11) | count |
+| `learnt.meal_order.not_the_worlds_first` | Of them, those that were not the world's first to spoil in that reserve: where a belief and the world part | count |
 | `fatigue.morning.bodies` | Fatigue (D61), its own block, last: the grown bodies (16 years and more, alive) counted each morning (an eighth of the day after dawn), summed over the days | body-days |
 | `fatigue.morning.sleep_x10` | Their mean need for sleep in the morning (`fatigue`, 0 to 100), in tenths of a point; `null` with none | tenths, or null |
 | `fatigue.morning.tired_x10` | Their mean short fatigue (`tiredness`, 0 to 100: the breath and muscles of the moment) | tenths, or null |

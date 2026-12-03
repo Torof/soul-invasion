@@ -291,6 +291,10 @@ pub(super) struct Reserves {
     /// day, the residents; and the bodies that came to lay food where
     /// they last saw the reserve and found none (a measure).
     pub(super) fire_moves: FireMoves,
+    /// The heaps taken from a reserve to eat or to feed, and of them those
+    /// not the world's first to spoil there: the meal order believed (a
+    /// measure, 3 December 2026).
+    pub(super) meal_order: (u64, u64),
 }
 
 /// The fires that passed and what the minds made of it (N2a, 3 December
@@ -310,14 +314,41 @@ pub struct FireMoves {
     pub learnt_at_circle: u64,
 }
 
-/// A heap of a reserve, or carried: its id, where it lies, its energy and
-/// the tick it spoils at.
+/// A heap of a reserve, or carried: its id, where it lies, its energy,
+/// the tick it spoils at (the world's, read only to drop a heap gone
+/// rotten, a state seen), its food and the tick it was gathered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Heap {
     item: ItemId,
     at: Option<Pos>,
     kj: u64,
     ends: u64,
+    material: Option<u16>,
+    made: u64,
+}
+
+impl Heap {
+    /// When `mind` believes it spoils (the whisper line of the meal order,
+    /// 3 December 2026): its age as seen (how long ago it was gathered:
+    /// fresh or wilting, an evident state) and the keep `mind` believes of
+    /// its food (O11). A food whose keep it does not know it believes
+    /// spoiling at once: eaten, or laid, first.
+    fn believed_end(&self, mind: &Mind, per_day: u64) -> u64 {
+        let days = self
+            .material
+            .and_then(|m| mind.stores.keep(m))
+            .map_or(0, |k| u64::from(k.days));
+        self.made.saturating_add(days.saturating_mul(per_day))
+    }
+}
+
+/// Of `heaps`, the one `mind` believes spoils first (then by id): eaten or
+/// taken first.
+fn believed_first(heaps: &[Heap], mind: &Mind, per_day: u64) -> Option<Heap> {
+    heaps
+        .iter()
+        .min_by_key(|h| (h.believed_end(mind, per_day), h.item))
+        .copied()
 }
 
 /// The food heap `item` as [`Heap`], unless it is not food or spoiled.
@@ -346,6 +377,12 @@ fn heap_of(world: &World, rules: &Content, found: &crate::Item) -> Option<Heap> 
         at: found.pos(),
         kj: u64::from(food.energy_kj(found.mass_g())),
         ends,
+        material: rules
+            .materials
+            .iter()
+            .position(|m| m.id == found.material())
+            .and_then(|i| u16::try_from(i).ok()),
+        made: found.made().0,
     })
 }
 
@@ -361,6 +398,13 @@ fn near(a: Pos, b: Pos) -> bool {
 }
 
 impl Reserves {
+    /// A heap taken from a reserve to eat or to feed: `not_the_worlds`
+    /// when it is not the world's first to spoil there (a measure).
+    fn counted_meal(&mut self, not_the_worlds: bool) {
+        self.meal_order.0 += 1;
+        self.meal_order.1 += u64::from(not_the_worlds);
+    }
+
     /// The young handed food since the last call (step 5).
     pub(super) fn take_handed(&mut self) -> BTreeSet<BodyId> {
         std::mem::take(&mut self.handed)
@@ -819,9 +863,13 @@ pub(super) fn feed_young(
             return None;
         }
         let (heaps, _) = reserves.heaps(world, rules, camp);
-        let first = heaps.first()?;
+        let per_day = world.calendar().ticks_per_day();
+        let first = believed_first(&heaps, mind, per_day)?;
         let heap_at = first.at?;
+        let not_the_worlds = heaps.first().is_some_and(|h| h.item != first.item);
+        drop(heaps);
         if near(heap_at, here) {
+            reserves.counted_meal(not_the_worlds);
             // A handful for the young, the hearth's: it thinks again at
             // once, the handful in hand.
             let mass = world.kept(first.item).map_or(0, crate::Item::mass_g);
@@ -924,7 +972,7 @@ fn cares_enough(
 pub(super) fn eat_at_hearth(
     world: &World,
     rules: &Content,
-    (reserves, news): (&Reserves, &mut Vec<News>),
+    (reserves, news): (&mut Reserves, &mut Vec<News>),
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
     seed: u64,
@@ -947,8 +995,11 @@ pub(super) fn eat_at_hearth(
     } else {
         None
     };
-    // The heaps come what spoils first first.
-    let first = heaps.first()?;
+    // The heap it believes spoils first comes first (before, the world's
+    // own spoiling tick: a whisper).
+    let first = believed_first(&heaps, mind, world.calendar().ticks_per_day())?;
+    let not_the_worlds = heaps.first().is_some_and(|h| h.item != first.item);
+    drop(heaps);
     let at = first.at?;
     let decision = |intention| {
         Some(Decision {
@@ -966,6 +1017,7 @@ pub(super) fn eat_at_hearth(
                 at: world.tick().0,
             });
         }
+        reserves.counted_meal(not_the_worlds);
         return decision(Intention::Eat {
             body: id,
             item: first.item,
@@ -1027,7 +1079,9 @@ pub(super) fn put_down(
     if total <= keep {
         return None;
     }
-    carried.sort_by_key(|h| (h.ends, h.item));
+    // What it believes spoils first goes down first.
+    let per_day = world.calendar().ticks_per_day();
+    carried.sort_by_key(|h| (h.believed_end(mind, per_day), h.item));
     // A heap goes down when most of it is beyond what it keeps.
     let spare = *carried.iter().find(|h| total - h.kj / 2 >= keep)?;
     let camp = camp_of(reserves, mind.ways.home);
@@ -1542,6 +1596,50 @@ impl Brains {
 mod tests {
     use super::super::{BEARER_CHUNKS, Food, Land, Lru, Placed, Store, decide};
     use super::*;
+
+    #[test]
+    fn the_heap_believed_to_spoil_first_comes_first_not_the_worlds() {
+        // The whisper line of the meal order (3 December 2026): its age as
+        // seen and the keep it believes, not the world's spoiling tick.
+        let per_day = 1440;
+        let heap = |item: u64, material: u16, made: u64, ends: u64| Heap {
+            item: ItemId(item),
+            at: None,
+            kj: 100,
+            ends,
+            material: Some(material),
+            made,
+        };
+        // The world: the berries (0) spoil before the nuts (1).
+        let berries = heap(1, 0, 0, 2 * per_day);
+        let nuts = heap(2, 1, 0, 30 * per_day);
+        let mut mind = Mind::new(Pos::new(0, 0));
+        // Knowing neither keep, it believes both spoil at once: the first
+        // by id.
+        assert_eq!(
+            believed_first(&[nuts, berries], &mind, per_day),
+            Some(berries)
+        );
+        // Believing the berries keep long and the nuts not, it eats the
+        // nuts first: its belief, not the world's.
+        mind.stores.believing(0, 40);
+        mind.stores.believing(1, 3);
+        assert_eq!(believed_first(&[berries, nuts], &mind, per_day), Some(nuts));
+        // Its belief right, the berries first; an older heap of the same
+        // food before a fresher one.
+        mind.stores.believing(0, 2);
+        mind.stores.believing(1, 30);
+        assert_eq!(
+            believed_first(&[nuts, berries], &mind, per_day),
+            Some(berries)
+        );
+        let older = heap(3, 1, 0, 30 * per_day);
+        let fresher = heap(4, 1, 5 * per_day, 35 * per_day);
+        assert_eq!(
+            believed_first(&[fresher, older], &mind, per_day),
+            Some(older)
+        );
+    }
     use crate::content::{Fire, Pooling};
     use crate::map::{Map, Terrain};
     use crate::time::Calendar;

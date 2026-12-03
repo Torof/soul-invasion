@@ -172,6 +172,12 @@ impl Stores {
         }
     }
 
+    /// A body believing `material` keeps `days` journées, lived (tests).
+    #[cfg(test)]
+    pub(super) fn believing(&mut self, material: u16, days: u32) {
+        self.set(material, days, How::Lived);
+    }
+
     /// A store wanting `kj` (tests): a day's eating of `kj`, no keep
     /// known, so one journée's.
     #[cfg(test)]

@@ -6890,6 +6890,14 @@ impl Brains {
         &self.reserves.fire_moves
     }
 
+    /// The heaps taken from a reserve to eat or to feed, and of them those
+    /// not the world's first to spoil there: the meal order believed (3
+    /// December 2026).
+    #[must_use]
+    pub fn meal_order(&self) -> (u64, u64) {
+        self.reserves.meal_order
+    }
+
     /// The mind of `body`, if the brain pilots it.
     pub fn mind(&self, body: BodyId) -> Option<&Mind> {
         self.minds.get(&body)
