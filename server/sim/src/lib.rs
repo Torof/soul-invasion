@@ -51,7 +51,7 @@ pub use content::{
     Needs, Sex, Spawn,
 };
 pub use geology::{Geology, Rock};
-pub use illness::{Ailment, HearthCount, Immunity, Route, Sickness, Source};
+pub use illness::{Ailment, HearthCount, Immunity, Route, Sickness, Source, Symptom};
 pub use life::Pregnancy;
 pub use map::{
     CHUNK_SIZE, ChunkPos, FinePos, MM_PER_TILE, Map, MapSpec, Pos, Side, Terrain, line_clear,
@@ -344,10 +344,10 @@ impl Condition {
             };
             // The walk tires by the metre it walks (`walked`), not here.
             if !matches!(exertion, content::Exertion::Walk { .. }) {
-                let mut spent = self.spent();
+                let before = self.spent();
+                let mut spent = before;
                 tiredness.spend(needs, &mut spent, exertion, 1, per_day);
-                self.tiredness = Gauge(spent.short);
-                self.weariness = Gauge(spent.deep);
+                self.set_spent(needs, before, spent);
             }
         }
         (toil.toiling && !self.asleep).then(|| {
@@ -355,6 +355,32 @@ impl Condition {
                 .worth
                 .felt(self.fatigue.points(), self.weariness.points())
         })
+    }
+
+    /// Its two fatigues set from `before` to `after`: a rise faster by the
+    /// content's `sick_tire_percent` while sick (D68, amended 3 December
+    /// 2026: a sick body has little strength), a fall as it comes.
+    fn set_spent(&mut self, needs: &content::Needs, before: content::Spent, after: content::Spent) {
+        let percent = match (self.showing(), &needs.illness) {
+            (Some(_), Some(illness)) => u64::from(illness.sick_tire_percent),
+            _ => 100,
+        };
+        let max = 100 * content::SPENT_POINT;
+        let faster = |from: u64, to: u64| {
+            if to > from {
+                (from + (to - from) * percent / 100).min(max)
+            } else {
+                to
+            }
+        };
+        self.tiredness = Gauge(faster(before.short, after.short));
+        self.weariness = Gauge(faster(before.deep, after.deep));
+    }
+
+    /// The ailment whose signs it shows, if any (D68).
+    #[must_use]
+    pub fn showing(&self) -> Option<Ailment> {
+        self.sick.filter(|s| s.showing).map(|s| s.ailment)
     }
 
     /// Its two fatigues from effort, as the tiredness's law reads them
@@ -426,10 +452,10 @@ impl Condition {
         self.walked_j += j;
         // Its tiredness by the kilometre (D61, amended 1 December 2026).
         if let Some(tiredness) = &needs.tiredness {
-            let mut spent = self.spent();
+            let before = self.spent();
+            let mut spent = before;
             tiredness.walk(needs, &mut spent, mm, load_permille);
-            self.tiredness = Gauge(spent.short);
-            self.weariness = Gauge(spent.deep);
+            self.set_spent(needs, before, spent);
         }
         self.deficit_j = (self.deficit_j + j).min(self.reserve_j(needs));
     }
@@ -440,7 +466,14 @@ impl Condition {
     /// (D61, amended 1 December 2026).
     #[must_use]
     pub fn burn_j_per_day(&self, needs: &content::Needs, exertion: content::Exertion) -> u64 {
-        let rest = self.need_j_per_day(needs) * u64::from(needs.rest_burn_percent) / 100;
+        let need = self.need_j_per_day(needs);
+        // The fever (D68, amended 3 December 2026): a share of its day's
+        // need more, whatever it does.
+        let fever = match (self.showing(), &needs.illness) {
+            (Some(_), Some(illness)) => need * u64::from(illness.fever_percent) / 100,
+            _ => 0,
+        };
+        let rest = need * u64::from(needs.rest_burn_percent) / 100 + fever;
         let kj_per_hour = match exertion {
             content::Exertion::Gather => needs.gather_kj_per_hour,
             content::Exertion::Hands => needs.hands_kj_per_hour,
@@ -462,7 +495,9 @@ impl Condition {
     }
 
     /// Its pace, walking and working, in percent of a grown body's: slower
-    /// weak or sick (the slower of the two), slower young or old.
+    /// weak or tired (the slower of the two), slower young or old. A sick
+    /// body is slower by its fatigue and weakness alone (D68, amended 3
+    /// December 2026).
     #[must_use]
     pub fn pace_percent(&self, needs: &content::Needs) -> u32 {
         self.pace_at(needs, self.spent())
@@ -477,19 +512,21 @@ impl Condition {
         } else {
             100
         };
-        let sick = match (&self.sick, &needs.illness) {
-            (Some(s), Some(illness)) if s.showing => illness.sick_pace_percent,
-            _ => 100,
-        };
         let tired = needs.tiredness.as_ref().map_or(100, |t| t.percent(spent));
-        weak.min(sick).min(tired) * self.age_pace_percent / 100
+        weak.min(tired) * self.age_pace_percent / 100
     }
 
     /// What it can still eat today, in joules: what its reserve misses,
     /// at most what is left of the day's ceiling.
     #[must_use]
     pub fn room_j(&self, needs: &content::Needs) -> u64 {
-        let ceiling = self.need_j_per_day(needs) * u64::from(needs.intake_ceiling_percent) / 100;
+        let appetite = match (self.showing(), &needs.illness) {
+            (Some(_), Some(illness)) => u64::from(illness.sick_appetite_percent),
+            _ => 100,
+        };
+        let ceiling = self.need_j_per_day(needs) * u64::from(needs.intake_ceiling_percent) / 100
+            * appetite
+            / 100;
         self.deficit_j
             .min(ceiling.saturating_sub(self.eaten_today_j))
     }
@@ -1945,6 +1982,9 @@ pub enum Event {
         reserve_percent: u32,
         /// Its age, in thousandths of an age-year.
         age_milli: u64,
+        /// Whether it dried while its signs showed (D68, amended 3
+        /// December 2026).
+        dry: bool,
     },
     /// A body died; it is now a corpse item.
     BodyDied {
@@ -3915,6 +3955,11 @@ impl World {
             }
             c.set_appetite(needs);
             let thirst_before = c.thirst.0;
+            // The gut loses water (D68, amended 3 December 2026).
+            let losing = match (c.showing(), &needs.illness) {
+                (Some(Ailment::Gut), Some(illness)) => 100 + u64::from(illness.gut_thirst_percent),
+                _ => 100,
+            };
             if needs.thirst_by_burn && need > 0 {
                 // Its thirst at the rate of what it burns (D61, amended 1
                 // December 2026): its whole day's need, the thirst of a day.
@@ -3922,10 +3967,13 @@ impl World {
                 let heat = u64::from(needs.thirst_heat_percent.get(season));
                 c.thirst.raise(
                     u64::from(needs.thirst_per_day) * GAUGE_SCALE * heat * (burn + walked_j)
-                        / (need.max(1) * 100),
+                        / (need.max(1) * 100)
+                        * losing
+                        / 100,
                 );
             } else {
-                c.thirst.raise(thirst_raise(needs, season, effort, per_day));
+                c.thirst
+                    .raise(thirst_raise(needs, season, effort, per_day) * losing / 100);
             }
             let day = self.effort.entry(body.id).or_default();
             day.burnt_j += burn + walked_j;

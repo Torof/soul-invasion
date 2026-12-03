@@ -5067,8 +5067,21 @@ pub struct Illness {
     pub gut_sick_fouling_nights: u32,
     /// Days a body healed of an ailment cannot fall ill of it again.
     pub immune_days: u32,
-    /// A sick body's pace, walking and working, in percent of its own.
-    pub sick_pace_percent: u32,
+    /// What a sick body burns more a day while its signs show, the fever,
+    /// in percent of its day's need (D68, amended 3 December 2026).
+    pub fever_percent: u32,
+    /// How fast its two fatigues rise then, in percent of a healthy body's.
+    pub sick_tire_percent: u32,
+    /// What it can eat in a day then, in percent of a healthy body's.
+    pub sick_appetite_percent: u32,
+    /// The water a sick body of the gut loses more, in percent of its
+    /// thirst's rise.
+    pub gut_thirst_percent: u32,
+    /// The thirst, in points, that dries a sick body when it reaches it at
+    /// a dawn of its episode.
+    pub dry_thirst_points: u32,
+    /// The chance an episode kills a body dried, in percent of its own.
+    pub dry_death_percent: u32,
 }
 
 impl Illness {
@@ -5145,7 +5158,8 @@ impl Illness {
             || self.day_near_permille > 1000
             || !incubation(self.gut_incubation_days)
             || !incubation(self.chest_incubation_days)
-            || !(1..=100).contains(&self.sick_pace_percent)
+            || !(1..=100).contains(&self.sick_appetite_percent)
+            || self.sick_tire_percent < 100
             || self.gut_days == 0
             || self.chest_days == 0
         {
@@ -5155,7 +5169,8 @@ impl Illness {
                  at most a million; death_compression positive; fouling_reference positive; \
                  fouling_keep_permille under 1000; night_near_permille and day_near_permille at \
                  most 1000; each incubation one journée at least, its least not over its most; \
-                 sick_pace_percent from 1 to 100; gut_days and chest_days positive",
+                 sick_appetite_percent from 1 to 100; sick_tire_percent at least 100; gut_days \
+                 and chest_days positive",
             ));
         }
         Ok(())
