@@ -12139,12 +12139,12 @@ fn decide_own(
         // A point of its way under its feet is reached, not where it
         // got lost: it walks on to the next (B6, amended 2 December 2026:
         // before, it was counted lost there, by day too).
-        let mut next = way_back(world.map(), mind, (here, camp));
+        let mut next = way_back(world, rules, mind, (here, camp));
         while let Some(target) = next
             && target == here
             && target != camp
         {
-            next = way_back(world.map(), mind, (here, camp));
+            next = way_back(world, rules, mind, (here, camp));
         }
         if let Some(target) = next {
             let aim = in_the_dark(world, rules, (id, here, camp, target), mind);
@@ -12222,7 +12222,7 @@ fn decide_own(
     setting_off(world, rules, (id, here, camp), mind, news);
     // By the way it walked between its homes, if it holds one (amended
     // 30 November 2026), else straight.
-    let (target, by_way) = set_off(world.map(), mind, (here, camp));
+    let (target, by_way) = set_off(world, rules, mind, (here, camp));
     if by_way {
         way_remembered(world, (id, here, camp), news);
     }
@@ -15050,12 +15050,24 @@ fn coarse_way(map: &Map, rules: &Content, way: &mut Vec<Pos>) {
 }
 
 /// It takes its way `way` up again from where it stands, `here` (P4 of
-/// the paths study, 3 December 2026): at the point of it nearest to here
-/// that it sees with no water or rock between, the points beyond it let
-/// go. Before, it took it up at the point it had left it, however far
-/// behind (a body 390 m from its camp sent back 1.2 km). None seen
-/// clear: the way is kept whole.
-fn take_up_way(map: &Map, way: &mut Vec<Pos>, here: Pos) {
+/// the paths study, 3 December 2026): at the point of it nearest its
+/// home, along the way, that it sees, within its `sight` (tiles) with no
+/// water or rock between; none seen, at the point nearest to here with
+/// no water or rock between, however far; the points beyond it let go.
+/// Before, it took it up at the point it had left it, however far behind
+/// (a body 390 m from its camp sent back 1.2 km); and, the same day, at
+/// the point nearest to here, which could lie farther from home than
+/// where it stood (seed 466: the walks home aimed away from it rose from
+/// 6,791 to 12,152 decisions). None seen clear: the way is kept whole.
+fn take_up_way(map: &Map, way: &mut Vec<Pos>, (here, sight): (Pos, i32)) {
+    let seen = i64::from(sight).pow(2);
+    if let Some(i) = way
+        .iter()
+        .position(|&p| far(p, here) <= seen && clear_line(map, p, here))
+    {
+        way.truncate(i + 1);
+        return;
+    }
     let mut by_distance: Vec<(i64, usize)> = way
         .iter()
         .enumerate()
@@ -15074,7 +15086,12 @@ fn take_up_way(map: &Map, way: &mut Vec<Pos>, here: Pos) {
 /// back to (D53, amended 25 November 2026): the way home is the way it
 /// came, point by point, the latest first; its way all walked back, home
 /// from there. `None`: no way left it knows.
-fn way_back(map: &Map, mind: &mut Mind, (here, camp): (Pos, Pos)) -> Option<Pos> {
+fn way_back(
+    world: &World,
+    rules: &Content,
+    mind: &mut Mind,
+    (here, camp): (Pos, Pos),
+) -> Option<Pos> {
     let walked_back_to = mind.back_to.take();
     if let Some(p) = walked_back_to
         && mind.trail.last() == Some(&p)
@@ -15084,7 +15101,11 @@ fn way_back(map: &Map, mind: &mut Mind, (here, camp): (Pos, Pos)) -> Option<Pos>
     if walked_back_to.is_some() && mind.trail.is_empty() {
         return Some(camp);
     }
-    take_up_way(map, &mut mind.trail, here);
+    take_up_way(
+        world.map(),
+        &mut mind.trail,
+        (here, sight_at(world, rules, here)),
+    );
     let p = *mind.trail.last()?;
     mind.back_to = Some(p);
     Some(p)
@@ -15382,10 +15403,19 @@ fn sees_nobody(world: &World, rules: &Content, (id, here): (BodyId, Pos)) -> boo
 /// nearest to where it stands ([`take_up_way`], 3 December 2026); else
 /// straight, as before, the way it came walked only once stopped short.
 /// Whether it set off by its way.
-fn set_off(map: &Map, mind: &mut Mind, (here, camp): (Pos, Pos)) -> (Pos, bool) {
+fn set_off(
+    world: &World,
+    rules: &Content,
+    mind: &mut Mind,
+    (here, camp): (Pos, Pos),
+) -> (Pos, bool) {
     mind.back_to = None;
     if mind.home_ways.remembered {
-        take_up_way(map, &mut mind.trail, here);
+        take_up_way(
+            world.map(),
+            &mut mind.trail,
+            (here, sight_at(world, rules, here)),
+        );
     }
     if mind.home_ways.remembered
         && let Some(&p) = mind.trail.last()
@@ -17985,7 +18015,7 @@ fn move_turn(
         // it waits for the next change, as one stopped short of its camp
         // does.
         let Some(p) = by_way
-            .then(|| way_back(world.map(), mind, (here, to)))
+            .then(|| way_back(world, rules, mind, (here, to)))
             .flatten()
         else {
             home_walk_stopped(world, (id, here, to), mind, news);
@@ -18005,7 +18035,7 @@ fn move_turn(
             mind.back_to = None;
             to
         } else {
-            let (p, set) = set_off(world.map(), mind, (here, to));
+            let (p, set) = set_off(world, rules, mind, (here, to));
             if set {
                 way_remembered(world, (id, here, to), news);
             }
@@ -21455,8 +21485,9 @@ mod tests {
     fn stopped_short_of_its_camp_it_takes_its_way_up_again_from_where_it_stands() {
         // 3 December 2026 (P4 of the paths study): the way back was taken
         // up at the point it left it, however far behind; it is taken up
-        // at its point nearest to where the body stands, seen with no
-        // water or rock between.
+        // at its point nearest its home that it sees (its sight, 60 tiles
+        // here, no water or rock between); none seen, at its point
+        // nearest to where it stands, clear of water and rock.
         let rules = rules();
         let way = vec![
             Pos::new(25, 5),
@@ -21466,20 +21497,26 @@ mod tests {
             Pos::new(100, 20),
             Pos::new(85, 40),
         ];
-        for (river, first) in [(120, Pos::new(65, 5)), (62, Pos::new(45, 5))] {
-            let world = field(128, river, Pos::new(60, 10));
+        let home = Pos::new(5, 5);
+        for (river, at, first, then) in [
+            (120, Pos::new(60, 10), Pos::new(25, 5), home),
+            (120, Pos::new(100, 30), Pos::new(65, 5), Pos::new(45, 5)),
+            (40, Pos::new(60, 10), Pos::new(45, 5), Pos::new(25, 5)),
+        ] {
+            let world = field(128, river, at);
             let mut brains = piloted(&world);
             let id = world.bodies[0].id();
             let mind = brains.minds.get_mut(&id).unwrap();
+            assert_eq!(mind.ways.home, home);
             (mind.trail, mind.trail_home) = (way.clone(), mind.ways.home);
             (mind.doing, mind.stopped) = (Doing::Home, true);
             let to = |target| Intention::MoveTo { body: id, target };
-            // Before: back to (85, 40), 30 tiles farther from its camp.
+            // Before: back to (85, 40), farther from its camp.
             let back = decide_alone(&world, &rules, id, mind).expect("it walks back");
-            assert_eq!(back.intention, to(first), "river at x {river}");
+            assert_eq!(back.intention, to(first), "river at x {river}, from {at:?}");
             mind.stopped = true;
             let back = decide_alone(&world, &rules, id, mind).expect("on back");
-            assert_eq!(back.intention, to(Pos::new(first.x - 20, 5)));
+            assert_eq!(back.intention, to(then), "river at x {river}, from {at:?}");
         }
     }
 
