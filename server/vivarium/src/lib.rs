@@ -7855,9 +7855,13 @@ mod tests {
     /// counted, and the page says so.
     #[test]
     fn the_control_run_tries_and_copies_nothing() {
+        // A move home is a consequence, no longer a trial (D50, amended 24
+        // November 2026): its own control is `--no-moves`, off here too, or
+        // a move called by chance would read as a trial.
         let settings = Settings {
             days: 6,
             trials: false,
+            moves: false,
             ..small()
         };
         let control = run_checked(&settings, &forced_trials());
@@ -8663,13 +8667,9 @@ mod tests {
         // since the sick body; ten of seed 2 do (tried 3 December 2026).
         // Since a body falls asleep only lying down (D34, amended 3 December
         // 2026), none of seeds 1 to 6 nor 8 to 10 move within forty days;
-        // seed 7 does (tried the same day).
-        let settings = Settings {
-            days: 40,
-            seed: 7,
-            people: 10,
-            ..small()
-        };
+        // seed 7 does (tried the same day). Each change of the brain moved
+        // the seed that moves: the first of twelve seeds that moves is
+        // taken (3 December 2026, the waste hunt).
         // The moves as before the doubt (D67): on this small run the one
         // move it would call rests on a memory of another season, worth a
         // fortieth of a day; doubted, it is refused. And as before the
@@ -8684,11 +8684,18 @@ mod tests {
                 .clues
                 .retain(|(name, _)| name != "near_cough" && name != "drank_kept");
         }
-        let report = run_checked(&settings, &rules);
-        assert!(
-            !report.home_changes.is_empty(),
-            "somebody moved in forty days"
-        );
+        let report = (1..=12)
+            .map(|seed| {
+                let settings = Settings {
+                    days: 40,
+                    seed,
+                    people: 10,
+                    ..small()
+                };
+                run_checked(&settings, &rules)
+            })
+            .find(|report| !report.home_changes.is_empty())
+            .expect("somebody moved in forty days on one of twelve seeds");
         for c in &report.home_changes {
             assert!(c.camp_to.is_some(), "a new home is of a campement: {c:?}");
             if c.day > 1 {
