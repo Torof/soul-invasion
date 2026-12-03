@@ -238,7 +238,8 @@ pub struct Chain {
     ticks_per_minute: u64,
 }
 
-/// What a mind told since dawn of its way home (amended 3 December 2026).
+/// What a mind told since dawn of its way home (amended 3 December 2026);
+/// a walk home stopped counts only if the body has not moved since.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Told {
     lost: bool,
@@ -352,6 +353,11 @@ impl Chain {
             }
             let moved = t.at != b.at();
             t.at = b.at();
+            if moved {
+                // A walk stopped earlier and taken up again is no reason
+                // to lie down tonight: only the last stop before lying is.
+                t.told.no_way = None;
+            }
             if hourly {
                 y.lived_hours += 1;
                 y.walker_hours += u64::from(walker);

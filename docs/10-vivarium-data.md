@@ -649,7 +649,7 @@ clock, the only field no seed decides.
 | `chain.away[].exhausted` | Overcome on its feet: it fell asleep without lying down, its fatigue at the law's `upright_collapse_points` (D34, amended 3 December 2026), or full | dawns |
 | `chain.away[].exhausted_walking` | Of them, overcome while walking (it had moved the tick before) | dawns |
 | `chain.away[].lost` | Lay down by its brain away from home on the day it was lost in the dark (`News::LostInTheDark`, D61), neither by its way nor for a goal | dawns |
-| `chain.away[].no_way` | Lay down by its brain away from home on the day a walk home stopped with no way left (`News::HomeWalkStopped`, D53), and not lost | dawns |
+| `chain.away[].no_way` | Lay down by its brain away from home where a walk home stopped with no way left (`News::HomeWalkStopped`, D53), not having moved since, and not lost | dawns |
 | `chain.away[].no_way_by.*` | Of them, what stopped that walk, the last of the day: `water`, `rock`, `no_way` or `none` (nothing seen) | dawns |
 | `chain.away[].chose_here` | Lay down by its brain away from home on the day it chose to stay where it stood at the dark (`News::Turned`, `stay`, when `dark`), neither lost nor stopped | dawns |
 | `chain.away[].lay_other` | Lay down by its brain away from home with none of the above told that day (the dark or drowsiness found it on a plain errand) | dawns |
