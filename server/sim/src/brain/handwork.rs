@@ -513,6 +513,10 @@ pub struct Handwork {
     /// Of them, and of the deeds it keeps, those that gave a thing in
     /// the trial of its hands under way: what the trial's end may keep.
     pub(super) trial_seen: Vec<Deed>,
+    /// What deeds it heard told give (O47, 3 December 2026): a novelty
+    /// told names the thing it made ([`Record::Deed`]); the latest told
+    /// first kept, [`TOLD_KEPT`] at most.
+    pub(super) told: Vec<(Deed, u16)>,
     /// The thread of the trial under way (amended 28 November 2026,
     /// fourth round): each gesture that gave a thing, with the very
     /// things it was done on and with and the very thing that came, the
@@ -1154,9 +1158,75 @@ fn folds_into(rules: &Content, kind: u16) -> Option<u16> {
     matches!(folded, Folded::Hollow(_)).then_some(kind | HOLLOW)
 }
 
+/// How many told products a mind keeps ([`Handwork::told`]).
+const TOLD_KEPT: usize = 32;
+
+impl Handwork {
+    /// It heard told that `deed` made `made` (O47).
+    pub(super) fn heard_made(&mut self, deed: Deed, made: u16) {
+        self.told.retain(|(d, _)| *d != deed);
+        self.told.push((deed, made));
+        if self.told.len() > TOLD_KEPT {
+            self.told.remove(0);
+        }
+    }
+}
+
+/// What `mind` believes `deed` gives (O47, 3 December 2026; the project
+/// lead: everything the brain uses is learnt): the thing it saw the deed
+/// give in its own hands (a deed it did, or saw give a thing), as the
+/// world gives it ([`product`]); else the thing a teller said the deed
+/// made; else nothing known until it is tried. A take gives the thing
+/// taken, in sight. Before, a deed only heard was known to give what the
+/// world's law says.
+pub(super) fn gives(rules: &Content, mind: &Mind, deed: Deed) -> Option<u16> {
+    let h = &mind.handwork;
+    if deed.gesture == Gesture::PickUp
+        || h.seen.contains(&deed)
+        || h.trial_seen.contains(&deed)
+        || h.practised(deed) > 0
+    {
+        return product(rules, deed);
+    }
+    h.told
+        .iter()
+        .rev()
+        .find(|(d, _)| *d == deed)
+        .map(|&(_, m)| m)
+}
+
+impl Mind {
+    /// For the measure (O47), read by no rule: of the deeds its hands
+    /// keep, saw give a thing or heard told, how many it knows what they
+    /// give by its own hands, by a tale, or not at all (a take left out:
+    /// it gives the thing taken).
+    #[must_use]
+    pub fn products_known(&self) -> [u32; 3] {
+        let h = &self.handwork;
+        let mut deeds: Vec<Deed> = self.ways.hands.iter().collect();
+        for d in h.told.iter().map(|(d, _)| *d).chain(h.seen.iter().copied()) {
+            if !deeds.contains(&d) {
+                deeds.push(d);
+            }
+        }
+        let mut out = [0; 3];
+        for d in deeds.into_iter().filter(|d| d.gesture != Gesture::PickUp) {
+            let i = if h.seen.contains(&d) || h.trial_seen.contains(&d) || h.practised(d) > 0 {
+                0
+            } else if h.told.iter().any(|(t, _)| *t == d) {
+                1
+            } else {
+                2
+            };
+            out[i] += 1;
+        }
+        out
+    }
+}
+
 /// The kind of thing a deed gives, as the world computes it: the thing
 /// picked, the bark cut, the thing folded into a hollow. What a body that
-/// did the deed, or heard it told, knows of it.
+/// did the deed knows of it ([`gives`]).
 fn product(rules: &Content, deed: Deed) -> Option<u16> {
     match deed.gesture {
         Gesture::PickUp => Some(deed.on),
@@ -1221,8 +1291,9 @@ fn descendants(rules: &Content, deeds: &[Deed], material: u16) -> Vec<u16> {
     out
 }
 
-/// The materials `deeds` use or give: kept, the rest let go.
-fn used(rules: &Content, deeds: &[Deed]) -> Vec<u16> {
+/// The materials `deeds` use or give, as `mind` knows them ([`gives`]):
+/// kept, the rest let go.
+fn used(rules: &Content, mind: &Mind, deeds: &[Deed]) -> Vec<u16> {
     let mut out = Vec::new();
     for &deed in deeds {
         // A put-in holds the thing it puts in, not what it puts there.
@@ -1236,7 +1307,7 @@ fn used(rules: &Content, deeds: &[Deed]) -> Vec<u16> {
         if deed.with != NOTHING {
             out.push(deed.with);
         }
-        if let Some(p) = product(rules, deed) {
+        if let Some(p) = gives(rules, mind, deed) {
             out.extend(descendants(rules, deeds, p));
         }
     }
@@ -1913,7 +1984,7 @@ fn let_go(
     // that a kept deed needs the product of is not let go, else it was
     // taken up for the cut and let go again without end.
     let known = wanted(rules, mind, false);
-    let keep = used(rules, &known);
+    let keep = used(rules, mind, &known);
     let food = |m: u16| stuff(rules, m).is_some_and(|m| m.food.is_some());
     let served = &mind.handwork;
     // Water lying in a hollow is no thing its hands hold (amended 29
@@ -2103,7 +2174,7 @@ fn laid_choice(
         return out;
     };
     let kept: Vec<Deed> = mind.ways.hands.iter().collect();
-    let keeps = used(rules, &kept);
+    let keeps = used(rules, mind, &kept);
     let hungry = body.condition().hunger.points() >= super::HUNGRY;
     let is_food = |i: &crate::Item| {
         rules
@@ -2921,13 +2992,13 @@ pub(super) fn something_new(
 /// hollow a put-in fills; for a take-out, the room it makes in a kind of
 /// hollow a put-in among them fills with another kind of thing (amended
 /// 1 December 2026, O39: before, only a put-in of food, named).
-fn feeds(rules: &Content, wanted: &[Deed], deed: Deed) -> bool {
+fn feeds(rules: &Content, mind: &Mind, wanted: &[Deed], deed: Deed) -> bool {
     if deed.gesture == Gesture::TakeOut {
         return wanted
             .iter()
             .any(|k| k.gesture == Gesture::PutIn && k.with == deed.with && k.on != deed.on);
     }
-    product(rules, deed).is_some_and(|p| {
+    gives(rules, mind, deed).is_some_and(|p| {
         wanted.iter().any(|k| {
             k.with == p
                 || (matches!(
@@ -3078,7 +3149,7 @@ fn wanted_in(rules: &Content, mind: &Mind, after: After) -> Vec<Deed> {
     left.retain(|d| !out.contains(d));
     out.sort_unstable();
     out.dedup();
-    while let Some(i) = left.iter().position(|&d| feeds(rules, &out, d)) {
+    while let Some(i) = left.iter().position(|&d| feeds(rules, mind, &out, d)) {
         let deed = left.remove(i);
         if !out.contains(&deed) {
             out.push(deed);
@@ -3107,7 +3178,7 @@ fn ends(rules: &Content, mind: &Mind, after: After) -> Vec<Deed> {
     let mut out: Vec<Deed> = kept
         .iter()
         .copied()
-        .filter(|d| !feeds(rules, &kept, *d))
+        .filter(|d| !feeds(rules, mind, &kept, *d))
         .collect();
     if trying {
         out.extend(hands.aim.iter().filter(|d| !hands.trial_seen.contains(d)));
@@ -3194,7 +3265,7 @@ fn needed(
             // the fire lived): done again when no flame is within its
             // hands' sight, the thing it lays on lying there.
             Gesture::LayOn => {
-                if product(rules, end).is_none() || world.flames_near(here, near) {
+                if gives(rules, mind, end).is_none() || world.flames_near(here, near) {
                     continue;
                 }
                 chain.deed(end)
@@ -3204,7 +3275,9 @@ fn needed(
             | Gesture::Fold
             | Gesture::Strike
             | Gesture::BreakOff => {
-                let lacked = product(rules, end).is_some_and(|p| {
+                // What it does not know a deed gives, it cannot hold: the
+                // deed is tried (O47).
+                let lacked = gives(rules, mind, end).is_none_or(|p| {
                     descendants(rules, deeds, p)
                         .iter()
                         .all(|m| !have.iter().any(|(_, h)| h == m))
@@ -3212,9 +3285,9 @@ fn needed(
                 if !lacked {
                     continue;
                 }
-                if mind.ways.hands.contains(end) {
+                if let Some(p) = gives(rules, mind, end).filter(|_| mind.ways.hands.contains(end)) {
                     // A deed kept: the thing it gives, by whichever way.
-                    product(rules, end).map_or(Step::Cannot, |p| chain.thing(p, false))
+                    chain.thing(p, false)
                 } else {
                     // A deed its trial is after: that very deed.
                     chain.deed(end)
@@ -3274,7 +3347,7 @@ impl Chain<'_> {
                     if d.with != NOTHING {
                         kinds.push(d.with);
                     }
-                    kinds.extend(product(rules, *d));
+                    kinds.extend(gives(rules, mind, *d));
                 }
                 kinds.sort_unstable();
                 kinds.dedup();
@@ -3306,7 +3379,7 @@ impl Chain<'_> {
         }
         let deeds = self.deeds;
         for &deed in deeds {
-            if deed.gesture == Gesture::PickUp || product(self.rules, deed) != Some(kind) {
+            if deed.gesture == Gesture::PickUp || gives(self.rules, self.mind, deed) != Some(kind) {
                 continue;
             }
             if let Step::Do(todo, tool) = self.deed(deed) {
@@ -4127,7 +4200,7 @@ fn resolve(
     // elsewhere it may be. True of the six gestures alike.
     if let Some((_, thing)) = mind.handwork.sought.take().filter(|(d, _)| *d == deed) {
         let came = mind.handwork.gave;
-        let as_told = match product(rules, deed) {
+        let as_told = match gives(rules, mind, deed) {
             Some(told) => {
                 // A laying's product lies where it was laid, not in
                 // the hands (piece 3 of fire, 2 December 2026).
@@ -4374,7 +4447,11 @@ mod tests {
             product(&rules, deed),
             Some(material(&rules, "branch") | FLAMES)
         );
-        brains.minds.get_mut(&id).unwrap().ways.hands.add(deed);
+        let most = rules.needs.hands.seen_kept;
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.ways.hands.add(deed);
+        // It saw the flame come of it (O47: what a deed gives is learnt).
+        mind.handwork.see(deed, most);
         let think = |world: &World, brains: &mut Brains| {
             let mind = brains.minds.get_mut(&id).unwrap();
             mind.handwork.idle = false;
@@ -5964,6 +6041,10 @@ mod tests {
         let cut = kept.iter().find(|d| d.gesture == Gesture::Cut).unwrap();
         let most = rules.needs.hands.seen_kept;
         let mind = brains.minds.get_mut(&id).unwrap();
+        // Kept, done before: what each gives is known (O47).
+        kept.iter().for_each(|d| {
+            mind.handwork.see(d, most);
+        });
         mind.ways.hands = kept;
         mind.handwork.see(strike, most);
         mind.handwork.see(cut_branch, most);
@@ -8292,5 +8373,40 @@ mod tests {
         let mut written = rules.clone();
         written.needs.problems.judge_on_outcome = false;
         assert_eq!(After::of(&written, mind, true).named, Named::Arms);
+    }
+
+    /// O47 (3 December 2026): what a deed gives is known by its own hands
+    /// or by a tale that names it, never by the world's law alone.
+    #[test]
+    fn what_a_deed_gives_is_known_by_the_hands_or_a_tale_not_by_the_law() {
+        let rules = crate::crops::tests::content();
+        let bark = material(&rules, "birch_bark");
+        let fold = Deed {
+            gesture: Gesture::Fold,
+            on: bark,
+            with: NOTHING,
+        };
+        assert_eq!(product(&rules, fold), Some(bark | HOLLOW), "the law");
+        // Kept in its hands from a trial told (no product said), never
+        // done: what it gives is not known until tried.
+        let mut mind = Mind::new(Pos::new(5, 5));
+        mind.ways.hands.add(fold);
+        assert_eq!(gives(&rules, &mind, fold), None);
+        assert_eq!(mind.products_known(), [0, 0, 1]);
+        // Told as a novelty: the thing the teller said it made.
+        mind.handwork.heard_made(fold, bark | HOLLOW);
+        assert_eq!(gives(&rules, &mind, fold), Some(bark | HOLLOW));
+        assert_eq!(mind.products_known(), [0, 1, 0]);
+        // Done by its own hands: what came.
+        let mut done = Mind::new(Pos::new(5, 5));
+        done.handwork.practised.push((fold, 1));
+        assert_eq!(gives(&rules, &done, fold), Some(bark | HOLLOW));
+        // A take gives the thing taken, in sight.
+        let take = Deed {
+            gesture: Gesture::PickUp,
+            on: bark,
+            with: NOTHING,
+        };
+        assert_eq!(gives(&rules, &Mind::new(Pos::new(5, 5)), take), Some(bark));
     }
 }
