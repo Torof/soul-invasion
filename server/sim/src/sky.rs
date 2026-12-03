@@ -27,7 +27,46 @@
               millimetres before the simulation reads them"
 )]
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
 use crate::content::{Light, Target};
+
+/// What the law of light gave before, for the light it was weighed by
+/// (amended 3 December 2026, the waste hunt): the same sky, dusk or
+/// luminance is read once, not at every look of every thought (4.8 % of a
+/// run). A pure memo: the same answers, in the same order.
+#[derive(Default)]
+struct Memo {
+    light: Option<Light>,
+    /// The sky's light of the last moment asked: (day, tick of the day,
+    /// ticks a day, dusk) and its lux.
+    sky: Option<((u64, u64, u64, u64), f64)>,
+    /// The tick of the dark by (ticks a day, dusk).
+    dark: BTreeMap<(u64, u64), u64>,
+    /// The distance seen by (luminance's bits, target's size and contrast).
+    seen: BTreeMap<(u64, u32, u32), u32>,
+}
+
+/// The entries of [`Memo::seen`] kept before it is cleared.
+const SEEN_KEPT: usize = 4_096;
+
+thread_local! {
+    static MEMO: RefCell<Memo> = RefCell::new(Memo::default());
+}
+
+/// `f` on the memo of `light`, emptied when the light is another.
+fn memo<R>(light: &Light, f: impl FnOnce(&mut Memo) -> R) -> R {
+    MEMO.with_borrow_mut(|memo| {
+        if memo.light.as_ref() != Some(light) {
+            *memo = Memo {
+                light: Some(light.clone()),
+                ..Memo::default()
+            };
+        }
+        f(memo)
+    })
+}
 
 /// One minute of arc, in radians.
 const ARC_MINUTE: f64 = std::f64::consts::PI / 10_800.0;
@@ -41,6 +80,19 @@ pub const FARTHEST_MM: u32 = 10_000_000;
 /// the world's day `day` (from 1).
 #[must_use]
 pub fn sky_lux(light: &Light, day: u64, tick_of_day: u64, per_day: u64, dusk_tick: u64) -> f64 {
+    let key = (day, tick_of_day, per_day, dusk_tick);
+    if let Some(lux) = memo(light, |m| {
+        m.sky.filter(|(k, _)| *k == key).map(|(_, lux)| lux)
+    }) {
+        return lux;
+    }
+    let lux = sky_lux_weighed(light, day, tick_of_day, per_day, dusk_tick);
+    memo(light, |m| m.sky = Some((key, lux)));
+    lux
+}
+
+/// [`sky_lux`] weighed.
+fn sky_lux_weighed(light: &Light, day: u64, tick_of_day: u64, per_day: u64, dusk_tick: u64) -> f64 {
     let sun = sun_lux(light, sun_altitude(light, tick_of_day, per_day, dusk_tick));
     sun + moon_lux(light, day, tick_of_day, per_day, dusk_tick)
         + f64::from(light.starlight_micro_lux) / 1_000_000.0
@@ -95,12 +147,23 @@ pub fn moon_lights(
 /// night is not read on the sun.
 #[must_use]
 pub fn open_dark_tick(light: &Light, per_day: u64, dusk_tick: u64) -> u64 {
+    let key = (per_day, dusk_tick);
+    if let Some(tick) = memo(light, |m| m.dark.get(&key).copied()) {
+        return tick;
+    }
+    let tick = open_dark_tick_weighed(light, per_day, dusk_tick);
+    memo(light, |m| m.dark.insert(key, tick));
+    tick
+}
+
+/// [`open_dark_tick`] weighed.
+fn open_dark_tick_weighed(light: &Light, per_day: u64, dusk_tick: u64) -> u64 {
     let per_day = per_day.max(2);
     let dusk = dusk_tick.clamp(1, per_day - 1);
     let stars = f64::from(light.starlight_micro_lux) / 1_000_000.0;
     let dark = |tick: u64| {
         let lux = sun_lux(light, sun_altitude(light, tick, per_day, dusk)) + stars;
-        seen_mm(light, &light.fruit, ground_luminance(light, lux)) < light.reach_mm
+        seen_mm_weighed(light, &light.fruit, ground_luminance(light, lux)) < light.reach_mm
     };
     // Bisection between dusk, still light, and the middle of the night.
     let (mut lo, mut hi) = (dusk, dusk + (per_day - dusk) / 2);
@@ -184,6 +247,26 @@ pub fn ground_luminance(light: &Light, lux: f64) -> f64 {
 /// seen at any distance.
 #[must_use]
 pub fn seen_mm(light: &Light, target: &Target, luminance: f64) -> u32 {
+    let key = (
+        luminance.to_bits(),
+        target.size_mm,
+        target.contrast_permille,
+    );
+    if let Some(mm) = memo(light, |m| m.seen.get(&key).copied()) {
+        return mm;
+    }
+    let mm = seen_mm_weighed(light, target, luminance);
+    memo(light, |m| {
+        if m.seen.len() >= SEEN_KEPT {
+            m.seen.clear();
+        }
+        m.seen.insert(key, mm);
+    });
+    mm
+}
+
+/// [`seen_mm`] weighed.
+fn seen_mm_weighed(light: &Light, target: &Target, luminance: f64) -> u32 {
     let lb = luminance.max(1.0e-9);
     let log = lb.log10();
     let (phi, l) = if lb >= 0.6 {
