@@ -174,8 +174,6 @@ pub(crate) mod purpose {
     /// See `TRIAL_WILL`. Since D55 only the control without the fire draws
     /// the way copied (the fire copies the way heard).
     pub(crate) const TRIAL_COPY_WAY: u64 = 0x0d50_c0b2;
-    /// See `TRIAL_WILL`.
-    pub(crate) const TRIAL_COPY_LOSS: u64 = 0x0d50_1055;
 
     /// The evening fire (D55): the jitter of a listener's credit in what a
     /// teller told it, judged once the night it heard it.
@@ -195,6 +193,10 @@ pub(crate) mod purpose {
     /// from the content's range, from the run's seed and its id, never
     /// inherited, fixed for life.
     pub(crate) const HEARTH_CARE: u64 = 0x0d58_ca4e;
+    /// A body's innate attachment (D69, the children's lot, 3 December
+    /// 2026): drawn even from the content's range, from the run's seed and
+    /// its id, never inherited, fixed for life.
+    pub(crate) const ATTACHMENT: u64 = 0x0d68_a77a;
 
     /// Moving as a consequence (D56, amended 24 November 2026): whether a
     /// listener who believes a surprise told at the fire goes and sees it.
@@ -245,6 +247,10 @@ pub(crate) mod purpose {
     /// truth each founder remembers the light, the night and each kind's
     /// season.
     pub(crate) const LEARN_LENGTH: u64 = 0x0d59_1e9a;
+    /// The founders' waters (O66, 3 December 2026): whether each founder
+    /// remembers a drinking place around its camp, and the journée it
+    /// last drank there.
+    pub(crate) const LEARN_WATER: u64 = 0x0d66_3a7e;
 
     /// A tree's own share of its kind's girth (D57, amended 27 November
     /// 2026), by where it stands.
@@ -252,7 +258,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 86] = [
+    pub(crate) const ALL: [u64; 87] = [
         LIFE_SEED,
         TREE_CELL,
         TREE_GAP,
@@ -320,11 +326,11 @@ pub(crate) mod purpose {
         TRIAL_CALM,
         TRIAL_COPY,
         TRIAL_COPY_WAY,
-        TRIAL_COPY_LOSS,
         FIRE_CREDIT,
         FIRE_LOOK,
         FIRE_REPUTE,
         SOCIABILITY,
+        ATTACHMENT,
         FIRE_SEE,
         HANDS_GESTURE,
         HANDS_THING,
@@ -339,6 +345,7 @@ pub(crate) mod purpose {
         LEARN_ACT,
         LEARN_START,
         LEARN_LENGTH,
+        LEARN_WATER,
     ];
 }
 

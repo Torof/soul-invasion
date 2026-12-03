@@ -94,6 +94,14 @@ pub enum Clue {
     Underfoot,
     /// It was asleep when it was burnt.
     Asleep,
+    /// It lay near someone who coughed in the night (D68, amended 3
+    /// December 2026): heard, not known as an illness.
+    NearCough,
+    /// It drank water kept in a hollow (D68, amended 3 December 2026), by
+    /// what it knew of it from its own gestures: 0 a hollow it had not
+    /// filled itself (its water's age unknown), 1 one it filled the same
+    /// journée or the one before, 2 one it filled before that.
+    DrankKept(u8),
 }
 
 impl Clue {
@@ -118,6 +126,8 @@ impl Clue {
             Clue::Held(_) => "held",
             Clue::Underfoot => "underfoot",
             Clue::Asleep => "asleep",
+            Clue::NearCough => "near_cough",
+            Clue::DrankKept(_) => "drank_kept",
         }
     }
 
@@ -148,10 +158,15 @@ impl Clue {
             "loaded" => flag(Clue::Loaded),
             "underfoot" => flag(Clue::Underfoot),
             "asleep" => flag(Clue::Asleep),
+            "near_cough" => flag(Clue::NearCough),
+            "drank_kept" => class(&KEPT).map(Clue::DrankKept),
             _ => None,
         }
     }
 }
+
+/// The kept water a body drank, by [`Clue::DrankKept`]'s number.
+pub const KEPT: [&str; 3] = ["unknown", "fresh", "old"];
 
 /// The lights a body sets off in, by [`Clue::SetOffLight`]'s number.
 pub const LIGHTS: [&str; 4] = ["high_sun", "low_sun", "twilight", "dark"];

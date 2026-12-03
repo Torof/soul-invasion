@@ -761,6 +761,11 @@ pub struct Needs {
     /// fire weighs in the notebook. Absent: nobody feels it.
     #[serde(default)]
     pub company: Company,
+    /// The dependence count (the children's lot, 3 December 2026): who
+    /// fed, carried and lay near each body these last journées, and whom
+    /// each fed. Absent: nobody counts.
+    #[serde(default)]
+    pub dependence: Dependence,
     /// Moving home as a consequence (D50, D53, D56, amended 24 November
     /// 2026): the push felt here, the surprise lived there, the tale that
     /// makes others go and see. Absent: nobody ever moves home.
@@ -2126,7 +2131,7 @@ impl Passages {
 /// The circumstances a body may note in an episode (D59), each a thing it
 /// perceives itself: the code knows how to perceive each, the content
 /// says which are noted and of what kind each is.
-pub const CLUES: [&str; 17] = [
+pub const CLUES: [&str; 19] = [
     "camp",
     "camp_age",
     "season",
@@ -2144,6 +2149,8 @@ pub const CLUES: [&str; 17] = [
     "held",
     "underfoot",
     "asleep",
+    "near_cough",
+    "drank_kept",
 ];
 
 /// The kinds of cause a circumstance may be of (D59): recorded with a
@@ -2179,6 +2186,18 @@ pub struct Learning {
     pub crowd_many: u32,
     /// A sick body seen at one's fire within this many nights is noted.
     pub sick_seen_nights: u32,
+    /// A cough is heard at night by a body lying within this many tiles
+    /// of who coughs (D68, amended 3 December 2026). 0: never heard.
+    #[serde(default)]
+    pub cough_heard_tiles: u32,
+    /// A cough heard within this many nights is noted as `near_cough`.
+    #[serde(default)]
+    pub cough_heard_nights: u32,
+    /// The journées over which the kept water drunk is noted as
+    /// `drank_kept` (D68, amended 3 December 2026): its window covers the
+    /// gut's incubation, or the water would never be suspected.
+    #[serde(default)]
+    pub kept_water_days: u32,
     /// Noticing is drawn only at a mark whose problem keeps this many
     /// episodes or more.
     pub notice_from: u32,
@@ -2501,6 +2520,9 @@ impl Learning {
             crowd_some: 6,
             crowd_many: 16,
             sick_seen_nights: 2,
+            cough_heard_tiles: 0,
+            cough_heard_nights: 0,
+            kept_water_days: 0,
             notice_from: 3,
             notice_percent_by_will: vec![(0, 1), (20, 3), (50, 8), (100, 20)],
             child_times: 2,
@@ -3500,6 +3522,70 @@ pub struct Company {
     pub spouse_counts: u32,
 }
 
+/// The dependence count (the children's lot, decided by the project lead
+/// on 3 December 2026, the study `etude-enfants-2026-12-03.md` § 4): for
+/// each body, with no age, the kilojoules each other gave it (at the
+/// breast while it was carried, or eaten from a reserve where the other
+/// laid food), the journées it was carried by each and the nights it lay
+/// nearest each; and for each body, what it gave each other. Each count
+/// fades by a `days`-th each nightfall: a mean over some `days`
+/// journées. Every value is a D30 placeholder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Dependence {
+    /// The journées the count looks back on: each fades by this part each
+    /// nightfall. 0: nobody counts.
+    pub days: u32,
+    /// How near another must lie, in tiles on either axis, for a night
+    /// near it: the nearest within this reach is counted.
+    pub near_tiles: u32,
+    /// How many others a body counts at most, each way: the least weighed
+    /// goes when another comes.
+    pub people: u32,
+    /// Its innate attachment (D69, step 2): the per cent of what those
+    /// who fed it give it a day that their going or staying weighs in its
+    /// own weighing of a move, drawn even in this range for each body
+    /// (Bowlby 1969; Ainsworth 1978: the system is innate, its strength
+    /// varies between children). (0, 0): attachment weighs nothing.
+    #[serde(default)]
+    pub attachment_percent: (u32, u32),
+    /// The alarm its body feels (hunger, thirst, cold, fatigue, sickness,
+    /// the dark; Bowlby's natural clues to danger) raises its attachment
+    /// by up to this per cent, at a full gauge.
+    #[serde(default)]
+    pub alarm_percent: u32,
+    /// The share of what it ate that others gave it, in thousandths, its
+    /// alarm counted, from which a body keeps to its person: it walks
+    /// with it, stays within its sight, lies down by it, and lives at its
+    /// home. 0: nobody keeps to anyone by the count.
+    #[serde(default)]
+    pub keeps_to_permille: u32,
+}
+
+impl Dependence {
+    /// Whether anybody counts.
+    #[must_use]
+    pub fn on(&self) -> bool {
+        self.days > 0 && self.people > 0
+    }
+
+    /// Whether the count decides (D69, step 2): who keeps to whom, and
+    /// attachment in a move's weighing.
+    #[must_use]
+    pub fn decides(&self) -> bool {
+        self.on() && self.keeps_to_permille > 0
+    }
+
+    /// The innate attachment at a draw of 0 to 1000, in per cent.
+    #[must_use]
+    pub fn attachment_at(&self, draw: u64) -> u8 {
+        let (lo, hi) = (
+            u64::from(self.attachment_percent.0),
+            u64::from(self.attachment_percent.1),
+        );
+        u8::try_from(lo + hi.saturating_sub(lo) * draw.min(1000) / 1000).unwrap_or(u8::MAX)
+    }
+}
+
 impl Default for Company {
     /// Off: nobody feels company.
     fn default() -> Self {
@@ -4494,7 +4580,7 @@ pub struct Trials {
 }
 
 /// The ways a trial may move, as the content names them (D50).
-pub const TRIAL_WAYS: [&str; 4] = ["sleep_out", "stock_kj", "home", "hands"];
+pub const TRIAL_WAYS: [&str; 3] = ["sleep_out", "home", "hands"];
 
 impl Default for Trials {
     /// Nobody tries anything nor copies anybody.
@@ -4731,12 +4817,17 @@ pub struct Ages {
     /// The age an infant is weaned at: until then it is carried, does not
     /// walk, and lives on its carrier's milk.
     pub weaned_years: u32,
-    /// Children under this age and the old over `slow_over_years` walk
-    /// and gather at `slow_pace_percent` of a grown body's pace.
-    pub slow_under_years: u32,
-    /// See `slow_under_years`.
+    /// A child's pace by its age, in percent of a grown body's: (years,
+    /// percent), the ages rising, straight lines between them, the first
+    /// held before and the last after (the children's lot, 3 December
+    /// 2026: a law of the body in a curve, no step at an age). Its walk
+    /// and its gathering go at it. Empty: every age at 100.
+    #[serde(default)]
+    pub young_pace_by_age: Vec<(u32, u32)>,
+    /// The old from this age walk and gather at `slow_pace_percent` of a
+    /// grown body's pace.
     pub slow_over_years: u32,
-    /// See `slow_under_years`.
+    /// See `slow_over_years`.
     pub slow_pace_percent: u32,
     /// One carrying an infant walks and gathers at this per cent of its
     /// pace (D56, decided by the project lead on 23 November 2026): a
@@ -4757,7 +4848,7 @@ impl Default for Ages {
             woman_reserve_percent: 100,
             nursing_percent: 100,
             weaned_years: 0,
-            slow_under_years: 0,
+            young_pace_by_age: Vec::new(),
             slow_over_years: u32::MAX,
             slow_pace_percent: 100,
             carrying_pace_percent: 100,
@@ -5023,8 +5114,21 @@ pub struct Illness {
     pub gut_sick_fouling_nights: u32,
     /// Days a body healed of an ailment cannot fall ill of it again.
     pub immune_days: u32,
-    /// A sick body's pace, walking and working, in percent of its own.
-    pub sick_pace_percent: u32,
+    /// What a sick body burns more a day while its signs show, the fever,
+    /// in percent of its day's need (D68, amended 3 December 2026).
+    pub fever_percent: u32,
+    /// How fast its two fatigues rise then, in percent of a healthy body's.
+    pub sick_tire_percent: u32,
+    /// What it can eat in a day then, in percent of a healthy body's.
+    pub sick_appetite_percent: u32,
+    /// The water a sick body of the gut loses more, in percent of its
+    /// thirst's rise.
+    pub gut_thirst_percent: u32,
+    /// The thirst, in points, that dries a sick body when it reaches it at
+    /// a dawn of its episode.
+    pub dry_thirst_points: u32,
+    /// The chance an episode kills a body dried, in percent of its own.
+    pub dry_death_percent: u32,
 }
 
 impl Illness {
@@ -5101,7 +5205,8 @@ impl Illness {
             || self.day_near_permille > 1000
             || !incubation(self.gut_incubation_days)
             || !incubation(self.chest_incubation_days)
-            || !(1..=100).contains(&self.sick_pace_percent)
+            || !(1..=100).contains(&self.sick_appetite_percent)
+            || self.sick_tire_percent < 100
             || self.gut_days == 0
             || self.chest_days == 0
         {
@@ -5111,7 +5216,8 @@ impl Illness {
                  at most a million; death_compression positive; fouling_reference positive; \
                  fouling_keep_permille under 1000; night_near_permille and day_near_permille at \
                  most 1000; each incubation one journée at least, its least not over its most; \
-                 sick_pace_percent from 1 to 100; gut_days and chest_days positive",
+                 sick_appetite_percent from 1 to 100; sick_tire_percent at least 100; gut_days \
+                 and chest_days positive",
             ));
         }
         Ok(())
@@ -5238,15 +5344,25 @@ impl Ages {
         age_milli < u64::from(self.weaned_years) * 1000
     }
 
-    /// Its pace from its age, in percent.
+    /// Its pace from its age, in percent: the old's, else the young's
+    /// curve.
     #[must_use]
     pub fn age_pace_percent(&self, age_milli: u64) -> u32 {
-        let years = age_milli / 1000;
-        if years < u64::from(self.slow_under_years) || years >= u64::from(self.slow_over_years) {
+        if age_milli / 1000 >= u64::from(self.slow_over_years) {
             self.slow_pace_percent
-        } else {
+        } else if self.young_pace_by_age.is_empty() {
             100
+        } else {
+            u32::try_from(along(&self.young_pace_by_age, age_milli, 1)).unwrap_or(100)
         }
+    }
+
+    /// Its strength from its age, in thousandths of a grown body's: its
+    /// size by age, the same for both sexes (a simplification, named: a
+    /// woman digs as well as a man of her age here).
+    #[must_use]
+    pub fn strength_permille(&self, age_milli: u64) -> u32 {
+        self.size_permille(age_milli, Sex::Male)
     }
 
     /// An infant's mass at that age, in grams.
@@ -6075,7 +6191,8 @@ impl Content {
             WEIGHT,
         )?;
         let ages = &needs.ages;
-        for &(years, percent) in &ages.need_by_age {
+        // The young's pace in percent as the need (the children's lot).
+        for &(years, percent) in ages.need_by_age.iter().chain(&ages.young_pace_by_age) {
             at_most("needs.ron", "ages.need_by_age (years)", years, THOUSAND)?;
             at_most("needs.ron", "ages.need_by_age (percent)", percent, WEIGHT)?;
         }
@@ -6091,7 +6208,6 @@ impl Content {
         for (field, value) in [
             ("ages.woman_from_years", ages.woman_from_years),
             ("ages.weaned_years", ages.weaned_years),
-            ("ages.slow_under_years", ages.slow_under_years),
         ] {
             at_most("needs.ron", field, value, THOUSAND)?;
         }
@@ -6764,14 +6880,14 @@ mod tests {
     fn a_slow_way_is_tried_on_its_horizon_in_seasons_and_never_under_trial_days() {
         let mut trials = Trials {
             trial_days: 5,
-            horizon_seasons: vec![("stock_kj".to_owned(), 1), ("sleep_out".to_owned(), 2)],
+            horizon_seasons: vec![("hands".to_owned(), 1), ("sleep_out".to_owned(), 2)],
             ..Trials::default()
         };
-        assert_eq!(trials.days_for("stock_kj", 50), 12, "a season of 50 days");
-        assert_eq!(trials.days_for("stock_kj", 365), 91, "the year sets it");
+        assert_eq!(trials.days_for("hands", 50), 12, "a season of 50 days");
+        assert_eq!(trials.days_for("hands", 365), 91, "the year sets it");
         assert_eq!(trials.days_for("sleep_out", 50), 25);
-        assert_eq!(trials.days_for("stock_kj", 8), 5, "never under trial_days");
-        assert_eq!(trials.days_for("hands", 50), 5, "not named: trial_days");
+        assert_eq!(trials.days_for("hands", 8), 5, "never under trial_days");
+        assert_eq!(trials.days_for("anything", 50), 5, "not named: trial_days");
         assert_eq!(
             trials.days_for("home", 50),
             5,
@@ -6782,7 +6898,7 @@ mod tests {
         assert!(trials.validate().is_ok());
         trials.horizon_seasons.push(("hunting".to_owned(), 1));
         assert!(trials.validate().is_err(), "an unknown way");
-        trials.horizon_seasons = vec![("stock_kj".to_owned(), 0)];
+        trials.horizon_seasons = vec![("hands".to_owned(), 0)];
         assert!(trials.validate().is_err(), "no seasons");
     }
 

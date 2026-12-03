@@ -135,7 +135,7 @@ clock, the only field no seed decides.
 | `years[].ways.home_grade_permille.median` | Its median | per mille of a day of need |
 | `years[].ways.home_grade_permille.max` | Its highest | per mille of a day of need |
 | `years[].ways.sleep_out` | How many of them sleep out (`median_worth_minutes`, the median walk that halved a plant's worth, written until 2 December 2026: the way gone, D53, a trip weighed by its net rate) | count |
-| `years[].ways.median_stock_kj` | The median of what they store before resting | kJ |
+| `years[].ways.median_stock_kj` | The median of the reserve they want (since 3 December 2026 their own estimate, O11: a journée's eating times the journées the food they carry keeps; before, the way `stock_kj`) | kJ |
 | `years[].ways.stock_kj.q1` | The first quartile of what they store before resting (D55: the lead's metric) | kJ |
 | `years[].ways.stock_kj.median` | Its median, the same as `median_stock_kj` | kJ |
 | `years[].ways.stock_kj.q3` | Its third quartile | kJ |
@@ -264,7 +264,7 @@ clock, the only field no seed decides.
 | `people[].believes[].by` | Who it has it from: itself, or the teller | integer |
 | `people[].believes[].day` | The day it got it | day |
 | `people[].ways.sleep_out` | Its ways at the end, or at its death (D50); the whole object is `null` for a mind never read (`worth_half_minutes`, the walk that halved a plant's worth, written until 2 December 2026: the way gone, D53, a trip weighed by its net rate). Whether it sleeps out | boolean |
-| `people[].ways.stock_kj` | What it stores before resting | kJ |
+| `people[].ways.stock_kj` | The reserve it wanted at the end (its own estimate since 3 December 2026, O11) | kJ |
 | `people[].ways.home` | Its home | `[x, y]` |
 | `people[].trials[].day` | A trial's first day | day |
 | `people[].trials[].step` | The kind of the step, as `found` names them | string |
@@ -303,7 +303,7 @@ clock, the only field no seed decides.
 | `records[].refs` | Accesses and nights holding it | count |
 | `records[].place` | A place record: the place's key; `null` for another kind, as every key of one kind is | `[x, y]` |
 | `records[].states` | Its states, each a kind of food and the bucket of plants bearing it (`place_buckets`) | `[[kind, bucket], …]` |
-| `records[].way` | A trial record: the way, `sleep_out`, `stock_kj`, `home` or `hands` (`worth_half_minutes` until 2 December 2026, `worth_half_tiles` until 26 November 2026) | string |
+| `records[].way` | A trial record: the way, `sleep_out`, `home` or `hands` (`stock_kj` until 3 December 2026, `worth_half_minutes` until 2 December 2026, `worth_half_tiles` until 26 November 2026) | string |
 | `records[].up` | Whether the step went up (out, more; a home moved is up) | boolean |
 | `records[].kept` | Whether the trial was kept | boolean |
 | `records[].will` | The body's will when it was judged | 0 to 100 |
@@ -699,6 +699,9 @@ clock, the only field no seed decides.
 | `illness.breaths` | Every catch by the breath (D68), in order: the day of the draw, who caught it and its age band, the sick it was near longest since its draw before (a night as eight hours), the nights it lay within `near_tiles` of it and the hours awake near it, the nearest it was (tiles, the larger axis), and whether the two held one home | rows |
 | `illness.episodes_per_person` | Episodes shown by each body seen at a dawn: `[episodes, bodies]` pairs (D68) | rows |
 | `illness.gauges_at_dawn[].*` | At each dawn, by `who` (`healthy`, `gut`, `chest`: the sick whose signs show): `body_dawns`, the mean `thirst_hundredths` and `fatigue_hundredths` (gauge points × 100) | body-dawns, points × 100 |
+| `illness.walks_grown[].*` | The grown's days (16 and more, not infants) read at their last tick, by `who` (`healthy`, `sick`: its signs shown at that tick): `body_days`, `walking_ticks` and `walked_kj` summed — the study's test (c), how far the sick walk (D68, amended 3 December 2026) | body-days, ticks, kJ |
+| `illness.dried_healed` | Episodes ended healed that had dried (a dawn of the episode at `dry_thirst_points` of thirst or more; D68, amended 3 December 2026) | episodes |
+| `illness.dried_died` | Episodes ended in death that had dried | episodes |
 | `learning.on` | Learning causes, believe without acting (D59, 27 November 2026), its own block, last: whether the content holds a `learning` section (`content/needs.ron`); `false`, and no other key, without it (or in the control run `--no-learning`). Its bands of will: `timid` under 20, `middle` 20 to 49, `willing` 50 and more, the will of the body at the step | bool |
 | `learning.marks.*.own` | Marks lived, by problem (`ill_gut`, `ill_chest`, `lost_dark`, `burnt`): falling ill (`Event::FellIll`); for `lost_dark` (1 December 2026), a walk home that ended lost in the dark; for `burnt` (2 December 2026, D63), a burn (`Event::Burnt`) | count |
 | `learning.marks.*.kin` | The same: a kin (spouse, child under 16, parent) seen sick at its fire at dawn | count |
@@ -720,7 +723,7 @@ clock, the only field no seed decides.
 | `learning.told_again` | Of `told`, told again, not fresh, the evening's situation recalling its problem (D59, amended 2 December 2026) | count |
 | `learning.copied_again` | Of `copied`, taken from such a telling | count |
 | `learning.forgotten.*` | Beliefs let go, by why: `faded` (not renewed in `whole_seasons` + `half_seasons`), `countered` (`counter_examples` episodes without its suspects), `replaced` (by its holder's own new one, or one heard believed more). Beliefs gone with their holder's death are not counted | count |
-| `learning.beliefs[].belief` | A belief by its content, the problem then its suspects joined by ` + `: `camp` (its camp, whichever), `camp_age:new`/`settled`/`old`, `season:spring` … `winter`, `crowd:few`/`some`/`many`, `cold_night`, `sick_at_fire`, `ate:<material>`, `drank_there` (where it drank, whichever); for `lost_dark` (1 December 2026): `set_off:high_sun`/`low_sun`/`twilight`/`dark`, `walk:near`/`far`, `woods`, `moon`, `alone`, `loaded`; for `burnt` (2 December 2026): `held:<material>` (the glowing thing its hand held), `underfoot` (something burnt where it stood or lay), `asleep`, `season:…`; the most born first | text |
+| `learning.beliefs[].belief` | A belief by its content, the problem then its suspects joined by ` + `: `camp` (its camp, whichever), `camp_age:new`/`settled`/`old`, `season:spring` … `winter`, `crowd:few`/`some`/`many`, `cold_night`, `sick_at_fire`, `near_cough` and `drank_kept:unknown`/`fresh`/`old` (D68, amended 3 December 2026), `ate:<material>`, `drank_there` (where it drank, whichever); for `lost_dark` (1 December 2026): `set_off:high_sun`/`low_sun`/`twilight`/`dark`, `walk:near`/`far`, `woods`, `moon`, `alone`, `loaded`; for `burnt` (2 December 2026): `held:<material>` (the glowing thing its hand held), `underfoot` (something burnt where it stood or lay), `asleep`, `season:…`; the most born first | text |
 | `learning.beliefs[].verdict` | Its verdict, as in `born_by_verdict`; for `lost_dark`, against the dark's stray: setting off in the dark and a way under trees true, the twilight and a far walk partly, the rest false; for `burnt`, against the burn's law: what the hand held and what burnt underfoot true, the sleep partly, the season false | `true`, `partly`, `false` |
 | `learning.beliefs[].kinds` | The kind of cause of each suspect, from the content (`place`, `season`, `weather`, `company`, `food`, `water`, `gesture`, `light`, `way`): recorded, read by no rule yet | names |
 | `learning.beliefs[].born.*` | Times it was come to, by band | count |
@@ -849,6 +852,18 @@ clock, the only field no seed decides.
 | `objectives.unanswered.*.again_the_day_after` | Of them, those that followed such a day for the same person: the same ones, day after day | person-days |
 | `objectives.unanswered.*.longest_days_in_a_row` | The longest row of such days for one person | days |
 | `objectives.unanswered.*.people` | People it happened to at least once | count |
+| `stores.minds` | The reserve learnt (O11, 3 December 2026), its own block: the living minds read at the end of the run | count |
+| `stores.keeps.kit` | The keeps of food the living believe at the end (how many journées a food keeps) that came from the founders' start kit | count |
+| `stores.keeps.told` | Those told at a fire | count |
+| `stores.keeps.lived` | Those lived: a food rotted in their arms, or eaten still good | count |
+| `stores.keep_error_permille_mean` | How far a keep believed is from the world's, the mean of the absolute differences | per mille |
+| `stores.need.kit` | Their journée's eating from the start kit (a founder's first four journées) | count |
+| `stores.need.lived` | Their journée's eating lived: the mean of their last four journées' meals | count |
+| `stores.need_error_permille_mean` | How far that journée's eating is from the body's need, the mean of the absolute differences | per mille |
+| `stores.wanted_kj_median` | The median of the reserve the living want (a journée's eating times the journées the food they carry most of keeps); `null` with none | kJ |
+| `stores.rotted` | Over the run: a keep believed shorter, a food having rotted in the arms sooner | count |
+| `stores.ate_good` | Over the run: a keep believed longer, a food eaten still good later | count |
+| `stores.told` | Over the run: a keep taken from a tale at a fire | count |
 | `water.on` | Water (D57, amended 29 November 2026), its own block, last; read by `tools/lab/journal.py RUN.json water`, several runs side by side. Whether water is a thing in this run: the content holds `hands.water` (`false` under `--no-water-held`). The trips, the drinks at a bank and the camps' distance to water are counted in every run; ratios are in thousandths and volumes in millilitres, whole numbers | boolean |
 | `water.bands[].band` | The age band: `under_4`, `4_to_7`, `8_to_15`, `adults` (16 to 54), `elders` (55 and more), by the age at the moment counted; an infant carried is in none | string |
 | `water.bands[].person_days` | The living of the band, counted each dawn, summed: its person-journées | body-days |
@@ -898,6 +913,14 @@ clock, the only field no seed decides.
 | `water.camp_to_water.within_100_m_milli` | The share of them whose home lay within 100 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
 | `water.camp_to_water.within_200_m_milli` | The share of them whose home lay within 200 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
 | `water.camp_to_water.within_300_m_milli` | The share of them whose home lay within 300 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
+| `water.founders[]` | The founders the brain pilots, not carried, at the start (O66, 3 December 2026): one row each | rows |
+| `water.founders[].body` | Who | body id |
+| `water.founders[].held` | The waters it remembered at the start (`Brains::recalled_waters`): drinking places, one a chunk | count |
+| `water.founders[].nearest_m` | The nearest of them, from its camp, straight line; `null` with none | metres, or null |
+| `water.founders[].first_drink_minutes` | Its first drink of the run, any water: game minutes since the start; `null` if it never drank | minutes, or null |
+| `water.founders[].first_drink_m` | Where it stood for that drink, from its camp, straight line; `null` if it never drank | metres, or null |
+| `ties_deaths.learnt[]` | The deaths learnt by those whose ties weighed the dead (N8, 3 December 2026: those it saw stay at a home it left, its spouse, its child, its child's mother), in order: `body`, `dead`, `told` (told at a fire or by a finder; else seen lying), `after_days_milli` (from the death, in thousandths of a journée) | rows |
+| `ties_deaths.unheard[]` | Those still to learn a death at the end of the run: `body`, `dead` | rows |
 | `water.moves.calls` | Moves a body felt and called from its own notes (`News::MoveFelt`: the push and a place that repays, or a huge surprise), whatever the run's settings | count |
 | `water.moves.calls_to_a_place_of_no_surprise` | Of them, those to a place where the caller lived no surprise: from 29 November 2026 a place where it drank at a bank (none under `--no-water-trips`); from 30 November 2026 any place lived on as many days as its will asks, whatever it did there (D50, amended that day), so under `--no-water-trips` too | count |
 | `water.moves.homes_changed` | Homes changed, whoever called and why (`News::Trying` of the way home: the caller, each one who followed, a move on a belief) | count |
@@ -930,6 +953,13 @@ clock, the only field no seed decides.
 | `water.thirst_problem.keepers.rows[].days_before` | Its dawns until then | days |
 | `water.thirst_problem.keepers.rows[].trips_after` | Its trips to drink since | count |
 | `water.thirst_problem.keepers.rows[].days_after` | Its dawns since | days |
+| `learnt.fire.passed[]` | Each fire passed to another home of its campement (N2a, 3 December 2026): `day` (the journée), `residents` (who lived there then) | rows |
+| `learnt.fire.missed` | Bodies come to lay food where they last saw their reserve, none there nor in sight: they keep their food until they see it | count |
+| `learnt.fire.learnt_by_sight` | Bodies who saw their reserve elsewhere than they last saw it, from where they stood or at the circle | count |
+| `learnt.fire.learnt_at_circle` | Of them, sitting at the evening's circle | count |
+| `learnt.products.lived` | At the end, over the living (O47, 3 December 2026): of the deeds each keeps, saw give a thing or heard told (a take left out), those whose product it knows by its own hands | deeds |
+| `learnt.products.told` | Of them, known by a tale that named the product | deeds |
+| `learnt.products.unknown` | Of them, not known until tried | deeds |
 | `fatigue.morning.bodies` | Fatigue (D61), its own block, last: the grown bodies (16 years and more, alive) counted each morning (an eighth of the day after dawn), summed over the days | body-days |
 | `fatigue.morning.sleep_x10` | Their mean need for sleep in the morning (`fatigue`, 0 to 100), in tenths of a point; `null` with none | tenths, or null |
 | `fatigue.morning.tired_x10` | Their mean short fatigue (`tiredness`, 0 to 100: the breath and muscles of the moment) | tenths, or null |
@@ -1079,6 +1109,22 @@ clock, the only field no seed decides.
 | `burning.hands.fed_fires` | Fires hands fed (`list[].fed` at least 1) | count |
 | `burning.hands.kept_fires` | Fires that burnt beyond their natural death by what hands made catch | count |
 | `burning.hands.kept_minutes.*` | Those minutes beyond: the `sum` over the fires, the `most` of one | minutes |
+| `children` | The children under glass (the children's lot, 3 December 2026, D69), its own block, last: each dawn (two ticks after it), each living body under sixteen by age band (the measure's bands, never a rule); each death under sixteen; each mother's change of camp with her children | |
+| `children.near_tiles` | How near, on either axis, lying near another counts | tiles |
+| `children.bands[]` | One a band | list |
+| `children.bands[].band` | Its ages in years (`0-1`, `2-4`, `5-7`, `8-11`, `12-15`) | text |
+| `children.bands[].dawns` | Child-dawns of the band | count |
+| `children.bands[].mother_alive` | Of them, its mother alive | count |
+| `children.bands[].near_mother` | Of those, lying within `near_tiles` of her | count |
+| `children.bands[].camp_apart` | Of those, its camp (its home's hearth camp, D64) not its mother's | count |
+| `children.bands[].alone` | Dawns no living body of sixteen or more lay within `near_tiles` of it | count |
+| `children.bands[].person.*` | Its tie by the dependence count (D69): its person, `mother`, `father`, `grandparent`, `sibling`, `other`; `hearth` when its hearth's reserve fed it more than any one person (amended 3 December 2026); `none` | count |
+| `children.bands[].apart_person.*` | The same, on the dawns its camp is not its mother's: with whom it lives apart | count |
+| `children.bands[].strength_permille` | The mean strength of its tie: the share of what it ate that others gave it (D69) | ‰ |
+| `children.bands[].went_with_mother` | At a mother's change of camp (dawn to dawn), her children of the band whose camp is hers after it | count |
+| `children.bands[].stayed_behind` | Those whose camp is not hers after it | count |
+| `children.mother_moves` | Mothers' changes of camp with a living child under sixteen | count |
+| `children.deaths[]` | Each death under sixteen: `body`, `day`, `age_milli`, `cause` (the `people[].died.cause` keys), `nearest_grown_tiles` (to the nearest living body of sixteen or more; null if none), `mother_tiles` (null if she is dead or unknown), `person` and `person_tiles` (its person by the dependence count and how far), `strength_permille` | list |
 
 ## Beside the data: the lab's series file
 

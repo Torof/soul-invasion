@@ -873,7 +873,7 @@ fn an_infant_carried_keeps_the_water_its_carrier_drinks_at_by_either_way_of_thir
         world.set_parents(infant, Some(wife), Some(husband));
         brains.adopt_at(&world, &rules, infant, CAMP);
         assert!(world.carry(wife, infant));
-        brains.children_follow(&world, &[husband, wife, infant]);
+        brains.children_follow(&world, &rules, &[husband, wife, infant]);
         let water = Pos::new(40, 40);
         put(&mut world, &rules, wife, Pos::new(40, 39));
         brains.infants_drink(&world, &rules, wife, water);
@@ -909,7 +909,7 @@ fn a_drink_from_a_hollow_is_no_water_place_for_the_infant_nor_its_carrier() {
         world.set_parents(infant, Some(wife), Some(husband));
         brains.adopt_at(&world, &rules, infant, CAMP);
         assert!(world.carry(wife, infant));
-        brains.children_follow(&world, &[husband, wife, infant]);
+        brains.children_follow(&world, &rules, &[husband, wife, infant]);
         let at = Pos::new(40, 40);
         put(&mut world, &rules, wife, Pos::new(40, 39));
         let mut events = vec![Event::BodyDrank { body: wife, at }];

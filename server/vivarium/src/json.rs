@@ -63,7 +63,7 @@ const ORDER: [&str; 28] = [
 pub const FORMAT: u32 = 2;
 
 /// The cause of a death as a key: the page's column heads.
-const fn cause_key(cause: Death) -> &'static str {
+pub(crate) const fn cause_key(cause: Death) -> &'static str {
     match cause {
         Death::Illness => "illness",
         Death::OldAge => "old_age",
@@ -80,8 +80,6 @@ const fn step_key(step: Step) -> &'static str {
     match step {
         Step::SleepOut => "sleep_out",
         Step::SleepHome => "sleep_home",
-        Step::StoreMore => "store_more",
-        Step::StoreLess => "store_less",
         Step::HomeMoved => "home_moved",
         Step::Hands => "hands",
     }
@@ -91,7 +89,6 @@ const fn step_key(step: Step) -> &'static str {
 const fn way_key(way: Way) -> &'static str {
     match way {
         Way::SleepOut => "sleep_out",
-        Way::StockKj => "stock_kj",
         Way::Home => "home",
         Way::Hands => "hands",
     }
@@ -570,10 +567,15 @@ impl Report {
         value["learning"] = self.learning.json();
         // --- water held in a hollow (29 November 2026) ---
         value["water"] = self.water.json(self.ticks_per_day());
+        value["learnt"] = self.learnt.clone();
+        value["ties_deaths"] = self.ties_deaths.clone();
         // --- end of water held in a hollow ---
         value["fatigue"] = self.fatigue.json();
+        value["stores"] = self.stores.clone();
         value["fire_presence"] = self.fire_presence.json();
         value["campements"] = self.campements.json();
+        // --- the children (3 December 2026) ---
+        value["children"] = self.children.json();
         // --- fire in the world (2 December 2026) ---
         value["burning"] = self.burning.clone();
         // --- end of learning causes ---
@@ -678,9 +680,21 @@ impl Report {
         // --- the campements (D64, 2 December 2026): last ---
         out.push_str(",\n  \"campements\": ");
         layout(&value["campements"], 1, &mut out);
+        // --- the children (3 December 2026): last ---
+        out.push_str(",\n  \"children\": ");
+        layout(&value["children"], 1, &mut out);
         // --- fire in the world (2 December 2026): last ---
         out.push_str(",\n  \"burning\": ");
         layout(&value["burning"], 1, &mut out);
+        // --- the reserve learnt (O11, 3 December 2026): last ---
+        out.push_str(",\n  \"stores\": ");
+        layout(&value["stores"], 1, &mut out);
+        // --- the fire and the products learnt (N2a, O47, 3 December 2026): last ---
+        out.push_str(",\n  \"learnt\": ");
+        layout(&value["learnt"], 1, &mut out);
+        // --- the deaths of a home left (N8, 3 December 2026): last ---
+        out.push_str(",\n  \"ties_deaths\": ");
+        layout(&value["ties_deaths"], 1, &mut out);
         out.push_str("\n}\n");
         out
     }
@@ -1132,7 +1146,7 @@ impl Report {
             })).collect::<Vec<_>>(),
             "ways": person.ways.as_ref().map(|w| json!({
                 "sleep_out": w.sleep_out,
-                "stock_kj": w.stock_kj,
+                "stock_kj": person.stock_kj,
                 "home": pos(w.home),
             })),
             "trials": person.trials.iter().map(trial).collect::<Vec<_>>(),

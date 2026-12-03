@@ -209,6 +209,31 @@ pub(super) struct Reserves {
     /// telepathy: each counts the meals it saw, never one count for all),
     /// by (who saw, the young).
     young_ate: BTreeMap<(BodyId, BodyId), u64>,
+    /// The food a body set out to feed a young one by hand, by the item,
+    /// with the giver (the dependence count): the meal it makes is the
+    /// giver's gift. Cleared at nightfall.
+    pub(super) feeding: BTreeMap<ItemId, BodyId>,
+    /// The fires passed to another home of their campement (N2a): the
+    /// day, the residents; and the bodies that came to lay food where
+    /// they last saw the reserve and found none (a measure).
+    pub(super) fire_moves: FireMoves,
+}
+
+/// The fires that passed and what the minds made of it (N2a, 3 December
+/// 2026): a measure, read by no rule.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FireMoves {
+    /// Each fire passed to another home of its campement: the journée and
+    /// how many lived there.
+    pub passed: Vec<(u32, u32)>,
+    /// Bodies come to lay food where they last saw the reserve, none
+    /// there nor in sight.
+    pub missed: u64,
+    /// Bodies who saw the reserve somewhere else than they last saw it:
+    /// from where they stood, or sitting at the circle.
+    pub learnt_by_sight: u64,
+    /// Of them, at the circle.
+    pub learnt_at_circle: u64,
 }
 
 /// A heap of a reserve, or carried: its id, where it lies, its energy and
@@ -248,6 +273,13 @@ fn heap_of(world: &World, rules: &Content, found: &crate::Item) -> Option<Heap> 
         kj: u64::from(food.energy_kj(found.mass_g())),
         ends,
     })
+}
+
+/// Whether `here` is the reserve `mind` was walking to from its camp
+/// (amended 3 December 2026): standing there it is at its camp, to lay
+/// what it carries, whatever the few tiles of its own home.
+pub(super) fn at_reserve_walked_to(here: Pos, mind: &Mind) -> bool {
+    matches!(mind.doing, Doing::ToReserve(at) if near(at, here))
 }
 
 fn near(a: Pos, b: Pos) -> bool {
@@ -338,6 +370,11 @@ impl Reserves {
     }
 
     /// Where food is laid at the reserve of `camp`: at its fire (D64).
+    /// Where food is laid at the reserve of the fire at `camp`.
+    pub(super) fn tile_of(&self, camp: Pos) -> Pos {
+        self.tile(camp)
+    }
+
     fn tile(&self, camp: Pos) -> Pos {
         self.by_camp.get(&camp).map_or(camp, |r| r.tiles[0])
     }
@@ -694,6 +731,9 @@ pub(super) fn feed_young(
             mind.doing = Doing::Nothing;
             mind.due = true;
             reserves.handed.insert(young);
+            if rules.needs.dependence.on() {
+                reserves.feeding.insert(item, id);
+            }
             return decision(Intention::Feed {
                 body: id,
                 young,
@@ -909,7 +949,7 @@ pub(super) fn put_down(
     } else {
         total
             .saturating_sub(mind.hearth_carried_kj)
-            .min(mind.ways.stock_kj)
+            .min(mind.stores.wanted())
     };
     if total <= keep {
         return None;
@@ -918,8 +958,27 @@ pub(super) fn put_down(
     // A heap goes down when most of it is beyond what it keeps.
     let spare = *carried.iter().find(|h| total - h.kj / 2 >= keep)?;
     let camp = camp_of(reserves, mind.ways.home);
-    let tile = reserves.tile(camp);
     let here = body.pos();
+    // Where it lays food is where it saw the reserve (N2a, 3 December
+    // 2026): the reserve in its sight now is seen there; else it walks to
+    // where it saw it last, or to its own home, and sees it on the way.
+    // Before, it knew at once where the fire had passed.
+    let real = reserves.tile(camp);
+    if super::within(real, here, super::sight_at(world, rules, here)) {
+        if mind.fire_seen.is_some_and(|f| f != real) {
+            reserves.fire_moves.learnt_by_sight += 1;
+        }
+        mind.fire_seen = Some(real);
+    }
+    let tile = mind.fire_seen.unwrap_or(mind.ways.home);
+    if near(tile, here) && tile != real {
+        // No reserve where it looked for it, none in sight: it keeps its
+        // food until it sees where the fire is (at the evening's circle
+        // at the latest).
+        mind.fire_seen = None;
+        reserves.fire_moves.missed += 1;
+        return None;
+    }
     let why = if night {
         super::Why::Night
     } else {
@@ -992,7 +1051,7 @@ pub(super) fn store_short(
     on(rules)
         && !fed_by_hearth(world, rules, reserves, body)
         && super::carried_kj(world, rules, id) + known_share_kj(world, rules, reserves, mind)
-            < mind.ways.stock_kj + mind.hearth_owed()
+            < mind.stores.wanted() + mind.hearth_owed()
 }
 
 /// The share of its fat reserve `body` has left, in per cent: what is
@@ -1135,7 +1194,7 @@ impl Brains {
                     continue;
                 };
                 let own_need = need_kj_per_day(rules, body).max(1);
-                let stock = mind.ways.stock_kj;
+                let stock = mind.stores.wanted();
                 let hungry_own: u64 = bodies
                     .iter()
                     .filter(|o| o.id() != body.id() && is_own(world, body, o))
@@ -1203,6 +1262,46 @@ impl Brains {
 }
 
 impl Brains {
+    /// A meal of `kj` eaten by `body` off `item` counted (the dependence
+    /// count, the children's lot, 3 December 2026): handed by one who
+    /// fed it, that one's; from the reserve of `camp`, its hearth's as a
+    /// whole, never split among those who filled it (D69, step 2, amended
+    /// 3 December 2026: the pot is the hearth's, not a person's); else it
+    /// fed itself.
+    fn count_meal(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        (body, item): (BodyId, ItemId),
+        camp: Option<Pos>,
+        kj: u64,
+    ) {
+        let dep = &rules.needs.dependence;
+        if !dep.on() || !self.minds.contains_key(&body) {
+            return;
+        }
+        let need = world.body(body).map_or(1, |b| need_kj_per_day(rules, b));
+        let handed = self
+            .reserves
+            .feeding
+            .get(&item)
+            .copied()
+            .filter(|&giver| giver != body);
+        let Some(mind) = self.minds.get_mut(&body) else {
+            return;
+        };
+        match (handed, camp) {
+            (Some(giver), _) => {
+                mind.dependence.fed_by(dep, need, giver, kj);
+                if let Some(giver) = self.minds.get_mut(&giver) {
+                    giver.dependence.gave_to(dep, body, kj);
+                }
+            }
+            (None, Some(_)) => mind.dependence.fed_by_hearth(kj),
+            (None, None) => mind.dependence.fed_self(kj),
+        }
+    }
+
     /// A young one seen eating `kj` at its camp, standing at `at` (step 5),
     /// by each awake within its sight there (amended 1 December 2026: no
     /// telepathy, each counts the meals it saw).
@@ -1266,7 +1365,9 @@ impl Brains {
                     {
                         self.young_seen_eating(world, rules, (*body, b.pos()), *energy_kj);
                     }
-                    if let Some(camp) = self.reserves.camp_holding(*item) {
+                    let reserve = self.reserves.camp_holding(*item);
+                    self.count_meal(world, rules, (*body, *item), reserve, u64::from(*energy_kj));
+                    if let Some(camp) = reserve {
                         self.news.push(News::AteAtHearth {
                             body: *body,
                             camp,
@@ -1341,7 +1442,7 @@ impl Brains {
                         .material(gives)
                         .and_then(|m| m.food)
                         .map_or(0, |f| u64::from(f.energy_kj(*grams)));
-                    mind.hearth_carried_kj += for_hearth(kj, mind.ways.stock_kj, owed);
+                    mind.hearth_carried_kj += for_hearth(kj, mind.stores.wanted(), owed);
                 }
                 _ => {}
             }
@@ -1588,7 +1689,7 @@ mod tests {
             world.queue(Intention::PickUp { body: id, item });
             world.step(&rules, &mut Vec::new());
         }
-        brains.minds.get_mut(&id).unwrap().ways.stock_kj = 500;
+        brains.minds.get_mut(&id).unwrap().stores = super::super::Stores::wanting(500);
         brains.minds.get_mut(&id).unwrap().hearth_extra_kj = 1000;
         brains.minds.get_mut(&id).unwrap().hearth_carried_kj = 1000;
         // Home from its day.
@@ -1626,6 +1727,45 @@ mod tests {
     }
 
     #[test]
+    fn at_a_reserve_beyond_its_home_it_lays_what_it_carries_and_does_not_walk_home_first() {
+        let rules = pooled();
+        let at = Pos::new(5, 5);
+        let (mut world, mut brains, ids) = field(&rules, &[(at, 30)]);
+        let id = ids[0];
+        for _ in 0..2 {
+            let item = world.spawn_item("berries", 300, at);
+            world.queue(Intention::PickUp { body: id, item });
+            world.step(&rules, &mut Vec::new());
+        }
+        // The fire, and its reserve, eight tiles from its home: beyond the
+        // few tiles of its home, within its sight.
+        let fire = Pos::new(at.x + HOME_TILES + 2, at.y);
+        let camp = camp_of(&brains.reserves, at);
+        brains.reserves.by_camp.insert(
+            camp,
+            Reserve {
+                tiles: vec![fire],
+                items: BTreeSet::new(),
+                read: None,
+            },
+        );
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.stores = super::super::Stores::wanting(500);
+        (mind.hearth_extra_kj, mind.hearth_carried_kj) = (1000, 1000);
+        mind.doing = Doing::Home;
+        let walk = think(&world, &rules, &mut brains, id).expect("it walks to the reserve");
+        assert!(
+            matches!(walk.intention, Intention::MoveTo { target, .. } if target == fire),
+            "{walk:?}"
+        );
+        // Arrived at the reserve: it lays its heap there, not a walk home.
+        world.teleport(id, fire, &rules, &mut Vec::new());
+        brains.minds.get_mut(&id).unwrap().stopped = true;
+        let lay = think(&world, &rules, &mut brains, id).expect("it lays");
+        assert!(matches!(lay.intention, Intention::Keep { .. }), "{lay:?}");
+    }
+
+    #[test]
     fn what_it_lays_down_joins_its_heap_and_a_heap_laid_again_counts_once() {
         let rules = pooled();
         let at = Pos::new(5, 5);
@@ -1641,7 +1781,7 @@ mod tests {
                 item
             })
             .collect();
-        brains.minds.get_mut(&id).unwrap().ways.stock_kj = 0;
+        brains.minds.get_mut(&id).unwrap().stores = super::super::Stores::wanting(0);
         brains.minds.get_mut(&id).unwrap().hearth_extra_kj = 1500;
         brains.minds.get_mut(&id).unwrap().hearth_carried_kj = 1500;
         let lay = |world: &mut World, brains: &mut Brains| {
@@ -1769,7 +1909,7 @@ mod tests {
         brains.adopt_at(&world, &rules, id, at);
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.tile_umin = crate::brain::HOUR_UMIN;
-        mind.ways.stock_kj = stock;
+        mind.stores = super::super::Stores::wanting(stock);
         let home = mind.ways.home;
         let camp = camp_of(&brains.reserves, home);
         let mut present = vec![id];
@@ -1881,7 +2021,7 @@ mod tests {
             brains.adopt_at(&world, &rules, id, home);
             let mind = brains.minds.get_mut(&id).unwrap();
             mind.tile_umin = crate::brain::HOUR_UMIN;
-            mind.ways.stock_kj = stock;
+            mind.stores = super::super::Stores::wanting(stock);
             brains.see_hearths(
                 &world,
                 &rules,
@@ -1919,14 +2059,14 @@ mod tests {
         brains.see_hearths(&world, &rules, &[(camp, vec![id])]);
         // 750 kJ carried, a store of 1000 kJ: short, it lays it down, though
         // its store alone would have kept it on itself.
-        brains.minds.get_mut(&id).unwrap().ways.stock_kj = 1000;
+        brains.minds.get_mut(&id).unwrap().stores = super::super::Stores::wanting(1000);
         let decision = think(&world, &rules, &mut brains, id).unwrap();
         assert!(
             matches!(decision.intention, Intention::Keep { item: kept, .. } if kept == item),
             "it lays it down: {decision:?}"
         );
         // A store of 500 kJ: reached by what it carries, it keeps it.
-        brains.minds.get_mut(&id).unwrap().ways.stock_kj = 500;
+        brains.minds.get_mut(&id).unwrap().stores = super::super::Stores::wanting(500);
         let decision = think(&world, &rules, &mut brains, id);
         assert!(
             !decision.is_some_and(|d| matches!(d.intention, Intention::Keep { .. })),
@@ -1956,7 +2096,7 @@ mod tests {
         }
         hungry(&mut world, rules, id, points);
         let mind = brains.minds.get_mut(&id).unwrap();
-        mind.ways.stock_kj = 0;
+        mind.stores = super::super::Stores::wanting(0);
         mind.hearth_extra_kj = 1500;
         mind.hearth_carried_kj = 1500;
         mind.doing = Doing::Home;
@@ -2015,6 +2155,77 @@ mod tests {
         brains.reserves.rekey(&[(new, other)]);
         assert_eq!(brains.reserves.kj(&world, &rules, other), both);
         assert_eq!(brains.reserves.tile(other), other);
+    }
+
+    /// N2a (3 December 2026): it lays food where it saw the reserve; come
+    /// where it saw it last and finding none in sight, it keeps its food;
+    /// with the reserve in sight it learns where it is and lays it there.
+    #[test]
+    fn it_lays_food_where_it_saw_the_reserve_and_learns_where_the_fire_went() {
+        let rules = pooled();
+        let map = Map::filled(512, 16, Terrain::Grass).with_camp(5, 5);
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let id = world.spawn_body(Pos::new(5, 5));
+        let year = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(id, 30 * year, Sex::Female);
+        world.step(&rules, &mut Vec::new());
+        let mut brains = Brains::new(7);
+        brains.adopt_at(&world, &rules, id, Pos::new(5, 5));
+        let item = world.spawn_item("berries", 300, Pos::new(5, 5));
+        world.queue(Intention::PickUp { body: id, item });
+        world.step(&rules, &mut Vec::new());
+        let sight = super::super::sight_at(&world, &rules, Pos::new(5, 5));
+        // The fire passed far beyond its sight; it saw it last here.
+        let far = Pos::new(5 + 3 * sight + 10, 5);
+        assert!(far.x < 512, "the field is wide enough");
+        let camp = camp_of(&brains.reserves, Pos::new(5, 5));
+        // Its campement's reserve is now laid at the fire's new place.
+        brains.reserves.by_camp.insert(
+            camp,
+            Reserve {
+                tiles: vec![far],
+                items: BTreeSet::new(),
+                read: None,
+            },
+        );
+        let mind = brains.minds.get_mut(&id).unwrap();
+        (mind.stores, mind.hearth_carried_kj) = (super::super::Stores::wanting(0), 750);
+        mind.fire_seen = Some(Pos::new(5, 5));
+        let body = world.body(id).unwrap().clone();
+        let lay = |world: &World, brains: &mut Brains| {
+            let mind = brains.minds.get_mut(&id).unwrap();
+            put_down(
+                world,
+                &rules,
+                &mut brains.reserves,
+                (id, &body, false),
+                mind,
+                &mut Vec::new(),
+            )
+        };
+        // The reserve is not where it saw it: nothing laid, it keeps it.
+        let none = lay(&world, &mut brains);
+        assert!(none.is_none(), "{none:?}");
+        assert_eq!(brains.reserves.fire_moves.missed, 1);
+        assert_eq!(brains.minds[&id].fire_seen, None);
+        // Standing where the reserve is in its sight, it sees it there and
+        // walks to lay its food.
+        let near = Pos::new(far.x - 2, 5);
+        world.teleport(id, near, &rules, &mut Vec::new());
+        let body = world.body(id).unwrap().clone();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let walk = put_down(
+            &world,
+            &rules,
+            &mut brains.reserves,
+            (id, &body, false),
+            mind,
+            &mut Vec::new(),
+        );
+        assert!(
+            matches!(walk.map(|d| d.intention), Some(Intention::MoveTo { target, .. }) if target == brains.reserves.tile(far)),
+        );
+        assert_eq!(brains.minds[&id].fire_seen, Some(brains.reserves.tile(far)));
     }
 
     #[test]
@@ -2368,6 +2579,15 @@ mod tests {
     /// within 300 ticks; then whether it ate it within 300 ticks of its
     /// own next wake.
     fn put_down_for_a_waiting_child(rules: &Content) -> (bool, bool) {
+        let (at_once, at_its_wake, ..) = put_down_for_a_waiting_child_counted(rules);
+        (at_once, at_its_wake)
+    }
+
+    /// [`put_down_for_a_waiting_child`], with the brains and the two
+    /// bodies, the grown first.
+    fn put_down_for_a_waiting_child_counted(
+        rules: &Content,
+    ) -> (bool, bool, Brains, BodyId, BodyId) {
         let at = Pos::new(5, 5);
         let (mut world, mut brains, ids) = field(rules, &[(at, 30), (Pos::new(7, 6), 5)]);
         let (grown, child) = (ids[0], ids[1]);
@@ -2376,7 +2596,7 @@ mod tests {
         world.step(rules, &mut Vec::new());
         hungry(&mut world, rules, child, 70);
         // Her store is what she carries: she keeps it until it is owed.
-        brains.minds.get_mut(&grown).unwrap().ways.stock_kj = 1000;
+        brains.minds.get_mut(&grown).unwrap().stores = super::super::Stores::wanting(1000);
         let mut events = Vec::new();
         let mut run = |world: &mut World, brains: &mut Brains, ticks: u32| {
             let mut ate = false;
@@ -2400,7 +2620,34 @@ mod tests {
         let at_once = run(&mut world, &mut brains, 300);
         brains.minds.get_mut(&child).unwrap().due = true;
         let at_its_wake = at_once || run(&mut world, &mut brains, 300);
-        (at_once, at_its_wake)
+        (at_once, at_its_wake, brains, grown, child)
+    }
+
+    #[test]
+    fn a_meal_at_the_reserve_is_the_hearths_gift_never_its_fillers() {
+        // The dependence count (D69, step 2, amended 3 December 2026): the
+        // child that eats what the grown laid at the reserve was fed by
+        // its hearth as a whole; the grown that filled it gave it nothing
+        // by hand, and is not its person.
+        let mut rules = pooled();
+        rules.needs.thought.hearth_wakes = true;
+        rules.needs.dependence = crate::content::Dependence {
+            days: 8,
+            near_tiles: 2,
+            people: 4,
+            ..crate::content::Dependence::default()
+        };
+        let (ate, _, brains, grown, child) = put_down_for_a_waiting_child_counted(&rules);
+        assert!(ate);
+        let count = &brains.minds[&child].dependence;
+        assert!(count.hearth_kj > 0, "{count:?}");
+        assert!(count.by.iter().all(|g| g.fed_kj == 0), "{count:?}");
+        assert_eq!(
+            count.tie(1000),
+            Some(super::super::dependence::Bond::Hearth)
+        );
+        assert_eq!(count.strength_permille(), 1000, "{count:?}");
+        assert_eq!(brains.minds[&grown].dependence.given_to(child), 0);
     }
 
     #[test]
@@ -2423,7 +2670,7 @@ mod tests {
             brains.reserves.put(camp, at, pooled);
             brains.see_hearths(&world, &rules, &[(camp, vec![mother, child])]);
             let need = |id| need_kj_per_day(&rules, world.body(id).unwrap());
-            let stock = brains.minds[&mother].ways.stock_kj;
+            let stock = brains.minds[&mother].stores.wanted();
             // Its own hungry, as many days as it stores, less the 1000 kJ.
             let seen = if child_hungry {
                 (need(child) * stock / need(mother)).saturating_sub(1000)

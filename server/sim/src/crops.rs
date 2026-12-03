@@ -65,6 +65,14 @@ pub struct Crop {
     /// What one person gathers of it by hand in an hour of work, in
     /// grams, while there is some on the plant.
     pub per_hour_g: u32,
+    /// Dug out or stripped by strength (roots, tubers, bulbs, inner bark;
+    /// the children's lot, 3 December 2026): a body gathers it at its
+    /// strength by age as well as its pace, where a berry is picked as
+    /// fast by a child's hand (Blurton Jones and Marlowe 2002; Bird and
+    /// Bliege Bird 2002: much of what a child gains with age is size and
+    /// strength). Absent: picked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dug: bool,
     /// How it ripens and falls over its span (D48): absent, [`Ripen`]'s
     /// default.
     #[serde(default)]
@@ -761,6 +769,7 @@ pub(crate) mod tests {
             grams: (1000, 5000, 10_000),
             years: Years { lean: 25, rich: 25 },
             per_hour_g: 2000,
+            dug: false,
             ripen: Ripen::default(),
             richness_permille: None,
         }
@@ -1276,6 +1285,38 @@ pub(crate) mod tests {
         assert_eq!(world.ripe_on(chunk, &hazel), []);
         let body_now = world.bodies().iter().find(|b| b.id() == body).unwrap();
         assert!(body_now.work().is_none());
+    }
+
+    #[test]
+    fn a_child_digs_at_its_strength_and_picks_at_its_pace() {
+        // The children's lot, 3 December 2026: what is dug goes at the
+        // body's strength by age as well as its pace; a berry or a nut at
+        // its pace alone.
+        let held_after = |dug: bool| {
+            let (_, mut content, chunk, hazel) = valley_with("hazel");
+            for crop in &mut content.crops {
+                crop.dug = dug;
+            }
+            content.movement.hands_g = content.movement.carry_capacity_g;
+            content.needs.tiredness = None;
+            let mut world = crate::World::with_valley(calendar(), &content, 256);
+            run_to(&mut world, &content, 30);
+            let body = body_by(&mut world, &hazel);
+            let year = u64::from(world.calendar().days_per_age_year());
+            world.set_birth(body, 8 * year, crate::Sex::Male);
+            let mut events = Vec::new();
+            world.queue(gather(body, chunk, &hazel, "hazelnuts"));
+            world.advance(3, &content, &mut events);
+            let b = world.bodies().iter().find(|b| b.id() == body).unwrap();
+            mass_of(&world, b.held().expect("the nuts in hand"))
+        };
+        let (picked, dug) = (held_after(false), held_after(true));
+        // At eight: 87 % of the pace, 650 thousandths of the strength.
+        assert!(picked > 0, "{picked}");
+        assert!(
+            (640..=660).contains(&(dug * 1000 / picked)),
+            "{dug} of {picked}"
+        );
     }
 
     #[test]
