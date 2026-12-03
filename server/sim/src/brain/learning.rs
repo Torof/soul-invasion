@@ -1302,7 +1302,7 @@ impl Brains {
             .chain(carried)
             .filter_map(|&id| {
                 let s = world.body(id)?.condition().sick?;
-                Some((id, s.ailment))
+                s.showing.then_some((id, s.ailment))
             })
             .collect();
         if sick.is_empty() {
@@ -1487,6 +1487,7 @@ impl Brains {
             if let Some(kind) = world
                 .body(*id)
                 .and_then(|b| b.condition().sick)
+                .filter(|s| s.showing)
                 .and_then(|s| kind_of(rules, learning, s.ailment))
             {
                 cues.push(kind);
@@ -1815,7 +1816,6 @@ pub(super) mod tests {
         let event = Event::FellIll {
             body: id,
             ailment: Ailment::Gut,
-            caught: false,
             at,
         };
         brains.learn_events(&[event], world, rules);
@@ -2272,10 +2272,7 @@ pub(super) mod tests {
         assert_eq!(steps(&mut brains), []);
         // A sick one of the gut at the fire: told again, once.
         let at = world.index_of(sick).unwrap();
-        world.bodies[at].condition.sick = Some(crate::Sickness {
-            ailment: Ailment::Gut,
-            until_day: 43,
-        });
+        world.bodies[at].condition.sick = Some(crate::Sickness::showing(Ailment::Gut, 43));
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         let news = steps(&mut brains);
         let told: Vec<&LearnStep> = news
@@ -2409,10 +2406,7 @@ pub(super) mod tests {
         for b in &mut world.bodies {
             if b.id == sick {
                 b.spouse = Some(spouse);
-                b.condition.sick = Some(Sickness {
-                    ailment: Ailment::Gut,
-                    until_day: 10,
-                });
+                b.condition.sick = Some(Sickness::showing(Ailment::Gut, 10));
             }
         }
         on_day(&mut world, 2);
@@ -2449,10 +2443,7 @@ pub(super) mod tests {
         let _ = brains.news();
         for b in &mut world.bodies {
             if b.id == infant {
-                b.condition.sick = Some(Sickness {
-                    ailment: Ailment::Gut,
-                    until_day: 10,
-                });
+                b.condition.sick = Some(Sickness::showing(Ailment::Gut, 10));
             }
         }
         // In its mother's arms, not in the fire's circle.

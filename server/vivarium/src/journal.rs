@@ -53,6 +53,7 @@ fn told(event: &Event) -> bool {
             | Event::BodyBorn { .. }
             | Event::BodyDied { .. }
             | Event::FellIll { .. }
+            | Event::Infected { .. }
             | Event::IllnessEnded { .. }
             | Event::Coupled { .. }
             | Event::Parted { .. }
