@@ -208,6 +208,10 @@ fn strains(w: &Rigid, k: usize, reach: (i64, i64), parts: &[usize]) -> Vec<(i64,
     // Its slab's brakes: the link to the sinking plate (its turn as it
     // is) and the mantle's around the slab.
     let melt = forces::melt_m(w.excess_k());
+    let mega = forces::megathrust_holds(
+        forces::slab_full(s),
+        forces::slab_kg_m(s.slab_age_my, SLAB_FULL_KM, 0),
+    );
     let om_s = w.plates[l.sinking() as usize].omega;
     let total = l.km();
     let mut along = vec![0_i64; m];
@@ -232,6 +236,24 @@ fn strains(w: &Rigid, k: usize, reach: (i64, i64), parts: &[usize]) -> Vec<(i64,
         let close_s = (0..3).map(|r| i128::from(om_s[r]) * mm[r]).sum::<i128>() / one;
         for r in 0..3 {
             tq[j][r] += k_link * close_s * mm[r] / one;
+        }
+        // The megathrust presses the fore-arc as the plates close across
+        // the trench, as the solve's couple does ([`forces::solve`]).
+        let mc = cross(x, n);
+        let closing = i128::from(dot(
+            sub(
+                w.plates[l.right as usize].omega,
+                w.plates[l.left as usize].omega,
+            ),
+            mc,
+        ));
+        if closing > 0 {
+            let most = i128::from(mega) * i128::from(km);
+            let f = (most * closing / i128::from(forces::STIFF_UM)).min(most);
+            let sign = if l.right == p { -1 } else { 1 };
+            for r in 0..3 {
+                tq[j][r] += sign * f * i128::from(mc[r]) / one;
+            }
         }
     }
     // What the plate behind must give each strip: the drag at the

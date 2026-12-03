@@ -421,9 +421,45 @@ pub(crate) fn shear_kg_m(walls: [(u8, i64); 2], erfinv: i64) -> i64 {
     (i128::from(FAULT_FRICTION) * i128::from(rho) * i128::from(h) * i128::from(h) / 2 / 1000) as i64
 }
 
+/// The megathrust, the fault a slab slides down under the riding plate
+/// (carried from the tissue, 2 December 2026; step R1 of the rigid plan):
+/// an effective friction of 0.03, pore pressure included (0.03 to 0.05:
+/// Wang and Hu 2006; Gao and Wang 2014), ppm; on the lithostatic load of
+/// a fore-arc of 2,800 kg/m³; down to 40 km, where the interface stops
+/// sticking; along a plane dipping 20° (the seismogenic megathrust dips 10
+/// to 30°, Hayes et al. 2018, Slab2). No ductile layer: the hot mantle
+/// wedge under it does not hold. Its mean shear stress, μ'ρgD/2, is 16.5
+/// megapascals (Lamb 2006 found 7 to 15 from the fore-arcs' relief).
+pub(crate) const MEGATHRUST_MU_PPM: i64 = 30_000;
+/// See [`MEGATHRUST_MU_PPM`].
+pub(crate) const FOREARC_KG_M3: i64 = 2_800;
+/// See [`MEGATHRUST_MU_PPM`].
+pub(crate) const MEGATHRUST_KM: i64 = 40;
+/// sin 20°, ppm. See [`MEGATHRUST_MU_PPM`].
+pub(crate) const MEGATHRUST_SIN_PPM: i64 = 342_020;
+
+/// What the megathrust holds against the slab's slip, kg a m of trench
+/// (force over g): μ' ρ D² / (2 sin θ), the friction on the load summed
+/// down the plane to the depth D. It holds the same across the trench
+/// (the slab going down) and along it (an oblique slab's strike-slip):
+/// each way is held as by its own fault, so an oblique slip is held up
+/// to √2 more than one Coulomb fault would hold it (simplified: the
+/// rigid model's couples are one-way).
+pub(crate) fn megathrust_kg_m() -> i64 {
+    let d = i128::from(MEGATHRUST_KM * 1000);
+    (i128::from(MEGATHRUST_MU_PPM) * i128::from(FOREARC_KG_M3) * d * d
+        / (2 * i128::from(MEGATHRUST_SIN_PPM))) as i64
+}
+
+/// The megathrust's hold in the forces' units (`full`, a whole slab's
+/// pull, for `whole` kg a m).
+pub(crate) fn megathrust_holds(full: i64, whole: i64) -> i64 {
+    (i128::from(full) * i128::from(megathrust_kg_m()) / i128::from(whole.max(1))) as i64
+}
+
 /// A front's stiffness: it closes at 1 mm a year when it bears what it
 /// holds.
-const STIFF_UM: i64 = 1_000;
+pub(crate) const STIFF_UM: i64 = 1_000;
 
 /// At most this many steps of the joint solve.
 const GUESSES: usize = 60;
@@ -639,7 +675,13 @@ pub(crate) fn solve(w: &mut Rigid) {
                     // (ω_right − ω_left) × x · t = (ω_right − ω_left) · (x × t),
                     // t along the line, and x × t is the left normal itself.
                     if l.kind != LineKind::Ridge || l.v[i].transform {
-                        let f = shear_kg_m(walls, erfinv);
+                        // A trench slides on its megathrust, not on a
+                        // fault through its two plates' columns.
+                        let f = if l.kind == LineKind::Trench {
+                            megathrust_kg_m()
+                        } else {
+                            shear_kg_m(walls, erfinv)
+                        };
                         let holds = (i128::from(full) * i128::from(f) / i128::from(whole)) as i64;
                         if holds > 0 {
                             couples.push(Couple {
@@ -689,6 +731,24 @@ pub(crate) fn solve(w: &mut Rigid) {
                                 k: k_link,
                             });
                             slabs.push((l.riding(), m, k_tor));
+                            // The megathrust holds the slab's going down:
+                            // it resists the plates closing across the
+                            // trench, up to what its friction holds, and
+                            // so presses the fore-arc toward the plate
+                            // behind it.
+                            if l.kind == LineKind::Trench {
+                                couples.push(Couple {
+                                    left: l.left,
+                                    right: l.right,
+                                    m: cross(x, n),
+                                    km,
+                                    holds: megathrust_holds(full, whole),
+                                    line: k,
+                                    at: i,
+                                    extra: 0,
+                                    shear: false,
+                                });
+                            }
                             if l.kind == LineKind::Collision {
                                 couples.push(Couple {
                                     left: l.left,
@@ -850,7 +910,16 @@ pub(crate) fn solve(w: &mut Rigid) {
         t.unsettled += u32::from(!settled);
     });
     // The fronts' loads: how hard each is pushed, ‰ of what it holds.
-    for c in couples.iter().filter(|c| !c.shear && c.left != NONE) {
+    let trench: Vec<bool> = w
+        .net
+        .lines
+        .iter()
+        .map(|l| l.kind == LineKind::Trench)
+        .collect();
+    for c in couples
+        .iter()
+        .filter(|c| !c.shear && c.left != NONE && !trench[c.line])
+    {
         let closing = i128::from(closing(&omega, c)).max(0);
         let force = (stiff(c) * closing / i128::from(c.km.max(1))) as i64;
         let load = (force + c.extra) * 1000 / c.holds.max(1);
@@ -1425,6 +1494,50 @@ mod tests {
         assert!((f - 179_000_000_000).abs() < 9_000_000_000, "{f}");
         // Young floor holds little: a ridge's transform is weak.
         assert!(shear_kg_m([(OCEAN, 1), (OCEAN, 1)], erfinv) < f / 40);
+    }
+
+    #[test]
+    fn a_megathrust_holds_what_its_friction_gives_and_lamb_reads() {
+        // μ' ρ D² / (2 sin θ): 1.97 × 10¹¹ kg a m of trench.
+        let f = megathrust_kg_m();
+        assert!((f - 196_480_000_000).abs() < 1_000_000_000, "{f}");
+        // Its mean shear stress on the plane, μ' ρ g D / 2: 16.5 MPa,
+        // just over Lamb's (2006) 7 to 15 MPa read from fore-arcs.
+        let mpa_x10 = MEGATHRUST_MU_PPM * FOREARC_KG_M3 * 98 * MEGATHRUST_KM * 1000
+            / 2
+            / 1_000_000
+            / 1_000_000;
+        assert_eq!(mpa_x10, 164);
+        // A twentieth of a whole old slab's pull (660 km of 100 My floor,
+        // ~3.8 × 10¹² kg a m): it brakes, it does not stop a slab.
+        let whole = slab_kg_m(100, SLAB_FULL_KM, 0);
+        assert!(f * 1000 / whole > 30 && f * 1000 / whole < 80, "{whole}");
+    }
+
+    #[test]
+    fn a_trench_bears_its_megathrust_and_no_more() {
+        // Plate 1 sinks under plate 0, pushed toward it twice as hard as
+        // the megathrust holds (a whole slab's pull of 5 × 10⁸ in these
+        // units): plate 0 is pressed by exactly that hold, plate 1 keeps
+        // the rest.
+        let mut tq = vec![[0_i128; 3]; MAXP];
+        tq[1] = [100_000_000, 0, 0];
+        let stiff = |c: &Couple| i128::from(c.holds) * i128::from(c.km) / i128::from(STIFF_UM);
+        let whole = slab_kg_m(100, SLAB_FULL_KM, 0);
+        let hold = megathrust_holds(500_000_000, whole);
+        assert!(hold > 10_000_000 && hold < 50_000_000, "{hold}");
+        let (om, _, settled) = joint(
+            &[0, 1],
+            &drag(),
+            &tq,
+            &[couple(hold)],
+            &[],
+            &stiff,
+            &[[0; 3]; MAXP],
+        );
+        assert!(settled);
+        assert!((om[0][0] - hold / 1_000).abs() < 100, "{om:?} {hold}");
+        assert!((om[1][0] - (100_000 - hold / 1_000)).abs() < 100, "{om:?}");
     }
 
     #[test]
