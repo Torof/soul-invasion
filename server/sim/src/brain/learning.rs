@@ -1638,7 +1638,7 @@ impl Brains {
         };
         // On what it has seen of the teller, never the teller's will (no
         // telepathy, amended 29 November 2026).
-        let standing = mind.standing_of(&self.memory, &rules.needs.reputation, teller, dawn32);
+        let standing = mind.trust_in(&self.memory, rules, (teller, None), dawn32);
         let mut credit = memory::credit(
             self.seed,
             (id, mind.will),
