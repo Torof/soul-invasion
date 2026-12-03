@@ -507,7 +507,9 @@ impl WaterProbe {
                     self.lost_ml[i] += u64::from(ml);
                 }
                 Event::WaterStale { ml, .. } => self.stale_ml += u64::from(ml),
-                Event::FellIll {
+                // Counted at its catching (D68), when the stale water
+                // drunk weighs: the signs come a journée or two later.
+                Event::Infected {
                     body,
                     ailment: Ailment::Gut,
                     ..
