@@ -1,0 +1,225 @@
+//! The news of a home left (N8, 3 December 2026; the project lead: "transformer
+//! en mémoire et en apprentissage, et plus en souffler"). One who left a
+//! home believes those it saw stay there alive, where it saw them last,
+//! until it learns otherwise: before, a death there was known at once to
+//! the weighing of its ties ([`super::ties_now`]).
+//!
+//! - **Who has a death to learn**: at a death, each body whose ties weigh
+//!   the dead (those it saw stay at the home it left, its spouse, its
+//!   child, the mother of its child) and that does not know it yet.
+//! - **Who knows it**: who saw the body lying (awake, within its sight,
+//!   at the death or from a fire), who found it, who was told it.
+//! - **How it is learnt**: by seeing the body, by finding it (the search,
+//!   B20), or told at a fire by one who knows it (the channel the
+//!   widowed learn by, #408 and #414, opened to every tie: what is told
+//!   is heard by all who sit there).
+//!
+//! Lightness: a few dozen deaths a run, each with its knowers; checked at
+//! the turn for those still to learn, and at each fire.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{Brains, sight_at, within};
+use crate::content::Content;
+use crate::{BodyId, Event, Place, World};
+
+/// A death learnt by one whose ties weighed the dead (N8): who, the
+/// dead, how, and how long after the death.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeathLearnt {
+    /// Who learnt it.
+    pub body: BodyId,
+    /// The dead.
+    pub dead: BodyId,
+    /// Told at a fire (or by a finder), else seen.
+    pub told: bool,
+    /// The ticks between the death and the learning.
+    pub after: u64,
+}
+
+/// The deaths still to learn and who knows each (N8).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Deaths {
+    /// (who, the dead, the tick of the death): a death its ties weigh, not
+    /// learnt yet.
+    pub(super) unheard: Vec<(BodyId, BodyId, u64)>,
+    /// By the dead, who knows the death.
+    known: BTreeMap<BodyId, BTreeSet<BodyId>>,
+    /// The deaths learnt, in order.
+    pub(super) learnt: Vec<DeathLearnt>,
+}
+
+impl Deaths {
+    /// Whether `who` still believes `b` alive: `b` is, or `who` has not
+    /// learnt its death.
+    pub(super) fn believed_alive(&self, world: &World, who: BodyId, b: BodyId) -> bool {
+        world
+            .body(b)
+            .is_some_and(|x| x.condition().vitality.points() > 0)
+            || self.unheard.iter().any(|&(w, d, _)| w == who && d == b)
+    }
+
+    /// The dead whose death `who` has not learnt.
+    pub(super) fn unheard_by(&self, who: BodyId) -> impl Iterator<Item = BodyId> + '_ {
+        self.unheard
+            .iter()
+            .filter(move |&&(w, ..)| w == who)
+            .map(|&(_, d, _)| d)
+    }
+
+    fn knows(&mut self, dead: BodyId, who: BodyId) {
+        self.known.entry(dead).or_default().insert(who);
+    }
+}
+
+impl Brains {
+    /// The deaths of this tick (N8): who saw the body fall knows it; each
+    /// other body whose ties weigh the dead has it to learn. Then each
+    /// still to learn a death learns it if it found the body or was told
+    /// it ([`Brains::told_dead`]), or sees the body lying within its sight,
+    /// awake.
+    pub(super) fn ties_deaths(&mut self, events: &[Event], world: &World, rules: &Content) {
+        let now = world.tick().0;
+        for &(who, dead) in &self.told_dead {
+            self.deaths.knows(dead, who);
+        }
+        for event in events {
+            let Event::BodyDied { body: dead, .. } = event else {
+                continue;
+            };
+            let dead = *dead;
+            for b in world.bodies() {
+                let id = b.id();
+                if id == dead || !self.minds.contains_key(&id) {
+                    continue;
+                }
+                if self.sees_body(world, rules, id, dead) {
+                    self.deaths.knows(dead, id);
+                    continue;
+                }
+                let mind = &self.minds[&id];
+                let child_of = |c: &crate::Body| c.mother() == Some(id) || c.father() == Some(id);
+                let tied = mind.joined_left.contains(&dead)
+                    || b.spouse() == Some(dead)
+                    || world.fallen(dead).is_some_and(child_of)
+                    || world
+                        .bodies()
+                        .iter()
+                        .any(|c| c.mother() == Some(dead) && child_of(c));
+                if tied {
+                    self.deaths.unheard.push((id, dead, now));
+                }
+            }
+        }
+        if self.deaths.unheard.is_empty() {
+            return;
+        }
+        for (id, dead, died) in std::mem::take(&mut self.deaths.unheard) {
+            if world
+                .body(id)
+                .is_none_or(|b| b.condition().vitality.points() == 0)
+            {
+                continue;
+            }
+            let told = self.told_dead.contains(&(id, dead));
+            if told || self.sees_body(world, rules, id, dead) {
+                self.learnt_death(id, dead, (told, now.saturating_sub(died)));
+            } else {
+                self.deaths.unheard.push((id, dead, died));
+            }
+        }
+    }
+
+    /// The deaths told at a fire (N8): who sits there and sees a body
+    /// lying knows its death; each present still to learn a death learns
+    /// it when another present knows it, and all who sit there hear it.
+    pub(super) fn deaths_told(&mut self, world: &World, rules: &Content, present: &[BodyId]) {
+        let lying: Vec<BodyId> = self.corpses.keys().copied().collect();
+        for &id in present {
+            for &dead in &lying {
+                if self.sees_body(world, rules, id, dead) {
+                    self.deaths.knows(dead, id);
+                }
+            }
+        }
+        let now = world.tick().0;
+        let waiting: Vec<(BodyId, BodyId, u64)> = self
+            .deaths
+            .unheard
+            .iter()
+            .copied()
+            .filter(|(id, ..)| present.contains(id))
+            .collect();
+        for (id, dead, died) in waiting {
+            let knower = self
+                .deaths
+                .known
+                .get(&dead)
+                .is_some_and(|k| present.iter().any(|t| *t != id && k.contains(t)));
+            if !knower {
+                continue;
+            }
+            self.deaths
+                .unheard
+                .retain(|&(w, d, _)| !(w == id && d == dead));
+            self.learnt_death(id, dead, (true, now.saturating_sub(died)));
+            // A spouse or a kin told grieves, or is widowed, at the next
+            // turn (D49, D59).
+            self.told_dead.push((id, dead));
+            for &p in present {
+                self.deaths.knows(dead, p);
+            }
+        }
+    }
+
+    /// `id` learnt `dead` died, `told` or seen, `after` ticks after.
+    fn learnt_death(&mut self, id: BodyId, dead: BodyId, (told, after): (bool, u64)) {
+        self.deaths.knows(dead, id);
+        self.deaths.learnt.push(DeathLearnt {
+            body: id,
+            dead,
+            told,
+            after,
+        });
+    }
+
+    /// Whether `id`, awake, sees the body of `dead` lying within its
+    /// sight.
+    fn sees_body(&self, world: &World, rules: &Content, id: BodyId, dead: BodyId) -> bool {
+        let Some(me) = world.body(id) else {
+            return false;
+        };
+        // The farthest any ground lets one see: most bodies with a death
+        // to learn stand beyond it, read before the ground's own sight.
+        let most = rules
+            .movement
+            .sight_tiles
+            .values()
+            .copied()
+            .max()
+            .map_or(i32::MAX, |m| i32::try_from(m).unwrap_or(i32::MAX));
+        !me.condition().asleep
+            && self
+                .corpses
+                .get(&dead)
+                .and_then(|c| world.item(*c))
+                .is_some_and(|item| {
+                    matches!(item.place(), Place::Ground { pos }
+                        if within(pos, me.pos(), most)
+                            && within(pos, me.pos(), sight_at(world, rules, me.pos())))
+                })
+    }
+
+    /// The deaths learnt by those whose ties weighed the dead (N8), in
+    /// order.
+    #[must_use]
+    pub fn deaths_learnt(&self) -> &[DeathLearnt] {
+        &self.deaths.learnt
+    }
+
+    /// The deaths not learnt yet: (who, the dead, the tick of the death).
+    #[must_use]
+    pub fn deaths_unheard(&self) -> &[(BodyId, BodyId, u64)] {
+        &self.deaths.unheard
+    }
+}

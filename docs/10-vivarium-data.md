@@ -901,6 +901,14 @@ clock, the only field no seed decides.
 | `water.camp_to_water.within_100_m_milli` | The share of them whose home lay within 100 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
 | `water.camp_to_water.within_200_m_milli` | The share of them whose home lay within 200 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
 | `water.camp_to_water.within_300_m_milli` | The share of them whose home lay within 300 m of the nearest drinkable tile, straight line; `null` with none counted | thousandths, or null |
+| `water.founders[]` | The founders the brain pilots, not carried, at the start (O66, 3 December 2026): one row each | rows |
+| `water.founders[].body` | Who | body id |
+| `water.founders[].held` | The waters it remembered at the start (`Brains::recalled_waters`): drinking places, one a chunk | count |
+| `water.founders[].nearest_m` | The nearest of them, from its camp, straight line; `null` with none | metres, or null |
+| `water.founders[].first_drink_minutes` | Its first drink of the run, any water: game minutes since the start; `null` if it never drank | minutes, or null |
+| `water.founders[].first_drink_m` | Where it stood for that drink, from its camp, straight line; `null` if it never drank | metres, or null |
+| `ties_deaths.learnt[]` | The deaths learnt by those whose ties weighed the dead (N8, 3 December 2026: those it saw stay at a home it left, its spouse, its child, its child's mother), in order: `body`, `dead`, `told` (told at a fire or by a finder; else seen lying), `after_days_milli` (from the death, in thousandths of a journée) | rows |
+| `ties_deaths.unheard[]` | Those still to learn a death at the end of the run: `body`, `dead` | rows |
 | `water.moves.calls` | Moves a body felt and called from its own notes (`News::MoveFelt`: the push and a place that repays, or a huge surprise), whatever the run's settings | count |
 | `water.moves.calls_to_a_place_of_no_surprise` | Of them, those to a place where the caller lived no surprise: from 29 November 2026 a place where it drank at a bank (none under `--no-water-trips`); from 30 November 2026 any place lived on as many days as its will asks, whatever it did there (D50, amended that day), so under `--no-water-trips` too | count |
 | `water.moves.homes_changed` | Homes changed, whoever called and why (`News::Trying` of the way home: the caller, each one who followed, a move on a belief) | count |
@@ -1082,6 +1090,22 @@ clock, the only field no seed decides.
 | `burning.hands.fed_fires` | Fires hands fed (`list[].fed` at least 1) | count |
 | `burning.hands.kept_fires` | Fires that burnt beyond their natural death by what hands made catch | count |
 | `burning.hands.kept_minutes.*` | Those minutes beyond: the `sum` over the fires, the `most` of one | minutes |
+| `children` | The children under glass (the children's lot, 3 December 2026, D69), its own block, last: each dawn (two ticks after it), each living body under sixteen by age band (the measure's bands, never a rule); each death under sixteen; each mother's change of camp with her children | |
+| `children.near_tiles` | How near, on either axis, lying near another counts | tiles |
+| `children.bands[]` | One a band | list |
+| `children.bands[].band` | Its ages in years (`0-1`, `2-4`, `5-7`, `8-11`, `12-15`) | text |
+| `children.bands[].dawns` | Child-dawns of the band | count |
+| `children.bands[].mother_alive` | Of them, its mother alive | count |
+| `children.bands[].near_mother` | Of those, lying within `near_tiles` of her | count |
+| `children.bands[].camp_apart` | Of those, its camp (its home's hearth camp, D64) not its mother's | count |
+| `children.bands[].alone` | Dawns no living body of sixteen or more lay within `near_tiles` of it | count |
+| `children.bands[].person.*` | Its person by the dependence count (D69): `mother`, `father`, `grandparent`, `sibling`, `other`, `none` | count |
+| `children.bands[].apart_person.*` | The same, on the dawns its camp is not its mother's: with whom it lives apart | count |
+| `children.bands[].strength_permille` | The mean strength of its tie: the share of what it ate that others gave it (D69) | ‰ |
+| `children.bands[].went_with_mother` | At a mother's change of camp (dawn to dawn), her children of the band whose camp is hers after it | count |
+| `children.bands[].stayed_behind` | Those whose camp is not hers after it | count |
+| `children.mother_moves` | Mothers' changes of camp with a living child under sixteen | count |
+| `children.deaths[]` | Each death under sixteen: `body`, `day`, `age_milli`, `cause` (the `people[].died.cause` keys), `nearest_grown_tiles` (to the nearest living body of sixteen or more; null if none), `mother_tiles` (null if she is dead or unknown), `person` and `person_tiles` (its person by the dependence count and how far), `strength_permille` | list |
 
 ## Beside the data: the lab's series file
 
