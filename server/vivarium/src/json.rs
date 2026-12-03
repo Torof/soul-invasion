@@ -572,6 +572,7 @@ impl Report {
         // --- end of water held in a hollow ---
         value["fatigue"] = self.fatigue.json();
         value["stores"] = self.stores.clone();
+        value["effort"] = self.effort.clone();
         value["fire_presence"] = self.fire_presence.json();
         value["campements"] = self.campements.json();
         // --- the children (3 December 2026) ---
@@ -689,6 +690,9 @@ impl Report {
         // --- the reserve learnt (O11, 3 December 2026): last ---
         out.push_str(",\n  \"stores\": ");
         layout(&value["stores"], 1, &mut out);
+        // --- the effort's cost believed (K13, 3 December 2026): last ---
+        out.push_str(",\n  \"effort\": ");
+        layout(&value["effort"], 1, &mut out);
         // --- the fire and the products learnt (N2a, O47, 3 December 2026): last ---
         out.push_str(",\n  \"learnt\": ");
         layout(&value["learnt"], 1, &mut out);

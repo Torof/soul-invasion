@@ -2227,6 +2227,9 @@ pub struct Report {
     /// of food's keep and of their journée's eating at the end, and what
     /// was learnt in the run.
     pub stores: serde_json::Value,
+    /// What the living believe their effort costs at the end (K13, 3
+    /// December 2026): innate, then learnt by the hunger that follows.
+    pub effort: serde_json::Value,
     /// The campements (D64, 2 December 2026): each at every cycle's end,
     /// and their births, fusions, fissions and deaths.
     pub campements: camps::Camps,
@@ -4221,6 +4224,7 @@ pub fn run_watched(
         ties_deaths: ties_deaths_json(&brains, world.calendar().ticks_per_day()),
         fatigue: fatigue_probe,
         stores: stores_json(&brains.stores_measure(&world, content)),
+        effort: effort_json(&brains.effort_measure(&world)),
         children: children_probe,
         fire_presence: fire_probe,
         campements: camps_probe,
@@ -7325,6 +7329,20 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// What the living believe their effort costs (K13, 3 December 2026), as
+/// `effort` in the JSON.
+fn effort_json(m: &sim::brain::EffortMeasure) -> serde_json::Value {
+    let three = |a: [u64; 3]| serde_json::json!({"rest": a[0], "walk": a[1], "gather": a[2]});
+    serde_json::json!({
+        "minds": m.minds,
+        "learning": m.learning,
+        "journees_learnt": m.journees_learnt,
+        "journees_mean": m.journees_mean,
+        "innate_error_permille": three(m.innate_error_permille),
+        "error_permille": three(m.error_permille),
+    })
+}
+
 /// The reserve learnt (O11, 3 December 2026), as `stores` in the JSON.
 fn stores_json(m: &sim::brain::StoresMeasure) -> serde_json::Value {
     use serde_json::json;
@@ -8636,12 +8654,13 @@ mod tests {
         // departures: « on ne comprend pas de où à où ». Each change is
         // measured with the campement of the dawn before and the one its
         // new home is of.
-        // Ten on seed 2: since the illness changed (D68), the five of seed
+        // Ten on seed 5: since the illness changed (D68), the five of seed
         // 1 no longer move within forty days, nor those of seeds 1 to 8
-        // since the sick body; ten of seed 2 do (tried 3 December 2026).
+        // since the sick body; ten of seed 2 did, and of seed 5 since the
+        // effort's cost believed (K13; seeds 2 to 4 tried, 3 December 2026).
         let settings = Settings {
             days: 40,
-            seed: 2,
+            seed: 5,
             people: 10,
             ..small()
         };
