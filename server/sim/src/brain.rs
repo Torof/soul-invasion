@@ -886,6 +886,9 @@ pub struct Weighed {
     pub doubt: u8,
     /// How it took the tale (D67).
     pub doubted: Doubted,
+    /// Its illness showed as it weighed, felt in its own body (N9: its
+    /// urgency counts its fever): the vivarium's measure.
+    pub sick: bool,
 }
 
 /// A group of the day (D56): a caller and those who joined it, walking to
@@ -3354,6 +3357,9 @@ pub struct Mind {
     habit: Vec<u8>,
     /// Places it went to and found bare today.
     bare_today: u32,
+    /// The corner it picks plant after plant (D53, amended 3 December
+    /// 2026): the hand goes on to the next without weighing it again.
+    corner: Option<Corner>,
     /// Whom it believes best at each activity of the content's
     /// `reputation` (D56, PR 1 ter): one at most an activity.
     reputed: Vec<Belief>,
@@ -3695,6 +3701,7 @@ impl Mind {
             gathered: (0, 0),
             habit: Vec::new(),
             bare_today: 0,
+            corner: None,
             reputed: Vec::new(),
             companions: Vec::new(),
             stop: None,
@@ -11131,16 +11138,22 @@ fn look(
         }
     }
     // Food: what lies in the chunks in sight, within sight; a hearth's
-    // reserve is no food lying about (D58).
+    // reserve is no food lying about (D58). Rotten food is seen and smelt
+    // for what it is (D45, amended 3 December 2026): no food to want.
     mind.food.retain(|_, pos| !in_sight(*pos));
-    let is_food = |material: &str| is_food(rules, material);
-    if rules.spawns.iter().any(|spawn| is_food(&spawn.material)) {
+    let is_food =
+        |item: &crate::Item| is_food(rules, item.material()) && !world.is_spoiled(item.id(), rules);
+    if rules
+        .spawns
+        .iter()
+        .any(|spawn| self::is_food(rules, &spawn.material))
+    {
         // The ground lays food of itself: every item of the chunks in sight.
         for cy in low.y..=high.y {
             for cx in low.x..=high.x {
                 for item in world.items_in(ChunkPos::new(cx, cy)) {
                     if let Some(pos) = item.pos().filter(|p| in_sight(*p))
-                        && is_food(item.material())
+                        && is_food(&item)
                         && land.reserves.camp_holding(item.id()).is_none()
                     {
                         mind.food.insert(item.id(), pos);
@@ -11156,7 +11169,7 @@ fn look(
             for cx in low.x..=high.x {
                 for item in world.laid_in(ChunkPos::new(cx, cy)) {
                     if let Some(pos) = item.pos().filter(|p| in_sight(*p))
-                        && is_food(item.material())
+                        && is_food(item)
                         && land.reserves.camp_holding(item.id()).is_none()
                     {
                         mind.food.insert(item.id(), pos);
@@ -11700,7 +11713,7 @@ fn decide_own(
         |mind: &mut Mind, bearers: &mut Placed, groups: &mut BTreeMap<BodyId, Group>| {
             *chosen.get_or_insert_with(|| {
                 planned(world, rules, food, bearers, groups, (id, here), mind, now)
-                    .unwrap_or_else(|| goal(world, rules, food, bearers, here, mind, now))
+                    .unwrap_or_else(|| goal(world, rules, food, bearers, (id, here), mind, now))
             })
         };
     // Asleep, it sleeps on unless parched (D45: a parched body does not
@@ -12820,14 +12833,18 @@ fn goal<'a>(
     rules: &'a Content,
     food: &Food,
     bearers: &mut Placed,
-    here: Pos,
+    (id, here): (BodyId, Pos),
     mind: &mut Mind,
     now: u64,
 ) -> (Option<Goal<'a>>, bool) {
     let side = place_side(rules);
     let kept = still_chosen(world, rules, mind, now);
+    // The plants it sees another at work on (D45, amended 3 December
+    // 2026): one does not go to a bush someone is picking.
+    let taken = seen_at_work(world, rules, id, here);
     if let Doing::ToGather(aim) = mind.doing
         && kept
+        && !taken.contains(&aim.key)
         && let Some(bears) = mind.seasons.now(aim.kind)
         && mind
             .left_alone
@@ -12859,13 +12876,16 @@ fn goal<'a>(
         }
         if at_place(here, key, side) {
             if let Some((target, worth)) =
-                pick_in_place(world, rules, food, bearers, mind, &[], key, here, now)
+                pick_in_place(world, rules, food, bearers, mind, &taken, key, here, now)
             {
                 // The look on arrival refreshed what this place holds:
                 // another remembered fuller, less the walk, is gone to
-                // instead.
-                if let Some((other, better)) =
-                    place_to_gather(world, rules, here, mind, now, side, Some(key))
+                // instead; its corner kept, the other places are not
+                // weighed again (amended 3 December 2026).
+                let kept = mind.corner.is_some_and(|c| c.key == key && c.weighed < now);
+                if !kept
+                    && let Some((other, better)) =
+                        place_to_gather(world, rules, here, mind, now, side, Some(key))
                     && better > worth
                 {
                     fresh = true;
@@ -12930,6 +12950,24 @@ fn seen_clear(map: &Map, eyes: &[(Pos, i32)], (a, b): (Pos, Pos)) -> bool {
     crate::map::line_clear(a.centre(), b.centre(), |p| {
         map.is_passable(p) || !eyes.iter().any(|&(at, sight)| within(p, at, sight))
     })
+}
+
+/// The plants the body `id` standing at `here` sees another at work on
+/// (D45, amended 3 December 2026): seen picking a bush, a body counts it
+/// taken, as a group's mate at one (D56). A perception, not a whisper:
+/// the picker is in sight.
+fn seen_at_work(world: &World, rules: &Content, id: BodyId, here: Pos) -> Vec<(ChunkPos, Source)> {
+    let sight = plant_sight_at(world, rules, here);
+    let mut taken = Vec::new();
+    for b in world.bodies() {
+        if b.id() != id
+            && within(b.pos(), here, sight)
+            && let Some(work) = b.work()
+        {
+            taken.push((work.chunk, work.bearer.source));
+        }
+    }
+    taken
 }
 
 /// Whether `a` and `b` stand within `tiles` of each other on each axis.
@@ -13016,7 +13054,7 @@ fn planned<'a>(
         // telepathy, amended 29 November 2026): a mate out of sight is
         // not known to be on a bush.
         let sight = plant_sight_at(world, rules, here);
-        let taken: Vec<(ChunkPos, Source)> = group.as_deref().map_or_else(Vec::new, |g| {
+        let mut taken: Vec<(ChunkPos, Source)> = group.as_deref().map_or_else(Vec::new, |g| {
             g.taken
                 .iter()
                 .filter(|(m, _)| {
@@ -13028,6 +13066,8 @@ fn planned<'a>(
                 .map(|(_, k)| *k)
                 .collect()
         });
+        // And those it sees anyone at work on (amended 3 December 2026).
+        taken.extend(seen_at_work(world, rules, id, here));
         if let Some(g) = group.as_deref_mut() {
             g.arrived.entry(id).or_insert(now);
         }
@@ -14275,6 +14315,75 @@ fn read_place(
     Some(read)
 }
 
+/// A corner of plants weighed whole at a place (D53, amended 3 December
+/// 2026): the kind chosen there, its worth then, what its plants of that
+/// kind held, and when. Its hand goes on to the nearest plant of that
+/// kind without weighing the corner again, until the corner yields less
+/// (its plants hold less than half of what they held) or the hour is
+/// over: then the corner and the other places are weighed again
+/// (Charnov's marginal value: one leaves a patch when it yields less).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Corner {
+    key: PlaceKey,
+    kind: u16,
+    worth: i64,
+    held_g: u64,
+    weighed: u64,
+}
+
+impl Corner {
+    /// The corner of `kind` at `key` weighed whole at `now`, worth `worth`,
+    /// what its plants of that kind among `picks` hold.
+    fn weighed(
+        picks: &[(Aim, Bears, u32)],
+        (key, kind): (PlaceKey, u16),
+        worth: i64,
+        now: u64,
+    ) -> Self {
+        let held_g = picks
+            .iter()
+            .filter(|p| p.0.kind == kind)
+            .map(|p| u64::from(p.2))
+            .sum();
+        Corner {
+            key,
+            kind,
+            worth,
+            held_g,
+            weighed: now,
+        }
+    }
+}
+
+/// Its corner at `key` still held now (D53, amended 3 December 2026): the
+/// nearest plant of its kind among `picks`, with the corner's worth, or
+/// `None` and the corner forgotten, to be weighed again.
+fn corner_kept(
+    mind: &mut Mind,
+    picks: &[(Aim, Bears, u32)],
+    (key, here, now, hour): (PlaceKey, Pos, u64, u64),
+) -> Option<(Aim, Bears, i64)> {
+    let c = mind.corner.filter(|c| c.key == key)?;
+    let held: u64 = picks
+        .iter()
+        .filter(|p| p.0.kind == c.kind)
+        .map(|p| u64::from(p.2))
+        .sum();
+    let next = picks
+        .iter()
+        .filter(|p| p.0.kind == c.kind)
+        .min_by_key(|p| (far(p.0.at.tile(), here), p.0.key));
+    match next {
+        Some(&(aim, bears, _)) if now < c.weighed + hour && held * 2 >= c.held_g => {
+            Some((aim, bears, c.worth))
+        }
+        _ => {
+            mind.corner = None;
+            None
+        }
+    }
+}
+
 /// How a plant ranks at its place ([`pick_in_place`]): its worth, the
 /// nearer first, the key breaking ties.
 type PickRank = (
@@ -14323,6 +14432,12 @@ fn pick_in_place<'a>(
         left_alone,
         mate_at,
     } = read_place(world, rules, (food, bearers), mind, taken, (key, now))?;
+    // Plant after plant in its corner, the hand goes on (amended 3
+    // December 2026).
+    if let Some((aim, bears, worth)) = corner_kept(mind, &picks, (key, here, now, hour(world))) {
+        let gives = rules.crops[bears.crop].gives.as_str();
+        return Some((Target { aim, gives }, worth));
+    }
     let (own, alone) = own_and_alone(rules, &picks);
     let by_patch = reach > 0 && alone.iter().any(Option::is_none);
     if by_patch {
@@ -14376,6 +14491,7 @@ fn pick_in_place<'a>(
     }
     place.looked_day = Some(u32::try_from(today(world)).unwrap_or(u32::MAX));
     if let Some((rank, target)) = best {
+        mind.corner = Some(Corner::weighed(&picks, (key, target.aim.kind), rank.0, now));
         return Some((target, rank.0));
     }
     // Nothing worth a step here.
@@ -17400,6 +17516,10 @@ fn weigh_move(
         worth: gain * i64::from(trust) / 100 - cost + feared,
         doubt: 0,
         doubted: Doubted::Off,
+        sick: body
+            .condition()
+            .sick
+            .is_some_and(|s| !s.symptoms().is_empty()),
     };
     if rules.needs.doubt.is_some() {
         weighed.doubted = if caller == id || own.is_some() {
@@ -18602,6 +18722,30 @@ mod tests {
     }
 
     #[test]
+    fn a_bush_seen_picked_by_another_is_taken_not_gone_to() {
+        use crate::crops::tests::{body_by, run_to, valley_with};
+        let (mut world, rules, chunk, bramble) = valley_with("bramble");
+        run_to(&mut world, &rules, 28);
+        let (picker, onlooker) = (body_by(&mut world, &bramble), body_by(&mut world, &bramble));
+        let here = world.body(onlooker).unwrap().pos();
+        assert_eq!(seen_at_work(&world, &rules, onlooker, here), vec![]);
+        world.queue(Intention::Gather {
+            body: picker,
+            chunk,
+            source: bramble.source,
+            gives: "blackberries".to_owned(),
+        });
+        let mut events = Vec::new();
+        world.step(&rules, &mut events);
+        assert!(world.body(picker).unwrap().work().is_some(), "{events:?}");
+        let key = (chunk, bramble.source);
+        assert_eq!(seen_at_work(&world, &rules, onlooker, here), vec![key]);
+        // Its own bush is no other's.
+        let there = world.body(picker).unwrap().pos();
+        assert_eq!(seen_at_work(&world, &rules, picker, there), vec![]);
+    }
+
+    #[test]
     fn a_hungry_body_gathers_the_ripe_bramble_beside_it_and_eats() {
         let (mut world, rules, id, mut brains) = by_a_ripe_bramble(60);
         let (events, decided) = run_valley(&mut world, &rules, &mut brains, 30);
@@ -19267,6 +19411,52 @@ mod tests {
     }
 
     #[test]
+    fn in_its_corner_the_hand_goes_on_until_the_corner_yields_less() {
+        let (world, rules, id, mut brains) = by_a_nettle(4);
+        let here = world.body(id).unwrap().pos();
+        let key = place_of(here, place_side(&rules));
+        let food = food_now(&world, &rules);
+        let nettle = food.numbers["nettle"];
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.places.insert(key, place_with(&food, nettle, 1));
+        let mut pick = |mind: &mut Mind, now: u64| {
+            pick_in_place(
+                &world,
+                &rules,
+                &food,
+                &mut brains.bearers,
+                mind,
+                &[],
+                key,
+                here,
+                now,
+            )
+            .map(|(target, worth)| (target.aim, worth))
+            .expect("a nettle")
+        };
+        let first = pick(mind, 0);
+        let corner = mind.corner.expect("its corner weighed");
+        assert_eq!(
+            (corner.key, corner.kind, corner.weighed),
+            (key, first.0.kind, 0)
+        );
+        // The next thought: the hand goes on, nothing weighed again.
+        assert_eq!(pick(mind, 1), first);
+        assert_eq!(mind.corner.map(|c| c.weighed), Some(0));
+        // The corner yields less than half what it held: weighed again.
+        mind.corner = Some(Corner {
+            held_g: corner.held_g * 3,
+            ..corner
+        });
+        pick(mind, 2);
+        assert_eq!(mind.corner.map(|c| c.weighed), Some(2));
+        // The hour over, likewise.
+        let later = 2 + hour(&world);
+        pick(mind, later);
+        assert_eq!(mind.corner.map(|c| c.weighed), Some(later));
+    }
+
+    #[test]
     fn a_plant_worth_a_step_alone_is_chosen_as_before() {
         // The ripe bramble holds ten minutes' work alone: the patch changes
         // neither the plant chosen nor its worth.
@@ -19923,7 +20113,7 @@ mod tests {
             &rules,
             &brains.food,
             &mut brains.bearers,
-            here,
+            (id, here),
             mind,
             world.tick().0,
         );
@@ -19936,7 +20126,7 @@ mod tests {
             &rules,
             &brains.food,
             &mut brains.bearers,
-            here,
+            (id, here),
             mind,
             world.tick().0,
         );
@@ -21251,6 +21441,36 @@ mod tests {
                 .any(|e| matches!(e, Event::BodyAte { item, .. } if *item == berries)),
             "it ate the berries: {decided:?}"
         );
+    }
+
+    #[test]
+    fn rotten_food_lying_in_sight_is_seen_for_what_it_is() {
+        // D45, amended 3 December 2026: a rotten heap was taken for food,
+        // its eating refused, and wanted again at every tick until dawn.
+        let mut world = field(64, 60, Pos::new(5, 5));
+        let rules = rules();
+        let rotten = world.spawn_item("berries", 100, Pos::new(10, 9));
+        world.tick = crate::Tick(world.tick.0 + 4 * world.calendar().ticks_per_day());
+        let fresh = world.spawn_item("berries", 100, Pos::new(9, 9));
+        assert!(world.is_spoiled(rotten, &rules) && !world.is_spoiled(fresh, &rules));
+        let id = world.bodies[0].id();
+        let at = world.bodies[0].pos();
+        let mut mind = Mind::new(Pos::new(5, 5));
+        let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
+        let mut food = food_now(&world, &rules);
+        let (mut memory, mut news) = (Store::new(), Vec::new());
+        let mut land = Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            food: &mut food,
+            memory: &mut memory,
+            news: &mut news,
+            reserves: &mut pooling::Reserves::default(),
+        };
+        look(&world, &rules, id, at, &mut mind, &mut land);
+        assert!(mind.food.contains_key(&fresh), "the fresh berries are food");
+        assert!(!mind.food.contains_key(&rotten), "the rotten ones are not");
     }
 
     #[test]

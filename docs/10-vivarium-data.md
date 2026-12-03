@@ -377,6 +377,7 @@ clock, the only field no seed decides.
 | `move_calls[].weighed[]` | Each listener who weighed it, in its last round (D56, amended 25 November 2026: the call weighed in rounds): `body`, `spouse`, `balance_permille` (the gain times `trust`, less the move's cost, plus the company it would lack here less there, plus its family), `trust` (0 to 100), `home_fare_permille` (its own home's grade, `null` if it never slept there), `joined` (its hand up at the end), `worth_permille` (the place's own worth to it: the gain times `trust`, less the move's cost, company and family aside; a hand is raised first only above the margin) | |
 | `move_calls[].weighed[].doubt` | Its doubt of the tale (D67, 3 December 2026), a hundred less `trust`, 0 when it knows the place itself | 0 to 100 |
 | `move_calls[].weighed[].doubted` | How it took the tale: `off` (no doubt in the content), `own` (its own notes of the place, or it called), `moot` (the tale's truth does not decide: the place itself, its beliefs of it counted, would be worth the move even if no better than home, or not even if as told), `accepted` (decided on what it believed: the place believed worth it, its company and family still weighing), `verify` (goes to see first: a day there, then weighs it again at the next fire, a call with `kept_from` its caller), `refused` (decided on what it believed: the place believed so little it is not worth it, refused without going) | string |
+| `move_calls[].weighed[].sick` | Its illness showed as it weighed the tale (its own signs, felt; not while it incubates): its urgency counted its fever (N9, 3 December 2026) | bool |
 | `move_calls[].kept_from` | When the caller is a spouse telling a call it kept until its spouse was present: who first called it; `null` otherwise | integer |
 | `move_calls[].caller_weighed` | When its spouse said no, how the caller weighed its own going, trusting itself (D56, amended 24 November 2026): `balance_permille`, `joined` (`false`: it stayed with its spouse and keeps the call); `null` otherwise | |
 | `move_calls[].unheard[]` | Each present grown who did not weigh it: `body`, `spouse`, `why` (`before`: it spoke before the caller, its day said; `spouse_away`: its spouse was not at the fire, it keeps the call; `trial`: under a trial; `child`: under sixteen) | |
@@ -864,10 +865,15 @@ clock, the only field no seed decides.
 | `stores.need.kit` | Their journée's eating from the start kit (a founder's first four journées) | count |
 | `stores.need.lived` | Their journée's eating lived: the mean of their last four journées' meals | count |
 | `stores.need_error_permille_mean` | How far that journée's eating is from the body's need, the mean of the absolute differences | per mille |
-| `stores.wanted_kj_median` | The median of the reserve the living want (a journée's eating times the journées the food they carry most of keeps); `null` with none | kJ |
+| `stores.wanted_kj_median` | The median of the reserve the living want (a journée's eating times the journées of the lean season they know, at most those the food they carry most of keeps; 3 December 2026); `null` with none | kJ |
 | `stores.rotted` | Over the run: a keep believed shorter, a food having rotted in the arms sooner | count |
 | `stores.ate_good` | Over the run: a keep believed longer, a food eaten still good later | count |
 | `stores.told` | Over the run: a keep taken from a tale at a fire | count |
+| `stores.lean.lived` | The living who know a lean season they lived: their longest stretch of hungry journées (eating less than half their usual eating; 3 December 2026) | count |
+| `stores.lean.told` | Those who know one heard told at a fire, longer than their own | count |
+| `stores.lean.none` | Those who know none: never hungry so long, nor told | count |
+| `stores.lean_days_mean` | The journées of the lean season known, the mean of those who know one (the reserve wanted is a journée's eating times this, at most the keep) | journées |
+| `stores.lean_told` | Over the run: a lean season taken from a tale at a fire | count |
 | `effort.minds` | What the living believe their effort costs (K13, 3 December 2026), its own block: the living minds read at the end of the run | count |
 | `effort.learning` | Of them, those who learnt from at least one journée (a dawn they were thin at, after a dusk they were thin at: the journée's spending felt) | count |
 | `effort.journees_learnt` | Over the run: the journées a body learnt what its effort costs from | count |
