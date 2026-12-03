@@ -6497,7 +6497,7 @@ impl Brains {
 
     /// The brain pilots `body` from now on: it thinks at the next turn.
     /// Born at the camp before the world began, it remembers the waters it
-    /// drank at there ([`Brains::recalled_waters`], O66).
+    /// drank at there (`Brains::recalled_waters`, O66).
     pub fn adopt(&mut self, world: &World, rules: &Content, body: BodyId) {
         self.adopt_at(world, rules, body, world.map().camp());
     }
@@ -6678,7 +6678,7 @@ impl Brains {
 
     /// A founder's starting memory (D60, second step; O66, 3 December
     /// 2026): "here my thirst ceased", for each water it drank at before
-    /// the world began ([`Brains::recalled_waters`]), on the day it last
+    /// the world began (`Brains::recalled_waters`), on the day it last
     /// did, the nearest first, as many as its slot holds. Nothing without
     /// the new way of thirst. Never called for a carried infant or a
     /// newborn: they learn it by living it.
