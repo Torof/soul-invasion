@@ -4498,12 +4498,26 @@ impl World {
             // In the dark, fruit is groped for (1 December 2026).
             let seen = self.picking_permille(body.pos(), rules);
             let body = &self.bodies[index];
+            // What is dug goes at the body's strength by age too (the
+            // children's lot, 3 December 2026).
+            let strength = match crop {
+                Some(c) if self.crops[c].dug => u64::from(
+                    rules
+                        .needs
+                        .ages
+                        .strength_permille(self.age_milli(body))
+                        .min(1000),
+                ),
+                _ => 1000,
+            };
             let rate = u32::try_from(
                 u64::from(
                     crop.map_or(0, |c| self.crops[c].per_hour_g)
                         * body.condition.pace_percent(&rules.needs)
                         / 100,
                 ) * seen
+                    / 1000
+                    * strength
                     / 1000,
             )
             .unwrap_or(u32::MAX);
@@ -8758,8 +8772,16 @@ mod tests {
         assert_eq!(size(30, Sex::Female), 850, "a woman");
         assert_eq!(size(60, Sex::Male), 850, "the old");
         assert_eq!(size(8, Sex::Female), 650, "a girl as a boy");
-        assert_eq!(ages.age_pace_percent(8_000), 70);
+        // A child's pace in a curve (the children's lot, 3 December 2026).
+        assert_eq!(ages.age_pace_percent(1_000), 65, "the first held before");
+        assert_eq!(ages.age_pace_percent(2_000), 65);
+        assert_eq!(ages.age_pace_percent(3_000), 70, "straight between");
+        assert_eq!(ages.age_pace_percent(8_000), 87);
+        assert_eq!(ages.age_pace_percent(15_000), 100);
         assert_eq!(ages.age_pace_percent(30_000), 100);
+        // Strength by age, alike for both sexes: what is dug goes at it.
+        assert_eq!(ages.strength_permille(8_000), 650);
+        assert_eq!(ages.strength_permille(30_000), 1000);
         assert_eq!(ages.age_pace_percent(60_000), 70);
         assert_eq!(ages.infant_mass_g(0), 3500);
         assert_eq!(ages.infant_mass_g(2000), 12000);
@@ -8937,7 +8959,7 @@ mod tests {
         assert!(!w.is_infant(child, &rules));
         assert_eq!(
             child.condition().age_pace_percent,
-            70,
+            65,
             "a child goes slower"
         );
         let mum = w.body(mother).unwrap();

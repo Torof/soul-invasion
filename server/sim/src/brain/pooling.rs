@@ -209,6 +209,13 @@ pub(super) struct Reserves {
     /// telepathy: each counts the meals it saw, never one count for all),
     /// by (who saw, the young).
     young_ate: BTreeMap<(BodyId, BodyId), u64>,
+    /// What each laid lately at each reserve (the dependence count, the
+    /// children's lot, 3 December 2026): whose food a meal there was.
+    pub(super) laid: BTreeMap<Pos, super::dependence::Laid>,
+    /// The food a body set out to feed a young one by hand, by the item,
+    /// with the giver (the dependence count): the meal it makes is the
+    /// giver's gift. Cleared at nightfall.
+    pub(super) feeding: BTreeMap<ItemId, BodyId>,
     /// The fires passed to another home of their campement (N2a): the
     /// day, the residents; and the bodies that came to lay food where
     /// they last saw the reserve and found none (a measure).
@@ -720,6 +727,9 @@ pub(super) fn feed_young(
             mind.doing = Doing::Nothing;
             mind.due = true;
             reserves.handed.insert(young);
+            if rules.needs.dependence.on() {
+                reserves.feeding.insert(item, id);
+            }
             return decision(Intention::Feed {
                 body: id,
                 young,
@@ -972,6 +982,9 @@ pub(super) fn put_down(
     };
     if near(tile, here) {
         reserves.put(camp, tile, spare.item);
+        if rules.needs.dependence.on() {
+            reserves.laid.entry(camp).or_default().laid(id, spare.kj);
+        }
         mind.hearth_put_kj += spare.kj;
         // Its caller of the day sees it lay it, if it stands in sight
         // (D56, amended 1 December 2026).
@@ -1248,6 +1261,56 @@ impl Brains {
 }
 
 impl Brains {
+    /// A meal of `kj` eaten by `body` off `item` counted (the dependence
+    /// count, the children's lot, 3 December 2026): handed by one who
+    /// fed it, that one's; from the reserve of `camp`, shared among those
+    /// who laid there lately by what each laid (its own share fed
+    /// itself); else it fed itself.
+    fn count_meal(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        (body, item): (BodyId, ItemId),
+        camp: Option<Pos>,
+        kj: u64,
+    ) {
+        let dep = &rules.needs.dependence;
+        if !dep.on() || !self.minds.contains_key(&body) {
+            return;
+        }
+        let need = world.body(body).map_or(1, |b| need_kj_per_day(rules, b));
+        let handed = self
+            .reserves
+            .feeding
+            .get(&item)
+            .copied()
+            .filter(|&giver| giver != body);
+        let shares = if let Some(giver) = handed {
+            vec![(giver, kj)]
+        } else {
+            camp.and_then(|c| self.reserves.laid.get(&c))
+                .map_or_else(Vec::new, |laid| laid.shares(kj))
+        };
+        let given: u64 = shares.iter().map(|s| s.1).sum();
+        for (who, share) in shares {
+            if who == body {
+                if let Some(mind) = self.minds.get_mut(&body) {
+                    mind.dependence.fed_self(share);
+                }
+                continue;
+            }
+            if let Some(mind) = self.minds.get_mut(&body) {
+                mind.dependence.fed_by(dep, need, who, share);
+            }
+            if let Some(giver) = self.minds.get_mut(&who) {
+                giver.dependence.gave_to(dep, body, share);
+            }
+        }
+        if let Some(mind) = self.minds.get_mut(&body) {
+            mind.dependence.fed_self(kj - given);
+        }
+    }
+
     /// A young one seen eating `kj` at its camp, standing at `at` (step 5),
     /// by each awake within its sight there (amended 1 December 2026: no
     /// telepathy, each counts the meals it saw).
@@ -1311,7 +1374,9 @@ impl Brains {
                     {
                         self.young_seen_eating(world, rules, (*body, b.pos()), *energy_kj);
                     }
-                    if let Some(camp) = self.reserves.camp_holding(*item) {
+                    let reserve = self.reserves.camp_holding(*item);
+                    self.count_meal(world, rules, (*body, *item), reserve, u64::from(*energy_kj));
+                    if let Some(camp) = reserve {
                         self.news.push(News::AteAtHearth {
                             body: *body,
                             camp,
@@ -2484,6 +2549,15 @@ mod tests {
     /// within 300 ticks; then whether it ate it within 300 ticks of its
     /// own next wake.
     fn put_down_for_a_waiting_child(rules: &Content) -> (bool, bool) {
+        let (at_once, at_its_wake, ..) = put_down_for_a_waiting_child_counted(rules);
+        (at_once, at_its_wake)
+    }
+
+    /// [`put_down_for_a_waiting_child`], with the brains and the two
+    /// bodies, the grown first.
+    fn put_down_for_a_waiting_child_counted(
+        rules: &Content,
+    ) -> (bool, bool, Brains, BodyId, BodyId) {
         let at = Pos::new(5, 5);
         let (mut world, mut brains, ids) = field(rules, &[(at, 30), (Pos::new(7, 6), 5)]);
         let (grown, child) = (ids[0], ids[1]);
@@ -2516,7 +2590,27 @@ mod tests {
         let at_once = run(&mut world, &mut brains, 300);
         brains.minds.get_mut(&child).unwrap().due = true;
         let at_its_wake = at_once || run(&mut world, &mut brains, 300);
-        (at_once, at_its_wake)
+        (at_once, at_its_wake, brains, grown, child)
+    }
+
+    #[test]
+    fn a_meal_laid_by_another_is_counted_its_gift_both_ways() {
+        // The dependence count (the children's lot, 3 December 2026): the
+        // child that eats what the grown laid at the reserve (or handed)
+        // was fed by it, and the grown gave it.
+        let mut rules = pooled();
+        rules.needs.thought.hearth_wakes = true;
+        rules.needs.dependence = crate::content::Dependence {
+            days: 8,
+            near_tiles: 2,
+            people: 4,
+        };
+        let (ate, _, brains, grown, child) = put_down_for_a_waiting_child_counted(&rules);
+        assert!(ate);
+        let count = &brains.minds[&child].dependence;
+        assert_eq!(count.by.first().map(|g| g.who), Some(grown), "{count:?}");
+        assert!(count.strength_permille() > 0, "{count:?}");
+        assert!(brains.minds[&grown].dependence.given_to(child) > 0);
     }
 
     #[test]

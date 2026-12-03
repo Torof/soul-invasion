@@ -29,6 +29,10 @@
 //          the world, as the oaks of a country mast together.
 // per_hour_g: what one person gathers of it by hand in an hour of work
 //          (a 24th of the game day), while there is some on the plant.
+// dug:     true for what is dug out or stripped by strength (roots,
+//          tubers, bulbs, inner bark): a child gathers it at its strength
+//          by age as well as its pace; a berry is picked as fast by a
+//          small hand (the children's lot, 3 December 2026).
 // ripen:   how it comes and goes over its span (D48), in hundredths of
 //          the span from `from` to `until`: (rise: R, fall: F), R + F at
 //          most 100. On the plant: none at `from`, rising evenly to the
@@ -70,11 +74,11 @@
         // before the leaves: a brain sees the first crop of a kind in season,
         // so the linden gives its bark first, then its leaves.
         (on: "linden", gives: "linden_bark", from: (spring, 0), until: (spring, 60),
-         grams: (500, 800, 1200), years: (lean: 10, rich: 10), per_hour_g: 600),
+         grams: (500, 800, 1200), years: (lean: 10, rich: 10), per_hour_g: 600, dug: true),
         (on: "linden", gives: "linden_leaves", from: (spring, 0), until: (spring, 100),
          grams: (600, 1200, 2000), years: (lean: 10, rich: 10), per_hour_g: 1500),
         (on: "pine", gives: "pine_bark", from: (spring, 0), until: (summer, 0),
-         grams: (500, 800, 1200), years: (lean: 10, rich: 10), per_hour_g: 600),
+         grams: (500, 800, 1200), years: (lean: 10, rich: 10), per_hour_g: 600, dug: true),
         // Summer: the first fruits, peas, grain, the first mushrooms.
         (on: "wild_strawberry", gives: "strawberries", from: (summer, 0), until: (summer, 50),
          grams: (20, 50, 80), years: (lean: 15, rich: 15), per_hour_g: 300),
@@ -106,7 +110,7 @@
         (on: "oyster_mushroom", gives: "oyster_mushrooms", from: (autumn, 30), until: (winter, 100),
          grams: (100, 300, 500), years: (lean: 20, rich: 20), per_hour_g: 800),
         (on: "cattail", gives: "cattail_root", from: (spring, 0), until: (winter, 100),
-         grams: (1000, 1500, 2000), years: (lean: 5, rich: 5), per_hour_g: 1000,
+         grams: (1000, 1500, 2000), years: (lean: 5, rich: 5), per_hour_g: 1000, dug: true,
          ripen: (rise: 0, fall: 0)),
         // More of the valley (16 November 2026). Spring: shoots and leaves.
         (on: "wild_asparagus", gives: "asparagus_shoots", from: (spring, 20), until: (spring, 100),
@@ -145,12 +149,12 @@
          grams: (1000, 2000, 3000), years: (lean: 15, rich: 15), per_hour_g: 1200,
          ripen: (rise: 20, fall: 50)),
         (on: "wild_onion", gives: "wild_onions", from: (spring, 0), until: (winter, 100),
-         grams: (20, 40, 60), years: (lean: 5, rich: 5), per_hour_g: 300,
+         grams: (20, 40, 60), years: (lean: 5, rich: 5), per_hour_g: 300, dug: true,
          ripen: (rise: 0, fall: 0)),
         (on: "silverweed", gives: "silverweed_root", from: (autumn, 0), until: (spring, 80),
-         grams: (30, 60, 100), years: (lean: 10, rich: 10), per_hour_g: 400),
+         grams: (30, 60, 100), years: (lean: 10, rich: 10), per_hour_g: 400, dug: true),
         (on: "arrowhead", gives: "arrowhead_tubers", from: (autumn, 30), until: (spring, 80),
-         grams: (50, 100, 150), years: (lean: 10, rich: 10), per_hour_g: 500),
+         grams: (50, 100, 150), years: (lean: 10, rich: 10), per_hour_g: 500, dug: true),
         (on: "water_chestnut", gives: "water_chestnuts", from: (autumn, 0), until: (winter, 50),
          grams: (50, 150, 250), years: (lean: 15, rich: 15), per_hour_g: 800),
         // The fruit and nut trees (16 November 2026): cherries at the
