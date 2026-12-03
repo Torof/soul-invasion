@@ -349,6 +349,13 @@ fn heap_of(world: &World, rules: &Content, found: &crate::Item) -> Option<Heap> 
     })
 }
 
+/// Whether `here` is the reserve `mind` was walking to from its camp
+/// (amended 3 December 2026): standing there it is at its camp, to lay
+/// what it carries, whatever the few tiles of its own home.
+pub(super) fn at_reserve_walked_to(here: Pos, mind: &Mind) -> bool {
+    matches!(mind.doing, Doing::ToReserve(at) if near(at, here))
+}
+
 fn near(a: Pos, b: Pos) -> bool {
     (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1
 }
@@ -1859,6 +1866,45 @@ mod tests {
             !decision.is_some_and(|d| matches!(d.intention, Intention::Keep { .. })),
             "it keeps its store"
         );
+    }
+
+    #[test]
+    fn at_a_reserve_beyond_its_home_it_lays_what_it_carries_and_does_not_walk_home_first() {
+        let rules = pooled();
+        let at = Pos::new(5, 5);
+        let (mut world, mut brains, ids) = field(&rules, &[(at, 30)]);
+        let id = ids[0];
+        for _ in 0..2 {
+            let item = world.spawn_item("berries", 300, at);
+            world.queue(Intention::PickUp { body: id, item });
+            world.step(&rules, &mut Vec::new());
+        }
+        // The fire, and its reserve, eight tiles from its home: beyond the
+        // few tiles of its home, within its sight.
+        let fire = Pos::new(at.x + HOME_TILES + 2, at.y);
+        let camp = camp_of(&brains.reserves, at);
+        brains.reserves.by_camp.insert(
+            camp,
+            Reserve {
+                tiles: vec![fire],
+                items: BTreeSet::new(),
+                read: None,
+            },
+        );
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.stores = super::super::Stores::wanting(500);
+        (mind.hearth_extra_kj, mind.hearth_carried_kj) = (1000, 1000);
+        mind.doing = Doing::Home;
+        let walk = think(&world, &rules, &mut brains, id).expect("it walks to the reserve");
+        assert!(
+            matches!(walk.intention, Intention::MoveTo { target, .. } if target == fire),
+            "{walk:?}"
+        );
+        // Arrived at the reserve: it lays its heap there, not a walk home.
+        world.teleport(id, fire, &rules, &mut Vec::new());
+        brains.minds.get_mut(&id).unwrap().stopped = true;
+        let lay = think(&world, &rules, &mut brains, id).expect("it lays");
+        assert!(matches!(lay.intention, Intention::Keep { .. }), "{lay:?}");
     }
 
     #[test]
