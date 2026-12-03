@@ -209,6 +209,27 @@ pub(super) struct Reserves {
     /// telepathy: each counts the meals it saw, never one count for all),
     /// by (who saw, the young).
     young_ate: BTreeMap<(BodyId, BodyId), u64>,
+    /// The fires passed to another home of their campement (N2a): the
+    /// day, the residents; and the bodies that came to lay food where
+    /// they last saw the reserve and found none (a measure).
+    pub(super) fire_moves: FireMoves,
+}
+
+/// The fires that passed and what the minds made of it (N2a, 3 December
+/// 2026): a measure, read by no rule.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FireMoves {
+    /// Each fire passed to another home of its campement: the journée and
+    /// how many lived there.
+    pub passed: Vec<(u32, u32)>,
+    /// Bodies come to lay food where they last saw the reserve, none
+    /// there nor in sight.
+    pub missed: u64,
+    /// Bodies who saw the reserve somewhere else than they last saw it:
+    /// from where they stood, or sitting at the circle.
+    pub learnt_by_sight: u64,
+    /// Of them, at the circle.
+    pub learnt_at_circle: u64,
 }
 
 /// A heap of a reserve, or carried: its id, where it lies, its energy and
@@ -338,6 +359,11 @@ impl Reserves {
     }
 
     /// Where food is laid at the reserve of `camp`: at its fire (D64).
+    /// Where food is laid at the reserve of the fire at `camp`.
+    pub(super) fn tile_of(&self, camp: Pos) -> Pos {
+        self.tile(camp)
+    }
+
     fn tile(&self, camp: Pos) -> Pos {
         self.by_camp.get(&camp).map_or(camp, |r| r.tiles[0])
     }
@@ -918,8 +944,27 @@ pub(super) fn put_down(
     // A heap goes down when most of it is beyond what it keeps.
     let spare = *carried.iter().find(|h| total - h.kj / 2 >= keep)?;
     let camp = camp_of(reserves, mind.ways.home);
-    let tile = reserves.tile(camp);
     let here = body.pos();
+    // Where it lays food is where it saw the reserve (N2a, 3 December
+    // 2026): the reserve in its sight now is seen there; else it walks to
+    // where it saw it last, or to its own home, and sees it on the way.
+    // Before, it knew at once where the fire had passed.
+    let real = reserves.tile(camp);
+    if super::within(real, here, super::sight_at(world, rules, here)) {
+        if mind.fire_seen.is_some_and(|f| f != real) {
+            reserves.fire_moves.learnt_by_sight += 1;
+        }
+        mind.fire_seen = Some(real);
+    }
+    let tile = mind.fire_seen.unwrap_or(mind.ways.home);
+    if near(tile, here) && tile != real {
+        // No reserve where it looked for it, none in sight: it keeps its
+        // food until it sees where the fire is (at the evening's circle
+        // at the latest).
+        mind.fire_seen = None;
+        reserves.fire_moves.missed += 1;
+        return None;
+    }
     let why = if night {
         super::Why::Night
     } else {
@@ -2015,6 +2060,77 @@ mod tests {
         brains.reserves.rekey(&[(new, other)]);
         assert_eq!(brains.reserves.kj(&world, &rules, other), both);
         assert_eq!(brains.reserves.tile(other), other);
+    }
+
+    /// N2a (3 December 2026): it lays food where it saw the reserve; come
+    /// where it saw it last and finding none in sight, it keeps its food;
+    /// with the reserve in sight it learns where it is and lays it there.
+    #[test]
+    fn it_lays_food_where_it_saw_the_reserve_and_learns_where_the_fire_went() {
+        let rules = pooled();
+        let map = Map::filled(512, 16, Terrain::Grass).with_camp(5, 5);
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let id = world.spawn_body(Pos::new(5, 5));
+        let year = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(id, 30 * year, Sex::Female);
+        world.step(&rules, &mut Vec::new());
+        let mut brains = Brains::new(7);
+        brains.adopt_at(&world, &rules, id, Pos::new(5, 5));
+        let item = world.spawn_item("berries", 300, Pos::new(5, 5));
+        world.queue(Intention::PickUp { body: id, item });
+        world.step(&rules, &mut Vec::new());
+        let sight = super::super::sight_at(&world, &rules, Pos::new(5, 5));
+        // The fire passed far beyond its sight; it saw it last here.
+        let far = Pos::new(5 + 3 * sight + 10, 5);
+        assert!(far.x < 512, "the field is wide enough");
+        let camp = camp_of(&brains.reserves, Pos::new(5, 5));
+        // Its campement's reserve is now laid at the fire's new place.
+        brains.reserves.by_camp.insert(
+            camp,
+            Reserve {
+                tiles: vec![far],
+                items: BTreeSet::new(),
+                read: None,
+            },
+        );
+        let mind = brains.minds.get_mut(&id).unwrap();
+        (mind.ways.stock_kj, mind.hearth_carried_kj) = (0, 750);
+        mind.fire_seen = Some(Pos::new(5, 5));
+        let body = world.body(id).unwrap().clone();
+        let lay = |world: &World, brains: &mut Brains| {
+            let mind = brains.minds.get_mut(&id).unwrap();
+            put_down(
+                world,
+                &rules,
+                &mut brains.reserves,
+                (id, &body, false),
+                mind,
+                &mut Vec::new(),
+            )
+        };
+        // The reserve is not where it saw it: nothing laid, it keeps it.
+        let none = lay(&world, &mut brains);
+        assert!(none.is_none(), "{none:?}");
+        assert_eq!(brains.reserves.fire_moves.missed, 1);
+        assert_eq!(brains.minds[&id].fire_seen, None);
+        // Standing where the reserve is in its sight, it sees it there and
+        // walks to lay its food.
+        let near = Pos::new(far.x - 2, 5);
+        world.teleport(id, near, &rules, &mut Vec::new());
+        let body = world.body(id).unwrap().clone();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let walk = put_down(
+            &world,
+            &rules,
+            &mut brains.reserves,
+            (id, &body, false),
+            mind,
+            &mut Vec::new(),
+        );
+        assert!(
+            matches!(walk.map(|d| d.intention), Some(Intention::MoveTo { target, .. }) if target == brains.reserves.tile(far)),
+        );
+        assert_eq!(brains.minds[&id].fire_seen, Some(brains.reserves.tile(far)));
     }
 
     #[test]
