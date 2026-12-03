@@ -4505,10 +4505,6 @@ pub struct Trials {
     /// Its chance to copy one way a night, in percent, scaled by the
     /// mate's will (will 100: the whole percent; will 50: half).
     pub imitate_percent: u32,
-    /// The chance, in percent, that a copied numeric way loses a step: the
-    /// copy lands halfway between its own value and the mate's (a search
-    /// twice as wide copied becomes one and a half times as wide).
-    pub imitate_loss_percent: u32,
     /// The innate will, drawn skewed (D50, amended 23 November 2026):
     /// (percentile, will), the percentiles rising from 0 to 100, straight
     /// lines between: most bodies timid, one or two adventurers in
@@ -4596,7 +4592,6 @@ impl Default for Trials {
             idle_day_permille: 1000,
             imitate_tiles: 0,
             imitate_percent: 0,
-            imitate_loss_percent: 0,
             will_innate: Vec::new(),
             will_step_kept: 0,
             will_step_lost: 0,
@@ -4689,13 +4684,12 @@ impl Trials {
             || self.home_nights_by_will.is_empty()
             || !self.home_nights_by_will.windows(2).all(|p| p[0].0 < p[1].0)
             || !percent(self.imitate_percent)
-            || !percent(self.imitate_loss_percent)
             || self.trial_days == 0
         {
             return Err(ContentError::Needs(
                 "trials: try_percent_by_will not empty, its wills rising and its percents at \
                  most 100; calm_try_permille_by_will likewise, at most 1000; home_nights_by_will not empty, its wills rising; \
-                 lived_keep_permille at most 1000; grove_tiles 1 to 1024; imitate_percent and imitate_loss_percent at \
+                 lived_keep_permille at most 1000; grove_tiles 1 to 1024; imitate_percent at \
                  most 100; trial_days positive",
             ));
         }

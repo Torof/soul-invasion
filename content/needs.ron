@@ -359,9 +359,7 @@
     // reverted. At night at the camp a body copies one way from the
     // camp-mate within 12 tiles who fared best over the last 5 days (the
     // fewest days of distress, gathered kJ breaking ties; better than
-    // itself), with a 20 % chance scaled by that mate's will; one copy in
-    // four lands halfway (a search twice as wide copied becomes one and a
-    // half times as wide).
+    // itself), with a 20 % chance scaled by that mate's will.
     // The will and the lessons (D50 amended, D55; the project lead, 22
     // November 2026, late: "la volonté, elle est à la fois innée, mais
     // aussi acquise… la plupart des gens sont frileux… très peu de gens
@@ -446,7 +444,6 @@
         idle_day_permille: 1000,
         imitate_tiles: 12,
         imitate_percent: 20,
-        imitate_loss_percent: 25,
         will_innate: [(0, 5), (80, 20), (93, 40), (100, 90)],
         will_step_kept: 5,
         will_step_lost: 5,

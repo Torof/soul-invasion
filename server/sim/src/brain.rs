@@ -3092,8 +3092,6 @@ pub enum News {
         from: BodyId,
         /// The way copied.
         way: Way,
-        /// The copy lost a step: it landed halfway.
-        lost: bool,
         /// Its ways before the copy.
         before: Ways,
         /// Its ways after it.
@@ -4590,23 +4588,6 @@ fn move_cost(world: &World, rules: &Content, mind: &Mind, (from, to): (Pos, Pos)
         .trials
         .move_repay_days(world.calendar().days_per_cycle());
     i64::try_from(once / u64::from(days)).unwrap_or(i64::MAX)
-}
-
-/// Sets `way` in `mind` to its value in `theirs` (D50): with
-/// `imitate_loss_percent` a numeric way lands halfway. Whether it lost.
-fn copy_way(
-    mind: &mut Mind,
-    way: Way,
-    theirs: &Ways,
-    seed: u64,
-    keys: &[u64],
-    trials: &Trials,
-) -> bool {
-    // No numeric way is left to land halfway (O11, 3 December 2026: the
-    // store is learnt, no longer a way).
-    let _ = (seed, keys, trials);
-    way.copy(&mut mind.ways, theirs);
-    false
 }
 
 /// How many journées a told state of `kind` is worth believing to a
@@ -10176,8 +10157,7 @@ impl Brains {
     /// of distress, gathered a day breaking ties, [`Lately::fared`]), its
     /// credit next; the chance is `imitate_percent` scaled by its credit
     /// in what it heard (amended 29 November 2026: no telepathy, before
-    /// by the teller's hidden will); with `imitate_loss_percent` a numeric way lands
-    /// halfway between its own and the teller's. It copies what it heard
+    /// by the teller's hidden will). It copies what it heard
     /// said, never what it did not hear: nobody reads another's mind. A
     /// body under a trial copies nothing: the world is judging it.
     /// Copying the home moves the body's home: that is how a camp moves.
@@ -10250,13 +10230,12 @@ impl Brains {
         {
             return;
         }
-        let lost = copy_way(mind, way, &theirs, seed, &keys, trials);
+        way.copy(&mut mind.ways, &theirs);
         mind.changed_day = Some(day);
         self.news.push(News::Copied {
             body: id,
             from,
             way,
-            lost,
             before,
             after: mind.ways,
             at: world.tick().0,
@@ -10308,8 +10287,7 @@ impl Brains {
     /// (the fewest days of distress, gathered a day breaking ties,
     /// [`Lately::fared`]), better than it did; the chance is
     /// `imitate_percent` scaled by that mate's will. The way is drawn
-    /// among those that differ; with `imitate_loss_percent` a numeric way
-    /// lands halfway between its own and the mate's. A body under a trial
+    /// among those that differ. A body under a trial
     /// copies nothing: the world is judging it. Copying the home moves the
     /// body's home: that is how a camp moves. It reads the mate's mind,
     /// which the fire never does.
@@ -10368,13 +10346,12 @@ impl Brains {
             .unwrap_or(0)
             % differ.len();
         let way = differ[pick];
-        let lost = copy_way(mind, way, &theirs, seed, &keys, trials);
+        way.copy(&mut mind.ways, &theirs);
         mind.changed_day = Some(day);
         self.news.push(News::Copied {
             body: id,
             from,
             way,
-            lost,
             before,
             after: mind.ways,
             at: world.tick().0,
@@ -16095,7 +16072,7 @@ fn start_trial(
             handwork::aim_at(mind, &sifted.new, day);
             news.extend(handwork::again_news(id, &sifted.again, world.tick().0));
         } else {
-            copy_way(mind, way, &theirs, seed, &[u64::from(id.0), day], trials);
+            way.copy(&mut mind.ways, &theirs);
         }
         if mind.ways != before || way == Way::Hands {
             mind.trial = Some(Trial {
@@ -16489,12 +16466,24 @@ fn weigh_moving(
 
 /// The urgency of a decision to `id` (N9, 3 December 2026), in per mille
 /// of a day of need: the fat its body lacks, as days of its need (a body
-/// feels its thinness). A wrong turn weighs more on one already short.
-/// Sickness is not read yet (the sick body is another chantier).
+/// feels its thinness), and, while its illness shows (D68), what its fever
+/// burns more each day, felt in its own body as its hunger is (amended the
+/// afternoon of 3 December 2026, the project lead: yes). A wrong turn
+/// weighs more on one already short, or sick.
 fn urgency(world: &World, rules: &Content, id: BodyId) -> i64 {
     world.body(id).map_or(0, |body| {
         let need = need_kj_per_day(rules, body).max(1);
-        i64::try_from(body.condition().deficit_j / need).unwrap_or(i64::MAX)
+        let thin = i64::try_from(body.condition().deficit_j / need).unwrap_or(i64::MAX);
+        // Its own signs, felt (none while it incubates).
+        let felt = body
+            .condition()
+            .sick
+            .is_some_and(|s| !s.symptoms().is_empty());
+        let fever = match (felt, &rules.needs.illness) {
+            (true, Some(illness)) => i64::from(illness.fever_percent) * 10,
+            _ => 0,
+        };
+        thin.saturating_add(fever)
     })
 }
 
@@ -19589,6 +19578,25 @@ mod tests {
     }
 
     #[test]
+    fn a_sick_body_weighs_a_blind_error_more_by_its_fever() {
+        // N9 (amended the afternoon of 3 December 2026): its fever, felt,
+        // adds to the urgency; nothing while it incubates.
+        let (rules, mut world, _brains, ids) = learning::tests::valley(1);
+        let id = ids[0];
+        let healthy = urgency(&world, &rules, id);
+        let at = world.index_of(id).unwrap();
+        let fever = i64::from(rules.needs.illness.as_ref().unwrap().fever_percent) * 10;
+        world.bodies[at].condition.sick = Some(crate::Sickness {
+            showing: false,
+            ..crate::Sickness::showing(crate::Ailment::Chest, 9)
+        });
+        assert_eq!(urgency(&world, &rules, id), healthy, "incubating: unfelt");
+        world.bodies[at].condition.sick = Some(crate::Sickness::showing(crate::Ailment::Chest, 9));
+        assert!(fever > 0);
+        assert_eq!(urgency(&world, &rules, id), healthy + fever);
+    }
+
+    #[test]
     fn a_way_heard_weighs_whole_then_half_then_is_forgotten() {
         // B21 (amended 1 December 2026): by the law of a belief.
         let (rules, mut world, mut brains, ids) = learning::tests::valley(1);
@@ -22382,7 +22390,7 @@ mod tests {
 
     /// The content's trials, every chance at `percent`: a body in distress
     /// for a day tries, and copies, whenever the chance says so.
-    fn trials_at(percent: u32, loss: u32) -> Content {
+    fn trials_at(percent: u32) -> Content {
         let mut rules = rules();
         rules.needs.trials = Trials {
             trial_after_days: 1,
@@ -22390,7 +22398,6 @@ mod tests {
             try_percent_by_will: vec![(0, percent)],
             imitate_tiles: 12,
             imitate_percent: percent,
-            imitate_loss_percent: loss,
             ..Trials::default()
         };
         rules
@@ -22534,7 +22541,7 @@ mod tests {
 
     #[test]
     fn in_distress_long_enough_a_trial_moves_one_way_by_one_step() {
-        let rules = trials_at(100, 0);
+        let rules = trials_at(100);
         let mut world = field(64, 40, Pos::new(5, 5));
         for k in 1..12 {
             world.spawn_body(Pos::new(5 + k % 6, 6 + k / 6));
@@ -22582,7 +22589,7 @@ mod tests {
         let news = nightfall(&world, &rules, &mut brains);
         assert!(news.is_empty(), "{news:?}");
         // With the chance at nought, nobody tries.
-        let never = trials_at(0, 0);
+        let never = trials_at(0);
         let mut brains = piloted(&world);
         let news = nightfall(&world, &never, &mut brains);
         assert!(news.is_empty(), "{news:?}");
@@ -22600,7 +22607,7 @@ mod tests {
         thirsty: bool,
         cold: bool,
     ) -> (bool, bool) {
-        let rules = trials_at(0, 0);
+        let rules = trials_at(0);
         let id = BodyId(1);
         let mut world = World::empty(
             Calendar::new(1, 7200).unwrap(),
@@ -22651,7 +22658,7 @@ mod tests {
 
     #[test]
     fn a_slow_way_is_judged_on_its_horizon_not_on_trial_days() {
-        let mut rules = trials_at(0, 0);
+        let mut rules = trials_at(0);
         rules.needs.trials.horizon_seasons = vec![("sleep_out".to_owned(), 1)];
         let id = BodyId(1);
         let mut world = World::empty(
@@ -22701,7 +22708,7 @@ mod tests {
     /// trials of two days whole in chance: the news of the nightfalls of
     /// days 2 to 6, day 3 gathered, every other bare.
     fn season_trials() -> (Vec<Vec<News>>, Brains) {
-        let rules = trials_at(100, 0);
+        let rules = trials_at(100);
         let mut world = World::empty(
             Calendar::new(1, 7200).unwrap().with_cycle(16, 1).unwrap(),
             Map::filled(64, 64, Terrain::Grass).with_camp(5, 5),
@@ -22765,7 +22772,7 @@ mod tests {
 
     #[test]
     fn the_before_of_a_short_trial_is_taken_in_its_season_and_as_before_within_it() {
-        let rules = trials_at(0, 0);
+        let rules = trials_at(0);
         let trials = &rules.needs.trials;
         let world = World::empty(
             Calendar::new(1, 7200).unwrap().with_cycle(16, 1).unwrap(),
@@ -22819,7 +22826,7 @@ mod tests {
 
     #[test]
     fn a_trial_of_the_hands_restarted_by_a_deed_learnt_still_ends_within_its_season() {
-        let rules = trials_at(0, 0);
+        let rules = trials_at(0);
         let trials = &rules.needs.trials;
         let world = World::empty(
             Calendar::new(1, 7200).unwrap().with_cycle(16, 1).unwrap(),
@@ -22960,7 +22967,7 @@ mod tests {
         world.spawn_body(Pos::new(6, 5));
         world.spawn_body(Pos::new(7, 5));
         let (me, a, b) = (BodyId(1), BodyId(2), BodyId(3));
-        let rules = trials_at(100, 0);
+        let rules = trials_at(100);
         assert!(!rules.needs.fire.on(), "the control: no fire");
         let day = |kj| Day {
             gathered_kj: kj,
@@ -23044,10 +23051,10 @@ mod tests {
             brains.imitate_at_camp(&world, rules, me);
             (brains.news(), *brains.mind(me).unwrap().ways())
         };
-        let (news, ways) = copy(&trials_at(100, 0));
+        let (news, ways) = copy(&trials_at(100));
         assert_eq!(ways.home, Pos::new(9, 9), "copied whole");
         assert!(
-            matches!(news[..], [News::Copied { body, from, way: Way::Home, lost: false, .. }] if body == me && from == mate),
+            matches!(news[..], [News::Copied { body, from, way: Way::Home, .. }] if body == me && from == mate),
             "{news:?}"
         );
         assert!(!ways.sleep_out, "the far one's way not copied");
@@ -23059,11 +23066,11 @@ mod tests {
         }];
         brains.minds.get_mut(&mate).unwrap().ways.sleep_out = true;
         brains.minds.get_mut(&mate).unwrap().will = 0;
-        brains.imitate_at_camp(&world, &trials_at(100, 0), me);
+        brains.imitate_at_camp(&world, &trials_at(100), me);
         let news = brains.news();
         assert!(news.is_empty(), "{news:?}");
         // Once a night only, and never under a trial.
-        let rules = trials_at(100, 0);
+        let rules = trials_at(100);
         let mut brains = piloted(&world);
         brains.minds.get_mut(&mate).unwrap().days = vec![Day {
             gathered_kj: 3000,
@@ -23101,7 +23108,7 @@ mod tests {
         assert!(brains.news().is_empty(), "under a trial, it copies nothing");
         // With the fire lit, lying down joins the fire and copies nothing
         // by itself: the mate's mind is not read.
-        let mut lit = trials_at(100, 0);
+        let mut lit = trials_at(100);
         lit.needs.fire = Fire::placeholders();
         let mut brains = piloted(&world);
         brains.minds.get_mut(&mate).unwrap().days = vec![Day {
@@ -23195,7 +23202,7 @@ mod tests {
 
     #[test]
     fn the_same_seed_gives_the_same_trials_and_a_sleeper_out_lies_down_where_it_stands() {
-        let rules = trials_at(60, 25);
+        let rules = trials_at(60);
         let twice = || {
             let mut world = field(200, 150, Pos::new(5, 5));
             for k in 1..6 {
@@ -23568,13 +23575,12 @@ mod tests {
     /// [`trials_at`] (100, 0), the fire on with the content's placeholders.
     fn fire_rules() -> Content {
         let mut rules = crate::crops::tests::content();
-        let forced = trials_at(100, 0).needs.trials;
+        let forced = trials_at(100).needs.trials;
         rules.needs.trials = Trials {
             trial_after_days: forced.trial_after_days,
             trial_days: forced.trial_days,
             try_percent_by_will: forced.try_percent_by_will,
             imitate_percent: forced.imitate_percent,
-            imitate_loss_percent: forced.imitate_loss_percent,
             ..rules.needs.trials
         };
         rules.needs.fire = Fire::placeholders();
