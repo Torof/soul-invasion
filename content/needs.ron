@@ -2236,8 +2236,26 @@
     //              lain near one seen sick counts against that night: the
     //              chest's incubation (D68), 1 to 3 journées, and the
     //              journée of its first signs.
+    // bond_innate: [(0, 5), (25, 20), (81, 60), (100, 100)] — the innate
+    //              pair bond (amended 4 December 2026), drawn skewed: by
+    //              percentile of the bodies, the per cent of its nights
+    //              apart from its spouse that it feels as missing the
+    //              partner's presence. The real: the mate is an adult's
+    //              attachment figure (Hazan and Shaver 1987), its styles
+    //              about a quarter avoidant, a half secure, a fifth
+    //              anxious; partners parted by travel sleep worse, the
+    //              anxiously attached most (Diamond, Hicks and
+    //              Otter-Henderson 2008); the bond's chemistry varies from
+    //              one to another (oxytocin and vasopressin, Young and
+    //              Wang 2004; Fisher 1998's attachment system). The shares
+    //              are placeholders on those styles; no study gives the
+    //              nights missed.
+    // bond_felt_tiles: 1 — the spouse's presence is felt lying side by
+    //              side (touch, warmth, breath).
     place: (
         wake_permille_by_tiles: [(1, 150), (2, 50)],
         sick_window_nights: 4,
+        bond_innate: [(0, 5), (25, 20), (81, 60), (100, 100)],
+        bond_felt_tiles: 1,
     ),
 )

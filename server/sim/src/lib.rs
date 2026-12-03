@@ -8250,6 +8250,7 @@ mod tests {
         rules.needs.place = Some(content::Place {
             wake_permille_by_tiles: vec![(1, 1000)],
             sick_window_nights: 4,
+            ..content::Place::placeholders()
         });
         let a = w.bodies[0].id;
         let b = w.spawn_body(Pos::new(1, 1));

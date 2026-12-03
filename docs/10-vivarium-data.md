@@ -1080,6 +1080,7 @@ clock, the only field no seed decides.
 | `place.most_on_a_tile` | The most sleepers seen on one tile | count |
 | `place.woken_by_neighbour.*` | Sleepers woken when a body lay down or got up `one_tile` or `two_tiles` from them (`farther` if the content reaches farther) | count |
 | `place.place_taken` | Bodies the world refused a tile another lay on (the brain looks first: only two choosing one tile in one tick) | count |
+| `place.couples_last_16.*` | Over the last 16 journées, each couple with at least four nights both lying: `couples`, `together` (within 2 m on half its nights or more), `apart` (under a tenth), `between`, and each couple's share `within_2m_permille_by_couple` (amended D70, 4 December 2026) | count, ‰ |
 | `burning` | Fire in the world (D62), its own block, last (2 December 2026, `etude-feu-monde-2026-12-02.md`): what the world alone did; the brain does not use fire yet. Read from the world's record of its fires at the run's end (`sim::burning::FireLog`). A run whose content has no `burning.ron` writes `{"on": false}` alone | |
 | `burning.on` | Whether the content had the laws of fire | bool |
 | `burning.fires` | The fires: each from its start (a lightning strike that lit something) to its last ember | count |
