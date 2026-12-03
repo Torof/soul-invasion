@@ -575,14 +575,17 @@ impl Store {
 /// the seed, the listener (its will: a strong will believes others
 /// less), the teller's standing with the listener (what the listener has
 /// seen of the teller's worth, its reputation 0 to 100; amended 29
-/// November 2026: before, the teller's hidden will), the record's age
+/// November 2026: before, the teller's hidden will; amended 3 December
+/// 2026, D67: its trust, -100 to 100, the reputation and what its own
+/// verifications found of the teller, a teller found false believed less
+/// than a stranger), the record's age
 /// that night and the night itself (a jitter of twenty). Never stored:
 /// an access gives the same credit each time it is asked.
 #[must_use]
 pub fn credit(
     seed: u64,
     listener: (BodyId, u8),
-    teller: (BodyId, u8),
+    teller: (BodyId, i16),
     record_day: u32,
     heard_day: u32,
 ) -> u8 {
@@ -612,7 +615,7 @@ pub const TRUST_DAYS: u32 = 10;
 pub fn credit_lasting(
     seed: u64,
     (listener, listener_will): (BodyId, u8),
-    (teller, standing): (BodyId, u8),
+    (teller, trust): (BodyId, i16),
     (record_day, heard_day, today): (u32, u32, u32),
     lasting_days: u32,
 ) -> u8 {
@@ -629,9 +632,10 @@ pub fn credit_lasting(
             u64::from(heard_day),
         ],
     ) % 21;
-    let base = 50 + u64::from(standing) / 2 + jitter;
+    let base = 50 + i64::from(trust) / 2 + i64::try_from(jitter).unwrap_or(0);
     let lasting = u64::from(lasting_days.max(1));
     let less = u64::from(listener_will) / 4 + age.min(lasting) * 50 / lasting;
+    let less = i64::try_from(less).unwrap_or(i64::MAX);
     u8::try_from(base.saturating_sub(less).clamp(1, 100)).expect("under 101")
 }
 
@@ -752,10 +756,12 @@ mod tests {
             credit(1, (BodyId(7), 100), strong, 12, 12) < credit(1, (BodyId(7), 0), strong, 12, 12),
             "a strong will believes others less"
         );
-        assert_eq!(credit(1, me, me, 12, 12), 100, "one's own look");
+        assert_eq!(credit(1, me, (me.0, 50), 12, 12), 100, "one's own look");
         for will in [0_u8, 50, 100] {
-            let c = credit(1, (BodyId(7), will), (BodyId(14), will), 0, 40);
+            let c = credit(1, (BodyId(7), will), (BodyId(14), i16::from(will)), 0, 40);
             assert!((1..=100).contains(&c));
         }
+        // A teller found false (D67): believed less than a stranger.
+        assert!(credit(1, me, (BodyId(14), -100), 12, 12) < credit(1, me, (BodyId(14), 0), 12, 12));
     }
 }

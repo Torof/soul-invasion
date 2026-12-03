@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use sim::brain::{
-    Act, Brains, GoalEnd, GoalTo, GroupEnd, Mind, News, PlaceKey, Unheard, Way, Ways, Weighed, Why,
+    Act, Brains, Checked, Doubted, GoalEnd, GoalTo, GroupEnd, Mind, News, PlaceKey, Unheard, Way,
+    Ways, Weighed, Why,
 };
 use sim::content::{Content, Decisions, Fire, Moving, Trials};
 use sim::map::{Map, Pos, Terrain};
@@ -1626,6 +1627,29 @@ impl WhyProbe {
     }
 }
 
+/// One verification (D67), for the data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Verification {
+    /// The day.
+    pub day: u64,
+    /// Who verified.
+    pub body: BodyId,
+    /// Its tribe.
+    pub tribe: u8,
+    /// Who had told it (itself for its own memory).
+    pub from: BodyId,
+    /// What it looked at.
+    pub kind: Checked,
+    /// What was told.
+    pub told: i64,
+    /// What it found, if it got there.
+    pub found: Option<i64>,
+    /// Found as told.
+    pub confirmed: bool,
+    /// Its record of the teller, before and after.
+    pub trust: (i16, i16),
+}
+
 /// Moving as a consequence, for the data (amended 24 November 2026).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MovingProbe {
@@ -1637,6 +1661,13 @@ pub struct MovingProbe {
     pub surprised: Vec<(u64, BodyId, u8, u64, u32, u64, bool)>,
     /// Each day gone to see a surprise told: (day, body, tribe, teller).
     pub go_see: Vec<(u64, BodyId, u8, BodyId)>,
+    /// Each verification (D67): its day, who, its tribe, whom it had from,
+    /// what it looked at, what was told and found, whether found as told,
+    /// and its record of the teller before and after.
+    pub verified: Vec<Verification>,
+    /// Each doubt of its own memory before calling a move (D67): day,
+    /// body, tribe, its doubt, what it did.
+    pub own_doubt: Vec<(u64, BodyId, u8, u8, Doubted)>,
     /// The nights each grown body was hungry at nightfall, by body: the
     /// days.
     pub hungry: BTreeMap<BodyId, BTreeSet<u64>>,
@@ -3614,6 +3645,36 @@ pub fn run_watched(
                         .go_see
                         .push((day, *body, tribe_of(&people, *body), *from));
                 }
+                News::Verified {
+                    body,
+                    from,
+                    kind,
+                    told,
+                    found,
+                    confirmed,
+                    trust,
+                    ..
+                } => moving.verified.push(Verification {
+                    day,
+                    body: *body,
+                    tribe: tribe_of(&people, *body),
+                    from: *from,
+                    kind: *kind,
+                    told: *told,
+                    found: *found,
+                    confirmed: *confirmed,
+                    trust: *trust,
+                }),
+                News::OwnDoubt {
+                    body,
+                    doubt,
+                    doubted,
+                    ..
+                } => {
+                    moving
+                        .own_doubt
+                        .push((day, *body, tribe_of(&people, *body), *doubt, *doubted));
+                }
                 News::GoalSet {
                     body,
                     to: GoalTo::Home(to),
@@ -3729,6 +3790,8 @@ pub fn run_watched(
                 | News::Widowed { .. }
                 | News::SeasonLearnt { .. }
                 | News::GoSee { .. }
+                | News::Verified { .. }
+                | News::OwnDoubt { .. }
                 | News::GoalSet { .. }
                 | News::GoalEnded { .. }
                 | News::Followed { .. }
@@ -8516,7 +8579,12 @@ mod tests {
             days: 40,
             ..small()
         };
-        let report = run_checked(&settings, content());
+        // The moves as before the doubt (D67): on this small run the one
+        // move it would call rests on a memory of another season, worth a
+        // fortieth of a day; doubted, it is refused.
+        let mut rules = content().clone();
+        rules.needs.doubt = None;
+        let report = run_checked(&settings, &rules);
         assert!(
             !report.home_changes.is_empty(),
             "somebody moved in forty days"

@@ -664,7 +664,7 @@ impl Brains {
             return;
         }
         let dawn = super::today_u32(world);
-        let standing = mind.standing_of(&self.memory, &rules.needs.reputation, told.teller, dawn);
+        let standing = mind.trust_in(&self.memory, rules, (told.teller, None), dawn);
         let mut credit = memory::credit(
             self.seed,
             (id, mind.will),

@@ -375,6 +375,8 @@ clock, the only field no seed decides.
 | `move_calls[].camp`, `.to`, `.tiles` | The fire, the new home, the distance between | `[x, y]`, tiles |
 | `move_calls[].gain_permille`, `.caller_home_fare_permille` | The gain the caller told, and how it fared at its old home, by its own notes | per mille of a day of need |
 | `move_calls[].weighed[]` | Each listener who weighed it, in its last round (D56, amended 25 November 2026: the call weighed in rounds): `body`, `spouse`, `balance_permille` (the gain times `trust`, less the move's cost, plus the company it would lack here less there, plus its family), `trust` (0 to 100), `home_fare_permille` (its own home's grade, `null` if it never slept there), `joined` (its hand up at the end), `worth_permille` (the place's own worth to it: the gain times `trust`, less the move's cost, company and family aside; a hand is raised first only above the margin) | |
+| `move_calls[].weighed[].doubt` | Its doubt of the tale (D67, 3 December 2026), a hundred less `trust`, 0 when it knows the place itself | 0 to 100 |
+| `move_calls[].weighed[].doubted` | How it took the tale: `off` (no doubt in the content), `own` (its own notes of the place, or it called), `moot` (the tale's truth does not decide: the place itself, its beliefs of it counted, would be worth the move even if no better than home, or not even if as told), `accepted` (decided on what it believed: the place believed worth it, its company and family still weighing), `verify` (goes to see first: a day there, then weighs it again at the next fire, a call with `kept_from` its caller), `refused` (decided on what it believed: the place believed so little it is not worth it, refused without going) | string |
 | `move_calls[].kept_from` | When the caller is a spouse telling a call it kept until its spouse was present: who first called it; `null` otherwise | integer |
 | `move_calls[].caller_weighed` | When its spouse said no, how the caller weighed its own going, trusting itself (D56, amended 24 November 2026): `balance_permille`, `joined` (`false`: it stayed with its spouse and keeps the call); `null` otherwise | |
 | `move_calls[].unheard[]` | Each present grown who did not weigh it: `body`, `spouse`, `why` (`before`: it spoke before the caller, its day said; `spouse_away`: its spouse was not at the fire, it keeps the call; `trial`: under a trial; `child`: under sixteen) | |
@@ -388,6 +390,23 @@ clock, the only field no seed decides.
 | `moving.surprised[].spouse_took_it` | Its spouse at the fire took the day into its own notes | boolean |
 | `moving.go_see[]` | Each day gone to see a surprise told at the fire, in order | list |
 | `moving.go_see[].day`, `.body`, `.tribe`, `.from` | The day, who, its tribe, the teller | |
+| `moving.verified[]` | Each verification (D67, 3 December 2026), in order | list |
+| `moving.verified[].day` | The day | |
+| `moving.verified[].body` | Who verified | integer |
+| `moving.verified[].tribe` | Its tribe | |
+| `moving.verified[].from` | Who had told it (itself for its own memory) | integer |
+| `moving.verified[].kind` | What it looked at: `passing` (a place heard of, looked at: D55's first look), `call` (a move called, gone to see before deciding), `own` (its own memory of a place, gone to see before calling a move), `trial` (a home trial lived after following a call) | string |
+| `moving.verified[].told` | What was told: for `call` and `own` the gain a day, per mille of a day of need; 0 otherwise | |
+| `moving.verified[].found` | What it found: for `call` its own day there graded as the gain a day; for `own` the gain of the best place its notes give now; `null` when it never lived a day there, no place won, or for `passing` and `trial` | |
+| `moving.verified[].confirmed` | Found as told: a place as told (passing), its own day there worth `doubt.found_percent` of the gain told or more (call), the call made to the same grove (own), the trial kept (trial) | bool |
+| `moving.verified[].trust_before` | Its own record of the teller at that activity before (−100 to 100; 0 for its own memory) | |
+| `moving.verified[].trust_after` | The same, after | |
+| `moving.own_doubt[]` | Each doubt of its own memory before calling a move (D67), when not nothing | list |
+| `moving.own_doubt[].day` | The day | |
+| `moving.own_doubt[].body` | Who | integer |
+| `moving.own_doubt[].tribe` | Its tribe | |
+| `moving.own_doubt[].doubt` | Its doubt, 0 to 100: how old its last day there is against a season, at least 50 when none of its notes there is of this season | |
+| `moving.own_doubt[].doubted` | What it did: `accepted` (it calls), `verify` (it goes to see first), `refused` (no call), `moot` | string |
 | `moving.pushed[]` | By tribe and year, the push felt | list |
 | `moving.pushed[].tribe` | The tribe | `"A"` or `"B"` |
 | `moving.pushed[].year` | The year | integer |

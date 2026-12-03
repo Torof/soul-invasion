@@ -860,6 +860,62 @@ pub struct Needs {
     /// is counted, bit for bit as before.
     #[serde(default, deserialize_with = "present")]
     pub causes: Option<Causes>,
+    /// Doubt and verification (D67): a body keeps what its own
+    /// verifications found of each teller, and a tale weighed at a
+    /// decision is accepted, gone to see, or refused by its doubt. Absent:
+    /// no doubt, bit for bit as before.
+    #[serde(default, deserialize_with = "present")]
+    pub doubt: Option<Doubt>,
+}
+
+/// Doubt and verification (D67; the study
+/// `content/ai-reserve/review/vivarium/lot-5/etude-causes-2026-12-02.md`,
+/// its §6 and its second step, approved by the project lead on 2 December
+/// 2026). Every value is a D30 placeholder, named and explained in
+/// `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Doubt {
+    /// Points a teller gains in a listener's own record when what it told
+    /// is found as told.
+    pub confirmed_points: u32,
+    /// Points a teller loses there when what it told is found false, a
+    /// fresh tale; an old one in proportion of what is left of its news.
+    pub refuted_points: u32,
+    /// A record fades this many points a journée toward nothing.
+    pub fade_per_day: u32,
+    /// The tellers a body keeps a record of, at most; past it the record
+    /// nearest nothing is forgotten.
+    pub tellers: u32,
+    /// A place gone to see confirms a tale when the body's own day there
+    /// gives at least this percent of the gain told.
+    pub found_percent: u32,
+}
+
+impl Doubt {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            confirmed_points: 10,
+            refuted_points: 20,
+            fade_per_day: 1,
+            tellers: 16,
+            found_percent: 50,
+        }
+    }
+
+    fn validate(&self) -> Result<(), ContentError> {
+        if self.confirmed_points > 100
+            || self.refuted_points > 100
+            || !(1..=64).contains(&self.tellers)
+            || self.found_percent > 100
+        {
+            return Err(ContentError::Needs(
+                "doubt: points at most 100, tellers 1 to 64, found_percent at most 100",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// How long before an occasion a body looks at what it did (D66): the
@@ -5240,6 +5296,9 @@ impl Needs {
         if let Some(objective) = &self.objective {
             objective.validate()?;
         }
+        if let Some(doubt) = &self.doubt {
+            doubt.validate()?;
+        }
         if let Some(causes) = &self.causes {
             causes.validate()?;
         }
@@ -6936,6 +6995,10 @@ mod bounds_tests {
     #[test]
     fn the_count_of_what_follows_is_the_repository_s_and_checked() {
         let repo = crate::crops::tests::content();
+        assert_eq!(
+            repo.needs.doubt.clone().expect("the doubt is on"),
+            Doubt::placeholders()
+        );
         let causes = repo.needs.causes.clone().expect("the section is on");
         assert_eq!(causes, Causes::placeholders());
         // A vivarium cycle of 64 days: a season is 16, the cold a journée.

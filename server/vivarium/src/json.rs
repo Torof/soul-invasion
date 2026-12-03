@@ -17,7 +17,7 @@
 
 use serde_json::{Map, Value, json};
 
-use sim::brain::{GoalEnd, Unheard, Way};
+use sim::brain::{Checked, Doubted, GoalEnd, Unheard, Way};
 use sim::map::Pos;
 use sim::{BodyId, Death, Sex};
 
@@ -394,6 +394,25 @@ impl Report {
                 "tribe": tribe_name(tribe).to_string(),
                 "from": id(from),
             })).collect::<Vec<_>>(),
+            "verified": m.verified.iter().map(|v| json!({
+                "day": v.day,
+                "body": id(v.body),
+                "tribe": tribe_name(v.tribe).to_string(),
+                "from": id(v.from),
+                "kind": checked_name(v.kind),
+                "told": v.told,
+                "found": v.found,
+                "confirmed": v.confirmed,
+                "trust_before": v.trust.0,
+                "trust_after": v.trust.1,
+            })).collect::<Vec<_>>(),
+            "own_doubt": m.own_doubt.iter().map(|&(day, body, tribe, doubt, doubted)| json!({
+                "day": day,
+                "body": id(body),
+                "tribe": tribe_name(tribe).to_string(),
+                "doubt": doubt,
+                "doubted": doubted_name(doubted),
+            })).collect::<Vec<_>>(),
             "utility": utility.iter().map(|u| json!({
                 "day": u.day,
                 "body": id(u.body),
@@ -435,6 +454,8 @@ impl Report {
                             "home_fare_permille": w.home_fare,
                             "joined": w.joined,
                             "worth_permille": w.worth,
+                            "doubt": w.doubt,
+                            "doubted": doubted_name(w.doubted),
                         })).collect::<Vec<_>>(),
                         "caller_weighed": c.own.map(|w| json!({
                             "balance_permille": w.balance,
@@ -1405,6 +1426,28 @@ fn decisions_json(dec: &DecisionYear) -> Value {
             "other_noons": dec.distance.3,
         },
     })
+}
+
+/// How a tale was taken (D67), for the data.
+fn doubted_name(d: Doubted) -> &'static str {
+    match d {
+        Doubted::Off => "off",
+        Doubted::Own => "own",
+        Doubted::Moot => "moot",
+        Doubted::Accepted => "accepted",
+        Doubted::Verify => "verify",
+        Doubted::Refused => "refused",
+    }
+}
+
+/// What a verification looked at (D67), for the data.
+fn checked_name(c: Checked) -> &'static str {
+    match c {
+        Checked::Passing => "passing",
+        Checked::Call => "call",
+        Checked::Own => "own",
+        Checked::Trial => "trial",
+    }
 }
 
 #[cfg(test)]

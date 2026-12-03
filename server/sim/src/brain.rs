@@ -99,6 +99,7 @@ mod carer;
 #[cfg(test)]
 mod carer_tests;
 mod causes;
+mod doubt;
 mod handwork;
 mod learning;
 mod objective;
@@ -115,6 +116,7 @@ mod worth;
 #[cfg(test)]
 mod worth_tests;
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
+pub use doubt::{Checked, Doubted};
 pub use handwork::{
     BRANCH, DEEDS, Deed, Deeds, EMBERS, FLAMES, HOLLOW, Handwork, NOTHING, TREE, container_deeds,
     cut_part, cut_species, kind_burning, kind_hollow, kind_material, kind_tree,
@@ -879,6 +881,11 @@ pub struct Weighed {
     /// its trust, less what the move costs it, company and family aside
     /// (D56, amended 25 November 2026), in per mille of a day of need.
     pub worth: i64,
+    /// Its doubt of the tale (D67), a hundred less its trust; 0 when it
+    /// knows the place itself.
+    pub doubt: u8,
+    /// How it took the tale (D67).
+    pub doubted: Doubted,
 }
 
 /// A group of the day (D56): a caller and those who joined it, walking to
@@ -1057,7 +1064,13 @@ fn judge_due(
 ) {
     let (kept, judged) = handwork::judge_trial(rules, per_year, body, mind, trial);
     mind.learn_will(rules, kept);
-    believe_caller(rules, (id, day), mind, (trial, kept), memory);
+    news.extend(believe_caller(
+        rules,
+        (id, day, now),
+        mind,
+        (trial, kept),
+        memory,
+    ));
     if trial.way == Way::Home {
         // What it lived there, kept for its choices (amended 2 December
         // 2026): only of a home it slept at.
@@ -1730,6 +1743,9 @@ struct Lived {
     /// gathered on (D64, 2 December 2026): where it sets its home if it
     /// moves there alone. Before, a home went to the place's middle.
     stand: Option<Pos>,
+    /// The journée it last lived there in this season (D67, 3 December
+    /// 2026): how old its memory of the place is.
+    last: u32,
 }
 
 impl Lived {
@@ -2234,6 +2250,47 @@ pub enum News {
         spouse: Option<BodyId>,
         /// The day lived.
         day: u32,
+        /// The tick.
+        at: u64,
+    },
+    /// `body` verified what `from` told (D67): `kind` says what it
+    /// looked at; `told` what was told, `found` what it found (per mille
+    /// of a day of need for a call or its own memory, the kJ an hour of
+    /// the rumour for a place in passing, `None` when it never got
+    /// there); `confirmed` when found as told; its record of `from`
+    /// before and after (`trust`); `to` where.
+    Verified {
+        /// Who verified.
+        body: BodyId,
+        /// Who had told it (itself for its own memory).
+        from: BodyId,
+        /// What it looked at.
+        kind: Checked,
+        /// What was told.
+        told: i64,
+        /// What it found.
+        found: Option<i64>,
+        /// Found as told.
+        confirmed: bool,
+        /// Its own record of `from`, before and after.
+        trust: (i16, i16),
+        /// Where.
+        to: Pos,
+        /// The tick.
+        at: u64,
+    },
+    /// `body` doubted its own memory of `to` before calling a move there
+    /// (D67, the study's §6.10): its doubt, and what it did (accepted:
+    /// it calls; verify: it goes to see first; refused: no call).
+    OwnDoubt {
+        /// Who.
+        body: BodyId,
+        /// The place it would call.
+        to: Pos,
+        /// Its doubt, 0 to 100.
+        doubt: u8,
+        /// What it did.
+        doubted: Doubted,
         /// The tick.
         at: u64,
     },
@@ -3226,6 +3283,12 @@ pub struct Mind {
     /// A move it heard with its spouse away, kept until a fire where its
     /// spouse is present (D56, amended 24 November 2026).
     kept_call: Option<KeptCall>,
+    /// What its own verifications found of each teller (D67): its record
+    /// of them, the trust it adds to their reputation.
+    vouched: Vec<doubt::Vouch>,
+    /// A move called that it went to see before deciding (D67), held
+    /// until the fire after its day there.
+    checking: Option<doubt::Checking>,
     /// What walking a thousand tiles costs its body, in per mille of a day
     /// of need, as it felt it at its last nightfall: its notebook counts
     /// the walk to what a place gives with it.
@@ -3575,6 +3638,8 @@ impl Mind {
             goal: None,
             calling: None,
             kept_call: None,
+            vouched: Vec::new(),
+            checking: None,
             walk_kilotile: 0,
             day_tiles: 0,
             tile_umin: REFERENCE_TILE_UMIN,
@@ -4952,6 +5017,23 @@ impl Mind {
         }
     }
 
+    /// The journée `day` lived at the place it slept and the places of its
+    /// day (D67): their notes of `season` remember it, how old its memory
+    /// of each is.
+    fn lived_on(&mut self, place: PlaceKey, night: &Night, (season, day): (u8, u32)) {
+        for l in self.lived.iter_mut().filter(|l| l.season == season) {
+            let slept = !l.grove && l.place == place;
+            if slept
+                || night
+                    .day
+                    .iter()
+                    .any(|a| a.place == l.place && a.grove == l.grove)
+            {
+                l.last = day;
+            }
+        }
+    }
+
     /// The notes of `place` (a grove or not) in `season`, a new place
     /// taking the room of the least lived when the notes hold
     /// [`LIVED_MAX`] places: the least lived this season, then in all
@@ -5297,7 +5379,7 @@ impl Mind {
     #[allow(clippy::too_many_lines, reason = "one evening's telling, in order")]
     fn tell(
         &mut self,
-        fire: &Fire,
+        (fire, rules): (&Fire, Option<&Content>),
         food: &Food,
         (camp, side, day, now): (Pos, i32, u32, u64),
         me: BodyId,
@@ -5324,7 +5406,7 @@ impl Mind {
             .map(|(k, _)| *k)
             .collect();
         for key in looked {
-            self.correct(key, me, fire, food, memory, news, now);
+            self.correct(key, me, (fire, rules), food, memory, news, now);
         }
         // Its own record said food and it found the place bare: denied.
         let own_denials: Vec<Denial> = self
@@ -5638,13 +5720,17 @@ impl Mind {
     /// corrected at this first look. What it sees as the record says: the
     /// record is its own now. Otherwise the access is dropped, and if the
     /// record told food where none is, the rumour is dispelled
-    /// ([`News::Dispelled`]); the place as seen is told tonight.
+    /// ([`News::Dispelled`]); the place as seen is told tonight. With the
+    /// content's `doubt` (`rules`, D67), the look is a verification of
+    /// the teller: found as told, its record of the teller rises; bare
+    /// where food was told, it falls, by what was left of the tale's news
+    /// to it ([`record_days`]: a place picked since is nobody's lie).
     #[allow(clippy::too_many_arguments, reason = "one look at one place heard of")]
     fn correct(
         &mut self,
         key: PlaceKey,
         me: BodyId,
-        fire: &Fire,
+        (fire, rules): (&Fire, Option<&Content>),
         food: &Food,
         memory: &mut Store,
         news: &mut Vec<News>,
@@ -5659,11 +5745,27 @@ impl Mind {
         if place.looked_day.is_none() {
             return;
         }
-        let Some(Record::Place { states, .. }) = memory.get(access.record) else {
+        let Some(record @ Record::Place { states, day, .. }) = memory.get(access.record) else {
             return;
         };
+        let looked = place.looked_day.unwrap_or(0);
+        // What was left of the tale's news to it, in hundredths.
+        let fresh = rules.map_or(0, |rules| {
+            let days = u64::from(record_days(rules, Some(record), &self.seasons).max(1));
+            let age = u64::from(looked.saturating_sub(*day)).min(days);
+            (days - age) * 100 / days
+        });
         if *states == place.states(fire) {
             place.access = Some(Access { by: me, ..access });
+            if let Some(rules) = rules {
+                self.vouch_seen(
+                    rules,
+                    (me, access.by, key),
+                    (true, 100),
+                    (looked, now),
+                    news,
+                );
+            }
             return;
         }
         let told_food = states.iter().any(|&(_, bucket)| bucket > 0);
@@ -5696,7 +5798,58 @@ impl Mind {
                 from: access.by,
                 at: now,
             });
+            if let Some(rules) = rules {
+                self.vouch_seen(
+                    rules,
+                    (me, access.by, key),
+                    (false, fresh),
+                    (looked, now),
+                    news,
+                );
+            }
         }
+    }
+
+    /// A place heard of from `from`, looked at by `me` (D67): found as
+    /// told (`confirmed`) or bare where food was told, its record of
+    /// `from` moves by the content's points, a falsehood by `fresh`
+    /// hundredths of them. The news.
+    fn vouch_seen(
+        &mut self,
+        rules: &Content,
+        (me, from, key): (BodyId, BodyId, PlaceKey),
+        (confirmed, fresh): (bool, u64),
+        (day, now): (u32, u64),
+        news: &mut Vec<News>,
+    ) {
+        let Some(doubt) = rules.needs.doubt.as_ref() else {
+            return;
+        };
+        let delta = if confirmed {
+            i64::from(doubt.confirmed_points)
+        } else {
+            -(i64::from(doubt.refuted_points) * i64::try_from(fresh).unwrap_or(0) / 100)
+        };
+        let explore = activity_index("explore");
+        let Some(trust) = self.vouch(
+            rules,
+            (from, explore),
+            i16::try_from(delta).unwrap_or(0),
+            day,
+        ) else {
+            return;
+        };
+        news.push(News::Verified {
+            body: me,
+            from,
+            kind: Checked::Passing,
+            told: 0,
+            found: None,
+            confirmed,
+            trust,
+            to: place_centre(key, place_side(rules)),
+            at: now,
+        });
     }
 
     /// The places it knows of (D53): seen for itself, drafts and records
@@ -7242,6 +7395,7 @@ impl Brains {
             let place = place_of(if at_home { mind.ways.home } else { slept }, side);
             mind.fade_tried(keep);
             mind.note_night(place, &night, keep, (season, side));
+            mind.lived_on(place, &night, (season, closed));
             if let Some(l) = mind
                 .lived
                 .iter_mut()
@@ -7941,7 +8095,6 @@ impl Brains {
         if !self.minds.contains_key(&teller) {
             return;
         }
-        let rep = &rules.needs.reputation;
         let told = self
             .minds
             .get(&teller)
@@ -7964,7 +8117,12 @@ impl Brains {
             if own || mind.to_see.is_some_and(|t| t.0 == today) {
                 continue;
             }
-            let standing = mind.standing_of(&self.memory, rep, teller, day);
+            let standing = mind.trust_in(
+                &self.memory,
+                rules,
+                (teller, Some(activity_index("explore"))),
+                day,
+            );
             let credit = memory::credit(seed, (id, mind.will), (teller, standing), day, day);
             if gain * u64::from(credit) / 100 < threshold
                 || scatter::roll(
@@ -8033,6 +8191,9 @@ impl Brains {
             let will = mind.will;
             // What it has seen of each teller, not the teller's will.
             let reputed = mind.reputed(memory, rep, today);
+            let records = mind.vouched.clone();
+            let explore = Some(activity_index("explore"));
+            let vouched = |who: BodyId| doubt::vouched_in(&records, rules, (who, explore), today);
             for place in mind.places.values_mut() {
                 let Some(access) = place.access.filter(|a| !a.is_own(id)) else {
                     continue;
@@ -8045,7 +8206,10 @@ impl Brains {
                 let credit = memory::credit_lasting(
                     seed,
                     (id, will),
-                    (access.by, standing_in(&reputed, access.by)),
+                    (
+                        access.by,
+                        trust_with(standing_in(&reputed, access.by), vouched(access.by)),
+                    ),
                     (*day, access.day, today),
                     days,
                 );
@@ -8085,7 +8249,7 @@ impl Brains {
             let need = need_kj_per_day(rules, body);
             let mind = self.minds.get_mut(&id).expect("present");
             let (slots, mut denials) = mind.tell(
-                fire,
+                (fire, Some(rules)),
                 &self.food,
                 (camp, side, day, now),
                 id,
@@ -8187,8 +8351,12 @@ impl Brains {
                 if id == teller || mind.places.get(&key).is_none_or(|p| p.access.is_none()) {
                     continue;
                 }
-                let standing =
-                    mind.standing_of(&self.memory, &rules.needs.reputation, teller, dawn);
+                let standing = mind.trust_in(
+                    &self.memory,
+                    rules,
+                    (teller, Some(activity_index("explore"))),
+                    dawn,
+                );
                 let credit = memory::credit_lasting(
                     seed,
                     (id, mind.will),
@@ -8376,7 +8544,22 @@ impl Brains {
                     let credit = memory::credit_lasting(
                         seed,
                         (id, own_will),
-                        (teller, standing_in(&reputed, teller)),
+                        (
+                            teller,
+                            trust_with(
+                                standing_in(&reputed, teller),
+                                listener.vouched(
+                                    rules,
+                                    teller,
+                                    matches!(
+                                        self.memory.get(record),
+                                        Some(Record::Place { .. } | Record::Water { .. })
+                                    )
+                                    .then(|| activity_index("explore")),
+                                    dawn,
+                                ),
+                            ),
+                        ),
                         (rec_day, day, dawn),
                         record_days(rules, self.memory.get(record), &listener.seasons),
                     );
@@ -8633,14 +8816,23 @@ impl Brains {
         // who goes followed.
         let mut moves_to: BTreeMap<BodyId, Pos> = BTreeMap::new();
         let mut followed: BTreeMap<BodyId, BodyId> = BTreeMap::new();
-        // The calls kept for a spouse's presence, told first.
-        let retold = self.retell_kept(
+        // The checks back from a day at the place (D67), weighed first.
+        let checked = self.checks_due(
             world,
             rules,
             (seed, today, camp, now),
             (present, &speakers),
             (&mut said, &mut moves_to, &mut followed),
         );
+        // The calls kept for a spouse's presence, told first.
+        let mut retold = self.retell_kept(
+            world,
+            rules,
+            (seed, today, camp, now),
+            (present, &speakers),
+            (&mut said, &mut moves_to, &mut followed),
+        );
+        retold.extend(checked);
         // Who keeps tonight's call for its spouse, who drops an older one.
         let mut kept: Vec<(BodyId, Option<KeptCall>)> = Vec::new();
         for &(_, id) in &speakers {
@@ -8674,12 +8866,15 @@ impl Brains {
                                 .is_some_and(|lb| spouse_away(world, lb, present).is_none())
                     })
                     .collect();
+                // The place it gathered at there, that it can tell (D67):
+                // where a listener in doubt would go to see.
+                let spot = mind.spot_at(rules, c.to, true);
                 rounds = weigh_in_rounds(
                     world,
                     rules,
                     (&self.memory, seed, today),
                     &self.minds,
-                    (&|_| id, c.gain, c.to),
+                    (&|_| id, c.gain, c.to, spot),
                     (present, &listeners, 0),
                     &|b| b == id,
                     &mother_of,
@@ -8687,6 +8882,14 @@ impl Brains {
                 .into_iter()
                 .map(|w| (w.body, w))
                 .collect();
+                let weighed: Vec<Weighed> = rounds.values().copied().collect();
+                self.go_to_check(
+                    rules,
+                    (camp, day),
+                    (&|_| id, id),
+                    (c.to, c.gain, spot),
+                    &weighed,
+                );
                 continue;
             }
             if let Some((caller, to, gain, weighed)) = call.as_mut() {
@@ -9270,15 +9473,26 @@ impl Brains {
             // The two weigh it together, each knowing the other's answer
             // (D56, amended 25 November 2026).
             let teller = |m: BodyId| if m == id { k.caller } else { id };
+            let spot = self
+                .minds
+                .get(&k.caller)
+                .and_then(|m| m.spot_at(rules, k.to, true));
             let weighed = weigh_in_rounds(
                 world,
                 rules,
                 (&self.memory, seed, today),
                 &self.minds,
-                (&teller, k.gain, k.to),
+                (&teller, k.gain, k.to, spot),
                 (present, &listeners, k.there),
                 &|_| false,
                 &|_| None,
+            );
+            self.go_to_check(
+                rules,
+                (camp, today.saturating_sub(1)),
+                (&teller, k.caller),
+                (k.to, k.gain, spot),
+                &weighed,
             );
             let mut first: Option<BodyId> = None;
             for &w in &weighed {
@@ -9350,7 +9564,7 @@ impl Brains {
             rules,
             (&self.memory, seed, today),
             (caller, mind),
-            (caller, gain, to),
+            (caller, gain, to, None),
             (present, &going, 0),
         )?;
         if !own.joined {
@@ -9408,7 +9622,7 @@ impl Brains {
                 rules,
                 (&self.memory, seed, day),
                 (id, mind),
-                (id, c.gain, c.to),
+                (id, c.gain, c.to, None),
                 (present, &going, 0),
             )
         });
@@ -9578,7 +9792,6 @@ impl Brains {
         let trials = &rules.needs.trials;
         let day = today(world);
         let today32 = u32::try_from(day).unwrap_or(u32::MAX);
-        let rep = &rules.needs.reputation;
         let seed = self.seed;
         let Some(mind) = self.minds.get(&id) else {
             return;
@@ -9610,7 +9823,7 @@ impl Brains {
                 if way.same(&mind.ways, after) || matches!(*way, Way::Home | Way::Hands) {
                     return None;
                 }
-                let standing = mind.standing_of(&self.memory, rep, *teller, today32);
+                let standing = mind.trust_in(&self.memory, rules, (*teller, None), today32);
                 let credit = aged_credit(
                     memory::credit(
                         seed,
@@ -10549,7 +10762,15 @@ fn remember_places(
             }
         }
         place.looked_day = Some(day);
-        mind.correct(key, id, &rules.needs.fire, food, memory, news, now);
+        mind.correct(
+            key,
+            id,
+            (&rules.needs.fire, Some(rules)),
+            food,
+            memory,
+            news,
+            now,
+        );
     }
     trim_places(food, rules, mind, memory);
 }
@@ -12598,6 +12819,12 @@ fn count_u32<T>(items: impl Iterator<Item = T>) -> u32 {
 /// The standing of `who` among a mind's reputed ([`Mind::reputed`]):
 /// its best credit in `who` today, 0 for one it holds nothing of (no
 /// telepathy, amended 29 November 2026: never the teller's will).
+/// A trust (D67), -100 to 100: a reputation and its own record of the
+/// teller ([`Mind::trust_in`]).
+fn trust_with(standing: u8, vouched: i16) -> i16 {
+    (i16::from(standing) + vouched).clamp(-100, 100)
+}
+
 fn standing_in(reputed: &[(u8, BodyId, u8)], who: BodyId) -> u8 {
     reputed
         .iter()
@@ -15414,33 +15641,28 @@ fn start_trial(
     // will draws a way as if it had heard nothing.
     let today = u32::try_from(day).unwrap_or(u32::MAX);
     let (whole, _) = heard_days(world, rules);
-    let heard = heard_candidate(
-        memory,
-        (seed, &rules.needs.reputation, today, whole),
-        id,
-        mind,
-    )
-    .filter(|(way, theirs)| {
-        if *way != Way::Hands {
-            return true;
-        }
-        let told: Vec<(Deed, u32)> = theirs
-            .hands
-            .iter()
-            .filter(|d| !mind.ways.hands.contains(*d))
-            .map(|d| (d, 1))
-            .collect();
-        let sifted = handwork::sift(mind, handwork::Again::of(rules, seed, id, day), &told);
-        if !told.is_empty() && sifted.new.is_empty() {
-            news.push(News::TaleKnown {
-                body: id,
-                deeds: sifted.known,
-                at: world.tick().0,
-            });
-            return false;
-        }
-        true
-    });
+    let heard =
+        heard_candidate(memory, (seed, rules, today, whole), id, mind).filter(|(way, theirs)| {
+            if *way != Way::Hands {
+                return true;
+            }
+            let told: Vec<(Deed, u32)> = theirs
+                .hands
+                .iter()
+                .filter(|d| !mind.ways.hands.contains(*d))
+                .map(|d| (d, 1))
+                .collect();
+            let sifted = handwork::sift(mind, handwork::Again::of(rules, seed, id, day), &told);
+            if !told.is_empty() && sifted.new.is_empty() {
+                news.push(News::TaleKnown {
+                    body: id,
+                    deeds: sifted.known,
+                    at: world.tick().0,
+                });
+                return false;
+            }
+            true
+        });
     if let Some((way, theirs)) = heard {
         // A short trial waits for a season that can hold its days (D50,
         // amended 25 November 2026).
@@ -15632,7 +15854,7 @@ fn lessons(
 /// teller's will (amended 29 November 2026: no telepathy).
 fn heard_candidate(
     memory: &Store,
-    (seed, rep, today, whole): (u64, &Reputation, u32, u64),
+    (seed, rules, today, whole): (u64, &Content, u32, u64),
     id: BodyId,
     mind: &Mind,
 ) -> Option<(Way, Ways)> {
@@ -15661,7 +15883,7 @@ fn heard_candidate(
             {
                 return None;
             }
-            let standing = mind.standing_of(memory, rep, *teller, today);
+            let standing = mind.trust_in(memory, rules, (*teller, None), today);
             let credit = aged_credit(
                 memory::credit(
                     seed,
@@ -15821,6 +16043,12 @@ fn weigh_moving(
     if !pushed && !huge {
         return Vec::new();
     }
+    // Its own memory of the place, doubted (D67): it may go to see first,
+    // or not call at all.
+    let mut news = Vec::new();
+    if !own_memory_weighed(world, rules, memory, (id, day, now), mind, &c, &mut news) {
+        return news;
+    }
     let per_year = world.calendar().days_per_cycle();
     let trial = Trial {
         way: Way::Home,
@@ -15831,7 +16059,7 @@ fn weigh_moving(
         caller: None,
         problem: None,
     };
-    let mut news = vec![News::MoveFelt {
+    news.push(News::MoveFelt {
         body: id,
         to: c.at,
         gain: c.gain,
@@ -15839,7 +16067,7 @@ fn weigh_moving(
         surprise: c.surprise_max,
         huge: !pushed,
         at: now,
-    }];
+    });
     if rules.needs.fire.on() && rules.needs.decisions.on() {
         mind.calling = Some(Calling {
             to: c.at,
@@ -15861,19 +16089,93 @@ fn weigh_moving(
     news
 }
 
+/// Its own memory of the place `c` it would call a move to, doubted (D67,
+/// the study's §6.10; the project lead: "ils vont vérifier si leur
+/// souvenir est bon"): its doubt ([`doubt::own_doubt`]: how old its last
+/// day there is, of another season), the stake (the gain a day over the
+/// days a move is repaid in), and going there and back, when it is at a
+/// fire to say so and knows a place there to gather at. A memory fully
+/// doubted is as likely as not still true (nothing known of the place
+/// now, not a lie): the chance it is wrong is half its doubt. It goes to
+/// see first ([`doubt::goes_to_see`]; tomorrow, a day there, then weighs
+/// again at the next fire), calls on what it believes (the gain times
+/// its belief, less the move and its beliefs of the place, above the margin),
+/// or refuses its own memory: no call tonight. Nothing without the
+/// content's `doubt`, nor for a memory not doubted. `false`: no call.
+fn own_memory_weighed(
+    world: &World,
+    rules: &Content,
+    memory: &Store,
+    (id, day, now): (BodyId, u64, u64),
+    mind: &mut Mind,
+    c: &Candidate,
+    news: &mut Vec<News>,
+) -> bool {
+    if rules.needs.doubt.is_none() {
+        return true;
+    }
+    let per_year = world.calendar().days_per_cycle();
+    let today = u32::try_from(day).unwrap_or(u32::MAX);
+    let sides = (place_side(rules), grove_side(rules));
+    let doubt = doubt::own_doubt(mind, c.at, sides, today, per_year / 4);
+    if doubt == 0 {
+        return true;
+    }
+    let home = mind.ways.home;
+    let cost = move_cost(world, rules, mind, (home, c.at));
+    let there = acting::there_weight(world, rules, memory, mind, c.at);
+    let days = i64::from(rules.needs.trials.move_repay_days(per_year));
+    let next = today.saturating_add(1);
+    let at_fire = rules.needs.fire.on() && rules.needs.decisions.on();
+    let spot = mind
+        .spot_at(rules, c.at, false)
+        .filter(|_| at_fire && mind.to_see.is_none_or(|t| t.0 != next));
+    let tiles = u64::try_from(far(home, c.at)).unwrap_or(u64::MAX).isqrt();
+    let check = spot.and_then(|_| doubt::check_cost(mind.walk(rules), tiles));
+    // A memory fully doubted is a place it knows nothing of now, as likely
+    // as not still as it was: not a lie (the study's "rien su").
+    let unlikely = doubt / 2;
+    let believed = c.gain * i64::from(100 - unlikely) / 100 - cost - there;
+    let doubted = doubt::doubted(
+        (c.gain - cost - there, -cost - there, MARGIN_PERMILLE),
+        (unlikely, c.gain.saturating_mul(days), check),
+        believed > MARGIN_PERMILLE,
+    );
+    news.push(News::OwnDoubt {
+        body: id,
+        to: c.at,
+        doubt,
+        doubted,
+        at: now,
+    });
+    match (doubted, spot) {
+        (Doubted::Verify, Some(spot)) => {
+            mind.to_see = Some((next, spot, id));
+            mind.checking = Some(doubt::Checking {
+                to: c.at,
+                gain: c.gain,
+                caller: id,
+                day: next,
+                spot,
+            });
+            false
+        }
+        (Doubted::Refused, _) => false,
+        _ => true,
+    }
+}
+
 /// One who joined a move has its home trial there judged (D56, amended
 /// 24 November 2026): its credit in the caller at living moves by its own
 /// body's verdict, `seen_gain` kept, `wear` given up.
 fn believe_caller(
     rules: &Content,
-    (id, day): (BodyId, u64),
+    (id, day, now): (BodyId, u64, u64),
     mind: &mut Mind,
     (trial, kept): (&Trial, bool),
     memory: &mut Store,
-) {
-    let Some(caller) = trial.caller else {
-        return;
-    };
+) -> Option<News> {
+    let caller = trial.caller?;
     let rep = &rules.needs.reputation;
     let delta = if kept {
         i32::try_from(rep.seen_gain).unwrap_or(0)
@@ -15887,6 +16189,26 @@ fn believe_caller(
         delta,
         (memory, rep, day),
     );
+    // Its own record of the caller (D67): the trial lived is a
+    // verification of what the caller told.
+    let doubt = rules.needs.doubt.as_ref()?;
+    let delta = if kept {
+        i16::try_from(doubt.confirmed_points).unwrap_or(0)
+    } else {
+        -i16::try_from(doubt.refuted_points).unwrap_or(0)
+    };
+    let trust = mind.vouch(rules, (caller, activity_index("live")), delta, day)?;
+    Some(News::Verified {
+        body: id,
+        from: caller,
+        kind: Checked::Trial,
+        told: 0,
+        found: None,
+        confirmed: kept,
+        trust,
+        to: mind.ways.home,
+        at: now,
+    })
 }
 
 /// `id` goes to live at the home it called (D56, amended 24 November
@@ -15957,7 +16279,7 @@ fn weigh_in_rounds(
     rules: &Content,
     (memory, seed, today): (&Store, u64, u32),
     minds: &BTreeMap<BodyId, Mind>,
-    (teller, gain, to): (&dyn Fn(BodyId) -> BodyId, i64, Pos),
+    (teller, gain, to, spot): (&dyn Fn(BodyId) -> BodyId, i64, Pos, Option<PlaceKey>),
     (present, listeners, there_before): (&[BodyId], &[BodyId], u64),
     always: &dyn Fn(BodyId) -> bool,
     mother_of: &dyn Fn(BodyId) -> Option<BodyId>,
@@ -15970,7 +16292,7 @@ fn weigh_in_rounds(
             rules,
             (memory, seed, today),
             (id, minds.get(&id)?),
-            (teller(id), gain, to),
+            (teller(id), gain, to, spot),
             (present, &going, there_before),
         )
     };
@@ -16039,7 +16361,7 @@ fn weigh_move(
     rules: &Content,
     (memory, seed, today): (&Store, u64, u32),
     (id, mind): (BodyId, &Mind),
-    (caller, gain, to): (BodyId, i64, Pos),
+    (caller, gain, to, spot): (BodyId, i64, Pos, Option<PlaceKey>),
     (present, going, there_before): (&[BodyId], &dyn Fn(BodyId) -> bool, u64),
 ) -> Option<Weighed> {
     let body = world.body(id)?;
@@ -16059,10 +16381,15 @@ fn weigh_move(
     let trust = match mind.believed(memory, rep, activity_index("live"), today) {
         // The caller weighing its own going trusts itself.
         _ if caller == id => 100,
-        Some((who, credit)) if who == caller => credit,
+        // Its own record of the caller weighs on its reputation (D67).
+        Some((who, credit)) if who == caller => u8::try_from(
+            (i16::from(credit) + mind.vouched(rules, caller, Some(activity_index("live")), today))
+                .clamp(1, 100),
+        )
+        .unwrap_or(1),
         _ => {
-            let standing = mind.standing_of(memory, rep, caller, today);
-            memory::credit(seed, (id, mind.will), (caller, standing), today, today)
+            let trust = mind.trust_in(memory, rules, (caller, Some(activity_index("live"))), today);
+            memory::credit(seed, (id, mind.will), (caller, trust), today, today)
         }
     };
     let company = &rules.needs.company;
@@ -16087,24 +16414,63 @@ fn weigh_move(
     let cost = move_cost(world, rules, mind, (mind.ways.home, to));
     // A listener who lived there itself trusts its own notes, not the
     // tale (amended 24 November 2026).
-    let (gain, trust) = match own_gain(rules, mind, to) {
-        Some(own) if caller != id => (own, 100),
-        _ => (gain, trust),
+    let own = own_gain(rules, mind, to).filter(|_| caller != id);
+    let (gain, trust) = match own {
+        Some(own) => (own, 100),
+        None => (gain, trust),
     };
     // What its beliefs of a place weigh (D59, amended 27 November 2026):
     // 0 without acting.
     let feared = acting::move_weight(world, rules, memory, mind, to);
-    let balance = gain * i64::from(trust) / 100 - cost + lack(here) - lack(there)
-        + family_left(world, rules, (id, spouse), going)
-        + feared;
-    Some(Weighed {
+    let besides =
+        lack(here) - lack(there) + family_left(world, rules, (id, spouse), going) + feared;
+    let balance = gain * i64::from(trust) / 100 - cost + besides;
+    let mut weighed = Weighed {
         body: id,
         balance,
         trust,
         home_fare: home_fare(rules, mind),
         joined: balance > MARGIN_PERMILLE,
         worth: gain * i64::from(trust) / 100 - cost + feared,
-    })
+        doubt: 0,
+        doubted: Doubted::Off,
+    };
+    if rules.needs.doubt.is_some() {
+        weighed.doubted = if caller == id || own.is_some() {
+            Doubted::Own
+        } else {
+            // The tale doubted (D67): accepted, gone to see, or refused.
+            let doubt = 100 - trust.min(100);
+            let tiles = u64::try_from(far(mind.ways.home, to))
+                .unwrap_or(u64::MAX)
+                .isqrt();
+            let seeing = mind.to_see.is_some_and(|t| t.0 == today);
+            let check = (!seeing && (mind.spot_at(rules, to, false).is_some() || spot.is_some()))
+                .then(|| doubt::check_cost(mind.walk(rules), tiles))
+                .flatten();
+            let days = i64::from(
+                rules
+                    .needs
+                    .trials
+                    .move_repay_days(world.calendar().days_per_cycle()),
+            );
+            weighed.doubt = doubt;
+            // The place itself, as told or no better than home, and as
+            // believed (the hand raised first, D56): company and family
+            // weigh after, whatever the doubt.
+            doubt::doubted(
+                (gain - cost + feared, -cost + feared, MARGIN_PERMILLE),
+                (doubt, gain.saturating_mul(days), check),
+                weighed.worth > MARGIN_PERMILLE,
+            )
+        };
+        if weighed.doubted == Doubted::Verify {
+            // It goes to see first: no hand raised tonight.
+            weighed.joined = false;
+            weighed.worth = 0;
+        }
+    }
+    Some(weighed)
 }
 
 /// The company and the family of `id`'s present beside the home it
@@ -18695,7 +19061,7 @@ mod tests {
         let records = brains.memory.len();
         let mut news = Vec::new();
         let (slots, _) = mind.tell(
-            &rules.needs.fire,
+            (&rules.needs.fire, None),
             &food,
             (here, side, day, 0),
             id,
@@ -18722,7 +19088,7 @@ mod tests {
         }));
         // The next evening they are told, dated by the day they were made.
         let (slots, _) = mind.tell(
-            &rules.needs.fire,
+            (&rules.needs.fire, None),
             &food,
             (here, side, day + 1, 0),
             id,
@@ -18740,7 +19106,7 @@ mod tests {
         mind.handwork.novel.push((deed(40), 40, day));
         let mut news = Vec::new();
         let (slots, _) = mind.tell(
-            &rules.needs.fire,
+            (&rules.needs.fire, None),
             &food,
             (here, side, day + memory::TRUST_DAYS, 0),
             id,
@@ -18811,7 +19177,7 @@ mod tests {
         let mut news = Vec::new();
         let memory = &mut brains.memory;
         let (slots, apart) = mind.tell(
-            &rules.needs.fire,
+            (&rules.needs.fire, None),
             &food,
             (here, side, day, 0),
             id,
@@ -25329,10 +25695,66 @@ mod tests {
     }
 
     #[test]
+    fn a_place_heard_found_as_told_raises_the_teller_and_found_bare_lowers_it_more() {
+        // D67: a look at a place heard of is a verification of its teller.
+        let mut rules = fire_rules();
+        rules.needs.doubt = Some(crate::content::Doubt::placeholders());
+        let (mut world, mut brains) = camp_of(3, &rules);
+        let (teller, found_true, found_bare) = (BodyId(1), BodyId(2), BodyId(3));
+        let kind = brains.food.numbers["bramble"];
+        let key = (2, 2);
+        saw_place(&world, &rules, &mut brains, teller, key, kind, 5);
+        night(
+            &mut world,
+            &rules,
+            &mut brains,
+            &[teller, found_true, found_bare],
+        );
+        let day = u32::try_from(today(&world)).unwrap();
+        saw_place(&world, &rules, &mut brains, found_true, key, kind, 5);
+        saw_place(&world, &rules, &mut brains, found_bare, key, kind, 0);
+        let news = brains.news();
+        let verified: Vec<(BodyId, bool, (i16, i16))> = news
+            .iter()
+            .filter_map(|n| match n {
+                News::Verified {
+                    body,
+                    from,
+                    kind: Checked::Passing,
+                    confirmed,
+                    trust,
+                    ..
+                } if *from == teller => Some((*body, *confirmed, *trust)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            verified,
+            // Twenty points for a lie, less the share of its news gone:
+            // told a journée before, of the ten its kind is worth.
+            vec![(found_true, true, (0, 10)), (found_bare, false, (0, -18))],
+            "{news:?}"
+        );
+        let explore = Some(activity_index("explore"));
+        let vouched = |b: BodyId| {
+            brains
+                .mind(b)
+                .unwrap()
+                .vouched(&rules, teller, explore, day)
+        };
+        assert_eq!((vouched(found_true), vouched(found_bare)), (10, -18));
+    }
+
+    #[test]
     fn a_place_heard_and_found_bare_makes_a_new_dated_record_the_present_replace_and_the_absent_keep()
      {
         // The 226/231 example of the proposal.
-        let rules = fire_rules();
+        // Without the doubt (D67): its news apart.
+        let rules = {
+            let mut r = fire_rules();
+            r.needs.doubt = None;
+            r
+        };
         let (mut world, mut brains) = camp_of(4, &rules);
         let (b14, b7, b9, b22) = (BodyId(1), BodyId(2), BodyId(3), BodyId(4));
         let kind = brains.food.numbers["bramble"];
@@ -26750,7 +27172,12 @@ mod tests {
         // back at once, an order written for every body. Now it keeps the
         // home it lives in, and its verdict makes it weigh a move tonight:
         // back, elsewhere, or none.
-        let rules = moving_rules();
+        // Without the doubt (D67): its news apart.
+        let rules = {
+            let mut r = moving_rules();
+            r.needs.doubt = None;
+            r
+        };
         let world = field(256, 250, Pos::new(5, 5));
         let id = BodyId(1);
         let per_year = world.calendar().days_per_cycle();
@@ -27503,7 +27930,12 @@ mod tests {
 
     #[test]
     fn no_move_happens_to_a_place_lived_on_fewer_days_than_its_will_asks() {
-        let rules = moving_rules();
+        // Without the doubt (D67): its news apart.
+        let rules = {
+            let mut r = moving_rules();
+            r.needs.doubt = None;
+            r
+        };
         let world = field(256, 250, Pos::new(5, 5));
         let mut mind = better_next_door();
         mind.push = 1000;
@@ -27574,7 +28006,12 @@ mod tests {
 
     #[test]
     fn a_huge_surprise_moves_anyway() {
-        let rules = moving_rules();
+        // Without the doubt (D67): its news apart.
+        let rules = {
+            let mut r = moving_rules();
+            r.needs.doubt = None;
+            r
+        };
         let world = field(256, 250, Pos::new(5, 5));
         let mut mind = better_next_door();
         mind.push = 0;
@@ -28279,7 +28716,7 @@ mod tests {
             40,
             (&mut memory, rep, 3),
         );
-        let standing = mind.standing_of(&memory, rep, teller, 3);
+        let standing = mind.trust_in(&memory, &rules, (teller, None), 3);
         assert!(standing > 0, "seen back fed");
         let credit = |s| memory::credit(7, (me, 20), (teller, s), 3, 3);
         assert!(credit(standing) > credit(0));
@@ -28309,7 +28746,7 @@ mod tests {
                 &rules,
                 (memory, 7, 3),
                 (me, mind),
-                (caller, 500, Pos::new(40, 40)),
+                (caller, 500, Pos::new(40, 40), None),
                 (&present, &|b| b == caller, 0),
             )
             .unwrap()
@@ -28327,6 +28764,113 @@ mod tests {
             "seen back fed"
         );
         assert!(trust(&memory, &mind) > stranger, "trusted by what it saw");
+    }
+
+    #[test]
+    fn a_tale_is_accepted_gone_to_see_or_refused_by_the_trust_in_its_teller() {
+        // D67 (the project lead, 2 December 2026): "quand on a trop de
+        // doutes ... on est dans le rejet". The same call, the same
+        // listener: told by one it found true, it goes; by a stranger, it
+        // goes to see first; by one it found false, it refuses.
+        let rules = {
+            let mut r = rules();
+            r.needs.reputation = crate::content::Reputation::placeholders();
+            r.needs.doubt = Some(crate::content::Doubt::placeholders());
+            r
+        };
+        let mut world = field(64, 60, Pos::new(5, 5));
+        let year = u64::from(world.calendar().days_per_age_year());
+        let me = BodyId(1);
+        world.set_birth(me, 30 * year, crate::content::Sex::Female);
+        let (trusted, stranger, liar) = (BodyId(7), BodyId(8), BodyId(9));
+        let memory = Store::new();
+        let mut mind = Mind::new(Pos::new(5, 5));
+        mind.will = 80;
+        mind.day_tiles = 5_000;
+        let live = activity_index("live");
+        mind.vouch(&rules, (trusted, live), 100, 3);
+        mind.vouch(&rules, (liar, live), -100, 3);
+        assert_eq!(mind.trust_in(&memory, &rules, (liar, Some(live)), 3), -100);
+        assert!(
+            memory::credit(7, (me, 80), (liar, -100), 3, 3)
+                < memory::credit(7, (me, 80), (stranger, 0), 3, 3),
+            "one found false is believed less than a stranger"
+        );
+        let heard = |mind: &Mind, caller: BodyId| {
+            weigh_move(
+                &world,
+                &rules,
+                (&memory, 7, 3),
+                (me, mind),
+                (caller, 150, Pos::new(40, 40), Some((2, 2))),
+                (&[me], &|b| b == caller, 0),
+            )
+            .unwrap()
+        };
+        let (t, s, l) = (
+            heard(&mind, trusted),
+            heard(&mind, stranger),
+            heard(&mind, liar),
+        );
+        assert!(t.doubt < s.doubt && s.doubt < l.doubt, "{t:?} {s:?} {l:?}");
+        assert_eq!((t.doubted, t.joined), (Doubted::Accepted, true), "{t:?}");
+        assert_eq!((s.doubted, s.joined), (Doubted::Verify, false), "{s:?}");
+        assert_eq!((l.doubted, l.joined), (Doubted::Refused, false), "{l:?}");
+        // The walk there and back beyond half its day's light, it cannot
+        // go to see: it decides on what it believes.
+        mind.day_tiles = 150;
+        assert_ne!(heard(&mind, stranger).doubted, Doubted::Verify);
+        // Without the content's doubt, nothing changes.
+        let off = super::tests::rules();
+        let w = weigh_move(
+            &world,
+            &off,
+            (&memory, 7, 3),
+            (me, &mind),
+            (stranger, 150, Pos::new(40, 40), Some((2, 2))),
+            (&[me], &|b| b == stranger, 0),
+        )
+        .unwrap();
+        assert_eq!((w.doubt, w.doubted), (0, Doubted::Off));
+    }
+
+    #[test]
+    fn its_own_memory_of_a_place_is_doubted_by_its_age_and_its_season() {
+        // D67, the study's §6.10: a memory a season old is fully doubted,
+        // one of another season at least half, a fresh one not.
+        let mut mind = Mind::new(Pos::new(5, 5));
+        mind.season = 1;
+        mind.lived.push(Lived {
+            place: (3, 3),
+            grove: true,
+            season: 1,
+            days: 3000,
+            last: 20,
+            ..Lived::default()
+        });
+        mind.lived.push(Lived {
+            place: (4, 4),
+            grove: true,
+            season: 3,
+            days: 3000,
+            last: 20,
+            ..Lived::default()
+        });
+        // Groves of 32 tiles, places of 16: (3, 3) is the grove of (100, 100).
+        let (sides, at) = ((16, 32), |x: i32| Pos::new(x * 32 + 4, x * 32 + 4));
+        assert_eq!(doubt::own_doubt(&mind, at(3), sides, 20, 16), 0);
+        assert_eq!(doubt::own_doubt(&mind, at(3), sides, 28, 16), 50);
+        assert_eq!(doubt::own_doubt(&mind, at(3), sides, 60, 16), 100);
+        assert_eq!(
+            doubt::own_doubt(&mind, at(4), sides, 20, 16),
+            50,
+            "another season"
+        );
+        assert_eq!(
+            doubt::own_doubt(&mind, at(9), sides, 20, 16),
+            100,
+            "never lived"
+        );
     }
 
     #[test]

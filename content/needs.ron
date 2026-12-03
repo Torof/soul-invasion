@@ -2100,4 +2100,46 @@
         whole_seasons: 4,
         half_seasons: 4,
     ),
+    // Doubt and verification (D67, 3 December 2026; the study
+    // content/ai-reserve/review/vivarium/lot-5/etude-causes-2026-12-02.md,
+    // its section 6 and second step). A body keeps, for each teller, what
+    // its own verifications found of what that teller told, by activity
+    // (a place of food told, the explorer's; a home called, "live"): a
+    // place heard of looked at (found as told, or bare where food was
+    // told), a place called gone to see, a home trial a call led to. That record and the
+    // teller's reputation make its trust in the teller, which makes every
+    // credit it gives the teller's tales: a teller found false is believed
+    // less than a stranger (Koenig and Harris 2005). A tale weighed at a
+    // decision whose truth decides it (a move called: one would go if the
+    // place is as told, not if it is not) has a doubt, a hundred less the
+    // credit, and three outcomes (the project lead, 2 December 2026): low,
+    // it is accepted; middle, the body goes to see before deciding; too
+    // high, it is refused without going. It goes to see when the cheaper
+    // of the two blind errors, the doubt or the belief times what the
+    // decision changes over its days (the gain told over the days a move
+    // is repaid), costs more than going to see: the walk there and back
+    // and a day of gathering there instead of here (the value of
+    // information, Howard 1966; Wilson et al. 2014). When the walk there
+    // and back takes more than half its day's light, it cannot go to see. Its own memory of a
+    // place is doubted the same way before calling a move there: old (its
+    // last day there a season ago is fully doubted) or of another season.
+    // D30 placeholders:
+    //   confirmed_points: 10, refuted_points: 20 — trust is lost faster
+    //                than it is won (Slovic 1993; Yaniv and Kleinberger
+    //                2000); a tale found false long after it was told
+    //                costs its teller in proportion of what was left of
+    //                its news (a place picked since is nobody's lie);
+    //   fade_per_day: 1 — the record fades a point a journée, as a
+    //                reputation does;
+    //   tellers: 16 — the tellers a body keeps a record of;
+    //   found_percent: 50 — a place gone to see confirms the tale when
+    //                its own day there gives at least half the gain told.
+    // The section absent: no doubt, bit for bit as before.
+    doubt: (
+        confirmed_points: 10,
+        refuted_points: 20,
+        fade_per_day: 1,
+        tellers: 16,
+        found_percent: 50,
+    ),
 )
