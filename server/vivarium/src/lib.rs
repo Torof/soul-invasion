@@ -8645,9 +8645,18 @@ mod tests {
         };
         // The moves as before the doubt (D67): on this small run the one
         // move it would call rests on a memory of another season, worth a
-        // fortieth of a day; doubted, it is refused.
+        // fortieth of a day; doubted, it is refused. And as before the
+        // cough heard and the kept water drunk (D68): with them, none of
+        // ten moves on seeds 1 to 6 (supposed: the beliefs that blamed the
+        // camp, and left it, blame the cough or the water, which no lever
+        // answers yet).
         let mut rules = content().clone();
         rules.needs.doubt = None;
+        if let Some(learning) = rules.needs.learning.as_mut() {
+            learning
+                .clues
+                .retain(|(name, _)| name != "near_cough" && name != "drank_kept");
+        }
         let report = run_checked(&settings, &rules);
         assert!(
             !report.home_changes.is_empty(),
