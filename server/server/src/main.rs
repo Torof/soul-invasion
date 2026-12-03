@@ -585,7 +585,11 @@ fn publish(shared: &Shared, world: &World, rules: &Content, event: &Event) {
         | Event::DrankFrom { .. }
         | Event::WaterFilled { .. }
         | Event::WaterLost { .. }
-        | Event::WaterStale { .. } => {}
+        | Event::WaterStale { .. }
+        // Where one lies (D70) is the vivarium's for now: a body refused
+        // its place, a sleeper woken by a neighbour.
+        | Event::PlaceTaken { .. }
+        | Event::WokenBy { .. } => {}
         Event::DrinkRefused { body, at, reason } => {
             shared.tell_pilot(*body, drink_refused_view(*body, *at, *reason));
         }

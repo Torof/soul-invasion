@@ -1,0 +1,577 @@
+//! Where one lies (D70, step b of the campement; the study
+//! `content/ai-reserve/review/vivarium/lot-5/etude-campement-2026-12-02.md`
+//! § b): the spot as a thing held with its count (D66).
+//!
+//! The world holds the laws: a body does not lie on a tile where another
+//! lies, and a sleeper near one who lies down or gets up may wake
+//! (`World::lying_on`, `World::stir`). The mind holds nothing written
+//! about distance: no 4 to 8 m, no hut of a family, no child by its
+//! parents. It lies within its home's reach (the spot it lay on last),
+//! as near as it finds room to the fire where it sits in the evening and
+//! lays its food (the walk is what a spot costs, the study's § b.3); what
+//! followed its nights moves it:
+//!
+//! - **A bit farther**: woken by one who lay down or got up `d` tiles
+//!   from it, it keeps from then on a room of `d + 1` tiles around itself
+//!   when it lies down ("doing otherwise" after a bad night, D66). Its
+//!   count: nights it kept its room (done) or could not (not done),
+//!   followed by a good night or a bad one (woken, or a cold dawn).
+//! - **Away from one seen sick**: falling ill within the content's window
+//!   of nights lain `d` tiles from one it saw sick, it keeps `d + 1`
+//!   tiles from those it sees sick. Its count: nights by a sick one seen,
+//!   lain away or not, followed by its illness or not.
+//! - **Nearer the fire**: a cold dawn after a night with a flame in its
+//!   sight that it did not lie towards, it lies as near the flames as it
+//!   finds room. Its count: nights with a flame seen, lain towards it or
+//!   not, followed by a cold dawn or not.
+//!
+//! Each falls as D66's deeds do: both sides counted `each_side` times,
+//! the difference shown by the count's size, and doing it worse. Its cost
+//! (a walk of a few metres) is counted as nothing, said. The dirty ground
+//! at one's feet waits for a finer fouling than the 16 m square (D49): no
+//! lever reads it. A newborn takes its mother's ways of lying and her
+//! counts at `heard_percent` (tradition), then counts its own.
+
+use std::collections::BTreeSet;
+
+use super::causes::Tally;
+use super::{Decision, HOME_TILES, Mind, Why, sight_at, within};
+use crate::content::Content;
+use crate::map::Pos;
+use crate::{BodyId, Intention, World};
+
+/// Tally cells (D66's order).
+const DONE_GOOD: usize = 0;
+const DONE_BAD: usize = 1;
+const NOT_GOOD: usize = 2;
+const NOT_BAD: usize = 3;
+
+/// How far, in tiles, a body lying away from home looks for a free tile
+/// next to it when its own is taken.
+const OUT_TILES: i32 = 2;
+
+/// A night as the body lay down (what it did, for the count).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "what one night was, each a yes or no of the count"
+)]
+pub(super) struct Lay {
+    /// It held a room (its count of lying farther runs).
+    room_on: bool,
+    /// Nobody lay within its room when it lay down.
+    kept: bool,
+    /// The nearest one it saw sick, in tiles, if any in its sight.
+    sick_tiles: Option<u8>,
+    /// It lay at least its keeping-away from them.
+    away: bool,
+    /// A flame was in its sight.
+    glow: bool,
+    /// It lay towards the flames.
+    toward: bool,
+}
+
+/// A night lain near one seen sick, judged when an illness shows or when
+/// its window passes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Pending {
+    day: u32,
+    tiles: u8,
+    away: bool,
+}
+
+/// Where a mind lies, and the counts of its spot (D70).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Bed {
+    /// The room it keeps around itself when it lies down, in tiles (no
+    /// other sleeper nearer); 0, none.
+    pub(super) room: u8,
+    /// How far it keeps from one it sees sick, in tiles; 0, it does not.
+    pub(super) shun: u8,
+    /// It lies towards the flames it sees.
+    pub(super) warms: bool,
+    /// The count of keeping its room.
+    pub(super) apart: Tally,
+    /// The count of keeping away from the sick seen.
+    pub(super) sick: Tally,
+    /// The count of lying towards the flames.
+    pub(super) warm: Tally,
+    /// Tonight, as it lay down.
+    tonight: Option<Lay>,
+    /// The nearest who woke it tonight, in tiles.
+    woken: Option<u32>,
+    /// The nights lain near one seen sick, not judged yet.
+    pending: Vec<Pending>,
+    /// It showed an illness at the last dawn.
+    was_sick: bool,
+}
+
+impl Bed {
+    /// A newborn's ways of lying, from its mother's (tradition): her
+    /// levers, and her lived counts as heard at `percent`.
+    pub(super) fn tradition(&self, percent: u32) -> Self {
+        let heard = |t: &Tally| Tally {
+            lived: [0; 4],
+            heard: std::array::from_fn(|i| {
+                u16::try_from(u32::from(t.lived[i]) * percent).unwrap_or(u16::MAX)
+            }),
+        };
+        Self {
+            room: self.room,
+            shun: self.shun,
+            warms: self.warms,
+            apart: heard(&self.apart),
+            sick: heard(&self.sick),
+            warm: heard(&self.warm),
+            ..Self::default()
+        }
+    }
+
+    /// Woken tonight by one `tiles` away (`World`'s `WokenBy`).
+    pub(super) fn woken_by(&mut self, tiles: u32) {
+        self.woken = Some(self.woken.map_or(tiles, |t| t.min(tiles)));
+    }
+}
+
+/// One occasion lived in `t`.
+fn count(t: &mut Tally, done: bool, good: bool) {
+    let i = match (done, good) {
+        (true, true) => DONE_GOOD,
+        (true, false) => DONE_BAD,
+        (false, true) => NOT_GOOD,
+        (false, false) => NOT_BAD,
+    };
+    t.lived[i] = t.lived[i].saturating_add(1);
+}
+
+/// Whether a lever falls by its count (D66): both sides counted
+/// `each_side` times, a difference the count can show, and doing it
+/// worse. Its cost, a walk of a few metres, is counted as nothing.
+fn falls(t: &Tally, each_side: u32) -> bool {
+    let (done, not) = t.sides();
+    let need = u64::from(each_side) * 100;
+    done >= need && not >= need && !t.mixed() && t.effect_permille() < 0
+}
+
+/// The greater distance on either axis, in tiles.
+fn tiles(a: Pos, b: Pos) -> u32 {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
+}
+
+/// The tiles at `r` on either axis around `centre`, turned by `turn`.
+fn ring(centre: Pos, r: i32, turn: u32) -> Vec<Pos> {
+    let mut v: Vec<Pos> = (-r..=r)
+        .flat_map(|dy| {
+            (-r..=r)
+                .filter(move |dx| dx.abs() == r || dy.abs() == r)
+                .map(move |dx| Pos::new(centre.x + dx, centre.y + dy))
+        })
+        .collect();
+    if !v.is_empty() {
+        let k = usize::try_from(turn).unwrap_or(0) % v.len();
+        v.rotate_left(k);
+    }
+    v
+}
+
+/// What a body sees around `here` as it lies down: the others lying
+/// (and the tiles claimed this turn), the sick in its sight.
+struct Around {
+    lying: Vec<Pos>,
+    sick: Vec<Pos>,
+}
+
+fn around(
+    world: &World,
+    rules: &Content,
+    id: BodyId,
+    here: Pos,
+    claimed: &BTreeSet<Pos>,
+) -> Around {
+    let sight = u32::try_from(sight_at(world, rules, here)).unwrap_or(0);
+    let mut lying: Vec<Pos> = claimed.iter().copied().collect();
+    let mut sick = Vec::new();
+    for b in world.bodies() {
+        if b.id() == id || b.carried_by().is_some() || b.condition().vitality.points() == 0 {
+            continue;
+        }
+        if b.is_lying() {
+            lying.push(b.pos());
+        }
+        if b.condition().sick.is_some_and(|s| !s.symptoms().is_empty())
+            && tiles(b.pos(), here) <= sight
+        {
+            sick.push(b.pos());
+        }
+    }
+    Around { lying, sick }
+}
+
+impl Around {
+    /// Nobody lies there, and it is walkable.
+    fn free(&self, world: &World, p: Pos) -> bool {
+        world.map().is_passable(p) && !self.lying.contains(&p)
+    }
+
+    /// Nobody lies within `room` tiles of `p` (0: always).
+    fn room_ok(&self, p: Pos, room: u8) -> bool {
+        room == 0 || self.lying.iter().all(|&o| tiles(o, p) >= u32::from(room))
+    }
+
+    /// Nobody seen sick within `shun` tiles of `p` (0: always).
+    fn shun_ok(&self, p: Pos, shun: u8) -> bool {
+        shun == 0 || self.sick.iter().all(|&o| tiles(o, p) >= u32::from(shun))
+    }
+
+    /// Its levers kept at `p`.
+    fn serves(&self, world: &World, p: Pos, bed: &Bed) -> bool {
+        self.free(world, p) && self.room_ok(p, bed.room) && self.shun_ok(p, bed.shun)
+    }
+}
+
+/// The spot at home its levers choose: the nearest tile to `anchor`
+/// (its fire as it saw it, or the flames) within its home's reach, free, its room and
+/// its keeping-away kept; where it stands if that serves as well; else
+/// the nearest free tile.
+fn home_spot(
+    world: &World,
+    seen: &Around,
+    bed: &Bed,
+    (id, here, home, anchor): (BodyId, Pos, Pos, Pos),
+) -> Option<Pos> {
+    let mut first_free = None;
+    let mut best = None;
+    'rings: for r in 0..=HOME_TILES {
+        for p in ring(anchor, r, id.0) {
+            if !within(p, home, HOME_TILES) || !seen.free(world, p) {
+                continue;
+            }
+            first_free.get_or_insert(p);
+            if seen.serves(world, p, bed) {
+                best = Some(p);
+                break 'rings;
+            }
+        }
+    }
+    // Where it stands, if it serves as well: no step for nothing.
+    match best {
+        Some(b)
+            if within(here, home, HOME_TILES)
+                && seen.serves(world, here, bed)
+                && tiles(here, anchor) <= tiles(b, anchor) =>
+        {
+            Some(here)
+        }
+        Some(b) => Some(b),
+        None => first_free,
+    }
+}
+
+/// The place law and the spot, on a decision (D70): a body ordered to
+/// lie down where another lies walks first to a free tile; at home (its
+/// home within `HOME_TILES`), to the spot its levers choose around its
+/// home; the night it lies down is noted for its count. Nothing without
+/// the content's `place`.
+pub(super) fn place(
+    world: &World,
+    rules: &Content,
+    (id, here, lying): (BodyId, Pos, bool),
+    mind: &mut Mind,
+    decision: Option<Decision>,
+    claimed: &mut BTreeSet<Pos>,
+) -> Option<Decision> {
+    let d = decision?;
+    if rules.needs.place.is_none() || !matches!(d.intention, Intention::Sleep { .. }) || lying {
+        // Woken where it lay, it lies on there.
+        return Some(d);
+    }
+    let home = mind.ways.home;
+    let by_carer = mind
+        .carer
+        .watch
+        .is_some_and(|(_, w)| w == super::carer::Watch::Near);
+    let at_home = !by_carer && mind.blocked.is_none() && within(home, here, HOME_TILES);
+    let seen = around(world, rules, id, here, claimed);
+    // The flames in its sight, the nearest within its home's reach.
+    let glow = if at_home {
+        world
+            .burning_seen_from(here, rules)
+            .into_iter()
+            .filter(|g| g.flames && within(g.at, home, HOME_TILES))
+            .min_by_key(|g| (tiles(g.at, here), g.at))
+            .map(|g| g.at)
+    } else {
+        None
+    };
+    let target = if at_home {
+        // What the spot costs is the walk (the study, § b.3): from the
+        // fire where it sits in the evening and lays its food, as it last
+        // saw it, the nearest tile of its home's reach; or the flames.
+        let toward = mind.fire_seen.unwrap_or(home);
+        let fire = Pos::new(
+            toward.x.clamp(home.x - HOME_TILES, home.x + HOME_TILES),
+            toward.y.clamp(home.y - HOME_TILES, home.y + HOME_TILES),
+        );
+        let anchor = glow.filter(|_| mind.bed.warms).unwrap_or(fire);
+        home_spot(world, &seen, &mind.bed, (id, here, home, anchor))
+    } else if seen.free(world, here) {
+        Some(here)
+    } else {
+        (1..=OUT_TILES)
+            .flat_map(|r| ring(here, r, id.0))
+            .find(|&p| seen.free(world, p))
+    };
+    let Some(spot) = target else {
+        // Nowhere free near: it stands (the world refuses it lying).
+        return Some(d);
+    };
+    claimed.insert(spot);
+    if spot != here {
+        return Some(Decision {
+            intention: Intention::MoveTo {
+                body: id,
+                target: spot,
+            },
+            why: Why::Night,
+        });
+    }
+    // It lies down here: what it did, for its count.
+    let bed = &mind.bed;
+    let (done, not) = bed.apart.sides();
+    mind.bed.tonight = at_home.then(|| Lay {
+        room_on: bed.room > 0 || done + not > 0,
+        kept: bed.room > 0 && seen.room_ok(here, bed.room),
+        sick_tiles: seen
+            .sick
+            .iter()
+            .map(|&o| u8::try_from(tiles(o, here)).unwrap_or(u8::MAX))
+            .min(),
+        away: bed.shun > 0 && seen.shun_ok(here, bed.shun),
+        glow: glow.is_some(),
+        toward: bed.warms && glow.is_some(),
+    });
+    Some(d)
+}
+
+/// What a dawn tells a mind of its spot (D70): the night counted, the
+/// levers moved, the home where it lay. `cold`: its dawn cold as it felt
+/// it; `showing`: an illness shows on it; `lay`: where it lay, if it lay
+/// within its home's reach. The new home, if it moved.
+pub(super) fn dawn(
+    rules: &Content,
+    mind: &mut Mind,
+    day: u32,
+    (cold, showing, lay): (bool, bool, Option<Pos>),
+) -> Option<Pos> {
+    let place = rules.needs.place.as_ref()?;
+    let each_side = rules.needs.causes.as_ref().map_or(3, |c| c.each_side);
+    let window = place.sick_window_nights;
+    let bed = &mut mind.bed;
+    let tonight = bed.tonight.take();
+    let woken = bed.woken.take();
+    let onset = showing && !bed.was_sick;
+    bed.was_sick = showing;
+    if let Some(l) = tonight {
+        let bad = woken.is_some() || cold;
+        if l.room_on {
+            count(&mut bed.apart, l.kept, !bad);
+        }
+        if l.glow {
+            count(&mut bed.warm, l.toward, !cold);
+        }
+        if let Some(t) = l.sick_tiles {
+            bed.pending.push(Pending {
+                day,
+                tiles: t,
+                away: l.away,
+            });
+        }
+        // A bit farther: woken from `d`, it keeps `d + 1` (doing
+        // otherwise), unless its count says it serves nothing.
+        if let Some(d) = woken
+            && u32::from(bed.room) <= d
+            && !falls(&bed.apart, each_side)
+        {
+            bed.room = u8::try_from(d + 1).unwrap_or(u8::MAX);
+        }
+        // Nearer the fire: cold by a flame it did not lie towards.
+        if l.glow && cold && !l.toward && !falls(&bed.warm, each_side) {
+            bed.warms = true;
+        }
+    }
+    // The nights near the sick: its illness shows, or their window passed.
+    let mut near_ill: Option<u8> = None;
+    bed.pending.retain(|p| {
+        if onset {
+            count(&mut bed.sick, p.away, false);
+            if !p.away {
+                near_ill = Some(near_ill.map_or(p.tiles, |t| t.min(p.tiles)));
+            }
+            false
+        } else if day.saturating_sub(p.day) >= window {
+            count(&mut bed.sick, p.away, true);
+            false
+        } else {
+            true
+        }
+    });
+    if let Some(t) = near_ill
+        && bed.shun <= t
+        && !falls(&bed.sick, each_side)
+    {
+        bed.shun = t.saturating_add(1);
+    }
+    // A lever its count makes fall.
+    if bed.room > 0 && falls(&bed.apart, each_side) {
+        bed.room = 0;
+    }
+    if bed.shun > 0 && falls(&bed.sick, each_side) {
+        bed.shun = 0;
+    }
+    if bed.warms && falls(&bed.warm, each_side) {
+        bed.warms = false;
+    }
+    // Its home is where it lay (D70): nothing places it.
+    let at = lay?;
+    (at != mind.ways.home).then_some(at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::Place;
+    use crate::map::{Map, Terrain};
+    use crate::time::Calendar;
+
+    fn rules() -> Content {
+        let mut rules = Content::sample();
+        rules.needs.place = Some(Place::placeholders());
+        rules
+    }
+
+    fn night() -> Lay {
+        Lay {
+            room_on: false,
+            kept: false,
+            sick_tiles: None,
+            away: false,
+            glow: false,
+            toward: false,
+        }
+    }
+
+    #[test]
+    fn woken_from_a_tile_it_keeps_two_and_lies_where_nobody_lies_that_near() {
+        let rules = rules();
+        let home = Pos::new(8, 8);
+        let mut mind = Mind::new(home);
+        mind.bed.tonight = Some(night());
+        mind.bed.woken_by(2);
+        mind.bed.woken_by(1);
+        assert_eq!(dawn(&rules, &mut mind, 1, (false, false, Some(home))), None);
+        assert_eq!(mind.bed.room, 2, "the nearest who woke it, plus one");
+        // Its home taken by a sleeper, another one tile from it: it walks to
+        // the nearest tile with nobody within its room, around its home.
+        let mut w = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(20, 20, Terrain::Grass),
+        );
+        let other = w.spawn_body(home);
+        let me = w.spawn_body(Pos::new(9, 8));
+        w.bodies[0].lying = true;
+        let sleep = || Decision {
+            intention: Intention::Sleep { body: me },
+            why: Why::Night,
+        };
+        let mut claimed = BTreeSet::new();
+        let d = place(
+            &w,
+            &rules,
+            (me, Pos::new(9, 8), false),
+            &mut mind,
+            Some(sleep()),
+            &mut claimed,
+        )
+        .unwrap();
+        let Intention::MoveTo { target, .. } = d.intention else {
+            panic!("{d:?}");
+        };
+        assert_eq!(tiles(target, home), 2, "{target:?}");
+        assert!(claimed.contains(&target));
+        assert_ne!(other, me);
+        // Without a room, the nearest free tile next to its home.
+        mind.bed.room = 0;
+        let d = place(
+            &w,
+            &rules,
+            (me, Pos::new(12, 8), false),
+            &mut mind,
+            Some(sleep()),
+            &mut BTreeSet::new(),
+        )
+        .unwrap();
+        let Intention::MoveTo { target, .. } = d.intention else {
+            panic!("{d:?}");
+        };
+        assert_eq!(tiles(target, home), 1, "{target:?}");
+        // On a free tile at home with its room kept, it lies there, the
+        // night noted.
+        mind.bed.room = 2;
+        let d = place(
+            &w,
+            &rules,
+            (me, Pos::new(10, 8), false),
+            &mut mind,
+            Some(sleep()),
+            &mut BTreeSet::new(),
+        );
+        let _ = d;
+        assert!(mind.bed.tonight.is_some_and(|l| l.room_on));
+    }
+
+    #[test]
+    fn its_home_is_where_it_lay_and_a_room_that_serves_nothing_falls() {
+        let rules = rules();
+        let home = Pos::new(8, 8);
+        let mut mind = Mind::new(home);
+        mind.bed.room = 2;
+        // Its room kept three nights, each broken; not kept five, all good.
+        for _ in 0..3 {
+            count(&mut mind.bed.apart, true, false);
+        }
+        for _ in 0..4 {
+            count(&mut mind.bed.apart, false, true);
+        }
+        mind.bed.tonight = Some(Lay {
+            room_on: true,
+            ..night()
+        });
+        let lay = Pos::new(10, 9);
+        assert_eq!(
+            dawn(&rules, &mut mind, 1, (false, false, Some(lay))),
+            Some(lay)
+        );
+        assert_eq!(mind.bed.room, 0, "{:?}", mind.bed.apart);
+        // A newborn takes its mother's ways, her counts heard.
+        mind.bed.shun = 3;
+        let child = mind.bed.tradition(30);
+        assert_eq!(child.shun, 3);
+        assert_eq!(child.apart.lived, [0; 4]);
+        assert_eq!(child.apart.heard[DONE_BAD], 90);
+    }
+
+    #[test]
+    fn ill_after_nights_by_one_seen_sick_it_keeps_away_from_the_sick() {
+        let rules = rules();
+        let mut mind = Mind::new(Pos::new(8, 8));
+        mind.bed.tonight = Some(Lay {
+            sick_tiles: Some(1),
+            ..night()
+        });
+        dawn(&rules, &mut mind, 1, (false, false, None));
+        assert_eq!(mind.bed.shun, 0);
+        dawn(&rules, &mut mind, 3, (false, true, None));
+        assert_eq!(mind.bed.shun, 2, "one tile from the sick, then two");
+        assert_eq!(mind.bed.sick.lived[NOT_BAD], 1);
+    }
+}

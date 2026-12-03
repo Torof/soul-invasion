@@ -176,7 +176,13 @@ pub(super) fn turn(
     if night && !left_in_camp {
         // In the dark it lies down by her, or walks to her first.
         mind.carer.watch = Some((carer, Watch::Near));
-        if within(her.pos(), here, 1) {
+        // By her: next to her, or (D70, her tile and those around taken)
+        // on a free tile two from her.
+        let by_her = within(her.pos(), here, 1)
+            || (rules.needs.place.is_some()
+                && within(her.pos(), here, 2)
+                && world.lying_on(here, id).is_none());
+        if by_her {
             mind.doing = Doing::Nothing;
             if body.condition().asleep {
                 return Turn::Decide(None);

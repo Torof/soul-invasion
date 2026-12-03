@@ -156,6 +156,8 @@ pub(crate) mod purpose {
     pub(crate) const ILLNESS_DEATH: u64 = 0x11fe_1dea;
     /// See `ILLNESS_FALL`: the journées from catching to the signs (D68).
     pub(crate) const ILLNESS_INCUBATION: u64 = 0x11fe_1bca;
+    /// A sleeper woken by a neighbour lying down or getting up (D70).
+    pub(crate) const WOKEN_BY_NEIGHBOUR: u64 = 0x11fe_ab1e;
 
     /// The brains' trials (D50), salted apart too: a body's will at
     /// adoption, whether it starts a trial today, which way it moves and

@@ -576,6 +576,7 @@ impl Report {
         value["effort"] = self.effort.clone();
         value["fire_presence"] = self.fire_presence.json();
         value["campements"] = self.campements.json();
+        value["place"] = self.place.json();
         // --- the children (3 December 2026) ---
         value["children"] = self.children.json();
         // --- fire in the world (2 December 2026) ---
@@ -682,6 +683,9 @@ impl Report {
         // --- the campements (D64, 2 December 2026): last ---
         out.push_str(",\n  \"campements\": ");
         layout(&value["campements"], 1, &mut out);
+        // --- where one lies (D70, 3 December 2026): last ---
+        out.push_str(",\n  \"place\": ");
+        layout(&value["place"], 1, &mut out);
         // --- the children (3 December 2026): last ---
         out.push_str(",\n  \"children\": ");
         layout(&value["children"], 1, &mut out);

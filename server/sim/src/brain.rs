@@ -96,6 +96,7 @@ use crate::memory::{self, Access, Fared, Record, RecordId, Store};
 use crate::{Blockage, Body, BodyId, Event, GATHER_REACH_MM, Intention, ItemId, World};
 
 mod acting;
+mod bed;
 mod carer;
 #[cfg(test)]
 mod carer_tests;
@@ -3519,6 +3520,8 @@ pub struct Mind {
     /// Its dependence count (the children's lot, 3 December 2026): who
     /// fed, carried and lay near it lately, and whom it fed.
     dependence: dependence::Count,
+    /// Where it lies and the counts of its spot (D70).
+    bed: bed::Bed,
 }
 
 /// A confidence moved by the four rules of temperance (D50 amended,
@@ -3762,6 +3765,7 @@ impl Mind {
             slot: objective::Slot::default(),
             carer: carer::Carer::default(),
             dependence: dependence::Count::default(),
+            bed: bed::Bed::default(),
             kin: BTreeMap::new(),
             search: None,
             findings: Vec::new(),
@@ -6712,6 +6716,16 @@ impl Brains {
             .or_else(|| world.body(body).map(crate::Body::pos))
             .unwrap_or_else(|| world.map().camp());
         self.adopt_with(world, rules, body, home, false);
+        // Its mother's ways of lying, by tradition (D70): it counts them
+        // living.
+        if rules.needs.place.is_some() {
+            let percent = rules.needs.causes.as_ref().map_or(30, |c| c.heard_percent);
+            if let Some(bed) = self.minds.get(&mother).map(|m| m.bed.tradition(percent))
+                && let Some(mind) = self.minds.get_mut(&body)
+            {
+                mind.bed = bed;
+            }
+        }
     }
 
     /// [`Brains::adopt_at`], with the camp's water given (`given`) or not.
@@ -7148,6 +7162,7 @@ impl Brains {
         events: &[Event],
     ) -> Vec<(BodyId, Decision)> {
         self.notice(events, world, rules);
+        self.note_place(events);
         self.hearth_events(events, world, rules);
         self.count_gathers(events, world, rules);
         self.count_effort(events, world.tick().0, rules);
@@ -7218,6 +7233,9 @@ impl Brains {
         self.waiting = 0;
         let told_from = land.news.len();
         let mut lay_down = Vec::new();
+        // The tiles chosen to lie on this turn (D70): two minds do not
+        // choose one.
+        let mut claimed: BTreeSet<Pos> = BTreeSet::new();
         let mut pending = Vec::new();
         for (i, &id) in due.iter().enumerate() {
             if used >= allowance {
@@ -7240,6 +7258,15 @@ impl Brains {
             mind.handwork.idle = false;
             mind.slot.begin();
             let decision = decide_with_arms(world, rules, &mut land, (id, body), mind, self.seed);
+            // The place a body takes, and its spot (D70).
+            let decision = bed::place(
+                world,
+                rules,
+                (id, body.pos(), body.is_lying()),
+                mind,
+                decision,
+                &mut claimed,
+            );
             note_busy(world, land.groups, id, mind, decision.as_ref());
             settle_objective(
                 world,
@@ -7696,10 +7723,10 @@ impl Brains {
                     .night_near(dep, need_kj_per_day(rules, b), who);
             }
         }
-        // A home is where one lives (D69, step 2; the study, § 5: "la
-        // maison d'un enfant devient celle près de qui il s'est couché"):
-        // one that keeps to its person and lay near it takes its home.
-        if !dep.decides() {
+        // A home is where one lives (D69, step 2): with the place (D70),
+        // where one lay ([`Brains::bed_at_dawn`]); without it, one that
+        // keeps to its person and lay near it takes its home.
+        if !dep.decides() || rules.needs.place.is_some() {
             return;
         }
         let mut homes: Vec<(BodyId, Pos)> = Vec::new();
@@ -7723,6 +7750,39 @@ impl Brains {
         for (id, home) in homes {
             if let Some(mind) = self.minds.get_mut(&id) {
                 mind.ways.home = home;
+            }
+        }
+    }
+
+    /// Each mind's dawn of its spot (D70, [`bed::dawn`]): the night
+    /// counted, its levers moved, and its home where it lay, if it lay
+    /// within its home's reach: nothing else places a home. A carried
+    /// infant's home follows its carrier's ([`Brains::children_follow`]).
+    fn bed_at_dawn(&mut self, world: &World, rules: &Content) {
+        if rules.needs.place.is_none() {
+            return;
+        }
+        let line = rules.needs.problems.cold_woke_points;
+        let day = today_u32(world);
+        for b in world.bodies() {
+            if b.carried_by().is_some() || b.condition().vitality.points() == 0 {
+                continue;
+            }
+            let Some(mind) = self.minds.get_mut(&b.id()) else {
+                continue;
+            };
+            let cold = b.condition().cold.points() >= line;
+            let showing = b.condition().sick.is_some_and(|s| !s.symptoms().is_empty());
+            let lay =
+                (b.is_lying() && within(b.pos(), mind.ways.home, HOME_TILES)).then(|| b.pos());
+            if let Some(at) = bed::dawn(rules, mind, day, (cold, showing, lay)) {
+                // A goal held for its home follows it.
+                if let Some(goal) = mind.goal.as_mut()
+                    && goal.to == GoalTo::Home(mind.ways.home)
+                {
+                    goal.to = GoalTo::Home(at);
+                }
+                mind.ways.home = at;
             }
         }
     }
@@ -8260,25 +8320,9 @@ impl Brains {
         let homes: Vec<crate::campement::Home> = self
             .minds
             .iter()
-            .map(|(&body, m)| {
-                // A child's home is fixed: a carried infant, or one that
-                // lives by another's voice (D69, step 3).
-                let child = world.body(body).is_none_or(|b| {
-                    world.is_infant(b, rules)
-                        || voiced_by_other(world, rules, (b, m), false, 16_000)
-                });
-                let settle = if child {
-                    crate::campement::Settle::Fixed
-                } else if m.trial.is_some_and(|t| t.caller.is_some()) {
-                    crate::campement::Settle::Joins
-                } else {
-                    crate::campement::Settle::Leads
-                };
-                crate::campement::Home {
-                    body,
-                    at: m.ways.home,
-                    settle,
-                }
+            .map(|(&body, m)| crate::campement::Home {
+                body,
+                at: m.ways.home,
             })
             .collect();
         let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
@@ -8288,11 +8332,7 @@ impl Brains {
             .camps()
             .map(|c| (c.id, c.fire))
             .collect();
-        let Some(synced) = self
-            .reserves
-            .camps
-            .sync(&rules.needs.camps, world.map(), &homes, day)
-        else {
+        let Some(synced) = self.reserves.camps.sync(&rules.needs.camps, &homes, day) else {
             return;
         };
         // The fires that passed to another home of their campement (N2a,
@@ -8301,17 +8341,6 @@ impl Brains {
             if let Some(c) = self.reserves.camps.camp(id).filter(|c| c.fire != was) {
                 let residents = u32::try_from(c.members.len()).unwrap_or(u32::MAX);
                 self.reserves.fire_moves.passed.push((day, residents));
-            }
-        }
-        for (body, at) in synced.placed {
-            if let Some(mind) = self.minds.get_mut(&body) {
-                // A goal held for the home it asked follows its hut.
-                if let Some(goal) = mind.goal.as_mut()
-                    && goal.to == GoalTo::Home(mind.ways.home)
-                {
-                    goal.to = GoalTo::Home(at);
-                }
-                mind.ways.home = at;
             }
         }
         if synced.rekeys.is_empty() {
@@ -8451,6 +8480,7 @@ impl Brains {
             .collect();
         self.feel_company(world, rules, &circles);
         self.dependence_nights(world, rules);
+        self.bed_at_dawn(world, rules);
         self.note_nights(world, rules);
         self.see_hearths(world, rules, &circles);
         self.learn_at_dawn(world, rules, &circles);
@@ -10756,6 +10786,27 @@ impl Brains {
             }
             if mind.unseen.is_empty() {
                 self.pending.remove(&id);
+            }
+        }
+    }
+
+    /// The place (D70): a sleeper woken by a neighbour feels it, counted
+    /// at dawn, and lies on with nothing to think; one refused a place
+    /// another lies on thinks again.
+    fn note_place(&mut self, events: &[Event]) {
+        for e in events {
+            match e {
+                Event::WokenBy { body, tiles, .. } => {
+                    if let Some(mind) = self.minds.get_mut(body) {
+                        mind.bed.woken_by(*tiles);
+                    }
+                }
+                Event::PlaceTaken { body, .. } => {
+                    if let Some(mind) = self.minds.get_mut(body) {
+                        mind.due = true;
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -25953,6 +26004,8 @@ mod tests {
         // most of the others go. Handed most of its food by that other, it
         // keeps to it and takes its home.
         let (world, mut rules, mut brains, _, _) = deciding(6);
+        // The rule without D70's place: with it, a home is where one lay.
+        rules.needs.place = None;
         rules.needs.dependence = crate::content::Dependence {
             days: 8,
             near_tiles: 2,
