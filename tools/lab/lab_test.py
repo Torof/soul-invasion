@@ -1145,6 +1145,41 @@ class OnePage(unittest.TestCase):
         self.assertIn("jamais mariée", tree)
         self.assertIn("séparés au cycle 1", reading.family_tree_html(d, 1))
 
+    def test_a_couples_card_its_children_its_parting_and_a_death(self):
+        d = {"meta": {"days_per_year": 64, "days_per_age_year": 8, "settings": {"days": 96}},
+             "years": [{"year": 1, "tribe": "A", "last_day": 64}],
+             "people": [{"id": 1, "sex": "woman", "tribe": "A", "born": "start", "spouses": [{"id": 2, "day": 9}], "parted": [{"id": 2, "day": 31}]},
+                        {"id": 2, "sex": "man", "tribe": "A", "born": "start", "spouses": [{"id": 1, "day": 9}], "parted": [{"id": 1, "day": 31}]},
+                        {"id": 3, "sex": "man", "tribe": "A", "born": 12, "born_day": 12, "mother": 1, "father": 2},
+                        {"id": 4, "sex": "woman", "tribe": "A", "born": 27, "born_day": 27, "mother": 1, "father": 2, "died": {"day": 30, "cause": "cold"}},
+                        {"id": 5, "sex": "woman", "tribe": "A", "born": "start", "spouses": [{"id": 6, "day": 10}]},
+                        {"id": 6, "sex": "man", "tribe": "A", "born": "start", "age_days_at_start": 300, "spouses": [{"id": 5, "day": 10}],
+                         "died": {"day": 40, "cause": "illness"}}],
+             "home_changes": [{"day": 21, "body": 1, "tribe": 0, "from": [10, 10], "to": [90, 90], "with": 3, "camp_from": 0, "camp_to": 2}],
+             "campements": {"cycles": [{"cycle": 1, "camps": [{"id": 0, "homes": [[10, 10]], "people": [2], "by_tribe": [1]},
+                                                             {"id": 1, "homes": [[50, 50]], "people": [5], "by_tribe": [1]},
+                                                             {"id": 2, "homes": [[90, 90]], "people": [1], "by_tribe": [1]}]}],
+                            "events": [{"day": 0, "kind": "born", "camp": 0, "other": None}, {"day": 0, "kind": "born", "camp": 1, "other": None},
+                                       {"day": 21, "kind": "split", "camp": 0, "other": 2}]}}
+        parted, died = reading.couples_list(d)
+        s = panels.couple_story(d, parted)
+        self.assertEqual(s["title"], "Couple 1 · personne 1 et personne 2, tribu A")
+        self.assertEqual(s["span"], "Ensemble de la journée 9 à la journée 31 (3 ans de couple)")
+        self.assertEqual([(k["id"], k["an"], k["dead"]) for k in s["kids"]], [(3, 1, False), (4, 3, True)])   # 8 journées a year
+        self.assertEqual(s["end"], "séparés l’an 3 du couple.")
+        self.assertEqual(s["story"], ["personne 1 a quitté le campement 1 pour le campement 3 (journée 21), avec 3 autres.",
+                                      "personne 2 est resté.",
+                                      "Loin l’un de l’autre trop longtemps, ils se sont séparés à la journée 31."])
+        self.assertEqual(panels.couple_story(d, died)["end"], "par la mort de personne 6 (maladie, 42 ans), l’an 4 du couple.")
+        old = dict(d, home_changes=None)                            # a run that cannot tell: said, never invented
+        self.assertEqual(panels.couple_story(old, parted)["story"][0], "Les données ne disent pas ce qui les a éloignés.")
+        frise = panels.couples_frise_html(d)
+        self.assertIn('data-couple="1"', frise)                     # the bar and the label open the card
+        card = frise[frise.index('<template data-cplcard="1">'):]
+        self.assertIn('data-person="4"', card[:card.index("</template>")])   # a child opens its own card
+        self.assertIn("<section class=cplwhy data-why hidden></section>", card)
+        self.assertIn("dialog.cplcard", frise)
+
     def test_the_campements_for_the_map(self):
         d = {"meta": {"days_per_year": 64}, "people": [{"id": 1, "tribe": "A"}, {"id": 2, "tribe": "B"}],
              "years": [{"year": 1, "tribe": "A", "last_day": 64}, {"year": 1, "tribe": "B", "last_day": 64}],

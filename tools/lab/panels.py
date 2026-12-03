@@ -1884,17 +1884,17 @@ def couples_frise_svg(d, rows, W=1000, L=190, R=14, rowh=12):
         title = (f"couple {r['n']} · {reading.person_fr(r['woman'])} et {reading.person_fr(r['man'])}, tribu {' et '.join(r['tribes'])} · "
                  f"mariés {'au départ' if r['start'] <= 1 else reading.day_fr(d, r['start'])} · {end} · "
                  f"{len(kids)} enfant{'s' if len(kids) > 1 else ''}" + (f" ({dead} mort{'s' if dead > 1 else ''})" if dead else ""))
-        g.append(f'<g class=crow><text x="4" y="{y + 3.5:.1f}" font-size="10" fill="var(--muted)">couple {r["n"]}</text>'
+        g.append(f'<g class=crow><text x="4" y="{y + 3.5:.1f}" font-size="10" fill="var(--muted)" data-couple="{r["n"]}" style="cursor:pointer">couple {r["n"]}</text>'
                  f'<text x="{L - 10}" y="{y + 3.5:.1f}" text-anchor=end font-size="10">'
                  f'<tspan class=pn data-person="{int(r["woman"])}" fill="var(--woman)">{h(str(r["woman"]))}</tspan>'
                  f'<tspan fill="var(--muted)"> ♥ </tspan>'
                  f'<tspan class=pn data-person="{int(r["man"])}" fill="var(--man)">{h(str(r["man"]))}</tspan></text>'
                  f'<circle cx="{L - 4}" cy="{y:.1f}" r="2.6" fill="var(--t{h(t)})"/>'
-                 f'<rect x="{a:.1f}" y="{y - 3:.1f}" width="{max(1.5, b - a):.1f}" height="6" rx="3" fill="var(--t{h(t)})" fill-opacity=".45"><title>{h(title)}</title></rect>')
+                 f'<rect x="{a:.1f}" y="{y - 3:.1f}" width="{max(1.5, b - a):.1f}" height="6" rx="3" fill="var(--t{h(t)})" fill-opacity=".45" data-couple="{r["n"]}" style="cursor:pointer"><title>{h(title)} : cliquer pour son histoire</title></rect>')
         if r["how"] == "parted":
-            g.append(f'<line x1="{b:.1f}" x2="{b:.1f}" y1="{y - 5:.1f}" y2="{y + 5:.1f}" stroke="var(--ink2)" stroke-width="2"><title>{h(title)}</title></line>')
+            g.append(f'<line x1="{b:.1f}" x2="{b:.1f}" y1="{y - 5:.1f}" y2="{y + 5:.1f}" stroke="var(--ink2)" stroke-width="2" data-couple="{r["n"]}" style="cursor:pointer"><title>{h(title)}</title></line>')
         elif r["how"] == "died":
-            g.append(f'<text x="{b + 2:.1f}" y="{y + 3.5:.1f}" font-size="10" fill="var(--ink2)">†<title>{h(title)}</title></text>')
+            g.append(f'<text x="{b + 2:.1f}" y="{y + 3.5:.1f}" font-size="10" fill="var(--ink2)" data-couple="{r["n"]}" style="cursor:pointer">†<title>{h(title)}</title></text>')
         for k in kids:
             kx = x(k["born_day"] - .5)
             col = "var(--man)" if k.get("sex") == "man" else "var(--woman)"
@@ -1936,13 +1936,120 @@ def couples_frise_html(d):
     bodies = "".join(f'<div class=cplb data-cplb="{h(k)}"{"" if i == 0 else " hidden"}>{couples_frise_svg(d, v)}</div>' for i, (k, v) in enumerate(frames))
     legend = ('<i class=sw style="background:var(--man)"></i>un fils, <i class=sw style="background:var(--woman)"></i>une fille, '
               '✕ un enfant mort ; la barre, du mariage à la séparation (┃) ou à la mort d’un des deux (†) ; '
-              'à droite sans marque : ensemble à la fin. Survoler une barre : le couple ; cliquer un enfant : sa fiche, et dans la fiche, sa famille.')
+              'à droite sans marque : ensemble à la fin. Survoler une barre : le couple ; cliquer la barre ou « couple N » : son histoire ; cliquer un enfant : sa fiche, et dans la fiche, sa famille.')
+    moves = moves_groups(d) or ([], {})
+    cards = "".join(f'<template data-cplcard="{r["n"]}">{couple_card_html(d, r, moves)}</template>' for r in rows)
+    dlg = ('<dialog class="fiche cplcard" aria-label="un couple"><div class=in><button type=button class=close aria-label="fermer">✕</button>'
+           f'<div class=body></div></div></dialog>{cards}')
     return (f'<div class=cplbox><div class=cplbar><span class=seg role=group aria-label="couples montrés">{seg}</span></div>'
-            f'{"".join(head)}<div class=cplscroll>{bodies}</div></div>'
+            f'{"".join(head)}<div class=cplscroll>{bodies}</div>{dlg}</div>'
             + reading.season_legend_html() + f'<p class=caption>{legend}</p>'
             + """<script>(()=>{const b=document.currentScript.previousElementSibling.previousElementSibling.previousElementSibling;
 b.querySelectorAll('[data-cplf]').forEach(x=>x.addEventListener('click',()=>{b.querySelectorAll('[data-cplf]').forEach(y=>y.setAttribute('aria-pressed',y===x));
-b.querySelectorAll('[data-cplb]').forEach(y=>y.hidden=y.dataset.cplb!==x.dataset.cplf);}));})();</script>""")
+b.querySelectorAll('[data-cplb]').forEach(y=>y.hidden=y.dataset.cplb!==x.dataset.cplf);}));
+const dlg=b.querySelector('dialog.cplcard'),body=dlg.querySelector('.body');
+b.addEventListener('click',e=>{if(e.target.closest('[data-person]'))return;const c=e.target.closest('[data-couple]');if(!c)return;
+const t=b.querySelector('template[data-cplcard="'+c.dataset.couple+'"]');if(!t)return;
+body.replaceChildren(t.content.cloneNode(true));if(!dlg.open)dlg.showModal();});
+dlg.querySelector('.close').addEventListener('click',()=>dlg.close());
+dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.close();});})();</script>""")
+
+
+# --- a couple's card: who, how long, the children, and how it ended ---------------------------
+
+COUPLE_MOVES_SHOWN = 6   # home changes told in a parting's story; the rest counted
+
+
+def couple_story(d, r, moves=None):
+    """What a couple's card tells (`r` a row of `reading.couples_list`): `{"title", "span", "kids":
+    [{"id", "sex", "an", "day", "dead"}], "end", "story"}`. `an` is the year of the couple a child
+    was born in (age-years of `days_per_age_year`; None for a couple wed before the run: its years
+    are unknown). A parting's `story` is the home changes of the two between the wedding and the
+    parting (`home_changes[]`, the campements numbered as in the moves, `moves` the result of
+    `moves_groups`), the only cause of a parting being too long apart (D49); nothing invented: a
+    run that cannot tell says so."""
+    people = {p.get("id"): p for p in d.get("people", [])}
+    ay = reading.age_year_days(d)
+    known = r["start"] > 1
+    w, m = people.get(r["woman"]) or {}, people.get(r["man"]) or {}
+    name = reading.person_fr
+
+    def an(day):
+        return (day - r["start"]) // ay + 1 if known and isinstance(day, int) else None
+
+    def when(day):
+        a = an(day)
+        return f"l’an {a} du couple" if a is not None else f"à la journée {reading.fmt(day)}"
+
+    title = f"Couple {r['n']} · {name(r['woman'])} et {name(r['man'])}, tribu {' et '.join(r['tribes']) or '?'}"
+    last = reading.run_days(d) or 0
+    stop = (f"la journée {reading.fmt(r['end'])}" if r["end"] is not None
+            else f"la fin du run, journée {reading.fmt(last)}")
+    if known:
+        dur = (r["end"] if r["end"] is not None else last) - r["start"]
+        long_ = reading.plural(dur, "journée") if dur < ay else reading.plural((dur + ay // 2) // ay, "an")
+        span = f"Ensemble de la journée {reading.fmt(r['start'])} à {stop} ({long_} de couple)"
+    else:
+        span = f"Ensemble du départ du run à {stop}"
+    kids = [{"id": k.get("id"), "sex": k.get("sex"), "an": an(k.get("born_day")), "day": k.get("born_day"),
+             "dead": bool(k.get("died"))} for k in r["kids"]]
+    story = []
+    if r["how"] is None:
+        end = "ensemble à la fin du run."
+    elif r["how"] == "died":
+        who = people.get(r["who_died"]) or {}
+        died = who.get("died") or {}
+        age = reading.age_days(d, who, died.get("day"))
+        what = ", ".join(x for x in (reading.cause_fr(died["cause"]) if died.get("cause") else None,
+                                     reading.age_fr(d, age) if age is not None else None) if x)
+        end = f"par la mort de {name(r['who_died'])}" + (f" ({what})" if what else "") + f", {when(r['end'])}."
+    else:
+        end = f"séparés {when(r['end'])}."
+        hc = d.get("home_changes")
+        if isinstance(hc, list):
+            groups, lives = moves if moves is not None else (moves_groups(d) or ([], {}))
+            at = {(b, g["day"]): g for g in groups for b in g["bodies"]}
+            pair = {r["woman"]: w, r["man"]: m}
+            mine = sorted((c for c in hc if c.get("body") in pair and isinstance(c.get("day"), int)
+                           and r["start"] <= c["day"] <= r["end"]), key=lambda c: (c["day"], c.get("body") != r["woman"]))
+            for c in mine[:COUPLE_MOVES_SHOWN]:
+                g = at.get((c["body"], c["day"])) or {}
+                a, b = g.get("camp_from_n"), g.get("camp_to_n")
+                n = c.get("with") or 0
+                company = (f"avec {n} autre{'s' if n > 1 else ''}" if n
+                           else "seule" if pair[c["body"]].get("sex") == "woman" else "seul")
+                if a is not None and b is not None and a != b:
+                    what = f"a quitté le campement {a} pour le campement {b}"
+                elif a is not None and a == b:
+                    what = f"a changé de foyer dans le campement {a}"
+                else:
+                    what = "a changé de foyer"
+                story.append(f"{name(c['body'])} {what} (journée {reading.fmt(c['day'])}), {company}.")
+            if len(mine) > COUPLE_MOVES_SHOWN:
+                story.append(f"Et {reading.plural(len(mine) - COUPLE_MOVES_SHOWN, 'autre changement')} de foyer.")
+            for pid, p in pair.items():
+                if mine and not any(c["body"] == pid for c in mine):
+                    story.append(f"{name(pid)} est resté{'e' if p.get('sex') == 'woman' else ''}.")
+        if not story:
+            story.append("Les données ne disent pas ce qui les a éloignés.")
+        story.append(f"Loin l’un de l’autre trop longtemps, ils se sont séparés à la journée {reading.fmt(r['end'])}.")
+    return {"title": title, "span": span, "kids": kids, "end": end, "story": story}
+
+
+def couple_card_html(d, r, moves=None):
+    """A couple's card for the frieze's window: the words of `couple_story`, each child a link to
+    its card; an empty, hidden place kept for « Pourquoi ils se sont rencontrés » (not measured yet)."""
+    s = couple_story(d, r, moves)
+    kids = "".join(
+        f'<li><a class=who data-person="{int(k["id"])}" href="#fiche-{int(k["id"])}">{h(reading.person_fr(k["id"]))}</a>'
+        f'{" †" if k["dead"] else ""}, {"fils" if k["sex"] == "man" else "fille"}, né{"e" if k["sex"] == "woman" else ""} '
+        + (f"l’an {k['an']} du couple" if k["an"] is not None else f"à la journée {reading.fmt(k['day'])}") + "</li>"
+        for k in s["kids"])
+    story = "".join(f"<p>{h(x)}</p>" for x in s["story"])
+    return (f'<h3>{h(s["title"])}</h3><p class=muted>{h(s["span"])}</p>'
+            f'<h4>Enfants : {len(s["kids"]) or "aucun"}</h4>' + (f"<ul>{kids}</ul>" if kids else "")
+            + f'<h4>Fin : {h(s["end"])}</h4>' + (f'<div class=cplstory>{story}</div>' if story else "")
+            + '<section class=cplwhy data-why hidden></section>')
 
 
 # --- the moves: the flows between campements, and the thread of departures ---------------------
