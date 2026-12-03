@@ -681,11 +681,11 @@ clock, the only field no seed decides.
 | `illness.on` | Illness as episodes (D49, amended 26 November 2026), its own block, last: whether the content holds an `illness` section (`content/needs.ron`); `false`, and no other key, under the old rule (the section absent, or the control run `--old-illness`) | bool |
 | `illness.body_days` | The bodies counted at each dawn, summed: the body-days the sick days are taken over | body-days |
 | `illness.sick_body_days.*` | Of them, ill at dawn, by ailment: `gut`, `chest` | body-days |
-| `illness.episodes_all` | Episodes begun over the run (`Event::FellIll`) | episodes |
-| `illness.episodes_caught` | Of them, those whose draw fell on the share the hearth's sick added (contagion) | episodes |
+| `illness.episodes_all` | Episodes begun over the run (`Event::FellIll`; since D68, 3 December 2026, the day its signs show, after its incubation) | episodes |
+| `illness.episodes_caught` | Of them, those whose draw fell on the share the hearth's sick added (contagion); since D68, those caught by the breath of a sick near | episodes |
 | `illness.episodes[].*` | Episodes begun by `ailment` (`gut` or `chest`), `season` of the day it began (`spring` … `winter`) and `age` band (`0-1`, `2-4`, `5-14`, `15-39`, `40-59`, `60+`, in age-years): `episodes`, and of them `caught` | episodes |
 | `illness.ends[].*` | Episodes ended (`Event::IllnessEnded`) by `ailment`, `age` band and `thinness` at the end (`fat`: at least `thin_percent` of its reserve left; `thin`: under it; `weak`: under `weak_percent`): `healed`, `died`. A body dead of something else while ill is in neither | episodes |
-| `illness.deaths_columns` | The columns of `illness.deaths`: `day`, `ailment`, `age`, `thinness`, `reserve_percent`, `hearth_members`, `hearth_fouling` | names |
+| `illness.deaths_columns` | The columns of `illness.deaths`: `day`, `ailment`, `age`, `thinness`, `reserve_percent`, `hearth_members`, `hearth_fouling`, and since D68 `thirst`, `route` | names |
 | `illness.deaths` | Every death of illness, in order: the day (from 1), the ailment, the age band, the thinness band, the reserve left (percent), its hearth's members and fouling (body-nights) the dawn of the day it fell ill | rows |
 | `illness.hearth_places` | The distinct hearth places of `illness.hearths` | places |
 | `illness.hearths_columns` | The columns of `illness.hearths`: `day`, `x`, `y`, `members`, `sick_gut`, `sick_chest`, `fouling` | names |
@@ -694,6 +694,11 @@ clock, the only field no seed decides.
 | `illness.moves_with_sick` | Of them, those whose place left had sick members at the dawn before | moves |
 | `illness.moves_columns` | The columns of `illness.moves`: `day`, `from_x`, `from_y`, `to_x`, `to_y`, `movers`, `members_before`, `sick_gut_before`, `sick_chest_before`, `fouling_left`, `fouling_reached` | names |
 | `illness.moves` | Every camp moved, in order: the dawn, the places left and reached, the bodies whose home moved so, the place left's members and sick at the dawn before, and the fouling of both places then (body-nights): to read, later, whether those who leave a fouled camp fare better | rows |
+| `illness.caught_by[].*` | Catches (D68, `Event::Infected`, the draw that catches, before the incubation) by `ailment` and `route`: `swallowed` (the gut: its age's background, the fouled place, stale water, one draw), `carried` (the chest's own: what the nose carries, by age and season), `breath` (the chest from a sick near): `caught` | catches |
+| `illness.breaths_columns` | The columns of `illness.breaths`: `day`, `body`, `age`, `from`, `nights`, `hours`, `tiles`, `one_home` | names |
+| `illness.breaths` | Every catch by the breath (D68), in order: the day of the draw, who caught it and its age band, the sick it was near longest since its draw before (a night as eight hours), the nights it lay within `near_tiles` of it and the hours awake near it, the nearest it was (tiles, the larger axis), and whether the two held one home | rows |
+| `illness.episodes_per_person` | Episodes shown by each body seen at a dawn: `[episodes, bodies]` pairs (D68) | rows |
+| `illness.gauges_at_dawn[].*` | At each dawn, by `who` (`healthy`, `gut`, `chest`: the sick whose signs show): `body_dawns`, the mean `thirst_hundredths` and `fatigue_hundredths` (gauge points × 100) | body-dawns, points × 100 |
 | `learning.on` | Learning causes, believe without acting (D59, 27 November 2026), its own block, last: whether the content holds a `learning` section (`content/needs.ron`); `false`, and no other key, without it (or in the control run `--no-learning`). Its bands of will: `timid` under 20, `middle` 20 to 49, `willing` 50 and more, the will of the body at the step | bool |
 | `learning.marks.*.own` | Marks lived, by problem (`ill_gut`, `ill_chest`, `lost_dark`, `burnt`): falling ill (`Event::FellIll`); for `lost_dark` (1 December 2026), a walk home that ended lost in the dark; for `burnt` (2 December 2026, D63), a burn (`Event::Burnt`) | count |
 | `learning.marks.*.kin` | The same: a kin (spouse, child under 16, parent) seen sick at its fire at dawn | count |

@@ -572,6 +572,7 @@ fn publish(shared: &Shared, world: &World, rules: &Content, event: &Event) {
         | Event::Parted { .. }
         // Illness is the vivarium's too (D49, amended 26 November 2026).
         | Event::FellIll { .. }
+        | Event::Infected { .. }
         | Event::Burnt { .. }
         | Event::IllnessEnded { .. }
         // The gestures of the hands are the brains' alone for now (D57):
