@@ -886,6 +886,9 @@ pub struct Weighed {
     pub doubt: u8,
     /// How it took the tale (D67).
     pub doubted: Doubted,
+    /// Its illness showed as it weighed, felt in its own body (N9: its
+    /// urgency counts its fever): the vivarium's measure.
+    pub sick: bool,
 }
 
 /// A group of the day (D56): a caller and those who joined it, walking to
@@ -17204,6 +17207,10 @@ fn weigh_move(
         worth: gain * i64::from(trust) / 100 - cost + feared,
         doubt: 0,
         doubted: Doubted::Off,
+        sick: body
+            .condition()
+            .sick
+            .is_some_and(|s| !s.symptoms().is_empty()),
     };
     if rules.needs.doubt.is_some() {
         weighed.doubted = if caller == id || own.is_some() {

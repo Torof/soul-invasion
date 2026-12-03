@@ -453,6 +453,7 @@ impl Report {
                             "worth_permille": w.worth,
                             "doubt": w.doubt,
                             "doubted": doubted_name(w.doubted),
+                            "sick": w.sick,
                         })).collect::<Vec<_>>(),
                         "caller_weighed": c.own.map(|w| json!({
                             "balance_permille": w.balance,

@@ -1467,6 +1467,7 @@ Each decision is recorded with its **reason** and its **consequences**. These ar
   - **Decided alone, told**: the urgency as the fat lacked (not the hunger of the hour); the reach as the whole day's walk there and back; a check dropped at the first fire after its journée.
   - **The sick body's urgency** (the afternoon of 3 December 2026; the project lead: yes, once the sick body was merged, D68). While its illness shows, the urgency adds what its fever burns more each day (`illness.fever_percent` of a day's need), felt in its own body as its hunger is; nothing while it incubates. A blind error weighs more on the sick: it goes to see, or refuses, rather than accepting a tale on trust, as one already thin does. Test: `a_sick_body_weighs_a_blind_error_more_by_its_fever`.
   - **The forgetting stays** (the project lead, the same afternoon): a check not made is dropped at the next fire, as an intention not repeated is forgotten, and a tale told again revives it (« ah, j'avais oublié »); a memory of intentions comes later. No share of those who go and see is a goal: N9 is judged on its mechanism, grounded and not unrealistic.
+- **Amended 3 December 2026 — the weigher's illness measured.** Each listener weighing a tale now notes whether its illness showed as it weighed (`Weighed::sick`, the vivarium's `move_calls[].weighed[].sick`), so the part of the fever in its urgency (N9) can be read apart. A measure only: nothing it decides changes.
 
 ### D68 — Illness by its real roads: the breath within two tiles, the incubation, the clock's compression named
 
