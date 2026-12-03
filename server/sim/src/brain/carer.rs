@@ -13,7 +13,7 @@
 //! it looks for her where it last saw her. Nothing here reads a mind:
 //! what a child knows of its carer is what its eyes give.
 //!
-//! - **Its carer**: with the dependence count deciding (D68, step 2, the
+//! - **Its carer**: with the dependence count deciding (D69, step 2, the
 //!   children's lot of 3 December 2026: no age written), its person by
 //!   the count (who fed, carried and lay near it most lately: its mother,
 //!   a grandmother, anyone), while what others give it, raised by the
@@ -73,7 +73,7 @@ pub(super) enum Watch {
     Looking,
 }
 
-/// The carer `body` keeps to: with the dependence count deciding (D68,
+/// The carer `body` keeps to: with the dependence count deciding (D69,
 /// step 2; the project lead, 3 December 2026, "aucun âge écrit"), its
 /// person by the count when what others give it, raised by its alarm (the
 /// dark among it), is enough ([`super::keeps_to`]): whoever fed it,

@@ -1263,7 +1263,7 @@ impl Brains {
         }
         if let Some(mind) = self.minds.get_mut(&body) {
             // A reserve's heap nobody laid lately is given all the same,
-            // by nobody it can name (D68, step 2).
+            // by nobody it can name (D69, step 2).
             if camp.is_some() && handed.is_none() {
                 mind.dependence.fed_by_hearth(kj - given);
             } else {

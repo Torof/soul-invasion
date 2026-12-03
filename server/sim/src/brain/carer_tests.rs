@@ -32,7 +32,7 @@ fn mother_and_child(years: u64) -> (World, Content, Brains, BodyId, BodyId) {
     for id in [mother, child] {
         brains.adopt_at(&world, &rules, id, CAMP);
     }
-    // The dependence count (D68, step 2): a young child fed by its mother
+    // The dependence count (D69, step 2): a young child fed by its mother
     // these last journées (four fifths of its need), an older one feeding
     // itself.
     let dep = rules.needs.dependence.clone();

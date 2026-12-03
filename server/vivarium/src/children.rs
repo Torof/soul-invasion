@@ -86,6 +86,16 @@ struct Death {
     strength: u64,
 }
 
+/// A child as it was at the last dawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Last {
+    tick: u64,
+    age_milli: u64,
+    mother: Option<BodyId>,
+    person: Option<BodyId>,
+    strength: u64,
+}
+
 /// The children's probe.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChildrenProbe {
@@ -93,6 +103,10 @@ pub struct ChildrenProbe {
     deaths: Vec<Death>,
     /// Each body's camp at the last dawn.
     camps: BTreeMap<BodyId, Pos>,
+    /// Each child at the last dawn: its age, its person and the strength
+    /// of its tie. A body that dies leaves the world before the probe sees
+    /// its death, its mind too by the brain's turn: what it was is read here.
+    last: BTreeMap<BodyId, Last>,
     /// Mothers' changes of camp with living children, and those children
     /// who went with her, or stayed, by band.
     mother_moves: u64,
@@ -108,19 +122,24 @@ fn alive(b: &Body) -> bool {
     b.condition().vitality.points() > 0
 }
 
-/// Whom `person` is to `child`.
-fn relation(world: &World, child: &Body, person: Option<BodyId>) -> usize {
+/// Whom `person` is to the child `id` of `mother` (its father read from
+/// the world while it lives, from its mother's spouse never).
+fn relation(
+    world: &World,
+    (id, mother): (BodyId, Option<BodyId>),
+    person: Option<BodyId>,
+) -> usize {
     let Some(p) = person else {
         return 5;
     };
-    if child.mother() == Some(p) {
+    if mother == Some(p) {
         return 0;
     }
-    if child.father() == Some(p) {
+    let father = world.body(id).and_then(Body::father);
+    if father == Some(p) {
         return 1;
     }
-    let parents = [child.mother(), child.father()];
-    let grand = parents.iter().flatten().any(|&k| {
+    let grand = [mother, father].iter().flatten().any(|&k| {
         world
             .body(k)
             .is_some_and(|k| k.mother() == Some(p) || k.father() == Some(p))
@@ -130,7 +149,7 @@ fn relation(world: &World, child: &Body, person: Option<BodyId>) -> usize {
     }
     let sibling = world
         .body(p)
-        .is_some_and(|o| child.mother().is_some() && o.mother() == child.mother());
+        .is_some_and(|o| mother.is_some() && o.mother() == mother);
     if sibling { 3 } else { 4 }
 }
 
@@ -147,17 +166,24 @@ impl ChildrenProbe {
             if let Event::BodyDied {
                 body, cause, at, ..
             } = event
-                && let Some(b) = world.body(*body)
-                && world.age_milli(b) < CHILD_MILLI
+                && let Some(&last) = self.last.get(body)
             {
-                self.death(
-                    world,
-                    brains,
-                    content,
-                    (b, *at),
-                    crate::json::cause_key(*cause),
-                    tick / per_day + 1,
-                );
+                // Its age now: the dawn's and the whole days since.
+                let since = (tick - last.tick) / per_day.max(1) * 1000
+                    / u64::from(world.calendar().days_per_age_year().max(1));
+                let last = Last {
+                    age_milli: last.age_milli + since,
+                    ..last
+                };
+                if last.age_milli < CHILD_MILLI {
+                    self.death(
+                        world,
+                        (*body, last, *at),
+                        crate::json::cause_key(*cause),
+                        tick / per_day + 1,
+                    );
+                }
+                self.last.remove(body);
             }
         }
         if tick % per_day == 2 {
@@ -168,38 +194,36 @@ impl ChildrenProbe {
     fn death(
         &mut self,
         world: &World,
-        brains: &Brains,
-        content: &Content,
-        (b, at): (&Body, Pos),
+        (id, last, at): (BodyId, Last, Pos),
         cause: &'static str,
         day: u64,
     ) {
         let nearest_grown = world
             .bodies()
             .iter()
-            .filter(|o| o.id() != b.id() && alive(o) && world.age_milli(o) >= CHILD_MILLI)
+            .filter(|o| o.id() != id && alive(o) && world.age_milli(o) >= CHILD_MILLI)
             .map(|o| tiles(o.pos(), at))
             .min();
-        let mother = b
-            .mother()
+        let mother = last
+            .mother
             .and_then(|m| world.body(m))
             .filter(|m| alive(m))
             .map(|m| tiles(m.pos(), at));
-        let (person, strength) = brains.person_of(world, content, b.id());
-        let person_tiles = person
+        let person_tiles = last
+            .person
             .and_then(|p| world.body(p))
             .filter(|p| alive(p))
             .map(|p| tiles(p.pos(), at));
         self.deaths.push(Death {
-            body: b.id(),
+            body: id,
             day,
-            age_milli: world.age_milli(b),
+            age_milli: last.age_milli,
             cause,
             nearest_grown,
             mother,
-            person: RELATIONS[relation(world, b, person)],
+            person: RELATIONS[relation(world, (id, last.mother), last.person)],
             person_tiles,
-            strength,
+            strength: last.strength,
         });
     }
 
@@ -216,7 +240,8 @@ impl ChildrenProbe {
             .iter()
             .filter(|o| alive(o) && world.age_milli(o) >= CHILD_MILLI)
             .collect();
-        // Each child's dawn.
+        // Each child's dawn, kept for its death.
+        self.last.clear();
         for b in world.bodies().iter().filter(|b| alive(b)) {
             let age = world.age_milli(b);
             if age >= CHILD_MILLI {
@@ -225,7 +250,17 @@ impl ChildrenProbe {
             let band = &mut self.bands[band(age)];
             band.dawns += 1;
             let (person, strength) = brains.person_of(world, content, b.id());
-            let rel = relation(world, b, person);
+            let rel = relation(world, (b.id(), b.mother()), person);
+            self.last.insert(
+                b.id(),
+                Last {
+                    tick: world.tick().0,
+                    age_milli: age,
+                    mother: b.mother(),
+                    person,
+                    strength,
+                },
+            );
             band.person[rel] += 1;
             band.strength += strength;
             if !grown

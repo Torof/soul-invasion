@@ -3529,7 +3529,7 @@ pub struct Dependence {
     /// How many others a body counts at most, each way: the least weighed
     /// goes when another comes.
     pub people: u32,
-    /// Its innate attachment (D68, step 2): the per cent of what those
+    /// Its innate attachment (D69, step 2): the per cent of what those
     /// who fed it give it a day that their going or staying weighs in its
     /// own weighing of a move, drawn even in this range for each body
     /// (Bowlby 1969; Ainsworth 1978: the system is innate, its strength
@@ -3556,7 +3556,7 @@ impl Dependence {
         self.days > 0 && self.people > 0
     }
 
-    /// Whether the count decides (D68, step 2): who keeps to whom, and
+    /// Whether the count decides (D69, step 2): who keeps to whom, and
     /// attachment in a move's weighing.
     #[must_use]
     pub fn decides(&self) -> bool {
@@ -5046,10 +5046,17 @@ pub struct Illness {
     pub gut_by_age: Vec<(u32, u32)>,
     /// The same for the chest.
     pub chest_by_age: Vec<(u32, u32)>,
-    /// The chance an episode kills a body with more than `thin_percent` of
-    /// its reserve, by age (years, per mille), under the life rule's
-    /// `old_age_from_years`; from it, the old age curve kills alone.
-    pub death_by_age: Vec<(u32, u32)>,
+    /// The real chance an episode kills a body with more than
+    /// `thin_percent` of its reserve, by age (years, in millionths), under
+    /// the life rule's `old_age_from_years`; from it, the old age curve
+    /// kills alone. Played times `death_compression`.
+    pub death_real_ppm_by_age: Vec<(u32, u32)>,
+    /// The clock's compression of illness (named 3 December 2026, the study
+    /// `etude-maladie-2026-12-03.md` § 2.4): an age-year lasts eight
+    /// journées, so episodes are shorter and fewer a life than the real
+    /// ones, and each is this many times as deadly, for the deaths an
+    /// age-year to stay a real people's.
+    pub death_compression: u32,
     /// That chance for a thin body, in percent of the above.
     pub thin_death_percent: u32,
     /// That chance for a weak body, in percent of the above.
@@ -5071,19 +5078,28 @@ pub struct Illness {
     /// The gut's chance of an infant nursed by a carrier not weak, in
     /// percent.
     pub nursed_gut_percent: u32,
-    /// The hearth's size from which the chest's chance rises: each as many
-    /// again doubles it once more.
-    pub crowd_reference: u32,
     /// The chest's chance after a night whose cold reached
     /// `cold_points`, in percent.
     pub cold_chest_percent: u32,
     /// The cold at dawn, in points, that makes a cold night.
     pub cold_points: u32,
-    /// The chance a day added by each of its hearth's sick of an ailment
-    /// to fall ill of it, in per mille.
-    pub contagion_permille: u32,
-    /// The most the hearth's sick add, in per mille a day.
-    pub contagion_max_permille: u32,
+    /// The tiles within which a breath passes (D68): a body whose square of
+    /// this half-side holds one sick of the chest breathes it.
+    pub near_tiles: u32,
+    /// The chance a night lying within `near_tiles` of one sick of the
+    /// chest passes it, in per mille.
+    pub night_near_permille: u32,
+    /// The chance an hour awake within `near_tiles` of one sick of the
+    /// chest, awake, passes it, in per mille.
+    pub day_near_permille: u32,
+    /// The journées from catching the gut to its signs, the least and the
+    /// most (drawn between, both included).
+    pub gut_incubation_days: (u32, u32),
+    /// The same for the chest.
+    pub chest_incubation_days: (u32, u32),
+    /// The body-nights a night slept by one sick of the gut fouls its
+    /// place with (a healthy sleeper fouls it with one).
+    pub gut_sick_fouling_nights: u32,
     /// Days a body healed of an ailment cannot fall ill of it again.
     pub immune_days: u32,
     /// A sick body's pace, walking and working, in percent of its own.
@@ -5102,11 +5118,21 @@ impl Illness {
         }
     }
 
-    /// The chance an episode kills a fat body at `age_milli`, in
-    /// thousandths.
+    /// The chance an episode kills a fat body at `age_milli` as played, in
+    /// millionths: the real one times the clock's compression.
     #[must_use]
-    pub fn death_permille(&self, age_milli: u64) -> u64 {
-        along(&self.death_by_age, age_milli, 1)
+    pub fn death_ppm(&self, age_milli: u64) -> u64 {
+        along(&self.death_real_ppm_by_age, age_milli, 1) * u64::from(self.death_compression)
+    }
+
+    /// The journées from catching `ailment` to its signs, the least and the
+    /// most.
+    #[must_use]
+    pub fn incubation(&self, ailment: crate::Ailment) -> (u32, u32) {
+        match ailment {
+            crate::Ailment::Gut => self.gut_incubation_days,
+            crate::Ailment::Chest => self.chest_incubation_days,
+        }
     }
 
     /// Days an episode of `ailment` lasts, one at least.
@@ -5134,22 +5160,37 @@ impl Illness {
                 && points.windows(2).all(|p| p[0].0 < p[1].0)
                 && points.iter().all(|p| p.1 <= 1000)
         };
+        let deaths = !self.death_real_ppm_by_age.is_empty()
+            && self
+                .death_real_ppm_by_age
+                .windows(2)
+                .all(|p| p[0].0 < p[1].0)
+            && self
+                .death_real_ppm_by_age
+                .iter()
+                .all(|p| u64::from(p.1) * u64::from(self.death_compression) <= 1_000_000);
+        let incubation = |(least, most): (u32, u32)| least >= 1 && least <= most;
         if !table(&self.gut_by_age)
             || !table(&self.chest_by_age)
-            || !table(&self.death_by_age)
+            || !deaths
+            || self.death_compression == 0
             || self.fouling_reference == 0
-            || self.crowd_reference == 0
             || self.fouling_keep_permille >= 1000
-            || self.contagion_max_permille > 1000
+            || self.night_near_permille > 1000
+            || self.day_near_permille > 1000
+            || !incubation(self.gut_incubation_days)
+            || !incubation(self.chest_incubation_days)
             || !(1..=100).contains(&self.sick_pace_percent)
             || self.gut_days == 0
             || self.chest_days == 0
         {
             return Err(ContentError::Needs(
-                "illness: the three tables not empty, their ages rising and their per mille at most \
-                 1000; fouling_reference and crowd_reference positive; fouling_keep_permille under \
-                 1000; contagion_max_permille at most 1000; sick_pace_percent from 1 to 100; \
-                 gut_days and chest_days positive",
+                "illness: the episodes' tables not empty, their ages rising and their per mille at \
+                 most 1000; death_real_ppm_by_age not empty, its ages rising, each times death_compression \
+                 at most a million; death_compression positive; fouling_reference positive; \
+                 fouling_keep_permille under 1000; night_near_permille and day_near_permille at \
+                 most 1000; each incubation one journée at least, its least not over its most; \
+                 sick_pace_percent from 1 to 100; gut_days and chest_days positive",
             ));
         }
         Ok(())

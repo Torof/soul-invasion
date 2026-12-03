@@ -72,7 +72,7 @@ pub struct Count {
     /// What it fed itself, in kilojoules, faded.
     pub own_kj: u64,
     /// What it ate from a reserve where nobody laid lately (older heaps),
-    /// in kilojoules, faded: given, by nobody it can name (D68, step 2).
+    /// in kilojoules, faded: given, by nobody it can name (D69, step 2).
     pub hearth_kj: u64,
     /// Whom it gave food to, with the kilojoules, faded, the most first.
     pub gave: Vec<(BodyId, u64)>,
@@ -164,7 +164,7 @@ impl Count {
 
     /// Its person: of those who fed or carried it, the one that gave most
     /// (the days of need it gave, the journées it carried), the nights it
-    /// lay near it deciding between equals; none when nobody fed it (D68,
+    /// lay near it deciding between equals; none when nobody fed it (D69,
     /// step 2: the first build weighed a night as a day of need, and a
     /// sibling lying nearest every night was the person of a child of
     /// five its mother and the hearth fed; who cares for a child is who
@@ -202,7 +202,7 @@ impl Count {
         })
     }
 
-    /// Whom it keeps to (D68, step 2): its person, when the share of what
+    /// Whom it keeps to (D69, step 2): its person, when the share of what
     /// it ate that others gave it, raised by its alarm (`alarm` in
     /// thousandths of a full gauge, times `alarm_percent`), reaches
     /// `keeps_to_permille`.
