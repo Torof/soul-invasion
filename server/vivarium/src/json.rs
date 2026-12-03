@@ -80,8 +80,6 @@ const fn step_key(step: Step) -> &'static str {
     match step {
         Step::SleepOut => "sleep_out",
         Step::SleepHome => "sleep_home",
-        Step::StoreMore => "store_more",
-        Step::StoreLess => "store_less",
         Step::HomeMoved => "home_moved",
         Step::Hands => "hands",
     }
@@ -91,7 +89,6 @@ const fn step_key(step: Step) -> &'static str {
 const fn way_key(way: Way) -> &'static str {
     match way {
         Way::SleepOut => "sleep_out",
-        Way::StockKj => "stock_kj",
         Way::Home => "home",
         Way::Hands => "hands",
     }
@@ -574,6 +571,7 @@ impl Report {
         value["ties_deaths"] = self.ties_deaths.clone();
         // --- end of water held in a hollow ---
         value["fatigue"] = self.fatigue.json();
+        value["stores"] = self.stores.clone();
         value["fire_presence"] = self.fire_presence.json();
         value["campements"] = self.campements.json();
         // --- the children (3 December 2026) ---
@@ -688,6 +686,9 @@ impl Report {
         // --- fire in the world (2 December 2026): last ---
         out.push_str(",\n  \"burning\": ");
         layout(&value["burning"], 1, &mut out);
+        // --- the reserve learnt (O11, 3 December 2026): last ---
+        out.push_str(",\n  \"stores\": ");
+        layout(&value["stores"], 1, &mut out);
         // --- the fire and the products learnt (N2a, O47, 3 December 2026): last ---
         out.push_str(",\n  \"learnt\": ");
         layout(&value["learnt"], 1, &mut out);
@@ -1145,7 +1146,7 @@ impl Report {
             })).collect::<Vec<_>>(),
             "ways": person.ways.as_ref().map(|w| json!({
                 "sleep_out": w.sleep_out,
-                "stock_kj": w.stock_kj,
+                "stock_kj": person.stock_kj,
                 "home": pos(w.home),
             })),
             "trials": person.trials.iter().map(trial).collect::<Vec<_>>(),

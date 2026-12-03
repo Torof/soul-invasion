@@ -174,8 +174,6 @@ pub(crate) mod purpose {
     /// See `TRIAL_WILL`. Since D55 only the control without the fire draws
     /// the way copied (the fire copies the way heard).
     pub(crate) const TRIAL_COPY_WAY: u64 = 0x0d50_c0b2;
-    /// See `TRIAL_WILL`.
-    pub(crate) const TRIAL_COPY_LOSS: u64 = 0x0d50_1055;
 
     /// The evening fire (D55): the jitter of a listener's credit in what a
     /// teller told it, judged once the night it heard it.
@@ -256,7 +254,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 87] = [
+    pub(crate) const ALL: [u64; 86] = [
         LIFE_SEED,
         TREE_CELL,
         TREE_GAP,
@@ -324,7 +322,6 @@ pub(crate) mod purpose {
         TRIAL_CALM,
         TRIAL_COPY,
         TRIAL_COPY_WAY,
-        TRIAL_COPY_LOSS,
         FIRE_CREDIT,
         FIRE_LOOK,
         FIRE_REPUTE,
