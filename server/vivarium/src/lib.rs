@@ -2218,6 +2218,8 @@ pub struct Report {
     /// What was learnt instead of known (N2a, O47): the fires passed and
     /// what the minds made of it, the products of the deeds known.
     pub learnt: serde_json::Value,
+    /// The deaths learnt by those whose ties weighed the dead (N8).
+    pub ties_deaths: serde_json::Value,
     /// Fatigue (D61): the gauges at noon and nightfall, the collapses,
     /// the trip choices with what the frame weighed.
     pub fatigue: fatigue::FatigueProbe,
@@ -2703,7 +2705,7 @@ pub fn run_watched(
             }
             if settings.brain {
                 // A founder who walks lived in this land before the world
-                // began and knows the water its camp drinks at; a founding
+                // began and remembers waters it drank at (O66); a founding
                 // infant, carried, knows nothing yet: like a newborn, its
                 // home is its nurse's and it learns by looking and being
                 // told (no telepathy, amended 1 December 2026).
@@ -2711,10 +2713,11 @@ pub fn run_watched(
                     Some(nurse) => brains.adopt_born(&world, content, id, nurse),
                     None => brains.adopt_at(&world, content, id, camp),
                 }
-                // A founding adult's starting memory (D60, second step):
-                // the water its camp was born beside, as if it had drunk
-                // there. Nothing without the new way of thirst.
-                if !infant && age_days >= 18 * per_year {
+                // A founder's starting memory (D60, second step; O66):
+                // the waters it drank at before the world began, by its
+                // own walk, no age written. Nothing without the new way
+                // of thirst.
+                if !infant {
                     brains.start_memory(&world, content, id);
                 }
                 // The starting memory's beliefs (1 December 2026): the
@@ -2923,6 +2926,7 @@ pub fn run_watched(
     let mut search_probe = search::SearchProbe::new(content);
     let mut objectives_probe = objectives::ObjectivesProbe::new(content);
     let mut water_probe = water::WaterProbe::new(content);
+    water_probe.founders(&world, &brains);
     let mut fatigue_probe = fatigue::FatigueProbe::default();
     let mut fire_probe = fire::FirePresence::default();
     let mut camps_probe = camps::Camps::default();
@@ -4207,6 +4211,7 @@ pub fn run_watched(
         objectives: objectives_probe,
         water: water_probe,
         learnt: learnt_json(&brains, &world),
+        ties_deaths: ties_deaths_json(&brains, world.calendar().ticks_per_day()),
         fatigue: fatigue_probe,
         fire_presence: fire_probe,
         campements: camps_probe,
@@ -7356,6 +7361,25 @@ fn learnt_json(brains: &Brains, world: &World) -> serde_json::Value {
     })
 }
 
+/// The deaths learnt by those whose ties weighed the dead (N8, 3 December
+/// 2026): each one, told or seen, and the journées after the death (in
+/// thousandths); and those never learnt by the end.
+fn ties_deaths_json(brains: &Brains, ticks_per_day: u64) -> serde_json::Value {
+    use serde_json::json;
+    let milli = |ticks: u64| ticks * 1000 / ticks_per_day.max(1);
+    json!({
+        "learnt": brains.deaths_learnt().iter().map(|d| json!({
+            "body": d.body.0,
+            "dead": d.dead.0,
+            "told": d.told,
+            "after_days_milli": milli(d.after),
+        })).collect::<Vec<_>>(),
+        "unheard": brains.deaths_unheard().iter().map(|&(body, dead, _)| json!({
+            "body": body.0,
+            "dead": dead.0,
+        })).collect::<Vec<_>>(),
+    })
+}
 #[cfg(test)]
 mod tests {
     use std::sync::OnceLock;
