@@ -1065,11 +1065,11 @@ impl Brains {
                     if let Some(mind) = self.minds.get_mut(body) {
                         let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
                         let l = &mut mind.learner;
-                        let kind =
-                            l.filled
-                                .iter()
-                                .find(|(h, _)| h == hollow)
-                                .map_or(0, |&(_, d)| if day.saturating_sub(d) < 2 { 1 } else { 2 });
+                        let kind = l
+                            .filled
+                            .iter()
+                            .find(|(h, _)| h == hollow)
+                            .map_or(0, |&(_, d)| if day.saturating_sub(d) < 2 { 1 } else { 2 });
                         l.kept_drunk[kind] = Some(day);
                     }
                 }
