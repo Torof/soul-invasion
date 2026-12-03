@@ -275,6 +275,24 @@ pub(super) fn check_cost(walk: Walk, tiles: u64) -> Option<i64> {
     i64::try_from(walk.round_trip(tiles).saturating_add(walk.day_worth)).ok()
 }
 
+/// How far around a place called a body gone to see it looks (D67), in
+/// groves: what it gathers there, about the place, is what it saw of it.
+const AROUND_GROVES: i32 = 2;
+
+/// Where, around `to`, `mind` lived a part of a day on `since` or after
+/// (D67): the middle of its note of that day nearest `to`, within
+/// [`AROUND_GROVES`] groves of it.
+fn seen_around(rules: &Content, mind: &Mind, to: Pos, since: u32) -> Option<Pos> {
+    let (side, grove) = (place_side(rules), grove_side(rules));
+    let reach = i64::from(grove * AROUND_GROVES).pow(2);
+    mind.lived
+        .iter()
+        .filter(|l| l.last >= since && l.lived() > 0)
+        .map(|l| place_centre(l.place, if l.grove { grove } else { side }))
+        .filter(|&at| far(at, to) <= reach)
+        .min_by_key(|&at| (far(at, to), at.x, at.y))
+}
+
 /// Its doubt of its own memory of the place of `at` (D67, the study's
 /// §6.10), 0 to 100, read in its notes of the place and of the grove `at`
 /// stands in (a day gathering in the grove renews what it knows of the
@@ -433,12 +451,11 @@ impl Brains {
                 news.extend(called);
                 continue;
             }
-            // Its own day there: at the place called, else where it
-            // gathered to see it.
-            let gathered = place_centre(c.spot, place_side(rules));
-            // Any part of a day there counts, if it is of its day gone to see.
-            let there_then = |at: Pos| own_gain_since(rules, mind, at, (1, c.day));
-            let own = there_then(c.to).or_else(|| there_then(gathered));
+            // Its own day there: any part of a day, at the place called or
+            // around it (it looks about, it gathers where the food is), its
+            // notes of that day nearest the place called.
+            let own = seen_around(rules, mind, c.to, c.day)
+                .and_then(|at| own_gain_since(rules, mind, at, (1, c.day)));
             let Some(found) = own else {
                 if c.day + 3 < today {
                     news.push(News::Verified {
@@ -539,6 +556,36 @@ impl Brains {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gone_to_see_it_saw_the_ground_around_the_place_on_its_day_there() {
+        // D67: a verifier gathers where the food is, about the place
+        // called; its notes of that day within two groves count, the
+        // nearest first; older notes, or farther, do not (in the series of
+        // 3 December 2026, 8 checks of 11 found nothing at the very place).
+        let mut rules = Content::sample();
+        rules.needs.doubt = Some(crate::content::Doubt::placeholders());
+        let (side, grove) = (place_side(&rules), grove_side(&rules));
+        let mut mind = Mind::new(Pos::new(5, 5));
+        let to = Pos::new(1000, 1000);
+        let note = |at: Pos, grove_note: bool, last: u32| super::super::Lived {
+            place: place_of(at, if grove_note { grove } else { side }),
+            grove: grove_note,
+            days: 300,
+            last,
+            ..super::super::Lived::default()
+        };
+        mind.lived
+            .push(note(Pos::new(1000 + grove, 1000), true, 12));
+        mind.lived
+            .push(note(Pos::new(1000 + 3 * grove, 1000), false, 12));
+        mind.lived.push(note(to, false, 9));
+        let seen = seen_around(&rules, &mind, to, 12).expect("seen around");
+        assert!(far(seen, to) <= i64::from(2 * grove).pow(2), "{seen:?}");
+        assert_eq!(seen_around(&rules, &mind, to, 13), None, "nothing since");
+        mind.lived.remove(0);
+        assert_eq!(seen_around(&rules, &mind, to, 12), None, "too far, too old");
+    }
 
     #[test]
     fn a_record_fades_toward_nothing_from_either_side() {
