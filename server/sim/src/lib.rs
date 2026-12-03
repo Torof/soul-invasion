@@ -51,7 +51,7 @@ pub use content::{
     Needs, Sex, Spawn,
 };
 pub use geology::{Geology, Rock};
-pub use illness::{Ailment, HearthCount, Immunity, Sickness};
+pub use illness::{Ailment, HearthCount, Immunity, Route, Sickness, Source};
 pub use life::Pregnancy;
 pub use map::{
     CHUNK_SIZE, ChunkPos, FinePos, MM_PER_TILE, Map, MapSpec, Pos, Side, Terrain, line_clear,
@@ -478,7 +478,7 @@ impl Condition {
             100
         };
         let sick = match (&self.sick, &needs.illness) {
-            (Some(_), Some(illness)) => illness.sick_pace_percent,
+            (Some(s), Some(illness)) if s.showing => illness.sick_pace_percent,
             _ => 100,
         };
         let tired = needs.tiredness.as_ref().map_or(100, |t| t.percent(spent));
@@ -1915,10 +1915,22 @@ pub enum Event {
         body: BodyId,
         /// Of what.
         ailment: Ailment,
-        /// Whether the draw fell on the share its hearth's sick added.
-        caught: bool,
         /// Where it stood.
         at: Pos,
+    },
+    /// A body caught an ailment, silent until its signs show
+    /// (`FellIll`, D68): for the measures, never for a brain.
+    Infected {
+        /// Who.
+        body: BodyId,
+        /// Of what.
+        ailment: Ailment,
+        /// By what road.
+        route: Route,
+        /// From whom, by the breath.
+        source: Option<Source>,
+        /// The day its signs show.
+        onset_day: i64,
     },
     /// An episode of illness ended, healed or dead (D49, amended 26
     /// November 2026); a death comes after, as `BodyDied`.
@@ -2186,6 +2198,10 @@ pub struct World {
     /// Never persisted: counted again.
     #[serde(skip)]
     hearths: illness::Hearths,
+    /// What each body breathed of the sick near since its last draw (D68).
+    /// Never persisted, as the hearths.
+    #[serde(skip)]
+    breath: illness::Breath,
     /// Who drank stale water, and the journée (D49, amended 29 November
     /// 2026). Never persisted, as the cold nights.
     #[serde(skip)]
@@ -2322,6 +2338,7 @@ impl<'de> serde::Deserialize<'de> for World {
                 .map(|(x, y, f)| ((x, y), f))
                 .collect(),
             hearths: illness::Hearths::default(),
+            breath: illness::Breath::new(),
             drank_stale: water::DrankStale::new(),
             species: Vec::new(),
             geology: geology::Geology::default(),
@@ -2448,6 +2465,7 @@ impl World {
             fallen: VecDeque::new(),
             fouling: BTreeMap::new(),
             hearths: illness::Hearths::default(),
+            breath: illness::Breath::new(),
             drank_stale: water::DrankStale::new(),
             species: Vec::new(),
             geology: geology::Geology::default(),
@@ -3590,6 +3608,13 @@ impl World {
     /// else by where they stand: one sleeping out keeps the couple.
     pub fn set_homes(&mut self, homes: impl IntoIterator<Item = (BodyId, Pos)>) {
         self.homes = homes.into_iter().collect();
+    }
+
+    /// The home a body's mind holds, as the brains told
+    /// ([`World::set_homes`]).
+    #[must_use]
+    pub fn home_of(&self, body: BodyId) -> Option<Pos> {
+        self.homes.get(&body).copied()
     }
 
     /// Tells the world the campement of each mind's home and its fire

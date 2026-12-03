@@ -189,6 +189,10 @@ impl World {
         if !self.life {
             return;
         }
+        let hour = (self.calendar.ticks_per_day() / 24).max(1);
+        if tick_of_day != 0 && tick_of_day.is_multiple_of(hour) {
+            self.illness_hour(rules);
+        }
         if tick_of_day == 0 {
             self.illness_dawn(rules);
             self.part(rules, events);
