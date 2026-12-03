@@ -46,8 +46,9 @@
 //!   (`Mind::bond`, drawn skewed at birth; Hazan and Shaver 1987, Fisher
 //!   1998, Young and Wang 2004) makes a night apart from its spouse felt
 //!   as missing the partner's presence on that share of its nights
-//!   (Diamond, Hicks and Otter-Henderson 2008). Missing it, it lies by
-//!   its spouse when it sees it lying. Its count: nights lain by it
+//!   (Diamond, Hicks and Otter-Henderson 2008). Missing it, its spouse
+//!   is one of its own every night (the nearest of its own lying is
+//!   sought, no one of them first). Its count: nights lain by it
 //!   (side by side, the felt reach) or not, felt good (nothing woke it,
 //!   its own neither; no cold; not missed) or bad; by a spouse seen sick,
 //!   judged by the cough caught within the window. A spouse who wakes it,
@@ -402,8 +403,9 @@ pub(super) fn place(
         .body(id)
         .map(|b| own_ones(world, rules, b, mind))
         .unwrap_or_default();
-    // Its spouse, sought when its lever says so (amended 4 December
-    // 2026): lying, in its sight; seen sick or not.
+    // Its spouse, one of its own tonight when its lever says so (amended
+    // 4 December 2026), the nearest of its own sought as in the alarm: no
+    // one of them before another. Seen sick or not.
     let sight = u32::try_from(sight_at(world, rules, here)).unwrap_or(0);
     let spouse = world
         .body(id)
@@ -417,10 +419,7 @@ pub(super) fn place(
         });
     let mate_sick =
         spouse.is_some_and(|s| s.condition().sick.is_some_and(|k| !k.symptoms().is_empty()));
-    let by_mate = spouse
-        .filter(|_| at_home && mind.bed.mate)
-        .map(crate::Body::pos);
-    if let Some(s) = spouse.filter(|_| by_mate.is_some())
+    if let Some(s) = spouse.filter(|_| mind.bed.mate)
         && !mind.bed.own.contains(&s.id())
     {
         mind.bed.own.push(s.id());
@@ -452,8 +451,7 @@ pub(super) fn place(
             )
         };
         let fire = reach(mind.fire_seen.unwrap_or(home));
-        let anchor = by_mate
-            .or(by_own)
+        let anchor = by_own
             .map(reach)
             .or(glow.filter(|_| mind.bed.warms))
             .unwrap_or(fire);
@@ -492,7 +490,7 @@ pub(super) fn place(
             .min(),
         away: bed.shun > 0 && seen.shun_ok(here, bed.shun),
         glow: glow.is_some(),
-        toward: bed.warms && glow.is_some() && by_own.is_none() && by_mate.is_none(),
+        toward: bed.warms && glow.is_some() && by_own.is_none(),
         mate_sick,
     });
     Some(d)
