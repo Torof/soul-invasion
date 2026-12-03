@@ -128,6 +128,7 @@ pub use learning::{BeliefHeld, Forgot, LearnStep, Learner, TrialEnd};
 pub use objective::{
     Means, Objective, ObjectiveEnd, ObjectiveStep, Origin, Quenched, Root, Spot, Thing, Want,
 };
+pub use pooling::FireMoves;
 pub use problems::{Problem, ProblemAim, ProblemStep};
 pub use search::{Quiet, SearchStep, Stayed, Tie};
 pub use store::{How as KeepHow, Keep, Stores, StoresLearnt, StoresMeasure};
@@ -3391,6 +3392,10 @@ pub struct Mind {
     /// What it believes food keeps and it eats in a day, and the reserve
     /// it wants from them (O11).
     stores: store::Stores,
+    /// Where it last saw its campement's reserve, by its fire (N2a, 3
+    /// December 2026): seen from where it stood, or sitting at the fire.
+    /// Where it walks to lay food; nothing seen yet, its own home.
+    fire_seen: Option<Pos>,
     /// How many times it went looking today: the next direction and the
     /// ring. The spiral starts again by the camp each day (fixed on 25
     /// November 2026: counted over a whole life, the rings only widened,
@@ -3677,6 +3682,7 @@ impl Mind {
             hearth_meal: None,
             hearth_barred: None,
             stores: store::Stores::default(),
+            fire_seen: None,
             walks: 0,
             walks_day: 0,
             bare: Bare::fresh(home, 0),
@@ -5279,6 +5285,10 @@ impl Mind {
     /// Holds a heard trial (a kept way, a lesson): at most `heard_max`,
     /// the oldest dropped.
     fn hold_way(&mut self, access: Access, fire: &Fire, memory: &mut Store) {
+        // A novelty told names what it made (O47).
+        if let Some(Record::Deed { deed, made, .. }) = memory.get(access.record) {
+            self.handwork.heard_made(*deed, *made);
+        }
         self.heard_ways.push(access);
         let keep = usize::try_from(fire.heard_max).unwrap_or(usize::MAX).max(1);
         while self.heard_ways.len() > keep {
@@ -6638,6 +6648,12 @@ impl Brains {
         &self.hearths
     }
 
+    /// The fires that passed and what the minds made of it (N2a).
+    #[must_use]
+    pub fn fire_moves(&self) -> &pooling::FireMoves {
+        &self.reserves.fire_moves
+    }
+
     /// The mind of `body`, if the brain pilots it.
     pub fn mind(&self, body: BodyId) -> Option<&Mind> {
         self.minds.get(&body)
@@ -6652,6 +6668,10 @@ impl Brains {
         };
         for deed in deeds.iter() {
             mind.ways.hands.add(deed);
+            // Given as lived: what each gives is known (O47).
+            if !mind.handwork.seen.contains(&deed) {
+                mind.handwork.seen.push(deed);
+            }
         }
         true
     }
@@ -7634,6 +7654,16 @@ impl Brains {
         if !within(home) && !within(fire) {
             return;
         }
+        // Sitting at the circle, it sees where the fire and the reserve
+        // are (N2a).
+        let tile = self.reserves.tile_of(fire);
+        if let Some(mind) = self.minds.get_mut(&id) {
+            if mind.fire_seen.is_some_and(|f| f != tile) {
+                self.reserves.fire_moves.learnt_by_sight += 1;
+                self.reserves.fire_moves.learnt_at_circle += 1;
+            }
+            mind.fire_seen = Some(tile);
+        }
         let circle = self.at_fire.entry(fire).or_default();
         circle.insert(id);
         // The infants it carries lie there with it (D58, amended 1
@@ -7697,6 +7727,12 @@ impl Brains {
             })
             .collect();
         let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
+        let fires: Vec<(crate::campement::CampId, Pos)> = self
+            .reserves
+            .camps
+            .camps()
+            .map(|c| (c.id, c.fire))
+            .collect();
         let Some(synced) = self
             .reserves
             .camps
@@ -7704,6 +7740,14 @@ impl Brains {
         else {
             return;
         };
+        // The fires that passed to another home of their campement (N2a,
+        // a measure).
+        for (id, was) in fires {
+            if let Some(c) = self.reserves.camps.camp(id).filter(|c| c.fire != was) {
+                let residents = u32::try_from(c.members.len()).unwrap_or(u32::MAX);
+                self.reserves.fire_moves.passed.push((day, residents));
+            }
+        }
         for (body, at) in synced.placed {
             if let Some(mind) = self.minds.get_mut(&body) {
                 // A goal held for the home it asked follows its hut.

@@ -567,6 +567,7 @@ impl Report {
         value["learning"] = self.learning.json();
         // --- water held in a hollow (29 November 2026) ---
         value["water"] = self.water.json(self.ticks_per_day());
+        value["learnt"] = self.learnt.clone();
         // --- end of water held in a hollow ---
         value["fatigue"] = self.fatigue.json();
         value["stores"] = self.stores.clone();
@@ -682,6 +683,9 @@ impl Report {
         // --- the reserve learnt (O11, 3 December 2026): last ---
         out.push_str(",\n  \"stores\": ");
         layout(&value["stores"], 1, &mut out);
+        // --- the fire and the products learnt (N2a, O47, 3 December 2026): last ---
+        out.push_str(",\n  \"learnt\": ");
+        layout(&value["learnt"], 1, &mut out);
         out.push_str("\n}\n");
         out
     }
