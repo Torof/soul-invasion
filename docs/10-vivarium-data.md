@@ -868,6 +868,16 @@ clock, the only field no seed decides.
 | `stores.rotted` | Over the run: a keep believed shorter, a food having rotted in the arms sooner | count |
 | `stores.ate_good` | Over the run: a keep believed longer, a food eaten still good later | count |
 | `stores.told` | Over the run: a keep taken from a tale at a fire | count |
+| `effort.minds` | What the living believe their effort costs (K13, 3 December 2026), its own block: the living minds read at the end of the run | count |
+| `effort.learning` | Of them, those who learnt from at least one journée (a dawn they were thin at, after a dusk they were thin at: the journée's spending felt) | count |
+| `effort.journees_learnt` | Over the run: the journées a body learnt what its effort costs from | count |
+| `effort.journees_mean` | The journées learnt from, the mean over the living who learnt | count |
+| `effort.innate_error_permille.rest` | How far the living's innate belief of their resting journée's cost is from the world's, the mean of the absolute differences | per mille |
+| `effort.innate_error_permille.walk` | The same, of a tile walked | per mille |
+| `effort.innate_error_permille.gather` | The same, of an hour gathered | per mille |
+| `effort.error_permille.rest` | How far their belief is from the world's at the end, the same mean: below the innate error when learning works | per mille |
+| `effort.error_permille.walk` | The same, of a tile walked | per mille |
+| `effort.error_permille.gather` | The same, of an hour gathered | per mille |
 | `water.on` | Water (D57, amended 29 November 2026), its own block, last; read by `tools/lab/journal.py RUN.json water`, several runs side by side. Whether water is a thing in this run: the content holds `hands.water` (`false` under `--no-water-held`). The trips, the drinks at a bank and the camps' distance to water are counted in every run; ratios are in thousandths and volumes in millilitres, whole numbers | boolean |
 | `water.bands[].band` | The age band: `under_4`, `4_to_7`, `8_to_15`, `adults` (16 to 54), `elders` (55 and more), by the age at the moment counted; an infant carried is in none | string |
 | `water.bands[].person_days` | The living of the band, counted each dawn, summed: its person-journées | body-days |
