@@ -15,7 +15,6 @@
 //! at the cut itself, the face showing only its own side: the new coast
 //! is the cut, not the lattice.
 
-use super::super::rifts::weak;
 use super::*;
 
 /// The directions tried at each place (every 15°).
@@ -40,12 +39,15 @@ struct Cut {
 }
 
 pub(crate) fn rifts(w: &mut Rigid) {
+    let x_k = w.excess_k();
+    let erfinv = erfinv_micro(MECHANICAL_C * 1_000_000 / (MANTLE_K + x_k).max(MECHANICAL_C + 1));
+    let opening = super::ductile::Opening::new(erfinv, MANTLE_K + x_k);
     for p in 0..MAXP {
         let pl = w.plates[p];
         if !pl.alive || pl.cont_km2 < SIDE_MIN_KM2 || pl.km2 < 2 * SIDE_MIN_KM2 {
             continue;
         }
-        let best = best_cut(w, p as u8);
+        let best = best_cut(w, p as u8, &opening);
         if std::env::var_os("RIGID_DEBUG").is_some()
             && let Some(c) = &best
         {
@@ -70,7 +72,7 @@ fn side_b(nrm: V3, x: V3) -> bool {
     dot_exact(nrm, x) > 0
 }
 
-fn best_cut(w: &Rigid, p: u8) -> Option<Cut> {
+fn best_cut(w: &Rigid, p: u8, opening: &super::ductile::Opening) -> Option<Cut> {
     let sphere = w.sphere;
     // The warmest places under the plate's continent.
     let mut warm: Vec<usize> = (0..CELLS)
@@ -96,7 +98,7 @@ fn best_cut(w: &Rigid, p: u8) -> Option<Cut> {
             let (sin, cos) = sin_cos_15(k);
             let dir = normalize(add(scale(e1, cos), scale(e2, sin)));
             let nrm = normalize(cross(spot, dir));
-            let stress = stress_of(w, p, &cells, spot, nrm);
+            let stress = stress_of(w, p, &cells, spot, nrm, opening);
             if best.as_ref().is_none_or(|b| stress > b.stress) {
                 best = Some(Cut { spot, dir, stress });
             }
@@ -122,7 +124,14 @@ fn sin_cos_15(k: i64) -> (i64, i64) {
 
 /// How hard the cut through `spot` (its great circle's normal `nrm`)
 /// is pulled, ‰ of what it holds.
-fn stress_of(w: &Rigid, p: u8, cells: &[usize], spot: V3, nrm: V3) -> i64 {
+fn stress_of(
+    w: &Rigid,
+    p: u8,
+    cells: &[usize],
+    spot: V3,
+    nrm: V3,
+    opening: &super::ductile::Opening,
+) -> i64 {
     let s = w.s;
     let sphere = w.sphere;
     let one = i128::from(ONE);
@@ -148,7 +157,7 @@ fn stress_of(w: &Rigid, p: u8, cells: &[usize], spot: V3, nrm: V3) -> i64 {
             // A cell on the cut: what its lithosphere holds over a cell's
             // width.
             cut_km += CELL_KM;
-            held += i128::from(holds_at(w, c)) * i128::from(CELL_KM);
+            held += i128::from(holds_at(w, c, opening)) * i128::from(CELL_KM);
         }
     }
     if km2[0] < SIDE_MIN_KM2 || km2[1] < SIDE_MIN_KM2 || cut_km == 0 {
@@ -183,29 +192,25 @@ fn stress_of(w: &Rigid, p: u8, cells: &[usize], spot: V3, nrm: V3) -> i64 {
 }
 
 /// What the lithosphere at cell `c` holds against a pull across it, a km
-/// (in the forces' units).
-fn holds_at(w: &Rigid, c: usize) -> i64 {
-    holds_today(w, c) * w.strength() / 1000
-}
-
-fn holds_today(w: &Rigid, c: usize) -> i64 {
+/// (in the forces' units): its strength envelope over the mantle as it is
+/// (step R5 of the rigid plan, 3 December 2026; [`super::ductile::
+/// Opening`]): the ocean's floor by its age, a continent by its crust's
+/// thickness. (Before: a front's hold for the floor, a whole slab's pull
+/// for a cold continent's crust, over a written weakness: warm mantle,
+/// suture, young crust; and both over the mantle's written strength.)
+fn holds_at(w: &Rigid, c: usize, opening: &super::ductile::Opening) -> i64 {
     let s = w.s;
-    let heat = w.heat[c];
-    if w.class[c] == OCEAN {
-        return forces::holds(s, w.age[c].max(1), heat);
-    }
-    // A whole cold continent holds what a whole slab pulls, a km
-    // (decided by us: the integrated strength of a craton's lithosphere
-    // is some 4 × 10¹³ N/m, as a slab's pull, Bird et al. 2008); its
-    // weakness lowers that.
-    let full = forces::slab_full(s);
-    let mut r = Rock::plain(w.class[c], CONTINENT_THICK);
-    let now_my = w.record_ago();
-    if let Shown::Col(i) = w.shown[c] {
-        r = w.carried.cols[i].rock;
-    }
-    full * super::super::rifts::WEAK_COLD / weak(heat, &r, now_my).max(1) * i64::from(r.thick)
-        / i64::from(CONTINENT_THICK)
+    let whole = forces::slab_kg_m(s.slab_age_my, SLAB_FULL_KM, 0).max(1);
+    let kg_m = if w.class[c] == OCEAN {
+        opening.ocean_kg_m(w.age[c].max(1))
+    } else {
+        let thick = match w.shown[c] {
+            Shown::Col(i) => i64::from(w.carried.cols[i].rock.thick),
+            _ => i64::from(CONTINENT_THICK),
+        };
+        opening.land_kg_m(thick)
+    };
+    (i128::from(forces::slab_full(s)) * i128::from(kg_m) / i128::from(whole)) as i64
 }
 
 /// The nearest crossing of the arc from `from` along `dir` with a line of

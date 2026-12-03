@@ -31,6 +31,7 @@ mod backarc;
 mod bench;
 mod channel;
 mod content;
+mod ductile;
 mod events;
 mod forces;
 mod geo;
