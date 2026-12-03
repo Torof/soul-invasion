@@ -2964,7 +2964,9 @@ impl World {
             &rules.movement,
             loaded_speed(&rules.movement, body.burden_g())
                 * body.condition.pace_percent(&rules.needs)
-                / 100,
+                / 100
+                * self.dark_pace_permille(body.pos(), rules)
+                / 1000,
             f64::from(self.calendar.ticks_per_second()),
             self.tick.0,
         )
@@ -3521,7 +3523,9 @@ impl World {
             let body = &self.bodies[index];
             let speed = loaded_speed(&rules.movement, body.burden_g())
                 * body.condition.pace_percent(&rules.needs)
-                / 100;
+                / 100
+                * self.dark_pace_permille(body.pos(), rules)
+                / 1000;
             let before = self.bodies[index].pos().chunk();
             let from = self.bodies[index].at;
             walk(
@@ -5876,6 +5880,27 @@ impl World {
         }
     }
 
+    /// The share of its pace a body walking on `pos` keeps by the light
+    /// there, in thousandths (3 December 2026, P3 of the paths study): its
+    /// whole pace seeing a body `pace_sight_mm` away or farther, slower
+    /// in proportion below, down to `pace_slowest_permille` seeing
+    /// nothing. 1000 without a light in the content.
+    #[must_use]
+    pub fn dark_pace_permille(&self, pos: Pos, rules: &Content) -> u32 {
+        match (
+            rules.movement.light.as_ref(),
+            self.seen_mm(pos, rules, false),
+        ) {
+            (Some(light), Some(mm)) => {
+                let sight = u64::from(light.pace_sight_mm.max(1));
+                let slowest = u64::from(light.pace_slowest_permille.min(1000));
+                let seen = u64::from(mm).min(sight);
+                u32::try_from(slowest + (1000 - slowest) * seen / sight).unwrap_or(1000)
+            }
+            _ => 1000,
+        }
+    }
+
     /// Wakes a body up, if asleep; any deliberate act does.
     fn wake(&mut self, index: usize, events: &mut Vec<Event>) {
         let body = &mut self.bodies[index];
@@ -7990,6 +8015,57 @@ mod tests {
         assert_eq!(w.sight_tiles_at(wood, &rules), 1);
         assert!(w.picking_permille(open, &rules) < 1000);
         assert_eq!(w.picking_permille(wood, &rules), 0);
+    }
+
+    #[test]
+    fn in_the_dark_a_body_walks_slower_by_what_it_sees() {
+        // 3 December 2026 (P3 of the paths study): seeing the ground ahead
+        // 10 m or more, a body walks at its whole pace; seeing nothing,
+        // under the trees on a moonless night, at half of it, and the walk
+        // takes that much longer.
+        let mut rules = rules();
+        rules.movement.light = Some(content::Light::placeholders());
+        let land = || {
+            let mut map = Map::filled(40, 8, Terrain::Forest);
+            map.set(Pos::new(0, 1), Terrain::Grass);
+            map
+        };
+        let mut w = World::empty(Calendar::new(1, 2400).unwrap(), land());
+        let mut events = Vec::new();
+        w.advance(800, &rules, &mut events);
+        let (open, wood) = (Pos::new(0, 1), Pos::new(10, 1));
+        assert_eq!(w.dark_pace_permille(open, &rules), 1000);
+        assert_eq!(w.dark_pace_permille(wood, &rules), 1000);
+        let dusk = 24 * u64::from(rules.needs.night_from_percent.get(w.time().season));
+        w.advance(dusk + (2400 - dusk) / 2 - 800, &rules, &mut events);
+        assert!(w.is_night(&rules));
+        assert_eq!(w.dark_pace_permille(open, &rules), 1000, "the open sky");
+        assert_eq!(w.dark_pace_permille(wood, &rules), 500, "under the trees");
+        // The same walk under the trees, by night, takes twice the ticks.
+        let id = w.spawn_body(Pos::new(2, 1));
+        w.queue(Intention::MoveTo {
+            body: id,
+            target: Pos::new(30, 1),
+        });
+        w.step(&rules, &mut events);
+        let from = w.body(id).unwrap().at;
+        w.step(&rules, &mut events);
+        let night_step = w.body(id).unwrap().at.distance_to(from);
+        let mut day = World::empty(Calendar::new(1, 2400).unwrap(), land());
+        day.advance(800, &rules, &mut events);
+        let id = day.spawn_body(Pos::new(2, 1));
+        day.queue(Intention::MoveTo {
+            body: id,
+            target: Pos::new(30, 1),
+        });
+        day.step(&rules, &mut events);
+        let from = day.body(id).unwrap().at;
+        day.step(&rules, &mut events);
+        let day_step = day.body(id).unwrap().at.distance_to(from);
+        assert!(
+            (night_step * 2.0 - day_step).abs() < day_step * 0.05,
+            "{night_step} {day_step}"
+        );
     }
 
     #[test]

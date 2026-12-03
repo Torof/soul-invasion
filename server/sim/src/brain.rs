@@ -3431,6 +3431,15 @@ pub struct Mind {
     walks: u64,
     /// The day `walks` counts.
     walks_day: u64,
+    /// Its pace in the dark, in thousandths of its pace by day, as it felt
+    /// it the last time it walked in the dark (3 December 2026, P3 of the
+    /// paths study): the world's law, known only by having lived it.
+    /// `None`: it never walked in the dark, and counts on its pace by day.
+    night_pace: Option<u32>,
+    /// Where its spiral of looking turns round (3 December 2026, P6 of
+    /// the paths study): where it stood when it began it, its camp or
+    /// away; `None`, none begun today.
+    search_from: Option<Pos>,
     /// The land it found bare around its camp (amended 25 November 2026).
     bare: Bare,
     /// The land it found bare around the camp it left last (amended 30
@@ -3718,6 +3727,8 @@ impl Mind {
             fire_seen: None,
             walks: 0,
             walks_day: 0,
+            search_from: None,
+            night_pace: None,
             bare: Bare::fresh(home, 0),
             bare_left: None,
             seasons: Seasons::default(),
@@ -3821,6 +3832,8 @@ impl Mind {
             gather_j_per_hour: self.effort_j.1,
             light_umin: u64::MAX,
             dark_kj: 0,
+            return_permille: 1000,
+            night_pace_permille: u64::from(self.night_pace.unwrap_or(1000)),
         }
     }
 
@@ -7052,6 +7065,11 @@ impl Brains {
                     mind.wake(id, now, spread);
                 }
                 mind.felt.dark = dark;
+                // Walking in the dark, it feels its pace (3 December 2026,
+                // P3): its own steps, not a figure told.
+                if dark && body.is_walking() {
+                    mind.night_pace = Some(world.dark_pace_permille(body.pos(), rules));
+                }
             }
             let past = pasts_of(world, body, rules, mind.past.2);
             if past != mind.past {
@@ -12081,12 +12099,12 @@ fn decide_own(
         // A point of its way under its feet is reached, not where it
         // got lost: it walks on to the next (B6, amended 2 December 2026:
         // before, it was counted lost there, by day too).
-        let mut next = way_back(mind, camp);
+        let mut next = way_back(world.map(), mind, (here, camp));
         while let Some(target) = next
             && target == here
             && target != camp
         {
-            next = way_back(mind, camp);
+            next = way_back(world.map(), mind, (here, camp));
         }
         if let Some(target) = next {
             let aim = in_the_dark(world, rules, (id, here, camp, target), mind);
@@ -12164,7 +12182,7 @@ fn decide_own(
     setting_off(world, rules, (id, here, camp), mind, news);
     // By the way it walked between its homes, if it holds one (amended
     // 30 November 2026), else straight.
-    let (target, by_way) = set_off(mind, camp);
+    let (target, by_way) = set_off(world.map(), mind, (here, camp));
     if by_way {
         way_remembered(world, (id, here, camp), news);
     }
@@ -12329,6 +12347,24 @@ fn load(bears: Option<Bears>, kj_held: u64, room_g: u32) -> (u64, u64) {
     }
 }
 
+/// The share of the room left in its arms, `room_g`, that a load of `kj`
+/// of `bears` fills, in per mille (3 December 2026, P7 of the paths
+/// study): the share of the walk home the trip pays. The walk home is
+/// paid once a load (the central place, Orians and Pearson 1979): the
+/// place that fills the arms pays it whole, a place that fills a tenth of
+/// them a tenth, the rest of the load gathered on from there. A kind
+/// whose crop it does not know, or no room known: the whole walk, as
+/// before.
+fn armful_permille(bears: Option<Bears>, kj: u64, room_g: u32) -> u64 {
+    match bears {
+        Some(b) if room_g > 0 && b.kj > 0 => {
+            let grams = kj.saturating_mul(u64::from(b.per_hour_g)) / b.kj;
+            (grams.saturating_mul(1000) / u64::from(room_g)).min(1000)
+        }
+        _ => 1000,
+    }
+}
+
 /// How long gathering `kj` of a plant giving `kj_per_hour` takes, in
 /// millionths of a game minute: an hour at most.
 fn gather_umin(kj: u64, kj_per_hour: u64) -> u64 {
@@ -12451,6 +12487,16 @@ struct Trip {
     /// kilojoules ([`dark_kj`]): 0 but for a walk home it believes ends
     /// lost (2 December 2026).
     dark_kj: u64,
+    /// The share of the walk from the place to its home the trip pays,
+    /// in per mille (3 December 2026, P7 of the paths study): the share
+    /// of the room left in its arms the load fills ([`armful_permille`]);
+    /// 1000, all of it, for a load not known.
+    return_permille: u64,
+    /// Its pace in the dark as it learnt it, in thousandths of its pace by
+    /// day ([`Mind::night_pace`]; 1000, its day's pace, if it never walked
+    /// in the dark): the share of the walk past the light takes that much
+    /// longer (3 December 2026, P3).
+    night_pace_permille: u64,
 }
 
 /// A body's belief of the dark as it weighs a trip (2 December 2026; the
@@ -12603,10 +12649,13 @@ fn worth_now(
     world: &World,
     rules: &Content,
     mind: &Mind,
-    load: (u64, u64),
+    (load, return_permille): ((u64, u64), u64),
     (from, to): (Pos, Pos),
 ) -> i64 {
-    let trip = mind.trip_now();
+    let trip = Trip {
+        return_permille,
+        ..mind.trip_now()
+    };
     let fear = mind.dark_fear.as_ref();
     let dark_kj = dark_kj(world, rules, fear, (from, to), load.1, trip);
     worth(load, from, to, Trip { dark_kj, ..trip })
@@ -12642,8 +12691,13 @@ const HOUR_UMIN: u64 = 60_000_000;
 fn worth((kj, gathered_umin): (u64, u64), from: Pos, to: Pos, trip: Trip) -> i64 {
     let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b)).unwrap_or(0).isqrt();
     let there = tiles(from, to);
-    let walked = there.saturating_add(tiles(to, trip.home));
-    let walk_umin = walked.saturating_mul(trip.tile_umin);
+    let back = tiles(to, trip.home).saturating_mul(trip.return_permille.min(1000)) / 1000;
+    let walked = there.saturating_add(back);
+    // The walks past the light, at its pace in the dark as it learnt it
+    // (3 December 2026, P3): the walk there, then home after the gathering.
+    let walk_umin = walked
+        .saturating_mul(trip.tile_umin)
+        .saturating_add(dark_walk_extra_umin(there, back, gathered_umin, trip));
     let light = trip
         .light_umin
         .saturating_sub(there.saturating_mul(trip.tile_umin));
@@ -12663,6 +12717,33 @@ fn worth((kj, gathered_umin): (u64, u64), from: Pos, to: Pos, trip: Trip) -> i64
         / i128::from(gathered_umin.saturating_add(walk_umin).max(1))
         / 1000;
     i64::try_from(rate).unwrap_or(if rate < 0 { i64::MIN } else { i64::MAX })
+}
+
+/// The time the walks of a trip past the light add, in millionths of a
+/// game minute, at its pace in the dark as it learnt it (3 December 2026,
+/// P3 of the paths study): `there` tiles there, then `gathered_umin` of
+/// gathering (while the light lasts), then `back` tiles home. The part of
+/// each walk past the light takes `1000 / night_pace_permille` times as
+/// long.
+fn dark_walk_extra_umin(there: u64, back: u64, gathered_umin: u64, trip: Trip) -> u64 {
+    let pace = trip.night_pace_permille.clamp(1, 1000);
+    if pace == 1000 {
+        return 0;
+    }
+    let there_umin = there.saturating_mul(trip.tile_umin);
+    let back_umin = back.saturating_mul(trip.tile_umin);
+    let light = trip.light_umin;
+    let gathering = gathered_umin.min(light.saturating_sub(there_umin));
+    let back_from = there_umin.saturating_add(gathering);
+    let dark = there_umin
+        .saturating_sub(light.min(there_umin))
+        .saturating_add(
+            back_from
+                .saturating_add(back_umin)
+                .saturating_sub(light.max(back_from))
+                .min(back_umin),
+        );
+    dark.saturating_mul(1000 - pace) / pace
 }
 
 /// Is the choice made at `Mind::chose_at` still fresh: less than the
@@ -13956,8 +14037,16 @@ fn place_to_gather(
         })
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
-            let load = load(mind.seasons.now(seen.kind), seen.best_kj, mind.room_g);
-            let worth = worth_now(world, rules, mind, load, (here, place_centre(*key, side)));
+            let bears = mind.seasons.now(seen.kind);
+            let load = load(bears, seen.best_kj, mind.room_g);
+            let share = armful_permille(bears, load.0, mind.room_g);
+            let worth = worth_now(
+                world,
+                rules,
+                mind,
+                (load, share),
+                (here, place_centre(*key, side)),
+            );
             Some((*key, worth, seen.holding))
         })
         .max_by_key(|&(key, worth, holding)| (worth, holding, std::cmp::Reverse(key)))
@@ -13999,11 +14088,17 @@ fn choices(
         })
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
+            let bears = mind.seasons.now(seen.kind);
+            let load = load(bears, seen.best_kj, mind.room_g);
+            let return_permille = armful_permille(bears, load.0, mind.room_g);
             let worth = worth(
-                load(mind.seasons.now(seen.kind), seen.best_kj, mind.room_g),
+                load,
                 camp,
                 place_centre(*key, side),
-                mind.trip(),
+                Trip {
+                    return_permille,
+                    ..mind.trip()
+                },
             );
             let room = (place.bearing_count(&mind.seasons) / dec.plants_per_gatherer.max(1))
                 .clamp(1, dec.group_max.max(1));
@@ -14219,8 +14314,9 @@ fn pick_in_place<'a>(
         bearing[i].3 = bearing[i].3.max(kj);
         let d = far(aim.at.tile(), here);
         let load = load(Some(bears), kj, mind.room_g);
+        let share = armful_permille(Some(bears), load.0, mind.room_g);
         let rank = (
-            worth_now(world, rules, mind, load, (here, aim.at.tile())),
+            worth_now(world, rules, mind, (load, share), (here, aim.at.tile())),
             std::cmp::Reverse(d),
             std::cmp::Reverse(aim.key),
         );
@@ -14913,11 +15009,32 @@ fn coarse_way(map: &Map, rules: &Content, way: &mut Vec<Pos>) {
     *way = kept;
 }
 
+/// It takes its way `way` up again from where it stands, `here` (P4 of
+/// the paths study, 3 December 2026): at the point of it nearest to here
+/// that it sees with no water or rock between, the points beyond it let
+/// go. Before, it took it up at the point it had left it, however far
+/// behind (a body 390 m from its camp sent back 1.2 km). None seen
+/// clear: the way is kept whole.
+fn take_up_way(map: &Map, way: &mut Vec<Pos>, here: Pos) {
+    let mut by_distance: Vec<(i64, usize)> = way
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| (far(p, here), i))
+        .collect();
+    by_distance.sort_unstable();
+    if let Some(&(_, i)) = by_distance
+        .iter()
+        .find(|&&(_, i)| clear_line(map, way[i], here))
+    {
+        way.truncate(i + 1);
+    }
+}
+
 /// Stopped short of its home `camp`, or at the point of its way it walked
 /// back to (D53, amended 25 November 2026): the way home is the way it
 /// came, point by point, the latest first; its way all walked back, home
 /// from there. `None`: no way left it knows.
-fn way_back(mind: &mut Mind, camp: Pos) -> Option<Pos> {
+fn way_back(map: &Map, mind: &mut Mind, (here, camp): (Pos, Pos)) -> Option<Pos> {
     let walked_back_to = mind.back_to.take();
     if let Some(p) = walked_back_to
         && mind.trail.last() == Some(&p)
@@ -14927,6 +15044,7 @@ fn way_back(mind: &mut Mind, camp: Pos) -> Option<Pos> {
     if walked_back_to.is_some() && mind.trail.is_empty() {
         return Some(camp);
     }
+    take_up_way(map, &mut mind.trail, here);
     let p = *mind.trail.last()?;
     mind.back_to = Some(p);
     Some(p)
@@ -15220,11 +15338,15 @@ fn sees_nobody(world: &World, rules: &Content, (id, here): (BodyId, Pos)) -> boo
 /// November 2026; the project lead: "Dans un cerveau, on ne part pas en
 /// ligne droite. On se souvient du chemin pour aller à tel endroit"):
 /// holding the way it walked between its home and the home it left
-/// ([`HomeWays::remembered`]), by that way, its latest point first; else
+/// ([`HomeWays::remembered`]), by that way, taken up at its point
+/// nearest to where it stands ([`take_up_way`], 3 December 2026); else
 /// straight, as before, the way it came walked only once stopped short.
 /// Whether it set off by its way.
-fn set_off(mind: &mut Mind, camp: Pos) -> (Pos, bool) {
+fn set_off(map: &Map, mind: &mut Mind, (here, camp): (Pos, Pos)) -> (Pos, bool) {
     mind.back_to = None;
+    if mind.home_ways.remembered {
+        take_up_way(map, &mut mind.trail, here);
+    }
     if mind.home_ways.remembered
         && let Some(&p) = mind.trail.last()
     {
@@ -16057,12 +16179,17 @@ fn go_looking(
     ))
 }
 
-/// The body goes looking for what it needs: a spiral out of its camp,
-/// eight legs a ring, each ring a sight's length wider than the last (the
-/// first direction chosen by the seed and the body), clamped to the map;
-/// from each leg's end it looks, so the rings it walks sweep the land.
-/// The spiral starts again by the camp each day (`day`), unless the body
-/// is on a trip: it goes on with it. Looking for food (`Why::Hunger`, or
+/// The body goes looking for what it needs: a spiral out of where it
+/// stands, eight legs a ring, each ring a sight's length wider than the
+/// last (the first direction chosen by the seed and the body), clamped to
+/// the map; from each leg's end it looks, so the rings it walks sweep the
+/// land. The spiral starts again each day (`day`), unless the body is on
+/// a trip: it goes on with it. Since 3 December 2026 (P6 of the paths
+/// study `content/ai-reserve/review/vivarium/lot-5/etude-chemins-2026-12-03.md`)
+/// it turns round where the body stood when it began it, its camp or
+/// away, and begins again where it stands once it stands outside the
+/// rings it swept: before, it always turned round the camp, and a body
+/// 1.5 km out walked back to 60 m of its camp for its first leg. Looking for food (`Why::Hunger`, or
 /// `Why::Explore` going on with a trip), a leg after which it looks again
 /// found nothing worth going to: the land out to its end is known bare
 /// that way ([`Bare`]), and each leg that way starts beyond it.
@@ -16079,6 +16206,7 @@ fn explore(
         mind.walks_day = day;
         if mind.trip_from.is_none() {
             mind.walks = 0;
+            mind.search_from = None;
         }
         mind.leg = None;
     }
@@ -16138,22 +16266,26 @@ fn explore(
             why: Why::Explore,
         };
     }
+    let centre = search_centre(mind, (here, camp), reach);
     let turn = usize::try_from(mind.walks % 8).expect("under eight");
     let ring = i32::try_from(mind.walks / 8 + 1).unwrap_or(i32::MAX);
     let dir = (first + turn) % 8;
     let (dx, dy) = DIRECTIONS[dir];
     mind.walks += 1;
-    let beyond = if for_food {
+    // The land known bare is known by its direction from the camp: a
+    // spiral round the camp starts each leg beyond it, and marks it.
+    let by_camp = centre == camp;
+    let beyond = if for_food && by_camp {
         i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX)
     } else {
         0
     };
     let out = reach.saturating_mul(ring).saturating_add(beyond);
     let target = Pos::new(
-        camp.x.saturating_add(dx.saturating_mul(out)).clamp(0, w),
-        camp.y.saturating_add(dy.saturating_mul(out)).clamp(0, h),
+        centre.x.saturating_add(dx.saturating_mul(out)).clamp(0, w),
+        centre.y.saturating_add(dy.saturating_mul(out)).clamp(0, h),
     );
-    mind.leg = for_food.then(|| Leg {
+    mind.leg = (for_food && by_camp).then(|| Leg {
         dir: u8::try_from(dir).expect("under eight"),
         out: u32::try_from((target.x - camp.x).abs().max((target.y - camp.y).abs())).unwrap_or(0),
         to: target,
@@ -16163,6 +16295,30 @@ fn explore(
         intention: Intention::MoveTo { body: id, target },
         why: Why::Explore,
     }
+}
+
+/// Where `mind`'s spiral of looking turns round, standing at `here`, its
+/// camp `camp`, seeing `reach` tiles (3 December 2026, P6): where it
+/// began it today, unless it stands outside the rings it swept, or back
+/// by its camp from a spiral away; then where it stands (its camp, within
+/// a sight of it), the spiral begun again.
+fn search_centre(mind: &mut Mind, (here, camp): (Pos, Pos), reach: i32) -> Pos {
+    let swept = reach.saturating_mul(i32::try_from(mind.walks / 8 + 2).unwrap_or(i32::MAX));
+    let centre = match mind.search_from {
+        Some(c) if within(here, c, swept) && (c == camp || !within(here, camp, reach)) => c,
+        last => {
+            if last.is_some() {
+                mind.walks = 0;
+            }
+            if within(here, camp, reach) {
+                camp
+            } else {
+                here
+            }
+        }
+    };
+    mind.search_from = Some(centre);
+    centre
 }
 
 /// The eight directions, east first, turning clockwise on the screen.
@@ -17788,7 +17944,10 @@ fn move_turn(
         // Stopped short of it: by its way, point by point; with none,
         // it waits for the next change, as one stopped short of its camp
         // does.
-        let Some(p) = by_way.then(|| way_back(mind, to)).flatten() else {
+        let Some(p) = by_way
+            .then(|| way_back(world.map(), mind, (here, to)))
+            .flatten()
+        else {
             home_walk_stopped(world, (id, here, to), mind, news);
             mind.doing = Doing::Nothing;
             return Turn::Decide(None);
@@ -17806,7 +17965,7 @@ fn move_turn(
             mind.back_to = None;
             to
         } else {
-            let (p, set) = set_off(mind, to);
+            let (p, set) = set_off(world.map(), mind, (here, to));
             if set {
                 way_remembered(world, (id, here, to), news);
             }
@@ -18656,6 +18815,8 @@ mod tests {
             gather_j_per_hour: 620_000,
             light_umin: u64::MAX,
             dark_kj: 0,
+            return_permille: 1000,
+            night_pace_permille: 1000,
         };
         let crumb = (190, gather_umin(190, 2850));
         let full = (2850, HOUR_UMIN);
@@ -18695,6 +18856,8 @@ mod tests {
             gather_j_per_hour: 620_000,
             light_umin: u64::MAX,
             dark_kj: 0,
+            return_permille: 1000,
+            night_pace_permille: 1000,
         };
         let far_off = Pos::new(480, 0);
         let by_arms = worth(load(Some(pears), 9600, 1000), home, far_off, trip);
@@ -18715,6 +18878,8 @@ mod tests {
             gather_j_per_hour: 620_000,
             light_umin: u64::MAX,
             dark_kj: 0,
+            return_permille: 1000,
+            night_pace_permille: 1000,
         };
         let (rich, crumbs) = ((2400, 15_000_000), (600, 15_000_000));
         let (far_off, near) = (Pos::new(240, 0), Pos::new(32, 0));
@@ -19294,6 +19459,88 @@ mod tests {
     }
 
     #[test]
+    fn the_walk_past_the_light_is_weighed_at_the_pace_in_the_dark_it_learnt() {
+        // 3 December 2026 (P3 of the paths study): the slower pace in the
+        // dark is the world's; a body that walked in the dark weighs the
+        // part of a walk past the light at the pace it felt there, one
+        // that never did at its pace by day, and is caught out.
+        let home = Pos::new(0, 0);
+        let day = Trip {
+            tile_umin: 62_500,
+            home,
+            walk_j_per_tile: 130,
+            gather_j_per_hour: 620_000,
+            light_umin: 60_000_000,
+            dark_kj: 0,
+            return_permille: 1000,
+            night_pace_permille: 1000,
+        };
+        let learnt = Trip {
+            night_pace_permille: 500,
+            ..day
+        };
+        // 480 tiles out (half an hour), an hour's light: the gathering cut
+        // at its end, the walk home all in the dark, twice as long.
+        assert_eq!(dark_walk_extra_umin(480, 480, HOUR_UMIN, day), 0);
+        assert_eq!(
+            dark_walk_extra_umin(480, 480, HOUR_UMIN, learnt),
+            30_000_000
+        );
+        let far = Pos::new(480, 0);
+        assert!(
+            worth((2500, HOUR_UMIN), home, far, learnt) < worth((2500, HOUR_UMIN), home, far, day)
+        );
+        // In a whole day's light, nothing changes.
+        let noon = Trip {
+            light_umin: u64::MAX,
+            ..learnt
+        };
+        assert_eq!(dark_walk_extra_umin(480, 480, HOUR_UMIN, noon), 0);
+    }
+
+    #[test]
+    fn the_walk_home_is_paid_once_a_load_by_the_share_of_the_arms_it_fills() {
+        // 3 December 2026 (P7 of the paths study): every place paid the
+        // whole walk home, so a place by the camp cost about what one at
+        // its side did, and a body 480 tiles out crossed the camp from one
+        // to the other. A load paying a tenth of the walk home, the place
+        // at its side is worth far more than the one by the camp.
+        let home = Pos::new(0, 0);
+        let away = Pos::new(480, 0);
+        let whole = Trip {
+            tile_umin: 62_500,
+            home,
+            walk_j_per_tile: 130,
+            gather_j_per_hour: 620_000,
+            light_umin: u64::MAX,
+            dark_kj: 0,
+            return_permille: 1000,
+            night_pace_permille: 1000,
+        };
+        let tenth = Trip {
+            return_permille: 100,
+            ..whole
+        };
+        let (beside, by_camp) = (Pos::new(490, 0), Pos::new(10, 0));
+        let gap = |trip| {
+            worth((2500, HOUR_UMIN), away, beside, trip)
+                - worth((2500, HOUR_UMIN), away, by_camp, trip)
+        };
+        assert!(gap(whole).abs() < 50, "{}", gap(whole));
+        assert!(gap(tenth) > 500, "{}", gap(tenth));
+        // The share: what a load fills of the room left in the arms.
+        let bears = Bears {
+            crop: 0,
+            year: 0,
+            kj: 2000,
+            per_hour_g: 1000,
+        };
+        assert_eq!(armful_permille(Some(bears), 200, 1000), 100);
+        assert_eq!(armful_permille(Some(bears), 4000, 1000), 1000);
+        assert_eq!(armful_permille(None, 200, 1000), 1000);
+    }
+
+    #[test]
     fn a_trip_is_worth_its_net_rate_the_walk_home_counted() {
         // Sixteen tiles a game minute (62,500 millionths of a minute a
         // tile), the home at the origin, walking 130 J a tile and
@@ -19306,6 +19553,8 @@ mod tests {
             gather_j_per_hour: 620_000,
             light_umin: u64::MAX,
             dark_kj: 0,
+            return_permille: 1000,
+            night_pace_permille: 1000,
         };
         // At home: an hour of a plant giving 2,500 kJ nets 1,880.
         assert_eq!(worth((2500, HOUR_UMIN), home, home, trip), 1880);
@@ -21122,6 +21371,38 @@ mod tests {
         assert_eq!(night.intention, Intention::Sleep { body: id });
     }
 
+    #[test]
+    fn stopped_short_of_its_camp_it_takes_its_way_up_again_from_where_it_stands() {
+        // 3 December 2026 (P4 of the paths study): the way back was taken
+        // up at the point it left it, however far behind; it is taken up
+        // at its point nearest to where the body stands, seen with no
+        // water or rock between.
+        let rules = rules();
+        let way = vec![
+            Pos::new(25, 5),
+            Pos::new(45, 5),
+            Pos::new(65, 5),
+            Pos::new(85, 5),
+            Pos::new(100, 20),
+            Pos::new(85, 40),
+        ];
+        for (river, first) in [(120, Pos::new(65, 5)), (62, Pos::new(45, 5))] {
+            let world = field(128, river, Pos::new(60, 10));
+            let mut brains = piloted(&world);
+            let id = world.bodies[0].id();
+            let mind = brains.minds.get_mut(&id).unwrap();
+            (mind.trail, mind.trail_home) = (way.clone(), mind.ways.home);
+            (mind.doing, mind.stopped) = (Doing::Home, true);
+            let to = |target| Intention::MoveTo { body: id, target };
+            // Before: back to (85, 40), 30 tiles farther from its camp.
+            let back = decide_alone(&world, &rules, id, mind).expect("it walks back");
+            assert_eq!(back.intention, to(first), "river at x {river}");
+            mind.stopped = true;
+            let back = decide_alone(&world, &rules, id, mind).expect("on back");
+            assert_eq!(back.intention, to(Pos::new(first.x - 20, 5)));
+        }
+    }
+
     /// A field of 128 tiles, a lake from x 40 to 47 down to y 99, a body
     /// at `at`, its homes `a` (10, 50) and `b` (90, 50) on either side.
     /// `id` picks up 100 g of berries where it stands: a load for its
@@ -21408,7 +21689,9 @@ mod tests {
     }
 
     #[test]
-    fn going_looking_it_walks_out_of_the_camp_in_rings() {
+    fn going_looking_it_walks_out_of_where_it_stands_in_rings() {
+        // Since 3 December 2026 (P6): round where it stands, 500 tiles
+        // from its camp, no longer round the camp.
         let world = field(1000, 999, Pos::new(5, 5));
         let mut mind = Mind::new(Pos::new(5, 5));
         let targets: Vec<Pos> = (0..16)
@@ -21429,7 +21712,7 @@ mod tests {
                 }
             })
             .collect();
-        let ring = |p: Pos| (p.x - 5).abs().max((p.y - 5).abs());
+        let ring = |p: Pos| (p.x - 500).abs().max((p.y - 500).abs());
         assert!(
             targets[..8].iter().all(|p| ring(*p) <= 60),
             "the first ring a sight wide: {targets:?}"
@@ -21442,7 +21725,7 @@ mod tests {
     }
 
     #[test]
-    fn the_spiral_starts_again_by_the_camp_each_day() {
+    fn the_spiral_starts_again_where_it_stands_each_day() {
         let world = field(1000, 999, Pos::new(5, 5));
         let mut mind = Mind::new(Pos::new(5, 5));
         let leg = |mind: &mut Mind, day: u64| match explore(
@@ -21459,14 +21742,14 @@ mod tests {
             Intention::MoveTo { target, .. } => target,
             other => panic!("{other:?}"),
         };
-        let ring = |p: Pos| (p.x - 5).abs().max((p.y - 5).abs());
+        let ring = |p: Pos| (p.x - 500).abs().max((p.y - 500).abs());
         let first = leg(&mut mind, 3);
         for _ in 0..40 {
             leg(&mut mind, 3);
         }
         assert!(ring(leg(&mut mind, 3)) > 60 * 5, "rings widen within a day");
         let next_day = leg(&mut mind, 4);
-        assert_eq!(next_day, first, "the next day starts by the camp again");
+        assert_eq!(next_day, first, "the next day starts where it stands again");
         assert!(ring(next_day) <= 60);
     }
 
@@ -21766,10 +22049,14 @@ mod tests {
             leg(&mut mind, Pos::new(40, 160), Why::Explore),
             Pos::new(0, 220)
         );
-        // Not going on: the spiral round the camp, as before.
+        // Not going on: the spiral round where it stands (3 December
+        // 2026, P6; before, round the camp).
         let mut day = Mind::new(camp);
         let spiral = leg(&mut day, Pos::new(300, 100), Why::Hunger);
-        assert!((spiral.x - camp.x).abs().max((spiral.y - camp.y).abs()) <= 60);
+        assert!((spiral.x - 300).abs().max((spiral.y - 100).abs()) <= 60);
+        // Back by its camp, the spiral turns round the camp again.
+        let near = leg(&mut day, Pos::new(110, 100), Why::Hunger);
+        assert!((near.x - camp.x).abs().max((near.y - camp.y).abs()) <= 60);
     }
 
     /// `rules` that learn the dark (1 December 2026): the light, the
@@ -22474,6 +22761,8 @@ mod tests {
                                     gather_j_per_hour: 0,
                                     light_umin: u64::MAX,
                                     dark_kj: 0,
+                                    return_permille: 1000,
+                                    night_pace_permille: 1000,
                                 },
                             ),
                         )),
