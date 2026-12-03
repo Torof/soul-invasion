@@ -27,8 +27,9 @@
 //! - **She walks away**: it walks behind her ([`crate::Intention::Follow`]:
 //!   her way whole when near, else to where it sees her), at its own pace.
 //!   A child its hearth feeds, standing at its camp, lets her go: it is
-//!   left in camp (D58's `fed_until_years`, kept; !Kung and Hadza children
-//!   of some three to eight stay in camp when their mothers go out).
+//!   left in camp (D58; with the dependence count, one its hearth feeds
+//!   more than any one person, D69 step 3; !Kung and Hadza children of
+//!   some three to eight stay in camp when their mothers go out).
 //! - **She stands in its sight**: it lives its own day, but no walk of its
 //!   own takes it beyond its sight of her (the leash, [`leashed`]), but for
 //!   thirst. In the dark, near her, it lies down by her.

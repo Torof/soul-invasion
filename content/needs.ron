@@ -630,18 +630,16 @@
     //                          state stands for (place_buckets).
     // group_max:            6 — a group holds six at most, its caller
     //                          with it.
-    // follows_mother_years: 12 — a child under twelve keeps to its carer
-    //                          it sees (its mother, else its father: O16,
-    //                          1 December 2026): it walks behind her when
-    //                          she walks away, no walk of its own takes it
-    //                          beyond its sight of her, it lies down by
-    //                          her in the dark, and says nothing at the
-    //                          fire but her move home. A child its hearth
-    //                          feeds, at its camp, lets her go (left in
-    //                          camp). Twelve is a simplification, named:
-    //                          the Hadza child of 3 to 8 seldom goes out
-    //                          with its mother, over 8 it may (Blurton
-    //                          Jones 1993, in Konner 2005).
+    // follows_mother_years: absent (D69, step 3, 3 December 2026: no age
+    //                          written) — who keeps to its carer is the
+    //                          one its dependence count keeps to (the
+    //                          section `dependence`): it walks behind her
+    //                          when she walks away, no walk of its own
+    //                          takes it beyond its sight of her, it lies
+    //                          down by her in the dark (O16). One its
+    //                          hearth feeds, at its camp, lets her go
+    //                          (left in camp). Read only without the
+    //                          count: twelve before.
     // carer_look_minutes: (360, 60) — out of its sight, the child walks to
     //                          where it last saw her if that was within
     //                          six game hours by day, one by night (never
@@ -711,7 +709,6 @@
         choices: 3,
         plants_per_gatherer: 2,
         group_max: 6,
-        follows_mother_years: 12,
         carer_look_minutes: (360, 60),
         look_percent_by_will: [(0, 0), (100, 40)],
         look_legs: 3,
@@ -953,27 +950,29 @@
     // for its own (below) and what it carries beyond its own store (the
     // stock way, about three days); who is
     // hungry at the camp eats there before it eats its own, the young
-    // first (under `fed_until_years`, then under sixteen, the grown after
+    // first (those that depend on others, by_count below; the grown after
     // them, while the reserve does not cover what the younger can still
     // eat today). It spoils by what it holds, as food does anywhere. At
     // dawn each body at the hearth sees the reserve and the hunger of its
-    // own (its spouse, its children under sixteen): one that sees its own
+    // own (its spouse, its children that depend on others): one that sees its own
     // hungry and the reserve short gathers for them too, as many days as
     // for itself, and of what it gathers then carries their share home
     // uneaten. Absent: each eats what it gathers.
-    // fed_until_years:   8 — a child is fed by the hearth until eight and
-    //                        does not gather alone (the project lead: a
-    //                        child of two does not feed itself); from eight
-    //                        it gathers and puts down like the others;
-    // young_first_until_years: 12 — « the young first » (the project lead,
-    //                        25 November 2026; at twelve since the life lot
-    //                        the same day, sixteen before): who is younger
-    //                        eats from the reserve before the others, and
-    //                        its coming days are the ones the others care
-    //                        for; from twelve a child eats as the grown do
-    //                        (Hadza and !Kung children of ten to twelve
-    //                        gather much of their own food). Absent:
-    //                        sixteen;
+    // by_count: true — who the hearth feeds is who depends on others by
+    //                        its dependence count (D69, step 3, 3 December
+    //                        2026, the project lead: « aucun âge écrit »):
+    //                        the share of what it ate that others gave it,
+    //                        what it ate at the reserve beyond what it laid
+    //                        there among it, is `dependence.keeps_to_permille`
+    //                        or more. Its hearth feeding it more than any
+    //                        one person, it does not gather alone (it eats
+    //                        what it sees) and stays at the camp when its
+    //                        people go out; a dependent eats first (« the
+    //                        young first ») and is a parent's own. Before:
+    //                        `fed_until_years` 8 (fed by the hearth, no
+    //                        gathering alone) and `young_first_until_years`
+    //                        12 (eats first), read now only without the
+    //                        count;
     // care_percent: (0, 100) — the innate care for the young's coming days
     //                        (the project lead, « les jeunes d'abord »): a
     //                        grown body counts in its own store this share
@@ -1030,7 +1029,7 @@
     //                        project lead, 26 November 2026, from the case
     //                        of a hungry child waiting at the camp, food
     //                        laid there no longer waking it): an awake
-    //                        grown body, or a child past fed_until_years,
+    //                        grown body, or a child its hearth no longer feeds,
     //                        who sees a young one of its hearth (fed by
     //                        it, seen at the dawn circle) hungry within 6
     //                        tiles feeds it: what it carries, walking to
@@ -1071,8 +1070,7 @@
     //                        jamais », the floor lowered to 15 for the
     //                        giver). Absent: no floor.
     pooling: (
-        fed_until_years: 8,
-        young_first_until_years: 12,
+        by_count: true,
         care_percent: (0, 100),
         own_care_percent: 200,
         care_days: 2,
@@ -1831,8 +1829,10 @@
     // told_per_night: 2 — beliefs a body tells at a fire at most (one it
     //                just came to, heard, or renewed by a mark);
     // copy_credit:   50 — the least credit in the teller to take it;
-    // child_years:   16 — under it, a listener takes a belief without
-    //                carrying its problem.
+    // child_years:   absent (D69, step 3: no age written) — one that
+    //                depends on others by its dependence count takes a
+    //                belief without carrying its problem; sixteen before,
+    //                read now only without the count.
     // acting:        its second step (D59, amended 27 November 2026; the
     //                project lead: a belief is held through fear or reward;
     //                fear weighs about twice a reward, loss aversion).
@@ -1909,7 +1909,6 @@
         half_seasons: 4,
         told_per_night: 2,
         copy_credit: 50,
-        child_years: 16,
         acting: (
             strength_kin_death: 100,
             strength_own: 60,

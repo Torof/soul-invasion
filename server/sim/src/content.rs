@@ -1167,9 +1167,19 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 /// until `fed_until_years` and does not gather alone. Every value is a
 /// D30 placeholder, named and explained in `content/needs.ron`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each a switch of its own step, read from the content"
+)]
 pub struct Pooling {
+    /// Who the hearth feeds is who depends on others by the dependence
+    /// count (D69, step 3: no age written; the content's `dependence`
+    /// must decide). Absent: false, by `fed_until_years`.
+    #[serde(default)]
+    pub by_count: bool,
     /// Until this age a child is fed by the hearth and does not gather
-    /// alone. 0: nothing is pooled.
+    /// alone, without `by_count`. 0 and no `by_count`: nothing is pooled.
+    #[serde(default)]
     pub fed_until_years: u32,
     /// « The young first » (the project lead, 25 November 2026, then the
     /// life lot the same day: "les jeunes d'abord" at twelve, no longer at
@@ -1288,6 +1298,7 @@ impl Pooling {
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
+            by_count: false,
             fed_until_years: 8,
             young_first_until_years: 12,
             care_percent: (0, 100),
@@ -1332,7 +1343,7 @@ impl Pooling {
     /// Whether anything is pooled.
     #[must_use]
     pub fn on(&self) -> bool {
-        self.fed_until_years > 0
+        self.by_count || self.fed_until_years > 0
     }
 
     /// Whether a child that old is fed by the hearth.
@@ -2226,7 +2237,9 @@ pub struct Learning {
     /// belief (1 to 100).
     pub copy_credit: u32,
     /// Under this age (years), a listener takes a belief without having
-    /// lived its problem: the tradition.
+    /// lived its problem: the tradition. Read only without the dependence
+    /// count deciding (D69, step 3: then one that depends on others).
+    #[serde(default)]
     pub child_years: u32,
     /// Its second step, acting (D59, amended 27 November 2026): a belief
     /// weighs on moves, its lever tried and judged. Absent: believe only.
@@ -3681,7 +3694,9 @@ pub struct Decisions {
     pub group_max: u32,
     /// A child younger than this, in years, keeps to its carer it sees
     /// (amended 1 December 2026, O16: before, it took its mother's
-    /// decision at the fire).
+    /// decision at the fire). Read only without the dependence count
+    /// deciding (D69, step 3: then its person by the count).
+    #[serde(default)]
     pub follows_mother_years: u32,
     /// The chance, in per cent, that a present goes looking tomorrow
     /// instead of to a place it knows, by its will: (will, per cent), the
@@ -5419,6 +5434,11 @@ impl Needs {
         self.moving.validate()?;
         self.family.validate()?;
         self.pooling.validate()?;
+        if self.pooling.by_count && !self.dependence.decides() {
+            return Err(ContentError::Needs(
+                "pooling: by_count needs the dependence count deciding (dependence.keeps_to_permille)",
+            ));
+        }
         self.camps.validate()?;
         self.trips.validate()?;
         if let Some(tiredness) = &self.tiredness {
