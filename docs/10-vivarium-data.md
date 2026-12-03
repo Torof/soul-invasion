@@ -398,7 +398,7 @@ clock, the only field no seed decides.
 | `moving.verified[].kind` | What it looked at: `passing` (a place heard of, looked at: D55's first look), `call` (a move called, gone to see before deciding), `own` (its own memory of a place, gone to see before calling a move), `trial` (a home trial lived after following a call) | string |
 | `moving.verified[].told` | What was told: for `call` and `own` the gain a day, per mille of a day of need; 0 otherwise | |
 | `moving.verified[].found` | What it found: for `call` its own day there graded as the gain a day; for `own` the gain of the best place its notes give now; `null` when it never lived a day there, no place won, or for `passing` and `trial` | |
-| `moving.verified[].confirmed` | Found as told: a place as told (passing), its own day there worth `doubt.found_percent` of the gain told or more (call), the call made to the same grove (own), the trial kept (trial) | bool |
+| `moving.verified[].confirmed` | Found as told: a place as told (passing), its own day there making the move worth it to the body (call; before 3 December 2026, `doubt.found_percent` of the gain told), the call made to the same grove (own), the trial kept (trial) | bool |
 | `moving.verified[].trust_before` | Its own record of the teller at that activity before (−100 to 100; 0 for its own memory) | |
 | `moving.verified[].trust_after` | The same, after | |
 | `moving.own_doubt[]` | Each doubt of its own memory before calling a move (D67), when not nothing | list |
