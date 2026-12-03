@@ -7355,6 +7355,9 @@ fn stores_json(m: &sim::brain::StoresMeasure) -> serde_json::Value {
         "rotted": m.learnt.rotted,
         "ate_good": m.learnt.ate_good,
         "told": m.learnt.told,
+        "lean": {"lived": m.lean[0], "told": m.lean[1], "none": m.lean[2]},
+        "lean_days_mean": m.lean_days_mean,
+        "lean_told": m.learnt.lean_told,
     })
 }
 
