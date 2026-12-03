@@ -2094,7 +2094,7 @@ mod tests {
             },
         );
         let mind = brains.minds.get_mut(&id).unwrap();
-        (mind.ways.stock_kj, mind.hearth_carried_kj) = (0, 750);
+        (mind.stores, mind.hearth_carried_kj) = (super::super::Stores::wanting(0), 750);
         mind.fire_seen = Some(Pos::new(5, 5));
         let body = world.body(id).unwrap().clone();
         let lay = |world: &World, brains: &mut Brains| {
