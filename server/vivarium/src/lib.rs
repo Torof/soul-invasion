@@ -7902,13 +7902,15 @@ mod tests {
     /// camp's couples, an infant's nurse is its mother, and the families
     /// follow: the woman heads, her husband and her children are in hers.
     /// The life lot's content (25 November 2026): « the young first » at
-    /// the hearth are those under twelve; a stock kept is judged over
+    /// the hearth are those that depend on others by their count (D69,
+    /// step 3; under twelve before); a stock kept is judged over
     /// three seasons, so one begun on autumn's first day is judged
     /// through the end of the next spring.
     #[test]
     fn the_life_lot_s_content_values() {
         let needs = &content().needs;
-        assert_eq!(needs.pooling.young_first_until_years, 12);
+        assert!(needs.pooling.by_count && needs.dependence.decides());
+        assert_eq!(needs.pooling.fed_until_years, 0, "no age written");
         let cycle = Calendar::default().days_per_cycle();
         assert_eq!(cycle, 64);
         let days = needs.trials.days_for("stock_kj", cycle);

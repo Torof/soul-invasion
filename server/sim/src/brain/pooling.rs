@@ -116,13 +116,79 @@ pub(super) fn fed_by_hearth(
     body: &Body,
 ) -> bool {
     on(rules)
-        && rules.needs.pooling.fed(world.age_milli(body))
-        && !world.is_infant(body, rules)
+        && hearth_fed(world, rules, reserves, body)
         && (!reserves.dawned
             || reserves
                 .young
                 .values()
                 .any(|young| young.contains(&(body.id(), true))))
+}
+
+/// Whether `body` depends on others (D69, step 3): with the dependence
+/// count deciding, a carried infant, or one its count says depends
+/// ([`super::dependence::Count::depends`], read at nightfall); no age.
+/// Without the count, younger than `fallback_milli`, the written age kept
+/// for a content that has none.
+pub(super) fn depends(
+    world: &World,
+    rules: &Content,
+    reserves: &Reserves,
+    body: &Body,
+    fallback_milli: u64,
+) -> bool {
+    if rules.needs.dependence.decides() {
+        return world.is_infant(body, rules) || reserves.dependent.contains_key(&body.id());
+    }
+    world.age_milli(body) < fallback_milli
+}
+
+/// Whether `body` is fed by its hearth, past infancy (D58's
+/// `fed_until_years`; D69, step 3): with the count deciding, it depends
+/// and its hearth fed it more than any one person; else younger than
+/// `fed_until_years`.
+pub(super) fn hearth_fed(world: &World, rules: &Content, reserves: &Reserves, body: &Body) -> bool {
+    if world.is_infant(body, rules) {
+        return false;
+    }
+    if rules.needs.dependence.decides() {
+        return reserves.dependent.get(&body.id()) == Some(&super::dependence::Bond::Hearth);
+    }
+    rules.needs.pooling.fed(world.age_milli(body))
+}
+
+/// Whether `body` is a dependent not carried (D69, step 3): it gives
+/// nothing, gathers for nobody, bears no hunger bar; without the count,
+/// younger than `fed_until_years`.
+pub(super) fn fed_young(world: &World, rules: &Content, reserves: &Reserves, body: &Body) -> bool {
+    if rules.needs.dependence.decides() {
+        return !world.is_infant(body, rules) && reserves.dependent.contains_key(&body.id());
+    }
+    rules.needs.pooling.fed(world.age_milli(body))
+}
+
+/// Whether `body`, with its own `mind`, is a dependent past infancy by
+/// its own count (D69, step 3), as it knows itself this hour; without the
+/// count, younger than `fed_until_years`.
+pub(super) fn fed_by_own_count(world: &World, rules: &Content, body: &Body, mind: &Mind) -> bool {
+    if rules.needs.dependence.decides() {
+        return !world.is_infant(body, rules) && mind.dependence.depends(&rules.needs.dependence);
+    }
+    rules.needs.pooling.fed(world.age_milli(body))
+}
+
+/// Whether `body` is among the young who eat first (D58; D69, step 3):
+/// with the count deciding, it depends; else younger than
+/// `young_first_until_years`.
+pub(super) fn young_first(
+    world: &World,
+    rules: &Content,
+    reserves: &Reserves,
+    body: &Body,
+) -> bool {
+    if rules.needs.dependence.decides() {
+        return depends(world, rules, reserves, body, 0);
+    }
+    rules.needs.pooling.young_first(world.age_milli(body))
 }
 
 /// The camp of a home: its campement's fire, the home of its oldest
@@ -213,6 +279,11 @@ pub(super) struct Reserves {
     /// with the giver (the dependence count): the meal it makes is the
     /// giver's gift. Cleared at nightfall.
     pub(super) feeding: BTreeMap<ItemId, BodyId>,
+    /// Who depends on others by its dependence count, with its bond (D69,
+    /// step 3), read at nightfall ([`super::Brains::see_dependent`]): it
+    /// replaces the written ages of who is fed by its hearth (8), eats
+    /// first (12), is a parent's own and is grown (16).
+    pub(super) dependent: BTreeMap<BodyId, super::dependence::Bond>,
 }
 
 /// A heap of a reserve, or carried: its id, where it lies, its energy and
@@ -546,11 +617,10 @@ fn young_ahead(
     reserves: &Reserves,
     (camp, body): (Pos, &Body),
 ) -> u64 {
-    let age = world.age_milli(body);
-    if rules.needs.pooling.fed(age) {
+    if fed_young(world, rules, reserves, body) {
         return 0;
     }
-    let grown = !rules.needs.pooling.young_first(age);
+    let grown = !young_first(world, rules, reserves, body);
     let seen = rules.needs.pooling.young_seen;
     // A young one dead out of its sight is still ahead of it (B24,
     // amended 2 December 2026: before, its death was known at once,
@@ -654,7 +724,7 @@ pub(super) fn feed_young(
     if !pooling.young_seen
         || !on(rules)
         || body.condition().asleep
-        || pooling.fed(world.age_milli(body))
+        || fed_young(world, rules, reserves, body)
         || world.is_infant(body, rules)
     {
         return None;
@@ -935,6 +1005,10 @@ pub(super) fn put_down(
     if near(tile, here) {
         reserves.put(camp, tile, spare.item);
         mind.hearth_put_kj += spare.kj;
+        // What it laid is its own when it eats there (D69, step 3).
+        if rules.needs.dependence.on() {
+            mind.dependence.laid_at_hearth(spare.kj);
+        }
         // Its caller of the day sees it lay it, if it stands in sight
         // (D56, amended 1 December 2026).
         if let Some(caller) = mind
@@ -1034,7 +1108,8 @@ pub(super) fn gives_way(
     seed: u64,
 ) -> Option<HungerTier> {
     let pooling = &rules.needs.pooling;
-    if !on(rules) || pooling.fed(world.age_milli(body)) {
+    // A dependent bears no hunger bar (D69, step 3).
+    if !on(rules) || fed_by_own_count(world, rules, body, mind) {
         return None;
     }
     match pooling.tier(fat_left_percent(rules, body)) {
@@ -1064,12 +1139,18 @@ fn for_hearth(kj: u64, store: u64, owed: u64) -> u64 {
 }
 
 /// Whether `other` is one of `body`'s own: its spouse (a second wife
-/// too, D49), or its child under sixteen.
-fn is_own(world: &World, body: &Body, other: &Body) -> bool {
+/// too, D49), or its child that depends on others (D69, step 3: before,
+/// under sixteen; still so without the dependence count).
+fn is_own(
+    world: &World,
+    rules: &Content,
+    reserves: &Reserves,
+    (body, other): (&Body, &Body),
+) -> bool {
     body.spouse() == Some(other.id())
         || other.spouse() == Some(body.id())
         || ((other.mother() == Some(body.id()) || other.father() == Some(body.id()))
-            && world.age_milli(other) < OWN_CHILD_MILLI)
+            && depends(world, rules, reserves, other, OWN_CHILD_MILLI))
 }
 
 impl Brains {
@@ -1121,21 +1202,21 @@ impl Brains {
             }
             let young: Vec<(&Body, u64)> = bodies
                 .iter()
-                .filter(|b| pooling.young_first(world.age_milli(b)))
+                .filter(|b| young_first(world, rules, &self.reserves, b))
                 .map(|b| (*b, need_kj_per_day(rules, b)))
                 .collect();
             self.reserves.young.insert(
                 camp,
                 young
                     .iter()
-                    .map(|(b, _)| (b.id(), pooling.fed(world.age_milli(b))))
+                    .map(|(b, _)| (b.id(), hearth_fed(world, rules, &self.reserves, b)))
                     .collect(),
             );
             let days = u64::from(pooling.care_days);
             let young_need: u64 = young.iter().map(|(_, need)| need * days).sum();
             let uncovered = young_need.saturating_sub(reserve_kj);
             for body in &bodies {
-                if pooling.fed(world.age_milli(body)) && !world.is_infant(body, rules) {
+                if fed_young(world, rules, &self.reserves, body) {
                     continue;
                 }
                 let Some(mind) = self.minds.get_mut(&body.id()) else {
@@ -1145,13 +1226,15 @@ impl Brains {
                 let stock = mind.ways.stock_kj;
                 let hungry_own: u64 = bodies
                     .iter()
-                    .filter(|o| o.id() != body.id() && is_own(world, body, o))
+                    .filter(|o| {
+                        o.id() != body.id() && is_own(world, rules, &self.reserves, (body, o))
+                    })
                     .filter(|o| o.condition().hunger.points() >= HUNGRY)
                     .map(|o| need_kj_per_day(rules, o) * stock / own_need)
                     .sum();
                 let seen = hungry_own.saturating_sub(reserve_kj);
                 let cared = if pooling.cares()
-                    && !pooling.young_first(world.age_milli(body))
+                    && !young_first(world, rules, &self.reserves, body)
                     && uncovered > 0
                 {
                     let care = u64::from(mind.care);
@@ -1159,7 +1242,7 @@ impl Brains {
                     let weighed: u64 = young
                         .iter()
                         .map(|(y, need)| {
-                            let w = if is_own(world, body, y) {
+                            let w = if is_own(world, rules, &self.reserves, (body, y)) {
                                 own_care
                             } else {
                                 care
@@ -1475,6 +1558,58 @@ mod tests {
     }
 
     #[test]
+    fn a_hungry_child_its_hearth_feeds_does_not_gather_one_that_feeds_itself_does() {
+        // D69, step 3: no age written. The same child of five, in its
+        // camp's circle: its count says its hearth fed it, it bears its
+        // hunger at the camp; its count says it fed itself, it gathers.
+        use crate::crops::tests::{body_by, run_to, valley_with};
+        for (by_hearth, gathers) in [(true, false), (false, true)] {
+            let (mut world, mut rules, _, bramble) = valley_with("bramble");
+            rules.needs.fire = Fire::placeholders();
+            rules.needs.pooling = Pooling {
+                by_count: true,
+                fed_until_years: 0,
+                ..Pooling::placeholders()
+            };
+            assert!(rules.needs.dependence.decides());
+            run_to(&mut world, &rules, 28);
+            let id = body_by(&mut world, &bramble);
+            let year = u64::from(world.calendar().days_per_age_year());
+            world.set_birth(id, 5 * year, Sex::Female);
+            world.step(&rules, &mut Vec::new());
+            hungry(&mut world, &rules, id, 70);
+            let mut brains = Brains::new(7);
+            let at = world.body(id).unwrap().pos();
+            brains.adopt_at(&world, &rules, id, at);
+            let need = need_kj_per_day(&rules, world.body(id).unwrap());
+            let mind = brains.minds.get_mut(&id).unwrap();
+            mind.tile_umin = crate::brain::HOUR_UMIN;
+            mind.dependence = super::super::DependenceCount::default();
+            if by_hearth {
+                mind.dependence.fed_by_hearth(need * 8);
+            } else {
+                mind.dependence.fed_self(need * 8);
+            }
+            brains.see_dependent(&world, &rules);
+            brains.reserves.dawned = true;
+            let camp = camp_of(&brains.reserves, brains.minds[&id].ways.home);
+            let fed = hearth_fed(&world, &rules, &brains.reserves, world.body(id).unwrap());
+            assert_eq!(fed, by_hearth);
+            brains.reserves.young.insert(camp, vec![(id, fed)]);
+            let (mut gathered, mut events) = (false, Vec::new());
+            for _ in 0..30 {
+                events.clear();
+                world.step(&rules, &mut events);
+                for (_, d) in brains.think(&world, &rules, &events) {
+                    gathered |= matches!(d.intention, Intention::Gather { .. });
+                    world.queue(d.intention);
+                }
+            }
+            assert_eq!(gathered, gathers, "fed by its hearth {by_hearth}");
+        }
+    }
+
+    #[test]
     fn a_hungry_child_under_eight_does_not_gather_one_of_eight_does() {
         use crate::crops::tests::{body_by, run_to, valley_with};
         // Its hearth: none known yet (before the first dawn), lay down in
@@ -1494,6 +1629,8 @@ mod tests {
             } else {
                 Pooling::default()
             };
+            // The written age, without the dependence count (D69, step 3).
+            rules.needs.dependence = crate::content::Dependence::default();
             run_to(&mut world, &rules, 28);
             let id = body_by(&mut world, &bramble);
             let year = u64::from(world.calendar().days_per_age_year());

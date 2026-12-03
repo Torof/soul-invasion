@@ -122,7 +122,12 @@ pub(super) fn weighs_ties(rules: &Content) -> bool {
 /// What `id` standing at `here` would sleep with if it lay here tonight:
 /// the others it sees within the fire's reach (`trials.imitate_tiles`),
 /// its spouse among them or not, its young children here or not.
-pub(super) fn night_here(world: &World, rules: &Content, id: BodyId, here: Pos) -> Night {
+pub(super) fn night_here(
+    world: &World,
+    rules: &Content,
+    (id, mind): (BodyId, &Mind),
+    here: Pos,
+) -> Night {
     let reach = i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
     let spouse = world.body(id).and_then(Body::spouse);
     let mut night = Night::default();
@@ -140,8 +145,14 @@ pub(super) fn night_here(world: &World, rules: &Content, id: BodyId, here: Pos) 
             spouse_alive = true;
             night.spouse_here = near;
         }
-        let child =
-            (b.mother() == Some(id) || b.father() == Some(id)) && world.age_milli(b) < 16_000;
+        // Its young: with the dependence count deciding, a child it fed
+        // lately (D69, step 3); else one under sixteen.
+        let young = if rules.needs.dependence.decides() {
+            mind.dependence.given_to(b.id()) > 0
+        } else {
+            world.age_milli(b) < 16_000
+        };
+        let child = (b.mother() == Some(id) || b.father() == Some(id)) && young;
         if child && !near {
             night.apart.children += 1;
         }
@@ -298,7 +309,7 @@ pub(super) fn trip_worth(
     let rest = rested(world, rules, body, mind.sky.night_ticks());
     trip.out.cost = walk_cost(rules, (0, rest), minutes, speed);
     if weighs_ties(rules) {
-        let out = night_here(world, rules, id, here);
+        let out = night_here(world, rules, (id, mind), here);
         let at_home = mind.home_night.unwrap_or(out);
         let lack = |night| i64::try_from(night_ties(rules, mind.sociable, night)).unwrap_or(0);
         trip.out.gain -= lack(out);

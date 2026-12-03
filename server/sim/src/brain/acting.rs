@@ -510,7 +510,7 @@ impl Brains {
                 continue;
             }
             let kin = match dead_body {
-                Some(b) => super::learning::kin_times(world, learning, b, id) > 0,
+                Some(b) => super::learning::kin_times(world, learning, b, (id, None)) > 0,
                 None => world.body(id).is_some_and(|me| {
                     me.spouse() == Some(dead)
                         || me.mother() == Some(dead)
@@ -618,7 +618,8 @@ impl Brains {
             let Some(body) = world.body(id) else {
                 continue;
             };
-            let grown = world.age_milli(body) >= 16_000;
+            // Grown: one that does not depend on others (D69, step 3).
+            let grown = !super::pooling::depends(world, rules, &self.reserves, body, 16_000);
             let home = place_of(mind.ways.home, side);
             let will = mind.will;
             let mut said = Vec::new();

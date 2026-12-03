@@ -970,12 +970,34 @@ fn copy_needed(
         .map(|l| l.unlived_copy_credit.max(learning.copy_credit))
 }
 
+/// Whether `body` believes as a child, without having lived (the
+/// tradition): with the dependence count deciding, one that depends on
+/// others (D69, step 3); else under `child_years`.
+fn believes_as_child(
+    world: &World,
+    (rules, learning): (&Content, &Learning),
+    body: &Body,
+    mind: &Mind,
+) -> bool {
+    if rules.needs.dependence.decides() {
+        return mind.dependence.depends(&rules.needs.dependence);
+    }
+    world.age_milli(body) < u64::from(learning.child_years) * 1000
+}
+
 /// The kin relation of the sick `sick` to `seer` (D59): its weight in
-/// the draw, 0 when not a kin. A child under sixteen of the seer's weighs
-/// `child_times`; its spouse and its parent, once.
-pub(super) fn kin_times(world: &World, learning: &Learning, sick: &Body, seer: BodyId) -> u32 {
+/// the draw, 0 when not a kin. A young child of the seer's weighs
+/// `child_times`: `young`, one that depends on others by its dependence
+/// count (D69, step 3), else under sixteen; its spouse and its parent,
+/// once.
+pub(super) fn kin_times(
+    world: &World,
+    learning: &Learning,
+    sick: &Body,
+    (seer, young): (BodyId, Option<bool>),
+) -> u32 {
     let parent_of_sick = sick.mother() == Some(seer) || sick.father() == Some(seer);
-    if parent_of_sick && world.age_milli(sick) < 16_000 {
+    if parent_of_sick && young.unwrap_or_else(|| world.age_milli(sick) < 16_000) {
         return learning.child_times.max(1);
     }
     if sick.spouse() == Some(seer) {
@@ -1340,11 +1362,17 @@ impl Brains {
             else {
                 continue;
             };
+            // Young: with the dependence count deciding, one that depends
+            // on others (D69, step 3).
+            let young = rules.needs.dependence.decides().then(|| {
+                world.is_infant(sick_body, rules)
+                    || sick_mind.dependence.depends(&rules.needs.dependence)
+            });
             for &seer in present {
                 if seer == s {
                     continue;
                 }
-                let times = kin_times(world, learning, sick_body, seer);
+                let times = kin_times(world, learning, sick_body, (seer, young));
                 let (Some(mind), Some(body)) = (self.minds.get_mut(&seer), world.body(seer)) else {
                     continue;
                 };
@@ -1414,7 +1442,7 @@ impl Brains {
     /// by the same credit. Children learn first from their parents
     /// (vertical transmission), wherever the family sleeps: a child out
     /// with its mother learnt nothing from her before. At dawn, for the
-    /// night that closed: a child past infancy and under `child_years`, a
+    /// night that closed: a child past infancy that depends on others by its count (D69, step 3; without the count, under `child_years`), a
     /// living parent lying within the fire's reach of it
     /// (`trials.imitate_tiles`), neither asleep when the night fell (the
     /// tales are told in the evening, D55 amended that day). Only the
@@ -1443,7 +1471,18 @@ impl Brains {
         };
         let mut by: BTreeMap<BodyId, Vec<BodyId>> = BTreeMap::new();
         for child in world.bodies() {
-            if world.age_milli(child) >= child_milli || !awake(child) {
+            let counted = rules.needs.dependence.decides();
+            if (!counted && world.age_milli(child) >= child_milli) || !awake(child) {
+                continue;
+            }
+            // A child: with the dependence count deciding, one that depends
+            // on others (D69, step 3); else under `child_years`.
+            if counted
+                && self
+                    .minds
+                    .get(&child.id())
+                    .is_none_or(|m| !m.dependence.depends(&rules.needs.dependence))
+            {
                 continue;
             }
             for parent in [child.mother(), child.father()].into_iter().flatten() {
@@ -1633,7 +1672,7 @@ impl Brains {
             return;
         };
         let carries = carries_fresh(rules, cycle, mind, told.kind, dawn);
-        let child = world.age_milli(body) < u64::from(learning.child_years) * 1000;
+        let child = believes_as_child(world, (rules, learning), body, mind);
         let Some(needed) = copy_needed(rules, learning, told.kind, (carries, child)) else {
             return;
         };
@@ -2072,6 +2111,7 @@ pub(super) mod tests {
         ill(&mut world, &mut brains, &rules, carrier, 2);
         let record = brains.beliefs()[0].record;
         let _ = brains.news();
+        brains.raised(&world, &rules, child, None);
         on_day(&mut world, 3);
         let learning = rules.needs.learning.clone().unwrap();
         brains.tell_beliefs(&world, &rules, &learning, &ids);
@@ -2215,6 +2255,7 @@ pub(super) mod tests {
         let record = belief(&mut brains, mother, (kind, 0));
         let learning = rules.needs.learning.clone().unwrap();
         let fresh = |brains: &mut Brains| hold(brains, mother, (kind, record, mother), (40, true));
+        brains.raised(&world, &rules, child, Some(mother));
         on_day(&mut world, 41);
         // Asleep when the night fell: it told nothing that evening.
         fresh(&mut brains);
@@ -2265,6 +2306,7 @@ pub(super) mod tests {
         let record = belief(&mut brains, elder, (kind, 0));
         hold(&mut brains, elder, (kind, record, elder), (40, false));
         hold(&mut brains, other, (kind, record, elder), (40, false));
+        brains.raised(&world, &rules, child, None);
         on_day(&mut world, 41);
         let learning = rules.needs.learning.clone().unwrap();
         // A calm night: nothing fresh, nothing told.
@@ -2475,11 +2517,11 @@ pub(super) mod tests {
         let body = world.body(infant).unwrap();
         for parent in [mother, father] {
             assert_eq!(
-                kin_times(&world, &learning, body, parent),
+                kin_times(&world, &learning, body, (parent, None)),
                 learning.child_times
             );
         }
-        assert_eq!(kin_times(&world, &learning, body, stranger), 0);
+        assert_eq!(kin_times(&world, &learning, body, (stranger, None)), 0);
     }
 
     /// The problem of getting lost in the dark.
@@ -2674,6 +2716,7 @@ pub(super) mod tests {
             })
             .0;
         hold(&mut brains, teller, (kind, record, teller), (2, true));
+        brains.raised(&world, &rules, child, None);
         on_day(&mut world, 3);
         let learning = rules.needs.learning.clone().unwrap();
         brains.tell_beliefs(&world, &rules, &learning, &ids);
