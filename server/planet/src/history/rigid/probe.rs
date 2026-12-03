@@ -150,7 +150,6 @@ pub(crate) struct Tally {
     /// summed (degrees), as the front lay and as laid taut.
     pub(crate) born_corners: [u32; 2],
     pub(crate) born_turn: [f64; 2],
-    pub(crate) born_km: i64,
     /// Continental crust's volume changed by each part of the steps,
     /// km³: before the motion, the motion, after it (piles, scraping,
     /// flow, welds), the rifts, the floor fossilised; and the flow alone.

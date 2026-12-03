@@ -24,13 +24,6 @@ const HOLDS_MY: i64 = 10;
 /// than 10° (cos, at [`ONE`]).
 const TURNED_COS: i64 = 984_808;
 
-/// A front gives way once this much of it fails, km (or half of it).
-const FAILS_KM: i64 = 300;
-
-/// A trench's line is born taut: straight through the floor that gave
-/// way, bending only where the front bends more than this, km.
-const TRENCH_TAUT_KM: i64 = 100;
-
 /// A trench whose slab pulls less than this, ‰ of a whole old slab, on
 /// the whole of its length, two steps running, dies.
 const TRENCH_DIES: i64 = 100;
@@ -59,35 +52,10 @@ fn runs(w: &mut Rigid, k: usize, flag: &[bool]) -> Vec<(usize, bool)> {
 
 pub(crate) fn before_motion(w: &mut Rigid) {
     let s = w.s;
-    // Fronts pushed harder than they hold, two steps running, give way.
-    for l in &mut w.net.lines {
-        if l.kind != LineKind::Front {
-            continue;
-        }
-        for v in &mut l.v {
-            v.pressed = if v.load > 1000 {
-                v.pressed.saturating_add(w.tick_my as u32)
-            } else {
-                0
-            };
-        }
-    }
-    let count = w.net.lines.len();
-    for k in 0..count {
-        if w.net.lines[k].kind != LineKind::Front {
-            continue;
-        }
-        // The whole front gives way once a stretch of it fails: a
-        // trench is born whole, between the front's two ends.
-        let l = &w.net.lines[k];
-        let failing: i64 = (0..l.v.len() - 1)
-            .filter(|&i| i64::from(l.v[i].pressed) >= HOLDS_MY * TICKS_MY)
-            .map(|i| arc_km(l.v[i].p, l.v[i + 1].p))
-            .sum();
-        if failing >= FAILS_KM.min(l.km() / 2) {
-            born_of_front(w, k);
-        }
-    }
+    // Fronts pushed harder than they hold bend their heavy floor down; a
+    // run of it bent as deep as its plate is thick is a slab, the front
+    // there a trench.
+    bend_fronts(w);
     // Trenches die where their plates part, or where the floor that comes
     // to them is too young to sink; ridges where their plates close
     // across them; fronts that open become ridges.
@@ -164,6 +132,9 @@ pub(crate) fn before_motion(w: &mut Rigid) {
                 v.pressed = 0;
                 v.corner = false;
                 v.transform = false;
+                if l.kind != LineKind::Trench {
+                    v.slab_km = 0;
+                }
             }
         }
     }
@@ -206,59 +177,102 @@ pub(crate) fn before_motion(w: &mut Rigid) {
     let _ = s;
 }
 
-/// A front's run gave way: a trench is born along it, whole, the older
-/// floor sinking (an ocean under a continent), its line taut.
-fn born_of_front(w: &mut Rigid, k: usize) {
-    let l = &w.net.lines[k];
+/// The side of front `l` whose floor would sink, and its age: the older
+/// ocean floor (an ocean under a continent); none between continents.
+fn sinking_side(w: &Rigid, l: &Line) -> Option<(bool, i64)> {
     let mid_i = l.v.len() / 2;
     let x = l.v[mid_i].p;
     let n = l.normal_at(mid_i);
     let (lc, la) = w.crust_at(l.left, step(x, n, 40));
     let (rc, ra) = w.crust_at(l.right, step(x, scale(n, -ONE), 40));
     let sinks_left = match (lc == OCEAN, rc == OCEAN) {
-        (false, false) => return,
+        (false, false) => return None,
         (true, false) => true,
         (false, true) => false,
         (true, true) => la >= ra,
     };
-    let age = if sinks_left { la } else { ra };
-    // Floor sinks where its edge, bent as deep as the plate is thick,
-    // weighs more than its crust floats.
-    if forces::slab_kg_m(age, forces::plate_m(age) / 1000, w.excess_k()) <= 0 {
-        return;
+    Some((sinks_left, if sinks_left { la } else { ra }))
+}
+
+/// A front's floor bent down at a point over `ticks`, km: it goes down as
+/// fast as its plates close while the front is pushed harder than it
+/// holds (what converges goes down: Gurnis et al. 2004; Hall et al.
+/// 2003), and comes back up as a slab drains (`drain`, µm a year) when it
+/// is not.
+pub(crate) fn bent_km(km: i64, closing_um: i64, pushed: bool, drain_um: i64, ticks: i64) -> i64 {
+    if pushed && closing_um > 0 {
+        km + closing_um * ticks / (1000 * TICKS_MY)
+    } else {
+        (km - drain_um * ticks / (1000 * TICKS_MY)).max(0)
     }
-    let pts: Vec<V3> = l.v.iter().map(|v| v.p).collect();
-    let keep = square::taut(&pts, TRENCH_TAUT_KM);
-    if super::probe::on() {
-        let kept: Vec<V3> = keep.iter().map(|&i| pts[i]).collect();
-        let (a, b) = (super::probe::turns(&pts), super::probe::turns(&kept));
-        super::probe::with(|t| {
-            t.born_corners[0] += a.iter().filter(|&&x| x > 30.0).count() as u32;
-            t.born_corners[1] += b.iter().filter(|&&x| x > 30.0).count() as u32;
-            t.born_turn[0] += a.iter().sum::<f64>();
-            t.born_turn[1] += b.iter().sum::<f64>();
-            t.born_km += arc_km(pts[0], pts[pts.len() - 1]);
-        });
+}
+
+/// A trench is born point by point (step R4 of the rigid plan, 3
+/// December 2026; the tissue's law of 2 December): where a front is
+/// pushed harder than it holds and its heavier floor's edge, bent as deep
+/// as its plate is thick, weighs more than its crust floats, that floor
+/// goes down as the plates close across the front; a run of it bent that
+/// deep is a slab, and the front there a trench, its line as it lies. The
+/// slab then grows from what converges ([`motion::advance`]) and lives
+/// while it pulls ([`TRENCH_DIES`]): a short push leaves a slab too short
+/// to go on alone. (Before: a front that had failed over 300 km for 10 My
+/// became a trench whole, drawn taut, with a slab as deep as its plate
+/// is thick at once.)
+fn bend_fronts(w: &mut Rigid) {
+    let x_k = w.excess_k();
+    let drain = motion::SLAB_DRAIN_UM * motion::sinking_milli(w.viscosity()) / 1000;
+    let ticks = w.tick_my;
+    let count = w.net.lines.len();
+    for k in 0..count {
+        let l = &w.net.lines[k];
+        if l.kind != LineKind::Front {
+            continue;
+        }
+        let Some((sinks_left, age)) = sinking_side(w, l) else {
+            continue;
+        };
+        let deep = forces::plate_m(age) / 1000;
+        // The edge, bent as deep as the plate is thick, must sink.
+        if forces::slab_kg_m(age, deep, x_k) <= 0 {
+            continue;
+        }
+        let close: Vec<i64> = (0..l.v.len()).map(|i| closing(w, l, i)).collect();
+        // Closing: the right plate toward the left; the sinking plate
+        // comes on as fast whichever side it is.
+        let l = &mut w.net.lines[k];
+        for (v, &c) in l.v.iter_mut().zip(&close) {
+            let km = bent_km(i64::from(v.slab_km), c, v.load > 1000, drain, ticks);
+            v.slab_km = km.min(SLAB_FULL_KM) as i32;
+            if km > 0 {
+                v.slab_age = age as i32;
+            }
+        }
+        let flag: Vec<bool> = l.v.iter().map(|v| i64::from(v.slab_km) >= deep).collect();
+        if !flag.iter().any(|&f| f) {
+            continue;
+        }
+        for (j, hit) in runs(w, k, &flag) {
+            if !hit {
+                continue;
+            }
+            let l = &mut w.net.lines[j];
+            if l.sutured {
+                w.log.sutures_subducted += 1;
+            }
+            l.sutured = false;
+            l.fore = NONE;
+            l.kind = LineKind::Trench;
+            l.sinks_left = sinks_left;
+            l.born = w.t;
+            l.dying = 0;
+            for v in &mut l.v {
+                v.slab_km = v.slab_km.max(deep as i32);
+                v.slab_age = age as i32;
+                v.pressed = 0;
+            }
+            w.log.trenches_born_front += 1;
+        }
     }
-    let v: Vec<Vx> = keep.iter().map(|&i| Vx::at(pts[i])).collect();
-    motion::reshape(w, k, v);
-    let l = &mut w.net.lines[k];
-    if l.sutured {
-        w.log.sutures_subducted += 1;
-    }
-    l.sutured = false;
-    l.fore = NONE;
-    l.kind = LineKind::Trench;
-    l.sinks_left = sinks_left;
-    l.born = w.t;
-    l.dying = 0;
-    for v in &mut l.v {
-        // The edge hangs as long as the plate is thick.
-        v.slab_km = (forces::plate_m(age) / 1000) as i32;
-        v.slab_age = age as i32;
-        v.pressed = 0;
-    }
-    w.log.trenches_born_front += 1;
 }
 
 pub(crate) fn after_motion(w: &mut Rigid) {
@@ -876,6 +890,46 @@ fn prune(w: &mut Rigid) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two oceans pushed together for 5 My (the tissue's test, 2
+    /// December): the older floor goes down as fast as they close, 49,
+    /// 150, 299 km in the tissue at 10, 30, 60 mm a year. At 10, the edge
+    /// is not yet bent as deep as an 80 My plate is thick: no trench, and
+    /// it comes back up once the push stops. At 30, a trench whose slab
+    /// pulls more than a dying trench's; at 60, twice that (a slab goes on
+    /// alone past 100 to 150 km: Hall et al. 2003).
+    #[test]
+    fn pushed_oceans_start_a_slab() {
+        let s = Settings::default();
+        let five = 5 * TICKS_MY;
+        let tick = TICKS_MY / 10;
+        let push = |mm: i64| {
+            let mut km = 0;
+            for _ in 0..five / tick {
+                km = bent_km(km, mm * 1000, true, 50_000, tick);
+            }
+            km
+        };
+        let (a, b, c) = (push(10), push(30), push(60));
+        assert_eq!((a, b, c), (50, 150, 300));
+        let deep = forces::plate_m(80) / 1000;
+        assert!(a < deep && b > deep, "{deep}");
+        // Unpushed, the bent edge comes back up at the drain's speed.
+        assert_eq!(bent_km(a, 10_000, false, 50_000, TICKS_MY), 0);
+        let pull = |km: i64| forces::slab_net(&s, 80, km, 0);
+        println!(
+            "pull at 150 km {}, at 300 km {} (dies under {TRENCH_DIES})",
+            pull(b),
+            pull(c)
+        );
+        assert!(pull(b) > TRENCH_DIES, "{}", pull(b));
+        assert!(
+            pull(c) > 2 * pull(b) - pull(b) / 5,
+            "{} {}",
+            pull(b),
+            pull(c)
+        );
+    }
 
     #[test]
     fn a_held_slab_breaks_off_in_ten_to_twenty_five_million_years_today() {
