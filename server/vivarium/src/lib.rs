@@ -2216,6 +2216,9 @@ pub struct Report {
     /// Water: the trips to drink, the drinks, the hollows (D57, amended
     /// 29 November 2026).
     pub water: water::WaterProbe,
+    /// What was learnt instead of known (N2a, O47): the fires passed and
+    /// what the minds made of it, the products of the deeds known.
+    pub learnt: serde_json::Value,
     /// The deaths learnt by those whose ties weighed the dead (N8).
     pub ties_deaths: serde_json::Value,
     /// Fatigue (D61): the gauges at noon and nightfall, the collapses,
@@ -4213,6 +4216,7 @@ pub fn run_watched(
         search: search_probe,
         objectives: objectives_probe,
         water: water_probe,
+        learnt: learnt_json(&brains, &world),
         ties_deaths: ties_deaths_json(&brains, world.calendar().ticks_per_day()),
         fatigue: fatigue_probe,
         children: children_probe,
@@ -7329,6 +7333,39 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+/// What was learnt instead of known (3 December 2026): the fires passed
+/// to another home of their campement and what the minds made of it
+/// (N2a); at the end, of the deeds the living keep, saw give or heard
+/// told, how many they know the product of by their hands, by a tale, or
+/// not at all (O47).
+fn learnt_json(brains: &Brains, world: &World) -> serde_json::Value {
+    let f = brains.fire_moves();
+    let mut products = [0_u32; 3];
+    for b in world.bodies() {
+        if let Some(m) = brains.mind(b.id()) {
+            for (sum, n) in products.iter_mut().zip(m.products_known()) {
+                *sum += n;
+            }
+        }
+    }
+    serde_json::json!({
+        "fire": {
+            "passed": f.passed.iter().map(|&(day, residents)| serde_json::json!({
+                "day": day,
+                "residents": residents,
+            })).collect::<Vec<_>>(),
+            "missed": f.missed,
+            "learnt_by_sight": f.learnt_by_sight,
+            "learnt_at_circle": f.learnt_at_circle,
+        },
+        "products": {
+            "lived": products[0],
+            "told": products[1],
+            "unknown": products[2],
+        },
+    })
 }
 
 /// The deaths learnt by those whose ties weighed the dead (N8, 3 December
