@@ -1262,7 +1262,13 @@ impl Brains {
             }
         }
         if let Some(mind) = self.minds.get_mut(&body) {
-            mind.dependence.fed_self(kj - given);
+            // A reserve's heap nobody laid lately is given all the same,
+            // by nobody it can name (D68, step 2).
+            if camp.is_some() && handed.is_none() {
+                mind.dependence.fed_by_hearth(kj - given);
+            } else {
+                mind.dependence.fed_self(kj - given);
+            }
         }
     }
 
@@ -2488,6 +2494,7 @@ mod tests {
             days: 8,
             near_tiles: 2,
             people: 4,
+            ..crate::content::Dependence::default()
         };
         let (ate, _, brains, grown, child) = put_down_for_a_waiting_child_counted(&rules);
         assert!(ate);

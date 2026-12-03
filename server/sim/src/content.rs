@@ -3529,6 +3529,24 @@ pub struct Dependence {
     /// How many others a body counts at most, each way: the least weighed
     /// goes when another comes.
     pub people: u32,
+    /// Its innate attachment (D68, step 2): the per cent of what those
+    /// who fed it give it a day that their going or staying weighs in its
+    /// own weighing of a move, drawn even in this range for each body
+    /// (Bowlby 1969; Ainsworth 1978: the system is innate, its strength
+    /// varies between children). (0, 0): attachment weighs nothing.
+    #[serde(default)]
+    pub attachment_percent: (u32, u32),
+    /// The alarm its body feels (hunger, thirst, cold, fatigue, sickness,
+    /// the dark; Bowlby's natural clues to danger) raises its attachment
+    /// by up to this per cent, at a full gauge.
+    #[serde(default)]
+    pub alarm_percent: u32,
+    /// The share of what it ate that others gave it, in thousandths, its
+    /// alarm counted, from which a body keeps to its person: it walks
+    /// with it, stays within its sight, lies down by it, and lives at its
+    /// home. 0: nobody keeps to anyone by the count.
+    #[serde(default)]
+    pub keeps_to_permille: u32,
 }
 
 impl Dependence {
@@ -3536,6 +3554,23 @@ impl Dependence {
     #[must_use]
     pub fn on(&self) -> bool {
         self.days > 0 && self.people > 0
+    }
+
+    /// Whether the count decides (D68, step 2): who keeps to whom, and
+    /// attachment in a move's weighing.
+    #[must_use]
+    pub fn decides(&self) -> bool {
+        self.on() && self.keeps_to_permille > 0
+    }
+
+    /// The innate attachment at a draw of 0 to 1000, in per cent.
+    #[must_use]
+    pub fn attachment_at(&self, draw: u64) -> u8 {
+        let (lo, hi) = (
+            u64::from(self.attachment_percent.0),
+            u64::from(self.attachment_percent.1),
+        );
+        u8::try_from(lo + hi.saturating_sub(lo) * draw.min(1000) / 1000).unwrap_or(u8::MAX)
     }
 }
 

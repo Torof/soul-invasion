@@ -13,9 +13,14 @@
 //! it looks for her where it last saw her. Nothing here reads a mind:
 //! what a child knows of its carer is what its eyes give.
 //!
-//! - **Its carer**: its mother while she lives, else its father, by what
-//!   the bodies say (a woman who took it up as an infant is not
-//!   remembered once it is weaned: a simplification, named).
+//! - **Its carer**: with the dependence count deciding (D68, step 2, the
+//!   children's lot of 3 December 2026: no age written), its person by
+//!   the count (who fed, carried and lay near it most lately: its mother,
+//!   a grandmother, anyone), while what others give it, raised by the
+//!   alarm its body feels (the dark among it), is half or more of what it
+//!   eats (`dependence.keeps_to_permille`); a body that feeds itself keeps
+//!   to nobody. Without the count, as before: its mother while she lives,
+//!   else its father, under `decisions.follows_mother_years`.
 //! - **Seen**: within its own sight from where it stands, alive, lying or
 //!   standing, awake or asleep ([`super::sight_at`], the same eyes as a
 //!   grown body's: a simplification, named).
@@ -68,10 +73,22 @@ pub(super) enum Watch {
     Looking,
 }
 
-/// The carer `body` keeps to: its mother alive, else its father, for a
-/// child walking on its own feet younger than the content's
+/// The carer `body` keeps to: with the dependence count deciding (D68,
+/// step 2; the project lead, 3 December 2026, "aucun âge écrit"), its
+/// person by the count when what others give it, raised by its alarm (the
+/// dark among it), is enough ([`super::keeps_to`]): whoever fed it,
+/// mother, grandmother or none. Else its mother alive, else its father,
+/// for a child walking on its own feet younger than the content's
 /// `decisions.follows_mother_years`; none otherwise.
-fn carer_of(world: &World, rules: &Content, body: &Body) -> Option<BodyId> {
+fn carer_of(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    night: bool,
+) -> Option<BodyId> {
+    if rules.needs.dependence.decides() {
+        return super::keeps_to(world, rules, (body, mind), night);
+    }
     let young = u64::from(rules.needs.decisions.follows_mother_years) * 1000;
     if world.age_milli(body) >= young || world.is_infant(body, rules) {
         return None;
@@ -118,14 +135,14 @@ pub(super) fn turn(
     let watch_was = mind.carer.watch.take();
     let called = std::mem::take(&mut mind.carer.called);
     mind.carer.leash = None;
-    let Some(carer) = carer_of(world, rules, body) else {
+    let night = too_dark(world, rules, here);
+    let Some(carer) = carer_of(world, rules, (body, mind), night) else {
         mind.carer = Carer::default();
         return Turn::Go;
     };
     let Some(her) = world.body(carer) else {
         return Turn::Go;
     };
-    let night = too_dark(world, rules, here);
     let left_in_camp = fed && within(camp, here, HOME_TILES);
     if !sees(world, rules, here, her) {
         let at_camp = within(camp, here, HOME_TILES);

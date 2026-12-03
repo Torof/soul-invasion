@@ -809,8 +809,24 @@
     // or from a reserve where the other laid), carried it and lay nearest
     // it, and whom it fed; each count fades by an eighth each nightfall,
     // a mean over some eight journées. The nearest lying within two tiles
-    // is the night's. Four others at most each way. Placeholders (D30).
-    dependence: (days: 8, near_tiles: 2, people: 4),
+    // is the night's. Four others at most each way. Step 2 (D68): the
+    // count decides. Attachment is innate (Bowlby 1969, Ainsworth 1978),
+    // drawn for each body from 50 to 150 %: in its weighing of a move,
+    // each who fed it lately pulls it after it, or holds it, by what it
+    // gave it a journée (the food it would lose), times that per cent,
+    // raised by up to 100 % more by the alarm its body feels (hunger,
+    // thirst, cold, fatigue, sickness, the dark). A body keeps to its
+    // person (walks with it, stays within its sight, lies down by it,
+    // lives at its home) while what others give it, its alarm counted,
+    // is half or more of what it eats. Placeholders (D30).
+    dependence: (
+        days: 8,
+        near_tiles: 2,
+        people: 4,
+        attachment_percent: (50, 150),
+        alarm_percent: 100,
+        keeps_to_permille: 500,
+    ),
     // Company, a sense of the night's notebook (D53, D55 amended; the
     // project lead, 24 November 2026): a need of the body felt only at
     // night at the fire, where anyone present counts and family weighs no

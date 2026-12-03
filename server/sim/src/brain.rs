@@ -3375,6 +3375,9 @@ pub struct Mind {
     /// drawn from the seed and its id at adoption, never inherited, fixed
     /// for life.
     care: u8,
+    /// Its innate attachment, in per cent (D68, step 2): drawn from the
+    /// seed and its id at adoption, never inherited, fixed for life.
+    attach: u8,
     /// What it gathers today beyond its own store for its hearth (D58),
     /// in kilojoules: set at dawn by what it saw there, lowered by what it
     /// puts down.
@@ -3681,6 +3684,7 @@ impl Mind {
             yesterday: None,
             to_see: None,
             care: 0,
+            attach: 0,
             hearth_extra_kj: 0,
             hearth_put_kj: 0,
             put_seen_kj: 0,
@@ -4179,6 +4183,86 @@ impl Mind {
 
 /// What `body` burns a day, in kilojoules: what its gathered kJ are set
 /// against when the fire compares days (a child needs less, D47).
+/// The alarm `body` feels, in thousandths (D68, step 2; Bowlby's natural
+/// clues to danger): its fullest gauge of hunger, thirst, cold and
+/// fatigue, whole when it is sick or `dark`.
+fn alarm_permille(body: &Body, dark: bool) -> u64 {
+    let c = body.condition();
+    if dark || c.sick.is_some() {
+        return 1000;
+    }
+    [c.hunger, c.thirst, c.cold, c.fatigue]
+        .iter()
+        .map(|g| u64::from(g.points()) * 10)
+        .max()
+        .unwrap_or(0)
+        .min(1000)
+}
+
+/// Whom `body`, with `mind`, keeps to (D68, step 2): its person by its
+/// dependence count, alive, when what others give it, raised by its
+/// alarm, is enough ([`dependence::Count::keeps_to`]); never when it is
+/// carried (its carrier holds it).
+fn keeps_to(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    dark: bool,
+) -> Option<BodyId> {
+    let dep = &rules.needs.dependence;
+    if !dep.decides() || body.carried_by().is_some() {
+        return None;
+    }
+    mind.dependence
+        .keeps_to(
+            dep,
+            need_kj_per_day(rules, body),
+            alarm_permille(body, dark),
+        )
+        .filter(|&p| {
+            world
+                .body(p)
+                .is_some_and(|b| b.condition().vitality.points() > 0)
+        })
+}
+
+/// What `id`'s attachment weighs in its weighing of a move, in per mille
+/// of a day of need (D68, step 2; the project lead, 3 December 2026:
+/// attachment an innate trait, weighed in the frame like the other
+/// drives): each who fed it lately, present or going, pulls it there if
+/// it goes and holds it here if it stays, by what it gave it a journée
+/// (the food it would lose), times its innate attachment, raised by the
+/// alarm its body feels (the dark of the fire's evening aside: every
+/// listener hears in it).
+fn attachment(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    (present, going): (&[BodyId], &dyn Fn(BodyId) -> bool),
+) -> i64 {
+    let dep = &rules.needs.dependence;
+    if !dep.decides() || mind.attach == 0 {
+        return 0;
+    }
+    let need = need_kj_per_day(rules, body);
+    let raise = 100 + u64::from(dep.alarm_percent) * alarm_permille(body, false) / 1000;
+    let mut pull = 0i64;
+    for giver in &mind.dependence.by {
+        let alive = world
+            .body(giver.who)
+            .is_some_and(|g| g.condition().vitality.points() > 0);
+        let goes = going(giver.who);
+        if !alive || (!goes && !present.contains(&giver.who)) {
+            continue;
+        }
+        let gift = mind.dependence.gift_permille(dep, need, giver.who);
+        let weight = gift * u64::from(mind.attach) / 100 * raise / 100;
+        let weight = i64::try_from(weight).unwrap_or(i64::MAX);
+        pull += if goes { weight } else { -weight };
+    }
+    pull
+}
+
 fn need_kj_per_day(rules: &Content, body: &Body) -> u64 {
     body.condition().need_j_per_day(&rules.needs) / 1000
 }
@@ -6588,6 +6672,11 @@ impl Brains {
             mind.care = rules.needs.pooling.care_at(
                 scatter::roll(run_seed, purpose::HEARTH_CARE, &[u64::from(body.0)]) % 1001,
             );
+            // Its attachment (D68, step 2): even in the content's range,
+            // from the run's seed and its id, never inherited.
+            mind.attach = rules.needs.dependence.attachment_at(
+                scatter::roll(run_seed, purpose::ATTACHMENT, &[u64::from(body.0)]) % 1001,
+            );
             if first > now + 1 {
                 mind.due = false;
                 mind.wake_at = Some(first);
@@ -7231,7 +7320,7 @@ impl Brains {
         self.review_day(world, rules, day, &follows);
         self.end_groups(now, u64::from(world.calendar().ticks_per_second()));
         self.dependence_at_nightfall(world, rules);
-        self.children_follow(world, &ids);
+        self.children_follow(world, rules, &ids);
     }
 
     /// The dependence count at nightfall (the children's lot, 3 December
@@ -7292,6 +7381,35 @@ impl Brains {
             {
                 mind.dependence
                     .night_near(dep, need_kj_per_day(rules, b), who);
+            }
+        }
+        // A home is where one lives (D68, step 2; the study, § 5: "la
+        // maison d'un enfant devient celle près de qui il s'est couché"):
+        // one that keeps to its person and lay near it takes its home.
+        if !dep.decides() {
+            return;
+        }
+        let mut homes: Vec<(BodyId, Pos)> = Vec::new();
+        for b in &lying {
+            let Some(mind) = self.minds.get(&b.id()) else {
+                continue;
+            };
+            let Some(p) = keeps_to(world, rules, (b, mind), false) else {
+                continue;
+            };
+            let near = world
+                .body(p)
+                .is_some_and(|pb| within(pb.pos(), b.pos(), reach));
+            if let Some(home) = self.minds.get(&p).map(|m| m.ways.home)
+                && near
+                && home != mind.ways.home
+            {
+                homes.push((b.id(), home));
+            }
+        }
+        for (id, home) in homes {
+            if let Some(mind) = self.minds.get_mut(&id) {
+                mind.ways.home = home;
             }
         }
     }
@@ -7500,7 +7618,7 @@ impl Brains {
     /// The children follow (D50, D47): a child takes its mother's home
     /// (its father's without one), a carried infant its carrier's; then
     /// each mind notes its home for the night's camp-mates.
-    fn children_follow(&mut self, world: &World, ids: &[BodyId]) {
+    fn children_follow(&mut self, world: &World, rules: &Content, ids: &[BodyId]) {
         self.carried.clear();
         for &id in ids {
             if let Some(carrier) = world.body(id).and_then(Body::carried_by) {
@@ -7513,6 +7631,10 @@ impl Brains {
                 let body = world.body(id)?;
                 let leader = match body.carried_by() {
                     Some(carrier) => carrier,
+                    // With the dependence count deciding (D68, step 2), a
+                    // child lives where it lies by the one it keeps to
+                    // ([`Brains::dependence_nights`]), never by an age.
+                    None if rules.needs.dependence.decides() => return None,
                     None if world.age_milli(body) < 16_000 => body
                         .mother()
                         .filter(|m| self.minds.contains_key(m))
@@ -8844,8 +8966,22 @@ impl Brains {
                     .body(id)
                     .is_some_and(|b| rules.needs.pooling.fed(world.age_milli(b)))
         };
+        // Whom a child keeps to: by its dependence count when it decides
+        // (D68, step 2; the dark of the evening raises its alarm), else
+        // its mother under `follows_mother_years`.
+        let kept: BTreeMap<BodyId, BodyId> = present
+            .iter()
+            .filter_map(|&id| {
+                let (body, mind) = (world.body(id)?, self.minds.get(&id)?);
+                let p = keeps_to(world, rules, (body, mind), true)?;
+                present.contains(&p).then_some((id, p))
+            })
+            .collect();
         let mother_of = |id: BodyId| -> Option<BodyId> {
             let body = world.body(id)?;
+            if rules.needs.dependence.decides() {
+                return kept.get(&id).copied();
+            }
             if world.age_milli(body) >= child_years {
                 return None;
             }
@@ -9212,12 +9348,47 @@ impl Brains {
         // then lived the day alone). Only its mother's move home is its
         // own too, as a small child's (amended 30 November 2026): a home
         // is the family's.
+        // With the dependence count deciding (D68, step 2), such a child
+        // weighs a move called tonight itself, as any listener, its
+        // attachment pulling it after those who fed it; nobody's move is
+        // its own by a rule.
+        let deciding = rules.needs.dependence.decides();
+        let mut weighed_children: Vec<(BodyId, BodyId)> = Vec::new();
+        if deciding && let Some(&(caller, to, gain, _)) = call.as_ref() {
+            let goes = |b: BodyId| {
+                b == caller
+                    || matches!(said.get(&b), Some((Act::Joined | Act::Moves, None, Some(l), _)) if *l == caller)
+            };
+            for &id in present {
+                if said.contains_key(&id) || (mother_of(id).is_none() && !small(id)) {
+                    continue;
+                }
+                let joins = self.minds.get(&id).and_then(|mind| {
+                    weigh_move(
+                        world,
+                        rules,
+                        (&self.memory, seed, today),
+                        (id, mind),
+                        (caller, gain, to, None),
+                        (present, &goes, 0),
+                    )
+                });
+                if joins.is_some_and(|w| w.joined) && moves_to.contains_key(&caller) {
+                    weighed_children.push((id, caller));
+                }
+            }
+        }
+        for (id, caller) in weighed_children {
+            said.insert(id, (Act::Joined, None, Some(caller), 0));
+            followed.insert(id, caller);
+        }
         for &id in present {
             let mother = mother_of(id);
-            if mother.is_none() && !small(id) {
+            if said.contains_key(&id) || (mother.is_none() && !small(id)) {
                 continue;
             }
             let choice = match mother.and_then(|m| said.get(&m).copied()) {
+                _ if deciding => (Act::Nothing, None, None, 0),
                 Some((Act::Called | Act::Joined | Act::Moves, None, Some(leader), _))
                     if moves_to.contains_key(&leader) =>
                 {
@@ -9498,8 +9669,9 @@ impl Brains {
                     heard: true,
                     at: now,
                 });
-            } else if child {
-                // A child takes its mother's home, as every nightfall.
+            } else if child && !rules.needs.dependence.decides() {
+                // A child takes its mother's home, as every nightfall
+                // (without the dependence count deciding, D68).
                 mind.ways.home = to;
             } else if let Some((_, news)) =
                 go_to_live(rules, id, mind, (today, now), &mut self.news)
@@ -16475,7 +16647,12 @@ fn weigh_move(
     // Under a trial, only a spouse hears it (the project lead, 24 November
     // 2026): if it joins, its trial ends unjudged. The caller weighs its
     // own going whatever (amended 30 November 2026).
-    if (mind.trial.is_some() && spouse.is_none() && caller != id) || world.age_milli(body) < 16_000
+    // A child weighs it too (D68, step 2; before, under sixteen its home
+    // was its mother's): only one carried does not.
+    let child_rule = !rules.needs.dependence.decides() && world.age_milli(body) < 16_000;
+    if (mind.trial.is_some() && spouse.is_none() && caller != id)
+        || child_rule
+        || body.carried_by().is_some()
     {
         return None;
     }
@@ -16524,8 +16701,10 @@ fn weigh_move(
     // What its beliefs of a place weigh (D59, amended 27 November 2026):
     // 0 without acting.
     let feared = acting::move_weight(world, rules, memory, mind, to);
-    let besides =
-        lack(here) - lack(there) + family_left(world, rules, (id, spouse), going) + feared;
+    let besides = lack(here) - lack(there)
+        + family_left(world, rules, (id, mind, spouse), going)
+        + attachment(world, rules, (body, mind), (present, going))
+        + feared;
     let balance = gain * i64::from(trust) / 100 - cost + besides;
     let mut weighed = Weighed {
         body: id,
@@ -16717,10 +16896,16 @@ fn own_gain_since(
 /// `family.spouse_permille`; each of its children too young to weigh a
 /// move (under sixteen) `family.child_permille`, on its mother's side: a
 /// child of `id`'s own body goes with it, and weighs nothing either way.
+/// With the dependence count deciding (D68, step 2; the project lead, 3
+/// December 2026: the count the only measure of the tie, both ways), no
+/// age: each it fed lately weighs `family.child_permille` times the share
+/// of its need it gave it, by its going; one it feeds enough to keep to
+/// it (`dependence.keeps_to_permille`) goes with it and weighs nothing,
+/// as it has seen.
 fn family_left(
     world: &World,
     rules: &Content,
-    (id, spouse): (BodyId, Option<BodyId>),
+    (id, mind, spouse): (BodyId, &Mind, Option<BodyId>),
     going: &dyn Fn(BodyId) -> bool,
 ) -> i64 {
     let family = &rules.needs.family;
@@ -16734,7 +16919,25 @@ fn family_left(
         if goes { weight } else { -weight }
     };
     let mut pull = spouse.map_or(0, |s| side(family.spouse_permille, going(s)));
-    if family.child_permille > 0 {
+    let dep = &rules.needs.dependence;
+    if family.child_permille > 0 && dep.decides() {
+        for &(fed, kj) in &mind.dependence.gave {
+            let Some(child) = world
+                .body(fed)
+                .filter(|b| b.condition().vitality.points() > 0)
+            else {
+                continue;
+            };
+            let share = (kj * 1000
+                / (need_kj_per_day(rules, child) * u64::from(dep.days.max(1))).max(1))
+            .min(1000);
+            if share >= u64::from(dep.keeps_to_permille) {
+                continue;
+            }
+            let weight = u64::from(family.child_permille) * share / 1000;
+            pull += side(u32::try_from(weight).unwrap_or(u32::MAX), going(fed));
+        }
+    } else if family.child_permille > 0 {
         for child in world.bodies() {
             let young = world.age_milli(child) < 16_000;
             let ours = child.mother() == Some(id) || child.father() == Some(id);
@@ -24463,6 +24666,8 @@ mod tests {
         let second = |family: bool, spouse: bool, children: u32| {
             let (mut world, mut rules, mut brains, _, camp) = deciding(6 + children);
             rules.needs.company = crate::content::Company::placeholders();
+            // The family by age, without the dependence count (D68).
+            rules.needs.dependence = crate::content::Dependence::default();
             rules.needs.family = if family {
                 crate::content::Family::placeholders()
             } else {
@@ -24521,6 +24726,108 @@ mod tests {
     }
 
     #[test]
+    fn a_mother_moves_the_small_one_follows_the_one_its_grandmother_feeds_may_stay_the_big_one_weighs()
+     {
+        // The children's lot, step 2 (D68; the study's small test): a
+        // mother calls a move far east. A, three, fed by her, follows her;
+        // B, nine, fed mostly by its grandmother who stays, stays with
+        // her; C, fifteen, who feeds itself, weighs the call as anyone.
+        use crate::content::Sex;
+        let (mut world, mut rules, mut brains, _, camp) = deciding(7);
+        rules.needs.company = crate::content::Company::placeholders();
+        rules.needs.family = crate::content::Family::placeholders();
+        rules.needs.dependence = crate::content::Dependence {
+            days: 8,
+            near_tiles: 2,
+            people: 4,
+            attachment_percent: (100, 100),
+            alarm_percent: 100,
+            keeps_to_permille: 500,
+        };
+        let per_year = u64::from(world.calendar().days_per_age_year());
+        let (mother, gran, a, b, c) = (BodyId(1), BodyId(2), BodyId(3), BodyId(4), BodyId(5));
+        for (id, years, sex) in [
+            (mother, 30, Sex::Female),
+            (gran, 55, Sex::Female),
+            (a, 3, Sex::Male),
+            (b, 9, Sex::Female),
+            (c, 15, Sex::Male),
+            (BodyId(6), 30, Sex::Male),
+            (BodyId(7), 30, Sex::Female),
+        ] {
+            world.set_birth(id, years * per_year, sex);
+        }
+        world.set_parents(mother, Some(gran), None);
+        for child in [a, b, c] {
+            world.set_parents(child, Some(mother), None);
+        }
+        for mind in brains.minds.values_mut() {
+            mind.sociable = 0;
+            mind.attach = 100;
+        }
+        brains.minds.get_mut(&mother).unwrap().will = 90;
+        rules.needs.trials.move_repay_seasons = 100_000;
+        let dep = rules.needs.dependence.clone();
+        let need = |id| need_kj_per_day(&rules, world.body(id).unwrap());
+        let feed = |brains: &mut Brains, (who, whom): (BodyId, BodyId), permille: u64| {
+            let kj = need(whom) * permille / 1000 * 8;
+            brains
+                .minds
+                .get_mut(&whom)
+                .unwrap()
+                .dependence
+                .fed_by(&dep, need(whom), who, kj);
+            brains
+                .minds
+                .get_mut(&who)
+                .unwrap()
+                .dependence
+                .gave_to(&dep, whom, kj);
+        };
+        feed(&mut brains, (mother, a), 800);
+        feed(&mut brains, (gran, b), 600);
+        feed(&mut brains, (mother, b), 100);
+        for (child, own) in [(a, 200), (b, 300), (c, 1000)] {
+            brains
+                .minds
+                .get_mut(&child)
+                .unwrap()
+                .dependence
+                .fed_self(need(child) * own / 1000 * 8);
+        }
+        let to = Pos::new(camp.x + 40, camp.y);
+        calling_at(&world, &mut brains, mother, to, 100);
+        // The grandmother is busy with a home trial of her own: she does
+        // not hear it, she stays.
+        let day = today(&world);
+        let g = brains.minds.get_mut(&gran).unwrap();
+        g.trial = Some(Trial {
+            way: Way::Home,
+            before: g.ways,
+            started_day: day,
+            before_days: Lately::default(),
+            heard: HeardDays::default(),
+            caller: None,
+            problem: None,
+        });
+        let present: Vec<BodyId> = (1..=7).map(BodyId).collect();
+        let news = decide_evening(&world, &rules, &mut brains, camp, &present);
+        let home = |id| brains.mind(id).unwrap().home();
+        assert_eq!(home(mother), to, "the caller goes");
+        assert_eq!(home(a), to, "the small one follows the one who feeds it");
+        assert_eq!(home(gran), camp, "the grandmother stays");
+        assert_eq!(
+            home(b),
+            camp,
+            "the one its grandmother feeds stays with her"
+        );
+        assert!(
+            weighed_of(&news).iter().any(|w| w.body == c),
+            "the big one weighs the call as anyone"
+        );
+    }
+
+    #[test]
     fn one_with_its_own_call_weighs_going_alone_with_its_family() {
         // Eight at the fire, nobody sociable: company weighs nothing. 1,
         // the boldest, calls east for too little for anyone; 2 holds its
@@ -24529,6 +24836,8 @@ mod tests {
         let second = |family: bool| {
             let (mut world, mut rules, mut brains, _, camp) = deciding(8);
             rules.needs.company = crate::content::Company::placeholders();
+            // The family by age, without the dependence count (D68).
+            rules.needs.dependence = crate::content::Dependence::default();
             rules.needs.family = if family {
                 crate::content::Family::placeholders()
             } else {

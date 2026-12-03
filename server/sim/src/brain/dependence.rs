@@ -70,6 +70,9 @@ pub struct Count {
     pub by: Vec<Giver>,
     /// What it fed itself, in kilojoules, faded.
     pub own_kj: u64,
+    /// What it ate from a reserve where nobody laid lately (older heaps),
+    /// in kilojoules, faded: given, by nobody it can name (D68, step 2).
+    pub hearth_kj: u64,
     /// Whom it gave food to, with the kilojoules, faded, the most first.
     pub gave: Vec<(BodyId, u64)>,
 }
@@ -123,6 +126,11 @@ impl Count {
         self.own_kj += kj;
     }
 
+    /// It ate `kj` from a reserve where nobody laid lately.
+    pub fn fed_by_hearth(&mut self, kj: u64) {
+        self.hearth_kj += kj;
+    }
+
     /// It gave `kj` to `whom`.
     pub fn gave_to(&mut self, rules: &Rules, whom: BodyId, kj: u64) {
         match self.gave.iter_mut().find(|(w, _)| *w == whom) {
@@ -146,6 +154,7 @@ impl Count {
         self.by
             .retain(|t| t.fed_kj + t.carried_milli + t.nights_milli > 0);
         self.own_kj = keep(self.own_kj);
+        self.hearth_kj = keep(self.hearth_kj);
         for g in &mut self.gave {
             g.1 = keep(g.1);
         }
@@ -170,9 +179,36 @@ impl Count {
     /// that others gave it. 0 when it ate nothing counted.
     #[must_use]
     pub fn strength_permille(&self) -> u64 {
-        let given: u64 = self.by.iter().map(|t| t.fed_kj).sum();
+        let given: u64 = self.by.iter().map(|t| t.fed_kj).sum::<u64>() + self.hearth_kj;
         let all = given + self.own_kj;
         (given * 1000).checked_div(all).unwrap_or(0)
+    }
+
+    /// What `who` gave it a journée lately, in thousandths of its day of
+    /// need (`need_kj`): its count over the `days` it looks back on.
+    #[must_use]
+    pub fn gift_permille(&self, rules: &Rules, need_kj: u64, who: BodyId) -> u64 {
+        self.by.iter().find(|t| t.who == who).map_or(0, |t| {
+            t.fed_kj * 1000 / (need_kj.max(1) * u64::from(rules.days.max(1)))
+        })
+    }
+
+    /// Whom it keeps to (D68, step 2): its person, when the share of what
+    /// it ate that others gave it, raised by its alarm (`alarm` in
+    /// thousandths of a full gauge, times `alarm_percent`), reaches
+    /// `keeps_to_permille`.
+    #[must_use]
+    pub fn keeps_to(&self, rules: &Rules, need_kj: u64, alarm: u64) -> Option<BodyId> {
+        if rules.keeps_to_permille == 0 {
+            return None;
+        }
+        let raised = self.strength_permille()
+            * (100_000 + u64::from(rules.alarm_percent) * alarm.min(1000))
+            / 100_000;
+        if raised < u64::from(rules.keeps_to_permille) {
+            return None;
+        }
+        self.person(need_kj)
     }
 
     /// What it gave `whom` lately, in kilojoules.
@@ -241,6 +277,7 @@ mod tests {
             days: 8,
             near_tiles: 2,
             people: 3,
+            ..Rules::default()
         }
     }
 

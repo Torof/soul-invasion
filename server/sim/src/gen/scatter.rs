@@ -193,6 +193,10 @@ pub(crate) mod purpose {
     /// from the content's range, from the run's seed and its id, never
     /// inherited, fixed for life.
     pub(crate) const HEARTH_CARE: u64 = 0x0d58_ca4e;
+    /// A body's innate attachment (D68, the children's lot, 3 December
+    /// 2026): drawn even from the content's range, from the run's seed and
+    /// its id, never inherited, fixed for life.
+    pub(crate) const ATTACHMENT: u64 = 0x0d68_a77a;
 
     /// Moving as a consequence (D56, amended 24 November 2026): whether a
     /// listener who believes a surprise told at the fire goes and sees it.
@@ -250,7 +254,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 86] = [
+    pub(crate) const ALL: [u64; 87] = [
         LIFE_SEED,
         TREE_CELL,
         TREE_GAP,
@@ -323,6 +327,7 @@ pub(crate) mod purpose {
         FIRE_LOOK,
         FIRE_REPUTE,
         SOCIABILITY,
+        ATTACHMENT,
         FIRE_SEE,
         HANDS_GESTURE,
         HANDS_THING,
