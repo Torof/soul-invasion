@@ -100,8 +100,11 @@ mod carer;
 #[cfg(test)]
 mod carer_tests;
 mod causes;
+mod deaths;
 mod doubt;
 mod handwork;
+#[cfg(test)]
+mod kit_tests;
 mod learning;
 mod objective;
 #[cfg(test)]
@@ -118,6 +121,7 @@ mod worth;
 #[cfg(test)]
 mod worth_tests;
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
+pub use deaths::DeathLearnt;
 pub use doubt::{Checked, Doubted};
 pub use handwork::{
     BRANCH, DEEDS, Deed, Deeds, EMBERS, FLAMES, HOLLOW, Handwork, NOTHING, TREE, container_deeds,
@@ -5945,9 +5949,6 @@ fn trim_water(mind: &mut Mind, rules: &Content) {
     }
 }
 
-/// How far from the camp the camp's water is looked for, in tiles.
-pub const CAMP_WATER_TILES: i32 = 2048;
-
 /// The minds of the bodies the brain pilots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Brains {
@@ -5955,8 +5956,10 @@ pub struct Brains {
     seed: u64,
     /// What the bodies learnt of food's keep, counted (O11).
     stores_learnt: store::StoresLearnt,
-    /// Each camp's water, found once: its nearest drinking place.
-    camp_water: BTreeMap<Pos, Option<DrinkingPlace>>,
+    /// The drinking places around each camp, found once (O66, 3 December
+    /// 2026): one a chunk, the nearest first; the rings of chunks read
+    /// around the camp's, all those within their tiles found.
+    camp_waters: BTreeMap<Pos, (i32, Vec<DrinkingPlace>)>,
     /// The trees and plants bearing food of each chunk a body looked at,
     /// placed once for all the minds: they never change (no felling yet),
     /// and placing a chunk's plants costs a few milliseconds.
@@ -6034,6 +6037,9 @@ pub struct Brains {
     /// (who learnt it, dead). Told at the fire, or found by a searcher
     /// (B20, amended 2 December 2026).
     told_dead: Vec<(BodyId, BodyId)>,
+    /// The deaths those whose ties weigh the dead have still to learn, and
+    /// who knows each (N8).
+    deaths: deaths::Deaths,
     /// The ways copied out of their teller's sight (B13, amended 2
     /// December 2026): (who copied, its teller, the day). The teller
     /// learns it was listened to when the two sit at a fire again.
@@ -6460,7 +6466,7 @@ impl Brains {
             minds: BTreeMap::new(),
             seed,
             stores_learnt: store::StoresLearnt::default(),
-            camp_water: BTreeMap::new(),
+            camp_waters: BTreeMap::new(),
             bearers: Placed::new(),
             shores: Lru::new(BEARER_CHUNKS),
             food: Food::default(),
@@ -6489,6 +6495,7 @@ impl Brains {
             told_dead: Vec::new(),
             copied: Vec::new(),
             unwidowed: Vec::new(),
+            deaths: deaths::Deaths::default(),
             left_lying: BTreeMap::new(),
             widowed: Vec::new(),
             searching: BTreeSet::new(),
@@ -6497,9 +6504,8 @@ impl Brains {
     }
 
     /// The brain pilots `body` from now on: it thinks at the next turn.
-    /// Born at the camp, it knows **where the camp drinks**: the drinking
-    /// place nearest the camp, within [`CAMP_WATER_TILES`] (the tribe's
-    /// knowledge of its land, until knowledge is passed on by people, V3).
+    /// Born at the camp before the world began, it remembers the waters it
+    /// drank at there (`Brains::recalled_waters`, O66).
     pub fn adopt(&mut self, world: &World, rules: &Content, body: BodyId) {
         self.adopt_at(world, rules, body, world.map().camp());
     }
@@ -6543,13 +6549,10 @@ impl Brains {
                 }
             }
         }
-        let water = if given {
-            *self
-                .camp_water
-                .entry(home)
-                .or_insert_with(|| nearest_drinking_place(world.map(), rules, home))
+        let waters = if given {
+            self.recalled_waters(world, rules, body, home, MEMORY_PLACES)
         } else {
-            None
+            Vec::new()
         };
         let now = world.tick().0;
         let first = now + u64::from(body.0) % wake_spread(world);
@@ -6605,35 +6608,103 @@ impl Brains {
             }
             mind
         });
-        // Thirst the new way (D60, second step): nothing is given at
-        // birth.
-        if let Some(place) = water
-            && !rules.needs.objective.as_ref().is_some_and(|o| o.thirst)
-        {
-            mind.water.insert(place.stand.chunk(), place);
+        // Thirst the new way (D60, second step): its slot holds them
+        // ([`Brains::start_memory`]).
+        if !rules.needs.objective.as_ref().is_some_and(|o| o.thirst) {
+            for (place, _) in waters {
+                mind.water.entry(place.stand.chunk()).or_insert(place);
+            }
+            trim_water(mind, rules);
         }
     }
 
-    /// A founding adult's starting memory (D60, second step): "here my
-    /// thirst ceased", for the water its camp was born beside, the same
-    /// record it would have made by drinking there before the world
-    /// began. Nothing without the new way of thirst, or without water by
-    /// its camp. Never called for a child or a newborn: they learn it by
-    /// living it.
-    pub fn start_memory(&mut self, world: &World, rules: &Content, body: BodyId) {
-        if !rules.needs.objective.as_ref().is_some_and(|o| o.thirst) {
-            return;
+    /// A founder's memory of the waters it drank at before the world
+    /// began (O66, 3 December 2026; the project lead: the founders' start
+    /// kit as the memory lived days leave, varied by person, as if
+    /// self-discovered): of the drinking places around its camp, one a
+    /// chunk, each one within its day's walk ([`day_walk_tiles`], its own
+    /// pace and its memory of the light) held with a chance falling
+    /// straight from all at the camp to none at that walk, drawn for it
+    /// (the run's seed, its id, the chunk); each dated a journée of the
+    /// season before, drawn too (D67 doubts its own memory by its age).
+    /// The nearest first, `most` at most: those its memory keeps (the
+    /// nearest its home, [`trim_water`]; its slot's). Before, every
+    /// founder, child or adult, was given the one drinking place nearest
+    /// the camp, looked for up to 2,048 tiles out. None for a body the
+    /// world does not hold.
+    fn recalled_waters(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        body: BodyId,
+        home: Pos,
+        most: usize,
+    ) -> Vec<(DrinkingPlace, u32)> {
+        let Some(b) = world.body(body) else {
+            return Vec::new();
+        };
+        let sky = Sky::recalled(world, rules, self.seed, body);
+        let reach = day_walk_tiles(world, rules, b, sky).max(1);
+        let season = (world.calendar().days_per_cycle() / 4).max(1);
+        let today = today_u32(world);
+        let seed = self.seed;
+        let side = i32::try_from(CHUNK_SIZE).expect("small chunk side");
+        let (rings, places) = self.camp_waters.entry(home).or_insert((-1, Vec::new()));
+        let mut held = Vec::new();
+        let mut next = 0;
+        loop {
+            // All the places within the rings read are found: those
+            // nearer than their tiles are drawn in order.
+            let sure = i64::from(*rings) * i64::from(side);
+            while let Some(&place) = places.get(next) {
+                let tiles = far(place.stand, home).isqrt();
+                if tiles > sure.min(reach) {
+                    break;
+                }
+                next += 1;
+                let chunk = place.stand.chunk();
+                let key = [
+                    u64::from(body.0),
+                    u64::from(chunk.x.cast_unsigned()),
+                    u64::from(chunk.y.cast_unsigned()),
+                ];
+                let roll = scatter::roll(seed, purpose::LEARN_WATER, &key);
+                let chance = u64::try_from((reach - tiles) * 1000 / reach).unwrap_or(0);
+                if roll % 1000 < chance {
+                    let back = 1 + u32::try_from((roll / 1000) % u64::from(season)).unwrap_or(0);
+                    held.push((place, today.saturating_sub(back)));
+                    if held.len() >= most {
+                        return held;
+                    }
+                }
+            }
+            if sure >= reach {
+                return held;
+            }
+            *rings += 1;
+            ring_waters(world.map(), rules, home, *rings, places);
         }
+    }
+
+    /// A founder's starting memory (D60, second step; O66, 3 December
+    /// 2026): "here my thirst ceased", for each water it drank at before
+    /// the world began (`Brains::recalled_waters`), on the day it last
+    /// did, the nearest first, as many as its slot holds. Nothing without
+    /// the new way of thirst. Never called for a carried infant or a
+    /// newborn: they learn it by living it.
+    pub fn start_memory(&mut self, world: &World, rules: &Content, body: BodyId) {
+        let Some(slot) = rules.needs.objective.as_ref().filter(|o| o.thirst) else {
+            return;
+        };
+        let Some(home) = self.minds.get(&body).map(|m| m.ways.home) else {
+            return;
+        };
+        let waters = self.recalled_waters(world, rules, body, home, slot.water_places as usize);
         let Some(mind) = self.minds.get_mut(&body) else {
             return;
         };
-        let home = mind.ways.home;
-        let water = *self
-            .camp_water
-            .entry(home)
-            .or_insert_with(|| nearest_drinking_place(world.map(), rules, home));
-        if let Some(place) = water {
-            mind.slot.start_with(place, today_u32(world));
+        for (place, day) in waters {
+            mind.slot.start_with(place, day);
         }
     }
 
@@ -6834,6 +6905,7 @@ impl Brains {
         self.learn_events(events, world, rules);
         self.search_events(events, rules);
         self.widows(events, world, rules);
+        self.ties_deaths(events, world, rules);
         self.seasons_learnt(world);
         self.mourn_known(world, rules);
         self.watch_searches(world, rules);
@@ -7376,7 +7448,7 @@ impl Brains {
                 m.trial
                     .is_some_and(|t| t.way == Way::Home && t.caller.is_some())
             })
-            .map(|(&id, m)| (id, ties_now(world, rules, camps, (id, m))))
+            .map(|(&id, m)| (id, ties_now(world, rules, (camps, &self.deaths), (id, m))))
             .collect();
         for (id, ties) in now {
             if let Some(mind) = self.minds.get_mut(&id) {
@@ -7942,6 +8014,7 @@ impl Brains {
             self.fire_decide(world, rules, (camp, day, now), &present, full_told);
             self.copies_told(world, rules, &present);
             self.stores_told(&present);
+            self.deaths_told(world, rules, &present);
             for &id in &present {
                 self.imitate(world, rules, id, &present);
             }
@@ -10360,36 +10433,40 @@ fn hollow_to_drink(
     })
 }
 
-/// The drinking place nearest `from`: the squares around it, growing a
-/// tile at a time, up to [`CAMP_WATER_TILES`]; on a square, the nearest
-/// tile first, ties in reading order.
-fn nearest_drinking_place(map: &Map, rules: &Content, from: Pos) -> Option<DrinkingPlace> {
-    for r in 0..=CAMP_WATER_TILES {
-        let mut best: Option<DrinkingPlace> = None;
-        for y in from.y - r..=from.y + r {
-            let edge = y == from.y - r || y == from.y + r;
-            let xs: Vec<i32> = if edge {
-                (from.x - r..=from.x + r).collect()
-            } else {
-                vec![from.x - r, from.x + r]
-            };
-            for x in xs {
-                let stand = Pos::new(x, y);
-                if !walkable(map, rules, stand) {
-                    continue;
-                }
-                if let Some(water) = water_by(map, stand)
-                    && best.is_none_or(|b| far(stand, from) < far(b.stand, from))
-                {
-                    best = Some(DrinkingPlace { stand, water });
-                }
+/// The drinking places of the chunks `ring` chunks out from `home`'s on
+/// the longer axis (O66), merged into `places`, the nearest `home` first:
+/// of each chunk that holds a drinkable tile, the place to stand nearest
+/// `home` (ties in reading order) and the water it drinks from. A chunk
+/// is read once, its shores only when it holds water; the rings out to
+/// `ring` hold every place within `ring` chunks' tiles of `home`.
+fn ring_waters(map: &Map, rules: &Content, home: Pos, ring: i32, places: &mut Vec<DrinkingPlace>) {
+    let centre = home.chunk();
+    for cy in centre.y - ring..=centre.y + ring {
+        for cx in centre.x - ring..=centre.x + ring {
+            if (cx - centre.x).abs().max((cy - centre.y).abs()) != ring {
+                continue;
+            }
+            let chunk = ChunkPos::new(cx, cy);
+            let wet = map
+                .chunk(chunk)
+                .is_some_and(|tiles| tiles.iter().any(|t| t.is_drinkable()));
+            if !wet {
+                continue;
+            }
+            let best = shores_in(map, rules, chunk)
+                .into_iter()
+                .min_by_key(|s| (far(s.stand, home), s.stand.y, s.stand.x));
+            if let Some(shore) = best
+                && let Some(water) = water_by(map, shore.stand)
+            {
+                places.push(DrinkingPlace {
+                    stand: shore.stand,
+                    water,
+                });
             }
         }
-        if best.is_some() {
-            return best;
-        }
     }
-    None
+    places.sort_by_key(|p| (far(p.stand, home), p.stand.y, p.stand.x));
 }
 
 /// Squared distance between two tiles.
@@ -16527,25 +16604,23 @@ fn weigh_move(
 /// its family ([`family_left`]) where its members live now. At the home
 /// it left: those it saw stay there ([`Mind::joined_left`]), alive and
 /// not come to its campement since (they sleep at its fire: it sees
-/// them); at its campement: who lives there now. Its spouse counts
+/// them), and not known dead (N8, 3 December 2026: a death there is
+/// learnt by seeing the body or told at a fire, [`deaths`]; before, it
+/// was known at once); at its campement: who lives there now. Its spouse counts
 /// `company.spouse_counts` companions, and pulls it `family.spouse_permille`
 /// where it lives: with it, at the home it left (against), or elsewhere
-/// (neither). A simplification: a death at the home it left is known at
-/// once.
+/// (neither). Its spouse, its child and its child's mother are believed
+/// alive the same way until it learns their death.
 fn ties_now(
     world: &World,
     rules: &Content,
-    camps: &crate::campement::Campements,
+    (camps, deaths): (&crate::campement::Campements, &deaths::Deaths),
     (id, mind): (BodyId, &Mind),
 ) -> i64 {
     let Some(body) = world.body(id) else {
         return 0;
     };
-    let alive = |b: BodyId| {
-        world
-            .body(b)
-            .is_some_and(|x| x.condition().vitality.points() > 0)
-    };
+    let alive = |b: BodyId| deaths.believed_alive(world, id, b);
     let spouse = body.spouse().filter(|&s| alive(s));
     let ours = camps.of(id);
     let with_it = |b: BodyId| ours.is_some() && camps.of(b) == ours;
@@ -16589,7 +16664,9 @@ fn ties_now(
     };
     let mut pull = spouse.map_or(0, |s| side(family.spouse_permille, s));
     if family.child_permille > 0 {
-        for child in world.bodies() {
+        // The living, and the dead whose death it has not learnt (N8).
+        let unheard = deaths.unheard_by(id).filter_map(|d| world.fallen(d));
+        for child in world.bodies().iter().chain(unheard) {
             let young = world.age_milli(child) < 16_000;
             let ours = child.mother() == Some(id) || child.father() == Some(id);
             if !young || !ours || !alive(child.id()) {
@@ -20652,12 +20729,12 @@ mod tests {
             .drinking_places()
             .copied()
             .collect();
-        assert_eq!(
-            places,
-            vec![DrinkingPlace {
+        assert!(
+            places.contains(&DrinkingPlace {
                 stand: Pos::new(149, 5),
                 water: Pos::new(150, 5)
-            }]
+            }),
+            "the nearest, among its own (O66): {places:?}"
         );
         let (events, decided) = run(&mut world, &mut brains, 400);
         assert_eq!(decided[0].1.why, Why::Thirst, "it walks straight there");
@@ -21481,12 +21558,12 @@ mod tests {
             .drinking_places()
             .copied()
             .collect();
-        assert_eq!(
-            places,
-            vec![DrinkingPlace {
+        assert!(
+            places.contains(&DrinkingPlace {
                 stand: Pos::new(101, 150),
                 water: Pos::new(100, 150)
-            }]
+            }),
+            "the nearest, among its own (O66): {places:?}"
         );
         world.bodies[1].condition.thirst = Gauge::at(60);
         let (events, _) = run(&mut world, &mut brains, 7200);
@@ -28726,7 +28803,7 @@ mod tests {
         let rules = rules();
         let mut brains = Brains::new(7);
         brains.adopt_at(&world, &rules, BodyId(1), Pos::new(150, 150));
-        assert_eq!(brains.mind(BodyId(1)).unwrap().drinking_places().count(), 1);
+        assert!(brains.mind(BodyId(1)).unwrap().drinking_places().count() > 0);
         let born = world.spawn_body(Pos::new(150, 150));
         brains.adopt_born(&world, &rules, born, BodyId(1));
         let mind = brains.mind(born).unwrap();

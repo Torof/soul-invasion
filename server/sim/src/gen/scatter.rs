@@ -243,6 +243,10 @@ pub(crate) mod purpose {
     /// truth each founder remembers the light, the night and each kind's
     /// season.
     pub(crate) const LEARN_LENGTH: u64 = 0x0d59_1e9a;
+    /// The founders' waters (O66, 3 December 2026): whether each founder
+    /// remembers a drinking place around its camp, and the journée it
+    /// last drank there.
+    pub(crate) const LEARN_WATER: u64 = 0x0d66_3a7e;
 
     /// A tree's own share of its kind's girth (D57, amended 27 November
     /// 2026), by where it stands.
@@ -250,7 +254,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 85] = [
+    pub(crate) const ALL: [u64; 86] = [
         LIFE_SEED,
         TREE_CELL,
         TREE_GAP,
@@ -336,6 +340,7 @@ pub(crate) mod purpose {
         LEARN_ACT,
         LEARN_START,
         LEARN_LENGTH,
+        LEARN_WATER,
     ];
 }
 
