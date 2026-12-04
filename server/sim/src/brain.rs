@@ -24001,8 +24001,8 @@ mod tests {
             ..Lately::default()
         };
         let day = |hungry, thin| Day {
-            hungry,
             thin,
+            hungry,
             ..Day::default()
         };
         // Hungry and thin no more: kept.
