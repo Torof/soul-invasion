@@ -8936,9 +8936,10 @@ mod tests {
             let a: Vec<&str> = doc.split('.').collect();
             let b: Vec<&str> = path.split('.').collect();
             a.len() >= b.len()
-                && a.iter()
-                    .zip(&b)
-                    .all(|(x, y)| *x == "*" || x.trim_end_matches("[]") == y.trim_end_matches("[]"))
+                && a.iter().zip(&b).all(|(x, y)| {
+                    let x = x.trim_end_matches("[]");
+                    x == "*" || x == y.trim_end_matches("[]")
+                })
         })
     }
 

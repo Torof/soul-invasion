@@ -1540,11 +1540,6 @@
        "code": "decisions.choices"
       },
       {
-       "nom": "chance de partir voir",
-       "valeur": "0 % (volonté 0) à 40 % (100)",
-       "code": "decisions.look_percent_by_will"
-      },
-      {
        "nom": "taille d'un groupe",
        "valeur": "une personne pour 2 plantes, 6 au plus",
        "code": "decisions.plants_per_gatherer, group_max"

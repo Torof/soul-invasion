@@ -1284,6 +1284,18 @@ impl Seasons {
             .filter(|k| k.2 > day)
     }
 
+    /// The richest hour it believes a crop bearing now gives, as
+    /// `beliefs` value it, kJ (O25): what it may hope of land it does
+    /// not know.
+    fn richest_now(&self, beliefs: &store::Stores) -> u64 {
+        self.kinds
+            .iter()
+            .filter_map(|k| k.1)
+            .map(|b| beliefs.believed(b).kj)
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Whether it believes anything bearing, or knows no kind at all.
     fn any_or_none(&self) -> bool {
         self.kinds.is_empty() || self.kinds.iter().any(|k| k.1.is_some())
@@ -4817,6 +4829,18 @@ impl Place {
 }
 
 impl Mind {
+    /// What it hopes an hour gives on land it does not know, kJ (O25 and
+    /// O15, 4 December 2026): the richest hour it believes a crop bearing
+    /// now gives, at its taste for the unknown (its will, in per cent),
+    /// as its own days of looking weigh it ([`Mind::lean_to_look`]).
+    fn hope_of_unknown(&self, rules: &Content) -> i64 {
+        let hope = self.seasons.richest_now(&self.stores)
+            * u64::from(self.will)
+            * self.lean_to_look(rules)
+            / 10_000;
+        i64::try_from(hope).unwrap_or(i64::MAX)
+    }
+
     /// What weighs its going looking at the fire, in per cent (D56): its
     /// habit's look outs ([`Mind::look_weight`]); with the will tempered,
     /// that habit times its confidence in exploring against its
@@ -9706,12 +9730,15 @@ impl Brains {
                 said.insert(id, (Act::Nothing, None, None, 0));
                 continue;
             }
-            let percent = dec.look_percent(mind.will) * if full_told { 1 } else { 2 };
-            let chance = percent * mind.lean_to_look(rules) / 100;
-            if chance > 0
-                && scatter::roll(seed, purpose::FIRE_LOOK, &[u64::from(id.0), today64]) % 100
-                    < chance
-            {
+            // It goes looking when the best it knows is poor against what
+            // it hopes of land it does not know (O25, 4 December 2026):
+            // the richest hour it believes a crop bearing now gives, at
+            // its taste for the unknown (its will), as its own days of
+            // looking weigh it (found or not). Before, a die of 0 to 40 %
+            // on the will, doubled when no full place was told.
+            let mut list = choices(rules, world, (mind, id), camp, &rooms);
+            let best = list.first().map_or(0, |l| l.3);
+            if best < mind.hope_of_unknown(rules) {
                 let octant = least_known(mind, rules, camp, seed, id, today64);
                 unreserve(&mut reserved, &mut rooms, id);
                 said.insert(id, (Act::Looked, None, None, octant));
@@ -9727,7 +9754,6 @@ impl Brains {
                 });
                 continue;
             }
-            let mut list = choices(rules, world, (mind, id), camp, &rooms);
             if review.aside > 0 && aside_by.values().any(|s| s.contains(&id)) && near > 0 {
                 // Set aside, it weighs first the places near the camp.
                 list.sort_by_key(|(key, ..)| {
@@ -14197,8 +14223,11 @@ fn group_turn(
 
 /// One who said it goes looking (D56) walks out its way from the camp,
 /// leg after leg, each a sight farther than the last, looking from each
-/// leg's end; its legs walked, it gathers as any day. [`Turn::Go`]: no
-/// such plan, or its legs walked; [`Turn::Decide`]: what it does.
+/// leg's end, until it found a place worth what it hoped of the unknown
+/// or the light left would not bring it home from the next leg (O15, 4
+/// December 2026: before, three legs written); then it gathers as any
+/// day. [`Turn::Go`]: no such plan, or its look ended; [`Turn::Decide`]:
+/// what it does.
 fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mind) -> Turn {
     let Some(plan) = plan_today(world, mind).filter(|p| p.act == Act::Looked) else {
         return Turn::Go;
@@ -14206,7 +14235,11 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
     if mind.doing == Doing::Exploring(Why::Gather) && !mind.stopped {
         return Turn::Decide(None);
     }
-    if plan.legs >= rules.needs.decisions.look_legs {
+    let (now, side) = (world.tick().0, place_side(rules));
+    if plan.legs > 0
+        && place_to_gather(world, rules, here, mind, now, side, None)
+            .is_some_and(|(_, worth)| worth >= mind.hope_of_unknown(rules))
+    {
         plan_done(mind);
         return Turn::Go;
     }
@@ -14224,6 +14257,16 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
         camp.x.saturating_add(dx.saturating_mul(out)).clamp(0, w),
         camp.y.saturating_add(dy.saturating_mul(out)).clamp(0, h),
     );
+    // The walk to the leg's end and home from there against the light
+    // left, read on the sky.
+    let walk = u64::try_from(far(here, target).isqrt() + far(target, camp).isqrt()).unwrap_or(0);
+    if world
+        .body(id)
+        .is_none_or(|b| walk > light_left_tiles(world, rules, b))
+    {
+        plan_done(mind);
+        return Turn::Go;
+    }
     if let Some(p) = mind.plan.as_mut() {
         p.legs += 1;
     }
@@ -16626,17 +16669,27 @@ fn explore(
             here.x.saturating_add(dx.saturating_mul(step)).clamp(0, w),
             here.y.saturating_add(dy.saturating_mul(step)).clamp(0, h),
         );
-        mind.leg = Some(Leg {
-            dir: u8::try_from(dir).expect("under eight"),
-            out: u32::try_from((target.x - camp.x).abs().max((target.y - camp.y).abs()))
-                .unwrap_or(0),
-            to: target,
-        });
-        mind.doing = Doing::Exploring(need);
-        return Decision {
-            intention: Intention::MoveTo { body: id, target },
-            why: Why::Explore,
-        };
+        return leg_to(mind, (id, camp), (dir, target), need);
+    }
+    // Looking for food (O15, 4 December 2026): toward the way it knows
+    // fewest places from its camp, a sight beyond the land it knows bare
+    // that way and beyond where it stands; leg after leg farther while
+    // that way stays the least known. Before, a spiral of eight legs a
+    // ring round where it began; it is still walked at the map's edge.
+    let way = for_food.then(|| {
+        let dir = usize::from(least_known(mind, rules, camp, seed, id, day));
+        let (dx, dy) = DIRECTIONS[dir];
+        let now_out = (here.x - camp.x).abs().max((here.y - camp.y).abs());
+        let bare = i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX);
+        let out = now_out.max(bare).saturating_add(reach);
+        let target = Pos::new(
+            camp.x.saturating_add(dx.saturating_mul(out)).clamp(0, w),
+            camp.y.saturating_add(dy.saturating_mul(out)).clamp(0, h),
+        );
+        (dir, target)
+    });
+    if let Some((dir, target)) = way.filter(|&(_, t)| !within(here, t, 1)) {
+        return leg_to(mind, (id, camp), (dir, target), need);
     }
     let centre = search_centre(mind, (here, camp), reach);
     let turn = usize::try_from(mind.walks % 8).expect("under eight");
@@ -16658,6 +16711,26 @@ fn explore(
         centre.y.saturating_add(dy.saturating_mul(out)).clamp(0, h),
     );
     mind.leg = (for_food && by_camp).then(|| Leg {
+        dir: u8::try_from(dir).expect("under eight"),
+        out: u32::try_from((target.x - camp.x).abs().max((target.y - camp.y).abs())).unwrap_or(0),
+        to: target,
+    });
+    mind.doing = Doing::Exploring(need);
+    Decision {
+        intention: Intention::MoveTo { body: id, target },
+        why: Why::Explore,
+    }
+}
+
+/// The leg of a search for food out the way `dir` from the camp to
+/// `target`: kept to mark the land bare if it finds nothing there.
+fn leg_to(
+    mind: &mut Mind,
+    (id, camp): (BodyId, Pos),
+    (dir, target): (usize, Pos),
+    need: Why,
+) -> Decision {
+    mind.leg = Some(Leg {
         dir: u8::try_from(dir).expect("under eight"),
         out: u32::try_from((target.x - camp.x).abs().max((target.y - camp.y).abs())).unwrap_or(0),
         to: target,
@@ -22310,6 +22383,7 @@ mod tests {
 
     #[test]
     fn the_spiral_starts_again_where_it_stands_each_day() {
+        // Looking for water (food goes the least known way, O15).
         let world = field(1000, 999, Pos::new(5, 5));
         let mut mind = Mind::new(Pos::new(5, 5));
         let leg = |mind: &mut Mind, day: u64| match explore(
@@ -22319,7 +22393,7 @@ mod tests {
             Pos::new(500, 500),
             mind,
             (7, day, 0),
-            Why::Hunger,
+            Why::Thirst,
         )
         .intention
         {
@@ -22357,28 +22431,32 @@ mod tests {
             other => panic!("{other:?}"),
         };
         let ring = |p: Pos| (p.x - camp.x).abs().max((p.y - camp.y).abs());
-        // Day 3: its first leg, a sight out; there it looks again for food:
-        // that way is known bare to its end.
+        // Day 3: its first leg, a sight out the way it knows least (O15);
+        // there it looks again for food: that way is known bare to its end,
+        // and the next leg goes on that way, a sight beyond.
         let first = leg(&mut mind, camp, (3, 0), Why::Hunger);
         assert_eq!(ring(first), 60);
-        let second = leg(&mut mind, first, (3, 0), Why::Hunger);
-        assert_eq!(ring(second), 60, "the next way is not known bare");
         let dir = octant(first.x - camp.x, first.y - camp.y);
+        let second = leg(&mut mind, first, (3, 0), Why::Hunger);
         assert_eq!(mind.bare.tiles[dir], 60);
         assert!(
             mind.bare
                 .holds(Pos::new(first.x.midpoint(camp.x), first.y.midpoint(camp.y)))
         );
-        // Stopped short of the second leg: not known bare.
+        assert_eq!(octant(second.x - camp.x, second.y - camp.y), dir);
+        assert_eq!(ring(second), 120, "the same way, beyond the bare land");
+        // Stopped short of the second leg: not known bare farther; from
+        // where it stands, a sight beyond it.
         let third = leg(&mut mind, Pos::new(800, 800), (3, 0), Why::Hunger);
-        let second_dir = octant(second.x - camp.x, second.y - camp.y);
-        assert_eq!(mind.bare.tiles[second_dir], 0);
-        assert_ne!(third, second);
-        // The next day: the spiral starts by the camp again, but that way
-        // goes straight beyond what it knows bare.
+        assert_eq!(mind.bare.tiles[dir], 60);
+        assert_eq!(ring(third), 360);
+        // A place known that way: the way is no longer the least known.
+        let side = place_side(&rules());
+        let at = place_of(Pos::new(first.x, first.y), side);
+        mind.places.insert(at, Place::default());
         let next = leg(&mut mind, camp, (4, 0), Why::Hunger);
-        assert_eq!(octant(next.x - camp.x, next.y - camp.y), dir);
-        assert_eq!(ring(next), 120, "beyond the bare land");
+        assert_ne!(octant(next.x - camp.x, next.y - camp.y), dir);
+        mind.places.clear();
         // Looking for water, the bare land does not count.
         let mut thirsty = mind.clone();
         thirsty.walks_day = 0;
@@ -22633,14 +22711,17 @@ mod tests {
             leg(&mut mind, Pos::new(40, 160), Why::Explore),
             Pos::new(0, 220)
         );
-        // Not going on: the spiral round where it stands (3 December
-        // 2026, P6; before, round the camp).
+        // Not going on: the way it knows least from its camp, a sight
+        // beyond where it stands (O15, 4 December 2026; before, a spiral).
+        let ring = |p: Pos| (p.x - camp.x).abs().max((p.y - camp.y).abs());
+        // (Or as far as the map's edge, clamped.)
+        let edge = |p: Pos| p.x == 0 || p.y == 0 || p.x == 999 || p.y == 999;
         let mut day = Mind::new(camp);
-        let spiral = leg(&mut day, Pos::new(300, 100), Why::Hunger);
-        assert!((spiral.x - 300).abs().max((spiral.y - 100).abs()) <= 60);
-        // Back by its camp, the spiral turns round the camp again.
+        let far_on = leg(&mut day, Pos::new(300, 100), Why::Hunger);
+        assert!(ring(far_on) == 260 || edge(far_on), "{far_on:?}");
+        let mut day = Mind::new(camp);
         let near = leg(&mut day, Pos::new(110, 100), Why::Hunger);
-        assert!((near.x - camp.x).abs().max((near.y - camp.y).abs()) <= 60);
+        assert!(ring(near) == 70 || edge(near), "{near:?}");
     }
 
     /// `rules` that learn the dark (1 December 2026): the light, the
@@ -25059,7 +25140,7 @@ mod tests {
     fn being_joined_at_the_fire_gives_its_caller_confidence() {
         let (world, mut rules, mut brains, bramble, camp) = deciding(3);
         rules.needs.temperance = Temperance::placeholders();
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         let side = place_side(&rules);
         let here = place_of(camp, side);
         let p = (here.0 + 1, here.1);
@@ -25244,7 +25325,7 @@ mod tests {
         let (world, mut rules, mut brains, bramble, camp) = deciding(3);
         rules.needs.temperance = Temperance::placeholders();
         rules.needs.reputation = crate::content::Reputation::placeholders();
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         let side = place_side(&rules);
         let here = place_of(camp, side);
         let p = (here.0 + 1, here.1);
@@ -25531,7 +25612,7 @@ mod tests {
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 50;
         brains.minds.get_mut(&BodyId(2)).unwrap().will = 30;
         let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         let news = decide_evening(
             &world,
             &rules,
@@ -25595,7 +25676,7 @@ mod tests {
             mind.will = u8::try_from(30 - i).unwrap();
         }
         let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         decide_evening(
             &world,
             &rules,
@@ -25635,7 +25716,7 @@ mod tests {
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 50;
         brains.minds.get_mut(&BodyId(5)).unwrap().will = 100;
         let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         rules.needs.pooling = crate::content::Pooling {
             by_count: true,
             ..crate::content::Pooling::placeholders()
@@ -25684,8 +25765,20 @@ mod tests {
         assert_eq!(brains.groups[&BodyId(1)].members.len(), 2);
     }
 
+    /// Nobody goes looking (O25): each has looked twice for nothing and
+    /// its habit holds it back to nothing. Before, a content's chance of 0.
+    fn no_looking(rules: &mut Content, brains: &mut Brains) {
+        rules.needs.decisions.habit_floor = 0;
+        rules.needs.decisions.habit_weight = 50;
+        for mind in brains.minds.values_mut() {
+            mind.habit = vec![Act::Looked.code(); 2];
+        }
+    }
+
     #[test]
-    fn going_looking_is_drawn_by_will_toward_the_least_known_way_and_weighed_by_habit() {
+    fn going_looking_weighs_what_it_knows_against_its_hope_toward_the_least_known_way() {
+        // O25 (4 December 2026): the best place it knows against the
+        // richest hour it believes bearing now, at its will.
         let (world, rules, mut brains, bramble, camp) = deciding(2);
         let side = place_side(&rules);
         let here = place_of(camp, side);
@@ -25695,9 +25788,8 @@ mod tests {
             mind.places
                 .insert((here.0 + 2, here.1), place_with(&food, bramble, 2));
         }
-        let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0), (100, 100)];
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 100;
+        brains.minds.get_mut(&BodyId(2)).unwrap().will = 0;
         decide_evening(&world, &rules, &mut brains, camp, &[BodyId(1), BodyId(2)]);
         let plan = brains.minds[&BodyId(1)].plan.unwrap();
         assert_eq!(plan.act, Act::Looked);
@@ -26932,7 +27024,7 @@ mod tests {
         }
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 50;
         let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         decide_evening(&world, &rules, &mut brains, camp, &[BodyId(1), BodyId(2)]);
         assert_eq!(act_of(&brains, BodyId(2)).0, Act::Joined);
         let decide_now = |world: &World, brains: &mut Brains, id: BodyId| {
@@ -27005,7 +27097,7 @@ mod tests {
         }
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 50;
         let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         assert_eq!(rules.needs.decisions.behind_tiles, 24);
         decide_evening(&world, &rules, &mut brains, camp, &[BodyId(1), BodyId(2)]);
         let decide_now = |world: &World, brains: &mut Brains, id: BodyId| {
@@ -30960,7 +31052,7 @@ mod tests {
         }
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 50;
         let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         decide_evening(&world, &rules, &mut brains, camp, &[BodyId(1), BodyId(2)]);
         let decide_now = |world: &World, brains: &mut Brains, id: BodyId| {
             let mut mind = brains.minds.remove(&id).unwrap();

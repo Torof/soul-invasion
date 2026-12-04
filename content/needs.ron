@@ -644,13 +644,11 @@
     //                          six game hours by day, one by night (never
     //                          from its camp by night); there, not seeing
     //                          her, it has lost her. A D30 placeholder.
-    // look_percent_by_will:  a present goes looking tomorrow instead of to
-    //                          a place it knows: none at will 0, 40 % at
-    //                          will 100, straight between; twice as often
-    //                          when nobody told a full place tonight.
-    // look_legs:            3 — one who goes looking walks three legs out
-    //                          that way, each a sight farther, then
-    //                          gathers as any day.
+    // (Who goes looking, and how far, is no longer written: one goes when
+    //  the best place it knows is worth less than what it hopes of land it
+    //  does not know, the richest hour it believes a crop bearing now
+    //  gives at its will; it walks legs out until a place worth that, or
+    //  the light left, ends it. O15 and O25, 4 December 2026.)
     // habit_seasons:        4 — a mind keeps what it did each day of its
     //                          last four seasons, a cycle (64 days in
     //                          calendar v1; in seasons, it follows the
@@ -707,8 +705,6 @@
     decisions: (
         choices: 3,
         carer_look_minutes: (360, 60),
-        look_percent_by_will: [(0, 0), (100, 40)],
-        look_legs: 3,
         habit_seasons: 4,
         habit_weight: 50,
         habit_floor: 10,
