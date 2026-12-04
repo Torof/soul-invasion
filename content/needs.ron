@@ -1742,29 +1742,29 @@
         company_percent: 100,
         need_percent: 100,
     ),
-    // The passages remembered and told (D53, amended 26 November 2026; the
-    // project lead, 24 November 2026: "Une personne qui trouve le chemin
-    // vient le dire"). A body standing on a place it remembers that a
-    // straight walk from its camp could not reach (water or rock in the
-    // way) keeps the elbow of its way through which it came: the point of
-    // its way from which the place lies on a clear line, a second one before
-    // it when the first is not on a clear line from the camp (a ford, the
-    // end of a lake). It tells it at the fire with the place; a listener who
-    // knows the place but not the way holds it, and a mark of seen, not
-    // reached it held on the place is lifted. Going there, a body walks
-    // first to the elbow, then to the place, with the same sight as any
-    // walk. Absent: nobody keeps a passage, as before. Every value is a D30
-    // placeholder.
-    // fade_seasons: 4 — a passage neither found, heard nor walked through
-    //                 for a cycle (four seasons, D09) is forgotten; one
-    //                 walked through and barred is dropped at once, the
-    //                 place marked seen, not reached;
-    // told_per_night: 2 — the passages a body tells at a fire at most, apart
-    //                 from the places' slots, its new ones first, then those
-    //                 of the places it tells tonight.
-    passages: (
-        fade_seasons: 4,
-        told_per_night: 2,
+    // The mental map, lot 1: the routes (D53, amended 4 December 2026; the
+    // study lot-5/fiche-carte-mentale-2026-12-04.md, validated by the
+    // project lead that day). A body keeps the landmarks it lived (its
+    // homes, the waters it drank at, the places it gathered at, the fords
+    // it crossed) and the routes it walked between them, each kept as its
+    // elbows, walked again counting one time more. A walk whose straight
+    // line crosses water or rock the body saw goes by its map when it knows
+    // a way. It replaces the passages (and their fade_seasons and
+    // told_per_night) and the way between two homes. Nothing is told yet
+    // (lot 4). Each value is an innate limit of the memory, a D30
+    // placeholder: no study gives a number of routes (Maguire et al. 2000:
+    // the London cab drivers' knowledge costs, it has no plain ceiling);
+    // the study's guess was ~128 landmarks and ~64 routes, the routes
+    // doubled here since a day's thread breaks at every landmark.
+    // landmarks: 128 — the landmarks a map holds at most, its homes
+    //                 included; past it the one lived longest ago goes
+    //                 first, with its routes (its home and the landmark its
+    //                 thread started from stay);
+    // routes: 128   — the routes a map holds at most; past it the one
+    //                 walked longest ago goes first.
+    carte: (
+        landmarks: 128,
+        routes: 128,
     ),
     // Learning causes, its first step: believe without acting (D59; the
     // study lot-5/etude-apprentissage-2026-11-27.md, its five

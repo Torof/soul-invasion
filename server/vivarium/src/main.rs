@@ -98,9 +98,6 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            amended 26 November 2026): the old rule, a
                            background death by age alone (the content's
                            illness section replaced by none)
-  --no-passages            the control run of the passages: nobody keeps,
-                           tells or walks through a passage (the content's
-                           passages section replaced by none)
   --no-learning            the control run of learning causes (D59): no
                            episode, no belief (the content's learning
                            section replaced by none, the problems it marks
@@ -260,7 +257,6 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--wake-all" => settings.wake_all = true,
             "--old-wakes" => settings.old_wakes = true,
             "--old-illness" => settings.old_illness = true,
-            "--no-passages" => settings.passages = false,
             "--no-learning" => settings.learning = false,
             "--learning-believe-only" => settings.learning_act = false,
             "--no-search" => settings.search = false,

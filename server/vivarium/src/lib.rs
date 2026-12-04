@@ -43,9 +43,10 @@ pub mod conception;
 // --- the meetings between tribes (25 November 2026): its own module ---
 pub mod meetings;
 // --- end of the meetings between tribes ---
-// --- the passages (26 November 2026): its own module ---
-pub mod passages;
-// --- end of the passages ---
+// --- the mental map (4 December 2026, the passages of 26 November
+// before it): its own module ---
+pub mod carte;
+// --- end of the mental map ---
 pub mod children;
 pub mod continents;
 pub mod hands;
@@ -239,10 +240,6 @@ pub struct Settings {
     /// 2026): true is the old rule, a background death by age alone
     /// (`--old-illness`), the content's `illness` section replaced by none.
     pub old_illness: bool,
-    /// The passages remembered and told (D53, amended 26 November 2026):
-    /// false is the control run without them (`--no-passages`), the
-    /// content's `passages` section replaced by none.
-    pub passages: bool,
     /// Learning causes, believe without acting (D59): false is the
     /// control run without it (`--no-learning`), the content's `learning`
     /// section replaced by none and the problems it marks taken out:
@@ -383,7 +380,6 @@ impl Default for Settings {
             wake_all: false,
             old_wakes: false,
             old_illness: false,
-            passages: true,
             learning: true,
             learning_act: true,
             search: true,
@@ -1072,10 +1068,6 @@ fn record_row(id: RecordId, record: &Record, refs: u32) -> RecordRow {
         }
         Record::Barred { place, .. } => {
             row.kind = "barred";
-            row.place = Some(*place);
-        }
-        Record::Passage { place, .. } => {
-            row.kind = "passage";
             row.place = Some(*place);
         }
         Record::Episode { .. } => row.kind = "episode",
@@ -2333,11 +2325,11 @@ pub struct Report {
     /// nearest by season ([`meetings::MeetingProbe`]).
     pub meetings: meetings::MeetingProbe,
     // --- end of the meetings between tribes ---
-    // --- the passages (26 November 2026) ---
-    /// The passages remembered and told, and the water they answer
-    /// ([`passages::PassageProbe`]).
-    pub passages: passages::PassageProbe,
-    // --- end of the passages ---
+    // --- the mental map (4 December 2026) ---
+    /// The mental map's landmarks and routes, and the water they answer
+    /// ([`carte::CarteProbe`]).
+    pub carte: carte::CarteProbe,
+    // --- end of the mental map ---
     /// Seconds the run took on the wall.
     pub wall_s: f64,
     /// Seconds the world took to be born.
@@ -2481,7 +2473,6 @@ pub fn run_watched(
         || settings.wake_all
         || settings.old_wakes
         || settings.old_illness
-        || !settings.passages
         || !settings.learning
         || !settings.learning_act
         || !settings.search
@@ -2546,9 +2537,6 @@ pub fn run_watched(
         }
         if settings.written_judge {
             own.needs.problems.judge_on_outcome = false;
-        }
-        if !settings.passages {
-            own.needs.passages = sim::content::Passages::default();
         }
         if !settings.learning
             && let Some(learning) = own.needs.learning.take()
@@ -2982,9 +2970,9 @@ pub fn run_watched(
     // --- the meetings between tribes (25 November 2026) ---
     let mut meetings = meetings::MeetingProbe::new(calendar.ticks_per_day());
     // --- end of the meetings between tribes ---
-    // --- the passages (26 November 2026) ---
-    let mut passages = passages::PassageProbe::default();
-    // --- end of the passages ---
+    // --- the mental map (4 December 2026) ---
+    let mut carte = carte::CarteProbe::default();
+    // --- end of the mental map ---
     let mut why = WhyProbe::default();
     // --- the scarcity chain (24 November 2026) ---
     let mut chain = chain::Chain::new(calendar.ticks_per_day());
@@ -3140,9 +3128,9 @@ pub fn run_watched(
                     );
                     if let (Some(b), Some(mind)) = (world.body(*body), brains.mind(*body)) {
                         let (at, home) = (b.pos(), mind.home());
-                        // --- the passages (26 November 2026) ---
-                        passages.gathered(world.map(), (home, at), energy);
-                        // --- end of the passages ---
+                        // --- the mental map (4 December 2026) ---
+                        carte.gathered(world.map(), (home, at), energy);
+                        // --- end of the mental map ---
                         let (dx, dy) = (i64::from(at.x - home.x), i64::from(at.y - home.y));
                         let tiles = (dx * dx + dy * dy).unsigned_abs().isqrt();
                         let r = reach.entry(year).or_default();
@@ -3462,11 +3450,11 @@ pub fn run_watched(
             );
             world.queue(decision.intention);
         }
-        // --- the passages (26 November 2026) ---
+        // --- the mental map (4 December 2026) ---
         for news in &batch {
-            passages.news(news, &brains);
+            carte.news(news, &brains);
         }
-        // --- end of the passages ---
+        // --- end of the mental map ---
         // --- the hearth's pooling (25 November 2026) ---
         for news in &batch {
             pooling.news(news, &world, day);
@@ -3823,7 +3811,7 @@ pub fn run_watched(
                 | News::Barred { .. }
                 | News::Company { .. }
                 | News::Reached { .. }
-                | News::Passage { .. }
+                | News::Route { .. }
                 | News::MoveCalled { .. }
                 | News::MoveFelt { .. }
                 | News::Surprised { .. }
@@ -4008,6 +3996,14 @@ pub fn run_watched(
             ));
             positions.push((day, standing));
             walks_probe.noon(&world, content);
+            carte.noon(
+                &brains,
+                world
+                    .bodies()
+                    .iter()
+                    .filter(|b| b.condition().vitality.points() > 0)
+                    .map(sim::Body::id),
+            );
             fatigue_probe.noon(&world, &brains, content);
             // The stored food at noon (D55): what the tribe's living carry.
             let carried = reserves(&world, content, &people);
@@ -4294,9 +4290,9 @@ pub fn run_watched(
         // --- the meetings between tribes (25 November 2026) ---
         meetings,
         // --- end of the meetings between tribes ---
-        // --- the passages (26 November 2026) ---
-        passages,
-        // --- end of the passages ---
+        // --- the mental map (4 December 2026) ---
+        carte,
+        // --- end of the mental map ---
         map_side,
         camps,
         ticks,
@@ -7541,7 +7537,6 @@ mod tests {
             wake_all: false,
             old_wakes: false,
             old_illness: false,
-            passages: true,
             learning: true,
             learning_act: true,
             search: true,

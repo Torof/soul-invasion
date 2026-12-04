@@ -846,12 +846,10 @@ pub struct Needs {
     /// or every weight at zero: the choices are as before.
     #[serde(default)]
     pub worth: Worth,
-    /// The passages remembered and told (D53, amended 26 November 2026):
-    /// a body that reached a place across water or rock keeps the point of
-    /// its way through which it did, tells it at the fire with the place,
-    /// and walks there in two legs. Absent: nobody keeps a passage.
+    /// The mental map (D53, amended 4 December 2026, lot 1: the routes):
+    /// its innate capacity. Absent: a map holds its home and nothing more.
     #[serde(default)]
-    pub passages: Passages,
+    pub carte: Carte,
     /// Illness as episodes (D49, amended 26 November 2026): a body falls
     /// ill of the gut or of the chest by its age, the season, its camp's
     /// fouling, its hearth's crowd and sick, goes slower a few days, then
@@ -2084,53 +2082,37 @@ impl Trips {
     }
 }
 
-/// The passages remembered and told (D53, amended 26 November 2026; the
-/// project lead, 24 November 2026: "Une personne qui trouve le chemin vient
-/// le dire"). A body standing on a place of its notebook that a straight
-/// walk from its camp could not reach, water or rock in the way, keeps the
-/// elbow of its way through which it came: a ford, the end of a lake. It
-/// tells it at the fire with the place; a listener who knows the place but
-/// not the way holds it; going there, it walks first to the elbow, then to
-/// the place. Every value is a D30 placeholder, named and explained in
-/// `content/needs.ron`.
+/// The mental map (D53, amended 4 December 2026; the study
+/// `content/ai-reserve/review/vivarium/lot-5/fiche-carte-mentale-2026-12-04.md`,
+/// lot 1): the landmarks a body lived (its homes, the waters it drank at,
+/// the places it gathered at, the fords it crossed) and the routes it
+/// walked between them. Its capacity is an innate limit of the memory, a
+/// D30 placeholder named and explained in `content/needs.ron` (no study
+/// gives a number of routes: Maguire et al. 2000 show a cost that grows,
+/// not a ceiling); past it the landmark or route lived longest ago goes
+/// first.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Passages {
-    /// A passage neither found, heard nor walked through for this many
-    /// seasons (a quarter of the calendar's cycle, D09) is forgotten. 0:
-    /// nobody keeps a passage (off).
-    pub fade_seasons: u32,
-    /// The passages a body tells at a fire at most, apart from the
-    /// places' slots like a mark of seen, not reached.
-    pub told_per_night: u32,
+pub struct Carte {
+    /// The landmarks a map holds at most, its homes included.
+    pub landmarks: u32,
+    /// The routes a map holds at most.
+    pub routes: u32,
 }
 
-impl Passages {
+impl Carte {
     /// The placeholders of `content/needs.ron` (D30).
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
-            fade_seasons: 4,
-            told_per_night: 2,
+            landmarks: 128,
+            routes: 128,
         }
     }
 
-    /// Whether anybody keeps a passage.
-    #[must_use]
-    pub fn on(&self) -> bool {
-        self.fade_seasons > 0
-    }
-
-    /// The days a passage is kept in a cycle of `days_per_cycle` days: its
-    /// `fade_seasons` in whole days.
-    #[must_use]
-    pub fn fade_days(&self, days_per_cycle: u32) -> u32 {
-        season_days(self.fade_seasons, days_per_cycle)
-    }
-
     fn validate(&self) -> Result<(), ContentError> {
-        if self.fade_seasons > 400 || self.told_per_night > 64 {
+        if self.landmarks > 4096 || self.routes > 4096 {
             return Err(ContentError::Needs(
-                "passages: fade_seasons at most 400, told_per_night at most 64",
+                "carte: landmarks and routes at most 4096",
             ));
         }
         Ok(())
@@ -5448,7 +5430,7 @@ impl Needs {
         }
         self.worth.validate()?;
         self.problems.validate()?;
-        self.passages.validate()?;
+        self.carte.validate()?;
         if let Some(illness) = &self.illness {
             illness.validate()?;
         }
@@ -6564,6 +6546,7 @@ pub const SAMPLE_NEEDS: &str = r"(
     meal_g: 300,
     reserve_kj: 3300,
     intake_ceiling_percent: 400,
+    carte: (landmarks: 128, routes: 128),
 )";
 
 /// Spawn rules of [`Content::sample`].
