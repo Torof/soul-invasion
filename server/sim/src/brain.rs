@@ -14296,8 +14296,9 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
     }
     let (now, side) = (world.tick().0, place_side(rules));
     if plan.legs > 0
-        && place_to_gather(world, rules, here, mind, now, side, None)
-            .is_some_and(|(_, worth)| worth >= mind.hope_of_unknown(world, rules, (id, plan.octant)))
+        && place_to_gather(world, rules, here, mind, now, side, None).is_some_and(|(_, worth)| {
+            worth >= mind.hope_of_unknown(world, rules, (id, plan.octant))
+        })
     {
         plan_done(mind);
         return Turn::Go;
@@ -18200,7 +18201,8 @@ fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Op
             // The grades alone (corrected 4 December 2026): the push is
             // not added, the home's grade already holding the recent days
             // it measures.
-            let net = new - old
+            let net = new
+                - old
                 - move_cost(world, rules, mind, (mind.ways.home, there))
                 - acting::there_weight(world, rules, memory, mind, there);
             Some((net, new - old, l))
@@ -21877,13 +21879,13 @@ mod tests {
             news: &mut news,
             reserves: &mut pooling::Reserves::default(),
         };
-        let walks_to = |d: Option<Decision>| {
-            matches!(d, Some(Decision { intention: Intention::MoveTo { target, .. }, .. }) if target == pos)
-        };
+        let walks_to = |d: Option<Decision>| matches!(d, Some(Decision { intention: Intention::MoveTo { target, .. }, .. }) if target == pos);
         let mut mind = Mind::new(Pos::new(5, 5));
         look(&world, &rules, id, here, &mut mind, &mut land);
         assert!(mind.food.contains_key(&berries), "seen across the river");
-        assert!(walks_to(decide(&world, &rules, &mut land, id, &mut mind, 7)));
+        assert!(walks_to(decide(
+            &world, &rules, &mut land, id, &mut mind, 7
+        )));
         // Stopped short with no barrier said: it forgets it, and seeing it
         // again it walks again (as before).
         let mut stopped = mind.clone();
@@ -21891,7 +21893,14 @@ mod tests {
         assert!(decide(&world, &rules, &mut land, id, &mut stopped, 7).is_none());
         stopped.stopped = false;
         look(&world, &rules, id, here, &mut stopped, &mut land);
-        assert!(walks_to(decide(&world, &rules, &mut land, id, &mut stopped, 7)));
+        assert!(walks_to(decide(
+            &world,
+            &rules,
+            &mut land,
+            id,
+            &mut stopped,
+            7
+        )));
         // Barred by the water: its place is left for the day; seen again,
         // the food is not walked to.
         (mind.stopped, mind.blocked) = (true, Some(Blockage::Water));
@@ -21901,7 +21910,9 @@ mod tests {
         (mind.stopped, mind.blocked) = (false, None);
         look(&world, &rules, id, here, &mut mind, &mut land);
         assert!(mind.food.contains_key(&berries), "still seen");
-        assert!(!walks_to(decide(&world, &rules, &mut land, id, &mut mind, 7)));
+        assert!(!walks_to(decide(
+            &world, &rules, &mut land, id, &mut mind, 7
+        )));
         // The mark is the day's ([`leave_for_today`]): the next day it
         // may try again.
         assert!(mind.out_of_reach.values().all(|&d| d == today(&world)));
@@ -26052,7 +26063,10 @@ mod tests {
         assert!(gross > 0);
         let east = 0; // DIRECTIONS[0], (1, 0)
         let bare_land = mind.hope_of_unknown(&world, &rules, (id, east));
-        assert!(bare_land < i64::try_from(gross).unwrap(), "net, under the gross hour");
+        assert!(
+            bare_land < i64::try_from(gross).unwrap(),
+            "net, under the gross hour"
+        );
         // The same hour a leg beyond the farthest place it saw that way, by
         // [`worth`].
         let near = (here.0 + 1, here.1);
@@ -30249,7 +30263,11 @@ mod tests {
             surprised_at_next_door(&mut mind, surprise);
             let best = lived_best(&world, &rules, &Store::new(), &mind).is_some();
             let news = call_move(&world, &rules, &Store::new(), (BodyId(1), 3, 0), &mut mind);
-            assert_eq!(!news.is_empty(), best && push >= pushed, "pushed and better");
+            assert_eq!(
+                !news.is_empty(),
+                best && push >= pushed,
+                "pushed and better"
+            );
             !news.is_empty()
         };
         let calls = |push: u64, surprise: u64| calls_with(better_next_door(), push, surprise);
@@ -30262,7 +30280,10 @@ mod tests {
         let mut mind = better_next_door();
         let gain = lived_best(&world, &rules, &Store::new(), &mind).map(|c| c.gain);
         mind.push = 100_000;
-        assert_eq!(lived_best(&world, &rules, &Store::new(), &mind).map(|c| c.gain), gain);
+        assert_eq!(
+            lived_best(&world, &rules, &Store::new(), &mind).map(|c| c.gain),
+            gain
+        );
         // A place no better than home is never called, however pushed:
         // the push only opens the call, the grades decide it.
         let same_next_door = || {
