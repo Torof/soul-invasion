@@ -771,8 +771,8 @@ clock, the only field no seed decides.
 | `learning.acting.seasons[].person_days` | The living counted each day of the season, summed | body-days |
 | `learning.acting.seasons[].gut_per_10k_person_days` | `gut_ills` per ten thousand `person_days`, rounded down | rate |
 | `search.on` | The search for an absent kin (D56, amended 27 November 2026), its own block, last: whether the content holds a `search` section (`content/needs.ron`); `false`, and no other key, without it (or under `--no-search`) | boolean |
-| `search.absences_noticed` | Close ones (spouse, parent, child) noticed absent at a dawn's fire, not seen for `search.after_nights` nights: once an absence | count |
-| `search.searches_begun` | Of them, those a kin set off to search (the others: the last place known was the camp itself, or no kin grown and free) | count |
+| `search.absences_noticed` | Close ones (spouse, parent, child) noticed absent at a dawn's fire, out longer than the noticer knows it to stay out (O53, 4 December 2026; before, not seen for `search.after_nights` nights): once an absence | count |
+| `search.searches_begun` | Searchers set off: since O53 (4 December 2026) each kin moved enough goes, so an absence may count several (an absence no one went for: the last place known was the camp itself, no kin grown and free, or none moved enough) | count |
 | `search.search_tiles_mean` | The straight distance from the searcher to the place it set off to (said, or last seen), its mean, rounded down | tiles |
 | `search.found_alive` | Searches ended by seeing the absent alive | count |
 | `search.found_dead` | Searches where the absent's body, or its infant lying alone, was seen | count |
@@ -788,15 +788,15 @@ clock, the only field no seed decides.
 | `search.infants_season_not_over` | Infants brought home alive when the run ended less than a season later | count |
 | `search.searches_told_by_a_child` | Of `searches_begun`, those a grown one who is no kin of the absent's began on a child's word at the fire | count |
 | `search.heard_alive` | Times a kin heard at a fire that a searcher found its close one alive | count |
-| `search.not_noticed.within_usual_absence` | Close ones away `search.after_nights` nights or more and not missed, by cause, once an absence and a kin: out no longer than the longest absence that kin knows it came back from | count |
+| `search.not_noticed.within_usual_absence` | Close ones away a night or more (before O53, `search.after_nights` nights) and not missed, by cause, once an absence and a kin: out no longer than the longest absence that kin knows it came back from | count |
 | `search.not_noticed.known_to_live_elsewhere` | The same: known by that kin to live at another hearth (said at a shared fire, said when found, told by who found it) | count |
 | `search.not_noticed.seen_at_camp` | The same: seen from the fire, at the camp | count |
 | `search.not_noticed.told_dead` | Kin who heard at a fire that a searcher found their close one dead: they wait for it no more | count |
-| `search.records[].day` | One record an absence noticed, or not noticed for a cause of `not_noticed` (27 November 2026, a measure for the audit of useless searches): the day of the fire (from 0) | day |
+| `search.records[].day` | One record an absence noticed (and one more for each further kin who went for it, O53, 4 December 2026), or not noticed for a cause of `not_noticed` (27 November 2026, a measure for the audit of useless searches): the day of the fire (from 0) | day |
 | `search.records[].absent.id` | The absent's body | id |
 | `search.records[].absent.age_years` | Its age at the probe's last daily look (null: never looked at) | years |
 | `search.records[].absent.sex` | Its sex | `female`, `male` |
-| `search.records[].kin.id` | The kin who went; with no search, the first kin who noticed (spouse, then parent, then child) | id |
+| `search.records[].kin.id` | The kin who went; with no search, the first kin who noticed, the most moved (its care against its hunger; before O53, spouse, then parent, then child) | id |
 | `search.records[].kin.age_years` | Its age, as the absent's | years |
 | `search.records[].kin.sex` | Its sex | `female`, `male` |
 | `search.records[].absent_is_kin_s` | What the absent is to that kin; with `told_by_child`, to the child; null when `told_dead` | `spouse`, `child`, `parent` |
@@ -811,7 +811,7 @@ clock, the only field no seed decides.
 | `search.records[].other_hearth_days` | With another hearth: the days since the later of the two took its home (the probe looks once a day); null with the same hearth | days |
 | `search.records[].said_where` | Whether the absent had said, at the last fire the two shared, where it was going | boolean |
 | `search.records[].search_began` | Whether a kin set off | boolean |
-| `search.records[].why_not` | With no search, why the first kin with a reason stayed: `last_known_place_is_the_camp`, `too_young`, `already_searching`, `holds_a_goal`, `moving_home`, `a_grown_kin_at_the_fire_knows` (noticed by children alone, a grown kin present did not miss the absent and said why), `no_grown_one_answered_the_children` (amended 1 December 2026: a child told the fire and no grown one's own care made it go); null with a search | name |
+| `search.records[].why_not` | With no search, why the first kin with a reason stayed: `last_known_place_is_the_camp`, `too_young`, `already_searching`, `holds_a_goal`, `moving_home`, `a_grown_kin_at_the_fire_knows` (noticed by children alone, a grown kin present did not miss the absent and said why), `no_grown_one_answered_the_children` (amended 1 December 2026: a child told the fire and no grown one's own care made it go), `no_kin_moved_enough` (O53, 4 December 2026: each kin's care for the absent was no more than its hunger); null with a search | name |
 | `search.records[].went_to` | With a search, what it went to | `place_said`, `last_seen` |
 | `search.records[].to` | That place | `[x, y]` |
 | `search.records[].to_tiles` | The distance from where the searcher set off to that place, on the longer axis | tiles |

@@ -183,12 +183,25 @@ impl SearchProbe {
                     self.begun_tiles += u64::from(tiles);
                     let from = world.body(*body).map(sim::Body::pos);
                     let homes = self.homes(brains, day, *who, *body);
-                    if let Some(record) = self
+                    // A second kin out for the same absence (O53) gets a
+                    // record of its own, the notice's copied.
+                    let at = self
                         .records
-                        .iter_mut()
-                        .rev()
-                        .find(|r| r.absent == *who && r.day == day && r.began.is_none())
-                    {
+                        .iter()
+                        .rposition(|r| r.absent == *who && r.day == day && r.began.is_none())
+                        .or_else(|| {
+                            let i = self.records.iter().rposition(|r| {
+                                r.absent == *who && r.day == day && r.began.is_some()
+                            })?;
+                            let mut again = self.records[i].clone();
+                            again.result = None;
+                            again.found = None;
+                            again.result_day = None;
+                            again.walked = 0;
+                            self.records.push(again);
+                            Some(self.records.len() - 1)
+                        });
+                    if let Some(record) = at.map(|i| &mut self.records[i]) {
                         (record.kin, record.tie, record.nights) = (*body, tie, nights);
                         record.said = said;
                         record.homes = homes;
@@ -406,6 +419,7 @@ impl SearchProbe {
             Stayed::Moving => "moving_home",
             Stayed::AdultKnows => "a_grown_kin_at_the_fire_knows",
             Stayed::NoneAnswered => "no_grown_one_answered_the_children",
+            Stayed::Unmoved => "no_kin_moved_enough",
         });
         let near = u64::from(HOME_TILES.unsigned_abs());
         let same = r.homes.map(|(apart, _)| apart <= near);

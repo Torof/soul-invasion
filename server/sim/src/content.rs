@@ -868,9 +868,9 @@ pub struct Needs {
     #[serde(default, deserialize_with = "present")]
     pub learning: Option<Learning>,
     /// The search for an absent kin (D56, amended 27 November 2026): a
-    /// close one not seen at the fire for `after_nights` nights is
-    /// noticed, and one of its kin goes to the last place it knew it to
-    /// be. Absent: nobody notices, bit for bit as before.
+    /// close one out longer than it is known to stay out is noticed, and
+    /// those of its kin moved enough go to the last place they knew it
+    /// to be. Absent: nobody notices, bit for bit as before.
     #[serde(default, deserialize_with = "present")]
     pub search: Option<Search>,
     /// The objective slot (D60): each mind holds what it is after, for
@@ -1133,14 +1133,13 @@ impl ObjectiveSlot {
 /// The search for an absent kin (D56, amended 27 November 2026; the
 /// project lead: "people notice that someone is absent from the fire,
 /// and go and search the last place they knew her to be"). At the dawn's
-/// fire a spouse, a parent or a child not seen for `after_nights` nights
-/// is noticed; one kin, grown, goes to the place the absent said it was
-/// going to, or the last place it saw it. Every value is a D30
+/// fire a spouse, a parent or a child out longer than it is known to stay
+/// out is noticed; each kin, grown, moved enough, goes to the place the
+/// absent said it was going to, or the last place it saw it (O53, 4
+/// December 2026: `after_nights` is gone; one kin went, in an order). Every value is a D30
 /// placeholder, named and explained in `content/needs.ron`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Search {
-    /// The nights a kin is not seen before its absence is noticed.
-    pub after_nights: u32,
     /// The age from which one goes searching, in years.
     pub from_years: u32,
     /// The longest absence a mind keeps of a close one come back, in
@@ -1162,7 +1161,6 @@ impl Search {
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
-            after_nights: 2,
             from_years: 16,
             usual_max_nights: 16,
             usual_seasons: 4,
@@ -1170,13 +1168,6 @@ impl Search {
             told_per_fire: 2,
             findings_kept: 4,
         }
-    }
-
-    fn validate(&self) -> Result<(), ContentError> {
-        if self.after_nights == 0 {
-            return Err(ContentError::Needs("search: after_nights at least 1"));
-        }
-        Ok(())
     }
 }
 
@@ -5532,9 +5523,6 @@ impl Needs {
         }
         if let Some(learning) = &self.learning {
             learning.validate()?;
-        }
-        if let Some(search) = &self.search {
-            search.validate()?;
         }
         if let Some(objective) = &self.objective {
             objective.validate()?;
