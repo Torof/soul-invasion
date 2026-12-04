@@ -85,7 +85,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     Brains, Content, Decision, Doing, HOME_TILES, HUNGRY, Intention, Mind, News, need_kj_per_day,
-    today,
 };
 use crate::content::HungerTier;
 use crate::map::Pos;
@@ -933,9 +932,11 @@ pub(super) fn feed_young(
         }
         heap_at
     };
-    if mind.doing == Doing::ToFeed(young) && mind.stopped {
-        // Stopped short: not now.
-        mind.doing = Doing::Nothing;
+    if mind.bars(world, (here, target)) {
+        // Its map holds what bars the way there: not by that line.
+        if mind.doing == Doing::ToFeed(young) {
+            mind.doing = Doing::Nothing;
+        }
         return None;
     }
     mind.doing = Doing::ToFeed(young);
@@ -1033,10 +1034,6 @@ pub(super) fn eat_at_hearth(
     if !on(rules) || !at_camp(reserves, here, mind) {
         return None;
     }
-    let day = today(world);
-    if mind.hearth_barred == Some(day) {
-        return None;
-    }
     let camp = camp_of(reserves, mind.ways.home);
     let (heaps, holds) = reserves.heaps(world, rules, camp);
     if holds == 0 {
@@ -1054,6 +1051,12 @@ pub(super) fn eat_at_hearth(
     let not_the_worlds = heaps.first().is_some_and(|h| h.item != first.item);
     drop(heaps);
     let at = first.at?;
+    // Beyond an obstacle its map keeps from here (lot 2 of the mental
+    // map, 4 December 2026; before, not again the day its walk there was
+    // stopped).
+    if mind.bars(world, (here, at)) {
+        return None;
+    }
     let decision = |intention| {
         Some(Decision {
             intention,
@@ -1077,8 +1080,7 @@ pub(super) fn eat_at_hearth(
         });
     }
     if mind.doing == Doing::ToReserve(at) && mind.stopped {
-        // Stopped short of it: not again today.
-        mind.hearth_barred = Some(day);
+        // Stopped short of it: what barred it is kept by its map (lot 2).
         mind.doing = Doing::Nothing;
         return None;
     }
@@ -1103,10 +1105,6 @@ pub(super) fn put_down(
     news: &mut Vec<News>,
 ) -> Option<Decision> {
     if !on(rules) || body.condition().asleep {
-        return None;
-    }
-    let day = today(world);
-    if mind.hearth_barred == Some(day) {
         return None;
     }
     let mut carried: Vec<Heap> = body
@@ -1164,6 +1162,10 @@ pub(super) fn put_down(
     } else {
         super::Why::Home
     };
+    // Beyond an obstacle its map keeps from here (lot 2).
+    if !near(tile, here) && mind.bars(world, (here, tile)) {
+        return None;
+    }
     if near(tile, here) {
         reserves.put(camp, tile, spare.item);
         mind.hearth_put_kj += spare.kj;
@@ -1189,7 +1191,11 @@ pub(super) fn put_down(
             seen.kj += spare.kj;
         }
         mind.hearth_carried_kj = mind.hearth_carried_kj.saturating_sub(spare.kj);
-        mind.doing = Doing::Nothing;
+        // Laying down is held until what it lays is laid (corrected 4
+        // December 2026: before, it was done after one heap, stood no
+        // longer home at a reserve beyond its home's few tiles, walked
+        // home and back to the reserve for the next heap).
+        mind.doing = Doing::ToReserve(tile);
         mind.due = true;
         news.push(News::PutDown {
             body: id,
@@ -1207,7 +1213,7 @@ pub(super) fn put_down(
         });
     }
     if mind.doing == Doing::ToReserve(tile) && mind.stopped {
-        mind.hearth_barred = Some(day);
+        // Stopped short of it: what barred it is kept by its map (lot 2).
         mind.doing = Doing::Nothing;
         return None;
     }

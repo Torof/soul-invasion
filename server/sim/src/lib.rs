@@ -3326,6 +3326,16 @@ impl World {
         id
     }
 
+    /// Sets `id` standing at `at` within its tile, for the tests: where a
+    /// body stands in a tile is what a walk leaves it at.
+    #[cfg(test)]
+    pub(crate) fn stand_at(&mut self, id: BodyId, at: FinePos) {
+        if let Some(b) = self.bodies.iter_mut().find(|b| b.id == id) {
+            assert_eq!(b.at.tile(), at.tile(), "within its own tile");
+            b.at = at;
+        }
+    }
+
     /// Adds a body standing at `pos`. The tile must be passable.
     ///
     /// # Panics

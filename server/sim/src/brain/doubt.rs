@@ -195,18 +195,25 @@ impl Mind {
         Some((before, after))
     }
 
-    /// A place it knows in the grove of `to` (D67), not barred, the
-    /// nearest `to`: where it would go to see it. `told`: only one it
-    /// holds a record of, that it can tell.
-    pub(super) fn spot_at(&self, rules: &Content, to: Pos, told: bool) -> Option<PlaceKey> {
+    /// A place it knows in the grove of `to` (D67), not beyond an obstacle
+    /// its map keeps from its home (lot 2 of the mental map), the nearest
+    /// `to`: where it would go to see it. `told`: only one it holds a
+    /// record of, that it can tell.
+    pub(super) fn spot_at(
+        &self,
+        world: &World,
+        rules: &Content,
+        to: Pos,
+        told: bool,
+    ) -> Option<PlaceKey> {
         let (side, grove) = (place_side(rules), grove_side(rules));
         let cell = place_of(to, grove);
         self.places
             .iter()
             .filter(|(key, p)| {
-                !p.is_barred()
-                    && (!told || p.access.is_some())
+                (!told || p.access.is_some())
                     && place_of(place_centre(**key, side), grove) == cell
+                    && !self.bars(world, (self.ways.home, place_centre(**key, side)))
             })
             .min_by_key(|(key, _)| (far(place_centre(**key, side), to), **key))
             .map(|(key, _)| *key)
@@ -381,7 +388,7 @@ impl Brains {
     /// nothing and holds nothing.
     pub(super) fn go_to_check(
         &mut self,
-        rules: &Content,
+        (world, rules): (&World, &Content),
         (camp, day): (Pos, u32),
         (teller, holder): (&dyn Fn(BodyId) -> BodyId, BodyId),
         (to, gain, spot): (Pos, i64, Option<PlaceKey>),
@@ -401,7 +408,7 @@ impl Brains {
             let Some(mind) = self.minds.get_mut(&w.body) else {
                 continue;
             };
-            let mut at = mind.spot_at(rules, to, false);
+            let mut at = mind.spot_at(world, rules, to, false);
             if at.is_none()
                 && let (Some(s), Some(record)) = (spot, record)
             {
@@ -413,7 +420,9 @@ impl Brains {
                     &mut self.memory,
                     rules,
                 );
-                at = mind.places.get(&s).filter(|p| !p.is_barred()).map(|_| s);
+                at = (mind.places.contains_key(&s)
+                    && !mind.bars(world, (mind.ways.home, place_centre(s, place_side(rules)))))
+                .then_some(s);
             }
             let Some(at) = at else {
                 continue;

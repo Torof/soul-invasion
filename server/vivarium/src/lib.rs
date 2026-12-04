@@ -833,16 +833,6 @@ pub struct DecisionYear {
     /// Groups ended home, bare, at night, blocked (the place seen, not
     /// reached).
     pub ended: [u32; 4],
-    /// Marks of seen, not reached (D53, amended 24 November 2026): made by
-    /// a walk barred by water or rock, heard at the fire, cleared by
-    /// standing on the place.
-    pub barred: [u32; 3],
-    /// What barred the walks that made a mark: water, rock (no way seen
-    /// makes none).
-    pub barred_causes: [u32; 2],
-    /// Marks of seen, not reached held by the tribe's living at the
-    /// year's end, faded ones not counted.
-    pub barred_held: u32,
     /// Walks home set off by the way the body walked between its home and
     /// the home it left (D53, amended 30 November 2026).
     pub ways_remembered: u32,
@@ -1065,10 +1055,6 @@ fn record_row(id: RecordId, record: &Record, refs: u32) -> RecordRow {
             row.kind = "deed";
             row.way = Some(Way::Hands);
             row.will = Some(*will);
-        }
-        Record::Barred { place, .. } => {
-            row.kind = "barred";
-            row.place = Some(*place);
         }
         Record::Episode { .. } => row.kind = "episode",
         Record::Belief { .. } => row.kind = "belief",
@@ -3521,7 +3507,7 @@ pub fn run_watched(
             };
             if decision_news(&news, scene, (&mut people, &mut chronicle), &mut tally)
                 || review_news(&news, scene, (&mut people, &mut chronicle), &mut tally)
-                || barred_news(&news, year, &people, &mut tally)
+                || way_home_news(&news, year, &people, &mut tally)
             {
                 continue;
             }
@@ -3808,10 +3794,11 @@ pub fn run_watched(
                 | News::Named { .. }
                 | News::Stopped { .. }
                 | News::Asked { .. }
-                | News::Barred { .. }
                 | News::Company { .. }
-                | News::Reached { .. }
                 | News::Route { .. }
+                | News::ObstacleKept { .. }
+                | News::Detour { .. }
+                | News::ObstacleFaded { .. }
                 | News::MoveCalled { .. }
                 | News::MoveFelt { .. }
                 | News::Surprised { .. }
@@ -4841,7 +4828,6 @@ fn wills_of(
         }
         counts.minds += 1;
         counts.bold += u32::from(u32::from(mind.will()) >= bold);
-        counts.barred_held += mind.marks_held();
         for (activity, who, credit) in mind.reputed(brains.memory(), rep, today) {
             let entry = believed.entry((activity, who)).or_default();
             entry.0 += 1;
@@ -5211,15 +5197,17 @@ fn ended_how(end: GroupEnd) -> &'static str {
     }
 }
 
-/// Reads a mark of seen, not reached made or cleared (D53, amended 24
-/// November 2026) into the tribe's year; `true` when it was one.
-fn barred_news(
+/// Reads a piece of news of the way home (D53) into the tribe's year;
+/// `true` when it was one. (The marks of seen, not reached it read too
+/// are gone with lot 2 of the mental map, 4 December 2026: the
+/// obstacles are counted in the map's measures.)
+fn way_home_news(
     news: &News,
     year: u64,
     people: &BTreeMap<BodyId, Person>,
     tally: &mut FireTally,
 ) -> bool {
-    let (body, slot, cause) = match news {
+    match news {
         News::WayRemembered { body, .. } => {
             let tribe = people.get(body).map_or(0, |p| p.tribe);
             tally
@@ -5227,7 +5215,7 @@ fn barred_news(
                 .entry((tribe, year))
                 .or_default()
                 .ways_remembered += 1;
-            return true;
+            true
         }
         News::LostInTheDark { body, .. } => {
             let tribe = people.get(body).map_or(0, |p| p.tribe);
@@ -5236,7 +5224,7 @@ fn barred_news(
                 .entry((tribe, year))
                 .or_default()
                 .lost_in_dark += 1;
-            return true;
+            true
         }
         News::HomeWalkStopped {
             body,
@@ -5253,23 +5241,10 @@ fn barred_news(
                 None => 2,
             }] += 1;
             counts.home_walks_stopped[3] += u32::from(*remembered);
-            return true;
+            true
         }
-        News::Barred { body, cause, .. } => (body, usize::from(cause.is_none()), *cause),
-        News::Reached { body, .. } => (body, 2, None),
-        _ => return false,
-    };
-    let tribe = people.get(body).map_or(0, |p| p.tribe);
-    let counts = tally.decisions.entry((tribe, year)).or_default();
-    counts.barred[slot] += 1;
-    if let Some(cause) = cause {
-        match cause {
-            Blockage::Water => counts.barred_causes[0] += 1,
-            Blockage::Rock => counts.barred_causes[1] += 1,
-            Blockage::NoWay => {}
-        }
+        _ => false,
     }
-    true
 }
 
 /// Reads a piece of the decisions' news (D56) into the counters, the
@@ -7467,7 +7442,7 @@ mod tests {
                 remembered: false,
                 at: 0,
             };
-            assert!(barred_news(&news, 0, &people, &mut tally));
+            assert!(way_home_news(&news, 0, &people, &mut tally));
         }
         assert_eq!(tally.decisions[&(0, 0)].home_walks_stopped, [1, 0, 1, 0, 1]);
     }
@@ -8708,7 +8683,10 @@ mod tests {
         // answers yet). Since a move is again called only when pushed (4
         // December 2026, the night lot 5 corrected), none of seeds 1 to 21
         // moves within forty days; seed 22 does (tried the same day): the
-        // first of twelve seeds from 22 that moves is taken.
+        // first of twelve seeds from 22 that moves is taken. With the ways
+        // round searched (lot 2b of the mental map, 4 December 2026) none
+        // of seeds 22 to 34 moves within forty days; seed 35 does (tried
+        // the same day): the first of twelve seeds from 35 is taken.
         let mut rules = content().clone();
         rules.needs.doubt = None;
         if let Some(learning) = rules.needs.learning.as_mut() {
@@ -8716,7 +8694,7 @@ mod tests {
                 .clues
                 .retain(|(name, _)| name != "near_cough" && name != "drank_kept");
         }
-        let report = (22..=33)
+        let report = (35..=46)
             .map(|seed| {
                 let settings = Settings {
                     days: 40,

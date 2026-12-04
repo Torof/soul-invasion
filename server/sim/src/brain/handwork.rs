@@ -1426,8 +1426,10 @@ fn things_near<'w>(
     let mut out: Vec<(ItemId, Pos, &str)> = world
         .things_near(here, near, |m| Some(m) != wet)
         .into_iter()
-        .filter(|&(id, _, _)| {
-            !mind.handwork.barred(world, Barred::Item(id)) && !heavy(world, mind, id)
+        .filter(|&(id, at, _)| {
+            !mind.handwork.barred(world, Barred::Item(id))
+                && !heavy(world, mind, id)
+                && !mind.bars(world, (here, at))
         })
         .collect();
     out.sort_by_key(|&(id, p, _)| (super::far(p, here), id));
@@ -1530,7 +1532,10 @@ fn nearest_kinds(
         .collect();
     let mut best: Vec<(u16, (i64, ItemId), Pos)> = Vec::new();
     for (id, p, _) in world.things_near(here, near, |m| names.contains(&m)) {
-        if mind.handwork.barred(world, Barred::Item(id)) || heavy(world, mind, id) {
+        if mind.handwork.barred(world, Barred::Item(id))
+            || heavy(world, mind, id)
+            || mind.bars(world, (here, p))
+        {
             continue;
         }
         let Some(kind) = world.item(id).and_then(|t| kind_of(world, rules, t)) else {
@@ -1610,6 +1615,7 @@ fn trees_near(
             (p.x - here.x).abs() <= near
                 && (p.y - here.y).abs() <= near
                 && !mind.handwork.barred(world, Barred::Tree(*chunk, *key))
+                && !mind.bars(world, (here, p))
         })
         .collect();
     out.sort_by_key(|(_, key, at, _)| (super::far(at.tile(), here), *key));
@@ -1927,12 +1933,13 @@ fn hands_think(
             return HandsTurn::Decide(None);
         }
         mind.doing = Doing::Nothing;
-        if let Some((target, deed)) = mind.handwork.to.take() {
-            if let Some(decision) = act_on(world, rules, (id, here), (target, deed), mind, news) {
-                return HandsTurn::Decide(Some(decision));
-            }
-            // Stopped short of it: left alone today.
-            mind.handwork.bar(world, target.barred());
+        // Stopped short of it, what barred it is kept by its map where it
+        // stands (lot 2 of the mental map, 4 December 2026; before, the
+        // thing was left alone today).
+        if let Some((target, deed)) = mind.handwork.to.take()
+            && let Some(decision) = act_on(world, rules, (id, here), (target, deed), mind, news)
+        {
+            return HandsTurn::Decide(Some(decision));
         }
     }
     // The deeds it keeps, and those its trial is after, the later steps
