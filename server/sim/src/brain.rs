@@ -8595,11 +8595,11 @@ impl Brains {
     /// near home gathered that same day (their mean, each in its own need),
     /// by `moving.surprise_permille` or more, lived a surprise: the day is
     /// marked in its notes of that grove and season. It tells it: each other
-    /// grown present who holds no notes of its own there, and believes it
-    /// (the surprise × its credit in the teller above the threshold), goes
-    /// to see it today by the chance of its will
-    /// (`moving.see_percent_by_will`): a day gathering there, its own day
-    /// to judge by. A tale never moves anyone. The same day is the
+    /// grown present who holds no notes of its own there goes to see it
+    /// today when what it believes a day there gives beyond home (the
+    /// surprise × its credit in the teller) passes the walk there and back
+    /// (O27, 4 December 2026; before, a chance by its will): a day
+    /// gathering there, its own day to judge by. A tale never moves anyone. The same day is the
     /// yardstick; with no stayer heard (amended 25 November 2026, the
     /// project lead: "a surprise judged also against the body's own usual
     /// days"), each weighs its day against its own usual days of the
@@ -8761,10 +8761,8 @@ impl Brains {
         present: &[BodyId],
         (gain, teller, spot): (u64, BodyId, PlaceKey),
     ) {
-        let moving = &rules.needs.moving;
         let seed = self.seed;
         let today = day + 1;
-        let threshold = u64::from(moving.surprise_permille);
         // Grown: one that lives by its own voice (D69, step 3).
         let grown_ones: BTreeSet<BodyId> = present
             .iter()
@@ -8811,13 +8809,16 @@ impl Brains {
                 day,
             );
             let credit = memory::credit(seed, (id, mind.will), (teller, standing), day, day);
-            if gain * u64::from(credit) / 100 < threshold
-                || scatter::roll(
-                    seed,
-                    purpose::FIRE_SEE,
-                    &[u64::from(id.0), u64::from(today), u64::from(teller.0)],
-                ) % 100
-                    >= moving.see_percent(mind.will)
+            // Worth going to see (O27, 4 December 2026): what it believes
+            // a day there gives beyond home (the gain told × its credit)
+            // against the walk there and back; a day too short for it
+            // bars the way. Before, a die by its will.
+            let walk = mind.walk(rules);
+            let tiles = u64::try_from(far(camp, place_centre(spot, side)))
+                .unwrap_or(u64::MAX)
+                .isqrt();
+            if walk.day_tiles > 0 && tiles.saturating_mul(2) >= walk.day_tiles
+                || gain * u64::from(credit) / 100 <= walk.round_trip(tiles)
             {
                 continue;
             }
@@ -9508,6 +9509,8 @@ impl Brains {
         let mut questions = if rep.on() { rep.questions_per_night } else { 0 };
         // Each place chosen: its room, how many took it, its caller.
         let mut rooms: BTreeMap<PlaceKey, (u32, u32, Option<BodyId>)> = BTreeMap::new();
+        // What each caller said its place is worth (O26).
+        let mut called_worth: BTreeMap<PlaceKey, i64> = BTreeMap::new();
         let mut said: BTreeMap<BodyId, (Act, Option<PlaceKey>, Option<BodyId>, u8)> =
             BTreeMap::new();
         // Companions called by name: the call and its place, their room
@@ -9686,33 +9689,49 @@ impl Brains {
             let mut list = choices(rules, world, mind, id, camp);
             if review.aside > 0 && aside_by.values().any(|s| s.contains(&id)) && near > 0 {
                 // Set aside, it weighs first the places near the camp.
-                list.sort_by_key(|(key, _, _)| {
+                list.sort_by_key(|(key, ..)| {
                     let tiles = far(place_centre(*key, side), camp);
                     mind.walk_milliminutes(u64::try_from(tiles).unwrap_or(0).isqrt()) > near
                 });
             }
-            // A reputation weighs (PR 1 ter): the call of whom it believes
-            // best at gathering first, with a chance of its credit.
-            if rep.join_percent > 0
-                && let Some((best, credit)) =
-                    mind.believed(&self.memory, rep, activity_index("gather"), today)
-                && let Some(i) = list.iter().position(|(key, _, _)| {
-                    rooms.get(key).is_some_and(|&(room, taken, caller)| {
-                        caller == Some(best) && taken < room && !set_aside(best, id)
-                    })
-                })
-                && i > 0
-                && scatter::roll(seed, purpose::FIRE_REPUTE, &[u64::from(id.0), today64]) % 100
-                    < u64::from(credit) * u64::from(rep.join_percent) / 100
-            {
-                let first = list.remove(i);
-                list.insert(0, first);
-                review.weighed += 1;
+            // A call weighs by the trust in its caller (O26, 4 December
+            // 2026; D67): a place called is worth to it what the caller
+            // said it is worth, believed at its credit in the caller at
+            // gathering, when that is more than its own notes say; the
+            // places then taken in that order. Before, the call of whom it
+            // believed best at gathering came first by a die of its credit.
+            if rep.join_percent > 0 {
+                let first = list.first().map(|l| l.0);
+                for (key, _, _, worth) in &mut list {
+                    let Some((Some(caller), told)) = rooms
+                        .get(key)
+                        .map(|r| r.2)
+                        .zip(called_worth.get(key).copied())
+                    else {
+                        continue;
+                    };
+                    if caller == id || set_aside(caller, id) {
+                        continue;
+                    }
+                    let standing = mind.trust_in(
+                        &self.memory,
+                        rules,
+                        (caller, Some(activity_index("gather"))),
+                        day,
+                    );
+                    let credit =
+                        memory::credit(seed, (id, mind.will), (caller, standing), day, day);
+                    *worth = (*worth).max(told.saturating_mul(i64::from(credit)) / 100);
+                }
+                list.sort_by_key(|l| std::cmp::Reverse(l.3));
+                if list.first().map(|l| l.0) != first {
+                    review.weighed += 1;
+                }
             }
             let parents = [body.mother(), body.father()];
             let weighed = !list.is_empty();
             let mut choice = (Act::Nothing, None, None, 0);
-            for (key, room, own) in list {
+            for (key, room, own, worth) in list {
                 match rooms.get_mut(&key) {
                     Some((room, taken, caller)) if *taken < *room => {
                         // Set aside by its caller, unless its parent is
@@ -9752,6 +9771,9 @@ impl Brains {
                             review.named += 1;
                         }
                         rooms.insert(key, (room, taken, caller));
+                        if own {
+                            called_worth.insert(key, worth);
+                        }
                         choice = if own {
                             (Act::Called, Some(key), Some(id), 0)
                         } else {
@@ -10514,8 +10536,8 @@ impl Brains {
         world.body(whom)?;
         let answer = choices(rules, world, them, whom, camp)
             .into_iter()
-            .filter(|(key, _, _)| rooms.get(key).is_none_or(|r| r.1 < r.0))
-            .find_map(|(key, room, _)| {
+            .filter(|(key, ..)| rooms.get(key).is_none_or(|r| r.1 < r.0))
+            .find_map(|(key, room, ..)| {
                 them.places.get(&key)?.access.map(|a| (key, room, a.record))
             });
         let Some((key, room, record)) = answer else {
@@ -14229,14 +14251,15 @@ const HABIT_FED: u8 = 0x40;
 /// most the content's `decisions.choices`, the best first. With each, the
 /// room it has (what holds there by its memory, divided by
 /// `plants_per_gatherer`, between 1 and `group_max`) and whether the body
-/// saw it itself (a witness may call; a hearer goes alone).
+/// saw it itself (a witness may call; a hearer goes alone), and its worth
+/// to it.
 fn choices(
     rules: &Content,
     world: &World,
     mind: &Mind,
     id: BodyId,
     camp: Pos,
-) -> Vec<(PlaceKey, u32, bool)> {
+) -> Vec<(PlaceKey, u32, bool, i64)> {
     let dec = &rules.needs.decisions;
     let side = place_side(rules);
     let today = today(world);
@@ -14273,7 +14296,7 @@ fn choices(
     ranked
         .into_iter()
         .take(usize::try_from(dec.choices).unwrap_or(usize::MAX))
-        .map(|(_, _, key, room, own)| (key, room, own))
+        .map(|(worth, _, key, room, own)| (key, room, own, worth))
         .collect()
 }
 
@@ -17127,11 +17150,10 @@ fn fare_parts(
 
 /// Whether `id` calls a move tonight (D50, D56, amended 24 November
 /// 2026; the project lead: "le déménagement est une conséquence, pas une
-/// cause"): only with a place it lived surprises at that repays the move
-/// ([`lived_best`]), and only when it feels pushed here (its recent days
-/// worse than its usual days of the season by `moving.push_permille`,
-/// [`push_of`]) or the surprise there was huge (`moving.huge_times` the
-/// threshold). With the fire and the decisions on, the call is held for
+/// cause"): with a place it lived that repays the move, its push here in
+/// the gain ([`lived_best`]; O28, 4 December 2026: before, only when it
+/// felt pushed by `moving.push_permille` or the surprise there was
+/// `moving.huge_times` the threshold, a gate). With the fire and the decisions on, the call is held for
 /// the dawn's fire ([`Calling`]), where each present decides for itself;
 /// with no fire it goes alone at once. The news of it.
 fn call_move(
@@ -17162,12 +17184,9 @@ fn weigh_moving(
     let Some(c) = lived_best(world, rules, memory, mind) else {
         return Vec::new();
     };
+    // Felt pushed: a measure only (O28, 4 December 2026); the push is in
+    // the gain ([`lived_best`]), no gate.
     let pushed = gave_up || mind.push >= u64::from(moving.push_permille);
-    let huge = c.surprise_max
-        >= u64::from(moving.surprise_permille).saturating_mul(u64::from(moving.huge_times));
-    if !pushed && !huge {
-        return Vec::new();
-    }
     // Its own memory of the place, doubted (D67): it may go to see first,
     // or not call at all.
     let mut news = Vec::new();
@@ -17901,8 +17920,8 @@ struct Candidate {
 /// heard of. Graded season against season with its home, less what its
 /// tried homes lacked it ([`graded`], amended 2 December 2026), the one
 /// grade that also judges the move; chosen by
-/// what it gains a day less what the move costs a day ([`move_cost`]),
-/// less what its beliefs remember of the place ([`acting::there_weight`],
+/// what it gains a day, with its push here ([`push_of`], O28), less what
+/// the move costs a day ([`move_cost`]), less what its beliefs remember of the place ([`acting::there_weight`],
 /// amended 30 November 2026), and only above the margin, exactly (no
 /// rounding). The home never slept at counts 0.
 fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Option<Candidate> {
@@ -17938,8 +17957,16 @@ fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Op
             // repaid (D56, amended 24 November 2026), and what it
             // remembers of the place weighs (D59, amended 30 November
             // 2026): a camp it fell ill at as its beliefs accuse.
-            let net = new
-                - old
+            // Its push here (O28, 4 December 2026): its recent days
+            // worse than its usual ones, what the home lacks it a day now;
+            // the grove its home lies in shares it.
+            let here = l.grove && l.place == place_of(mind.ways.home, sides.1);
+            let push = if here {
+                0
+            } else {
+                i64::try_from(mind.push).unwrap_or(i64::MAX)
+            };
+            let net = new - old + push
                 - move_cost(world, rules, mind, (mind.ways.home, there))
                 - acting::there_weight(world, rules, memory, mind, there);
             Some((net, new - old, l))
@@ -28883,13 +28910,14 @@ mod tests {
             "{news:?}"
         );
         assert!(mind.calling.is_some_and(|c| place_of(c.to, 16) == (1, 0)));
-        // The same body unpushed and with no verdict: no move felt.
+        // The same body unpushed and with no verdict: the grade alone
+        // decides (O28, 4 December 2026: no gate on the push).
         let mut quiet = better_next_door();
         quiet.push = 0;
-        assert_eq!(
-            call_move(&world, &rules, &Store::new(), (id, 9, 0), &mut quiet),
-            []
-        );
+        assert!(matches!(
+            call_move(&world, &rules, &Store::new(), (id, 9, 0), &mut quiet)[..],
+            [News::MoveFelt { huge: true, .. }]
+        ));
         // Both homes alike: given up, it stays where it lives; going back
         // would gain nothing.
         let fed = vec![drank((0, 0), 0, 1000), picked((0, 0), 0, 1000)];
@@ -29647,69 +29675,28 @@ mod tests {
     }
 
     #[test]
-    fn a_surprise_without_push_is_told_but_nobody_moves() {
-        let rules = moving_rules();
-        let world = field(256, 250, Pos::new(5, 5));
-        let mut mind = better_next_door();
-        surprised_at_next_door(&mut mind, 400);
-        // Not pushed: a story for the fire, no call.
-        mind.push = 99;
-        assert_eq!(
-            call_move(&world, &rules, &Store::new(), (BodyId(1), 3, 0), &mut mind),
-            []
-        );
-        assert!(mind.calling.is_none());
-        // Pushed by a tenth of a day: it calls.
-        mind.push = 100;
-        assert_ne!(
-            call_move(&world, &rules, &Store::new(), (BodyId(1), 3, 0), &mut mind),
-            []
-        );
-        assert!(mind.calling.is_some());
-    }
-
-    #[test]
-    fn a_huge_surprise_moves_anyway() {
-        // Without the doubt (D67): its news apart.
+    fn the_push_weighs_in_the_gain_and_a_surprise_opens_no_gate() {
+        // O28, 4 December 2026: no call gated by a push or a huge
+        // surprise; the grade, the push in it, against the move's cost.
         let rules = {
             let mut r = moving_rules();
             r.needs.doubt = None;
             r
         };
         let world = field(256, 250, Pos::new(5, 5));
-        let mut mind = better_next_door();
-        mind.push = 0;
-        // Four times the threshold: a day of need more, without a push.
-        surprised_at_next_door(&mut mind, 999);
-        assert_eq!(
-            call_move(&world, &rules, &Store::new(), (BodyId(1), 3, 0), &mut mind),
-            []
-        );
-        surprised_at_next_door(&mut mind, 1000);
-        let news = call_move(&world, &rules, &Store::new(), (BodyId(1), 3, 0), &mut mind);
-        assert!(
-            matches!(
-                news[..],
-                [News::MoveFelt {
-                    huge: true,
-                    push: 0,
-                    ..
-                }]
-            ),
-            "{news:?}"
-        );
-        // With no fire to call it at, it goes at once, its trial begun.
-        let mut alone = rules.clone();
-        alone.needs.fire = Fire::default();
-        let mut mind = better_next_door();
-        surprised_at_next_door(&mut mind, 1000);
-        let news = call_move(&world, &alone, &Store::new(), (BodyId(1), 3, 0), &mut mind);
-        assert!(matches!(
-            news[..],
-            [News::MoveFelt { .. }, News::Trying { way: Way::Home, .. }]
-        ));
-        assert_eq!(place_of(mind.ways.home, 16), (1, 0));
-        assert!(mind.trial.is_some());
+        let calls = |push: u64, surprise: u64| {
+            let mut mind = better_next_door();
+            mind.push = push;
+            surprised_at_next_door(&mut mind, surprise);
+            let best = lived_best(&world, &rules, &Store::new(), &mind).is_some();
+            let news = call_move(&world, &rules, &Store::new(), (BodyId(1), 3, 0), &mut mind);
+            assert_eq!(!news.is_empty(), best, "the grade alone decides");
+            best
+        };
+        // The surprise itself changes nothing.
+        assert_eq!(calls(0, 0), calls(0, 4000));
+        // The push raises the gain: pushed hard enough, it calls.
+        assert!(calls(100_000, 0));
     }
 
     /// Each of `days` (id, near, gathered, at the grove (0, 0) standing at
@@ -29836,9 +29823,7 @@ mod tests {
 
     #[test]
     fn a_listener_goes_and_sees_then_decides_from_its_own_day() {
-        let mut rules = moving_rules();
-        // Everyone who believes it goes: the test reads the gesture.
-        rules.needs.moving.see_percent_by_will = vec![(0, 100), (100, 100)];
+        let rules = moving_rules();
         let (world, mut brains) = camp_of(5, &rules);
         let present: Vec<BodyId> = (1..=5).map(BodyId).collect();
         let day = u32::try_from(today(&world)).unwrap() - 1;

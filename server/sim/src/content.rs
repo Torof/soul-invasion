@@ -3458,9 +3458,6 @@ pub struct Moving {
     /// gave the camp-mates who stayed near home, in per mille of a day of
     /// need, to be a surprise. 0: nobody is ever surprised, nobody moves.
     pub surprise_permille: u32,
-    /// A surprise this many times `surprise_permille` calls a move
-    /// without any push.
-    pub huge_times: u32,
     /// How much worse its recent days must be than its usual days of the
     /// season, in per mille of a day of need, for a body to feel pushed.
     pub push_permille: u32,
@@ -3470,9 +3467,6 @@ pub struct Moving {
     /// What its usual days of a season keep from one day of that season
     /// to the next, per mille: a long memory.
     pub usual_keep_permille: u32,
-    /// The chance, in per cent by will, that a listener who believes a
-    /// surprise told at the fire goes and sees it the next day.
-    pub see_percent_by_will: Vec<(u32, u32)>,
     /// A place is judged on the water trips really made (D53, amended
     /// 29 November 2026): in a place's grade the walk to water counts
     /// as many times a day as the body really drinks at a bank. `false`
@@ -3487,11 +3481,9 @@ impl Default for Moving {
     fn default() -> Self {
         Self {
             surprise_permille: 0,
-            huge_times: 4,
             push_permille: 100,
             recent_keep_permille: 700,
             usual_keep_permille: 950,
-            see_percent_by_will: vec![(0, 0)],
             water_trips: false,
         }
     }
@@ -3503,11 +3495,9 @@ impl Moving {
     pub fn placeholders() -> Self {
         Self {
             surprise_permille: 250,
-            huge_times: 4,
             push_permille: 100,
             recent_keep_permille: 700,
             usual_keep_permille: 950,
-            see_percent_by_will: vec![(0, 20), (100, 80)],
             water_trips: true,
         }
     }
@@ -3518,29 +3508,10 @@ impl Moving {
         self.surprise_permille > 0
     }
 
-    /// The chance, in per cent, that a listener of `will` goes and sees a
-    /// surprise it believes.
-    #[must_use]
-    pub fn see_percent(&self, will: u8) -> u64 {
-        along(&self.see_percent_by_will, u64::from(will) * 1000, 1)
-    }
-
     fn validate(&self) -> Result<(), ContentError> {
-        let rising = self.see_percent_by_will.windows(2).all(|p| p[0].0 < p[1].0);
-        if self.see_percent_by_will.is_empty()
-            || !rising
-            || self
-                .see_percent_by_will
-                .iter()
-                .any(|p| p.0 > 100 || p.1 > 100)
-            || self.recent_keep_permille > 1000
-            || self.usual_keep_permille > 1000
-            || self.huge_times == 0
-        {
+        if self.recent_keep_permille > 1000 || self.usual_keep_permille > 1000 {
             return Err(ContentError::Needs(
-                "moving: see_percent_by_will not empty, its wills rising, every value at most \
-                 100; recent_keep_permille and usual_keep_permille at most 1000; \
-                 huge_times at least 1",
+                "moving: recent_keep_permille and usual_keep_permille at most 1000",
             ));
         }
         Ok(())
@@ -4143,9 +4114,11 @@ pub struct Reputation {
     pub wear: u32,
     /// What a credit loses each day since its record's day.
     pub fade_per_day: u32,
-    /// The chance, in per cent of its credit, that one joins first the
-    /// call of whom it believes best at gathering, when that call is among
-    /// its choices.
+    /// Whether a call weighs by the trust in its caller (O26, 4 December
+    /// 2026): above 0, a place called is worth what its caller said,
+    /// believed at the credit in it at gathering, when more than one's own
+    /// notes say. Before, the chance in per cent of the credit that one
+    /// joined first the call of whom it believed best at gathering.
     pub join_percent: u32,
     /// How many questions ("where is food?") are answered at one fire,
     /// apart from the accounts' slots. 0: nobody asks.
@@ -6780,7 +6753,7 @@ mod tests {
 
     /// Moving as a consequence (amended 24 November 2026): off by
     /// default; the placeholders on; a spouse's day never more than one's
-    /// own; the chance to go and see rising with the will.
+    /// own.
     #[test]
     fn moving_is_off_without_its_section_and_its_placeholders_hold() {
         let off = Moving::default();
@@ -6788,8 +6761,6 @@ mod tests {
         assert!(off.validate().is_ok());
         let m = Moving::placeholders();
         assert!(m.on() && m.validate().is_ok());
-        assert_eq!((m.see_percent(0), m.see_percent(100)), (20, 80));
-        assert!(m.see_percent(50) > 20 && m.see_percent(50) < 80);
         let too_much = Moving {
             recent_keep_permille: 1001,
             ..Moving::placeholders()

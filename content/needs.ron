@@ -798,9 +798,12 @@
     //             it, heard at the fire that a whole group came back empty;
     // fade_per_day: 1 — a point a day since the record's day: a belief
     //             not renewed is gone in a season or two;
-    // join_percent: 100 — one joins first the call of whom it believes
-    //             best at gathering, when that call is among its choices,
-    //             with a chance of its credit in per cent;
+    // join_percent: 100 — a call weighs by the trust in its caller: a
+    //             place called is worth what the caller said, believed
+    //             at the credit in it at gathering, when more than one's
+    //             own notes say (4 December 2026, O26; before, the call of
+    //             whom one believed best joined first by a chance of the
+    //             credit); 0: calls weigh nothing;
     // "live" (24 November 2026): who is believed to know where to live.
     //             One who joined a move called at the fire (D56) gains
     //             seen_gain in its caller when its own home trial there is
@@ -892,22 +895,23 @@
     //                    what the camp-mates who stayed near home gathered
     //                    the same day, as heard at the fire; 0: nobody is
     //                    ever surprised, nobody moves home;
-    // huge_times:          4 — a surprise four times that (a day of need)
-    //                    calls a move without any push;
-    // push_permille:     100 — the push: its recent days a tenth of a day
-    //                    of need worse than its usual days of the season
-    //                    (longer walks for the same harvest, longer walks
-    //                    to drink, hungrier or thirstier nights);
+    // push_permille:     100 — felt pushed, a measure only (4 December
+    //                    2026, O28: the push is in the gain of a move, no
+    //                    gate; before, a move was called only when pushed
+    //                    by this much or the surprise was four times the
+    //                    threshold, huge_times, now gone);
     // recent_keep_permille: 700 — its recent days fade fast (a day weighs
     //                    half after two days);
     // usual_keep_permille:  950 — its usual days of a season fade only on
     //                    days of that season, as the notes do (half after
     //                    two weeks of that season);
-    // see_percent_by_will: a listener who believes a surprise told at the
-    //                    fire goes and sees it the next day by this chance
-    //                    (a fifth for the timid, four fifths for the bold);
-    //                    a listener with notes of its own there trusts them
-    //                    and does not go on the tale.
+    // A listener goes to see a surprise told at the fire when what it
+    //                    believes a day there gives beyond home (the gain
+    //                    told × its credit) passes the walk there and back
+    //                    (4 December 2026, O27; before, a chance by its
+    //                    will, see_percent_by_will, now gone); a listener
+    //                    with notes of its own there trusts them and does
+    //                    not go on the tale.
     // water_trips:      true — a place is judged on the water trips really
     //                    made (D53, amended 29 November 2026): in a place's
     //                    grade the walk to water and back counts as many
@@ -920,11 +924,9 @@
     //                    false or absent: one round trip, as before.
     moving: (
         surprise_permille: 250,
-        huge_times: 4,
         push_permille: 100,
         recent_keep_permille: 700,
         usual_keep_permille: 950,
-        see_percent_by_will: [(0, 20), (100, 80)],
         water_trips: true,
     ),
     // The family when a move is called at the fire (D56, amended 24
