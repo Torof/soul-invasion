@@ -12361,6 +12361,10 @@ fn decide_own(
         }
         if let Some(target) = next {
             let aim = in_the_dark(world, rules, (id, here, camp, target), mind);
+            if aim == camp && target != camp {
+                // It walks to its camp, not to that point of its way.
+                mind.back_to = None;
+            }
             if aim != here {
                 return decision(
                     Intention::MoveTo {
@@ -12439,7 +12443,12 @@ fn decide_own(
     if by_way {
         way_remembered(world, (id, here, camp), news);
     }
-    let target = in_the_dark(world, rules, (id, here, camp, target), mind);
+    let aimed = in_the_dark(world, rules, (id, here, camp, target), mind);
+    if aimed == camp && target != camp {
+        // It walks to its camp, not to that point of its way.
+        mind.back_to = None;
+    }
+    let target = aimed;
     mind.slot.say(Means::GoHome);
     if mind.stop.is_none() {
         let reason = if night {
@@ -15460,14 +15469,14 @@ fn take_up_way(map: &Map, way: &mut Vec<Pos>, (here, sight): (Pos, i32)) {
 /// Stopped short of its home `camp`, or at the point of its way it walked
 /// back to (D53, amended 25 November 2026): the way home is the way it
 /// came, point by point, the latest first; its way all walked back, home
-/// from there. `None`: no way left it knows. A point is let go only once
-/// it stood there, within a step along a clear line (corrected 4
-/// December 2026, fix 2 of the study of the nights out); barred short of
-/// it, it knows no way from where it stands, and the way from its home is
-/// kept whole for its next walk. Before, each stop let a point go,
-/// reached or not: a body barred by water all evening let its whole way
-/// go without walking it, and its way the next days began at its bed on
-/// the wrong bank (body 38, seed 503: 39 nights).
+/// from there. `None`: no way left it knows. A point is let go once it
+/// walked to it, there or barred short of it; never when it walked to its
+/// camp instead ([`in_the_dark`], which then clears `back_to`; corrected
+/// 4 December 2026, fix 2 of the study of the nights out: a body barred
+/// by water all evening, aiming at the camp it heard across the river,
+/// let its whole way from home go without walking it, and its way the
+/// next days began at its bed on the wrong bank; body 38, seed 503, 39
+/// nights).
 fn way_back(
     world: &World,
     rules: &Content,
@@ -15475,15 +15484,10 @@ fn way_back(
     (here, camp): (Pos, Pos),
 ) -> Option<Pos> {
     let walked_back_to = mind.back_to.take();
-    let step = TRAIL_STEP_TILES * TRAIL_STEP_TILES;
     if let Some(p) = walked_back_to
         && mind.trail.last() == Some(&p)
     {
-        if far(here, p) < step && clear_line(world.map(), here, p) {
-            mind.trail.pop();
-        } else if mind.blocked.is_some() {
-            return None;
-        }
+        mind.trail.pop();
     }
     if walked_back_to.is_some() && mind.trail.is_empty() {
         return Some(camp);
@@ -15529,10 +15533,10 @@ fn home_walk_stopped(
 /// its way, or its `camp`), from `here` (1 December 2026). In the light,
 /// or seeing its goal: the goal. Seeing its camp (its people, its
 /// shelter; there is no fire yet, the camp is seen no farther than the
-/// ground), or hearing it, with no water or rock between on the straight
-/// line (corrected 4 December 2026: it sees the water too; before, it
-/// walked at its camp across the river, barred again and again): the
-/// camp. Otherwise it walks by its sense of its own motion,
+/// ground), or hearing it: the camp, unless its walk was just barred by
+/// water or rock (corrected 4 December 2026: the lived failure of that
+/// walk; before, it walked at its camp across the river again and again,
+/// barred each time). Otherwise it walks by its sense of its own motion,
 /// which strays: by a tenth of the walk under an open sky, by the whole
 /// walk under the trees (the content's `astray_*`), the share of the
 /// line under trees weighing each, in a direction of its own; the stray,
@@ -15551,9 +15555,8 @@ fn in_the_dark(
         return target;
     }
     let sight = sight_at(world, rules, here);
-    if (within(camp, here, sight) || hears_camp(world, rules, (id, here, camp)))
-        && clear_line(world.map(), here, camp)
-    {
+    let barred = matches!(mind.blocked, Some(Blockage::Water | Blockage::Rock));
+    if !barred && (within(camp, here, sight) || hears_camp(world, rules, (id, here, camp))) {
         mind.astray = None;
         return camp;
     }
@@ -22149,20 +22152,11 @@ mod tests {
         let back = decide_alone(&world, &rules, id, mind).expect("it walks back");
         let to = |target| Intention::MoveTo { body: id, target };
         assert_eq!(back.intention, to(Pos::new(40, 60)));
-        // Barred short of it (corrected 4 December 2026): it knows no way
-        // from where it stands, and its way is kept whole.
-        let mut barred = mind.clone();
-        (barred.stopped, barred.blocked) = (true, Some(Blockage::Water));
-        assert!(decide_alone(&world, &rules, id, &mut barred).is_none());
-        assert_eq!(barred.trail, vec![Pos::new(20, 60), Pos::new(40, 60)]);
-        // There: the point before (corrected 4 December 2026: only there,
-        // not stopped short of it).
-        world.teleport(id, Pos::new(40, 60), &rules, &mut Vec::new());
+        // There (or stopped short of it): the point before.
         mind.stopped = true;
         let back = decide_alone(&world, &rules, id, mind).expect("on back");
         assert_eq!(back.intention, to(Pos::new(20, 60)));
         // Its way all walked back: home from there.
-        world.teleport(id, Pos::new(20, 60), &rules, &mut Vec::new());
         mind.stopped = true;
         let home = decide_alone(&world, &rules, id, mind).expect("home");
         assert_eq!(home.intention, to(mind.ways.home));
@@ -22204,10 +22198,10 @@ mod tests {
         let home = Pos::new(5, 5);
         for (river, at, first, then) in [
             (120, Pos::new(60, 10), Pos::new(25, 5), home),
-            (120, Pos::new(100, 30), Pos::new(65, 5), Pos::new(25, 5)),
+            (120, Pos::new(100, 30), Pos::new(65, 5), Pos::new(45, 5)),
             (40, Pos::new(60, 10), Pos::new(45, 5), Pos::new(25, 5)),
         ] {
-            let mut world = field(128, river, at);
+            let world = field(128, river, at);
             let mut brains = piloted(&world);
             let id = world.bodies[0].id();
             let mind = brains.minds.get_mut(&id).unwrap();
@@ -22218,8 +22212,6 @@ mod tests {
             // Before: back to (85, 40), farther from its camp.
             let back = decide_alone(&world, &rules, id, mind).expect("it walks back");
             assert_eq!(back.intention, to(first), "river at x {river}, from {at:?}");
-            // There (only there, corrected 4 December 2026), on back.
-            world.teleport(id, first, &rules, &mut Vec::new());
             mind.stopped = true;
             let back = decide_alone(&world, &rules, id, mind).expect("on back");
             assert_eq!(back.intention, to(then), "river at x {river}, from {at:?}");
@@ -22266,14 +22258,14 @@ mod tests {
     }
 
     #[test]
-    fn barred_by_water_in_the_dark_its_way_from_home_is_kept_and_walked_not_its_camp_seen() {
+    fn barred_by_water_in_the_dark_its_way_from_home_is_kept_and_walked_not_its_camp_heard() {
         // Corrected 4 December 2026 (fix 2 of the study of the nights
-        // out; body 38, seed 503, 39 nights on the wrong bank): seeing its
-        // camp across the lake in the dark (or hearing it), it aimed at
-        // it, was barred,
-        // and each stop let a point of its way go unwalked; by midnight
-        // its way from home was gone. Now it sees the water too, walks its
-        // way back round the lake, and a point goes only once reached.
+        // out; body 38, seed 503, 39 nights on the wrong bank): hearing
+        // its camp across the lake in the dark, it aimed at it, was
+        // barred, and each stop let a point of its way go that it never
+        // walked to; by midnight its way from home was gone. Now, just
+        // barred, it walks its way; and a walk to its camp lets no point
+        // of its way go.
         let mut rules = rules();
         rules.movement.light = Some(crate::content::Light::placeholders());
         let here = Pos::new(55, 50);
@@ -22301,24 +22293,43 @@ mod tests {
             (body.condition.thirst, body.condition.hunger) = (Gauge::at(0), Gauge::at(0));
         }
         assert!(hears_camp(&world, &rules, (id, here, a)), "its camp heard");
-        // Barred walking straight home: it takes its way, not its camp.
-        (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, Some(Blockage::Water));
-        let target = match decide_alone(&world, &rules, id, mind).map(|d| d.intention) {
+        let target = |d: Option<Decision>| match d.map(|d| d.intention) {
             Some(Intention::MoveTo { target, .. }) => target,
             other => panic!("{other:?}"),
         };
-        assert_ne!(target, a, "not at its camp across the water");
-        assert_eq!(mind.trail.first(), way.first(), "its way from home kept");
-        // Barred again and again short of its way's points, all night: the
-        // way from home round the lake is kept (before, a point let go at
-        // each stop: gone after as many stops as it had points).
-        for _ in 0..2 * way.len() {
-            mind.back_to = mind.trail.last().copied();
-            (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, Some(Blockage::Water));
-            let _ = decide_alone(&world, &rules, id, mind);
-            assert_eq!(mind.trail.first(), way.first());
-            assert!(mind.trail.contains(&Pos::new(53, 110)), "{:?}", mind.trail);
+        // Stopped, not barred: it walks to the camp it hears, and holds no
+        // point of its way as walked to.
+        (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, None);
+        assert_eq!(target(decide_alone(&world, &rules, id, mind)), a);
+        assert_eq!(mind.back_to, None);
+        let kept = mind.trail.clone();
+        assert_eq!(kept.first(), way.first(), "its way from home kept");
+        // Barred by the lake: no point let go, and it walks its way.
+        (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, Some(Blockage::Water));
+        let to = target(decide_alone(&world, &rules, id, mind));
+        assert_ne!(to, a, "not at its camp across the water again");
+        assert_eq!(mind.trail, kept, "no point let go");
+        assert_eq!(mind.back_to, Some(to));
+        // On through the night: a walk to a point of its way reaches it, a
+        // walk to its camp across the lake is barred, one on a clear line
+        // reaches it. It comes home round the lake (before: each barred
+        // walk to its camp let a point go, and its way was gone).
+        let mut at = here;
+        let mut to = to;
+        for _ in 0..4 * way.len() {
+            let barred = to == a && !clear_line(world.map(), at, a);
+            if !barred {
+                at = to;
+                world.teleport(id, at, &rules, &mut Vec::new());
+            }
+            if at == a {
+                break;
+            }
+            let blocked = barred.then_some(Blockage::Water);
+            (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, blocked);
+            to = target(decide_alone(&world, &rules, id, mind));
         }
+        assert_eq!(at, a, "home round the lake");
     }
 
     #[test]
@@ -22379,10 +22390,6 @@ mod tests {
         assert_eq!(Some(targets[0]), way.last().copied());
         assert!(news.iter().any(|n| matches!(n, News::WayRemembered { .. })));
         for _ in 0..=way.len() {
-            // It walked there (a point is let go only once reached,
-            // corrected 4 December 2026).
-            let at = *targets.last().unwrap();
-            world.teleport(id, at, &rules, &mut Vec::new());
             mind.stopped = true;
             match decide_alone(&world, &rules, id, mind).map(|d| d.intention) {
                 Some(Intention::MoveTo { target, .. }) => targets.push(target),
@@ -22393,7 +22400,6 @@ mod tests {
             }
         }
         assert_eq!(targets.last(), Some(&a), "{targets:?}");
-        let map = world.map();
         let mut legs = vec![b];
         legs.extend(&targets);
         assert!(
