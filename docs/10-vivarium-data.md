@@ -531,7 +531,7 @@ clock, the only field no seed decides.
 | `nights_apart[].goal` | Apart: one away from home holds a goal beyond a day (D56) | dawns |
 | `nights_apart[].home_trial` | Apart: one away from home is on its home trial | dawns |
 | `nights_apart[].caught_out` | Apart: none of these; the night caught one out | dawns |
-| `nights_out[]` | The grown bodies' dawns, by age-year from the first (25 November 2026, the project lead: do small groups ever spend nights out together?); away is farther from its home than the fire's reach (`trials.imitate_tiles`) on either axis | list, one per year |
+| `nights_out[]` | The grown bodies' dawns, by age-year from the first (25 November 2026, the project lead: do small groups ever spend nights out together?); away is farther from its home than the fire's reach (`trials.imitate_tiles`) on either axis, counted where it lay down to sleep since the dawn before (or asleep still), else where it stands at dawn (corrected 4 December 2026: before, where it stood at dawn, so a body that slept at its hearth and rose minutes before the dawn was counted away) | list, one per year |
 | `nights_out[].dawns` | The grown bodies' dawns | dawns |
 | `nights_out[].away` | Those away from home | dawns |
 | `nights_out[].asleep` | Of them, asleep | dawns |
