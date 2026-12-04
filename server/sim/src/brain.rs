@@ -2515,7 +2515,7 @@ pub enum News {
         at: u64,
     },
     /// `body` searched a way round an obstacle it keeps (lot 2b of the
-    /// mental map, [`detour_step`]): what it did. A measure.
+    /// mental map, `detour_step`): what it did. A measure.
     Detour {
         /// Who.
         body: BodyId,
