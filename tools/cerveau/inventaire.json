@@ -1194,9 +1194,9 @@
        "code": "problems.fades_seasons"
       },
       {
-       "nom": "essais par saison pour les bras pleins",
-       "valeur": "1",
-       "code": "problems.kinds.trials_per_season"
+       "nom": "les mains essaient ce problème",
+       "valeur": "oui (plus de compte par saison, O49, 4 décembre 2026)",
+       "code": "problems.kinds.tried"
       }
      ],
      "etat": "construit",
@@ -1264,9 +1264,9 @@
      ],
      "reglages": [
       {
-       "nom": "tentatives par journée",
-       "valeur": "4",
-       "code": "hands.tries_per_day"
+       "nom": "on essaie des gestes",
+       "valeur": "oui (plus de plafond par journée : un geste seulement la réserve faite, O40, 4 décembre 2026)",
+       "code": "hands.tries"
       }
      ],
      "etat": "construit",

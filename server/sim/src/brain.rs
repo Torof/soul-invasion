@@ -12111,14 +12111,6 @@ fn decide_own(
         Some(_) => Means::HandsTrial,
         None => Means::HandsKept,
     };
-    if !night
-        && !going_home
-        && let handwork::HandsTurn::Decide(decision) =
-            handwork::hands_turn(world, rules, (id, here), mind, (seed, news))
-    {
-        return mind.says(decision, hands_means);
-    }
-    // The day's plan said at the fire (D56): a group's turn, a look out.
     // Its store, and what it saw its hearth needs of it (D58).
     // Its store counts what is laid at home (D58, amended 25 November
     // 2026): what it carries and its share of its hearth's reserve.
@@ -12136,6 +12128,17 @@ fn decide_own(
     let full = !can_carry
         || carried >= store
         || carried + pooling::known_share_kj(world, rules, reserves, mind) >= store;
+    // A gesture's time is gathering not done (O40, 4 December 2026): its
+    // store not met, it draws none.
+    mind.handwork.owes = !full;
+    if !night
+        && !going_home
+        && let handwork::HandsTurn::Decide(decision) =
+            handwork::hands_turn(world, rules, (id, here), mind, (seed, news))
+    {
+        return mind.says(decision, hands_means);
+    }
+    // The day's plan said at the fire (D56): a group's turn, a look out.
     let mut gathers =
         !night && !fed && !going_home && (!full || on_the_way(world, groups, id, mind));
     let mut group_home = false;
