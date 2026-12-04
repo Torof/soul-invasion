@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use sim::Blockage;
 use sim::BodyId;
-use sim::brain::{Brains, Fade, LandmarkKind, News, PlaceKey, RouteStep};
+use sim::brain::{Brains, DetourStep, Fade, LandmarkKind, News, PlaceKey, RouteStep};
 use sim::map::{Map, Pos, line_clear};
 
 /// What one home's people reached and gathered beyond water or rock.
@@ -78,13 +78,15 @@ pub struct SizeSums {
 pub struct CarteProbe {
     /// Body-days a walk was barred by water.
     pub water_dawns: u64,
-    /// Walks barred that kept an obstacle, by cause (water, rock, no
-    /// way), and of them those that made a new one.
+    /// Walks barred, by what the body saw barring its line: water, rock
+    /// (an obstacle kept), none in its view (nothing kept, lot 2b).
     pub obstacles_kept: [u64; 3],
     /// Of them, a new obstacle.
     pub obstacles_new: u64,
     /// Obstacles let go, by why (beyond, route, room, doubt).
     pub obstacles_faded: [u64; 4],
+    /// The searches of a way round, by step ([`DetourStep::ALL`], lot 2b).
+    pub detours: [u64; 4],
     /// Arrivals at a landmark, by kind (home, water, gathered, ford).
     pub arrivals: [u64; 4],
     /// Landmarks new, by kind.
@@ -124,6 +126,9 @@ impl CarteProbe {
                     Blockage::NoWay => 2,
                 }] += 1;
                 self.obstacles_new += u64::from(*new);
+            }
+            News::Detour { step, .. } => {
+                self.detours[DetourStep::ALL.iter().position(|s| s == step).unwrap_or(0)] += 1;
             }
             News::ObstacleFaded { why, .. } => {
                 self.obstacles_faded[FADES.iter().position(|f| f == why).unwrap_or(0)] += 1;
@@ -248,8 +253,8 @@ impl CarteProbe {
                 "kept": {
                     "water": self.obstacles_kept[0],
                     "rock": self.obstacles_kept[1],
-                    "no_way": self.obstacles_kept[2],
                 },
+                "none_seen": self.obstacles_kept[2],
                 "new": self.obstacles_new,
                 "faded": FADES
                     .iter()
@@ -257,6 +262,11 @@ impl CarteProbe {
                     .map(|(f, n)| (f.name().to_owned(), json!(n)))
                     .collect::<serde_json::Map<_, _>>(),
             },
+            "detours": DetourStep::ALL
+                .iter()
+                .zip(self.detours)
+                .map(|(s, n)| (s.name().to_owned(), json!(n)))
+                .collect::<serde_json::Map<_, _>>(),
             "arrivals": by_kind(&self.arrivals),
             "landmarks_new": by_kind(&self.new_landmarks),
             "routes": {
@@ -398,6 +408,16 @@ mod tests {
             };
             probe.news(&news, &brains);
         }
+        for step in [DetourStep::Began, DetourStep::Walked, DetourStep::Walked] {
+            probe.news(
+                &News::Detour {
+                    body: BodyId(1),
+                    step,
+                    at,
+                },
+                &brains,
+            );
+        }
         for why in [Fade::Beyond, Fade::Doubt, Fade::Doubt] {
             probe.news(
                 &News::ObstacleFaded {
@@ -410,11 +430,13 @@ mod tests {
         }
         let json = probe.json();
         assert_eq!(json["obstacles"]["kept"]["water"], 2);
-        assert_eq!(json["obstacles"]["kept"]["no_way"], 1);
+        assert_eq!(json["obstacles"]["none_seen"], 1);
         assert_eq!(json["obstacles"]["new"], 2);
         assert_eq!(json["obstacles"]["faded"]["beyond"], 1);
         assert_eq!(json["obstacles"]["faded"]["doubt"], 2);
         assert_eq!(json["obstacles"]["faded"]["room"], 0);
+        assert_eq!(json["detours"]["walked"], 2);
+        assert_eq!(json["detours"]["gave_up"], 0);
     }
 
     #[test]

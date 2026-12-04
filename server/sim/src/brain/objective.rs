@@ -829,6 +829,23 @@ pub(super) fn thirst(
         mind.slot.say(Means::ToNotedWater);
         return walk(place.stand);
     }
+    // Every water it knows lies beyond an obstacle it keeps (lot 2b of
+    // the mental map): still thirsty, it searches a way round to the
+    // nearest, as to its home; with none, it looks for water.
+    let barred = mind
+        .slot
+        .quenched
+        .iter()
+        .map(|q| (q.place, Means::ToRememberedWater))
+        .chain(mind.water.values().map(|p| (*p, Means::ToNotedWater)))
+        .min_by_key(|(p, _)| (far(p.stand, here), p.stand.y, p.stand.x));
+    if let Some((place, means)) = barred
+        && let Some(step) = super::detour_step(world, rules, mind, (id, here, place.stand))
+    {
+        mind.doing = Doing::ToDrink(place);
+        mind.slot.say(means);
+        return walk(step);
+    }
     let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Thirst);
     mind.says(looks, Means::LookForWater)
 }
