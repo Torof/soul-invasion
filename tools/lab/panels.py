@@ -1146,7 +1146,7 @@ MAPS6_JS = r"""
     return `<span>Les marches de la journée ${nf(WK.day)} : un trait, le vrai chemin d’une personne, de tournant en tournant `
       + '(plus de ligne droite de midi à midi). Choisir une personne dans la liste, ou cliquer son point carré de l’aube ; '
       + '« tout le monde » trace chacun, finement, à la couleur de sa tribu. Sur le trait de la personne choisie : '
-      + '○ un départ, • un tournant, ■ l’aube, ◆ noir où elle se couche, ✕ rouge où le monde l’arrête (eau, falaise, pas de chemin). '
+      + '<span style="color:#2f9e44">●</span> vert un départ, • un tournant, ■ l’aube, \u{1F4A4} où elle se couche, \u{1F6D1} où le monde l’arrête (eau, falaise, pas de chemin). '
       + 'Survoler un point : l’heure (l’aube à 6 h) et la raison.</span>';
   }
   function drawWalks(g, px) {
@@ -1155,6 +1155,9 @@ MAPS6_JS = r"""
     const line = (pts, c, w) => { g.strokeStyle = c; g.lineWidth = w * px; g.beginPath(); pts.forEach(([, x, y], i) => i ? g.lineTo(x + .5, y + .5) : g.moveTo(x + .5, y + .5)); g.stroke(); };
     const square = (x, y, r, c) => { g.fillStyle = c; g.fillRect(x + .5 - r * px, y + .5 - r * px, 2 * r * px, 2 * r * px); g.lineWidth = 1.2 * px; g.strokeStyle = '#fff'; g.strokeRect(x + .5 - r * px, y + .5 - r * px, 2 * r * px, 2 * r * px); };
     const circle = (x, y, r, fill, stroke, w) => { g.beginPath(); g.arc(x + .5, y + .5, r * px, 0, 7); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.lineWidth = w * px; g.strokeStyle = stroke; g.stroke(); } };
+    // Emoji marks (4 December 2026, the lead: a stop sign where the world stops a walk, a sleep
+    // sign where one lies down); drawn last so the line never hides them.
+    const emoji = (x, y, s, size) => { g.font = `${size * px}px "Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s, x + .5, y + .5); };
     g.lineJoin = 'round'; g.lineCap = 'round';
     if (WK.all) for (const id of ids) { if (id === WK.who) continue; g.globalAlpha = WK.who ? .35 : .8; line(P[id], tc(B.people[id]), 1.3); }
     g.globalAlpha = 1;
@@ -1165,10 +1168,10 @@ MAPS6_JS = r"""
       line(pts, '#fff', 5.5); line(pts, c, 2.6);
       pts.forEach(([, x, y, code]) => {
         const k = codeOf(code)[0];
-        if (k === 'walk') circle(x, y, 4.5, '#fff', c, 2.2);
+        if (k === 'walk') circle(x, y, 4.5, '#2f9e44', '#fff', 1.6);
         else if (k === 'dawn') square(x, y, 4.5, c);
-        else if (k === 'sleep') { g.beginPath(); g.moveTo(x + .5, y + .5 - 7 * px); g.lineTo(x + .5 + 7 * px, y + .5); g.lineTo(x + .5, y + .5 + 7 * px); g.lineTo(x + .5 - 7 * px, y + .5); g.closePath(); g.fillStyle = css('--ink'); g.fill(); g.lineWidth = 1.5 * px; g.strokeStyle = '#fff'; g.stroke(); }
-        else if (k === 'refused' || k === 'blocked' || k === 'noway') cross(g, x + .5, y + .5, px, css('--want'));
+        else if (k === 'sleep') emoji(x, y, '\u{1F4A4}', 16);
+        else if (k === 'refused' || k === 'blocked' || k === 'noway') emoji(x, y, '\u{1F6D1}', 15);
         else if (k === 'pause') circle(x, y, 3.5, '#fff', css('--ink'), 1.6);
         else circle(x, y, k === 'arrive' ? 3 : 2.3, c, '#fff', .8);
       });
