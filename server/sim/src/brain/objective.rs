@@ -777,7 +777,7 @@ pub(super) fn thirst(
         mind.doing = Doing::Nothing;
     }
     let sight = sight_at(world, rules, here);
-    let open = |p: &DrinkingPlace| !mind.bars(world, (here, p.stand));
+    let open = |p: &DrinkingPlace| !mind.barred(world, rules, (here, p.stand));
     let in_sight = mind
         .water
         .values()

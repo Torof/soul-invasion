@@ -261,7 +261,7 @@ fn look_for(
     if within(at, here, 1) {
         return lost(mind);
     }
-    if looking && !body.is_walking() && mind.bars(world, (here, at)) {
+    if looking && !body.is_walking() && mind.barred(world, rules, (here, at)) {
         // Its map holds what bars the way to the place: it cannot reach it.
         return lost(mind);
     }

@@ -932,7 +932,7 @@ pub(super) fn feed_young(
         }
         heap_at
     };
-    if mind.bars(world, (here, target)) {
+    if mind.barred(world, rules, (here, target)) {
         // Its map holds what bars the way there: not by that line.
         if mind.doing == Doing::ToFeed(young) {
             mind.doing = Doing::Nothing;
@@ -1054,7 +1054,7 @@ pub(super) fn eat_at_hearth(
     // Beyond an obstacle its map keeps from here (lot 2 of the mental
     // map, 4 December 2026; before, not again the day its walk there was
     // stopped).
-    if mind.bars(world, (here, at)) {
+    if mind.barred(world, rules, (here, at)) {
         return None;
     }
     let decision = |intention| {
@@ -1163,7 +1163,7 @@ pub(super) fn put_down(
         super::Why::Home
     };
     // Beyond an obstacle its map keeps from here (lot 2).
-    if !near(tile, here) && mind.bars(world, (here, tile)) {
+    if !near(tile, here) && mind.barred(world, rules, (here, tile)) {
         return None;
     }
     if near(tile, here) {

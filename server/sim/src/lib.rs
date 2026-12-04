@@ -5819,6 +5819,32 @@ impl World {
         Blockage::NoWay
     }
 
+    /// Whether a body standing at `from` sees a way on foot to `to`
+    /// within `sight` tiles (lot 3 of the mental map, 4 December 2026):
+    /// the search its walk would make first (`World::set_off`, D32),
+    /// round what it sees, the trees' trunks too. A perception of the
+    /// ground in its view, not a walk.
+    #[must_use]
+    pub fn way_in_sight(&self, from: Pos, to: Pos, sight: i32, rules: &Content) -> bool {
+        let movement = &rules.movement;
+        let cost = |t: Terrain| movement.cost(t);
+        let trunks = self.trunks();
+        let blocked = |p: Pos| trunks.blocks(p);
+        let mask = ground::walkable_mask(cost);
+        self.map
+            .search_gated(
+                from,
+                to,
+                sight,
+                movement.path_budget_tiles,
+                cost,
+                blocked,
+                || trunks.may_join(from, to, sight, mask),
+            )
+            .0
+            .is_some()
+    }
+
     /// How far a body standing on `pos` sees, in tiles on each axis
     /// (D32): the content's sight from the most open walkable ground it
     /// stands on or touches. In the heart of a wood, the forest's; at its

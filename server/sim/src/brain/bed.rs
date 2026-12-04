@@ -431,7 +431,7 @@ pub(super) fn place(
     // A spot beyond what its map keeps barred from here is not one it
     // walks to (lot 2 of the mental map, 4 December 2026: before, refused
     // there, it asked the same spot again at each tick of the night).
-    let open = |p: Pos| p == here || !mind.bars(world, (here, p));
+    let open = |p: Pos| p == here || !mind.barred(world, rules, (here, p));
     // The flames in its sight, the nearest within its home's reach.
     let glow = if at_home {
         world

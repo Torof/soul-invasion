@@ -1534,7 +1534,7 @@ fn nearest_kinds(
     for (id, p, _) in world.things_near(here, near, |m| names.contains(&m)) {
         if mind.handwork.barred(world, Barred::Item(id))
             || heavy(world, mind, id)
-            || mind.bars(world, (here, p))
+            || mind.barred(world, rules, (here, p))
         {
             continue;
         }
