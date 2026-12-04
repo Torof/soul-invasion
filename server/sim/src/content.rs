@@ -3653,13 +3653,6 @@ pub struct Decisions {
     /// deciding (D69, step 3: then its person by the count).
     #[serde(default)]
     pub follows_mother_years: u32,
-    /// The chance, in per cent, that a present goes looking tomorrow
-    /// instead of to a place it knows, by its will: (will, per cent), the
-    /// wills rising, straight lines between.
-    pub look_percent_by_will: Vec<(u32, u32)>,
-    /// How many legs one who goes looking walks out, each a sight
-    /// farther than the last, before it gathers as any day.
-    pub look_legs: u32,
     /// How many seasons of what it did a mind keeps (its habit), one
     /// byte a day: a long duration, written in seasons (D09); see
     /// [`Decisions::habit_days`].
@@ -3738,8 +3731,6 @@ impl Default for Decisions {
         Self {
             choices: 0,
             follows_mother_years: 12,
-            look_percent_by_will: vec![(0, 0)],
-            look_legs: 3,
             habit_seasons: 4,
             habit_weight: 50,
             habit_floor: 10,
@@ -3769,7 +3760,6 @@ impl Decisions {
     pub fn placeholders() -> Self {
         Self {
             choices: 3,
-            look_percent_by_will: vec![(0, 0), (100, 40)],
             behind_tiles: 24,
             behind_wait_minutes: 30,
             facts_kept: 32,
@@ -3798,25 +3788,7 @@ impl Decisions {
         self.review_parts.iter().any(|p| p == part)
     }
 
-    /// The chance, in per cent, that a body of `will` goes looking.
-    #[must_use]
-    pub fn look_percent(&self, will: u8) -> u64 {
-        along(&self.look_percent_by_will, u64::from(will) * 1000, 1)
-    }
-
     fn validate(&self) -> Result<(), ContentError> {
-        let rising = self
-            .look_percent_by_will
-            .windows(2)
-            .all(|p| p[0].0 < p[1].0);
-        if self.look_percent_by_will.is_empty()
-            || !rising
-            || self.look_percent_by_will.iter().any(|p| p.1 > 100)
-        {
-            return Err(ContentError::Needs(
-                "decisions: look_percent_by_will not empty, its wills rising, each 100 at most",
-            ));
-        }
         if self.habit_floor > 100 {
             return Err(ContentError::Needs("decisions: habit_floor is a per cent"));
         }
