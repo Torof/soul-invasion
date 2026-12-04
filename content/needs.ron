@@ -1144,16 +1144,10 @@
     // A known result is not tried again (28 November 2026): a deed of
     // one list or the other, known from before the trial under way, is
     // not drawn, and hearing it told again does not aim at it; a tale
-    // with nothing new to the listener opens no trial. Except rarely:
-    // again_permille:  10 — each journée, for each person and each deed
-    //                       whose result it knows, 10 chances in 1,000
-    //                       that it is ready to take that deed up again
-    //                       that journée (if it then draws it in a
-    //                       trial, or hears it told that evening): one
-    //                       journée in 100 for a given person and deed,
-    //                       a cycle and a half of 64 journées; a person
-    //                       who knows 26 results has one of them open
-    //                       about one journée in four (0: never).
+    // with nothing new to the listener opens no trial, until its memory
+    // of that result has grown uncertain: not lived again for the
+    // count's whole seasons (causes.whole_seasons, 4 December 2026, O41;
+    // before, a die of 10 in 1,000 a journée).
     // What a body remembers of a deed that did not give what was told (28
     // November 2026):
     // amiss_kept:      32 — the things (this tree, this piece) on which a
@@ -1184,7 +1178,6 @@
         loose_g_per_litre: 500,
         failures_kept: 1024,
         seen_kept: 1024,
-        again_permille: 10,
         amiss_kept: 32,
         laid_kept: 32,
         edge_seen: 3,

@@ -227,11 +227,14 @@ impl Brains {
 }
 
 /// `id` woke at dawn, its night `cold` or not (D57, amended 2 December
-/// 2026): its trial from the problem judged on the outcome when the dawn
-/// is its occasion ([`came_again`]): a dawn of the season it was last
-/// lived in (a night of the same kind; a mild summer night cures
-/// nothing), woken cold a return, woken warm the problem not there; then
-/// lived when cold ([`lived`]). The news.
+/// 2026; 4 December 2026, the list's (a)): every dawn is an occasion of
+/// what it keeps from the cold, counted in its season by the count
+/// itself ([`causes::occasion`], D66's circumstance); its trial from the
+/// problem judged on the outcome at the next dawn ([`came_again`]), woken
+/// cold a return, woken warm the problem not there; then lived when cold
+/// ([`lived`]). Nothing here limits the dawns to the season the cold was
+/// lived in: that took the season out as the cause in the body's place.
+/// The news.
 fn woke(
     world: &World,
     rules: &Content,
@@ -242,16 +245,9 @@ fn woke(
 ) -> Vec<News> {
     let mut news = Vec::new();
     let day = today(world);
-    // The occasion of what it keeps from the cold (D66): a dawn of the
-    // season it last lived the cold in, as its trial's judge reads it.
-    // Gone badly, it cost the time the felt cold takes to undo.
-    let night = |dawn: u64| season_bounds(world, dawn.saturating_sub(1)).0;
-    if mind
-        .problems
-        .iter()
-        .find(|p| p.kind == kind)
-        .is_some_and(|p| night(p.day) == night(day))
-    {
+    // The occasion of what it keeps from the cold (D66). Gone badly, it
+    // cost the time the felt cold takes to undo.
+    if mind.problems.iter().any(|p| p.kind == kind) {
         let points = u64::from(body.condition().cold.points());
         let undo = u64::from(rules.needs.cold_relief_per_day.max(1));
         let felt = u32::try_from(points * 1_440 / undo).unwrap_or(u32::MAX);
@@ -263,22 +259,12 @@ fn woke(
         ));
     }
     if rules.needs.problems.judge_on_outcome
-        && let Some(trial) = mind
+        && mind
             .trial
-            .filter(|t| t.problem.is_some_and(|a| a.kind == kind))
+            .is_some_and(|t| t.problem.is_some_and(|a| a.kind == kind))
     {
-        let lived_on = mind
-            .problems
-            .iter()
-            .find(|p| p.kind == kind)
-            .map_or(trial.started_day, |p| p.day);
-        // A dawn ends the night before it: the season judged is the
-        // night's, so that the first dawn of a milder season, after the
-        // last cold night of the one before, is not its deed's outcome.
-        if night(lived_on) == night(day) {
-            let now = world.tick().0;
-            news.extend(came_again(rules, (id, day, now), (kind, !cold), mind));
-        }
+        let now = world.tick().0;
+        news.extend(came_again(rules, (id, day, now), (kind, !cold), mind));
     }
     if cold {
         lived(world, rules, within, (id, body, kind), mind, &mut news);
@@ -537,7 +523,7 @@ fn lived(
             p.looked = None;
         }
     }
-    let again = handwork::Again::of(rules, seed, id, day);
+    let again = handwork::Again::of(world, rules, day);
     let thirst = is_thirst(rules, kind);
     if free(body) && handwork::something_new(world, rules, (id, body.pos()), mind, (again, thirst))
     {
@@ -670,7 +656,7 @@ pub(super) fn free_moment(
     {
         return Vec::new();
     }
-    let again = handwork::Again::of(rules, seed, id, day);
+    let again = handwork::Again::of(world, rules, day);
     let thirst = is_thirst(rules, p.kind);
     if handwork::something_new(world, rules, (id, here), mind, (again, thirst)) {
         return begin(
@@ -702,7 +688,7 @@ pub(super) fn free_moment(
 fn begin(
     world: &World,
     rules: &Content,
-    (memory, seed): (&Store, u64),
+    (memory, _): (&Store, u64),
     (id, day, now): (BodyId, u64, u64),
     kind: u8,
     mind: &mut Mind,
@@ -723,7 +709,7 @@ fn begin(
     }
     let before = mind.ways;
     let told = told_with(memory, mind, kind);
-    let sifted = handwork::sift(mind, handwork::Again::of(rules, seed, id, day), &told);
+    let sifted = handwork::sift(mind, handwork::Again::of(world, rules, day), &told);
     if sifted.new.is_empty() {
         mind.handwork.drop_aim();
     } else {
@@ -1198,17 +1184,10 @@ mod tests {
                 .map(|a| a.returns),
             Some(1)
         );
-        // A mild dawn of another season cures nothing: no occasion.
-        let today = brains.minds[&id].problems[0].day;
-        brains.minds.get_mut(&id).unwrap().problems[0].day =
-            today + u64::from(world.calendar().days_per_cycle() / 4) + 1;
+        // A warm dawn: kept, the pick-up with it (a superstition, as
+        // people keep; its count judges it after, D66).
         set(&mut world, 20);
         let _ = brains.news();
-        brains.wake_cold(&world, &rules);
-        assert!(brains.minds[&id].trial.is_some(), "not its occasion");
-        // A warm dawn of its season: kept, the pick-up with it (a
-        // superstition, as people keep).
-        brains.minds.get_mut(&id).unwrap().problems[0].day = today;
         brains.wake_cold(&world, &rules);
         assert!(steps(&brains.news()).contains(&ProblemStep::Kept));
         let mind = &brains.minds[&id];
@@ -1218,10 +1197,11 @@ mod tests {
     }
 
     #[test]
-    fn the_first_warm_dawn_of_a_new_season_is_the_season_not_the_deed() {
-        // The cold lived at the first dawn of summer came of the last
-        // night of spring: the next dawn, warm, is summer's, and keeps
-        // nothing (2 December 2026, on the tiny test's first runs).
+    fn the_first_warm_dawn_of_a_new_season_is_judged_as_any_dawn() {
+        // The list's (a), 4 December 2026: the judge no longer takes the
+        // season out as the cause in the body's place. The cold lived at
+        // the first dawn of summer, the next dawn warm: its trial is kept,
+        // a superstition its count, season by season, may let fall.
         let (rules, mut world, mut brains, id) = valley();
         willing(&mut brains, id, 100);
         flint_here(&mut world, id);
@@ -1245,15 +1225,6 @@ mod tests {
         mind.handwork.made(take, [None, None], crate::ItemId(9));
         let _ = brains.news();
         world.tick = crate::Tick((summer + 1) * per_day);
-        set(&mut world, 20);
-        brains.wake_cold(&world, &rules);
-        assert!(!steps(&brains.news()).contains(&ProblemStep::Kept));
-        assert!(brains.minds[&id].trial.is_some(), "not its occasion");
-        // Cold again on a summer night, then warm: the season's own.
-        world.tick = crate::Tick((summer + 2) * per_day);
-        set(&mut world, 80);
-        brains.wake_cold(&world, &rules);
-        world.tick = crate::Tick((summer + 3) * per_day);
         set(&mut world, 20);
         brains.wake_cold(&world, &rules);
         assert!(steps(&brains.news()).contains(&ProblemStep::Kept));
