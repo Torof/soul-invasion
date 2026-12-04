@@ -164,7 +164,7 @@ impl Tally {
 
     /// What doing it changes, in per mille: the share of good occasions
     /// done, less not done, within each of its circumstances, pooled
-    /// ([`Tally::strata`]); 0 when no circumstance holds both sides.
+    /// (its strata); 0 when no circumstance holds both sides.
     #[must_use]
     pub fn effect_permille(&self) -> i64 {
         self.pooled().0
