@@ -3624,10 +3624,9 @@ impl World {
                 season: now.season,
             });
         }
-        if now.is_day_start()
-            && now.day_of_age_quarter() < u64::from(rules.needs.life.conceive_nights)
-        {
-            self.conceive(rules, now.age_year, now.age_quarter);
+        if now.is_day_start() {
+            let nights = self.calendar().age_quarter_days(now.age_quarter);
+            self.conceive(rules, now.day, nights);
         }
         if now.is_day_start() {
             self.mark_reserves(rules);

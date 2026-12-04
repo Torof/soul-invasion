@@ -5150,10 +5150,6 @@ fn group_bilan(tally: &mut FireTally, day: u64, (caller, member): (BodyId, BodyI
 /// spouse near and her reserve enough, or what failed.
 fn couples_at_dawn(world: &World, content: &Content, b: &mut BilanProbe) {
     let life = &content.needs.life;
-    let now = world.time();
-    if now.day_of_season() >= u64::from(life.conceive_nights) {
-        return;
-    }
     let today = world.today();
     let reach = i32::try_from(life.mate_within_tiles).unwrap_or(i32::MAX);
     for woman in world.bodies() {
@@ -7371,6 +7367,14 @@ fn stores_json(m: &sim::brain::StoresMeasure) -> serde_json::Value {
         "lean": {"lived": m.lean[0], "told": m.lean[1], "none": m.lean[2]},
         "lean_days_mean": m.lean_days_mean,
         "lean_told": m.learnt.lean_told,
+        "yields": {"kit": m.yields[0], "told": m.yields[1], "lived": m.yields[2]},
+        "yield_error_permille_mean": m.yield_error_permille,
+        "yields_lived": m.learnt.yields_lived,
+        "yields_told": m.learnt.yields_told,
+        "energies": {"kit": m.energies[0], "told": m.energies[1], "lived": m.energies[2]},
+        "energy_error_permille_mean": m.energy_error_permille,
+        "energies_lived": m.learnt.energies_lived,
+        "energies_told": m.learnt.energies_told,
     })
 }
 

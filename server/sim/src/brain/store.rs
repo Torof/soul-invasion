@@ -32,6 +32,24 @@
 //!   doubled or halved, and (3 December 2026) the keep alone as the
 //!   horizon, which piled up a cycle of nuts.
 //!
+//! - **What an hour gives** (N3, K1 and K2, 4 December 2026; the same
+//!   study, its § 4.3): a body believes what an hour of gathering each
+//!   crop gives, in kJ ([`Yield`]); every choice of gathering reads that
+//!   belief, never the law (`per_hour_g`, the food's energy). Learnt by
+//!   living: the grams it gathered of a crop over the time it gathered it,
+//!   all its work on that crop summed, at its own pace (a child's slower
+//!   hands, a tired body's). Told: an hour it lived and changed since its
+//!   last fire is told there; a listener who has not lived that crop takes
+//!   it. The start kit: a founder remembers each crop's hour off the
+//!   truth by a factor drawn for it. A crop never gathered, heard of or
+//!   remembered is worth nothing to it (K2: one does not know what one
+//!   never saw done). Since lot 14 (K3 and K11) the hour is two beliefs:
+//!   the grams an hour of the crop ([`Yield`]) and what a kilogram of its
+//!   food feeds ([`Energy`]), learnt from its meals (what they gave it
+//!   over their grams, the fullness felt), told and in the kit the same
+//!   way. A food it never ate nor heard of feeds nothing in its
+//!   reckoning.
+//!
 //! Lightness: a few bytes a food a body (a score of foods), four days of
 //! meals; read at its thought, learnt at the events that tell it.
 
@@ -63,6 +81,40 @@ pub struct Keep {
     fresh: bool,
 }
 
+/// What a body believes an hour of gathering one crop gives (N3, K1
+/// and K11): grams, worth what it believes a kilogram of their food
+/// feeds ([`Energy`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Yield {
+    /// The crop, its index in the content.
+    pub crop: u16,
+    /// The crop's food, its material's index.
+    pub material: u16,
+    /// The grams it believes an hour gives.
+    pub grams: u32,
+    /// How it came by it.
+    pub how: How,
+    /// Changed by its living since its last fire: told there.
+    fresh: bool,
+    /// What it gathered of the crop and the ticks it took, summed.
+    lived: (u64, u64),
+}
+
+/// What a body believes a kilogram of one food feeds (N3, K3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Energy {
+    /// The food, its material's index.
+    pub material: u16,
+    /// The kilojoules it believes a kilogram gives.
+    pub kj_per_kg: u32,
+    /// How it came by it.
+    pub how: How,
+    /// Changed by its living since its last fire: told there.
+    fresh: bool,
+    /// What its meals of the food gave it, kJ, and their grams, summed.
+    lived: (u64, u64),
+}
+
 /// The meals of the last journées kept for its usual day's eating.
 const DAYS_EATEN: usize = 4;
 
@@ -87,6 +139,13 @@ pub struct Stores {
     lean: Option<Lean>,
     /// The hungry journées running now.
     hungry: u32,
+    /// What it believes an hour of each crop gives (N3).
+    yields: Vec<Yield>,
+    /// What it believes a kilogram of each food feeds (N3, K3).
+    energies: Vec<Energy>,
+    /// The crop it gathers now and its food, by their indices, and the
+    /// tick it began.
+    working: Option<(u16, u16, u64)>,
 }
 
 /// The longest stretch of hungry journées a body knows (O11).
@@ -127,6 +186,184 @@ impl Stores {
     #[must_use]
     pub fn wanted(&self) -> u64 {
         self.wanted
+    }
+
+    /// What it believes an hour of the crop `crop` gives, kJ (N3): the
+    /// grams it believes, worth what it believes their food feeds.
+    #[must_use]
+    pub fn yield_kj(&self, crop: usize) -> Option<u64> {
+        self.yields
+            .iter()
+            .find(|y| usize::from(y.crop) == crop)
+            .map(|y| self.kj_of(y.material, u64::from(y.grams)))
+    }
+
+    /// The grams it believes an hour of the crop `crop` gives (K11).
+    #[must_use]
+    pub fn grams_per_hour(&self, crop: usize) -> Option<u32> {
+        self.yields
+            .iter()
+            .find(|y| usize::from(y.crop) == crop)
+            .map(|y| y.grams)
+    }
+
+    /// What it believes a kilogram of `material` feeds, kJ (K3).
+    #[must_use]
+    pub fn kj_per_kg(&self, material: u16) -> Option<u64> {
+        self.energies
+            .iter()
+            .find(|e| e.material == material)
+            .map(|e| u64::from(e.kj_per_kg))
+    }
+
+    /// What it believes `grams` of `material` feed, kJ: nothing for a
+    /// food it knows nothing of (K3).
+    #[must_use]
+    pub fn kj_of(&self, material: u16, grams: u64) -> u64 {
+        self.kj_per_kg(material).unwrap_or(0) * grams / 1000
+    }
+
+    /// Its beliefs of what an hour of each crop gives.
+    #[must_use]
+    pub fn yields(&self) -> &[Yield] {
+        &self.yields
+    }
+
+    /// Its beliefs of what a kilogram of each food feeds.
+    #[must_use]
+    pub fn energies(&self) -> &[Energy] {
+        &self.energies
+    }
+
+    /// What `bears` gives an hour as it believes it, in kJ and grams:
+    /// nothing for a crop it knows nothing of (N3, K2).
+    pub(super) fn believed(&self, bears: super::Bears) -> super::Bears {
+        super::Bears {
+            kj: self.yield_kj(bears.crop).unwrap_or(0),
+            per_hour_g: self.grams_per_hour(bears.crop).unwrap_or(0),
+            ..bears
+        }
+    }
+
+    fn set_yield(&mut self, (crop, material): (u16, u16), grams: u32, how: How) -> bool {
+        if let Some(y) = self.yields.iter_mut().find(|y| y.crop == crop) {
+            let changed = y.grams != grams || y.how != how;
+            if changed {
+                y.fresh = how == How::Lived;
+            }
+            (y.grams, y.how) = (grams, how);
+            return changed;
+        }
+        self.yields.push(Yield {
+            crop,
+            material,
+            grams,
+            how,
+            fresh: how == How::Lived,
+            lived: (0, 0),
+        });
+        true
+    }
+
+    fn set_energy(&mut self, material: u16, kj_per_kg: u32, how: How) -> bool {
+        if let Some(e) = self.energies.iter_mut().find(|e| e.material == material) {
+            let changed = e.kj_per_kg != kj_per_kg || e.how != how;
+            if changed {
+                e.fresh = how == How::Lived;
+            }
+            (e.kj_per_kg, e.how) = (kj_per_kg, how);
+            return changed;
+        }
+        self.energies.push(Energy {
+            material,
+            kj_per_kg,
+            how,
+            fresh: how == How::Lived,
+            lived: (0, 0),
+        });
+        true
+    }
+
+    /// It began to gather `crop`, whose food is `material`, at `tick`.
+    pub(super) fn began_work(&mut self, (crop, material): (u16, u16), tick: u64) {
+        self.working = Some((crop, material, tick));
+    }
+
+    /// It stopped gathering at `tick` with `grams`: the crop's grams an
+    /// hour, all its work on it summed, at `per_hour` ticks an hour.
+    /// Whether its belief changed.
+    pub(super) fn stopped_work(&mut self, grams: u64, tick: u64, per_hour: u64) -> bool {
+        let Some((crop, material, since)) = self.working.take() else {
+            return false;
+        };
+        let ticks = tick.saturating_sub(since);
+        if ticks == 0 {
+            return false;
+        }
+        let lived = self
+            .yields
+            .iter()
+            .find(|y| y.crop == crop)
+            .map_or((0, 0), |y| y.lived);
+        let (g, t) = (lived.0 + grams, lived.1 + ticks);
+        let per = g.saturating_mul(per_hour) / t.max(1);
+        let changed = self.set_yield(
+            (crop, material),
+            u32::try_from(per).unwrap_or(u32::MAX),
+            How::Lived,
+        );
+        if let Some(y) = self.yields.iter_mut().find(|y| y.crop == crop) {
+            y.lived = (g, t);
+        }
+        changed
+    }
+
+    /// It ate `grams` of `material` and felt them give `kj` (the meal's
+    /// fullness, the satiety lived: K3). Whether its belief changed.
+    pub(super) fn ate(&mut self, material: u16, grams: u64, kj: u64) -> bool {
+        if grams == 0 {
+            return false;
+        }
+        let lived = self
+            .energies
+            .iter()
+            .find(|e| e.material == material)
+            .map_or((0, 0), |e| e.lived);
+        let (k, g) = (lived.0 + kj, lived.1 + grams);
+        let per = k.saturating_mul(1000) / g.max(1);
+        let changed = self.set_energy(material, u32::try_from(per).unwrap_or(u32::MAX), How::Lived);
+        if let Some(e) = self.energies.iter_mut().find(|e| e.material == material) {
+            e.lived = (k, g);
+        }
+        changed
+    }
+
+    /// What it heard told at a fire of a crop's grams an hour: one it has
+    /// not lived it takes.
+    fn heard_yield(&mut self, (crop, material): (u16, u16), grams: u32) -> bool {
+        let takes = self
+            .yields
+            .iter()
+            .find(|y| y.crop == crop)
+            .is_none_or(|y| y.how != How::Lived && y.grams != grams);
+        if takes {
+            self.set_yield((crop, material), grams, How::Told);
+        }
+        takes
+    }
+
+    /// What it heard told at a fire of a food's kilogram: one it has not
+    /// lived it takes.
+    fn heard_energy(&mut self, material: u16, kj_per_kg: u32) -> bool {
+        let takes = self
+            .energies
+            .iter()
+            .find(|e| e.material == material)
+            .is_none_or(|e| e.how != How::Lived && e.kj_per_kg != kj_per_kg);
+        if takes {
+            self.set_energy(material, kj_per_kg, How::Told);
+        }
+        takes
     }
 
     fn set(&mut self, material: u16, days: u32, how: How) {
@@ -232,6 +469,27 @@ impl Stores {
         }
     }
 
+    /// The same store knowing every food crop's hour as the law gives it
+    /// (tests, N3).
+    #[cfg(test)]
+    pub(super) fn knowing(mut self, rules: &Content) -> Self {
+        for (i, crop) in rules.crops.iter().enumerate() {
+            if let Some(material) = crop_food(rules, i) {
+                self.set_yield(
+                    (u16::try_from(i).unwrap(), material),
+                    crop.per_hour_g,
+                    How::Kit,
+                );
+            }
+        }
+        for (i, m) in rules.materials.iter().enumerate() {
+            if let Some(food) = m.food {
+                self.set_energy(u16::try_from(i).unwrap(), food.energy_kj_per_kg, How::Kit);
+            }
+        }
+        self
+    }
+
     /// The journées of the lean season it knows, lived or told (O11).
     #[must_use]
     pub fn lean_days(&self) -> Option<u32> {
@@ -281,6 +539,26 @@ impl Stores {
                 how: How::Kit,
                 fresh: false,
             });
+            // What a kilogram of it feeds (N3, K3).
+            let truth = u64::from(food.energy_kj_per_kg);
+            let kj =
+                truth * starting_permille(rules, seed, id, KIT_ENERGY + u64::from(material)) / 1000;
+            stores.set_energy(material, u32::try_from(kj).unwrap_or(u32::MAX), How::Kit);
+        }
+        // The grams an hour of each crop gives (N3, K11): its food crops
+        // only.
+        for (i, crop) in rules.crops.iter().enumerate() {
+            let (Ok(c), Some(material)) = (u16::try_from(i), crop_food(rules, i)) else {
+                continue;
+            };
+            let truth = u64::from(crop.per_hour_g);
+            let grams =
+                truth * starting_permille(rules, seed, id, KIT_YIELDS + u64::from(c)) / 1000;
+            stores.set_yield(
+                (c, material),
+                u32::try_from(grams).unwrap_or(u32::MAX),
+                How::Kit,
+            );
         }
         if let Some(body) = world.body(id) {
             let truth = super::need_kj_per_day(rules, body);
@@ -299,11 +577,62 @@ impl Stores {
 const KIT_NEED: u64 = 1 << 20;
 /// See [`KIT_NEED`]: a food's keep, by its material.
 const KIT_KEEPS: u64 = (1 << 20) + 1;
+/// See [`KIT_NEED`]: a crop's hour, by its index (N3).
+const KIT_YIELDS: u64 = 1 << 21;
+/// See [`KIT_NEED`]: a food's kilogram, by its index (N3, K3).
+const KIT_ENERGY: u64 = (1 << 21) + (1 << 20);
+
+/// What a kilogram of `material` feeds by the law, kJ (a measure).
+fn law_kj_per_kg(rules: &Content, material: u16) -> u64 {
+    rules
+        .materials
+        .get(usize::from(material))
+        .and_then(|m| m.food)
+        .map_or(0, |f| u64::from(f.energy_kj_per_kg))
+}
+
+/// The food the crop `crop` gives, its material's index; `None` for a
+/// crop not food.
+pub(super) fn crop_food(rules: &Content, crop: usize) -> Option<u16> {
+    let gives = &rules.crops.get(crop)?.gives;
+    let i = rules.materials.iter().position(|m| &m.id == gives)?;
+    rules.materials[i].food?;
+    u16::try_from(i).ok()
+}
 
 impl Brains {
     /// What the events of the tick teach of food's keep and of a day's
     /// eating (O11): a food rotted in its arms, a meal still good, a
     /// journée closed.
+    /// A gathering begun or stopped: the crop's grams an hour learnt from
+    /// its own grams over its own time (N3, K1 and K11). A crop not food
+    /// teaches nothing.
+    fn stores_work(&mut self, event: &Event, world: &World, rules: &Content) {
+        let now = world.tick().0;
+        match event {
+            Event::WorkStarted { body, .. } => {
+                let crop = world
+                    .body(*body)
+                    .and_then(|b| b.work())
+                    .and_then(|w| w.crop);
+                let food = crop.and_then(|c| Some((u16::try_from(c).ok()?, crop_food(rules, c)?)));
+                if let (Some(mind), Some(food)) = (self.minds.get_mut(body), food) {
+                    mind.stores.began_work(food, now);
+                }
+            }
+            Event::WorkStopped { body, grams, .. } => {
+                let Some(mind) = self.minds.get_mut(body) else {
+                    return;
+                };
+                let per_hour = (world.calendar().ticks_per_day() / 24).max(1);
+                if mind.stores.stopped_work(u64::from(*grams), now, per_hour) {
+                    self.stores_learnt.yields_lived += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn stores_events(&mut self, events: &[Event], world: &World, rules: &Content) {
         let per_day = world.calendar().ticks_per_day().max(1);
         let per_cycle = world.calendar().days_per_cycle();
@@ -341,23 +670,28 @@ impl Brains {
                     item,
                     material,
                     energy_kj,
-                    ..
+                    grams,
                 } => {
-                    let Some(m) = index(material) else {
+                    let (Some(m), Some(mind)) = (index(material), self.minds.get_mut(body)) else {
                         continue;
                     };
+                    // What a kilogram of it feeds, felt (K3).
+                    if mind.stores.ate(m, u64::from(*grams), u64::from(*energy_kj)) {
+                        self.stores_learnt.energies_lived += 1;
+                    }
                     let days = world
                         .item(*item)
                         .map_or(0, |i| now.saturating_sub(i.made().0) / per_day);
-                    if let Some(mind) = self.minds.get_mut(body)
-                        && mind.stores.ate_good(
-                            m,
-                            u32::try_from(days).unwrap_or(u32::MAX),
-                            u64::from(*energy_kj),
-                        )
-                    {
+                    if mind.stores.ate_good(
+                        m,
+                        u32::try_from(days).unwrap_or(u32::MAX),
+                        u64::from(*energy_kj),
+                    ) {
                         self.stores_learnt.ate_good += 1;
                     }
+                }
+                Event::WorkStarted { .. } | Event::WorkStopped { .. } => {
+                    self.stores_work(event, world, rules);
                 }
                 Event::DayStarted { .. } => {
                     let per_day = world.calendar().ticks_per_day();
@@ -392,6 +726,7 @@ impl Brains {
     pub(super) fn stores_told(&mut self, present: &[BodyId]) {
         let mut told: Vec<(BodyId, Keep)> = Vec::new();
         let mut leans: Vec<(BodyId, u32)> = Vec::new();
+        self.numbers_told(present);
         for id in present {
             if let Some(mind) = self.minds.get_mut(id) {
                 for k in &mut mind.stores.keeps {
@@ -431,6 +766,46 @@ impl Brains {
     }
 }
 
+impl Brains {
+    /// The crops' hours and the foods' kilograms lived and changed since
+    /// their last fire, told at this one (N3): each present who has not
+    /// lived it takes it.
+    fn numbers_told(&mut self, present: &[BodyId]) {
+        let mut hours: Vec<(BodyId, (u16, u16), u32)> = Vec::new();
+        let mut kilos: Vec<(BodyId, u16, u32)> = Vec::new();
+        for id in present {
+            if let Some(mind) = self.minds.get_mut(id) {
+                for y in mind.stores.yields.iter_mut().filter(|y| y.fresh) {
+                    y.fresh = false;
+                    hours.push((*id, (y.crop, y.material), y.grams));
+                }
+                for e in mind.stores.energies.iter_mut().filter(|e| e.fresh) {
+                    e.fresh = false;
+                    kilos.push((*id, e.material, e.kj_per_kg));
+                }
+            }
+        }
+        for (teller, crop, grams) in hours {
+            for id in present.iter().filter(|&&p| p != teller) {
+                if let Some(mind) = self.minds.get_mut(id)
+                    && mind.stores.heard_yield(crop, grams)
+                {
+                    self.stores_learnt.yields_told += 1;
+                }
+            }
+        }
+        for (teller, material, kj) in kilos {
+            for id in present.iter().filter(|&&p| p != teller) {
+                if let Some(mind) = self.minds.get_mut(id)
+                    && mind.stores.heard_energy(material, kj)
+                {
+                    self.stores_learnt.energies_told += 1;
+                }
+            }
+        }
+    }
+}
+
 /// What the bodies learnt of food's keep in a run, counted (O11).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StoresLearnt {
@@ -443,6 +818,14 @@ pub struct StoresLearnt {
     /// A lean season taken from a tale at a fire, longer than the one it
     /// knew (amended 3 December 2026).
     pub lean_told: u64,
+    /// A crop's hour changed by its own gathering (N3).
+    pub yields_lived: u64,
+    /// A crop's hour taken from a tale at a fire (N3).
+    pub yields_told: u64,
+    /// A food's kilogram changed by its own meal (N3, K3).
+    pub energies_lived: u64,
+    /// A food's kilogram taken from a tale at a fire (N3, K3).
+    pub energies_told: u64,
 }
 
 /// The beliefs of the living of food's keep and of a journée's eating at
@@ -466,6 +849,18 @@ pub struct StoresMeasure {
     pub lean: [u32; 3],
     /// The journées of the lean season known, the mean of who knows one.
     pub lean_days_mean: u64,
+    /// The crops' hours they believe, by how: the start kit, told, lived
+    /// (N3).
+    pub yields: [u32; 3],
+    /// How far a crop's hour believed is from the law's, per mille, the
+    /// mean (a lived one at the body's own pace).
+    pub yield_error_permille: u64,
+    /// The foods' kilograms they believe, by how: the start kit, told,
+    /// lived (N3, K3).
+    pub energies: [u32; 3],
+    /// How far a food's kilogram believed is from the law's, per mille,
+    /// the mean.
+    pub energy_error_permille: u64,
     /// What was learnt in the run.
     pub learnt: StoresLearnt,
 }
@@ -487,6 +882,8 @@ impl Brains {
             ..StoresMeasure::default()
         };
         let (mut keep_err, mut keeps) = (0u64, 0u64);
+        let (mut yield_err, mut yields) = (0u64, 0u64);
+        let (mut energy_err, mut energies) = (0u64, 0u64);
         let (mut need_err, mut needs) = (0u64, 0u64);
         let mut lean_days = 0u64;
         for body in world.bodies() {
@@ -517,6 +914,21 @@ impl Brains {
                     keeps += 1;
                 }
             }
+            for y in &mind.stores.yields {
+                m.yields[y.how as usize] += 1;
+                let crop = &rules.crops[usize::from(y.crop)];
+                let truth =
+                    (u64::from(crop.per_hour_g) * law_kj_per_kg(rules, y.material) / 1000).max(1);
+                let kj = mind.stores.kj_of(y.material, u64::from(y.grams));
+                yield_err += kj.abs_diff(truth) * 1000 / truth;
+                yields += 1;
+            }
+            for e in &mind.stores.energies {
+                m.energies[e.how as usize] += 1;
+                let truth = law_kj_per_kg(rules, e.material).max(1);
+                energy_err += u64::from(e.kj_per_kg).abs_diff(truth) * 1000 / truth;
+                energies += 1;
+            }
             if let Some((kj, how)) = mind.stores.need {
                 m.need[usize::from(how == How::Lived)] += 1;
                 let truth = super::need_kj_per_day(rules, body).max(1);
@@ -525,6 +937,8 @@ impl Brains {
             }
         }
         m.keep_error_permille = keep_err / keeps.max(1);
+        m.yield_error_permille = yield_err / yields.max(1);
+        m.energy_error_permille = energy_err / energies.max(1);
         m.need_error_permille = need_err / needs.max(1);
         m.lean_days_mean = lean_days / u64::from((m.lean[0] + m.lean[1]).max(1));
         m.wanted.sort_unstable();
@@ -547,8 +961,10 @@ pub(super) fn refresh_store(world: &World, rules: &Content, id: BodyId, mind: &m
                     .materials
                     .iter()
                     .position(|m| m.id == item.material())?;
-                let food = rules.materials[i].food?;
-                Some((food.energy_kj(item.mass_g()), u16::try_from(i).ok()?))
+                rules.materials[i].food?;
+                let m = u16::try_from(i).ok()?;
+                // By what it believes it feeds (K3).
+                Some((mind.stores.kj_of(m, u64::from(item.mass_g())), m))
             })
             .max()
     });
@@ -577,10 +993,14 @@ mod tests {
     /// A field, `n` founders of thirty at the camp, a calendar of a
     /// journée of 7,200 ticks.
     fn camp(n: usize) -> (World, Content, Brains, Vec<crate::BodyId>) {
+        camp_in(n, Content::sample())
+    }
+
+    /// The same with `rules`.
+    fn camp_in(n: usize, mut rules: Content) -> (World, Content, Brains, Vec<crate::BodyId>) {
         let map = Map::filled(64, 64, Terrain::Grass).with_camp(5, 5);
         let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
         let per_year = u64::from(world.calendar().days_per_age_year());
-        let mut rules = Content::sample();
         rules.needs.learning = Some(Learning::placeholders());
         let ids: Vec<_> = (0..n)
             .map(|_| {
@@ -637,6 +1057,131 @@ mod tests {
         brains.adopt_born(&world, &rules, born, ids[0]);
         let stores = brains.mind(born).unwrap().stores();
         assert!(stores.keeps().is_empty() && stores.need_how().is_none());
+    }
+
+    #[test]
+    fn a_founder_believes_each_crops_grams_and_each_foods_kilogram_its_own_way_a_newborn_none() {
+        // N3 (4 December 2026): a content bearing crops.
+        let (mut world, rules, mut brains, ids) = camp_in(8, crate::crops::tests::content());
+        let (c, material) = (0..rules.crops.len())
+            .find_map(|c| Some((c, super::crop_food(&rules, c)?)))
+            .unwrap();
+        let grams = u64::from(rules.crops[c].per_hour_g);
+        let kilo = super::law_kj_per_kg(&rules, material);
+        let near = |got: u64, truth: u64| got * 10 >= truth * 7 - 10 && got * 10 <= truth * 13;
+        let believed: Vec<(u64, u64)> = ids
+            .iter()
+            .map(|id| {
+                let stores = brains.mind(*id).unwrap().stores();
+                (
+                    u64::from(stores.grams_per_hour(c).unwrap()),
+                    stores.kj_per_kg(material).unwrap(),
+                )
+            })
+            .collect();
+        assert!(
+            believed.iter().any(|b| b.0 != believed[0].0)
+                && believed.iter().any(|b| b.1 != believed[0].1),
+            "each its own: {believed:?} (truth {grams} g, {kilo} kJ)"
+        );
+        for &(g, k) in &believed {
+            assert!(
+                near(g, grams) && near(k, kilo),
+                "{g} {k} for {grams} {kilo}"
+            );
+        }
+        let born = world.spawn_body(CAMP);
+        brains.adopt_born(&world, &rules, born, ids[0]);
+        let stores = brains.mind(born).unwrap().stores();
+        assert!(stores.yields().is_empty() && stores.energies().is_empty());
+        // A crop it knows nothing of is worth nothing to it (K2), a food
+        // it never ate feeds nothing in its reckoning (K3).
+        let bears = crate::brain::Bears {
+            crop: c,
+            year: 0,
+            kj: 2000,
+            per_hour_g: 1000,
+        };
+        let seen = stores.believed(bears);
+        assert_eq!((seen.kj, seen.per_hour_g), (0, 0));
+        assert_eq!(stores.kj_of(material, 500), 0);
+    }
+
+    #[test]
+    fn its_own_gathering_teaches_a_crops_grams_an_hour_summed_and_it_is_told_at_the_fire() {
+        let (_world, _rules, mut brains, ids) = camp(3);
+        let (gatherer, listener, liver) = (ids[0], ids[1], ids[2]);
+        let food = (0, 1);
+        for (id, grams, how) in [
+            (gatherer, 2500, How::Kit),
+            (listener, 2500, How::Kit),
+            (liver, 400, How::Lived),
+        ] {
+            let stores = &mut brains.minds.get_mut(&id).unwrap().stores;
+            stores.set_yield(food, grams, how);
+            stores.set_energy(food.1, 2000, How::Kit);
+        }
+        brains.stores_told(&[liver]);
+        // 500 g in an hour of 300 ticks: 500 g, worth 1,000 kJ at the
+        // 2,000 kJ a kilogram it believes.
+        let stores = &mut brains.minds.get_mut(&gatherer).unwrap().stores;
+        stores.began_work(food, 0);
+        assert!(stores.stopped_work(500, 300, 300));
+        assert_eq!(
+            (stores.grams_per_hour(0), stores.yield_kj(0)),
+            (Some(500), Some(1000))
+        );
+        // A poorer hour after: both summed, 600 g in two hours.
+        stores.began_work(food, 1000);
+        assert!(stores.stopped_work(100, 1300, 300));
+        assert_eq!(
+            (stores.grams_per_hour(0), stores.yield_kj(0)),
+            (Some(300), Some(600))
+        );
+        // Stopped with nothing begun: nothing learnt.
+        assert!(!stores.stopped_work(100, 1400, 300));
+        brains.stores_told(&ids);
+        let heard = brains.mind(listener).unwrap().stores().yields()[0];
+        assert_eq!((heard.grams, heard.how), (300, How::Told));
+        let own = brains.mind(liver).unwrap().stores().yields()[0];
+        assert_eq!((own.grams, own.how), (400, How::Lived));
+        assert_eq!(brains.stores_learnt().yields_told, 1);
+        brains.stores_told(&ids);
+        assert_eq!(brains.stores_learnt().yields_told, 1, "told once");
+    }
+
+    #[test]
+    fn its_meals_teach_what_a_kilogram_of_a_food_feeds_and_it_is_told_at_the_fire() {
+        // K3: the fullness of its meals, felt.
+        let (_world, _rules, mut brains, ids) = camp(2);
+        let (eater, listener) = (ids[0], ids[1]);
+        let material = 1;
+        brains
+            .minds
+            .get_mut(&listener)
+            .unwrap()
+            .stores
+            .set_energy(material, 9000, How::Kit);
+        let stores = &mut brains.minds.get_mut(&eater).unwrap().stores;
+        assert!(stores.ate(material, 200, 300));
+        assert_eq!(stores.kj_per_kg(material), Some(1500));
+        // Its meals summed: 800 kJ in 400 g.
+        assert!(stores.ate(material, 200, 500));
+        assert_eq!(stores.kj_per_kg(material), Some(2000));
+        assert_eq!(stores.kj_of(material, 250), 500);
+        // Nothing eaten, nothing learnt.
+        assert!(!stores.ate(material, 0, 100));
+        brains.stores_told(&ids);
+        let heard = *brains
+            .mind(listener)
+            .unwrap()
+            .stores()
+            .energies()
+            .iter()
+            .find(|e| e.material == material)
+            .unwrap();
+        assert_eq!((heard.kj_per_kg, heard.how), (2000, How::Told));
+        assert_eq!(brains.stores_learnt().energies_told, 1);
     }
 
     #[test]

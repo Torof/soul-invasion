@@ -868,9 +868,9 @@ pub struct Needs {
     #[serde(default, deserialize_with = "present")]
     pub learning: Option<Learning>,
     /// The search for an absent kin (D56, amended 27 November 2026): a
-    /// close one not seen at the fire for `after_nights` nights is
-    /// noticed, and one of its kin goes to the last place it knew it to
-    /// be. Absent: nobody notices, bit for bit as before.
+    /// close one out longer than it is known to stay out is noticed, and
+    /// those of its kin moved enough go to the last place they knew it
+    /// to be. Absent: nobody notices, bit for bit as before.
     #[serde(default, deserialize_with = "present")]
     pub search: Option<Search>,
     /// The objective slot (D60): each mind holds what it is after, for
@@ -1058,29 +1058,17 @@ pub struct ObjectiveSlot {
     /// most: one more pushes the oldest out.
     pub waiting: u32,
     /// Thirst goes through the slot the new way (D60, second step):
-    /// water seen is drunk by reflex; else the body walks to a place
-    /// where it lived its thirst ceasing; else it walks on and looks.
+    /// water seen, or in a hollow, is drunk by reflex; else the body
+    /// walks to a place where it lived its thirst ceasing; else to a
+    /// water it noted, seen or heard of; else it walks on and looks.
     /// Nobody is born knowing its camp's water, and nobody walks back to
-    /// its camp to find the way to water. False: the written way, bit for
-    /// bit as before.
+    /// its camp to find the way to water. False: the written way.
     #[serde(default)]
     pub thirst: bool,
     /// The places where its thirst ceased a mind remembers, at most; the
     /// least lately lived is forgotten first.
     #[serde(default)]
     pub water_places: u32,
-    /// The game minutes after which a thirst unanswered is given up, by
-    /// will: (will, minutes). The time counted is the objective's as the
-    /// active one. Given up, it is borne until it grows to its next
-    /// notch; parched, the body walks on and looks all the same.
-    #[serde(default)]
-    pub give_up_minutes_by_will: Vec<(u32, u32)>,
-    /// Thirsty with no water seen and none remembered, a body walks
-    /// behind one of its own it sees walking away: the tiles behind it,
-    /// on each axis, within which it lets it walk on some steps before
-    /// walking again, and within which one that stopped is reached.
-    #[serde(default)]
-    pub behind_tiles: u32,
 }
 
 impl ObjectiveSlot {
@@ -1089,42 +1077,22 @@ impl ObjectiveSlot {
     pub fn placeholders() -> Self {
         Self {
             waiting: 3,
-            thirst: false,
+            thirst: true,
             water_places: 6,
-            give_up_minutes_by_will: vec![(0, 360), (100, 1440)],
-            behind_tiles: 4,
         }
-    }
-
-    /// `behind_tiles`, as tiles on an axis.
-    #[must_use]
-    pub fn behind(&self) -> i32 {
-        i32::try_from(self.behind_tiles).unwrap_or(i32::MAX)
-    }
-
-    /// The game minutes after which a body of `will` gives up a thirst
-    /// unanswered.
-    #[must_use]
-    pub fn give_up_minutes(&self, will: u8) -> u64 {
-        along(&self.give_up_minutes_by_will, u64::from(will) * 1000, 1)
     }
 
     fn validate(&self) -> Result<(), ContentError> {
         if self.waiting == 0 || self.waiting > 8 {
             return Err(ContentError::Needs("objective: waiting from 1 to 8"));
         }
-        if self.thirst && (self.water_places == 0 || self.give_up_minutes_by_will.is_empty()) {
+        if self.thirst && self.water_places == 0 {
             return Err(ContentError::Needs(
-                "objective: thirst needs water_places at least 1 and give_up_minutes_by_will",
+                "objective: thirst needs water_places at least 1",
             ));
         }
         if self.water_places > 64 {
             return Err(ContentError::Needs("objective: water_places at most 64"));
-        }
-        if self.behind_tiles > 64 || (self.thirst && self.behind_tiles == 0) {
-            return Err(ContentError::Needs(
-                "objective: behind_tiles at most 64, and at least 1 with thirst",
-            ));
         }
         Ok(())
     }
@@ -1133,14 +1101,13 @@ impl ObjectiveSlot {
 /// The search for an absent kin (D56, amended 27 November 2026; the
 /// project lead: "people notice that someone is absent from the fire,
 /// and go and search the last place they knew her to be"). At the dawn's
-/// fire a spouse, a parent or a child not seen for `after_nights` nights
-/// is noticed; one kin, grown, goes to the place the absent said it was
-/// going to, or the last place it saw it. Every value is a D30
+/// fire a spouse, a parent or a child out longer than it is known to stay
+/// out is noticed; each kin, grown, moved enough, goes to the place the
+/// absent said it was going to, or the last place it saw it (O53, 4
+/// December 2026: `after_nights` is gone; one kin went, in an order). Every value is a D30
 /// placeholder, named and explained in `content/needs.ron`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Search {
-    /// The nights a kin is not seen before its absence is noticed.
-    pub after_nights: u32,
     /// The age from which one goes searching, in years.
     pub from_years: u32,
     /// The longest absence a mind keeps of a close one come back, in
@@ -1162,7 +1129,6 @@ impl Search {
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
-            after_nights: 2,
             from_years: 16,
             usual_max_nights: 16,
             usual_seasons: 4,
@@ -1170,13 +1136,6 @@ impl Search {
             told_per_fire: 2,
             findings_kept: 4,
         }
-    }
-
-    fn validate(&self) -> Result<(), ContentError> {
-        if self.after_nights == 0 {
-            return Err(ContentError::Needs("search: after_nights at least 1"));
-        }
-        Ok(())
     }
 }
 
@@ -4984,13 +4943,6 @@ pub struct Life {
     /// rise further. Over 100: never.
     #[serde(default = "percent_101")]
     pub conceive_full_percent: u32,
-    /// The quarter's first nights she may conceive in (D49, amended): at
-    /// the start of each of these days, a wife not yet with child whose
-    /// spouse is back within `mate_within_tiles` meets the quarter's draw.
-    /// A night apart no longer loses the quarter; 1 is the quarter's very
-    /// start alone.
-    #[serde(default = "one")]
-    pub conceive_nights: u32,
     /// Spouses apart beyond `mate_within_tiles` at this many dawns in a
     /// row part (D49, amended 24 November 2026): both become free to take
     /// another, the children staying with their mother. 0: never.
@@ -5058,7 +5010,6 @@ impl Default for Life {
             conceive_gain_days: 1,
             conceive_percent_by_gain: Vec::new(),
             conceive_full_percent: 101,
-            conceive_nights: 1,
             part_after_days: 0,
             together_nights: 0,
             wed_at_hearth: false,
@@ -5127,14 +5078,13 @@ impl Life {
             || !percent(self.boys_percent)
             || !percent(self.childbirth_death_percent)
             || self.pregnancy_quarters == 0
-            || self.conceive_nights == 0
             || self.pregnant_percent < 100
         {
             return Err(ContentError::Needs(
                 "life: death_by_age not empty, its ages rising and its per mille at most 1000; \
                  fertile_years and mate_years rising; the percents at most 100; \
                  conceive_percent_by_gain's gains rising; \
-                 pregnancy_quarters, conceive_nights and conceive_gain_days positive, \
+                 pregnancy_quarters and conceive_gain_days positive, \
                  pregnant_percent at least 100",
             ));
         }
@@ -5542,9 +5492,6 @@ impl Needs {
         }
         if let Some(learning) = &self.learning {
             learning.validate()?;
-        }
-        if let Some(search) = &self.search {
-            search.validate()?;
         }
         if let Some(objective) = &self.objective {
             objective.validate()?;

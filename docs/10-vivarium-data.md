@@ -344,7 +344,7 @@ clock, the only field no seed decides.
 | `bilan.groups.members_two_days` | How many such member-days | count |
 | `bilan.groups.same_caller` | Of the followers two days running, those who followed the same caller | count |
 | `bilan.groups.followers_two_days` | Followers two days running | count |
-| `bilan.couples.*` | At each dawn of conception (life's `conceive_nights` first days of a quarter of an age-year, a season while the age-year is the cycle), each fertile woman with a living spouse, not with child from before and carrying no infant: `met` (spouse within reach, reserve enough), `apart` (spouse too far only), `thin` (her reserve leaves her no chance only: weak, since fertility follows the gain, 25 November 2026), `apart_and_thin` | count |
+| `bilan.couples.*` | At each dawn (each a dawn of conception since O63, 4 December 2026; before, life's `conceive_nights` first days of a quarter of an age-year), each fertile woman with a living spouse, not with child from before and carrying no infant: `met` (spouse within reach, reserve enough), `apart` (spouse too far only), `thin` (her reserve leaves her no chance only: weak, since fertility follows the gain, 25 November 2026), `apart_and_thin` | count |
 | `bilan.confidence.everyone_x10` | The confidence in gathering (D56, 0 to 100) at every noon of a living body past infancy, × 10, on average | integer |
 | `bilan.confidence.set_aside_before_x10` | That of the set aside at the noon before the fire that set them aside | integer |
 | `bilan.confidence.named_before_x10` | That of the named, likewise | integer |
@@ -562,8 +562,8 @@ clock, the only field no seed decides.
 | `pooling.carrying.*.*` | Hunger while carrying food for the hearth (25 November 2026): histograms of the hunger gauge, each `tenths` and `full_by_reserve` as `pooling.arms.hunger_at_full_arms` (the brain's `HUNGRY` is 50, the sixth tenth). Sampled at **every thought** of a body holding food for its hearth (what it carries for its hearth, or put down at that thought, no more than the food it carries): `ate_own`, it chose to eat food it carries; `ate_hearth`, to eat at its hearth's reserve; `ate_lying`, food lying about; then, hungry (gauge at 50 or more) and not eating: `hungry_putting_down`, it put food down at its hearth; `hungry_blocked`, anything else, all it carries being its hearth's (nothing of its own to eat, D58); `hungry_own_left`, anything else with food of its own beyond it. And **once a game hour**, every body holding food for its hearth: `hours_blocked` (all it carries its hearth's), `hours_own_left` (food of its own beyond it). A thought is the brain's: a body walking home thinks seldom (D53), so the hourly counts weigh the time held Since 29 November 2026 a hungry body eats what it carries first (D58 amended): `hungry_putting_down` and `hungry_blocked` are left only to the rare thoughts that answer something else first (thirst, a young one fed). | thoughts, body-hours |
 | `conception.gain_days` | The conceptions (measures only, 25 November 2026), their own block: the content's `conceive_gain_days`, the dawns over which a woman's reserve gain is read (D49, amended 25 November 2026: fertility follows the gain; until that day `gate_percent`, the reserve gate) | dawns |
 | `conception.by_gain.*.*` | The checks that reached the draw (every condition met) by the woman's reserve gain (`Body::reserve_gain_percent`, the mean a day over the last `gain_days` dawns, in per cent of her day's need): `falling` (under 0), `slow` (0 to under the content's last point), `good` (at it or over, or her reserve at `conceive_full_percent`); each with `met` (the checks) and `conceived` (those that conceived) | checks |
-| `conception.checks.*` | Every check of a fertile woman (16 to 42) at a dawn the world's conception rule runs (the quarter's first `conceive_nights` days), by the first condition that barred her, in the rule's order: `pregnant` (with child already); `weak` (under the content's `weak_percent` of her reserve: no chance; until 25 November 2026 `reserve_0_25`, `reserve_25_50`, `reserve_50_80`, under the old gate); `infant` (an infant in her arms); `never_wed`, `widowed`, `parted` (no spouse: never wed; her last spouse dead; parted from her last spouse, D49 amended); `spouse_far` (her spouse beyond `mate_within_tiles`); `draw_no` (every condition met, the quarter's draw said no; also one who died in that very tick); `conceived`. Read on the world just before the tick that runs the rule (what runs before it in that tick touches no body), whether she conceived read just after it from her pregnancy | checks |
-| `conception.woman_quarters.*` | The same by woman-quarter (a woman's quarter of an age-year, checked on several dawns with one draw, so the checks over-count): `conceived` when she conceived on one check; else the condition that barred every check of the quarter, under the same keys; `mixed` otherwise; `total`, the woman-quarters checked | woman-quarters |
+| `conception.checks.*` | Every check of a fertile woman (16 to 42) at a dawn the world's conception rule runs (every dawn since O63, 4 December 2026; before, the quarter's first `conceive_nights` days), by the first condition that barred her, in the rule's order: `pregnant` (with child already); `weak` (under the content's `weak_percent` of her reserve: no chance; until 25 November 2026 `reserve_0_25`, `reserve_25_50`, `reserve_50_80`, under the old gate); `infant` (an infant in her arms); `never_wed`, `widowed`, `parted` (no spouse: never wed; her last spouse dead; parted from her last spouse, D49 amended); `spouse_far` (her spouse beyond `mate_within_tiles`); `draw_no` (every condition met, the quarter's draw said no; also one who died in that very tick); `conceived`. Read on the world just before the tick that runs the rule (what runs before it in that tick touches no body), whether she conceived read just after it from her pregnancy | checks |
+| `conception.woman_quarters.*` | The same by woman-quarter (a woman's quarter of an age-year, checked on every dawn, each with its own draw since O63, so the checks over-count): `conceived` when she conceived on one check; else the condition that barred every check of the quarter, under the same keys; `mixed` otherwise; `total`, the woman-quarters checked | woman-quarters |
 | `conception.lost[]` | Every pregnancy lost (D49: she grew weak), in order: `day` (from 1), `mother` (the body's id), `reserve_percent` (her reserve left then, in per cent of the whole, read at the loss's tick) | day, id, % |
 | `conception.births` | Children born in the run | count |
 | `conception.birth_days` | Their days, in order | days from 1 |
@@ -771,8 +771,8 @@ clock, the only field no seed decides.
 | `learning.acting.seasons[].person_days` | The living counted each day of the season, summed | body-days |
 | `learning.acting.seasons[].gut_per_10k_person_days` | `gut_ills` per ten thousand `person_days`, rounded down | rate |
 | `search.on` | The search for an absent kin (D56, amended 27 November 2026), its own block, last: whether the content holds a `search` section (`content/needs.ron`); `false`, and no other key, without it (or under `--no-search`) | boolean |
-| `search.absences_noticed` | Close ones (spouse, parent, child) noticed absent at a dawn's fire, not seen for `search.after_nights` nights: once an absence | count |
-| `search.searches_begun` | Of them, those a kin set off to search (the others: the last place known was the camp itself, or no kin grown and free) | count |
+| `search.absences_noticed` | Close ones (spouse, parent, child) noticed absent at a dawn's fire, out longer than the noticer knows it to stay out (O53, 4 December 2026; before, not seen for `search.after_nights` nights): once an absence | count |
+| `search.searches_begun` | Searchers set off: since O53 (4 December 2026) each kin moved enough goes, so an absence may count several (an absence no one went for: the last place known was the camp itself, no kin grown and free, or none moved enough) | count |
 | `search.search_tiles_mean` | The straight distance from the searcher to the place it set off to (said, or last seen), its mean, rounded down | tiles |
 | `search.found_alive` | Searches ended by seeing the absent alive | count |
 | `search.found_dead` | Searches where the absent's body, or its infant lying alone, was seen | count |
@@ -788,15 +788,15 @@ clock, the only field no seed decides.
 | `search.infants_season_not_over` | Infants brought home alive when the run ended less than a season later | count |
 | `search.searches_told_by_a_child` | Of `searches_begun`, those a grown one who is no kin of the absent's began on a child's word at the fire | count |
 | `search.heard_alive` | Times a kin heard at a fire that a searcher found its close one alive | count |
-| `search.not_noticed.within_usual_absence` | Close ones away `search.after_nights` nights or more and not missed, by cause, once an absence and a kin: out no longer than the longest absence that kin knows it came back from | count |
+| `search.not_noticed.within_usual_absence` | Close ones away a night or more (before O53, `search.after_nights` nights) and not missed, by cause, once an absence and a kin: out no longer than the longest absence that kin knows it came back from | count |
 | `search.not_noticed.known_to_live_elsewhere` | The same: known by that kin to live at another hearth (said at a shared fire, said when found, told by who found it) | count |
 | `search.not_noticed.seen_at_camp` | The same: seen from the fire, at the camp | count |
 | `search.not_noticed.told_dead` | Kin who heard at a fire that a searcher found their close one dead: they wait for it no more | count |
-| `search.records[].day` | One record an absence noticed, or not noticed for a cause of `not_noticed` (27 November 2026, a measure for the audit of useless searches): the day of the fire (from 0) | day |
+| `search.records[].day` | One record an absence noticed (and one more for each further kin who went for it, O53, 4 December 2026), or not noticed for a cause of `not_noticed` (27 November 2026, a measure for the audit of useless searches): the day of the fire (from 0) | day |
 | `search.records[].absent.id` | The absent's body | id |
 | `search.records[].absent.age_years` | Its age at the probe's last daily look (null: never looked at) | years |
 | `search.records[].absent.sex` | Its sex | `female`, `male` |
-| `search.records[].kin.id` | The kin who went; with no search, the first kin who noticed (spouse, then parent, then child) | id |
+| `search.records[].kin.id` | The kin who went; with no search, the first kin who noticed, the most moved (its care against its hunger; before O53, spouse, then parent, then child) | id |
 | `search.records[].kin.age_years` | Its age, as the absent's | years |
 | `search.records[].kin.sex` | Its sex | `female`, `male` |
 | `search.records[].absent_is_kin_s` | What the absent is to that kin; with `told_by_child`, to the child; null when `told_dead` | `spouse`, `child`, `parent` |
@@ -811,7 +811,7 @@ clock, the only field no seed decides.
 | `search.records[].other_hearth_days` | With another hearth: the days since the later of the two took its home (the probe looks once a day); null with the same hearth | days |
 | `search.records[].said_where` | Whether the absent had said, at the last fire the two shared, where it was going | boolean |
 | `search.records[].search_began` | Whether a kin set off | boolean |
-| `search.records[].why_not` | With no search, why the first kin with a reason stayed: `last_known_place_is_the_camp`, `too_young`, `already_searching`, `holds_a_goal`, `moving_home`, `a_grown_kin_at_the_fire_knows` (noticed by children alone, a grown kin present did not miss the absent and said why), `no_grown_one_answered_the_children` (amended 1 December 2026: a child told the fire and no grown one's own care made it go); null with a search | name |
+| `search.records[].why_not` | With no search, why the first kin with a reason stayed: `last_known_place_is_the_camp`, `too_young`, `already_searching`, `holds_a_goal`, `moving_home`, `a_grown_kin_at_the_fire_knows` (noticed by children alone, a grown kin present did not miss the absent and said why), `no_grown_one_answered_the_children` (amended 1 December 2026: a child told the fire and no grown one's own care made it go), `no_kin_moved_enough` (O53, 4 December 2026: each kin's care for the absent was no more than its hunger); null with a search | name |
 | `search.records[].went_to` | With a search, what it went to | `place_said`, `last_seen` |
 | `search.records[].to` | That place | `[x, y]` |
 | `search.records[].to_tiles` | The distance from where the searcher set off to that place, on the longer axis | tiles |
@@ -828,13 +828,13 @@ clock, the only field no seed decides.
 | `objectives.by_source.*` | One source: `reflex` (a feeling present, a thing perceived, an act or two), `written` (written by us in the cascade), `kept_deed`, `trial`; with the new way of thirst, `own_memory` (a place where it lived its thirst ceasing) and `starting_memory` (a founder's, not lived yet); later `seen`, `heard`, `belief` | count |
 | `objectives.reflex_or_written_permille` | The share of the means taken that are `reflex` or `written`: **the starting figure, to bring down step by step** | per mille |
 | `objectives.by_means` | The means taken, by means | object |
-| `objectives.by_means.*` | One means of the cascade, by its name (`drink_here`, `to_known_water`, `gather_store`, `go_home`, `sleep`…; with the new way of thirst, `behind_own`: it walks behind one of its own it sees walking away; `unlabelled`: a decision no branch named) | count |
+| `objectives.by_means.*` | One means of the cascade, by its name (`drink_here`, `to_known_water`, `gather_store`, `go_home`, `sleep`…; with the new way of thirst, `to_noted_water`: it walks to a water it saw or heard of and never drank at (O5, 4 December 2026; `behind_own` and `camp_for_water` are gone); `unlabelled`: a decision no branch named) | count |
 | `objectives.by_root` | The objectives born, by the felt thing at their root | object |
 | `objectives.by_root.*` | One root: `thirst`, `hunger`, `fatigue` (fell asleep where it stood), `young_hungry`, `kin_absent`, `refusal` (a problem lived), `none_found` (the decision answers no felt thing of the moment) | count |
 | `objectives.by_want` | The objectives born, by what they want | object |
 | `objectives.by_want.*` | One want: `cease`, `have_food`, `have_hearth_food`, `have_made`, `be_at_camp`, `be_at_bed`, `be_at_new_home`, `be_at_group_place`, `be_at_farther`, `be_at_here` | count |
 | `objectives.ends` | The objectives ended, by how | object |
-| `objectives.ends.*` | One end: `ceased` (the felt thing at the root ceased), `reached` (lying down for the night, it sleeps), `refused` (the world refused and the cascade let it go), `replaced` (pushed out of the waiting ones), `dropped` (let go by the cascade as written, no root to judge it by), `cost` (given up) | count |
+| `objectives.ends.*` | One end: `ceased` (the felt thing at the root ceased), `reached` (lying down for the night, it sleeps), `refused` (the world refused and the cascade let it go), `replaced` (pushed out of the waiting ones), `dropped` (let go by the cascade as written, no root to judge it by); `cost` (given up by a clock) is gone since O50, 4 December 2026 | count |
 | `objectives.open_at_the_end` | Objectives born and not ended: those of the living at the run's end, and those of the dead | count |
 | `objectives.cost_minutes_by_end` | What the ended ones cost, summed by end: the time each was the active one | object |
 | `objectives.cost_minutes_by_end.*` | One end's sum | game minutes |
@@ -877,6 +877,18 @@ clock, the only field no seed decides.
 | `stores.lean.none` | Those who know none: never hungry so long, nor told | count |
 | `stores.lean_days_mean` | The journées of the lean season known, the mean of those who know one (the reserve wanted is a journée's eating times this, at most the keep) | journées |
 | `stores.lean_told` | Over the run: a lean season taken from a tale at a fire | count |
+| `stores.yields.kit` | What an hour of each food crop gives as the living believe it at the end (N3, 4 December 2026): the grams an hour they believe (lot 14: the hour is grams, worth what they believe a kilogram of its food feeds), those from the founders' start kit (the law's, each founder off it its own way) | count |
+| `stores.yields.told` | Those told at a fire, from one who lived the crop's hour | count |
+| `stores.yields.lived` | Those lived: the grams of their own gatherings of the crop over their hours at it | count |
+| `stores.yield_error_permille_mean` | How far an hour believed, in kJ (its grams at the kilogram believed), is from the law's (a body of usual pace, the crop in its prime), the mean of the absolute differences; a lived one holds the body's own pace and the crop's state when gathered | per mille |
+| `stores.yields_lived` | Over the run: an hour of a crop believed anew from a gathering | count |
+| `stores.yields_told` | Over the run: an hour of a crop taken from a tale at a fire | count |
+| `stores.energies.kit` | What a kilogram of each food feeds as the living believe it at the end (N3, K3, 4 December 2026), those from the founders' start kit | count |
+| `stores.energies.told` | Those told at a fire, from one who lived it | count |
+| `stores.energies.lived` | Those lived: what their own meals of the food gave them over their grams (the fullness felt) | count |
+| `stores.energy_error_permille_mean` | How far a kilogram believed is from the law's, the mean of the absolute differences | per mille |
+| `stores.energies_lived` | Over the run: a kilogram of a food believed anew from a meal | count |
+| `stores.energies_told` | Over the run: a kilogram of a food taken from a tale at a fire | count |
 | `effort.minds` | What the living believe their effort costs (K13, 3 December 2026), its own block: the living minds read at the end of the run | count |
 | `effort.learning` | Of them, those who learnt from at least one journée (a dawn they were thin at, after a dusk they were thin at: the journée's spending felt) | count |
 | `effort.journees_learnt` | Over the run: the journées a body learnt what its effort costs from | count |

@@ -321,6 +321,8 @@ struct Heap {
     item: ItemId,
     at: Option<Pos>,
     kj: u64,
+    /// Its mass, what is seen of it (N3, K3).
+    grams: u64,
     ends: u64,
     material: Option<u16>,
     made: u64,
@@ -375,6 +377,7 @@ fn heap_of(world: &World, rules: &Content, found: &crate::Item) -> Option<Heap> 
         item: found.id(),
         at: found.pos(),
         kj: u64::from(food.energy_kj(found.mass_g())),
+        grams: u64::from(found.mass_g()),
         ends,
         material: rules
             .materials
@@ -452,6 +455,23 @@ impl Reserves {
     /// What the reserve of `camp` holds, in kilojoules.
     pub(super) fn kj(&self, world: &World, rules: &Content, camp: Pos) -> u64 {
         self.heaps(world, rules, camp).1
+    }
+
+    /// What the reserve of `camp` holds as `beliefs` hold what a kilogram
+    /// of each food feeds (N3, K3): its heaps seen, each worth what the
+    /// body believes.
+    pub(super) fn kj_by(
+        &self,
+        world: &World,
+        rules: &Content,
+        camp: Pos,
+        beliefs: &super::Stores,
+    ) -> u64 {
+        self.heaps(world, rules, camp)
+            .0
+            .iter()
+            .filter_map(|h| Some(beliefs.kj_of(h.material?, h.grams)))
+            .sum()
     }
 
     /// The camp whose reserve holds `item`, if one does.
@@ -686,7 +706,7 @@ pub(super) fn see_reserve(
     }
     let camp = camp_of(reserves, mind.ways.home);
     mind.hearth_seen = Some(HearthSeen {
-        kj: reserves.kj(world, rules, camp),
+        kj: reserves.kj_by(world, rules, camp, &mind.stores),
         eaters: reserves.eaters.get(&camp).copied(),
         at: world.tick().0,
     });
@@ -1214,7 +1234,8 @@ pub(super) fn store_short(
 ) -> bool {
     on(rules)
         && !fed_by_hearth(world, rules, reserves, body)
-        && super::carried_kj(world, rules, id) + known_share_kj(world, rules, reserves, mind)
+        && super::carried_believed(world, rules, id, &mind.stores)
+            + known_share_kj(world, rules, reserves, mind)
             < mind.stores.wanted() + mind.hearth_owed()
 }
 
@@ -1668,6 +1689,7 @@ mod tests {
             item: ItemId(item),
             at: None,
             kj: 100,
+            grams: 100,
             ends,
             material: Some(material),
             made,
@@ -1991,7 +2013,8 @@ mod tests {
             world.queue(Intention::PickUp { body: id, item });
             world.step(&rules, &mut Vec::new());
         }
-        brains.minds.get_mut(&id).unwrap().stores = super::super::Stores::wanting(500);
+        brains.minds.get_mut(&id).unwrap().stores =
+            super::super::Stores::wanting(500).knowing(&rules);
         brains.minds.get_mut(&id).unwrap().hearth_extra_kj = 1000;
         brains.minds.get_mut(&id).unwrap().hearth_carried_kj = 1000;
         // Home from its day.
@@ -2052,7 +2075,7 @@ mod tests {
             },
         );
         let mind = brains.minds.get_mut(&id).unwrap();
-        mind.stores = super::super::Stores::wanting(500);
+        mind.stores = super::super::Stores::wanting(500).knowing(&rules);
         (mind.hearth_extra_kj, mind.hearth_carried_kj) = (1000, 1000);
         mind.doing = Doing::Home;
         let walk = think(&world, &rules, &mut brains, id).expect("it walks to the reserve");
@@ -2083,7 +2106,8 @@ mod tests {
                 item
             })
             .collect();
-        brains.minds.get_mut(&id).unwrap().stores = super::super::Stores::wanting(0);
+        brains.minds.get_mut(&id).unwrap().stores =
+            super::super::Stores::wanting(0).knowing(&rules);
         brains.minds.get_mut(&id).unwrap().hearth_extra_kj = 1500;
         brains.minds.get_mut(&id).unwrap().hearth_carried_kj = 1500;
         let lay = |world: &mut World, brains: &mut Brains| {
@@ -2211,7 +2235,7 @@ mod tests {
         brains.adopt_at(&world, &rules, id, at);
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.tile_umin = crate::brain::HOUR_UMIN;
-        mind.stores = super::super::Stores::wanting(stock);
+        mind.stores = super::super::Stores::wanting(stock).knowing(&rules);
         let home = mind.ways.home;
         let camp = camp_of(&brains.reserves, home);
         let mut present = vec![id];
@@ -2323,7 +2347,7 @@ mod tests {
             brains.adopt_at(&world, &rules, id, home);
             let mind = brains.minds.get_mut(&id).unwrap();
             mind.tile_umin = crate::brain::HOUR_UMIN;
-            mind.stores = super::super::Stores::wanting(stock);
+            mind.stores = super::super::Stores::wanting(stock).knowing(&rules);
             brains.see_hearths(
                 &world,
                 &rules,
@@ -2361,14 +2385,16 @@ mod tests {
         brains.see_hearths(&world, &rules, &[(camp, vec![id])]);
         // 750 kJ carried, a store of 1000 kJ: short, it lays it down, though
         // its store alone would have kept it on itself.
-        brains.minds.get_mut(&id).unwrap().stores = super::super::Stores::wanting(1000);
+        brains.minds.get_mut(&id).unwrap().stores =
+            super::super::Stores::wanting(1000).knowing(&rules);
         let decision = think(&world, &rules, &mut brains, id).unwrap();
         assert!(
             matches!(decision.intention, Intention::Keep { item: kept, .. } if kept == item),
             "it lays it down: {decision:?}"
         );
         // A store of 500 kJ: reached by what it carries, it keeps it.
-        brains.minds.get_mut(&id).unwrap().stores = super::super::Stores::wanting(500);
+        brains.minds.get_mut(&id).unwrap().stores =
+            super::super::Stores::wanting(500).knowing(&rules);
         let decision = think(&world, &rules, &mut brains, id);
         assert!(
             !decision.is_some_and(|d| matches!(d.intention, Intention::Keep { .. })),
@@ -2398,7 +2424,7 @@ mod tests {
         }
         hungry(&mut world, rules, id, points);
         let mind = brains.minds.get_mut(&id).unwrap();
-        mind.stores = super::super::Stores::wanting(0);
+        mind.stores = super::super::Stores::wanting(0).knowing(rules);
         mind.hearth_extra_kj = 1500;
         mind.hearth_carried_kj = 1500;
         mind.doing = Doing::Home;
@@ -2491,7 +2517,8 @@ mod tests {
             },
         );
         let mind = brains.minds.get_mut(&id).unwrap();
-        (mind.stores, mind.hearth_carried_kj) = (super::super::Stores::wanting(0), 750);
+        (mind.stores, mind.hearth_carried_kj) =
+            (super::super::Stores::wanting(0).knowing(&rules), 750);
         mind.fire_seen = Some(Pos::new(5, 5));
         let body = world.body(id).unwrap().clone();
         let lay = |world: &World, brains: &mut Brains| {
@@ -2898,7 +2925,8 @@ mod tests {
         world.step(rules, &mut Vec::new());
         hungry(&mut world, rules, child, 70);
         // Her store is what she carries: she keeps it until it is owed.
-        brains.minds.get_mut(&grown).unwrap().stores = super::super::Stores::wanting(1000);
+        brains.minds.get_mut(&grown).unwrap().stores =
+            super::super::Stores::wanting(1000).knowing(rules);
         if fed_by_her {
             let dep = rules.needs.dependence.clone();
             let need = need_kj_per_day(rules, world.body(child).unwrap());
