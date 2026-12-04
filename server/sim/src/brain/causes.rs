@@ -18,9 +18,18 @@
 //! - **Born**: the judge that keeps a deed (D57) is its birth; the count
 //!   begins at one occasion done and good, the dawn that kept it.
 //! - **The occasion**: the moment the judge of its problem already reads
-//!   (a gathering stopped, thirst come far from water, a dawn of the
-//!   season the cold was lived in), whatever the trial. Done is "done
-//!   within the problem's window before it" (the content's `windows`).
+//!   (a gathering stopped, thirst come far from water, any dawn for the
+//!   cold), whatever the trial. Done is "done within the problem's window
+//!   before it" (the content's `windows`).
+//! - **The circumstance** (4 December 2026, the list's (a)): each lived
+//!   occasion is also counted in the season it came in, a circumstance
+//!   every body perceives. Done and not done are compared within each
+//!   season, then the seasons pooled (a Mantel–Haenszel difference);
+//!   a season in which the problem never came, done or not, tells
+//!   nothing of the deed against it. Nothing names the season as the
+//!   cause of anything: before, the cold's occasions alone were limited
+//!   to the season it was lived in, the code taking the season out as
+//!   the cause in the body's place.
 //! - **The balance**: what the deed changes (the share of good occasions
 //!   done, less not done; nothing while the count is **mixed**, the
 //!   difference under what a count of its size can show) times what the
@@ -80,6 +89,10 @@ pub struct Tally {
     /// The count it heard, in hundredths of an occasion, already weighed
     /// by `heard_percent` and its credit in the teller.
     pub heard: [u16; 4],
+    /// The lived occasions again, each in the season it came in (spring
+    /// to winter): the circumstance of each. All zero for a count kept
+    /// without it, which is then read whole.
+    pub seasons: [[u16; 4]; 4],
 }
 
 impl Tally {
@@ -97,18 +110,64 @@ impl Tally {
         (c[DONE_GOOD] + c[DONE_BAD], c[NOT_GOOD] + c[NOT_BAD])
     }
 
+    /// One lived occasion in `cell`, come in the season `season` (0 to 3).
+    pub fn live(&mut self, cell: usize, season: usize) {
+        self.lived[cell] = self.lived[cell].saturating_add(1);
+        if let Some(s) = self.seasons.get_mut(season) {
+            s[cell] = s[cell].saturating_add(1);
+        }
+    }
+
+    /// The strata it compares done and not done within, in hundredths of
+    /// an occasion: each season it lived an occasion in where the problem
+    /// came at least once, and what it heard apart; or, kept without its
+    /// seasons, the whole of it.
+    fn strata(&self) -> Vec<[u64; 4]> {
+        if self.seasons.iter().all(|s| s.iter().all(|&c| c == 0)) {
+            return vec![self.cells()];
+        }
+        let mut out: Vec<[u64; 4]> = self
+            .seasons
+            .iter()
+            .filter(|s| s[DONE_BAD] + s[NOT_BAD] > 0)
+            .map(|s| std::array::from_fn(|i| u64::from(s[i]) * u64::from(WHOLE)))
+            .collect();
+        if self.heard.iter().any(|&h| h > 0) {
+            out.push(self.heard.map(u64::from));
+        }
+        out
+    }
+
+    /// What doing it changes, in per mille, and the weight of what shows
+    /// it: within each stratum the share of good occasions done less not
+    /// done, weighed by the stratum's done × not ÷ (done + not); the
+    /// weights summed (Mantel–Haenszel). (0, 0) when no stratum holds both
+    /// sides.
+    fn pooled(&self) -> (i64, u64) {
+        let (mut sum, mut weight) = (0i128, 0u64);
+        for c in self.strata() {
+            let (done, not) = (c[DONE_GOOD] + c[DONE_BAD], c[NOT_GOOD] + c[NOT_BAD]);
+            if done == 0 || not == 0 {
+                continue;
+            }
+            let good_done = i128::from(c[DONE_GOOD] * 1000 / done);
+            let good_not = i128::from(c[NOT_GOOD] * 1000 / not);
+            let k = done * not / (done + not);
+            sum += (good_done - good_not) * i128::from(k);
+            weight += k;
+        }
+        if weight == 0 {
+            return (0, 0);
+        }
+        (i64::try_from(sum / i128::from(weight)).unwrap_or(0), weight)
+    }
+
     /// What doing it changes, in per mille: the share of good occasions
-    /// done, less not done; 0 when a side is empty.
+    /// done, less not done, within each of its circumstances, pooled
+    /// (its strata); 0 when no circumstance holds both sides.
     #[must_use]
     pub fn effect_permille(&self) -> i64 {
-        let c = self.cells();
-        let (done, not) = self.sides();
-        if done == 0 || not == 0 {
-            return 0;
-        }
-        let good_done = i64::try_from(c[DONE_GOOD] * 1000 / done).unwrap_or(0);
-        let good_not = i64::try_from(c[NOT_GOOD] * 1000 / not).unwrap_or(0);
-        good_done - good_not
+        self.pooled().0
     }
 
     /// What the difference it shows is worth against what a count of its
@@ -116,18 +175,14 @@ impl Tally {
     /// show is the root of one over the occasions done plus one over the
     /// occasions not done (the study's §6.4, "one over the root of the
     /// occasions", taken side by side: four occasions done against
-    /// seventy without show no more than four). Simplified, said: a
-    /// root, not a statistic.
+    /// seventy without show no more than four), its circumstances' weights
+    /// summed. Simplified, said: a root, not a statistic.
     #[must_use]
     pub fn shown_percent(&self) -> u64 {
-        let (done, not) = self.sides();
-        if done == 0 || not == 0 {
-            return 0;
-        }
-        // effect / 1000 / sqrt(100 / done + 100 / not) * 100, with the
-        // sides in hundredths: effect * sqrt(done * not / (done + not)) / 100.
-        let k = done * not / (done + not);
-        self.effect_permille().unsigned_abs() * isqrt(k) / 100
+        // effect / 1000 / sqrt(100 / k) * 100, with k in hundredths:
+        // effect * sqrt(k) / 100.
+        let (effect, k) = self.pooled();
+        effect.unsigned_abs() * isqrt(k) / 100
     }
 
     /// Whether the count is mixed (the study, §6.4): the difference it
@@ -336,7 +391,7 @@ pub(super) fn born(
     rules: &Content,
     mind: &mut Mind,
     (deed, problem): (Deed, Option<u8>),
-    (day, now): (u32, u64),
+    (day, season, now): (u32, usize, u64),
 ) {
     if rules.needs.causes.is_none() {
         return;
@@ -347,7 +402,7 @@ pub(super) fn born(
     }
     let mut tally = Tally::default();
     if problem.is_some() {
-        tally.lived[DONE_GOOD] = 1;
+        tally.live(DONE_GOOD, season);
     }
     counts.held.push(Counted {
         cause: Cause::Deed(deed),
@@ -402,6 +457,7 @@ pub(super) fn occasion(
     let window = u64::from(days) * world.calendar().ticks_per_day();
     let now = world.tick().0;
     let day = super::today_u32(world);
+    let season = usize::from(super::season_of_day(world, u64::from(day)));
     if !good {
         mind.counts.feel(kind, felt);
     }
@@ -417,7 +473,7 @@ pub(super) fn occasion(
             (false, true) => NOT_GOOD,
             (false, false) => NOT_BAD,
         };
-        c.tally.lived[cell] = c.tally.lived[cell].saturating_add(1);
+        c.tally.live(cell, season);
         c.spent = c.spent.saturating_add(std::mem::take(&mut c.spent_since));
         (c.counted, c.fresh) = (day, true);
         counting.push(i);
@@ -772,7 +828,7 @@ mod tests {
         let cold = rules.needs.problems.kind_of("cold").unwrap();
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.ways.hands.add(deed);
-        born(rules, mind, (deed, Some(cold)), (0, world.tick().0));
+        born(rules, mind, (deed, Some(cold)), (0, 0, world.tick().0));
     }
 
     /// A dawn for `id`: done or not (taking `minutes`), woken cold or
@@ -987,7 +1043,7 @@ mod tests {
     fn tally(lived: [u16; 4]) -> Tally {
         Tally {
             lived,
-            heard: [0; 4],
+            ..Tally::default()
         }
     }
 
@@ -1125,10 +1181,38 @@ mod tests {
     }
 
     #[test]
+    fn a_season_where_the_problem_never_came_tells_nothing() {
+        // The list's (a), 4 December 2026. Done in summer, never cold
+        // then; not done in winter, cold: whole, the count would call it
+        // a cure. Season by season, nothing compares it.
+        let (spring, summer, winter) = (0, 1, 3);
+        let mut t = Tally::default();
+        for _ in 0..10 {
+            t.live(DONE_GOOD, summer);
+            t.live(NOT_BAD, winter);
+        }
+        assert!(tally(t.lived).effect_permille() > 900, "whole: a cure");
+        assert_eq!(t.effect_permille(), 0, "by season: nothing shown");
+        // A deed that helps in winter keeps its difference, the warm
+        // seasons' many good nights not diluting it.
+        let mut t = Tally::default();
+        for i in 0..10 {
+            t.live(if i < 8 { DONE_GOOD } else { DONE_BAD }, winter);
+            t.live(if i < 2 { NOT_GOOD } else { NOT_BAD }, winter);
+            t.live(DONE_GOOD, spring);
+            t.live(NOT_GOOD, spring);
+            t.live(NOT_GOOD, summer);
+        }
+        assert_eq!(t.effect_permille(), 600);
+        assert!(!t.mixed());
+        assert!(tally(t.lived).effect_permille() < 600, "whole, diluted");
+    }
+
+    #[test]
     fn a_count_is_light() {
         // The study supposed some 150 bytes for eight things held; one
         // thing held is this, sixteen at most a body.
-        assert_eq!(std::mem::size_of::<Counted>(), 72);
+        assert_eq!(std::mem::size_of::<Counted>(), 104);
         assert_eq!(std::mem::size_of::<Felt>(), 12);
     }
 
