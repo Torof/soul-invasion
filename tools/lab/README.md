@@ -224,8 +224,8 @@ again; where this list and the pages differ, the pages are right:
 cycle », a line from noon to noon that no one walked, gave way to the layer
 **« marches d'une journée »**: a journée (‹ › or typed, the cycle follows),
 a person (from the list, or a click on their square at dawn) and their real
-line, turning point after turning point (• a turn, ■ dawn,
-a green dot where a walk starts, 💤 where they lie down, 🛑 where the world stopped them), each point telling
+line, turning point after turning point (○ a departure, • a turn, ■ dawn,
+◆ where they lie down, ✕ where the world stopped them), each point telling
 on hover the hour (dawn at 6 h) and the reason in French; « tout le monde »
 draws everyone's line, thin, in their tribe's colour. The old maps keep their
 noon dots, without lines. The points come one journée at a time from
