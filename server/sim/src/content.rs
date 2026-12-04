@@ -3684,11 +3684,6 @@ pub struct Decisions {
     /// How many of its best places from the camp a present weighs when
     /// it speaks. 0: no decisions.
     pub choices: u32,
-    /// How many trees and plants holding food one gatherer takes at a
-    /// place: the room a place has is what holds there divided by it.
-    pub plants_per_gatherer: u32,
-    /// The most a group may hold, its caller with it.
-    pub group_max: u32,
     /// A child younger than this, in years, keeps to its carer it sees
     /// (amended 1 December 2026, O16: before, it took its mother's
     /// decision at the fire). Read only without the dependence count
@@ -3779,8 +3774,6 @@ impl Default for Decisions {
     fn default() -> Self {
         Self {
             choices: 0,
-            plants_per_gatherer: 2,
-            group_max: 6,
             follows_mother_years: 12,
             look_percent_by_will: vec![(0, 0)],
             look_legs: 3,
@@ -3859,11 +3852,6 @@ impl Decisions {
         {
             return Err(ContentError::Needs(
                 "decisions: look_percent_by_will not empty, its wills rising, each 100 at most",
-            ));
-        }
-        if self.on() && (self.plants_per_gatherer == 0 || self.group_max == 0) {
-            return Err(ContentError::Needs(
-                "decisions: plants_per_gatherer and group_max are 1 or more",
             ));
         }
         if self.habit_floor > 100 {

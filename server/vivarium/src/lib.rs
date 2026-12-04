@@ -813,9 +813,9 @@ pub struct DecisionYear {
     pub full_told: u32,
     /// What was said, by act ([`Act::ALL`]'s order).
     pub said: [u32; ACTS],
-    /// Choices passed over, the place's room taken.
-    pub skipped: u32,
-    /// Calls whose room was filled.
+    /// Joins where as many as the plants known there already went (O14).
+    pub crowded: u32,
+    /// Calls joined by as many as the plants their caller knew there.
     pub calls_full: u32,
     /// Bodies of the camp not at the fire, summed over the evenings.
     pub absent: u32,
@@ -4943,7 +4943,7 @@ fn counted_news(
         }
         News::Evening {
             by,
-            skipped,
+            crowded,
             calls_full,
             absent,
             full_told,
@@ -4955,7 +4955,7 @@ fn counted_news(
             add_review(counts, review);
             counts.evenings += 1;
             counts.full_told += u32::from(*full_told);
-            counts.skipped += skipped;
+            counts.crowded += crowded;
             counts.calls_full += calls_full;
             counts.absent += absent;
             true
@@ -8838,12 +8838,36 @@ mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/10-vivarium-data.md"),
         )
         .expect("docs/10 is in the repository");
-        doc.lines()
-            .filter_map(|line| {
-                let rest = line.strip_prefix("| `")?;
-                Some(rest[..rest.find('`')?].to_owned())
-            })
-            .collect()
+        // A row may name several keys of one parent in its first cell:
+        // `a[].b`, `.c`, `d` stand for `a[].b`, `a[].c` and `a[].d`.
+        let mut keys = Vec::new();
+        for line in doc.lines() {
+            let Some(rest) = line.strip_prefix("| ") else {
+                continue;
+            };
+            let cell = &rest[..rest.find(" |").unwrap_or(rest.len())];
+            let mut first: Option<String> = None;
+            for (i, part) in cell.split('`').enumerate() {
+                if i % 2 == 0 {
+                    if !part.trim().trim_matches(',').trim().is_empty() {
+                        break;
+                    }
+                    continue;
+                }
+                let tail = part.strip_prefix('.').unwrap_or(part);
+                let key = match &first {
+                    Some(f)
+                        if f.contains('.') && (part.starts_with('.') || !part.contains('.')) =>
+                    {
+                        format!("{}.{tail}", &f[..f.rfind('.').unwrap_or(0)])
+                    }
+                    _ => part.to_owned(),
+                };
+                first.get_or_insert_with(|| key.clone());
+                keys.push(key);
+            }
+        }
+        keys
     }
 
     /// Whether `path` is in `value`: a key present (`null` counts, and a
