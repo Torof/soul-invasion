@@ -7020,7 +7020,10 @@ impl Brains {
     /// turn, told as news (a measure).
     fn seasons_learnt(&mut self, world: &World) {
         let now = world.tick().0;
+        let today = today_u32(world);
         for (&id, mind) in &mut self.minds {
+            // The journée its hands live their results on (O41).
+            mind.handwork.today = today;
             for (kind, on, told) in std::mem::take(&mut mind.seasons.noted) {
                 let truth = self.food.now(kind).is_some() == on;
                 let after = truth.then(|| {
@@ -7807,7 +7810,8 @@ impl Brains {
                             < u64::from(mind.bond);
                     bed::Mate { by, missed }
                 });
-            if let Some(at) = bed::dawn(rules, mind, day, (cold, showing, lay), mate) {
+            let season = usize::from(season_of_day(world, u64::from(day)));
+            if let Some(at) = bed::dawn(rules, mind, (day, season), (cold, showing, lay), mate) {
                 // A goal held for its home follows it.
                 if let Some(goal) = mind.goal.as_mut()
                     && goal.to == GoalTo::Home(mind.ways.home)
@@ -10560,9 +10564,14 @@ impl Brains {
     /// among the kept ways it holds an access to that differ from its own,
     /// the one whose teller fared best during its trial (the fewest days
     /// of distress, gathered a day breaking ties, [`Lately::fared`]), its
-    /// credit next; the chance is `imitate_percent` scaled by its credit
-    /// in what it heard (amended 29 November 2026: no telepathy, before
-    /// by the teller's hidden will). It copies what it heard
+    /// credit next. It copies it when the count it makes of it says the
+    /// told way does better than its own (O38, 4 December 2026, D66 and
+    /// D67): the teller's days of its trial, good or in distress, heard
+    /// at `causes.heard_percent` × its credit in the teller, against its
+    /// own last `trial_days`, lived; a difference that count cannot show
+    /// is nothing ([`causes::Tally::mixed`]). Before, a die of
+    /// `imitate_percent` × the credit, whatever its own way gave. It
+    /// copies what it heard
     /// said, never what it did not hear: nobody reads another's mind. A
     /// body under a trial copies nothing: the world is judging it.
     /// Copying the home moves the body's home: that is how a camp moves.
@@ -10624,15 +10633,14 @@ impl Brains {
                 ))
             })
             .max_by_key(|(rank, ..)| *rank);
-        let Some((_, (from, prestige), way, theirs)) = best else {
+        let Some((((std::cmp::Reverse(told_bad), _), ..), (from, credit), way, theirs)) = best
+        else {
             return;
         };
         let mind = self.minds.get_mut(&id).expect("its mind");
         let before = mind.ways;
-        let keys = [u64::from(id.0), day];
-        if scatter::roll(seed, purpose::TRIAL_COPY, &keys) % 100
-            >= u64::from(trials.imitate_percent) * u64::from(prestige) / 100
-        {
+        let own_bad = mind.lately(trials.trial_days).distress_days;
+        if !told_better(rules, (told_bad, credit), own_bad) {
             return;
         }
         way.copy(&mut mind.ways, &theirs);
@@ -13465,6 +13473,39 @@ fn yesterday_of(night: &Night, day: u32, near: impl Fn(Pos) -> bool, grove: i32)
 
 /// The season of `day` (days from the world's birth), 0 (spring) to 3
 /// (winter).
+/// Whether a way told, its teller `told_bad` days in distress over its
+/// trial and believed at `credit`, does better than its own way, `own_bad`
+/// days in distress over its last `trial_days` (O38, 4 December 2026):
+/// the count of the two (D66), the told days heard at
+/// `causes.heard_percent` × the credit, its own lived; better when doing
+/// as told shows more good days, by a difference the count can show.
+fn told_better(rules: &Content, (told_bad, credit): (u32, u8), own_bad: u32) -> bool {
+    let days = rules.needs.trials.trial_days.max(1);
+    let heard_percent = rules.needs.causes.as_ref().map_or(30, |c| c.heard_percent);
+    let weigh = |n: u32| {
+        u16::try_from(u64::from(n) * u64::from(heard_percent) * u64::from(credit.min(100)) / 100)
+            .unwrap_or(u16::MAX)
+    };
+    let (told_bad, own_bad) = (told_bad.min(days), own_bad.min(days));
+    let tally = causes::Tally {
+        heard: [weigh(days - told_bad), weigh(told_bad), 0, 0],
+        lived: [
+            0,
+            0,
+            u16::try_from(days - own_bad).unwrap_or(u16::MAX),
+            u16::try_from(own_bad).unwrap_or(u16::MAX),
+        ],
+        ..causes::Tally::default()
+    };
+    !tally.mixed() && tally.effect_permille() > 0
+}
+
+/// Today's journée and its season (0 to 3, spring first).
+fn day_and_season(world: &World) -> (u32, usize) {
+    let day = today_u32(world);
+    (day, usize::from(season_of_day(world, u64::from(day))))
+}
+
 fn season_of_day(world: &World, day: u64) -> u8 {
     let c = world.calendar();
     c.season_of(day % u64::from(c.days_per_cycle().max(1))) as u8
@@ -16711,12 +16752,12 @@ fn change_or_move(
 fn weigh_tale(
     world: &World,
     rules: &Content,
-    seed: u64,
+    _seed: u64,
     (id, day, now): (BodyId, u64, u64),
     mind: &mut Mind,
     (heard, news): (&[(Deed, u32)], &mut Vec<News>),
 ) {
-    let again = handwork::Again::of(rules, seed, id, day);
+    let again = handwork::Again::of(world, rules, day);
     let sifted = handwork::sift(mind, again, heard);
     if sifted.new.is_empty() {
         news.push(News::TaleKnown {
@@ -16811,7 +16852,7 @@ fn start_trial(
                 .filter(|d| !mind.ways.hands.contains(*d))
                 .map(|d| (d, 1))
                 .collect();
-            let sifted = handwork::sift(mind, handwork::Again::of(rules, seed, id, day), &told);
+            let sifted = handwork::sift(mind, handwork::Again::of(world, rules, day), &told);
             if !told.is_empty() && sifted.new.is_empty() {
                 news.push(News::TaleKnown {
                     body: id,
@@ -16841,7 +16882,7 @@ fn start_trial(
                 .filter(|d| !mind.ways.hands.contains(*d))
                 .map(|d| (d, 1))
                 .collect();
-            let sifted = handwork::sift(mind, handwork::Again::of(rules, seed, id, day), &told);
+            let sifted = handwork::sift(mind, handwork::Again::of(world, rules, day), &told);
             handwork::aim_at(mind, &sifted.new, day);
             news.extend(handwork::again_news(id, &sifted.again, world.tick().0));
         } else {
@@ -27603,6 +27644,8 @@ mod tests {
     fn imitate_copies_a_way_heard_said_and_nothing_unheard() {
         let mut rules = fire_rules();
         rules.needs.reputation = crate::content::Reputation::placeholders();
+        // The content's five days of a trial: what a count can show (O38).
+        rules.needs.trials.trial_days = 5;
         let (world, mut brains) = camp_of(2, &rules);
         let (me, mate) = (BodyId(1), BodyId(2));
         // It saw the mate come back fed (amended 29 November 2026: the
@@ -27629,7 +27672,16 @@ mod tests {
         brains.imitate(&world, &rules, me, &[me, mate]);
         assert!(brains.news().is_empty(), "nobody reads another's mind");
         assert!(!brains.mind(me).unwrap().ways().sleep_out);
-        // Heard it said at the fire that it kept its night out: copied.
+        // Heard it said at the fire that it kept its night out, its own
+        // last days all in distress (O38: the count of the two): copied.
+        let days = usize::try_from(rules.needs.trials.trial_days).unwrap();
+        brains.minds.get_mut(&me).unwrap().days = vec![
+            Day {
+                cold: true,
+                ..Day::default()
+            };
+            days
+        ];
         let theirs = *brains.mind(mate).unwrap().ways();
         heard_kept(&mut brains, (me, mate, 1), Way::SleepOut, theirs, 100);
         brains.imitate(&world, &rules, me, &[me, mate]);
@@ -27669,6 +27721,8 @@ mod tests {
         // its will moves only when the two sit at a fire again.
         let mut rules = fire_rules();
         rules.needs.reputation = crate::content::Reputation::placeholders();
+        // The content's five days of a trial: what a count can show (O38).
+        rules.needs.trials.trial_days = 5;
         assert!(rules.needs.temperance.on());
         let (world, mut brains) = camp_of(2, &rules);
         let (me, mate) = (BodyId(1), BodyId(2));
@@ -27687,6 +27741,14 @@ mod tests {
         let mut theirs = *brains.mind(mate).unwrap().ways();
         theirs.sleep_out = true;
         heard_kept(&mut brains, (me, mate, 1), Way::SleepOut, theirs, 100);
+        let days = usize::try_from(rules.needs.trials.trial_days).unwrap();
+        brains.minds.get_mut(&me).unwrap().days = vec![
+            Day {
+                cold: true,
+                ..Day::default()
+            };
+            days
+        ];
         let will = |brains: &Brains| {
             let m = brains.mind(mate).unwrap();
             (m.will, m.will_rest)
