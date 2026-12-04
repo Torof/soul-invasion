@@ -35,24 +35,23 @@
 //! **reflex** (at the water it drinks; water in its sight, it walks
 //! there); its **own memory** of a place where it lived its thirst
 //! ceasing, written when it drank there and by nothing else (a child
-//! holds none until it drank); else, **one of its own seen walking away,
-//! it walks behind it**, a reflex ([`own_leaving`]); else it **walks on
-//! and looks**. Nobody is
-//! born knowing its camp's water, and nobody walks back to its camp to
-//! find the way to water. Held from thought to thought, interrupted and
-//! resumed as any objective; **given up by its cost**, the time it was
-//! the active one, sooner for the timid: then it bears its thirst until
-//! it grows to its next notch, and parched it walks on and looks, a
-//! reflex, its memory left aside. Judged by the one judge: the thirst
-//! ceased.
+//! holds none until it drank); else **a water it noted**, seen on its
+//! way or heard of at the fire, never drunk at; else it **walks on and
+//! looks**. Nobody is born knowing its camp's water, and nobody walks
+//! back to its camp to find the way to water. Held from thought to
+//! thought, interrupted and resumed as any objective; never given up by
+//! a clock, nor answered by walking behind one of its own (O50, 4
+//! December 2026: before, given up after `give_up_minutes_by_will` and
+//! walked behind its own seen walking away). Judged by the one judge:
+//! the thirst ceased.
 
 use super::{
-    Decision, Doing, DrinkingPlace, Glance, Mind, News, Turn, Why, far, go_looking, sight_at,
+    Decision, Doing, DrinkingPlace, Mind, News, Why, far, go_looking, hollow_to_drink, sight_at,
     water_by, within,
 };
-use crate::content::{Content, ObjectiveSlot};
-use crate::map::{ChunkPos, Pos};
-use crate::{Body, BodyId, Event, Intention, World};
+use crate::content::Content;
+use crate::map::Pos;
+use crate::{BodyId, Event, Intention, World};
 
 /// What an objective wants: one of three forms, no more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -160,14 +159,11 @@ pub enum Means {
     /// It walks to the nearest water it knows, out of sight: the camp's,
     /// given at birth, one it saw before or one it heard of.
     ToKnownWater,
-    /// Stopped short of the water far from its camp, it walks back to its
-    /// camp to take the way it knows from there.
-    CampForWater,
     /// Nothing seen, nothing known: it walks on and looks for water.
     LookForWater,
-    /// No water seen, none remembered: it walks behind one of its own it
-    /// sees walking away.
-    BehindOwn,
+    /// It walks to a water it noted, seen on its way or heard of at the
+    /// fire, and never drank at (the new way of thirst).
+    ToNotedWater,
     /// It walks to a place where it lived its thirst ceasing.
     ToRememberedWater,
     /// It walks to the place of its starting memory, not lived yet.
@@ -241,10 +237,9 @@ impl Means {
         use Root as R;
         use Want as W;
         match self {
-            M::DrinkHere | M::ToSeenWater | M::BehindOwn | M::LookForWater => {
-                (W::Cease, R::Thirst, S::Reflex)
-            }
-            M::ToKnownWater | M::CampForWater => (W::Cease, R::Thirst, S::Written),
+            M::DrinkHere | M::ToSeenWater | M::LookForWater => (W::Cease, R::Thirst, S::Reflex),
+            M::ToKnownWater => (W::Cease, R::Thirst, S::Written),
+            M::ToNotedWater => (W::Cease, R::Thirst, S::Heard),
             M::ToRememberedWater => (W::Cease, R::Thirst, S::OwnMemory),
             M::ToStartWater => (W::Cease, R::Thirst, S::StartingMemory),
             M::FeedYoung => (W::Cease, R::YoungHungry, S::Reflex),
@@ -282,8 +277,6 @@ pub enum ObjectiveEnd {
     /// The wanted state came, for the one want read without a root: lying
     /// down for the night, it sleeps.
     Reached,
-    /// Given up: it cost more than its root weighs.
-    Cost,
     /// Pushed out of the waiting ones by something more pressing.
     Replaced,
     /// The world refused its means, and it was let go at that thought.
@@ -429,11 +422,6 @@ pub(super) struct Slot {
     abed: bool,
     /// The places where its thirst ceased (the new way of thirst).
     quenched: Vec<Quenched>,
-    /// Its thirst given up by its cost: whether it was parched then.
-    /// Only the reflexes answer it until it grows to its next notch.
-    thirst_borne: Option<bool>,
-    /// The thought under way gave its thirst up.
-    gives_up: bool,
     /// The felt things left unanswered on a day: the day, thirst, hunger,
     /// cold.
     borne: (u32, [bool; 3]),
@@ -520,23 +508,6 @@ impl Slot {
             self.borne = (at.day, [false; 3]);
         }
         let refused = std::mem::take(&mut self.refused);
-        if !felt.thirsty {
-            self.thirst_borne = None;
-        }
-        // Given up at this thought, for what it cost.
-        if std::mem::take(&mut self.gives_up) {
-            if let Some(mut o) = self.active.take_if(|o| o.root == Root::Thirst) {
-                o.cost += at.now.saturating_sub(o.from);
-                tell.end(o, ObjectiveEnd::Cost, at.now);
-            }
-            self.waiting.retain(|o| {
-                let other = o.root != Root::Thirst;
-                if !other {
-                    tell.end(*o, ObjectiveEnd::Cost, at.now);
-                }
-                other
-            });
-        }
         // Fallen asleep with no thought, at that tick.
         self.abed &= felt.asleep;
         if let Some(when) = self.dozed.take() {
@@ -765,54 +736,42 @@ impl Slot {
     fn not_water(&mut self, water: Pos) {
         self.quenched.retain(|q| q.place.water != water);
     }
-
-    /// What its thirst objective cost so far at `now`, in ticks: its time
-    /// as the active one.
-    fn thirst_cost(&self, now: u64) -> u64 {
-        self.active
-            .filter(|o| o.root == Root::Thirst)
-            .map_or(0, |o| o.cost + now.saturating_sub(o.from))
-    }
 }
 
-/// Thirst the new way (D60, second step): what a thirsty body does
-/// (`Turn::Decide`), or `Turn::Go` when it bears its thirst, given up,
-/// and the cascade goes on.
+/// Thirst the new way (D60, second step): what a thirsty body does.
 ///
-/// The reflexes first, always: at the water it drinks; water in its
-/// sight, it walks there. Then, unless given up: the nearest place where
-/// it lived its thirst ceasing, not barred today; else one of its own
-/// seen walking away, it walks behind it ([`own_leaving`]); else it walks
-/// on and looks. Given up, it bears its thirst; parched, it walks behind
-/// its own or walks on and looks all the same, reflexes. A walk stopped
-/// short of the water forgets the place seen, and leaves the place
-/// remembered for the day.
+/// The reflexes first, always: at the water it drinks; water in a hollow
+/// it carries or sees, it drinks or walks there; water in its sight, it
+/// walks there. Then the nearest place where it lived its thirst
+/// ceasing, not barred today; else the nearest water it noted (seen on
+/// its way, heard of at the fire); else it walks on and looks. A walk
+/// stopped short of the water forgets the place seen or noted, and
+/// leaves the place remembered for the day. Never given up by a clock,
+/// never answered by walking behind another (O50, 4 December 2026).
 pub(super) fn thirst(
     world: &World,
     rules: &Content,
-    slot: &ObjectiveSlot,
     (id, here): (BodyId, Pos),
     mind: &mut Mind,
     (seed, comings): (u64, u32),
-    parched: bool,
-) -> Turn {
+) -> Option<Decision> {
     let map = world.map();
     let walk = |target| {
-        Turn::Decide(Some(Decision {
+        Some(Decision {
             intention: Intention::MoveTo { body: id, target },
             why: Why::Thirst,
-        }))
+        })
     };
     if let Some(water) = water_by(map, here) {
         mind.doing = Doing::Nothing;
         mind.slot.say(Means::DrinkHere);
-        return Turn::Decide(Some(Decision {
+        return Some(Decision {
             intention: Intention::Drink {
                 body: id,
                 at: water,
             },
             why: Why::Thirst,
-        }));
+        });
     }
     let day = super::today_u32(world);
     if let Doing::ToDrink(place) = mind.doing
@@ -834,42 +793,27 @@ pub(super) fn thirst(
         .filter(|p| within(p.stand, here, sight) && within(p.water, here, sight))
         .min_by_key(|p| (far(p.stand, here), p.stand.y, p.stand.x))
         .copied();
+    // Water in a hollow is water (D57, amended 29 November 2026): in one
+    // it carries it drinks; to one lying in its sight, nearer than the
+    // water it sees, it walks.
+    if let Some(intention) = hollow_to_drink(world, rules, (id, here), in_sight) {
+        mind.doing = Doing::Nothing;
+        mind.slot.say(Means::ToSeenWater);
+        return Some(Decision {
+            intention,
+            why: Why::Thirst,
+        });
+    }
     if let Some(place) = in_sight {
         mind.doing = Doing::ToDrink(place);
         mind.slot.say(Means::ToSeenWater);
         return walk(place.stand);
     }
-    // Given up, it bears its thirst until it grows to its next notch;
-    // parched, it presses too much to be borne: walking on and looking
-    // is a reflex, whatever it cost.
-    let mut borne = match mind.slot.thirst_borne {
-        Some(was_parched) => was_parched || !parched,
-        None => false,
-    };
-    if !borne {
-        mind.slot.thirst_borne = None;
-        let now = world.tick().0;
-        let limit = slot.give_up_minutes(mind.will) * world.calendar().ticks_per_day() / 1440;
-        if mind.slot.thirst_cost(now) > limit {
-            mind.slot.thirst_borne = Some(parched);
-            mind.slot.gives_up = true;
-            borne = true;
-        }
-    }
-    if borne && !parched {
-        if matches!(
-            mind.doing,
-            Doing::ToDrink(_) | Doing::Exploring(Why::Thirst) | Doing::Behind(_)
-        ) {
-            mind.doing = Doing::Nothing;
-        }
-        return Turn::Go;
-    }
     let remembered = mind
         .slot
         .quenched
         .iter()
-        .filter(|q| !borne && q.barred_day != Some(day))
+        .filter(|q| q.barred_day != Some(day))
         .min_by_key(|q| (far(q.place.stand, here), q.place.stand.y, q.place.stand.x))
         .copied();
     if let Some(q) = remembered {
@@ -881,156 +825,20 @@ pub(super) fn thirst(
         });
         return walk(q.place.stand);
     }
-    // No water in its sight, no place of its own: one of its own seen
-    // walking away, it walks behind it, to where it sees it now.
-    let steps = slot.behind();
-    if let Some((own, at)) = own_leaving(world, (id, here), (sight, steps), mind) {
-        mind.doing = Doing::Behind(own);
-        mind.set_off_from = Some(here);
-        mind.slot.say(Means::BehindOwn);
-        if within(at, here, steps) {
-            // A few steps behind it: it lets it walk on, and walks again
-            // when it sees it farther, or stopped.
-            mind.glance = Some(Glance::Lead(own));
-            return Turn::Decide(None);
-        }
-        return walk(at);
-    }
-    if matches!(mind.doing, Doing::Behind(_)) {
-        mind.doing = Doing::Nothing;
+    // A water it noted, seen on its way or heard of at the fire (O5, 4
+    // December 2026): its notes of waters, the nearest.
+    let noted = mind
+        .water
+        .values()
+        .min_by_key(|p| (far(p.stand, here), p.stand.y, p.stand.x))
+        .copied();
+    if let Some(place) = noted {
+        mind.doing = Doing::ToDrink(place);
+        mind.slot.say(Means::ToNotedWater);
+        return walk(place.stand);
     }
     let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Thirst);
-    // Looking, it keeps an eye on its mother, its father and its spouse:
-    // it thinks again when it sees one of them set off.
-    mind.glance = Some(Glance::Own);
-    Turn::Decide(mind.says(looks, Means::LookForWater))
-}
-
-/// Whether a body standing on `here` sees `b`: within its sight, alive,
-/// awake, on its own feet.
-fn sees(b: &Body, here: Pos, sight: i32) -> bool {
-    let c = b.condition();
-    c.vitality.points() > 0 && !c.asleep && b.carried_by().is_none() && within(b.pos(), here, sight)
-}
-
-/// Whether `b` is seen from `here` walking away: it walks, and its next
-/// step does not bring it nearer.
-fn walks_away(b: &Body, here: Pos) -> bool {
-    b.route()
-        .next()
-        .is_some_and(|next| far(next.tile(), here) > far(b.pos(), here))
-}
-
-/// The mother, the father and the spouse of `me`, those who live.
-fn nearest_own<'a>(world: &'a World, me: &Body) -> impl Iterator<Item = &'a Body> {
-    [me.mother(), me.father(), me.spouse()]
-        .into_iter()
-        .flatten()
-        .filter_map(|k| world.body(k))
-}
-
-/// Walking on and looking for water, a body sees its mother, its father
-/// or its spouse set off (D60, amended 28 November 2026): what its eyes
-/// give between two thoughts, so that it thinks then
-/// ([`super::Glance::Own`]) and walks behind ([`own_leaving`]).
-pub(super) fn own_sets_off(world: &World, rules: &Content, me: &Body) -> bool {
-    let here = me.pos();
-    let sight = sight_at(world, rules, here);
-    nearest_own(world, me).any(|b| b.id() != me.id() && sees(b, here, sight) && walks_away(b, here))
-}
-
-/// A few steps behind `own`, a body lets it walk on: whether it should
-/// think again ([`super::Glance::Lead`]), `own` being out of its sight,
-/// stopped, or farther than the content's `objective.behind_tiles`.
-pub(super) fn lead_calls(world: &World, rules: &Content, me: &Body, own: BodyId) -> bool {
-    let here = me.pos();
-    let steps = rules
-        .needs
-        .objective
-        .as_ref()
-        .map_or(0, ObjectiveSlot::behind);
-    world.body(own).is_none_or(|b| {
-        !sees(b, here, sight_at(world, rules, here))
-            || !b.is_walking()
-            || !within(b.pos(), here, steps)
-    })
-}
-
-/// One of `id`'s own that it sees walking away, and where it sees it now
-/// (D60, amended 28 November 2026): a reflex of a thirsty body with no
-/// water in its sight and no place of its own, a felt thing present and
-/// an act on what is perceived. It walks to where the other stands, not
-/// to where the other means to go: nothing of the other's mind is read.
-///
-/// **Its own**, by what the bodies say (as the hearth's "own" and the
-/// kin of the sick): its mother, its father, its spouse, a child of its
-/// body, one born of the same mother or father; in that order, the
-/// nearest first.
-///
-/// **Seen**: within its sight (`sight` tiles on each axis, the ground's
-/// under its feet, as water is seen), alive, awake, on its own feet.
-///
-/// **Walking away**: it walks, and its next step does not bring it
-/// nearer. One coming to it is not followed: two with no water who see
-/// each other would walk to each other and stand there.
-///
-/// The one it walks behind already is kept while seen and walking away,
-/// or standing farther than `steps` tiles (the content's
-/// `objective.behind_tiles`): where it stopped may be the water. Reached
-/// and standing, it is let go; and so is it when the walk behind it ended
-/// where it began (barred).
-fn own_leaving(
-    world: &World,
-    (id, here): (BodyId, Pos),
-    (sight, steps): (i32, i32),
-    mind: &Mind,
-) -> Option<(BodyId, Pos)> {
-    let me = world.body(id)?;
-    let seen = |b: &Body| b.id() != id && sees(b, here, sight);
-    let leaving = |b: &Body| walks_away(b, here);
-    if let Doing::Behind(kept) = mind.doing
-        && let Some(b) = world.body(kept)
-        && seen(b)
-        && (leaving(b) || !within(b.pos(), here, steps))
-        && !(mind.stopped && mind.set_off_from == Some(here))
-    {
-        return Some((kept, b.pos()));
-    }
-    // Its mother, its father, its spouse: known by their bodies.
-    if let Some(b) = nearest_own(world, me).find(|b| seen(b) && leaving(b)) {
-        return Some((b.id(), b.pos()));
-    }
-    // A child of its body, then one born of the same mother or father,
-    // among the bodies in its sight.
-    let rank = |b: &Body| {
-        let born_of_it = |p: Option<BodyId>| p == Some(id);
-        let shared = |a: Option<BodyId>, b: Option<BodyId>| a.is_some() && a == b;
-        if born_of_it(b.mother()) || born_of_it(b.father()) {
-            Some(0)
-        } else if shared(b.mother(), me.mother()) || shared(b.father(), me.father()) {
-            Some(1)
-        } else {
-            None
-        }
-    };
-    let (low, high) = (
-        Pos::new(here.x - sight, here.y - sight).chunk(),
-        Pos::new(here.x + sight, here.y + sight).chunk(),
-    );
-    let mut best: Option<((u8, i64, BodyId), Pos)> = None;
-    for cy in low.y..=high.y {
-        for cx in low.x..=high.x {
-            for b in world.bodies_in(ChunkPos::new(cx, cy)) {
-                if let Some(rank) = rank(b).filter(|_| seen(b) && leaving(b)) {
-                    let key = (rank, far(b.pos(), here), b.id());
-                    if best.is_none_or(|(k, _)| key < k) {
-                        best = Some((key, b.pos()));
-                    }
-                }
-            }
-        }
-    }
-    best.map(|((_, _, own), at)| (own, at))
+    mind.says(looks, Means::LookForWater)
 }
 
 /// Who tells the steps, and when.

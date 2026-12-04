@@ -687,7 +687,7 @@
    "pieces": [
     {
      "nom": "Boire d'abord",
-     "dit": "Assoiffée, elle boit si elle est au bord de l'eau, sinon va au point d'eau le plus proche qu'elle connaît ; n'en connaissant pas, elle part chercher. Bloquée loin du camp, elle repasse par le camp, d'où elle connaît le chemin.",
+     "dit": "Assoiffée, elle boit si elle est au bord de l'eau ou si une écorce pleine est à portée ; sinon va à l'eau qu'elle voit, puis au lieu le plus proche où sa soif a cessé, puis à une eau qu'elle a notée (vue en route ou entendue au feu) ; sinon elle part chercher. Jamais abandonnée au bout d'un temps, jamais en suivant un proche ; bloquée, elle oublie ce lieu et cherche (O5, O50, 4 décembre 2026).",
      "entre": [
       "la soif",
       "les points d'eau connus"
@@ -704,7 +704,7 @@
      ],
      "etat": "construit",
      "depuis": "D41",
-     "code": "brain.rs:decide"
+     "code": "brain/objective.rs:thirst"
     },
     {
      "nom": "Manger",
