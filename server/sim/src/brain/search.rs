@@ -40,7 +40,6 @@ use super::{
     place_centre, place_side, plan_done, sight_at, today, today_u32, within,
 };
 use crate::content::{Content, Sex};
-use crate::r#gen::scatter::{self, purpose};
 use crate::map::Pos;
 use crate::{Body, BodyId, Event, Intention, Place, World};
 
@@ -836,8 +835,10 @@ impl Brains {
     /// than what it held, as a finding told at the fire is taken, and
     /// nobody goes. With none, each grown one present, free today,
     /// answers the child by its own care for the young (D58, its innate
-    /// care: the chance, in per cent, that it stands up); the first on its
-    /// feet goes to the place the child says, and the others see it go
+    /// care, more for its own kin) against its own hunger (O54, 4 December
+    /// 2026: before, its care was the chance of a die); the most moved is
+    /// first on its feet, goes to the place the child says, and the
+    /// others see it go
     /// (no telepathy, amended 1 December 2026: before, the code sent the
     /// one whose hidden care was highest). Who went, and for which child;
     /// or why nobody.
@@ -880,21 +881,26 @@ impl Brains {
         if free.is_empty() {
             return Err(Stayed::Young);
         }
-        // Each draws when it would stand up; it stands if its own care
-        // moves it. The soonest up goes.
-        let day = today(world);
+        // Each weighs it (O54, 4 December 2026, D61's frame; before, a die
+        // on its care): its care for the young, doubled for one of its
+        // own kin (`pooling.own_care_percent`), against its own hunger
+        // today; it stands when its care is more. The most moved is the
+        // soonest up and goes; the others see it go.
+        let own = u64::from(rules.needs.pooling.own_care_percent);
         let helper = free
             .iter()
             .filter_map(|&p| {
-                let care = u64::from(self.minds.get(&p)?.care);
-                let draw = scatter::roll(
-                    self.seed,
-                    purpose::SEARCH_ANSWER,
-                    &[u64::from(p.0), day, u64::from(who.0)],
-                ) % 100;
-                (draw < care).then_some((draw, p))
+                let mind = self.minds.get(&p)?;
+                let care = u64::from(mind.care);
+                let care = if mind.kin.contains_key(&who) {
+                    (care * own / 100).min(100)
+                } else {
+                    care
+                };
+                let hunger = u64::from(world.body(p)?.condition().hunger.points());
+                (care > hunger).then_some((care - hunger, p))
             })
-            .min()
+            .max_by_key(|&(moved, p)| (moved, std::cmp::Reverse(p)))
             .map(|(_, p)| p);
         let Some(helper) = helper else {
             return Err(Stayed::NoneAnswered);

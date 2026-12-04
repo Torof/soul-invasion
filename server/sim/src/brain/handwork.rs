@@ -3892,11 +3892,10 @@ pub(super) fn end_untried(
 pub(super) fn judge_trial(
     rules: &Content,
     per_year: u32,
-    body: &crate::Body,
     mind: &mut Mind,
     trial: &super::Trial,
 ) -> (bool, super::Judged) {
-    let (mut kept, mut judged) = super::judge(rules, per_year, body, mind, trial);
+    let (mut kept, mut judged) = super::judge(rules, per_year, mind, trial);
     if trial.way == Way::Hands {
         kept = keep_what_served(rules, mind, trial.problem.map(|a| a.kind));
         judged.kept = kept;
@@ -6582,7 +6581,7 @@ mod tests {
         // judged not kept by its days, and the chain was kept the next
         // day as no trial of its own. The judge of the days now says
         // what the chain says.
-        let (rules, world, mut brains, id, birch) = by_a_birch();
+        let (rules, _, mut brains, id, birch) = by_a_birch();
         let flint = material(&rules, "flint");
         let hollow_m = material(&rules, "birch_bark") | HOLLOW;
         let put = Deed {
@@ -6590,7 +6589,6 @@ mod tests {
             on: material(&rules, "berries"),
             with: hollow_m,
         };
-        let body = world.body(id).unwrap().clone();
         let mind = brains.minds.get_mut(&id).unwrap();
         in_a_trial(mind, &[], 0);
         let trial = mind.trial.expect("in a trial");
@@ -6599,14 +6597,14 @@ mod tests {
             .threaded(bark_deeds(&rules, birch).iter().chain([put]), 900);
         // Nothing served: not kept, its hands as before.
         let mut nothing = mind.clone();
-        let (kept, judged) = judge_trial(&rules, 64, &body, &mut nothing, &trial);
+        let (kept, judged) = judge_trial(&rules, 64, &mut nothing, &trial);
         assert!(!kept && !judged.kept);
         assert!(nothing.ways.hands.is_empty() && nothing.handwork.kept.is_empty());
         // The hollow held food beyond its arms: kept, whatever its days
         // say (they say nothing better: no day was lived), the chain its
         // own, and the judgement told is a success with the chain.
         mind.handwork.eased_by(hollow, put.on);
-        let (kept, judged) = judge_trial(&rules, 64, &body, mind, &trial);
+        let (kept, judged) = judge_trial(&rules, 64, mind, &trial);
         let mut served = bark_deeds(&rules, birch);
         served.add(put);
         assert!(kept && judged.kept, "the chain served");
@@ -6621,7 +6619,7 @@ mod tests {
     fn a_tale_of_the_hands_tells_the_chain_that_served_not_every_deed_kept() {
         // B18 (D50, amended 1 December 2026): "problem X, gesture Y, it
         // worked", never the teller's whole hands.
-        let (rules, world, mut brains, id, birch) = by_a_birch();
+        let (rules, _, mut brains, id, birch) = by_a_birch();
         let hollow_m = material(&rules, "birch_bark") | HOLLOW;
         let put = Deed {
             gesture: Gesture::PutIn,
@@ -6633,7 +6631,6 @@ mod tests {
             on: material(&rules, "berries"),
             with: NOTHING,
         };
-        let body = world.body(id).unwrap().clone();
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.ways.hands.add(known);
         in_a_trial(mind, &[], 0);
@@ -6642,7 +6639,7 @@ mod tests {
             .handwork
             .threaded(bark_deeds(&rules, birch).iter().chain([put]), 900);
         mind.handwork.eased_by(hollow, put.on);
-        let (kept, judged) = judge_trial(&rules, 64, &body, mind, &trial);
+        let (kept, judged) = judge_trial(&rules, 64, mind, &trial);
         let mut served = bark_deeds(&rules, birch);
         served.add(put);
         assert!(kept);

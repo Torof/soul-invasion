@@ -4,8 +4,7 @@
 
 use super::worth::{self, Apart, Night};
 use super::{
-    Food, HeardDays, Judged, Mind, News, Trial, TripChoice, Way, judge, need_kj_per_day,
-    past_no_return, trip_turn,
+    Food, HeardDays, Judged, Mind, News, Trial, TripChoice, Way, judge, past_no_return, trip_turn,
 };
 use crate::content::{Content, Exertion, SPENT_POINT, Spent, Tiredness, Trips, Worth};
 use crate::map::{Map, Terrain};
@@ -208,24 +207,27 @@ fn a_night_lacks_the_company_by_sociability_and_the_family_by_its_weights() {
 /// A trial of sleeping out judged: before and during `days` days each,
 /// its gathered a day the day's need before and `gain` per mille of it
 /// more during; its toil a day `toil` before and during.
-fn judged_out(rules: &Content, world: &World, gain: i64, toil: (u64, u64)) -> (bool, Judged) {
+fn judged_out(
+    rules: &Content,
+    world: &World,
+    thin_before: bool,
+    toil: (u64, u64),
+) -> (bool, Judged) {
     let body = &world.bodies[0];
     let per_year = world.calendar().days_per_cycle();
     let days = rules.needs.trials.days_for(Way::SleepOut.key(), per_year);
-    let need = need_kj_per_day(rules, body);
     let mut mind = Mind::new(body.pos());
-    let day = |kj: u64, toil: u64| super::Day {
-        gathered_kj: kj,
+    let day = |thin: bool, toil: u64| super::Day {
+        thin,
         toil,
         ..super::Day::default()
     };
     let n = usize::try_from(days).unwrap();
-    mind.days = vec![day(need, toil.0); n];
+    mind.days = vec![day(thin_before, toil.0); n];
     let before = mind.ways;
     let before_days = mind.lately(days);
     mind.ways.sleep_out = true;
-    let more = u64::try_from(i64::try_from(need).unwrap() * (1000 + gain) / 1000).unwrap();
-    mind.days.extend(vec![day(more, toil.1); n]);
+    mind.days.extend(vec![day(false, toil.1); n]);
     let trial = Trial {
         way: Way::SleepOut,
         before,
@@ -235,23 +237,23 @@ fn judged_out(rules: &Content, world: &World, gain: i64, toil: (u64, u64)) -> (b
         caller: None,
         problem: None,
     };
-    judge(rules, per_year, body, &mind, &trial)
+    judge(rules, per_year, &mind, &trial)
 }
 
 #[test]
 fn the_judge_takes_the_effort_lived_from_what_the_days_gave() {
-    // D61: afterwards it judges with the same weights. A tenth of a day's
-    // need more food a day, for a fifth more effort a day: given back.
+    // D61: afterwards it judges with the same weights. Thin no more, for
+    // a fifth more effort a day: given back, the effort turning it.
     let rules = rules(30, Worth::placeholders());
     let world = far_out(&rules, 50);
-    let (kept, judged) = judged_out(&rules, &world, 100, (100, 300));
+    let (kept, judged) = judged_out(&rules, &world, true, (100, 300));
     assert!(!kept && judged.turned, "{judged:?}");
     assert_eq!(judged.lost, 200);
-    // The same food for the same effort: kept, nothing turned.
-    let (kept, judged) = judged_out(&rules, &world, 100, (300, 300));
+    // Thin no more for the same effort: kept, nothing turned.
+    let (kept, judged) = judged_out(&rules, &world, true, (300, 300));
     assert!(kept && !judged.turned && judged.lost == 0, "{judged:?}");
-    // Less effort for the same food is a gain.
-    let (kept, judged) = judged_out(&rules, &world, 0, (300, 100));
+    // Less effort for the same days is a gain (O36: what it felt).
+    let (kept, judged) = judged_out(&rules, &world, false, (300, 100));
     assert!(kept && judged.turned, "{judged:?}");
 }
 
