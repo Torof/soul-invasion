@@ -5480,6 +5480,13 @@ impl Needs {
     }
 }
 
+thread_local! {
+    /// The place last found of each id ([`Content::material_index`]): a
+    /// guess by the id's hash, checked before use.
+    static FOUND: std::cell::RefCell<[(u64, usize); 256]> =
+        const { std::cell::RefCell::new([(0, 0); 256]) };
+}
+
 /// Everything loaded from the content files, validated.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Content {
@@ -6422,7 +6429,35 @@ impl Content {
 
     /// A material by id.
     pub fn material(&self, id: &str) -> Option<&Material> {
-        self.materials.iter().find(|m| m.id == id)
+        self.material_index(id).map(|i| &self.materials[i])
+    }
+
+    /// The place of the material `id` among [`Content::materials`]. The
+    /// brains ask it for every thing they look at (the waste hunt of lot
+    /// 3b of the mental map, 4 December 2026: the scan of every id, a
+    /// string compared with each, was some 6 % of a run), so the place
+    /// last found for an id is remembered,
+    /// a guess checked against the materials as they are now: a wrong
+    /// guess (materials changed since) falls back to the scan.
+    #[must_use]
+    pub fn material_index(&self, id: &str) -> Option<usize> {
+        // FNV-1a of the id: cheap for a short id, and only a guess.
+        let hash = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let slot = usize::try_from(hash % 256).unwrap_or(0);
+        let guess = FOUND.with_borrow(|found| {
+            let (h, i) = found[slot];
+            (h == hash).then_some(i)
+        });
+        if let Some(i) = guess
+            && self.materials.get(i).is_some_and(|m| m.id == id)
+        {
+            return Some(i);
+        }
+        let i = self.materials.iter().position(|m| m.id == id)?;
+        FOUND.with_borrow_mut(|found| found[slot] = (hash, i));
+        Some(i)
     }
 
     /// The rules of water held in a hollow (D57, amended 29 November

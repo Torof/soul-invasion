@@ -4139,25 +4139,42 @@ impl Mind {
         // line, from here or from a point of the way it walked today (the
         // bank it skirted), kept where it saw it from; none (a trunk, a
         // thicket), nothing is kept.
+        let day = today_u32(world);
+        let home = place_of(self.ways.home, side);
+        let map = world.map();
+        let mut eyes = std::iter::once((at, sight)).chain(
+            self.carte
+                .thread()
+                .iter()
+                .rev()
+                .map(|&p| (p, day_sight_at(map, rules, p).min(sight))),
+        );
         let ((at, sight), seen) = match cause {
-            Blockage::NoWay => {
-                let map = world.map();
-                std::iter::once((at, sight))
-                    .chain(
-                        self.carte
-                            .thread()
-                            .iter()
-                            .rev()
-                            .map(|&p| (p, day_sight_at(map, rules, p))),
-                    )
-                    .find_map(|eye| seen_on_line(map, eye, (at, toward)).map(|c| (eye, c)))?
-            }
-            seen => ((at, sight), seen),
+            Blockage::NoWay => eyes
+                .by_ref()
+                .find_map(|eye| seen_on_line(map, eye, (at, toward)).map(|c| (eye, c)))?,
+            seen => (eyes.next().unwrap_or((at, sight)), seen),
         };
+        // The bank it walked along looking for a way round (lot 3b, the
+        // project lead's case of seed 503, person 13, journée 14): the
+        // points of its way back from there from which it still saw water
+        // or rock between it and its goal, a sight apart, kept with it.
+        let mut bank: Vec<(Pos, i32)> = Vec::with_capacity(carte::BANK_EYES);
+        let mut last = (at, sight);
+        for (p, s) in eyes {
+            if bank.len() == carte::BANK_EYES || seen_on_line(map, (p, s), (p, toward)).is_none() {
+                break;
+            }
+            if !within(p, last.0, last.1.min(s)) {
+                bank.push((p, s));
+                last = (p, s);
+            }
+        }
         Some(self.carte.barred(
-            (at, place_of(at, side), today_u32(world)),
+            (at, place_of(at, side), day),
             (seen, sight),
-            (caps, place_of(self.ways.home, side)),
+            &bank,
+            (caps, home),
         ))
     }
 
@@ -11337,9 +11354,16 @@ fn look(
     // Food: what lies in the chunks in sight, within sight; a hearth's
     // reserve is no food lying about (D58). Rotten food is seen and smelt
     // for what it is (D45, amended 3 December 2026): no food to want.
-    mind.food.retain(|_, pos| !in_sight(*pos));
-    let is_food =
-        |item: &crate::Item| is_food(rules, item.material()) && !world.is_spoiled(item.id(), rules);
+    // A heap of a hearth's reserve is set aside first: it is no food
+    // lying about, and its reserve is most of what lies at a camp (lot
+    // 3b: the reading of each heap's material and spoiling came first).
+    let now = world.tick().0;
+    let mut seen: Vec<(ItemId, Pos)> = Vec::new();
+    let is_food = |item: &crate::Item| {
+        land.reserves.camp_holding(item.id()).is_none()
+            && is_food(rules, item.material())
+            && world.spoils_at(item, rules).is_none_or(|at| now < at)
+    };
     if rules
         .spawns
         .iter()
@@ -11351,9 +11375,8 @@ fn look(
                 for item in world.items_in(ChunkPos::new(cx, cy)) {
                     if let Some(pos) = item.pos().filter(|p| in_sight(*p))
                         && is_food(&item)
-                        && land.reserves.camp_holding(item.id()).is_none()
                     {
-                        mind.food.insert(item.id(), pos);
+                        seen.push((item.id(), pos));
                     }
                 }
             }
@@ -11367,13 +11390,22 @@ fn look(
                 for item in world.laid_in(ChunkPos::new(cx, cy)) {
                     if let Some(pos) = item.pos().filter(|p| in_sight(*p))
                         && is_food(item)
-                        && land.reserves.camp_holding(item.id()).is_none()
                     {
-                        mind.food.insert(item.id(), pos);
+                        seen.push((item.id(), pos));
                     }
                 }
             }
         }
+    }
+    // What it remembered in sight and no longer sees is forgotten; what
+    // it sees is where it sees it (lot 3b: before, all it remembered in
+    // sight was let go and taken again at each thought).
+    seen.sort_unstable_by_key(|&(item, _)| item);
+    mind.food.retain(|item, pos| {
+        !in_sight(*pos) || seen.binary_search_by_key(item, |&(i, _)| i).is_ok()
+    });
+    for (item, pos) in seen {
+        mind.food.insert(item, pos);
     }
     // Trees and plants bearing food, seen again only some steps away:
     // the brains place a chunk's plants once, but a meadow holds

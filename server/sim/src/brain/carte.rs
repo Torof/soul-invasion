@@ -72,6 +72,11 @@ pub(super) const TRAIL_STEP_TILES: i64 = 16;
 /// or rock.
 pub(super) const TRAIL_MAX: usize = 1024;
 
+/// The points of a bank an obstacle keeps besides its own spot (lot 3b):
+/// where else along the way it searched it saw what barred it, a sight
+/// apart.
+pub(super) const BANK_EYES: usize = 6;
+
 /// The most points of a thread skipped between two elbows kept when it
 /// becomes a route ([`coarse`]): an elbow at least every 128 tiles
 /// (decided alone, 30 November 2026, for the way between homes).
@@ -126,19 +131,39 @@ pub(super) struct Landmark {
     /// how far it saw from there then (its sight at that hour, the dark
     /// shortening it).
     pub barred: Option<(Blockage, i32)>,
+    /// An obstacle's bank (lot 3b, the project lead's case of seed 503,
+    /// person 13, journée 14: the same search along the same river, nine
+    /// times in a journée, one point of it kept each time): the other
+    /// points of the way it searched from which it saw what barred it,
+    /// each with its sight then, a sight apart.
+    pub bank: [Option<(Pos, i32)>; BANK_EYES],
 }
 
 impl Landmark {
-    /// An obstacle's spot, its sight then and its last journée.
-    fn obstacle(&self) -> Option<Obstacle> {
-        self.barred.map(|(_, sight)| (self.at, sight, self.day))
+    /// An obstacle's eyes: its spot and the points of its bank, each
+    /// with its sight then and its last journée; none for another
+    /// landmark.
+    fn eyes(&self) -> impl Iterator<Item = Obstacle> + '_ {
+        self.barred.into_iter().flat_map(move |(_, sight)| {
+            std::iter::once((self.at, sight))
+                .chain(self.bank.iter().flatten().copied())
+                .map(move |(at, sight)| (at, sight, self.day))
+        })
+    }
+
+    /// Whether one of its eyes sees water or rock across the line
+    /// `(a, b)`, its age aside.
+    fn sees_across(&self, map: &Map, (a, b): (Pos, Pos)) -> bool {
+        self.eyes().any(|(at, sight, _)| {
+            near_box(at, sight, (a, b)) && !seen_clear(map, &[(at, sight)], (a, b))
+        })
     }
 }
 
 /// A map's obstacles, apart from it ([`Carte::obstacles`]).
 pub(super) struct Obstacles(Vec<Obstacle>);
 
-/// An obstacle as [`Landmark::obstacle`] gives it.
+/// An obstacle's eye as [`Landmark::eyes`] gives it.
 type Obstacle = (Pos, i32, u32);
 
 impl Obstacles {
@@ -399,6 +424,7 @@ impl Carte {
             times: 0,
             day,
             barred: None,
+            bank: [None; BANK_EYES],
         });
         id
     }
@@ -474,12 +500,13 @@ impl Carte {
         let gone: Vec<u32> = self
             .marks
             .iter()
-            .filter_map(|m| {
-                let (_, sight) = m.barred?;
-                (near_box(m.at, sight, (here, here))
-                    && !seen_clear(map, &[(m.at, sight)], (m.at, here)))
-                .then_some(m.id)
+            .filter(|m| {
+                m.eyes().any(|(at, sight, _)| {
+                    near_box(at, sight, (here, here))
+                        && !seen_clear(map, &[(at, sight)], (at, here))
+                })
             })
+            .map(|m| m.id)
             .collect();
         self.let_obstacles_go(&gone, Fade::Beyond);
     }
@@ -500,10 +527,14 @@ impl Carte {
     /// never the goal itself): an obstacle is kept there, one a square,
     /// lived again if it held one. At most `cap` landmarks (`home` kept
     /// whatever its age).
+    /// `bank`, the other points of its way it saw it from (lot 3b): kept
+    /// with it, before what it kept there already, a sight apart, at
+    /// most [`BANK_EYES`].
     pub(super) fn barred(
         &mut self,
         (at, key, day): (Pos, PlaceKey, u32),
         (cause, sight): (Blockage, i32),
+        bank: &[(Pos, i32)],
         (cap, home): ((usize, usize), PlaceKey),
     ) -> Barred {
         let found = self
@@ -514,10 +545,25 @@ impl Carte {
         let new = found.is_none();
         let id = found.unwrap_or_else(|| self.add(Kind::Obstacle, at, key, day));
         if let Some(m) = self.marks.iter_mut().find(|m| m.id == id) {
+            let before: Vec<(Pos, i32)> = m.eyes().map(|(p, s, _)| (p, s)).collect();
+            let sight = sight.max(1);
+            let mut kept = vec![(at, sight)];
+            for &(p, s) in bank.iter().chain(&before) {
+                if kept.len() > BANK_EYES {
+                    break;
+                }
+                if !kept.iter().any(|&(k, ks)| within_sight(k, p, ks.min(s))) {
+                    kept.push((p, s.max(1)));
+                }
+            }
             m.at = at;
             m.times = m.times.saturating_add(1);
             m.day = day;
-            m.barred = Some((cause, sight.max(1)));
+            m.barred = Some((cause, sight));
+            m.bank = [None; BANK_EYES];
+            for (slot, &eye) in m.bank.iter_mut().zip(&kept[1..]) {
+                *slot = Some(eye);
+            }
         }
         self.lived = self.lived.wrapping_add(1);
         self.make_room(cap, home);
@@ -536,12 +582,7 @@ impl Carte {
         if let Some(bars) = self.memo.get(line, when.0, self.lived) {
             return bars;
         }
-        let bars = bars(
-            self.marks.iter().filter_map(Landmark::obstacle),
-            map,
-            line,
-            when,
-        );
+        let bars = bars(self.marks.iter().flat_map(Landmark::eyes), map, line, when);
         self.memo.put(Answer {
             line,
             today: when.0,
@@ -562,7 +603,7 @@ impl Carte {
         self.marks
             .iter()
             .filter(|m| m.barred.is_some())
-            .filter(|m| bars(m.obstacle().into_iter(), map, line, when))
+            .filter(|m| bars(m.eyes(), map, line, when))
             .max_by_key(|m| m.day)
             .and_then(|m| m.barred.map(|(cause, _)| cause))
     }
@@ -570,7 +611,7 @@ impl Carte {
     /// Its obstacles, apart from the map (to ask [`Obstacles::bars`] while
     /// the map changes).
     pub(super) fn obstacles(&self) -> Obstacles {
-        Obstacles(self.marks.iter().filter_map(Landmark::obstacle).collect())
+        Obstacles(self.marks.iter().flat_map(Landmark::eyes).collect())
     }
 
     /// The obstacles unlived for a season by `today` (a season of
@@ -626,12 +667,8 @@ impl Carte {
                 let gone: Vec<u32> = self
                     .marks
                     .iter()
-                    .filter_map(|m| {
-                        let (_, s) = m.barred?;
-                        (near_box(m.at, s, (start, at))
-                            && !seen_clear(map, &[(m.at, s)], (start, at)))
-                        .then_some(m.id)
-                    })
+                    .filter(|m| m.sees_across(map, (start, at)))
+                    .map(|m| m.id)
                     .collect();
                 self.let_obstacles_go(&gone, Fade::Route);
                 Some(self.walked_route((from, id), &way, (tile_umin, day)))
@@ -991,6 +1028,11 @@ pub(super) fn near_box(at: Pos, sight: i32, (a, b): (Pos, Pos)) -> bool {
         && at.y - sight <= a.y.max(b.y)
 }
 
+/// Whether `a` and `b` lie within `tiles` of each other.
+fn within_sight(a: Pos, b: Pos, tiles: i32) -> bool {
+    far(a, b) <= i64::from(tiles) * i64::from(tiles)
+}
+
 /// The straight distance between `a` and `b`, in whole tiles.
 fn dist(a: Pos, b: Pos) -> u32 {
     u32::try_from(far(a, b).isqrt()).unwrap_or(u32::MAX)
@@ -1150,6 +1192,7 @@ mod tests {
         carte.barred(
             (Pos::new(48, 50), (3, 3), 1),
             (Blockage::Water, 10),
+            &[],
             ((128, 128), (0, 0)),
         );
         assert!(carte.bars(&map, line, (1, 30)));
@@ -1157,6 +1200,55 @@ mod tests {
         // Doubted out a season on: answered anew, open.
         carte.doubt_obstacles((40, 30));
         assert!(!carte.bars(&map, line, (40, 30)));
+    }
+
+    #[test]
+    fn the_bank_it_searched_along_bars_the_lines_across_it_not_one_point() {
+        // A river along x = 50; stopped at its south end after walking
+        // its bank: the line across its north end is barred too.
+        let mut map = Map::filled(100, 200, Terrain::Grass);
+        for y in 0..200 {
+            map.set(Pos::new(50, y), Terrain::Water);
+        }
+        let north = (Pos::new(40, 30), Pos::new(60, 30));
+        let mut alone = Carte::default();
+        alone.barred(
+            (Pos::new(48, 150), (3, 9), 1),
+            (Blockage::Water, 10),
+            &[],
+            ((128, 128), (0, 0)),
+        );
+        assert!(
+            !alone.bars(&map, north, (1, 30)),
+            "one point sees its own stretch only"
+        );
+        let mut carte = Carte::default();
+        let bank = [
+            (Pos::new(48, 110), 10),
+            (Pos::new(48, 70), 10),
+            (Pos::new(48, 32), 10),
+        ];
+        carte.barred(
+            (Pos::new(48, 150), (3, 9), 1),
+            (Blockage::Water, 10),
+            &bank,
+            ((128, 128), (0, 0)),
+        );
+        assert!(carte.bars(&map, north, (1, 30)));
+        assert!(carte.bars(&map, (Pos::new(40, 150), Pos::new(60, 150)), (1, 30)));
+        // Lived again in the same square from its stop alone: the bank
+        // it kept stays.
+        carte.barred(
+            (Pos::new(47, 152), (3, 9), 2),
+            (Blockage::Water, 10),
+            &[],
+            ((128, 128), (0, 0)),
+        );
+        assert!(carte.bars(&map, north, (2, 30)));
+        // Stood beyond the river within sight of a point of the bank: the
+        // memory « no way past there » is lived false.
+        carte.stood_beyond(&map, Pos::new(52, 70));
+        assert!(!carte.bars(&map, north, (2, 30)));
     }
 
     #[test]
