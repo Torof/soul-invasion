@@ -4830,16 +4830,37 @@ impl Place {
 }
 
 impl Mind {
-    /// What it hopes an hour gives on land it does not know, kJ (O25 and
-    /// O15, 4 December 2026): the richest hour it believes a crop bearing
-    /// now gives, at its taste for the unknown (its will, in per cent),
-    /// as its own days of looking weigh it ([`Mind::lean_to_look`]).
-    fn hope_of_unknown(&self, rules: &Content) -> i64 {
+    /// What it hopes of land it does not know, a net rate as the places
+    /// it knows are weighed ([`worth`]), kJ a game hour (O25 and O15, 4
+    /// December 2026): an hour of the richest crop it believes bearing
+    /// now, at its taste for the unknown (its will, in per cent), as its
+    /// own days of looking weigh it ([`Mind::lean_to_look`]), gathered one
+    /// leg (a sight from its camp) beyond the farthest place it knows,
+    /// the walk there and home counted. Corrected the same day (Q5): the
+    /// hope was the gross hour, set against the best place's net rate, so
+    /// the unknown nearly always won. The farther it knows, the less it
+    /// hopes: unknown land lies beyond all it knows.
+    fn hope_of_unknown(&self, world: &World, rules: &Content) -> i64 {
         let hope = self.seasons.richest_now(&self.stores)
             * u64::from(self.will)
             * self.lean_to_look(rules)
             / 10_000;
-        i64::try_from(hope).unwrap_or(i64::MAX)
+        let camp = self.ways.home;
+        let side = place_side(rules);
+        let known = self
+            .places
+            .keys()
+            .map(|&key| far(camp, place_centre(key, side)).isqrt())
+            .max()
+            .unwrap_or(0);
+        let leg = i64::from(sight_at(world, rules, camp).max(1));
+        let out = i32::try_from(known.saturating_add(leg)).unwrap_or(i32::MAX);
+        worth(
+            (hope, HOUR_UMIN),
+            camp,
+            Pos::new(camp.x.saturating_add(out), camp.y),
+            self.trip(),
+        )
     }
 
     /// What weighs its going looking at the fire, in per cent (D56): its
@@ -9735,11 +9756,13 @@ impl Brains {
             // it hopes of land it does not know (O25, 4 December 2026):
             // the richest hour it believes a crop bearing now gives, at
             // its taste for the unknown (its will), as its own days of
-            // looking weigh it (found or not). Before, a die of 0 to 40 %
-            // on the will, doubled when no full place was told.
+            // looking weigh it (found or not), net of the walk a leg
+            // beyond all it knows (corrected the same day, Q5). Before, a
+            // die of 0 to 40 % on the will, doubled when no full place
+            // was told.
             let mut list = choices(rules, world, (mind, id), camp, &rooms);
             let best = list.first().map_or(0, |l| l.3);
-            if best < mind.hope_of_unknown(rules) {
+            if best < mind.hope_of_unknown(world, rules) {
                 let octant = least_known(mind, rules, camp, seed, id, today64);
                 unreserve(&mut reserved, &mut rooms, id);
                 said.insert(id, (Act::Looked, None, None, octant));
@@ -14239,7 +14262,7 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
     let (now, side) = (world.tick().0, place_side(rules));
     if plan.legs > 0
         && place_to_gather(world, rules, here, mind, now, side, None)
-            .is_some_and(|(_, worth)| worth >= mind.hope_of_unknown(rules))
+            .is_some_and(|(_, worth)| worth >= mind.hope_of_unknown(world, rules))
     {
         plan_done(mind);
         return Turn::Go;
@@ -25823,6 +25846,44 @@ mod tests {
             u64::from(dec.habit_floor),
             "never under the floor"
         );
+    }
+
+    #[test]
+    fn the_hope_of_the_unknown_is_net_of_the_walk_beyond_all_it_knows() {
+        // Q5, corrected 4 December 2026: the hope is weighed as the places
+        // known are (a net rate, the walk counted), a leg beyond the
+        // farthest place it knows; before, the gross hour.
+        let (world, rules, mut brains, bramble, camp) = deciding(1);
+        let side = place_side(&rules);
+        let here = place_of(camp, side);
+        let food = brains.food.clone();
+        let mind = brains.minds.get_mut(&BodyId(1)).unwrap();
+        mind.will = 100;
+        let gross = mind.seasons.richest_now(&mind.stores) * mind.lean_to_look(&rules) / 100;
+        assert!(gross > 0);
+        mind.places
+            .insert((here.0 + 1, here.1), place_with(&food, bramble, 2));
+        let near = mind.hope_of_unknown(&world, &rules);
+        assert!(near < i64::try_from(gross).unwrap(), "net, under the gross hour");
+        // The same hour a leg beyond its farthest place, by [`worth`].
+        let farthest = far(camp, place_centre((here.0 + 1, here.1), side)).isqrt();
+        let out = i32::try_from(farthest + i64::from(sight_at(&world, &rules, camp))).unwrap();
+        assert_eq!(
+            near,
+            worth(
+                (gross, HOUR_UMIN),
+                camp,
+                Pos::new(camp.x + out, camp.y),
+                mind.trip()
+            )
+        );
+        // Who already knows far hopes less of what lies beyond.
+        mind.places
+            .insert((here.0, here.1 + 6), place_with(&food, bramble, 2));
+        assert!(mind.hope_of_unknown(&world, &rules) < near);
+        // A will of 0 hopes nothing but the walk's cost.
+        mind.will = 0;
+        assert!(mind.hope_of_unknown(&world, &rules) < 0);
     }
 
     #[test]
