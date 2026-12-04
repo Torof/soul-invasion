@@ -205,7 +205,6 @@ pub(crate) mod purpose {
     /// journée, at the chance of its innate bond.
     pub(crate) const BOND_NIGHT: u64 = 0x0d70_b0a1;
 
-
     /// The hands (D57): the gesture a body in a trial of its hands tries,
     /// and the thing it tries it on.
     pub(crate) const HANDS_GESTURE: u64 = 0x0d57_9e57;
