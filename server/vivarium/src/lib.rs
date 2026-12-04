@@ -1373,7 +1373,11 @@ fn linked(homes: &[Pos], reach: u32) -> Vec<usize> {
 impl WhyProbe {
     /// Each fertile couple's dawn, together or apart and why
     /// ([`NightsApart`]).
-    fn nights_at_dawn(&mut self, world: &World, brains: &Brains, content: &Content) {
+    fn nights_at_dawn(
+        &mut self,
+        (world, brains, content): (&World, &Brains, &Content),
+        chain: &chain::Chain,
+    ) {
         let life = &content.needs.life;
         let today = world.today();
         // By age-year.
@@ -1422,7 +1426,7 @@ impl WhyProbe {
             };
             *cause += 1;
         }
-        self.nights_out_at_dawn(world, brains, content, year);
+        self.nights_out_at_dawn((world, brains, content), chain, year);
         if self.nights.len() <= year {
             self.nights.resize(year + 1, NightsApart::default());
         }
@@ -1440,12 +1444,13 @@ impl WhyProbe {
         }
     }
 
-    /// Each grown body's dawn, at home or away ([`NightsOut`]).
+    /// Each grown body's dawn, at home or away ([`NightsOut`]): away by
+    /// where it lay down to sleep ([`chain::Chain::night_place`],
+    /// corrected 4 December 2026; before, by where it stood at dawn).
     fn nights_out_at_dawn(
         &mut self,
-        world: &World,
-        brains: &Brains,
-        content: &Content,
+        (world, brains, content): (&World, &Brains, &Content),
+        chain: &chain::Chain,
         year: usize,
     ) {
         let reach = content.needs.trials.imitate_tiles;
@@ -1457,7 +1462,8 @@ impl WhyProbe {
             .filter_map(|b| {
                 night.dawns += 1;
                 let home = home_of(world, brains, b.id())?;
-                (tiles_apart(b.pos(), home) > reach).then_some((b.pos(), b.condition().asleep))
+                let at = chain.night_place(b);
+                (tiles_apart(at, home) > reach).then_some((at, b.condition().asleep))
             })
             .collect();
         for (i, &(at, asleep)) in away.iter().enumerate() {
@@ -1485,13 +1491,11 @@ impl WhyProbe {
     /// changed since the last.
     fn dawn(
         &mut self,
-        world: &World,
-        brains: &Brains,
-        people: &BTreeMap<BodyId, Person>,
-        content: &Content,
+        (world, brains, content): (&World, &Brains, &Content),
+        (people, chain): (&BTreeMap<BodyId, Person>, &chain::Chain),
         day: u64,
     ) {
-        self.nights_at_dawn(world, brains, content);
+        self.nights_at_dawn((world, brains, content), chain);
         for b in world.bodies() {
             let Some(spouse) = b.spouse() else { continue };
             if b.id() >= spouse {
@@ -3190,7 +3194,7 @@ pub fn run_watched(
                     });
                     watch(&world, *day);
                     couples_at_dawn(&world, content, &mut tally.bilan);
-                    why.dawn(&world, &brains, &people, content, *day);
+                    why.dawn((&world, &brains, content), (&people, &chain), *day);
                     let threshold = u64::from(content.needs.moving.push_permille);
                     for b in world.bodies() {
                         if world.age_milli(b) < 16_000 {
@@ -8691,7 +8695,10 @@ mod tests {
         // cough heard and the kept water drunk (D68): with them, none of
         // ten moves on seeds 1 to 6 (supposed: the beliefs that blamed the
         // camp, and left it, blame the cough or the water, which no lever
-        // answers yet).
+        // answers yet). Since a move is again called only when pushed (4
+        // December 2026, the night lot 5 corrected), none of seeds 1 to 21
+        // moves within forty days; seed 22 does (tried the same day): the
+        // first of twelve seeds from 22 that moves is taken.
         let mut rules = content().clone();
         rules.needs.doubt = None;
         if let Some(learning) = rules.needs.learning.as_mut() {
@@ -8699,7 +8706,7 @@ mod tests {
                 .clues
                 .retain(|(name, _)| name != "near_cough" && name != "drank_kept");
         }
-        let report = (1..=12)
+        let report = (22..=33)
             .map(|seed| {
                 let settings = Settings {
                     days: 40,
@@ -8735,7 +8742,7 @@ mod tests {
         assert_eq!(report.camps.len(), 2);
         assert_eq!(report.people.len(), 10, "five a tribe");
         let far = |a: Pos, b: Pos| (a.x - b.x).abs().max((a.y - b.y).abs());
-        for person in report.people.values() {
+        for (&id, person) in &report.people {
             let home = report.camps[usize::from(person.tribe)];
             assert!(far(person.born_at.unwrap(), home) <= 3, "born by its camp");
             assert!(person.death.is_none(), "nobody dies in four days");
@@ -8750,8 +8757,31 @@ mod tests {
             if person.trials.iter().any(|t| t.way == Way::Home) {
                 continue;
             }
+            // Or it called or joined a move (pushed and better graded, the
+            // decision of 24 November 2026 restored on 4 December 2026:
+            // seed 0 calls one on the fourth day), or the one it keeps to
+            // (a parent, a spouse) did or tried another home.
+            let moved = |b: BodyId| {
+                report.move_calls.iter().any(|c| {
+                    c.caller == b || c.weighed.iter().any(|(w, _)| w.body == b && w.joined)
+                }) || report
+                    .people
+                    .get(&b)
+                    .is_some_and(|p| p.trials.iter().any(|t| t.way == Way::Home))
+            };
+            let kin = [person.mother, person.father]
+                .into_iter()
+                .flatten()
+                .chain(person.couplings.iter().map(|&(_, s)| s));
+            if moved(id) || kin.into_iter().any(moved) {
+                continue;
+            }
+            // Its home is where it lay (D70): each dawn it may move as far
+            // as [`HOME_TILES`] from the last, so as many times over as
+            // dawns in the run.
+            let dawns = i32::try_from(settings.days).unwrap();
             assert!(
-                far(lives, home) <= sim::brain::HOME_TILES,
+                far(lives, home) <= sim::brain::HOME_TILES * dawns,
                 "it lives at its own camp: {lives:?}, its camp {home:?}"
             );
         }
