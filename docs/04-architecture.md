@@ -469,6 +469,7 @@ Each decision is recorded with its **reason** and its **consequences**. These ar
   - **Who takes a found infant** (`search::nurse_seen`): its finder feels whether she has milk herself; else it gives it at the camp to a woman it sees nursing, an infant at her breast, the nearest. Before, to any grown woman, one carrying none first. With no nursing woman at the camp, the finder keeps it.
   - **O45 left** (food is never struck): the true law (a struck nut cracks to its kernel) needs nuts in their shells to be inedible whole, a change of the whole food of the valley; the question is in `questions-nuit-2026-12-04.md`.
   - **Whisper test**: written without a hoped number of orphans saved; the same law for every woman and every infant; a finder may carry an infant home where no woman nurses, and it dies.
+  - **Measured** (seed 503, 96 journées, 25 people, 2 tribes; before, lot 9): 78 alive, 44 births, 16 deaths both, the run's every count the same. The law did not bite there: its two infants found were brought home by a finder who nursed, and every infant carried was at a nursing breast. It waits for a seed where a mother dies far from a woman nursing.
   - **Storage**: snapshot format **v23**: a body's `milk_day`, left out when none; a world saved before has no woman nursing (identity migration). **Content**: `life.milk_dries_age_days` added (default 14). No protocol or dependency change.
 
 ### D48 — A tree shows its fruit as a load, in eight levels; the server says which
