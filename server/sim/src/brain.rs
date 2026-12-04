@@ -4268,9 +4268,12 @@ impl Mind {
         let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b).isqrt()).unwrap_or(u64::MAX);
         if let Some(lived) = self.carte.lived_in(place_of(to, place_side(rules))) {
             let sees = seer(world, rules, here);
-            if let Some(walk) = self.carte.way((here, lived, carte::Goal::Spot(to)), &sees) {
-                let landmark = walk.points.last().copied().unwrap_or(here);
-                return walk.tiles.saturating_add(tiles(landmark, to));
+            // Its ways from here found once for every water it weighs
+            // (lot 3d: before, its whole map searched once a water).
+            if let Some((way, landmark)) =
+                self.carte.way_tiles((here, world.tick().0, lived), &sees)
+            {
+                return way.saturating_add(tiles(landmark, to));
             }
         }
         tiles(here, to).saturating_mul(self.carte.detour_permille()) / 1000
@@ -4290,7 +4293,7 @@ impl Mind {
         let sees = seer(world, rules, here);
         let mut walk = self
             .carte
-            .way((here, lived, carte::Goal::Spot(to)), &sees)?;
+            .way((here, world.tick().0, lived, carte::Goal::Spot(to)), &sees)?;
         if walk.points.last() != Some(&to) {
             walk.points.push(to);
         }
@@ -15749,7 +15752,7 @@ fn map_walk(
     (to, goal): (u32, carte::Goal),
 ) -> Option<Pos> {
     let sees = seer(world, rules, here);
-    let mut walk = mind.carte.way((here, to, goal), &sees)?;
+    let mut walk = mind.carte.way((here, world.tick().0, to, goal), &sees)?;
     // A point under its feet is walked already.
     while walk.next + 1 < walk.points.len() && within(here, walk.points[walk.next], ELBOW_TILES) {
         walk.next += 1;
