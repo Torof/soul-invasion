@@ -43,8 +43,12 @@
 //!   it. The start kit: a founder remembers each crop's hour off the
 //!   truth by a factor drawn for it. A crop never gathered, heard of or
 //!   remembered is worth nothing to it (K2: one does not know what one
-//!   never saw done). Named simplification: the grams lived are turned
-//!   into kJ by the food's energy, the law's (K3, its next step).
+//!   never saw done). Since lot 14 (K3 and K11) the hour is two beliefs:
+//!   the grams an hour of the crop ([`Yield`]) and what a kilogram of its
+//!   food feeds ([`Energy`]), learnt from its meals (what they gave it
+//!   over their grams, the fullness felt), told and in the kit the same
+//!   way. A food it never ate nor heard of feeds nothing in its
+//!   reckoning.
 //!
 //! Lightness: a few bytes a food a body (a score of foods), four days of
 //! meals; read at its thought, learnt at the events that tell it.
