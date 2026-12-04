@@ -170,6 +170,7 @@ impl Bed {
     pub(super) fn tradition(&self, percent: u32) -> Self {
         let heard = |t: &Tally| Tally {
             lived: [0; 4],
+            seasons: [[0; 4]; 4],
             heard: std::array::from_fn(|i| {
                 u16::try_from(u32::from(t.lived[i]) * percent).unwrap_or(u16::MAX)
             }),
@@ -198,15 +199,16 @@ impl Bed {
     }
 }
 
-/// One occasion lived in `t`.
-fn count(t: &mut Tally, done: bool, good: bool) {
+/// One occasion lived in `t`, in the season `season` (D66, its
+/// circumstance).
+fn count(t: &mut Tally, season: usize, done: bool, good: bool) {
     let i = match (done, good) {
         (true, true) => DONE_GOOD,
         (true, false) => DONE_BAD,
         (false, true) => NOT_GOOD,
         (false, false) => NOT_BAD,
     };
-    t.lived[i] = t.lived[i].saturating_add(1);
+    t.live(i, season);
 }
 
 /// Whether a lever falls by its count (D66): both sides counted
@@ -504,7 +506,7 @@ pub(super) fn place(
 pub(super) fn dawn(
     rules: &Content,
     mind: &mut Mind,
-    day: u32,
+    (day, season): (u32, usize),
     (cold, showing, lay): (bool, bool, Option<Pos>),
     mate: Option<Mate>,
 ) -> Option<Pos> {
@@ -520,10 +522,10 @@ pub(super) fn dawn(
     if let Some(l) = tonight {
         let bad = woken.is_some() || cold;
         if l.room_on {
-            count(&mut bed.apart, l.kept, !bad);
+            count(&mut bed.apart, season, l.kept, !bad);
         }
         if l.glow {
-            count(&mut bed.warm, l.toward, !cold);
+            count(&mut bed.warm, season, l.toward, !cold);
         }
         if let Some(t) = l.sick_tiles {
             bed.pending.push(Pending {
@@ -553,7 +555,7 @@ pub(super) fn dawn(
             if m.by && l.mate_sick {
                 bed.mate_pending.push((day, good));
             } else {
-                count(&mut bed.together, m.by, good);
+                count(&mut bed.together, season, m.by, good);
             }
             // Missing it, it does otherwise: it lies by it, unless its
             // count says that serves nothing.
@@ -566,10 +568,10 @@ pub(super) fn dawn(
     // passed.
     bed.mate_pending.retain(|&(d, good)| {
         if onset {
-            count(&mut bed.together, true, false);
+            count(&mut bed.together, season, true, false);
             false
         } else if day.saturating_sub(d) >= window {
-            count(&mut bed.together, true, good);
+            count(&mut bed.together, season, true, good);
             false
         } else {
             true
@@ -579,13 +581,13 @@ pub(super) fn dawn(
     let mut near_ill: Option<u8> = None;
     bed.pending.retain(|p| {
         if onset {
-            count(&mut bed.sick, p.away, false);
+            count(&mut bed.sick, season, p.away, false);
             if !p.away {
                 near_ill = Some(near_ill.map_or(p.tiles, |t| t.min(p.tiles)));
             }
             false
         } else if day.saturating_sub(p.day) >= window {
-            count(&mut bed.sick, p.away, true);
+            count(&mut bed.sick, season, p.away, true);
             false
         } else {
             true
@@ -649,7 +651,7 @@ mod tests {
         mind.bed.woken_by(BodyId(90), 2);
         mind.bed.woken_by(BodyId(91), 1);
         assert_eq!(
-            dawn(&rules, &mut mind, 1, (false, false, Some(home)), None),
+            dawn(&rules, &mut mind, (1, 0), (false, false, Some(home)), None),
             None
         );
         assert_eq!(mind.bed.room, 2, "the nearest who woke it, plus one");
@@ -760,11 +762,11 @@ mod tests {
         // Woken by its spouse, nothing held; by the other, its room grows.
         mind.bed.tonight = Some(night());
         mind.bed.woken_by(spouse, 1);
-        dawn(&rules, &mut mind, 1, (false, false, None), None);
+        dawn(&rules, &mut mind, (1, 0), (false, false, None), None);
         assert_eq!(mind.bed.room, 2);
         mind.bed.tonight = Some(night());
         mind.bed.woken_by(other, 2);
-        dawn(&rules, &mut mind, 2, (false, false, None), None);
+        dawn(&rules, &mut mind, (2, 0), (false, false, None), None);
         assert_eq!(mind.bed.room, 3);
     }
 
@@ -776,10 +778,10 @@ mod tests {
         mind.bed.room = 2;
         // Its room kept three nights, each broken; not kept five, all good.
         for _ in 0..3 {
-            count(&mut mind.bed.apart, true, false);
+            count(&mut mind.bed.apart, 0, true, false);
         }
         for _ in 0..4 {
-            count(&mut mind.bed.apart, false, true);
+            count(&mut mind.bed.apart, 0, false, true);
         }
         mind.bed.tonight = Some(Lay {
             room_on: true,
@@ -787,7 +789,7 @@ mod tests {
         });
         let lay = Pos::new(10, 9);
         assert_eq!(
-            dawn(&rules, &mut mind, 1, (false, false, Some(lay)), None),
+            dawn(&rules, &mut mind, (1, 0), (false, false, Some(lay)), None),
             Some(lay)
         );
         assert_eq!(mind.bed.room, 0, "{:?}", mind.bed.apart);
@@ -841,7 +843,7 @@ mod tests {
             by: false,
             missed: true,
         });
-        dawn(&rules, &mut mind, 1, (false, false, None), apart);
+        dawn(&rules, &mut mind, (1, 0), (false, false, None), apart);
         assert!(mind.bed.mate);
         assert_eq!(mind.bed.together.lived[NOT_BAD], 1);
         let d = place(
@@ -870,7 +872,7 @@ mod tests {
                 by: true,
                 missed: false,
             });
-            dawn(&rules, &mut mind, day, (false, false, None), by);
+            dawn(&rules, &mut mind, (day, 0), (false, false, None), by);
             assert_eq!(mind.bed.room, 2, "its own's waking not held on its room");
         }
         for day in 6..10 {
@@ -879,7 +881,7 @@ mod tests {
                 by: false,
                 missed: false,
             });
-            dawn(&rules, &mut mind, day, (false, false, None), apart);
+            dawn(&rules, &mut mind, (day, 0), (false, false, None), apart);
         }
         assert!(!mind.bed.mate, "{:?}", mind.bed.together);
         assert_ne!(other, me);
@@ -897,9 +899,9 @@ mod tests {
             by: true,
             missed: false,
         });
-        dawn(&rules, &mut mind, 1, (false, false, None), by);
+        dawn(&rules, &mut mind, (1, 0), (false, false, None), by);
         assert_eq!(mind.bed.together.lived, [0; 4], "not judged yet");
-        dawn(&rules, &mut mind, 2, (false, true, None), None);
+        dawn(&rules, &mut mind, (2, 0), (false, true, None), None);
         assert_eq!(mind.bed.together.lived[DONE_BAD], 1);
     }
 
@@ -924,7 +926,7 @@ mod tests {
             by: false,
             missed: true,
         });
-        dawn(&rules, &mut mind, 1, (false, false, None), apart);
+        dawn(&rules, &mut mind, (1, 0), (false, false, None), apart);
         assert!(!mind.bed.mate);
         assert_eq!(mind.bed.together.lived, [0; 4]);
     }
@@ -937,9 +939,9 @@ mod tests {
             sick_tiles: Some(1),
             ..night()
         });
-        dawn(&rules, &mut mind, 1, (false, false, None), None);
+        dawn(&rules, &mut mind, (1, 0), (false, false, None), None);
         assert_eq!(mind.bed.shun, 0);
-        dawn(&rules, &mut mind, 3, (false, true, None), None);
+        dawn(&rules, &mut mind, (3, 0), (false, true, None), None);
         assert_eq!(mind.bed.shun, 2, "one tile from the sick, then two");
         assert_eq!(mind.bed.sick.lived[NOT_BAD], 1);
     }
