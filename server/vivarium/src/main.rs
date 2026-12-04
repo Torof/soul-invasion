@@ -405,6 +405,11 @@ fn main() -> ExitCode {
         eprintln!("vivarium: cannot write {}: {error}", data.display());
         return ExitCode::FAILURE;
     }
+    let walks = options.out.with_extension("walks.jsonl");
+    if let Err(error) = std::fs::write(&walks, report.walks.lines()) {
+        eprintln!("vivarium: cannot write {}: {error}", walks.display());
+        return ExitCode::FAILURE;
+    }
     let alive = report.samples.last().map_or(0, |s| s.alive);
     let dead = report.people.values().filter(|p| p.death.is_some()).count();
     println!(

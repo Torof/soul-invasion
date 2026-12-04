@@ -427,6 +427,74 @@ def piece(d, what, year=None):
     return None
 
 
+def walk_measures(d):
+    """What the walks add up to (4 December 2026), from the run's `walks` block and the scarcity
+    chain's nights away: the share of the map seen, the metres a grown body walks a journée, the
+    walks planned with no way found, the nights lain away with no way home. Each value None when
+    the run has not got it."""
+    w = d.get("walks") if isinstance(d.get("walks"), dict) else {}
+    m = {"seen": w.get("seen_chunks"), "chunks": w.get("chunks"), "chunk_tiles": w.get("chunk_tiles"),
+         "searches": w.get("path_searches"), "failed": w.get("path_searches_failed"),
+         "in_sight": w.get("path_searches_in_sight"), "in_sight_failed": w.get("path_searches_in_sight_failed"),
+         "grown_days": w.get("grown_days")}
+    m["seen_pct"] = round(100 * m["seen"] / m["chunks"], 1) if m["seen"] is not None and m["chunks"] else None
+    m["grown_km"] = (round(w["grown_walked_m"] / w["grown_days"] / 1000, 1)
+                     if w.get("grown_walked_m") is not None and w.get("grown_days") else None)
+    m["failed_pct"] = round(100 * m["failed"] / m["searches"], 1) if m["failed"] is not None and m["searches"] else None
+    m["in_sight_failed_pct"] = (round(100 * m["in_sight_failed"] / m["in_sight"], 1)
+                                if m["in_sight_failed"] is not None and m["in_sight"] else None)
+    aw = (d.get("chain") or {}).get("away") if isinstance(d.get("chain"), dict) else None
+    if isinstance(aw, list):
+        num = lambda v: v if isinstance(v, (int, float)) else 0  # noqa: E731
+        m["no_way_nights"] = sum(num(x.get("no_way")) + num(x.get("stopped")) for x in aw)
+        m["no_way_by"] = {k: sum(num((x.get("no_way_by") or x.get("stopped_by") or {}).get(k)) for x in aw)
+                          for k in ("water", "rock", "no_way", "none")}
+    else:
+        m["no_way_nights"], m["no_way_by"] = None, None
+    no = d.get("nights_out")
+    m["away_nights"] = sum(x.get("away") or 0 for x in no) if isinstance(no, list) else None
+    return m
+
+
+def walks_cards(d):
+    """« Les marches » on the run page, above the map: four cards, each one figure and one plain
+    sentence; a run made before the walks were measured says so."""
+    m = walk_measures(d)
+    none = "—"
+
+    def num(x, unit=""):
+        return f"{h(fmt(x))}<small>{h(unit)}</small>" if x is not None else none
+
+    def card(key, title, big, unit, line, detail=""):
+        more = f"<details><summary>détails</summary><p>{detail}</p></details>" if detail else ""
+        return (f'<article class="wcard {key}"><h3>{h(title)}</h3><div class=big>{num(big, unit)}</div>'
+                f'<p class=line>{line}</p>{more}</article>')
+
+    b = lambda x, unit="": f"<b>{h(fmt(x))}{h(unit)}</b>" if x is not None else f"<b>{none}</b>"  # noqa: E731
+    old = " (pas dans ce run : il a été fait avant le 4 décembre 2026)" if m["seen"] is None else ""
+    side = m["chunk_tiles"] or 32
+    cards = [
+        card("seen", "La carte vue", m["seen_pct"], " %", f"des carrés de {side} m de la carte vus par au moins une personne{h(old)}",
+             f"{b(m['seen'])} carrés vus sur {b(m['chunks'])}, mer et terres hors d’atteinte comprises : "
+             "un carré compte dès qu’il entre dans la vue de quelqu’un (à l’aube, à midi, et chaque fois qu’il entre dans un autre carré)."),
+        card("walk", "Marcher", m["grown_km"], " km", "par grand (16 ans et plus) et par journée, le long de leurs vrais chemins",
+             f"Sur {b(m['grown_days'])} journées de grands. La chaîne du manque compte aussi les enfants qui marchent."),
+        card("paths", "Chemins introuvables", m["in_sight_failed_pct"], " %",
+             f"des {b(m['in_sight'])} marches vers un but en vue n’ont pas trouvé de chemin jusqu’à lui",
+             f"{b(m['in_sight_failed'])} marches vers un but qu’elle voyait sans chemin trouvé : la personne part tout droit, "
+             f"contourne ou longe l’obstacle, ou renonce. En tout, {b(m['searches'])} marches prévues, dont {b(m['failed'])} sans chemin "
+             f"({b(m['failed_pct'], ' %')}) : un but hors de vue n’a jamais de chemin cherché, on part tout droit et on regarde de nouveau en route."),
+    ]
+    by = m["no_way_by"] or {}
+    words = {"water": "l’eau", "rock": "la falaise", "no_way": "pas de chemin vu", "none": "rien de dit"}
+    cards.append(card("noway", "Nuits sans chemin", m["no_way_nights"], "",
+                      "couchés loin de chez eux, leur marche du retour arrêtée sans chemin"
+                      + (f", sur {b(m['away_nights'])} nuits dehors" if m["away_nights"] is not None else ""),
+                      ("Ce qui a barré leur dernière marche : " + ", ".join(f"{words[k]} {b(n)}" for k, n in by.items() if n) + ".")
+                      if any(by.values()) else ""))
+    return f'<h3 class=walkh>Les marches</h3><div class=wcards>{"".join(cards)}</div>'
+
+
 def maps_html():
     """The map's frame: the cycle's controls above, one map with its layers to tick beside it, the
     frieze of the camps and the legend under it; the script loads the data when the section comes
@@ -437,10 +505,17 @@ def maps_html():
             '<div class=mgrid6><figure class=m6 data-m6><div class=cv6><canvas></canvas><div class=tip6 hidden></div><div class=zoom6>'
             '<button type=button data-z=1 aria-label="zoomer">+</button><button type=button data-z=-1 aria-label="dézoomer">−</button></div></div>'
             '<div class=frise6 data-frise6></div></figure>'
-            '<aside class=side6><div class=lay6 data-lay6 aria-label="calques"></div><div class=leg6 data-leg6></div></aside></div>'
+            '<aside class=side6><div class=lay6 data-lay6 aria-label="calques"></div>'
+            '<div class=walk6 data-walk6 hidden><div class=wrow6><span class=lbl6>Journée</span>'
+            '<button type=button class=step6 data-wprev aria-label="journée précédente">‹</button><input type=number data-wday min=1 aria-label="journée">'
+            '<button type=button class=step6 data-wnext aria-label="journée suivante">›</button></div>'
+            '<div class=wrow6><select data-wwho aria-label="la personne"></select><button type=button data-wall aria-pressed=false>tout le monde</button></div>'
+            '<p class=wsum6 aria-live=polite></p></div>'
+            '<div class=leg6 data-leg6></div></aside></div>'
             '<p class="caption">Une seule carte : les calques cochés à droite se superposent ; la légende à droite dit ce que montre chacun. '
             'Sous la carte, la frise : chaque campement (sur les runs d’avant le 2 décembre, chaque camp) de son premier à son dernier cycle ; cliquer la frise choisit le cycle, les flèches ← → du clavier aussi. '
-            'Glisser pour déplacer, molette ou + − pour zoomer. Survoler : ce qu’il y a ; cliquer une personne : sa fiche.</p></div>')
+            'Glisser pour déplacer, molette ou + − pour zoomer. Survoler : ce qu’il y a ; cliquer une naissance ou une mort : sa fiche. '
+            'Le calque « marches d’une journée » montre le vrai chemin d’une personne, tournant après tournant, avec l’heure et la raison de chaque départ.</p></div>')
 
 
 def curves_html():
@@ -583,7 +658,14 @@ ul.allf code{color:var(--ink2)}ul.allf span{font-variant-numeric:tabular-nums;te
 figure.m6{box-sizing:border-box;flex:none;width:min(calc(100% - 17em),calc(80vh * var(--ar,1) + 1.4em));margin:0;background:var(--surface);border-radius:12px;padding:.7em;box-shadow:var(--shadow);border:1px solid var(--edge);min-width:0}
 .cv6{position:relative;width:100%;aspect-ratio:var(--ar,1);border-radius:6px;overflow:hidden;background:var(--zebra)}
 .cv6 canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}.cv6 canvas.drag{cursor:grabbing}
-.cv6 canvas[data-person]{cursor:pointer}
+.cv6 canvas[data-person],.cv6 canvas[data-walker]{cursor:pointer}
+.walk6{background:var(--surface);border:1px solid var(--edge);border-radius:10px;padding:.5em .75em .55em;box-shadow:var(--shadow);font-size:.9em;
+ display:flex;flex-direction:column;gap:.45em}
+.walk6 .wrow6{display:flex;flex-wrap:wrap;gap:.4em;align-items:center}
+.walk6 input[type=number]{width:5.5em;font-size:1em;padding:.15em .3em;border:1px solid var(--edge);border-radius:6px;background:var(--surface);color:var(--ink);font-variant-numeric:tabular-nums}
+.walk6 select{flex:1;min-width:10em;font-size:.95em;padding:.15em .3em;border:1px solid var(--edge);border-radius:6px;background:var(--surface);color:var(--ink)}
+.walk6 button[data-wall]{padding:.2em .7em;font-size:.9em}.walk6 button[aria-pressed=true]{background:var(--ink);color:var(--page)}
+.walk6 .wsum6{margin:0;color:var(--ink2);line-height:1.45}.walk6 .wsum6 .m{color:var(--muted)}
 .tip6{position:absolute;pointer-events:none;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:8px;
  padding:.45em .65em;font-size:.82em;line-height:1.4;box-shadow:0 2px 8px rgba(0,0,0,.18);max-width:19em;z-index:2}
 .tip6 b{font-weight:700}.tip6 .m{color:var(--muted)}
@@ -651,7 +733,7 @@ MAPS6_JS = r"""
         ['water', false, `<i class=sw6 style="background:rgb(60,110,170)"></i> eau`],
         ['food', false, `<i class=sw6 style="background:var(--kept)"></i> nourriture qui porte`]]],
       ['Les gens', [['presence', false, `<i class=sw6 style="background:linear-gradient(90deg,${ts.join(',')});opacity:.75"></i> où ils passent leurs midis`],
-        ['tracks', false, sw(`<path d="M1 12L6 5L10 9L15 3" fill=none stroke="${tc(B.tribes[0])}" stroke-width=2/>`) + ' trajets du cycle'],
+        ['walks', false, sw(`<path d="M1 12L6 5L10 9L15 3" fill=none stroke="${tc(B.tribes[0])}" stroke-width=2/><circle cx=6 cy=5 r=2.2 fill="${tc(B.tribes[0])}"/>`) + ' marches d’une journée'],
         ['known', false, `<i class=sw6 style="background:${tc(B.tribes[0])};opacity:.35"></i> lieux qu’ils connaissent`]]],
       ['Les événements', [['camps', true, sw(`<rect x=1 y=4 width=14 height=8 rx=4 fill="${STATE.old}"/>`) + ' campements'],
         ['births', true, sw(`<circle cx=8 cy=8 r=5 fill="${css('--birth')}" stroke="#fff"/>`) + ' naissances'],
@@ -677,6 +759,7 @@ MAPS6_JS = r"""
     V = {x: b[0] + b[2] / 2, y: b[1] + b[3] / 2, k: Math.min(w / b[2], h / b[3])};
     box.querySelectorAll('[data-frame]').forEach(x => x.setAttribute('aria-pressed', x.dataset.frame === key));
     m.hover = null; m.tip.hidden = true;
+    if (m.on.walks) { fillWho(); walkSummary(); }
     legend(); draw(); drawFrise();
   }
   function zoomAt(f, px, py) {
@@ -795,9 +878,8 @@ MAPS6_JS = r"""
     const r = await fetch(url('carte-an') + '&an=' + y);
     if (!r.ok) throw new Error('an ' + r.status);
     const d = await r.json();
-    d.tracks = {}; d.cells = new Map();
-    for (const [day, list] of d.days) for (const [id, x, yy] of list) {
-      (d.tracks[id] = d.tracks[id] || []).push([day, x, yy]);
+    d.cells = new Map();
+    for (const [, list] of d.days) for (const [id, x, yy] of list) {
       const key = Math.floor(x / B.cell) + ',' + Math.floor(yy / B.cell);
       const c = d.cells.get(key) || new Map(); c.set(id, (c.get(id) || 0) + 1); d.cells.set(key, c);
     }
@@ -938,6 +1020,162 @@ MAPS6_JS = r"""
   }
   function dot(g, x, y, px, color) { g.beginPath(); g.arc(x, y, 4.5 * px, 0, 7); g.fillStyle = color; g.fill(); g.lineWidth = 1.2 * px; g.strokeStyle = '#fff'; g.stroke(); }
 
+
+  // --- the walks of one journée (4 December 2026): a person's real line, turning point after
+  // turning point, read from the run's file beside its data, one journée at a time
+  const WK = {day: 0, who: '', all: false, data: null, cache: {}, missing: false, err: ''};
+  const wp = box.querySelector('[data-walk6]');
+  const WHY = {thirst: 'boire', hunger: 'manger', explore: 'chercher (ne connaît aucun lieu pour ça)', night: 'rentrer pour la nuit',
+    home: 'rentrer (rien de pressant)', gather: 'cueillir', hands: 'un geste de ses mains', search: 'chercher un absent', rest: 'se reposer',
+    carer: 'suivre qui le garde'};
+  const MEANS = {drink_here: 'boire ici', to_seen_water: 'boire, à l’eau qu’il voit', to_known_water: 'boire, à l’eau qu’il connaît',
+    look_for_water: 'chercher de l’eau', to_noted_water: 'boire, à une eau remarquée en route ou entendue au feu',
+    to_remembered_water: 'boire, là où sa soif a déjà cessé', to_start_water: 'boire, à l’eau de son souvenir de départ',
+    feed_young: 'nourrir un petit', to_feed_young: 'aller nourrir un petit', put_down: 'déposer à la réserve du foyer',
+    eat_at_hearth: 'manger à la réserve du foyer', eat_carried: 'manger ce qu’il porte', eat_seen: 'manger ce qu’il voit',
+    to_food_seen: 'aller à la nourriture qu’il voit', gather_hungry: 'cueillir, il a faim', look_for_food: 'chercher à manger',
+    search_kin: 'chercher un absent', behind_carer: 'suivre qui le garde', to_carer: 'aller vers qui le garde', by_carer: 'rester près de qui le garde',
+    look_for_carer: 'chercher qui le garde', hands_problem: 'un essai de ses mains (un problème vécu)', hands_trial: 'un essai de ses mains',
+    hands_kept: 'un geste gardé de ses mains', move: 'déménager', group: 'son tour dans le groupe du jour', look_out: 'partir voir le pays',
+    gather_store: 'cueillir pour la réserve', trip_on: 'pousser plus loin', stay_out: 'rester dehors', sleep: 'dormir', go_home: 'rentrer',
+    fell_asleep: 'endormi d’épuisement'};
+  const BLOCK = {water: 'l’eau', rock: 'la falaise', no_way: 'pas de chemin vu'};
+  const codeOf = c => (WK.data.head.codes[c] || '').split(':');
+  const reason = (w, mm) => (mm && MEANS[mm]) || WHY[w] || String(mm || w || '?').replace(/_/g, ' ');
+  function clock(day, t) {
+    const h = WK.data.head, f = t / h.ticks_per_day, mins = Math.round(360 + f * 1440) % 1440;
+    const season = Math.min(3, Math.floor(((day - 1) % B.dpy) * 4 / B.dpy));
+    return `${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, '0')}` + (f * 100 >= h.night_from_percent[season] ? ' <span class=m>(de nuit)</span>' : '');
+  }
+  function goalOf(pts, i) {
+    for (let j = i; j >= 0; j--) { const [k, a, b] = codeOf(pts[j][3]); if (k === 'walk') return reason(a, b); if (k === 'dawn') return ''; }
+    return '';
+  }
+  function walkWhat(pts, i) {
+    const [k, a, b] = codeOf(pts[i][3]), goal = goalOf(pts, i), tail = goal ? ` <span class=m>(pour ${esc(goal)})</span>` : '';
+    if (k === 'walk') return 'part : <b>' + esc(reason(a, b)) + '</b>';
+    if (k === 'pause') return a === 'rest' ? 's’assoit un moment, fatigué' : 's’arrête là : ' + esc(reason(a, b));
+    if (k === 'sleep') return '<b>se couche pour dormir</b>' + (a === 'night' ? '' : ' <span class=m>(' + esc(reason(a, b)) + ')</span>');
+    if (k === 'refused') return '<b>ne peut même pas partir</b> : ' + esc(BLOCK[a] || a);
+    if (k === 'blocked') return '<b>arrêté pour de bon</b> avant son but : ' + esc(BLOCK[a] || a) + tail;
+    if (k === 'dawn') return 'à l’aube, ici';
+    if (k === 'turn') return 'un tournant de son chemin' + tail;
+    if (k === 'arrive') return 'arrivé au bout de son chemin' + tail;
+    if (k === 'stop') return 's’arrête avant le bout de son chemin' + tail;
+    if (k === 'again') return 'regarde de nouveau et repart vers le même but' + tail;
+    if (k === 'skirt') return 'longe un obstacle : il ne voit pas de chemin' + tail;
+    if (k === 'noway') return '<b>ne voit aucun chemin</b> et s’arrête' + tail;
+    return esc(k);
+  }
+  const walkLength = pts => { let s = 0; for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]); return s; };
+  async function walkDay(day) {
+    if (day in WK.cache) return WK.cache[day];
+    const r = await fetch(url('marches') + '&j=' + day);
+    if (r.status === 404) { WK.missing = true; return null; }
+    if (!r.ok) throw new Error('marches ' + r.status);
+    const d = await r.json(), people = {};
+    if (d.walks) for (const [id, f] of Object.entries(d.walks.people)) {
+      const pts = []; for (let i = 0; i + 3 < f.length; i += 4) pts.push([f[i], f[i + 1], f[i + 2], f[i + 3]]); people[id] = pts;
+    }
+    return WK.cache[day] = {head: d.head, people};
+  }
+  async function loadWalks() {
+    const day = WK.day, last = B.years * B.dpy;
+    wp.querySelector('[data-wday]').max = last; wp.querySelector('[data-wday]').value = day;
+    wp.querySelector('[data-wprev]').disabled = day <= 1; wp.querySelector('[data-wnext]').disabled = day >= last;
+    WK.err = '';
+    let d = null;
+    try { d = await walkDay(day); } catch (e) { WK.err = e.message; }
+    if (day !== WK.day) return;
+    WK.data = d;
+    fillWho(); walkSummary(); legend(); draw();
+  }
+  function setWalkDay(day) {
+    const last = B.years * B.dpy;
+    WK.day = Math.max(1, Math.min(last, day || 1));
+    const cy = Math.floor((WK.day - 1) / B.dpy) + 1;
+    if (cy !== Y) setYear(cy);
+    loadWalks();
+  }
+  function fillWho() {
+    const sel = wp.querySelector('[data-wwho]'), ids = WK.data ? Object.keys(WK.data.people).filter(id => shown(B.people[id])).sort((a, b) => a - b) : [];
+    if (WK.who && !ids.includes(WK.who)) WK.who = '';
+    sel.innerHTML = `<option value="">${ids.length ? '— choisir une personne —' : 'personne ce jour'}</option>`
+      + ids.map(id => `<option value="${id}"${id === WK.who ? ' selected' : ''}>personne ${id} (${esc(B.people[id] || '?')})</option>`).join('');
+    wp.querySelector('[data-wall]').setAttribute('aria-pressed', WK.all);
+  }
+  function walkSummary() {
+    const out = wp.querySelector('.wsum6');
+    if (WK.missing) { out.textContent = 'Ce run n’a pas ses marches : il a été fait avant le 4 décembre 2026 (le relancer avec le vivarium récent).'; return; }
+    if (WK.err) { out.textContent = 'les marches n’ont pas pu être lues (' + WK.err + ')'; return; }
+    if (!WK.data) { out.textContent = ''; return; }
+    const P = WK.data.people, ids = Object.keys(P).filter(id => shown(B.people[id]));
+    if (WK.who && P[WK.who]) {
+      const pts = P[WK.who], starts = pts.filter(p => codeOf(p[3])[0] === 'walk').length;
+      const sleep = pts.filter(p => codeOf(p[3])[0] === 'sleep'), bad = pts.filter(p => ['refused', 'blocked', 'noway'].includes(codeOf(p[3])[0])).length;
+      out.innerHTML = `<b>personne ${WK.who}</b> : ${starts} départ${starts > 1 ? 's' : ''}, <b>${(walkLength(pts) / 1000).toFixed(1).replace('.', ',')} km</b> marchés`
+        + (bad ? `, arrêtée ${bad} fois sans chemin` : '') + (sleep.length ? `, couchée à ${clock(WK.day, sleep[sleep.length - 1][0])}` : ', pas couchée cette journée') + '.';
+    } else if (ids.length) {
+      const km = ids.map(id => walkLength(P[id]) / 1000), mean = km.reduce((a, b) => a + b, 0) / km.length;
+      out.innerHTML = `${ids.length} personnes debout ce jour, <b>${mean.toFixed(1).replace('.', ',')} km</b> marchés chacune en moyenne. `
+        + (WK.all ? '' : 'Cliquer le point de l’aube d’une personne, ou la choisir dans la liste, pour voir sa journée.');
+    } else out.textContent = 'Personne ne marche cette journée.';
+  }
+  function pickWalker(id, fit) {
+    WK.who = id || '';
+    fillWho(); walkSummary();
+    const pts = WK.who && WK.data && WK.data.people[WK.who];
+    if (pts && fit) {
+      const xs = pts.map(p => p[1]), ys = pts.map(p => p[2]), [w, h] = size();
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const k = Math.min(w / Math.max(60, (x1 - x0) * 1.3), h / Math.max(60, (y1 - y0) * 1.3), 12);
+      const [vx0, vy0] = toWorld(0, 0), [vx1, vy1] = toWorld(w, h);
+      if (x0 < vx0 || x1 > vx1 || y0 < vy0 || y1 > vy1 || V.k < k / 4) V = {x: (x0 + x1) / 2, y: (y0 + y1) / 2, k};
+    }
+    m.hover = null; m.tip.hidden = true; legend(); draw();
+  }
+  function bindWalks() {
+    wp.querySelector('[data-wprev]').onclick = () => setWalkDay(WK.day - 1);
+    wp.querySelector('[data-wnext]').onclick = () => setWalkDay(WK.day + 1);
+    wp.querySelector('[data-wday]').onchange = e => setWalkDay(+e.target.value);
+    wp.querySelector('[data-wwho]').onchange = e => pickWalker(e.target.value, true);
+    wp.querySelector('[data-wall]').onclick = () => { WK.all = !WK.all; fillWho(); walkSummary(); legend(); draw(); };
+  }
+  function walkLegend() {
+    if (WK.missing) return '<span>Ce run n’a pas ses marches (fait avant le 4 décembre 2026).</span>';
+    return `<span>Les marches de la journée ${nf(WK.day)} : un trait, le vrai chemin d’une personne, de tournant en tournant `
+      + '(plus de ligne droite de midi à midi). Choisir une personne dans la liste, ou cliquer son point carré de l’aube ; '
+      + '« tout le monde » trace chacun, finement, à la couleur de sa tribu. Sur le trait de la personne choisie : '
+      + '○ un départ, • un tournant, ■ l’aube, ◆ noir où elle se couche, ✕ rouge où le monde l’arrête (eau, falaise, pas de chemin). '
+      + 'Survoler un point : l’heure (l’aube à 6 h) et la raison.</span>';
+  }
+  function drawWalks(g, px) {
+    if (!WK.data) return;
+    const P = WK.data.people, ids = Object.keys(P).filter(id => shown(B.people[id]));
+    const line = (pts, c, w) => { g.strokeStyle = c; g.lineWidth = w * px; g.beginPath(); pts.forEach(([, x, y], i) => i ? g.lineTo(x + .5, y + .5) : g.moveTo(x + .5, y + .5)); g.stroke(); };
+    const square = (x, y, r, c) => { g.fillStyle = c; g.fillRect(x + .5 - r * px, y + .5 - r * px, 2 * r * px, 2 * r * px); g.lineWidth = 1.2 * px; g.strokeStyle = '#fff'; g.strokeRect(x + .5 - r * px, y + .5 - r * px, 2 * r * px, 2 * r * px); };
+    const circle = (x, y, r, fill, stroke, w) => { g.beginPath(); g.arc(x + .5, y + .5, r * px, 0, 7); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.lineWidth = w * px; g.strokeStyle = stroke; g.stroke(); } };
+    g.lineJoin = 'round'; g.lineCap = 'round';
+    if (WK.all) for (const id of ids) { if (id === WK.who) continue; g.globalAlpha = WK.who ? .35 : .8; line(P[id], tc(B.people[id]), 1.3); }
+    g.globalAlpha = 1;
+    for (const id of ids) if (id !== WK.who) { const [, x, y] = P[id][0]; square(x, y, WK.all ? 2.5 : 4, tc(B.people[id])); }
+    const pts = WK.who && P[WK.who];
+    if (pts) {
+      const c = tc(B.people[WK.who]);
+      line(pts, '#fff', 5.5); line(pts, c, 2.6);
+      pts.forEach(([, x, y, code]) => {
+        const k = codeOf(code)[0];
+        if (k === 'walk') circle(x, y, 4.5, '#fff', c, 2.2);
+        else if (k === 'dawn') square(x, y, 4.5, c);
+        else if (k === 'sleep') { g.beginPath(); g.moveTo(x + .5, y + .5 - 7 * px); g.lineTo(x + .5 + 7 * px, y + .5); g.lineTo(x + .5, y + .5 + 7 * px); g.lineTo(x + .5 - 7 * px, y + .5); g.closePath(); g.fillStyle = css('--ink'); g.fill(); g.lineWidth = 1.5 * px; g.strokeStyle = '#fff'; g.stroke(); }
+        else if (k === 'refused' || k === 'blocked' || k === 'noway') cross(g, x + .5, y + .5, px, css('--want'));
+        else if (k === 'pause') circle(x, y, 3.5, '#fff', css('--ink'), 1.6);
+        else circle(x, y, k === 'arrive' ? 3 : 2.3, c, '#fff', .8);
+      });
+    }
+    if (m.hover && m.hover.walk) { const p = P[m.hover.walk[0]][m.hover.walk[1]]; circle(p[1], p[2], 8, null, css('--ink'), 2); }
+  }
+
   // --- drawing: the layers in a fixed order, the ground first, the camps last
   function draw() {
     if (!V || !terrain) return;
@@ -978,18 +1216,7 @@ MAPS6_JS = r"""
       g.fillStyle = tc(t); g.globalAlpha = .3; for (const [x, y, s] of list) if (s) g.fillRect(x * 16, y * 16, 16, 16); g.globalAlpha = 1;
       g.strokeStyle = css('--rumour'); g.lineWidth = 1.5 * px; for (const [x, y, s] of list) if (!s) g.strokeRect(x * 16 + .5, y * 16 + .5, 15, 15);
     }
-    if (m.on.tracks && yd) {
-      g.lineWidth = 1 * px; g.lineJoin = 'round'; g.globalAlpha = .3;
-      for (const [id, tr] of Object.entries(yd.tracks)) { if (!shown(B.people[id])) continue; g.strokeStyle = tc(B.people[id]); g.beginPath(); tr.forEach(([, x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); }
-      g.globalAlpha = 1;
-      const lastDay = yd.days.length ? yd.days[yd.days.length - 1][1] : [];
-      for (const [id, x, y] of lastDay) { if (!shown(B.people[id])) continue; g.beginPath(); g.arc(x, y, 3 * px, 0, 7); g.fillStyle = tc(B.people[id]); g.fill(); g.lineWidth = 1 * px; g.strokeStyle = '#fff'; g.stroke(); }
-      if (m.hover && m.hover.track) {
-        const tr = yd.tracks[m.hover.track[0]]; g.strokeStyle = css('--ink'); g.lineWidth = 2.5 * px; g.beginPath();
-        tr.forEach(([, x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke();
-        const [, hx, hy] = m.hover.track[1]; g.beginPath(); g.arc(hx, hy, 5 * px, 0, 7); g.fillStyle = css('--ink'); g.fill();
-      }
-    }
+    if (m.on.walks) drawWalks(g, px);
     if (m.on.moves && yd) {
       g.strokeStyle = css('--camp'); g.lineWidth = 2 * px;
       for (const [t, , , from, to] of yd.moves) if (from && to && shown(t)) { g.beginPath(); g.moveTo(from[0], from[1]); g.lineTo(to[0], to[1]); g.stroke(); g.beginPath(); g.arc(to[0], to[1], 3 * px, 0, 7); g.fillStyle = css('--camp'); g.fill(); }
@@ -1042,8 +1269,12 @@ MAPS6_JS = r"""
       if (m.on.births) for (const e of L.births) test((e[1] - wx) ** 2 + (e[2] - wy) ** 2, {birth: e});
     }
     if (best) return best;
-    const yd = years[Y];
-    if (m.on.tracks && yd) for (const [id, tr] of Object.entries(yd.tracks)) if (shown(B.people[id])) for (const p of tr) test((p[1] - wx) ** 2 + (p[2] - wy) ** 2, {track: [id, p]});
+    if (m.on.walks && WK.data) {
+      const P = WK.data.people, near = (id, i) => { const p = P[id][i]; test((p[1] + .5 - wx) ** 2 + (p[2] + .5 - wy) ** 2, {walk: [id, i]}); };
+      if (WK.who && P[WK.who]) P[WK.who].forEach((_, i) => near(WK.who, i));
+      if (best) return best;
+      for (const id of Object.keys(P)) if (id !== WK.who && shown(B.people[id])) { if (WK.all) P[id].forEach((_, i) => near(id, i)); else near(id, 0); }
+    }
     return best;
   }
   const dayFr = d => { const yd = B.dpy, doy = (d - 1) % yd; return `cycle ${Math.floor((d - 1) / yd) + 1}, ${SEASON[Math.min(3, Math.floor(doy * 4 / yd))]}, journée ${nf(d)}`; };
@@ -1071,7 +1302,7 @@ MAPS6_JS = r"""
       const c = (presenceOf(t)[0]).find(c => c[0] === cx && c[1] === cy);
       if (c) lines.push(`tribu ${esc(t)} : <b>${nf(c[2])}</b> midis de personnes ${m.on.cum ? 'jusqu’au cycle ' + Y : 'au cycle ' + Y}`);
     }
-    if ((m.on.presence || m.on.tracks) && yd) {
+    if (m.on.presence && yd) {
       const passed = yd.cells.get(cx + ',' + cy);
       if (passed) {
         const list = [...passed].filter(([id]) => shown(B.people[id])).sort((a, b) => b[1] - a[1]);
@@ -1085,7 +1316,7 @@ MAPS6_JS = r"""
     const r = m.cv.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
     const [wx, wy] = toWorld(px, py), near = nearest(wx, wy);
     let html = '';
-    delete m.cv.dataset.person;
+    delete m.cv.dataset.person; delete m.cv.dataset.walker;
     if (near && near.camp && near.camp.cmp) {
       html = campTip(near.camp);
       m.hover = null;
@@ -1100,10 +1331,10 @@ MAPS6_JS = r"""
     } else if (near && near.birth) {
       html = `<b>${who(near.birth[0])}</b> naît<br>${dayFr(near.birth[3])}<br><span class=m>cliquer : sa fiche</span>`;
       m.cv.dataset.person = near.birth[0]; m.hover = near;
-    } else if (near && near.track) {
-      const [id, [day]] = near.track;
-      html = `<b>${who(id)}</b> à midi<br>${dayFr(day)}<br><span class=m>cliquer : sa fiche</span>`;
-      m.cv.dataset.person = id; m.hover = near;
+    } else if (near && near.walk) {
+      const [id, i] = near.walk, pts = WK.data.people[id], p = pts[i];
+      html = `<b>${who(id)}</b> · ${clock(WK.day, p[0])}<br>${walkWhat(pts, i)}<br><span class=m>${id === WK.who ? dayFr(WK.day) : 'cliquer : voir sa journée'}</span>`;
+      m.cv.dataset.walker = id; m.hover = near;
     } else if (wx >= 0 && wy >= 0 && wx < B.tiles[0] && wy < B.tiles[1]) html = cellLines(wx, wy).join('<br>');
     else m.hover = null;
     if (!html) { m.tip.hidden = true; } else {
@@ -1127,7 +1358,7 @@ MAPS6_JS = r"""
       out.push(`<span>${span[0].toUpperCase() + span.slice(1)} : ${bits.join(', ')}. Survoler : qui, quand ; cliquer : sa fiche.</span>`);
     }
     if (m.on.presence) out.push(TS().map(t => `<span>midis de la tribu ${esc(t)} ${span} : peu<i class=ramp style="background:linear-gradient(90deg,color-mix(in srgb,${tc(t)} 14%,transparent),${tc(t)})"></i>souvent (jusqu’à ${nf(presenceOf(t)[1])} midis de personnes par case de ${B.cell} m)</span>`).join(''));
-    if (m.on.tracks && yd) out.push(`<span>Trajets du cycle ${Y} : une ligne par personne, de midi en midi ; le point cerclé de blanc, son dernier midi.</span>`);
+    if (m.on.walks) out.push(walkLegend());
     const mv = yd ? yd.moves.filter(x => shown(x[0])).length : 0;
     if (m.on.moves && yd) out.push(`<span>${mv} maison${mv > 1 ? 's' : ''} déplacée${mv > 1 ? 's' : ''} au cycle ${Y} (trait sarcelle, de l’ancienne à la nouvelle).</span>`);
     if (m.on.known) out.push(`<span>Lieux connus à la fin du cycle ${Y} : pleins, vus par l’un d’eux ; encadrés, entendus au feu seulement.</span>`);
@@ -1144,6 +1375,8 @@ MAPS6_JS = r"""
     try { if (m.on.shade || m.on.alt) await loadRelief(); if (m.on.food) await loadFood(); }
     catch (e) { leg.textContent = 'les données de ce calque n’ont pas pu être lues (' + e.message + ')'; return; }
     m.hover = null; m.tip.hidden = true;
+    wp.hidden = !m.on.walks;
+    if (m.on.walks) { if (!WK.day) WK.day = (Y - 1) * B.dpy + 1; await loadWalks(); return; }
     legend(); draw();
   }
   function buildLayers() {
@@ -1162,6 +1395,7 @@ MAPS6_JS = r"""
     const f = (y - 1) * B.dpy + 1;
     yrLabel.textContent = `journées ${nf(f)} à ${nf(f + B.dpy - 1)}`;
     try { await year(y); } catch (e) { yrLabel.textContent = 'cycle ' + y + ' (illisible)'; }
+    if (WK.day && (WK.day < f || WK.day >= f + B.dpy)) { WK.day = f; if (m.on.walks) loadWalks(); }
     if (Y === y) { m.hover = null; m.tip.hidden = true; legend(); draw(); drawFrise(); }
   }
   function bind() {
@@ -1194,6 +1428,8 @@ MAPS6_JS = r"""
     m.cv.addEventListener('pointerup', () => { drag = null; m.cv.classList.remove('drag'); });
     m.cv.addEventListener('pointerleave', () => { m.tip.hidden = true; m.hover = null; delete m.cv.dataset.person; draw(); });
     m.cv.addEventListener('click', e => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+    m.cv.addEventListener('click', e => { if (!e.defaultPrevented && m.cv.dataset.walker) pickWalker(m.cv.dataset.walker, false); });
+    bindWalks();
     m.cv.addEventListener('wheel', e => { e.preventDefault(); const r = m.cv.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top); }, {passive: false});
     fig.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { const [w, h] = size(); zoomAt(b.dataset.z === '1' ? 1.5 : 1 / 1.5, w / 2, h / 2); });
     new ResizeObserver(() => { draw(); drawFrise(); }).observe(fig);

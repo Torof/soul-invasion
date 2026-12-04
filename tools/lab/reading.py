@@ -260,6 +260,54 @@ class Store:
         return data
 
 
+    def walks_path(self, serie, run):
+        return os.path.join(self.runs_dir, serie, run + ".walks.jsonl")
+
+    def walks_day(self, serie, run, day):
+        """One journée of the run's walks (`NAME.walks.jsonl`, beside its data, 4 December 2026)
+        as JSON text, `{"head": {"format", "ticks_per_day", "night_from_percent", "codes"},
+        "walks": {"day", "people": {id: [tick, x, y, code, …]}}}`; the journée with no point gives
+        `"walks": null`; None when the file is missing or unreadable. The file is indexed once
+        (each journée's offset), then a journée is read alone."""
+        path = self.walks_path(serie, run)
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            return None
+        key = ("walks", path)
+        hit = self.cache.get(key)
+        if not hit or hit[0] != mtime:
+            index, head = {}, None
+            try:
+                with open(path, "rb") as f:
+                    head = f.readline().decode("utf-8").strip()
+                    json.loads(head)
+                    while True:
+                        at = f.tell()
+                        line = f.readline()
+                        if not line:
+                            break
+                        m = re.match(rb'\{"day":(\d+),', line)
+                        if m:
+                            index[int(m.group(1))] = (at, len(line))
+            except (OSError, ValueError, UnicodeDecodeError):
+                return None
+            if len(self.cache) > 64:
+                self.cache.clear()
+            hit = self.cache[key] = (mtime, (head, index))
+        head, index = hit[1]
+        if day not in index:
+            return '{"head":' + head + ',"walks":null}'
+        at, n = index[day]
+        try:
+            with open(path, "rb") as f:
+                f.seek(at)
+                line = f.read(n).decode("utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            return None
+        return '{"head":' + head + ',"walks":' + line + '}'
+
+
 def tribes(d):
     """The tribes' letters, in the order of the camps."""
     seen = []
@@ -729,11 +777,9 @@ document.querySelectorAll('[data-map]').forEach(m => {
     const k = sampleAt(day);
     let out = '';
     if (k >= 0) {
-      const trail = {};
-      for (let i = Math.max(0, k - 4); i < k; i++) for (const [id, x, y] of pos[i][1]) (trail[id] = trail[id] || []).push(x + ',' + y);
+      // the noon dots alone: a line from noon to noon is no walk (4 December 2026)
       for (const [id, x, y] of pos[k][1]) {
         const c = colour(id);
-        if (trail[id]) out += `<polyline fill="none" stroke="${c}" stroke-opacity=".45" stroke-width="${r / 3}" points="${trail[id].join(' ')} ${x},${y}"/>`;
         out += `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" stroke="#fff" stroke-width="${r / 4}"><title>${data.names[id] || id}, journée ${pos[k][0]}</title></circle>`;
       }
     }
@@ -764,8 +810,8 @@ def positions_of(d):
 
 def map_svg(d, uid, side="", show_deaths=True):
     """The map of movements over time: the vivarium's picture with a day slider (play/pause),
-    the living as dots coloured by tribe (from `positions`, when the run has them) with their
-    trail of the last days, the dead as a small cross where they fell from the day they die,
+    the living as dots coloured by tribe (from `positions`, when the run has them; no line from
+    noon to noon, which no one walked), the dead as a small cross where they fell from the day they die,
     the camp's path year by year, and, as an option, the year's presence heatmap."""
     m = d.get("map") or {}
     uri = m.get("data_uri")
@@ -2262,11 +2308,9 @@ function initMap2(m) {
   function drawDots(k) {
     let out = '';
     if (k >= 0) {
-      const trail = {};
-      for (let i = Math.max(0, k - 4); i < k; i++) for (const [id, x, y] of pos[i][1]) (trail[id] = trail[id] || []).push(x + ',' + y);
+      // the noon dots alone: a line from noon to noon is no walk (4 December 2026)
       for (const [id, x, y] of pos[k][1]) {
         const c = data.colors[data.tribe[id]] || '#444';
-        if (trail[id]) out += `<polyline fill="none" stroke="${c}" stroke-opacity=".5" stroke-width="${data.r / 3}" points="${trail[id].join(' ')} ${x},${y}"/>`;
         out += `<circle data-person="${id}" cx="${x}" cy="${y}" r="${data.r}" fill="${c}" stroke="#fff" stroke-width="${data.r / 4}" style="cursor:pointer"><title>personne ${id} (${data.tribe[id]}), journée ${pos[k][0]} : cliquez pour sa fiche</title></circle>`;
       }
     }

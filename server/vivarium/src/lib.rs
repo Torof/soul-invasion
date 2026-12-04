@@ -72,7 +72,9 @@ pub mod land_food;
 pub mod lands;
 // --- the hearth's pooling (25 November 2026): its own module ---
 pub mod place;
+// --- the walks as they were (4 December 2026) ---
 pub mod pooling;
+pub mod walks;
 // --- end of the hearth's pooling ---
 pub mod png;
 // --- the problems (26 November 2026): their own module ---
@@ -2235,6 +2237,10 @@ pub struct Report {
     /// sleepers, spouses, a mother and her small child, families; the
     /// tiles shared; the wakings by a neighbour.
     pub place: place::PlaceProbe,
+    /// The walks as they were (4 December 2026): each body's turning
+    /// points, written beside the JSON, and the map seen, the walks with
+    /// no way found, the metres the grown walked.
+    pub walks: walks::WalksProbe,
     /// The reserve learnt (O11, 3 December 2026): what the living believe
     /// of food's keep and of their journée's eating at the end, and what
     /// was learnt in the run.
@@ -2946,6 +2952,8 @@ pub fn run_watched(
     water_probe.founders(&world, &brains);
     let mut fatigue_probe = fatigue::FatigueProbe::default();
     let mut place_probe = place::PlaceProbe::default();
+    let mut walks_probe = walks::WalksProbe::new(&world, content);
+    walks_probe.start(&world, content);
     let mut children_probe = children::ChildrenProbe::default();
     let mut fire_probe = fire::FirePresence::default();
     let mut camps_probe = camps::Camps::default();
@@ -3079,6 +3087,7 @@ pub fn run_watched(
         water_probe.tick((&world, &brains, content), &events);
         fatigue_probe.tick((&world, &brains, content), &events);
         place_probe.tick(&world, &events);
+        walks_probe.events(&world, content, &events);
         children_probe.tick((&world, &brains, content), &events);
         fire_probe.tick(&world, &events);
         // --- end of the hearth's pooling ---
@@ -3441,6 +3450,7 @@ pub fn run_watched(
         // --- the food carried home (25 November 2026) ---
         carried.thoughts((&world, &brains, content), &decisions, &batch);
         // --- end of the food carried home ---
+        walks_probe.decisions(&world, &brains, &decisions);
         for (body, decision) in decisions {
             people.entry(body).or_default().note(
                 Entry {
@@ -3997,6 +4007,7 @@ pub fn run_watched(
                     .collect(),
             ));
             positions.push((day, standing));
+            walks_probe.noon(&world, content);
             fatigue_probe.noon(&world, &brains, content);
             // The stored food at noon (D55): what the tribe's living carry.
             let carried = reserves(&world, content, &people);
@@ -4240,6 +4251,10 @@ pub fn run_watched(
         children: children_probe,
         fire_presence: fire_probe,
         place: place_probe,
+        walks: {
+            walks_probe.finish(&world);
+            walks_probe
+        },
         campements: camps_probe,
         burning: burning::json(
             content.burning.as_ref().map(|_| world.fire_log()),
@@ -9018,6 +9033,56 @@ mod tests {
             .sum();
         let gathered: u64 = report.people.values().map(|p| p.gathered_j).sum();
         assert_eq!(picked, gathered);
+    }
+
+    #[test]
+    fn the_walks_are_traced_point_by_point_with_their_reasons() {
+        let settings = Settings { days: 3, ..small() };
+        let report = run_checked(&settings, &forced_trials());
+        let json = report.walks.json();
+        assert!(json["seen_chunks"].as_u64().unwrap() > 0);
+        assert!(json["seen_chunks"].as_u64() <= json["chunks"].as_u64());
+        let (planned, failed) = (
+            json["path_searches"].as_u64().unwrap(),
+            json["path_searches_failed"].as_u64().unwrap(),
+        );
+        assert!(planned > 0 && failed <= planned, "{json}");
+        assert!(json["grown_walked_m"].as_u64().unwrap() > 0, "{json}");
+        let text = report.walks.lines();
+        let mut lines = text.lines();
+        let head: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        let codes: Vec<&str> = head["codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_str().unwrap())
+            .collect();
+        assert!(codes.iter().any(|c| c.starts_with("walk:")), "{codes:?}");
+        let mut days = 0;
+        let mut points = 0;
+        for line in lines {
+            let day: serde_json::Value = serde_json::from_str(line).unwrap();
+            days += 1;
+            for flat in day["people"].as_object().unwrap().values() {
+                let flat = flat.as_array().unwrap();
+                assert_eq!(flat.len() % 4, 0);
+                points += flat.len() / 4;
+                // Each body standing at dawn starts its journée there.
+                assert_eq!(
+                    codes[usize::try_from(flat[3].as_u64().unwrap()).unwrap()],
+                    "dawn"
+                );
+                let ticks: Vec<u64> = flat
+                    .iter()
+                    .step_by(4)
+                    .map(|t| t.as_u64().unwrap())
+                    .collect();
+                assert!(ticks.windows(2).all(|w| w[0] <= w[1]), "{ticks:?}");
+            }
+        }
+        // The three journées, and the dawn the last tick begins.
+        assert_eq!(days, 4);
+        assert_eq!(json["trace_points"].as_u64(), Some(points as u64));
     }
 
     #[test]

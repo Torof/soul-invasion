@@ -2235,6 +2235,11 @@ pub struct World {
     /// in two lanes ([`Searches`], D32). Never persisted, as `pending`.
     #[serde(skip)]
     searches: Searches,
+    /// The walks planned and their searches' outcomes
+    /// ([`World::path_searches`]): a count for the vivarium's measure,
+    /// read by no rule. Never persisted.
+    #[serde(skip)]
+    path_searches: [u64; 4],
     /// The bodies a player pilots, as the server last told
     /// ([`World::set_piloted`]): their searches go in the players' lane.
     /// Never persisted.
@@ -2399,6 +2404,7 @@ impl<'de> serde::Deserialize<'de> for World {
             pending: Vec::new(),
             grow_due: true,
             searches: Searches::default(),
+            path_searches: [0; 4],
             piloted: BTreeSet::new(),
             homes: BTreeMap::new(),
             camps: BTreeMap::new(),
@@ -2530,6 +2536,7 @@ impl World {
             pending: Vec::new(),
             grow_due: true,
             searches: Searches::default(),
+            path_searches: [0; 4],
             piloted: BTreeSet::new(),
             homes: BTreeMap::new(),
             camps: BTreeMap::new(),
@@ -2952,6 +2959,18 @@ impl World {
     /// Every body, in id order.
     pub fn bodies(&self) -> &[Body] {
         &self.bodies
+    }
+
+    /// The walks planned since the world was made or loaded (D32: each
+    /// order to walk and each look again), as `[planned, no way, target
+    /// in sight, target in sight and no way]`: a walk with no way found
+    /// to its target within sight and budget went straight, past or
+    /// along an obstacle, or nowhere; a target beyond sight is never
+    /// searched for, so its walk has no way by the rule. A measure for
+    /// the vivarium (4 December 2026); no rule reads it.
+    #[must_use]
+    pub fn path_searches(&self) -> [u64; 4] {
+        self.path_searches
     }
 
     /// A body by id.
@@ -5484,7 +5503,19 @@ impl World {
             self.bodies[index].skirted = Skirted::Not;
             self.bodies[index].went.clear();
         }
-        let (plan, work) = self.plan_walk(index, target, rules);
+        // What it sees from where it stands (D32): its way is looked for
+        // within it.
+        let tile = from.tile();
+        let sight = i32::try_from(self.sight_tiles_at(tile, rules)).unwrap_or(i32::MAX);
+        let (plan, work) = self.plan_walk(index, target, sight, rules);
+        let in_sight = target.x.abs_diff(tile.x) <= sight.unsigned_abs()
+            && target.y.abs_diff(tile.y) <= sight.unsigned_abs();
+        let no_way = !matches!(plan, Plan::Path(_));
+        let counts = &mut self.path_searches;
+        counts[0] += 1;
+        counts[1] += u64::from(no_way);
+        counts[2] += u64::from(in_sight);
+        counts[3] += u64::from(in_sight && no_way);
         let walk_speed = rules.movement.walk_speed_cm_per_s;
         let walks = |route: Vec<FinePos>| Event::BodyWalks {
             body: id,
@@ -5598,13 +5629,12 @@ impl World {
     /// straight walk, back to its line beyond it; else, having skirted
     /// once, nowhere; else straight to the obstacle when it stands short
     /// of it, and along it when it stands before it ([`Map::skirt`]).
-    fn plan_walk(&self, index: usize, target: Pos, rules: &Content) -> (Plan, u32) {
+    fn plan_walk(&self, index: usize, target: Pos, sight: i32, rules: &Content) -> (Plan, u32) {
         let movement = &rules.movement;
         let cost = |t: Terrain| movement.cost(t);
         let body = &self.bodies[index];
         let from = body.at;
         let tile = from.tile();
-        let sight = i32::try_from(self.sight_tiles_at(tile, rules)).unwrap_or(i32::MAX);
         let trunks = self.trunks();
         let blocked = |p: Pos| trunks.blocks(p);
         let budget = movement.path_budget_tiles;
