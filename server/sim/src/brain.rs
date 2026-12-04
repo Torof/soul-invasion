@@ -4238,15 +4238,42 @@ impl Mind {
         // Its known way, unless the straight line is worth the risk: its
         // way is longer than the line it expects to walk (the line times
         // its learnt detour) and nothing it knows bars the line, an
-        // obstacle kept or water or rock it saw ([`seen_barred`]).
+        // obstacle kept or water or rock it saw ([`seen_barred`]). In the
+        // dark it sees nothing of the land a shortcut would cross, so it
+        // cannot judge one: its known way (lot 3c; the project lead's case
+        // of seed 503, person 13, journée 14, back home at 2:00 after a
+        // river stopped her on the unseen line).
         let straight = u64::try_from(far(here, to).isqrt()).unwrap_or(u64::MAX);
         let expected = straight.saturating_mul(self.carte.detour_permille()) / 1000;
         let way = u64::try_from(walk_tiles(here, &walk.points)).unwrap_or(u64::MAX);
-        if way <= expected || kept || seen_barred(world, rules, self, (here, to)) {
+        if way <= expected
+            || kept
+            || too_dark(world, rules, here)
+            || seen_barred(world, rules, self, (here, to))
+        {
             MapReach::Known(walk)
         } else {
             MapReach::Unknown
         }
+    }
+
+    /// What the walk from `here` to `to` is, as its map knows it, in
+    /// tiles (lot 3c of the mental map; lot 6's principle brought forward
+    /// for water): the way its map knows there, as long as its map holds
+    /// it (`carte::Walk::tiles`: its routes as long as it walked them, the
+    /// measure its map chose the way by), if any, else the straight line
+    /// times its learnt detour. Never the straight line alone: it knows
+    /// how long its ways are.
+    fn walk_cost(&self, world: &World, rules: &Content, (here, to): (Pos, Pos)) -> u64 {
+        let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b).isqrt()).unwrap_or(u64::MAX);
+        if let Some(lived) = self.carte.lived_in(place_of(to, place_side(rules))) {
+            let sees = seer(world, rules, here);
+            if let Some(walk) = self.carte.way((here, lived, carte::Goal::Spot(to)), &sees) {
+                let landmark = walk.points.last().copied().unwrap_or(here);
+                return walk.tiles.saturating_add(tiles(landmark, to));
+            }
+        }
+        tiles(here, to).saturating_mul(self.carte.detour_permille()) / 1000
     }
 
     /// The way its map knows from `here` to the spot `to` of a square it
@@ -4260,7 +4287,7 @@ impl Mind {
         (here, to): (Pos, Pos),
     ) -> Option<carte::Walk> {
         let lived = self.carte.lived_in(place_of(to, place_side(rules)))?;
-        let sees = |p: Pos| sees_clear(world, rules, here, p);
+        let sees = seer(world, rules, here);
         let mut walk = self
             .carte
             .way((here, lived, carte::Goal::Spot(to)), &sees)?;
@@ -4281,7 +4308,7 @@ impl Mind {
         let Some(lived) = self.carte.lived_in(place_of(to, place_side(rules))) else {
             return true;
         };
-        let sees = |p: Pos| sees_clear(world, rules, here, p);
+        let sees = seer(world, rules, here);
         !self.carte.leads_to((here, world.tick().0), lived, &sees)
     }
 
@@ -12462,7 +12489,11 @@ fn decide_own(
         }
         // No way its map knows (lot 2b): the line barred by an obstacle it
         // keeps, it searches on round it; come to the point of its search
-        // and the line open, home straight.
+        // and the line open, home straight. Open as it sees it too (lot
+        // 3c: before, only its obstacles were asked; a body whose camp had
+        // moved while it was away saw the river a few tiles ahead on its
+        // line home, left its search, was stopped and began a new one,
+        // 802 times, seed 503, person 23).
         if next.is_none() {
             let at_turn = mind
                 .detour
@@ -12470,6 +12501,13 @@ fn decide_own(
             next = if mind.bars(world, (here, camp))
                 || mind.blocked.is_some()
                 || !feet_clear(world, (id, here, camp))
+                || at_turn
+                    && seen_on_line(
+                        world.map(),
+                        (here, sight_at(world, rules, here)),
+                        (here, camp),
+                    )
+                    .is_some()
             {
                 detour_step(world, rules, mind, (id, here, camp))
             } else if at_turn {
@@ -15692,10 +15730,12 @@ fn seen_barred(world: &World, rules: &Content, mind: &Mind, (here, to): (Pos, Po
     !seen_clear(map, &eyes, (here, to))
 }
 
-/// Whether a body at `here` sees `to` within its sight now, on a clear
-/// line (no water nor rock).
-fn sees_clear(world: &World, rules: &Content, here: Pos, to: Pos) -> bool {
-    within(here, to, sight_at(world, rules, here)) && clear_line(world.map(), here, to)
+/// Whether a body at `here` sees a point within its sight now, on a
+/// clear line (no water nor rock): its sight read once for the many
+/// points a way by its map asks of (lot 3c: every point of its routes).
+fn seer<'a>(world: &'a World, rules: &Content, here: Pos) -> impl Fn(Pos) -> bool + 'a {
+    let sight = sight_at(world, rules, here);
+    move |to: Pos| within(here, to, sight) && clear_line(world.map(), here, to)
 }
 
 /// A walk by its map from `here` to the landmark `to`, for `goal`
@@ -15708,7 +15748,7 @@ fn map_walk(
     here: Pos,
     (to, goal): (u32, carte::Goal),
 ) -> Option<Pos> {
-    let sees = |p: Pos| sees_clear(world, rules, here, p);
+    let sees = seer(world, rules, here);
     let mut walk = mind.carte.way((here, to, goal), &sees)?;
     // A point under its feet is walked already.
     while walk.next + 1 < walk.points.len() && within(here, walk.points[walk.next], ELBOW_TILES) {

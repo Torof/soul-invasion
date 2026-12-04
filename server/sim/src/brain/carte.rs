@@ -274,6 +274,10 @@ pub(super) struct Walk {
     /// How many of the first points are points of its thread, walked
     /// back.
     pub thread: usize,
+    /// How long it is as its map chose it, in tiles (lot 3c): to its
+    /// entry, straight or back along its thread, then each route as long
+    /// as it walked it.
+    pub tiles: u64,
 }
 
 impl Walk {
@@ -770,10 +774,13 @@ impl Carte {
     /// The way by its map from `here` to the landmark `to` (the study,
     /// § 3.4, its step « connu »), for `goal`: from the landmark its
     /// thread started at, back along the thread, or from a landmark it
-    /// `sees` (within its sight, on a clear line), then by routes, the
-    /// shortest by their lengths in tiles; taken up at the point nearest
-    /// the end that it sees, the points before let go. `None`: no way it
-    /// knows.
+    /// `sees` (within its sight, on a clear line), or from a point of a
+    /// route it sees, along that route to either end (lot 3c: walking a
+    /// route out of sight of its landmarks, its way went back along its
+    /// thread, and a nearer water became the nearer, at each step, seed
+    /// 503), then by routes, the shortest by their lengths in tiles;
+    /// taken up at the point nearest the end that it sees, the points
+    /// before let go. `None`: no way it knows.
     pub(super) fn way(
         &self,
         (here, to, goal): (Pos, u32, Goal),
@@ -794,7 +801,29 @@ impl Carte {
                 entries.push((i, u64::from(dist(here, m.at)), false));
             }
         }
-        let (via, at) = self.shortest(&entries, target)?;
+        // A point of a route it sees: along the route to each end, the
+        // way the route was walked.
+        let mut onto: Vec<(usize, u64, (usize, usize, bool))> = Vec::new();
+        for (r, route) in self.routes.iter().enumerate() {
+            let (Some(a), Some(b)) = (self.index(route.ends.0), self.index(route.ends.1)) else {
+                continue;
+            };
+            let mut along = 0_u64;
+            let mut before = self.marks[a].at;
+            for (k, &e) in route.elbows.iter().enumerate() {
+                along += u64::from(dist(before, e));
+                before = e;
+                if sees(e) {
+                    let to_a = along.min(u64::from(route.tiles));
+                    let to_b = u64::from(route.tiles) - to_a;
+                    let near = u64::from(dist(here, e));
+                    onto.push((a, near + to_a, (r, k, false)));
+                    onto.push((b, near + to_b, (r, k, true)));
+                }
+            }
+        }
+        entries.extend(onto.iter().map(|&(i, c, _)| (i, c, false)));
+        let (via, at, tiles) = self.shortest(&entries, target)?;
         // The chain of routes, from the entry to the target.
         let mut chain = Vec::new();
         let mut node = target;
@@ -806,6 +835,23 @@ impl Carte {
         let mut points = Vec::new();
         if at {
             points.extend(self.thread.iter().rev());
+        } else if let Some(&(_, _, (r, k, ahead))) = onto
+            .iter()
+            .filter(|(i, _, _)| *i == node)
+            .min_by_key(|(_, c, _)| *c)
+            .filter(|(_, c, _)| {
+                // Entered by the route only when the landmark itself, seen,
+                // is not as near (the order `shortest` takes its entries).
+                let m = &self.marks[node];
+                m.barred.is_some() || !sees(m.at) || *c < u64::from(dist(here, m.at))
+            })
+        {
+            let elbows = &self.routes[r].elbows;
+            if ahead {
+                points.extend(elbows[k..].iter().copied());
+            } else {
+                points.extend(elbows[..=k].iter().rev().copied());
+            }
         }
         let thread = points.len();
         points.push(self.marks[node].at);
@@ -828,6 +874,7 @@ impl Carte {
             points: points.split_off(first),
             next: 0,
             thread: thread.saturating_sub(first),
+            tiles,
         })
     }
 
@@ -937,7 +984,7 @@ impl Carte {
         &self,
         entries: &[(usize, u64, bool)],
         target: usize,
-    ) -> Option<(Vec<Option<(usize, usize)>>, bool)> {
+    ) -> Option<(Vec<Option<(usize, usize)>>, bool, u64)> {
         let n = self.marks.len();
         let mut cost = vec![u64::MAX; n];
         let mut via: Vec<Option<(usize, usize)>> = vec![None; n];
@@ -975,7 +1022,7 @@ impl Carte {
         if cost[target] == u64::MAX {
             return None;
         }
-        Some((via, by_thread[target]))
+        Some((via, by_thread[target], cost[target]))
     }
 
     /// What it holds, for the measures.
@@ -1249,6 +1296,41 @@ mod tests {
         // memory « no way past there » is lived false.
         carte.stood_beyond(&map, Pos::new(52, 70));
         assert!(!carte.bars(&map, north, (2, 30)));
+    }
+
+    #[test]
+    fn on_a_route_out_of_sight_of_its_landmarks_its_way_goes_on_along_the_route() {
+        // Two landmarks joined by a route with elbows; it stands by the
+        // middle elbow and sees only that one: its way goes on along the
+        // route to the far landmark, as long as what is left of it.
+        let mut carte = Carte::default();
+        let a = carte.add(Kind::Water, Pos::new(0, 0), (0, 0), 1);
+        let b = carte.add(Kind::Water, Pos::new(300, 0), (9, 0), 1);
+        carte.routes.push(Route {
+            ends: (a, b),
+            elbows: vec![Pos::new(100, 0), Pos::new(200, 0)],
+            tiles: 300,
+            milliminutes: 0,
+            times: 1,
+            day: 1,
+        });
+        let here = Pos::new(100, 5);
+        let sees = |p: Pos| within_sight(here, p, 20);
+        let walk = carte
+            .way((here, b, Goal::Spot(Pos::new(300, 0))), &sees)
+            .expect("the way along the route");
+        assert_eq!(
+            walk.points,
+            vec![Pos::new(100, 0), Pos::new(200, 0), Pos::new(300, 0)]
+        );
+        assert_eq!(walk.tiles, 5 + 200);
+        // Farther on, what is left is shorter by what it walked.
+        let here = Pos::new(200, 5);
+        let sees = |p: Pos| within_sight(here, p, 20);
+        let walk = carte
+            .way((here, b, Goal::Spot(Pos::new(300, 0))), &sees)
+            .expect("the way along the route");
+        assert_eq!(walk.tiles, 5 + 100);
     }
 
     #[test]
