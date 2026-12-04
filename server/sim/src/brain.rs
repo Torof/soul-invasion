@@ -311,10 +311,6 @@ enum Doing {
     /// lying alone, or to the woman it gives it to (D56, amended 27
     /// November 2026).
     Search,
-    /// Thirsty with no water seen and none remembered, walking behind
-    /// one of its own it sees walking away (D60, amended 28 November
-    /// 2026).
-    Behind(BodyId),
     /// A young child walking behind its carer, to her, or to where it
     /// last saw her (O16, amended 1 December 2026).
     Carer(BodyId),
@@ -332,13 +328,6 @@ enum Glance {
     Members,
     /// A member waiting by its caller: it thinks when the caller sets off.
     Caller(BodyId),
-    /// Thirsty, walking on and looking for water (D60, amended 28
-    /// November 2026): it thinks when it sees its mother, its father or
-    /// its spouse set off.
-    Own,
-    /// A few steps behind one of its own it walks behind (the same): it
-    /// thinks when it sees it farther, stopped, or no more.
-    Lead(BodyId),
 }
 
 /// A tree or plant a body is going to gather from, or gathers from.
@@ -11868,21 +11857,11 @@ fn decide_own(
     }
     let camp = mind.ways.home;
     // Thirst the new way (D60, second step), behind the content's
-    // `objective.thirst`: on `Turn::Go` it bears its thirst and goes on.
-    let new_thirst = rules.needs.objective.as_ref().filter(|o| o.thirst);
-    if thirsty && let Some(slot) = new_thirst {
+    // `objective.thirst`.
+    let new_thirst = rules.needs.objective.as_ref().is_some_and(|o| o.thirst);
+    if thirsty && new_thirst {
         let comings = mind.seasons.comings;
-        if let Turn::Decide(decision) = objective::thirst(
-            world,
-            rules,
-            slot,
-            (id, here),
-            mind,
-            (seed, comings),
-            parched,
-        ) {
-            return decision;
-        }
+        return objective::thirst(world, rules, (id, here), mind, (seed, comings));
     } else if thirsty {
         // At a drinking place: drink.
         if let Some(water) = water_by(map, here) {
@@ -11909,31 +11888,12 @@ fn decide_own(
             return decision(intention, Why::Thirst);
         }
         if let Some(place) = nearest {
-            let at_camp =
-                (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES;
             if mind.doing == Doing::ToDrink(place) && mind.stopped {
-                if at_camp {
-                    // Stopped short of it from its camp: forget it, look
-                    // again.
-                    mind.water.retain(|_, p| *p != place);
-                    mind.due = true;
-                    return None;
-                }
-                // Stopped short far from its camp: the way it knows to the
-                // water starts at the camp. It goes back there first.
-                mind.doing = Doing::Home;
-                setting_off(world, rules, (id, here, camp), mind, news);
-                mind.slot.say(Means::CampForWater);
-                return decision(
-                    Intention::MoveTo {
-                        body: id,
-                        target: camp,
-                    },
-                    Why::Thirst,
-                );
-            }
-            if mind.doing == Doing::Home && !mind.stopped && !at_camp {
-                // On its way back to the camp: it goes on.
+                // Stopped short of it: forget it, look again (O5, 4
+                // December 2026: before, stopped far from its camp, it
+                // walked back to its camp to take the way from there).
+                mind.water.retain(|_, p| *p != place);
+                mind.due = true;
                 return None;
             }
             mind.doing = Doing::ToDrink(place);
@@ -14080,8 +14040,6 @@ fn glance(
                     })
             })
         }
-        Glance::Own => objective::own_sets_off(world, rules, body),
-        Glance::Lead(own) => objective::lead_calls(world, rules, body, own),
     };
     if wake {
         mind.glance = None;
@@ -21531,7 +21489,18 @@ mod tests {
 
     #[test]
     fn a_thirsty_body_drinks_from_the_hollow_at_its_camp_rather_than_walk_to_the_river() {
-        let rules = wet_rules();
+        // Either way of thirst (O5, 4 December 2026: the new way too).
+        for new_way in [false, true] {
+            hollow_at_camp(new_way);
+        }
+    }
+
+    fn hollow_at_camp(new_way: bool) {
+        let mut rules = wet_rules();
+        rules.needs.objective = Some(crate::content::ObjectiveSlot {
+            thirst: new_way,
+            ..crate::content::ObjectiveSlot::placeholders()
+        });
         let mut world = field(64, 40, Pos::new(5, 5));
         let bark = world.spawn_hollow("birch_bark", 200, Pos::new(8, 6), &rules);
         world.pour_now(bark, 3000, &rules);
@@ -23095,40 +23064,26 @@ mod tests {
     }
 
     #[test]
-    fn stopped_short_of_the_water_far_from_its_camp_it_goes_back_there_first() {
-        let mut world = field(64, 40, Pos::new(25, 5));
-        thirst(&mut world, 60);
-        let rules = rules();
-        let id = world.bodies[0].id();
-        let mut mind = Mind::new(Pos::new(5, 5));
-        let place = DrinkingPlace {
-            stand: Pos::new(39, 5),
-            water: Pos::new(40, 5),
-        };
-        mind.water.insert(place.stand.chunk(), place);
-        mind.doing = Doing::ToDrink(place);
-        mind.stopped = true;
-        let decision = decide_alone(&world, &rules, id, &mut mind).expect("a decision");
-        assert_eq!(
-            decision,
-            Decision {
-                intention: Intention::MoveTo {
-                    body: id,
-                    target: Pos::new(5, 5)
-                },
-                why: Why::Thirst
-            }
-        );
-        assert_eq!(mind.drinking_places().count(), 1, "it keeps the place");
-        // On its way: it goes on.
-        mind.stopped = false;
-        assert_eq!(decide_alone(&world, &rules, id, &mut mind), None);
-        // Stopped short of it from the camp: it forgets it.
-        world.bodies[0].at = Pos::new(5, 5).centre();
-        mind.doing = Doing::ToDrink(place);
-        mind.stopped = true;
-        assert_eq!(decide_alone(&world, &rules, id, &mut mind), None);
-        assert_eq!(mind.drinking_places().count(), 0);
+    fn stopped_short_of_the_water_far_from_its_camp_it_forgets_it_and_never_goes_back_for_the_way()
+    {
+        // O5, 4 December 2026: before, stopped far from its camp, it
+        // walked back to its camp to take the way it knew from there.
+        for at in [Pos::new(25, 5), Pos::new(5, 5)] {
+            let mut world = field(64, 40, at);
+            thirst(&mut world, 60);
+            let rules = rules();
+            let id = world.bodies[0].id();
+            let mut mind = Mind::new(Pos::new(5, 5));
+            let place = DrinkingPlace {
+                stand: Pos::new(39, 5),
+                water: Pos::new(40, 5),
+            };
+            mind.water.insert(place.stand.chunk(), place);
+            mind.doing = Doing::ToDrink(place);
+            mind.stopped = true;
+            assert_eq!(decide_alone(&world, &rules, id, &mut mind), None, "{at:?}");
+            assert_eq!(mind.drinking_places().count(), 0, "{at:?}");
+        }
     }
 
     #[test]

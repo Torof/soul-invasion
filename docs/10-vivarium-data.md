@@ -828,13 +828,13 @@ clock, the only field no seed decides.
 | `objectives.by_source.*` | One source: `reflex` (a feeling present, a thing perceived, an act or two), `written` (written by us in the cascade), `kept_deed`, `trial`; with the new way of thirst, `own_memory` (a place where it lived its thirst ceasing) and `starting_memory` (a founder's, not lived yet); later `seen`, `heard`, `belief` | count |
 | `objectives.reflex_or_written_permille` | The share of the means taken that are `reflex` or `written`: **the starting figure, to bring down step by step** | per mille |
 | `objectives.by_means` | The means taken, by means | object |
-| `objectives.by_means.*` | One means of the cascade, by its name (`drink_here`, `to_known_water`, `gather_store`, `go_home`, `sleep`…; with the new way of thirst, `behind_own`: it walks behind one of its own it sees walking away; `unlabelled`: a decision no branch named) | count |
+| `objectives.by_means.*` | One means of the cascade, by its name (`drink_here`, `to_known_water`, `gather_store`, `go_home`, `sleep`…; with the new way of thirst, `to_noted_water`: it walks to a water it saw or heard of and never drank at (O5, 4 December 2026; `behind_own` and `camp_for_water` are gone); `unlabelled`: a decision no branch named) | count |
 | `objectives.by_root` | The objectives born, by the felt thing at their root | object |
 | `objectives.by_root.*` | One root: `thirst`, `hunger`, `fatigue` (fell asleep where it stood), `young_hungry`, `kin_absent`, `refusal` (a problem lived), `none_found` (the decision answers no felt thing of the moment) | count |
 | `objectives.by_want` | The objectives born, by what they want | object |
 | `objectives.by_want.*` | One want: `cease`, `have_food`, `have_hearth_food`, `have_made`, `be_at_camp`, `be_at_bed`, `be_at_new_home`, `be_at_group_place`, `be_at_farther`, `be_at_here` | count |
 | `objectives.ends` | The objectives ended, by how | object |
-| `objectives.ends.*` | One end: `ceased` (the felt thing at the root ceased), `reached` (lying down for the night, it sleeps), `refused` (the world refused and the cascade let it go), `replaced` (pushed out of the waiting ones), `dropped` (let go by the cascade as written, no root to judge it by), `cost` (given up) | count |
+| `objectives.ends.*` | One end: `ceased` (the felt thing at the root ceased), `reached` (lying down for the night, it sleeps), `refused` (the world refused and the cascade let it go), `replaced` (pushed out of the waiting ones), `dropped` (let go by the cascade as written, no root to judge it by); `cost` (given up by a clock) is gone since O50, 4 December 2026 | count |
 | `objectives.open_at_the_end` | Objectives born and not ended: those of the living at the run's end, and those of the dead | count |
 | `objectives.cost_minutes_by_end` | What the ended ones cost, summed by end: the time each was the active one | object |
 | `objectives.cost_minutes_by_end.*` | One end's sum | game minutes |
