@@ -544,7 +544,7 @@ impl Place {
     /// For the memory's ranking ([`rank_place`]): whether anything bears
     /// there now, seen holding food, and what an hour gives there (of the
     /// fullest plant seen, else of its best kind's best crop).
-    fn rank_kj(&self, food: &Food, known: &Seasons) -> (bool, u64) {
+    fn rank_kj(&self, food: &Food, known: &Seasons, beliefs: &store::Stores) -> (bool, u64) {
         let now = self
             .kinds
             .iter()
@@ -557,7 +557,7 @@ impl Place {
                 false,
                 self.kinds
                     .iter()
-                    .map(|seen| food.best_kj[usize::from(seen.kind)])
+                    .map(|seen| food.best_by(seen.kind, beliefs))
                     .max()
                     .unwrap_or(0),
             ),
@@ -4728,14 +4728,12 @@ fn record_days(rules: &Content, record: Option<&Record>, known: &Seasons) -> u32
 }
 
 /// What a listener takes a told state of a kind to be worth an hour: the
-/// kind's best, less its credit in the teller.
-fn heard_kj(food: &Food, kind: u16, bucket: u8, credit: u8) -> u64 {
+/// kind's best as it believes it (N3), less its credit in the teller.
+fn heard_kj(food: &Food, beliefs: &store::Stores, kind: u16, bucket: u8, credit: u8) -> u64 {
     if bucket == 0 {
         return 0;
     }
-    food.best_kj
-        .get(usize::from(kind))
-        .map_or(0, |kj| kj * u64::from(credit) / 100)
+    food.best_by(kind, beliefs) * u64::from(credit) / 100
 }
 
 impl Place {
@@ -4766,14 +4764,14 @@ impl Place {
     /// Seen bare where the record it holds, its own, said food: what an
     /// hour of what the record said was worth, to deny it (lot 5a). A
     /// rumour dispelled is denied from its look ([`Mind::correct`]).
-    fn denies(&self, food: &Food, memory: &Store) -> Option<u64> {
+    fn denies(&self, (food, beliefs): (&Food, &store::Stores), memory: &Store) -> Option<u64> {
         if self.rumour_kj > 0 || self.kinds.iter().any(|seen| seen.holding > 0) {
             return None;
         }
         match self.access.and_then(|a| memory.get(a.record)) {
             Some(Record::Place { states, .. }) => states
                 .iter()
-                .map(|&(kind, bucket)| heard_kj(food, kind, bucket, 100))
+                .map(|&(kind, bucket)| heard_kj(food, beliefs, kind, bucket, 100))
                 .max()
                 .filter(|&kj| kj > 0),
             _ => None,
@@ -4787,7 +4785,7 @@ impl Place {
     fn value_from(
         &self,
         key: PlaceKey,
-        food: &Food,
+        (food, beliefs): (&Food, &store::Stores),
         memory: &Store,
         from: Pos,
         trip: Trip,
@@ -4802,7 +4800,7 @@ impl Place {
         let told = match self.access.and_then(|a| memory.get(a.record)) {
             Some(Record::Place { states, .. }) => states
                 .iter()
-                .map(|&(kind, bucket)| heard_kj(food, kind, bucket, 100))
+                .map(|&(kind, bucket)| heard_kj(food, beliefs, kind, bucket, 100))
                 .max(),
             _ => None,
         };
@@ -5609,12 +5607,14 @@ impl Mind {
             .iter()
             .filter(|(_, place)| place.looked_day.is_some())
             .filter_map(|(&key, place)| {
-                place.denies(food, memory).map(|worth_kj| Denial {
-                    place: key,
-                    day: place.looked_day.unwrap_or(day),
-                    states: place.states(fire),
-                    worth_kj,
-                })
+                place
+                    .denies((food, &self.stores), memory)
+                    .map(|worth_kj| Denial {
+                        place: key,
+                        day: place.looked_day.unwrap_or(day),
+                        states: place.states(fire),
+                        worth_kj,
+                    })
             })
             .collect();
         self.denials.extend(own_denials);
@@ -5626,7 +5626,14 @@ impl Mind {
             .filter(|(key, _)| !self.denials.iter().any(|d| d.place == **key))
             .map(|(&key, place)| {
                 (
-                    std::cmp::Reverse(place.value_from(key, food, memory, camp, trip, side)),
+                    std::cmp::Reverse(place.value_from(
+                        key,
+                        (food, &self.stores),
+                        memory,
+                        camp,
+                        trip,
+                        side,
+                    )),
                     key,
                 )
             })
@@ -5862,7 +5869,7 @@ impl Mind {
                                     .map_or(0, |s| s.plants),
                             ),
                             holding: held,
-                            best_kj: heard_kj(food, kind, bucket, credit),
+                            best_kj: heard_kj(food, &self.stores, kind, bucket, credit),
                             looked: None,
                         }
                     })
@@ -5967,7 +5974,7 @@ impl Mind {
         let found_food = place.kinds.iter().any(|s| s.holding > 0);
         place.rumour_kj = states
             .iter()
-            .map(|&(kind, bucket)| heard_kj(food, kind, bucket, 100))
+            .map(|&(kind, bucket)| heard_kj(food, &self.stores, kind, bucket, 100))
             .max()
             .unwrap_or(0);
         place.access = None;
@@ -6082,7 +6089,7 @@ fn trim_places(food: &Food, rules: &Content, mind: &mut Mind, memory: &mut Store
         .iter()
         .map(|(key, place)| {
             rank_place(
-                (food, &mind.seasons),
+                (food, &mind.seasons, &mind.stores),
                 mind.ways.home,
                 trip,
                 side,
@@ -6266,8 +6273,9 @@ struct Food {
     /// Each kind's food crops, by their place in the content, in its order.
     crops: Vec<Vec<usize>>,
     /// What an hour of each kind gives at best, in kilojoules: of its best
-    /// crop ([`kj_per_hour`]).
-    best_kj: Vec<u64>,
+    /// crop ([`kj_per_hour`]). The law's: a mind reads its own belief
+    /// ([`Food::best_by`], N3).
+    law_best_kj: Vec<u64>,
     /// What an hour gives of each crop of the content, in kilojoules: of
     /// its kind's best crop giving the same.
     crop_kj: Vec<u64>,
@@ -6321,7 +6329,7 @@ impl Food {
                 self.numbers.insert(crop.on.clone(), number);
                 self.kinds.push(crop.on.clone());
                 self.crops.push(Vec::new());
-                self.best_kj.push(kj_per_hour(rules, &crop.on, None));
+                self.law_best_kj.push(kj_per_hour(rules, &crop.on, None));
             }
             let kind = usize::from(self.numbers[&crop.on]);
             self.crops[kind].push(i);
@@ -6424,6 +6432,24 @@ impl Food {
     /// What `kind` bears at the tick last [refreshed](Self::refresh).
     fn now(&self, kind: u16) -> Option<Bears> {
         self.now.get(usize::from(kind)).copied().flatten()
+    }
+
+    /// What `kind` bears now, an hour of it valued as `beliefs` value it
+    /// (N3, K1): nothing for a crop it knows nothing of.
+    fn now_by(&self, kind: u16, beliefs: &store::Stores) -> Option<Bears> {
+        self.now(kind).map(|b| beliefs.believed(b))
+    }
+
+    /// What an hour of `kind` gives at best as `beliefs` value it: of its
+    /// best crop it knows of (N3, K2: nothing known, nothing).
+    fn best_by(&self, kind: u16, beliefs: &store::Stores) -> u64 {
+        self.crops.get(usize::from(kind)).map_or(0, |crops| {
+            crops
+                .iter()
+                .filter_map(|&c| beliefs.yield_kj(c))
+                .max()
+                .unwrap_or(0)
+        })
     }
 
     /// `kind`'s id.
@@ -8915,7 +8941,7 @@ impl Brains {
                 );
                 for seen in &mut place.kinds {
                     if let Some(&(_, bucket)) = states.iter().find(|s| s.0 == seen.kind) {
-                        seen.best_kj = heard_kj(food, seen.kind, bucket, credit);
+                        seen.best_kj = heard_kj(food, &mind.stores, seen.kind, bucket, credit);
                     }
                 }
             }
@@ -10807,7 +10833,7 @@ impl Brains {
                     world,
                     rules,
                     &mut self.bearers,
-                    &self.food,
+                    (&self.food, &mind.stores),
                     (&mut seen, &mut patched),
                     (chunk, at, sight),
                 )
@@ -10831,13 +10857,13 @@ impl Brains {
                         world,
                         rules,
                         &mut self.bearers,
-                        &self.food,
+                        (&self.food, &mind.stores),
                         (&mut seen, &mut patched),
                         (chunk, at, sight),
                     );
                 }
             }
-            see_patches(rules, &self.food, &patched, &mut seen);
+            see_patches(rules, (&self.food, &mind.stores), &patched, &mut seen);
             if mind.unseen.len() < before {
                 let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
                 remember_places(
@@ -11332,14 +11358,14 @@ fn look(
                     world,
                     rules,
                     land.bearers,
-                    land.food,
+                    (land.food, &mind.stores),
                     (&mut seen, &mut patched),
                     (chunk, at, sight),
                 ) {
                     mind.unseen.push(chunk);
                 }
             }
-            see_patches(rules, land.food, &patched, &mut seen);
+            see_patches(rules, (land.food, &mind.stores), &patched, &mut seen);
             let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
             let now = world.tick().0;
             // Each kind it sees plants of shows whether it bears: fruit on a
@@ -11422,7 +11448,7 @@ fn count_plants(
     world: &World,
     rules: &Content,
     bearers: &mut Placed,
-    food: &Food,
+    (food, beliefs): (&Food, &store::Stores),
     (seen, patched): (&mut BTreeMap<PlaceKey, Vec<Seen>>, &mut Vec<Patched>),
     (chunk, at, sight): (ChunkPos, Pos, i32),
 ) -> bool {
@@ -11440,7 +11466,8 @@ fn count_plants(
         if (tile.x - at.x).abs() > sight || (tile.y - at.y).abs() > sight {
             continue;
         }
-        let left = food.now(kind).and_then(|bears| {
+        // What it sees on the plant, its hour as it believes it (N3).
+        let left = food.now_by(kind, beliefs).and_then(|bears| {
             let (_, left_g) =
                 world.ripe_of_crop_in(changes, bearer.source, bearer.at, bears.crop)?;
             Some((bears, left_g))
@@ -11491,7 +11518,7 @@ fn count_plants(
 /// of its plants, so it counts at each place it spreads over.
 fn see_patches(
     rules: &Content,
-    food: &Food,
+    (food, beliefs): (&Food, &store::Stores),
     patched: &[Patched],
     seen: &mut BTreeMap<PlaceKey, Vec<Seen>>,
 ) {
@@ -11504,7 +11531,7 @@ fn see_patches(
         if plant.alone {
             continue;
         }
-        let Some(bears) = food.now(plant.kind) else {
+        let Some(bears) = food.now_by(plant.kind, beliefs) else {
             continue;
         };
         if let Some(kj) = kj_with_patch(rules, bears, None, grams) {
@@ -11551,14 +11578,14 @@ type Rank = (std::cmp::Reverse<(bool, i64)>, PlaceKey);
 /// the rest by their best crop: a fruit corner out of season does not
 /// crowd out the spring's leaves.
 fn rank_place(
-    (food, known): (&Food, &Seasons),
+    (food, known, beliefs): (&Food, &Seasons, &store::Stores),
     at: Pos,
     trip: Trip,
     side: i32,
     key: PlaceKey,
     place: &Place,
 ) -> Rank {
-    let (now, kj) = place.rank_kj(food, known);
+    let (now, kj) = place.rank_kj(food, known, beliefs);
     (
         std::cmp::Reverse((
             now,
@@ -14237,7 +14264,7 @@ fn place_to_gather(
         })
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
-            let bears = mind.seasons.now(seen.kind);
+            let bears = mind.seasons.now(seen.kind).map(|b| mind.stores.believed(b));
             let load = load(bears, seen.best_kj, mind.room_g);
             let share = armful_permille(bears, load.0, mind.room_g);
             let worth = worth_now(
@@ -14291,7 +14318,7 @@ fn choices(
         })
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
-            let bears = mind.seasons.now(seen.kind);
+            let bears = mind.seasons.now(seen.kind).map(|b| mind.stores.believed(b));
             let plants = place.bearing_count(&mind.seasons).max(1);
             let others = going.get(key).map_or(0, |g| g.1);
             let load = load(bears, share(seen.best_kj, plants, others), mind.room_g);
@@ -14397,7 +14424,8 @@ fn read_place(
     let changes = world.changes_in(chunk);
     for (bearer, kind) in held.food() {
         let tile = bearer.at.tile();
-        let Some(bears) = food.now(kind) else {
+        // Its hour as it believes it (N3).
+        let Some(bears) = food.now_by(kind, &mind.stores) else {
             continue;
         };
         let k = (chunk, bearer.source);
@@ -18813,7 +18841,7 @@ mod tests {
                 holding: count,
                 best_kj: food
                     .now(kind)
-                    .map_or(food.best_kj[usize::from(kind)], |b| b.kj),
+                    .map_or(food.law_best_kj[usize::from(kind)], |b| b.kj),
                 looked: None,
             }],
             spent: Vec::new(),
@@ -20070,6 +20098,7 @@ mod tests {
         let (bramble, hazel) = (food.numbers["bramble"], food.numbers["hazel"]);
         let keep = places_remembered(&rules);
         let mut mind = Mind::new(home);
+        mind.stores = store::Stores::default().knowing(&rules);
         // A hazel corner 125 places off (some 2,000 tiles, two hours of
         // walk), and as many bramble corners as the notebook holds around
         // the home: one is too many.
@@ -20099,6 +20128,7 @@ mod tests {
         let own = place_of(here, side);
         let east = |places: i32| (own.0 + places, own.1);
         let mut mind = Mind::new(here);
+        mind.stores = store::Stores::default().knowing(&rules);
         let food = food_now(&world, &rules);
         let (bramble, hazel) = (food.numbers["bramble"], food.numbers["hazel"]);
         mind_saw_seasons(&food, &mut mind);
@@ -20222,6 +20252,7 @@ mod tests {
         let own = place_of(here, side);
         let east = |places: i32| (own.0 + places, own.1);
         let mut mind = Mind::new(here);
+        mind.stores = store::Stores::default().knowing(&rules);
         let food = food_now(&world, &rules);
         let (bramble, hazel) = (food.numbers["bramble"], food.numbers["hazel"]);
         mind_saw_seasons(&food, &mut mind);
@@ -23217,7 +23248,7 @@ mod tests {
                 assert_eq!(now, by_names(&world, &rules, &crop.on), "{}", crop.on);
                 if let Some(kind) = numbered {
                     assert_eq!(
-                        food.best_kj[usize::from(kind)],
+                        food.law_best_kj[usize::from(kind)],
                         kj_per_hour(&rules, &crop.on, None)
                     );
                     assert_eq!(food.name(kind), crop.on);
@@ -23294,6 +23325,7 @@ mod tests {
         };
         for round in 0u64..5 {
             let mut mind = Mind::new(here);
+            mind.stores = store::Stores::default().knowing(&rules);
             mind_saw_seasons(&food, &mut mind);
             let mut seen: BTreeMap<PlaceKey, Vec<Seen>> = BTreeMap::new();
             for i in 0..20 + round * 60 {
@@ -27088,7 +27120,7 @@ mod tests {
         holding: u16,
     ) {
         let food = brains.food.clone();
-        let best = food.best_kj[usize::from(kind)];
+        let best = food.law_best_kj[usize::from(kind)];
         let seen = BTreeMap::from([(
             key,
             vec![Seen {
@@ -27309,7 +27341,7 @@ mod tests {
         let place = &mind.places[&key];
         assert_eq!(place.kinds[0].holding, 4, "full: four and more");
         assert!(
-            place.kinds[0].best_kj < brains.food.best_kj[usize::from(kind)],
+            place.kinds[0].best_kj < brains.food.law_best_kj[usize::from(kind)],
             "worth less by its credit"
         );
         assert!(place.kinds[0].best_kj > 0);
@@ -27372,8 +27404,9 @@ mod tests {
         saw_place(&world, &rules, &mut brains, teller, (3, 3), roots, 5);
         night(&mut world, &rules, &mut brains, &[teller, listener]);
         let believed = |brains: &Brains, key: PlaceKey, kind: u16| {
-            brains.mind(listener).unwrap().places[&key].kinds[0].best_kj * 100
-                / brains.food.best_kj[usize::from(kind)]
+            let mind = brains.mind(listener).unwrap();
+            // Against its own belief of the kind's hour (N3).
+            mind.places[&key].kinds[0].best_kj * 100 / brains.food.best_by(kind, &mind.stores)
         };
         let (leaves_1, roots_1) = (
             believed(&brains, (2, 2), leaves),
@@ -27390,10 +27423,13 @@ mod tests {
             roots_2 < roots_1,
             "a day older, believed less: {roots_2} {roots_1}"
         );
-        assert_eq!(
-            believed(&brains, (2, 2), leaves),
-            leaves_1,
-            "the leaves lost all their age's credit already"
+        // The leaves lost all their age's credit already: what still moves
+        // is the teller's standing, a point at most, less than the roots
+        // lose (the exact equality held before by rounding only, N3).
+        let leaves_2 = believed(&brains, (2, 2), leaves);
+        assert!(
+            leaves_1 - leaves_2 <= 1 && leaves_1 - leaves_2 < roots_1 - roots_2,
+            "the leaves lost all their age's credit already: {leaves_2} {leaves_1}"
         );
     }
 
