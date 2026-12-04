@@ -1555,6 +1555,35 @@ fn starting_permille(rules: &Content, seed: u64, id: BodyId, what: u64) -> u64 {
     u64::from(low) + scatter::roll(seed, purpose::LEARN_LENGTH, &[u64::from(id.0), what]) % span
 }
 
+/// The ways, of eight from its camp ([`DIRECTIONS`]), where a body saw
+/// water bar a walk of its looking out that way (D56, corrected 4 December
+/// 2026): known, and barred, for the choice of the way it knows least
+/// ([`least_known`]); with no crossing known that way, the hope of the
+/// land beyond has nothing to stand on. Perception of what it saw, nothing
+/// told; held while the camp is the same (the ways are seen from it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WaterSides {
+    /// The camp the ways are seen from.
+    home: Pos,
+    /// One bit a way barred.
+    sides: u8,
+}
+
+impl WaterSides {
+    /// Whether the way `dir` from `home` was seen barred by water.
+    fn barred(self, home: Pos, dir: usize) -> bool {
+        self.home == home && self.sides & (1 << (dir % 8)) != 0
+    }
+
+    /// The way `dir` from `home` seen barred by water.
+    fn bar(&mut self, home: Pos, dir: usize) {
+        if self.home != home {
+            *self = WaterSides { home, sides: 0 };
+        }
+        self.sides |= 1 << (dir % 8);
+    }
+}
+
 /// The land a body found bare around its camp (D53, amended 25 November
 /// 2026; the project lead: "Hier j'ai fait le tour près du camp et il n'y
 /// avait rien, alors aujourd'hui je vais directement plus loin"): for
@@ -3485,6 +3514,9 @@ pub struct Mind {
     search_from: Option<Pos>,
     /// The land it found bare around its camp (amended 25 November 2026).
     bare: Bare,
+    /// The ways from its camp it saw barred by water looking out (D56,
+    /// corrected 4 December 2026).
+    water_sides: WaterSides,
     /// The land it found bare around the camp it left last (amended 30
     /// November 2026): what it knows of it while no crop came on, so the
     /// old home of a move is judged as it was chosen ([`Mind::known`]).
@@ -3778,6 +3810,7 @@ impl Mind {
             search_from: None,
             night_pace: None,
             bare: Bare::fresh(home, 0),
+            water_sides: WaterSides { home, sides: 0 },
             bare_left: None,
             seasons: Seasons::default(),
             sky: Sky::default(),
@@ -9762,8 +9795,9 @@ impl Brains {
             // was told.
             let mut list = choices(rules, world, (mind, id), camp, &rooms);
             let best = list.first().map_or(0, |l| l.3);
-            if best < mind.hope_of_unknown(world, rules) {
-                let octant = least_known(mind, rules, camp, seed, id, today64);
+            if best < mind.hope_of_unknown(world, rules)
+                && let Some(octant) = least_known(mind, rules, camp, seed, id, today64)
+            {
                 unreserve(&mut reserved, &mut rooms, id);
                 said.insert(id, (Act::Looked, None, None, octant));
                 continue;
@@ -12194,7 +12228,7 @@ fn decide_own(
                 Turn::Decide(decision) => return mind.says(decision, Means::Group),
             }
         }
-        if gathers && let Turn::Decide(decision) = look_out(world, rules, id, here, mind) {
+        if gathers && let Turn::Decide(decision) = look_out(world, rules, (id, here, seed), mind) {
             return mind.says(decision, Means::LookOut);
         }
     }
@@ -14252,12 +14286,35 @@ fn group_turn(
 /// December 2026: before, three legs written); then it gathers as any
 /// day. [`Turn::Go`]: no such plan, or its look ended; [`Turn::Decide`]:
 /// what it does.
-fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mind) -> Turn {
-    let Some(plan) = plan_today(world, mind).filter(|p| p.act == Act::Looked) else {
+fn look_out(
+    world: &World,
+    rules: &Content,
+    (id, here, seed): (BodyId, Pos, u64),
+    mind: &mut Mind,
+) -> Turn {
+    let Some(mut plan) = plan_today(world, mind).filter(|p| p.act == Act::Looked) else {
         return Turn::Go;
     };
     if mind.doing == Doing::Exploring(Why::Gather) && !mind.stopped {
         return Turn::Decide(None);
+    }
+    // Water seen barring its way out (corrected 4 December 2026): that
+    // way is known barred ([`WaterSides`]); it looks the way it knows
+    // least of those left, from its first leg, or its look ends.
+    if mind.doing == Doing::Exploring(Why::Gather)
+        && mind.blocked == Some(Blockage::Water)
+    {
+        let camp = mind.ways.home;
+        mind.water_sides.bar(camp, usize::from(plan.octant));
+        let Some(octant) = least_known(mind, rules, camp, seed, id, today(world)) else {
+            plan_done(mind);
+            return Turn::Go;
+        };
+        plan.octant = octant;
+        plan.legs = 0;
+        if let Some(p) = mind.plan.as_mut() {
+            (p.octant, p.legs) = (octant, 0);
+        }
     }
     let (now, side) = (world.tick().0, place_side(rules));
     if plan.legs > 0
@@ -14423,7 +14480,18 @@ fn share(kj: u64, plants: u32, others: u32) -> u64 {
 /// The way, one of eight from the camp, where `mind` knows the fewest
 /// places (D56): where one who goes looking goes; between ways as little
 /// known, the first from a turn drawn from the seed, the body and the day.
-fn least_known(mind: &Mind, rules: &Content, camp: Pos, seed: u64, id: BodyId, day: u64) -> u8 {
+/// A way it saw barred by water looking out is known, and barred
+/// ([`WaterSides`], corrected 4 December 2026: before, the water it saw
+/// counted as nothing, and it walked into it again and again); `None`
+/// when every way is.
+fn least_known(
+    mind: &Mind,
+    rules: &Content,
+    camp: Pos,
+    seed: u64,
+    id: BodyId,
+    day: u64,
+) -> Option<u8> {
     let side = place_side(rules);
     let mut counts = [0_u32; 8];
     for &key in mind.places.keys() {
@@ -14436,12 +14504,12 @@ fn least_known(mind: &Mind, rules: &Content, camp: Pos, seed: u64, id: BodyId, d
     let start =
         usize::try_from(scatter::roll(seed, purpose::FIRE_LOOK, &[u64::from(id.0), day, 1]) % 8)
             .expect("under eight");
-    let least = counts.iter().copied().min().unwrap_or(0);
+    let open = |i: usize| !mind.water_sides.barred(camp, i);
+    let least = (0..8).filter(|&i| open(i)).map(|i| counts[i]).min()?;
     let way = (0..8)
         .map(|i| (start + i) % 8)
-        .find(|&i| counts[i] == least)
-        .unwrap_or(start);
-    u8::try_from(way).expect("under eight")
+        .find(|&i| open(i) && counts[i] == least)?;
+    Some(u8::try_from(way).expect("under eight"))
 }
 
 /// What a body standing at a place reads there ([`read_place`]).
@@ -16601,6 +16669,16 @@ fn go_looking(
     (seed, comings): (u64, u32),
     need: Why,
 ) -> Option<Decision> {
+    // Water seen barring its leg out a way from the camp: that way is known
+    // barred (corrected 4 December 2026, [`WaterSides`]).
+    if matches!(mind.doing, Doing::Exploring(Why::Hunger | Why::Explore))
+        && mind.stopped
+        && mind.blocked == Some(Blockage::Water)
+        && let Some(leg) = mind.leg
+    {
+        let camp = mind.ways.home;
+        mind.water_sides.bar(camp, usize::from(leg.dir));
+    }
     if matches!(mind.doing, Doing::Exploring(_)) && mind.stopped && mind.set_off_from == Some(here)
     {
         mind.doing = Doing::Nothing;
@@ -16700,8 +16778,11 @@ fn explore(
     // that way and beyond where it stands; leg after leg farther while
     // that way stays the least known. Before, a spiral of eight legs a
     // ring round where it began; it is still walked at the map's edge.
-    let way = for_food.then(|| {
-        let dir = usize::from(least_known(mind, rules, camp, seed, id, day));
+    let way = for_food
+        .then(|| least_known(mind, rules, camp, seed, id, day))
+        .flatten()
+        .map(|dir| {
+        let dir = usize::from(dir);
         let (dx, dy) = DIRECTIONS[dir];
         let now_out = (here.x - camp.x).abs().max((here.y - camp.y).abs());
         let bare = i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX);
@@ -22499,6 +22580,65 @@ mod tests {
         mind.ways.home = Pos::new(300, 300);
         mind.bare.fade(mind.ways.home, 1);
         assert!(!mind.bare.any());
+    }
+
+    #[test]
+    fn water_seen_barring_a_way_out_makes_that_way_known_and_barred() {
+        // Corrected 4 December 2026: the way it knows least was chosen
+        // whatever water it saw barring it, and it walked into the water
+        // again and again (224 episodes, 1,046 h on seed 503).
+        let world = field(1000, 999, Pos::new(500, 500));
+        let rules = rules();
+        let (camp, id) = (Pos::new(500, 500), BodyId(1));
+        let target = |d: Option<Decision>| match d.unwrap().intention {
+            Intention::MoveTo { target, .. } => target,
+            other => panic!("{other:?}"),
+        };
+        let way = |p: Pos| octant(p.x - camp.x, p.y - camp.y);
+        let mut mind = Mind::new(camp);
+        let first = target(go_looking(&world, &rules, id, camp, &mut mind, (7, 0), Why::Hunger));
+        let dir = way(first);
+        let stood = Pos::new(first.x.midpoint(camp.x), first.y.midpoint(camp.y));
+        // Stopped short with no water seen: the same way again.
+        let mut other = mind.clone();
+        other.stopped = true;
+        let again = target(go_looking(&world, &rules, id, stood, &mut other, (7, 0), Why::Hunger));
+        assert_eq!(way(again), dir);
+        // Barred by water short of its leg's end: that way is known barred,
+        // the next leg goes the way it knows least of the others.
+        mind.stopped = true;
+        mind.blocked = Some(Blockage::Water);
+        let next = target(go_looking(&world, &rules, id, stood, &mut mind, (7, 0), Why::Hunger));
+        assert!(mind.water_sides.barred(camp, dir));
+        assert_ne!(way(next), dir);
+        // Every way barred: none left to hope for.
+        for d in 0..8 {
+            mind.water_sides.bar(camp, d);
+        }
+        assert_eq!(least_known(&mind, &rules, camp, 7, id, 0), None);
+        // Seen from another camp, the ways are other ways.
+        assert!(least_known(&mind, &rules, Pos::new(300, 300), 7, id, 0).is_some());
+        // One who goes looking, barred by water out its way: it looks the
+        // way it knows least of those left, from its first leg.
+        let mut looking = Mind::new(camp);
+        looking.plan = Some(Plan {
+            day: u32::try_from(today(&world)).unwrap(),
+            act: Act::Looked,
+            place: None,
+            leader: None,
+            octant: 0,
+            legs: 3,
+            done: false,
+            asked: None,
+            moving: false,
+        });
+        looking.doing = Doing::Exploring(Why::Gather);
+        (looking.stopped, looking.blocked) = (true, Some(Blockage::Water));
+        let _ = look_out(&world, &rules, (id, stood, 7), &mut looking);
+        assert!(looking.water_sides.barred(camp, 0));
+        let plan = looking.plan.unwrap();
+        assert_ne!(plan.octant, 0);
+        assert!(plan.legs <= 1);
     }
 
     /// The content with the trips' choice always out (`percent` 100) or
