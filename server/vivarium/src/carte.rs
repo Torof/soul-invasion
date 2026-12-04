@@ -5,14 +5,15 @@
 //! crossed) and the routes it walked between them; a walk whose straight
 //! line crosses water or rock it saw goes by its map.
 //!
-//! - **Water**: the dawns (body-days) on which a walk was barred by water,
-//!   and the marks of seen, not reached made and lifted.
+//! - **Water**: the dawns (body-days) on which a walk was barred by water.
+//! - **Obstacles** (lot 2, 4 December 2026): the walks barred that kept
+//!   an obstacle on the map, by cause, new or renewed; the obstacles let
+//!   go, by why; the obstacles held, read at noon.
 //! - **Landmarks and routes**: the arrivals at a landmark, by kind; the
 //!   landmarks new; the routes learnt new and walked again, in all and by
 //!   person.
 //! - **Walks by the map** to a place it did not see on a clear line,
-//!   begun, reached, and failed (a route's leg barred: the route
-//!   forgotten).
+//!   begun, reached, and failed (stopped short of the place).
 //! - **The map's size**, read on the living at each noon: landmarks,
 //!   routes, elbows, bytes; and at the run's last noon, how many times
 //!   each route held was walked.
@@ -29,8 +30,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
+use sim::Blockage;
 use sim::BodyId;
-use sim::brain::{Brains, LandmarkKind, News, PlaceKey, RouteStep};
+use sim::brain::{Brains, Fade, LandmarkKind, News, PlaceKey, RouteStep};
 use sim::map::{Map, Pos, line_clear};
 
 /// What one home's people reached and gathered beyond water or rock.
@@ -61,6 +63,8 @@ pub struct SizeSums {
     pub elbows: u64,
     /// Points of the day's threads, summed.
     pub thread: u64,
+    /// Obstacles held, summed.
+    pub obstacles: u64,
     /// Bytes, summed.
     pub bytes: u64,
     /// The most bytes one map took.
@@ -74,10 +78,13 @@ pub struct SizeSums {
 pub struct CarteProbe {
     /// Body-days a walk was barred by water.
     pub water_dawns: u64,
-    /// Marks of seen, not reached made by a body's own walk.
-    pub marks_made: u64,
-    /// Marks lifted by standing on the place.
-    pub marks_lifted_stood: u64,
+    /// Walks barred that kept an obstacle, by cause (water, rock, no
+    /// way), and of them those that made a new one.
+    pub obstacles_kept: [u64; 3],
+    /// Of them, a new obstacle.
+    pub obstacles_new: u64,
+    /// Obstacles let go, by why (beyond, route, room, doubt).
+    pub obstacles_faded: [u64; 4],
     /// Arrivals at a landmark, by kind (home, water, gathered, ford).
     pub arrivals: [u64; 4],
     /// Landmarks new, by kind.
@@ -88,7 +95,7 @@ pub struct CarteProbe {
     pub begun: u64,
     /// Of them, those that stood on the place at the end.
     pub reached: u64,
-    /// Walks by the map barred on a route's leg: the route forgotten.
+    /// Walks by the map to a place stopped short of it.
     pub failed: u64,
     /// Places stood on, first a day, beyond water or rock from the home.
     pub beyond: u64,
@@ -110,8 +117,17 @@ impl CarteProbe {
     /// Reads one piece of the brain's news.
     pub fn news(&mut self, news: &News, brains: &Brains) {
         match news {
-            News::Barred { cause: Some(_), .. } => self.marks_made += 1,
-            News::Reached { .. } => self.marks_lifted_stood += 1,
+            News::ObstacleKept { cause, new, .. } => {
+                self.obstacles_kept[match cause {
+                    Blockage::Water => 0,
+                    Blockage::Rock => 1,
+                    Blockage::NoWay => 2,
+                }] += 1;
+                self.obstacles_new += u64::from(*new);
+            }
+            News::ObstacleFaded { why, .. } => {
+                self.obstacles_faded[FADES.iter().position(|f| f == why).unwrap_or(0)] += 1;
+            }
             News::Route {
                 step, body, place, ..
             } => match *step {
@@ -182,6 +198,7 @@ impl CarteProbe {
             s.redone += u64::from(size.redone);
             s.elbows += u64::from(size.elbows);
             s.thread += u64::from(size.thread);
+            s.obstacles += u64::from(size.obstacles);
             s.bytes += size.bytes;
             s.bytes_max = s.bytes_max.max(size.bytes);
             s.most_times = s.most_times.max(size.most_times);
@@ -227,9 +244,18 @@ impl CarteProbe {
             .fold((0, 0), |(a, b), p| (a + p.0, b + p.1));
         json!({
             "dawns_stopped_by_water": self.water_dawns,
-            "marks": {
-                "made": self.marks_made,
-                "lifted_stood": self.marks_lifted_stood,
+            "obstacles": {
+                "kept": {
+                    "water": self.obstacles_kept[0],
+                    "rock": self.obstacles_kept[1],
+                    "no_way": self.obstacles_kept[2],
+                },
+                "new": self.obstacles_new,
+                "faded": FADES
+                    .iter()
+                    .zip(self.obstacles_faded)
+                    .map(|(f, n)| (f.name().to_owned(), json!(n)))
+                    .collect::<serde_json::Map<_, _>>(),
             },
             "arrivals": by_kind(&self.arrivals),
             "landmarks_new": by_kind(&self.new_landmarks),
@@ -251,6 +277,7 @@ impl CarteProbe {
                 "redone_x10": mean_x10(s.redone),
                 "elbows_x10": mean_x10(s.elbows),
                 "thread_x10": mean_x10(s.thread),
+                "obstacles_x10": mean_x10(s.obstacles),
                 "bytes": (s.samples > 0).then(|| s.bytes / s.samples),
                 "bytes_max": s.bytes_max,
                 "most_times": s.most_times,
@@ -296,6 +323,9 @@ const KINDS: [LandmarkKind; 4] = [
     LandmarkKind::Gathered,
     LandmarkKind::Ford,
 ];
+
+/// Why an obstacle is let go, in the order of the counters.
+const FADES: [Fade; 4] = [Fade::Beyond, Fade::Route, Fade::Room, Fade::Doubt];
 
 fn kind_index(kind: LandmarkKind) -> usize {
     KINDS.iter().position(|&k| k == kind).unwrap_or(0)
@@ -348,6 +378,43 @@ mod tests {
         assert_eq!(json["walks"]["reached"], 2);
         assert_eq!(json["walks"]["failed"], 1);
         assert_eq!(json["farthest_by_map_minutes_x10"], 123);
+    }
+
+    #[test]
+    fn the_obstacles_kept_and_let_go_are_counted() {
+        let mut probe = CarteProbe::default();
+        let brains = Brains::new(1);
+        let at = 0;
+        for (cause, new) in [
+            (Blockage::Water, true),
+            (Blockage::Water, false),
+            (Blockage::NoWay, true),
+        ] {
+            let news = News::ObstacleKept {
+                body: BodyId(1),
+                cause,
+                new,
+                at,
+            };
+            probe.news(&news, &brains);
+        }
+        for why in [Fade::Beyond, Fade::Doubt, Fade::Doubt] {
+            probe.news(
+                &News::ObstacleFaded {
+                    body: BodyId(1),
+                    why,
+                    at,
+                },
+                &brains,
+            );
+        }
+        let json = probe.json();
+        assert_eq!(json["obstacles"]["kept"]["water"], 2);
+        assert_eq!(json["obstacles"]["kept"]["no_way"], 1);
+        assert_eq!(json["obstacles"]["new"], 2);
+        assert_eq!(json["obstacles"]["faded"]["beyond"], 1);
+        assert_eq!(json["obstacles"]["faded"]["doubt"], 2);
+        assert_eq!(json["obstacles"]["faded"]["room"], 0);
     }
 
     #[test]

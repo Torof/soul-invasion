@@ -671,8 +671,6 @@ pub struct Quenched {
     pub last_day: u32,
     /// Held from the start and not lived yet.
     pub given: bool,
-    /// The day its walk there was last barred: left alone that day.
-    barred_day: Option<u32>,
 }
 
 impl Slot {
@@ -696,7 +694,6 @@ impl Slot {
                 times: q.times.saturating_add(1),
                 last_day: day,
                 given: false,
-                barred_day: None,
             };
         } else {
             self.quenched.push(Quenched {
@@ -704,7 +701,6 @@ impl Slot {
                 times: 1,
                 last_day: day,
                 given: false,
-                barred_day: None,
             });
         }
         while self.quenched.len() > cap.max(1) {
@@ -727,7 +723,6 @@ impl Slot {
                 times: 0,
                 last_day: day,
                 given: true,
-                barred_day: None,
             });
         }
     }
@@ -743,11 +738,13 @@ impl Slot {
 /// The reflexes first, always: at the water it drinks; water in a hollow
 /// it carries or sees, it drinks or walks there; water in its sight, it
 /// walks there. Then the nearest place where it lived its thirst
-/// ceasing, not barred today; else the nearest water it noted (seen on
-/// its way, heard of at the fire); else it walks on and looks. A walk
-/// stopped short of the water forgets the place seen or noted, and
-/// leaves the place remembered for the day. Never given up by a clock,
-/// never answered by walking behind another (O50, 4 December 2026).
+/// ceasing; else the nearest water it noted (seen on its way, heard of at
+/// the fire); else it walks on and looks. A water beyond an obstacle its
+/// map keeps from here is out of reach (lot 2 of the mental map, 4
+/// December 2026: before, a walk stopped short forgot the water seen or
+/// noted and left the place remembered for the day). Never given up by a
+/// clock, never answered by walking behind another (O50, 4 December
+/// 2026).
 pub(super) fn thirst(
     world: &World,
     rules: &Content,
@@ -773,24 +770,18 @@ pub(super) fn thirst(
             why: Why::Thirst,
         });
     }
-    let day = super::today_u32(world);
-    if let Doing::ToDrink(place) = mind.doing
+    if let Doing::ToDrink(_) = mind.doing
         && mind.stopped
     {
-        // Stopped short of it: the world refused the way.
-        mind.water.retain(|_, p| *p != place);
-        for q in &mut mind.slot.quenched {
-            if q.place == place {
-                q.barred_day = Some(day);
-            }
-        }
+        // Stopped short of it: what barred it is kept by its map.
         mind.doing = Doing::Nothing;
     }
     let sight = sight_at(world, rules, here);
+    let open = |p: &DrinkingPlace| !mind.bars(world, (here, p.stand));
     let in_sight = mind
         .water
         .values()
-        .filter(|p| within(p.stand, here, sight) && within(p.water, here, sight))
+        .filter(|p| within(p.stand, here, sight) && within(p.water, here, sight) && open(p))
         .min_by_key(|p| (far(p.stand, here), p.stand.y, p.stand.x))
         .copied();
     // Water in a hollow is water (D57, amended 29 November 2026): in one
@@ -813,7 +804,7 @@ pub(super) fn thirst(
         .slot
         .quenched
         .iter()
-        .filter(|q| q.barred_day != Some(day))
+        .filter(|q| open(&q.place))
         .min_by_key(|q| (far(q.place.stand, here), q.place.stand.y, q.place.stand.x))
         .copied();
     if let Some(q) = remembered {
@@ -830,6 +821,7 @@ pub(super) fn thirst(
     let noted = mind
         .water
         .values()
+        .filter(|p| open(p))
         .min_by_key(|p| (far(p.stand, here), p.stand.y, p.stand.x))
         .copied();
     if let Some(place) = noted {

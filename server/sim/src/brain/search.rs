@@ -1285,8 +1285,8 @@ pub(super) fn turn(
                 why: Why::Search,
             }));
         }
-        if mind.doing == Doing::Search && mind.stopped {
-            // Stopped short of it: it cannot get there.
+        if mind.bars(world, (here, at)) {
+            // Its map holds what bars the way there: it cannot get there.
             return end(mind);
         }
         mind.search = Some(search);
@@ -1347,7 +1347,7 @@ pub(super) fn turn(
                 why: Why::Search,
             }));
         }
-        if mind.doing == Doing::Search && mind.stopped {
+        if mind.bars(world, (here, at)) {
             return end(mind);
         }
         mind.search = Some(search);

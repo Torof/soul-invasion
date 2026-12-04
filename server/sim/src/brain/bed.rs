@@ -348,12 +348,13 @@ fn home_spot(
     seen: &Around,
     bed: &Bed,
     (id, here, home, anchor): (BodyId, Pos, Pos, Pos),
+    open: &dyn Fn(Pos) -> bool,
 ) -> Option<Pos> {
     let mut first_free = None;
     let mut best = None;
     'rings: for r in 0..=HOME_TILES {
         for p in ring(anchor, r, id.0) {
-            if !within(p, home, HOME_TILES) || !seen.free(world, p) {
+            if !within(p, home, HOME_TILES) || !seen.free(world, p) || !open(p) {
                 continue;
             }
             first_free.get_or_insert(p);
@@ -427,6 +428,10 @@ pub(super) fn place(
         mind.bed.own.push(s.id());
     }
     let seen = around(world, rules, (id, here, &mind.bed.own), claimed);
+    // A spot beyond what its map keeps barred from here is not one it
+    // walks to (lot 2 of the mental map, 4 December 2026: before, refused
+    // there, it asked the same spot again at each tick of the night).
+    let open = |p: Pos| p == here || !mind.bars(world, (here, p));
     // The flames in its sight, the nearest within its home's reach.
     let glow = if at_home {
         world
@@ -457,13 +462,13 @@ pub(super) fn place(
             .map(reach)
             .or(glow.filter(|_| mind.bed.warms))
             .unwrap_or(fire);
-        home_spot(world, &seen, &mind.bed, (id, here, home, anchor))
+        home_spot(world, &seen, &mind.bed, (id, here, home, anchor), &open)
     } else if seen.free(world, here) {
         Some(here)
     } else {
         (1..=OUT_TILES)
             .flat_map(|r| ring(here, r, id.0))
-            .find(|&p| seen.free(world, p))
+            .find(|&p| seen.free(world, p) && open(p))
     };
     let Some(spot) = target else {
         // Nowhere free near: it stands (the world refuses it lying).
