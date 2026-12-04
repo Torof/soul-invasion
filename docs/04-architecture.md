@@ -617,6 +617,7 @@ Each decision is recorded with its **reason** and its **consequences**. These ar
   - **O4 left** (night foraging and out-of-season gathering): lifting the night gate with no learned cost of the dark would send bodies gathering blind; it waits for the night block (P2). The out-of-season half belongs to lot 15.
   - **Whisper test**: written without a hoped number of trials or ways kept; the same reading for every way; a body may keep a way for a lucky week and drop a good one for a bad one.
   - **No content, protocol, storage or dependency change.**
+  - **Measured** (seed 503, 96 journées, 25 people, two tribes; before = lot 6): 75 alive, 42 births, 17 deaths (before 81, 47, 16). Trials begun by the will 213 → 183, kept 60 → 48; nights out tried 12 → 5.
 
 ### D51 — The vivarium runs fast: the world's step costs what moves
 - **Reason**: the project lead, 22 November 2026: "on va faire tourner beaucoup de runs… de plus en plus au cerveau… il va falloir des runs beaucoup plus rapides". The runs are the vivarium's judgement (D41, D50): a run of two tribes of 25 over 40 days took about a minute, and the brain's lots to come each ask for pairs of them. Lightening is measured first (`perf`, call stacks on a frame-pointer build), and a change that alters a result is wrong: the results must be the same before and after (D24).
