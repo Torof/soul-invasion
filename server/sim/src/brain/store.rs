@@ -32,6 +32,20 @@
 //!   doubled or halved, and (3 December 2026) the keep alone as the
 //!   horizon, which piled up a cycle of nuts.
 //!
+//! - **What an hour gives** (N3, K1 and K2, 4 December 2026; the same
+//!   study, its § 4.3): a body believes what an hour of gathering each
+//!   crop gives, in kJ ([`Yield`]); every choice of gathering reads that
+//!   belief, never the law (`per_hour_g`, the food's energy). Learnt by
+//!   living: the grams it gathered of a crop over the time it gathered it,
+//!   all its work on that crop summed, at its own pace (a child's slower
+//!   hands, a tired body's). Told: an hour it lived and changed since its
+//!   last fire is told there; a listener who has not lived that crop takes
+//!   it. The start kit: a founder remembers each crop's hour off the
+//!   truth by a factor drawn for it. A crop never gathered, heard of or
+//!   remembered is worth nothing to it (K2: one does not know what one
+//!   never saw done). Named simplification: the grams lived are turned
+//!   into kJ by the food's energy, the law's (K3, its next step).
+//!
 //! Lightness: a few bytes a food a body (a score of foods), four days of
 //! meals; read at its thought, learnt at the events that tell it.
 
@@ -63,6 +77,21 @@ pub struct Keep {
     fresh: bool,
 }
 
+/// What a body believes an hour of gathering one crop gives (N3, K1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Yield {
+    /// The crop, its index in the content.
+    pub crop: u16,
+    /// The kilojoules it believes an hour gives.
+    pub kj: u64,
+    /// How it came by it.
+    pub how: How,
+    /// Changed by its living since its last fire: told there.
+    fresh: bool,
+    /// What it gathered of the crop and the ticks it took, summed.
+    lived: (u64, u64),
+}
+
 /// The meals of the last journées kept for its usual day's eating.
 const DAYS_EATEN: usize = 4;
 
@@ -87,6 +116,10 @@ pub struct Stores {
     lean: Option<Lean>,
     /// The hungry journées running now.
     hungry: u32,
+    /// What it believes an hour of each crop gives (N3).
+    yields: Vec<Yield>,
+    /// The crop it gathers now, by its index, and the tick it began.
+    working: Option<(u16, u64)>,
 }
 
 /// The longest stretch of hungry journées a body knows (O11).
@@ -127,6 +160,98 @@ impl Stores {
     #[must_use]
     pub fn wanted(&self) -> u64 {
         self.wanted
+    }
+
+    /// What it believes an hour of the crop `crop` gives, kJ (N3).
+    #[must_use]
+    pub fn yield_kj(&self, crop: usize) -> Option<u64> {
+        self.yields
+            .iter()
+            .find(|y| usize::from(y.crop) == crop)
+            .map(|y| y.kj)
+    }
+
+    /// Its beliefs of what an hour of each crop gives.
+    #[must_use]
+    pub fn yields(&self) -> &[Yield] {
+        &self.yields
+    }
+
+    /// What `bears` gives an hour as it believes it: nothing for a crop
+    /// it knows nothing of (N3, K2).
+    pub(super) fn believed(&self, bears: super::Bears) -> super::Bears {
+        super::Bears {
+            kj: self.yield_kj(bears.crop).unwrap_or(0),
+            ..bears
+        }
+    }
+
+    fn set_yield(&mut self, crop: u16, kj: u64, how: How) -> bool {
+        if let Some(y) = self.yields.iter_mut().find(|y| y.crop == crop) {
+            let changed = y.kj != kj || y.how != how;
+            if changed {
+                y.fresh = how == How::Lived;
+            }
+            (y.kj, y.how) = (kj, how);
+            return changed;
+        }
+        self.yields.push(Yield {
+            crop,
+            kj,
+            how,
+            fresh: how == How::Lived,
+            lived: (0, 0),
+        });
+        true
+    }
+
+    /// It began to gather `crop` at `tick`.
+    pub(super) fn began_work(&mut self, crop: u16, tick: u64) {
+        self.working = Some((crop, tick));
+    }
+
+    /// It stopped gathering at `tick` with `grams`: the crop's hour, all
+    /// its work on it summed, at `kj_per_kg` and `per_hour` ticks an
+    /// hour. Whether its belief changed.
+    pub(super) fn stopped_work(
+        &mut self,
+        grams: u64,
+        tick: u64,
+        (kj_per_kg, per_hour): (u64, u64),
+    ) -> bool {
+        let Some((crop, since)) = self.working.take() else {
+            return false;
+        };
+        let ticks = tick.saturating_sub(since);
+        if ticks == 0 {
+            return false;
+        }
+        let lived = self
+            .yields
+            .iter()
+            .find(|y| y.crop == crop)
+            .map_or((0, 0), |y| y.lived);
+        let (g, t) = (lived.0 + grams, lived.1 + ticks);
+        let kj = g.saturating_mul(kj_per_kg).saturating_mul(per_hour) / 1000 / t.max(1);
+        let changed = self.set_yield(crop, kj, How::Lived);
+        if let Some(y) = self.yields.iter_mut().find(|y| y.crop == crop) {
+            y.lived = (g, t);
+        }
+        changed
+    }
+
+    /// What it heard told at a fire of a crop's hour: one it has not
+    /// lived it takes.
+    fn heard_yield(&mut self, crop: u16, kj: u64) -> bool {
+        let takes = self
+            .yields
+            .iter()
+            .find(|y| y.crop == crop)
+            .is_none_or(|y| y.how != How::Lived && y.kj != kj);
+        if takes {
+            self.set_yield(crop, kj, How::Told);
+        }
+        takes
     }
 
     fn set(&mut self, material: u16, days: u32, how: How) {
@@ -232,6 +357,19 @@ impl Stores {
         }
     }
 
+    /// The same store knowing every food crop's hour as the law gives it
+    /// (tests, N3).
+    #[cfg(test)]
+    pub(super) fn knowing(mut self, rules: &Content) -> Self {
+        for (i, crop) in rules.crops.iter().enumerate() {
+            if super::is_food(rules, &crop.gives) {
+                let kj = super::kj_per_hour(rules, &crop.on, Some(&crop.gives));
+                self.set_yield(u16::try_from(i).unwrap(), kj, How::Kit);
+            }
+        }
+        self
+    }
+
     /// The journées of the lean season it knows, lived or told (O11).
     #[must_use]
     pub fn lean_days(&self) -> Option<u32> {
@@ -282,6 +420,18 @@ impl Stores {
                 fresh: false,
             });
         }
+        // What an hour of each crop gives (N3): its food crops only.
+        for (i, crop) in rules.crops.iter().enumerate() {
+            let Ok(c) = u16::try_from(i) else {
+                continue;
+            };
+            if !super::is_food(rules, &crop.gives) {
+                continue;
+            }
+            let truth = super::kj_per_hour(rules, &crop.on, Some(&crop.gives));
+            let kj = truth * starting_permille(rules, seed, id, KIT_YIELDS + u64::from(c)) / 1000;
+            stores.set_yield(c, kj, How::Kit);
+        }
         if let Some(body) = world.body(id) {
             let truth = super::need_kj_per_day(rules, body);
             stores.need = Some((
@@ -299,11 +449,54 @@ impl Stores {
 const KIT_NEED: u64 = 1 << 20;
 /// See [`KIT_NEED`]: a food's keep, by its material.
 const KIT_KEEPS: u64 = (1 << 20) + 1;
+/// See [`KIT_NEED`]: a crop's hour, by its index (N3).
+const KIT_YIELDS: u64 = 1 << 21;
 
 impl Brains {
     /// What the events of the tick teach of food's keep and of a day's
     /// eating (O11): a food rotted in its arms, a meal still good, a
     /// journée closed.
+    /// A gathering begun or stopped: the crop's hour learnt from its own
+    /// grams over its own time (N3, K1). A crop not food teaches nothing.
+    fn stores_work(&mut self, event: &Event, world: &World, rules: &Content) {
+        let now = world.tick().0;
+        match event {
+            Event::WorkStarted { body, .. } => {
+                let crop = world
+                    .body(*body)
+                    .and_then(|b| b.work())
+                    .and_then(|w| w.crop)
+                    .and_then(|c| u16::try_from(c).ok());
+                if let (Some(mind), Some(crop)) = (self.minds.get_mut(body), crop) {
+                    mind.stores.began_work(crop, now);
+                }
+            }
+            Event::WorkStopped {
+                body, gives, grams, ..
+            } => {
+                let Some(mind) = self.minds.get_mut(body) else {
+                    return;
+                };
+                let kj_per_kg = rules
+                    .material(gives)
+                    .and_then(|m| m.food)
+                    .map_or(0, |f| u64::from(f.energy_kj_per_kg));
+                if kj_per_kg == 0 {
+                    mind.stores.working = None;
+                    return;
+                }
+                let per_hour = (world.calendar().ticks_per_day() / 24).max(1);
+                if mind
+                    .stores
+                    .stopped_work(u64::from(*grams), now, (kj_per_kg, per_hour))
+                {
+                    self.stores_learnt.yields_lived += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn stores_events(&mut self, events: &[Event], world: &World, rules: &Content) {
         let per_day = world.calendar().ticks_per_day().max(1);
         let per_cycle = world.calendar().days_per_cycle();
@@ -359,6 +552,9 @@ impl Brains {
                         self.stores_learnt.ate_good += 1;
                     }
                 }
+                Event::WorkStarted { .. } | Event::WorkStopped { .. } => {
+                    self.stores_work(event, world, rules);
+                }
                 Event::DayStarted { .. } => {
                     let per_day = world.calendar().ticks_per_day();
                     for (id, mind) in &mut self.minds {
@@ -392,8 +588,16 @@ impl Brains {
     pub(super) fn stores_told(&mut self, present: &[BodyId]) {
         let mut told: Vec<(BodyId, Keep)> = Vec::new();
         let mut leans: Vec<(BodyId, u32)> = Vec::new();
+        let mut hours: Vec<(BodyId, u16, u64)> = Vec::new();
         for id in present {
             if let Some(mind) = self.minds.get_mut(id) {
+                // The hours it lived and changed since its last fire (N3).
+                for y in &mut mind.stores.yields {
+                    if y.fresh {
+                        y.fresh = false;
+                        hours.push((*id, y.crop, y.kj));
+                    }
+                }
                 for k in &mut mind.stores.keeps {
                     if k.fresh {
                         k.fresh = false;
@@ -416,6 +620,15 @@ impl Brains {
                     && mind.stores.heard_lean(days)
                 {
                     self.stores_learnt.lean_told += 1;
+                }
+            }
+        }
+        for (teller, crop, kj) in hours {
+            for id in present.iter().filter(|&&p| p != teller) {
+                if let Some(mind) = self.minds.get_mut(id)
+                    && mind.stores.heard_yield(crop, kj)
+                {
+                    self.stores_learnt.yields_told += 1;
                 }
             }
         }
@@ -443,6 +656,10 @@ pub struct StoresLearnt {
     /// A lean season taken from a tale at a fire, longer than the one it
     /// knew (amended 3 December 2026).
     pub lean_told: u64,
+    /// A crop's hour changed by its own gathering (N3).
+    pub yields_lived: u64,
+    /// A crop's hour taken from a tale at a fire (N3).
+    pub yields_told: u64,
 }
 
 /// The beliefs of the living of food's keep and of a journée's eating at
@@ -466,6 +683,12 @@ pub struct StoresMeasure {
     pub lean: [u32; 3],
     /// The journées of the lean season known, the mean of who knows one.
     pub lean_days_mean: u64,
+    /// The crops' hours they believe, by how: the start kit, told, lived
+    /// (N3).
+    pub yields: [u32; 3],
+    /// How far a crop's hour believed is from the law's, per mille, the
+    /// mean (a lived one at the body's own pace).
+    pub yield_error_permille: u64,
     /// What was learnt in the run.
     pub learnt: StoresLearnt,
 }
@@ -487,6 +710,7 @@ impl Brains {
             ..StoresMeasure::default()
         };
         let (mut keep_err, mut keeps) = (0u64, 0u64);
+        let (mut yield_err, mut yields) = (0u64, 0u64);
         let (mut need_err, mut needs) = (0u64, 0u64);
         let mut lean_days = 0u64;
         for body in world.bodies() {
@@ -517,6 +741,13 @@ impl Brains {
                     keeps += 1;
                 }
             }
+            for y in &mind.stores.yields {
+                m.yields[y.how as usize] += 1;
+                let crop = &rules.crops[usize::from(y.crop)];
+                let truth = super::kj_per_hour(rules, &crop.on, Some(&crop.gives)).max(1);
+                yield_err += y.kj.abs_diff(truth) * 1000 / truth;
+                yields += 1;
+            }
             if let Some((kj, how)) = mind.stores.need {
                 m.need[usize::from(how == How::Lived)] += 1;
                 let truth = super::need_kj_per_day(rules, body).max(1);
@@ -525,6 +756,7 @@ impl Brains {
             }
         }
         m.keep_error_permille = keep_err / keeps.max(1);
+        m.yield_error_permille = yield_err / yields.max(1);
         m.need_error_permille = need_err / needs.max(1);
         m.lean_days_mean = lean_days / u64::from((m.lean[0] + m.lean[1]).max(1));
         m.wanted.sort_unstable();
@@ -577,10 +809,14 @@ mod tests {
     /// A field, `n` founders of thirty at the camp, a calendar of a
     /// journée of 7,200 ticks.
     fn camp(n: usize) -> (World, Content, Brains, Vec<crate::BodyId>) {
+        camp_in(n, Content::sample())
+    }
+
+    /// The same with `rules`.
+    fn camp_in(n: usize, mut rules: Content) -> (World, Content, Brains, Vec<crate::BodyId>) {
         let map = Map::filled(64, 64, Terrain::Grass).with_camp(5, 5);
         let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
         let per_year = u64::from(world.calendar().days_per_age_year());
-        let mut rules = Content::sample();
         rules.needs.learning = Some(Learning::placeholders());
         let ids: Vec<_> = (0..n)
             .map(|_| {
@@ -637,6 +873,84 @@ mod tests {
         brains.adopt_born(&world, &rules, born, ids[0]);
         let stores = brains.mind(born).unwrap().stores();
         assert!(stores.keeps().is_empty() && stores.need_how().is_none());
+    }
+
+    #[test]
+    fn a_founder_believes_each_crops_hour_off_the_truth_its_own_way_a_newborn_knows_none() {
+        // N3, K1 and K2 (4 December 2026): a content bearing crops.
+        let (mut world, rules, mut brains, ids) = camp_in(8, crate::crops::tests::content());
+        let (c, crop) = rules
+            .crops
+            .iter()
+            .enumerate()
+            .find(|(_, crop)| crate::brain::is_food(&rules, &crop.gives))
+            .unwrap();
+        let truth = crate::brain::kj_per_hour(&rules, &crop.on, Some(&crop.gives));
+        let believed: Vec<u64> = ids
+            .iter()
+            .map(|id| brains.mind(*id).unwrap().stores().yield_kj(c).unwrap())
+            .collect();
+        assert!(
+            believed.iter().any(|&kj| kj != believed[0]),
+            "each its own: {believed:?} (truth {truth})"
+        );
+        for &kj in &believed {
+            assert!(
+                kj * 10 >= truth * 7 - 10 && kj * 10 <= truth * 13,
+                "{kj} for {truth}"
+            );
+        }
+        let born = world.spawn_body(CAMP);
+        brains.adopt_born(&world, &rules, born, ids[0]);
+        let stores = brains.mind(born).unwrap().stores();
+        assert!(stores.yields().is_empty() && stores.yield_kj(c).is_none());
+        // A crop it knows nothing of is worth nothing to it.
+        let bears = crate::brain::Bears {
+            crop: c,
+            year: 0,
+            kj: truth,
+            per_hour_g: 0,
+        };
+        assert_eq!(stores.believed(bears).kj, 0);
+    }
+
+    #[test]
+    fn its_own_gathering_teaches_a_crops_hour_summed_and_it_is_told_at_the_fire() {
+        let (_world, _rules, mut brains, ids) = camp(3);
+        let (gatherer, listener, liver) = (ids[0], ids[1], ids[2]);
+        let crop = 0;
+        for (id, kj, how) in [
+            (gatherer, 5000, How::Kit),
+            (listener, 5000, How::Kit),
+            (liver, 2000, How::Lived),
+        ] {
+            brains
+                .minds
+                .get_mut(&id)
+                .unwrap()
+                .stores
+                .set_yield(crop, kj, how);
+        }
+        brains.stores_told(&[liver]);
+        // 500 g in an hour of 300 ticks, at 2,000 kJ a kilogram: 1,000 kJ.
+        let stores = &mut brains.minds.get_mut(&gatherer).unwrap().stores;
+        stores.began_work(crop, 0);
+        assert!(stores.stopped_work(500, 300, (2000, 300)));
+        assert_eq!(stores.yield_kj(0), Some(1000));
+        // A poorer hour after: both summed, 600 g in two hours.
+        stores.began_work(crop, 1000);
+        assert!(stores.stopped_work(100, 1300, (2000, 300)));
+        assert_eq!(stores.yield_kj(0), Some(600));
+        // Stopped with nothing begun: nothing learnt.
+        assert!(!stores.stopped_work(100, 1400, (2000, 300)));
+        brains.stores_told(&ids);
+        let heard = brains.mind(listener).unwrap().stores().yields()[0];
+        assert_eq!((heard.kj, heard.how), (600, How::Told));
+        let own = brains.mind(liver).unwrap().stores().yields()[0];
+        assert_eq!((own.kj, own.how), (2000, How::Lived));
+        assert_eq!(brains.stores_learnt().yields_told, 1);
+        brains.stores_told(&ids);
+        assert_eq!(brains.stores_learnt().yields_told, 1, "told once");
     }
 
     #[test]

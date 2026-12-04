@@ -7365,6 +7365,10 @@ fn stores_json(m: &sim::brain::StoresMeasure) -> serde_json::Value {
         "lean": {"lived": m.lean[0], "told": m.lean[1], "none": m.lean[2]},
         "lean_days_mean": m.lean_days_mean,
         "lean_told": m.learnt.lean_told,
+        "yields": {"kit": m.yields[0], "told": m.yields[1], "lived": m.yields[2]},
+        "yield_error_permille_mean": m.yield_error_permille,
+        "yields_lived": m.learnt.yields_lived,
+        "yields_told": m.learnt.yields_told,
     })
 }
 

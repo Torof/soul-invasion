@@ -2211,7 +2211,7 @@ mod tests {
         brains.adopt_at(&world, &rules, id, at);
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.tile_umin = crate::brain::HOUR_UMIN;
-        mind.stores = super::super::Stores::wanting(stock);
+        mind.stores = super::super::Stores::wanting(stock).knowing(&rules);
         let home = mind.ways.home;
         let camp = camp_of(&brains.reserves, home);
         let mut present = vec![id];
@@ -2323,7 +2323,7 @@ mod tests {
             brains.adopt_at(&world, &rules, id, home);
             let mind = brains.minds.get_mut(&id).unwrap();
             mind.tile_umin = crate::brain::HOUR_UMIN;
-            mind.stores = super::super::Stores::wanting(stock);
+            mind.stores = super::super::Stores::wanting(stock).knowing(&rules);
             brains.see_hearths(
                 &world,
                 &rules,
