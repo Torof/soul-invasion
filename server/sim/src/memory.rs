@@ -48,6 +48,8 @@ pub struct Fared {
     pub thirsty: bool,
     /// Cold the night before.
     pub cold: bool,
+    /// Hungry at nightfall (O36, 4 December 2026: what it felt is told).
+    pub hungry: bool,
     /// It changed its ways these days: a trial under way, a way copied or
     /// kept within `trial_days`. The judge leaves those out.
     pub changed: bool,

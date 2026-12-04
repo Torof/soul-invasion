@@ -984,6 +984,8 @@ pub struct HeardDays {
     pub thirsty: u32,
     /// Their days whose night before was cold.
     pub cold: u32,
+    /// Their days ended hungry.
+    pub hungry: u32,
     /// Days heard.
     pub days: u32,
     /// Nights at which some were heard.
@@ -997,6 +999,7 @@ impl HeardDays {
         self.thin += u32::from(fared.thin);
         self.thirsty += u32::from(fared.thirsty);
         self.cold += u32::from(fared.cold);
+        self.hungry += u32::from(fared.hungry);
         self.days += 1;
     }
 
@@ -1013,6 +1016,7 @@ impl HeardDays {
             thin_days: per(self.thin),
             thirsty_days: per(self.thirsty),
             cold_days: per(self.cold),
+            hungry_days: per(self.hungry),
             distress_days: 0,
             // Their nights and their effort are not heard.
             ties_per_day: 0,
@@ -1062,10 +1066,10 @@ fn step_up(way: Way, _before: &Ways, after: &Ways) -> bool {
 fn judge_due(
     (world, rules): (&World, &Content),
     (id, day, now, per_year): (BodyId, u64, u64, u32),
-    (body, mind, memory): (&crate::Body, &mut Mind, &mut Store),
+    (_, mind, memory): (&crate::Body, &mut Mind, &mut Store),
     (trial, news): (&Trial, &mut Vec<News>),
 ) {
-    let (kept, judged) = handwork::judge_trial(rules, per_year, body, mind, trial);
+    let (kept, judged) = handwork::judge_trial(rules, per_year, mind, trial);
     mind.learn_will(rules, kept);
     news.extend(believe_caller(
         rules,
@@ -1160,8 +1164,6 @@ struct Day {
     cold: bool,
     /// Hungry at nightfall ([`HUNGRY`] or more).
     hungry: bool,
-    /// Nothing gathered at all.
-    bare: bool,
     /// What its company and its family lacked it the night before, in
     /// per mille of a day of need ([`worth::night_ties`], D61).
     ties: u64,
@@ -1962,9 +1964,10 @@ struct Night {
 }
 
 impl Day {
-    /// A day of distress: any of its marks.
+    /// A day of distress: any mark its body felt (O35, 4 December 2026:
+    /// before, a day it gathered nothing was one too, fed or not).
     fn distress(self) -> bool {
-        self.thin || self.thirsty || self.cold || self.hungry || self.bare
+        self.thin || self.thirsty || self.cold || self.hungry
     }
 }
 
@@ -1980,7 +1983,10 @@ pub struct Lately {
     pub thirsty_days: u32,
     /// Days whose night before was cold.
     pub cold_days: u32,
-    /// Days of distress of any kind (thin, thirsty, cold, hungry, bare).
+    /// Days ended hungry.
+    pub hungry_days: u32,
+    /// Days of distress of any kind the body felt (thin, thirsty, cold,
+    /// hungry; O35, 4 December 2026: no longer a day it gathered nothing).
     pub distress_days: u32,
     /// What its company and its family lacked it a night, in per mille
     /// of a day of need (D61).
@@ -1991,18 +1997,30 @@ pub struct Lately {
 
 impl Lately {
     /// The judge's verdict (D50 b): nothing worsened and one thing
-    /// improved, over gathered a day, thin days, thirsty days and cold
-    /// days.
+    /// improved, over what the body felt (O36, 4 December 2026: before,
+    /// the kJ gathered counted, a surplus that rotted a progress): thin
+    /// days, thirsty days, cold days, hungry days, and what its nights and
+    /// its effort lacked it a day (D61).
     #[must_use]
     pub fn better_than(&self, before: &Self) -> bool {
-        let worse = self.kj_per_day < before.kj_per_day
-            || self.thin_days > before.thin_days
+        let felt = |l: &Self| i64::try_from(l.ties_per_day + l.toil_per_day).unwrap_or(i64::MAX);
+        self.better_by(before, felt(self) - felt(before))
+    }
+
+    /// [`Lately::better_than`] on the days' marks, what its nights and
+    /// effort lacked it more given apart as `lost` (D61).
+    #[must_use]
+    fn better_by(&self, before: &Self, lost: i64) -> bool {
+        let worse = self.thin_days > before.thin_days
             || self.thirsty_days > before.thirsty_days
-            || self.cold_days > before.cold_days;
-        let better = self.kj_per_day > before.kj_per_day
-            || self.thin_days < before.thin_days
+            || self.cold_days > before.cold_days
+            || self.hungry_days > before.hungry_days
+            || lost > 0;
+        let better = self.thin_days < before.thin_days
             || self.thirsty_days < before.thirsty_days
-            || self.cold_days < before.cold_days;
+            || self.cold_days < before.cold_days
+            || self.hungry_days < before.hungry_days
+            || lost < 0;
         !worse && better
     }
 
@@ -2019,6 +2037,7 @@ impl Lately {
             thin_days: per(self.thin_days),
             thirsty_days: per(self.thirsty_days),
             cold_days: per(self.cold_days),
+            hungry_days: per(self.hungry_days),
             distress_days: per(self.distress_days),
             ties_per_day: self.ties_per_day,
             toil_per_day: self.toil_per_day,
@@ -4242,6 +4261,7 @@ impl Mind {
             thin_days: count(|d| d.thin),
             thirsty_days: count(|d| d.thirsty),
             cold_days: count(|d| d.cold),
+            hungry_days: count(|d| d.hungry),
             distress_days: count(|d| d.distress()),
         }
     }
@@ -4391,17 +4411,11 @@ fn need_kj_per_day(rules: &Content, body: &Body) -> u64 {
 }
 
 /// The judge of `trial` (D50, amended by D55): against the mean of the
-/// days it heard at the fire of camp-mates who changed nothing, its own
-/// gathered kJ in per cent of its need as theirs; against its own days
-/// before only when it heard nobody. Kept if nothing worsened and one
+/// days it heard at the fire of camp-mates who changed nothing, on what
+/// each felt (O36); against its own days before only when it heard
+/// nobody. Kept if nothing worsened and one
 /// thing improved ([`Lately::better_than`]). With what it will tell.
-fn judge(
-    rules: &Content,
-    per_year: u32,
-    body: &Body,
-    mind: &Mind,
-    trial: &Trial,
-) -> (bool, Judged) {
+fn judge(rules: &Content, per_year: u32, mind: &Mind, trial: &Trial) -> (bool, Judged) {
     let trials = &rules.needs.trials;
     let days = trials.days_for(trial.way.key(), per_year);
     let during = mind.lately(days);
@@ -4418,22 +4432,12 @@ fn judge(
         let kept = if trial.way == Way::Home {
             grades.is_some_and(|(old, new)| new - old > MARGIN_PERMILLE)
         } else {
-            let need = need_kj_per_day(rules, body).max(1);
-            let less = |of: i64, by: i64| u64::try_from(of.saturating_sub(by)).unwrap_or(0);
-            if let Some(theirs) = trial.heard.mean(days) {
-                // In per cent of its need: the loss in per mille, by ten.
-                let percent = signed(during.kj_per_day * 100 / need);
-                let own = Lately {
-                    kj_per_day: less(percent, lost / 10),
-                    ..during
-                };
-                own.better_than(&theirs)
-            } else {
-                let own = Lately {
-                    kj_per_day: less(signed(during.kj_per_day), lost * signed(need) / 1000),
-                    ..during
-                };
-                own.better_than(&trial.before_days)
+            // On what it felt (O36, 4 December 2026), what its nights and
+            // its effort lacked it more against its own days before (the
+            // mates' are not heard).
+            match trial.heard.mean(days) {
+                Some(theirs) => during.better_by(&theirs, lost),
+                None => during.better_by(&trial.before_days, lost),
             }
         };
         (kept, grades)
@@ -5065,8 +5069,10 @@ impl Mind {
         true
     }
 
-    /// A day closed in distress or not: hungry or thirsty at nightfall, or
-    /// nothing gathered (D50, amended 23 November 2026: thirst too).
+    /// A day closed in distress or not: what its body felt, hungry,
+    /// thirsty or thin at nightfall, or cold the night before (D50,
+    /// amended 23 November 2026: thirst too; O35, 4 December 2026: no
+    /// longer a day it gathered nothing, fed by its hearth or not).
     fn distressed(&mut self, distress: bool) {
         self.distress_days = if distress {
             self.distress_days.saturating_add(1)
@@ -7582,7 +7588,6 @@ impl Brains {
                     thirsty,
                     cold,
                     hungry,
-                    bare: gathered_kj == 0,
                     ties,
                     toil: if rules.needs.worth.judges() {
                         worth::toil_of(world, rules, world.effort_today(id))
@@ -7608,7 +7613,16 @@ impl Brains {
                 kin_of,
                 &mut self.news,
             );
-            mind.distressed(hungry || thirsty || gathered_kj == 0);
+            mind.distressed(
+                Day {
+                    hungry,
+                    thirsty,
+                    cold,
+                    thin: c.is_thin(&rules.needs),
+                    ..Day::default()
+                }
+                .distress(),
+            );
             let (due, lapsed) =
                 problems::nightfall(rules, (id, day, now, per_year), mind, &mut self.news);
             if let Some(news) = due.and_then(|t| handwork::end_untried(mind, &t, (id, now))) {
@@ -8989,6 +9003,7 @@ impl Brains {
                         thin: last.thin,
                         thirsty: last.thirsty,
                         cold: last.cold,
+                        hungry: last.hungry,
                         changed: mind.changed_lately(rules, u64::from(day)),
                     },
                 ));
@@ -23519,14 +23534,15 @@ mod tests {
     }
 
     #[test]
-    fn distress_is_counted_at_nightfall_hungry_or_with_no_gather_at_all() {
+    fn distress_is_counted_at_nightfall_on_what_the_body_feels() {
         let mut world = field(64, 40, Pos::new(5, 5));
         let rules = rules();
         let mut brains = piloted(&world);
         let id = BodyId(1);
-        // Fed and nothing gathered: a day of distress.
+        // Fed and nothing gathered: no distress (O35, 4 December 2026:
+        // before, a day of distress).
         nightfall(&world, &rules, &mut brains);
-        assert_eq!(brains.mind(id).unwrap().distress_days(), 1);
+        assert_eq!(brains.mind(id).unwrap().distress_days(), 0);
         // Gathered something, not hungry: the count falls back to nought.
         brains.minds.get_mut(&id).unwrap().gathered_today_kj = 500;
         nightfall(&world, &rules, &mut brains);
@@ -23577,7 +23593,7 @@ mod tests {
             brains.minds.values().map(|m| m.ways).collect::<Vec<_>>(),
             before
         );
-        assert!(brains.minds.values().all(|m| m.distress_days() == 10));
+        assert!(brains.minds.values().all(|m| m.distress_days() == 0), "fed");
     }
 
     #[test]
@@ -23590,8 +23606,12 @@ mod tests {
         let mut brains = piloted(&world);
         let mut events = Vec::new();
         world.advance(1, &rules, &mut events);
-        // Day one closes: a day of distress each, one is the content's
-        // threshold, and the chance is whole: everyone starts a trial.
+        for body in &mut world.bodies {
+            body.condition.hunger = Gauge::at(HUNGRY);
+        }
+        // Day one closes hungry: a day of distress each, one is the
+        // content's threshold, and the chance is whole: everyone starts a
+        // trial.
         let news = nightfall(&world, &rules, &mut brains);
         assert_eq!(news.len(), brains.minds.len());
         let mut ways_tried = BTreeMap::new();
@@ -23617,9 +23637,10 @@ mod tests {
                 trial.before_days,
                 Lately {
                     distress_days: 1,
+                    hungry_days: 1,
                     ..Lately::default()
                 },
-                "the bare day before"
+                "the hungry day before"
             );
             *ways_tried.entry(*way).or_insert(0) += 1;
         }
@@ -23761,7 +23782,11 @@ mod tests {
         }
         let mut brains = piloted(&world);
         let mut nights = Vec::new();
-        // Kept alive and fresh: nobody drinks or eats here.
+        // Kept alive, hungry each nightfall but on day 3 (O35: distress is
+        // what the body feels): nobody drinks or eats here.
+        for body in &mut world.bodies {
+            body.condition.hunger = Gauge::at(HUNGRY);
+        }
         let fresh = world.bodies[0].condition.clone();
         for day in 2..=6 {
             if day > 2 {
@@ -23774,6 +23799,9 @@ mod tests {
             if day == 3 {
                 for mind in brains.minds.values_mut() {
                     mind.gathered_today_kj = 500;
+                }
+                for body in &mut world.bodies {
+                    body.condition.hunger = Gauge::at(0);
                 }
             }
             nights.push(nightfall(&world, &rules, &mut brains));
@@ -23825,7 +23853,7 @@ mod tests {
             ..Day::default()
         };
         let bare = Day {
-            bare: true,
+            hungry: true,
             ..Day::default()
         };
         // Days 2 and 3 of the first season, gathered; day 4, bare, opens
@@ -23835,6 +23863,7 @@ mod tests {
             before_trial(&world, trials, &mind, Way::SleepOut, 4),
             Lately {
                 distress_days: 2,
+                hungry_days: 2,
                 ..Lately::default()
             },
             "one day of its season, scaled to two"
@@ -23898,34 +23927,36 @@ mod tests {
 
     #[test]
     fn the_worlds_judgement_keeps_a_better_way_and_reverts_a_worse_one() {
+        // On what the body felt (O36, 4 December 2026): the kJ gathered
+        // no longer count.
         let before = Lately {
-            kj_per_day: 1000,
+            hungry_days: 1,
             thin_days: 1,
             ..Lately::default()
         };
-        let day = |kj, thin| Day {
-            gathered_kj: kj,
+        let day = |hungry, thin| Day {
+            hungry,
             thin,
             ..Day::default()
         };
-        // More a day, thin no more often: kept.
+        // Hungry and thin no more: kept.
         assert_eq!(
-            judged(before, day(1500, false), 1500, true, false, false),
+            judged(before, day(false, false), 0, false, false, false),
             (true, true)
         );
-        // More a day but thin more often: reverted.
+        // Thin more often: reverted.
         assert_eq!(
-            judged(before, day(1500, true), 1500, true, false, false),
+            judged(before, day(false, true), 0, true, false, false),
             (false, false)
         );
-        // Nothing better: reverted.
+        // Nothing better: reverted, however much more it gathered.
         assert_eq!(
-            judged(before, day(1000, true), 1000, false, false, false),
+            judged(before, day(true, true), 5000, false, false, false),
             (false, false)
         );
-        // The same a day, thin less often: kept.
+        // Thin less often: kept.
         assert_eq!(
-            judged(before, day(1000, false), 1000, false, false, false),
+            judged(before, day(true, false), 0, false, false, false),
             (true, true)
         );
     }
@@ -23947,10 +23978,11 @@ mod tests {
             judged(before, day(1500), 1500, false, true, false),
             (false, false)
         );
-        // More a day, cold no more often (one night, as before): kept.
+        // More a day, cold no more often (one night, as before): nothing
+        // felt better, reverted (O36: gathering more is no progress).
         assert_eq!(
             judged(before, day(1500), 1500, false, false, true),
-            (true, true)
+            (false, false)
         );
         // More a day, but cold two nights where it was one: reverted.
         assert_eq!(
@@ -23985,7 +24017,6 @@ mod tests {
             },
             Day {
                 hungry: true,
-                bare: true,
                 ..day(0)
             },
         ];
@@ -23996,6 +24027,7 @@ mod tests {
                 thin_days: 0,
                 thirsty_days: 1,
                 cold_days: 0,
+                hungry_days: 1,
                 distress_days: 2,
                 ..Lately::default()
             }
@@ -27812,8 +27844,8 @@ mod tests {
     }
 
     /// A trial of `me` judged at nightfall with `heard` days of unchanged
-    /// mates summed, its own last day gathering `kj`: kept?
-    fn judged_against(heard: HeardDays, before: Lately, kj: u64) -> bool {
+    /// mates summed, its own last day `hungry` or not: kept?
+    fn judged_against(heard: HeardDays, before: Lately, hungry: bool) -> bool {
         // The store judged on `trial_days`, not on its seasons.
         let mut rules = fire_rules();
         rules.needs.trials.horizon_seasons.clear();
@@ -27824,6 +27856,7 @@ mod tests {
         let mut events = Vec::new();
         world.advance(2 * world.calendar().ticks_per_day(), &rules, &mut events);
         world.spawn_body(Pos::new(5, 5));
+        world.bodies[0].condition.hunger = Gauge::at(if hungry { HUNGRY } else { 0 });
         let mut brains = piloted_with(&world, &rules);
         let me = BodyId(1);
         let mind = brains.minds.get_mut(&me).unwrap();
@@ -27839,16 +27872,16 @@ mod tests {
             problem: None,
         });
         mind.days = vec![Day {
-            gathered_kj: kj,
+            hungry,
             ..Day::default()
         }];
-        mind.gathered_today_kj = kj;
         let news = nightfall(&world, &rules, &mut brains);
         match news[..] {
             [
                 News::Tried {
                     kept, heard_days, ..
                 },
+                ..,
             ] => {
                 assert_eq!(heard_days, heard.days);
                 kept
@@ -27860,50 +27893,40 @@ mod tests {
     #[test]
     fn a_trial_is_judged_against_the_heard_days_of_unchanged_mates_and_against_itself_when_it_heard_nobody()
      {
-        let rules = fire_rules();
-        let (world, _) = camp_of(1, &rules);
-        let need = world.bodies[0].condition().need_j_per_day(&rules.needs) / 1000;
+        // On what the body felt (O36, 4 December 2026), not on the kJ.
         let before = Lately {
-            kj_per_day: 100,
+            hungry_days: 1,
             ..Lately::default()
         };
-        // Gathering 2,000 kJ a day where the week before gave 100: better
-        // than itself. But the mates who changed nothing gathered three
-        // needs a day: no better than them, given up.
+        // Hungry no more where the week before was: better than itself.
+        // But the mates who changed nothing were never hungry either: no
+        // better than them, given up.
         let luck = HeardDays {
-            kj_percent: 300 * 4,
             days: 4,
             nights: 2,
             ..HeardDays::default()
         };
         assert!(
-            judged_against(HeardDays::default(), before, 2000),
+            judged_against(HeardDays::default(), before, false),
             "against itself: kept"
         );
         assert!(
-            !judged_against(luck, before, 2000),
+            !judged_against(luck, before, false),
             "a week of shared luck keeps nothing"
         );
-        // The mates gathered half a need a day and were thin: better than them, kept.
+        // The mates were hungry every day: better than them, kept.
         let lean = HeardDays {
-            kj_percent: 50 * 4,
-            thin: 4,
+            hungry: 4,
             days: 4,
             nights: 2,
             ..HeardDays::default()
         };
         assert!(
-            judged_against(lean, before, need),
+            judged_against(lean, before, false),
             "better than the mates: kept"
         );
         // Equal to the mates on every count: not better, given up.
-        let same = HeardDays {
-            kj_percent: 100 * 4,
-            days: 4,
-            nights: 2,
-            ..HeardDays::default()
-        };
-        assert!(!judged_against(same, before, need));
+        assert!(!judged_against(lean, before, true));
     }
 
     #[test]
@@ -28105,7 +28128,7 @@ mod tests {
                 before: ways,
                 started_day: 0,
                 before_days: Lately {
-                    kj_per_day: if kept { 100 } else { 5000 },
+                    hungry_days: u32::from(kept),
                     ..Lately::default()
                 },
                 heard: HeardDays::default(),
@@ -29233,8 +29256,6 @@ mod tests {
         let mut rules = rules();
         rules.needs.trials.horizon_seasons = vec![("home".to_owned(), 1)];
         assert_eq!(rules.needs.trials.days_for("home", 50), 12, "a season");
-        let world = field(256, 250, Pos::new(5, 5));
-        let body = &world.bodies[0];
         let side = place_side(&rules);
         // The old home (0, 0): fed and watered, lonely nights. The new one
         // (8, 8), lived since the move: fed and watered, in company.
@@ -29263,7 +29284,6 @@ mod tests {
             mind.days = vec![
                 Day {
                     hungry: true,
-                    bare: true,
                     ..Day::default()
                 };
                 3
@@ -29283,13 +29303,13 @@ mod tests {
             (mind, trial)
         };
         let (mind, trial) = lived([0; SENSES]);
-        let (kept, judged) = judge(&rules, 50, body, &mind, &trial);
+        let (kept, judged) = judge(&rules, 50, &mind, &trial);
         // The old judge would give it up; the grade keeps it.
         assert!(!judged.during.better_than(&trial.before_days));
         assert!(kept, "graded better than the old home by the margin");
         // As lonely there as at the old home: no better, given up.
         let (mind, trial) = lived(LONELY);
-        assert!(!judge(&rules, 50, body, &mind, &trial).0);
+        assert!(!judge(&rules, 50, &mind, &trial).0);
     }
 
     #[test]
@@ -29969,15 +29989,11 @@ mod tests {
         let (mind, trial) = notes(true);
         let (was, is) = home_grades(&rules, &mind, &trial, 0).unwrap();
         assert!(is - was > MARGIN_PERMILLE, "{was} {is}");
-        assert!(judge(&rules, 50, &world_body(), &mind, &trial).0);
+        assert!(judge(&rules, 50, &mind, &trial).0);
         // Against the old home's summer it would have lost.
         let (mind, trial) = notes(false);
         let (was, is) = home_grades(&rules, &mind, &trial, 0).unwrap();
         assert!(is < was, "{was} {is}");
-    }
-
-    fn world_body() -> Body {
-        field(256, 250, Pos::new(5, 5)).bodies[0].clone()
     }
 
     #[test]
