@@ -623,13 +623,11 @@
     //                          own pace (a child, the old and the weak walk
     //                          slower: a far place is worth less to them).
     //                          0: no decisions, each day is its own.
-    // plants_per_gatherer:  2 — one who calls says "there is enough there
-    //                          for N": the trees and plants it saw holding
-    //                          food there, two a gatherer. A place told
-    //                          (heard, not seen) has the room its told
-    //                          state stands for (place_buckets).
-    // group_max:            6 — a group holds six at most, its caller
-    //                          with it.
+    // (O14, 4 December 2026: no room written, no group size) — a place
+    //                          is worth to each its share of the plants it
+    //                          knows holding there, among those it heard
+    //                          choose it before it spoke: a plant each
+    //                          while there are enough, then split.
     // follows_mother_years: absent (D69, step 3, 3 December 2026: no age
     //                          written) — who keeps to its carer is the
     //                          one its dependence count keeps to (the
@@ -707,8 +705,6 @@
     //                          make their own group near it.
     decisions: (
         choices: 3,
-        plants_per_gatherer: 2,
-        group_max: 6,
         carer_look_minutes: (360, 60),
         look_percent_by_will: [(0, 0), (100, 40)],
         look_legs: 3,

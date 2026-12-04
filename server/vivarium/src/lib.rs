@@ -813,9 +813,9 @@ pub struct DecisionYear {
     pub full_told: u32,
     /// What was said, by act ([`Act::ALL`]'s order).
     pub said: [u32; ACTS],
-    /// Choices passed over, the place's room taken.
-    pub skipped: u32,
-    /// Calls whose room was filled.
+    /// Joins where as many as the plants known there already went (O14).
+    pub crowded: u32,
+    /// Calls joined by as many as the plants their caller knew there.
     pub calls_full: u32,
     /// Bodies of the camp not at the fire, summed over the evenings.
     pub absent: u32,
@@ -4943,7 +4943,7 @@ fn counted_news(
         }
         News::Evening {
             by,
-            skipped,
+            crowded,
             calls_full,
             absent,
             full_told,
@@ -4955,7 +4955,7 @@ fn counted_news(
             add_review(counts, review);
             counts.evenings += 1;
             counts.full_told += u32::from(*full_told);
-            counts.skipped += skipped;
+            counts.crowded += crowded;
             counts.calls_full += calls_full;
             counts.absent += absent;
             true

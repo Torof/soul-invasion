@@ -788,8 +788,11 @@ pub struct HeldGoal {
     pub to: GoalTo,
     /// The day it was set.
     pub day: u32,
-    /// What it carried then, in kilojoules: half of it gone, it stops.
+    /// What it carried then, in kilojoules (before 4 December 2026, O29,
+    /// half of it gone, it stopped).
     pub load_kj: u64,
+    /// The walk then, in tiles.
+    pub tiles: u32,
 }
 
 /// What a held goal is for (D56, amended 24 November 2026). Only the
@@ -806,7 +809,8 @@ pub enum GoalTo {
 pub enum GoalEnd {
     /// It got there.
     Arrived,
-    /// Half the load it set off with is gone.
+    /// What it carries would not feed it to the end, by its usual
+    /// journée's eating, and the way back is the shorter (O29).
     Load,
     /// Hungry, with nothing to eat on it.
     Hunger,
@@ -2924,10 +2928,11 @@ pub enum News {
         by: BodyId,
         /// The day decided for.
         day: u32,
-        /// Choices passed over because the place's room was taken: the
-        /// rush the calls stop.
-        skipped: u32,
-        /// Calls whose room was filled.
+        /// Joins where as many as the plants it knew there already went:
+        /// its share split (O14, 4 December 2026: before, the choices
+        /// passed over because the place's room was taken).
+        crowded: u32,
+        /// Calls joined by as many as the plants their caller knew there.
         calls_full: u32,
         /// Bodies of the camp who were not at the fire (slept out, did not
         /// come home): no decision for them.
@@ -9526,7 +9531,8 @@ impl Brains {
         };
         let set_aside = |by: BodyId, id: BodyId| aside_by.get(&by).is_some_and(|s| s.contains(&id));
         let mut questions = if rep.on() { rep.questions_per_night } else { 0 };
-        // Each place chosen: its room, how many took it, its caller.
+        // Each place chosen: the plants its first chooser knew holding
+        // there, how many took it, its caller.
         let mut rooms: BTreeMap<PlaceKey, (u32, u32, Option<BodyId>)> = BTreeMap::new();
         // What each caller said its place is worth (O26).
         let mut called_worth: BTreeMap<PlaceKey, i64> = BTreeMap::new();
@@ -9536,7 +9542,7 @@ impl Brains {
         // kept for them.
         let mut reserved: BTreeMap<BodyId, (BodyId, PlaceKey)> = BTreeMap::new();
         let mut asked_of: BTreeMap<BodyId, (BodyId, u8)> = BTreeMap::new();
-        let mut skipped = 0;
+        let mut crowded = 0;
         // The move called tonight, at most one, the most willing first
         // (D56, amended 24 November 2026): its caller, home, gain, and
         // who weighed it.
@@ -9705,7 +9711,7 @@ impl Brains {
                 });
                 continue;
             }
-            let mut list = choices(rules, world, mind, id, camp);
+            let mut list = choices(rules, world, (mind, id), camp, &rooms);
             if review.aside > 0 && aside_by.values().any(|s| s.contains(&id)) && near > 0 {
                 // Set aside, it weighs first the places near the camp.
                 list.sort_by_key(|(key, ..)| {
@@ -9751,56 +9757,56 @@ impl Brains {
             let weighed = !list.is_empty();
             let mut choice = (Act::Nothing, None, None, 0);
             for (key, room, own, worth) in list {
-                match rooms.get_mut(&key) {
-                    Some((room, taken, caller)) if *taken < *room => {
-                        // Set aside by its caller, unless its parent is
-                        // with it (PR 1 ter): refused.
-                        if let Some(c) = *caller
-                            && set_aside(c, id)
-                            && !parents.iter().flatten().any(|p| {
-                                said.get(p).is_some_and(|s| {
-                                    s.2 == Some(c) && matches!(s.0, Act::Called | Act::Joined)
-                                })
+                if let Some((_, taken, caller)) = rooms.get_mut(&key) {
+                    // Set aside by its caller, unless its parent is
+                    // with it (PR 1 ter): refused.
+                    if let Some(c) = *caller
+                        && set_aside(c, id)
+                        && !parents.iter().flatten().any(|p| {
+                            said.get(p).is_some_and(|s| {
+                                s.2 == Some(c) && matches!(s.0, Act::Called | Act::Joined)
                             })
-                        {
-                            review.refused += 1;
-                            continue;
-                        }
-                        *taken += 1;
-                        choice = match caller {
-                            Some(c) => (Act::Joined, Some(key), Some(*c), 0),
-                            None => (Act::Alone, Some(key), None, 0),
-                        };
-                        break;
+                        })
+                    {
+                        review.refused += 1;
+                        continue;
                     }
-                    Some(_) => skipped += 1,
-                    None => {
-                        let caller = own.then_some(id);
-                        let mut taken = 1;
-                        // It calls its good companions first, by name.
-                        for &g in good_of.get(&id).into_iter().flatten() {
-                            if !own || taken >= room {
-                                break;
-                            }
-                            if said.contains_key(&g) || reserved.contains_key(&g) {
-                                continue;
-                            }
-                            reserved.insert(g, (id, key));
-                            taken += 1;
-                            review.named += 1;
-                        }
-                        rooms.insert(key, (room, taken, caller));
-                        if own {
-                            called_worth.insert(key, worth);
-                        }
-                        choice = if own {
-                            (Act::Called, Some(key), Some(id), 0)
-                        } else {
-                            (Act::Alone, Some(key), None, 0)
-                        };
-                        break;
+                    // As many as the plants it knows there already
+                    // go: it joins all the same, its share split.
+                    if *taken >= room {
+                        crowded += 1;
                     }
+                    *taken += 1;
+                    choice = match caller {
+                        Some(c) => (Act::Joined, Some(key), Some(*c), 0),
+                        None => (Act::Alone, Some(key), None, 0),
+                    };
+                    break;
                 }
+                let caller = own.then_some(id);
+                let mut taken = 1;
+                // It calls its good companions first, by name.
+                for &g in good_of.get(&id).into_iter().flatten() {
+                    if !own || taken >= room {
+                        break;
+                    }
+                    if said.contains_key(&g) || reserved.contains_key(&g) {
+                        continue;
+                    }
+                    reserved.insert(g, (id, key));
+                    taken += 1;
+                    review.named += 1;
+                }
+                rooms.insert(key, (room, taken, caller));
+                if own {
+                    called_worth.insert(key, worth);
+                }
+                choice = if own {
+                    (Act::Called, Some(key), Some(id), 0)
+                } else {
+                    (Act::Alone, Some(key), None, 0)
+                };
+                break;
             }
             // With no place to go, it asks (PR 1 ter).
             if choice.0 == Act::Nothing
@@ -9820,19 +9826,14 @@ impl Brains {
                 if let Some(key) = place {
                     review.answered += 1;
                     choice = match rooms.get_mut(&key) {
-                        Some((room, taken, caller))
-                            if *taken < *room && !caller.is_some_and(|c| set_aside(c, id)) =>
-                        {
+                        Some((_, taken, caller)) if !caller.is_some_and(|c| set_aside(c, id)) => {
                             *taken += 1;
                             match caller {
                                 Some(c) => (Act::Joined, Some(key), Some(*c), 0),
                                 None => (Act::Alone, Some(key), None, 0),
                             }
                         }
-                        Some(_) => {
-                            skipped += 1;
-                            choice
-                        }
+                        Some(_) => choice,
                         None => {
                             rooms.insert(key, (room, 1, None));
                             (Act::Alone, Some(key), None, 0)
@@ -10112,7 +10113,7 @@ impl Brains {
             camp,
             by: present[0],
             day: today,
-            skipped,
+            crowded,
             calls_full,
             absent,
             full_told,
@@ -10553,9 +10554,8 @@ impl Brains {
             .max_by_key(|&(a, w, c)| (c, std::cmp::Reverse(a), std::cmp::Reverse(w)))?;
         let them = self.minds.get(&whom)?;
         world.body(whom)?;
-        let answer = choices(rules, world, them, whom, camp)
+        let answer = choices(rules, world, (them, whom), camp, rooms)
             .into_iter()
-            .filter(|(key, ..)| rooms.get(key).is_none_or(|r| r.1 < r.0))
             .find_map(|(key, room, ..)| {
                 them.places.get(&key)?.access.map(|a| (key, room, a.record))
             });
@@ -14303,16 +14303,18 @@ const HABIT_FED: u8 = 0x40;
 /// its own pace (D56): what an hour of the fullest plant seen there gave,
 /// less the farther, a far place the farther for one who walks slowly; at
 /// most the content's `decisions.choices`, the best first. With each, the
-/// room it has (what holds there by its memory, divided by
-/// `plants_per_gatherer`, between 1 and `group_max`) and whether the body
-/// saw it itself (a witness may call; a hearer goes alone), and its worth
-/// to it.
+/// trees and plants it knows holding food there, whether the body saw it
+/// itself (a witness may call; a hearer goes alone), and its worth to it:
+/// its [`share`] of those plants among the bodies it heard choose the
+/// place tonight before it spoke (`going`, O14, 4 December 2026: before,
+/// a place held two plants a gatherer and six at most, then was passed
+/// over).
 fn choices(
     rules: &Content,
     world: &World,
-    mind: &Mind,
-    id: BodyId,
+    (mind, id): (&Mind, BodyId),
     camp: Pos,
+    going: &BTreeMap<PlaceKey, (u32, u32, Option<BodyId>)>,
 ) -> Vec<(PlaceKey, u32, bool, i64)> {
     let dec = &rules.needs.decisions;
     let side = place_side(rules);
@@ -14329,7 +14331,9 @@ fn choices(
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
             let bears = mind.seasons.now(seen.kind);
-            let load = load(bears, seen.best_kj, mind.room_g);
+            let plants = place.bearing_count(&mind.seasons).max(1);
+            let others = going.get(key).map_or(0, |g| g.1);
+            let load = load(bears, share(seen.best_kj, plants, others), mind.room_g);
             let return_permille = armful_permille(bears, load.0, mind.room_g);
             let worth = worth(
                 load,
@@ -14340,18 +14344,26 @@ fn choices(
                     ..mind.trip()
                 },
             );
-            let room = (place.bearing_count(&mind.seasons) / dec.plants_per_gatherer.max(1))
-                .clamp(1, dec.group_max.max(1));
             let own = place.access.is_none_or(|a| a.is_own(id));
-            Some((worth, u32::from(seen.holding), *key, room, own))
+            Some((worth, u32::from(seen.holding), *key, plants, own))
         })
         .collect();
     ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
     ranked
         .into_iter()
         .take(usize::try_from(dec.choices).unwrap_or(usize::MAX))
-        .map(|(worth, _, key, room, own)| (key, room, own, worth))
+        .map(|(worth, _, key, plants, own)| (key, plants, own, worth))
         .collect()
+}
+
+/// What one more gatherer gets an hour at a place of `plants` holding
+/// food, the fullest giving `kj` an hour, where `others` already go (O14,
+/// 4 December 2026): a plant each while there are enough, then the plants
+/// split among all. The crowd lowers the worth by degrees; nothing passes
+/// a place over.
+fn share(kj: u64, plants: u32, others: u32) -> u64 {
+    let all = u64::from(others) + 1;
+    kj.saturating_mul(u64::from(plants).min(all)) / all
 }
 
 /// The way, one of eight from the camp, where `mind` knows the fewest
@@ -18126,15 +18138,17 @@ fn set_goal(world: &World, rules: &Content, id: BodyId, mind: &mut Mind, to: Pos
     }
     let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
     let load_kj = carried_kj(world, rules, id);
+    let tiles = u32::try_from(far(body.pos(), to).isqrt()).unwrap_or(u32::MAX);
     mind.goal = Some(HeldGoal {
         to: GoalTo::Home(to),
         day,
         load_kj,
+        tiles,
     });
     Some(News::GoalSet {
         body: id,
         to: GoalTo::Home(to),
-        tiles: u32::try_from(far(body.pos(), to).isqrt()).unwrap_or(u32::MAX),
+        tiles,
         load_kj,
         at: world.tick().0,
     })
@@ -18154,10 +18168,11 @@ fn go_back(world: &World, rules: &Content, id: BodyId, mind: &mut Mind) -> Optio
 }
 
 /// Whether the goal `mind` holds ends now (D56, amended 24 November
-/// 2026), and how: it got there, or the body says stop: half its
-/// starting load gone, hungry with nothing to eat on it, thirsty with no
-/// water it knows within a day's walk. Its aim no longer its home drops
-/// it. Nothing counts the days.
+/// 2026), and how: it got there, or the body says stop: what it carries
+/// would not feed it to the end and the way back is the shorter (O29, 4
+/// December 2026: before, half its starting load gone), hungry with
+/// nothing to eat on it, thirsty with no water it knows within a day's
+/// walk. Its aim no longer its home drops it. Nothing counts the days.
 fn goal_ends(
     world: &World,
     rules: &Content,
@@ -18173,7 +18188,7 @@ fn goal_ends(
     if within(here, to, HOME_TILES) {
         return Some(GoalEnd::Arrived);
     }
-    if goal.load_kj > 0 && carried_kj(world, rules, id).saturating_mul(2) < goal.load_kj {
+    if short_of_food(world, rules, (id, body, here), (mind, goal), to) {
         return Some(GoalEnd::Load);
     }
     if hungry && carried_food(world, rules, id).is_none() {
@@ -18187,6 +18202,44 @@ fn goal_ends(
         }
     }
     None
+}
+
+/// Whether `id` on its way to `to` turns back for its food (O29, 4
+/// December 2026): it set off with food for the whole walk (`goal`), by
+/// its usual journée's eating as it believes it
+/// ([`store::Stores::need_kj`], learnt, D50 amended 3 December 2026), and
+/// what it carries now would not feed it through the journées of walk
+/// left, and the home it left lies nearer than `to`: the way ate more
+/// than it believed. One who set off short meant to gather on the way;
+/// knowing nothing of its eating, or walking back home already, it goes
+/// on; hunger with nothing on it stops it all the same
+/// ([`GoalEnd::Hunger`]).
+fn short_of_food(
+    world: &World,
+    rules: &Content,
+    (id, body, here): (BodyId, &Body, Pos),
+    (mind, goal): (&Mind, HeldGoal),
+    to: Pos,
+) -> bool {
+    let eats = mind.stores.need_kj();
+    let Some(left) = mind
+        .trial
+        .filter(|t| t.way == Way::Home && t.before.home != to)
+        .map(|t| t.before.home)
+    else {
+        return false;
+    };
+    if eats == 0 {
+        return false;
+    }
+    let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b)).unwrap_or(0).isqrt();
+    let ahead = tiles(here, to);
+    let day = u64::try_from(day_walk_tiles(world, rules, body, mind.sky))
+        .unwrap_or(0)
+        .max(1);
+    let planned = eats.saturating_mul(u64::from(goal.tiles).div_ceil(day));
+    let need = eats.saturating_mul(ahead.div_ceil(day));
+    goal.load_kj >= planned && carried_kj(world, rules, id) < need && tiles(here, left) < ahead
 }
 
 /// The goal `mind` holds ends (D56, amended 24 November 2026). When the
@@ -20461,7 +20514,10 @@ mod tests {
         );
         assert!(!place_open(&world, mind, key, 0));
         let camp = mind.ways.home;
-        assert_eq!(choices(&rules, &world, mind, id, camp).len(), 0);
+        assert_eq!(
+            choices(&rules, &world, (mind, id), camp, &BTreeMap::new()).len(),
+            0
+        );
         // Standing on it clears the mark: it is chosen again.
         let mut news = Vec::new();
         stand_on(
@@ -25443,7 +25499,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bold_speak_first_a_witness_calls_for_what_it_saw_and_a_place_taken_whole_is_passed_over()
+    fn the_bold_speak_first_a_witness_calls_for_what_it_saw_and_a_crowded_place_is_worth_its_share()
     {
         let (world, rules, mut brains, bramble, camp) = deciding(3);
         let side = place_side(&rules);
@@ -25451,8 +25507,9 @@ mod tests {
         let (p, q) = ((here.0 + 1, here.1), (here.0 + 3, here.1));
         let food = brains.food.clone();
         for mind in brains.minds.values_mut() {
-            // P: four brambles holding, room for two; Q: one, room for one.
-            mind.places.insert(p, place_with(&food, bramble, 4));
+            // P: two brambles holding; Q, two places farther: one (O14:
+            // no room written, each weighs its share).
+            mind.places.insert(p, place_with(&food, bramble, 2));
             mind.places.insert(q, place_with(&food, bramble, 1));
         }
         // 3 is the boldest and speaks first, then 1, then 2.
@@ -25476,35 +25533,44 @@ mod tests {
             act_of(&brains, BodyId(1)),
             (Act::Joined, Some(p), Some(BodyId(3)))
         );
-        // P's room taken whole: 2 passes it over, calls Q, nobody joins:
-        // it goes alone.
-        assert_eq!(act_of(&brains, BodyId(2)), (Act::Alone, Some(q), None));
+        // Two at P's two brambles: a third has two thirds of one there,
+        // still more than a whole one two places farther: 2 joins P, its
+        // share split (before, P's room was taken and it went alone to Q).
+        assert_eq!(
+            act_of(&brains, BodyId(2)),
+            (Act::Joined, Some(p), Some(BodyId(3)))
+        );
         assert_eq!(
             brains.groups[&BodyId(3)].members,
-            vec![BodyId(3), BodyId(1)]
+            vec![BodyId(3), BodyId(1), BodyId(2)]
         );
         assert!(
             news.iter().any(|n| matches!(
                 n,
                 News::Evening {
-                    skipped: 1,
+                    crowded: 1,
                     calls_full: 1,
                     ..
                 }
             )),
             "{news:?}"
         );
+        // The share: a plant each while there are enough, then split.
+        assert_eq!(share(900, 2, 0), 900);
+        assert_eq!(share(900, 2, 1), 900);
+        assert_eq!(share(900, 2, 2), 600);
+        assert_eq!(share(900, 1, 3), 225);
     }
 
     #[test]
-    fn a_place_only_heard_of_is_gone_to_alone_and_takes_room_by_its_told_state() {
+    fn a_place_only_heard_of_is_gone_to_alone_and_shared_by_its_told_state() {
         let (world, rules, mut brains, bramble, camp) = deciding(3);
         let side = place_side(&rules);
         let here = place_of(camp, side);
         let r = (here.0 + 1, here.1 + 1);
         let food = brains.food.clone();
         for (i, mind) in brains.minds.values_mut().enumerate() {
-            // Heard of from body 9, as two brambles holding: room for one.
+            // Heard of from body 9, as two brambles holding.
             let mut place = place_with(&food, bramble, 2);
             place.access = Some(Access {
                 record: 1,
@@ -25524,9 +25590,10 @@ mod tests {
             &[BodyId(1), BodyId(2), BodyId(3)],
         );
         assert_eq!(act_of(&brains, BodyId(1)), (Act::Alone, Some(r), None));
-        // Nobody leads on hearsay; the room taken, the others say nothing.
-        assert_eq!(act_of(&brains, BodyId(2)).0, Act::Nothing);
-        assert_eq!(act_of(&brains, BodyId(3)).0, Act::Nothing);
+        // Nobody leads on hearsay; the others go too, each its share of
+        // the two told (O14: before, the room taken, they said nothing).
+        assert_eq!(act_of(&brains, BodyId(2)), (Act::Alone, Some(r), None));
+        assert_eq!(act_of(&brains, BodyId(3)), (Act::Alone, Some(r), None));
         assert!(brains.groups.is_empty());
     }
 
@@ -26433,17 +26500,38 @@ mod tests {
                 ..
             }
         )));
-        // Half the load it set off with gone: stop as well.
+        // It set off with food for the whole way, by its usual journée's
+        // eating, and has none left for the way ahead, its old home
+        // nearer: it turns back (O29). Set off short, it goes on.
         mind.ways.home = to;
-        mind.goal = Some(HeldGoal {
+        mind.trial = Some(Trial {
+            way: Way::Home,
+            before,
+            started_day: 0,
+            before_days: Lately::default(),
+            heard: HeardDays::default(),
+            caller: None,
+            problem: None,
+        });
+        mind.stores = store::Stores::wanting(1000);
+        assert_eq!(mind.stores.need_kj(), 1000);
+        let goal = |load_kj| HeldGoal {
             to: GoalTo::Home(to),
             day: 0,
-            load_kj: 1000,
-        });
+            load_kj,
+            tiles: u32::try_from(3 * day).unwrap(),
+        };
+        let here = Pos::new(5 + day / 2, 5);
         let body = world.body(id).unwrap();
+        mind.goal = Some(goal(3000));
         assert_eq!(
-            goal_ends(&world, &rules, (id, body, body.pos()), mind, (false, false)),
+            goal_ends(&world, &rules, (id, body, here), mind, (false, false)),
             Some(GoalEnd::Load)
+        );
+        mind.goal = Some(goal(100));
+        assert_eq!(
+            goal_ends(&world, &rules, (id, body, here), mind, (false, false)),
+            None
         );
     }
 

@@ -164,8 +164,8 @@ clock, the only field no seed decides.
 | `years[].decisions.evenings` | Evenings the tribe's fire said decisions (D56): two or more lay down at the camp | count |
 | `years[].decisions.full_told_evenings` | Of them, evenings someone told a place full (the look out is drawn half as often then) | count |
 | `years[].decisions.said.*` | What each present said at the fire, by what: `alone` (went alone to a place of its choice, D56), `called` (called others to a place it saw), `joined` (joined a call), `looked` (said it goes looking), `nothing` (no plan: absent from the fire, a child without its mother there, a child its hearth feeds (under the pooling's `fed_until_years`, amended 30 November 2026: it says nothing, unless it goes with its mother moving home; with the dependence count, one that depends on others, D69 step 3), one carrying enough, or the decisions off), `moves` (called a move to the home its notebook graded best, D56 amended 24 November 2026; who joined it counts in `joined`) | count |
-| `years[].decisions.calls_full` | Calls that filled: as many joined as the caller saw room for | count |
-| `years[].decisions.calls_skipped` | Choices passed over because the place was already taken whole by a call or by those going alone | count |
+| `years[].decisions.calls_full` | Calls joined by as many as the plants their caller knew there (O14, 4 December 2026; before, as many as the caller saw room for) | count |
+| `years[].decisions.joins_crowded` | Joins where as many as the plants the joiner knew there already went: its share split (O14, 4 December 2026; replaces `calls_skipped`, the choices passed over, the place's room taken) | count |
 | `years[].decisions.absent` | Members of the camp not at its fire on an evening of decisions, summed over the evenings | person-evenings |
 | `years[].decisions.groups.formed` | Groups formed at the fire: a caller and one or more who joined | count |
 | `years[].decisions.groups.members` | Their members, the callers counted | count |

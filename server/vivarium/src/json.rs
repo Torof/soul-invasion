@@ -1381,7 +1381,7 @@ fn decisions_json(dec: &DecisionYear) -> Value {
         "full_told_evenings": dec.full_told,
         "said": by_act(dec.said),
         "calls_full": dec.calls_full,
-        "calls_skipped": dec.skipped,
+        "joins_crowded": dec.crowded,
         "barred": {
             "made": dec.barred[0],
             "heard": dec.barred[1],
