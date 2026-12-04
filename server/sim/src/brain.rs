@@ -2250,7 +2250,8 @@ pub enum News {
         push: u64,
         /// Its greatest surprise there, per mille of a day of need.
         surprise: u64,
-        /// Not pushed: the surprise alone was huge.
+        /// Not pushed: the surprise alone was huge (never since 4
+        /// December 2026: a move is called only when pushed, O28).
         huge: bool,
         /// The tick.
         at: u64,
@@ -17303,10 +17304,15 @@ fn fare_parts(
 
 /// Whether `id` calls a move tonight (D50, D56, amended 24 November
 /// 2026; the project lead: "le déménagement est une conséquence, pas une
-/// cause"): with a place it lived that repays the move, its push here in
-/// the gain ([`lived_best`]; O28, 4 December 2026: before, only when it
-/// felt pushed by `moving.push_permille` or the surprise there was
-/// `moving.huge_times` the threshold, a gate). With the fire and the decisions on, the call is held for
+/// cause"): only with a place it lived that repays the move
+/// ([`lived_best`], the grades alone) **and** when it feels pushed here
+/// (its recent days worse than its usual days of the season by
+/// `moving.push_permille`, [`push_of`], or its home trial given up). A
+/// huge surprise no longer calls a move by itself (O28, 4 December 2026,
+/// `moving.huge_times` gone). Corrected the same day: lot 5 had dropped
+/// the push as a condition and added it to the gain instead, so anyone
+/// with a better grade moved, and the recent bad days the home's grade
+/// already holds counted twice. With the fire and the decisions on, the call is held for
 /// the dawn's fire ([`Calling`]), where each present decides for itself;
 /// with no fire it goes alone at once. The news of it.
 fn call_move(
@@ -17337,9 +17343,13 @@ fn weigh_moving(
     let Some(c) = lived_best(world, rules, memory, mind) else {
         return Vec::new();
     };
-    // Felt pushed: a measure only (O28, 4 December 2026); the push is in
-    // the gain ([`lived_best`]), no gate.
+    // Felt pushed here (24 November 2026, restored 4 December 2026): a
+    // condition of the call, never a term of the gain. People do not move
+    // easily for nothing.
     let pushed = gave_up || mind.push >= u64::from(moving.push_permille);
+    if !pushed {
+        return Vec::new();
+    }
     // Its own memory of the place, doubted (D67): it may go to see first,
     // or not call at all.
     let mut news = Vec::new();
@@ -18073,7 +18083,9 @@ struct Candidate {
 /// heard of. Graded season against season with its home, less what its
 /// tried homes lacked it ([`graded`], amended 2 December 2026), the one
 /// grade that also judges the move; chosen by
-/// what it gains a day, with its push here ([`push_of`], O28), less what
+/// what it gains a day (the grades alone: the push, [`push_of`], is not
+/// added, corrected 4 December 2026, as the home's grade already holds the
+/// recent bad days it measures), less what
 /// the move costs a day ([`move_cost`]), less what its beliefs remember of the place ([`acting::there_weight`],
 /// amended 30 November 2026), and only above the margin, exactly (no
 /// rounding). The home never slept at counts 0.
@@ -18110,16 +18122,10 @@ fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Op
             // repaid (D56, amended 24 November 2026), and what it
             // remembers of the place weighs (D59, amended 30 November
             // 2026): a camp it fell ill at as its beliefs accuse.
-            // Its push here (O28, 4 December 2026): its recent days
-            // worse than its usual ones, what the home lacks it a day now;
-            // the grove its home lies in shares it.
-            let here = l.grove && l.place == place_of(mind.ways.home, sides.1);
-            let push = if here {
-                0
-            } else {
-                i64::try_from(mind.push).unwrap_or(i64::MAX)
-            };
-            let net = new - old + push
+            // The grades alone (corrected 4 December 2026): the push is
+            // not added, the home's grade already holding the recent days
+            // it measures.
+            let net = new - old
                 - move_cost(world, rules, mind, (mind.ways.home, there))
                 - acting::there_weight(world, rules, memory, mind, there);
             Some((net, new - old, l))
@@ -29191,14 +29197,14 @@ mod tests {
             "{news:?}"
         );
         assert!(mind.calling.is_some_and(|c| place_of(c.to, 16) == (1, 0)));
-        // The same body unpushed and with no verdict: the grade alone
-        // decides (O28, 4 December 2026: no gate on the push).
+        // The same body unpushed and with no verdict: no move felt (24
+        // November 2026, restored 4 December 2026).
         let mut quiet = better_next_door();
         quiet.push = 0;
-        assert!(matches!(
-            call_move(&world, &rules, &Store::new(), (id, 9, 0), &mut quiet)[..],
-            [News::MoveFelt { huge: true, .. }]
-        ));
+        assert_eq!(
+            call_move(&world, &rules, &Store::new(), (id, 9, 0), &mut quiet),
+            []
+        );
         // Both homes alike: given up, it stays where it lives; going back
         // would gain nothing.
         let fed = vec![drank((0, 0), 0, 1000), picked((0, 0), 0, 1000)];
@@ -29953,28 +29959,51 @@ mod tests {
     }
 
     #[test]
-    fn the_push_weighs_in_the_gain_and_a_surprise_opens_no_gate() {
-        // O28, 4 December 2026: no call gated by a push or a huge
-        // surprise; the grade, the push in it, against the move's cost.
+    fn a_move_is_called_pushed_and_better_graded_the_push_not_in_the_gain() {
+        // 24 November 2026, restored 4 December 2026: a move is called
+        // only when pushed here AND a lived place grades better once the
+        // move is repaid; the push is a condition, not a term of the gain
+        // (lot 5 had added it, counting twice the recent days the home's
+        // grade holds); a huge surprise calls nothing by itself (O28).
         let rules = {
             let mut r = moving_rules();
             r.needs.doubt = None;
             r
         };
         let world = field(256, 250, Pos::new(5, 5));
-        let calls = |push: u64, surprise: u64| {
-            let mut mind = better_next_door();
+        let pushed = u64::from(rules.needs.moving.push_permille);
+        let calls_with = |mut mind: Mind, push: u64, surprise: u64| {
             mind.push = push;
             surprised_at_next_door(&mut mind, surprise);
             let best = lived_best(&world, &rules, &Store::new(), &mind).is_some();
             let news = call_move(&world, &rules, &Store::new(), (BodyId(1), 3, 0), &mut mind);
-            assert_eq!(!news.is_empty(), best, "the grade alone decides");
-            best
+            assert_eq!(!news.is_empty(), best && push >= pushed, "pushed and better");
+            !news.is_empty()
         };
-        // The surprise itself changes nothing.
-        assert_eq!(calls(0, 0), calls(0, 4000));
-        // The push raises the gain: pushed hard enough, it calls.
-        assert!(calls(100_000, 0));
+        let calls = |push: u64, surprise: u64| calls_with(better_next_door(), push, surprise);
+        // Better graded but not pushed: no call, even with a huge surprise.
+        assert!(!calls(0, 0));
+        assert!(!calls(pushed - 1, 4000));
+        // Pushed and better graded: called.
+        assert!(calls(pushed, 0));
+        // The push is not in the gain: the grade is the same however hard.
+        let mut mind = better_next_door();
+        let gain = lived_best(&world, &rules, &Store::new(), &mind).map(|c| c.gain);
+        mind.push = 100_000;
+        assert_eq!(lived_best(&world, &rules, &Store::new(), &mind).map(|c| c.gain), gain);
+        // A place no better than home is never called, however pushed:
+        // the push only opens the call, the grades decide it.
+        let same_next_door = || {
+            let fed = vec![drank((0, 0), 0, 1000), picked((0, 0), 0, 1000)];
+            let mut mind = Mind::new(Pos::new(5, 5));
+            let night = night_with(LONELY, 0, fed);
+            lived_at(&mut mind, (0, 0), 3, &night, 1000);
+            lived_at(&mut mind, (1, 0), 1, &night, 1000);
+            mind.will = 90;
+            mind
+        };
+        assert!(!calls_with(same_next_door(), 0, 0));
+        assert!(!calls_with(same_next_door(), 100_000, 0));
     }
 
     /// Each of `days` (id, near, gathered, at the grove (0, 0) standing at
