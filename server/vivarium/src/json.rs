@@ -558,9 +558,9 @@ impl Report {
         // --- the problems (26 November 2026) ---
         value["problems"] = self.problems.json(&self.hands);
         // --- end of the problems ---
-        // --- the passages (26 November 2026) ---
-        value["passages"] = self.passages.json();
-        // --- end of the passages ---
+        // --- the mental map (4 December 2026) ---
+        value["carte"] = self.carte.json();
+        // --- end of the mental map ---
         // --- illness as episodes (26 November 2026) ---
         value["illness"] = self.illness.json();
         // --- end of illness as episodes ---
@@ -651,10 +651,10 @@ impl Report {
         out.push_str(",\n  \"problems\": ");
         layout(&value["problems"], 1, &mut out);
         // --- end of the problems ---
-        // --- the passages (26 November 2026): last ---
-        out.push_str(",\n  \"passages\": ");
-        layout(&value["passages"], 1, &mut out);
-        // --- end of the passages ---
+        // --- the mental map (4 December 2026): last ---
+        out.push_str(",\n  \"carte\": ");
+        layout(&value["carte"], 1, &mut out);
+        // --- end of the mental map ---
         // --- illness as episodes (26 November 2026): last ---
         out.push_str(",\n  \"illness\": ");
         layout(&value["illness"], 1, &mut out);
@@ -742,7 +742,6 @@ impl Report {
                 "fire": s.fire,
                 "decisions": s.decisions,
                 "moves": s.moves,
-                "passages": s.passages,
                 "learning": s.learning,
                 "learning_act": s.learning_act,
                 "objective_thirst": s.objective_thirst,

@@ -718,7 +718,6 @@ mod tests {
             wake_all: false,
             old_wakes: false,
             old_illness: false,
-            passages: true,
             learning: true,
             learning_act: true,
             search: true,
