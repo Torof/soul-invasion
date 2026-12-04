@@ -5148,10 +5148,6 @@ fn group_bilan(tally: &mut FireTally, day: u64, (caller, member): (BodyId, BodyI
 /// spouse near and her reserve enough, or what failed.
 fn couples_at_dawn(world: &World, content: &Content, b: &mut BilanProbe) {
     let life = &content.needs.life;
-    let now = world.time();
-    if now.day_of_season() >= u64::from(life.conceive_nights) {
-        return;
-    }
     let today = world.today();
     let reach = i32::try_from(life.mate_within_tiles).unwrap_or(i32::MAX);
     for woman in world.bodies() {

@@ -4943,13 +4943,6 @@ pub struct Life {
     /// rise further. Over 100: never.
     #[serde(default = "percent_101")]
     pub conceive_full_percent: u32,
-    /// The quarter's first nights she may conceive in (D49, amended): at
-    /// the start of each of these days, a wife not yet with child whose
-    /// spouse is back within `mate_within_tiles` meets the quarter's draw.
-    /// A night apart no longer loses the quarter; 1 is the quarter's very
-    /// start alone.
-    #[serde(default = "one")]
-    pub conceive_nights: u32,
     /// Spouses apart beyond `mate_within_tiles` at this many dawns in a
     /// row part (D49, amended 24 November 2026): both become free to take
     /// another, the children staying with their mother. 0: never.
@@ -5012,7 +5005,6 @@ impl Default for Life {
             conceive_gain_days: 1,
             conceive_percent_by_gain: Vec::new(),
             conceive_full_percent: 101,
-            conceive_nights: 1,
             part_after_days: 0,
             together_nights: 0,
             wed_at_hearth: false,
@@ -5076,14 +5068,13 @@ impl Life {
             || !percent(self.boys_percent)
             || !percent(self.childbirth_death_percent)
             || self.pregnancy_quarters == 0
-            || self.conceive_nights == 0
             || self.pregnant_percent < 100
         {
             return Err(ContentError::Needs(
                 "life: death_by_age not empty, its ages rising and its per mille at most 1000; \
                  fertile_years and mate_years rising; the percents at most 100; \
                  conceive_percent_by_gain's gains rising; \
-                 pregnancy_quarters, conceive_nights and conceive_gain_days positive, \
+                 pregnancy_quarters and conceive_gain_days positive, \
                  pregnant_percent at least 100",
             ));
         }

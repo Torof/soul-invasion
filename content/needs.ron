@@ -198,8 +198,10 @@
     // only in a world whose `life` is on: the vivarium's, never the game's.
     // A woman of 16 to 42, not weak, carrying no infant, whose spouse is
     // alive within 64 tiles, conceives with a chance by her reserve's gain
-    // (below) a quarter of an age-year, drawn once: her spouse may be back on any of the quarter's
-    // first four dawns (a night apart no longer loses the quarter); she
+    // (below) a quarter of an age-year, spread over its nights: each night
+    // her spouse lies within reach is a draw of its own, the quarter's
+    // nights together giving the quarter's chance (O63, 4 December 2026:
+    // before, one draw a quarter, met on its first four dawns); she
     // carries three quarters of an age-year at
     // 110 % of her need, and loses the child if she grows weak. 51 % of
     // the newborn are boys; 1 % of the mothers die giving birth. The chance
@@ -238,7 +240,6 @@
         conceive_gain_days: 8,
         conceive_percent_by_gain: [(-10, 1), (0, 3), (10, 15), (20, 40)],
         conceive_full_percent: 95,
-        conceive_nights: 4,
         part_after_days: 12,
         together_nights: 6,
         wed_at_hearth: true,
