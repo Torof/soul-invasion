@@ -7369,6 +7369,10 @@ fn stores_json(m: &sim::brain::StoresMeasure) -> serde_json::Value {
         "yield_error_permille_mean": m.yield_error_permille,
         "yields_lived": m.learnt.yields_lived,
         "yields_told": m.learnt.yields_told,
+        "energies": {"kit": m.energies[0], "told": m.energies[1], "lived": m.energies[2]},
+        "energy_error_permille_mean": m.energy_error_permille,
+        "energies_lived": m.learnt.energies_lived,
+        "energies_told": m.learnt.energies_told,
     })
 }
 

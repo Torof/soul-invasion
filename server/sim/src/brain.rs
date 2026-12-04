@@ -7517,9 +7517,10 @@ impl Brains {
                     body, gives, grams, ..
                 } => {
                     if let Some(mind) = self.minds.get_mut(body)
-                        && let Some(food) = rules.material(gives).and_then(|m| m.food)
+                        && let Some(food) = food_index(rules, gives)
                     {
-                        let kj = u64::from(food.energy_kj(*grams));
+                        // As it believes a kilogram of it feeds (K3).
+                        let kj = mind.stores.kj_of(food, u64::from(*grams));
                         mind.gathered_today_kj += kj;
                         if let Some(b) = world.body(*body)
                             && kj > 0
@@ -8260,7 +8261,7 @@ impl Brains {
                 if !within(body.pos(), at, sight) {
                     continue;
                 }
-                let gathered = carried_kj(world, rules, m) + mind.put_seen_kj;
+                let gathered = carried_believed(world, rules, m, &mind.stores) + mind.put_seen_kj;
                 seen += 1;
                 let little = gathered < need_kj_per_day(rules, body);
                 fed += u32::from(!little);
@@ -9693,7 +9694,7 @@ impl Brains {
                 said.insert(id, (Act::Alone, Some(spot), None, 0));
                 continue;
             }
-            if carried_kj(world, rules, id)
+            if carried_believed(world, rules, id, &mind.stores)
                 + pooling::known_share_kj(world, rules, &self.reserves, mind)
                 >= mind.stores.wanted() + mind.stores.need_kj()
             {
@@ -11472,15 +11473,13 @@ fn count_plants(
                 world.ripe_of_crop_in(changes, bearer.source, bearer.at, bears.crop)?;
             Some((bears, left_g))
         });
-        let kj = left.and_then(|(bears, left_g)| {
-            kj_of_an_hour(bears.kj, rules.crops[bears.crop].per_hour_g, left_g)
-        });
+        let kj = left.and_then(|(bears, left_g)| kj_of_an_hour(bears.kj, bears.per_hour_g, left_g));
         if by_patch && let Some((bears, left_g)) = left.filter(|l| l.1 > 0) {
             patched.push(Patched {
                 tile,
                 kind,
                 left_g,
-                alone: fills_an_hour(rules.crops[bears.crop].per_hour_g, left_g),
+                alone: fills_an_hour(bears.per_hour_g, left_g),
             });
         }
         let place = place_of(tile, side);
@@ -11534,7 +11533,7 @@ fn see_patches(
         let Some(bears) = food.now_by(plant.kind, beliefs) else {
             continue;
         };
-        if let Some(kj) = kj_with_patch(rules, bears, None, grams) {
+        if let Some(kj) = kj_with_patch(bears, None, grams) {
             add_seen(
                 seen.entry(place_of(plant.tile, side)).or_default(),
                 Seen {
@@ -12111,7 +12110,7 @@ fn decide_own(
     } else {
         mind.stores.wanted() + mind.hearth_owed()
     };
-    let carried = carried_kj(world, rules, id);
+    let carried = carried_believed(world, rules, id, &mind.stores);
     let full = !can_carry
         || carried >= store
         || carried + pooling::known_share_kj(world, rules, reserves, mind) >= store;
@@ -12630,10 +12629,10 @@ fn patch_grams(plants: &[Patched], reach: i32) -> Vec<u32> {
 /// itself when it fills the trip's hour ([`kj_of_an_hour`]) and `patch_g`
 /// the grams left on its patch ([`patch_grams`]): a plant filling the
 /// hour is weighed alone, as before; one that does not, by its patch.
-fn kj_with_patch(rules: &Content, bears: Bears, alone: Option<u64>, patch_g: u32) -> Option<u64> {
+fn kj_with_patch(bears: Bears, alone: Option<u64>, patch_g: u32) -> Option<u64> {
     alone.or_else(|| {
         (patch_g > 0)
-            .then(|| kj_of_an_hour(bears.kj, rules.crops[bears.crop].per_hour_g, patch_g))
+            .then(|| kj_of_an_hour(bears.kj, bears.per_hour_g, patch_g))
             .flatten()
     })
 }
@@ -14599,7 +14598,7 @@ fn pick_in_place<'a>(
         let gives = rules.crops[bears.crop].gives.as_str();
         return Some((Target { aim, gives }, worth));
     }
-    let (own, alone) = own_and_alone(rules, &picks);
+    let (own, alone) = own_and_alone(&picks);
     let by_patch = reach > 0 && alone.iter().any(Option::is_none);
     if by_patch {
         // Only when a plant here does not fill the hour alone.
@@ -14619,7 +14618,7 @@ fn pick_in_place<'a>(
     };
     let mut best: Option<(PickRank, Target<'a>)> = None;
     for (((&(aim, bears, _), kj), own), grams) in picks.iter().zip(alone).zip(own).zip(grams) {
-        let Some(kj) = kj_with_patch(rules, bears, kj, grams).or(own) else {
+        let Some(kj) = kj_with_patch(bears, kj, grams).or(own) else {
             continue;
         };
         let i = bearing
@@ -14750,19 +14749,15 @@ type OwnAlone = (Vec<Option<u64>>, Vec<Option<u64>>);
 
 /// What each of `picks` gives alone (an hour of it at most), and the
 /// same only for those that fill the trip's hour alone ([`fills_an_hour`]).
-fn own_and_alone(rules: &Content, picks: &[(Aim, Bears, u32)]) -> OwnAlone {
+fn own_and_alone(picks: &[(Aim, Bears, u32)]) -> OwnAlone {
     let own: Vec<Option<u64>> = picks
         .iter()
-        .map(|&(_, bears, left_g)| {
-            kj_of_an_hour(bears.kj, rules.crops[bears.crop].per_hour_g, left_g)
-        })
+        .map(|&(_, bears, left_g)| kj_of_an_hour(bears.kj, bears.per_hour_g, left_g))
         .collect();
     let alone = picks
         .iter()
         .zip(&own)
-        .map(|(&(_, bears, left_g), kj)| {
-            kj.filter(|_| fills_an_hour(rules.crops[bears.crop].per_hour_g, left_g))
-        })
+        .map(|(&(_, bears, left_g), kj)| kj.filter(|_| fills_an_hour(bears.per_hour_g, left_g)))
         .collect();
     (own, alone)
 }
@@ -15852,7 +15847,7 @@ fn ahead<'a>(
 fn effort_ahead(
     world: &World,
     rules: &Content,
-    body: &Body,
+    (body, beliefs): (&Body, &store::Stores),
     decision: Option<&Decision>,
 ) -> Option<(crate::content::Exertion, u64)> {
     let here = body.pos();
@@ -15893,14 +15888,18 @@ fn effort_ahead(
         Some(Decision {
             intention: Intention::Gather { gives, .. },
             ..
-        }) => rules.crops.iter().find(|c| c.gives == *gives),
-        None => body
-            .work()
-            .and_then(|w| w.crop)
-            .and_then(|c| rules.crops.get(c)),
+        }) => rules.crops.iter().position(|c| c.gives == *gives),
+        None => body.work().and_then(|w| w.crop),
         Some(_) => None,
     }?;
-    let per_hour = u64::from(crop.per_hour_g.max(1));
+    // The grams an hour it believes (N3, K11); a crop it holds no
+    // belief of, the pace it feels at the work (the study's line K11).
+    let per_hour = u64::from(
+        beliefs
+            .grams_per_hour(crop)
+            .unwrap_or(rules.crops.get(crop)?.per_hour_g)
+            .max(1),
+    );
     let room = u64::from(body.food_room_g(&rules.movement));
     Some((crate::content::Exertion::Gather, room * 60 / per_hour))
 }
@@ -15925,7 +15924,9 @@ fn rest_or_walk(
     {
         return decision;
     }
-    let Some((exertion, full)) = effort_ahead(world, rules, body, decision.as_ref()) else {
+    let Some((exertion, full)) =
+        effort_ahead(world, rules, (body, &mind.stores), decision.as_ref())
+    else {
         return decision;
     };
     let Some(ahead) = ahead(world, rules, body, exertion, full) else {
@@ -15989,7 +15990,31 @@ fn lightens_arms(intention: &Intention) -> bool {
     )
 }
 
-/// The energy of the food the body carries, not spoiled, in kilojoules.
+/// The index of the food `material`; `None` for one not food.
+fn food_index(rules: &Content, material: &str) -> Option<u16> {
+    let i = rules.materials.iter().position(|m| m.id == material)?;
+    rules.materials[i].food?;
+    u16::try_from(i).ok()
+}
+
+/// The energy of the food the body carries, not spoiled, as `beliefs`
+/// hold what a kilogram of each feeds (N3, K3): nothing for a food it
+/// knows nothing of.
+fn carried_believed(world: &World, rules: &Content, id: BodyId, beliefs: &store::Stores) -> u64 {
+    world.body(id).map_or(0, |body| {
+        body.inventory()
+            .filter_map(|item| world.item(item))
+            .filter(|item| !world.is_spoiled(item.id(), rules))
+            .filter_map(|item| {
+                let food = food_index(rules, item.material())?;
+                Some(beliefs.kj_of(food, u64::from(item.mass_g())))
+            })
+            .sum()
+    })
+}
+
+/// The energy of the food the body carries, not spoiled, in kilojoules,
+/// by the law (a measure, and the hearth's own count of what it owes).
 pub fn carried_kj(world: &World, rules: &Content, id: BodyId) -> u64 {
     world.body(id).map_or(0, |body| {
         body.inventory()
@@ -19482,14 +19507,13 @@ mod tests {
             kj: 2850,
             per_hour_g: 1500,
         };
-        let rules = crate::crops::tests::content();
-        let per_hour = rules.crops[0].per_hour_g;
-        assert_eq!(kj_with_patch(&rules, bears, None, 0), None);
+        let per_hour = bears.per_hour_g;
+        assert_eq!(kj_with_patch(bears, None, 0), None);
         assert_eq!(
-            kj_with_patch(&rules, bears, None, per_hour / 6),
+            kj_with_patch(bears, None, per_hour / 6),
             kj_of_an_hour(2850, per_hour, per_hour / 6)
         );
-        assert_eq!(kj_with_patch(&rules, bears, Some(7), per_hour), Some(7));
+        assert_eq!(kj_with_patch(bears, Some(7), per_hour), Some(7));
     }
 
     /// The valley at the world's richness 1.0 on day 3 of its first
@@ -26503,7 +26527,7 @@ mod tests {
             caller: None,
             problem: None,
         });
-        mind.stores = store::Stores::wanting(1000);
+        mind.stores = store::Stores::wanting(1000).knowing(&rules);
         assert_eq!(mind.stores.need_kj(), 1000);
         let goal = |load_kj| HeldGoal {
             to: GoalTo::Home(to),

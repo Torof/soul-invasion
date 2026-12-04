@@ -877,12 +877,18 @@ clock, the only field no seed decides.
 | `stores.lean.none` | Those who know none: never hungry so long, nor told | count |
 | `stores.lean_days_mean` | The journées of the lean season known, the mean of those who know one (the reserve wanted is a journée's eating times this, at most the keep) | journées |
 | `stores.lean_told` | Over the run: a lean season taken from a tale at a fire | count |
-| `stores.yields.kit` | What an hour of each food crop gives as the living believe it at the end (N3, 4 December 2026), the beliefs from the founders' start kit (the law's, each founder off it its own way) | count |
+| `stores.yields.kit` | What an hour of each food crop gives as the living believe it at the end (N3, 4 December 2026): the grams an hour they believe (lot 14: the hour is grams, worth what they believe a kilogram of its food feeds), those from the founders' start kit (the law's, each founder off it its own way) | count |
 | `stores.yields.told` | Those told at a fire, from one who lived the crop's hour | count |
-| `stores.yields.lived` | Those lived: the grams of their own gatherings of the crop over their hours at it, at the food's kJ a kilogram | count |
-| `stores.yield_error_permille_mean` | How far an hour believed is from the law's (a body of usual pace, the crop in its prime), the mean of the absolute differences; a lived one holds the body's own pace and the crop's state when gathered | per mille |
+| `stores.yields.lived` | Those lived: the grams of their own gatherings of the crop over their hours at it | count |
+| `stores.yield_error_permille_mean` | How far an hour believed, in kJ (its grams at the kilogram believed), is from the law's (a body of usual pace, the crop in its prime), the mean of the absolute differences; a lived one holds the body's own pace and the crop's state when gathered | per mille |
 | `stores.yields_lived` | Over the run: an hour of a crop believed anew from a gathering | count |
 | `stores.yields_told` | Over the run: an hour of a crop taken from a tale at a fire | count |
+| `stores.energies.kit` | What a kilogram of each food feeds as the living believe it at the end (N3, K3, 4 December 2026), those from the founders' start kit | count |
+| `stores.energies.told` | Those told at a fire, from one who lived it | count |
+| `stores.energies.lived` | Those lived: what their own meals of the food gave them over their grams (the fullness felt) | count |
+| `stores.energy_error_permille_mean` | How far a kilogram believed is from the law's, the mean of the absolute differences | per mille |
+| `stores.energies_lived` | Over the run: a kilogram of a food believed anew from a meal | count |
+| `stores.energies_told` | Over the run: a kilogram of a food taken from a tale at a fire | count |
 | `effort.minds` | What the living believe their effort costs (K13, 3 December 2026), its own block: the living minds read at the end of the run | count |
 | `effort.learning` | Of them, those who learnt from at least one journée (a dawn they were thin at, after a dusk they were thin at: the journée's spending felt) | count |
 | `effort.journees_learnt` | Over the run: the journées a body learnt what its effort costs from | count |
