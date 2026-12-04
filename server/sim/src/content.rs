@@ -2765,9 +2765,11 @@ pub struct Hands {
     /// How far around itself a body sees what it may try a gesture on, in
     /// tiles on each axis.
     pub near_tiles: u32,
-    /// The gestures a body in a trial of its hands tries a day, at most.
-    /// 0: nobody tries one, and the hands are never a trial.
-    pub tries_per_day: u32,
+    /// Whether a body in a trial of its hands tries gestures; false: nobody
+    /// tries one, and the hands are never a trial. How many a journée is
+    /// no longer written (O40, 4 December 2026): a gesture's time is
+    /// gathering not done, so it draws one only while its store is met.
+    pub tries: bool,
     /// The suppleness from which a sheet folded takes a hollow; a
     /// stiffer one breaks.
     #[serde(default = "Hands::default_fold_suppleness")]
@@ -3100,7 +3102,7 @@ impl Default for Hands {
         Self {
             gesture_minutes: 10,
             near_tiles: 4,
-            tries_per_day: 0,
+            tries: false,
             ..Self::placeholders()
         }
     }
@@ -3113,7 +3115,7 @@ impl Hands {
         Self {
             gesture_minutes: 10,
             near_tiles: 4,
-            tries_per_day: 4,
+            tries: true,
             fold_suppleness: Self::default_fold_suppleness(),
             loose_g_per_litre: Self::default_loose_g_per_litre(),
             failures_kept: Self::default_failures_kept(),
@@ -3169,7 +3171,7 @@ impl Hands {
     /// Whether anybody tries a gesture.
     #[must_use]
     pub fn on(&self) -> bool {
-        self.tries_per_day > 0
+        self.tries
     }
 
     fn validate(&self) -> Result<(), ContentError> {
@@ -3252,8 +3254,10 @@ pub struct ProblemKind {
     /// `thirst` (thirst called and the body had to walk to drink; D57,
     /// amended 29 November 2026), `ill_gut` and `ill_chest` (D59).
     pub refusal: String,
-    /// The trials a body begins from this problem in a season, at most.
-    pub trials_per_season: u32,
+    /// Whether a body tries its hands on this problem (a trial begins
+    /// from it); how many a season is no longer written (O49, 4 December
+    /// 2026).
+    pub tried: bool,
     /// A trial from this problem is given up when this many seasons
     /// passed since it began with the problem lived again and the limit
     /// unmoved (D09: written in seasons).
@@ -3267,7 +3271,7 @@ impl ProblemKind {
     pub fn felt(refusal: &str) -> Self {
         Self {
             refusal: refusal.to_owned(),
-            trials_per_season: 0,
+            tried: false,
             gives_up_seasons: 1,
         }
     }
@@ -3299,7 +3303,7 @@ impl Problems {
             kinds: vec![
                 ProblemKind {
                     refusal: "full".to_owned(),
-                    trials_per_season: 1,
+                    tried: true,
                     gives_up_seasons: 1,
                 },
                 ProblemKind::felt("ill_gut"),
@@ -3308,7 +3312,7 @@ impl Problems {
                 // or without it (the control run `--no-thirst-problem`).
                 ProblemKind {
                     refusal: "thirst".to_owned(),
-                    trials_per_season: 1,
+                    tried: true,
                     gives_up_seasons: 1,
                 },
                 // Lost in the dark (1 December 2026): believed, no trial of
@@ -3318,7 +3322,7 @@ impl Problems {
                 // lived).
                 ProblemKind {
                     refusal: "cold".to_owned(),
-                    trials_per_season: 1,
+                    tried: true,
                     gives_up_seasons: 1,
                 },
                 ProblemKind::felt("burnt"),

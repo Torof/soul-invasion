@@ -48,9 +48,7 @@
 //! with its problem, and only a listener who carries the same problem has
 //! a reason to try it.
 
-use super::{
-    Brains, Judged, Mind, News, Trial, Way, before_trial, causes, handwork, season_bounds, today,
-};
+use super::{Brains, Judged, Mind, News, Trial, Way, before_trial, causes, handwork, today};
 use crate::brain::{HUNGRY, THIRSTY};
 use crate::content::Content;
 use crate::r#gen::scatter::{self, purpose};
@@ -76,9 +74,6 @@ pub struct Problem {
     /// Where and on which day it last looked around in vain at a free
     /// moment: it looks again only beyond the hands' reach or another day.
     looked: Option<(u64, Pos)>,
-    /// The first day of the season of the last trial begun from it, and
-    /// how many were begun in that season.
-    tried: (u64, u32),
 }
 
 /// A trial begun from a problem (D50, amended 26 November 2026): the
@@ -505,7 +500,7 @@ fn lived(
         step: ProblemStep::Lived,
         at: now,
     });
-    if !may_begin(world, rules, kind, mind) {
+    if !may_begin(rules, kind, mind) {
         return;
     }
     let minded = mind.problems.first().is_some_and(|p| p.minded);
@@ -571,21 +566,19 @@ fn free(body: &Body) -> bool {
     c.hunger.points() < HUNGRY && c.thirst.points() < THIRSTY
 }
 
-/// Whether a trial from the problem `kind` may begin now: the hands able
-/// to try, no trial nor call under way, the season's trials from it not
-/// spent.
-fn may_begin(world: &World, rules: &Content, kind: u8, mind: &Mind) -> bool {
-    let Some(per_season) = rules.needs.problems.kind(kind).map(|k| k.trials_per_season) else {
+/// Whether a trial from the problem `kind` may begin now: a kind the
+/// hands try, the hands able to try, no trial nor call under way, the
+/// problem in mind. No count a season (O49, 4 December 2026: before, one
+/// trial a season from a problem at most): a trial's cost is its own, the
+/// time its gestures take from gathering ([`super::handwork`], O40).
+fn may_begin(rules: &Content, kind: u8, mind: &Mind) -> bool {
+    if !rules.needs.problems.kind(kind).is_some_and(|k| k.tried) {
         return false;
-    };
+    }
     if !rules.needs.hands.on() || mind.trial.is_some() || mind.calling.is_some() {
         return false;
     }
-    let (first, _) = season_bounds(world, today(world));
-    mind.problems
-        .iter()
-        .find(|p| p.kind == kind)
-        .is_some_and(|p| p.tried.0 != first || p.tried.1 < per_season)
+    mind.problems.iter().any(|p| p.kind == kind)
 }
 
 /// The problem of kind `kind` lived at `at` on `day`, pushed on top of
@@ -615,7 +608,6 @@ pub(super) fn push(
             count: 1,
             minded: false,
             looked: None,
-            tried: (u64::MAX, 0),
         },
     };
     mind.problems.insert(0, entry);
@@ -652,7 +644,7 @@ pub(super) fn free_moment(
     if p.looked
         .is_some_and(|(d, at)| d == day && super::far(at, here) <= near)
         || !world.body(id).is_some_and(free)
-        || !may_begin(world, rules, p.kind, mind)
+        || !may_begin(rules, p.kind, mind)
     {
         return Vec::new();
     }
@@ -695,15 +687,12 @@ fn begin(
     later: bool,
 ) -> Vec<News> {
     let trials = &rules.needs.trials;
-    let (first, _) = season_bounds(world, day);
     let span = rules
         .needs
         .problems
         .kind(kind)
         .map_or(1, |k| k.gives_up_days(world.calendar().days_per_cycle()));
     if let Some(p) = mind.problems.iter_mut().find(|p| p.kind == kind) {
-        let spent = if p.tried.0 == first { p.tried.1 } else { 0 };
-        p.tried = (first, spent + 1);
         p.minded = false;
         p.looked = None;
     }
@@ -1205,7 +1194,7 @@ mod tests {
         let (rules, mut world, mut brains, id) = valley();
         willing(&mut brains, id, 100);
         flint_here(&mut world, id);
-        let summer = season_bounds(&world, 0).1 + 1;
+        let summer = super::super::season_bounds(&world, 0).1 + 1;
         let per_day = world.calendar().ticks_per_day();
         let set = |world: &mut World, points: u32| {
             let b = world.bodies.iter_mut().find(|b| b.id == id).unwrap();
@@ -1472,31 +1461,15 @@ mod tests {
     }
 
     #[test]
-    fn at_most_the_contents_trials_a_season_begin_from_one_problem() {
+    fn a_problem_begins_a_new_trial_once_the_last_ended_whatever_the_season() {
+        // O49, 4 December 2026: before, one trial a season at most.
         let (rules, mut world, mut brains, id) = valley();
-        assert_eq!(rules.needs.problems.kinds[0].trials_per_season, 1);
+        assert!(rules.needs.problems.kinds[0].tried);
         willing(&mut brains, id, 100);
         flint_here(&mut world, id);
         arms_full(&mut world, &rules, id);
         stopped(&mut world, &rules, &mut brains, id);
         assert!(brains.minds[&id].trial.is_some());
-        // Ended (here unjudged), within the problem's memory.
-        let until = brains.minds[&id].trial.unwrap().problem.unwrap().until;
-        let _ = night(&world, &mut brains, &rules, id, until);
-        assert!(brains.minds[&id].trial.is_none());
-        for _ in 0..20 {
-            stopped(&mut world, &rules, &mut brains, id);
-        }
-        let mind = brains.minds.get_mut(&id).unwrap();
-        let news = free_moment(
-            &world,
-            &rules,
-            (&brains.memory, 0),
-            (id, world.body(id).unwrap().pos(), 0, 0),
-            mind,
-        );
-        assert_eq!(news.len(), 0);
-        assert!(brains.minds[&id].trial.is_none(), "one a season");
         let began = |news: &[News]| {
             steps(news)
                 .iter()
@@ -1504,8 +1477,11 @@ mod tests {
                 .count()
         };
         assert_eq!(began(&brains.news()), 1);
-        // Another season: it may begin again.
-        brains.minds.get_mut(&id).unwrap().problems[0].tried.0 = u64::MAX;
+        // Ended (here unjudged), within the problem's memory.
+        let until = brains.minds[&id].trial.unwrap().problem.unwrap().until;
+        let _ = night(&world, &mut brains, &rules, id, until);
+        assert!(brains.minds[&id].trial.is_none());
+        // The same season, the problem lived again: a new trial.
         stopped(&mut world, &rules, &mut brains, id);
         assert!(brains.minds[&id].trial.is_some());
         assert_eq!(began(&brains.news()), 1);

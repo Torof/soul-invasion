@@ -1110,8 +1110,11 @@
     // gesture_minutes: 10 — a cut or a fold takes ten game minutes;
     // near_tiles:       4 — a body sees what it may try a gesture on four
     //                       tiles around itself, and steps there;
-    // tries_per_day:    4 — a body in a trial of its hands tries four
-    //                       gestures a day at most (0: nobody tries one).
+    // tries:         true — a body in a trial of its hands tries gestures
+    //                       (false: nobody tries one); how many a journée
+    //                       is not written (O40, 4 December 2026): a
+    //                       gesture's time is gathering not done, so one
+    //                       is drawn only while its store is met.
     // What the world computes:
     // fold_suppleness:  5 — a sheet at least this supple takes a hollow
     //                       when folded; a stiffer one breaks;
@@ -1171,7 +1174,7 @@
     hands: (
         gesture_minutes: 10,
         near_tiles: 4,
-        tries_per_day: 4,
+        tries: true,
         fold_suppleness: 5,
         loose_g_per_litre: 500,
         failures_kept: 1024,
@@ -1367,7 +1370,10 @@
     //                      2026); its limit moved when a later
     //                      gathering stopped full finds the body carrying
     //                      more than its arms alone;
-    //   trials_per_season: 1 — at most one trial a season begun from it;
+    //   tried:          true — its hands try it: a trial may begin from it
+    //                      whenever none is under way (O49, 4 December
+    //                      2026: no count a season; the trial's cost is the
+    //                      gathering its gestures take);
     //   gives_up_seasons:  1 — a trial from it is given up when a season
     //                      passed since it began with the problem lived
     //                      again and the limit unmoved (16 days in
@@ -1384,8 +1390,8 @@
     //                      it back below the top.
     // ill_gut, ill_chest (D59, 27 November 2026): an ailment felt, the gut
     //                      or the chest, lived by the body itself, pushed by
-    //                      the `learning` section below; trials_per_season
-    //                      0 — nothing is tried from it in this first step.
+    //                      the `learning` section below; tried
+    //                      false — nothing is tried from it in this first step.
     // thirst (D57, amended 29 November 2026; the project lead: "on est
     //                      en train de régler la source du problème… plus
     //                      près de l'eau, je peux être plus paresseux"):
@@ -1444,29 +1450,29 @@
         kinds: [
             (
                 refusal: "full",
-                trials_per_season: 1,
+                tried: true,
                 gives_up_seasons: 1,
             ),
             (
                 refusal: "ill_gut",
-                trials_per_season: 0,
+                tried: false,
                 gives_up_seasons: 1,
             ),
             (
                 refusal: "ill_chest",
-                trials_per_season: 0,
+                tried: false,
                 gives_up_seasons: 1,
             ),
             (
                 refusal: "thirst",
-                trials_per_season: 1,
+                tried: true,
                 gives_up_seasons: 1,
             ),
             // Lost in the dark (1 December 2026): a walk home that ended
             // lost in the dark, lived; believed, no trial of the hands.
             (
                 refusal: "lost_dark",
-                trials_per_season: 0,
+                tried: false,
                 gives_up_seasons: 1,
             ),
             // Cold at waking (2 December 2026, the fire lived): a dawn
@@ -1475,14 +1481,14 @@
             // they keep their index.
             (
                 refusal: "cold",
-                trials_per_season: 1,
+                tried: true,
                 gives_up_seasons: 1,
             ),
             // Burnt (2 December 2026): a burn lived; believed, no trial
             // of the hands.
             (
                 refusal: "burnt",
-                trials_per_season: 0,
+                tried: false,
                 gives_up_seasons: 1,
             ),
         ],
