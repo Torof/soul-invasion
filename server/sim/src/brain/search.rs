@@ -7,9 +7,12 @@
 //! **No telepathy.** A mind keeps, of each close one (spouse, parent,
 //! child) it sat with at a fire, where and when it last saw it and the
 //! place it said there it was going to ([`KinSeen`]). At the dawn's fire
-//! a close one not seen for `search.after_nights` nights is noticed
-//! absent; one kin present, grown, goes to the place it said it was going
-//! to, or else to the last place it saw it. Never to where it is: the
+//! a close one out longer than it is known to stay out is noticed absent
+//! (O53, 4 December 2026: before, not before `search.after_nights` nights);
+//! each kin present, grown, weighs its care against its hunger, the most
+//! moved first, and goes to the place it said it was going to, or else to
+//! the last place it saw it; one who sees others go weighs its going the
+//! less (before, one kin went, the spouse first, then a parent, a child). Never to where it is: the
 //! searcher reads the world only within its own sight, as it walks.
 //!
 //! What it may see there: the absent alive (nothing more for now), its
@@ -169,6 +172,9 @@ pub enum Stayed {
     /// Noticed by children alone: no grown one at the fire answered them,
     /// each by its own care for the young.
     NoneAnswered,
+    /// No kin was moved enough: each one's care for the absent, shared
+    /// with those it saw set off, was no more than its hunger (O53).
+    Unmoved,
 }
 
 /// A step of a search, told as [`News::Search`].
@@ -721,7 +727,7 @@ impl Brains {
             let sight = sight_at(world, rules, here);
             for (&k, seen) in &mut mind.kin {
                 let nights = day.saturating_sub(seen.day);
-                if present.contains(&k) || nights < search.after_nights {
+                if present.contains(&k) || nights == 0 {
                     continue;
                 }
                 if seen.lives.is_some_and(|(_, since)| {
@@ -912,11 +918,15 @@ impl Brains {
     /// The absences noticed at the dawn's fires, once the day is said.
     /// Each present first notes the close ones sitting there with it,
     /// and hears what the searchers found. Then each close one not at
-    /// this fire nor seen from it, not known to live elsewhere, not seen
-    /// for `search.after_nights` nights and out longer than it is known
-    /// to stay out, is noticed: one kin goes (its spouse first, then a
-    /// parent, then a child; grown, holding no goal, not moving today),
-    /// leaving the group of its day; the others know it went. Noticed by
+    /// this fire nor seen from it, not known to live elsewhere, out longer
+    /// than it is known to stay out, is noticed. Each kin, grown, holding
+    /// no goal, not moving today, weighs its care for its close one (its
+    /// care, `pooling.own_care_percent` of it for its own) against its
+    /// hunger today, the most moved first; one who saw others set off
+    /// weighs its going the less, its care shared among them and itself
+    /// (O53, 4 December 2026: before, one kin went, the spouse first, then
+    /// a parent, a child). Each who goes leaves the group of its day; the
+    /// others know it went. Noticed by
     /// children alone, they tell the fire ([`Brains::child_tells`]).
     #[allow(
         clippy::too_many_lines,
@@ -937,7 +947,22 @@ impl Brains {
             self.sit_with_kin(world, rules, present);
             self.tell_findings(world, rules, present);
             for (who, mut by) in self.missed_at(world, rules, present) {
-                by.sort_unstable();
+                // The most moved first (O53): its care for a close one
+                // against its hunger today.
+                let moved = |brains: &Self, p: BodyId| -> (u64, u64) {
+                    let care = brains.minds.get(&p).map_or(0, |m| {
+                        (u64::from(m.care) * u64::from(rules.needs.pooling.own_care_percent) / 100)
+                            .min(100)
+                    });
+                    let hunger = world
+                        .body(p)
+                        .map_or(100, |b| u64::from(b.condition().hunger.points()));
+                    (care, hunger)
+                };
+                by.sort_by_key(|&(tie, p)| {
+                    let (care, hunger) = moved(self, p);
+                    (std::cmp::Reverse(care.saturating_sub(hunger)), tie, p)
+                });
                 // The measure of the notice, as its first kin holds it.
                 let first = self.minds.get(&by[0].1).and_then(|m| m.kin.get(&who));
                 let noticed = self.news.len();
@@ -954,9 +979,11 @@ impl Brains {
                     at: now,
                 });
                 let mut gone = false;
+                let mut went = 0_u64;
                 let mut why = None;
                 let mut young = Vec::new();
                 for &(tie, p) in &by {
+                    let (care, hunger) = moved(self, p);
                     let stays = self.stays(world, rules, p);
                     let Some(seen) = self.minds.get_mut(&p).and_then(|m| m.kin.get_mut(&who))
                     else {
@@ -965,9 +992,6 @@ impl Brains {
                     seen.settled = true;
                     let to = seen.going.unwrap_or(seen.at);
                     let (said, nights) = (seen.going.is_some(), day.saturating_sub(seen.day));
-                    if gone {
-                        continue;
-                    }
                     if stays == Some(Stayed::Young) {
                         young.push(p);
                     }
@@ -976,7 +1000,13 @@ impl Brains {
                         why = why.or(stays);
                         continue;
                     }
+                    // Its care shared with those it saw set off.
+                    if care / (went + 1) <= hunger {
+                        why = why.or(Some(Stayed::Unmoved));
+                        continue;
+                    }
                     gone = true;
+                    went += 1;
                     let from = world.body(p).map_or(to, Body::pos);
                     self.set_off(world, p, who, to);
                     self.news.push(News::Search {

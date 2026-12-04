@@ -2048,16 +2048,15 @@
         starting_spread_permille: Some((700, 1300)),
     ),
     // The search for an absent kin (D56, amended 27 November 2026): at the
-    // dawn's fire a spouse, a parent or a child not seen for `after_nights`
-    // nights is noticed absent, and one kin goes to the place it said it
-    // was going to, or the last place it saw it. D30 placeholders:
-    //   after_nights: 2 — two nights away from the fire are noticed (one
-    //                   night out is common: the project lead, 27 November);
+    // dawn's fire a spouse, a parent or a child out longer than it is known
+    // to stay out is noticed absent; each kin, its care against its hunger,
+    // goes to the place it said it was going to, or the last place it saw
+    // it (O53, 4 December 2026: no `after_nights`). D30 placeholders:
     //   from_years:  16 — one goes searching from this age;
     //   usual_max_nights: 16 — "she often stays out long": a mind keeps of
     //                   each close one the longest absence it came back
     //                   from, this many nights at most; out no longer than
-    //                   that, it is not missed (never before after_nights);
+    //                   that, it is not missed;
     //   usual_seasons:  4 — that longest absence is forgotten four seasons
     //                   after it was lived, unless one as long came since;
     //   lives_seasons:  4 — "she lives there": a close one known to live
@@ -2070,7 +2069,6 @@
     //   findings_kept:  4 — the findings it keeps to tell, the last ones.
     // The section absent: nobody notices, nobody goes.
     search: (
-        after_nights: 2,
         from_years: 16,
         usual_max_nights: 16,
         usual_seasons: 4,

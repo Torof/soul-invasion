@@ -1984,11 +1984,6 @@
      ],
      "reglages": [
       {
-       "nom": "absent après",
-       "valeur": "2 nuits",
-       "code": "search.after_nights"
-      },
-      {
        "nom": "cherche à partir de",
        "valeur": "16 ans",
        "code": "search.from_years"
