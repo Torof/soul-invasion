@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use sim::brain::{Act, Brains, News, TripChoice, TripWhen};
 use sim::content::Content;
-use sim::map::FinePos;
+use sim::map::{FinePos, Pos};
 use sim::{Blockage, BodyId, Event, World};
 
 use crate::{Person, home_of, tiles_apart, tribe_name};
@@ -133,8 +133,9 @@ struct Track {
     asleep: bool,
     /// The tick it last rose.
     rose: u64,
-    /// Its last lying down, with its fatigue and the tick then.
-    lay: Option<(Lay, u32, u64)>,
+    /// Its last lying down, with its fatigue, the tick then and where it
+    /// lay.
+    lay: Option<(Lay, u32, u64, Pos)>,
     /// What its mind told of its way home since dawn (amended 3 December
     /// 2026): lost, stopped with no way (by what), chose to lie out.
     told: Told,
@@ -369,7 +370,7 @@ impl Chain {
             if c.asleep && !t.asleep {
                 let day = tick / world.calendar().ticks_per_day().max(1);
                 let lay = lay_of(b, mind(), (t.told, moved, day), reach);
-                t.lay = Some((lay, c.fatigue.points(), tick));
+                t.lay = Some((lay, c.fatigue.points(), tick, b.pos()));
             }
             if t.asleep && !c.asleep {
                 t.rose = tick;
@@ -405,6 +406,29 @@ impl Chain {
         if dawn {
             self.dawn(world, brains, content, tick);
             self.last_dawn = tick;
+        }
+    }
+
+    /// Where `b` is counted for the night that ends at this dawn
+    /// (corrected 4 December 2026): where it lay down to sleep since the
+    /// dawn before, or asleep still; never lain down since, where it
+    /// stands. Before, where it stood at the dawn's tick: a body that slept
+    /// at its hearth and rose minutes before the dawn, hungry or thirsty,
+    /// was counted a night away (53 of the 79 "woke" of seed 503). Read
+    /// the same at the dawn's tick before or after its tracks are taken
+    /// (`nights_out` and [`Chain::away`] agree).
+    pub(crate) fn night_place(&self, b: &sim::Body) -> Pos {
+        let asleep = b.condition().asleep;
+        let Some(t) = self.tracks.get(&b.id()) else {
+            return b.pos();
+        };
+        if asleep && !t.asleep {
+            // It lies down at this very tick.
+            return b.pos();
+        }
+        match t.lay {
+            Some((_, _, at, lay)) if asleep || at > self.last_dawn => lay,
+            _ => b.pos(),
         }
     }
 
@@ -453,7 +477,7 @@ impl Chain {
             let Some(home) = home_of(world, brains, b.id()) else {
                 continue;
             };
-            if tiles_apart(b.pos(), home) <= reach {
+            if tiles_apart(self.night_place(b), home) <= reach {
                 continue;
             }
             let Some(track) = self.tracks.get(&b.id()) else {
@@ -463,7 +487,7 @@ impl Chain {
             // Slept till dawn: asleep still, or risen with the day (the
             // rested rise at the dawn's own tick).
             let till_dawn = asleep || track.rose + self.ticks_per_minute >= now;
-            let Some((lay, fatigue, at)) = track.lay else {
+            let Some((lay, fatigue, at, _)) = track.lay else {
                 if asleep {
                     why.unseen += 1;
                 } else {
@@ -736,6 +760,52 @@ mod tests {
             assert!(y.walked_mm > 0 && y.walk_j > 0, "they walk");
             assert!(y.gathering_ticks > 0, "they gather");
         }
+    }
+
+    #[test]
+    fn a_night_is_counted_where_the_body_lay_down_not_where_it_stands_at_dawn() {
+        // Corrected 4 December 2026: a body that slept at its hearth and
+        // rose minutes before the dawn, hungry, was counted a night away.
+        let map = sim::map::Map::filled(64, 64, sim::map::Terrain::Grass);
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let (home, away) = (Pos::new(5, 5), Pos::new(50, 50));
+        let id = world.spawn_body(away);
+        let mut chain = Chain::new(7200);
+        chain.last_dawn = 100;
+        let track = |lay: Option<(u64, Pos)>, asleep: bool| Track {
+            tribe: 0,
+            at: away.centre(),
+            asleep,
+            rose: 150,
+            lay: lay.map(|(tick, at)| (Lay::AtHome, 0, tick, at)),
+            told: Told::default(),
+            far: 0,
+            out_nights: 0,
+            out_far: 0,
+            out_who: None,
+        };
+        let body = |w: &World| w.body(id).unwrap().clone();
+        // Lay at home after the dawn before, rose before this dawn, away
+        // now: the night was at home.
+        chain.tracks.insert(id, track(Some((120, home)), false));
+        assert_eq!(chain.night_place(&body(&world)), home);
+        // Its last lying down before the dawn before, awake since: where
+        // it stands.
+        chain.tracks.insert(id, track(Some((50, home)), false));
+        assert_eq!(chain.night_place(&body(&world)), away);
+        // Never seen lying: where it stands.
+        chain.tracks.insert(id, track(None, false));
+        assert_eq!(chain.night_place(&body(&world)), away);
+        // Lain down away after the dawn before, risen and home by the
+        // dawn: the night was away.
+        chain.tracks.insert(id, track(Some((120, away)), false));
+        let mut home_world = World::empty(
+            Calendar::new(1, 7200).unwrap(),
+            sim::map::Map::filled(64, 64, sim::map::Terrain::Grass),
+        );
+        let at_home = home_world.spawn_body(home);
+        assert_eq!(at_home, id);
+        assert_eq!(chain.night_place(&body(&home_world)), away);
     }
 
     #[test]

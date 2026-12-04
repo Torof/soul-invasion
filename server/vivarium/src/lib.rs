@@ -1373,7 +1373,11 @@ fn linked(homes: &[Pos], reach: u32) -> Vec<usize> {
 impl WhyProbe {
     /// Each fertile couple's dawn, together or apart and why
     /// ([`NightsApart`]).
-    fn nights_at_dawn(&mut self, world: &World, brains: &Brains, content: &Content) {
+    fn nights_at_dawn(
+        &mut self,
+        (world, brains, content): (&World, &Brains, &Content),
+        chain: &chain::Chain,
+    ) {
         let life = &content.needs.life;
         let today = world.today();
         // By age-year.
@@ -1422,7 +1426,7 @@ impl WhyProbe {
             };
             *cause += 1;
         }
-        self.nights_out_at_dawn(world, brains, content, year);
+        self.nights_out_at_dawn((world, brains, content), chain, year);
         if self.nights.len() <= year {
             self.nights.resize(year + 1, NightsApart::default());
         }
@@ -1440,12 +1444,13 @@ impl WhyProbe {
         }
     }
 
-    /// Each grown body's dawn, at home or away ([`NightsOut`]).
+    /// Each grown body's dawn, at home or away ([`NightsOut`]): away by
+    /// where it lay down to sleep ([`chain::Chain::night_place`],
+    /// corrected 4 December 2026; before, by where it stood at dawn).
     fn nights_out_at_dawn(
         &mut self,
-        world: &World,
-        brains: &Brains,
-        content: &Content,
+        (world, brains, content): (&World, &Brains, &Content),
+        chain: &chain::Chain,
         year: usize,
     ) {
         let reach = content.needs.trials.imitate_tiles;
@@ -1457,7 +1462,8 @@ impl WhyProbe {
             .filter_map(|b| {
                 night.dawns += 1;
                 let home = home_of(world, brains, b.id())?;
-                (tiles_apart(b.pos(), home) > reach).then_some((b.pos(), b.condition().asleep))
+                let at = chain.night_place(b);
+                (tiles_apart(at, home) > reach).then_some((at, b.condition().asleep))
             })
             .collect();
         for (i, &(at, asleep)) in away.iter().enumerate() {
@@ -1485,13 +1491,11 @@ impl WhyProbe {
     /// changed since the last.
     fn dawn(
         &mut self,
-        world: &World,
-        brains: &Brains,
-        people: &BTreeMap<BodyId, Person>,
-        content: &Content,
+        (world, brains, content): (&World, &Brains, &Content),
+        (people, chain): (&BTreeMap<BodyId, Person>, &chain::Chain),
         day: u64,
     ) {
-        self.nights_at_dawn(world, brains, content);
+        self.nights_at_dawn((world, brains, content), chain);
         for b in world.bodies() {
             let Some(spouse) = b.spouse() else { continue };
             if b.id() >= spouse {
@@ -3190,7 +3194,7 @@ pub fn run_watched(
                     });
                     watch(&world, *day);
                     couples_at_dawn(&world, content, &mut tally.bilan);
-                    why.dawn(&world, &brains, &people, content, *day);
+                    why.dawn((&world, &brains, content), (&people, &chain), *day);
                     let threshold = u64::from(content.needs.moving.push_permille);
                     for b in world.bodies() {
                         if world.age_milli(b) < 16_000 {
