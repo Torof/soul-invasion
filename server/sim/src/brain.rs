@@ -11916,9 +11916,7 @@ fn decide_own(
     }
     // A young one of its hearth seen hungry near it: it feeds it (D58,
     // the audit of wakes, step 5).
-    if let Some(decision) =
-        pooling::feed_young(world, rules, reserves, (id, body, here), mind, seed)
-    {
+    if let Some(decision) = pooling::feed_young(world, rules, reserves, (id, body, here), mind) {
         match (&decision.intention, mind.doing) {
             (Intention::Feed { young, .. }, _) => {
                 mind.slot.say_for(Means::FeedYoung, Some(*young));
@@ -11932,7 +11930,7 @@ fn decide_own(
     // own, the young first (D58).
     if hungry
         && let Some(decision) =
-            pooling::eat_at_hearth(world, rules, (reserves, news), (id, body, here), mind, seed)
+            pooling::eat_at_hearth(world, rules, (reserves, news), (id, body, here), mind)
     {
         mind.slot.say(Means::EatAtHearth);
         return Some(decision);

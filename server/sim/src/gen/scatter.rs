@@ -211,10 +211,6 @@ pub(crate) mod purpose {
     /// Moving as a consequence (D56, amended 24 November 2026): whether a
     /// listener who believes a surprise told at the fire goes and sees it.
     pub(crate) const FIRE_SEE: u64 = 0x0d56_5ee0;
-    /// The search (D56, amended 1 December 2026): whether a grown one at
-    /// the fire, hearing a child say a close one is missing, answers it by
-    /// its own care for the young.
-    pub(crate) const SEARCH_ANSWER: u64 = 0x0d56_a5e0;
 
     /// The hands (D57): the gesture a body in a trial of its hands tries,
     /// and the thing it tries it on.
@@ -233,14 +229,6 @@ pub(crate) mod purpose {
     /// The point of no return (D53, D56, amended 25 November 2026):
     /// whether a body away stays out, goes on, or goes home.
     pub(crate) const TRIP_TURN: u64 = 0x0d53_7a1e;
-
-    /// The hunger bar (D58, amended 25 November 2026): whether a very
-    /// hungry body keeps its hearth's food this game day, by its will.
-    pub(crate) const HUNGER_BAR: u64 = 0x0d58_ba55;
-
-    /// The giver's care (D58, amended 26 November 2026): whether a short
-    /// body feeds a young one of its hearth this game day, by its care.
-    pub(crate) const GIVER_CARE: u64 = 0x0d58_ca8e;
 
     /// Learning causes (D59): whether a body marked notices that its
     /// problem comes back, and which suspects it keeps among more.
@@ -272,7 +260,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 90] = [
+    pub(crate) const ALL: [u64; 88] = [
         LIFE_SEED,
         TREE_CELL,
         TREE_GAP,
@@ -354,8 +342,6 @@ pub(crate) mod purpose {
         HANDS_HEARD,
         PROBLEM_TRY,
         TRIP_TURN,
-        HUNGER_BAR,
-        GIVER_CARE,
         LEARN_NOTICE,
         LEARN_SUSPECT,
         LEARN_ACT,
