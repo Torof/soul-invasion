@@ -184,9 +184,6 @@ pub(crate) mod purpose {
     /// The evening's decisions (D56): whether a present goes looking
     /// tomorrow, and which way when two are as little known.
     pub(crate) const FIRE_LOOK: u64 = 0x0d56_100c;
-    /// The evening's decisions (D56, PR 1 ter): whether one joins first the
-    /// call of whom it believes best at gathering.
-    pub(crate) const FIRE_REPUTE: u64 = 0x0d56_1e9e;
 
     /// A body's innate sociability (D53, amended 24 November 2026): drawn
     /// from the seed and its id at adoption, never inherited.
@@ -208,9 +205,6 @@ pub(crate) mod purpose {
     /// journée, at the chance of its innate bond.
     pub(crate) const BOND_NIGHT: u64 = 0x0d70_b0a1;
 
-    /// Moving as a consequence (D56, amended 24 November 2026): whether a
-    /// listener who believes a surprise told at the fire goes and sees it.
-    pub(crate) const FIRE_SEE: u64 = 0x0d56_5ee0;
 
     /// The hands (D57): the gesture a body in a trial of its hands tries,
     /// and the thing it tries it on.
@@ -257,7 +251,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 88] = [
+    pub(crate) const ALL: [u64; 86] = [
         LIFE_SEED,
         TREE_CELL,
         TREE_GAP,
@@ -327,12 +321,10 @@ pub(crate) mod purpose {
         TRIAL_COPY_WAY,
         FIRE_CREDIT,
         FIRE_LOOK,
-        FIRE_REPUTE,
         SOCIABILITY,
         ATTACHMENT,
         BOND,
         BOND_NIGHT,
-        FIRE_SEE,
         HANDS_GESTURE,
         HANDS_THING,
         TRUNK,
