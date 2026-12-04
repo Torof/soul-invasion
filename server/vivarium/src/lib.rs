@@ -8742,7 +8742,7 @@ mod tests {
         assert_eq!(report.camps.len(), 2);
         assert_eq!(report.people.len(), 10, "five a tribe");
         let far = |a: Pos, b: Pos| (a.x - b.x).abs().max((a.y - b.y).abs());
-        for person in report.people.values() {
+        for (&id, person) in &report.people {
             let home = report.camps[usize::from(person.tribe)];
             assert!(far(person.born_at.unwrap(), home) <= 3, "born by its camp");
             assert!(person.death.is_none(), "nobody dies in four days");
@@ -8757,8 +8757,31 @@ mod tests {
             if person.trials.iter().any(|t| t.way == Way::Home) {
                 continue;
             }
+            // Or it called or joined a move (pushed and better graded, the
+            // decision of 24 November 2026 restored on 4 December 2026:
+            // seed 0 calls one on the fourth day), or the one it keeps to
+            // (a parent, a spouse) did or tried another home.
+            let moved = |b: BodyId| {
+                report.move_calls.iter().any(|c| {
+                    c.caller == b || c.weighed.iter().any(|(w, _)| w.body == b && w.joined)
+                }) || report
+                    .people
+                    .get(&b)
+                    .is_some_and(|p| p.trials.iter().any(|t| t.way == Way::Home))
+            };
+            let kin = [person.mother, person.father]
+                .into_iter()
+                .flatten()
+                .chain(person.couplings.iter().map(|&(_, s)| s));
+            if moved(id) || kin.into_iter().any(moved) {
+                continue;
+            }
+            // Its home is where it lay (D70): each dawn it may move as far
+            // as [`HOME_TILES`] from the last, so as many times over as
+            // dawns in the run.
+            let dawns = i32::try_from(settings.days).unwrap();
             assert!(
-                far(lives, home) <= sim::brain::HOME_TILES,
+                far(lives, home) <= sim::brain::HOME_TILES * dawns,
                 "it lives at its own camp: {lives:?}, its camp {home:?}"
             );
         }
