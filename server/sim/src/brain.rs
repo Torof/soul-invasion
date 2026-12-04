@@ -12076,9 +12076,20 @@ fn decide_own(
     // Hungry by night, it sleeps on it unless its reserve is weak: the
     // night's gathering gave crumbs and cost the sleep.
     if hungry && (!night || c.is_weak(&rules.needs)) {
+        // Food lying in a place it could not walk to today, or holds seen,
+        // not reached, is left there as a place to gather is (D53,
+        // amended 24 November 2026; corrected 4 December 2026 for the food
+        // seen: before, it walked again at each thought to the food seen
+        // across the water, 2,157 h on seed 503).
+        let (side, today) = (place_side(rules), today(world));
         let nearest = mind
             .food
             .iter()
+            .filter(|(_, pos)| {
+                let key = place_of(**pos, side);
+                mind.out_of_reach.get(&key) != Some(&today)
+                    && !mind.places.get(&key).is_some_and(Place::is_barred)
+            })
             .min_by_key(|(item, pos)| (far(**pos, here), **item))
             .map(|(item, pos)| (*item, *pos));
         if let Some((item, pos)) = nearest {
@@ -12089,6 +12100,16 @@ fn decide_own(
             }
             if mind.doing == Doing::ToEat(item, pos) && mind.stopped {
                 mind.food.remove(&item);
+                // Barred by water or rock short of it: its place is left
+                // for the day, and held seen, not reached, if it knows the
+                // place, as a walk to a plant barred is ([`stopped_short`]).
+                if let Some(cause @ (Blockage::Water | Blockage::Rock)) = mind.blocked {
+                    let place = place_of(pos, side);
+                    leave_for_today(world, mind, place);
+                    if !at_place(here, place, side) {
+                        bar(world, (id, place, cause), mind, (memory, news));
+                    }
+                }
                 mind.due = true;
                 return None;
             }
@@ -21821,6 +21842,69 @@ mod tests {
                 .any(|e| matches!(e, Event::BodyAte { item, .. } if *item == berries)),
             "it ate the berries: {decided:?}"
         );
+    }
+
+    #[test]
+    fn food_seen_across_water_a_walk_barred_leaves_its_place_for_the_day() {
+        // Corrected 4 December 2026 (the waste hunt: 2,157 h on seed 503):
+        // a walk to food seen across the water stopped at the water, the
+        // body forgot the food, saw it again at its next thought and
+        // walked again. The walk barred now leaves the food's place for
+        // the day, as a walk to a plant barred does (`leave_for_today`).
+        let rules = rules();
+        let mut world = field(64, 20, Pos::new(15, 9));
+        let mut events = Vec::new();
+        while world.is_night(&rules) {
+            world.advance(50, &rules, &mut events);
+        }
+        let pos = Pos::new(30, 9);
+        let berries = world.spawn_item("berries", 100, pos);
+        world.bodies[0].condition.deficit_j =
+            u64::from(HUNGRY + 10) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
+        world.bodies[0].condition.hunger = Gauge::at(HUNGRY + 10);
+        world.bodies[0].condition.thirst = Gauge::at(0);
+        let id = world.bodies[0].id();
+        let here = world.bodies[0].pos();
+        let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
+        let mut food = food_now(&world, &rules);
+        let (mut memory, mut news) = (Store::new(), Vec::new());
+        let mut land = Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            food: &mut food,
+            memory: &mut memory,
+            news: &mut news,
+            reserves: &mut pooling::Reserves::default(),
+        };
+        let walks_to = |d: Option<Decision>| {
+            matches!(d, Some(Decision { intention: Intention::MoveTo { target, .. }, .. }) if target == pos)
+        };
+        let mut mind = Mind::new(Pos::new(5, 5));
+        look(&world, &rules, id, here, &mut mind, &mut land);
+        assert!(mind.food.contains_key(&berries), "seen across the river");
+        assert!(walks_to(decide(&world, &rules, &mut land, id, &mut mind, 7)));
+        // Stopped short with no barrier said: it forgets it, and seeing it
+        // again it walks again (as before).
+        let mut stopped = mind.clone();
+        stopped.stopped = true;
+        assert!(decide(&world, &rules, &mut land, id, &mut stopped, 7).is_none());
+        stopped.stopped = false;
+        look(&world, &rules, id, here, &mut stopped, &mut land);
+        assert!(walks_to(decide(&world, &rules, &mut land, id, &mut stopped, 7)));
+        // Barred by the water: its place is left for the day; seen again,
+        // the food is not walked to.
+        (mind.stopped, mind.blocked) = (true, Some(Blockage::Water));
+        assert!(decide(&world, &rules, &mut land, id, &mut mind, 7).is_none());
+        let key = place_of(pos, place_side(&rules));
+        assert_eq!(mind.out_of_reach.get(&key), Some(&today(&world)));
+        (mind.stopped, mind.blocked) = (false, None);
+        look(&world, &rules, id, here, &mut mind, &mut land);
+        assert!(mind.food.contains_key(&berries), "still seen");
+        assert!(!walks_to(decide(&world, &rules, &mut land, id, &mut mind, 7)));
+        // The mark is the day's ([`leave_for_today`]): the next day it
+        // may try again.
+        assert!(mind.out_of_reach.values().all(|&d| d == today(&world)));
     }
 
     #[test]
