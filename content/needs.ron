@@ -254,6 +254,12 @@
         lose_when_weak: true,
         boys_percent: 51,
         childbirth_death_percent: 1,
+        // milk_dries_age_days: 14 — a woman's milk comes with a birth and
+        //   is kept by an infant suckling; it dries two weeks of her life
+        //   after the last (O21, 4 December 2026; the true law: before,
+        //   every grown woman had milk). At this world's pace of ages, a
+        //   journée at least.
+        milk_dries_age_days: 14,
         death_by_age: [
             (0, 150), (1, 50), (4, 50), (5, 10), (14, 10), (15, 10), (39, 10),
             (40, 20), (54, 20), (55, 50), (69, 50), (70, 150),

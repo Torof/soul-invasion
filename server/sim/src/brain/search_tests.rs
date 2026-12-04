@@ -245,7 +245,7 @@ fn seeing_her_alive_on_its_way_ends_the_search_with_nothing_more() {
 }
 
 #[test]
-fn by_her_body_it_takes_up_her_infant_carries_it_home_and_gives_it_to_a_woman() {
+fn by_her_body_it_takes_up_her_infant_carries_it_home_and_gives_it_to_a_nursing_woman() {
     let (mut world, rules, mut brains, husband, wife) = couple();
     let aunt = world.spawn_body(Pos::new(7, 7));
     let infant = world.spawn_body(Pos::new(6, 6));
@@ -311,7 +311,12 @@ fn by_her_body_it_takes_up_her_infant_carries_it_home_and_gives_it_to_a_woman() 
         brains.minds[&husband].out.map(|o| o.1),
         Some(super::TripChoice::Home)
     );
-    // Home, a man: he gives it to the woman he sees there.
+    // Home, a man: he gives it to the woman he sees there nursing her
+    // own (O21: only a woman who nurses has milk).
+    let own = world.spawn_body(Pos::new(7, 7));
+    world.set_birth(own, 20, Sex::Male);
+    assert!(world.carry(aunt, own));
+    world.nursing(aunt);
     put(&mut world, &rules, husband, Pos::new(7, 6));
     let (decision, told) = turn(&world, &rules, &mut brains, husband);
     assert_eq!(told, [SearchStep::InfantHome { infant }]);

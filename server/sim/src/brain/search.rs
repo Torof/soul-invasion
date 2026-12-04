@@ -39,7 +39,7 @@ use super::{
     Brains, Decision, Doing, GroupEnd, HOME_TILES, Mind, News, TripChoice, Turn, Why, far,
     place_centre, place_side, plan_done, sight_at, today, today_u32, within,
 };
-use crate::content::{Content, Sex};
+use crate::content::Content;
 use crate::map::Pos;
 use crate::{Body, BodyId, Event, Intention, Place, World};
 
@@ -286,16 +286,11 @@ fn lone_infant(world: &World, rules: &Content, here: Pos, sight: i32) -> Option<
         .map(Body::id)
 }
 
-/// Whether `body` shows no milk: a man, or a girl under the content's
-/// `woman_from_years`.
-fn no_milk(world: &World, rules: &Content, body: &Body) -> bool {
-    body.sex() != Sex::Female
-        || world.age_milli(body) < u64::from(rules.needs.ages.woman_from_years) * 1000
-}
-
-/// The grown woman at the camp around `here` to give an infant to: one
-/// carrying none first, then the nearest.
-fn nurse_seen(world: &World, rules: &Content, me: BodyId, here: Pos) -> Option<BodyId> {
+/// The woman at the camp around `here` seen nursing, an infant at her
+/// breast, to give an infant to: the nearest (O21, 4 December 2026: only
+/// a woman who nurses has milk; before, any grown woman, one carrying
+/// none first).
+fn nurse_seen(world: &World, me: BodyId, here: Pos) -> Option<BodyId> {
     world
         .bodies()
         .iter()
@@ -303,16 +298,13 @@ fn nurse_seen(world: &World, rules: &Content, me: BodyId, here: Pos) -> Option<B
             b.id() != me
                 && alive(b)
                 && b.carried_by().is_none()
-                && !no_milk(world, rules, b)
                 && within(b.pos(), here, HOME_TILES)
+                && world
+                    .bodies()
+                    .iter()
+                    .any(|i| i.carried_by() == Some(b.id()))
         })
-        .min_by_key(|b| {
-            let nursing = world
-                .bodies()
-                .iter()
-                .any(|i| i.carried_by() == Some(b.id()));
-            (nursing, far(b.pos(), here), b.id())
-        })
+        .min_by_key(|b| (far(b.pos(), here), b.id()))
         .map(Body::id)
 }
 
@@ -1278,8 +1270,10 @@ pub(super) fn turn(
             return Turn::Go;
         }
         tell(news, SearchStep::InfantHome { infant });
-        let nurse = no_milk(world, rules, body)
-            .then(|| nurse_seen(world, rules, id, here))
+        // Its own milk it feels (O21); another's it sees, an infant at
+        // her breast.
+        let nurse = (!world.has_milk(body, rules))
+            .then(|| nurse_seen(world, id, here))
             .flatten();
         let Some(nurse) = nurse else {
             return end(mind);

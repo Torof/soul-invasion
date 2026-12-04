@@ -320,6 +320,10 @@ impl World {
         newborn.sex = if boy { Sex::Male } else { Sex::Female };
         newborn.mother = Some(mother);
         newborn.father = Some(pregnancy.father);
+        // Her milk comes with the birth (O21).
+        if let Some(m) = self.index_of(mother) {
+            self.bodies[m].milk_day = Some(today);
+        }
         self.carry(mother, child);
         events.push(Event::BodyBorn {
             body: child,
