@@ -88,7 +88,6 @@ use super::{
     today,
 };
 use crate::content::HungerTier;
-use crate::r#gen::scatter::{self, purpose};
 use crate::map::Pos;
 use crate::{Body, BodyId, ItemId, World};
 
@@ -824,7 +823,6 @@ pub(super) fn feed_young(
     reserves: &mut Reserves,
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
-    seed: u64,
 ) -> Option<Decision> {
     let pooling = &rules.needs.pooling;
     if !pooling.young_seen
@@ -839,7 +837,7 @@ pub(super) fn feed_young(
     // 2026): hungry, and its hunger giving way, it eats; it gives nothing.
     if !pooling.giver_care
         && body.condition().hunger.points() >= HUNGRY
-        && gives_way(world, rules, body, mind, seed).is_some()
+        && gives_way(world, rules, body, mind).is_some()
     {
         return None;
     }
@@ -850,7 +848,7 @@ pub(super) fn feed_young(
     if short && fat_left_percent(rules, body) < u64::from(pooling.giver_starving_fat_percent) {
         return None;
     }
-    let gives = |young: &Body| !short || cares_enough(world, rules, (body, mind.care), young, seed);
+    let gives = |young: &Body| !short || cares_enough(world, rules, (body, mind.care), young);
     let camp = camp_of(reserves, mind.ways.home);
     let Some((young, at)) = hungry_young_seen(world, rules, reserves, (id, here, camp), gives)
     else {
@@ -949,41 +947,51 @@ fn own_young(world: &World, body: &Body, young: &Body) -> bool {
 /// **The giver's care** (D58, amended 26 November 2026; the project
 /// lead: "an old man who goes without for his grandchildren is a story;
 /// an old man who ruins himself for any child of the camp is a defect"):
-/// whether `body`, short, feeds `young` this journée. Its innate `care`
-/// (`care_percent`, drawn for life) is the chance, its care for its own
-/// (`own_care_percent`, at most certain) for a child or grandchild of
-/// its own, drawn once a journée for the two of them so that it does not
-/// change its mind each thought; under `giver_kin_only_fat_percent` of
-/// its fat reserve left, its own only; under `giver_starving_fat_percent`
-/// it is never asked ([`feed_young`] has it eat first).
-fn cares_enough(
-    world: &World,
-    rules: &Content,
-    (body, care): (&Body, u8),
-    young: &Body,
-    seed: u64,
-) -> bool {
+/// whether `body`, short, feeds `young` this journée. Its care weighs
+/// against what going without costs its own body (O20, 4 December 2026,
+/// D61's frame; before, its care was the chance of a die): its innate
+/// `care` (`care_percent`, drawn for life), its care for its own
+/// (`own_care_percent`, at most a hundred) for a child or grandchild of
+/// its own, against how deep it has sunk into its short band, in per
+/// cent: nothing at `giver_short_fat_percent` of its fat reserve left, a
+/// hundred at `giver_kin_only_fat_percent` for another's young, at
+/// `giver_starving_fat_percent` for its own; it feeds while its care is
+/// more. Under `giver_kin_only_fat_percent`, its own only; under
+/// `giver_starving_fat_percent` it is never asked ([`feed_young`] has it
+/// eat first).
+fn cares_enough(world: &World, rules: &Content, (body, care): (&Body, u8), young: &Body) -> bool {
     let pooling = &rules.needs.pooling;
     let own = own_young(world, body, young);
-    if !own && fat_left_percent(rules, body) < u64::from(pooling.giver_kin_only_fat_percent) {
+    let left = fat_left_percent(rules, body);
+    if !own && left < u64::from(pooling.giver_kin_only_fat_percent) {
         return false;
     }
     let care = u64::from(care);
-    let chance = if own {
+    let care = if own {
         (care * u64::from(pooling.own_care_percent) / 100).min(100)
     } else {
         care
     };
-    let roll = scatter::roll(
-        seed,
-        purpose::GIVER_CARE,
-        &[
-            u64::from(body.id().0),
-            u64::from(young.id().0),
-            today(world),
-        ],
-    ) % 100;
-    roll < chance
+    let bottom = if own {
+        pooling.giver_starving_fat_percent
+    } else {
+        pooling.giver_kin_only_fat_percent
+    };
+    care > band_depth(left, pooling.giver_short_fat_percent, bottom)
+}
+
+/// How deep `left` per cent of a fat reserve has sunk into a band from
+/// `top` down to `bottom` per cent, in per cent: 0 at or above `top`, 100
+/// at or under `bottom`.
+fn band_depth(left: u64, top: u32, bottom: u32) -> u64 {
+    let (top, bottom) = (u64::from(top), u64::from(bottom));
+    if left >= top {
+        return 0;
+    }
+    if top <= bottom || left <= bottom {
+        return 100;
+    }
+    (top - left) * 100 / (top - bottom)
 }
 
 /// **Taking from the common reserve** (D58, the hearth's own act, never
@@ -1001,7 +1009,6 @@ pub(super) fn eat_at_hearth(
     (reserves, news): (&mut Reserves, &mut Vec<News>),
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
-    seed: u64,
 ) -> Option<Decision> {
     if !on(rules) || !at_camp(reserves, here, mind) {
         return None;
@@ -1017,7 +1024,7 @@ pub(super) fn eat_at_hearth(
     }
     // The young first, unless its hunger gives way.
     let despite = if holds <= young_ahead(world, rules, reserves, (camp, body)) {
-        Some(gives_way(world, rules, body, mind, seed)?)
+        Some(gives_way(world, rules, body, mind)?)
     } else {
         None
     };
@@ -1231,32 +1238,35 @@ pub(super) fn fat_left_percent(rules: &Content, body: &Body) -> u64 {
 /// ne le fera jamais"): whether a hungry `body` eats its hearth's food,
 /// what it carries for it or what the reserve keeps for the young, and
 /// how hungry it is then. By the share of its fat reserve left: hungry,
-/// it keeps it (`None`); very hungry, it eats it unless its will keeps it,
-/// by `keep_percent_by_will`, drawn once a game day so that it does not
-/// change its mind each thought; starving, it eats it. A child the hearth
-/// feeds is not concerned.
+/// it keeps it (`None`); very hungry, its hunger weighs against its will
+/// (O19, 4 December 2026, D61's frame; before, a die on its will drawn
+/// once a game day): how deep it has sunk into the very hungry band, in
+/// per cent (nothing at `very_hungry_fat_percent`, a hundred at
+/// `starving_fat_percent`), against what its will holds
+/// (`keep_percent_by_will`); it eats once its hunger is deeper. Starving,
+/// it eats it. A child the hearth feeds is not concerned.
 pub(super) fn gives_way(
     world: &World,
     rules: &Content,
     body: &Body,
     mind: &Mind,
-    seed: u64,
 ) -> Option<HungerTier> {
     let pooling = &rules.needs.pooling;
     // A dependent bears no hunger bar (D69, step 3).
     if !on(rules) || fed_by_own_count(world, rules, body, mind) {
         return None;
     }
-    match pooling.tier(fat_left_percent(rules, body)) {
+    let left = fat_left_percent(rules, body);
+    match pooling.tier(left) {
         HungerTier::Hungry => None,
         HungerTier::Starving => Some(HungerTier::Starving),
         HungerTier::VeryHungry => {
-            let roll = scatter::roll(
-                seed,
-                purpose::HUNGER_BAR,
-                &[u64::from(body.id().0), today(world)],
-            ) % 100;
-            (roll >= pooling.keep_percent(mind.will)).then_some(HungerTier::VeryHungry)
+            let depth = band_depth(
+                left,
+                pooling.very_hungry_fat_percent,
+                pooling.starving_fat_percent,
+            );
+            (depth >= pooling.keep_percent(mind.will)).then_some(HungerTier::VeryHungry)
         }
     }
 }
@@ -2729,7 +2739,6 @@ mod tests {
                 &mut brains.reserves,
                 (grown, body, at),
                 mind,
-                7,
             );
             assert_eq!(
                 gives
@@ -2784,7 +2793,6 @@ mod tests {
             &mut brains.reserves,
             (grown, body, at),
             mind,
-            7,
         );
         gives.is_some_and(|d| matches!(d.intention, Intention::Feed { .. }))
     }
@@ -3165,26 +3173,22 @@ mod tests {
             assert!(eats(decision.as_ref()), "{left} % fat, will {will}");
             assert_eq!(bar_told(&news), None);
         }
-        // The bar's draw, still read for the reserve, is made once a game
-        // day: a will of 50 does not change its mind from one tick to the
-        // next.
+        // The bar, still read for the reserve, weighs the hunger against
+        // the will, no die (O19, 4 December 2026): deeper into the very
+        // hungry band, the same will gives way.
         let rules = pooled();
-        let (mut world, mut brains, id) = carrying_home(&rules, 40, 50);
-        let first = gives_way(
-            &world,
-            &rules,
-            world.body(id).unwrap(),
-            &brains.minds[&id],
-            7,
+        let bar = |left: u64, will: u8| {
+            let (world, brains, id) = carrying_home(&rules, left, will);
+            gives_way(&world, &rules, world.body(id).unwrap(), &brains.minds[&id])
+        };
+        assert_eq!(bar(48, 50), None, "barely very hungry: its will holds");
+        assert_eq!(
+            bar(27, 50),
+            Some(HungerTier::VeryHungry),
+            "deep: it gives way"
         );
-        for _ in 0..20 {
-            world.step(&rules, &mut Vec::new());
-            let mind = brains.minds.get_mut(&id).unwrap();
-            assert_eq!(
-                gives_way(&world, &rules, world.body(id).unwrap(), mind, 7),
-                first
-            );
-        }
+        assert_eq!(bar(48, 0), None, "even no will holds at the band's top");
+        assert_eq!(bar(40, 100), None, "a strong will holds deep");
     }
 
     /// A grown body and a hungry child of five at the camp, the reserve
@@ -3267,7 +3271,7 @@ mod tests {
         thin(&mut world, &rules, ids[0], 10);
         let body = world.body(ids[0]).unwrap();
         assert_eq!(
-            gives_way(&world, &rules, body, &brains.minds[&ids[0]], 7),
+            gives_way(&world, &rules, body, &brains.minds[&ids[0]]),
             None
         );
     }
