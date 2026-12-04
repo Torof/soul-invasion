@@ -1082,6 +1082,16 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path.startswith("/fiche/") or url.path.startswith("/chronique/") or url.path.startswith("/morceau/"):
             kind, _, spec = url.path[1:].partition("/")
             found, err = target(self.lab, urllib.parse.unquote(spec))
+            # One journée of the walks (4 December 2026), read from the file beside the data.
+            if kind == "morceau" and (q.get("quoi") or [""])[0] == "marches":
+                j = (q.get("j") or [""])[0]
+                text = None if err or found[1] is None or not j.isdigit() else \
+                    self.lab.store.walks_day(found[0]["name"], found[1]["name"], int(j))
+                if text is None:
+                    self._send(404, "pas de marches pour ce run", "text/plain; charset=utf-8")
+                else:
+                    self._send(200, text, "application/json; charset=utf-8")
+                return
             d = None if err or found[1] is None else self.lab.store.load(found[0]["name"], found[1]["name"])
             arg = (q.get({"fiche": "id", "chronique": "an"}.get(kind, "quoi")) or [""])[0]
             an = (q.get("an") or [""])[0]

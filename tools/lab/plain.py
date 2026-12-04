@@ -646,8 +646,9 @@ PARTS = [("chaine", "La chaîne du manque"), ("carte", "La carte : où ils vont"
          ("foyer", "Le foyer : la mise en commun"), ("demenagements", "Les déménagements"), ("chronique", "La chronique")]
 LEADS = {
     "chaine": scarcity.LEAD,
-    "carte": "Où chaque tribu a vécu, cycle par cycle : le curseur choisit le cycle, et chaque cadre ce qu’il montre "
-             "(les endroits où l’on se tenait à midi, les trajets et les camps, la nourriture, l’eau, les morts et les naissances).",
+    "carte": "Où chaque tribu a vécu, cycle par cycle, et comment chacun marche : d’abord ce que leurs marches font en tout, "
+             "puis la carte, où chaque calque montre une chose (les endroits où l’on se tenait à midi, les marches d’une journée, "
+             "les camps, la nourriture, l’eau, les morts et les naissances).",
     "population": "Combien de vivants compte chaque tribu, journée après journée ; les bandes pâles sont les hivers.",
     "frise": "Chaque naissance au-dessus de la ligne et chaque mort en dessous, à la journée où elle arrive, sur le même temps que la courbe.",
     "ages": "Combien d’enfants, d’adultes et d’anciens vivent au fil du run, puis les hommes et les femmes de chaque âge à la fin, le départ en pointillé.",
@@ -717,7 +718,7 @@ def run_body(s, r, d, store=None, year=None):
     else:
         chron = part("chronique", '<p class=muted>Pas de chronique : le run n’a pas de cycle.</p>')
     body = [part("chaine", scarcity.part_html(d)),
-            part("carte", panels.maps_html()),
+            part("carte", panels.walks_cards(d) + panels.maps_html()),
             part("population", reading.population_chart(d, wide=True).svg("vivants par tribu, journée après journée")),
             part("frise", frise(d)),
             part("ages", panels.pyramids_html(d)),

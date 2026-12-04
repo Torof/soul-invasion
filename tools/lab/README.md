@@ -220,6 +220,23 @@ again; where this list and the pages differ, the pages are right:
   terrain PNG), `carte-base`, `carte-an&an=N`, `courbes`, `relief`,
   `nourriture`, `annees`. Colours always come with a word or a sign.
 
+**Since 4 December 2026 (the walks as they were)** the map's « trajets du
+cycle », a line from noon to noon that no one walked, gave way to the layer
+**« marches d'une journée »**: a journée (‹ › or typed, the cycle follows),
+a person (from the list, or a click on their square at dawn) and their real
+line, turning point after turning point (○ a departure, • a turn, ■ dawn,
+◆ where they lie down, ✕ where the world stopped them), each point telling
+on hover the hour (dawn at 6 h) and the reason in French; « tout le monde »
+draws everyone's line, thin, in their tribe's colour. The old maps keep their
+noon dots, without lines. The points come one journée at a time from
+`/morceau/<serie>/<run>?quoi=marches&j=N`, read from `NAME.walks.jsonl`
+beside the run's data (`docs/10-vivarium-data.md`, « Beside the data: the
+walks »), indexed once by `reading.Store.walks_day`; a run without the file
+says so. Above the map, **« Les marches »**: four cards from the data's
+`walks` block and the chain's nights away (the map seen, km a grown body
+walks a journée, walks toward a target in sight with no way found, nights
+lain away with no way home).
+
 **Since 24 November 2026 (D52 amended again, the pages in plain words)** the
 series and run pages are laid out once more (`plain.py`); where the lists
 above and the pages differ, the pages are right:

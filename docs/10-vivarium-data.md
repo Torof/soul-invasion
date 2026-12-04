@@ -370,6 +370,16 @@ clock, the only field no seed decides.
 | `presence[].cell_tiles` | The side of a cell, 32 | tiles |
 | `presence[].cells` | Each cell where somebody stood at noon, with the count of living bodies there over the year's noons (one a day); cells at zero omitted; `cx = x / 32`, `cy = y / 32` | `[[cx, cy, count], …]` |
 | `positions` | Where every living body stood at noon, day by day (the lab's map of the movements): each day in order, with its living bodies in id order, each `[id, x, y]`; a body dead by noon is not there, so a day's list is the living of `people` that noon. One day a line in the file | `[[day, [[id, x, y], …]], …]` |
+| `walks` | The walks as they were (4 December 2026), so that the lab draws a person's real line over a journée instead of straight lines from noon to noon: each body's turning points go to the file beside this one, `NAME.walks.jsonl` (below, « Beside the data: the walks »); here, what they add up to. A measure: no rule reads it | |
+| `walks.chunk_tiles` | The side of a chunk, the unit of the map seen | tiles |
+| `walks.chunks` | The chunks of the whole map, land and sea | count |
+| `walks.seen_chunks` | The chunks seen by at least one living body over the run: within its sight (the world's `sight_tiles_at`, by day and by night) at each dawn, each noon and each time it stepped into another chunk | count |
+| `walks.seen_by_day` | The chunks seen so far, at the end of each journée a new one was seen | `[[day, chunks], …]` |
+| `walks.path_searches`, `path_searches_failed` | The walks the world planned (D32: each order to walk and each look again), and of them those whose search found no way to the target: they went straight, past or along an obstacle, or nowhere (`World::path_searches`). A target beyond sight is never searched for (the way is looked for within sight), so its walk counts here by the rule | count |
+| `walks.path_searches_in_sight`, `path_searches_in_sight_failed` | Of those walks, the ones whose target stood within the body's sight when it set off, and of them those whose search found no way to it within sight and budget: the walks a way search could have served and did not | count |
+| `walks.grown_days` | The grown (sixteen and more, standing at dawn) counted at each dawn: grown-journées | count |
+| `walks.grown_walked_m` | What the grown walked along their turning points (straight from point to point), summed; `/ grown_days` is metres a grown body a journée | metres |
+| `walks.trace_points` | The turning points written in `NAME.walks.jsonl` | count |
 | `move_calls[]` | Each move called at a fire (D56, amended 24 November 2026), in order | list |
 | `move_calls[].day`, `.tribe`, `.caller`, `.caller_spouse` | The day (from 1), the caller's tribe, the caller, its spouse then | |
 | `move_calls[].camp`, `.to`, `.tiles` | The fire, the new home, the distance between | `[x, y]`, tiles |
@@ -1174,6 +1184,29 @@ clock, the only field no seed decides.
 | `children.bands[].stayed_behind` | Those whose camp is not hers after it | count |
 | `children.mother_moves` | Mothers' changes of camp with a living child under sixteen | count |
 | `children.deaths[]` | Each death under sixteen: `body`, `day`, `age_milli`, `cause` (the `people[].died.cause` keys), `nearest_grown_tiles` (to the nearest living body of sixteen or more; null if none), `mother_tiles` (null if she is dead or unknown), `person` and `person_tiles` (its person by the dependence count and how far), `strength_permille` | list |
+
+## Beside the data: the walks
+
+`NAME.walks.jsonl`, written beside `NAME.json` (4 December 2026), one JSON object a line. The
+first line says how to read the others: `format` (1), `ticks_per_day`, `night_from_percent` (the
+content's, spring to winter: the dark begins at that share of the journée, which begins at dawn)
+and `codes`, the reasons the points name. Then one line a journée with a point, in order:
+`{"day": N, "people": {"id": [tick, x, y, code, tick, x, y, code, …]}}`, a body's points in
+order, `tick` counted from the journée's dawn, `x` and `y` the tile, `code` an index into `codes`;
+the last line is the dawn the run's last tick begins, where each one stood at the end.
+The line through a body's points is its walk: a route is straight from waypoint to waypoint, and a
+new walk sets off from where the body stands. A carried infant has no point.
+
+The codes: `dawn` (where it stood at dawn); `walk:WHY:MEANS` (it set off on the walk its brain
+ordered: `WHY` the brain's `Why` in snake case, `MEANS` the means its objective took, empty when it
+had none); `turn` (a waypoint of its route passed: its way turns); `arrive` (the route's end
+reached); `stop` (it stopped short of its route's end); `again` (it walked on toward the same
+target after looking again); `skirt` (it walks along an obstacle, seeing no way past); `noway`
+(it sees no way and stops); `refused:BLOCKAGE` (an order to walk could not even set off);
+`blocked:BLOCKAGE` (it stopped for good short of its target), `BLOCKAGE` one of `water`, `rock`,
+`no_way`; `pause:WHY:MEANS` (ordered to stay where it stands: a rest, a stop); `sleep:WHY:MEANS`
+(it lies down to sleep). A turn or an arrival on the tile of the point before is not written;
+a point of the same tick and tile as the one before replaces it.
 
 ## Beside the data: the lab's series file
 

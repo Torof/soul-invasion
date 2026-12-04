@@ -254,6 +254,29 @@ class Layout(unittest.TestCase):
         self.assertIn("mort de faim", dead)
         self.assertIn("introuvable", reading.person_card(self.d, 99))
 
+    def test_the_walks_measures_and_their_cards(self):
+        d = fixture()
+        d.pop("walks", None)
+        old = panels.walks_cards(d)
+        self.assertIn("avant le 4 décembre 2026", old)
+        d["walks"] = {"chunk_tiles": 32, "chunks": 400, "seen_chunks": 30, "seen_by_day": [[1, 20], [2, 30]], "path_searches": 200,
+                      "path_searches_failed": 10, "path_searches_in_sight": 80, "path_searches_in_sight_failed": 4,
+                      "grown_days": 50, "grown_walked_m": 300000, "trace_points": 9}
+        d["chain"] = {"away": [{"no_way": 3, "no_way_by": {"water": 2, "rock": 0, "no_way": 1, "none": 0}}]}
+        d["nights_out"] = [{"away": 12, "dawns": 100}]
+        m = panels.walk_measures(d)
+        self.assertEqual((m["seen_pct"], m["grown_km"], m["failed_pct"], m["in_sight_failed_pct"], m["no_way_nights"], m["away_nights"]),
+                         (7.5, 6.0, 5.0, 5.0, 3, 12))
+        cards = panels.walks_cards(d)
+        for part in ("La carte vue", "7,5<small> %", "6,0<small> km", "des <b>80</b> marches vers un but en vue", "Chemins introuvables", "Nuits sans chemin", "l’eau <b>2</b>"):
+            self.assertIn(part, cards)
+        self.assertNotIn("avant le 4 décembre", cards)
+        page = plain.run_body({"name": "s", "version": None, "runs": []}, {"name": "r", "state": "fini", "seed": 1}, d)
+        self.assertIn("La carte vue", page)
+        self.assertIn("data-walk6", page)
+        self.assertIn("marches d’une journée", page)
+        self.assertNotIn("trajets du cycle", page)
+
     def test_the_page_is_light_and_its_pieces_come_on_demand(self):
         page = plain.run_body({"name": "s", "version": None, "runs": []}, {"name": "r", "state": "fini", "seed": 1}, self.d)
         self.assertNotIn("data:image/png", page)
@@ -898,9 +921,29 @@ class SeriesReading(unittest.TestCase):
         other = reading.compare_series_body(s["etalon-test-1"], s["autre"], self.lab.store)
         self.assertIn("ne viennent pas du même plan", other)
 
+    def write_walks(self):
+        path = os.path.join(self.dir, "etalon-test-1", "t-s1-avec.walks.jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"format": 1, "ticks_per_day": 16200, "night_from_percent": [58, 64, 58, 56],
+                                "codes": ["dawn", "walk:thirst:to_known_water", "turn", "arrive", "sleep:night:sleep"]}) + "\n")
+            f.write('{"day":1,"people":{"1":[0,10,10,0,40,10,10,1,300,20,12,2,700,30,12,3,9500,30,12,4]}}\n')
+            f.write('{"day":3,"people":{"1":[0,30,12,0]}}\n')
+        return path
+
+    def test_the_walks_are_read_one_journee_at_a_time(self):
+        self.write_walks()
+        one = json.loads(self.lab.store.walks_day("etalon-test-1", "t-s1-avec", 1))
+        self.assertEqual(one["head"]["codes"][1], "walk:thirst:to_known_water")
+        self.assertEqual(one["walks"]["day"], 1)
+        self.assertEqual(one["walks"]["people"]["1"][4:8], [40, 10, 10, 1])
+        self.assertEqual(json.loads(self.lab.store.walks_day("etalon-test-1", "t-s1-avec", 3))["walks"]["people"]["1"], [0, 30, 12, 0])
+        self.assertIsNone(json.loads(self.lab.store.walks_day("etalon-test-1", "t-s1-avec", 2))["walks"])
+        self.assertIsNone(self.lab.store.walks_day("etalon-test-1", "t-s1-sans", 1))
+
     def test_routes_serve_the_reading_pages(self):
         import threading
         import urllib.request
+        self.write_walks()
         lab.Handler.lab = self.lab
         srv = lab.ThreadingHTTPServer(("127.0.0.1", 0), lab.Handler)
         lab.Handler.port = srv.server_address[1]
@@ -920,6 +963,10 @@ class SeriesReading(unittest.TestCase):
                                        ("/morceau/etalon-test-1/t-s1-avec?quoi=nourriture", 200, '"cells"'),
                                        ("/morceau/etalon-test-1/t-s1-avec?quoi=courbes", 200, '"days"'),
                                        ("/morceau/etalon-test-1/t-s1-avec?quoi=annees", 200, "<table"),
+                                       ("/morceau/etalon-test-1/t-s1-avec?quoi=marches&j=1", 200, '"walks":{"day":1'),
+                                       ("/morceau/etalon-test-1/t-s1-avec?quoi=marches&j=2", 200, '"walks":null'),
+                                       ("/morceau/etalon-test-1/t-s1-avec?quoi=marches&j=x", 404, "pas de marches"),
+                                       ("/morceau/etalon-test-1/t-s1-sans?quoi=marches&j=1", 404, "pas de marches"),
                                        ("/api/resultats?serie=etalon-test-1", 200, '"verdict"'),
                                        ("/api/resultats?serie=..", 404, ""),
                                        ("/", 200, "Étalon"),
@@ -1614,7 +1661,7 @@ class ScarcityChain(unittest.TestCase):
             self.assertIn("tombés de fatigue debout <b>3</b>", run)
             self.assertIn("relevés la nuit <b>1</b> · <i class=sw style=\"background:#8e44ad\"></i>tombés de fatigue debout <b>3</b> · "
                           "<i class=sw style=\"background:#34495e\"></i>jamais couchés <b>1</b>", run)
-            self.assertEqual(run.count("<article class=\"wcard "), 8)
+            self.assertEqual(run.count("<article class=\"wcard "), 12)      # the eight of the chain, the four of the walks
             self.assertIn("l’eau 1", run)
         finally:
             tmp.tearDown()
