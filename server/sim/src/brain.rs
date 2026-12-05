@@ -3405,8 +3405,10 @@ pub struct Mind {
     looks: Vec<(Pos, u64)>,
     /// The drinking places it knows, one a chunk.
     water: BTreeMap<ChunkPos, DrinkingPlace>,
-    /// The food it saw, and where.
-    food: BTreeMap<ItemId, Pos>,
+    /// The food it saw, where, and the kilojoules it saw it to be (its
+    /// kind and size, at sight; lot A of the search for food, 5 December
+    /// 2026: a walk to it is weighed as a trip).
+    food: BTreeMap<ItemId, (Pos, u64)>,
     /// The places where it saw trees and plants bearing food (D53).
     places: BTreeMap<PlaceKey, Place>,
     /// The trees and plants whose gather the world refused, and the tick
@@ -11563,7 +11565,15 @@ fn look(
     // lying about, and its reserve is most of what lies at a camp (lot
     // 3b: the reading of each heap's material and spoiling came first).
     let now = world.tick().0;
-    let mut seen: Vec<(ItemId, Pos)> = Vec::new();
+    let mut seen: Vec<(ItemId, (Pos, u64))> = Vec::new();
+    let kj_of = |item: &crate::Item| {
+        rules
+            .material(item.material())
+            .and_then(|m| m.food.as_ref())
+            .map_or(0, |f| {
+                u64::from(item.mass_g()) * u64::from(f.energy_kj_per_kg) / 1000
+            })
+    };
     let is_food = |item: &crate::Item| {
         land.reserves.camp_holding(item.id()).is_none()
             && is_food(rules, item.material())
@@ -11581,7 +11591,7 @@ fn look(
                     if let Some(pos) = item.pos().filter(|p| in_sight(*p))
                         && is_food(&item)
                     {
-                        seen.push((item.id(), pos));
+                        seen.push((item.id(), (pos, kj_of(&item))));
                     }
                 }
             }
@@ -11596,7 +11606,7 @@ fn look(
                     if let Some(pos) = item.pos().filter(|p| in_sight(*p))
                         && is_food(item)
                     {
-                        seen.push((item.id(), pos));
+                        seen.push((item.id(), (pos, kj_of(item))));
                     }
                 }
             }
@@ -11606,7 +11616,7 @@ fn look(
     // it sees is where it sees it (lot 3b: before, all it remembered in
     // sight was let go and taken again at each thought).
     seen.sort_unstable_by_key(|&(item, _)| item);
-    mind.food.retain(|item, pos| {
+    mind.food.retain(|item, (pos, _)| {
         !in_sight(*pos) || seen.binary_search_by_key(item, |&(i, _)| i).is_ok()
     });
     for (item, pos) in seen {
@@ -11698,7 +11708,7 @@ fn look(
         let mut by_far: Vec<(i64, ItemId)> = mind
             .food
             .iter()
-            .map(|(&id, &pos)| (far(pos, camp), id))
+            .map(|(&id, &(pos, _))| (far(pos, camp), id))
             .collect();
         by_far.sort_unstable();
         for &(_, id) in &by_far[MEMORY_PLACES..] {
@@ -12386,16 +12396,7 @@ fn decide_own(
         {
             keep_obstacle(world, rules, (id, (here, pos), cause), mind, news);
         }
-        let mut foods: Vec<(i64, ItemId, Pos)> = mind
-            .food
-            .iter()
-            .map(|(item, pos)| (far(*pos, here), *item, *pos))
-            .collect();
-        foods.sort_unstable_by_key(|&(d, item, _)| (d, item));
-        let nearest = foods
-            .into_iter()
-            .find(|&(_, _, pos)| !mind.barred_seeing(world, rules, (here, pos)))
-            .map(|(_, item, pos)| (item, pos));
+        let nearest = food_to_go_for(world, rules, (here, sight), mind, going_home);
         if let Some((item, pos)) = nearest {
             if (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1 {
                 mind.doing = Doing::Nothing;
@@ -13355,6 +13356,64 @@ fn dark_kj(
     } else {
         0
     }
+}
+
+/// The food lying it remembers that a hungry body at `here` goes for
+/// (lot A of the search for food, 5 December 2026): at hand, the nearest;
+/// else the one worth most as a trip to it ([`worth_by`]: what it saw it
+/// to be, the walk there and home by the ways its map knows, home before
+/// the night), worth more than the walk burns (the zero line). What lies
+/// in its `sight` now it sees: no walk home before the night is asked for
+/// it. Going home by its choice (`going_home`), what lies farther from
+/// home than it stands is not gone back for. Beyond what its map keeps
+/// barred, nothing. Before, the nearest by the straight line, whatever
+/// the distance, the hour and its choice to go home (seed 503, person 1,
+/// journée 82: 928 then 734 tiles at nightfall, away from its camp).
+fn food_to_go_for(
+    world: &World,
+    rules: &Content,
+    (here, sight): (Pos, i32),
+    mind: &Mind,
+    going_home: bool,
+) -> Option<(ItemId, Pos)> {
+    let open = |pos: Pos| !mind.barred_seeing(world, rules, (here, pos));
+    let at_hand = mind
+        .food
+        .iter()
+        .filter(|(_, (pos, _))| (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1)
+        .map(|(&item, &(pos, _))| (far(pos, here), item, pos))
+        .filter(|&(_, _, pos)| open(pos))
+        .min_by_key(|&(d, item, _)| (d, item));
+    if let Some((_, item, pos)) = at_hand {
+        return Some((item, pos));
+    }
+    let way_home = mind.walk_home(rules, here);
+    let fear = mind.dark_fear.as_ref();
+    let tiles = |d: i64| u64::try_from(d.isqrt()).unwrap_or(u64::MAX);
+    mind.food
+        .iter()
+        .filter_map(|(&item, &(pos, kj))| {
+            let home = mind.walk_home(rules, pos);
+            if (going_home && home > way_home) || !open(pos) {
+                return None;
+            }
+            let d = far(pos, here);
+            let seen = within(pos, here, sight);
+            let there = if seen {
+                tiles(d)
+            } else {
+                mind.walk_cost(world, rules, (here, pos))
+            };
+            let mut trip = mind.trip_now();
+            if seen {
+                trip.light_umin = u64::MAX;
+            }
+            let dark_kj = dark_kj(world, rules, fear, (pos, there, home), trip);
+            let worth = worth_by((kj, 0), (there, home), Trip { dark_kj, ..trip });
+            (worth > 0).then_some((worth, std::cmp::Reverse((d, item)), pos))
+        })
+        .max_by_key(|&(worth, near, _)| (worth, near))
+        .map(|(_, std::cmp::Reverse((_, item)), pos)| (item, pos))
 }
 
 /// The places its mates kept it from ([`Closed::Mates`]) opened again by
@@ -17313,7 +17372,7 @@ fn sees_food(
         place.bears_in_sight(food)
             && within(place_centre(*key, side), here, sight)
             && !mind.barred(world, rules, (here, place_centre(*key, side)))
-    }) || mind.food.values().any(|&p| within(p, here, sight))
+    }) || mind.food.values().any(|&(p, _)| within(p, here, sight))
         || carried_food(world, rules, id).is_some()
 }
 
@@ -21794,6 +21853,42 @@ mod tests {
     }
 
     #[test]
+    fn food_seen_is_gone_for_only_if_it_pays_and_never_behind_a_walk_home() {
+        // Lot A (5 December 2026): food it saw lying is weighed like a
+        // place, by the zero line and its walk home; going home, food
+        // farther from home than it stands is left (person 1, journée 82,
+        // seed 503: 928 tiles out at 23:00 for a nut).
+        let (world, rules, id, _) = by_a_ripe_bramble(0);
+        let here = world.body(id).unwrap().pos();
+        let home = Pos::new(here.x - 20, here.y);
+        let mut mind = Mind::new(home);
+        mind.tile_umin = 62_500;
+        mind.effort_j = (130, 620_000);
+        let sight = 30;
+        let go = |mind: &Mind, going_home: bool| {
+            food_to_go_for(&world, &rules, (here, sight), mind, going_home).map(|f| f.0)
+        };
+        // At hand, it is eaten whatever it gives.
+        mind.food
+            .insert(ItemId(1), (Pos::new(here.x + 1, here.y), 1));
+        assert_eq!(go(&mind, true), Some(ItemId(1)));
+        mind.food.clear();
+        // A crumb five tiles off costs more than it gives: none.
+        mind.food
+            .insert(ItemId(2), (Pos::new(here.x + 5, here.y), 1));
+        assert_eq!(go(&mind, false), None, "not worth the step");
+        // A nut there: gone for, unless it is going home.
+        mind.food
+            .insert(ItemId(3), (Pos::new(here.x + 5, here.y), 500));
+        assert_eq!(go(&mind, false), Some(ItemId(3)));
+        assert_eq!(go(&mind, true), None, "behind its walk home");
+        // On the way home, it is.
+        mind.food
+            .insert(ItemId(4), (Pos::new(here.x - 5, here.y), 500));
+        assert_eq!(go(&mind, true), Some(ItemId(4)));
+    }
+
+    #[test]
     fn the_walk_home_is_its_routes_from_where_it_stands() {
         // Lot A (5 December 2026): home from the place it gathered at
         // round the lake's end is its route, not the 33 tiles straight
@@ -24335,12 +24430,12 @@ mod tests {
         assert!(mind.on_trip(today(&world)));
         // Food in sight: it stays, hungry or not.
         let mut mind = Mind::new(camp);
-        mind.food.insert(ItemId(1), Pos::new(605, 6));
+        mind.food.insert(ItemId(1), (Pos::new(605, 6), 500));
         assert_eq!(chosen(true, &mut mind).0, TripChoice::Stay);
         // The timid by the content's chance (0 here): home, food or not.
         let never = trips_rules(0);
         let mut mind = Mind::new(camp);
-        mind.food.insert(ItemId(1), Pos::new(605, 6));
+        mind.food.insert(ItemId(1), (Pos::new(605, 6), 500));
         let news = turn(&world, &never, &mut mind, false);
         assert!(matches!(
             news[..],
