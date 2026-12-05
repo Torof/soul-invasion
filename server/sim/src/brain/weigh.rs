@@ -337,3 +337,43 @@ fn night_far(
 pub(super) fn night_out_kinds(_rules: &Content) -> Vec<u8> {
     Vec::new()
 }
+
+/// What a night lying out at `here` costs `id` against its night at home,
+/// in kilojoules of its day (the one weighing, 5 December 2026): the
+/// company and family it would lack lying here ([`worth::night_here`])
+/// beyond what it lacked the last night it slept at home, and the risk its
+/// beliefs put on a night out here ([`night_out_risk`]), by its caution.
+/// A place it would gather at and lie at tonight is priced as here: whom
+/// it would lie with there, it does not know. `u64::MAX` (no such plan):
+/// the frame off, or a child the hearth feeds (the children's lot).
+pub(super) fn out_kj(
+    world: &World,
+    rules: &Content,
+    (id, body, here): (BodyId, &Body, Pos),
+    mind: &Mind,
+    memory: &Store,
+) -> u64 {
+    if !rules.needs.worth.on() {
+        return u64::MAX;
+    }
+    let child = rules.needs.pooling.on()
+        && super::voiced_by_other(
+            world,
+            rules,
+            (body, mind),
+            false,
+            u64::from(rules.needs.pooling.fed_until_years) * 1000,
+        );
+    if child {
+        return u64::MAX;
+    }
+    let night = worth::night_here(world, rules, (id, mind), here);
+    let at_home = mind.home_night.unwrap_or(night);
+    let lack = |n| i64::try_from(worth::night_ties(rules, mind.sociable, n)).unwrap_or(0);
+    let ties = (lack(night) - lack(at_home)).max(0);
+    let risk = night_out_risk(world, rules, (id, body, here, mind.ways.home), mind, memory)
+        * caution_percent(rules, mind.will)
+        / 100;
+    let permille = u64::try_from(ties + risk).unwrap_or(0);
+    permille * need_kj_per_day(rules, body) / 1000
+}

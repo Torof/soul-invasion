@@ -3492,6 +3492,10 @@ pub struct Mind {
     /// December 2026): the risk it puts on a walk home in the dark and
     /// what it accuses. `None` without the belief.
     dark_fear: Option<DarkFear>,
+    /// What a night lying out costs it now against its night at home, in
+    /// kilojoules (the one weighing, 5 December 2026; [`Trip::out_kj`]),
+    /// read at each thought.
+    out_kj: u64,
     /// The places its notebook forgot for want of room, and the tiles from
     /// home they lay at, summed: a measure.
     forgotten: (u64, u64),
@@ -3860,6 +3864,7 @@ impl Mind {
             room_g: 0,
             light_umin: u64::MAX,
             dark_fear: None,
+            out_kj: u64::MAX,
             forgotten: (0, 0),
             gathered: (0, 0),
             habit: Vec::new(),
@@ -4012,6 +4017,7 @@ impl Mind {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: u64::from(self.night_pace.unwrap_or(1000)),
+            out_kj: self.out_kj,
         }
     }
 
@@ -12077,6 +12083,7 @@ fn decide_own(
         (body, here),
         (held.as_ref(), memory),
     );
+    mind.out_kj = weigh::out_kj(world, rules, (id, body, here), mind, memory);
     let can_carry = mind.room_g > 0;
     // Night is the dark it perceives, not an hour (1 December 2026): too
     // dark to see fruit within a hand's reach. Drowsy, it is its body's
@@ -13249,6 +13256,12 @@ struct Trip {
     /// in the dark): the share of the walk past the light takes that much
     /// longer (3 December 2026, P3).
     night_pace_permille: u64,
+    /// What a night lying out at the place costs it against its night at
+    /// home, in kilojoules (the one weighing, 5 December 2026,
+    /// [`weigh::out_kj`]): the company and family it lacks there, the
+    /// risk its beliefs put on a night out, by its caution. `u64::MAX`:
+    /// lying out is no plan of its (a child the hearth feeds).
+    out_kj: u64,
 }
 
 /// A body's belief of the dark as it weighs a trip (2 December 2026; the
@@ -13363,15 +13376,16 @@ impl DarkFear {
 /// ignorant make the error.
 ///
 /// Lot A of the search for food (5 December 2026): the walks are `there`
-/// and `home` tiles by the way its map knows, and its gathering ends as
-/// the light left covers its walk home ([`worth`]): only a trip whose
-/// walks alone outlast the light ends in the dark, set off in it when its
-/// walk there does.
+/// and `home` tiles by the way its map knows. The one weighing (the same
+/// day): its gathering of `gathered_umin` lasts while the light does, and
+/// its walk home sets off then: in the dark when the gathering met the
+/// dark (or its walk there did), else ending in it when the light left
+/// does not cover it.
 fn dark_kj(
     world: &World,
     rules: &Content,
     fear: Option<&DarkFear>,
-    (to, there, home): (Pos, u64, u64),
+    (to, there, home, gathered_umin): (Pos, u64, u64, u64),
     trip: Trip,
 ) -> u64 {
     let Some(fear) = fear else {
@@ -13381,9 +13395,11 @@ fn dark_kj(
         return 0;
     }
     let there_umin = there.saturating_mul(trip.tile_umin);
-    let set_off = if there_umin >= trip.light_umin {
+    let gathered = gathered_umin.min(trip.light_umin.saturating_sub(there_umin));
+    let leaves = there_umin.saturating_add(gathered);
+    let set_off = if leaves >= trip.light_umin {
         3
-    } else if there_umin.saturating_add(home.saturating_mul(trip.tile_umin)) > trip.light_umin {
+    } else if leaves.saturating_add(home.saturating_mul(trip.tile_umin)) > trip.light_umin {
         2
     } else {
         return 0;
@@ -13445,7 +13461,7 @@ fn food_to_go_for(
             if seen {
                 trip.light_umin = u64::MAX;
             }
-            let dark_kj = dark_kj(world, rules, fear, (pos, there, home), trip);
+            let dark_kj = dark_kj(world, rules, fear, (pos, there, home, 0), trip);
             let worth = worth_by((kj, 0), (there, home), Trip { dark_kj, ..trip });
             (worth > 0).then_some((worth, std::cmp::Reverse((d, item)), pos))
         })
@@ -13500,7 +13516,7 @@ fn worth_now(
         ..mind.trip_now()
     };
     let fear = mind.dark_fear.as_ref();
-    let dark_kj = dark_kj(world, rules, fear, (to, there, home), trip);
+    let dark_kj = dark_kj(world, rules, fear, (to, there, home, load.1), trip);
     worth_by(load, (there, home), Trip { dark_kj, ..trip })
 }
 
@@ -13556,42 +13572,59 @@ fn worth(load: (u64, u64), from: Pos, to: Pos, trip: Trip) -> i64 {
 /// [`worth`] of a trip walking `there` tiles there and `home` tiles from
 /// there home (lot A of the search for food, 5 December 2026: the ways
 /// its map knows, [`Mind::walk_cost`] and [`Mind::walk_home`], no longer
-/// the straight lines). **Home before the night** (the same lot; the
-/// study's « rentrer quand le jour qui reste couvre tout juste le retour
-/// par le chemin qu'elle connaît »): the gathering lasts at most the light
-/// left less the walks there and home, and gives that share of its load;
-/// a trip whose walks alone take the light gathers nothing. Before, it
-/// gathered until the dark and walked home in it, at its pace in the dark
-/// and with its fear: those stay for a trip late anyway.
+/// the straight lines). Fruit is seen only in the light: the gathering
+/// lasts at most the light its walk there leaves, and gives that share of
+/// its load (a law of the world). The walk home that ends past the light
+/// is priced, not cut (the one weighing, 5 December 2026): at its pace in
+/// the dark as it learnt it, with the risk its belief of the dark puts on
+/// it (`trip.dark_kj`); or, the cheaper of the two, it lies out there
+/// tonight (`trip.out_kj`) and walks home rested in the morning. Before
+/// (lot A), the gathering was cut to the light left less the walks there
+/// and home: home before the night, written.
 fn worth_by((kj, gathered_umin): (u64, u64), (there, home): (u64, u64), trip: Trip) -> i64 {
     let back = home.saturating_mul(trip.return_permille.min(1000)) / 1000;
     let walked = there.saturating_add(back);
-    let legs_umin = there.saturating_add(home).saturating_mul(trip.tile_umin);
-    let window = trip.light_umin.saturating_sub(legs_umin);
-    let (kj, gathered_umin) = if gathered_umin > window || legs_umin > trip.light_umin {
+    let there_umin = there.saturating_mul(trip.tile_umin);
+    let window = trip.light_umin.saturating_sub(there_umin);
+    let (kj, gathered_umin) = if gathered_umin > window {
         let share = u128::from(kj) * u128::from(window) / u128::from(gathered_umin.max(1));
-        (
-            u64::try_from(share).unwrap_or(u64::MAX),
-            window.min(gathered_umin),
-        )
+        (u64::try_from(share).unwrap_or(u64::MAX), window)
     } else {
         (kj, gathered_umin)
     };
-    // The walks past the light, at its pace in the dark as it learnt it
-    // (3 December 2026, P3): the walk there, then home after the gathering.
-    let walk_umin = walked
-        .saturating_mul(trip.tile_umin)
-        .saturating_add(dark_walk_extra_umin(there, back, gathered_umin, trip));
     let spent_j = walked
         .saturating_mul(trip.walk_j_per_tile)
         .saturating_add(trip.gather_j_per_hour.saturating_mul(gathered_umin) / HOUR_UMIN);
-    let net_j = i128::from(kj.saturating_mul(1000))
-        - i128::from(spent_j)
-        - i128::from(trip.dark_kj.saturating_mul(1000));
-    let rate = net_j * i128::from(HOUR_UMIN)
-        / i128::from(gathered_umin.saturating_add(walk_umin).max(1))
-        / 1000;
-    i64::try_from(rate).unwrap_or(if rate < 0 { i64::MIN } else { i64::MAX })
+    let rate = |loss_kj: u64, walk_umin: u64| {
+        let net_j = i128::from(kj.saturating_mul(1000))
+            - i128::from(spent_j)
+            - i128::from(loss_kj.saturating_mul(1000));
+        let rate = net_j * i128::from(HOUR_UMIN)
+            / i128::from(gathered_umin.saturating_add(walk_umin).max(1))
+            / 1000;
+        i64::try_from(rate).unwrap_or(if rate < 0 { i64::MIN } else { i64::MAX })
+    };
+    // Home tonight: the walks past the light at its pace in the dark as
+    // it learnt it (3 December 2026, P3).
+    let walk_umin = walked.saturating_mul(trip.tile_umin);
+    let home_tonight = rate(
+        trip.dark_kj,
+        walk_umin.saturating_add(dark_walk_extra_umin(there, back, gathered_umin, trip)),
+    );
+    let ends_dark = trip.light_umin != u64::MAX
+        && there_umin
+            .saturating_add(gathered_umin)
+            .saturating_add(back.saturating_mul(trip.tile_umin))
+            > trip.light_umin;
+    if !ends_dark || trip.out_kj == u64::MAX {
+        return home_tonight;
+    }
+    // Or it lies out there and walks home in the morning's light.
+    let lies_out = rate(
+        trip.out_kj,
+        walk_umin.saturating_add(dark_walk_extra_umin(there, 0, gathered_umin, trip)),
+    );
+    home_tonight.max(lies_out)
 }
 
 /// The time the walks of a trip past the light add, in millionths of a
@@ -20623,6 +20656,7 @@ mod tests {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: 1000,
+            out_kj: u64::MAX,
         };
         let crumb = (190, gather_umin(190, 2850));
         let full = (2850, HOUR_UMIN);
@@ -20664,6 +20698,7 @@ mod tests {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: 1000,
+            out_kj: u64::MAX,
         };
         let far_off = Pos::new(480, 0);
         let by_arms = worth(load(Some(pears), 9600, 1000), home, far_off, trip);
@@ -20686,6 +20721,7 @@ mod tests {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: 1000,
+            out_kj: u64::MAX,
         };
         let (rich, crumbs) = ((2400, 15_000_000), (600, 15_000_000));
         let (far_off, near) = (Pos::new(240, 0), Pos::new(32, 0));
@@ -21328,6 +21364,7 @@ mod tests {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: 1000,
+            out_kj: u64::MAX,
         };
         let learnt = Trip {
             night_pace_permille: 500,
@@ -21340,17 +21377,20 @@ mod tests {
             dark_walk_extra_umin(480, 480, HOUR_UMIN, learnt),
             30_000_000
         );
-        // Lot A (5 December 2026): its gathering ends as its walk home
-        // fits the light; a trip late anyway, its walks alone longer than
-        // the light, gathers nothing and is no choice, whatever its pace
-        // in the dark.
+        // Late (the one weighing, 5 December 2026: no written return): it
+        // gathers the light its walk there leaves, and its walk home in the
+        // dark weighs at the pace it learnt there; the one who never
+        // walked in the dark weighs it lighter, and is caught out.
         let far = Pos::new(480, 0);
         let late = |t: Trip| Trip {
             light_umin: 40_000_000,
             ..t
         };
-        assert!(worth((2500, HOUR_UMIN), home, far, late(learnt)) < 0);
-        assert!(worth((2500, HOUR_UMIN), home, far, late(day)) < 0);
+        let (taught, caught) = (
+            worth((2500, HOUR_UMIN), home, far, late(learnt)),
+            worth((2500, HOUR_UMIN), home, far, late(day)),
+        );
+        assert!(taught < caught, "{taught} {caught}");
         // In a whole day's light, nothing changes.
         let noon = Trip {
             light_umin: u64::MAX,
@@ -21377,6 +21417,7 @@ mod tests {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: 1000,
+            out_kj: u64::MAX,
         };
         let tenth = Trip {
             return_permille: 100,
@@ -21416,6 +21457,7 @@ mod tests {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: 1000,
+            out_kj: u64::MAX,
         };
         // At home: an hour of a plant giving 2,500 kJ nets 1,880.
         assert_eq!(worth((2500, HOUR_UMIN), home, home, trip), 1880);
@@ -21595,15 +21637,15 @@ mod tests {
     }
 
     #[test]
-    fn late_in_the_day_it_comes_home_before_the_night_feared_or_not() {
+    fn late_in_the_day_the_walk_home_in_the_dark_is_feared_only_by_who_believes() {
         // 2 December 2026 (approved by the project lead): half an hour of
         // light left; a bramble corner three places off, seen full, and
-        // the camp's own seen half as full. Lot A (5 December 2026, the
-        // project lead's choice): the gathering lasts the light its walks
-        // there and home leave, so the walk home ends in the light and a
-        // belief of the dark has nothing to weigh; its pace and fear in
-        // the dark stay for a trip late anyway. Before, the trip gathered
-        // to the dark and walked home in it.
+        // the camp's own seen half as full. The one weighing (5 December
+        // 2026): it gathers while the light lasts and walks home in the
+        // dark, priced; the ignorant goes to the fuller, the holder of «
+        // set off in the dark, one gets lost » keeps to its own. Before
+        // (lot A), the gathering was cut so that the walk home ended in the
+        // light, a written return.
         let (world, rules, id, _) = by_a_ripe_bramble(0);
         let side = place_side(&rules);
         let own = place_of(world.body(id).unwrap().pos(), side);
@@ -21620,11 +21662,7 @@ mod tests {
         mind.light_umin = 30 * 1_000_000;
         let chosen =
             |mind: &Mind| place_to_gather(&world, &rules, here, mind, side, None).map(|p| p.0);
-        assert_eq!(
-            chosen(&mind),
-            Some(far_off),
-            "the fuller, home before the night"
-        );
+        assert_eq!(chosen(&mind), Some(far_off), "the ignorant: the fuller");
         let fear = |light: u8| DarkFear {
             risk_kj: 3_000,
             suspects: vec![memory::Suspect {
@@ -21637,11 +21675,7 @@ mod tests {
             season: 0,
         };
         mind.dark_fear = Some(fear(3));
-        assert_eq!(
-            chosen(&mind),
-            Some(far_off),
-            "its walk home ends in the light: nothing feared"
-        );
+        assert_eq!(chosen(&mind), Some(own), "its walk home in the dark feared");
         // A minute of light: too late to go far, its own corner.
         mind.light_umin = 1_000_000;
         assert_eq!(chosen(&mind), Some(own), "too late to go far");
@@ -21664,6 +21698,7 @@ mod tests {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: 1000,
+            out_kj: u64::MAX,
         }
     }
 
@@ -21712,10 +21747,12 @@ mod tests {
     }
 
     #[test]
-    fn a_trip_gathers_only_the_light_its_walks_there_and_home_leave() {
-        // Lot A (5 December 2026, « rentrer avant la nuit »): an hour of
-        // light, a quarter of an hour each way: half an hour of gathering,
-        // half the load, as if it had planned half an hour by day.
+    fn a_trip_gathers_while_the_light_lasts_and_its_walk_home_in_the_dark_is_priced() {
+        // The one weighing (5 December 2026): an hour of light, a quarter
+        // of an hour each way: three quarters of an hour of gathering
+        // (fruit is seen only in the light), and the walk home in the dark
+        // at the pace it learnt there, as if it had planned three quarters
+        // of an hour by day.
         let lit = Trip {
             light_umin: HOUR_UMIN,
             ..lot_a_trip()
@@ -21723,10 +21760,26 @@ mod tests {
         let noon = lot_a_trip();
         assert_eq!(
             worth_by((2500, HOUR_UMIN), (240, 240), lit),
-            worth_by((1250, HOUR_UMIN / 2), (240, 240), noon)
+            worth_by((1875, HOUR_UMIN * 3 / 4), (240, 240), noon)
         );
-        // The walks alone take the hour: nothing gathered, only burnt.
-        assert!(worth_by((2500, HOUR_UMIN), (480, 480), lit) < 0);
+        // Its belief of the dark weighs on that walk; lying out there is
+        // the cheaper plan when its night out costs it less.
+        let feared = Trip {
+            dark_kj: 1_000,
+            ..lit
+        };
+        let can_lie = Trip {
+            out_kj: 200,
+            ..feared
+        };
+        let (home, lie) = (
+            worth_by((2500, HOUR_UMIN), (240, 240), feared),
+            worth_by((2500, HOUR_UMIN), (240, 240), can_lie),
+        );
+        assert!(home < worth_by((2500, HOUR_UMIN), (240, 240), lit));
+        assert!(lie > home, "{lie} {home}");
+        // The walk there alone takes the hour: nothing gathered, only burnt.
+        assert!(worth_by((2500, HOUR_UMIN), (960, 960), lit) < 0);
         // The walk home counts by its length, not the straight line: the
         // same place, its way home round a lake, gathers less.
         assert!(
@@ -25380,6 +25433,7 @@ mod tests {
                                     dark_kj: 0,
                                     return_permille: 1000,
                                     night_pace_permille: 1000,
+                                    out_kj: u64::MAX,
                                 },
                             ),
                         )),
