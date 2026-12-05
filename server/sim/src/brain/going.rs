@@ -259,17 +259,21 @@ fn passes(
     decision: Decision,
 ) -> Option<Decision> {
     let here = body.pos();
-    let rested = super::rest_or_walk(
-        world,
-        rules,
-        (id, body),
-        mind,
-        Some(decision.clone()),
-        land.news,
-    )?;
-    if rested != decision {
-        // It sat to rest: what its thought would have done, by its body.
-        return Some(rested);
+    // A rest weighed again only when its last weighing said so (its
+    // agenda), not at each piece.
+    if mind.rest_due.is_none_or(|at| world.tick().0 >= at) {
+        let rested = super::rest_or_walk(
+            world,
+            rules,
+            (id, body),
+            mind,
+            Some(decision.clone()),
+            land.news,
+        )?;
+        if rested != decision {
+            // It sat to rest: what its thought would have done, by its body.
+            return Some(rested);
+        }
     }
     let d = super::beside_trunk(world, rules, here, decision);
     let d = super::by_known_way(world, rules, here, mind, d);
@@ -382,17 +386,37 @@ fn corner(
     {
         return None;
     }
-    let read = read_place(
+    let picks = corner_picks(world, rules, land, mind, &taken, (key, now, here))?;
+    let (aim, bears, _) = corner_kept(mind, &picks, (key, here, now, hour(world)))?;
+    let gives = rules.crops[bears.crop].gives.as_str();
+    go_gather(world, rules, id, mind, super::Target { aim, gives }, why)
+}
+
+/// The plants of its corner as it sees them now (lot 3): those it read
+/// when it weighed its corner, what is left on each seen afresh; the
+/// place read again only when it holds none, or a new crop came.
+fn corner_picks(
+    world: &World,
+    rules: &Content,
+    land: &mut Land<'_>,
+    mind: &mut Mind,
+    taken: &[(crate::map::ChunkPos, crate::crops::Source)],
+    (key, now, here): (super::PlaceKey, u64, Pos),
+) -> Option<Vec<(super::Aim, super::Bears, u32)>> {
+    if let Some(picks) = super::corner_plants_now(world, land.food, mind, taken, (key, now)) {
+        return Some(picks);
+    }
+    let picks = read_place(
         world,
         rules,
         (land.food, land.bearers),
         mind,
-        &taken,
+        taken,
         (key, now, here),
-    )?;
-    let (aim, bears, _) = corner_kept(mind, &read.picks, (key, here, now, hour(world)))?;
-    let gives = rules.crops[bears.crop].gives.as_str();
-    go_gather(world, rules, id, mind, super::Target { aim, gives }, why)
+    )?
+    .picks;
+    super::keep_corner_plants(mind, &picks);
+    Some(picks)
 }
 
 /// The next point of its walk by its map (lot 3): stopped at the point it

@@ -3540,6 +3540,15 @@ pub struct Mind {
     /// The corner it picks plant after plant (D53, amended 3 December
     /// 2026): the hand goes on to the next without weighing it again.
     corner: Option<Corner>,
+    /// The plants of its corner's kind it read when it weighed the corner
+    /// (the light brain, lot 3): its hand goes on among them, what is left
+    /// on each seen afresh, without reading the place again.
+    corner_plants: Vec<(Aim, Bears)>,
+    /// When its weighing of a rest is due again (the light brain, lot 3):
+    /// the tick its last weighing said to weigh again, `u64::MAX` when it
+    /// named none; `None`, at the next thought or piece. An activity's
+    /// pieces weigh a rest only then, as a thought woke for it before.
+    rest_due: Option<u64>,
     /// Whom it believes best at each activity of the content's
     /// `reputation` (D56, PR 1 ter): one at most an activity.
     reputed: Vec<Belief>,
@@ -3898,6 +3907,8 @@ impl Mind {
             habit: Vec::new(),
             bare_today: 0,
             corner: None,
+            corner_plants: Vec::new(),
+            rest_due: None,
             reputed: Vec::new(),
             companions: Vec::new(),
             stop: None,
@@ -16323,6 +16334,56 @@ fn corner_kept(
     }
 }
 
+/// The plants of its corner's kind among `picks` kept for its hand to go
+/// on among ([`corner_plants_now`]).
+fn keep_corner_plants(mind: &mut Mind, picks: &[(Aim, Bears, u32)]) {
+    let Some(c) = mind.corner else {
+        return;
+    };
+    mind.corner_plants = picks
+        .iter()
+        .filter(|p| p.0.kind == c.kind)
+        .map(|&(aim, bears, _)| (aim, bears))
+        .collect();
+}
+
+/// The plants of its corner at `key` as it sees them now (the light
+/// brain, lot 3): those it read when it weighed the corner, each with
+/// what is left on it now, less those it leaves alone or sees a mate of
+/// its group at; `None` when it holds no such list, or its kind's crop
+/// changed since (a new crop's plants are read with the place again).
+/// Before, the whole place was read again at each plant ([`read_place`]).
+fn corner_plants_now(
+    world: &World,
+    food: &Food,
+    mind: &Mind,
+    taken: &[(ChunkPos, Source)],
+    (key, now): (PlaceKey, u64),
+) -> Option<Vec<(Aim, Bears, u32)>> {
+    let c = mind.corner.filter(|c| c.key == key)?;
+    let first = mind.corner_plants.first()?;
+    if first.0.kind != c.kind
+        || food
+            .now(c.kind)
+            .is_none_or(|b| (b.crop, b.year) != (first.1.crop, first.1.year))
+    {
+        return None;
+    }
+    let changes = world.changes_in(first.0.key.0);
+    Some(
+        mind.corner_plants
+            .iter()
+            .filter(|(aim, _)| {
+                !taken.contains(&aim.key) && mind.left_alone.get(&aim.key).is_none_or(|&t| now >= t)
+            })
+            .filter_map(|&(aim, bears)| {
+                let (_, left_g) = world.ripe_of_crop_in(changes, aim.key.1, aim.at, bears.crop)?;
+                (left_g > 0).then_some((aim, bears, left_g))
+            })
+            .collect(),
+    )
+}
+
 /// How a plant ranks at its place ([`pick_in_place`]): its worth, the
 /// nearer first, the key breaking ties.
 type PickRank = (
@@ -16454,6 +16515,7 @@ fn pick_in_place<'a>(
     place.looked_day = Some(u32::try_from(today(world)).unwrap_or(u32::MAX));
     if let Some((rank, target)) = best {
         mind.corner = Some(Corner::weighed(&picks, (key, target.aim.kind), rank.0, now));
+        keep_corner_plants(mind, &picks);
         return Some((target, rank.0));
     }
     left_unpicked(
@@ -17692,6 +17754,7 @@ fn rest_or_walk(
     let c = body.condition();
     match worth::pause_or_walk(c.spent(), &ahead) {
         worth::Pause::Rest { minutes } => {
+            mind.rest_due = None;
             let until = now + minutes * per_minute;
             mind.resting = Some(Sat {
                 since: now,
@@ -17721,9 +17784,11 @@ fn rest_or_walk(
             })
         }
         worth::Pause::Walk { again_in } => {
+            mind.rest_due = Some(u64::MAX);
             if let Some(m) = again_in {
                 let at = now + m * per_minute;
                 mind.wake_at = Some(mind.wake_at.map_or(at, |w| w.min(at)));
+                mind.rest_due = Some(at);
             }
             decision
         }
