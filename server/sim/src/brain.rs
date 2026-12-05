@@ -12418,7 +12418,13 @@ fn decide_own(
         {
             keep_obstacle(world, rules, (id, (here, pos), cause), mind, news);
         }
-        let nearest = food_to_go_for(world, rules, (here, sight), mind, going_home);
+        let nearest = food_to_go_for(
+            world,
+            rules,
+            (here, sight),
+            mind,
+            going_home.then_some(home_seen.0),
+        );
         if let Some((item, pos)) = nearest {
             if (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1 {
                 mind.doing = Doing::Nothing;
@@ -13417,8 +13423,11 @@ fn dark_kj(
 /// to be, the walk there and home by the ways its map knows, home before
 /// the night), worth more than the walk burns (the zero line). What lies
 /// in its `sight` now it sees: no walk home before the night is asked for
-/// it. Going home by its choice (`going_home`), what lies farther from
-/// home than it stands is not gone back for. Beyond what its map keeps
+/// it. Going home by its weighing, its hearth is a food too
+/// (`hearth`: the share it knows of, met on its walk home): food
+/// remembered is gone for only if it is worth more than that meal (the
+/// one weighing, 5 December 2026; before, the order « a decision to go
+/// home is not overridden by food remembered behind it »). Beyond what its map keeps
 /// barred, nothing. Before, the nearest by the straight line, whatever
 /// the distance, the hour and its choice to go home (seed 503, person 1,
 /// journée 82: 928 then 734 tiles at nightfall, away from its camp).
@@ -13427,7 +13436,7 @@ fn food_to_go_for(
     rules: &Content,
     (here, sight): (Pos, i32),
     mind: &Mind,
-    going_home: bool,
+    hearth: Option<u64>,
 ) -> Option<(ItemId, Pos)> {
     let open = |pos: Pos| !mind.barred_seeing(world, rules, (here, pos));
     let at_hand = mind
@@ -13442,12 +13451,17 @@ fn food_to_go_for(
     }
     let way_home = mind.walk_home(rules, here);
     let fear = mind.dark_fear.as_ref();
+    let bar = hearth.map_or(0, |kj| {
+        let trip = mind.trip_now();
+        let dark_kj = dark_kj(world, rules, fear, (trip.home, way_home, 0, 0), trip);
+        worth_by((kj, 0), (way_home, 0), Trip { dark_kj, ..trip }).max(0)
+    });
     let tiles = |d: i64| u64::try_from(d.isqrt()).unwrap_or(u64::MAX);
     mind.food
         .iter()
         .filter_map(|(&item, &(pos, kj))| {
             let home = mind.walk_home(rules, pos);
-            if (going_home && home > way_home) || !open(pos) {
+            if !open(pos) {
                 return None;
             }
             let d = far(pos, here);
@@ -13463,7 +13477,7 @@ fn food_to_go_for(
             }
             let dark_kj = dark_kj(world, rules, fear, (pos, there, home, 0), trip);
             let worth = worth_by((kj, 0), (there, home), Trip { dark_kj, ..trip });
-            (worth > 0).then_some((worth, std::cmp::Reverse((d, item)), pos))
+            (worth > bar).then_some((worth, std::cmp::Reverse((d, item)), pos))
         })
         .max_by_key(|&(worth, near, _)| (worth, near))
         .map(|(_, std::cmp::Reverse((_, item)), pos)| (item, pos))
@@ -21851,11 +21865,14 @@ mod tests {
     }
 
     #[test]
-    fn food_seen_is_gone_for_only_if_it_pays_and_never_behind_a_walk_home() {
+    fn food_seen_is_gone_for_only_if_it_pays_and_going_home_only_if_worth_more_than_its_hearth() {
         // Lot A (5 December 2026): food it saw lying is weighed like a
-        // place, by the zero line and its walk home; going home, food
-        // farther from home than it stands is left (person 1, journée 82,
-        // seed 503: 928 tiles out at 23:00 for a nut).
+        // place, by the zero line and its walk home. The one weighing (the
+        // same day): going home, its hearth is a food too, met on its walk
+        // home; food remembered is gone for only if worth more than the
+        // meal its hearth holds (before: never behind its walk home,
+        // written; person 1, journée 82, seed 503: 928 tiles out at 23:00
+        // for a nut).
         let (world, rules, id, _) = by_a_ripe_bramble(0);
         let here = world.body(id).unwrap().pos();
         let home = Pos::new(here.x - 20, here.y);
@@ -21863,27 +21880,25 @@ mod tests {
         mind.tile_umin = 62_500;
         mind.effort_j = (130, 620_000);
         let sight = 30;
-        let go = |mind: &Mind, going_home: bool| {
-            food_to_go_for(&world, &rules, (here, sight), mind, going_home).map(|f| f.0)
+        let go = |mind: &Mind, hearth: Option<u64>| {
+            food_to_go_for(&world, &rules, (here, sight), mind, hearth).map(|f| f.0)
         };
         // At hand, it is eaten whatever it gives.
         mind.food
             .insert(ItemId(1), (Pos::new(here.x + 1, here.y), 1));
-        assert_eq!(go(&mind, true), Some(ItemId(1)));
+        assert_eq!(go(&mind, Some(5_000)), Some(ItemId(1)));
         mind.food.clear();
         // A crumb five tiles off costs more than it gives: none.
         mind.food
             .insert(ItemId(2), (Pos::new(here.x + 5, here.y), 1));
-        assert_eq!(go(&mind, false), None, "not worth the step");
-        // A nut there: gone for, unless it is going home.
+        assert_eq!(go(&mind, None), None, "not worth the step");
+        // A nut there: gone for; going home to an empty hearth too; going
+        // home to a full one, it is worth less than the hearth's meal.
         mind.food
             .insert(ItemId(3), (Pos::new(here.x + 5, here.y), 500));
-        assert_eq!(go(&mind, false), Some(ItemId(3)));
-        assert_eq!(go(&mind, true), None, "behind its walk home");
-        // On the way home, it is.
-        mind.food
-            .insert(ItemId(4), (Pos::new(here.x - 5, here.y), 500));
-        assert_eq!(go(&mind, true), Some(ItemId(4)));
+        assert_eq!(go(&mind, None), Some(ItemId(3)));
+        assert_eq!(go(&mind, Some(0)), Some(ItemId(3)));
+        assert_eq!(go(&mind, Some(50_000)), None, "its hearth is worth more");
     }
 
     #[test]
