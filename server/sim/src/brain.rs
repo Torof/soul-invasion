@@ -3552,12 +3552,13 @@ pub struct Mind {
     /// named none; `None`, at the next thought or piece. An activity's
     /// pieces weigh a rest only then, as a thought woke for it before.
     rest_due: Option<u64>,
-    /// The hour its activity away from its camp expects it to leave to be
-    /// home before the dark (the light brain, lot 3): from its own walk
-    /// home by its map and the light it expects, reckoned when the
-    /// activity was set going; `None` with no such activity, or past it
-    /// when it chose (its plans to the next dawn were weighed then).
-    leave_by: Option<u64>,
+    /// The evening limit of what it is about away from its camp (lot A of
+    /// the full objective, 6 December 2026; before, lot 3's hour to leave,
+    /// its point of no return): the moment staying stops being worth more
+    /// than its other choice, or its trip would end past the light,
+    /// reckoned as the activity is set going and again only on what it
+    /// perceives ([`going::Limit`]); `None` with no such activity.
+    limit: Option<going::Limit>,
     /// Its searches of a way round as it lived them (the light brain, lot
     /// 3): found (the line to its goal came open), given up.
     searches: (u32, u32),
@@ -3922,7 +3923,7 @@ impl Mind {
             corner: None,
             corner_plants: Vec::new(),
             rest_due: None,
-            leave_by: None,
+            limit: None,
             searches: (0, 0),
             reputed: Vec::new(),
             companions: Vec::new(),
@@ -7602,6 +7603,13 @@ impl Brains {
                 if mind.woke == 0 {
                     mind.woke = Wake::Timer.bit();
                 }
+            }
+            // Its evening limit came (lot A of the full objective): a
+            // bell, whatever piece of its activity it is in the middle of
+            // (a step of a search too).
+            if !mind.due && !body.condition().asleep && mind.limit.is_some_and(|l| l.rings(now)) {
+                mind.due = true;
+                mind.woke |= Wake::Limit.bit();
             }
             // Its point of no return may have come (amended 25 November
             // 2026): looked at without a thought, a thought if it came.
@@ -12293,6 +12301,19 @@ fn decide(
     mind: &mut Mind,
     seed: u64,
 ) -> Option<Decision> {
+    // Its evening limit reached by its worth (lot A of the full
+    // objective): staying is worth less than its other choice now; the
+    // corner, or the place it walked to, is let go and weighed again, as
+    // the hour did before.
+    if mind
+        .limit
+        .is_some_and(|l| l.reached_by(world.tick().0, going::Bound::Worth))
+    {
+        mind.corner = None;
+        if let Doing::ToPlace(_) = mind.doing {
+            mind.doing = Doing::Nothing;
+        }
+    }
     // A young child sees its carer standing: no walk of its own takes it
     // out of its sight of her (O16, amended 1 December 2026), weighed on
     // the walk as it will be taken ([`carer::leashed`], after the way its
@@ -13824,12 +13845,28 @@ fn worth_now(
     world: &World,
     rules: &Content,
     mind: &Mind,
+    load: ((u64, u64), u64),
+    walks: (Pos, u64, u64),
+) -> i64 {
+    worth_in_light(world, rules, mind, load, walks, mind.light_umin)
+}
+
+/// [`worth_now`] with `light_umin` of the day's light left (lot A of the
+/// full objective, 6 December 2026: the same weighing, made for a later
+/// moment of the day, [`going::Limit`]). The light is the one thing that
+/// surely changes with the hour.
+fn worth_in_light(
+    world: &World,
+    rules: &Content,
+    mind: &Mind,
     (load, return_permille): ((u64, u64), u64),
     (to, there, home): (Pos, u64, u64),
+    light_umin: u64,
 ) -> i64 {
     let trip = Trip {
+        light_umin,
         return_permille,
-        ..mind.trip_now()
+        ..mind.trip()
     };
     let fear = mind.dark_fear.as_ref();
     let dark_kj = dark_kj(world, rules, fear, (to, there, home, load.1), trip);
@@ -16029,13 +16066,8 @@ fn place_to_gather(
         .iter()
         .filter(|(key, place)| not != Some(**key) && !place.closed_now(&mind.seasons))
         .filter_map(|(key, place)| {
-            let seen = place.bearing(&mind.seasons)?;
-            let bears = mind.seasons.now(seen.kind).map(|b| mind.stores.believed(b));
-            let load = load(bears, seen.best_kj, mind.room_g);
-            let share = armful_permille(bears, load.0, mind.room_g);
-            let at = place_centre(*key, side);
-            let there = mind.walk_cost(world, rules, (here, at));
-            let home = mind.walk_home(rules, at);
+            let (load, share, at, (there, home)) =
+                place_trip(world, rules, mind, (here, *key, side), place)?;
             let trip = Trip {
                 return_permille: share,
                 ..mind.trip_now()
@@ -16043,7 +16075,11 @@ fn place_to_gather(
             let bound = worth_bound(load, (there, home), trip);
             // At most nothing: no choice, whatever its dark.
             (bound > 0).then_some((
-                (bound, seen.holding, std::cmp::Reverse(*key)),
+                (
+                    bound,
+                    place.bearing(&mind.seasons)?.holding,
+                    std::cmp::Reverse(*key),
+                ),
                 load,
                 share,
                 at,
@@ -16068,6 +16104,47 @@ fn place_to_gather(
         }
     }
     best.map(|(worth, _, key)| (key.0, worth))
+}
+
+/// What a trip to gather at a place weighs by ([`place_trip`]): the load
+/// and its share of the arms, the place's centre, the walks there and home.
+type PlaceTrip = ((u64, u64), u64, Pos, (u64, u64));
+
+/// What a trip from `here` to gather at the place `key` (`place` in its
+/// notebook) weighs by ([`place_to_gather`]): the load and its share of
+/// the arms, the place's centre, the walks there and home by its map.
+/// `None` when the place bears nothing it knows now.
+fn place_trip(
+    world: &World,
+    rules: &Content,
+    mind: &Mind,
+    (here, key, side): (Pos, PlaceKey, i32),
+    place: &Place,
+) -> Option<PlaceTrip> {
+    let seen = place.bearing(&mind.seasons)?;
+    let bears = mind.seasons.now(seen.kind).map(|b| mind.stores.believed(b));
+    let load = load(bears, seen.best_kj, mind.room_g);
+    let share = armful_permille(bears, load.0, mind.room_g);
+    let at = place_centre(key, side);
+    let there = mind.walk_cost(world, rules, (here, at));
+    let home = mind.walk_home(rules, at);
+    Some((load, share, at, (there, home)))
+}
+
+/// [`place_to_gather`] as it would weigh it with `light_umin` of the
+/// day's light left (lot A of the full objective: the evening limit of a
+/// corner, [`going::Limit`]).
+fn place_to_gather_in_light(
+    world: &World,
+    rules: &Content,
+    (here, side, not): (Pos, i32, Option<PlaceKey>),
+    mind: &mut Mind,
+    light_umin: u64,
+) -> Option<(PlaceKey, i64)> {
+    let now = std::mem::replace(&mut mind.light_umin, light_umin);
+    let best = place_to_gather(world, rules, here, mind, side, not);
+    mind.light_umin = now;
+    best
 }
 
 /// A habit's byte (D56): the day it found a place new to it.
@@ -16275,12 +16352,16 @@ fn read_place(
 }
 
 /// A corner of plants weighed whole at a place (D53, amended 3 December
-/// 2026): the kind chosen there, its worth then, what its plants of that
-/// kind held, and when. Its hand goes on to the nearest plant of that
-/// kind without weighing the corner again, until the corner yields less
-/// (its plants hold less than half of what they held) or the hour is
-/// over: then the corner and the other places are weighed again
-/// (Charnov's marginal value: one leaves a patch when it yields less).
+/// 2026, then 6 December 2026): the kind chosen there, its worth then,
+/// what its plants of that kind held, when, and the trip it weighed. Its
+/// hand goes on to the nearest plant of that kind without weighing the
+/// corner again, until the corner yields less (its plants hold less than
+/// half of what they held), the next plant does not pay its step, or its
+/// evening limit comes ([`going::Limit`]): then the corner and the other
+/// places are weighed again (Charnov's marginal value: one leaves a patch
+/// when it yields less than the rest of the land, the walk home counted).
+/// Before (lot 3), also when a game hour was over: a clock, gone (the
+/// project lead, 5 December 2026: « il faut virer les minuteries »).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Corner {
     key: PlaceKey,
@@ -16288,7 +16369,14 @@ struct Corner {
     worth: i64,
     held_g: u64,
     weighed: u64,
+    /// The trip its worth was weighed by ([`worth_now`]): the load and
+    /// its share of the arms, the plant, the step to it and the walk home.
+    trip: CornerTrip,
 }
+
+/// What a corner's worth was weighed by ([`Corner::trip`]): its load and
+/// share, the plant gone to, the tiles to it and home from the place.
+type CornerTrip = ((u64, u64), u64, Pos, u64, u64);
 
 impl Corner {
     /// The corner of `kind` at `key` weighed whole at `now`, worth `worth`,
@@ -16296,7 +16384,7 @@ impl Corner {
     fn weighed(
         picks: &[(Aim, Bears, u32)],
         (key, kind): (PlaceKey, u16),
-        worth: i64,
+        (worth, trip): (i64, CornerTrip),
         now: u64,
     ) -> Self {
         let held_g = picks
@@ -16310,17 +16398,21 @@ impl Corner {
             worth,
             held_g,
             weighed: now,
+            trip,
         }
     }
 }
 
-/// Its corner at `key` still held now (D53, amended 3 December 2026): the
-/// nearest plant of its kind among `picks`, with the corner's worth, or
-/// `None` and the corner forgotten, to be weighed again.
+/// Its corner at `key` still held now (D53, amended 3 December 2026, then
+/// 6 December 2026: no clock): the nearest plant of its kind among
+/// `picks`, with the corner's worth, or `None` and the corner forgotten,
+/// to be weighed again. Held on what it sees: its plants hold half of
+/// what they held, the next pays its step; its evening limit is the
+/// activity's ([`going::Limit`]).
 fn corner_kept(
     mind: &mut Mind,
     picks: &[(Aim, Bears, u32)],
-    (key, here, now, hour): (PlaceKey, Pos, u64, u64),
+    (key, here): (PlaceKey, Pos),
 ) -> Option<(Aim, Bears, i64)> {
     let c = mind.corner.filter(|c| c.key == key)?;
     let held: u64 = picks
@@ -16340,9 +16432,7 @@ fn corner_kept(
         pays(load(Some(bears), kj, mind.room_g), tiles, mind.trip_now())
     };
     match next {
-        Some(&(aim, bears, g))
-            if now < c.weighed + hour && held * 2 >= c.held_g && pays_its_way(&(aim, bears, g)) =>
-        {
+        Some(&(aim, bears, g)) if held * 2 >= c.held_g && pays_its_way(&(aim, bears, g)) => {
             Some((aim, bears, c.worth))
         }
         _ => {
@@ -16426,6 +16516,7 @@ type PickRank = (
 /// comes); else found bare for the year, by kind.
 #[allow(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "one reading of one place, standing there"
 )]
 fn pick_in_place<'a>(
@@ -16452,7 +16543,7 @@ fn pick_in_place<'a>(
     } = read_place(world, rules, (food, bearers), mind, taken, (key, now, here))?;
     // Plant after plant in its corner, the hand goes on (amended 3
     // December 2026).
-    if let Some((aim, bears, worth)) = corner_kept(mind, &picks, (key, here, now, hour(world))) {
+    if let Some((aim, bears, worth)) = corner_kept(mind, &picks, (key, here)) {
         let gives = rules.crops[bears.crop].gives.as_str();
         return Some((Target { aim, gives }, worth));
     }
@@ -16474,7 +16565,7 @@ fn pick_in_place<'a>(
     } else {
         vec![0; picks.len()]
     };
-    let mut best: Option<(PickRank, Target<'a>)> = None;
+    let mut best: Option<(PickRank, Target<'a>, CornerTrip)> = None;
     let trip = mind.trip_now();
     let home = mind.walk_home(rules, place_centre(key, side));
     for (((&(aim, bears, _), kj), own), grams) in picks.iter().zip(alone).zip(own).zip(grams) {
@@ -16507,13 +16598,14 @@ fn pick_in_place<'a>(
             std::cmp::Reverse(d),
             std::cmp::Reverse(aim.key),
         );
-        if best.as_ref().is_none_or(|(b, _)| rank > *b) {
+        if best.as_ref().is_none_or(|(b, _, _)| rank > *b) {
             best = Some((
                 rank,
                 Target {
                     aim,
                     gives: rules.crops[bears.crop].gives.as_str(),
                 },
+                (load, share, aim.at.tile(), tiles, home),
             ));
         }
     }
@@ -16531,8 +16623,13 @@ fn pick_in_place<'a>(
         place.saw(kind, 0, holding, best_kj);
     }
     place.looked_day = Some(u32::try_from(today(world)).unwrap_or(u32::MAX));
-    if let Some((rank, target)) = best {
-        mind.corner = Some(Corner::weighed(&picks, (key, target.aim.kind), rank.0, now));
+    if let Some((rank, target, trip)) = best {
+        mind.corner = Some(Corner::weighed(
+            &picks,
+            (key, target.aim.kind),
+            (rank.0, trip),
+            now,
+        ));
         keep_corner_plants(mind, &picks);
         return Some((target, rank.0));
     }
@@ -18062,7 +18159,15 @@ fn trip_turn(
     }
     let chosen = mind.out.filter(|&(d, _)| d == day).map(|(_, c)| c);
     let way = mind.walk_home(rules, here);
+    // Its activity's limit by the light reached (lot A of the full
+    // objective): its trip would end past the light, as at its point of
+    // no return.
+    let by_limit = mind
+        .limit
+        .is_some_and(|l| l.reached_by(world.tick().0, going::Bound::Light))
+        && beyond_choice(world, rules, body, (here, home));
     let when = match turn_due(world, rules, body, (here, home, way)) {
+        _ if by_limit => TripWhen::NoReturn,
         Ok(()) => TripWhen::NoReturn,
         Err(_) if mind.trip_from.is_some() && chosen.is_none() => TripWhen::Morning,
         Err(at) => {
@@ -21631,10 +21736,11 @@ mod tests {
         });
         pick(mind, 2);
         assert_eq!(mind.corner.map(|c| c.weighed), Some(2));
-        // The hour over, likewise.
+        // An hour over, nothing changes: no clock (lot A of the full
+        // objective; before, the hour weighed the corner again).
         let later = 2 + hour(&world);
         pick(mind, later);
-        assert_eq!(mind.corner.map(|c| c.weighed), Some(later));
+        assert_eq!(mind.corner.map(|c| c.weighed), Some(2));
     }
 
     #[test]

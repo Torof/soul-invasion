@@ -34,6 +34,8 @@ pub enum Wake {
     Dark,
     /// Its point of no return came.
     Turn,
+    /// Its evening limit came (lot A of the full objective).
+    Limit,
     /// A time it set itself came (a wait, a group's hour).
     Timer,
     /// What it watched without a thought moved: its group's caller, the
@@ -51,7 +53,7 @@ pub enum Wake {
 
 impl Wake {
     /// Every cause, in the order a thought is told by when several woke it.
-    pub const ALL: [Wake; 17] = [
+    pub const ALL: [Wake; 18] = [
         Wake::Blocked,
         Wake::Arrived,
         Wake::Ate,
@@ -63,6 +65,7 @@ impl Wake {
         Wake::Drowsy,
         Wake::Dark,
         Wake::Turn,
+        Wake::Limit,
         Wake::Timer,
         Wake::Glance,
         Wake::Again,
@@ -86,6 +89,7 @@ impl Wake {
             Wake::Drowsy => "drowsy",
             Wake::Dark => "dark",
             Wake::Turn => "turn",
+            Wake::Limit => "limit",
             Wake::Timer => "timer",
             Wake::Glance => "glance",
             Wake::Again => "again",
@@ -159,7 +163,7 @@ pub struct Parts {
 #[derive(Debug, Clone, Default)]
 pub struct Cost {
     /// Thoughts by cause ([`Wake::ALL`]'s order) and age group ([`AGES`]).
-    pub thoughts: [[u64; 4]; 17],
+    pub thoughts: [[u64; 4]; 18],
     /// The minds swept, summed over the ticks: a mind-tick each.
     pub mind_ticks: u64,
     /// The pieces of an activity a body did with no thought (the light

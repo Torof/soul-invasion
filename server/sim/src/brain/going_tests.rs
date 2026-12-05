@@ -2,7 +2,7 @@
 //! activity going, the body does its pieces with no thought, a bell makes
 //! the next thought.
 
-use super::going::{Going, back_before_dark, ends_a_piece};
+use super::going::{Bound, Going, Outing, ends_a_piece, limit, limit_holds};
 use super::{Aim, Brains, Decision, Doing, Place, Wake, Why, carte, place_of, place_side, set_off};
 use crate::content::Content;
 use crate::crops::{PlantKey, Source};
@@ -282,16 +282,22 @@ fn only_its_own_ends_go_on_with_no_thought() {
     assert!(!ends_a_piece(None, &stopped, Doing::Home));
 }
 
-#[test]
-fn away_from_its_camp_its_plan_holds_the_hour_to_leave_and_it_rings_then() {
-    // The light brain, lot 3: an activity away from its camp reckons once
-    // the hour it must leave to be home before the dark, from its walk
-    // home and the light it expects; the clock reaching it is a bell. A
-    // walk home holds no such hour.
+/// The sample rules with the repository's needs (the trips' choices on)
+/// and the mental map.
+fn rules_with_trips() -> Content {
     let mut rules = rules();
     rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
     rules.needs.carte = crate::content::Carte::placeholders();
     assert!(rules.needs.trips.on());
+    rules
+}
+
+#[test]
+fn away_from_its_camp_its_limit_is_its_walk_home_in_the_light_left() {
+    // Lot A of the full objective: an activity away from its camp carries
+    // its evening limit, reckoned once: at the latest, the moment the light
+    // left is its walk home. A walk home, or its camp, holds none.
+    let rules = rules_with_trips();
     let map = Map::filled(256, 256, Terrain::Grass).with_camp(5, 5);
     let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
     let here = Pos::new(200, 200);
@@ -300,38 +306,103 @@ fn away_from_its_camp_its_plan_holds_the_hour_to_leave_and_it_rings_then() {
     brains.adopt_at(&world, &rules, id, Pos::new(5, 5));
     let per_day = world.calendar().ticks_per_day();
     world.tick.0 = per_day / 5;
-    let mind = &brains.minds[&id];
-    let reckon = |world: &World, mind: &super::Mind, going: Going| {
-        back_before_dark(world, &rules, (world.body(id).unwrap(), here), mind, going)
-    };
-    let Some(Err(hour)) = reckon(&world, mind, Going::Corner(Why::Gather)) else {
-        panic!("an hour to leave");
-    };
+    let mind = brains.minds.get_mut(&id).unwrap();
+    let body = world.body(id).unwrap();
+    let l = limit(&world, &rules, (body, here), mind, Outing::Here).expect("a limit");
+    assert_eq!(l.bound, Bound::Light);
     let night = u64::from(rules.needs.night_from_percent.get(world.time().season));
     assert!(
-        hour > world.tick().0 && hour < per_day * night / 100,
-        "{hour}"
+        l.at > world.tick().0 && l.at < per_day * night / 100,
+        "{}",
+        l.at
     );
-    assert_eq!(
-        reckon(&world, mind, Going::Leg(Why::Home)),
-        None,
-        "walking home"
-    );
-    // At that hour it reckons again (its walk home as it stands then):
-    // a later hour, or past it, the bell, before the night.
-    let mut at = hour;
-    let rang = loop {
-        world.tick.0 = at;
-        match reckon(&world, mind, Going::Meal) {
-            Some(Ok(())) => break at,
-            Some(Err(next)) => {
-                assert!(next > at, "{next} after {at}");
-                at = next;
-            }
-            None => panic!("away from its camp"),
-        }
+    // Its walk there and home taking the light already: past it.
+    world.tick.0 = per_day * night / 100 - 10;
+    let mind = brains.minds.get_mut(&id).unwrap();
+    let body = world.body(id).unwrap();
+    let past = limit(&world, &rules, (body, here), mind, Outing::Here).expect("a limit");
+    assert_eq!(past.at, 0, "past as it begins");
+    // Walking home: no limit.
+    world.tick.0 = per_day / 5;
+    let walk_home = Decision {
+        intention: Intention::MoveTo {
+            body: id,
+            target: Pos::new(5, 5),
+        },
+        why: Why::Home,
     };
-    assert!(rang < per_day * night / 100, "{rang}");
+    let mind = brains.minds.get_mut(&id).unwrap();
+    mind.doing = Doing::Home;
+    super::going::set_going(&world, &rules, (id, here), mind, Some(&walk_home));
+    assert_eq!(mind.limit, None, "walking home");
+    // At its camp: none.
+    let body = world.body(id).unwrap();
+    assert_eq!(
+        limit(&world, &rules, (body, Pos::new(6, 6)), mind, Outing::Here),
+        None
+    );
+}
+
+#[test]
+fn its_limit_counts_its_walk_home_by_its_map_not_the_straight_line() {
+    // Across the river from its camp, its way home round the river's end
+    // is far longer than the straight line: its limit comes that much
+    // sooner (the true way, lot A of the search for food).
+    let (world, _, mut brains, id) = across_the_river();
+    let rules = {
+        let mut r = rules_with_trips();
+        r.needs.carte = crate::content::Carte::placeholders();
+        r
+    };
+    let here = Pos::new(70, 20);
+    let mind = brains.minds.get_mut(&id).unwrap();
+    let body = world.body(id).unwrap();
+    let way = mind.walk_home(&rules, here);
+    let straight = u64::try_from(super::far(here, Pos::new(40, 5)).isqrt()).unwrap();
+    assert!(way > straight * 3, "{way} by its map, {straight} straight");
+    let l = limit(&world, &rules, (body, here), mind, Outing::Here).expect("a limit");
+    let light = super::light_left_tiles(&world, &rules, body);
+    let pace = super::paced_cm(&rules, body, rules.movement.walk_speed_cm_per_s);
+    let ticks = |tiles: u64| tiles * 100 / pace * u64::from(world.calendar().ticks_per_second());
+    assert_eq!(l.at, world.tick().0 + ticks(light - way).max(1));
+    assert!(l.at < world.tick().0 + ticks(light - straight));
+}
+
+#[test]
+fn its_limit_is_reckoned_again_only_on_what_it_perceives_never_on_the_clock() {
+    // Lot A of the full objective (the project lead: « il faut virer les
+    // minuteries »): the time passing changes nothing of its limit; its
+    // pace changing a step (its fatigue) reckons it again; reached, the
+    // piece is a thought.
+    let rules = rules_with_trips();
+    let map = Map::filled(256, 256, Terrain::Grass).with_camp(5, 5);
+    let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+    let here = Pos::new(200, 200);
+    let id = world.spawn_body(here);
+    let mut brains = Brains::new(7);
+    brains.adopt_at(&world, &rules, id, Pos::new(5, 5));
+    let start = world.calendar().ticks_per_day() / 5;
+    world.tick.0 = start;
+    let mind = brains.minds.get_mut(&id).unwrap();
+    let body = world.body(id).unwrap();
+    mind.limit = limit(&world, &rules, (body, here), mind, Outing::Here);
+    let first = mind.limit.expect("a limit");
+    // Half way to it: held, the same.
+    world.tick.0 = start + (first.at - start) / 2;
+    let body = world.body(id).unwrap();
+    assert!(limit_holds(&world, &rules, (body, here), mind));
+    assert_eq!(mind.limit, Some(first), "no clock");
+    // Its pace halved (it feels it): reckoned again, sooner.
+    world.bodies[0].condition.age_pace_percent = 50;
+    let body = world.body(id).unwrap();
+    let held = limit_holds(&world, &rules, (body, here), mind);
+    let again = mind.limit.expect("a limit");
+    assert!(again.at < first.at, "{} then {}", first.at, again.at);
+    assert_eq!(held, world.tick().0 < again.at);
+    // Reached: a thought.
+    world.tick.0 = again.at.max(world.tick().0);
+    let body = world.body(id).unwrap();
+    assert!(!limit_holds(&world, &rules, (body, here), mind));
 }
 
 /// Runs `world` and `brains` until `done` says so or `ticks` pass, needs
