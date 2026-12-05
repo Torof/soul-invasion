@@ -3555,6 +3555,9 @@ pub struct Mind {
     /// activity was set going; `None` with no such activity, or past it
     /// when it chose (its plans to the next dawn were weighed then).
     leave_by: Option<u64>,
+    /// Its searches of a way round as it lived them (the light brain, lot
+    /// 3): found (the line to its goal came open), given up.
+    searches: (u32, u32),
     /// Whom it believes best at each activity of the content's
     /// `reputation` (D56, PR 1 ter): one at most an activity.
     reputed: Vec<Belief>,
@@ -3916,6 +3919,7 @@ impl Mind {
             corner_plants: Vec::new(),
             rest_due: None,
             leave_by: None,
+            searches: (0, 0),
             reputed: Vec::new(),
             companions: Vec::new(),
             stop: None,
@@ -4524,6 +4528,7 @@ impl Mind {
     /// map): kept with what its map knows now, the oldest of
     /// [`GIVEN_UP`] let go.
     fn give_up(&mut self, goal: Pos) {
+        self.searches.1 = self.searches.1.saturating_add(1);
         let news = self.carte.news();
         self.given_up.retain(|&(g, n)| n == news && g != goal);
         if self.given_up.len() == GIVEN_UP {
@@ -13092,7 +13097,9 @@ fn decide_own(
             {
                 detour_step(world, rules, mind, (id, here, camp))
             } else if at_turn {
-                mind.detour = None;
+                if mind.detour.take().is_some() {
+                    mind.searches.0 = mind.searches.0.saturating_add(1);
+                }
                 Some(camp)
             } else {
                 None
@@ -17132,12 +17139,19 @@ fn way_back(
 
 /// Whether a body at `here`, the line to `to` barred by an obstacle it
 /// keeps, searches a way round before it takes the way its map knows,
-/// `walk` tiles long (the light brain, lot 3): its known way is longer
-/// than the walk it expects round what bars it, the straight line times
-/// its own learnt detour (the measure [`search_kj`] and [`Mind::reach`]
-/// take), it can see to search (not in the dark), and it has not given
-/// up its search there since it last learnt something. Before, the way
-/// its map knew was taken whatever its length.
+/// `walk` tiles long (the light brain, lot 3). The search it expects
+/// walks the straight line times its own learnt detour (the measure
+/// [`search_kj`] and [`Mind::reach`] take) if it finds the way; if it
+/// gives up, it walks its known way after all. It weighs the two by its
+/// own searches as it lived them ([`Mind::searches`]): the share it gave
+/// up of them, one in two with none lived (who never searched knows
+/// nothing either way), is the chance the search ends in its known way
+/// too. It searches first when its known way is longer than the search
+/// it expects plus that chance of its known way; by day, and not given
+/// up there since it last learnt something. In the first tour of lot 3
+/// it searched whenever its known way was longer than the search it
+/// expects: half its searches began with a known way less than twice
+/// that, and the bodies walked more.
 fn search_first(
     world: &World,
     rules: &Content,
@@ -17147,7 +17161,9 @@ fn search_first(
 ) -> bool {
     let straight = u64::try_from(far(here, to).isqrt()).unwrap_or(u64::MAX);
     let expected = straight.saturating_mul(mind.carte.detour_permille()) / 1000;
-    walk > expected
+    let (found, given_up) = (u64::from(mind.searches.0), u64::from(mind.searches.1));
+    // walk > expected + walk × (given_up + 1) / (found + given_up + 2)
+    walk.saturating_mul(found + 1) > expected.saturating_mul(found + given_up + 2)
         && !too_dark(world, rules, here)
         && mind.bars(world, (here, to))
         && !mind.gave_up(to)
@@ -17511,9 +17527,10 @@ fn set_off(
             take_walk(mind, here, walk).map(|p| (p, true))
         }
         MapReach::Seen | MapReach::Unknown if feet => {
-            // The line open, a way round it searched is over.
+            // The line open, a way round it searched is over: found.
             if mind.detour.is_some_and(|d| d.goal == camp) {
                 mind.detour = None;
+                mind.searches.0 = mind.searches.0.saturating_add(1);
             }
             Some((camp, false))
         }
@@ -23264,6 +23281,14 @@ mod tests {
         assert!(!by_map, "it searches round first");
         assert!(mind.detour.is_some_and(|d| d.goal == camp));
         assert!(clear_line(world.map(), here, step));
+        // One who gave up its searches three times in four expects its
+        // search to end in its known way more often: with a known way
+        // under five times the search it expects, it takes it.
+        let mut tried = mind.clone();
+        tried.detour = None;
+        tried.searches = (0, 3);
+        let (_, by_map) = set_off(&world, &rules, &mut tried, (id, here, camp)).expect("a step");
+        assert!(by_map, "its known way, by its own searches");
         // Its search given up, nothing learnt since: its known way.
         mind.detour = None;
         mind.give_up(camp);
