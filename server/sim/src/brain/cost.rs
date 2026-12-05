@@ -97,13 +97,13 @@ impl Wake {
 
     /// Its bit in a mind's [`Woke`].
     #[must_use]
-    pub(super) fn bit(self) -> u16 {
-        1 << (self as u16)
+    pub(super) fn bit(self) -> u32 {
+        1 << (self as u32)
     }
 }
 
 /// The causes a mind was woken by since its last thought, as bits.
-pub(super) type Woke = u16;
+pub(super) type Woke = u32;
 
 /// The cause a thought is told by: the first of [`Wake::ALL`] in `woke`,
 /// [`Wake::Other`] if none.
