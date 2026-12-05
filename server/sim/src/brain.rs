@@ -17508,7 +17508,10 @@ fn lightens_arms(intention: &Intention) -> bool {
 
 /// The index of the food `material`; `None` for one not food.
 fn food_index(rules: &Content, material: &str) -> Option<u16> {
-    let i = rules.materials.iter().position(|m| m.id == material)?;
+    // The content's own index of its materials, their ids unique (the
+    // light brain, 5 December 2026: a scan comparing the id with each
+    // material's was most of the weighing of what a body carries).
+    let i = rules.material_index(material)?;
     rules.materials[i].food?;
     u16::try_from(i).ok()
 }
@@ -17517,10 +17520,12 @@ fn food_index(rules: &Content, material: &str) -> Option<u16> {
 /// hold what a kilogram of each feeds (N3, K3): nothing for a food it
 /// knows nothing of.
 fn carried_believed(world: &World, rules: &Content, id: BodyId, beliefs: &store::Stores) -> u64 {
+    let now = world.tick().0;
     world.body(id).map_or(0, |body| {
         body.inventory()
             .filter_map(|item| world.item(item))
-            .filter(|item| !world.is_spoiled(item.id(), rules))
+            // Spoiled, as [`World::is_spoiled`] reads it of the item in hand.
+            .filter(|item| world.spoils_at(item, rules).is_none_or(|at| now < at))
             .filter_map(|item| {
                 let food = food_index(rules, item.material())?;
                 Some(beliefs.kj_of(food, u64::from(item.mass_g())))
