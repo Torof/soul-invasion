@@ -15490,9 +15490,10 @@ fn group_turn(
 /// One who said it goes looking (D56) walks out its way from the camp,
 /// leg after leg, each a sight farther than the last, looking from each
 /// leg's end, until it found a place worth what it hoped of the unknown
-/// or the light left would not bring it home from the next leg (O15, 4
-/// December 2026: before, three legs written); then it gathers as any
-/// day. [`Turn::Go`]: no such plan, or its look ended; [`Turn::Decide`]:
+/// (O15, 4 December 2026: before, three legs written); its point of no
+/// return weighs going on against home and a night out (the one weighing,
+/// 5 December 2026: before, the look ended when the light left would not
+/// bring it home from the next leg); then it gathers as any day. [`Turn::Go`]: no such plan, or its look ended; [`Turn::Decide`]:
 /// what it does.
 fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mind) -> Turn {
     let Some(plan) = plan_today(world, mind).filter(|p| p.act == Act::Looked) else {
@@ -15546,16 +15547,10 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
         camp.x.saturating_add(dx.saturating_mul(out)).clamp(0, w),
         camp.y.saturating_add(dy.saturating_mul(out)).clamp(0, h),
     );
-    // The walk to the leg's end and home from there against the light
-    // left, read on the sky.
-    let walk = u64::try_from(far(here, target).isqrt() + far(target, camp).isqrt()).unwrap_or(0);
-    if world
-        .body(id)
-        .is_none_or(|b| walk > light_left_tiles(world, rules, b))
-    {
-        plan_done(mind);
-        return Turn::Go;
-    }
+    // No written end by the light (the one weighing, 5 December 2026):
+    // at its point of no return it weighs going on against home and the
+    // night out ([`trip_turn`]); before, the look ended when the walk to
+    // the next leg's end and home no longer fitted the light.
     if let Some(p) = mind.plan.as_mut() {
         p.legs += 1;
     }
@@ -17744,7 +17739,7 @@ fn go_looking(
     let (map, day, season) = (world.map(), today_u32(world), season_days(world));
     let barred = mind.carte.obstacles();
     let open = |to: Pos| !barred.bars(map, (here, to), (day, season));
-    let mut leg = explore(
+    let leg = explore(
         map,
         rules,
         id,
@@ -17753,73 +17748,10 @@ fn go_looking(
         (seed, today(world), comings),
         (need, &open),
     );
-    if matches!(need, Why::Hunger | Why::Explore) {
-        leg = leg.and_then(|d| home_by_night(rules, (id, here), mind, d));
-    }
     if leg.is_none() {
         mind.doing = Doing::Nothing;
     }
     leg
-}
-
-/// A leg of a search for food cut to come home before the night (lot A
-/// of the search for food, 5 December 2026; the project lead: the return
-/// before the night bounds the legs): the farthest point of its line from
-/// `here` from which the walk home its map gives ([`Mind::walk_home`],
-/// the straight line times its learnt detour over land it does not know)
-/// still ends in the light left, at its pace. `None` when no step of it
-/// does: it goes looking no more today. Before, a leg was walked to its
-/// end whatever the hour (seed 503, person 32, journée 91: a leg of 4,000
-/// tiles set off at 19:10, walked into the night).
-fn home_by_night(
-    rules: &Content,
-    (id, here): (BodyId, Pos),
-    mind: &mut Mind,
-    leg: Decision,
-) -> Option<Decision> {
-    let Intention::MoveTo { target, .. } = leg.intention else {
-        return Some(leg);
-    };
-    let light_tiles = mind.light_umin / mind.tile_umin.max(1);
-    let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b).isqrt()).unwrap_or(u64::MAX);
-    let point = |k: i64, n: i64| {
-        Pos::new(
-            here.x + i32::try_from(i64::from(target.x - here.x) * k / n).unwrap_or(0),
-            here.y + i32::try_from(i64::from(target.y - here.y) * k / n).unwrap_or(0),
-        )
-    };
-    let fits = |p: Pos| tiles(here, p).saturating_add(mind.walk_home(rules, p)) <= light_tiles;
-    let n = i64::from((target.x - here.x).abs().max((target.y - here.y).abs())).max(1);
-    if fits(target) {
-        return Some(leg);
-    }
-    // The farthest fitting step, by halves: the walk home grows along it.
-    let (mut lo, mut hi) = (0, n);
-    while hi - lo > 1 {
-        let half = lo + (hi - lo) / 2;
-        if fits(point(half, n)) {
-            lo = half;
-        } else {
-            hi = half;
-        }
-    }
-    if lo == 0 {
-        mind.leg = None;
-        return None;
-    }
-    let to = point(lo, n);
-    if let Some(l) = mind.leg.as_mut() {
-        let camp = mind.ways.home;
-        l.to = to;
-        l.out = u32::try_from((to.x - camp.x).abs().max((to.y - camp.y).abs())).unwrap_or(0);
-    }
-    Some(Decision {
-        intention: Intention::MoveTo {
-            body: id,
-            target: to,
-        },
-        why: leg.why,
-    })
 }
 
 /// A new day of looking for `mind` on `day`: the spiral starts again,
@@ -21972,60 +21904,6 @@ mod tests {
         assert_eq!(mind.walk_home(&rules, elsewhere), straight * detour / 1000);
         // By the camp, the steps straight.
         assert_eq!(mind.walk_home(&rules, Pos::new(42, 7)), 2);
-    }
-
-    #[test]
-    fn a_leg_out_ends_where_its_walk_home_still_fits_the_light() {
-        // Lot A (5 December 2026): a leg of the search by day starts from
-        // where it stands and ends where its walk home still ends in the
-        // light; none if no step fits (person 32, journée 91, seed 503: a
-        // leg of 4,000 tiles aimed from the camp at nightfall).
-        let rules = carte_rules();
-        let home = Pos::new(100, 100);
-        let mut mind = Mind::new(home);
-        mind.tile_umin = 1_000_000;
-        mind.light_umin = 100 * 1_000_000;
-        let leg = |to: Pos| Decision {
-            intention: Intention::MoveTo {
-                body: BodyId(1),
-                target: to,
-            },
-            why: Why::Hunger,
-        };
-        let target = |d: Option<Decision>| match d.map(|d| d.intention) {
-            Some(Intention::MoveTo { target, .. }) => Some(target),
-            _ => None,
-        };
-        let short = Pos::new(130, 100);
-        assert_eq!(
-            target(home_by_night(
-                &rules,
-                (BodyId(1), home),
-                &mut mind,
-                leg(short)
-            )),
-            Some(short)
-        );
-        assert_eq!(
-            target(home_by_night(
-                &rules,
-                (BodyId(1), home),
-                &mut mind,
-                leg(Pos::new(300, 100))
-            )),
-            Some(Pos::new(150, 100)),
-            "fifty out, fifty home"
-        );
-        mind.light_umin = 0;
-        assert_eq!(
-            target(home_by_night(
-                &rules,
-                (BodyId(1), home),
-                &mut mind,
-                leg(short)
-            )),
-            None
-        );
     }
 
     #[test]
