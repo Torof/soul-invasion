@@ -351,6 +351,11 @@ pub struct Carte {
     /// Its ways from where it stood when last asked ([`Carte::way`]), for
     /// that tick; let go whenever the map changes (lot 3d).
     ways: Ways,
+    /// Its ways from one landmark to every other by its routes, and its
+    /// learnt detour ([`Carte::between`], [`Carte::detour_permille`]),
+    /// kept while the map holds (lot A of the search for food, 5 December
+    /// 2026: a choice weighs the walk home from every place it knows).
+    from_mark: FromMark,
     /// Bumped by what is new on its map: a landmark or an obstacle it did
     /// not keep, a route it did not know or a shorter one (lot 3e): what
     /// a search given up waits for ([`Carte::news`]).
@@ -379,6 +384,24 @@ struct Reached {
     via: Vec<Option<(usize, usize)>>,
     by_thread: Vec<bool>,
 }
+
+/// What [`Carte::between`] and [`Carte::detour_permille`] found last: the
+/// landmark the ways start from and each landmark's tiles by its routes,
+/// and the learnt detour. A cache, as [`Ways`]: let go by every change of
+/// the map.
+#[derive(Debug, Clone, Default)]
+struct FromMark(RefCell<(Option<FromLandmark>, Option<u64>)>);
+
+/// The tiles from one landmark (its index) to every other.
+type FromLandmark = (usize, Arc<Vec<u64>>);
+
+impl PartialEq for FromMark {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for FromMark {}
 
 impl PartialEq for Ways {
     fn eq(&self, _: &Self) -> bool {
@@ -460,6 +483,31 @@ impl Carte {
     /// (lot 3d).
     fn changed(&mut self) {
         *self.ways.0.get_mut() = None;
+        *self.from_mark.0.get_mut() = (None, None);
+    }
+
+    /// How long the way by its routes from the landmark `from` to the
+    /// landmark `to` is, in tiles, with where each stands (lot A of the
+    /// search for food, 5 December 2026: the walk home from a place, the
+    /// routes walked either way). The ways from `from` to every landmark
+    /// are found once while the map holds. `None`: no way it knows.
+    pub(super) fn between(&self, from: u32, to: u32) -> Option<(u64, Pos, Pos)> {
+        let (a, b) = (self.index(from)?, self.index(to)?);
+        let kept = self
+            .from_mark
+            .0
+            .borrow()
+            .0
+            .as_ref()
+            .filter(|(at, _)| *at == a)
+            .map(|(_, cost)| Arc::clone(cost));
+        let cost = kept.unwrap_or_else(|| {
+            let cost = Arc::new(self.shortest_all(&[(a, 0, false)]).0);
+            self.from_mark.0.borrow_mut().0 = Some((a, Arc::clone(&cost)));
+            cost
+        });
+        let tiles = cost[b];
+        (tiles != u64::MAX).then(|| (tiles, self.marks[a].at, self.marks[b].at))
     }
 
     /// Its ways from `here` at the tick `now`, by what it `sees` (lot 3d,
@@ -1058,6 +1106,9 @@ impl Carte {
     /// to go round): its routes' lengths over the straight lines between
     /// their ends; a thousand, the straight line, with none.
     pub(super) fn detour_permille(&self) -> u64 {
+        if let Some(kept) = self.from_mark.0.borrow().1 {
+            return kept;
+        }
         let (walked, straight) = self
             .routes
             .iter()
@@ -1066,10 +1117,11 @@ impl Carte {
                 Some((u64::from(r.tiles), u64::from(dist(a.at, b.at))))
             })
             .fold((0, 0), |(w, s), (t, d)| (w + t, s + d));
-        if straight == 0 {
-            return 1000;
-        }
-        (walked * 1000 / straight).max(1000)
+        let detour = (walked * 1000)
+            .checked_div(straight)
+            .map_or(1000, |d| d.max(1000));
+        self.from_mark.0.borrow_mut().1 = Some(detour);
+        detour
     }
 
     /// Whether its routes join the landmarks `from` and `to` (lot 3): a
@@ -1491,6 +1543,46 @@ mod tests {
             .way((here, 0, b, Goal::Spot(Pos::new(300, 0))), &sees)
             .expect("the way along the route");
         assert_eq!(walk.tiles, 5 + 100);
+    }
+
+    #[test]
+    fn the_way_between_two_landmarks_is_its_routes_either_way_kept_till_the_map_changes() {
+        // Lot A of the search for food (5 December 2026): the walk home
+        // from a place is its routes from its home's landmark, walked
+        // either way; found once, let go when the map changes.
+        let mut carte = Carte::default();
+        let home = carte.add(Kind::Home, Pos::new(0, 0), (0, 0), 1);
+        let ford = carte.add(Kind::Ford, Pos::new(0, 300), (0, 9), 1);
+        let place = carte.add(Kind::Gathered, Pos::new(100, 0), (3, 0), 1);
+        for (ends, tiles) in [((home, ford), 310), ((place, ford), 320)] {
+            carte.routes.push(Route {
+                ends,
+                elbows: Vec::new(),
+                tiles,
+                milliminutes: 0,
+                times: 1,
+                day: 1,
+            });
+        }
+        // Round by the ford, not the 100 tiles straight.
+        assert_eq!(
+            carte.between(home, place),
+            Some((630, Pos::new(0, 0), Pos::new(100, 0)))
+        );
+        assert_eq!(
+            carte.between(place, home),
+            Some((630, Pos::new(100, 0), Pos::new(0, 0)))
+        );
+        // A route walked straight: the map changed, the way is the new one.
+        carte.walked_route(
+            (home, place),
+            &[Pos::new(0, 0), Pos::new(100, 0)],
+            (1000, 2),
+        );
+        assert_eq!(carte.between(home, place).map(|w| w.0), Some(100));
+        // No route to a landmark: no way known.
+        let alone = carte.add(Kind::Water, Pos::new(900, 900), (28, 28), 2);
+        assert_eq!(carte.between(home, alone), None);
     }
 
     #[test]
