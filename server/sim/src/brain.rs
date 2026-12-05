@@ -15882,24 +15882,35 @@ fn go_gather(
             why,
         });
     }
-    // A tree's trunk takes its tile: it stands beside it.
+    // A tree's trunk takes its tile: it stands beside it, never in the
+    // trunk of another (5 December 2026: before, the nearest tile beside
+    // it was taken even when another trunk stood there, the walk went to
+    // the foot of that trunk, out of reach of the tree, and the body
+    // stood there all day, asking the same walk at each tick).
     let tile = aim.at.tile();
-    let here = body.pos();
     let target = match aim.key.1 {
         Source::Plant(_) => tile,
-        Source::Tree(_) => AROUND
-            .iter()
-            .filter(|&&(dx, dy)| (dx, dy) != (0, 0))
-            .map(|&(dx, dy)| Pos::new(tile.x + dx, tile.y + dy))
-            .filter(|&p| walkable(world.map(), rules, p))
-            .min_by_key(|&p| (far(p, here), p.y, p.x))
-            .unwrap_or(tile),
+        Source::Tree(_) => tree_stand(world, rules, tile, body.pos()),
     };
     mind.doing = Doing::ToGather(aim);
     Some(Decision {
         intention: Intention::MoveTo { body: id, target },
         why,
     })
+}
+
+/// Where a body at `here` stands to gather from the tree whose trunk is
+/// on `tile`: the open tile beside it nearest to `here`, never the trunk
+/// of another tree (one cannot stand inside a trunk); the trunk's own
+/// tile when none is open.
+fn tree_stand(world: &World, rules: &Content, tile: Pos, here: Pos) -> Pos {
+    AROUND
+        .iter()
+        .filter(|&&(dx, dy)| (dx, dy) != (0, 0))
+        .map(|&(dx, dy)| Pos::new(tile.x + dx, tile.y + dy))
+        .filter(|&p| walkable(world.map(), rules, p) && !world.is_trunk(p))
+        .min_by_key(|&p| (far(p, here), p.y, p.x))
+        .unwrap_or(tile)
 }
 
 /// A walk to a plant ended. Out of reach of it, it stopped short: what
@@ -22052,6 +22063,43 @@ mod tests {
             to(target).intention,
             "an open tile is left as it is"
         );
+    }
+
+    #[test]
+    fn it_gathers_from_a_tree_beside_it_never_from_inside_another_trunk() {
+        // 5 December 2026: the nearest tile beside a tree was another
+        // tree's trunk; the walk went to that trunk's foot, out of reach,
+        // and the body stood there all day, asking the walk each tick.
+        let rules = Content::from_ron(
+            include_str!("../../../content/materials.ron"),
+            crate::content::SAMPLE_SPAWNS,
+            crate::content::SAMPLE_MOVEMENT,
+            crate::content::SAMPLE_NEEDS,
+        )
+        .expect("repository materials parse")
+        .with_species(include_str!("../../../content/species.ron"))
+        .expect("species.ron parses");
+        let world = World::with_valley(Calendar::new(10, 1_000_000).unwrap(), &rules, 768);
+        let side = i32::try_from(world.map().width()).unwrap();
+        let (tree, other) = (0..side * side)
+            .map(|i| Pos::new(i % side, i / side))
+            .filter(|&p| world.is_trunk(p))
+            .find_map(|p| {
+                AROUND[1..]
+                    .iter()
+                    .map(|&(dx, dy)| Pos::new(p.x + dx, p.y + dy))
+                    .find(|&q| world.is_trunk(q))
+                    .map(|q| (p, q))
+            })
+            .expect("two trunks side by side in the valley");
+        // It comes from beyond the other trunk.
+        let here = Pos::new(
+            other.x + 3 * (other.x - tree.x),
+            other.y + 3 * (other.y - tree.y),
+        );
+        let stand = tree_stand(&world, &rules, tree, here);
+        assert!(within(stand, tree, 1) && stand != tree);
+        assert!(!world.is_trunk(stand), "{stand:?} is a trunk");
     }
 
     #[test]
