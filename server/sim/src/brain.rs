@@ -17767,7 +17767,7 @@ fn go_looking(
     let (map, day, season) = (world.map(), today_u32(world), season_days(world));
     let barred = mind.carte.obstacles();
     let open = |to: Pos| !barred.bars(map, (here, to), (day, season));
-    let leg = explore(
+    let mut leg = explore(
         map,
         rules,
         id,
@@ -17776,10 +17776,73 @@ fn go_looking(
         (seed, today(world), comings),
         (need, &open),
     );
+    if matches!(need, Why::Hunger | Why::Explore) {
+        leg = leg.and_then(|d| home_by_night(rules, (id, here), mind, d));
+    }
     if leg.is_none() {
         mind.doing = Doing::Nothing;
     }
     leg
+}
+
+/// A leg of a search for food cut to come home before the night (lot A
+/// of the search for food, 5 December 2026; the project lead: the return
+/// before the night bounds the legs): the farthest point of its line from
+/// `here` from which the walk home its map gives ([`Mind::walk_home`],
+/// the straight line times its learnt detour over land it does not know)
+/// still ends in the light left, at its pace. `None` when no step of it
+/// does: it goes looking no more today. Before, a leg was walked to its
+/// end whatever the hour (seed 503, person 32, journée 91: a leg of 4,000
+/// tiles set off at 19:10, walked into the night).
+fn home_by_night(
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+    leg: Decision,
+) -> Option<Decision> {
+    let Intention::MoveTo { target, .. } = leg.intention else {
+        return Some(leg);
+    };
+    let light_tiles = mind.light_umin / mind.tile_umin.max(1);
+    let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b).isqrt()).unwrap_or(u64::MAX);
+    let point = |k: i64, n: i64| {
+        Pos::new(
+            here.x + i32::try_from(i64::from(target.x - here.x) * k / n).unwrap_or(0),
+            here.y + i32::try_from(i64::from(target.y - here.y) * k / n).unwrap_or(0),
+        )
+    };
+    let fits = |p: Pos| tiles(here, p).saturating_add(mind.walk_home(rules, p)) <= light_tiles;
+    let n = i64::from((target.x - here.x).abs().max((target.y - here.y).abs())).max(1);
+    if fits(target) {
+        return Some(leg);
+    }
+    // The farthest fitting step, by halves: the walk home grows along it.
+    let (mut lo, mut hi) = (0, n);
+    while hi - lo > 1 {
+        let half = lo + (hi - lo) / 2;
+        if fits(point(half, n)) {
+            lo = half;
+        } else {
+            hi = half;
+        }
+    }
+    if lo == 0 {
+        mind.leg = None;
+        return None;
+    }
+    let to = point(lo, n);
+    if let Some(l) = mind.leg.as_mut() {
+        let camp = mind.ways.home;
+        l.to = to;
+        l.out = u32::try_from((to.x - camp.x).abs().max((to.y - camp.y).abs())).unwrap_or(0);
+    }
+    Some(Decision {
+        intention: Intention::MoveTo {
+            body: id,
+            target: to,
+        },
+        why: leg.why,
+    })
 }
 
 /// A new day of looking for `mind` on `day`: the spiral starts again,
@@ -17872,15 +17935,21 @@ fn explore(
     // that way and beyond where it stands; leg after leg farther while
     // that way stays the least known. Before, a spiral of eight legs a
     // ring round where it began; it is still walked at the map's edge.
+    // Lot A (5 December 2026): from where it stands, not from its camp;
+    // before, a body far out walked a leg aimed from its camp, across the
+    // land to the map's edge (seed 503, person 32: 4,000 tiles).
     let way = for_food.then(|| {
         let dir = usize::from(least_known(mind, rules, camp, seed, id, day));
         let (dx, dy) = DIRECTIONS[dir];
         let now_out = (here.x - camp.x).abs().max((here.y - camp.y).abs());
         let bare = i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX);
-        let out = now_out.max(bare).saturating_add(reach);
+        let step = now_out
+            .max(bare)
+            .saturating_add(reach)
+            .saturating_sub(now_out);
         let target = Pos::new(
-            camp.x.saturating_add(dx.saturating_mul(out)).clamp(0, w),
-            camp.y.saturating_add(dy.saturating_mul(out)).clamp(0, h),
+            here.x.saturating_add(dx.saturating_mul(step)).clamp(0, w),
+            here.y.saturating_add(dy.saturating_mul(step)).clamp(0, h),
         );
         (dir, target)
     });
@@ -21909,6 +21978,60 @@ mod tests {
     }
 
     #[test]
+    fn a_leg_out_ends_where_its_walk_home_still_fits_the_light() {
+        // Lot A (5 December 2026): a leg of the search by day starts from
+        // where it stands and ends where its walk home still ends in the
+        // light; none if no step fits (person 32, journée 91, seed 503: a
+        // leg of 4,000 tiles aimed from the camp at nightfall).
+        let rules = carte_rules();
+        let home = Pos::new(100, 100);
+        let mut mind = Mind::new(home);
+        mind.tile_umin = 1_000_000;
+        mind.light_umin = 100 * 1_000_000;
+        let leg = |to: Pos| Decision {
+            intention: Intention::MoveTo {
+                body: BodyId(1),
+                target: to,
+            },
+            why: Why::Hunger,
+        };
+        let target = |d: Option<Decision>| match d.map(|d| d.intention) {
+            Some(Intention::MoveTo { target, .. }) => Some(target),
+            _ => None,
+        };
+        let short = Pos::new(130, 100);
+        assert_eq!(
+            target(home_by_night(
+                &rules,
+                (BodyId(1), home),
+                &mut mind,
+                leg(short)
+            )),
+            Some(short)
+        );
+        assert_eq!(
+            target(home_by_night(
+                &rules,
+                (BodyId(1), home),
+                &mut mind,
+                leg(Pos::new(300, 100))
+            )),
+            Some(Pos::new(150, 100)),
+            "fifty out, fifty home"
+        );
+        mind.light_umin = 0;
+        assert_eq!(
+            target(home_by_night(
+                &rules,
+                (BodyId(1), home),
+                &mut mind,
+                leg(short)
+            )),
+            None
+        );
+    }
+
+    #[test]
     fn the_point_of_no_return_is_read_on_its_walk_home() {
         // Lot A (5 December 2026): the point of no return reads the walk
         // home its map knows; a way twice as long is past it sooner.
@@ -24596,16 +24719,33 @@ mod tests {
             Pos::new(0, 220)
         );
         // Not going on: the way it knows least from its camp, a sight
-        // beyond where it stands (O15, 4 December 2026; before, a spiral).
-        let ring = |p: Pos| (p.x - camp.x).abs().max((p.y - camp.y).abs());
+        // beyond where it stands (O15, 4 December 2026; before, a spiral),
+        // the leg set off from where it stands (lot A, 5 December 2026:
+        // before, aimed from its camp, across the land).
+        let from = |p: Pos, h: Pos| (p.x - h.x).abs().max((p.y - h.y).abs());
         // (Or as far as the map's edge, clamped.)
         let edge = |p: Pos| p.x == 0 || p.y == 0 || p.x == 999 || p.y == 999;
         let mut day = Mind::new(camp);
         let far_on = leg(&mut day, Pos::new(300, 100), Why::Hunger);
-        assert!(ring(far_on) == 260 || edge(far_on), "{far_on:?}");
+        assert!(
+            from(far_on, Pos::new(300, 100)) == 60 || edge(far_on),
+            "{far_on:?}"
+        );
         let mut day = Mind::new(camp);
         let near = leg(&mut day, Pos::new(110, 100), Why::Hunger);
-        assert!(ring(near) == 70 || edge(near), "{near:?}");
+        assert!(
+            from(near, Pos::new(110, 100)) == 60 || edge(near),
+            "{near:?}"
+        );
+        // Known bare out to 400 tiles that way, from by its camp: beyond
+        // it, from where it stands.
+        let mut bare = Mind::new(camp);
+        bare.bare.tiles = [400; 8];
+        let beyond = leg(&mut bare, Pos::new(110, 100), Why::Hunger);
+        assert!(
+            from(beyond, Pos::new(110, 100)) == 450 || edge(beyond),
+            "{beyond:?}"
+        );
     }
 
     /// `rules` that learn the dark (1 December 2026): the light, the
