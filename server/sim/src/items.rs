@@ -165,9 +165,12 @@ pub(crate) fn natural_lies<'s>(
     let tile = tile_of(id)?;
     let spawn = spawns.get(rule)?;
     let terrain = map.get(tile)?;
+    // The roll first: cheap, and most tiles drop nothing; the water around
+    // is read only for a tile whose roll holds (the light brain, lot 4:
+    // the same answer, 81 tiles read less often).
     if spawn.terrain != terrain
-        || !near_enough(map, tile, spawn)
         || roll(seed, tile, rule) >= u64::from(spawn.per_thousand)
+        || !near_enough(map, tile, spawn)
     {
         return None;
     }
