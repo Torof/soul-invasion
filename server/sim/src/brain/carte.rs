@@ -351,6 +351,10 @@ pub struct Carte {
     /// Its ways from where it stood when last asked ([`Carte::way`]), for
     /// that tick; let go whenever the map changes (lot 3d).
     ways: Ways,
+    /// Bumped by what is new on its map: a landmark or an obstacle it did
+    /// not keep, a route it did not know or a shorter one (lot 3e): what
+    /// a search given up waits for ([`Carte::news`]).
+    news: u32,
 }
 
 /// What [`Carte::way`] found from where it stood, for that tick (lot 3d:
@@ -533,6 +537,7 @@ impl Carte {
 
     fn add(&mut self, kind: Kind, at: Pos, key: PlaceKey, day: u32) -> u32 {
         self.changed();
+        self.news = self.news.wrapping_add(1);
         let id = self.next_id;
         self.next_id += 1;
         self.marks.push(Landmark {
@@ -561,6 +566,14 @@ impl Carte {
             .filter(|m| m.key == key && m.barred.is_none())
             .min_by_key(|m| (m.kind, m.id))
             .map(|m| m.id)
+    }
+
+    /// How much it has learnt that is new on its map (lot 3e of the
+    /// mental map): a landmark or an obstacle it did not keep, a route it
+    /// did not know or a shorter one. It changes when, and only when, it
+    /// has learnt something a search could use.
+    pub(super) fn news(&self) -> u32 {
+        self.news
     }
 
     /// The landmark of `kind` in the square `key`, if it keeps one.
@@ -835,6 +848,7 @@ impl Carte {
             route.times = route.times.saturating_add(1);
             route.day = day;
             if tiles < route.tiles {
+                self.news = self.news.wrapping_add(1);
                 route.ends = ends;
                 route.elbows = elbows;
                 route.tiles = tiles;
@@ -850,6 +864,7 @@ impl Carte {
             times: 1,
             day,
         });
+        self.news = self.news.wrapping_add(1);
         false
     }
 
