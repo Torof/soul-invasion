@@ -9,7 +9,7 @@
 
 use serde_json::{Value, json};
 use sim::World;
-use sim::brain::{AGES, Cost, Wake};
+use sim::brain::{AGES, Cost, PIECES, Wake};
 
 /// The run's cost, gathered tick by tick.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -89,9 +89,17 @@ impl CostProbe {
                 )
             })
             .collect();
+        let pieces: serde_json::Map<String, Value> = PIECES
+            .iter()
+            .zip(self.brain.pieces)
+            .map(|(name, k)| ((*name).to_owned(), json!(k)))
+            .collect();
+        let pieces_all: u64 = self.brain.pieces.iter().sum();
         let n = self.brain.nanos;
         json!({
             "thoughts": total,
+            "pieces": pieces,
+            "pieces_per_person_day": pieces_all as f64 / days,
             "person_days": self.person_days_all(),
             "thoughts_per_person_day": total as f64 / days,
             "by_wake": by_wake,
@@ -138,9 +146,10 @@ impl CostProbe {
             .map(|(k, name)| format!("{name} {:.0}", *k as f64 / days))
             .collect();
         format!(
-            "cost: {total} thoughts, {:.0} a person-journée ({}); think {:.1} s (look {:.1}: water {:.1}, food {:.1}, plants {:.1}; decide {:.1}, sweep {:.1}), world {:.1} s (paths {:.1}), probes {:.1} s",
+            "cost: {total} thoughts, {:.0} a person-journée ({}); {:.0} pieces with no thought a person-journée; think {:.1} s (look {:.1}: water {:.1}, food {:.1}, plants {:.1}; decide {:.1}, sweep {:.1}), world {:.1} s (paths {:.1}), probes {:.1} s",
             total as f64 / days,
             top.join(", "),
+            self.brain.pieces.iter().sum::<u64>() as f64 / days,
             s(self.think_ns),
             s(n.look),
             s(n.look_water),
