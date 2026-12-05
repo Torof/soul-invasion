@@ -12628,6 +12628,32 @@ fn decide_own(
         {
             next = way_back(world, rules, mind, (here, camp, false));
         }
+        // Stopped in the dark, nothing barring it: the dark stopped it at
+        // the edge of what it sees (lot 3f of the mental map, 5 December
+        // 2026: by day, a stop with no obstacle keeps its point; by
+        // night, the dark is the obstacle). Seeing neither the point it
+        // walks to nor its camp, and not hearing its camp, it is lost
+        // for the night (the law of `came_unseen`; before, it walked on
+        // astray a tile or two at a time, all night, 106 nights a run).
+        if let Some(point) = next
+            && mind.blocked.is_none()
+            && here != camp
+            && too_dark(world, rules, here)
+        {
+            let sight = sight_at(world, rules, here);
+            let sees_point = within(point, here, sight) && clear_line(world.map(), here, point);
+            if !sees_point
+                && !within(camp, here, sight)
+                && !hears_camp(world, rules, (id, here, camp))
+            {
+                lost_in_the_dark(world, rules, (id, here, camp, seed), mind, (memory, news));
+                if !c.asleep {
+                    mind.slot.say(Means::Sleep);
+                    return decision(Intention::Sleep { body: id }, Why::Night);
+                }
+                return None;
+            }
+        }
         // Its way spent short of its camp, nothing barring it: it came
         // where its way went (lot 3d of the mental map, 4 December 2026:
         // before, this was asked before its step was taken, while its
@@ -23007,6 +23033,40 @@ mod tests {
         mind.blocked = Some(Blockage::Water);
         let night = decide_alone(&world, &rules, id, mind).expect("it lies down");
         assert_eq!(night.intention, Intention::Sleep { body: id });
+    }
+
+    #[test]
+    fn stopped_in_the_dark_seeing_neither_its_point_nor_its_camp_it_is_lost_for_the_night() {
+        // Lot 3f of the mental map (5 December 2026): by night, the dark
+        // that stopped it at the edge of what it sees is the obstacle; it
+        // no longer walks on astray a tile or two at a time all night.
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        let mut world = field(64, 30, Pos::new(40, 10));
+        let mut brains = piloted_with(&world, &rules);
+        let id = world.bodies[0].id();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let home = mind.ways.home;
+        mind.walked_to(world.map(), &rules, home, 0);
+        mind.carte
+            .set_thread(vec![Pos::new(20, 60), Pos::new(40, 60)]);
+        let mut events = Vec::new();
+        while !too_dark(&world, &rules, Pos::new(40, 10)) {
+            world.advance(50, &rules, &mut events);
+        }
+        for body in &mut world.bodies {
+            (body.condition.thirst, body.condition.hunger) = (Gauge::at(0), Gauge::at(0));
+        }
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let sight = sight_at(&world, &rules, Pos::new(40, 10));
+        assert!(
+            !within(Pos::new(40, 60), Pos::new(40, 10), sight),
+            "{sight}"
+        );
+        (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, None);
+        let night = decide_alone(&world, &rules, id, mind).expect("it lies down");
+        assert_eq!(night.intention, Intention::Sleep { body: id });
+        assert!(mind.lost_dark.is_some(), "lost for the night");
     }
 
     #[test]
