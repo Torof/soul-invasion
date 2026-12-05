@@ -2250,6 +2250,11 @@ pub struct Learning {
     /// Absent: a burn marks nobody.
     #[serde(default, deserialize_with = "present")]
     pub burn: Option<BurnMark>,
+    /// A body killed by a beast, seen, lived as a problem (5 December
+    /// 2026): whoever sees the body lying lives the episode of what it
+    /// sees of that death. Absent: such a death marks nobody.
+    #[serde(default, deserialize_with = "present")]
+    pub beast: Option<BeastMark>,
     /// The beliefs the founding people hold at the world's birth (the
     /// project lead, 1 December 2026: "on veut qu'il l'ait appris"):
     /// content, never a rule, each the same record a belief come to by
@@ -2353,6 +2358,45 @@ impl BurnMark {
             .iter()
             .map(|&(a, b)| (a.to_owned(), b.to_owned()))
             .collect(),
+        }
+    }
+}
+
+/// A body killed by a beast, seen, lived as a problem (5 December 2026;
+/// the project lead: « les animaux peuvent tuer : dehors la nuit, seul,
+/// loin du camp, c'est dangereux »), on the model of [`BurnMark`]. Every
+/// value is a D30 placeholder, named and explained in `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeastMark {
+    /// The problem (a refusal of `problems.kinds`) it is lived as.
+    pub problem: String,
+    /// The circumstances of the death noted in its episode, as the one who
+    /// sees the body reads them, each a name of [`CLUES`] and its kind, a
+    /// name of [`CLUE_KINDS`].
+    pub clues: Vec<(String, String)>,
+    /// The least credit a grown listener who never saw such a death must
+    /// have in a teller to take its belief (1 to 100), as for getting lost
+    /// in the dark: it is said aloud.
+    pub unlived_copy_credit: u32,
+}
+
+impl BeastMark {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            problem: "beast".to_owned(),
+            clues: [
+                ("alone", "company"),
+                ("walk", "way"),
+                ("woods", "way"),
+                ("moon", "weather"),
+                ("season", "season"),
+            ]
+            .iter()
+            .map(|&(a, b)| (a.to_owned(), b.to_owned()))
+            .collect(),
+            unlived_copy_credit: 70,
         }
     }
 }
@@ -2546,12 +2590,24 @@ impl Learning {
             acting: Some(Acting::placeholders()),
             lost: Some(Lost::placeholders()),
             burn: Some(BurnMark::placeholders()),
-            starting: vec![StartingBelief {
-                problem: "lost_dark".to_owned(),
-                suspects: vec![("set_off_light".to_owned(), "dark".to_owned())],
-                strength: (30, 60),
-                from_years: 16,
-            }],
+            beast: Some(BeastMark::placeholders()),
+            starting: vec![
+                StartingBelief {
+                    problem: "lost_dark".to_owned(),
+                    suspects: vec![("set_off_light".to_owned(), "dark".to_owned())],
+                    strength: (30, 60),
+                    from_years: 16,
+                },
+                StartingBelief {
+                    problem: "beast".to_owned(),
+                    suspects: vec![
+                        ("alone".to_owned(), "yes".to_owned()),
+                        ("walk".to_owned(), "far".to_owned()),
+                    ],
+                    strength: (30, 60),
+                    from_years: 16,
+                },
+            ],
             starting_spread_permille: Some((700, 1300)),
         }
     }
@@ -2571,6 +2627,7 @@ impl Learning {
         self.ailments.iter().any(|(_, p)| p == refusal)
             || self.lost.as_ref().is_some_and(|l| l.problem == refusal)
             || self.burn.as_ref().is_some_and(|b| b.problem == refusal)
+            || self.beast.as_ref().is_some_and(|b| b.problem == refusal)
     }
 
     /// The kind of the clue named `clue` (its index in [`CLUE_KINDS`]),
@@ -2579,11 +2636,13 @@ impl Learning {
     pub fn kind_of(&self, clue: &str) -> Option<u8> {
         let lost = self.lost.iter().flat_map(|l| l.clues.iter());
         let burn = self.burn.iter().flat_map(|b| b.clues.iter());
+        let beast = self.beast.iter().flat_map(|b| b.clues.iter());
         let (_, kind) = self
             .clues
             .iter()
             .chain(lost)
             .chain(burn)
+            .chain(beast)
             .find(|(c, _)| c == clue)?;
         CLUE_KINDS
             .iter()
@@ -2667,6 +2726,21 @@ impl Learning {
                         .all(|(o, ok)| o != c || ok == k)
             })
         });
+        // The beast's the same way, its kinds those of the lost's and the
+        // burn's when they note the same circumstance.
+        let beast_known = self.beast.as_ref().is_none_or(|b| {
+            b.clues.iter().enumerate().all(|(i, (c, k))| {
+                CLUES.contains(&c.as_str())
+                    && CLUE_KINDS.contains(&k.as_str())
+                    && b.clues[..i].iter().all(|(o, _)| o != c)
+                    && self
+                        .clues
+                        .iter()
+                        .chain(self.lost.iter().flat_map(|l| l.clues.iter()))
+                        .chain(self.burn.iter().flat_map(|l| l.clues.iter()))
+                        .all(|(o, ok)| o != c || ok == k)
+            }) && (1..=100).contains(&b.unlived_copy_credit)
+        });
         let starting_known = self.starting.iter().all(|b| {
             !b.suspects.is_empty()
                 && b.strength.0 <= b.strength.1
@@ -2678,6 +2752,7 @@ impl Learning {
         if !clues_known
             || !lost_known
             || !burn_known
+            || !beast_known
             || !starting_known
             || self.episodes_kept == 0
             || self.episodes_kept > 64
@@ -3241,7 +3316,7 @@ impl ProblemKind {
 }
 
 /// The refusals a problem may name (D50, amended 26 November 2026).
-const PROBLEM_REFUSALS: [&str; 7] = [
+const PROBLEM_REFUSALS: [&str; 8] = [
     "full",
     "ill_gut",
     "ill_chest",
@@ -3249,6 +3324,7 @@ const PROBLEM_REFUSALS: [&str; 7] = [
     "lost_dark",
     "cold",
     "burnt",
+    "beast",
 ];
 
 impl Problems {
@@ -3282,6 +3358,9 @@ impl Problems {
                     gives_up_seasons: 1,
                 },
                 ProblemKind::felt("burnt"),
+                // Killed by a beast, seen (5 December 2026): believed, no
+                // trial of the hands.
+                ProblemKind::felt("beast"),
             ],
             fades_seasons: 2,
             mind_slots: 3,

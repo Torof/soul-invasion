@@ -1425,6 +1425,9 @@
     //                      one 57, a summer one 24: cold three seasons of
     //                      four. A D30 placeholder; 0 with a kind `cold`
     //                      is refused.
+    // beast:              a body killed by a beast, seen (5 December 2026;
+    //                      the law of `beasts`), believed through the
+    //                      learning's `beast`, never tried with the hands.
     // burnt:              a burn lived (the law of content/burning.ron),
     //                      believed through the learning's `burn`, never
     //                      tried with the hands.
@@ -1489,6 +1492,13 @@
             // of the hands.
             (
                 refusal: "burnt",
+                tried: false,
+                gives_up_seasons: 1,
+            ),
+            // Killed by a beast, seen (5 December 2026): believed, no
+            // trial of the hands.
+            (
+                refusal: "beast",
                 tried: false,
                 gives_up_seasons: 1,
             ),
@@ -2016,6 +2026,30 @@
                 ("season", "season"),
             ],
         ),
+        // A body killed by a beast, seen (5 December 2026; the project
+        // lead: « les animaux peuvent tuer : dehors la nuit, seul, loin du
+        // camp, c'est dangereux »): whoever sees the body lying where the
+        // beast left it lives the problem `problem`; its episode holds what
+        // it reads of that death: whether the dead lay alone (`alone`), far
+        // from its camp or near (`walk`), under the trees (`woods`), the
+        // moon, the season. Noticing, cross-checking, telling and the
+        // tradition are the illness's; its lever is the one weighing (D61):
+        // a belief of it prices a night out where its circumstances hold.
+        //   unlived_copy_credit: 70 — as getting lost: it is said aloud,
+        //                a grown listener who never saw it takes it from a
+        //                teller it trusts this much.
+        // Absent: such a death marks nobody.
+        beast: (
+            problem: "beast",
+            clues: [
+                ("alone", "company"),
+                ("walk", "way"),
+                ("woods", "way"),
+                ("moon", "weather"),
+                ("season", "season"),
+            ],
+            unlived_copy_credit: 70,
+        ),
         // The starting memory: the beliefs the founding people hold when the
         // world is born (the project lead, 1 December 2026: "Tous les
         // adultes devraient l'avoir, ce savoir… on ne veut pas l'écrire
@@ -2031,10 +2065,21 @@
         // nobody holds anything at birth.
         //   "walking home in the dark, one gets lost": the founders of 16
         //                and over.
+        //   "animals can kill: out at night, alone, far from the camp, it is
+        //                dangerous" (5 December 2026, the project lead): the
+        //                founders of 16 and over. It accuses being alone
+        //                and far; a night out in company or near the camp
+        //                matches less of it, so it weighs less there.
         starting: [
             (
                 problem: "lost_dark",
                 suspects: [("set_off_light", "dark")],
+                strength: (30, 60),
+                from_years: 16,
+            ),
+            (
+                problem: "beast",
+                suspects: [("alone", "yes"), ("walk", "far")],
                 strength: (30, 60),
                 from_years: 16,
             ),

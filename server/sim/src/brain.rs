@@ -24809,8 +24809,19 @@ mod tests {
         id: BodyId,
         (suspects, strength): (Vec<memory::Clue>, u8),
     ) {
+        hold_belief(rules, (mind, memory), id, ("lost_dark", suspects, strength));
+    }
+
+    /// `mind` holds, alone, a fear of `problem` of `strength` accusing
+    /// `suspects`, its record in `memory`.
+    fn hold_belief(
+        rules: &Content,
+        (mind, memory): (&mut Mind, &mut Store),
+        id: BodyId,
+        (problem, suspects, strength): (&str, Vec<memory::Clue>, u8),
+    ) {
         let learning = rules.needs.learning.as_ref().unwrap();
-        let kind = rules.needs.problems.kind_of("lost_dark").unwrap();
+        let kind = rules.needs.problems.kind_of(problem).unwrap();
         let mut suspects: Vec<memory::Suspect> = suspects
             .into_iter()
             .map(|clue| memory::Suspect {
@@ -24970,6 +24981,63 @@ mod tests {
         hold_dark(&rules, (&mut holder, &mut memory), id, (dark, 60));
         let (_, news) = decide_with((&world, &rules), (id, &mut holder, &mut memory), 7);
         assert!(dark_balance(&news).is_some());
+    }
+
+    #[test]
+    fn a_belief_that_beasts_kill_prices_a_night_out_alone_and_far_lighter_in_company_or_near() {
+        // 5 December 2026 (the project lead: « les animaux peuvent tuer :
+        // dehors la nuit, seul, loin du camp, c'est dangereux »): a belief,
+        // never a rule. Held at strength 60 and accusing "alone" and "far",
+        // it weighs 300 per mille (fear_tenths 50) on a night lying alone
+        // far from its camp; half in company or near its camp, where half
+        // of what it accuses holds; nothing near its camp in company.
+        let camp = Pos::new(500, 500);
+        let far_off = Pos::new(860, 520);
+        let beast = vec![memory::Clue::Alone, memory::Clue::Walk(1)];
+        let risk_at = |here: Pos, company: bool| {
+            let (mut rules, mut world, id) = dark_field(here);
+            // Company: within the reach of `night_here` (the content's 12).
+            rules.needs.trials.imitate_tiles = 12;
+            if company {
+                world.spawn_body(Pos::new(here.x + 2, here.y));
+            }
+            let mut mind = Mind::new(camp);
+            let mut memory = Store::new();
+            hold_belief(
+                &rules,
+                (&mut mind, &mut memory),
+                id,
+                ("beast", beast.clone(), 60),
+            );
+            let body = world.body(id).unwrap();
+            weigh::night_out_risk(&world, &rules, (id, body, here, camp), &mind, &memory)
+        };
+        let near = Pos::new(515, 500);
+        assert_eq!(risk_at(far_off, false), 300);
+        assert_eq!(risk_at(far_off, true), 150);
+        assert_eq!(risk_at(near, false), 150);
+        assert_eq!(risk_at(near, true), 0);
+        // Its weight on the choice: a tired body far off, alone, lies out
+        // holding nothing (tomorrow's walk, rested, costs less); afraid of
+        // the beasts, the same body walks home in the dark.
+        let (rules, mut world, id) = dark_field(far_off);
+        world.bodies[0].condition.fatigue = Gauge::at(70);
+        let mut ignorant = Mind::new(camp);
+        let (_, news) = decide_with((&world, &rules), (id, &mut ignorant, &mut Store::new()), 7);
+        let (choice, plain) = dark_balance(&news).expect("it chooses");
+        assert_eq!(choice, TripChoice::Stay, "{plain}");
+        let mut afraid = Mind::new(camp);
+        let mut memory = Store::new();
+        hold_belief(&rules, (&mut afraid, &mut memory), id, ("beast", beast, 60));
+        let caution = weigh::caution_percent(&rules, afraid.will);
+        let (decision, news) = decide_with((&world, &rules), (id, &mut afraid, &mut memory), 7);
+        let (choice, balance) = dark_balance(&news).expect("it chooses");
+        assert_eq!(balance, plain - 300 * caution / 100);
+        assert_eq!(choice, TripChoice::Home, "{plain} {balance}");
+        assert!(matches!(
+            decision.map(|d| d.intention),
+            Some(Intention::MoveTo { .. })
+        ));
     }
 
     #[test]

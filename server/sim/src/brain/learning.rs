@@ -980,9 +980,10 @@ pub(super) fn burn_mark(
 /// The credit a listener needs in a teller to take a belief of `kind`
 /// (D59): `copy_credit` when it carries the problem or is a child (the
 /// tradition); none otherwise, but for getting lost in the dark (the
-/// project lead, 1 December 2026: "on l'a dit oralement"): a grown
-/// listener who never lived it takes it believing its teller more
-/// (`lost.unlived_copy_credit`).
+/// project lead, 1 December 2026: "on l'a dit oralement") and a death by a
+/// beast (5 December 2026): a grown listener who never lived it takes it
+/// believing its teller more (`lost.unlived_copy_credit`,
+/// `beast.unlived_copy_credit`).
 fn copy_needed(
     rules: &Content,
     learning: &Learning,
@@ -992,11 +993,18 @@ fn copy_needed(
     if carries || child {
         return Some(learning.copy_credit);
     }
-    learning
+    let lost = learning
         .lost
         .as_ref()
-        .filter(|l| rules.needs.problems.kind_of(&l.problem) == Some(kind))
-        .map(|l| l.unlived_copy_credit.max(learning.copy_credit))
+        .map(|l| (l.problem.as_str(), l.unlived_copy_credit));
+    let beast = learning
+        .beast
+        .as_ref()
+        .map(|b| (b.problem.as_str(), b.unlived_copy_credit));
+    lost.into_iter()
+        .chain(beast)
+        .find(|&(problem, _)| rules.needs.problems.kind_of(problem) == Some(kind))
+        .map(|(_, credit)| credit.max(learning.copy_credit))
 }
 
 /// Whether `body`, with `mind`, is young to its parents (D69, step 3):
@@ -2881,8 +2889,20 @@ pub(super) mod tests {
         brains.start_beliefs(&world, &rules, grown);
         brains.start_beliefs(&world, &rules, child);
         let held = brains.beliefs();
-        assert_eq!(held.len(), 1);
-        let h = held[0];
+        // The dark's and the beast's (5 December 2026), both the grown's.
+        assert_eq!(held.len(), 2);
+        assert!(held.iter().all(|h| h.body == grown));
+        let beast = rules.needs.problems.kind_of("beast");
+        let b = held
+            .iter()
+            .find(|h| Some(h.kind) == beast)
+            .expect("the beast's");
+        let Some(Record::Belief { suspects, .. }) = brains.memory.get(b.record) else {
+            panic!("a belief");
+        };
+        let clues: Vec<Clue> = suspects.iter().map(|s| s.clue).collect();
+        assert!(clues.contains(&Clue::Alone) && clues.contains(&Clue::Walk(1)));
+        let h = *held.iter().find(|h| h.kind == kind).expect("the dark's");
         assert!(h.body == grown && h.start && h.tradition && !h.own && h.kind == kind);
         assert!((30..=60).contains(&h.strength), "{}", h.strength);
         let Some(Record::Belief {

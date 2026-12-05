@@ -340,9 +340,17 @@ fn night_far(
 }
 
 /// The kinds of problem whose harm comes to a body lying out at night
-/// (5 December 2026): none yet.
-pub(super) fn night_out_kinds(_rules: &Content) -> Vec<u8> {
-    Vec::new()
+/// (5 December 2026): a death by a beast (the learning's `beast`), the
+/// placeholder of the real animals to come.
+pub(super) fn night_out_kinds(rules: &Content) -> Vec<u8> {
+    rules
+        .needs
+        .learning
+        .as_ref()
+        .and_then(|l| l.beast.as_ref())
+        .and_then(|b| rules.needs.problems.kind_of(&b.problem))
+        .into_iter()
+        .collect()
 }
 
 /// What a night lying out at `here` costs `id` against its night at home,
