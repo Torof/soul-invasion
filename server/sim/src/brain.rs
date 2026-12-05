@@ -11313,17 +11313,7 @@ impl Brains {
                         .is_some_and(|b| sleeps_on(world, b, rules, mind.past.2));
                 if heard {
                     mind.due = true;
-                    mind.woke |= match event {
-                        Event::BodyStopped { .. } => Wake::Arrived,
-                        Event::BodyBlocked { .. } | Event::MoveRefused { .. } => Wake::Blocked,
-                        Event::BodyDrank { .. } | Event::BodyAte { .. } => Wake::Ate,
-                        Event::WorkStopped { .. } => Wake::Gathered,
-                        Event::Gestured { .. }
-                        | Event::GestureRefused { .. }
-                        | Event::ActRefused { .. } => Wake::Hands,
-                        _ => Wake::Refused,
-                    }
-                    .bit();
+                    mind.woke |= wake_of(event).bit();
                 } else {
                     // Asleep, it hears nothing (step 2): fallen asleep
                     // on its way or at its work, it drops what it was
@@ -11378,6 +11368,21 @@ impl Brains {
                 }
             }
         }
+    }
+}
+
+/// What an event a body hears wakes it by, for the measure of the
+/// brain's cost ([`cost::Wake`]).
+fn wake_of(event: &Event) -> Wake {
+    match event {
+        Event::BodyStopped { .. } => Wake::Arrived,
+        Event::BodyBlocked { .. } | Event::MoveRefused { .. } => Wake::Blocked,
+        Event::BodyDrank { .. } | Event::BodyAte { .. } => Wake::Ate,
+        Event::WorkStopped { .. } => Wake::Gathered,
+        Event::Gestured { .. } | Event::GestureRefused { .. } | Event::ActRefused { .. } => {
+            Wake::Hands
+        }
+        _ => Wake::Refused,
     }
 }
 
@@ -15802,7 +15807,10 @@ fn place_to_gather(
     // A place's rank: the best its worth may be, then the tie-breaks of
     // the choice (more plants holding food, the lesser key).
     type Rank = (i64, u16, std::cmp::Reverse<PlaceKey>);
-    let mut ranked: Vec<(Rank, (u64, u64), u64, Pos, (u64, u64))> = mind
+    // With what weighing it whole asks: its load and share, its centre,
+    // its walks there and home.
+    type Ranked = (Rank, (u64, u64), u64, Pos, (u64, u64));
+    let mut ranked: Vec<Ranked> = mind
         .places
         .iter()
         .filter(|(key, place)| not != Some(**key) && !place.closed_now(&mind.seasons))
@@ -15829,7 +15837,7 @@ fn place_to_gather(
             ))
         })
         .collect();
-    ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    ranked.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
     let mut best: Option<Rank> = None;
     for ((bound, holding, key), load, share, at, (there, home)) in ranked {
         if best.is_some_and(|b| (bound, holding, key) <= b) {

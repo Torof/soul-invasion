@@ -132,7 +132,7 @@ pub fn age_group(age_milli: u64) -> usize {
 /// The parts of a turn timed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Parts {
-    /// Looking around ([`super::look`]), each thought.
+    /// Looking around (the brain's `look`), each thought.
     pub look: u64,
     /// Of which the water in sight.
     pub look_water: u64,

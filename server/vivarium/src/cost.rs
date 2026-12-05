@@ -59,7 +59,8 @@ impl CostProbe {
     #[must_use]
     #[allow(
         clippy::cast_precision_loss,
-        reason = "a measure in seconds and rates, not a count"
+        clippy::float_arithmetic,
+        reason = "a measure in seconds and rates for the reader, never the simulation"
     )]
     pub fn json(&self) -> Value {
         let s = |ns: u64| ns as f64 / 1e9;
@@ -118,7 +119,8 @@ impl CostProbe {
     #[must_use]
     #[allow(
         clippy::cast_precision_loss,
-        reason = "a measure in seconds and rates, not a count"
+        clippy::float_arithmetic,
+        reason = "a measure in seconds and rates for the reader, never the simulation"
     )]
     pub fn line(&self) -> String {
         let s = |ns: u64| ns as f64 / 1e9;
@@ -129,7 +131,7 @@ impl CostProbe {
             .iter()
             .map(|w| (self.brain.thoughts[*w as usize].iter().sum(), w.name()))
             .collect();
-        wakes.sort_by(|a, b| b.0.cmp(&a.0));
+        wakes.sort_by_key(|w| std::cmp::Reverse(w.0));
         let top: Vec<String> = wakes
             .iter()
             .take(5)

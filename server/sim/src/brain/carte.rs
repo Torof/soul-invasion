@@ -386,7 +386,10 @@ impl Eq for Shape {}
 /// The landmarks it lived, by square: `(key, kind, id)` sorted, its
 /// obstacles out (a cache, as [`Memo`]).
 #[derive(Debug, Clone, Default)]
-struct LivedIndex(RefCell<Option<Arc<Vec<(PlaceKey, Kind, u32)>>>>);
+struct LivedIndex(RefCell<Option<Arc<Lived>>>);
+
+/// The landmarks lived, `(key, kind, id)` sorted ([`LivedIndex`]).
+type Lived = Vec<(PlaceKey, Kind, u32)>;
 
 impl PartialEq for LivedIndex {
     fn eq(&self, _: &Self) -> bool {
@@ -1489,11 +1492,12 @@ mod tests {
         // and the landmark of each square are kept across its steps and
         // its arrivals where nothing of its landmarks and routes changed;
         // after each act, they answer as the same map found afresh.
+        type Act<'a> = Box<dyn Fn(&mut Carte) + 'a>;
         let map = Map::filled(400, 400, Terrain::Grass);
         let mut carte = Carte::default();
         let home = (0, 0);
         let caps = (100, (8, 8), home);
-        let mut acts: Vec<Box<dyn Fn(&mut Carte)>> = vec![
+        let mut acts: Vec<Act> = vec![
             Box::new(|c| {
                 c.arrive(&map, &sight, (Kind::Home, Pos::new(5, 5), (0, 0), 1), caps);
             }),
