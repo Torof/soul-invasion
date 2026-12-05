@@ -113,6 +113,10 @@ pub struct CarteProbe {
     pub times_last: [u64; 5],
     /// The living read at the last noon.
     pub people_last: u64,
+    /// Whether the straight line from a home to a place gathered at is
+    /// clear, by the two tiles (the light brain, lot 4): the map does not
+    /// change in a run, so each line is traced once. A measure's memo.
+    pub lines: BTreeMap<(Pos, Pos), bool>,
 }
 
 impl CarteProbe {
@@ -177,7 +181,10 @@ impl CarteProbe {
     /// beyond when the straight line between them crosses water or rock
     /// (the brain's own clear line).
     pub fn gathered(&mut self, map: &Map, (home, at): (Pos, Pos), kj: u64) {
-        let beyond = !line_clear(home.centre(), at.centre(), |p| map.is_passable(p));
+        let beyond = !*self
+            .lines
+            .entry((home, at))
+            .or_insert_with(|| line_clear(home.centre(), at.centre(), |p| map.is_passable(p)));
         let camp = self.camps.entry(home).or_default();
         camp.gathers.0 += 1;
         camp.kj.0 += kj;
