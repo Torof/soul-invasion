@@ -7575,6 +7575,7 @@ impl Brains {
         self.search_events(events, rules);
         self.widows(events, world, rules);
         self.ties_deaths(events, world, rules);
+        self.beasts_seen(events, world, rules);
         self.seasons_learnt(world);
         self.mourn_known(world, rules);
         self.watch_searches(world, rules);
@@ -13897,6 +13898,7 @@ const BEARINGS: i32 = 24;
 /// a trunk; stopped where it chose its last point, that point's way is
 /// not taken again. What it walks is its thread, kept as a route when it
 /// arrives (the map learns the detour).
+#[allow(clippy::too_many_lines, reason = "one step of a detour, read in order")]
 fn detour_step(
     world: &World,
     rules: &Content,

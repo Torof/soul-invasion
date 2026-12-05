@@ -2286,4 +2286,45 @@
         bond_innate: [(0, 5), (25, 20), (81, 60), (100, 100)],
         bond_felt_tiles: 1,
     ),
+    // Deaths by beasts (5 December 2026; the project lead: « les animaux
+    // peuvent tuer : dehors la nuit, seul, loin du camp, c'est dangereux »):
+    // a law of the world, never a behaviour, and the placeholder of the
+    // real animals (when they come, they replace it; the belief the people
+    // hold of it stays). Each hour of the night, a body asleep out of its
+    // camp may be killed; the body lies where it died, and whoever sees it
+    // lives the episode of the learning's `beast`. No injury: the world
+    // holds none yet, so the outcome is death. Absent: no beast kills.
+    //   ppm_per_hour: 480 — alone and far from its camp. The real, from
+    //              memory and to be checked: foragers' adults die about
+    //              1 % a year (Gurven and Kaplan 2007); animals take a
+    //              few per cent of those deaths (snakes and big cats among
+    //              the Ache of the forest period, Hill and Hurtado 1996;
+    //              fewer among the !Kung, Howell 1979, and the Hadza,
+    //              Blurton Jones 2016): some 500 a million a year. Charged
+    //              whole to the nights lain alone and far, perhaps 5 to 10
+    //              a year, a real night out of that kind risks some 75 a
+    //              million. A journée stands for about 46 real days (8
+    //              journées an age-year): a night out of the game stands
+    //              for 46 real ones, some 3,450 a million, over a night of
+    //              about 7 hours (night_from_percent): 480 an hour. Never
+    //              tuned on the deaths of a run.
+    //   company_permille: 100 — another body within company_tiles leaves a
+    //              tenth: the big cats take the lone sleeper; a group
+    //              wakes, calls, defends.
+    //   near_permille: 300 — out of its camp but within far_minutes of it,
+    //              nearer its camp's noise and fire: three tenths.
+    //   camp_tiles: 20 — within this of the home its mind holds, a body
+    //              lies in its camp: no beast comes.
+    //   far_minutes: 30 — a walk of half a game hour straight at the
+    //              reference pace is far, the « far » of getting lost.
+    //   company_tiles: 12 — company is within this, the reach of a night's
+    //              company (trials.imitate_tiles).
+    beasts: (
+        ppm_per_hour: 480,
+        company_permille: 100,
+        near_permille: 300,
+        camp_tiles: 20,
+        far_minutes: 30,
+        company_tiles: 12,
+    ),
 )

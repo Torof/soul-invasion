@@ -897,6 +897,66 @@ pub struct Needs {
     /// count (D66). Absent: none of it, bit for bit as before.
     #[serde(default, deserialize_with = "present")]
     pub place: Option<Place>,
+    /// Deaths by beasts (5 December 2026, a law of the world, the
+    /// placeholder of the real animals): a body asleep out of its camp at
+    /// night may be killed, more alone and far from its camp, much less
+    /// in company. Absent: no beast kills, bit for bit as before.
+    #[serde(default, deserialize_with = "present")]
+    pub beasts: Option<Beasts>,
+}
+
+/// Deaths by beasts (5 December 2026; the project lead: « les animaux
+/// peuvent tuer : dehors la nuit, seul, loin du camp, c'est dangereux »),
+/// the placeholder of the real animals: when they come, they replace this
+/// law. Every value is a D30 placeholder, named and explained, with its
+/// sources, in `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Beasts {
+    /// The chance, in millionths, that a body asleep at night, alone and
+    /// far from its camp, is killed in an hour.
+    pub ppm_per_hour: u32,
+    /// What company leaves of it, in thousandths: another body not an
+    /// infant within `company_tiles`.
+    pub company_permille: u32,
+    /// What lying near its camp leaves of it, in thousandths: out of its
+    /// camp, but within `far_minutes` of it.
+    pub near_permille: u32,
+    /// Within this many tiles of its home, a body lies in its camp: no
+    /// beast comes.
+    pub camp_tiles: u32,
+    /// From this many game minutes of walking, straight at the reference
+    /// pace, its camp is far.
+    pub far_minutes: u32,
+    /// Another body within this many tiles is company.
+    pub company_tiles: u32,
+}
+
+impl Beasts {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            ppm_per_hour: 480,
+            company_permille: 100,
+            near_permille: 300,
+            camp_tiles: 20,
+            far_minutes: 30,
+            company_tiles: 12,
+        }
+    }
+
+    fn validate(&self) -> Result<(), ContentError> {
+        if self.ppm_per_hour > 1_000_000
+            || self.company_permille > 1000
+            || self.near_permille > 1000
+            || self.far_minutes == 0
+        {
+            return Err(ContentError::Needs(
+                "beasts: ppm at most a million, per mille at most 1000, far_minutes above 0",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Doubt and verification (D67; the study
@@ -5536,6 +5596,9 @@ impl Needs {
         }
         if let Some(doubt) = &self.doubt {
             doubt.validate()?;
+        }
+        if let Some(beasts) = &self.beasts {
+            beasts.validate()?;
         }
         if let Some(place) = &self.place {
             place.validate()?;

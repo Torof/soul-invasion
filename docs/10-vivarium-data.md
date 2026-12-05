@@ -109,7 +109,7 @@ clock, the only field no seed decides.
 | `years[].population_before` | Alive at the year's start | count |
 | `years[].growth_permille` | The growth over the year, (end − start) × 1000 / start, rounded towards zero; `null` when nobody was alive at the start | per mille |
 | `years[].births` | Born in the year | count |
-| `years[].deaths.*` | Died in the year, by cause: `illness`, `old_age`, `childbirth`, `hunger`, `thirst`, `cold`, `burnt` (2 December 2026, D63) | count |
+| `years[].deaths.*` | Died in the year, by cause: `illness`, `old_age`, `childbirth`, `hunger`, `thirst`, `cold`, `burnt` (2 December 2026, D63), `beast` (5 December 2026: killed by a beast, asleep out of its camp at night, `sim::beasts`) | count |
 | `years[].deaths_total` | Died in the year | count |
 | `years[].hunger_seasons` | The season of each death of hunger | `["winter", …]` |
 | `years[].intervals_days` | Each birth's interval since its mother's birth before it | `[days, …]` |
@@ -238,7 +238,7 @@ clock, the only field no seed decides.
 | `people[].born_at` | Where it was born; `null` if unknown | `[x, y]` |
 | `people[].died.day` | The day it died; the whole object is `null` while alive at the end | day |
 | `people[].died.tick` | The tick | tick |
-| `people[].died.cause` | Of what: `illness`, `old_age`, `childbirth`, `hunger`, `thirst`, `cold`, `burnt` | string |
+| `people[].died.cause` | Of what: `illness`, `old_age`, `childbirth`, `hunger`, `thirst`, `cold`, `burnt`, `beast` | string |
 | `people[].died.season` | The season | `"winter"` |
 | `people[].died.at` | Where | `[x, y]` |
 | `people[].mother` | Its mother's id; `null` when unknown | integer |
@@ -728,8 +728,8 @@ clock, the only field no seed decides.
 | `illness.dried_healed` | Episodes ended healed that had dried (a dawn of the episode at `dry_thirst_points` of thirst or more; D68, amended 3 December 2026) | episodes |
 | `illness.dried_died` | Episodes ended in death that had dried | episodes |
 | `learning.on` | Learning causes, believe without acting (D59, 27 November 2026), its own block, last: whether the content holds a `learning` section (`content/needs.ron`); `false`, and no other key, without it (or in the control run `--no-learning`). Its bands of will: `timid` under 20, `middle` 20 to 49, `willing` 50 and more, the will of the body at the step | bool |
-| `learning.marks.*.own` | Marks lived, by problem (`ill_gut`, `ill_chest`, `lost_dark`, `burnt`): falling ill (`Event::FellIll`); for `lost_dark` (1 December 2026), a walk home that ended lost in the dark; for `burnt` (2 December 2026, D63), a burn (`Event::Burnt`) | count |
-| `learning.marks.*.kin` | The same: a kin (spouse, child under 16, parent) seen sick at its fire at dawn | count |
+| `learning.marks.*.own` | Marks lived, by problem (`ill_gut`, `ill_chest`, `lost_dark`, `burnt`, `beast`): falling ill (`Event::FellIll`); for `lost_dark` (1 December 2026), a walk home that ended lost in the dark; for `burnt` (2 December 2026, D63), a burn (`Event::Burnt`); `beast` is never lived as one's own (its own death) | count |
+| `learning.marks.*.kin` | The same: a kin (spouse, child under 16, parent) seen sick at its fire at dawn; for `beast` (5 December 2026), a body killed by a beast seen lying, whoever's, once by each who sees it | count |
 | `learning.noticed.*` | Times a body marked noticed its problem comes back (the draw by will), by band | count |
 | `learning.saw_nothing.*` | Of them, the times nothing was there in each episode it laid side by side, by band | count |
 | `learning.believed.*` | Beliefs come to by cross-checking (new, or another than the one held), by band of the one who came to it | count |
@@ -748,8 +748,8 @@ clock, the only field no seed decides.
 | `learning.told_again` | Of `told`, told again, not fresh, the evening's situation recalling its problem (D59, amended 2 December 2026) | count |
 | `learning.copied_again` | Of `copied`, taken from such a telling | count |
 | `learning.forgotten.*` | Beliefs let go, by why: `faded` (not renewed in `whole_seasons` + `half_seasons`), `countered` (`counter_examples` episodes without its suspects), `replaced` (by its holder's own new one, or one heard believed more). Beliefs gone with their holder's death are not counted | count |
-| `learning.beliefs[].belief` | A belief by its content, the problem then its suspects joined by ` + `: `camp` (its camp, whichever), `camp_age:new`/`settled`/`old`, `season:spring` … `winter`, `crowd:few`/`some`/`many`, `cold_night`, `sick_at_fire`, `near_cough` and `drank_kept:unknown`/`fresh`/`old` (D68, amended 3 December 2026), `ate:<material>`, `drank_there` (where it drank, whichever); for `lost_dark` (1 December 2026): `set_off:high_sun`/`low_sun`/`twilight`/`dark`, `walk:near`/`far`, `woods`, `moon`, `alone`, `loaded`; for `burnt` (2 December 2026): `held:<material>` (the glowing thing its hand held), `underfoot` (something burnt where it stood or lay), `asleep`, `season:…`; the most born first | text |
-| `learning.beliefs[].verdict` | Its verdict, as in `born_by_verdict`; for `lost_dark`, against the dark's stray: setting off in the dark and a way under trees true, the twilight and a far walk partly, the rest false; for `burnt`, against the burn's law: what the hand held and what burnt underfoot true, the sleep partly, the season false | `true`, `partly`, `false` |
+| `learning.beliefs[].belief` | A belief by its content, the problem then its suspects joined by ` + `: `camp` (its camp, whichever), `camp_age:new`/`settled`/`old`, `season:spring` … `winter`, `crowd:few`/`some`/`many`, `cold_night`, `sick_at_fire`, `near_cough` and `drank_kept:unknown`/`fresh`/`old` (D68, amended 3 December 2026), `ate:<material>`, `drank_there` (where it drank, whichever); for `lost_dark` (1 December 2026): `set_off:high_sun`/`low_sun`/`twilight`/`dark`, `walk:near`/`far`, `woods`, `moon`, `alone`, `loaded`; for `burnt` (2 December 2026): `held:<material>` (the glowing thing its hand held), `underfoot` (something burnt where it stood or lay), `asleep`, `season:…`; for `beast` (5 December 2026): `alone`, `walk:near`/`far` (from the dead's camp), `woods`, `moon`, `season:…`; the most born first | text |
+| `learning.beliefs[].verdict` | Its verdict, as in `born_by_verdict`; for `lost_dark`, against the dark's stray: setting off in the dark and a way under trees true, the twilight and a far walk partly, the rest false; for `burnt`, against the burn's law: what the hand held and what burnt underfoot true, the sleep partly, the season false; for `beast`, against the beasts' law: alone and far true, the rest false | `true`, `partly`, `false` |
 | `learning.beliefs[].kinds` | The kind of cause of each suspect, from the content (`place`, `season`, `weather`, `company`, `food`, `water`, `gesture`, `light`, `way`): recorded, read by no rule yet | names |
 | `learning.beliefs[].born.*` | Times it was come to, by band | count |
 | `learning.beliefs[].started` | Times it was held from the starting memory | count |

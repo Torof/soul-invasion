@@ -203,8 +203,8 @@ pub(super) fn plans(
     // home in the morning, after the walk `trip_worth` prices; going home
     // now only eats it sooner, and a meal sooner is no more food. What it
     // sees here it eats besides, its hunger the bound of both.
-    let lie = tw.out.value() + meal(sight_kj + lying_kj + seen.hearth_kj)
-        - lie_risk * caution / 100;
+    let lie =
+        tw.out.value() + meal(sight_kj + lying_kj + seen.hearth_kj) - lie_risk * caution / 100;
     let home = seen.home_tiles.map(|_| {
         tw.home.value() + meal(seen.hearth_kj) - home_risk * caution / 100
             + gathered(rate_here, light_min.saturating_sub(walk_min))

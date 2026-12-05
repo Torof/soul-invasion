@@ -244,9 +244,14 @@ pub(crate) mod purpose {
     /// 2026), by where it stands.
     pub(crate) const TRUNK: u64 = 0x0d57_7a0c;
 
+    /// A beast at night (5 December 2026, the placeholder of the real
+    /// animals): whether a body asleep out of its camp is killed this hour.
+    pub(crate) const BEAST_NIGHT: u64 = 0x0b3a_5711;
+
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 85] = [
+    pub(crate) const ALL: [u64; 86] = [
+        BEAST_NIGHT,
         LIFE_SEED,
         TREE_CELL,
         TREE_GAP,
