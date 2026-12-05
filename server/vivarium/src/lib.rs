@@ -2992,12 +2992,18 @@ pub fn run_watched(
     // Every line of a person's page kept, or only those its page shows.
     let every_line = settings.days <= FULL_LINES_DAYS;
     let mut journal = journal::Journal::open(settings.journal.as_deref())?;
+    // The campements told the world once they are first known (5 December
+    // 2026): the beasts' camps from the first night, not from the first
+    // dawn's eve.
+    let mut camps_told = false;
     for _ in 0..ticks {
         events.clear();
         // The homes the minds hold, told before each dawn (D49, amended
         // 24 November 2026): spouses part by their homes, not by where
         // they slept.
-        if (world.tick().0 + 1).is_multiple_of(ticks_per_day) {
+        let first_camps = !camps_told && brains.campements().camps().next().is_some();
+        if (world.tick().0 + 1).is_multiple_of(ticks_per_day) || first_camps {
+            camps_told = true;
             let homes: Vec<(BodyId, Pos)> = world
                 .bodies()
                 .iter()
