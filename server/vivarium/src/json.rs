@@ -620,6 +620,7 @@ impl Report {
                     "land_prepared_s": self.land_prepared_s,
                     "learning_s": self.learning.seconds,
                     "search_s": self.search.seconds,
+                    "brain": self.cost.json(),
                 }),
             );
         }

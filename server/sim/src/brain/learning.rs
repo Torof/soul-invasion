@@ -510,11 +510,7 @@ pub(super) fn perceive(
 
 /// The material named `id`, by its index in the content.
 fn material_index(rules: &Content, id: &str) -> Option<u16> {
-    rules
-        .materials
-        .iter()
-        .position(|m| m.id == id)
-        .and_then(|i| u16::try_from(i).ok())
+    rules.material_index(id).and_then(|i| u16::try_from(i).ok())
 }
 
 /// The problem `ailment` is lived as, if it marks.

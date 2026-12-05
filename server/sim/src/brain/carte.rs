@@ -360,9 +360,48 @@ pub struct Carte {
     /// not keep, a route it did not know or a shorter one (lot 3e): what
     /// a search given up waits for ([`Carte::news`]).
     news: u32,
+    /// The landmark it lived in each square ([`Carte::lived_in`]), kept
+    /// while its landmarks hold (the light brain, 5 December 2026: a
+    /// choice asks it three times of each place it knows).
+    lived_index: LivedIndex,
+    /// Bumped by every change of its landmarks, routes or thread: what
+    /// the ways kept from where it stood ([`Ways`], [`Leads`]) were found
+    /// with (the light brain, 5 December 2026).
+    shape: Shape,
 }
 
-/// What [`Carte::way`] found from where it stood, for that tick (lot 3d:
+/// A count of the changes of a map ([`Carte::shape`]): what its caches
+/// were found with. Two maps are the same whatever their counts.
+#[derive(Debug, Clone, Copy, Default)]
+struct Shape(u32);
+
+impl PartialEq for Shape {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Shape {}
+
+/// The landmarks it lived, by square: `(key, kind, id)` sorted, its
+/// obstacles out (a cache, as [`Memo`]).
+#[derive(Debug, Clone, Default)]
+struct LivedIndex(RefCell<Option<Arc<Lived>>>);
+
+/// The landmarks lived, `(key, kind, id)` sorted ([`LivedIndex`]).
+type Lived = Vec<(PlaceKey, Kind, u32)>;
+
+impl PartialEq for LivedIndex {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for LivedIndex {}
+
+/// What [`Carte::way`] found from where it stood, seeing that far, while
+/// its map holds (lot 3d, for a tick; the light brain, 5 December 2026:
+/// for as long as nothing of it changed, the same answer;
 /// a thought asking the way to each water it knows read every point of
 /// every route and searched its whole map once a water): the entries and
 /// the points of routes it saw, and the shortest way to every landmark.
@@ -374,7 +413,11 @@ struct Ways(RefCell<Option<Arc<Reached>>>);
 #[derive(Debug)]
 struct Reached {
     here: Pos,
-    now: u64,
+    /// How far it saw from there: what it sees from a spot is its sight
+    /// there ([`Carte::way`]'s `sees`).
+    view: u64,
+    /// The map's [`Carte::shape`] then.
+    shape: u32,
     /// The points of routes it saw: the landmark at the end, the tiles to
     /// it, and the route, the elbow and which end.
     onto: Vec<(usize, u64, (usize, usize, bool))>,
@@ -416,9 +459,10 @@ impl Eq for Ways {}
 #[derive(Debug, Clone, Default)]
 struct Leads(RefCell<Option<Led>>);
 
-/// One answer of [`Carte::leads_to`]: where from, the tick, the map's
-/// shape then, and each landmark reached.
-type Led = (Pos, u64, [usize; 4], Vec<bool>);
+/// One answer of [`Carte::leads_to`]: where from, how far it saw, the
+/// map's shape then ([`Carte::shape`] and its obstacles lived), and each
+/// landmark reached.
+type Led = (Pos, u64, (u32, u32), Vec<bool>);
 
 impl PartialEq for Leads {
     fn eq(&self, _: &Self) -> bool {
@@ -482,8 +526,20 @@ impl Carte {
     /// The map changed: the ways found from where it stood are let go
     /// (lot 3d).
     fn changed(&mut self) {
-        *self.ways.0.get_mut() = None;
+        self.moved();
         *self.from_mark.0.get_mut() = (None, None);
+        *self.lived_index.0.get_mut() = None;
+    }
+
+    /// Its thread changed, its landmarks and routes did not (the light
+    /// brain, 5 December 2026): the ways from where it stood are let go,
+    /// the ways between its landmarks ([`Carte::between`]) and the
+    /// landmark of each square kept. Before, each step it walked let them
+    /// all go.
+    fn moved(&mut self) {
+        *self.ways.0.get_mut() = None;
+        *self.leads.0.get_mut() = None;
+        self.shape = Shape(self.shape.0.wrapping_add(1));
     }
 
     /// How long the way by its routes from the landmark `from` to the
@@ -513,9 +569,9 @@ impl Carte {
     /// Its ways from `here` at the tick `now`, by what it `sees` (lot 3d,
     /// [`Carte::way`]): found once a tick and a place while the map holds,
     /// the shortest way to every landmark at once.
-    fn reached(&self, (here, now): (Pos, u64), sees: &dyn Fn(Pos) -> bool) -> Arc<Reached> {
+    fn reached(&self, (here, view): (Pos, u64), sees: &dyn Fn(Pos) -> bool) -> Arc<Reached> {
         if let Some(r) = self.ways.0.borrow().as_ref()
-            && (r.here, r.now) == (here, now)
+            && (r.here, r.view, r.shape) == (here, view, self.shape.0)
         {
             return Arc::clone(r);
         }
@@ -558,7 +614,8 @@ impl Carte {
         let (cost, via, by_thread) = self.shortest_all(&entries);
         let reached = Arc::new(Reached {
             here,
-            now,
+            view,
+            shape: self.shape.0,
             onto,
             cost,
             via,
@@ -574,11 +631,11 @@ impl Carte {
     /// same answer, the search made once for every water it weighs).
     pub(super) fn way_tiles(
         &self,
-        (here, now, to): (Pos, u64, u32),
+        (here, view, to): (Pos, u64, u32),
         sees: &dyn Fn(Pos) -> bool,
     ) -> Option<(u64, Pos)> {
         let target = self.index(to)?;
-        let reached = self.reached((here, now), sees);
+        let reached = self.reached((here, view), sees);
         let tiles = reached.cost[target];
         (tiles != u64::MAX).then(|| (tiles, self.marks[target].at))
     }
@@ -609,11 +666,24 @@ impl Carte {
     /// first, then a water, a place gathered at, a ford; never an
     /// obstacle.
     pub(super) fn lived_in(&self, key: PlaceKey) -> Option<u32> {
-        self.marks
-            .iter()
-            .filter(|m| m.key == key && m.barred.is_none())
-            .min_by_key(|m| (m.kind, m.id))
-            .map(|m| m.id)
+        // The first of the square's in the index sorted by square, kind
+        // and id: the least by (kind, id), as a search of every landmark
+        // finds it.
+        let index = self.lived_index.0.borrow().as_ref().map(Arc::clone);
+        let index = index.unwrap_or_else(|| {
+            let mut all: Vec<(PlaceKey, Kind, u32)> = self
+                .marks
+                .iter()
+                .filter(|m| m.barred.is_none())
+                .map(|m| (m.key, m.kind, m.id))
+                .collect();
+            all.sort_unstable();
+            let all = Arc::new(all);
+            *self.lived_index.0.borrow_mut() = Some(Arc::clone(&all));
+            all
+        });
+        let first = index.partition_point(|&(k, _, _)| k < key);
+        index.get(first).filter(|(k, _, _)| *k == key).map(|e| e.2)
     }
 
     /// How much it has learnt that is new on its map (lot 3e of the
@@ -664,7 +734,7 @@ impl Carte {
     /// a clear line (`map`), never across water or rock. At each point
     /// kept, an obstacle it stands beyond is let go (lot 2, [`Fade::Beyond`]).
     pub(super) fn walked(&mut self, map: &Map, to: Pos) {
-        self.changed();
+        self.moved();
         let Some(start) = self.start().map(|m| m.at) else {
             return;
         };
@@ -679,7 +749,6 @@ impl Carte {
     /// here crosses water or rock in stands behind it, and it came round
     /// (lot 2): the memory « no way past there » is lived false.
     fn stood_beyond(&mut self, map: &Map, here: Pos) {
-        self.changed();
         let gone: Vec<u32> = self
             .marks
             .iter()
@@ -696,10 +765,10 @@ impl Carte {
 
     /// The obstacles `gone` let go, for `why`.
     fn let_obstacles_go(&mut self, gone: &[u32], why: Fade) {
-        self.changed();
         if gone.is_empty() {
             return;
         }
+        self.changed();
         self.marks.retain(|m| !gone.contains(&m.id));
         self.faded.extend(std::iter::repeat_n(why, gone.len()));
         self.lived = self.lived.wrapping_add(1);
@@ -832,7 +901,10 @@ impl Carte {
         (kind, at, key, day): (Kind, Pos, PlaceKey, u32),
         (tile_umin, cap, home): (u64, (usize, usize), PlaceKey),
     ) -> Learnt {
-        self.changed();
+        // Its thread ends here; its landmarks and routes change only by
+        // what follows, each change letting its caches go (the light
+        // brain, 5 December 2026: before, every arrival let them go).
+        self.moved();
         let found = self.landmark(kind, key).map(|m| m.id);
         let new_landmark = found.is_none();
         let id = found.unwrap_or_else(|| self.add(kind, at, key, day));
@@ -840,7 +912,10 @@ impl Carte {
             && let Some(m) = self.marks.iter_mut().find(|m| m.id == id)
         {
             // A home is where one lies: it may shift within its square.
-            m.at = at;
+            if m.at != at {
+                m.at = at;
+                self.changed();
+            }
         }
         let route = match self.from.and_then(|f| self.mark(f).map(|m| (f, m.at))) {
             Some((from, start)) if from != id => {
@@ -868,6 +943,7 @@ impl Carte {
         }
         self.from = Some(id);
         self.thread.clear();
+        self.moved();
         self.make_room(cap, home);
         Learnt {
             kind,
@@ -884,7 +960,6 @@ impl Carte {
         way: &[Pos],
         (tile_umin, day): (u64, u32),
     ) -> bool {
-        self.changed();
         let tiles = length(way);
         let milliminutes = u64::from(tiles).saturating_mul(tile_umin) / 1000;
         let elbows = way[1..way.len() - 1].to_vec();
@@ -895,15 +970,17 @@ impl Carte {
         if let Some(route) = known {
             route.times = route.times.saturating_add(1);
             route.day = day;
+            route.milliminutes = u64::from(tiles.min(route.tiles)).saturating_mul(tile_umin) / 1000;
             if tiles < route.tiles {
-                self.news = self.news.wrapping_add(1);
                 route.ends = ends;
                 route.elbows = elbows;
                 route.tiles = tiles;
+                self.news = self.news.wrapping_add(1);
+                self.changed();
             }
-            route.milliminutes = u64::from(route.tiles).saturating_mul(tile_umin) / 1000;
             return true;
         }
+        self.changed();
         self.routes.push(Route {
             ends,
             elbows,
@@ -921,7 +998,9 @@ impl Carte {
     /// landmark takes its routes with it. Its home and the landmark its
     /// thread started from stay.
     fn make_room(&mut self, (landmarks, routes): (usize, usize), home: PlaceKey) {
-        self.changed();
+        if self.marks.len() > landmarks.max(1) || self.routes.len() > routes {
+            self.changed();
+        }
         while self.marks.len() > landmarks.max(1) {
             let keep =
                 |m: &Landmark| (m.kind == Kind::Home && m.key == home) || Some(m.id) == self.from;
@@ -953,7 +1032,7 @@ impl Carte {
     /// The point `p` of its thread walked back to, there or barred short
     /// of it: the thread let go from it on.
     pub(super) fn let_go(&mut self, p: Pos) {
-        self.changed();
+        self.moved();
         if let Some(i) = self.thread.iter().position(|&t| t == p) {
             self.thread.truncate(i);
         }
@@ -971,11 +1050,11 @@ impl Carte {
     /// before let go. `None`: no way it knows.
     pub(super) fn way(
         &self,
-        (here, now, to, goal): (Pos, u64, u32, Goal),
+        (here, view, to, goal): (Pos, u64, u32, Goal),
         sees: &dyn Fn(Pos) -> bool,
     ) -> Option<Walk> {
         let target = self.index(to)?;
-        let reached = self.reached((here, now), sees);
+        let reached = self.reached((here, view), sees);
         if reached.cost[target] == u64::MAX {
             return None;
         }
@@ -1046,21 +1125,16 @@ impl Carte {
     /// shape: a choice asks it of many places from where it stands.
     pub(super) fn leads_to(
         &self,
-        (here, now): (Pos, u64),
+        (here, view): (Pos, u64),
         to: u32,
         sees: &dyn Fn(Pos) -> bool,
     ) -> bool {
         let Some(target) = self.index(to) else {
             return false;
         };
-        let shape = [
-            self.marks.len(),
-            self.routes.len(),
-            self.thread.len(),
-            usize::try_from(self.lived).unwrap_or(0),
-        ];
-        if let Some((at, tick, was, reached)) = self.leads.0.borrow().as_ref()
-            && (*at, *tick, *was) == (here, now, shape)
+        let shape = (self.shape.0, self.lived);
+        if let Some((at, seen, was, reached)) = self.leads.0.borrow().as_ref()
+            && (*at, *seen, *was) == (here, view, shape)
         {
             return reached.get(target).copied().unwrap_or(false);
         }
@@ -1096,7 +1170,7 @@ impl Carte {
             }
         }
         let answer = reached[target];
-        *self.leads.0.borrow_mut() = Some((here, now, shape, reached));
+        *self.leads.0.borrow_mut() = Some((here, view, shape, reached));
         answer
     }
 
@@ -1383,6 +1457,117 @@ mod tests {
 
     fn sight(_: Pos) -> i32 {
         60
+    }
+
+    /// What `carte` answers, every cache let go first: the same map found
+    /// afresh.
+    fn afresh(carte: &Carte) -> Carte {
+        let mut fresh = carte.clone();
+        fresh.changed();
+        fresh
+    }
+
+    /// Every answer its caches give: the ways from `here` and between its
+    /// landmarks, the landmark of each square, its detour.
+    fn answers(carte: &Carte, here: Pos) -> Vec<Option<u64>> {
+        let sees = |p: Pos| within_sight(here, p, 60);
+        let ids: Vec<u32> = carte.marks.iter().map(|m| m.id).collect();
+        let mut out = vec![Some(carte.detour_permille())];
+        for &a in &ids {
+            out.push(carte.way_tiles((here, 60, a), &sees).map(|w| w.0));
+            out.push(carte.leads_to((here, 60), a, &sees).then_some(1));
+            for &b in &ids {
+                out.push(carte.between(a, b).map(|w| w.0));
+            }
+        }
+        for m in &carte.marks {
+            out.push(carte.lived_in(m.key).map(u64::from));
+        }
+        out
+    }
+
+    #[test]
+    fn its_caches_give_what_its_map_found_afresh_gives() {
+        // The light brain (5 December 2026): the ways between landmarks
+        // and the landmark of each square are kept across its steps and
+        // its arrivals where nothing of its landmarks and routes changed;
+        // after each act, they answer as the same map found afresh.
+        type Act<'a> = Box<dyn Fn(&mut Carte) + 'a>;
+        let map = Map::filled(400, 400, Terrain::Grass);
+        let mut carte = Carte::default();
+        let home = (0, 0);
+        let caps = (100, (8, 8), home);
+        let mut acts: Vec<Act> = vec![
+            Box::new(|c| {
+                c.arrive(&map, &sight, (Kind::Home, Pos::new(5, 5), (0, 0), 1), caps);
+            }),
+            Box::new(|c| c.walked(&map, Pos::new(100, 5))),
+            Box::new(|c| {
+                c.arrive(
+                    &map,
+                    &sight,
+                    (Kind::Water, Pos::new(200, 5), (12, 0), 1),
+                    caps,
+                );
+            }),
+            Box::new(|c| {
+                for y in (20..=200).step_by(10) {
+                    c.walked(&map, Pos::new(200, y));
+                }
+            }),
+            Box::new(|c| {
+                c.arrive(
+                    &map,
+                    &sight,
+                    (Kind::Gathered, Pos::new(200, 200), (12, 12), 2),
+                    caps,
+                );
+            }),
+            // Back home the long way, then again the same landmark.
+            Box::new(|c| c.walked(&map, Pos::new(100, 150))),
+            Box::new(|c| {
+                c.arrive(&map, &sight, (Kind::Home, Pos::new(6, 5), (0, 0), 2), caps);
+            }),
+            Box::new(|c| {
+                c.arrive(&map, &sight, (Kind::Home, Pos::new(6, 5), (0, 0), 2), caps);
+            }),
+            // A shorter way to the grove: its route is shortened.
+            Box::new(|c| {
+                c.arrive(
+                    &map,
+                    &sight,
+                    (Kind::Gathered, Pos::new(200, 200), (12, 12), 3),
+                    caps,
+                );
+            }),
+            // A route walked again by a shorter way: shortened.
+            Box::new(|c| {
+                let (grove, home) = (c.marks[2].id, c.marks[0].id);
+                let way = [Pos::new(200, 200), Pos::new(150, 150), Pos::new(100, 100)];
+                assert!(c.walked_route((grove, home), &way, (100, 3)));
+            }),
+            Box::new(|c| c.let_go(Pos::new(100, 150))),
+            Box::new(|c| c.make_room((2, 8), home)),
+        ];
+        for (i, act) in acts.drain(..).enumerate() {
+            for here in [Pos::new(5, 5), Pos::new(150, 100)] {
+                // Asked before and after the act: the kept answers are
+                // those of the map as it is.
+                let _ = answers(&carte, here);
+            }
+            act(&mut carte);
+            for here in [Pos::new(5, 5), Pos::new(150, 100), Pos::new(200, 200)] {
+                assert_eq!(
+                    answers(&carte, here),
+                    answers(&afresh(&carte), here),
+                    "act {i}"
+                );
+            }
+        }
+        assert_eq!(
+            carte.routes.iter().map(|r| r.tiles).collect::<Vec<_>>(),
+            vec![140]
+        );
     }
 
     #[test]

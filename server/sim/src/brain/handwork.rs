@@ -1867,6 +1867,7 @@ pub(super) fn hands_turn(
     {
         let next = world.tick().0 + 1;
         mind.wake_at = Some(mind.wake_at.map_or(next, |w| w.min(next)));
+        mind.woke |= super::Wake::Hands.bit();
     }
     turn
 }
@@ -2358,6 +2359,7 @@ fn back_to_laid(
     mind.handwork.taking.clone_from(&choice.take);
     mind.handwork.along = choice.take;
     mind.wake_at = Some(mind.wake_at.map_or(now + 1, |w| w.min(now + 1)));
+    mind.woke |= super::Wake::Hands.bit();
     mind.doing = Doing::ToHands;
     mind.handwork.to = None;
     Some(Decision {
