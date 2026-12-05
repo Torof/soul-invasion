@@ -97,6 +97,9 @@ impl CostProbe {
             "by_age": by_age,
             "seconds": {
                 "look": s(n.look),
+                "look_water": s(n.look_water),
+                "look_food": s(n.look_food),
+                "look_plants": s(n.look_plants),
                 "decide": s(n.decide),
                 "sweep": s(n.sweep),
                 "think_rest": s(n.think.saturating_sub(n.look + n.decide + n.sweep)),
@@ -133,11 +136,14 @@ impl CostProbe {
             .map(|(k, name)| format!("{name} {:.0}", *k as f64 / days))
             .collect();
         format!(
-            "cost: {total} thoughts, {:.0} a person-journée ({}); think {:.1} s (look {:.1}, decide {:.1}, sweep {:.1}), world {:.1} s (paths {:.1}), probes {:.1} s",
+            "cost: {total} thoughts, {:.0} a person-journée ({}); think {:.1} s (look {:.1}: water {:.1}, food {:.1}, plants {:.1}; decide {:.1}, sweep {:.1}), world {:.1} s (paths {:.1}), probes {:.1} s",
             total as f64 / days,
             top.join(", "),
             s(self.think_ns),
             s(n.look),
+            s(n.look_water),
+            s(n.look_food),
+            s(n.look_plants),
             s(n.decide),
             s(n.sweep),
             s(self.step_ns),

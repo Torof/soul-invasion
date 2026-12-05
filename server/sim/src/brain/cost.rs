@@ -134,6 +134,12 @@ pub fn age_group(age_milli: u64) -> usize {
 pub struct Parts {
     /// Looking around ([`super::look`]), each thought.
     pub look: u64,
+    /// Of which the water in sight.
+    pub look_water: u64,
+    /// Of which the food lying in sight.
+    pub look_food: u64,
+    /// Of which the trees and plants bearing food.
+    pub look_plants: u64,
     /// Deciding, each thought: the decision, its place to lie, its way.
     pub decide: u64,
     /// The sweep over every mind, each tick.

@@ -7687,7 +7687,14 @@ impl Brains {
             self.cost.thoughts[why as usize][age_group(world.age_milli(body))] += 1;
             land.food.refresh(world, rules);
             let looked = Instant::now();
-            used += 1 + look(world, rules, id, body.pos(), mind, &mut land);
+            used += 1 + look_timed(
+                world,
+                rules,
+                (id, body.pos()),
+                mind,
+                &mut land,
+                &mut self.cost.nanos,
+            );
             let deciding = Instant::now();
             self.cost.nanos.look += cost::since_until(looked, deciding);
             if !mind.unseen.is_empty() {
@@ -11547,10 +11554,7 @@ fn far(a: Pos, b: Pos) -> i64 {
 /// sees is forgotten. Sight is the ground's under its feet, a square of
 /// that half-side. Gives back how many chunks it read for trees and
 /// plants ([`THOUGHT_WORK_PER_SECOND`]).
-#[allow(
-    clippy::too_many_lines,
-    reason = "one straight reading, top to bottom; splitting it would scatter the rule"
-)] // one reading, top to bottom, of what it sees or does
+#[cfg(test)]
 fn look(
     world: &World,
     rules: &Content,
@@ -11559,6 +11563,23 @@ fn look(
     mind: &mut Mind,
     land: &mut Land<'_>,
 ) -> u64 {
+    look_timed(world, rules, (id, at), mind, land, &mut Parts::default())
+}
+
+/// [`look`], its parts timed into `nanos` (the light brain's measure).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one straight reading, top to bottom; splitting it would scatter the rule"
+)]
+fn look_timed(
+    world: &World,
+    rules: &Content,
+    (id, at): (BodyId, Pos),
+    mind: &mut Mind,
+    land: &mut Land<'_>,
+    nanos: &mut Parts,
+) -> u64 {
+    let started = Instant::now();
     let map = world.map();
     let camp = mind.ways.home;
     let sight = sight_at(world, rules, at);
@@ -11628,6 +11649,8 @@ fn look(
             }
         }
     }
+    let food_from = Instant::now();
+    nanos.look_water += cost::since_until(started, food_from);
     // Food: what lies in the chunks in sight, within sight; a hearth's
     // reserve is no food lying about (D58). Rotten food is seen and smelt
     // for what it is (D45, amended 3 December 2026): no food to want.
@@ -11692,6 +11715,8 @@ fn look(
     for (item, pos) in seen {
         mind.food.insert(item, pos);
     }
+    let plants_from = Instant::now();
+    nanos.look_food += cost::since_until(food_from, plants_from);
     // Trees and plants bearing food, seen again only some steps away:
     // the brains place a chunk's plants once, but a meadow holds
     // thousands to look over. Seen closer than the horizon (D53,
@@ -11767,6 +11792,7 @@ fn look(
             }
         }
     }
+    nanos.look_plants += cost::since(plants_from);
     // Kept small: the water nearest home or its places, the food nearest
     // the camp.
     trim_water(mind, rules);
@@ -13661,6 +13687,37 @@ fn worth(load: (u64, u64), from: Pos, to: Pos, trip: Trip) -> i64 {
 /// (lot A), the gathering was cut to the light left less the walks there
 /// and home: home before the night, written.
 fn worth_by((kj, gathered_umin): (u64, u64), (there, home): (u64, u64), trip: Trip) -> i64 {
+    worth_and_bound((kj, gathered_umin), (there, home), trip).0
+}
+
+/// What [`worth_by`] gives at most for a trip of `there` and `home`
+/// tiles whatever the trip's dark (its `dark_kj`, `out_kj` and
+/// `night_pace_permille`): the net rate of the trip with no loss to the
+/// dark and its walks at their pace in the light (the light brain, 5
+/// December 2026: the bound a lazy weighing ranks places by,
+/// [`place_to_gather`]).
+///
+/// Why it is a bound: [`worth_by`] is the greater of one or two rates,
+/// each `(gain − spent − loss) × hour / (gathered + walk) / 1000` with the
+/// same gain, spent and gathered as here, a loss of `dark_kj` or
+/// `out_kj` (never below zero) and a walk time of the walks' time in the
+/// light plus what the dark adds ([`dark_walk_extra_umin`], never below
+/// zero). When the numerator with no loss is positive, a smaller one and
+/// a greater denominator give a smaller rate; when it is not, every rate
+/// is at most zero, and so is the bound (a longer walk divides a loss
+/// into a smaller one: the bound is never below zero). The divisions
+/// truncate toward zero, which keeps that order. So no dark makes a trip
+/// worth more than this.
+fn worth_bound(load: (u64, u64), walks: (u64, u64), trip: Trip) -> i64 {
+    worth_and_bound(load, walks, trip).1
+}
+
+/// [`worth_by`] and [`worth_bound`] at once: the same reading of the trip.
+fn worth_and_bound(
+    (kj, gathered_umin): (u64, u64),
+    (there, home): (u64, u64),
+    trip: Trip,
+) -> (i64, i64) {
     let back = home.saturating_mul(trip.return_permille.min(1000)) / 1000;
     let walked = there.saturating_add(back);
     let there_umin = there.saturating_mul(trip.tile_umin);
@@ -13686,6 +13743,9 @@ fn worth_by((kj, gathered_umin): (u64, u64), (there, home): (u64, u64), trip: Tr
     // Home tonight: the walks past the light at its pace in the dark as
     // it learnt it (3 December 2026, P3).
     let walk_umin = walked.saturating_mul(trip.tile_umin);
+    // A trip burning more than it brings is worth nothing or less,
+    // whatever its walk's time: its bound is zero.
+    let bound = rate(0, walk_umin).max(0);
     let home_tonight = rate(
         trip.dark_kj,
         walk_umin.saturating_add(dark_walk_extra_umin(there, back, gathered_umin, trip)),
@@ -13696,14 +13756,14 @@ fn worth_by((kj, gathered_umin): (u64, u64), (there, home): (u64, u64), trip: Tr
             .saturating_add(back.saturating_mul(trip.tile_umin))
             > trip.light_umin;
     if !ends_dark || trip.out_kj == u64::MAX {
-        return home_tonight;
+        return (home_tonight, bound);
     }
     // Or it lies out there and walks home in the morning's light.
     let lies_out = rate(
         trip.out_kj,
         walk_umin.saturating_add(dark_walk_extra_umin(there, 0, gathered_umin, trip)),
     );
-    home_tonight.max(lies_out)
+    (home_tonight.max(lies_out), bound)
 }
 
 /// The time the walks of a trip past the light add, in millionths of a
@@ -15725,6 +15785,12 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
 /// choice (the zero line): two losses are never weighed against each
 /// other, the longer walk losing less an hour (seed 503, journée 1: 978
 /// walks back and forth between two places of crumbs).
+///
+/// Weighed lazily (the light brain, 5 December 2026), with the same
+/// choice: each place is ranked first by what its trip is worth at most
+/// whatever the dark ([`worth_bound`], its walks by its map as they are),
+/// then weighed whole (its way barred or not, its dark) from the best
+/// rank down, until no rank left can beat the best place weighed.
 fn place_to_gather(
     world: &World,
     rules: &Content,
@@ -15733,13 +15799,13 @@ fn place_to_gather(
     side: i32,
     not: Option<PlaceKey>,
 ) -> Option<(PlaceKey, i64)> {
-    mind.places
+    // A place's rank: the best its worth may be, then the tie-breaks of
+    // the choice (more plants holding food, the lesser key).
+    type Rank = (i64, u16, std::cmp::Reverse<PlaceKey>);
+    let mut ranked: Vec<(Rank, (u64, u64), u64, Pos, (u64, u64))> = mind
+        .places
         .iter()
-        .filter(|(key, place)| {
-            not != Some(**key)
-                && !place.closed_now(&mind.seasons)
-                && !mind.barred(world, rules, (here, place_centre(**key, side)))
-        })
+        .filter(|(key, place)| not != Some(**key) && !place.closed_now(&mind.seasons))
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
             let bears = mind.seasons.now(seen.kind).map(|b| mind.stores.believed(b));
@@ -15748,11 +15814,38 @@ fn place_to_gather(
             let at = place_centre(*key, side);
             let there = mind.walk_cost(world, rules, (here, at));
             let home = mind.walk_home(rules, at);
-            let worth = worth_now(world, rules, mind, (load, share), (at, there, home));
-            (worth > 0).then_some((*key, worth, seen.holding))
+            let trip = Trip {
+                return_permille: share,
+                ..mind.trip_now()
+            };
+            let bound = worth_bound(load, (there, home), trip);
+            // At most nothing: no choice, whatever its dark.
+            (bound > 0).then_some((
+                (bound, seen.holding, std::cmp::Reverse(*key)),
+                load,
+                share,
+                at,
+                (there, home),
+            ))
         })
-        .max_by_key(|&(key, worth, holding)| (worth, holding, std::cmp::Reverse(key)))
-        .map(|(key, worth, _)| (key, worth))
+        .collect();
+    ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    let mut best: Option<Rank> = None;
+    for ((bound, holding, key), load, share, at, (there, home)) in ranked {
+        if best.is_some_and(|b| (bound, holding, key) <= b) {
+            // Its worth is at most its bound: neither it nor any after it
+            // beats the best, ties broken the same way.
+            break;
+        }
+        if mind.barred(world, rules, (here, at)) {
+            continue;
+        }
+        let worth = worth_now(world, rules, mind, (load, share), (at, there, home));
+        if worth > 0 && best.is_none_or(|b| (worth, holding, key) > b) {
+            best = Some((worth, holding, key));
+        }
+    }
+    best.map(|(worth, _, key)| (key.0, worth))
 }
 
 /// A habit's byte (D56): the day it found a place new to it.
@@ -19873,6 +19966,49 @@ fn mix(mut x: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_dark_makes_a_trip_worth_more_than_its_bound() {
+        // The light brain (5 December 2026): the lazy weighing of
+        // `place_to_gather` stops at a place whose bound cannot beat the
+        // best weighed. Over trips of every shape, lit or not, feared or
+        // not, its worth is never above its bound.
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut roll = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        for _ in 0..200_000 {
+            let light = match roll(4) {
+                0 => u64::MAX,
+                _ => roll(600) * 1_000_000,
+            };
+            let trip = Trip {
+                tile_umin: 1 + roll(400_000),
+                home: Pos::new(0, 0),
+                walk_j_per_tile: roll(2_000),
+                gather_j_per_hour: roll(400_000),
+                light_umin: light,
+                dark_kj: if roll(2) == 0 { 0 } else { roll(3_000) },
+                return_permille: roll(1_200),
+                night_pace_permille: 1 + roll(1_000),
+                out_kj: match roll(3) {
+                    0 => u64::MAX,
+                    1 => 0,
+                    _ => roll(3_000),
+                },
+            };
+            let load = (roll(20_000), roll(200) * 1_000_000);
+            let walks = (roll(800), roll(800));
+            let worth = worth_by(load, walks, trip);
+            assert!(
+                worth <= worth_bound(load, walks, trip),
+                "{load:?} {walks:?} {trip:?}"
+            );
+        }
+    }
     use crate::Gauge;
     use crate::time::Calendar;
 
