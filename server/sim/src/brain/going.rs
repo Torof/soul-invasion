@@ -180,10 +180,14 @@ pub(super) fn back_before_dark(
     Some(super::past_no_return_by(world, rules, body, way))
 }
 
-/// The hour kept in its plan ([`Mind::leave_by`]): its hour to leave,
-/// `u64::MAX` when it was past it already as it chose.
+/// The hour kept in its plan ([`Mind::leave_by`]): its hour to leave; 0
+/// when it was past it already as it chose: from then on each piece is a
+/// thought again, its plans to the next dawn weighed afresh as the light
+/// goes (the second tour of lot 3: past its hour, one weighing for the
+/// rest of the activity left 49 of 185 bodies lost in the dark on seed
+/// 503, gathering on till the dark and then walking home in it).
 fn leave_hour(reckoned: Option<Result<(), u64>>) -> Option<u64> {
-    reckoned.map(|r| r.err().unwrap_or(u64::MAX))
+    reckoned.map(|r| r.err().unwrap_or(0))
 }
 
 /// The next piece of what `id`'s body goes on with, or `None`: it sees
@@ -204,16 +208,11 @@ pub(super) fn piece(
     if asleep || mind.resting.is_some() || mind.lost_dark.is_some() {
         return None;
     }
-    // Back before dark: its hour come, it thinks. A leg's walk changes
-    // its walk home.
-    // At its hour (the clock against its plan, nothing weighed between),
-    // or at each leg's end, it reckons again: past it, it thinks; else
-    // the next hour is kept.
-    let at_hour = mind
-        .leave_by
-        .is_some_and(|at| at != u64::MAX && world.tick().0 >= at);
-    let walking = matches!(going, Going::Leg(_)) && mind.leave_by != Some(u64::MAX);
-    if at_hour || walking {
+    // Back before dark: at its hour (the clock against its plan, nothing
+    // weighed between), or at each leg's end (its walk home changes), it
+    // reckons again: past it, it thinks; else the next hour is kept.
+    let at_hour = mind.leave_by.is_some_and(|at| world.tick().0 >= at);
+    if at_hour || matches!(going, Going::Leg(_)) {
         let reckoned = back_before_dark(world, rules, (body, here), mind, going);
         if reckoned == Some(Ok(())) {
             return None;
