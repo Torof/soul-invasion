@@ -12704,6 +12704,10 @@ fn decide_own(
             && too_dark(world, rules, here)
             && !within(camp, here, sight_at(world, rules, here))
             && !hears_camp(world, rules, (id, here, camp));
+        // Lost, it has no way home to weigh (the one weighing, 5 December
+        // 2026): where it thought it was going, it neither sees nor hears
+        // its camp, and in the dark it sees no way round to search; lying
+        // here is the one plan left. The mark it lives teaches it.
         if lost_off_its_way || came_unseen {
             lost_in_the_dark(world, rules, (id, here, camp, seed), mind, (memory, news));
             if !c.asleep {
@@ -12723,30 +12727,48 @@ fn decide_own(
             next = way_back(world, rules, mind, (here, camp, false));
         }
         // Stopped in the dark, nothing barring it: the dark stopped it at
-        // the edge of what it sees (lot 3f of the mental map, 5 December
-        // 2026: by day, a stop with no obstacle keeps its point; by
-        // night, the dark is the obstacle). Seeing neither the point it
-        // walks to nor its camp, and not hearing its camp, it is lost
-        // for the night (the law of `came_unseen`; before, it walked on
-        // astray a tile or two at a time, all night, 106 nights a run).
-        if let Some(point) = next
+        // the edge of what it sees. It weighs again (the one weighing, 5
+        // December 2026, [`weigh::plans`]): the rest of its walk home, at
+        // its pace in the dark as it learnt it, in the state it is in, with
+        // the risk its beliefs put on it, against lying here till the
+        // light. Too long, too tired or too afraid, it lies down here, by
+        // its choice, not lost: it still knows where it goes. Before (lot
+        // 3f of the mental map), seeing neither its point nor its camp and
+        // not hearing its camp, it was lost for the night by a written
+        // law, whatever it held.
+        if next.is_some()
             && mind.blocked.is_none()
             && here != camp
             && too_dark(world, rules, here)
+            && lies_rather(
+                world,
+                rules,
+                (id, body, here, camp),
+                mind,
+                memory,
+                (hungry, home_seen),
+            )
         {
-            let sight = sight_at(world, rules, here);
-            let sees_point = within(point, here, sight) && clear_line(world.map(), here, point);
-            if !sees_point
-                && !within(camp, here, sight)
-                && !hears_camp(world, rules, (id, here, camp))
-            {
-                lost_in_the_dark(world, rules, (id, here, camp, seed), mind, (memory, news));
-                if !c.asleep {
-                    mind.slot.say(Means::Sleep);
-                    return decision(Intention::Sleep { body: id }, Why::Night);
-                }
-                return None;
+            mind.lay_out = Some(today(world));
+            mind.doing = Doing::Nothing;
+            news.push(News::Turned {
+                body: id,
+                choice: TripChoice::Stay,
+                when: TripWhen::Dark,
+                hungry,
+                sees_food: false,
+                tiles: u32::try_from(mind.walk_home(rules, here)).unwrap_or(u32::MAX),
+                nights: 0,
+                balance: 0,
+                felt: 0,
+                chance: 100,
+                at: world.tick().0,
+            });
+            if !c.asleep {
+                mind.slot.say(Means::Sleep);
+                return decision(Intention::Sleep { body: id }, Why::Night);
             }
+            return None;
         }
         // Its way spent short of its camp, nothing barring it: it came
         // where its way went (lot 3d of the mental map, 4 December 2026:
@@ -17501,6 +17523,34 @@ fn trip_turn(
         chance: if choice == TripChoice::Home { 0 } else { 100 },
         at: world.tick().0,
     });
+}
+
+/// Whether `id`, walking home in the dark and stopped at `here`, now
+/// weighs lying here above the rest of its walk home (the one weighing,
+/// 5 December 2026, [`weigh::plans`]).
+fn lies_rather(
+    world: &World,
+    rules: &Content,
+    (id, body, here, camp): (BodyId, &Body, Pos, Pos),
+    mind: &Mind,
+    memory: &Store,
+    (hungry, (hearth_kj, wanted_kj)): (bool, (u64, u64)),
+) -> bool {
+    let plans = weigh::plans(
+        world,
+        rules,
+        (id, body, here, camp),
+        mind,
+        memory,
+        weigh::Seen {
+            hungry,
+            sighted: false,
+            wanted_kj,
+            hearth_kj,
+            home_tiles: Some(mind.walk_home(rules, here)),
+        },
+    );
+    plans.best() != weigh::Plan::Home
 }
 
 /// In the dark away from its camp `camp`, at `here`, whether `id` lies
@@ -23714,12 +23764,17 @@ mod tests {
     }
 
     #[test]
-    fn stopped_in_the_dark_seeing_neither_its_point_nor_its_camp_it_is_lost_for_the_night() {
-        // Lot 3f of the mental map (5 December 2026): by night, the dark
-        // that stopped it at the edge of what it sees is the obstacle; it
-        // no longer walks on astray a tile or two at a time all night.
-        let mut rules = rules();
-        rules.movement.light = Some(crate::content::Light::placeholders());
+    fn stopped_in_the_dark_it_weighs_the_rest_of_its_walk_home_against_lying_here() {
+        // The one weighing (5 December 2026) replaces lot 3f's law « seeing
+        // neither its point nor its camp, lost for the night »: stopped by
+        // the dark at the edge of what it sees, it weighs the rest of its
+        // walk home against lying here. Holding nothing, rested, it walks
+        // on (the ignorant's error, if error it is); holding « set off in
+        // the dark, one gets lost », it lies down here by its choice, not
+        // lost.
+        let mut rules = dark_rules();
+        rules.needs.worth = crate::content::Worth::placeholders();
+        (rules.needs.thirst_per_day, rules.needs.hunger_per_day) = (0, 0);
         let mut world = field(64, 30, Pos::new(40, 10));
         let mut brains = piloted_with(&world, &rules);
         let id = world.bodies[0].id();
@@ -23734,17 +23789,49 @@ mod tests {
         }
         for body in &mut world.bodies {
             (body.condition.thirst, body.condition.hunger) = (Gauge::at(0), Gauge::at(0));
+            body.condition.fatigue = Gauge::at(0);
         }
-        let mind = brains.minds.get_mut(&id).unwrap();
+        let mind = brains.minds.get(&id).unwrap().clone();
         let sight = sight_at(&world, &rules, Pos::new(40, 10));
         assert!(
             !within(Pos::new(40, 60), Pos::new(40, 10), sight),
             "{sight}"
         );
-        (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, None);
-        let night = decide_alone(&world, &rules, id, mind).expect("it lies down");
-        assert_eq!(night.intention, Intention::Sleep { body: id });
-        assert!(mind.lost_dark.is_some(), "lost for the night");
+        // Walking its map's way home, its next point out of its sight.
+        let stopped = |mut m: Mind| {
+            (m.doing, m.stopped, m.blocked) = (Doing::Home, true, None);
+            m.carte.walk = Some(carte::Walk {
+                goal: carte::Goal::Home(home),
+                points: vec![Pos::new(40, 60), home],
+                next: 0,
+                thread: 0,
+                tiles: 80,
+            });
+            m
+        };
+        let mut ignorant = stopped(mind.clone());
+        let (walk, news) = decide_with((&world, &rules), (id, &mut ignorant, &mut Store::new()), 7);
+        assert!(
+            matches!(
+                walk.as_ref().map(|d| &d.intention),
+                Some(Intention::MoveTo { .. })
+            ),
+            "{walk:?} {news:?} {:?}",
+            ignorant.lost_dark
+        );
+        assert!(ignorant.lost_dark.is_none());
+        let mut holder = stopped(mind);
+        let mut memory = Store::new();
+        hold_dark(
+            &rules,
+            (&mut holder, &mut memory),
+            id,
+            (vec![memory::Clue::SetOffLight(3)], 60),
+        );
+        let (night, news) = decide_with((&world, &rules), (id, &mut holder, &mut memory), 7);
+        assert_eq!(night.unwrap().intention, Intention::Sleep { body: id });
+        assert!(holder.lost_dark.is_none(), "by its choice, not lost");
+        assert_eq!(dark_balance(&news).map(|b| b.0), Some(TripChoice::Stay));
     }
 
     #[test]
