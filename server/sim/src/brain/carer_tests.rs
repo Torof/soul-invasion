@@ -246,3 +246,40 @@ fn a_child_lying_by_its_mother_at_camp_is_at_the_fire() {
     assert!(at_fire(mother), "the mother at her fire");
     assert!(at_fire(child), "the child by her, at the fire");
 }
+
+#[test]
+fn its_walk_into_a_wood_where_it_would_lose_her_is_not_taken() {
+    // Lot 3d of the mental map: the leash weighs the way as far as the
+    // child sees it, each tile with the sight it will have there. Grass,
+    // a wood from x 30 to 35; the child at (40, 10), its carer standing
+    // at (70, 10). Its walk west to (20, 10) ends within its sight of her
+    // (50 tiles, it sees 60 on the grass), but in the wood it sees 25
+    // and she is 35 away: not taken. With no wood, taken.
+    for wood in [true, false] {
+        let mut map = Map::filled(128, 20, Terrain::Grass).with_camp(5, 5);
+        if wood {
+            for x in 30..=35 {
+                for y in 0..20 {
+                    map.set(Pos::new(x, y), Terrain::Forest);
+                }
+            }
+        }
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let here = Pos::new(40, 10);
+        let child = world.spawn_body(here);
+        let rules = Content::sample();
+        let mut brains = Brains::new(7);
+        brains.adopt_at(&world, &rules, child, CAMP);
+        let mind = brains.minds.get_mut(&child).unwrap();
+        mind.carer.leash = Some(Pos::new(70, 10));
+        let walk = Decision {
+            intention: Intention::MoveTo {
+                body: child,
+                target: Pos::new(20, 10),
+            },
+            why: Why::Gather,
+        };
+        let kept = carer::leashed(&world, &rules, (here, mind), Some(walk));
+        assert_eq!(kept.is_some(), !wood, "wood {wood}");
+    }
+}

@@ -1479,6 +1479,48 @@ mod tests {
     }
 
     #[test]
+    fn its_ways_from_where_it_stands_are_found_once_and_let_go_when_its_map_changes() {
+        // Lot 3d: the ways from one place at one tick are found once; each
+        // landmark's length is the one `way` gives; a change of the map
+        // lets them go.
+        let mut carte = Carte::default();
+        let a = carte.add(Kind::Water, Pos::new(0, 0), (0, 0), 1);
+        let b = carte.add(Kind::Water, Pos::new(300, 0), (9, 0), 1);
+        let c = carte.add(Kind::Water, Pos::new(300, 300), (9, 9), 1);
+        for (ends, elbows, tiles) in [
+            ((a, b), vec![Pos::new(100, 0), Pos::new(200, 0)], 300),
+            ((b, c), vec![Pos::new(300, 150)], 320),
+        ] {
+            carte.routes.push(Route {
+                ends,
+                elbows,
+                tiles,
+                milliminutes: 0,
+                times: 1,
+                day: 1,
+            });
+        }
+        let here = Pos::new(5, 5);
+        let sees = |p: Pos| within_sight(here, p, 20);
+        for to in [a, b, c] {
+            let walk = carte
+                .way((here, 7, to, Goal::Spot(Pos::new(0, 0))), &sees)
+                .expect("a way");
+            let (tiles, at) = carte.way_tiles((here, 7, to), &sees).expect("a way");
+            assert_eq!(tiles, walk.tiles);
+            assert_eq!(Some(&at), walk.points.last());
+        }
+        let to_a = u64::from(dist(here, Pos::new(0, 0)));
+        assert_eq!(
+            carte.way_tiles((here, 7, c), &sees).map(|w| w.0),
+            Some(to_a + 300 + 320)
+        );
+        // Its map changes (a route let go to make room): found again.
+        carte.make_room((3, 1), (0, 0));
+        assert_eq!(carte.way_tiles((here, 7, c), &sees), None);
+    }
+
+    #[test]
     fn a_thread_past_its_bound_is_thinned_only_along_clear_lines() {
         let mut map = Map::filled(200, 200, Terrain::Grass);
         for y in 0..190 {
