@@ -114,6 +114,12 @@ pub(super) fn cause(woke: Woke) -> Wake {
         .unwrap_or(Wake::Other)
 }
 
+/// The kinds of pieces done with no thought (the light brain, lot 3): a
+/// corner's next plant, a meal's next mouthful, the next heap laid at the
+/// hearth, the next mouthful to a young one, the next leg of a walk by
+/// the map, walking behind one's carer again.
+pub const PIECES: [&str; 6] = super::going::Going::KINDS;
+
 /// The age groups thoughts are counted by.
 pub const AGES: [&str; 4] = ["infant", "child", "adult", "elder"];
 
@@ -156,13 +162,17 @@ pub struct Cost {
     pub thoughts: [[u64; 4]; 17],
     /// The minds swept, summed over the ticks: a mind-tick each.
     pub mind_ticks: u64,
+    /// The pieces of an activity a body did with no thought (the light
+    /// brain, lot 3), by kind ([`PIECES`]'s order).
+    pub pieces: [u64; 6],
     /// Wall time of each part, in nanoseconds.
     pub nanos: Parts,
 }
 
 impl PartialEq for Cost {
     fn eq(&self, other: &Self) -> bool {
-        (self.thoughts, self.mind_ticks) == (other.thoughts, other.mind_ticks)
+        (self.thoughts, self.mind_ticks, self.pieces)
+            == (other.thoughts, other.mind_ticks, other.pieces)
     }
 }
 

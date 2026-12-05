@@ -380,7 +380,51 @@ pub(super) fn glance(world: &World, rules: &Content, body: &Body, mind: &mut Min
     if wake {
         mind.carer.watch = None;
         mind.carer.called = true;
-        mind.due = true;
-        mind.woke |= super::Wake::Glance.bit();
+        // She sets off in its sight: walking behind her again is the
+        // following it chose, no new thought (the light brain, lot 3,
+        // [`behind_again`]); seeing it cannot, it thinks.
+        if watch == Watch::Near && seen.is_some_and(|b| walks_away(b, here)) && !mind.due {
+            mind.going = Some(super::going::Going::Follow);
+            mind.go_on = Some(super::Wake::Glance);
+        } else {
+            mind.due = true;
+            mind.woke |= super::Wake::Glance.bit();
+        }
     }
+}
+
+/// Its carer, seen, sets off again (the light brain, lot 3): it walks
+/// behind her as its thought chose before, with no new thought. Not when
+/// its carer is another now, out of its sight, not walking away, or when,
+/// fed by its hearth at its camp, it is left in camp: then it thinks.
+pub(super) fn behind_again(
+    world: &World,
+    rules: &Content,
+    (id, body, here): (BodyId, &Body, Pos),
+    mind: &mut Mind,
+    fed: bool,
+) -> Option<Decision> {
+    let carer = carer_of(world, rules, (body, mind), false)?;
+    let her = world
+        .body(carer)
+        .filter(|b| b.condition().vitality.points() > 0)?;
+    if !sees(world, rules, here, her)
+        || !walks_away(her, here)
+        || (fed && within(mind.ways.home, here, HOME_TILES))
+    {
+        return None;
+    }
+    mind.carer.called = false;
+    mind.carer.leash = None;
+    mind.carer.seen = Some((carer, her.pos(), world.tick().0));
+    mind.carer.watch = Some((carer, Watch::Behind));
+    mind.doing = Doing::Carer(carer);
+    Some(Decision {
+        intention: Intention::Follow {
+            body: id,
+            leader: carer,
+            target: her.pos(),
+        },
+        why: Why::Carer,
+    })
 }

@@ -35,9 +35,9 @@
 //!    its load is not full, it gathers from the nearest tree or plant it
 //!    knows bearing food now.
 //!    It works at it until the plant is bare or its load full (or night,
-//!    thirst or hunger calls it away). The plant is chosen once in the
-//!    content's `thought.plant_choice_hours` (D53): on its way to one it
-//!    sticks to it unless it is spent or out of reach, or a need calls.
+//!    thirst or hunger calls it away). The plant and the place are chosen
+//!    once an outing (the light brain, lot 3): on its way to one it sticks
+//!    to it unless it is spent or out of reach, or a need calls.
 //! 5. Otherwise, by day: home to the camp if it is away, and waits there.
 //!
 //! It remembers the **places** where it saw trees and plants bearing food
@@ -108,6 +108,9 @@ mod deaths;
 mod dependence;
 mod doubt;
 mod effort;
+mod going;
+#[cfg(test)]
+mod going_tests;
 mod handwork;
 #[cfg(test)]
 mod kit_tests;
@@ -131,7 +134,7 @@ pub use carte::{
     Barred as ObstacleBarred, Carte, Fade, Kind as LandmarkKind, Learnt, Size as CarteSize,
 };
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
-pub use cost::{AGES, Cost, Parts, Wake, age_group};
+pub use cost::{AGES, Cost, PIECES, Parts, Wake, age_group};
 pub use deaths::DeathLearnt;
 pub use dependence::{Bond, Count as DependenceCount, Giver};
 pub use doubt::{Checked, Doubted};
@@ -3427,6 +3430,18 @@ pub struct Mind {
     /// before which each is left alone ([`RETRY_HOURS`]); a few at most.
     left_alone: BTreeMap<(ChunkPos, Source), u64>,
     doing: Doing,
+    /// The activity its last thought set going, that its body goes on
+    /// with piece after piece between two thoughts (the light brain, lot
+    /// 3: thinking and doing apart, [`going`]).
+    going: Option<going::Going>,
+    /// A piece of its activity ended this turn: its body does the next
+    /// one without a thought, or, seeing none, it thinks, woken by this
+    /// cause ([`going::piece`]).
+    go_on: Option<Wake>,
+    /// The place it chose to gather at and what it expected of it then,
+    /// the trip's worth by its memory (the light brain, lot 3): what it
+    /// sees there on arrival is judged against it.
+    expected: Option<(PlaceKey, i64)>,
     /// Which thresholds its gauges were past when it last thought:
     /// thirsty, parched, hungry, asleep, collapsed.
     past: (bool, bool, bool, bool, bool),
@@ -3452,9 +3467,6 @@ pub struct Mind {
     /// The tick it thinks at for the dawn or the nightfall
     /// ([`WAKE_SPREAD_SECONDS`]), unless it thought since.
     wake_at: Option<u64>,
-    /// The tick it chose the plant it is going to gather from at: kept
-    /// for the content's `thought.plant_choice_hours` (D53).
-    chose_at: Option<u64>,
     /// What it said at the fire it will do today (D56), and how far it is.
     plan: Option<Plan>,
     /// The goal it holds over several days, if any (D56, amended 24
@@ -3855,6 +3867,9 @@ impl Mind {
             places: BTreeMap::new(),
             left_alone: BTreeMap::new(),
             doing: Doing::Nothing,
+            going: None,
+            go_on: None,
+            expected: None,
             past: (false, false, false, false, false),
             due: true,
             stopped: false,
@@ -3863,7 +3878,6 @@ impl Mind {
             water_day: u32::MAX,
             unseen: Vec::new(),
             wake_at: None,
-            chose_at: None,
             plan: None,
             goal: None,
             calling: None,
@@ -4478,6 +4492,14 @@ impl Mind {
         let news = self.carte.news();
         self.given_up.retain(|&(_, n)| n == news);
         self.given_up.iter().any(|&(g, _)| g == goal)
+    }
+
+    /// Whether it gave up its search of a way round to `goal` and has
+    /// learnt nothing new since ([`Mind::given_up`], read without letting
+    /// the old ones go).
+    fn gave_up(&self, goal: Pos) -> bool {
+        let news = self.carte.news();
+        self.given_up.iter().any(|&(g, n)| g == goal && n == news)
     }
 
     /// Its search of a way round to `goal` given up (lot 3e of the mental
@@ -6582,6 +6604,9 @@ pub struct Brains {
     /// sleep, lying by its carer): at night at its camp, it is at the
     /// fire.
     fell_asleep: Vec<BodyId>,
+    /// The minds whose body goes on with what it is about this turn,
+    /// with no thought (the light brain, lot 3; [`going::piece`]).
+    goers: Vec<BodyId>,
     /// The groups of the day (D56), by their caller.
     groups: BTreeMap<BodyId, Group>,
     /// The day's groups as they came home, told at the next fire (D56,
@@ -7078,6 +7103,7 @@ impl Brains {
             at_fire: BTreeMap::new(),
             evening: None,
             fell_asleep: Vec::new(),
+            goers: Vec::new(),
             groups: BTreeMap::new(),
             accounts: Vec::new(),
             measure_stops: false,
@@ -7478,6 +7504,8 @@ impl Brains {
         let memory = &mut self.memory;
         let groups = &self.groups;
         let fell_asleep = &mut self.fell_asleep;
+        let goers = &mut self.goers;
+        goers.clear();
         // Bodies and minds both by id: one walk through each.
         let (bodies, mut at) = (world.bodies(), 0);
         self.minds.retain(|&id, mind| {
@@ -7499,7 +7527,10 @@ impl Brains {
             // Drowsy, it thinks where to lie (amended 3 December 2026): a
             // body falls asleep only lying down, and lies down by its mind.
             let drowsy = !body.condition().asleep && world.sleep_holds(body, rules) == Some(true);
-            if drowsy && !mind.felt.drowsy {
+            // An infant carried thinks only of its needs (lot 3): its
+            // carrier lays it down.
+            let infant = world.is_infant(body, rules);
+            if drowsy && !mind.felt.drowsy && !infant {
                 mind.wake(id, now, spread, Wake::Drowsy);
             }
             mind.felt.drowsy = drowsy;
@@ -7509,7 +7540,7 @@ impl Brains {
             // and a body standing out then never thought again that night.
             if !body.condition().asleep && (now + u64::from(id.0)).is_multiple_of(per_minute) {
                 let dark = too_dark(world, rules, body.pos());
-                if dark && !mind.felt.dark {
+                if dark && !mind.felt.dark && !infant {
                     mind.wake(id, now, spread, Wake::Dark);
                 }
                 mind.felt.dark = dark;
@@ -7571,6 +7602,8 @@ impl Brains {
             }
             if mind.due {
                 due.push(id);
+            } else if mind.go_on.is_some() {
+                goers.push(id);
             }
             true
         });
@@ -7644,6 +7677,10 @@ impl Brains {
             self.evening = None;
         }
         self.sleepers_at_fire(world, rules);
+        // The bodies that go on with what they are about, piece after
+        // piece, with no thought (the light brain, lot 3, [`going`]):
+        // seeing no next piece, or a bell rung, they think with the due.
+        let pieces = self.go_on(world, rules, &mut due);
         // The due think, by their ids from the first one the last turn
         // left waiting, while the turn's share of work lasts.
         let cap = tick_share(world, now, self.work_per_second);
@@ -7682,6 +7719,8 @@ impl Brains {
             mind.due = false;
             mind.wake_at = None;
             mind.glance = None;
+            mind.go_on = None;
+            mind.going = None;
             mind.thoughts += 1;
             let why = cost::cause(std::mem::take(&mut mind.woke));
             self.cost.thoughts[why as usize][age_group(world.age_milli(body))] += 1;
@@ -7729,6 +7768,9 @@ impl Brains {
                     step,
                     at: now,
                 }));
+            if mind.going.is_none() {
+                going::set_going(world, rules, (id, body.pos()), mind, decision.as_ref());
+            }
             note_busy(world, land.groups, id, mind, decision.as_ref());
             settle_objective(
                 world,
@@ -7780,9 +7822,94 @@ impl Brains {
                 self.imitate_at_camp(world, rules, id);
             }
         }
+        decisions.extend(pieces);
         decisions.sort_by_key(|(id, _)| *id);
         self.cost.nanos.think += cost::since(started);
         decisions
+    }
+
+    /// The bodies of this turn's goers do the next piece of what they are
+    /// about, with no thought (the light brain, lot 3, [`going::piece`]);
+    /// at the end of a leg of a walk by its map, a body looks around
+    /// first, as at a thought: its memory kept, nothing decided. One that
+    /// sees no next piece, or whose bell rang, joins `due` and thinks,
+    /// woken by what ended its piece; what the piece's reading moved in its
+    /// mind is put back for its thought.
+    fn go_on(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        due: &mut Vec<BodyId>,
+    ) -> Vec<(BodyId, Decision)> {
+        let goers = std::mem::take(&mut self.goers);
+        let mut pieces = Vec::new();
+        if goers.is_empty() {
+            return pieces;
+        }
+        let mut land = Land {
+            groups: &mut self.groups,
+            bearers: &mut self.bearers,
+            shores: &mut self.shores,
+            food: &mut self.food,
+            memory: &mut self.memory,
+            news: &mut self.news,
+            reserves: &mut self.reserves,
+        };
+        for &id in &goers {
+            let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
+                continue;
+            };
+            let Some(wake) = mind.go_on.take() else {
+                continue;
+            };
+            if mind.due {
+                continue;
+            }
+            let going = mind.going;
+            if matches!(going, Some(going::Going::Leg(_))) {
+                land.food.refresh(world, rules);
+                let looked = Instant::now();
+                look_timed(
+                    world,
+                    rules,
+                    (id, body.pos()),
+                    mind,
+                    &mut land,
+                    &mut self.cost.nanos,
+                );
+                self.cost.nanos.look += cost::since(looked);
+                if !mind.unseen.is_empty() {
+                    self.pending.insert(id);
+                }
+            }
+            let (walk, doing, corner) = (mind.carte.walk.clone(), mind.doing, mind.corner);
+            // As at a thought, the time it set itself is let go and set
+            // anew by what it does ([`Brains::think`]: its rest weighed
+            // again with the piece); its thought, it is given back.
+            let timer = mind.wake_at.take();
+            if let Some(decision) = going::piece(world, rules, &mut land, (id, body), mind) {
+                if let Some(g) = going {
+                    self.cost.pieces[g.index()] += 1;
+                }
+                if decision.why == Why::Rest {
+                    mind.going = None;
+                }
+                (mind.stopped, mind.blocked) = (false, None);
+                note_busy(world, land.groups, id, mind, Some(&decision));
+                pieces.push((id, decision));
+            } else {
+                (mind.carte.walk, mind.doing, mind.corner) = (walk, doing, corner);
+                mind.wake_at = timer;
+                mind.going = None;
+                mind.due = true;
+                mind.woke |= wake.bit();
+                due.push(id);
+            }
+        }
+        due.sort_unstable();
+        due.dedup();
+        self.goers = goers;
+        pieces
     }
 
     /// What the brain cost so far (the light brain's step 0): a measure,
@@ -11250,6 +11377,33 @@ impl Brains {
         }
     }
 
+    /// The dawn or the dusk heard (the audit of wakes): each awake mind
+    /// thinks, in its own tick by its id.
+    fn dawn_dusk(&mut self, world: &World, rules: &Content) {
+        let thought = &rules.needs.thought;
+        // Each in its tick, by its id: not all at once.
+        let now = world.tick().0;
+        let spread = wake_spread(world);
+        for (id, mind) in &mut self.minds {
+            // A sleeper does not hear the dawn nor the dusk
+            // (the audit of wakes, step 2): it thinks when it
+            // wakes, its sleep done.
+            if !thought.wake_asleep
+                && world
+                    .body(*id)
+                    .is_some_and(|b| sleeps_on(world, b, rules, mind.past.2))
+            {
+                continue;
+            }
+            // An infant carried thinks only of its needs (the
+            // light brain, lot 3).
+            if world.body(*id).is_some_and(|b| world.is_infant(b, rules)) {
+                continue;
+            }
+            mind.wake(*id, now, spread, Wake::DawnDusk);
+        }
+    }
+
     /// Marks the minds the tick's events concern.
     fn notice(&mut self, events: &[Event], world: &World, rules: &Content) {
         let thought = &rules.needs.thought;
@@ -11259,22 +11413,7 @@ impl Brains {
         for event in events {
             let body = match event {
                 Event::DayStarted { .. } | Event::NightFell { .. } => {
-                    // Each in its tick, by its id: not all at once.
-                    let now = world.tick().0;
-                    let spread = wake_spread(world);
-                    for (id, mind) in &mut self.minds {
-                        // A sleeper does not hear the dawn nor the dusk
-                        // (the audit of wakes, step 2): it thinks when it
-                        // wakes, its sleep done.
-                        if !thought.wake_asleep
-                            && world
-                                .body(*id)
-                                .is_some_and(|b| sleeps_on(world, b, rules, mind.past.2))
-                        {
-                            continue;
-                        }
-                        mind.wake(*id, now, spread, Wake::DawnDusk);
-                    }
+                    self.dawn_dusk(world, rules);
                     continue;
                 }
                 Event::BodyStopped { body, .. }
@@ -11311,9 +11450,16 @@ impl Brains {
                     || !world
                         .body(body)
                         .is_some_and(|b| sleeps_on(world, b, rules, mind.past.2));
-                if heard {
-                    mind.due = true;
-                    mind.woke |= wake_of(event).bit();
+                if heard && !mind.due && going::ends_a_piece(mind.going, event, mind.doing) {
+                    // A piece of what it is about ended: its body does the
+                    // next, or it thinks (the light brain, lot 3).
+                    mind.go_on = Some(wake_of(event));
+                } else if heard {
+                    // An infant carried thinks only of its needs (lot 3).
+                    if !world.body(body).is_some_and(|b| world.is_infant(b, rules)) {
+                        mind.due = true;
+                        mind.woke |= wake_of(event).bit();
+                    }
                 } else {
                     // Asleep, it hears nothing (step 2): fallen asleep
                     // on its way or at its work, it drops what it was
@@ -12549,11 +12695,8 @@ fn decide_own(
         if can_carry
             && !fed
             && !going_home
-            && let (Some(goal), fresh) = to_gather(mind, bearers, groups)
+            && let (Some(goal), _) = to_gather(mind, bearers, groups)
         {
-            if fresh {
-                mind.chose_at = Some(now);
-            }
             let decision = go_for(world, rules, (id, here), mind, goal, (Why::Hunger, news));
             let decision = follow_or_wait(world, rules, groups, id, mind, decision, now);
             return mind.says(decision, Means::GatherHungry);
@@ -12694,10 +12837,7 @@ fn decide_own(
     } else {
         (None, false)
     };
-    if let (Some(goal), fresh) = gather {
-        if fresh {
-            mind.chose_at = Some(now);
-        }
+    if let (Some(goal), _) = gather {
         let decision = go_for(world, rules, (id, here), mind, goal, (Why::Gather, news));
         let decision = follow_or_wait(world, rules, groups, id, mind, decision, now);
         return mind.says(decision, Means::GatherStore);
@@ -12939,6 +13079,11 @@ fn decide_own(
             } else {
                 None
             };
+            // Its search given up, the way its map knows is left to it
+            // (the light brain, lot 3, [`search_first`]).
+            if next.is_none() && mind.gave_up(camp) {
+                next = way_back(world, rules, mind, (here, camp, false));
+            }
         }
         if let Some(target) = next {
             let aim = in_the_dark(world, rules, (id, here, camp, target), mind);
@@ -13830,14 +13975,6 @@ fn dark_walk_extra_umin(there: u64, back: u64, gathered_umin: u64, trip: Trip) -
     dark.saturating_mul(1000 - pace) / pace
 }
 
-/// Is the choice made at `Mind::chose_at` still fresh: less than the
-/// content's `thought.plant_choice_hours` old (D53).
-fn still_chosen(world: &World, rules: &Content, mind: &Mind, now: u64) -> bool {
-    let hours = u64::from(rules.needs.thought.plant_choice_hours);
-    mind.chose_at
-        .is_some_and(|at| now < at.saturating_add(hours.saturating_mul(hour(world))))
-}
-
 /// Is the place `key` (squares of `side`) one to go to now from `here`:
 /// known, bearing something not spent, not closed by what it lived there
 /// ([`Closed`], lot A), and not
@@ -13858,8 +13995,9 @@ fn place_open(
 }
 
 /// What the body goes for to gather (D53), and whether the choice is
-/// fresh. Kept while it holds and was chosen less than the content's
-/// `thought.plant_choice_hours` ago: the tree or plant it is going to
+/// fresh. Kept while it holds (chosen once an outing, the light brain,
+/// lot 3: before, an hour at most, `thought.plant_choice_hours`): the
+/// tree or plant it is going to
 /// (`Doing::ToGather`), if its kind bears, it is not left alone and its
 /// place is open; else the place it is going to (`Doing::ToPlace`), if
 /// open. Else chosen anew: the place worth most ([`place_to_gather`]);
@@ -13877,12 +14015,14 @@ fn goal<'a>(
     now: u64,
 ) -> (Option<Goal<'a>>, bool) {
     let side = place_side(rules);
-    let kept = still_chosen(world, rules, mind, now);
+    // Chosen once an outing (the light brain, lot 3): what it goes to is
+    // kept while it holds (its kind bearing, its place open, not barred),
+    // not weighed again at each thought nor each hour; the plan failing,
+    // it chooses anew.
     // The plants it sees another at work on (D45, amended 3 December
     // 2026): one does not go to a bush someone is picking.
     let taken = seen_at_work(world, rules, id, here);
     if let Doing::ToGather(aim) = mind.doing
-        && kept
         && !taken.contains(&aim.key)
         && let Some(bears) = mind.seasons.now(aim.kind)
         && mind
@@ -13907,9 +14047,7 @@ fn goal<'a>(
     }
     let mut fresh = false;
     let mut place = match mind.doing {
-        Doing::ToPlace(key) if kept && place_open(world, rules, mind, (key, side, here)) => {
-            Some(key)
-        }
+        Doing::ToPlace(key) if place_open(world, rules, mind, (key, side, here)) => Some(key),
         _ => {
             fresh = true;
             // The place it stands on is read as it is, no trip to weigh
@@ -13919,7 +14057,10 @@ fn goal<'a>(
             if place_open(world, rules, mind, (standing, side, here)) {
                 Some(standing)
             } else {
-                place_to_gather(world, rules, here, mind, side, None).map(|(key, _)| key)
+                place_to_gather(world, rules, here, mind, side, None).map(|(key, worth)| {
+                    mind.expected = Some((key, worth));
+                    key
+                })
             }
         }
     };
@@ -13946,12 +14087,21 @@ fn goal<'a>(
                 // instead; its corner kept, the other places are not
                 // weighed again (amended 3 December 2026).
                 let kept = mind.corner.is_some_and(|c| c.key == key && c.weighed < now);
+                // The quick sort (the light brain, lot 3): what it sees
+                // here is worth what it expected when it chose the place,
+                // by its own memory then; it stays. Less, it was let down:
+                // the other places are weighed.
+                let met = mind
+                    .expected
+                    .is_some_and(|(k, expected)| k == key && worth >= expected);
                 if !kept
+                    && !met
                     && let Some((other, better)) =
                         place_to_gather(world, rules, here, mind, side, Some(key))
                     && better > worth
                 {
                     fresh = true;
+                    mind.expected = Some((other, better));
                     place = Some(other);
                     continue;
                 }
@@ -13977,7 +14127,10 @@ fn goal<'a>(
             });
         }
         fresh = true;
-        place = place_to_gather(world, rules, here, mind, side, None).map(|(key, _)| key);
+        place = place_to_gather(world, rules, here, mind, side, None).map(|(key, worth)| {
+            mind.expected = Some((key, worth));
+            key
+        });
     }
     (None, fresh)
 }
@@ -16892,7 +17045,43 @@ fn way_back(
         .carte
         .landmark(carte::Kind::Home, place_of(camp, place_side(rules)))?
         .id;
-    map_walk(world, rules, mind, here, (to, goal))
+    let first = map_walk(world, rules, mind, here, (to, goal))?;
+    // The way its map knows weighed against a way round, as when it sets
+    // off ([`search_first`]; the light brain, lot 3: seed 503, journée
+    // 67, a boy stopped by the river 300 tiles from his camp took the way
+    // back along his whole day's thread, 8,629 tiles, south-west all
+    // night).
+    let tiles = mind.carte.walk.as_ref().map_or(0, |w| {
+        u64::try_from(walk_tiles(here, &w.points)).unwrap_or(u64::MAX)
+    });
+    if search_first(world, rules, mind, (here, camp), tiles) {
+        mind.carte.walk = None;
+        return None;
+    }
+    Some(first)
+}
+
+/// Whether a body at `here`, the line to `to` barred by an obstacle it
+/// keeps, searches a way round before it takes the way its map knows,
+/// `walk` tiles long (the light brain, lot 3): its known way is longer
+/// than the walk it expects round what bars it, the straight line times
+/// its own learnt detour (the measure [`search_kj`] and [`Mind::reach`]
+/// take), it can see to search (not in the dark), and it has not given
+/// up its search there since it last learnt something. Before, the way
+/// its map knew was taken whatever its length.
+fn search_first(
+    world: &World,
+    rules: &Content,
+    mind: &Mind,
+    (here, to): (Pos, Pos),
+    walk: u64,
+) -> bool {
+    let straight = u64::try_from(far(here, to).isqrt()).unwrap_or(u64::MAX);
+    let expected = straight.saturating_mul(mind.carte.detour_permille()) / 1000;
+    walk > expected
+        && !too_dark(world, rules, here)
+        && mind.bars(world, (here, to))
+        && !mind.gave_up(to)
 }
 
 /// `id` sets off from `here` to its home `camp` by the way it walked
@@ -17240,6 +17429,15 @@ fn set_off(
     }
     match reach {
         MapReach::Known(mut walk) => {
+            // Its known way far longer than a way round it expects, the
+            // line barred: it searches along what bars it first (the
+            // light brain, lot 3, [`search_first`]).
+            let tiles = u64::try_from(walk_tiles(here, &walk.points)).unwrap_or(u64::MAX);
+            if search_first(world, rules, mind, (here, camp), tiles)
+                && let Some(step) = detour_step(world, rules, mind, (id, here, camp))
+            {
+                return Some((step, false));
+            }
             walk.goal = carte::Goal::Home(camp);
             take_walk(mind, here, walk).map(|p| (p, true))
         }
@@ -22257,7 +22455,7 @@ mod tests {
     }
 
     #[test]
-    fn it_sticks_to_the_place_it_chose_for_an_hour_unless_it_is_spent() {
+    fn it_sticks_to_the_place_it_chose_while_it_holds_unless_it_is_spent() {
         let (mut world, rules, id, _) = by_a_ripe_bramble(0);
         let here = world.body(id).unwrap().pos();
         let side = place_side(&rules);
@@ -22276,9 +22474,14 @@ mod tests {
                 other => panic!("not going to a place: {other:?}"),
             }
         };
-        // By day with no store, it sets off for the bramble corner.
+        // By day with no store, it sets off for the bramble corner, what
+        // it expects of it kept: on arrival, what it sees there is sorted
+        // against it.
         assert_eq!(going_to(&world, &mut mind), east(2));
-        let chose_at = mind.chose_at.expect("a fresh choice");
+        assert!(
+            mind.expected
+                .is_some_and(|(k, worth)| k == east(2) && worth > 0)
+        );
         // A hazel corner, far richer, comes to mind: half an hour later
         // it keeps its choice.
         mind.places.insert(east(4), place_with(&food, hazel, 1));
@@ -22286,15 +22489,15 @@ mod tests {
         let half = hour(&world) / 2;
         world.advance(half, &rules, &mut events);
         assert_eq!(going_to(&world, &mut mind), east(2));
-        assert_eq!(mind.chose_at, Some(chose_at), "not chosen again");
-        // The hour over, it chooses again, and takes the richer one.
-        world.advance(hour(&world) - half, &rules, &mut events);
-        assert_eq!(going_to(&world, &mut mind), east(4));
-        assert_eq!(mind.chose_at, Some(world.tick().0));
-        // Spent for the year, it is left at once for the other.
-        let year = food.now(hazel).unwrap().year;
-        mind.places.get_mut(&east(4)).unwrap().spend(hazel, year);
+        // The hour over, it keeps it still: chosen once an outing (the
+        // light brain, lot 3; before, it chose again after an hour).
+        world.advance(hour(&world) * 3, &rules, &mut events);
         assert_eq!(going_to(&world, &mut mind), east(2));
+        // The place spent for the year, it is left at once: it chooses
+        // again, and takes the richer one.
+        let year = food.now(bramble).unwrap().year;
+        mind.places.get_mut(&east(2)).unwrap().spend(bramble, year);
+        assert_eq!(going_to(&world, &mut mind), east(4));
         // Walking home, it holds that walk (corrected 4 December 2026):
         // the place it knew when it chose home is no news.
         let mut walking_home = mind.clone();
@@ -22328,7 +22531,6 @@ mod tests {
         .expect("a plant at its place")
         .0;
         mind.doing = Doing::ToGather(target.aim);
-        mind.chose_at = Some(world.tick().0);
         let mut events = Vec::new();
         world.advance(1, &rules, &mut events);
         let (chosen, fresh) = goal(
@@ -22956,6 +23158,96 @@ mod tests {
             target.centre(),
             |p| map.is_passable(p)
         ));
+    }
+
+    /// [`behind_a_wall`], the body come from its camp by `legs`, the wall
+    /// it saw kept.
+    fn come_round_the_wall(legs: &[Pos]) -> (World, Content, Mind, BodyId, Pos, Pos) {
+        let (world, rules, mut mind, here) = behind_a_wall();
+        let id = world.bodies[0].id();
+        let camp = Pos::new(40, 20);
+        walk_legs(world.map(), &rules, &mut mind, camp, legs);
+        mind.keep_obstacle(&world, &rules, (Pos::new(71, 20), camp), Blockage::Rock);
+        assert!(mind.bars(&world, (here, camp)), "the wall kept");
+        assert!(matches!(
+            mind.reach(&world, &rules, (here, camp)),
+            MapReach::Known(_)
+        ));
+        (world, rules, mind, id, here, camp)
+    }
+
+    #[test]
+    fn barred_from_home_its_known_way_far_longer_than_it_expects_round_it_searches_first() {
+        // The light brain, lot 3 (seed 503, journée 67, person 58): a boy
+        // stopped by the river 300 tiles from his camp took the way back
+        // along his whole day's thread, 8,629 tiles, south-west all night.
+        // The way its map knows is weighed against the walk it expects
+        // round what bars it, the straight line times its own learnt
+        // detour: far longer, it searches along the wall first; given up,
+        // the known way; in the dark, the known way.
+        let legs = [Pos::new(40, 130), Pos::new(100, 130), Pos::new(100, 20)];
+        let (mut world, rules, mut mind, id, here, camp) = come_round_the_wall(&legs);
+        assert_eq!(mind.carte.detour_permille(), 1000, "no detour learnt");
+        let (step, by_map) = set_off(&world, &rules, &mut mind, (id, here, camp)).expect("a step");
+        assert!(!by_map, "it searches round first");
+        assert!(mind.detour.is_some_and(|d| d.goal == camp));
+        assert!(clear_line(world.map(), here, step));
+        // Its search given up, nothing learnt since: its known way.
+        mind.detour = None;
+        mind.give_up(camp);
+        let (_, by_map) = set_off(&world, &rules, &mut mind, (id, here, camp)).expect("a step");
+        assert!(by_map, "its known way after giving up");
+        // In the dark it does not search: its known way.
+        let (_, _, mut dark, _, _, _) = come_round_the_wall(&legs);
+        world.tick.0 = world.calendar().ticks_per_day() * 63 / 100;
+        assert!(too_dark(&world, &rules, here));
+        let (_, by_map) = set_off(&world, &rules, &mut dark, (id, here, camp)).expect("a step");
+        assert!(by_map, "in the dark, its known way");
+    }
+
+    #[test]
+    fn barred_from_home_its_known_way_shorter_than_the_search_it_expects_it_takes_it() {
+        // The same wall, but it learnt that a way round costs it much: a
+        // loop to a grove west of its camp and back, 250 tiles for 30
+        // straight, the only way it knows there. Its
+        // way home round the wall, 170 tiles for 60 straight, is shorter
+        // than the walk it expects round the wall: it takes it.
+        let (world, rules, mut mind, here) = behind_a_wall();
+        let id = world.bodies[0].id();
+        let camp = Pos::new(40, 20);
+        let grove = Pos::new(10, 20);
+        let map = world.map().clone();
+        walk_legs(
+            &map,
+            &rules,
+            &mut mind,
+            camp,
+            &[Pos::new(40, 130), Pos::new(10, 130), grove],
+        );
+        mind.places
+            .insert(place_of(grove, place_side(&rules)), Place::default());
+        mind.arrive(&map, &rules, (carte::Kind::Gathered, grove, 0));
+        walk_legs(
+            &map,
+            &rules,
+            &mut mind,
+            grove,
+            &[Pos::new(10, 130), Pos::new(40, 130), camp],
+        );
+        walk_legs(
+            &map,
+            &rules,
+            &mut mind,
+            camp,
+            &[Pos::new(40, 75), Pos::new(100, 75), here],
+        );
+        mind.keep_obstacle(&world, &rules, (Pos::new(71, 20), camp), Blockage::Rock);
+        assert!(mind.bars(&world, (here, camp)));
+        let detour = mind.carte.detour_permille();
+        assert!(detour > 3000, "{detour}");
+        let (_, by_map) = set_off(&world, &rules, &mut mind, (id, here, camp)).expect("a step");
+        assert!(by_map, "its known way, shorter than its search");
+        assert!(mind.detour.is_none());
     }
 
     #[test]

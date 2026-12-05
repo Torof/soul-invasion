@@ -283,3 +283,37 @@ fn its_walk_into_a_wood_where_it_would_lose_her_is_not_taken() {
         assert_eq!(kept.is_some(), !wood, "wood {wood}");
     }
 }
+
+#[test]
+fn near_its_carer_who_sets_off_again_it_walks_behind_her_with_no_thought() {
+    // The light brain, lot 3: walking behind her is the following its
+    // thought chose; she sets off again in its sight, it follows with no
+    // new thought. Out of its sight, it thinks.
+    for seen in [true, false] {
+        let (mut world, rules, mut brains, mother, child) = mother_and_child(5);
+        put(&mut world, &rules, child, Pos::new(30, 30));
+        let far = if seen { 32 } else { 200 };
+        put(&mut world, &rules, mother, Pos::new(far, 30));
+        world.tick.0 = world.calendar().ticks_per_day() / 5;
+        for mind in brains.minds.values_mut() {
+            (mind.due, mind.wake_at) = (false, None);
+        }
+        brains.minds.get_mut(&child).unwrap().carer.watch = Some((mother, carer::Watch::Near));
+        walk(&mut world, &rules, mother, Pos::new(far + 90, 30));
+        let before = brains.cost.total();
+        let decided = brains.think(&world, &rules, &[]);
+        let its: Vec<_> = decided.iter().filter(|(b, _)| *b == child).collect();
+        let pieces = brains.cost.pieces[super::going::Going::Follow.index()];
+        if seen {
+            assert_eq!(pieces, 1);
+            assert_eq!(brains.cost.total(), before, "no thought");
+            assert!(
+                matches!(its[..], [(_, Decision { intention: Intention::Follow { leader, .. }, why: Why::Carer })] if *leader == mother),
+                "{its:?}"
+            );
+        } else {
+            assert_eq!(pieces, 0);
+            assert!(brains.cost.total() > before, "it thinks");
+        }
+    }
+}

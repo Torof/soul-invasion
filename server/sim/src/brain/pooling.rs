@@ -823,6 +823,15 @@ fn hungry_young_seen(
         .map(|y| (y.id(), y.pos()))
 }
 
+/// The next mouthful or handful for the young one is a piece of the same
+/// feeding, no new thought (the light brain, lot 3): its body goes on at
+/// the next turn ([`super::going::piece`]), or, seeing it cannot, it
+/// thinks.
+fn feeds_on(mind: &mut Mind) {
+    mind.going = Some(super::going::Going::Feed);
+    mind.go_on = Some(super::Wake::Hearth);
+}
+
 /// **Feeding the young** (D58, the audit of wakes, step 5, the project
 /// lead's own point on 26 November 2026): awake, grown or past
 /// `fed_until_years`, `id` sees a young one of its hearth hungry near it
@@ -889,8 +898,7 @@ pub(super) fn feed_young(
             // back (no event of its own follows a meal it gives: without
             // this it stood a mouthful later, the handful in its arms).
             mind.doing = Doing::Nothing;
-            mind.due = true;
-            mind.woke |= super::Wake::Hearth.bit();
+            feeds_on(mind);
             reserves.handed.insert(young);
             if rules.needs.dependence.on() {
                 reserves.feeding.insert(item, id);
@@ -925,8 +933,7 @@ pub(super) fn feed_young(
                     .saturating_sub(first.kj * take / u64::from(mass.max(1)));
             }
             mind.doing = Doing::ToFeed(young);
-            mind.due = true;
-            mind.woke |= super::Wake::Hearth.bit();
+            feeds_on(mind);
             return decision(Intention::PickUp {
                 body: id,
                 item: first.item,
@@ -1198,8 +1205,10 @@ pub(super) fn put_down(
         // longer home at a reserve beyond its home's few tiles, walked
         // home and back to the reserve for the next heap).
         mind.doing = Doing::ToReserve(tile);
-        mind.due = true;
-        mind.woke |= super::Wake::Hearth.bit();
+        // The next heap is a piece of the same laying down, no new
+        // thought (the light brain, lot 3).
+        mind.going = Some(super::going::Going::Lay);
+        mind.go_on = Some(super::Wake::Hearth);
         news.push(News::PutDown {
             body: id,
             item: spare.item,

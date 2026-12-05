@@ -4260,11 +4260,6 @@ pub struct Thought {
     /// meal at every mouthful, nor think of hunger ninety times a day
     /// while it hovers at the threshold.
     pub fed_under: u32,
-    /// How long, in game hours, a body sticks to the tree or plant it
-    /// chose to gather from: chosen again only after that long, or when
-    /// the plant is spent or out of reach, or another need calls. One
-    /// looks at the pantry once in a while, not at every step.
-    pub plant_choice_hours: u32,
     /// The side, in tiles, of a place a body remembers trees and plants
     /// bearing food by (a corner, not a bush): divides a chunk's side
     /// ([`crate::map::CHUNK_SIZE`]), so a place lies in one chunk.
@@ -4439,7 +4434,6 @@ impl Default for Thought {
         Self {
             plant_sight_tiles: 30,
             fed_under: 30,
-            plant_choice_hours: 1,
             place_tiles: 16,
             places_remembered: 48,
             patch_tiles: 4,
@@ -4460,11 +4454,6 @@ impl Thought {
         if self.fed_under > 100 {
             return Err(ContentError::Needs(
                 "thought: fed_under is a point of a 0 to 100 gauge",
-            ));
-        }
-        if self.plant_choice_hours == 0 {
-            return Err(ContentError::Needs(
-                "thought: plant_choice_hours is an hour or more",
             ));
         }
         if self.place_tiles == 0 || !CHUNK_SIZE.is_multiple_of(self.place_tiles) {
@@ -6432,10 +6421,6 @@ impl Content {
             (
                 "thought.plant_sight_tiles",
                 self.needs.thought.plant_sight_tiles,
-            ),
-            (
-                "thought.plant_choice_hours",
-                self.needs.thought.plant_choice_hours,
             ),
             (
                 "thought.places_remembered",
