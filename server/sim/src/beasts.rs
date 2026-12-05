@@ -4,13 +4,15 @@
 //! animals: when they come, they replace this law, and the belief the
 //! people hold of it stays.
 //!
-//! Each hour of the night, a body asleep out of its camp (beyond
-//! `camp_tiles` of the home its mind holds, [`World::home_of`]) may be
-//! killed: `ppm_per_hour` alone and far from its camp, `near_permille` of
-//! it within `far_minutes` of its camp, `company_permille` of it with
-//! another body not an infant within `company_tiles`. A body of no known
-//! home has no camp to be out of: no beast draws on it (a simplification,
-//! named). The outcome is death: the world holds no injury yet (named).
+//! Each hour of the night, a body asleep out of every camp (beyond
+//! `camp_tiles` of the fire of every campement of living people, D64's,
+//! [`World::nearest_fire`]) may be killed: `ppm_per_hour` alone and far
+//! from every camp, `near_permille` of it within `far_minutes` of one,
+//! `company_permille` of it with another body not an infant within
+//! `company_tiles`. The danger is sleeping out of a camp, not having a
+//! home (amended the same day): a body with no home, or in a world with no
+//! campement, sleeping away from every camp is the most exposed. The
+//! outcome is death: the world holds no injury yet (named).
 //! The body lies where it died, and the death's cause, [`Death::Beast`],
 //! is the marks a beast leaves on it: whoever sees it lives the episode.
 //!
@@ -59,20 +61,21 @@ impl World {
     }
 
     /// The chance, in millionths, that a beast kills `id` this hour, asleep
-    /// where it lies: none in its camp or with no home known; else the
-    /// content's, lessened near its camp and in company.
+    /// where it lies: none in a camp; else the content's, lessened near a
+    /// camp and in company.
     #[must_use]
     pub fn beast_ppm(&self, rules: &Content, beasts: &Beasts, id: BodyId) -> u64 {
-        let (Some(body), Some(home)) = (self.body(id), self.home_of(id)) else {
+        let Some(body) = self.body(id) else {
             return 0;
         };
         let here = body.pos();
+        let fire = self.nearest_fire(here);
         let camp = i32::try_from(beasts.camp_tiles).unwrap_or(i32::MAX);
-        if within(here, home, camp) {
+        if fire.is_some_and(|f| within(here, f, camp)) {
             return 0;
         }
         let mut ppm = u64::from(beasts.ppm_per_hour);
-        if !self.beast_far(rules, beasts, (here, home)) {
+        if fire.is_some_and(|f| !self.beast_far(rules, beasts, (here, f))) {
             ppm = ppm * u64::from(beasts.near_permille) / 1000;
         }
         let reach = i32::try_from(beasts.company_tiles).unwrap_or(i32::MAX);
@@ -86,6 +89,20 @@ impl World {
             ppm = ppm * u64::from(beasts.company_permille) / 1000;
         }
         ppm
+    }
+
+    /// The fire of the campement of living people nearest `at` (D64, as the
+    /// brains last told, [`World::set_camps`]), if any.
+    #[must_use]
+    pub fn nearest_fire(&self, at: Pos) -> Option<Pos> {
+        self.camps
+            .iter()
+            .filter(|(b, _)| self.body(**b).is_some())
+            .map(|(_, &(_, fire))| fire)
+            .min_by_key(|f| {
+                let (dx, dy) = (i64::from(f.x - at.x), i64::from(f.y - at.y));
+                (dx * dx + dy * dy, f.x, f.y)
+            })
     }
 
     /// Whether `here` lies far from `home`: `far_minutes` or more of
@@ -109,8 +126,8 @@ mod tests {
     use crate::map::{Map, Terrain};
     use crate::time::Calendar;
 
-    /// A grass field at midnight with life on and the beasts of the
-    /// content, `id` asleep at `at`, its home at (500, 500).
+    /// A grass field at midnight with the beasts of the content, `id`
+    /// asleep at `at`, a campement's fire at (500, 500), its own.
     fn night(at: Pos) -> (Content, World, BodyId) {
         let mut rules = Content::sample();
         rules.needs.beasts = Some(Beasts::placeholders());
@@ -119,7 +136,7 @@ mod tests {
             Map::filled(1300, 1000, Terrain::Grass),
         );
         let id = world.spawn_body(at);
-        world.set_homes([(id, Pos::new(500, 500))]);
+        world.set_camps([(id, 0, Pos::new(500, 500))]);
         let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
         world.advance(midnight + (2400 - midnight) / 2, &rules, &mut Vec::new());
         assert!(world.is_night(&rules));
@@ -143,10 +160,16 @@ mod tests {
         let (rules, mut world, id) = night(far);
         world.spawn_body(Pos::new(far.x + 3, far.y));
         assert_eq!(world.beast_ppm(&rules, &beasts, id), 48);
-        // No home known: no camp to be out of.
-        let (rules, mut world, id) = night(far);
-        world.set_homes(std::iter::empty());
-        assert_eq!(world.beast_ppm(&rules, &beasts, id), 0);
+        // The danger is sleeping out of a camp, not having one: of no
+        // campement, near another's fire, as near; in a world with no
+        // campement at all, the most exposed.
+        let (rules, mut world, id) = night(Pos::new(530, 500));
+        let other = world.spawn_body(Pos::new(500, 500));
+        world.set_camps([(other, 3, Pos::new(500, 500))]);
+        assert_eq!(world.beast_ppm(&rules, &beasts, id), 144);
+        let (rules, mut world, id) = night(Pos::new(530, 500));
+        world.set_camps(std::iter::empty());
+        assert_eq!(world.beast_ppm(&rules, &beasts, id), 480);
     }
 
     #[test]

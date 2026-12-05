@@ -980,8 +980,9 @@ pub(super) fn burn_mark(
 /// What one who comes upon a body killed by a beast reads of that death
 /// (5 December 2026), each circumstance the content's `learning.beast`
 /// notes, read at the death from the place it lies: whether it lay alone
-/// (nobody in sight of it), far from its camp (its home, a walk of
-/// `lost.far_minutes` or more straight at its pace), under trees, the moon,
+/// (nobody in sight of it), far from any camp (the nearest
+/// campement's fire, a walk of `lost.far_minutes` or more straight at its
+/// pace; none at all, far), under trees, the moon,
 /// the season. Read once for every seer: the scene is the same to all.
 pub(super) fn perceive_beast(
     world: &World,
@@ -996,8 +997,12 @@ pub(super) fn perceive_beast(
     };
     let day = today(world);
     let far = || {
-        let (Some(body), Some(home)) = (world.fallen(dead), world.home_of(dead)) else {
+        let Some(body) = world.fallen(dead) else {
             return false;
+        };
+        // Far from every camp: the nearest campement's fire; none, far.
+        let Some(home) = world.nearest_fire(at) else {
+            return true;
         };
         let far_minutes = learning
             .lost
@@ -2825,7 +2830,7 @@ pub(super) mod tests {
         world.advance(1100, &rules, &mut Vec::new());
         assert!(world.is_night(&rules));
         // The two others stand far beyond sight; the dead lies asleep,
-        // its home 300 tiles off.
+        // its campement's fire 300 tiles off.
         let away = (0..768)
             .flat_map(|y| (0..768).map(move |x| Pos::new(x, y)))
             .find(|&p| world.map().is_passable(p) && super::super::far(p, here) > 300 * 300)
@@ -2837,7 +2842,8 @@ pub(super) mod tests {
                 b.at = away.centre();
             }
         }
-        world.set_homes([(dead, Pos::new(here.x + 300, here.y))]);
+        let fire = Pos::new(here.x + 300, here.y);
+        world.set_camps([(dead, 0, fire), (seer, 0, fire), (other, 0, fire)]);
         let mut events = Vec::new();
         world.beasts_hour(&rules, &mut events);
         assert!(world.body(dead).is_none(), "killed");
