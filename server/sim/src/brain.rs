@@ -7901,7 +7901,14 @@ impl Brains {
                 continue;
             }
             let going = mind.going;
-            if matches!(going, Some(going::Going::Leg(_))) {
+            // At a point of its way, or come where it walked to (lot 4),
+            // it looks around, as at a thought.
+            let arrived = match going {
+                Some(going::Going::Leg(_) | going::Going::Walk(_)) => true,
+                Some(going::Going::Corner(_)) => matches!(mind.doing, Doing::ToPlace(_)),
+                _ => false,
+            };
+            if arrived {
                 land.food.refresh(world, rules);
                 let looked = Instant::now();
                 look_timed(
@@ -7923,22 +7930,8 @@ impl Brains {
             // again with the piece); its thought, it is given back.
             let timer = mind.wake_at.take();
             if let Some(decision) = going::piece(world, rules, &mut land, (id, body), mind) {
-                let drink = matches!(decision.intention, Intention::Drink { .. });
                 if let Some(g) = going {
-                    let kind = if drink {
-                        going::Going::DRINK
-                    } else {
-                        g.index()
-                    };
-                    self.cost.pieces[kind] += 1;
-                }
-                if drink {
-                    // A drink on the way of what it is about answers its
-                    // thirst: its objective's slot hears it as from a
-                    // thought (D60: at the water it drinks, a reflex).
-                    mind.slot.begin();
-                    mind.slot.say(Means::DrinkHere);
-                    settle_objective(world, rules, (id, body), mind, true, land.news);
+                    self.cost.pieces[g.index()] += 1;
                 }
                 if decision.why == Why::Rest {
                     mind.going = None;

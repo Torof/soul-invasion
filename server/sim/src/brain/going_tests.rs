@@ -404,9 +404,12 @@ fn a_hungry_body_eats_the_food_at_its_feet_mouthful_after_mouthful_with_one_thou
 }
 
 #[test]
-fn thirsty_at_the_water_in_its_meal_it_drinks_and_eats_on_with_no_thought() {
-    // The light brain, lot 4: a drink with water at hand is a piece of
-    // what it is about.
+fn thirsty_in_its_meal_it_stops_and_thinks() {
+    // The light brain, lot 4: a drink is a thought of its own. One
+    // draught quenches the thirst, so there is no drink to go on with;
+    // tried as a piece of whatever it was about, it went on with it past
+    // the moment a thought weighs the rest of its day, and more bodies
+    // were lost in the dark (seeds 503 and 504).
     let rules = rules();
     let mut map = Map::filled(64, 64, Terrain::Grass).with_camp(5, 5);
     map.set(Pos::new(31, 30), Terrain::Water);
@@ -419,7 +422,7 @@ fn thirsty_at_the_water_in_its_meal_it_drinks_and_eats_on_with_no_thought() {
     brains.adopt_at(&world, &rules, id, Pos::new(5, 5));
     world.bodies[0].condition.deficit_j = 95 * u64::from(rules.needs.kj_per_hunger_point) * 1000;
     world.bodies[0].condition.hunger = Gauge::at(95);
-    let (mut ate, mut drank, mut thirsty) = (0, 0, false);
+    let (mut drank, mut thirsty) = (0, false);
     let at_meal = thoughts_from_going(
         &mut world,
         &rules,
@@ -437,19 +440,14 @@ fn thirsty_at_the_water_in_its_meal_it_drinks_and_eats_on_with_no_thought() {
             }
         },
         |_, events| {
-            for e in events {
-                match e {
-                    Event::BodyAte { body, .. } if *body == id => ate += 1,
-                    Event::BodyDrank { body, .. } if *body == id => drank += 1,
-                    _ => {}
-                }
-            }
-            drank >= 1 && ate >= 2
+            drank += events
+                .iter()
+                .filter(|e| matches!(e, Event::BodyDrank { body, .. } if *body == id))
+                .count();
+            drank >= 1
         },
     )
     .expect("a meal set going");
     assert_eq!(drank, 1, "it drank");
-    assert!(ate >= 2, "{ate} mouthfuls");
-    assert_eq!(brains.cost.pieces[Going::DRINK], 1, "the drink a piece");
-    assert_eq!(thoughts(&brains), at_meal, "no thought after the first");
+    assert!(thoughts(&brains) > at_meal, "its thirst a bell: it thought");
 }

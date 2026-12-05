@@ -32,6 +32,14 @@
 //!   walking is the light brain's lot 5).
 //! - **Behind its carer**: a young child keeping to its carer it sees walks
 //!   behind her again when she sets off, with no thought ([`super::carer`]).
+//!
+//! Lot 4 (5 December 2026, the project lead: « les faire passer par notre
+//! nouveau système »): a meal is also mouthful after mouthful from its
+//! hearth's reserve or the food at its feet; its hands let go thing after
+//! thing; a walk to its hearth's reserve or to food seen ends in the meal
+//! or the laying there, and a walk to a place to gather in its corner,
+//! the body looking around as it comes, as at a thought. A drink stays a
+//! thought: one draught quenches the thirst.
 
 use super::{
     Decision, Doing, ELBOW_TILES, Land, Mind, TripChoice, Why, carer, carried_believed,
@@ -59,21 +67,17 @@ pub(super) enum Going {
     /// Thing after thing its hands let go (lot 4): what they no longer
     /// keep, laid down one a tick.
     Hands,
-    /// A walk to do something there, for this reason (lot 4): to the
-    /// water to drink, to its hearth's reserve to eat or lay down, to
-    /// food lying in its sight to eat it. Come there, it does it.
+    /// A walk to do something there, for this reason (lot 4): to its
+    /// hearth's reserve to eat or lay down, to food lying in its sight to
+    /// eat it. Come there, it does it.
     Walk(Why),
 }
 
 impl Going {
     /// Every kind, in the order of the measure ([`super::cost::Cost::pieces`]).
-    /// The last is a drink taken on the way of any of them (lot 4).
-    pub(super) const KINDS: [&'static str; 9] = [
-        "corner", "meal", "lay", "feed", "leg", "follow", "hands", "walk", "drink",
+    pub(super) const KINDS: [&'static str; 8] = [
+        "corner", "meal", "lay", "feed", "leg", "follow", "hands", "walk",
     ];
-
-    /// The index of a drink in [`Going::KINDS`].
-    pub(super) const DRINK: usize = 8;
 
     /// Its index in [`Going::KINDS`].
     pub(super) fn index(self) -> usize {
@@ -147,9 +151,6 @@ fn going_of(
         // goes to the plant it chooses there.
         (Intention::MoveTo { .. }, Doing::ToPlace(_)) => Some(Going::Corner(d.why)),
         // A walk to do something there (lot 4).
-        (Intention::MoveTo { target, .. }, Doing::ToDrink(place)) if *target == place.stand => {
-            Some(Going::Walk(d.why))
-        }
         (Intention::MoveTo { target, .. }, Doing::ToReserve(at) | Doing::ToEat(_, at))
             if *target == at =>
         {
@@ -191,8 +192,6 @@ pub(super) fn ends_a_piece(going: Option<Going>, event: &crate::Event, doing: Do
         }
         (Some(Going::Corner(Why::Hunger) | Going::Meal), Event::BodyAte { .. })
         | (Some(Going::Leg(_) | Going::Follow | Going::Walk(_)), Event::BodyStopped { .. }) => true,
-        // A drink taken on the way of what it is about (lot 4).
-        (Some(g), Event::BodyDrank { .. }) => !matches!(g, Going::Follow),
         _ => false,
     }
 }
@@ -272,26 +271,6 @@ pub(super) fn piece(
         }
         mind.leave_by = leave_hour(reckoned);
     }
-    // Thirsty with water at hand, it drinks, and goes on with what it is
-    // about (the light brain, lot 4): the drink is one piece of it, as a
-    // reflex (D60: at the water it drinks); away from water, its thirst
-    // rings and it thinks.
-    if thirsty
-        && !matches!(going, Going::Follow)
-        && let Some(water) = super::water_by(world.map(), here)
-    {
-        if matches!(mind.doing, Doing::ToDrink(_)) {
-            // Come to the water it walked to: there.
-            mind.doing = Doing::Nothing;
-        }
-        return Some(Decision {
-            intention: Intention::Drink {
-                body: id,
-                at: water,
-            },
-            why: Why::Thirst,
-        });
-    }
     let decision = match going {
         Going::Corner(why) => corner(world, rules, land, (id, body), mind, why, (thirsty, hungry))?,
         Going::Meal => return meal(world, rules, land, (id, body), mind, (thirsty, hungry)),
@@ -358,8 +337,7 @@ fn lay(
 /// Come where it walked to do something (lot 4), it does it: at its
 /// hearth's reserve, hungry, it eats there (its meal); else it lays down
 /// what it brought (its laying); at the food it walked to, hungry, it
-/// eats it. Stopped short, barred, or nothing to do there: it thinks. A
-/// drink at the water it walked to is the drink of [`piece`].
+/// eats it. Stopped short, barred, or nothing to do there: it thinks.
 fn walked(
     world: &World,
     rules: &Content,
