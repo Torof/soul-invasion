@@ -85,6 +85,10 @@ pub(super) fn set_going(
     decision: Option<&Decision>,
 ) {
     mind.going = decision.and_then(|d| going_of(world, rules, (id, here), mind, d));
+    mind.leave_by = mind
+        .going
+        .zip(world.body(id))
+        .and_then(|(g, body)| leave_hour(back_before_dark(world, rules, (body, here), mind, g)));
 }
 
 fn going_of(
@@ -145,30 +149,41 @@ pub(super) fn ends_a_piece(going: Option<Going>, event: &crate::Event, doing: Do
     }
 }
 
-/// Whether the light falls for a body away from its camp (lot 3): its
-/// walk home, as its map gives it, would take the rest of the light (its
-/// point of no return, [`super::past_no_return_by`]). From then on, each
-/// piece of a corner, a meal or a walk away from home is a thought, as
-/// each thought weighed its plans to the next dawn before (D53, D61,
-/// [`super::trip_turn`]): the light falling is a bell. A walk home, and a
-/// child behind its carer, go on.
-pub(super) fn light_falls(
+/// Back before dark (the light brain, lot 3): the hour an activity away
+/// from its camp expects the body to leave to be home before the dark,
+/// from its own walk home by its map ([`Mind::walk_home`]) and the light
+/// it expects ([`super::past_no_return_by`]), reckoned once, as one plans
+/// a day's outing: `Err` with that hour, `Ok` when it is already past it
+/// (its thought weighed its plans to the next dawn then,
+/// [`super::trip_turn`]); `None` for a walk home, a child behind its
+/// carer, or at its camp. The clock
+/// reaching that hour is a bell; so is its walk home changing, which a
+/// leg's walk reckons again. It replaces the hourly choice of a place
+/// that weighed the dark before (D53, S8), and is no order: its own
+/// expectation of its plan.
+pub(super) fn back_before_dark(
     world: &World,
     rules: &Content,
     (body, here): (&Body, Pos),
     mind: &Mind,
     going: Going,
-) -> bool {
+) -> Option<Result<(), u64>> {
     if matches!(
         going,
         Going::Leg(Why::Home | Why::Night) | Going::Follow | Going::Lay | Going::Feed
     ) || !rules.needs.trips.on()
         || within(here, mind.ways.home, super::HOME_TILES)
     {
-        return false;
+        return None;
     }
     let way = mind.walk_home(rules, here);
-    super::past_no_return_by(world, rules, body, way).is_ok()
+    Some(super::past_no_return_by(world, rules, body, way))
+}
+
+/// The hour kept in its plan ([`Mind::leave_by`]): its hour to leave,
+/// `u64::MAX` when it was past it already as it chose.
+fn leave_hour(reckoned: Option<Result<(), u64>>) -> Option<u64> {
+    reckoned.map(|r| r.err().unwrap_or(u64::MAX))
 }
 
 /// The next piece of what `id`'s body goes on with, or `None`: it sees
@@ -189,8 +204,21 @@ pub(super) fn piece(
     if asleep || mind.resting.is_some() || mind.lost_dark.is_some() {
         return None;
     }
-    if light_falls(world, rules, (body, here), mind, going) {
-        return None;
+    // Back before dark: its hour come, it thinks. A leg's walk changes
+    // its walk home.
+    // At its hour (the clock against its plan, nothing weighed between),
+    // or at each leg's end, it reckons again: past it, it thinks; else
+    // the next hour is kept.
+    let at_hour = mind
+        .leave_by
+        .is_some_and(|at| at != u64::MAX && world.tick().0 >= at);
+    let walking = matches!(going, Going::Leg(_)) && mind.leave_by != Some(u64::MAX);
+    if at_hour || walking {
+        let reckoned = back_before_dark(world, rules, (body, here), mind, going);
+        if reckoned == Some(Ok(())) {
+            return None;
+        }
+        mind.leave_by = leave_hour(reckoned);
     }
     let decision = match going {
         Going::Corner(why) => corner(world, rules, land, (id, body), mind, why, (thirsty, hungry))?,

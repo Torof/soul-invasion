@@ -3549,6 +3549,12 @@ pub struct Mind {
     /// named none; `None`, at the next thought or piece. An activity's
     /// pieces weigh a rest only then, as a thought woke for it before.
     rest_due: Option<u64>,
+    /// The hour its activity away from its camp expects it to leave to be
+    /// home before the dark (the light brain, lot 3): from its own walk
+    /// home by its map and the light it expects, reckoned when the
+    /// activity was set going; `None` with no such activity, or past it
+    /// when it chose (its plans to the next dawn were weighed then).
+    leave_by: Option<u64>,
     /// Whom it believes best at each activity of the content's
     /// `reputation` (D56, PR 1 ter): one at most an activity.
     reputed: Vec<Belief>,
@@ -3909,6 +3915,7 @@ impl Mind {
             corner: None,
             corner_plants: Vec::new(),
             rest_due: None,
+            leave_by: None,
             reputed: Vec::new(),
             companions: Vec::new(),
             stop: None,
