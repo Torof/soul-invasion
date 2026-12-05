@@ -2083,6 +2083,24 @@ fn let_go(
     })
 }
 
+/// The next thing its hands let go, a tick after the last (the light
+/// brain, lot 4): what [`hands_turn`] would let go first, with no
+/// thought, while its hands are not at a gesture nor in a trial. `None`:
+/// nothing left to let go, and it thinks.
+pub(super) fn let_go_next(
+    world: &World,
+    rules: &Content,
+    id: BodyId,
+    mind: &mut Mind,
+) -> Option<Decision> {
+    let body = world.body(id).filter(|_| rules.needs.hands.on())?;
+    if body.making().is_some() || mind.trial.is_some_and(|t| t.way == Way::Hands) {
+        return None;
+    }
+    let in_arms = carried(world, rules, id);
+    let_go(rules, id, mind, &in_arms)
+}
+
 /// Whether `a` lies within `near` tiles of `b` on each axis: the hands'
 /// sight ([`things_near`]).
 fn in_sight(a: Pos, b: Pos, near: i32) -> bool {
@@ -5421,6 +5439,52 @@ mod tests {
                 item: pebble
             },
             "the pebble, not the food"
+        );
+    }
+
+    #[test]
+    fn its_hands_let_go_thing_after_thing_with_no_thought() {
+        // The light brain, lot 4: the thought lets the first thing go and
+        // sets its hands going; the next, a tick later each, with none.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let here = world.body(id).unwrap().pos();
+        for _ in 0..3 {
+            picked(&mut world, &rules, id, "pebble");
+        }
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let HandsTurn::Decide(Some(first)) =
+            hands_turn(&world, &rules, (id, here), mind, (7, &mut Vec::new()))
+        else {
+            panic!("a deed");
+        };
+        assert!(matches!(first.intention, Intention::Drop { .. }));
+        super::super::going::set_going(&world, &rules, (id, here), mind, Some(&first));
+        assert_eq!(mind.going, Some(super::super::going::Going::Hands));
+        (mind.due, mind.woke) = (false, 0);
+        let before = brains.cost.total();
+        world.queue(first.intention);
+        let mut dropped = 1;
+        let mut events = Vec::new();
+        for _ in 0..4 {
+            events.clear();
+            world.step(&rules, &mut events);
+            world.bodies[0].condition.thirst = crate::Gauge::at(0);
+            world.bodies[0].condition.hunger = crate::Gauge::at(0);
+            for (body, decision) in brains.think(&world, &rules, &events) {
+                if body == id && matches!(decision.intention, Intention::Drop { .. }) {
+                    dropped += 1;
+                }
+                world.queue(decision.intention);
+            }
+            if dropped == 3 {
+                break;
+            }
+        }
+        assert_eq!(dropped, 3, "the three let go");
+        assert_eq!(brains.cost.total(), before, "with no thought");
+        assert_eq!(
+            brains.cost.pieces[super::super::going::Going::Hands.index()],
+            2
         );
     }
 

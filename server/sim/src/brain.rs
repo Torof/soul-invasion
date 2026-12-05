@@ -3442,6 +3442,9 @@ pub struct Mind {
     /// the trip's worth by its memory (the light brain, lot 3): what it
     /// sees there on arrival is judged against it.
     expected: Option<(PlaceKey, i64)>,
+    /// The food lying at its feet it is eating mouthful after mouthful
+    /// (the light brain, lot 4): seen as it eats, while it is still there.
+    eating: Option<ItemId>,
     /// Which thresholds its gauges were past when it last thought:
     /// thirsty, parched, hungry, asleep, collapsed.
     past: (bool, bool, bool, bool, bool),
@@ -3888,6 +3891,7 @@ impl Mind {
             going: None,
             go_on: None,
             expected: None,
+            eating: None,
             past: (false, false, false, false, false),
             due: true,
             stopped: false,
@@ -7594,9 +7598,17 @@ impl Brains {
                 }
             }
             if mind.wake_at.is_some_and(|tick| now >= tick) {
-                mind.due = true;
-                if mind.woke == 0 {
-                    mind.woke = Wake::Timer.bit();
+                if !mind.due && mind.going == Some(going::Going::Hands) {
+                    // Its hands go on to the next thing with no thought
+                    // (the light brain, lot 4).
+                    mind.wake_at = None;
+                    mind.woke &= !Wake::Hands.bit();
+                    mind.go_on = Some(Wake::Hands);
+                } else {
+                    mind.due = true;
+                    if mind.woke == 0 {
+                        mind.woke = Wake::Timer.bit();
+                    }
                 }
             }
             // Its point of no return may have come (amended 25 November

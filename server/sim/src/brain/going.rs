@@ -32,10 +32,17 @@
 //!   walking is the light brain's lot 5).
 //! - **Behind its carer**: a young child keeping to its carer it sees walks
 //!   behind her again when she sets off, with no thought ([`super::carer`]).
+//!
+//! Lot 4 (5 December 2026, the project lead: « les faire passer par notre
+//! nouveau système »): a meal is also mouthful after mouthful from its
+//! hearth's reserve or the food at its feet; its hands let go thing after
+//! thing outside a trial; its things laid down for a gesture are a bell
+//! of its corner. A drink stays a thought: one draught quenches the
+//! thirst.
 
 use super::{
     Decision, Doing, ELBOW_TILES, Land, Mind, TripChoice, Why, carer, carried_believed,
-    carried_food, carte, corner_kept, go_gather, hour, on_the_way, pasts, place_of, place_open,
+    carried_food, carte, corner_kept, go_gather, on_the_way, pasts, place_of, place_open,
     place_side, pooling, read_place, seen_at_work, store, today, too_dark, way_back, within,
 };
 use crate::content::Content;
@@ -56,11 +63,15 @@ pub(super) enum Going {
     Leg(Why),
     /// Behind its carer (a young child).
     Follow,
+    /// Thing after thing its hands let go (lot 4): what they no longer
+    /// keep, laid down one a tick.
+    Hands,
 }
 
 impl Going {
     /// Every kind, in the order of the measure ([`super::cost::Cost::pieces`]).
-    pub(super) const KINDS: [&'static str; 6] = ["corner", "meal", "lay", "feed", "leg", "follow"];
+    pub(super) const KINDS: [&'static str; 7] =
+        ["corner", "meal", "lay", "feed", "leg", "follow", "hands"];
 
     /// Its index in [`Going::KINDS`].
     pub(super) fn index(self) -> usize {
@@ -71,6 +82,7 @@ impl Going {
             Going::Feed => 3,
             Going::Leg(_) => 4,
             Going::Follow => 5,
+            Going::Hands => 6,
         }
     }
 }
@@ -85,6 +97,11 @@ pub(super) fn set_going(
     decision: Option<&Decision>,
 ) {
     mind.going = decision.and_then(|d| going_of(world, rules, (id, here), mind, d));
+    // The food lying at its feet it eats from, seen as it eats.
+    mind.eating = match decision.map(|d| &d.intention) {
+        Some(&Intention::Eat { item, .. }) => lying_at_feet(world, here, item),
+        _ => None,
+    };
     mind.leave_by = mind
         .going
         .zip(world.body(id))
@@ -115,18 +132,30 @@ fn going_of(
                 Some(Going::Meal)
             }
         }
+        // Eating from its hearth's reserve or what lies at its feet (the
+        // light brain, lot 4): a meal too, mouthful after mouthful.
+        (Intention::Eat { .. }, _) => Some(Going::Meal),
         (Intention::Follow { leader, .. }, Doing::Carer(c)) if *leader == c => Some(Going::Follow),
-        (Intention::MoveTo { target, .. }, _)
-            if mind
-                .carte
-                .walk
-                .as_ref()
-                .is_some_and(|w| w.point() == Some(*target)) =>
-        {
-            Some(Going::Leg(d.why))
-        }
+        // A thing let go by its hands (D57): the next one too, a tick
+        // later, with no thought (lot 4).
+        (Intention::Drop { .. }, _) if d.why == Why::Hands => Some(Going::Hands),
+        (Intention::MoveTo { target, .. }, _) if leg_of(mind, *target) => Some(Going::Leg(d.why)),
         _ => None,
     }
+}
+
+/// Whether a walk to `target` is a leg of its walk by its map: to the
+/// point it walks to; or, walking home by its map and searching no way
+/// round, to a tile by that point (lot 4: a point by a trunk is stood
+/// beside, [`super::beside_trunk`]; before, such a leg was a thought).
+fn leg_of(mind: &Mind, target: Pos) -> bool {
+    mind.carte.walk.as_ref().is_some_and(|w| {
+        w.point() == Some(target)
+            || mind.doing == Doing::Home
+                && w.goal == carte::Goal::Home(mind.ways.home)
+                && mind.detour.is_none()
+                && w.point().is_some_and(|p| within(target, p, ELBOW_TILES))
+    })
 }
 
 /// Whether `event`, heard by a mind whose body goes on with `going`, ends
@@ -142,7 +171,9 @@ pub(super) fn ends_a_piece(going: Option<Going>, event: &crate::Event, doing: Do
                 ..
             },
         ) => matches!(doing, Doing::Gathering(_)),
-        (Some(Going::Corner(_)), Event::BodyStopped { .. }) => matches!(doing, Doing::ToGather(_)),
+        (Some(Going::Corner(_)), Event::BodyStopped { .. }) => {
+            matches!(doing, Doing::ToGather(_))
+        }
         (Some(Going::Corner(Why::Hunger) | Going::Meal), Event::BodyAte { .. })
         | (Some(Going::Leg(_) | Going::Follow), Event::BodyStopped { .. }) => true,
         _ => false,
@@ -170,7 +201,11 @@ pub(super) fn back_before_dark(
 ) -> Option<Result<(), u64>> {
     if matches!(
         going,
-        Going::Leg(Why::Home | Why::Night) | Going::Follow | Going::Lay | Going::Feed
+        Going::Leg(Why::Home | Why::Night)
+            | Going::Follow
+            | Going::Lay
+            | Going::Feed
+            | Going::Hands
     ) || !rules.needs.trips.on()
         || within(here, mind.ways.home, super::HOME_TILES)
     {
@@ -221,41 +256,8 @@ pub(super) fn piece(
     }
     let decision = match going {
         Going::Corner(why) => corner(world, rules, land, (id, body), mind, why, (thirsty, hungry))?,
-        Going::Meal => {
-            if !hungry || thirsty {
-                return None;
-            }
-            let item = carried_food(world, rules, id)?;
-            if mind.hearth_carried_kj > 0 {
-                mind.hearth_meal = Some(world.tick().0);
-            }
-            mind.doing = Doing::Nothing;
-            return Some(Decision {
-                intention: Intention::Eat { body: id, item },
-                why: Why::Hunger,
-            });
-        }
-        Going::Lay => {
-            if thirsty || hungry {
-                return None;
-            }
-            let camp = mind.ways.home;
-            let at_home =
-                within(here, camp, super::HOME_TILES) || pooling::at_reserve_walked_to(here, mind);
-            if !at_home {
-                return None;
-            }
-            let night =
-                too_dark(world, rules, here) || world.sleep_holds(body, rules) == Some(true);
-            return pooling::put_down(
-                world,
-                rules,
-                land.reserves,
-                (id, body, night),
-                mind,
-                land.news,
-            );
-        }
+        Going::Meal => return meal(world, rules, land, (id, body), mind, (thirsty, hungry)),
+        Going::Lay => return lay(world, rules, land, (id, body), mind, (thirsty, hungry)),
         Going::Feed => {
             if thirsty {
                 return None;
@@ -263,6 +265,15 @@ pub(super) fn piece(
             return pooling::feed_young(world, rules, land.reserves, (id, body, here), mind);
         }
         Going::Leg(why) => leg(world, rules, (id, here), mind, why)?,
+        Going::Hands => {
+            if thirsty || hungry || too_dark(world, rules, here) || mind.carer.called {
+                return None;
+            }
+            let next = super::handwork::let_go_next(world, rules, id, mind)?;
+            let at = world.tick().0 + 1;
+            mind.wake_at = Some(mind.wake_at.map_or(at, |w| w.min(at)));
+            return Some(next);
+        }
         Going::Follow => {
             if thirsty || hungry || too_dark(world, rules, here) {
                 return None;
@@ -272,6 +283,94 @@ pub(super) fn piece(
         }
     };
     passes(world, rules, land, (id, body), mind, decision)
+}
+
+/// The next heap it lays at its hearth's reserve (lot 3), not thirsty
+/// nor hungry, at its camp or the reserve it walked to.
+fn lay(
+    world: &World,
+    rules: &Content,
+    land: &mut Land<'_>,
+    (id, body): (BodyId, &Body),
+    mind: &mut Mind,
+    (thirsty, hungry): (bool, bool),
+) -> Option<Decision> {
+    if thirsty || hungry {
+        return None;
+    }
+    let here = body.pos();
+    let camp = mind.ways.home;
+    let at_home =
+        within(here, camp, super::HOME_TILES) || pooling::at_reserve_walked_to(here, mind);
+    if !at_home {
+        return None;
+    }
+    let night = too_dark(world, rules, here) || world.sleep_holds(body, rules) == Some(true);
+    pooling::put_down(
+        world,
+        rules,
+        land.reserves,
+        (id, body, night),
+        mind,
+        land.news,
+    )
+}
+
+/// The next mouthful of its meal (lot 3; lot 4 for the hearth and the
+/// ground), what its thought would eat, in the same order: hungry and not
+/// thirsty, from its hearth's reserve where it stands at it (D58: the
+/// heap it believes spoils first, the young first unless its hunger gives
+/// way), else from what it carries, else from the food lying at its feet
+/// it was eating, still there. The next heap of the reserve some steps
+/// away, or nothing left to eat at hand: it thinks.
+fn meal(
+    world: &World,
+    rules: &Content,
+    land: &mut Land<'_>,
+    (id, body): (BodyId, &Body),
+    mind: &mut Mind,
+    (thirsty, hungry): (bool, bool),
+) -> Option<Decision> {
+    if !hungry || thirsty {
+        return None;
+    }
+    let here = body.pos();
+    let eat = |item| Decision {
+        intention: Intention::Eat { body: id, item },
+        why: Why::Hunger,
+    };
+    match pooling::eat_at_hearth(
+        world,
+        rules,
+        (land.reserves, land.news),
+        (id, body, here),
+        mind,
+    ) {
+        Some(d) if matches!(d.intention, Intention::Eat { .. }) => return Some(d),
+        Some(_) => return None,
+        None => {}
+    }
+    if let Some(item) = carried_food(world, rules, id) {
+        if mind.hearth_carried_kj > 0 {
+            mind.hearth_meal = Some(world.tick().0);
+        }
+        mind.doing = Doing::Nothing;
+        return Some(eat(item));
+    }
+    let item = mind.eating.filter(|&item| {
+        lying_at_feet(world, here, item).is_some()
+            && !world.is_spoiled(item, rules)
+            && land.reserves.camp_holding(item).is_none()
+    })?;
+    mind.doing = Doing::Nothing;
+    Some(eat(item))
+}
+
+/// `item`, if it lies on the ground within its reach from `here` (the
+/// tile or one beside it): what a body eating there sees.
+fn lying_at_feet(world: &World, here: Pos, item: crate::ItemId) -> Option<crate::ItemId> {
+    let at = world.item(item)?.pos()?;
+    ((at.x - here.x).abs() <= 1 && (at.y - here.y).abs() <= 1).then_some(item)
 }
 
 /// The steps a thought's walk passes through ([`super::Brains::think`]):
@@ -330,7 +429,10 @@ fn corner(
 ) -> Option<Decision> {
     let here = body.pos();
     let to_eat = why == Why::Hunger;
+    // Its things laid down by its hands for a gesture (D57): it takes them
+    // up again before it goes on, as its thought would.
     if thirsty
+        || mind.handwork.laid.iter().any(|l| !l.left)
         || hungry != to_eat
         || body.work().is_some()
         || body.making().is_some()
@@ -414,7 +516,7 @@ fn corner(
         return None;
     }
     let picks = corner_picks(world, rules, land, mind, &taken, (key, now, here))?;
-    let (aim, bears, _) = corner_kept(mind, &picks, (key, here, now, hour(world)))?;
+    let (aim, bears, _) = corner_kept(mind, &picks, (key, here, now, super::hour(world)))?;
     let gives = rules.crops[bears.crop].gives.as_str();
     go_gather(world, rules, id, mind, super::Target { aim, gives }, why)
 }
