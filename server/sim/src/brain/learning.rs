@@ -1084,6 +1084,50 @@ pub(super) fn beast_mark(
     );
 }
 
+/// The oral tradition (5 December 2026; the project lead, 1 December: the
+/// start kit passes « by tradition, following elders, or living it »):
+/// of `beliefs`, those held at the learning's `retold_from_strength` or
+/// more as held now, whatever their source, the strongest first, at most
+/// `slots`, none told already tonight (`recalled`) nor the same problem
+/// and suspects told by another at this fire (`retold`), both noted.
+/// None without the tradition.
+fn retold_tonight(
+    (learning, dawn32, cycle): (&Learning, u32, u32),
+    (beliefs, memory): (&[Held], &Store),
+    (recalled, retold): (&mut Vec<RecordId>, &mut Vec<(u8, Vec<Suspect>)>),
+    slots: usize,
+) -> Vec<Held> {
+    let Some(from) = learning.retold_from_strength else {
+        return Vec::new();
+    };
+    let mut strong: Vec<Held> = beliefs
+        .iter()
+        .filter(|h| {
+            u32::from(h.strength_on(learning, dawn32, cycle)) >= from
+                && !recalled.contains(&h.access.record)
+        })
+        .copied()
+        .collect();
+    strong.sort_by_key(|h| std::cmp::Reverse(h.strength_on(learning, dawn32, cycle)));
+    let mut told = Vec::new();
+    for held in strong {
+        if told.len() >= slots {
+            break;
+        }
+        let Some(Record::Belief { kind, suspects, .. }) = memory.get(held.access.record) else {
+            continue;
+        };
+        let tale = (*kind, suspects.clone());
+        if retold.contains(&tale) {
+            continue;
+        }
+        retold.push(tale);
+        recalled.push(held.access.record);
+        told.push(held);
+    }
+    told
+}
+
 /// The credit a listener needs in a teller to take a belief of `kind`
 /// (D59): `copy_credit` when it carries the problem or is a child (the
 /// tradition); none otherwise, but for getting lost in the dark (the
@@ -1788,6 +1832,7 @@ impl Brains {
         // there, by the first who holds it.
         let mut tellings: Vec<(BodyId, u8, Held, bool)> = Vec::new();
         let mut recalled: Vec<RecordId> = Vec::new();
+        let mut retold: Vec<(u8, Vec<Suspect>)> = Vec::new();
         for &id in present {
             if parent.is_some_and(|p| p != id) {
                 continue;
@@ -1818,6 +1863,15 @@ impl Brains {
                     recalled.push(held.access.record);
                     slots -= 1;
                 }
+            }
+            // The oral tradition (5 December 2026), in the slots left.
+            for held in retold_tonight(
+                (learning, dawn32, cycle),
+                (&mind.learner.beliefs, &self.memory),
+                (&mut recalled, &mut retold),
+                slots,
+            ) {
+                tellings.push((id, will, held, true));
             }
         }
         let listeners = u32::try_from(present.len() - 1).unwrap_or(u32::MAX);
@@ -2315,6 +2369,8 @@ pub(super) mod tests {
         l.notice_percent_by_will = vec![(0, 100)];
         l.episodes_kept = 3;
         l.copy_credit = 1;
+        // The rule of the fresh alone, without the oral tradition.
+        l.retold_from_strength = None;
         let years = u64::from(world.calendar().days_per_age_year());
         world.set_birth(child, 8 * years, Sex::Male);
         for day in 0..3 {
@@ -3035,6 +3091,67 @@ pub(super) mod tests {
                 .beliefs()
                 .iter()
                 .any(|b| b.body == grown && !b.tradition)
+        );
+    }
+
+    #[test]
+    fn a_belief_held_strongly_is_told_at_the_fire_whatever_its_source_and_a_child_takes_it() {
+        // 5 December 2026, the oral tradition (the project lead, 1
+        // December: the start kit passes « by tradition, following elders,
+        // or living it »): a founder's start-kit beliefs, long past their
+        // first night, no mark renewing them, are told at the fire, the
+        // strongest first, once a night for each; a child sitting there
+        // takes them.
+        let (mut rules, mut world, mut brains, ids) = valley(3);
+        let (elder, child) = (ids[0], ids[1]);
+        learning_mut(&mut rules).copy_credit = 1;
+        let years = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(child, 8 * years, Sex::Male);
+        brains.raised(&world, &rules, child, Some(elder));
+        brains.start_beliefs(&world, &rules, elder);
+        brains.start_beliefs(&world, &rules, ids[2]);
+        for id in [elder, ids[2]] {
+            for h in &mut brains.minds.get_mut(&id).unwrap().learner.beliefs {
+                h.fresh = false;
+            }
+        }
+        steps(&mut brains);
+        on_day(&mut world, 3);
+        let learning = rules.needs.learning.clone().unwrap();
+        brains.tell_beliefs(&world, &rules, &learning, &ids);
+        let told: Vec<LearnStep> = steps(&mut brains)
+            .into_iter()
+            .filter(|s| matches!(s, LearnStep::Told { .. }))
+            .collect();
+        // Two beliefs, each told once though two hold it.
+        assert_eq!(told.len(), 2, "{told:?}");
+        let beast = rules.needs.problems.kind_of("beast").unwrap();
+        assert!(
+            brains
+                .beliefs()
+                .iter()
+                .any(|b| b.body == child && b.kind == beast),
+            "the child took it"
+        );
+        // Without the tradition, nothing renewed is told.
+        learning_mut(&mut rules).retold_from_strength = None;
+        let (rules, mut world, mut brains, ids) =
+            (rules.clone(), world.clone(), Brains::new(7), ids);
+        for &id in &ids {
+            brains.adopt(&world, &rules, id);
+        }
+        brains.start_beliefs(&world, &rules, ids[0]);
+        for h in &mut brains.minds.get_mut(&ids[0]).unwrap().learner.beliefs {
+            h.fresh = false;
+        }
+        on_day(&mut world, 4);
+        let learning = rules.needs.learning.clone().unwrap();
+        steps(&mut brains);
+        brains.tell_beliefs(&world, &rules, &learning, &ids);
+        assert!(
+            !steps(&mut brains)
+                .iter()
+                .any(|s| matches!(s, LearnStep::Told { .. }))
         );
     }
 

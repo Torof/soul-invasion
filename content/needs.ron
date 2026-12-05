@@ -1844,6 +1844,16 @@
     //                belief heard), at half a cycle more, then is forgotten;
     // told_per_night: 2 — beliefs a body tells at a fire at most (one it
     //                just came to, heard, or renewed by a mark);
+    // retold_from_strength: 30 — the oral tradition (5 December 2026; the
+    //                project lead, 1 December: the start kit's beliefs pass
+    //                « by tradition, following elders, or living it »): in
+    //                the slots left, a belief held at 30 or more (a belief
+    //                told, as the start kit's weakest) is told at the fire
+    //                whatever its source, the strongest first, once a night
+    //                a fire; it fades as any belief unless renewed, and a
+    //                belief at half strength (past whole_seasons) under 30
+    //                is no longer told. Absent: told only when it comes or is
+    //                renewed, or recalled;
     // copy_credit:   50 — the least credit in the teller to take it;
     // child_years:   absent (D69, step 3: no age written) — one that
     //                depends on others by its dependence count takes a
@@ -1924,6 +1934,7 @@
         whole_seasons: 4,
         half_seasons: 4,
         told_per_night: 2,
+        retold_from_strength: Some(30),
         copy_credit: 50,
         acting: (
             strength_kin_death: 100,
