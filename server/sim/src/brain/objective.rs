@@ -737,9 +737,10 @@ impl Slot {
 ///
 /// The reflexes first, always: at the water it drinks; water in a hollow
 /// it carries or sees, it drinks or walks there; water in its sight, it
-/// walks there. Then the nearest place where it lived its thirst
-/// ceasing; else the nearest water it noted (seen on its way, heard of at
-/// the fire); else it walks on and looks. A water beyond an obstacle its
+/// walks there. Then the place where it lived its thirst ceasing that
+/// its map puts nearest by the walk ([`Mind::walk_cost`], lot 3c); else
+/// the water it noted (seen on its way, heard of at the fire) nearest
+/// the same way; else it walks on and looks. A water beyond an obstacle its
 /// map keeps from here is out of reach (lot 2 of the mental map, 4
 /// December 2026: before, a walk stopped short forgot the water seen or
 /// noted and left the place remembered for the day). Never given up by a
@@ -777,7 +778,7 @@ pub(super) fn thirst(
         mind.doing = Doing::Nothing;
     }
     let sight = sight_at(world, rules, here);
-    let open = |p: &DrinkingPlace| !mind.bars(world, (here, p.stand));
+    let open = |p: &DrinkingPlace| !mind.barred(world, rules, (here, p.stand));
     let in_sight = mind
         .water
         .values()
@@ -800,12 +801,25 @@ pub(super) fn thirst(
         mind.slot.say(Means::ToSeenWater);
         return walk(place.stand);
     }
+    // Each water it knows weighed by the walk its map gives there (lot 3c
+    // of the mental map): its known way, else the line times its learnt
+    // detour. Before, by the straight line, while it walked its known
+    // way: from a point of that way behind it the other water was the
+    // nearer, and a body walked between two points 638 times in a journée
+    // and died of thirst (seed 503, person 11).
+    let cost = |p: &DrinkingPlace| {
+        (
+            mind.walk_cost(world, rules, (here, p.stand)),
+            p.stand.y,
+            p.stand.x,
+        )
+    };
     let remembered = mind
         .slot
         .quenched
         .iter()
         .filter(|q| open(&q.place))
-        .min_by_key(|q| (far(q.place.stand, here), q.place.stand.y, q.place.stand.x))
+        .min_by_key(|q| cost(&q.place))
         .copied();
     if let Some(q) = remembered {
         mind.doing = Doing::ToDrink(q.place);
@@ -822,7 +836,7 @@ pub(super) fn thirst(
         .water
         .values()
         .filter(|p| open(p))
-        .min_by_key(|p| (far(p.stand, here), p.stand.y, p.stand.x))
+        .min_by_key(|p| cost(p))
         .copied();
     if let Some(place) = noted {
         mind.doing = Doing::ToDrink(place);

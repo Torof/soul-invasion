@@ -213,7 +213,7 @@ impl Mind {
             .filter(|(key, p)| {
                 (!told || p.access.is_some())
                     && place_of(place_centre(**key, side), grove) == cell
-                    && !self.bars(world, (self.ways.home, place_centre(**key, side)))
+                    && !self.barred_from_home(world, rules, place_centre(**key, side))
             })
             .min_by_key(|(key, _)| (far(place_centre(**key, side), to), **key))
             .map(|(key, _)| *key)
@@ -421,7 +421,7 @@ impl Brains {
                     rules,
                 );
                 at = (mind.places.contains_key(&s)
-                    && !mind.bars(world, (mind.ways.home, place_centre(s, place_side(rules)))))
+                    && !mind.barred_from_home(world, rules, place_centre(s, place_side(rules))))
                 .then_some(s);
             }
             let Some(at) = at else {

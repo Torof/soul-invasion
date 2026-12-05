@@ -5640,10 +5640,47 @@ impl World {
     /// once, nowhere; else straight to the obstacle when it stands short
     /// of it, and along it when it stands before it ([`Map::skirt`]).
     fn plan_walk(&self, index: usize, target: Pos, sight: i32, rules: &Content) -> (Plan, u32) {
+        let body = &self.bodies[index];
+        self.plan_from((body.at, body.skirted, &body.went), target, sight, rules)
+    }
+
+    /// The way `body`, set off now on a new order toward `target`, would
+    /// walk, as a walk it sets off on is planned (D32): its route's tiles,
+    /// none when it would see no way (lot 3d of the mental map, 4
+    /// December 2026). A perception of the ground in its view, not a walk:
+    /// what its legs would take, the way it sees round what it sees, the
+    /// trees' trunks too. A young child weighs by it whether a walk of its
+    /// own keeps its carer in its sight (`brain::carer::leashed`).
+    #[must_use]
+    pub fn way_planned(&self, body: BodyId, target: Pos, rules: &Content) -> Vec<Pos> {
+        let Some(index) = self.index_of(body) else {
+            return Vec::new();
+        };
+        let from = self.bodies[index].at;
+        let sight = i32::try_from(self.sight_tiles_at(from.tile(), rules)).unwrap_or(i32::MAX);
+        match self
+            .plan_from((from, Skirted::Not, &[]), target, sight, rules)
+            .0
+        {
+            Plan::Path(route)
+            | Plan::Past(route)
+            | Plan::Skirt(route, _)
+            | Plan::Straight(route, _) => route.iter().map(|p| p.tile()).collect(),
+            Plan::GiveUp => Vec::new(),
+        }
+    }
+
+    /// [`World::plan_walk`] for a body at `from`, where it is in skirting
+    /// and the legs it `went` for its order.
+    fn plan_from(
+        &self,
+        (from, skirted, went): (FinePos, Skirted, &[Pos]),
+        target: Pos,
+        sight: i32,
+        rules: &Content,
+    ) -> (Plan, u32) {
         let movement = &rules.movement;
         let cost = |t: Terrain| movement.cost(t);
-        let body = &self.bodies[index];
-        let from = body.at;
         let tile = from.tile();
         let trunks = self.trunks();
         let blocked = |p: Pos| trunks.blocks(p);
@@ -5674,7 +5711,7 @@ impl World {
         // Straight on while nothing in sight stops it; and a target seen on
         // ground it may not enter is only walked toward.
         if end == target.centre() || !seen(end.tile()) {
-            let seen_way = body.skirted == Skirted::Along;
+            let seen_way = skirted == Skirted::Along;
             return (Plan::Straight(straight, seen_way), work);
         }
         if seen(target) && self.map.get(target).and_then(cost).is_none() {
@@ -5701,7 +5738,7 @@ impl World {
         // allows, after each a look from where it stands, none ending on
         // a tile a leg of this order began or ended on (it never circles);
         // the legs spent, it stops and says so (D54).
-        let legs = body.went.len().saturating_sub(1);
+        let legs = went.len().saturating_sub(1);
         if legs >= usize::try_from(movement.skirts_per_order).unwrap_or(usize::MAX) {
             return (Plan::GiveUp, work);
         }
@@ -5710,9 +5747,7 @@ impl World {
             return (Plan::Straight(straight, false), work);
         }
         let plan = match self.map.skirt(from, target, sight, cost, blocked) {
-            Some((_, path)) if path.last().is_some_and(|end| body.went.contains(end)) => {
-                Plan::GiveUp
-            }
+            Some((_, path)) if path.last().is_some_and(|end| went.contains(end)) => Plan::GiveUp,
             Some((side, path)) => {
                 Plan::Skirt(self.map.pull_around(from, &path, cost, blocked), side)
             }
@@ -5817,6 +5852,32 @@ impl World {
             }
         }
         Blockage::NoWay
+    }
+
+    /// Whether a body standing at `from` sees a way on foot to `to`
+    /// within `sight` tiles (lot 3 of the mental map, 4 December 2026):
+    /// the search its walk would make first (`World::set_off`, D32),
+    /// round what it sees, the trees' trunks too. A perception of the
+    /// ground in its view, not a walk.
+    #[must_use]
+    pub fn way_in_sight(&self, from: Pos, to: Pos, sight: i32, rules: &Content) -> bool {
+        let movement = &rules.movement;
+        let cost = |t: Terrain| movement.cost(t);
+        let trunks = self.trunks();
+        let blocked = |p: Pos| trunks.blocks(p);
+        let mask = ground::walkable_mask(cost);
+        self.map
+            .search_gated(
+                from,
+                to,
+                sight,
+                movement.path_budget_tiles,
+                cost,
+                blocked,
+                || trunks.may_join(from, to, sight, mask),
+            )
+            .0
+            .is_some()
     }
 
     /// How far a body standing on `pos` sees, in tiles on each axis

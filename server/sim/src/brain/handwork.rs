@@ -67,6 +67,8 @@
 //! whose product is of a kind a kept deed uses ([`Handwork::thread`],
 //! [`keep_what_served`]).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::content::{Content, Folded, Form};
 use crate::r#gen::scatter::{self, purpose};
 use crate::hands::{BARE_HANDS, Gesture, Part};
@@ -1214,11 +1216,7 @@ pub fn container_deeds(rules: &Content) -> Deeds {
 
 /// A material's index in the content.
 fn material_index(rules: &Content, id: &str) -> Option<u16> {
-    rules
-        .materials
-        .iter()
-        .position(|m| m.id == id)
-        .and_then(|i| u16::try_from(i).ok())
+    rules.material_index(id).and_then(|i| u16::try_from(i).ok())
 }
 
 /// What a thing of the kind `kind` becomes when folded: itself with a
@@ -1534,7 +1532,7 @@ fn nearest_kinds(
     for (id, p, _) in world.things_near(here, near, |m| names.contains(&m)) {
         if mind.handwork.barred(world, Barred::Item(id))
             || heavy(world, mind, id)
-            || mind.bars(world, (here, p))
+            || mind.barred(world, rules, (here, p))
         {
             continue;
         }
@@ -2561,7 +2559,7 @@ impl Plausible {
         let mut out = Self::default();
         let mut aside: Vec<Deed> = Vec::new();
         let mut back: Vec<Deed> = Vec::new();
-        let mut remembered = |deed: Deed| {
+        let mut remembered = asked_once(|deed: Deed| {
             if !mind.handwork.knows(deed) {
                 return false;
             }
@@ -2575,7 +2573,7 @@ impl Plausible {
                 aside.push(deed);
             }
             true
-        };
+        });
         out.picks = picks(world, rules, (here, near), mind, &mut remembered);
         let tools: Vec<(ItemId, u16)> = have
             .iter()
@@ -2623,14 +2621,19 @@ impl Plausible {
                 out.folds.push((HandTarget::Item(item, here), deed));
             }
         }
+        // What lies in a thing already is not put in another.
+        let loose: Vec<bool> = have
+            .iter()
+            .map(|&(item, _)| world.item(item).is_some_and(|t| t.within().is_none()))
+            .collect();
         for &(into, with) in have.iter().filter(|&&(_, m)| holds_to_the_eye(rules, m)) {
-            for &(item, on) in have {
-                // What lies in a thing already is not put in another.
-                if item == into || world.item(item).is_none_or(|t| t.within().is_some()) {
+            let room = world.hollow_room_seen(into, rules);
+            for (&(item, on), &free) in have.iter().zip(&loose) {
+                if item == into || !free {
                     continue;
                 }
                 // A hollow that shows no room for it is not tried.
-                if world.hollow_shows_no_room(into, item, rules) {
+                if room.is_some_and(|room| world.shows_no_room(room, item, rules)) {
                     continue;
                 }
                 let deed = Deed {
@@ -2651,11 +2654,34 @@ impl Plausible {
         out.lays.extend(against);
         out.breaks = breaks;
         out.takes = takes_out(world, have, &mut remembered);
+        drop(remembered);
         let failed = aside.iter().filter(|d| mind.handwork.failed(**d)).count();
         out.skipped = u32::try_from(failed).unwrap_or(u32::MAX);
         out.known = u32::try_from(aside.len() - failed).unwrap_or(u32::MAX);
         out.again = back;
         out
+    }
+}
+
+/// What a body remembers of a deed, asked once a look (lot 3b of the
+/// mental map, 4 December 2026: the same deed came up for every pair of
+/// things at hand, and each asking read its whole memory): `recall`
+/// answers a deed the first time, its answer kept after; the last answers
+/// of a few deeds are kept at hand.
+fn asked_once(mut recall: impl FnMut(Deed) -> bool) -> impl FnMut(Deed) -> bool {
+    let mut asked: BTreeMap<Deed, bool> = BTreeMap::new();
+    let mut last: [Option<(Deed, bool)>; 64] = [None; 64];
+    move |deed: Deed| {
+        let slot =
+            (usize::from(deed.on) * 7 + usize::from(deed.with) * 31 + deed.gesture as usize) % 64;
+        if let Some((d, known)) = last[slot]
+            && d == deed
+        {
+            return known;
+        }
+        let known = *asked.entry(deed).or_insert_with(|| recall(deed));
+        last[slot] = Some((deed, known));
+        known
     }
 }
 
@@ -2954,15 +2980,20 @@ fn strikes(
     remembered: &mut impl FnMut(Deed) -> bool,
 ) -> Vec<(HandTarget, Deed)> {
     let mut out: Vec<(HandTarget, Deed)> = Vec::new();
-    let free = |i: ItemId| world.item(i).is_some_and(|t| t.within().is_none());
-    for &(with, with_m) in have.iter().filter(|&&(_, m)| hits_to_the_eye(rules, m)) {
-        for &(item, on) in have {
-            if item == with
-                || kind_hollow(on)
-                || loose_food(rules, on)
-                || !free(item)
-                || !free(with)
-            {
+    // Each blow once (lot 3b: before, the blows found so far were read
+    // again for every pair).
+    let mut struck: BTreeSet<Deed> = BTreeSet::new();
+    let free: Vec<bool> = have
+        .iter()
+        .map(|&(i, _)| world.item(i).is_some_and(|t| t.within().is_none()))
+        .collect();
+    for (&(with, with_m), _) in have
+        .iter()
+        .zip(&free)
+        .filter(|&(&(_, m), &f)| hits_to_the_eye(rules, m) && f)
+    {
+        for (&(item, on), &f) in have.iter().zip(&free) {
+            if item == with || kind_hollow(on) || loose_food(rules, on) || !f {
                 continue;
             }
             let deed = Deed {
@@ -2970,7 +3001,7 @@ fn strikes(
                 on,
                 with: with_m,
             };
-            if !remembered(deed) && !out.iter().any(|(_, d)| *d == deed) {
+            if !remembered(deed) && struck.insert(deed) {
                 out.push((HandTarget::Strike { item, with }, deed));
             }
         }

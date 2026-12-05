@@ -1285,7 +1285,7 @@ pub(super) fn turn(
                 why: Why::Search,
             }));
         }
-        if mind.bars(world, (here, at)) {
+        if mind.barred(world, rules, (here, at)) {
             // Its map holds what bars the way there: it cannot get there.
             return end(mind);
         }
@@ -1347,7 +1347,7 @@ pub(super) fn turn(
                 why: Why::Search,
             }));
         }
-        if mind.bars(world, (here, at)) {
+        if mind.barred(world, rules, (here, at)) {
             return end(mind);
         }
         mind.search = Some(search);
