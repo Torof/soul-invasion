@@ -2,7 +2,7 @@
 //! activity going, the body does its pieces with no thought, a bell makes
 //! the next thought.
 
-use super::going::{Going, ends_a_piece};
+use super::going::{Going, ends_a_piece, light_falls};
 use super::{Aim, Brains, Decision, Doing, Place, Wake, Why, carte, place_of, place_side, set_off};
 use crate::content::Content;
 use crate::crops::{PlantKey, Source};
@@ -280,4 +280,47 @@ fn only_its_own_ends_go_on_with_no_thought() {
         Doing::Home
     ));
     assert!(!ends_a_piece(None, &stopped, Doing::Home));
+}
+
+#[test]
+fn away_from_its_camp_the_light_falling_past_its_point_of_no_return_is_a_bell() {
+    // The light brain, lot 3: before, each plant of a corner was a thought
+    // that weighed, past its point of no return, its plans to the next
+    // dawn. A corner, a meal or a walk away from home goes on with no
+    // thought only while its walk home leaves light; then each piece is a
+    // thought again. A walk home goes on.
+    let mut rules = rules();
+    rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
+    rules.needs.carte = crate::content::Carte::placeholders();
+    assert!(rules.needs.trips.on());
+    let map = Map::filled(256, 256, Terrain::Grass).with_camp(5, 5);
+    let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+    let here = Pos::new(200, 200);
+    let id = world.spawn_body(here);
+    let mut brains = Brains::new(7);
+    brains.adopt_at(&world, &rules, id, Pos::new(5, 5));
+    let mind = &brains.minds[&id];
+    let per_day = world.calendar().ticks_per_day();
+    let night = u64::from(rules.needs.night_from_percent.get(world.time().season));
+    let falls = |world: &World, going: Going| {
+        light_falls(world, &rules, (world.body(id).unwrap(), here), mind, going)
+    };
+    world.tick.0 = per_day / 5;
+    for going in [
+        Going::Corner(Why::Gather),
+        Going::Meal,
+        Going::Leg(Why::Gather),
+    ] {
+        assert!(!falls(&world, going), "the morning: {going:?}");
+    }
+    // Some time before the night it falls, for its walk of 195 tiles.
+    let first = (20..=night).find(|&percent| {
+        world.tick.0 = per_day * percent / 100;
+        falls(&world, Going::Corner(Why::Gather))
+    });
+    assert!(first.is_some_and(|p| p < night), "{first:?}");
+    for going in [Going::Meal, Going::Leg(Why::Gather)] {
+        assert!(falls(&world, going), "{going:?}");
+    }
+    assert!(!falls(&world, Going::Leg(Why::Home)), "walking home");
 }

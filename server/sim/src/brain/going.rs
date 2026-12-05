@@ -145,6 +145,32 @@ pub(super) fn ends_a_piece(going: Option<Going>, event: &crate::Event, doing: Do
     }
 }
 
+/// Whether the light falls for a body away from its camp (lot 3): its
+/// walk home, as its map gives it, would take the rest of the light (its
+/// point of no return, [`super::past_no_return_by`]). From then on, each
+/// piece of a corner, a meal or a walk away from home is a thought, as
+/// each thought weighed its plans to the next dawn before (D53, D61,
+/// [`super::trip_turn`]): the light falling is a bell. A walk home, and a
+/// child behind its carer, go on.
+pub(super) fn light_falls(
+    world: &World,
+    rules: &Content,
+    (body, here): (&Body, Pos),
+    mind: &Mind,
+    going: Going,
+) -> bool {
+    if matches!(
+        going,
+        Going::Leg(Why::Home | Why::Night) | Going::Follow | Going::Lay | Going::Feed
+    ) || !rules.needs.trips.on()
+        || within(here, mind.ways.home, super::HOME_TILES)
+    {
+        return false;
+    }
+    let way = mind.walk_home(rules, here);
+    super::past_no_return_by(world, rules, body, way).is_ok()
+}
+
 /// The next piece of what `id`'s body goes on with, or `None`: it sees
 /// none, or a bell rang, and it thinks (lot 3). The piece is what its
 /// thought would decide by the same reading; it passes through the same
@@ -161,6 +187,9 @@ pub(super) fn piece(
     let here = body.pos();
     let (thirsty, _, hungry, asleep, _) = pasts(world, rules, id, mind.past.2);
     if asleep || mind.resting.is_some() || mind.lost_dark.is_some() {
+        return None;
+    }
+    if light_falls(world, rules, (body, here), mind, going) {
         return None;
     }
     let decision = match going {
