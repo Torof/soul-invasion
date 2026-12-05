@@ -25021,20 +25021,34 @@ mod tests {
         assert_eq!(risk_at(near, true), 0);
         // Its weight on the choice: a tired body far off, alone, lies out
         // holding nothing (tomorrow's walk, rested, costs less); afraid of
-        // the beasts, the same body walks home in the dark.
+        // the beasts, the same body walks home in the dark. The danger is by
+        // the hour out at night: lying, the half night it has left (it saw
+        // the sky darken 360 ticks ago, its last night 720 long); walking,
+        // the 100 game minutes (100 ticks) of its walk in the dark, out all
+        // the same.
         let (rules, mut world, id) = dark_field(far_off);
         world.bodies[0].condition.fatigue = Gauge::at(70);
+        let sky = Sky {
+            dusk: Some(world.tick().0 - 360),
+            night: Some(720),
+            ..Sky::default()
+        };
         let mut ignorant = Mind::new(camp);
+        ignorant.sky = sky;
         let (_, news) = decide_with((&world, &rules), (id, &mut ignorant, &mut Store::new()), 7);
         let (choice, plain) = dark_balance(&news).expect("it chooses");
         assert_eq!(choice, TripChoice::Stay, "{plain}");
         let mut afraid = Mind::new(camp);
+        afraid.sky = sky;
         let mut memory = Store::new();
         hold_belief(&rules, (&mut afraid, &mut memory), id, ("beast", beast, 60));
         let caution = weigh::caution_percent(&rules, afraid.will);
         let (decision, news) = decide_with((&world, &rules), (id, &mut afraid, &mut memory), 7);
         let (choice, balance) = dark_balance(&news).expect("it chooses");
-        assert_eq!(balance, plain - 300 * caution / 100);
+        // Lying weighs its half night (150 per mille by its caution); the
+        // walk home its own hours in the dark, less.
+        let fear = plain - balance;
+        assert!(fear > 0 && fear < 150 * caution / 100, "{plain} {balance}");
         assert_eq!(choice, TripChoice::Home, "{plain} {balance}");
         assert!(matches!(
             decision.map(|d| d.intention),

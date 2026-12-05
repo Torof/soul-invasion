@@ -161,12 +161,27 @@ pub(super) fn plans(
     let walk_min = worth::walk_minutes(world, rules, body, tiles);
     // The risk its belief of the dark puts on its walk home now: a walk
     // that ends past the light, set off in the light it sees.
-    let home_risk = if walk_min > light_min {
+    let dark_risk_walk = if walk_min > light_min {
         dark_walk_risk(world, rules, (body, here, camp), mind, memory)
     } else {
         0
     };
-    let lie_risk = night_out_risk(world, rules, (id, body, here, camp), mind, memory);
+    // A night out, its beliefs say, is dangerous by the hour out in it:
+    // lying here, the night it has left; walking home, the part of its walk
+    // in the dark, at its learnt pace there, out at night all the same (the
+    // belief says « out at night », lying or walking), read as it perceives
+    // here (alone, far...: a simplification, named, the walk nearing its
+    // camp read as here).
+    let night_risk = night_out_risk(world, rules, (id, body, here, camp), mind, memory);
+    let (night_left, night_whole) = night_ahead(world, mind);
+    let pace = u64::from(mind.night_pace.unwrap_or(1000).clamp(1, 1000));
+    let per_minute = (world.calendar().ticks_per_day() / 1440).max(1);
+    let walk_dark = walk_min.saturating_sub(light_min) * 1000 / pace * per_minute;
+    let share = |ticks: u64| {
+        i64::try_from(ticks.min(night_left) * 1000 / night_whole.max(1)).unwrap_or(1000)
+    };
+    let home_risk = dark_risk_walk + night_risk * share(walk_dark) / 1000;
+    let lie_risk = night_risk * share(night_left) / 1000;
     // Hungry, a meal tonight: at its hearth, or what it sees here; at most
     // its hunger.
     let hunger_kj = if seen.hungry {
@@ -351,6 +366,23 @@ pub(super) fn night_out_kinds(rules: &Content) -> Vec<u8> {
         .and_then(|b| rules.needs.problems.kind_of(&b.problem))
         .into_iter()
         .collect()
+}
+
+/// The night ahead of a body as it knows it (its [`super::Sky`], never the
+/// calendar), in ticks: what is left of it and its whole length. By day,
+/// the whole night lies ahead; in the night, the night it last lived less
+/// what passed since it saw the sky darken. A body that never lived a
+/// night counts one tick of a night of one: a night out is the whole.
+fn night_ahead(world: &World, mind: &Mind) -> (u64, u64) {
+    let whole = mind.sky.night_ticks().max(1);
+    let now = world.tick().0;
+    let left = match (mind.sky.dusk, mind.sky.dawn) {
+        (Some(dusk), dawn) if dawn.is_none_or(|d| dusk > d) => {
+            whole.saturating_sub(now.saturating_sub(dusk))
+        }
+        _ => whole,
+    };
+    (left, whole)
 }
 
 /// What a night lying out at `here` costs `id` against its night at home,
