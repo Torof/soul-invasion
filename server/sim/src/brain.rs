@@ -86,6 +86,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::content::{Content, Decisions, Fire, Reputation, Temperance, Trials};
 use crate::crops::{self, Bearer, Source};
@@ -102,6 +103,7 @@ mod carer;
 mod carer_tests;
 mod carte;
 mod causes;
+mod cost;
 mod deaths;
 mod dependence;
 mod doubt;
@@ -129,6 +131,7 @@ pub use carte::{
     Barred as ObstacleBarred, Carte, Fade, Kind as LandmarkKind, Learnt, Size as CarteSize,
 };
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
+pub use cost::{AGES, Cost, Parts, Wake, age_group};
 pub use deaths::DeathLearnt;
 pub use dependence::{Bond, Count as DependenceCount, Giver};
 pub use doubt::{Checked, Doubted};
@@ -3672,6 +3675,9 @@ pub struct Mind {
     glance: Option<Glance>,
     /// How many times it thought.
     thoughts: u64,
+    /// What woke it since its last thought, for the measure of the
+    /// brain's cost ([`cost::Wake`]); no rule reads it.
+    woke: cost::Woke,
     /// Its hands (D57): what it tries, steps to and practised.
     handwork: Handwork,
     /// The problems it lived and still remembers (D50, amended 26
@@ -3932,6 +3938,7 @@ impl Mind {
             turn_at: None,
             glance: None,
             thoughts: 0,
+            woke: 0,
             handwork: Handwork::default(),
             problems: Vec::new(),
             learner: Learner::default(),
@@ -3949,7 +3956,8 @@ impl Mind {
     /// Something every mind hears at once (the dawn, the nightfall) or
     /// a gauge past a threshold: it thinks in its own tick, `body`'s id
     /// modulo `spread` ticks after `now` ([`WAKE_SPREAD_SECONDS`]).
-    fn wake(&mut self, body: BodyId, now: u64, spread: u64) {
+    fn wake(&mut self, body: BodyId, now: u64, spread: u64, why: Wake) {
+        self.woke |= why.bit();
         let at = now + u64::from(body.0) % spread;
         if at == now {
             self.due = true;
@@ -6613,6 +6621,8 @@ pub struct Brains {
     searching: BTreeSet<BodyId>,
     /// The wall time the search took, in nanoseconds: a measure.
     search_nanos: u64,
+    /// What the brain cost (the light brain's step 0): a measure.
+    cost: Cost,
 }
 
 /// A group's return, told at the next fire (D56, PR 1 ter): its caller,
@@ -7076,6 +7086,7 @@ impl Brains {
             widowed: Vec::new(),
             searching: BTreeSet::new(),
             search_nanos: 0,
+            cost: Cost::default(),
         }
     }
 
@@ -7481,7 +7492,7 @@ impl Brains {
             // body falls asleep only lying down, and lies down by its mind.
             let drowsy = !body.condition().asleep && world.sleep_holds(body, rules) == Some(true);
             if drowsy && !mind.felt.drowsy {
-                mind.wake(id, now, spread);
+                mind.wake(id, now, spread, Wake::Drowsy);
             }
             mind.felt.drowsy = drowsy;
             // The dark falling, seen where it stands, once a game minute
@@ -7491,7 +7502,7 @@ impl Brains {
             if !body.condition().asleep && (now + u64::from(id.0)).is_multiple_of(per_minute) {
                 let dark = too_dark(world, rules, body.pos());
                 if dark && !mind.felt.dark {
-                    mind.wake(id, now, spread);
+                    mind.wake(id, now, spread, Wake::Dark);
                 }
                 mind.felt.dark = dark;
                 // Walking in the dark, it feels its pace (3 December 2026,
@@ -7509,7 +7520,7 @@ impl Brains {
                 // dawn (a tribe born at once grows hungry at once).
                 mind.past = past;
                 if wake_asleep || !(past.3 && (!past.1 || past.4)) {
-                    mind.wake(id, now, spread);
+                    mind.wake(id, now, spread, Wake::Need);
                 } else {
                     // Falling asleep, or a gauge moving in its sleep: no
                     // thought (the audit of wakes, step 2). It drops what
@@ -7522,6 +7533,9 @@ impl Brains {
             }
             if mind.wake_at.is_some_and(|tick| now >= tick) {
                 mind.due = true;
+                if mind.woke == 0 {
+                    mind.woke = Wake::Timer.bit();
+                }
             }
             // Its point of no return may have come (amended 25 November
             // 2026): looked at without a thought, a thought if it came.
@@ -7533,7 +7547,10 @@ impl Brains {
                 if !too_dark(world, rules, here) && !body.condition().asleep {
                     let way = mind.walk_home(rules, here);
                     match turn_due(world, rules, body, (here, home, way)) {
-                        Ok(()) => mind.due = true,
+                        Ok(()) => {
+                            mind.due = true;
+                            mind.woke |= Wake::Turn.bit();
+                        }
                         Err(next) => mind.turn_at = Some(next),
                     }
                 }
@@ -7564,6 +7581,7 @@ impl Brains {
         rules: &Content,
         events: &[Event],
     ) -> Vec<(BodyId, Decision)> {
+        let started = Instant::now();
         self.notice(events, world, rules);
         self.note_place(events);
         self.hearth_events(events, world, rules);
@@ -7585,7 +7603,10 @@ impl Brains {
         self.bearers.chunks.widen(chunks);
         self.shores.widen(chunks);
         self.learn_unseen(world, rules);
+        let swept = Instant::now();
         let mut due = self.sweep_minds(world, rules, now);
+        self.cost.nanos.sweep += cost::since(swept);
+        self.cost.mind_ticks += u64::try_from(self.minds.len()).unwrap_or(u64::MAX);
         self.sync_camps(world, rules);
         if std::mem::take(&mut self.dusk) {
             // Each body saw the sky darken (K7, 2 December 2026).
@@ -7654,8 +7675,13 @@ impl Brains {
             mind.wake_at = None;
             mind.glance = None;
             mind.thoughts += 1;
+            let why = cost::cause(std::mem::take(&mut mind.woke));
+            self.cost.thoughts[why as usize][age_group(world.age_milli(body))] += 1;
             land.food.refresh(world, rules);
+            let looked = Instant::now();
             used += 1 + look(world, rules, id, body.pos(), mind, &mut land);
+            let deciding = Instant::now();
+            self.cost.nanos.look += cost::since_until(looked, deciding);
             if !mind.unseen.is_empty() {
                 pending.push(id);
             }
@@ -7714,6 +7740,7 @@ impl Brains {
                 decisions.push((id, decision));
             }
             (mind.stopped, mind.blocked) = (false, None);
+            self.cost.nanos.decide += cost::since(deciding);
         }
         self.owed += used.saturating_sub(allowance);
         self.work = used;
@@ -7739,7 +7766,15 @@ impl Brains {
             }
         }
         decisions.sort_by_key(|(id, _)| *id);
+        self.cost.nanos.think += cost::since(started);
         decisions
+    }
+
+    /// What the brain cost so far (the light brain's step 0): a measure,
+    /// no rule reads it.
+    #[must_use]
+    pub fn cost(&self) -> &Cost {
+        &self.cost
     }
 
     /// The infants `carrier` carries live its drink at `at` with it and
@@ -11223,7 +11258,7 @@ impl Brains {
                         {
                             continue;
                         }
-                        mind.wake(*id, now, spread);
+                        mind.wake(*id, now, spread, Wake::DawnDusk);
                     }
                     continue;
                 }
@@ -11263,6 +11298,17 @@ impl Brains {
                         .is_some_and(|b| sleeps_on(world, b, rules, mind.past.2));
                 if heard {
                     mind.due = true;
+                    mind.woke |= match event {
+                        Event::BodyStopped { .. } => Wake::Arrived,
+                        Event::BodyBlocked { .. } | Event::MoveRefused { .. } => Wake::Blocked,
+                        Event::BodyDrank { .. } | Event::BodyAte { .. } => Wake::Ate,
+                        Event::WorkStopped { .. } => Wake::Gathered,
+                        Event::Gestured { .. }
+                        | Event::GestureRefused { .. }
+                        | Event::ActRefused { .. } => Wake::Hands,
+                        _ => Wake::Refused,
+                    }
+                    .bit();
                 } else {
                     // Asleep, it hears nothing (step 2): fallen asleep
                     // on its way or at its work, it drops what it was
@@ -12276,6 +12322,7 @@ fn decide_own(
                 // (lot 2); it looks again (O5, 4 December 2026).
                 mind.doing = Doing::Nothing;
                 mind.due = true;
+                mind.woke |= Wake::Again.bit();
                 return None;
             }
             mind.doing = Doing::ToDrink(place);
@@ -12445,6 +12492,7 @@ fn decide_own(
                 // stands (lot 2); it thinks again.
                 mind.doing = Doing::Nothing;
                 mind.due = true;
+                mind.woke |= Wake::Again.bit();
                 return None;
             }
             mind.doing = Doing::ToEat(item, pos);
@@ -15445,6 +15493,7 @@ fn glance(
     if wake {
         mind.glance = None;
         mind.due = true;
+        mind.woke |= Wake::Glance.bit();
     }
 }
 

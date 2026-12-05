@@ -890,6 +890,7 @@ pub(super) fn feed_young(
             // this it stood a mouthful later, the handful in its arms).
             mind.doing = Doing::Nothing;
             mind.due = true;
+            mind.woke |= super::Wake::Hearth.bit();
             reserves.handed.insert(young);
             if rules.needs.dependence.on() {
                 reserves.feeding.insert(item, id);
@@ -925,6 +926,7 @@ pub(super) fn feed_young(
             }
             mind.doing = Doing::ToFeed(young);
             mind.due = true;
+            mind.woke |= super::Wake::Hearth.bit();
             return decision(Intention::PickUp {
                 body: id,
                 item: first.item,
@@ -1197,6 +1199,7 @@ pub(super) fn put_down(
         // home and back to the reserve for the next heap).
         mind.doing = Doing::ToReserve(tile);
         mind.due = true;
+        mind.woke |= super::Wake::Hearth.bit();
         news.push(News::PutDown {
             body: id,
             item: spare.item,
@@ -1653,6 +1656,7 @@ impl Brains {
                                     .is_some_and(|b| at_camp(&self.reserves, b.pos(), mind))
                             {
                                 mind.due = true;
+                                mind.woke |= super::Wake::Hearth.bit();
                             }
                         }
                     }

@@ -1,0 +1,204 @@
+//! What the brain costs, a measure (the light brain's step 0, 5 December
+//! 2026): how many thoughts, by what woke each one and by the thinker's
+//! age, and the wall time of its parts. The one measuring tool of the
+//! light brain's lots (`content/ai-reserve/review/vivarium/lot-5/plan-cerveau-leger-2026-12-05.md`):
+//! the vivarium writes it in its report's timing (`meta.timing.brain`,
+//! D52), each lot compares to the last. No rule reads it: the counts are
+//! the same whatever the machine, the times are not.
+
+use std::time::Instant;
+
+/// What woke a mind for a thought, the first of [`Wake::ALL`] it was
+/// woken by since its last thought.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wake {
+    /// Its walk was blocked or refused.
+    Blocked,
+    /// It stopped: arrived, or stopped short.
+    Arrived,
+    /// It ate or drank (a mouthful, a draught).
+    Ate,
+    /// Its gathering stopped (a plant picked, or the work ended).
+    Gathered,
+    /// Its hands: a gesture made or refused, a thing taken or laid.
+    Hands,
+    /// A drink, a gather or a meal refused, or food spoiling in its hands.
+    Refused,
+    /// The dawn or the dusk.
+    DawnDusk,
+    /// A gauge crossed a threshold (thirst, hunger, sleep, collapse).
+    Need,
+    /// It grew drowsy.
+    Drowsy,
+    /// The dark fell where it stands.
+    Dark,
+    /// Its point of no return came.
+    Turn,
+    /// A time it set itself came (a wait, a group's hour).
+    Timer,
+    /// What it watched without a thought moved: its group's caller, the
+    /// child it carries for.
+    Glance,
+    /// Its own thought asked for another (stopped short of its goal).
+    Again,
+    /// The hearth: pooling, a meal handed, a child grown.
+    Hearth,
+    /// A search for one missing.
+    Search,
+    /// Anything else: a place taken, a mind new.
+    Other,
+}
+
+impl Wake {
+    /// Every cause, in the order a thought is told by when several woke it.
+    pub const ALL: [Wake; 17] = [
+        Wake::Blocked,
+        Wake::Arrived,
+        Wake::Ate,
+        Wake::Gathered,
+        Wake::Hands,
+        Wake::Refused,
+        Wake::DawnDusk,
+        Wake::Need,
+        Wake::Drowsy,
+        Wake::Dark,
+        Wake::Turn,
+        Wake::Timer,
+        Wake::Glance,
+        Wake::Again,
+        Wake::Hearth,
+        Wake::Search,
+        Wake::Other,
+    ];
+
+    /// Its name in the report.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Wake::Blocked => "blocked",
+            Wake::Arrived => "arrived",
+            Wake::Ate => "ate_drank",
+            Wake::Gathered => "gathered",
+            Wake::Hands => "hands",
+            Wake::Refused => "refused",
+            Wake::DawnDusk => "dawn_dusk",
+            Wake::Need => "need",
+            Wake::Drowsy => "drowsy",
+            Wake::Dark => "dark",
+            Wake::Turn => "turn",
+            Wake::Timer => "timer",
+            Wake::Glance => "glance",
+            Wake::Again => "again",
+            Wake::Hearth => "hearth",
+            Wake::Search => "search",
+            Wake::Other => "other",
+        }
+    }
+
+    /// Its bit in a mind's [`Woke`].
+    #[must_use]
+    pub(super) fn bit(self) -> u16 {
+        1 << (self as u16)
+    }
+}
+
+/// The causes a mind was woken by since its last thought, as bits.
+pub(super) type Woke = u16;
+
+/// The cause a thought is told by: the first of [`Wake::ALL`] in `woke`,
+/// [`Wake::Other`] if none.
+pub(super) fn cause(woke: Woke) -> Wake {
+    Wake::ALL
+        .into_iter()
+        .find(|w| woke & w.bit() != 0)
+        .unwrap_or(Wake::Other)
+}
+
+/// The age groups thoughts are counted by.
+pub const AGES: [&str; 4] = ["infant", "child", "adult", "elder"];
+
+/// The age group of an age in thousandths of a year: under 3, under 16,
+/// under 50, then the elders.
+#[must_use]
+pub fn age_group(age_milli: u64) -> usize {
+    match age_milli / 1000 {
+        0..3 => 0,
+        3..16 => 1,
+        16..50 => 2,
+        _ => 3,
+    }
+}
+
+/// The parts of a turn timed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Parts {
+    /// Looking around ([`super::look`]), each thought.
+    pub look: u64,
+    /// Deciding, each thought: the decision, its place to lie, its way.
+    pub decide: u64,
+    /// The sweep over every mind, each tick.
+    pub sweep: u64,
+    /// The whole of [`super::Brains::think`], the parts above included.
+    pub think: u64,
+}
+
+/// The brain's cost over a run. Two costs are equal by their counts:
+/// the times are the machine's.
+#[derive(Debug, Clone, Default)]
+pub struct Cost {
+    /// Thoughts by cause ([`Wake::ALL`]'s order) and age group ([`AGES`]).
+    pub thoughts: [[u64; 4]; 17],
+    /// The minds swept, summed over the ticks: a mind-tick each.
+    pub mind_ticks: u64,
+    /// Wall time of each part, in nanoseconds.
+    pub nanos: Parts,
+}
+
+impl PartialEq for Cost {
+    fn eq(&self, other: &Self) -> bool {
+        (self.thoughts, self.mind_ticks) == (other.thoughts, other.mind_ticks)
+    }
+}
+
+impl Eq for Cost {}
+
+impl Cost {
+    /// Every thought counted.
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.thoughts.iter().flatten().sum()
+    }
+}
+
+/// Nanoseconds since `started`, saturated.
+pub(super) fn since(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// Nanoseconds from `started` to `until`, saturated.
+pub(super) fn since_until(started: Instant, until: Instant) -> u64 {
+    u64::try_from(until.duration_since(started).as_nanos()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thought_is_told_by_its_first_cause() {
+        assert_eq!(cause(0), Wake::Other);
+        assert_eq!(cause(Wake::Need.bit() | Wake::Arrived.bit()), Wake::Arrived);
+        assert_eq!(cause(Wake::Timer.bit()), Wake::Timer);
+        for (i, w) in Wake::ALL.into_iter().enumerate() {
+            assert_eq!(w as usize, i);
+        }
+    }
+
+    #[test]
+    fn ages_fall_in_their_groups() {
+        assert_eq!(age_group(2_999), 0);
+        assert_eq!(age_group(3_000), 1);
+        assert_eq!(age_group(16_000), 2);
+        assert_eq!(age_group(50_000), 3);
+    }
+}

@@ -494,6 +494,7 @@ impl Brains {
                     seen: None,
                 });
                 mind.due = true;
+                mind.woke |= super::Wake::Search.bit();
                 plan_done(mind);
                 if let Some(group) = plan
                     .and_then(|plan| plan.leader)
@@ -570,6 +571,7 @@ impl Brains {
             };
             if search.seen.is_some() {
                 mind.due = true;
+                mind.woke |= super::Wake::Search.bit();
             }
             true
         });
@@ -1276,6 +1278,7 @@ pub(super) fn turn(
             mind.search = Some(search);
             mind.doing = Doing::Nothing;
             mind.due = true;
+            mind.woke |= super::Wake::Search.bit();
             return Turn::Decide(Some(Decision {
                 intention: Intention::Carry {
                     body: id,
@@ -1303,6 +1306,7 @@ pub(super) fn turn(
             if mind.out != home {
                 mind.out = home;
                 mind.due = true;
+                mind.woke |= super::Wake::Search.bit();
                 return Turn::Decide(None);
             }
             return Turn::Go;
@@ -1338,6 +1342,7 @@ pub(super) fn turn(
             mind.search = Some(search);
             mind.doing = Doing::Nothing;
             mind.due = true;
+            mind.woke |= super::Wake::Search.bit();
             return Turn::Decide(Some(Decision {
                 intention: Intention::Carry {
                     body: id,

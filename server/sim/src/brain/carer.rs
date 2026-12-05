@@ -381,5 +381,6 @@ pub(super) fn glance(world: &World, rules: &Content, body: &Body, mind: &mut Min
         mind.carer.watch = None;
         mind.carer.called = true;
         mind.due = true;
+        mind.woke |= super::Wake::Glance.bit();
     }
 }

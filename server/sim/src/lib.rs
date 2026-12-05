@@ -2244,6 +2244,10 @@ pub struct World {
     /// read by no rule. Never persisted.
     #[serde(skip)]
     path_searches: [u64; 4],
+    /// The wall time the walks' searches took ([`World::path_nanos`]),
+    /// in nanoseconds: a measure, never kept.
+    #[serde(skip)]
+    path_nanos: u64,
     /// The bodies a player pilots, as the server last told
     /// ([`World::set_piloted`]): their searches go in the players' lane.
     /// Never persisted.
@@ -2409,6 +2413,7 @@ impl<'de> serde::Deserialize<'de> for World {
             grow_due: true,
             searches: Searches::default(),
             path_searches: [0; 4],
+            path_nanos: 0,
             piloted: BTreeSet::new(),
             homes: BTreeMap::new(),
             camps: BTreeMap::new(),
@@ -2541,6 +2546,7 @@ impl World {
             grow_due: true,
             searches: Searches::default(),
             path_searches: [0; 4],
+            path_nanos: 0,
             piloted: BTreeSet::new(),
             homes: BTreeMap::new(),
             camps: BTreeMap::new(),
@@ -2975,6 +2981,14 @@ impl World {
     #[must_use]
     pub fn path_searches(&self) -> [u64; 4] {
         self.path_searches
+    }
+
+    /// The wall time the walks' searches took since the world was made
+    /// or loaded, in nanoseconds (the light brain's step 0, 5 December
+    /// 2026): a measure for the vivarium; no rule reads it.
+    #[must_use]
+    pub fn path_nanos(&self) -> u64 {
+        self.path_nanos
     }
 
     /// A body by id.
@@ -3701,7 +3715,9 @@ impl World {
                 self.searches.ask(id, None, lane);
             }
         }
+        let searched = std::time::Instant::now();
         self.search(rules, events);
+        self.path_nanos += u64::try_from(searched.elapsed().as_nanos()).unwrap_or(u64::MAX);
 
         self.walk_all(rules, events);
 

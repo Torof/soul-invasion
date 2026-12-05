@@ -49,6 +49,7 @@ pub mod carte;
 // --- end of the mental map ---
 pub mod children;
 pub mod continents;
+pub mod cost;
 pub mod hands;
 pub mod illness;
 // --- learning causes (27 November 2026): their own module ---
@@ -85,6 +86,11 @@ pub mod problems;
 pub mod objectives;
 // --- end of the objective slot ---
 pub mod pyramid;
+
+/// Nanoseconds since `started`, saturated: a measure.
+fn elapsed_ns(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
 
 /// Where the content is looked for when no directory is given: as the
 /// server does, from the working directory up.
@@ -2236,6 +2242,8 @@ pub struct Report {
     pub burning: serde_json::Value,
     /// The searches for absent kin (D56, amended 27 November 2026).
     pub search: search::SearchProbe,
+    /// What the run cost, part by part (the light brain's step 0).
+    pub cost: cost::CostProbe,
     /// The objective slot (D60).
     pub objectives: objectives::ObjectivesProbe,
     /// The goals held, in the order set (D56, amended 24 November 2026).
@@ -2996,7 +3004,12 @@ pub fn run_watched(
     // 2026): the beasts' camps from the first night, not from the first
     // dawn's eve.
     let mut camps_told = false;
+    let mut cost = cost::CostProbe::default();
+    let looping = Instant::now();
     for _ in 0..ticks {
+        if world.tick().0.is_multiple_of(ticks_per_day) {
+            cost.day(&world);
+        }
         events.clear();
         // The homes the minds hold, told before each dawn (D49, amended
         // 24 November 2026): spouses part by their homes, not by where
@@ -3048,7 +3061,9 @@ pub fn run_watched(
                 world.lightning_strike(home, law, content);
             }
         }
+        let stepped = Instant::now();
         world.step(content, &mut events);
+        cost.step_ns += elapsed_ns(stepped);
         // --- the conceptions (25 November 2026) ---
         conception.after(&world, content, &events);
         // --- end of the conceptions ---
@@ -3418,7 +3433,9 @@ pub fn run_watched(
                 // --- end of the food carried home ---
             }
         }
+        let thinking = Instant::now();
         let decisions = brains.think(&world, content, &events);
+        cost.think_ns += elapsed_ns(thinking);
         camps_probe.tick(&mut brains);
         // A spouse learnt the death (D49, amended 1 December 2026).
         for id in brains.take_widowed() {
@@ -4149,6 +4166,9 @@ pub fn run_watched(
     );
     // --- end of the hearth's pooling ---
     let wall_s = started.elapsed().as_secs_f64();
+    cost.loop_ns = elapsed_ns(looping);
+    cost.brain = brains.cost().clone();
+    cost.path_ns = world.path_nanos();
     // --- learning causes (27 November 2026) ---
     let learning_s = std::time::Duration::from_nanos(brains.learning_nanos()).as_secs_f64();
     learning_probe.seconds = learning_s;
@@ -4232,6 +4252,7 @@ pub fn run_watched(
         illness: illness_probe,
         learning: learning_probe,
         search: search_probe,
+        cost,
         objectives: objectives_probe,
         water: water_probe,
         learnt: learnt_json(&brains, &world),

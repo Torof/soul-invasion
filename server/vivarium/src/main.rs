@@ -416,6 +416,7 @@ fn main() -> ExitCode {
         report.birth_s,
         report.wall_s
     );
+    println!("{}", report.cost.line());
     ExitCode::SUCCESS
 }
 
