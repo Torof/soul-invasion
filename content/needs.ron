@@ -1425,6 +1425,9 @@
     //                      one 57, a summer one 24: cold three seasons of
     //                      four. A D30 placeholder; 0 with a kind `cold`
     //                      is refused.
+    // beast:              a body killed by a beast, seen (5 December 2026;
+    //                      the law of `beasts`), believed through the
+    //                      learning's `beast`, never tried with the hands.
     // burnt:              a burn lived (the law of content/burning.ron),
     //                      believed through the learning's `burn`, never
     //                      tried with the hands.
@@ -1489,6 +1492,13 @@
             // of the hands.
             (
                 refusal: "burnt",
+                tried: false,
+                gives_up_seasons: 1,
+            ),
+            // Killed by a beast, seen (5 December 2026): believed, no
+            // trial of the hands.
+            (
+                refusal: "beast",
                 tried: false,
                 gives_up_seasons: 1,
             ),
@@ -1741,6 +1751,7 @@
         family_percent: 100,
         company_percent: 100,
         need_percent: 100,
+        risk_percent_by_will: [(0, 150), (100, 50)],
     ),
     // The mental map, lot 1: the routes (D53, amended 4 December 2026; the
     // study lot-5/fiche-carte-mentale-2026-12-04.md, validated by the
@@ -2015,6 +2026,30 @@
                 ("season", "season"),
             ],
         ),
+        // A body killed by a beast, seen (5 December 2026; the project
+        // lead: « les animaux peuvent tuer : dehors la nuit, seul, loin du
+        // camp, c'est dangereux »): whoever sees the body lying where the
+        // beast left it lives the problem `problem`; its episode holds what
+        // it reads of that death: whether the dead lay alone (`alone`), far
+        // from its camp or near (`walk`), under the trees (`woods`), the
+        // moon, the season. Noticing, cross-checking, telling and the
+        // tradition are the illness's; its lever is the one weighing (D61):
+        // a belief of it prices a night out where its circumstances hold.
+        //   unlived_copy_credit: 70 — as getting lost: it is said aloud,
+        //                a grown listener who never saw it takes it from a
+        //                teller it trusts this much.
+        // Absent: such a death marks nobody.
+        beast: (
+            problem: "beast",
+            clues: [
+                ("alone", "company"),
+                ("walk", "way"),
+                ("woods", "way"),
+                ("moon", "weather"),
+                ("season", "season"),
+            ],
+            unlived_copy_credit: 70,
+        ),
         // The starting memory: the beliefs the founding people hold when the
         // world is born (the project lead, 1 December 2026: "Tous les
         // adultes devraient l'avoir, ce savoir… on ne veut pas l'écrire
@@ -2030,10 +2065,21 @@
         // nobody holds anything at birth.
         //   "walking home in the dark, one gets lost": the founders of 16
         //                and over.
+        //   "animals can kill: out at night, alone, far from the camp, it is
+        //                dangerous" (5 December 2026, the project lead): the
+        //                founders of 16 and over. It accuses being alone
+        //                and far; a night out in company or near the camp
+        //                matches less of it, so it weighs less there.
         starting: [
             (
                 problem: "lost_dark",
                 suspects: [("set_off_light", "dark")],
+                strength: (30, 60),
+                from_years: 16,
+            ),
+            (
+                problem: "beast",
+                suspects: [("alone", "yes"), ("walk", "far")],
                 strength: (30, 60),
                 from_years: 16,
             ),
@@ -2239,5 +2285,46 @@
         sick_window_nights: 4,
         bond_innate: [(0, 5), (25, 20), (81, 60), (100, 100)],
         bond_felt_tiles: 1,
+    ),
+    // Deaths by beasts (5 December 2026; the project lead: « les animaux
+    // peuvent tuer : dehors la nuit, seul, loin du camp, c'est dangereux »):
+    // a law of the world, never a behaviour, and the placeholder of the
+    // real animals (when they come, they replace it; the belief the people
+    // hold of it stays). Each hour of the night, a body asleep out of its
+    // camp may be killed; the body lies where it died, and whoever sees it
+    // lives the episode of the learning's `beast`. No injury: the world
+    // holds none yet, so the outcome is death. Absent: no beast kills.
+    //   ppm_per_hour: 480 — alone and far from its camp. The real, from
+    //              memory and to be checked: foragers' adults die about
+    //              1 % a year (Gurven and Kaplan 2007); animals take a
+    //              few per cent of those deaths (snakes and big cats among
+    //              the Ache of the forest period, Hill and Hurtado 1996;
+    //              fewer among the !Kung, Howell 1979, and the Hadza,
+    //              Blurton Jones 2016): some 500 a million a year. Charged
+    //              whole to the nights lain alone and far, perhaps 5 to 10
+    //              a year, a real night out of that kind risks some 75 a
+    //              million. A journée stands for about 46 real days (8
+    //              journées an age-year): a night out of the game stands
+    //              for 46 real ones, some 3,450 a million, over a night of
+    //              about 7 hours (night_from_percent): 480 an hour. Never
+    //              tuned on the deaths of a run.
+    //   company_permille: 100 — another body within company_tiles leaves a
+    //              tenth: the big cats take the lone sleeper; a group
+    //              wakes, calls, defends.
+    //   near_permille: 300 — out of its camp but within far_minutes of it,
+    //              nearer its camp's noise and fire: three tenths.
+    //   camp_tiles: 20 — within this of the home its mind holds, a body
+    //              lies in its camp: no beast comes.
+    //   far_minutes: 30 — a walk of half a game hour straight at the
+    //              reference pace is far, the « far » of getting lost.
+    //   company_tiles: 12 — company is within this, the reach of a night's
+    //              company (trials.imitate_tiles).
+    beasts: (
+        ppm_per_hour: 480,
+        company_permille: 100,
+        near_permille: 300,
+        camp_tiles: 20,
+        far_minutes: 30,
+        company_tiles: 12,
     ),
 )

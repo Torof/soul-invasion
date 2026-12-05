@@ -13,6 +13,7 @@
 #![warn(clippy::float_arithmetic)]
 
 pub mod ahead;
+pub mod beasts;
 pub mod brain;
 pub mod burning;
 pub mod campement;
@@ -176,6 +177,9 @@ pub enum Death {
     /// Vitality burnt away: a body that stood in a fire or held what
     /// burnt (the burn, D62 amended 2 December 2026).
     Burnt,
+    /// Killed by a beast, asleep out of its camp at night (5 December
+    /// 2026, [`beasts`]): the placeholder of the real animals.
+    Beast,
 }
 
 /// The state of a body: what hurts and what kills (D34).

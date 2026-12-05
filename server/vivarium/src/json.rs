@@ -71,6 +71,7 @@ pub(crate) const fn cause_key(cause: Death) -> &'static str {
         Death::Starved => "hunger",
         Death::Dehydrated => "thirst",
         Death::Burnt => "burnt",
+        Death::Beast => "beast",
         Death::Froze => "cold",
     }
 }

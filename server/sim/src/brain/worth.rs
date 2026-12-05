@@ -275,13 +275,6 @@ pub(super) struct TripWorth {
     pub felt: u32,
 }
 
-impl TripWorth {
-    /// Staying out's worth less going home's.
-    pub fn balance(self) -> i64 {
-        self.out.value() - self.home.value()
-    }
-}
-
 /// The worth of going home now and of staying out tonight for `body` at
 /// `here`, `home_tiles` from its home (D61). The walk home costs what it
 /// costs now, or after tonight's rest ([`walk_cost`], [`rested`]); the

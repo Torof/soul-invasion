@@ -19,9 +19,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Brains, sight_at, within};
+use super::{Brains, learning, sight_at, within};
 use crate::content::Content;
-use crate::{BodyId, Event, Place, World};
+use crate::memory::Clue;
+use crate::{BodyId, Death, Event, ItemId, Place, Pos, World};
 
 /// A death learnt by one whose ties weighed the dead (N8): who, the
 /// dead, how, and how long after the death.
@@ -47,6 +48,21 @@ pub(super) struct Deaths {
     known: BTreeMap<BodyId, BTreeSet<BodyId>>,
     /// The deaths learnt, in order.
     pub(super) learnt: Vec<DeathLearnt>,
+    /// The bodies a beast killed still lying (5 December 2026): each one's
+    /// corpse, what its death reads as, and who saw it already.
+    beast: Vec<BeastDead>,
+}
+
+/// A body a beast killed, lying where it died (5 December 2026).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BeastDead {
+    /// Its corpse.
+    corpse: ItemId,
+    /// What one who sees it reads of that death
+    /// ([`learning::perceive_beast`]).
+    clues: Vec<Clue>,
+    /// Who saw it: each lives the episode once.
+    seen: BTreeSet<BodyId>,
 }
 
 impl Deaths {
@@ -222,4 +238,78 @@ impl Brains {
     pub fn deaths_unheard(&self) -> &[(BodyId, BodyId, u64)] {
         &self.deaths.unheard
     }
+
+    /// The bodies a beast killed (5 December 2026): each death of this
+    /// tick is read as its place shows it; then whoever, awake, sees one
+    /// lying within its sight for the first time lives the episode «
+    /// killed by a beast, here » ([`learning::beast_mark`]). A corpse gone
+    /// is forgotten. Nothing when none lies.
+    pub(super) fn beasts_seen(&mut self, events: &[Event], world: &World, rules: &Content) {
+        for event in events {
+            if let Event::BodyDied {
+                body,
+                cause: Death::Beast,
+                at,
+                corpse,
+            } = event
+            {
+                self.deaths.beast.push(BeastDead {
+                    corpse: *corpse,
+                    clues: learning::perceive_beast(world, rules, (*body, *at)),
+                    seen: BTreeSet::new(),
+                });
+            }
+        }
+        if self.deaths.beast.is_empty() {
+            return;
+        }
+        let lying_at = |corpse: ItemId| {
+            world.item(corpse).and_then(|item| match item.place() {
+                Place::Ground { pos } => Some(pos),
+                Place::Carried { .. } => None,
+            })
+        };
+        self.deaths
+            .beast
+            .retain(|dead| lying_at(dead.corpse).is_some());
+        let seed = self.seed;
+        for i in 0..self.deaths.beast.len() {
+            let Some(at) = lying_at(self.deaths.beast[i].corpse) else {
+                continue;
+            };
+            let seers: Vec<BodyId> = world
+                .bodies()
+                .iter()
+                .filter(|b| {
+                    !b.condition().asleep
+                        && b.condition().vitality.points() > 0
+                        && !self.deaths.beast[i].seen.contains(&b.id())
+                        && self.minds.contains_key(&b.id())
+                        && sees_spot(world, rules, b.pos(), at)
+                })
+                .map(crate::Body::id)
+                .collect();
+            for id in seers {
+                self.deaths.beast[i].seen.insert(id);
+                let clues = self.deaths.beast[i].clues.clone();
+                let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
+                    continue;
+                };
+                learning::beast_mark(
+                    world,
+                    rules,
+                    seed,
+                    (id, body, mind),
+                    clues,
+                    (&mut self.memory, &mut self.news),
+                );
+            }
+        }
+    }
+}
+
+/// Whether one standing at `from` sees the spot `at`: within the sight of
+/// the ground it stands on.
+fn sees_spot(world: &World, rules: &Content, from: Pos, at: Pos) -> bool {
+    within(at, from, sight_at(world, rules, from))
 }

@@ -216,10 +216,6 @@ pub(crate) mod purpose {
     /// lived (D50, amended 26 November 2026).
     pub(crate) const PROBLEM_TRY: u64 = 0x0d50_9b1e;
 
-    /// The point of no return (D53, D56, amended 25 November 2026):
-    /// whether a body away stays out, goes on, or goes home.
-    pub(crate) const TRIP_TURN: u64 = 0x0d53_7a1e;
-
     /// Learning causes (D59): whether a body marked notices that its
     /// problem comes back, and which suspects it keeps among more.
     pub(crate) const LEARN_NOTICE: u64 = 0x0d59_0071;
@@ -248,9 +244,14 @@ pub(crate) mod purpose {
     /// 2026), by where it stands.
     pub(crate) const TRUNK: u64 = 0x0d57_7a0c;
 
+    /// A beast at night (5 December 2026, the placeholder of the real
+    /// animals): whether a body asleep out of its camp is killed this hour.
+    pub(crate) const BEAST_NIGHT: u64 = 0x0b3a_5711;
+
     /// Every purpose, to check that they differ.
     #[cfg(test)]
     pub(crate) const ALL: [u64; 86] = [
+        BEAST_NIGHT,
         LIFE_SEED,
         TREE_CELL,
         TREE_GAP,
@@ -329,7 +330,6 @@ pub(crate) mod purpose {
         TRUNK,
         HANDS_HEARD,
         PROBLEM_TRY,
-        TRIP_TURN,
         LEARN_NOTICE,
         LEARN_SUSPECT,
         LEARN_ACT,

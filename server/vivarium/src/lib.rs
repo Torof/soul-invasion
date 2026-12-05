@@ -2025,7 +2025,7 @@ pub struct Year {
     /// Born in the year.
     pub births: u32,
     /// Died in the year, by cause, in the order of [`DEATHS`].
-    pub deaths: [u32; 7],
+    pub deaths: [u32; 8],
     /// The season of each death of hunger.
     pub hunger_seasons: Vec<String>,
     /// Days between a birth of the year and its mother's birth before it.
@@ -2049,7 +2049,7 @@ pub struct Year {
 }
 
 /// The causes of death, in the order of [`Year::deaths`].
-pub const DEATHS: [Death; 7] = [
+pub const DEATHS: [Death; 8] = [
     Death::Illness,
     Death::OldAge,
     Death::Childbirth,
@@ -2057,6 +2057,7 @@ pub const DEATHS: [Death; 7] = [
     Death::Dehydrated,
     Death::Froze,
     Death::Burnt,
+    Death::Beast,
 ];
 
 /// "of hunger", "in childbirth".
@@ -2069,6 +2070,7 @@ fn cause_words(cause: Death) -> &'static str {
         Death::Illness => "of illness",
         Death::OldAge => "of old age",
         Death::Burnt => "of burns",
+        Death::Beast => "killed by a beast",
     }
 }
 
@@ -8237,7 +8239,7 @@ mod tests {
             (5 + 1 + 1 + 1, 5 + 1 + 1 + 1)
         );
         assert_eq!(y.births, 2);
-        assert_eq!(y.deaths, [1, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(y.deaths, [1, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(
             y.intervals_days,
             vec![1],
