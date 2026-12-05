@@ -11664,18 +11664,19 @@ fn look_timed(
     // 3b: the reading of each heap's material and spoiling came first).
     let now = world.tick().0;
     let mut seen: Vec<(ItemId, (Pos, u64))> = Vec::new();
-    let kj_of = |item: &crate::Item| {
-        rules
-            .material(item.material())
-            .and_then(|m| m.food.as_ref())
-            .map_or(0, |f| {
-                u64::from(item.mass_g()) * u64::from(f.energy_kj_per_kg) / 1000
-            })
-    };
-    let is_food = |item: &crate::Item| {
-        land.reserves.camp_holding(item.id()).is_none()
-            && is_food(rules, item.material())
-            && world.spoils_at(item, rules).is_none_or(|at| now < at)
+    // What a thing lying is worth to want, in kilojoules: none if it is
+    // no food, a reserve's or spoiled. Its material read once, and first
+    // (the light brain, 5 December 2026: before, a reserve's was asked
+    // first and its material found three times, for each pebble and
+    // branch in sight; the same answers).
+    let food_of = |item: &crate::Item| -> Option<u64> {
+        let food = rules.material(item.material())?.food.as_ref()?;
+        if land.reserves.camp_holding(item.id()).is_some()
+            || world.spoils_at(item, rules).is_some_and(|at| now >= at)
+        {
+            return None;
+        }
+        Some(u64::from(item.mass_g()) * u64::from(food.energy_kj_per_kg) / 1000)
     };
     if rules
         .spawns
@@ -11687,9 +11688,9 @@ fn look_timed(
             for cx in low.x..=high.x {
                 for item in world.items_in(ChunkPos::new(cx, cy)) {
                     if let Some(pos) = item.pos().filter(|p| in_sight(*p))
-                        && is_food(&item)
+                        && let Some(kj) = food_of(&item)
                     {
-                        seen.push((item.id(), (pos, kj_of(&item))));
+                        seen.push((item.id(), (pos, kj)));
                     }
                 }
             }
@@ -11702,9 +11703,9 @@ fn look_timed(
             for cx in low.x..=high.x {
                 for item in world.laid_in(ChunkPos::new(cx, cy)) {
                     if let Some(pos) = item.pos().filter(|p| in_sight(*p))
-                        && is_food(item)
+                        && let Some(kj) = food_of(item)
                     {
-                        seen.push((item.id(), (pos, kj_of(item))));
+                        seen.push((item.id(), (pos, kj)));
                     }
                 }
             }
@@ -13534,6 +13535,11 @@ fn food_to_go_for(
     mind: &Mind,
     hearth: Option<u64>,
 ) -> Option<(ItemId, Pos)> {
+    // A food's rank (its bound, the nearer then the lesser id), with what
+    // weighing it whole asks: where it lies, the trip, its walks, its
+    // kilojoules.
+    type Near = std::cmp::Reverse<(i64, ItemId)>;
+    type Ranked = ((i64, Near), Pos, Trip, (u64, u64), u64);
     let open = |pos: Pos| !mind.barred_seeing(world, rules, (here, pos));
     let at_hand = mind
         .food
@@ -13553,13 +13559,17 @@ fn food_to_go_for(
         worth_by((kj, 0), (way_home, 0), Trip { dark_kj, ..trip }).max(0)
     });
     let tiles = |d: i64| u64::try_from(d.isqrt()).unwrap_or(u64::MAX);
-    mind.food
+    // Weighed lazily (the light brain, 5 December 2026), with the same
+    // choice: each food ranked by what its trip is worth at most whatever
+    // the dark ([`worth_bound`]), then its line looked along and its dark
+    // weighed from the best rank down, until no rank left can beat the
+    // best weighed (before, the line to each food it remembered was
+    // looked along first).
+    let mut ranked: Vec<Ranked> = mind
+        .food
         .iter()
         .filter_map(|(&item, &(pos, kj))| {
             let home = mind.walk_home(rules, pos);
-            if !open(pos) {
-                return None;
-            }
             let d = far(pos, here);
             let seen = within(pos, here, sight);
             let there = if seen {
@@ -13571,12 +13581,34 @@ fn food_to_go_for(
             if seen {
                 trip.light_umin = u64::MAX;
             }
-            let dark_kj = dark_kj(world, rules, fear, (pos, there, home, 0), trip);
-            let worth = worth_by((kj, 0), (there, home), Trip { dark_kj, ..trip });
-            (worth > bar).then_some((worth, std::cmp::Reverse((d, item)), pos))
+            let bound = worth_bound((kj, 0), (there, home), trip);
+            (bound > bar).then_some((
+                (bound, std::cmp::Reverse((d, item))),
+                pos,
+                trip,
+                (there, home),
+                kj,
+            ))
         })
-        .max_by_key(|&(worth, near, _)| (worth, near))
-        .map(|(_, std::cmp::Reverse((_, item)), pos)| (item, pos))
+        .collect();
+    ranked.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
+    let mut best: Option<(i64, Near, Pos)> = None;
+    for ((bound, near), pos, trip, (there, home), kj) in ranked {
+        if best.is_some_and(|(worth, n, _)| (bound, near) <= (worth, n)) {
+            // Its worth is at most its bound: neither it nor any after it
+            // beats the best.
+            break;
+        }
+        if !open(pos) {
+            continue;
+        }
+        let dark_kj = dark_kj(world, rules, fear, (pos, there, home, 0), trip);
+        let worth = worth_by((kj, 0), (there, home), Trip { dark_kj, ..trip });
+        if worth > bar && best.is_none_or(|(w, n, _)| (worth, near) > (w, n)) {
+            best = Some((worth, near, pos));
+        }
+    }
+    best.map(|(_, std::cmp::Reverse((_, item)), pos)| (item, pos))
 }
 
 /// The places its mates kept it from ([`Closed::Mates`]) opened again by
