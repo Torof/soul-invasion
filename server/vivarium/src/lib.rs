@@ -2706,6 +2706,8 @@ pub fn run_watched(
                     None => women.remove(0),
                 };
                 world.carry(nurse, id);
+                // Founded with an infant at her breast: she nurses (O21).
+                world.nursing(nurse);
                 carrier = Some(nurse);
             } else if sex == Sex::Female && age_days >= 18 * per_year {
                 women.push(id);

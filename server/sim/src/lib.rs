@@ -640,6 +640,12 @@ pub struct Body {
     /// The body carrying it, an infant not yet weaned (lot 3 B).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     carried_by: Option<BodyId>,
+    /// The last journée she nursed (O21, 4 December 2026): the day she
+    /// gave birth, then each journée an infant suckled at her breast. Her
+    /// milk dries `life.milk_dries_age_days` of her life after it; before,
+    /// every grown woman had milk. Absent from an older snapshot: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    milk_day: Option<i64>,
     /// Grams of the infants it carries, on top of its load. Derived each
     /// tick, never stored.
     #[serde(skip)]
@@ -919,6 +925,13 @@ impl Body {
     /// Woman or man.
     pub fn sex(&self) -> Sex {
         self.sex
+    }
+
+    /// Whether she has milk on `today` (O21): she nursed within the days
+    /// her milk keeps without a suckling, `dries` journées.
+    #[must_use]
+    pub fn has_milk(&self, today: i64, dries: i64) -> bool {
+        self.sex == Sex::Female && self.milk_day.is_some_and(|d| today - d <= dries)
     }
 
     /// The body carrying it, if it is an infant carried.
@@ -3387,6 +3400,7 @@ impl World {
             born_day: -25 * i64::from(self.calendar.days_per_age_year()),
             sex: Sex::Male,
             carried_by: None,
+            milk_day: None,
             carrying_g: 0,
             mother: None,
             father: None,
@@ -3457,6 +3471,23 @@ impl World {
         let whole = rules.needs.reserve_j() * u64::from(size) / 1000;
         body.condition.deficit_j = whole * u64::from(100 - percent.min(100)) / 100;
         self.grow_due = true;
+    }
+
+    /// Whether `body` has milk now (O21): she gave birth or nursed within
+    /// the days her milk keeps; what she feels of her own breast.
+    #[must_use]
+    pub fn has_milk(&self, body: &Body, rules: &Content) -> bool {
+        body.has_milk(self.today(), self.milk_dries_days(&rules.needs))
+    }
+
+    /// `woman` nurses from today (O21): her milk as on the day she gave
+    /// birth. For a world's founders, born before it with an infant at
+    /// the breast; a birth in the world sets it by itself.
+    pub fn nursing(&mut self, woman: BodyId) {
+        let today = self.today();
+        if let Some(i) = self.index_of(woman) {
+            self.bodies[i].milk_day = Some(today);
+        }
     }
 
     /// Gives the infant `infant` to `carrier` to carry and nurse (lot 3 B):
@@ -3931,18 +3962,28 @@ impl World {
         self.grow_due = true;
     }
 
+    /// The journées a woman's milk keeps without a suckling (O21): the
+    /// content's `life.milk_dries_age_days`, days of a life, at this
+    /// world's pace of ages, a whole journée at least.
+    fn milk_dries_days(&self, needs: &content::Needs) -> i64 {
+        let per_age_year = u64::from(self.calendar.days_per_age_year());
+        let days = u64::from(needs.life.milk_dries_age_days) * per_age_year;
+        i64::try_from(days.div_ceil(365).max(1)).unwrap_or(i64::MAX)
+    }
+
     /// Every body's state as a carrier, for the infants it nurses: whether
-    /// it has milk (a woman whose reserve is not spent), its cold, fatigue
-    /// and sleep.
+    /// it has milk (a woman who nursed lately, O21, whose reserve is not
+    /// spent), its cold, fatigue and sleep.
     /// Only the bodies carrying one: a handful, read by id, where every
     /// body's state was gathered each tick for them.
     fn carriers(&self, needs: &content::Needs) -> BTreeMap<BodyId, (bool, Gauge, Gauge, bool)> {
         let by: BTreeSet<BodyId> = self.bodies.iter().filter_map(|b| b.carried_by).collect();
+        let (today, dries) = (self.today(), self.milk_dries_days(needs));
         by.into_iter()
             .filter_map(|id| self.body(id))
             .map(|b| {
                 let c = &b.condition;
-                let milk = b.sex == Sex::Female && c.deficit_j < c.reserve_j(needs);
+                let milk = b.has_milk(today, dries) && c.deficit_j < c.reserve_j(needs);
                 (b.id, (milk, c.cold, c.fatigue, c.asleep))
             })
             .collect()
@@ -3977,6 +4018,15 @@ impl World {
         } else {
             BTreeMap::new()
         };
+        // An infant at her breast keeps her milk (O21).
+        if !carriers.is_empty() {
+            let today = self.today();
+            for body in &mut self.bodies {
+                if carriers.get(&body.id).is_some_and(|c| c.0) {
+                    body.milk_day = Some(today);
+                }
+            }
+        }
         let mut died = Vec::new();
         let (today, per_age_year) = (
             self.today(),
@@ -9229,6 +9279,7 @@ mod tests {
         w.set_birth(mother, 25 * year, Sex::Female);
         w.set_birth(infant, year / 2, Sex::Male);
         assert!(w.carry(mother, infant));
+        w.nursing(mother);
         (w, rules, mother, infant)
     }
 
@@ -9299,6 +9350,26 @@ mod tests {
             baby.size_permille, 326,
             "half a year and a day: 30 to 40 %, a quarter of the way and more"
         );
+    }
+
+    #[test]
+    fn only_a_woman_who_nurses_has_milk_and_it_dries_without_a_suckling() {
+        // O21, 4 December 2026: before, every grown woman had milk.
+        let (mut w, rules, mother, infant) = mother_and_infant();
+        let dries = w.milk_dries_days(&rules.needs);
+        assert!(dries >= 1, "two weeks of a life, a journée at least");
+        let today = w.today();
+        let mut her = w.body(mother).unwrap().clone();
+        assert!(her.has_milk(today, dries));
+        her.milk_day = Some(today - dries - 1);
+        assert!(!her.has_milk(today, dries), "dried");
+        // A woman who never nursed carries it: it is not fed.
+        let i = w.index_of(mother).unwrap();
+        w.bodies[i].milk_day = None;
+        let day = w.calendar().ticks_per_day();
+        w.advance(day, &rules, &mut Vec::new());
+        assert!(w.body(infant).unwrap().condition().deficit_j > 0, "hungry");
+        assert_eq!(w.body(mother).unwrap().milk_day, None, "no milk comes");
     }
 
     #[test]
