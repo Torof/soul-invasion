@@ -1921,6 +1921,12 @@ pub struct Worth {
     /// amended 1 December 2026). 0: a minute sat is a minute.
     #[serde(default)]
     pub need_percent: u32,
+    /// The weight of a risk in the one weighing by the body's will, in
+    /// per cent: (will, per cent), in a straight line between, the will
+    /// rising (D61, amended 5 December 2026; the project lead: the
+    /// cautious count the risk heavier). Empty: 100 for every will.
+    #[serde(default)]
+    pub risk_percent_by_will: Vec<(u8, u32)>,
 }
 
 fn hundred() -> u32 {
@@ -1941,6 +1947,7 @@ impl Worth {
             family_percent: 100,
             company_percent: 100,
             need_percent: 100,
+            risk_percent_by_will: vec![(0, 150), (100, 50)],
         }
     }
 
@@ -2005,6 +2012,14 @@ impl Worth {
             || self.family_percent > 1000
             || self.company_percent > 1000
             || self.need_percent > 1000
+            || !self
+                .risk_percent_by_will
+                .windows(2)
+                .all(|p| p[0].0 < p[1].0)
+            || self
+                .risk_percent_by_will
+                .iter()
+                .any(|p| p.0 > 100 || p.1 > 1000)
         {
             return Err(ContentError::Needs(
                 "worth: shift_percent_by_permille's balance rising, its points within 100 \

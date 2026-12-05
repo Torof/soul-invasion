@@ -1741,6 +1741,7 @@
         family_percent: 100,
         company_percent: 100,
         need_percent: 100,
+        risk_percent_by_will: [(0, 150), (100, 50)],
     ),
     // The mental map, lot 1: the routes (D53, amended 4 December 2026; the
     // study lot-5/fiche-carte-mentale-2026-12-04.md, validated by the

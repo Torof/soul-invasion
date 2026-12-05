@@ -62,7 +62,7 @@ fn turned(
     world: &mut World,
     rules: &Content,
     (sleep, tired): (u32, u32),
-    seed: u64,
+    _seed: u64,
 ) -> (TripChoice, u32, i64) {
     world.bodies[0].condition.fatigue = Gauge::at(sleep);
     world.bodies[0].condition.weariness = Gauge::at(tired);
@@ -83,7 +83,7 @@ fn turned(
         rules,
         (id, body, body.pos()),
         &mut mind,
-        (&food, seed, false),
+        (&food, false, (0, u64::MAX)),
         (&crate::memory::Store::new(), &mut news),
     );
     match news[..] {
@@ -100,57 +100,31 @@ fn turned(
 }
 
 #[test]
-fn the_frame_at_zero_leaves_every_trip_choice_as_the_will_gives_it() {
-    // D61: the frame built once, reproducing today's behaviour; each piece
-    // switched on later. Every state, every seed: the same choice, the
-    // will's chance untouched, nothing weighed.
-    for percent in [0, 30, 60, 100] {
-        let off = rules(percent, Worth::default());
-        let zero = rules(percent, at_zero());
-        let (mut a, mut b) = (far_out(&off, 400), far_out(&zero, 400));
-        for state in [(0, 0), (60, 30), (95, 100), (100, 100)] {
-            for seed in 0..20 {
-                let was = turned(&mut a, &off, state, seed);
-                let is = turned(&mut b, &zero, state, seed);
-                assert_eq!(was, is, "{percent} %, {state:?}, seed {seed}");
-                assert_eq!((is.1, is.2), (percent, 0));
-            }
-        }
-    }
-}
-
-#[test]
-fn far_from_home_the_tired_sleep_where_they_are_more_than_the_rested() {
-    // D61, the fatigue's weight: the same walk costs more to a tired body;
-    // after a night it walks it rested. The night refills the store of
-    // the tired only fed (Ivy 1991): it has had its evening meal.
+fn far_from_home_the_tired_sleep_where_they_are_and_the_rested_walk_home() {
+    // D61, the fatigue's weight, read by the one weighing (5 December
+    // 2026): the same walk costs more to a tired body; after a night it
+    // walks it rested. The night refills the store of the tired only fed
+    // (Ivy 1991): it has had its evening meal. No dice: the same state
+    // gives the same choice whatever the seed.
     let mut rules = rules(30, Worth::placeholders());
     rules.needs.gut_kj_per_hour = 500;
     let mut world = far_out(&rules, 400);
     world.bodies[0].condition.gut_j = 4_000_000;
-    let (_, rested_chance, rested) = turned(&mut world, &rules, (40, 0), 1);
-    let (_, tired_chance, tired) = turned(&mut world, &rules, (40, 90), 1);
-    let (_, drowsy_chance, drowsy) = turned(&mut world, &rules, (98, 0), 1);
-    assert_eq!(
-        (rested, rested_chance),
-        (0, 30),
-        "rested: the will's chance"
-    );
-    assert!(tired > 0 && tired_chance > 30, "{tired} {tired_chance}");
-    assert!(drowsy > 0 && drowsy_chance > 30, "{drowsy} {drowsy_chance}");
+    let (rested_choice, _, rested) = turned(&mut world, &rules, (40, 0), 1);
+    let (tired_choice, _, tired) = turned(&mut world, &rules, (40, 90), 1);
+    let (drowsy_choice, _, drowsy) = turned(&mut world, &rules, (98, 0), 1);
+    assert_eq!(rested_choice, TripChoice::Home, "rested: {rested}");
+    assert!(rested <= 0, "{rested}");
+    assert!(tired > 0 && tired_choice == TripChoice::Stay, "{tired}");
+    assert!(drowsy > 0 && drowsy_choice == TripChoice::Stay, "{drowsy}");
     // Nearer home, the same fatigue weighs less.
     let mut near = far_out(&rules, 250);
     near.bodies[0].condition.gut_j = 4_000_000;
     let (_, _, nearer) = turned(&mut near, &rules, (40, 90), 1);
-    assert!(0 < nearer && nearer < tired, "{nearer} against {tired}");
-    // Over many draws, the tired stay out more often.
-    let mut outs = |state| {
-        (0..200)
-            .filter(|&seed| turned(&mut world, &rules, state, seed).0 != TripChoice::Home)
-            .count()
-    };
-    let (tired_outs, rested_outs) = (outs((40, 90)), outs((40, 0)));
-    assert!(tired_outs > rested_outs, "{tired_outs} {rested_outs}");
+    assert!(nearer < tired, "{nearer} against {tired}");
+    for seed in 0..20 {
+        assert_eq!(turned(&mut world, &rules, (40, 90), seed).0, tired_choice);
+    }
 }
 
 #[test]

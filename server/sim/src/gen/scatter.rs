@@ -216,10 +216,6 @@ pub(crate) mod purpose {
     /// lived (D50, amended 26 November 2026).
     pub(crate) const PROBLEM_TRY: u64 = 0x0d50_9b1e;
 
-    /// The point of no return (D53, D56, amended 25 November 2026):
-    /// whether a body away stays out, goes on, or goes home.
-    pub(crate) const TRIP_TURN: u64 = 0x0d53_7a1e;
-
     /// Learning causes (D59): whether a body marked notices that its
     /// problem comes back, and which suspects it keeps among more.
     pub(crate) const LEARN_NOTICE: u64 = 0x0d59_0071;
@@ -250,7 +246,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 86] = [
+    pub(crate) const ALL: [u64; 85] = [
         LIFE_SEED,
         TREE_CELL,
         TREE_GAP,
@@ -329,7 +325,6 @@ pub(crate) mod purpose {
         TRUNK,
         HANDS_HEARD,
         PROBLEM_TRY,
-        TRIP_TURN,
         LEARN_NOTICE,
         LEARN_SUSPECT,
         LEARN_ACT,
