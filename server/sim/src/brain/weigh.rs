@@ -14,8 +14,10 @@
 //!   knows of; the risk its beliefs put on that walk (the dark, as it
 //!   accuses a walk set off in the light it sees now).
 //! - **Lie here**: the walk home tomorrow, rested; the night with whom it
-//!   would lie here; hungry, the food it sees; the risk its beliefs put on
-//!   a night out here ([`night_out_risk`]).
+//!   would lie here; hungry, the food it sees and its hearth's share,
+//!   which waits for it until the morning (a meal sooner is no more food;
+//!   the pain of a hungry night is not priced: a simplification, named);
+//!   the risk its beliefs put on a night out here ([`night_out_risk`]).
 //! - **Stay and gather** (food in its sight, its store not met): lie here,
 //!   and gather what the light left gives at the best plant it sees.
 //! - **Go on looking** (no food in its sight, its store not met): lie out
@@ -197,7 +199,12 @@ pub(super) fn plans(
         pm(net.min(i64::try_from(seen.wanted_kj).unwrap_or(i64::MAX)))
     };
     let rate_here = i64::try_from(sight_kj).unwrap_or(0);
-    let lie = tw.out.value() + meal(sight_kj + lying_kj) - lie_risk * caution / 100;
+    // Its hearth's share waits for it: lying out, it eats it when it is
+    // home in the morning, after the walk `trip_worth` prices; going home
+    // now only eats it sooner, and a meal sooner is no more food. What it
+    // sees here it eats besides, its hunger the bound of both.
+    let lie = tw.out.value() + meal(sight_kj + lying_kj + seen.hearth_kj)
+        - lie_risk * caution / 100;
     let home = seen.home_tiles.map(|_| {
         tw.home.value() + meal(seen.hearth_kj) - home_risk * caution / 100
             + gathered(rate_here, light_min.saturating_sub(walk_min))
