@@ -2288,6 +2288,16 @@ pub struct Learning {
     pub half_seasons: u32,
     /// The beliefs a body tells at a fire at most.
     pub told_per_night: u32,
+    /// The oral tradition (5 December 2026; the project lead, 1 December:
+    /// the start kit's beliefs pass « by tradition, following elders, or
+    /// living it »): a belief held at this strength or more, as it holds it
+    /// now, is told at the fire in the slots left, whatever its source
+    /// (lived, heard, or held from the start kit), once a night a fire for
+    /// each belief. It fades in each mind as any belief unless renewed.
+    /// Absent: a belief is told only when it comes or is renewed, or
+    /// recalled by a cue, as before.
+    #[serde(default)]
+    pub retold_from_strength: Option<u32>,
     /// The least credit a listener must have in a teller to take its
     /// belief (1 to 100).
     pub copy_credit: u32,
@@ -2645,6 +2655,7 @@ impl Learning {
             whole_seasons: 4,
             half_seasons: 4,
             told_per_night: 2,
+            retold_from_strength: Some(30),
             copy_credit: 50,
             child_years: 16,
             acting: Some(Acting::placeholders()),
@@ -2814,6 +2825,7 @@ impl Learning {
             || !burn_known
             || !beast_known
             || !starting_known
+            || self.retold_from_strength.is_some_and(|s| s > 100)
             || self.episodes_kept == 0
             || self.episodes_kept > 64
             || self.crowd_some > self.crowd_many
