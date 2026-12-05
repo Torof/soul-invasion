@@ -7901,14 +7901,7 @@ impl Brains {
                 continue;
             }
             let going = mind.going;
-            // At a point of its way, or come where it walked to (lot 4),
-            // it looks around, as at a thought.
-            let arrived = match going {
-                Some(going::Going::Leg(_) | going::Going::Walk(_)) => true,
-                Some(going::Going::Corner(_)) => matches!(mind.doing, Doing::ToPlace(_)),
-                _ => false,
-            };
-            if arrived {
+            if matches!(going, Some(going::Going::Leg(_))) {
                 land.food.refresh(world, rules);
                 let looked = Instant::now();
                 look_timed(
@@ -14139,8 +14132,10 @@ fn goal<'a>(
                     .expected
                     .is_some_and(|(k, expected)| k == key && worth >= expected);
                 if !kept
+                    && !met
                     && let Some((other, better)) =
-                        weigh_elsewhere(world, rules, mind, (here, key, worth), met)
+                        place_to_gather(world, rules, here, mind, side, Some(key))
+                    && better > worth
                 {
                     fresh = true;
                     mind.expected = Some((other, better));
@@ -16083,28 +16078,6 @@ fn place_to_gather(
     best.map(|(worth, _, key)| (key.0, worth))
 }
 
-/// Its corner at `key` new, worth `worth`: the best other place it knows
-/// weighed (the light brain, lot 4). Let down here (`met` false), that
-/// place if it is better, to go to; else the corner is held against it
-/// as it yields ([`Corner::elsewhere`]), and `None`.
-fn weigh_elsewhere(
-    world: &World,
-    rules: &Content,
-    mind: &mut Mind,
-    (here, key, worth): (Pos, PlaceKey, i64),
-    met: bool,
-) -> Option<(PlaceKey, i64)> {
-    let side = place_side(rules);
-    let other = place_to_gather(world, rules, here, mind, side, Some(key));
-    if !met && other.is_some_and(|(_, better)| better > worth) {
-        return other;
-    }
-    if let Some(c) = mind.corner.as_mut().filter(|c| c.key == key) {
-        c.elsewhere = other.map(|(_, better)| better);
-    }
-    None
-}
-
 /// A habit's byte (D56): the day it found a place new to it.
 const HABIT_FOUND: u8 = 0x10;
 /// A habit's byte (D56): the day it found a place it went to bare.
@@ -16310,87 +16283,59 @@ fn read_place(
 }
 
 /// A corner of plants weighed whole at a place (D53, amended 3 December
-/// 2026, then 5 December 2026, the light brain's lot 4): the kind chosen
-/// there, its worth then, what an hour of its fullest plant of that kind
-/// gave then, when, and the best other place it knows, weighed against
-/// it then. Its hand goes
-/// on to the nearest plant of that kind without weighing the corner
-/// again, as long as what is left is worth, as it sees it, no less than
-/// that other place (Charnov's marginal value, 1976: one leaves a patch
-/// when what it gives falls under what the rest of the land gives, the
-/// walk there counted), and the plant pays its step; no other place
-/// known, until no plant of it pays its step. Before, also when its
-/// plants held less than half of what they held, and after a game hour:
-/// a rule of thumb and a clock.
+/// 2026): the kind chosen there, its worth then, what its plants of that
+/// kind held, and when. Its hand goes on to the nearest plant of that
+/// kind without weighing the corner again, until the corner yields less
+/// (its plants hold less than half of what they held) or the hour is
+/// over: then the corner and the other places are weighed again
+/// (Charnov's marginal value: one leaves a patch when it yields less).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Corner {
     key: PlaceKey,
     kind: u16,
     worth: i64,
-    /// What an hour of its fullest plant of its kind gave as it weighed
-    /// it, in kilojoules (a place is worth an hour of its fullest plant,
-    /// [`place_to_gather`]).
-    best_kj: u64,
+    held_g: u64,
     weighed: u64,
-    /// The worth of the best other place it knows, weighed against this
-    /// one as it chose it ([`goal`]); none known, `None`.
-    elsewhere: Option<i64>,
 }
 
 impl Corner {
     /// The corner of `kind` at `key` weighed whole at `now`, worth `worth`,
-    /// with its plants of that kind among `picks`.
+    /// what its plants of that kind among `picks` hold.
     fn weighed(
         picks: &[(Aim, Bears, u32)],
         (key, kind): (PlaceKey, u16),
         worth: i64,
         now: u64,
     ) -> Self {
+        let held_g = picks
+            .iter()
+            .filter(|p| p.0.kind == kind)
+            .map(|p| u64::from(p.2))
+            .sum();
         Corner {
             key,
             kind,
             worth,
-            best_kj: fullest_kj(picks, kind),
+            held_g,
             weighed: now,
-            elsewhere: None,
         }
     }
-
-    /// What the corner is worth now, an hour of its fullest plant of its
-    /// kind giving `best_kj`, as it sees it: its worth when weighed, in
-    /// proportion to what that hour gives now. A simplification: the
-    /// walks and the dark are not weighed again, which is the thought's
-    /// work.
-    fn worth_now(&self, best_kj: u64) -> i64 {
-        let worth = i128::from(self.worth) * i128::from(best_kj) / i128::from(self.best_kj.max(1));
-        i64::try_from(worth).unwrap_or(i64::MAX)
-    }
 }
 
-/// What an hour of the fullest plant of `kind` among `picks` gives, in
-/// kilojoules ([`kj_of_an_hour`]).
-fn fullest_kj(picks: &[(Aim, Bears, u32)], kind: u16) -> u64 {
-    picks
-        .iter()
-        .filter(|p| p.0.kind == kind)
-        .filter_map(|&(_, bears, left_g)| kj_of_an_hour(bears.kj, bears.per_hour_g, left_g))
-        .max()
-        .unwrap_or(0)
-}
-
-/// Its corner at `key` still held now (D53, amended 3 December 2026, then
-/// 5 December 2026): the nearest plant of its kind among `picks`, with the
-/// corner's worth, or `None` and the corner forgotten, to be weighed
-/// again. Kept on what it sees, never on a clock: what is left is worth
-/// no less than the other place it knows, and the next plant pays its
-/// step.
+/// Its corner at `key` still held now (D53, amended 3 December 2026): the
+/// nearest plant of its kind among `picks`, with the corner's worth, or
+/// `None` and the corner forgotten, to be weighed again.
 fn corner_kept(
     mind: &mut Mind,
     picks: &[(Aim, Bears, u32)],
-    (key, here): (PlaceKey, Pos),
+    (key, here, now, hour): (PlaceKey, Pos, u64, u64),
 ) -> Option<(Aim, Bears, i64)> {
     let c = mind.corner.filter(|c| c.key == key)?;
-    let best_kj = fullest_kj(picks, c.kind);
+    let held: u64 = picks
+        .iter()
+        .filter(|p| p.0.kind == c.kind)
+        .map(|p| u64::from(p.2))
+        .sum();
     let next = picks
         .iter()
         .filter(|p| p.0.kind == c.kind)
@@ -16404,9 +16349,7 @@ fn corner_kept(
     };
     match next {
         Some(&(aim, bears, g))
-            if c.elsewhere
-                .is_none_or(|other| c.worth_now(best_kj) >= other)
-                && pays_its_way(&(aim, bears, g)) =>
+            if now < c.weighed + hour && held * 2 >= c.held_g && pays_its_way(&(aim, bears, g)) =>
         {
             Some((aim, bears, c.worth))
         }
@@ -16517,7 +16460,7 @@ fn pick_in_place<'a>(
     } = read_place(world, rules, (food, bearers), mind, taken, (key, now, here))?;
     // Plant after plant in its corner, the hand goes on (amended 3
     // December 2026).
-    if let Some((aim, bears, worth)) = corner_kept(mind, &picks, (key, here)) {
+    if let Some((aim, bears, worth)) = corner_kept(mind, &picks, (key, here, now, hour(world))) {
         let gives = rules.crops[bears.crop].gives.as_str();
         return Some((Target { aim, gives }, worth));
     }
@@ -21657,7 +21600,7 @@ mod tests {
     }
 
     #[test]
-    fn in_its_corner_the_hand_goes_on_until_it_yields_less_than_elsewhere() {
+    fn in_its_corner_the_hand_goes_on_until_the_corner_yields_less() {
         let (world, rules, id, mut brains) = by_a_nettle(4);
         let here = world.body(id).unwrap().pos();
         let key = place_of(here, place_side(&rules));
@@ -21689,21 +21632,17 @@ mod tests {
         // The next thought: the hand goes on, nothing weighed again.
         assert_eq!(pick(mind, 1), first);
         assert_eq!(mind.corner.map(|c| c.weighed), Some(0));
-        // No clock (lot 4): hours later, the corner as it was, the hand
-        // goes on.
-        let later = 2 + 3 * hour(&world);
-        pick(mind, later);
-        assert_eq!(mind.corner.map(|c| c.weighed), Some(0));
-        // What is left is worth less than the other place it weighed
-        // against it: weighed again.
-        let corner = mind.corner.expect("its corner");
+        // The corner yields less than half what it held: weighed again.
         mind.corner = Some(Corner {
-            elsewhere: Some(corner.worth.saturating_add(1)),
+            held_g: corner.held_g * 3,
             ..corner
         });
-        let again = later + 1;
-        pick(mind, again);
-        assert_eq!(mind.corner.map(|c| c.weighed), Some(again));
+        pick(mind, 2);
+        assert_eq!(mind.corner.map(|c| c.weighed), Some(2));
+        // The hour over, likewise.
+        let later = 2 + hour(&world);
+        pick(mind, later);
+        assert_eq!(mind.corner.map(|c| c.weighed), Some(later));
     }
 
     #[test]

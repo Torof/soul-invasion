@@ -118,8 +118,8 @@ pub(super) fn cause(woke: Woke) -> Wake {
 /// corner's next plant, a meal's next mouthful, the next heap laid at the
 /// hearth, the next mouthful to a young one, the next leg of a walk by
 /// the map, walking behind one's carer again; lot 4: the next thing the
-/// hands let go, and the act at the end of a walk to do something there.
-pub const PIECES: [&str; 8] = super::going::Going::KINDS;
+/// hands let go.
+pub const PIECES: [&str; 7] = super::going::Going::KINDS;
 
 /// The age groups thoughts are counted by.
 pub const AGES: [&str; 4] = ["infant", "child", "adult", "elder"];
@@ -165,7 +165,7 @@ pub struct Cost {
     pub mind_ticks: u64,
     /// The pieces of an activity a body did with no thought (the light
     /// brain, lot 3), by kind ([`PIECES`]'s order).
-    pub pieces: [u64; 8],
+    pub pieces: [u64; 7],
     /// Wall time of each part, in nanoseconds.
     pub nanos: Parts,
 }
