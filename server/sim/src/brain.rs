@@ -4393,8 +4393,9 @@ impl Mind {
             let sees = seer(world, rules, here);
             // Its ways from here found once for every water it weighs
             // (lot 3d: before, its whole map searched once a water).
-            if let Some((way, landmark)) =
-                self.carte.way_tiles((here, world.tick().0, lived), &sees)
+            if let Some((way, landmark)) = self
+                .carte
+                .way_tiles((here, view_from(world, rules, here), lived), &sees)
             {
                 return way.saturating_add(tiles(landmark, to));
             }
@@ -4441,9 +4442,15 @@ impl Mind {
     ) -> Option<carte::Walk> {
         let lived = self.carte.lived_in(place_of(to, place_side(rules)))?;
         let sees = seer(world, rules, here);
-        let mut walk = self
-            .carte
-            .way((here, world.tick().0, lived, carte::Goal::Spot(to)), &sees)?;
+        let mut walk = self.carte.way(
+            (
+                here,
+                view_from(world, rules, here),
+                lived,
+                carte::Goal::Spot(to),
+            ),
+            &sees,
+        )?;
         if walk.points.last() != Some(&to) {
             walk.points.push(to);
         }
@@ -4498,7 +4505,8 @@ impl Mind {
             return false;
         };
         let sees = seer(world, rules, here);
-        self.carte.leads_to((here, world.tick().0), lived, &sees)
+        self.carte
+            .leads_to((here, view_from(world, rules, here)), lived, &sees)
     }
 
     /// The same, from its home (a choice weighed from its camp, lot 3): an
@@ -16489,6 +16497,12 @@ fn seen_barred(world: &World, rules: &Content, mind: &Mind, (here, to): (Pos, Po
     !seen_clear(map, &eyes, (here, to))
 }
 
+/// How far a body at `here` sees, as its map's ways from there are kept
+/// by ([`seer`] sees by it; the light brain, 5 December 2026).
+fn view_from(world: &World, rules: &Content, here: Pos) -> u64 {
+    u64::try_from(sight_at(world, rules, here)).unwrap_or(0)
+}
+
 /// Whether a body at `here` sees a point within its sight now, on a
 /// clear line (no water nor rock): its sight read once for the many
 /// points a way by its map asks of (lot 3c: every point of its routes).
@@ -16508,7 +16522,9 @@ fn map_walk(
     (to, goal): (u32, carte::Goal),
 ) -> Option<Pos> {
     let sees = seer(world, rules, here);
-    let mut walk = mind.carte.way((here, world.tick().0, to, goal), &sees)?;
+    let mut walk = mind
+        .carte
+        .way((here, view_from(world, rules, here), to, goal), &sees)?;
     // A point under its feet is walked already.
     while walk.next + 1 < walk.points.len() && within(here, walk.points[walk.next], ELBOW_TILES) {
         walk.next += 1;
