@@ -391,12 +391,19 @@ struct Detour {
     /// The points this search reached (lot 3e), as its map stood
     /// ([`carte::Carte::news`]).
     searched: Searched,
+    /// The tiles it walked on this search (the one weighing, 5 December
+    /// 2026).
+    walked: u64,
+    /// What it was ready to spend on the way round when it began, in
+    /// kilojoules: the walk its learnt detour gave it then
+    /// ([`search_kj`]).
+    accepted_kj: u64,
 }
 
-/// The most points a search of a way round reaches before it gives up
-/// (lot 3e of the mental map, decided by the coordinator on 5 December
-/// 2026; the project lead: « ils cherchent un peu et ils passent à autre
-/// chose »): some 32 legs of a sight each.
+/// The most points of a search of a way round a mind keeps (lot 3e of
+/// the mental map, 5 December 2026): some 32 legs of a sight each, the
+/// oldest forgotten first. Not a give-up: going on is weighed
+/// ([`search_kj`]).
 const SEARCH_POINTS: usize = 32;
 
 /// The goals a mind keeps given up at once (lot 3e of the mental map,
@@ -423,20 +430,21 @@ impl Searched {
     }
 
     /// `here` reached: kept unless a point within [`ELBOW_TILES`] of it
-    /// is; `false` when it is new and no room is left.
-    fn reach(&mut self, here: Pos) -> bool {
+    /// is; with no room left, the oldest point is forgotten (a memory's
+    /// room, not a give-up: the one weighing, 5 December 2026).
+    fn reach(&mut self, here: Pos) {
         if self.points[..self.len]
             .iter()
             .any(|&p| within(p, here, ELBOW_TILES))
         {
-            return true;
+            return;
         }
         if self.len == SEARCH_POINTS {
-            return false;
+            self.points.copy_within(1.., 0);
+            self.len -= 1;
         }
         self.points[self.len] = here;
         self.len += 1;
-        true
     }
 
     /// Whether `end` lies within [`ELBOW_TILES`] of a point reached other
@@ -13933,9 +13941,37 @@ fn detour_step(
         stood: here,
         stopped: None,
         searched: Searched::new(news),
+        walked: 0,
+        accepted_kj: 0,
     });
-    if !searched_on(mind, &mut d, here) {
-        return None;
+    if held.is_none() {
+        d.accepted_kj = search_kj(world, rules, (id, here, goal), mind, 0, false);
+    } else {
+        d.walked = d
+            .walked
+            .saturating_add(u64::try_from(far(d.stood, here).isqrt()).unwrap_or(0));
+    }
+    searched_on(mind, &mut d, here);
+    // Going on is weighed (the one weighing, 5 December 2026; the project
+    // lead: the giving up comes from tiredness, hunger, the night falling,
+    // or the cost of going on against the other choices): what is left of
+    // the way round, as it expects it now, is its learnt detour from here,
+    // and at least what it has walked on it already without finding it.
+    // Home, it goes on while that walk's toll on its fatigue, now rather
+    // than rested tomorrow, costs less than a night out ([`Mind::out_kj`]);
+    // elsewhere, while it costs no more than the way round it was ready
+    // to walk when it chose it. Before, it gave up after 32 points
+    // reached, a number.
+    if held.is_some() {
+        let home = goal == mind.ways.home;
+        let left = search_kj(world, rules, (id, here, goal), mind, d.walked, home);
+        let worth = if home { mind.out_kj } else { d.accepted_kj };
+        if left > worth {
+            mind.detour = None;
+            mind.detour_news.push(DetourStep::GaveUp);
+            mind.give_up(goal);
+            return None;
+        }
     }
     // Stopped again where it was stopped on this search (4 December 2026,
     // the timed run, seed 503: a body went round three tiles by a bank
@@ -14007,22 +14043,53 @@ fn detour_step(
 
 /// Where `here` stands, reached by the search `d` (lot 3e of the mental
 /// map): something new on its map since, the points it reached no longer
-/// bar a heading; every point of a search reached and none left new, it
-/// has searched enough, and gives up (`false`; before, a body went
-/// between two points a sight apart 659 times a journée, seed 503,
-/// person 19, journée 32).
-fn searched_on(mind: &mut Mind, d: &mut Detour, here: Pos) -> bool {
+/// bar a heading (before lot 3e, a body went between two points a sight
+/// apart 659 times a journée, seed 503, person 19, journée 32). Whether it
+/// goes on is weighed ([`search_kj`]).
+fn searched_on(mind: &Mind, d: &mut Detour, here: Pos) {
     let news = mind.carte.news();
     if d.searched.news != news {
         d.searched = Searched::new(news);
     }
-    if d.searched.reach(here) {
-        return true;
+    d.searched.reach(here);
+}
+
+/// What a way round to `goal` from `here` costs `id`, in kilojoules (the
+/// one weighing, 5 December 2026): its learnt detour times the straight
+/// line, at least the `walked` tiles of the search so far (having walked
+/// that much without finding it, it expects as much again), its energy
+/// and its fatigue's toll in its state ([`worth::walk_cost`]); `toll`, the
+/// toll alone, against the same walk rested.
+fn search_kj(
+    world: &World,
+    rules: &Content,
+    (id, here, goal): (BodyId, Pos, Pos),
+    mind: &Mind,
+    walked: u64,
+    toll: bool,
+) -> u64 {
+    let Some(body) = world.body(id) else {
+        return 0;
+    };
+    let straight = u64::try_from(far(here, goal).isqrt()).unwrap_or(u64::MAX);
+    let tiles =
+        (straight.saturating_mul(mind.carte.detour_permille().max(1000)) / 1000).max(walked);
+    let minutes = worth::walk_minutes(world, rules, body, tiles);
+    let c = body.condition();
+    let speed = worth::m_per_hour(world, rules);
+    let now = worth::walk_cost(
+        rules,
+        (c.fatigue.points(), c.weariness.points()),
+        minutes,
+        speed,
+    );
+    let rested = worth::walk_cost(rules, (0, 0), minutes, speed);
+    let need = i64::try_from(need_kj_per_day(rules, body)).unwrap_or(0);
+    let fatigue_kj = |permille: i64| u64::try_from(permille * need / 1000).unwrap_or(0);
+    if toll {
+        return fatigue_kj(now - rested);
     }
-    mind.detour = None;
-    mind.detour_news.push(DetourStep::GaveUp);
-    mind.give_up(d.goal);
-    false
+    tiles.saturating_mul(mind.effort_j.0) / 1000 + fatigue_kj(now)
 }
 
 /// Standing at `from`, seeing `sight` tiles, toward `goal`: the end of
@@ -19949,6 +20016,8 @@ mod tests {
             stood: near,
             stopped: None,
             searched: Searched::new(0),
+            walked: 0,
+            accepted_kj: 0,
         });
         assert_eq!(
             in_the_dark(&world, &rules, (id, near, camp, step), &mut mind),
@@ -22763,6 +22832,64 @@ mod tests {
         assert_eq!(
             detour_step(&world, &rules, &mut mind, (id, here, goal)),
             Some(ford)
+        );
+    }
+
+    #[test]
+    fn a_search_goes_on_while_what_it_expects_left_costs_no_more_than_its_goal_is_worth() {
+        // The one weighing (5 December 2026): no search gives up at a
+        // number of points. What is left of a way round, as it expects it,
+        // is its learnt detour from here and at least what it walked on it
+        // already; elsewhere it goes on while that costs no more than the
+        // way round it was ready for when it chose; home, while the toll
+        // of that walk on its fatigue, now rather than rested, costs less
+        // than a night out.
+        let mut rules = rules();
+        rules.needs.worth = crate::content::Worth::placeholders();
+        let mut world = field(200, 199, Pos::new(50, 50));
+        let id = world.bodies[0].id();
+        let (here, goal) = (Pos::new(50, 50), Pos::new(150, 50));
+        let mut mind = Mind::new(Pos::new(5, 5));
+        mind.effort_j = (130, 620_000);
+        let news = mind.carte.news();
+        let held = |goal, walked, accepted_kj| Detour {
+            goal,
+            side: 1,
+            start: here,
+            away: false,
+            turned: false,
+            at: here,
+            stood: here,
+            stopped: None,
+            searched: Searched::new(news),
+            walked,
+            accepted_kj,
+        };
+        let ready = search_kj(&world, &rules, (id, here, goal), &mind, 0, false);
+        assert!(ready > 0);
+        mind.detour = Some(held(goal, 0, ready));
+        assert!(detour_step(&world, &rules, &mut mind, (id, here, goal)).is_some());
+        // Walked three times its way already without finding it: it
+        // expects as much again, more than it was ready for.
+        mind.detour = Some(held(goal, 300, ready));
+        assert_eq!(
+            detour_step(&world, &rules, &mut mind, (id, here, goal)),
+            None
+        );
+        assert!(mind.given_up(goal), "given up until news");
+        // Home: rested, the walk costs no toll; tired, its toll against a
+        // night out decides.
+        let camp = mind.ways.home;
+        world.bodies[0].condition.weariness = Gauge::at(95);
+        world.bodies[0].condition.fatigue = Gauge::at(95);
+        mind.out_kj = u64::MAX;
+        mind.detour = Some(held(camp, 300, 0));
+        assert!(detour_step(&world, &rules, &mut mind, (id, here, camp)).is_some());
+        mind.out_kj = 0;
+        mind.detour = Some(held(camp, 300, 0));
+        assert_eq!(
+            detour_step(&world, &rules, &mut mind, (id, here, camp)),
+            None
         );
     }
 
