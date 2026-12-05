@@ -333,3 +333,123 @@ fn away_from_its_camp_its_plan_holds_the_hour_to_leave_and_it_rings_then() {
     };
     assert!(rang < per_day * night / 100, "{rang}");
 }
+
+/// Runs `world` and `brains` until `done` says so or `ticks` pass, needs
+/// held as `hold` sets them each tick: the thoughts counted from the
+/// first tick `id`'s mind held `going`, if it ever did.
+fn thoughts_from_going(
+    world: &mut World,
+    rules: &Content,
+    brains: &mut Brains,
+    (id, going): (BodyId, Going),
+    ticks: u64,
+    mut hold: impl FnMut(&mut World),
+    mut done: impl FnMut(&World, &[Event]) -> bool,
+) -> Option<u64> {
+    let (mut events, mut at) = (Vec::new(), None);
+    for _ in 0..ticks {
+        events.clear();
+        world.step(rules, &mut events);
+        hold(world);
+        let decided = brains.think(world, rules, &events);
+        if at.is_none() && brains.minds[&id].going == Some(going) {
+            at = Some(thoughts(brains));
+        }
+        for (_, decision) in decided {
+            world.queue(decision.intention);
+        }
+        if done(world, &events) {
+            break;
+        }
+    }
+    at
+}
+
+#[test]
+fn a_hungry_body_eats_the_food_at_its_feet_mouthful_after_mouthful_with_one_thought() {
+    // The light brain, lot 4: food lying at its feet, eaten mouthful after
+    // mouthful as a meal, not a thought each.
+    let rules = rules();
+    let map = Map::filled(64, 64, Terrain::Grass).with_camp(5, 5);
+    let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+    let here = Pos::new(30, 30);
+    let id = world.spawn_body(here);
+    world.tick.0 = world.calendar().ticks_per_day() / 5;
+    world.spawn_item("berries", 2_000, here);
+    let mut brains = Brains::new(7);
+    brains.adopt_at(&world, &rules, id, Pos::new(5, 5));
+    world.bodies[0].condition.deficit_j = 95 * u64::from(rules.needs.kj_per_hunger_point) * 1000;
+    world.bodies[0].condition.hunger = Gauge::at(95);
+    let mut eaten = 0;
+    let at_meal = thoughts_from_going(
+        &mut world,
+        &rules,
+        &mut brains,
+        (id, Going::Meal),
+        600,
+        |w| w.bodies[0].condition.thirst = Gauge::at(0),
+        |_, events| {
+            eaten += events
+                .iter()
+                .filter(|e| matches!(e, Event::BodyAte { body, .. } if *body == id))
+                .count();
+            eaten >= 2
+        },
+    )
+    .expect("a meal set going");
+    assert!(eaten >= 2, "{eaten} mouthfuls");
+    let pieces = brains.cost.pieces[Going::Meal.index()];
+    assert!(pieces >= 1, "{pieces} mouthfuls with no thought");
+    assert_eq!(thoughts(&brains), at_meal, "no thought after the first");
+}
+
+#[test]
+fn thirsty_at_the_water_in_its_meal_it_drinks_and_eats_on_with_no_thought() {
+    // The light brain, lot 4: a drink with water at hand is a piece of
+    // what it is about.
+    let rules = rules();
+    let mut map = Map::filled(64, 64, Terrain::Grass).with_camp(5, 5);
+    map.set(Pos::new(31, 30), Terrain::Water);
+    let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+    let here = Pos::new(30, 30);
+    let id = world.spawn_body(here);
+    world.tick.0 = world.calendar().ticks_per_day() / 5;
+    world.spawn_item("berries", 2_000, here);
+    let mut brains = Brains::new(7);
+    brains.adopt_at(&world, &rules, id, Pos::new(5, 5));
+    world.bodies[0].condition.deficit_j = 95 * u64::from(rules.needs.kj_per_hunger_point) * 1000;
+    world.bodies[0].condition.hunger = Gauge::at(95);
+    let (mut ate, mut drank, mut thirsty) = (0, 0, false);
+    let at_meal = thoughts_from_going(
+        &mut world,
+        &rules,
+        &mut brains,
+        (id, Going::Meal),
+        600,
+        |w| {
+            if !thirsty
+                && w.body(id)
+                    .is_some_and(|b| b.condition().hunger.points() < 95)
+            {
+                // Thirsty in the middle of its meal.
+                thirsty = true;
+                w.bodies[0].condition.thirst = Gauge::at(80);
+            }
+        },
+        |_, events| {
+            for e in events {
+                match e {
+                    Event::BodyAte { body, .. } if *body == id => ate += 1,
+                    Event::BodyDrank { body, .. } if *body == id => drank += 1,
+                    _ => {}
+                }
+            }
+            drank >= 1 && ate >= 2
+        },
+    )
+    .expect("a meal set going");
+    assert_eq!(drank, 1, "it drank");
+    assert!(ate >= 2, "{ate} mouthfuls");
+    assert_eq!(brains.cost.pieces[Going::DRINK], 1, "the drink a piece");
+    assert_eq!(thoughts(&brains), at_meal, "no thought after the first");
+}
