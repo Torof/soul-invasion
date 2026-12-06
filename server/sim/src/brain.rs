@@ -18551,6 +18551,10 @@ fn look_on(
     {
         return false;
     }
+    // As its thought reads them first ([`decide_own`]): the light left,
+    // the room in its arms.
+    mind.light_umin = light_left_umin(world, rules);
+    mind.room_g = body.food_room_g(&rules.movement);
     // A find: food it sees, lying or on a place it knows bearing; or,
     // from where it stands now, food it remembers lying or a place it
     // knows bearing worth the trip, as its thought weighs them
@@ -18560,7 +18564,7 @@ fn look_on(
     if sees_food(world, rules, (id, here), mind, land.food)
         || mind.food.values().any(|&(p, _)| within(p, here, sight))
         || food_to_go_for(world, rules, (here, sight), mind, None).is_some()
-        || (body.food_room_g(&rules.movement) > 0
+        || (mind.room_g > 0
             && (place_open(world, rules, mind, (place_of(here, side), side, here))
                 || place_to_gather(world, rules, here, mind, side, None).is_some()))
     {
