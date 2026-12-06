@@ -19679,9 +19679,11 @@ fn ties_now(
     let fire = ours.and_then(|c| camps.camp(c)).map(|c| c.fire);
     let with_it = |b: BodyId| {
         fire.is_some_and(|fire| {
-            mind.kin
-                .get(&b)
-                .is_some_and(|seen| seen.lives_at(fire, |h| camps.fire_of_home(h)))
+            mind.kin.get(&b).is_some_and(|seen| {
+                seen.lives_at(fire, |h| {
+                    camps.fire_by_chain(h, rules.needs.camps.chain_tiles)
+                })
+            })
         })
     };
     let left = |b: BodyId| mind.joined_left.contains(&b) && alive(b) && !with_it(b);

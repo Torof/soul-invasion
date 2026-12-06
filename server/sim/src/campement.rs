@@ -195,6 +195,32 @@ impl Campements {
         self.camp_of_home(home).map(|c| c.fire)
     }
 
+    /// The fire of the campement a home set at `spot` is of by the chain
+    /// (D64): its own campement's when a home of the last sync stands
+    /// there, else the nearest home's within `chain_tiles` of it (a home
+    /// moved since the last sync, a bed moved at dawn, D70); `None`
+    /// beyond every home (6 December 2026: before, a home moved since the
+    /// sync read as another campement's).
+    #[must_use]
+    pub fn fire_by_chain(&self, spot: Pos, chain_tiles: u32) -> Option<Pos> {
+        if let Some(fire) = self.fire_of_home(spot) {
+            return Some(fire);
+        }
+        // The homes of the columns within reach only: the cost is the
+        // band's, not the world's.
+        let r = i32::try_from(chain_tiles).unwrap_or(i32::MAX);
+        let band = Pos::new(spot.x.saturating_sub(r), i32::MIN)
+            ..=Pos::new(spot.x.saturating_add(r), i32::MAX);
+        let reach = i64::from(chain_tiles);
+        self.at
+            .range(band)
+            .map(|(&home, camp)| (dist2(home, spot), camp))
+            .filter(|&(d, _)| d <= reach * reach)
+            .min_by_key(|&(d, _)| d)
+            .and_then(|(_, camp)| self.camps.get(camp))
+            .map(|c| c.fire)
+    }
+
     /// The campement a home at `home` is of.
     #[must_use]
     pub fn camp_of_home(&self, home: Pos) -> Option<&Camp> {

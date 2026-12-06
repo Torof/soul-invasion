@@ -592,6 +592,8 @@ impl Brains {
         };
         let (side, day) = (place_side(rules), today_u32(world));
         let camps = &self.reserves.camps;
+        let reach = rules.needs.camps.chain_tiles;
+        let fire_of = |home: Pos| camps.fire_by_chain(home, reach).unwrap_or(home);
         let season = world.calendar().days_per_cycle() / 4;
         // Who sits with whom.
         let mut ties: Vec<(BodyId, BodyId, Tie)> = Vec::new();
@@ -622,9 +624,9 @@ impl Brains {
             let Some(mind) = self.minds.get_mut(&p) else {
                 continue;
             };
-            // At another campement's fire (D64).
-            let elsewhere = camps.fire_of_home(mind.ways.home).unwrap_or(mind.ways.home)
-                != camps.fire_of_home(their_home).unwrap_or(their_home);
+            // At another campement's fire (D64), by the chain: a bed
+            // moved at dawn is still of the campement it lay by.
+            let elsewhere = fire_of(mind.ways.home) != fire_of(their_home);
             let seen = mind.kin.entry(k).or_insert(KinSeen {
                 tie,
                 day,
@@ -1107,12 +1109,19 @@ fn found(rules: &Content, mind: &mut Mind, who: BodyId, at: Pos, day: u32, what:
 }
 
 impl KinSeen {
+    /// Where it is known to live, if not at the mind's own hearth, and
+    /// since when.
+    #[cfg(test)]
+    pub(super) fn lives(&self) -> Option<(Pos, u32)> {
+        self.lives
+    }
+
     /// Whether it lives at the campement of the fire `fire`, as the mind
     /// knows it (C4 of the inventory of whispers, 6 December 2026): the
     /// two last sat at that fire, and it did not say there, nor was it
     /// found or told since, that it lives at another campement's
-    /// (`fire_of`: the fire of the campement a home spot is of, if any; a
-    /// spot of none, a bed moved since, says nothing). One that moved
+    /// (`fire_of`: the fire of the campement a home spot is of by the
+    /// chain, if any; a spot beyond every home says nothing). One that moved
     /// away while the mind was out is still believed there until the
     /// mind learns it.
     pub(super) fn lives_at(&self, fire: Pos, fire_of: impl Fn(Pos) -> Option<Pos>) -> bool {
@@ -1235,7 +1244,8 @@ pub(super) fn turn(
             Some(Sight::Alive(at, home)) => {
                 // Another hearth than its own (D64: another campement's
                 // fire): it lives there.
-                let fire = |h: Pos| camps.fire_of_home(h).unwrap_or(h);
+                let reach = rules.needs.camps.chain_tiles;
+                let fire = |h: Pos| camps.fire_by_chain(h, reach).unwrap_or(h);
                 let lives = (fire(home) != fire(mind.ways.home)).then_some(home);
                 let day = today_u32(world);
                 if let Some(seen) = mind.kin.get_mut(&who) {
