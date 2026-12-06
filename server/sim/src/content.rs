@@ -1674,6 +1674,26 @@ impl Tiredness {
         spent.deep = (spent.deep + deep).min(max);
     }
 
+    /// What `ticks` of `exertion` add to the two fatigues, a day being
+    /// `per_day` ticks, before the ceiling ([`Tiredness::spend`]): `None`
+    /// at rest.
+    #[must_use]
+    pub fn rise(
+        &self,
+        needs: &Needs,
+        exertion: Exertion,
+        ticks: u64,
+        per_day: u64,
+    ) -> Option<(u64, u64)> {
+        let per_day = per_day.max(1);
+        let (short, deep) = self.per_hour(needs, exertion)?;
+        let up = |rate: u64| {
+            u64::try_from(u128::from(rate) * u128::from(ticks) * 24 / u128::from(per_day))
+                .unwrap_or(u64::MAX)
+        };
+        Some((up(short), up(deep)))
+    }
+
     /// `ticks` of `exertion` on `spent`, a day being `per_day` ticks: the
     /// effort raises both by their rates; rest lowers the short one by its
     /// share a minute and refills the store, fast fed, slowly fasting.
@@ -1689,13 +1709,9 @@ impl Tiredness {
     ) {
         let per_day = per_day.max(1);
         let max = 100 * SPENT_POINT;
-        if let Some((short, deep)) = self.per_hour(needs, exertion) {
-            let up = |rate: u64| {
-                u64::try_from(u128::from(rate) * u128::from(ticks) * 24 / u128::from(per_day))
-                    .unwrap_or(u64::MAX)
-            };
-            spent.short = (spent.short + up(short)).min(max);
-            spent.deep = (spent.deep + up(deep)).min(max);
+        if let Some((short, deep)) = self.rise(needs, exertion, ticks, per_day) {
+            spent.short = (spent.short + short).min(max);
+            spent.deep = (spent.deep + deep).min(max);
             return;
         }
         let fed = matches!(exertion, Exertion::Rest { fed: true, .. });

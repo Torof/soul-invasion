@@ -370,6 +370,9 @@ type Cycles = (
     std::collections::BTreeMap<CycleKey, Option<Cycle>>,
 );
 
+/// A step's rise not yet worked out ([`Ahead::work_kept`]).
+const NOT_RISEN: (u64, u64) = (u64::MAX, u64::MAX);
+
 thread_local! {
     /// The cycles weighed (D61): a pure memo, the same answer whatever the
     /// order of the asking.
@@ -439,21 +442,50 @@ impl Ahead<'_> {
     /// A step of the effort on `spent`: a walk covers its metres at the
     /// pace `spent` leaves it, and tires by them (by the kilometre).
     fn work(&self, spent: &mut Spent) {
-        let exertion = match self.exertion {
+        let exertion = self.at_pace(self.tiredness.permille(*spent));
+        self.tiredness
+            .spend(self.needs, spent, exertion, self.step(), self.per_day);
+    }
+
+    /// The effort at productivity `permille`: a walk at the pace it
+    /// leaves.
+    fn at_pace(&self, permille: u64) -> Exertion {
+        match self.exertion {
             Exertion::Walk {
                 load_permille,
                 m_per_hour,
             } => Exertion::Walk {
                 load_permille,
-                m_per_hour: u32::try_from(
-                    u64::from(m_per_hour) * self.tiredness.permille(*spent) / 1000,
-                )
-                .unwrap_or(m_per_hour),
+                m_per_hour: u32::try_from(u64::from(m_per_hour) * permille / 1000)
+                    .unwrap_or(m_per_hour),
             },
             other => other,
+        }
+    }
+
+    /// [`Ahead::work`] for the cycles' weighing, the rise of a step kept
+    /// by the productivity it is taken at (`rises`, index the per mille,
+    /// [`NOT_RISEN`] not yet worked out): the step's rise depends on
+    /// nothing else, the same answer as `work`. `permille` is `spent`'s.
+    fn work_kept(&self, spent: &mut Spent, permille: u64, rises: &mut [(u64, u64)]) {
+        let slot = usize::try_from(permille).unwrap_or(usize::MAX);
+        let Some(&kept) = rises.get(slot) else {
+            self.work(spent);
+            return;
         };
-        self.tiredness
-            .spend(self.needs, spent, exertion, self.step(), self.per_day);
+        let (short, deep) = if kept == NOT_RISEN {
+            let rise = self
+                .tiredness
+                .rise(self.needs, self.at_pace(permille), self.step(), self.per_day)
+                .expect("an effort, not a rest");
+            rises[slot] = rise;
+            rise
+        } else {
+            kept
+        };
+        let max = 100 * SPENT_POINT;
+        spent.short = (spent.short + short).min(max);
+        spent.deep = (spent.deep + deep).min(max);
     }
 
     fn rest(&self, spent: &mut Spent, minutes: u64) {
@@ -550,6 +582,7 @@ impl Ahead<'_> {
     fn cycle_weighed(&self, deep: u64) -> Option<Cycle> {
         let at = |short| Spent { short, deep };
         let mut best: Option<(u64, Cycle)> = None;
+        let mut rises = vec![NOT_RISEN; 1001];
         for top in (10..=95).step_by(5) {
             let top = top * SPENT_POINT;
             let mut low = at(top);
@@ -560,9 +593,10 @@ impl Ahead<'_> {
                 // Back up to `top`, the rested minutes covered.
                 let (mut s, mut covered, mut walked) = (low, 0, 0);
                 while s.short < top && walked < FORESEEN_MINUTES {
-                    covered += self.tiredness.permille(s) * STEP_MINUTES;
+                    let permille = self.tiredness.permille(s);
+                    covered += permille * STEP_MINUTES;
                     walked += STEP_MINUTES;
-                    self.work(&mut s);
+                    self.work_kept(&mut s, permille, &mut rises);
                 }
                 let cost = minutes * self.sat_percent + walked * 100;
                 // Its rate in rested minutes covered a weighed minute.
