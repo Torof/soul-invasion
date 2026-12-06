@@ -8022,6 +8022,38 @@ mod tests {
     }
 
     #[test]
+    fn a_hands_piece_gives_way_where_an_earlier_step_of_its_thought_could_choose() {
+        // Lot E, amended 6 December 2026 (the shadow diagnostic): at its
+        // camp with its hearth's share in its arms, its thought lays it at
+        // the reserve before its hands; sought by kin, it searches. The
+        // piece then hands back to a thought.
+        let (rules, world, mut brains, id, _) = by_a_birch();
+        let body = world.body(id).unwrap();
+        let here = body.pos();
+        let super::super::Brains {
+            minds, reserves, ..
+        } = &mut brains;
+        let mind = minds.get_mut(&id).unwrap();
+        mind.ways.home = here;
+        let mut hold = |mind: &mut Mind| {
+            super::super::hands_hold(
+                &world,
+                &rules,
+                reserves,
+                (id, body, here),
+                mind,
+                (false, false),
+            )
+        };
+        assert!(hold(mind), "nothing before its hands");
+        mind.hearth_carried_kj = 1;
+        assert!(!hold(mind), "its hearth's share to lay at the reserve");
+        mind.hearth_carried_kj = 0;
+        mind.stopped = true;
+        assert!(!hold(mind), "its walk stopped: its thought reads why");
+    }
+
+    #[test]
     fn its_things_let_go_one_after_the_other_ask_one_thought() {
         // Lot E of the light brain (6 December 2026): before, each thing
         // let go was a thought, and most changed nothing.

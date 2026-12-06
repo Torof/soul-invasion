@@ -18137,21 +18137,21 @@ fn hands_hold(
         mind.turn_at = None;
         return true;
     }
-    if !within(here, camp, HOME_TILES) {
-        if mind.goal.is_some() || search::searching(mind) {
-            mind.turn_at = None;
-            return true;
-        }
-        let chosen = mind.out.filter(|&(d, _)| d == day).map(|(_, c)| c);
-        let way = mind.walk_home(rules, here);
-        match turn_due(world, rules, body, (here, camp, way)) {
-            Ok(()) => return false,
-            Err(_) if mind.trip_from.is_some() && chosen.is_none() => return false,
-            Err(at) => mind.turn_at = Some(at),
-        }
-    } else {
+    if within(here, camp, HOME_TILES) {
         mind.trip_from = None;
         mind.turn_at = None;
+        return true;
+    }
+    if mind.goal.is_some() || search::searching(mind) {
+        mind.turn_at = None;
+        return true;
+    }
+    let chosen = mind.out.filter(|&(d, _)| d == day).map(|(_, c)| c);
+    let way = mind.walk_home(rules, here);
+    match turn_due(world, rules, body, (here, camp, way)) {
+        Ok(()) => return false,
+        Err(_) if mind.trip_from.is_some() && chosen.is_none() => return false,
+        Err(at) => mind.turn_at = Some(at),
     }
     true
 }
