@@ -1331,7 +1331,12 @@ impl Carte {
                 m.day = m.day.max(gone.day);
                 continue;
             }
+            // What it kept of a way it knew is nothing new: no search
+            // given up waits for it ([`Carte::news`]; 6 December 2026, a
+            // route forgotten each journée let a search begin again).
+            let news = self.news;
             let id = self.add(Kind::Turn, at, key, gone.day);
+            self.news = news;
             if let Some(m) = self.marks.last_mut().filter(|m| m.id == id) {
                 m.times = gone.times;
             }
