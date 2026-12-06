@@ -8,6 +8,76 @@
 
 use std::time::Instant;
 
+use super::{Doing, Intention, PlaceKey, place_of};
+use crate::map::Pos;
+
+/// What a mind is about, as the register of wakes reads it (the
+/// measure of wakes, 6 December 2026): the activity and its place, a
+/// gathering by its corner (the place it lies in), a drink by where it
+/// stands, a meal by where the food lies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Act {
+    Gather(PlaceKey),
+    Drink(Pos),
+    Eat(Pos),
+    Other(Doing),
+}
+
+impl Act {
+    pub(super) const NOTHING: Act = Act::Other(Doing::Nothing);
+
+    /// What `doing` is about, for places `side` tiles wide.
+    pub(super) fn of(doing: Doing, side: i32) -> Act {
+        match doing {
+            Doing::Gathering(a) | Doing::ToGather(a) => Act::Gather(place_of(a.at.tile(), side)),
+            Doing::ToDrink(d) => Act::Drink(d.stand),
+            Doing::ToEat(_, at) => Act::Eat(at),
+            other => Act::Other(other),
+        }
+    }
+}
+
+/// The kind of an order, as the register of wakes reads it: a walk, a
+/// halt (a walk to where it stands), or the order's kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OrderKind {
+    Halt,
+    Walk,
+    Other(std::mem::Discriminant<Intention>),
+}
+
+impl OrderKind {
+    /// The kind of `order`, given at `here`.
+    pub(super) fn of(order: &Intention, here: Pos) -> OrderKind {
+        match order {
+            Intention::MoveTo { target, .. } if *target == here => OrderKind::Halt,
+            Intention::MoveTo { .. } => OrderKind::Walk,
+            other => OrderKind::Other(std::mem::discriminant(other)),
+        }
+    }
+}
+
+/// Did a thought take up the same thing again (the measure of wakes, 6
+/// December 2026)? After it, the mind does the same thing at the same
+/// place (`was` then `now`), or takes up again, its hands free, what it
+/// did last today (`before`, a bite or a sip between); with no order,
+/// the same activity; with an order and nothing to be about before and
+/// after, an order of the same kind as its last (`told`, `order`).
+/// Moving to the next corner is a change.
+pub(super) fn same_again(
+    (was, now): (Act, Act),
+    before: Option<Act>,
+    (told, order): (Option<OrderKind>, Option<OrderKind>),
+) -> bool {
+    if was == Act::NOTHING && before == Some(now) {
+        return true;
+    }
+    match order {
+        None => now == was,
+        Some(order) => now == was && (now != Act::NOTHING || told == Some(order)),
+    }
+}
+
 /// What woke a mind for a thought, the first of [`Wake::ALL`] it was
 /// woken by since its last thought.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +231,16 @@ pub struct Parts {
 pub struct Cost {
     /// Thoughts by cause ([`Wake::ALL`]'s order) and age group ([`AGES`]).
     pub thoughts: [[u64; 4]; 17],
+    /// The register of the door of wakes (6 December 2026): by cause
+    /// ([`Wake::ALL`]'s order), the thoughts that changed something: what
+    /// the mind is about, or a new order to its body (not the one its
+    /// last thought or piece gave). The others took up the same thing
+    /// again.
+    pub changed: [u64; 17],
+    /// The same register, coarse: by cause, the thoughts that took up the
+    /// same thing again (`same_again`): the same activity at the same
+    /// place, or what it did before a bite or a sip.
+    pub same: [u64; 17],
     /// The minds swept, summed over the ticks: a mind-tick each.
     pub mind_ticks: u64,
     /// The pieces of an activity a body did with no thought (the light
@@ -178,11 +258,15 @@ impl PartialEq for Cost {
     fn eq(&self, other: &Self) -> bool {
         (
             self.thoughts,
+            self.changed,
+            self.same,
             self.mind_ticks,
             self.pieces,
             self.explore_arrivals,
         ) == (
             other.thoughts,
+            other.changed,
+            other.same,
             other.mind_ticks,
             other.pieces,
             other.explore_arrivals,

@@ -387,8 +387,7 @@ pub(super) fn glance(world: &World, rules: &Content, body: &Body, mind: &mut Min
             mind.going = Some(super::going::Going::Follow);
             mind.go_on = Some(super::Wake::Glance);
         } else {
-            mind.due = true;
-            mind.woke |= super::Wake::Glance.bit();
+            mind.wake(super::Wake::Glance);
         }
     }
 }

@@ -393,7 +393,11 @@ fn who_finds_her_body_learns_her_death_itself() {
     // found, as one told it, wherever it then stands.
     let (mut world, rules, mut brains, husband, wife, _) = she_died_out_there();
     put(&mut world, &rules, husband, Pos::new(110, 8));
-    brains.minds.get_mut(&husband).unwrap().due = true;
+    brains
+        .minds
+        .get_mut(&husband)
+        .unwrap()
+        .wake(crate::brain::Wake::Other);
     brains.think(&world, &rules, &[]);
     assert!(
         brains.told_dead.contains(&(husband, wife)),

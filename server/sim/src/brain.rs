@@ -3764,8 +3764,20 @@ pub struct Mind {
     /// How many times it thought.
     thoughts: u64,
     /// What woke it since its last thought, for the measure of the
-    /// brain's cost ([`cost::Wake`]); no rule reads it.
+    /// brain's cost ([`cost::Wake`]); no rule reads it. Written only by
+    /// the door of wakes ([`Mind::wake`]).
     woke: cost::Woke,
+    /// The last order its thought or a piece of its activity gave its
+    /// body, for the register of wakes ([`cost::Cost::changed`]): a
+    /// thought that gives the same one again, its activity the same,
+    /// changed nothing. No rule reads it.
+    told: Option<Intention>,
+    /// The kind of that last order, read where it was given, for the
+    /// coarse register ([`cost::same_again`]). No rule reads it.
+    told_kind: Option<cost::OrderKind>,
+    /// The last thing it was about after a thought, and the journée,
+    /// for the coarse register ([`cost::same_again`]). No rule reads it.
+    last_act: Option<(cost::Act, u64)>,
     /// Its hands (D57): what it tries, steps to and practised.
     handwork: Handwork,
     /// The problems it lived and still remembers (D50, amended 26
@@ -4037,6 +4049,9 @@ impl Mind {
             glance: None,
             thoughts: 0,
             woke: 0,
+            told: None,
+            told_kind: None,
+            last_act: None,
             handwork: Handwork::default(),
             problems: Vec::new(),
             learner: Learner::default(),
@@ -4051,17 +4066,34 @@ impl Mind {
         }
     }
 
+    /// The door of wakes: `why` woke it, it thinks at the next turn.
+    /// The only writer of `due` set and of `woke`. A time it set itself
+    /// that rings ([`Wake::Timer`]) is told as the timer only when
+    /// nothing else woke it: it may be the delivery of a wake spread or
+    /// put off ([`Mind::wake_later`]), told by that wake's cause.
+    fn wake(&mut self, why: Wake) {
+        if why != Wake::Timer || self.woke == 0 {
+            self.woke |= why.bit();
+        }
+        self.due = true;
+    }
+
+    /// `why` woke it, for a thought at tick `at` (now, or later: the
+    /// time it set itself rings then, [`Wake::Timer`]).
+    fn wake_later(&mut self, now: u64, at: u64, why: Wake) {
+        if at == now {
+            self.wake(why);
+        } else {
+            self.woke |= why.bit();
+            self.wake_at = Some(self.wake_at.map_or(at, |w| w.min(at)));
+        }
+    }
+
     /// Something every mind hears at once (the dawn, the nightfall) or
     /// a gauge past a threshold: it thinks in its own tick, `body`'s id
     /// modulo `spread` ticks after `now` ([`WAKE_SPREAD_SECONDS`]).
-    fn wake(&mut self, body: BodyId, now: u64, spread: u64, why: Wake) {
-        self.woke |= why.bit();
-        let at = now + u64::from(body.0) % spread;
-        if at == now {
-            self.due = true;
-        } else {
-            self.wake_at = Some(self.wake_at.map_or(at, |w| w.min(at)));
-        }
+    fn wake_spread(&mut self, body: BodyId, now: u64, spread: u64, why: Wake) {
+        self.wake_later(now, now + u64::from(body.0) % spread, why);
     }
 
     /// A gather of `key` was refused: left alone until `until`. A few are
@@ -7732,7 +7764,7 @@ impl Brains {
             // carrier lays it down.
             let infant = world.is_infant(body, rules);
             if drowsy && !mind.felt.drowsy && !infant {
-                mind.wake(id, now, spread, Wake::Drowsy);
+                mind.wake_spread(id, now, spread, Wake::Drowsy);
             }
             mind.felt.drowsy = drowsy;
             // The dark falling, seen where it stands, once a game minute
@@ -7742,7 +7774,7 @@ impl Brains {
             if !body.condition().asleep && (now + u64::from(id.0)).is_multiple_of(per_minute) {
                 let dark = too_dark(world, rules, body.pos());
                 if dark && !mind.felt.dark && !infant {
-                    mind.wake(id, now, spread, Wake::Dark);
+                    mind.wake_spread(id, now, spread, Wake::Dark);
                 }
                 mind.felt.dark = dark;
                 // Walking in the dark, it feels its pace (3 December 2026,
@@ -7760,7 +7792,7 @@ impl Brains {
                 // dawn (a tribe born at once grows hungry at once).
                 mind.past = past;
                 if wake_asleep || !(past.3 && (!past.1 || past.4)) {
-                    mind.wake(id, now, spread, Wake::Need);
+                    mind.wake_spread(id, now, spread, Wake::Need);
                 } else {
                     // Falling asleep, or a gauge moving in its sleep: no
                     // thought (the audit of wakes, step 2). It drops what
@@ -7772,10 +7804,7 @@ impl Brains {
                 }
             }
             if mind.wake_at.is_some_and(|tick| now >= tick) {
-                mind.due = true;
-                if mind.woke == 0 {
-                    mind.woke = Wake::Timer.bit();
-                }
+                mind.wake(Wake::Timer);
             }
             // Its point of no return may have come (amended 25 November
             // 2026): looked at without a thought, a thought if it came.
@@ -7787,10 +7816,7 @@ impl Brains {
                 if !too_dark(world, rules, here) && !body.condition().asleep {
                     let way = mind.walk_home(rules, here);
                     match turn_due(world, rules, body, (here, home, way)) {
-                        Ok(()) => {
-                            mind.due = true;
-                            mind.woke |= Wake::Turn.bit();
-                        }
+                        Ok(()) => mind.wake(Wake::Turn),
                         Err(next) => mind.turn_at = Some(next),
                     }
                 }
@@ -7928,6 +7954,7 @@ impl Brains {
             if why == Wake::Arrived && matches!(mind.doing, Doing::Exploring(_)) {
                 self.cost.explore_arrivals += 1;
             }
+            let was = mind.doing;
             land.food.refresh(world, rules);
             let looked = Instant::now();
             used += 1 + look_timed(
@@ -7984,6 +8011,33 @@ impl Brains {
                 decision.is_some(),
                 land.news,
             );
+            // The register of wakes: did this thought change what it is
+            // about, or give its body a new order?
+            let new_order = decision
+                .as_ref()
+                .is_some_and(|d| mind.told.as_ref() != Some(&d.intention));
+            if new_order || mind.doing != was {
+                self.cost.changed[why as usize] += 1;
+            }
+            if new_order {
+                mind.told = decision.as_ref().map(|d| d.intention.clone());
+            }
+            let side = place_side(rules);
+            let day = today(world);
+            let (act, was_act) = (cost::Act::of(mind.doing, side), cost::Act::of(was, side));
+            let order = decision
+                .as_ref()
+                .map(|d| cost::OrderKind::of(&d.intention, body.pos()));
+            let before = mind.last_act.filter(|(_, d)| *d == day).map(|(a, _)| a);
+            if cost::same_again((was_act, act), before, (mind.told_kind, order)) {
+                self.cost.same[why as usize] += 1;
+            }
+            if order.is_some() {
+                mind.told_kind = order;
+            }
+            if act != cost::Act::NOTHING {
+                mind.last_act = Some((act, day));
+            }
             if let Some(decision) = decision {
                 problems::thirst_called(mind, body.pos(), &decision);
                 if decision.why == Why::Night
@@ -8101,13 +8155,14 @@ impl Brains {
                 }
                 (mind.stopped, mind.blocked) = (false, None);
                 note_busy(world, land.groups, id, mind, Some(&decision));
+                mind.told = Some(decision.intention.clone());
+                mind.told_kind = Some(cost::OrderKind::of(&decision.intention, body.pos()));
                 pieces.push((id, decision));
             } else {
                 (mind.carte.walk, mind.doing, mind.corner) = (walk, doing, corner);
                 mind.wake_at = timer;
                 mind.going = None;
-                mind.due = true;
-                mind.woke |= wake.bit();
+                mind.wake(wake);
                 due.push(id);
             }
         }
@@ -11564,7 +11619,7 @@ impl Brains {
                 }
                 Event::PlaceTaken { body, .. } => {
                     if let Some(mind) = self.minds.get_mut(body) {
-                        mind.due = true;
+                        mind.wake(Wake::Other);
                     }
                 }
                 _ => {}
@@ -11595,7 +11650,7 @@ impl Brains {
             if world.body(*id).is_some_and(|b| world.is_infant(b, rules)) {
                 continue;
             }
-            mind.wake(*id, now, spread, Wake::DawnDusk);
+            mind.wake_spread(*id, now, spread, Wake::DawnDusk);
         }
     }
 
@@ -11652,8 +11707,7 @@ impl Brains {
                 } else if heard {
                     // An infant carried thinks only of its needs (lot 3).
                     if !world.body(body).is_some_and(|b| world.is_infant(b, rules)) {
-                        mind.due = true;
-                        mind.woke |= wake_of(event).bit();
+                        mind.wake(wake_of(event));
                     }
                 } else {
                     // Asleep, it hears nothing (step 2): fallen asleep
@@ -12704,8 +12758,7 @@ fn decide_own(
                 // Stopped short of it: what barred it is kept by its map
                 // (lot 2); it looks again (O5, 4 December 2026).
                 mind.doing = Doing::Nothing;
-                mind.due = true;
-                mind.woke |= Wake::Again.bit();
+                mind.wake(Wake::Again);
                 return None;
             }
             mind.doing = Doing::ToDrink(place);
@@ -12874,8 +12927,7 @@ fn decide_own(
                 // Stopped short of it: what barred it is kept where it
                 // stands (lot 2); it thinks again.
                 mind.doing = Doing::Nothing;
-                mind.due = true;
-                mind.woke |= Wake::Again.bit();
+                mind.wake(Wake::Again);
                 return None;
             }
             mind.doing = Doing::ToEat(item, pos);
@@ -16051,8 +16103,7 @@ fn glance(
     };
     if wake {
         mind.glance = None;
-        mind.due = true;
-        mind.woke |= Wake::Glance.bit();
+        mind.wake(Wake::Glance);
     }
 }
 
@@ -27430,7 +27481,7 @@ mod tests {
         }
         let mut brains = piloted(&world);
         for mind in brains.minds.values_mut() {
-            mind.due = true;
+            mind.wake(Wake::Other);
             mind.wake_at = None;
         }
         (world, brains)

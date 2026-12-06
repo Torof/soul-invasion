@@ -1690,8 +1690,7 @@ impl Brains {
                                     .body(*id)
                                     .is_some_and(|b| at_camp(&self.reserves, b.pos(), mind))
                             {
-                                mind.due = true;
-                                mind.woke |= super::Wake::Hearth.bit();
+                                mind.wake(super::Wake::Hearth);
                             }
                         }
                     }
@@ -2925,7 +2924,11 @@ mod tests {
             let past = super::super::pasts(&world, &rules, child, false);
             let child_mind = brains.minds.get_mut(&child).unwrap();
             (child_mind.due, child_mind.wake_at, child_mind.past) = (false, None, past);
-            brains.minds.get_mut(&grown).unwrap().due = true;
+            brains
+                .minds
+                .get_mut(&grown)
+                .unwrap()
+                .wake(crate::brain::Wake::Other);
             let (mut events, mut fed, mut thought) = (Vec::new(), false, false);
             for _ in 0..100 {
                 events.clear();
@@ -3001,9 +3004,17 @@ mod tests {
         run(&mut world, &mut brains, 20);
         // Its mother comes home with 1000 kJ for her own.
         brains.minds.get_mut(&grown).unwrap().hearth_carried_kj = 1000;
-        brains.minds.get_mut(&grown).unwrap().due = true;
+        brains
+            .minds
+            .get_mut(&grown)
+            .unwrap()
+            .wake(crate::brain::Wake::Other);
         let at_once = run(&mut world, &mut brains, 300);
-        brains.minds.get_mut(&child).unwrap().due = true;
+        brains
+            .minds
+            .get_mut(&child)
+            .unwrap()
+            .wake(crate::brain::Wake::Other);
         let at_its_wake = at_once || run(&mut world, &mut brains, 300);
         (at_once, at_its_wake, brains, grown, child)
     }

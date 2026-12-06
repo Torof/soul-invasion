@@ -496,8 +496,7 @@ impl Brains {
                     stage: Stage::Fetching(infant),
                     seen: None,
                 });
-                mind.due = true;
-                mind.woke |= super::Wake::Search.bit();
+                mind.wake(super::Wake::Search);
                 plan_done(mind);
                 if let Some(group) = plan
                     .and_then(|plan| plan.leader)
@@ -573,8 +572,7 @@ impl Brains {
                 None => body_within(corpses, world, who, (here, sight)).then_some(Sight::Dead),
             };
             if search.seen.is_some() {
-                mind.due = true;
-                mind.woke |= super::Wake::Search.bit();
+                mind.wake(super::Wake::Search);
             }
             true
         });
@@ -1308,8 +1306,7 @@ pub(super) fn turn(
             search.stage = Stage::Taking(infant);
             mind.search = Some(search);
             mind.doing = Doing::Nothing;
-            mind.due = true;
-            mind.woke |= super::Wake::Search.bit();
+            mind.wake(super::Wake::Search);
             return Turn::Decide(Some(Decision {
                 intention: Intention::Carry {
                     body: id,
@@ -1336,8 +1333,7 @@ pub(super) fn turn(
             let home = Some((today(world), TripChoice::Home));
             if mind.out != home {
                 mind.out = home;
-                mind.due = true;
-                mind.woke |= super::Wake::Search.bit();
+                mind.wake(super::Wake::Search);
                 return Turn::Decide(None);
             }
             return Turn::Go;
@@ -1372,8 +1368,7 @@ pub(super) fn turn(
             search.stage = Stage::Giving(infant, nurse, true);
             mind.search = Some(search);
             mind.doing = Doing::Nothing;
-            mind.due = true;
-            mind.woke |= super::Wake::Search.bit();
+            mind.wake(super::Wake::Search);
             return Turn::Decide(Some(Decision {
                 intention: Intention::Carry {
                     body: id,
