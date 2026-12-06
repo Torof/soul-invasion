@@ -973,13 +973,13 @@ pub(super) fn burn_mark(
     );
 }
 
-/// What one who comes upon a body killed by a beast reads of that death
-/// (5 December 2026), each circumstance the content's `learning.beast`
-/// notes, read at the death from the place it lies: whether it lay alone
-/// (nobody in sight of it), far from any camp (the nearest
-/// campement's fire, a walk of `lost.far_minutes` or more straight at its
-/// pace; none at all, far), under trees, the moon,
-/// the season. Read once for every seer: the scene is the same to all.
+/// The scene of a body killed by a beast (5 December 2026), each
+/// circumstance the content's `learning.beast` notes, read at the death
+/// from the place it lies: whether it lay alone (nobody in sight of it),
+/// under trees, the moon, the season. Read once: the scene is the same to
+/// every seer. « Far from its camp » is not the scene's: the slot of
+/// `walk` holds its place in the content's order, and each seer judges
+/// it from its own camp ([`seer_reads`]).
 pub(super) fn perceive_beast(
     world: &World,
     rules: &Content,
@@ -992,28 +992,12 @@ pub(super) fn perceive_beast(
         return Vec::new();
     };
     let day = today(world);
-    let far = || {
-        let Some(body) = world.fallen(dead) else {
-            return false;
-        };
-        // Far from every camp: the nearest campement's fire; none, far.
-        let Some(home) = world.nearest_fire(at) else {
-            return true;
-        };
-        let far_minutes = learning
-            .lost
-            .as_ref()
-            .map_or(u64::MAX, |l| u64::from(l.far_minutes));
-        let tiles = u64::try_from(super::far(at, home))
-            .unwrap_or(u64::MAX)
-            .isqrt();
-        super::worth::walk_minutes(world, rules, body, tiles) >= far_minutes
-    };
     let mut clues = Vec::with_capacity(beast.clues.len());
     for (name, _) in &beast.clues {
         let clue = match name.as_str() {
             "alone" => super::sees_nobody(world, rules, (dead, at)).then_some(Clue::Alone),
-            "walk" => Some(Clue::Walk(u8::from(far()))),
+            // Its seer's own ([`seer_reads`]).
+            "walk" => Some(Clue::Walk(0)),
             "woods" => {
                 (world.map().get(at) == Some(crate::map::Terrain::Forest)).then_some(Clue::Woods)
             }
@@ -1026,9 +1010,38 @@ pub(super) fn perceive_beast(
     clues
 }
 
+/// What `body` reads of a body a beast killed, lying at `at`: the scene
+/// ([`perceive_beast`]), and « far from its camp » judged by itself, from
+/// its own camp, as it weighs a night out
+/// ([`super::weigh::night_far`]): its walk home from the body, at its
+/// pace, is `lost.far_minutes` or more (C3 of the inventory of whispers,
+/// 6 December 2026: before, read once from the world's nearest
+/// campement fire at the dead's pace, the same for every seer, even of a
+/// camp it never saw).
+pub(super) fn seer_reads(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    at: crate::Pos,
+    scene: &[Clue],
+) -> Vec<Clue> {
+    scene
+        .iter()
+        .map(|&clue| match clue {
+            Clue::Walk(_) => Clue::Walk(u8::from(super::weigh::night_far(
+                world,
+                rules,
+                (body, at, mind.ways.home),
+                mind,
+            ))),
+            clue => clue,
+        })
+        .collect()
+}
+
 /// `id` comes upon a body a beast killed (5 December 2026): a mark of the
 /// problem its content's `learning.beast` names, the episode of what it
-/// reads of that death (`clues`, [`perceive_beast`]), of a death's
+/// reads of that death (`clues`, [`seer_reads`]), of a death's
 /// gravity. Then the chain of every mark: noticing, cross-checking, a
 /// belief told at the fire and taken; its weight is the one weighing's
 /// risk of a night out ([`super::weigh::night_out_risk`]). Nothing when
@@ -2896,6 +2909,9 @@ pub(super) mod tests {
         }
         let fire = Pos::new(here.x + 300, here.y);
         world.set_camps([(dead, 0, fire), (seer, 0, fire), (other, 0, fire)]);
+        // The seer's camp is that fire: far is its own walk home (C3, 6
+        // December 2026).
+        brains.minds.get_mut(&seer).unwrap().ways.home = fire;
         let mut events = Vec::new();
         world.beasts_hour(&rules, &mut events);
         assert!(world.body(dead).is_none(), "killed");
@@ -2920,6 +2936,67 @@ pub(super) mod tests {
             "{found:?}"
         );
         assert_eq!(episodes(&brains, other, kind), Vec::<Vec<Clue>>::new());
+    }
+
+    #[test]
+    fn two_seers_of_a_body_a_beast_killed_judge_far_each_from_its_own_camp() {
+        // C3 of the inventory of whispers (6 December 2026): « far from
+        // its camp » is the seer's own walk home from the body, not the
+        // world's nearest fire; the scene's other clues are the same to
+        // both, in the content's order.
+        let (mut rules, mut world, mut brains, ids) = valley(3);
+        let (dead, near, far_one) = (ids[0], ids[1], ids[2]);
+        let kind = rules.needs.problems.kind_of("beast").unwrap();
+        let mut beasts = crate::content::Beasts::placeholders();
+        beasts.ppm_per_hour = 1_000_000;
+        rules.needs.beasts = Some(beasts);
+        let here = world.body(dead).unwrap().pos();
+        world.advance(1100, &rules, &mut Vec::new());
+        let away = (0..768)
+            .flat_map(|y| (0..768).map(move |x| Pos::new(x, y)))
+            .find(|&p| world.map().is_passable(p) && super::super::far(p, here) > 300 * 300)
+            .unwrap();
+        for b in &mut world.bodies {
+            if b.id() == dead {
+                b.condition.asleep = true;
+            } else {
+                b.at = away.centre();
+            }
+        }
+        // The world's only campement fire is 300 tiles off; one seer
+        // lives by the body, the other at that fire.
+        let fire = Pos::new(here.x + 300, here.y);
+        world.set_camps([(dead, 0, fire), (near, 0, fire), (far_one, 0, fire)]);
+        brains.minds.get_mut(&near).unwrap().ways.home = here;
+        brains.minds.get_mut(&far_one).unwrap().ways.home = fire;
+        let mut events = Vec::new();
+        world.beasts_hour(&rules, &mut events);
+        assert!(world.body(dead).is_none(), "killed");
+        brains.beasts_seen(&events, &world, &rules);
+        for b in &mut world.bodies {
+            b.at = here.centre();
+        }
+        brains.beasts_seen(&[], &world, &rules);
+        let (seen_near, seen_far) = (
+            episodes(&brains, near, kind),
+            episodes(&brains, far_one, kind),
+        );
+        assert_eq!((seen_near.len(), seen_far.len()), (1, 1));
+        assert!(seen_near[0].contains(&Clue::Walk(0)), "{seen_near:?}");
+        assert!(seen_far[0].contains(&Clue::Walk(1)), "{seen_far:?}");
+        let scene = |clues: &[Clue]| -> Vec<Clue> {
+            clues
+                .iter()
+                .map(|&c| {
+                    if matches!(c, Clue::Walk(_)) {
+                        Clue::Walk(0)
+                    } else {
+                        c
+                    }
+                })
+                .collect()
+        };
+        assert_eq!(scene(&seen_near[0]), scene(&seen_far[0]));
     }
 
     #[test]

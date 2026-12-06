@@ -182,7 +182,7 @@ pub(super) fn back_before_dark(
     if matches!(
         going,
         Going::Leg(Why::Home | Why::Night) | Going::Follow | Going::Lay | Going::Feed
-    ) || !rules.needs.trips.on()
+    ) || rules.needs.trips.is_none()
         || within(here, mind.ways.home, super::HOME_TILES)
     {
         return None;

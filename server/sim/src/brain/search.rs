@@ -73,6 +73,9 @@ pub(super) struct KinSeen {
     settled: bool,
     /// The last day the two sat at a fire together.
     fire_day: u32,
+    /// The fire they sat at that day: the fire of the campement where it
+    /// slept then (a dawn's circle, D64).
+    fire: Pos,
     /// The longest it is known to have stayed away from the fire and
     /// come back, in nights, and the day it came back from it.
     usual: u32,
@@ -583,7 +586,7 @@ impl Brains {
     /// back after nights away is known to stay out that long (the
     /// longest kept, bounded, faded after `usual_seasons`); one whose
     /// home is elsewhere says so: it lives there.
-    fn sit_with_kin(&mut self, world: &World, rules: &Content, present: &[BodyId]) {
+    fn sit_with_kin(&mut self, world: &World, rules: &Content, (camp, present): (&Pos, &[BodyId])) {
         let Some(search) = &rules.needs.search else {
             return;
         };
@@ -629,6 +632,7 @@ impl Brains {
                 going,
                 settled: false,
                 fire_day: day,
+                fire: *camp,
                 usual: 0,
                 usual_day: day,
                 lives: None,
@@ -643,7 +647,7 @@ impl Brains {
                 seen.usual_day = day;
             }
             (seen.tie, seen.day, seen.at, seen.going) = (tie, day, kin.pos(), going);
-            (seen.settled, seen.quiet, seen.fire_day) = (false, false, day);
+            (seen.settled, seen.quiet, seen.fire_day, seen.fire) = (false, false, day, *camp);
             seen.lives = elsewhere.then_some((their_home, day));
         }
     }
@@ -946,7 +950,7 @@ impl Brains {
         let started = Instant::now();
         let (day, now) = (today_u32(world), world.tick().0);
         for (camp, present) in circles {
-            self.sit_with_kin(world, rules, present);
+            self.sit_with_kin(world, rules, (camp, present));
             self.tell_findings(world, rules, present);
             for (who, mut by) in self.missed_at(world, rules, present) {
                 // The most moved first (O53): its care for a close one
@@ -1100,6 +1104,23 @@ fn found(rules: &Content, mind: &mut Mind, who: BodyId, at: Pos, day: u32, what:
         .len()
         .saturating_sub(usize::try_from(kept).unwrap_or(usize::MAX));
     mind.findings.drain(..over);
+}
+
+impl KinSeen {
+    /// Whether it lives at the campement of the fire `fire`, as the mind
+    /// knows it (C4 of the inventory of whispers, 6 December 2026): the
+    /// two last sat at that fire, and it did not say there, nor was it
+    /// found or told since, that it lives at another campement's
+    /// (`fire_of`: the fire of the campement a home spot is of, if any; a
+    /// spot of none, a bed moved since, says nothing). One that moved
+    /// away while the mind was out is still believed there until the
+    /// mind learns it.
+    pub(super) fn lives_at(&self, fire: Pos, fire_of: impl Fn(Pos) -> Option<Pos>) -> bool {
+        self.fire == fire
+            && self
+                .lives
+                .is_none_or(|(home, _)| fire_of(home).is_none_or(|f| f == fire))
+    }
 }
 
 /// What a child takes of the reason a grown kin gave it at the fire not

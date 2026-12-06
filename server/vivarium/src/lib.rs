@@ -2515,7 +2515,7 @@ pub fn run_watched(
             own.needs.illness = None;
         }
         if !settings.trips {
-            own.needs.trips = sim::content::Trips::default();
+            own.needs.trips = None;
         }
         if settings.objective_thirst
             && let Some(objective) = own.needs.objective.as_mut()

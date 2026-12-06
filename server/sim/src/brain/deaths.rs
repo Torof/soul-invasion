@@ -58,8 +58,8 @@ pub(super) struct Deaths {
 struct BeastDead {
     /// Its corpse.
     corpse: ItemId,
-    /// What one who sees it reads of that death
-    /// ([`learning::perceive_beast`]).
+    /// The scene of that death ([`learning::perceive_beast`]), each
+    /// seer's « far » judged when it sees it ([`learning::seer_reads`]).
     clues: Vec<Clue>,
     /// Who saw it: each lives the episode once.
     seen: BTreeSet<BodyId>,
@@ -242,7 +242,8 @@ impl Brains {
     /// The bodies a beast killed (5 December 2026): each death of this
     /// tick is read as its place shows it; then whoever, awake, sees one
     /// lying within its sight for the first time lives the episode «
-    /// killed by a beast, here » ([`learning::beast_mark`]). A corpse gone
+    /// killed by a beast, here » ([`learning::beast_mark`]), « far from
+    /// its camp » judged from its own camp. A corpse gone
     /// is forgotten. Nothing when none lies.
     pub(super) fn beasts_seen(&mut self, events: &[Event], world: &World, rules: &Content) {
         for event in events {
@@ -291,10 +292,16 @@ impl Brains {
                 .collect();
             for id in seers {
                 self.deaths.beast[i].seen.insert(id);
-                let clues = self.deaths.beast[i].clues.clone();
                 let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
                     continue;
                 };
+                let clues = learning::seer_reads(
+                    world,
+                    rules,
+                    (body, &*mind),
+                    at,
+                    &self.deaths.beast[i].clues,
+                );
                 learning::beast_mark(
                     world,
                     rules,

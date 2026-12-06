@@ -10,16 +10,11 @@ use crate::content::{Content, Exertion, SPENT_POINT, Spent, Tiredness, Trips, Wo
 use crate::map::{Map, Terrain};
 use crate::{Calendar, Gauge, Intention, Pos, World};
 
-/// The sample content with the trips' choice at `percent` whatever the
-/// will, the frame `worth`, the tiredness on.
-fn rules(percent: u32, worth: Worth) -> Content {
+/// The sample content with the trips' choice on, the frame `worth`, the
+/// tiredness on.
+fn rules(worth: Worth) -> Content {
     let mut rules = Content::sample();
-    rules.needs.trips = Trips {
-        stay_percent_by_will: vec![(0, percent)],
-        go_on_percent_by_will: vec![(0, percent)],
-        sleep_out_percent: 0,
-        choice_beyond_minutes: 30,
-    };
+    rules.needs.trips = Some(Trips::placeholders());
     rules.needs.tiredness = Some(Tiredness::placeholders());
     rules.needs.worth = worth;
     rules
@@ -106,7 +101,7 @@ fn far_from_home_the_tired_sleep_where_they_are_and_the_rested_walk_home() {
     // walks it rested. The night refills the store of the tired only fed
     // (Ivy 1991): it has had its evening meal. No dice: the same state
     // gives the same choice whatever the seed.
-    let mut rules = rules(30, Worth::placeholders());
+    let mut rules = rules(Worth::placeholders());
     rules.needs.gut_kj_per_hour = 500;
     let mut world = far_out(&rules, 400);
     world.bodies[0].condition.gut_j = 4_000_000;
@@ -129,7 +124,7 @@ fn far_from_home_the_tired_sleep_where_they_are_and_the_rested_walk_home() {
 
 #[test]
 fn a_walk_costs_its_fatigue_felt_and_nothing_with_no_weight() {
-    let mut rules = rules(30, Worth::placeholders());
+    let mut rules = rules(Worth::placeholders());
     let cost = |rules: &Content, state| worth::walk_cost(rules, state, 120, 1_450);
     assert!(cost(&rules, (0, 0)) < cost(&rules, (0, 50)));
     assert!(cost(&rules, (0, 50)) < cost(&rules, (0, 90)));
@@ -145,7 +140,7 @@ fn a_walk_costs_its_fatigue_felt_and_nothing_with_no_weight() {
 
 #[test]
 fn a_night_lacks_the_company_by_sociability_and_the_family_by_its_weights() {
-    let mut rules = rules(30, at_zero());
+    let mut rules = rules(at_zero());
     rules.needs.company = crate::content::Company::placeholders();
     rules.needs.family = crate::content::Family::placeholders();
     let alone_apart = Night {
@@ -218,7 +213,7 @@ fn judged_out(
 fn the_judge_takes_the_effort_lived_from_what_the_days_gave() {
     // D61: afterwards it judges with the same weights. Thin no more, for
     // a fifth more effort a day: given back, the effort turning it.
-    let rules = rules(30, Worth::placeholders());
+    let rules = rules(Worth::placeholders());
     let world = far_out(&rules, 50);
     let (kept, judged) = judged_out(&rules, &world, true, (100, 300));
     assert!(!kept && judged.turned, "{judged:?}");
@@ -234,7 +229,7 @@ fn the_judge_takes_the_effort_lived_from_what_the_days_gave() {
 /// The needs the tiredness reads: the efforts' energy of
 /// `content/needs.ron`.
 fn energy() -> crate::content::Needs {
-    let mut needs = rules(30, Worth::placeholders()).needs;
+    let mut needs = rules(Worth::placeholders()).needs;
     needs.walk_j_per_m = 130;
     needs.walk_load_percent = 35;
     needs.gather_kj_per_hour = 620;
@@ -362,7 +357,7 @@ fn productivity_falls_smoothly_with_both_fatigues_and_no_step() {
     }
     assert_eq!((at(50, 0), at(100, 0), at(100, 100)), (930, 600, 420));
     // The world reads it: walking, gathering and the hands' gestures.
-    let rules = rules(30, Worth::placeholders());
+    let rules = rules(Worth::placeholders());
     let mut c = crate::Condition::healthy();
     assert_eq!(c.pace_percent(&rules.needs), 100);
     c.tiredness = Gauge::at(50);
@@ -374,7 +369,7 @@ fn productivity_falls_smoothly_with_both_fatigues_and_no_step() {
 
 #[test]
 fn a_walk_in_the_world_tires_by_its_metres_and_a_meal_fills_the_gut() {
-    let mut rules = rules(30, Worth::placeholders());
+    let mut rules = rules(Worth::placeholders());
     rules.needs = energy();
     rules.needs.gut_kj_per_hour = 500;
     let map = Map::filled(1000, 1000, Terrain::Grass).with_camp(5, 5);
@@ -422,7 +417,7 @@ fn a_walk_in_the_world_tires_by_its_metres_and_a_meal_fills_the_gut() {
 fn rest_burns_its_share_effort_burns_more_and_thirst_follows_the_burn() {
     // D61, amended 1 December 2026: one effort drives the energy, the
     // thirst and the tiredness.
-    let mut rules = rules(30, Worth::placeholders());
+    let mut rules = rules(Worth::placeholders());
     rules.needs.rest_burn_percent = 70;
     rules.needs.gather_kj_per_hour = 620;
     rules.needs.thirst_by_burn = true;
@@ -576,7 +571,7 @@ fn a_tired_body_pauses_when_rest_and_effort_cost_less_so_and_never_by_a_threshol
     reason = "one story: sat, weighed again, up, sat again"
 )]
 fn sat_to_rest_it_gets_up_when_a_need_presses_and_never_sits_again_at_once() {
-    let rules = rules(30, Worth::placeholders());
+    let rules = rules(Worth::placeholders());
     let map = Map::filled(1000, 1000, Terrain::Grass).with_camp(5, 5);
     let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
     let id = world.spawn_body(Pos::new(10, 10));

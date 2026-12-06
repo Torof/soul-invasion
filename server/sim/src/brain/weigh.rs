@@ -355,8 +355,9 @@ pub(super) fn night_out_risk(
 
 /// Whether lying at `here` is far from its camp: its walk home there is
 /// the content's `lost.far_minutes` or more (the same « far » its
-/// episodes note).
-fn night_far(
+/// episodes note; a seer of a body a beast killed judges « far » so,
+/// [`super::learning::seer_reads`]).
+pub(super) fn night_far(
     world: &World,
     rules: &Content,
     (body, here, _camp): (&Body, Pos, Pos),

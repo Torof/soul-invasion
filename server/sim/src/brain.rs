@@ -12935,7 +12935,7 @@ fn decide_own(
     // temps, il décide de rentrer même après la tombée de la nuit"),
     // unless stopped short or exhausted (below, and the world).
     let lies_out = ((mind.ways.sleep_out || mind.on_trip(day))
-        && (!rules.needs.trips.on() || beyond_choice(world, rules, body, (here, camp))))
+        && (rules.needs.trips.is_none() || beyond_choice(world, rules, body, (here, camp))))
         || mind.lay_out == Some(day);
     if home || (night && (lies_out || mind.goal.is_some() || search::halts_at_night(mind))) {
         mind.doing = Doing::Nothing;
@@ -17986,7 +17986,12 @@ fn past_no_return_by(
 /// project lead, 25 November 2026).
 fn choice_tiles(world: &World, rules: &Content, body: &Body) -> u64 {
     let paced = paced_cm(rules, body, rules.movement.walk_speed_cm_per_s);
-    minutes_tiles(world, paced, rules.needs.trips.choice_beyond_minutes)
+    let minutes = rules
+        .needs
+        .trips
+        .as_ref()
+        .map_or(0, |t| t.choice_beyond_minutes);
+    minutes_tiles(world, paced, minutes)
 }
 
 /// Whether `body` at `here` is farther from its camp `home` than
@@ -18070,8 +18075,7 @@ fn trip_turn(
     (food, hungry, (hearth_kj, wanted_kj)): (&Food, bool, (u64, u64)),
     (memory, news): (&Store, &mut Vec<News>),
 ) {
-    let trips = &rules.needs.trips;
-    if !trips.on() || too_dark(world, rules, here) {
+    if rules.needs.trips.is_none() || too_dark(world, rules, here) {
         mind.turn_at = None;
         return;
     }
@@ -19616,10 +19620,14 @@ fn weigh_move(
 /// at the home it left, less the company it has at its campement, plus
 /// its family ([`family_left`]) where its members live now. At the home
 /// it left: those it saw stay there ([`Mind::joined_left`]), alive and
-/// not come to its campement since (they sleep at its fire: it sees
-/// them), and not known dead (N8, 3 December 2026: a death there is
-/// learnt by seeing the body or told at a fire, [`deaths`]; before, it
-/// was known at once); at its campement: who lives there now. Its spouse counts
+/// not seen living at its campement since, and not known dead (N8, 3
+/// December 2026: a death there is learnt by seeing the body or told at
+/// a fire, [`deaths`]; before, it was known at once); at its campement:
+/// who lives there now. A close one lives with it when it last sat with
+/// it at its campement's fire and has not said, been found or been told
+/// to live elsewhere since ([`search::KinSeen::lives_at`]; C4 of the
+/// inventory of whispers, 6 December 2026: before, the campements'
+/// register, true at once, even of one who moved while it was out). Its spouse counts
 /// `company.spouse_counts` companions, and pulls it `family.spouse_permille`
 /// where it lives: with it, at the home it left (against), or elsewhere
 /// (neither). Its spouse, its child and its child's mother are believed
@@ -19636,7 +19644,15 @@ fn ties_now(
     let alive = |b: BodyId| deaths.believed_alive(world, id, b);
     let spouse = body.spouse().filter(|&s| alive(s));
     let ours = camps.of(id);
-    let with_it = |b: BodyId| ours.is_some() && camps.of(b) == ours;
+    // Its campement's fire, where it sits each dawn.
+    let fire = ours.and_then(|c| camps.camp(c)).map(|c| c.fire);
+    let with_it = |b: BodyId| {
+        fire.is_some_and(|fire| {
+            mind.kin
+                .get(&b)
+                .is_some_and(|seen| seen.lives_at(fire, |h| camps.fire_of_home(h)))
+        })
+    };
     let left = |b: BodyId| mind.joined_left.contains(&b) && alive(b) && !with_it(b);
     let company = &rules.needs.company;
     let weight = |b: BodyId| {
@@ -24823,7 +24839,7 @@ mod tests {
         // endroit". It walked from its home A to its new home B round the
         // lake; its home going back to A, it sets off by that way, never
         // straight into the lake.
-        let rules = trips_rules(0);
+        let rules = trips_rules();
         let (mut world, a, b) = lake_between(Pos::new(90, 50));
         // A load for its hearth takes it home (O3, amended 2 December 2026).
         let first_body = world.bodies[0].id();
@@ -24898,7 +24914,7 @@ mod tests {
 
     #[test]
     fn with_no_way_walked_between_its_homes_a_body_walks_home_straight_as_before() {
-        let rules = trips_rules(0);
+        let rules = trips_rules();
         let (mut world, a, b) = lake_between(Pos::new(90, 50));
         // A load for its hearth takes it home (O3, amended 2 December 2026).
         let first_body = world.bodies[0].id();
@@ -25197,22 +25213,17 @@ mod tests {
         assert!(!mind.bare.any());
     }
 
-    /// The content with the trips' choice always out (`percent` 100) or
-    /// never (0), whatever the will.
-    fn trips_rules(percent: u32) -> Content {
+    /// The content with the trips' choice on (amended 6 December 2026:
+    /// before, a chance by will, read no more since the weighing chooses).
+    fn trips_rules() -> Content {
         let mut rules = rules();
-        rules.needs.trips = crate::content::Trips {
-            stay_percent_by_will: vec![(0, percent)],
-            go_on_percent_by_will: vec![(0, percent)],
-            sleep_out_percent: 0,
-            choice_beyond_minutes: 30,
-        };
+        rules.needs.trips = Some(crate::content::Trips::placeholders());
         rules
     }
 
     #[test]
     fn at_its_point_of_no_return_a_body_chooses_by_what_it_perceives() {
-        let rules = trips_rules(100);
+        let rules = trips_rules();
         let camp = Pos::new(5, 5);
         let mut world = field(1000, 999, Pos::new(600, 5));
         let id = world.bodies[0].id();
@@ -25291,14 +25302,14 @@ mod tests {
         assert_eq!(chosen(false, &mut mind, (0, 0)).0, TripChoice::Home);
         // Off: nobody chooses.
         let mut off = rules.clone();
-        off.needs.trips = crate::content::Trips::default();
+        off.needs.trips = None;
         let mut mind = Mind::new(camp);
         assert_eq!(turn(&world, &off, &mut mind, false), Vec::new());
     }
 
     #[test]
     fn out_on_a_trip_it_sleeps_where_it_stands_and_chooses_again_each_morning() {
-        let rules = trips_rules(100);
+        let rules = trips_rules();
         let camp = Pos::new(5, 5);
         let mut world = field(1000, 999, Pos::new(600, 5));
         let id = world.bodies[0].id();
@@ -25459,7 +25470,7 @@ mod tests {
     /// `rules` that learn the dark (1 December 2026): the light, the
     /// learning, the problems, trips that never stay out.
     fn dark_rules() -> Content {
-        let mut rules = trips_rules(0);
+        let mut rules = trips_rules();
         rules.movement.light = Some(crate::content::Light::placeholders());
         rules.needs.learning = Some(crate::content::Learning::placeholders());
         rules.needs.problems = crate::content::Problems::placeholders();
@@ -25730,7 +25741,7 @@ mod tests {
 
     #[test]
     fn near_home_past_its_point_of_no_return_its_short_walk_wins_even_at_night() {
-        let rules = trips_rules(100);
+        let rules = trips_rules();
         let camp = Pos::new(5, 5);
         let near = Pos::new(105, 5);
         let mut world = field(1000, 999, near);
@@ -25805,7 +25816,7 @@ mod tests {
         );
         // Without the trips' content, its way lays it down as before.
         let mut off = rules.clone();
-        off.needs.trips = crate::content::Trips::default();
+        off.needs.trips = None;
         let mut way = Mind::new(camp);
         way.ways.sleep_out = true;
         assert_eq!(
@@ -29502,7 +29513,7 @@ mod tests {
         // The diagnosis of 30 November 2026: a home given up went back at
         // once with no journey, and a body far away asked the same walk
         // morning after morning.
-        let rules = trips_rules(0);
+        let rules = trips_rules();
         let map = Map::filled(400, 64, Terrain::Grass).with_camp(5, 5);
         let mut world = World::empty(Calendar::new(1, 72).unwrap(), map);
         let id = world.spawn_body(Pos::new(5, 5));
@@ -32116,9 +32127,18 @@ mod tests {
             -spouse,
             "its spouse at the home it left holds it back"
         );
-        // Its spouse came to live with it: the same ties now pull it there.
+        // Its spouse came to live with it: once it sees it at its fire
+        // (C4, 6 December 2026), the same ties pull it there.
         brains.minds.get_mut(&BodyId(3)).unwrap().ways.home = to;
         brains.sync_camps(&world, &rules);
+        brains.refresh_ties(&world, &rules);
+        assert_eq!(
+            brains.minds[&BodyId(2)].joined_ties,
+            -spouse,
+            "not seen yet"
+        );
+        let fire = brains.fire_of(to);
+        brains.fire_absent(&world, &rules, &[(fire, vec![BodyId(2), BodyId(3)])]);
         brains.refresh_ties(&world, &rules);
         assert_eq!(brains.minds[&BodyId(2)].joined_ties, spouse);
         // Its spouse dead: neither.
@@ -32131,6 +32151,57 @@ mod tests {
             .vitality = Gauge::at(0);
         brains.refresh_ties(&world, &rules);
         assert_eq!(brains.minds[&BodyId(2)].joined_ties, 0);
+    }
+
+    #[test]
+    fn a_spouse_who_moved_away_while_it_was_out_is_believed_with_it_until_it_learns_it() {
+        // C4 of the inventory of whispers (6 December 2026): where a close
+        // one lives is where it last sat with it at a fire, not the
+        // campements' register: a spouse who left while it was out still
+        // pulls it home, until it sees it living elsewhere.
+        let (mut world, mut rules, mut brains, _, camp) = deciding(3);
+        rules.needs.company = crate::content::Company::placeholders();
+        rules.needs.family = crate::content::Family::placeholders();
+        wed(&mut world, BodyId(2), BodyId(3));
+        let to = Pos::new(camp.x + 40, camp.y);
+        for mind in brains.minds.values_mut() {
+            mind.sociable = 0;
+            mind.ways.home = to;
+        }
+        let joiner = brains.minds.get_mut(&BodyId(2)).unwrap();
+        let mut before = joiner.ways;
+        before.home = camp;
+        joiner.trial = Some(Trial {
+            way: Way::Home,
+            before,
+            started_day: 0,
+            before_days: Lately::default(),
+            heard: HeardDays::default(),
+            caller: Some(BodyId(1)),
+            problem: None,
+        });
+        brains.sync_camps(&world, &rules);
+        let fire = brains.fire_of(to);
+        brains.fire_absent(&world, &rules, &[(fire, vec![BodyId(2), BodyId(3)])]);
+        brains.refresh_ties(&world, &rules);
+        let spouse = i64::from(rules.needs.family.spouse_permille);
+        assert_eq!(brains.minds[&BodyId(2)].joined_ties, spouse, "with it");
+        // Its spouse goes to live elsewhere while it is out: the register
+        // knows it at once, it does not.
+        let elsewhere = Pos::new(camp.x - 60, camp.y);
+        brains.minds.get_mut(&BodyId(3)).unwrap().ways.home = elsewhere;
+        brains.sync_camps(&world, &rules);
+        assert_ne!(
+            brains.campements().of(BodyId(3)),
+            brains.campements().of(BodyId(2))
+        );
+        brains.refresh_ties(&world, &rules);
+        assert_eq!(brains.minds[&BodyId(2)].joined_ties, spouse, "not seen");
+        // It comes upon its spouse at its new fire: elsewhere, neither.
+        let theirs = brains.fire_of(elsewhere);
+        brains.fire_absent(&world, &rules, &[(theirs, vec![BodyId(2), BodyId(3)])]);
+        brains.refresh_ties(&world, &rules);
+        assert_eq!(brains.minds[&BodyId(2)].joined_ties, 0, "seen elsewhere");
     }
 
     #[test]
