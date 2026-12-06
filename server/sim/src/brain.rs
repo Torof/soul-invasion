@@ -3442,6 +3442,9 @@ pub struct Mind {
     /// the trip's worth by its memory (the light brain, lot 3): what it
     /// sees there on arrival is judged against it.
     expected: Option<(PlaceKey, i64)>,
+    /// The food lying at its feet it is eating mouthful after mouthful
+    /// (the light brain, lot 4): seen as it eats, while it is still there.
+    eating: Option<ItemId>,
     /// Which thresholds its gauges were past when it last thought:
     /// thirsty, parched, hungry, asleep, collapsed.
     past: (bool, bool, bool, bool, bool),
@@ -3888,6 +3891,7 @@ impl Mind {
             going: None,
             go_on: None,
             expected: None,
+            eating: None,
             past: (false, false, false, false, false),
             due: true,
             stopped: false,
