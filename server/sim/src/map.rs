@@ -2101,8 +2101,18 @@ struct Arena {
     cost: Vec<u32>,
     /// Which of [`Pos::neighbours`] of the previous tile this one is.
     step: Vec<u8>,
+    /// The search that last read a slot's terrain cost (`read`; equal
+    /// to `now`: read) and what it read (`terrain`, [`UNWALKABLE`] where
+    /// a body may not step): a tile is read once a search, though a
+    /// search asks each tile up to three times, once as a step and twice
+    /// as a corner a diagonal passes.
+    read: Vec<u32>,
+    terrain: Vec<u32>,
     open: BinaryHeap<Reverse<(u32, u64, Pos)>>,
 }
+
+/// A slot's terrain cost where a body may not step ([`Arena::terrain`]).
+const UNWALKABLE: u32 = u32::MAX;
 
 impl Default for Arena {
     fn default() -> Self {
@@ -2113,6 +2123,8 @@ impl Default for Arena {
             stamp: Vec::new(),
             cost: Vec::new(),
             step: Vec::new(),
+            read: Vec::new(),
+            terrain: Vec::new(),
             open: BinaryHeap::new(),
         }
     }
@@ -2130,11 +2142,14 @@ impl Arena {
             self.stamp.resize(slots, 0);
             self.cost.resize(slots, u32::MAX);
             self.step.resize(slots, 0);
+            self.read.resize(slots, 0);
+            self.terrain.resize(slots, UNWALKABLE);
         }
         self.now = self.now.wrapping_add(1);
         if self.now == 0 {
             // Once in four billion searches: every old stamp forgotten.
             self.stamp.fill(0);
+            self.read.fill(0);
             self.now = 1;
         }
         self.open.clear();
@@ -2154,6 +2169,24 @@ impl Arena {
             self.cost[slot]
         } else {
             u32::MAX
+        }
+    }
+
+    /// What `cost_at` says of `pos`, a tile of the square: read once a
+    /// search, the same answer after (`cost_at` reads the terrain and
+    /// the trunks, which do not change during a search).
+    fn terrain(&mut self, pos: Pos, cost_at: &impl Fn(Pos) -> Option<u32>) -> Option<u32> {
+        let slot = self.slot(pos);
+        if self.read[slot] != self.now {
+            self.read[slot] = self.now;
+            self.terrain[slot] = cost_at(pos).map_or(UNWALKABLE, |c| {
+                debug_assert!(c != UNWALKABLE, "a terrain cost under u32::MAX");
+                c
+            });
+        }
+        match self.terrain[slot] {
+            UNWALKABLE => None,
+            cost => Some(cost),
         }
     }
 
@@ -2227,12 +2260,12 @@ impl Arena {
                 if !within(next) {
                     continue;
                 }
-                let Some(terrain_cost) = cost_at(next) else {
+                let Some(terrain_cost) = self.terrain(next, cost_at) else {
                     continue;
                 };
                 let step_cost = if here.is_diagonal_to(next) {
-                    if cost_at(Pos::new(here.x, next.y)).is_none()
-                        || cost_at(Pos::new(next.x, here.y)).is_none()
+                    if self.terrain(Pos::new(here.x, next.y), cost_at).is_none()
+                        || self.terrain(Pos::new(next.x, here.y), cost_at).is_none()
                     {
                         continue; // no cutting corners
                     }
