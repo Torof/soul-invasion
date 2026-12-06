@@ -3651,6 +3651,8 @@ impl World {
     /// amended 24 November 2026).
     fn walk_all(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let per_second = f64::from(self.calendar.ticks_per_second());
+        // The sky's light, the same for every body this tick.
+        let sky = self.sky_now(rules);
         for index in 0..self.bodies.len() {
             if self.bodies[index].route.is_empty() {
                 continue;
@@ -3659,7 +3661,7 @@ impl World {
             let speed = loaded_speed(&rules.movement, body.burden_g())
                 * body.condition.pace_percent(&rules.needs)
                 / 100
-                * self.dark_pace_permille(body.pos(), rules)
+                * self.dark_pace_permille_under(body.pos(), rules, sky)
                 / 1000;
             let before = self.bodies[index].pos().chunk();
             let from = self.bodies[index].at;
@@ -4727,6 +4729,8 @@ impl World {
     /// bare or its load full. A body that walks or sleeps has stopped.
     fn labour(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let per_hour = (self.calendar.ticks_per_day() / 24).max(1);
+        // The sky's light, the same for every body this tick.
+        let sky = self.sky_now(rules);
         for index in 0..self.bodies.len() {
             let body = &self.bodies[index];
             let Some(work) = &body.work else {
@@ -4741,7 +4745,7 @@ impl World {
             let kept = work.crop;
             let crop = kept.or_else(|| self.crop_of(&work.bearer.kind, &work.gives));
             // In the dark, fruit is groped for (1 December 2026).
-            let seen = self.picking_permille(body.pos(), rules);
+            let seen = self.picking_permille_under(body.pos(), rules, sky);
             let body = &self.bodies[index];
             // What is dug goes at the body's strength by age too (the
             // children's lot, 3 December 2026).
@@ -6017,17 +6021,33 @@ impl World {
     /// whose content has no light: there, the night's sight is the day's.
     #[must_use]
     pub fn lux_at(&self, pos: Pos, rules: &Content) -> Option<f64> {
+        let sky = self.sky_now(rules)?;
+        Some(self.lux_under(pos, rules, sky))
+    }
+
+    /// The sky's light now, in lux, before any canopy or fire: the same
+    /// for every body of a tick. `None` in a world whose content has no
+    /// light.
+    fn sky_now(&self, rules: &Content) -> Option<f64> {
         let light = rules.movement.light.as_ref()?;
         let now = self.time();
         let per_day = self.calendar.ticks_per_day();
         let dusk = per_day * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
-        let sky = sky::sky_lux(light, now.day, now.tick_of_day, per_day, dusk);
+        Some(sky::sky_lux(light, now.day, now.tick_of_day, per_day, dusk))
+    }
+
+    /// [`World::lux_at`] under the sky's light `sky` ([`World::sky_now`]),
+    /// the content having a light.
+    fn lux_under(&self, pos: Pos, rules: &Content, sky: f64) -> f64 {
+        let Some(light) = rules.movement.light.as_ref() else {
+            return sky;
+        };
         // The light of what burns near, under the canopy with it (D62).
-        Some(self.lit(
+        self.lit(
             pos,
             rules,
             sky::through_canopy(light, sky, self.map.get(pos) == Some(Terrain::Forest)),
-        ))
+        )
     }
 
     /// The sun's height above (or under) the horizon now, in whole
@@ -6114,8 +6134,13 @@ impl World {
     /// `None` without a light in the content.
     #[must_use]
     pub fn seen_mm(&self, pos: Pos, rules: &Content, fruit: bool) -> Option<u32> {
+        self.seen_mm_under(pos, rules, fruit, self.sky_now(rules))
+    }
+
+    /// [`World::seen_mm`] under the sky's light `sky` ([`World::sky_now`]).
+    fn seen_mm_under(&self, pos: Pos, rules: &Content, fruit: bool, sky: Option<f64>) -> Option<u32> {
         let light = rules.movement.light.as_ref()?;
-        let lux = self.lux_at(pos, rules)?;
+        let lux = self.lux_under(pos, rules, sky?);
         let target = if fruit { &light.fruit } else { &light.body };
         Some(sky::seen_mm(
             light,
@@ -6130,9 +6155,15 @@ impl World {
     /// without a light in the content.
     #[must_use]
     pub fn picking_permille(&self, pos: Pos, rules: &Content) -> u64 {
+        self.picking_permille_under(pos, rules, self.sky_now(rules))
+    }
+
+    /// [`World::picking_permille`] under the sky's light `sky`
+    /// ([`World::sky_now`]).
+    fn picking_permille_under(&self, pos: Pos, rules: &Content, sky: Option<f64>) -> u64 {
         match (
             rules.movement.light.as_ref(),
-            self.seen_mm(pos, rules, true),
+            self.seen_mm_under(pos, rules, true, sky),
         ) {
             (Some(light), Some(mm)) => {
                 (u64::from(mm) * 1000 / u64::from(light.reach_mm.max(1))).min(1000)
@@ -6148,9 +6179,15 @@ impl World {
     /// nothing. 1000 without a light in the content.
     #[must_use]
     pub fn dark_pace_permille(&self, pos: Pos, rules: &Content) -> u32 {
+        self.dark_pace_permille_under(pos, rules, self.sky_now(rules))
+    }
+
+    /// [`World::dark_pace_permille`] under the sky's light `sky`
+    /// ([`World::sky_now`]).
+    fn dark_pace_permille_under(&self, pos: Pos, rules: &Content, sky: Option<f64>) -> u32 {
         match (
             rules.movement.light.as_ref(),
-            self.seen_mm(pos, rules, false),
+            self.seen_mm_under(pos, rules, false, sky),
         ) {
             (Some(light), Some(mm)) => {
                 let sight = u64::from(light.pace_sight_mm.max(1));
