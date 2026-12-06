@@ -18553,10 +18553,18 @@ fn look_on(
     {
         return false;
     }
-    // A find: food it sees, lying or on a place it knows bearing.
-    let sight = sight_at(world, rules, here);
+    // A find: food it sees, lying or on a place it knows bearing; or,
+    // from where it stands now, food it remembers lying or a place it
+    // knows bearing worth the trip, as its thought weighs them
+    // ([`food_to_go_for`], [`place_to_gather`]): its known land looks
+    // otherwise from here than from where it set off.
+    let (sight, side) = (sight_at(world, rules, here), place_side(rules));
     if sees_food(world, rules, (id, here), mind, land.food)
         || mind.food.values().any(|&(p, _)| within(p, here, sight))
+        || food_to_go_for(world, rules, (here, sight), mind, None).is_some()
+        || (body.food_room_g(&rules.movement) > 0
+            && (place_open(world, rules, mind, (place_of(here, side), side, here))
+                || place_to_gather(world, rules, here, mind, side, None).is_some()))
     {
         return false;
     }
