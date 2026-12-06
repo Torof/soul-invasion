@@ -7700,6 +7700,8 @@ impl Brains {
         let fell_asleep = &mut self.fell_asleep;
         let goers = &mut self.goers;
         goers.clear();
+        // The law of sleep at this tick's hour, read once for all.
+        let mut sleep_hour = world.sleep_hour(rules);
         // Bodies and minds both by id: one walk through each.
         let (bodies, mut at) = (world.bodies(), 0);
         self.minds.retain(|&id, mind| {
@@ -7722,7 +7724,10 @@ impl Brains {
             light_back(world, rules, mind, body.pos());
             // Drowsy, it thinks where to lie (amended 3 December 2026): a
             // body falls asleep only lying down, and lies down by its mind.
-            let drowsy = !body.condition().asleep && world.sleep_holds(body, rules) == Some(true);
+            let drowsy = !body.condition().asleep
+                && sleep_hour
+                    .as_mut()
+                    .is_some_and(|hour| World::sleep_holds_at(body, hour));
             // An infant carried thinks only of its needs (lot 3): its
             // carrier lays it down.
             let infant = world.is_infant(body, rules);

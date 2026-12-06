@@ -1581,6 +1581,9 @@ pub struct Spent {
 /// A point of fatigue in [`Spent`]'s units.
 pub const SPENT_POINT: u64 = 1_000_000;
 
+/// The highest [`Tiredness::part_milli`]: a full fatigue.
+pub const PART_MILLI_MAX: u64 = 100 * SPENT_POINT / 1000;
+
 impl Tiredness {
     /// The placeholders of `content/needs.ron` (D30).
     #[must_use]
@@ -1604,14 +1607,34 @@ impl Tiredness {
     /// and working alike, before age, weakness and illness.
     #[must_use]
     pub fn permille(&self, spent: Spent) -> u64 {
-        let at = |curve: &[(u32, u32)], raw: u64| {
-            if curve.is_empty() {
-                1000
-            } else {
-                curve_at(curve, raw.min(100 * SPENT_POINT) / 1000).min(1000)
-            }
+        self.part_permille(false, Self::part_milli(spent.short))
+            * self.part_permille(true, Self::part_milli(spent.deep))
+            / 1000
+    }
+
+    /// Where a fatigue `raw` reads its curve ([`Tiredness::part_permille`]),
+    /// in thousandths of a point: from 0 to [`PART_MILLI_MAX`].
+    #[must_use]
+    pub fn part_milli(raw: u64) -> u64 {
+        raw.min(100 * SPENT_POINT) / 1000
+    }
+
+    /// The productivity in per mille the short fatigue (`deep` false) or
+    /// the deep one leaves at `milli` thousandths of a point
+    /// ([`Tiredness::part_milli`]): [`Tiredness::permille`] is the product
+    /// of the two, over a thousand.
+    #[must_use]
+    pub fn part_permille(&self, deep: bool, milli: u64) -> u64 {
+        let curve = if deep {
+            &self.deep_percent
+        } else {
+            &self.short_percent
         };
-        at(&self.short_percent, spent.short) * at(&self.deep_percent, spent.deep) / 1000
+        if curve.is_empty() {
+            1000
+        } else {
+            curve_at(curve, milli).min(1000)
+        }
     }
 
     /// Its productivity in per cent at `spent`, as [`Tiredness::permille`].
@@ -1674,6 +1697,26 @@ impl Tiredness {
         spent.deep = (spent.deep + deep).min(max);
     }
 
+    /// What `ticks` of `exertion` add to the two fatigues, a day being
+    /// `per_day` ticks, before the ceiling ([`Tiredness::spend`]): `None`
+    /// at rest.
+    #[must_use]
+    pub fn rise(
+        &self,
+        needs: &Needs,
+        exertion: Exertion,
+        ticks: u64,
+        per_day: u64,
+    ) -> Option<(u64, u64)> {
+        let per_day = per_day.max(1);
+        let (short, deep) = self.per_hour(needs, exertion)?;
+        let up = |rate: u64| {
+            u64::try_from(u128::from(rate) * u128::from(ticks) * 24 / u128::from(per_day))
+                .unwrap_or(u64::MAX)
+        };
+        Some((up(short), up(deep)))
+    }
+
     /// `ticks` of `exertion` on `spent`, a day being `per_day` ticks: the
     /// effort raises both by their rates; rest lowers the short one by its
     /// share a minute and refills the store, fast fed, slowly fasting.
@@ -1689,13 +1732,9 @@ impl Tiredness {
     ) {
         let per_day = per_day.max(1);
         let max = 100 * SPENT_POINT;
-        if let Some((short, deep)) = self.per_hour(needs, exertion) {
-            let up = |rate: u64| {
-                u64::try_from(u128::from(rate) * u128::from(ticks) * 24 / u128::from(per_day))
-                    .unwrap_or(u64::MAX)
-            };
-            spent.short = (spent.short + up(short)).min(max);
-            spent.deep = (spent.deep + up(deep)).min(max);
+        if let Some((short, deep)) = self.rise(needs, exertion, ticks, per_day) {
+            spent.short = (spent.short + short).min(max);
+            spent.deep = (spent.deep + deep).min(max);
             return;
         }
         let fed = matches!(exertion, Exertion::Rest { fed: true, .. });
@@ -1794,6 +1833,51 @@ fn upright_collapse_points() -> u32 {
     95
 }
 
+/// A need's part of the thresholds not yet read ([`SleepHour`]).
+const NOT_READ: u64 = u64::MAX;
+
+/// The law of sleep at one hour ([`Sleep::at_hour`]): the same thresholds
+/// as [`Sleep::onset_tenths`] and [`Sleep::wake_tenths`] at that hour.
+#[derive(Debug, Clone)]
+pub struct SleepHour<'a> {
+    sleep: &'a Sleep,
+    /// The hour's part, in tenths of a point.
+    hour: u64,
+    /// Each need's part, by its points, [`NOT_READ`] until read.
+    needs: [u64; 101],
+}
+
+impl SleepHour<'_> {
+    /// The need's part, in tenths of a point.
+    fn need(&mut self, need: u32) -> u64 {
+        let Some(slot) = usize::try_from(need)
+            .ok()
+            .and_then(|n| self.needs.get_mut(n))
+        else {
+            return self.sleep.need_tenths(need);
+        };
+        if *slot == NOT_READ {
+            *slot = self.sleep.need_tenths(need);
+        }
+        *slot
+    }
+
+    /// [`Sleep::onset_tenths`] at this hour.
+    pub fn onset_tenths(&mut self, toiling: bool, need: u32) -> u64 {
+        let toil = if toiling {
+            u64::from(self.sleep.toil_points) * 10
+        } else {
+            0
+        };
+        self.hour + toil + self.need(need)
+    }
+
+    /// [`Sleep::wake_tenths`] at this hour.
+    pub fn wake_tenths(&mut self, need: u32) -> u64 {
+        (self.hour + self.need(need)).saturating_sub(u64::from(self.sleep.wake_gap) * 10)
+    }
+}
+
 impl Sleep {
     /// The placeholders of `content/needs.ron` (D30).
     #[must_use]
@@ -1872,6 +1956,18 @@ impl Sleep {
 
     fn need_tenths(&self, need: u32) -> u64 {
         curve_at(&self.need_points, u64::from(need) * 1000)
+    }
+
+    /// The thresholds at `hour` for all the bodies of a tick
+    /// ([`Sleep::onset_tenths`], [`Sleep::wake_tenths`]): the hour's part
+    /// read once, each need's part once.
+    #[must_use]
+    pub fn at_hour(&self, hour: u64) -> SleepHour<'_> {
+        SleepHour {
+            sleep: self,
+            hour: curve_at(&self.onset_by_hour, hour),
+            needs: [NOT_READ; 101],
+        }
     }
 
     /// The pressure `raw` (of `full` at most) after `ticks` awake or
