@@ -318,9 +318,13 @@ fn own_ones(world: &World, rules: &Content, body: &crate::Body, mind: &Mind) -> 
 }
 
 impl Around {
-    /// Nobody lies there, and it is walkable.
+    /// Nobody lies there, and it is walkable: no trunk stands there (6
+    /// December 2026: a spot on a trunk was turned to the trunk's foot
+    /// where it stood, [`super::beside_trunk`], and it asked the same
+    /// walk to where it stood at each tick of the night, 3,205 thoughts on
+    /// seed 503 × 30; as [`super::on_foot`] refuses a trunk).
     fn free(&self, world: &World, p: Pos) -> bool {
-        world.map().is_passable(p) && !self.lying.contains(&p)
+        world.map().is_passable(p) && !world.is_trunk(p) && !self.lying.contains(&p)
     }
 
     /// Nobody but its own lies within `room` tiles of `p` (0: always).
@@ -645,6 +649,37 @@ mod tests {
             toward: false,
             mate_sick: false,
         }
+    }
+
+    #[test]
+    fn no_spot_to_lie_on_a_trunk() {
+        // 6 December 2026: a trunk's tile is passable ground on the map,
+        // but no body stands in it; taken for a spot, the walk to it was
+        // turned to the trunk's foot where the body stood, and it asked
+        // the same walk at each tick of the night.
+        let rules = Content::from_ron(
+            include_str!("../../../../content/materials.ron"),
+            crate::content::SAMPLE_SPAWNS,
+            crate::content::SAMPLE_MOVEMENT,
+            crate::content::SAMPLE_NEEDS,
+        )
+        .expect("repository materials parse")
+        .with_species(include_str!("../../../../content/species.ron"))
+        .expect("species.ron parses");
+        let world = World::with_valley(Calendar::new(10, 1_000_000).unwrap(), &rules, 768);
+        let side = i32::try_from(world.map().width()).unwrap();
+        let trunk = (0..side * side)
+            .map(|i| Pos::new(i % side, i / side))
+            .find(|&p| world.is_trunk(p) && world.map().is_passable(p))
+            .expect("a trunk on passable ground in the valley");
+        let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .map(|(dx, dy)| Pos::new(trunk.x + dx, trunk.y + dy))
+            .into_iter()
+            .find(|&p| world.map().is_passable(p) && !world.is_trunk(p))
+            .expect("open ground beside it");
+        let seen = around(&world, &rules, (BodyId(1), beside, &[]), &BTreeSet::new());
+        assert!(!seen.free(&world, trunk), "{trunk:?} is a trunk");
+        assert!(seen.free(&world, beside));
     }
 
     #[test]
