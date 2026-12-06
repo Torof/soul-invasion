@@ -402,3 +402,113 @@ fn a_hungry_body_eats_the_food_at_its_feet_mouthful_after_mouthful_with_one_thou
     assert!(pieces >= 1, "{pieces} mouthfuls with no thought");
     assert_eq!(thoughts(&brains), at_meal, "no thought after the first");
 }
+
+/// Open grass at midnight under the content's light, the camp at
+/// (20, 100), nobody there; the body at (300, 100) walking home by its
+/// map, stopped at the first point of its walk, whose next points lie
+/// `gap` tiles apart westward: the world, the rules, the brains, the
+/// body and the points.
+fn home_in_the_dark(gap: i32) -> (World, Content, Brains, BodyId, Vec<Pos>) {
+    let mut rules = rules();
+    rules.movement.light = Some(crate::content::Light::placeholders());
+    let map = Map::filled(400, 200, Terrain::Grass);
+    let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map);
+    let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
+    world.advance(midnight + (2400 - midnight) / 2, &rules, &mut Vec::new());
+    let (camp, here) = (Pos::new(20, 100), Pos::new(300, 100));
+    let id = world.spawn_body(here);
+    assert!(super::too_dark(&world, &rules, here), "night");
+    let mut brains = Brains::new(7);
+    brains.adopt_at(&world, &rules, id, camp);
+    let points: Vec<Pos> = (0..3)
+        .map(|i| Pos::new(here.x - i * gap, here.y))
+        .chain([camp])
+        .collect();
+    let mind = brains.minds.get_mut(&id).unwrap();
+    mind.carte.walk = Some(carte::Walk {
+        goal: carte::Goal::Home(camp),
+        points: points.clone(),
+        next: 0,
+        thread: 0,
+        tiles: 280,
+    });
+    mind.doing = Doing::Home;
+    (mind.due, mind.wake_at) = (false, None);
+    (world, rules, brains, id, points)
+}
+
+/// `id` stopped at `at` with its walk home going: what its body does
+/// next with no thought, and who thinks instead.
+fn stopped_at(
+    world: &mut World,
+    rules: &Content,
+    brains: &mut Brains,
+    (id, at): (BodyId, Pos),
+) -> (Vec<(BodyId, Decision)>, Vec<BodyId>) {
+    world.teleport(id, at, rules, &mut Vec::new());
+    let mind = brains.minds.get_mut(&id).unwrap();
+    mind.going = Some(Going::Leg(Why::Home));
+    mind.go_on = Some(Wake::Arrived);
+    mind.stopped = true;
+    brains.goers = vec![id];
+    let mut due = Vec::new();
+    let pieces = brains.go_on(world, rules, &mut due);
+    (pieces, due)
+}
+
+#[test]
+fn in_the_dark_it_walks_its_way_home_with_no_thought_while_it_sees_the_next_point() {
+    // The light brain, lot D (6 December 2026): its next point within
+    // what it sees by night, its body walks to it, point after point, as
+    // its thought would, and nobody thinks.
+    let (mut world, rules, mut brains, id, points) = home_in_the_dark(15);
+    // The next point seen, the one after not.
+    let sight = super::sight_at(&world, &rules, points[0]);
+    assert!((15..30).contains(&sight), "night sight {sight}");
+    for (at, to) in [(points[0], points[1]), (points[1], points[2])] {
+        let (pieces, due) = stopped_at(&mut world, &rules, &mut brains, (id, at));
+        assert_eq!(due, [], "no thought at {at:?}");
+        assert_eq!(
+            pieces,
+            [(
+                id,
+                Decision {
+                    intention: Intention::MoveTo {
+                        body: id,
+                        target: to
+                    },
+                    why: Why::Home,
+                }
+            )],
+            "from {at:?}"
+        );
+    }
+}
+
+#[test]
+fn in_the_dark_it_thinks_when_it_no_longer_sees_its_next_point() {
+    // Its next point beyond what it sees by night, its camp neither seen
+    // nor heard: its body does not walk on through land it has not seen;
+    // it thinks (lost, or the one weighing: go on or lie down), its walk
+    // as it was. By day the same leg is walked with no thought.
+    let (mut world, rules, mut brains, id, points) = home_in_the_dark(40);
+    assert!(super::sight_at(&world, &rules, points[0]) < 40);
+    let (pieces, due) = stopped_at(&mut world, &rules, &mut brains, (id, points[0]));
+    assert_eq!(pieces, []);
+    assert_eq!(due, [id], "it thinks");
+    let mind = &brains.minds[&id];
+    assert_eq!(mind.going, None);
+    assert_eq!(
+        mind.carte.walk.as_ref().map(|w| w.next),
+        Some(0),
+        "its walk kept"
+    );
+    assert_ne!(mind.woke & Wake::Arrived.bit(), 0);
+    world.tick.0 += world.calendar().ticks_per_day() / 2;
+    assert!(!super::too_dark(&world, &rules, points[0]), "day");
+    let mind = brains.minds.get_mut(&id).unwrap();
+    (mind.due, mind.woke) = (false, 0);
+    let (pieces, due) = stopped_at(&mut world, &rules, &mut brains, (id, points[0]));
+    assert_eq!(due, [], "by day, no thought");
+    assert_eq!(pieces.len(), 1);
+}

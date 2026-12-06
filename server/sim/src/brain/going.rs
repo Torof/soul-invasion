@@ -26,8 +26,9 @@
 //! - **Laying down** at its hearth's reserve, heap after heap, and
 //!   **feeding a young one** mouthful after mouthful (D58).
 //! - **A leg** of a walk by its map: at a point of its way that is not the
-//!   last, in the light, nothing barring it, it walks to the next (the
-//!   whole trip one thought). It looks around there, as at a thought: its
+//!   last, nothing barring it, it walks to the next (the whole trip one
+//!   thought); in the dark, home only, while it sees the next point or
+//!   sees or hears its camp (lot D, 6 December 2026). It looks around there, as at a thought: its
 //!   memory of what it sees is kept, nothing is decided (the look while
 //!   walking is the light brain's lot 5).
 //! - **Behind its carer**: a young child keeping to its carer it sees walks
@@ -502,9 +503,15 @@ fn corner_picks(
 }
 
 /// The next point of its walk by its map (lot 3): stopped at the point it
-/// walked to, not the last, or short of it, in the light, nothing barring
-/// it (a need crossing its threshold wakes it on the way); its group not
-/// leading it.
+/// walked to, not the last, or short of it, nothing barring it (a need
+/// crossing its threshold wakes it on the way); its group not leading it.
+/// In the dark (the light brain, lot D, 6 December 2026), only its walk
+/// home, awake and not drowsy, and only while it sees the next point of
+/// its way, or sees or hears its camp ([`super::seen_in_the_dark`], the
+/// test its thought makes): it never cuts through land it has not seen.
+/// Seeing neither, it thinks: lost, or the one weighing, go on or lie
+/// down (before, each point of its way home in the dark was a thought
+/// that walked the same way on: 50,437 thoughts on seed 503 × 96).
 fn leg(
     world: &World,
     rules: &Content,
@@ -512,8 +519,16 @@ fn leg(
     mind: &mut Mind,
     why: Why,
 ) -> Option<Decision> {
-    if too_dark(world, rules, here)
-        || mind.blocked.is_some()
+    let dark = too_dark(world, rules, here);
+    if dark
+        && (mind.doing != Doing::Home
+            || world
+                .body(id)
+                .is_none_or(|b| world.sleep_holds(b, rules) == Some(true)))
+    {
+        return None;
+    }
+    if mind.blocked.is_some()
         || !mind.stopped
         || super::plan_today(world, mind).is_some_and(|p| p.leader.is_some())
     {
@@ -538,7 +553,18 @@ fn leg(
             {
                 next = way_back(world, rules, mind, (here, camp, false));
             }
-            next?
+            let next = next?;
+            if dark {
+                let seen = super::seen_in_the_dark(world, rules, (id, here, camp, next), mind)?;
+                if seen == camp && next != camp {
+                    // It walks to its camp, not to that point of its walk,
+                    // as its thought would.
+                    mind.carte.walk = None;
+                }
+                seen
+            } else {
+                next
+            }
         }
         (carte::Goal::Place(key), Doing::ToPlace(k)) if k == key => {
             let side = place_side(rules);

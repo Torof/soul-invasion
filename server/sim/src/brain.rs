@@ -17237,21 +17237,8 @@ fn in_the_dark(
         mind.astray = None;
         return target;
     }
-    let sight = sight_at(world, rules, here);
-    // Going round what barred it (lot 2b), or the water at its feet across
-    // the line, the camp heard is a bearing it knows already: its way
-    // round goes on.
-    let barred = mind.bars(world, (here, camp))
-        || mind.detour.is_some_and(|d| d.goal == camp)
-        || !feet_clear(world, (id, here, camp));
-    let sees = within(camp, here, sight) && clear_line(world.map(), here, camp);
-    let heard = target == camp && hears_camp(world, rules, (id, here, camp));
-    if !barred && (sees || heard) {
-        mind.astray = None;
-        return camp;
-    }
-    if within(target, here, sight) {
-        return target;
+    if let Some(seen) = seen_in_the_dark(world, rules, (id, here, camp, target), mind) {
+        return seen;
     }
     // The direction of its stray is its own, taken once for the dark;
     // how far it strays grows with the walk it makes now (corrected 4
@@ -17272,6 +17259,39 @@ fn in_the_dark(
         i32::try_from(miss * sin / 1000).unwrap_or(0),
     );
     on_foot(world, rules, Pos::new(target.x + dx, target.y + dy), target)
+}
+
+/// What a body walking home in the dark at `here` sees to walk by, for
+/// `target` (a point of its walk by its map, or its `camp`): its camp,
+/// seen on a clear line, or heard while it walks straight to it, nothing
+/// it knows barring the line; else `target` within its sight; else
+/// nothing, and it would walk by its sense of its own motion
+/// ([`in_the_dark`]). The one test of sight for its thought and for its
+/// body's leg ([`going::piece`], the light brain, lot D, 6 December
+/// 2026). Without a light in the content, `target`.
+fn seen_in_the_dark(
+    world: &World,
+    rules: &Content,
+    (id, here, camp, target): (BodyId, Pos, Pos, Pos),
+    mind: &mut Mind,
+) -> Option<Pos> {
+    if rules.movement.light.is_none() {
+        return Some(target);
+    }
+    let sight = sight_at(world, rules, here);
+    // Going round what barred it (lot 2b), or the water at its feet across
+    // the line, the camp heard is a bearing it knows already: its way
+    // round goes on.
+    let barred = mind.bars(world, (here, camp))
+        || mind.detour.is_some_and(|d| d.goal == camp)
+        || !feet_clear(world, (id, here, camp));
+    let sees = within(camp, here, sight) && clear_line(world.map(), here, camp);
+    let heard = target == camp && hears_camp(world, rules, (id, here, camp));
+    if !barred && (sees || heard) {
+        mind.astray = None;
+        return Some(camp);
+    }
+    within(target, here, sight).then_some(target)
 }
 
 /// Whether `id`, in the dark at `here`, hears its `camp` answer its call
