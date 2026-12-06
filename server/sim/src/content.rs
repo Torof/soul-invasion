@@ -418,6 +418,14 @@ pub struct Light {
     /// the night experiment of 18–19 July 2009); 0: nothing is heard.
     #[serde(default)]
     pub voice_heard_m: u32,
+    /// How near its camp, in metres, a body knows where its camp lies even
+    /// in the dark (6 December 2026; the project lead: « à tel périmètre
+    /// d'un camp, on le voit et on sait où il est… même la nuit »): a
+    /// simplification, named, of the home ground one knows by heart (the
+    /// lie of the land, the smell of smoke, the sounds of the camp). Within
+    /// it, a body in the dark is never lost: it walks to its camp. 0: none.
+    #[serde(default)]
+    pub camp_known_m: u32,
     /// How far, in millimetres, a walker must see a body (the ground
     /// ahead, as far) to walk at its whole pace (3 December 2026, P3 of
     /// the paths study); seeing less, it walks slower, in proportion, down
@@ -474,6 +482,7 @@ impl Light {
             astray_open_permille: 100,
             astray_canopy_permille: 1000,
             voice_heard_m: 150,
+            camp_known_m: 200,
             pace_sight_mm: pace_sight_mm(),
             pace_slowest_permille: pace_slowest_permille(),
         }

@@ -180,7 +180,12 @@ pub(super) fn plans(
     let share = |ticks: u64| {
         i64::try_from(ticks.min(night_left) * 1000 / night_whole.max(1)).unwrap_or(1000)
     };
-    let home_risk = dark_risk_walk + night_risk * share(walk_dark) / 1000;
+    // Its belief of the dark prices the walk by its minutes in the dark, as
+    // the night out is priced by the hours out in it (6 December 2026: a
+    // flat price laid bodies down a minute from their fire, to dodge a small
+    // chance of the very night out they chose; measured, the lost grow with
+    // the walk: 1 in 288 under 3 minutes, 11 % beyond half an hour).
+    let home_risk = (dark_risk_walk + night_risk) * share(walk_dark) / 1000;
     let lie_risk = night_risk * share(night_left) / 1000;
     // Hungry, a meal tonight: at its hearth, or what it sees here; at most
     // its hunger.
