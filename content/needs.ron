@@ -1506,20 +1506,13 @@
     // nécessaire, mais aussi prendre la décision de dormir sur place et de
     // continuer le voyage"). Away from its camp, when the straight walk home
     // at its pace would take the rest of the day's light, and each morning
-    // it wakes away, a body chooses, by what it perceives: hungry with no
-    // food in sight, it goes home (the hearth's reserve is there, D58);
-    // food in sight, it may stay out there, gather and sleep; neither
-    // hungry nor seeing food, it may go on with its trip and sleep out.
-    // Otherwise it goes home. The timid go home, the bold stay out. Absent:
+    // it wakes away, a body chooses, by what it perceives, its one
+    // weighing (5 December 2026): go home, stay out there, or go on with
+    // its trip. Absent:
     // nobody chooses, a body gathers until night and walks home in the
-    // dark, as before. Every value is a D30 placeholder.
-    // stay_percent_by_will: [(0, 30), (100, 90)] — the chance it stays out
-    //                        seeing food, by its will (0 to 100);
-    // go_on_percent_by_will: [(0, 0), (100, 60)] — the chance it goes on
-    //                        neither hungry nor seeing food, by its will;
-    // sleep_out_percent: 90 — with its way to sleep out (D50: learnt by
-    //                        trials, told, copied), either chance is at
-    //                        least this;
+    // dark, as before. The value is a D30 placeholder (6 December 2026:
+    // the chances by will of 25 November, read no more since the
+    // weighing chooses, are gone).
     // choice_beyond_minutes: 30 — home nearer than half an hour of walking
     //                        at its pace (game minutes, a 1,440th of the
     //                        game day), a body does not choose: it goes
@@ -1530,12 +1523,9 @@
     //                        the hearth; "s'il sait être pas trop loin du
     //                        camp en termes de temps, il décide de rentrer
     //                        même après la tombée de la nuit".
-    trips: (
-        stay_percent_by_will: [(0, 30), (100, 90)],
-        go_on_percent_by_will: [(0, 0), (100, 60)],
-        sleep_out_percent: 90,
+    trips: Some((
         choice_beyond_minutes: 30,
-    ),
+    )),
     // The tiredness from effort (D61; the project lead, 30 November and 1
     // December 2026: "la fatigue monte avec l'effort et redescend avec le
     // repos"; "plus il se repose et plus ils sont reposés et plus leur
@@ -1978,18 +1968,10 @@
         //                December 2026: "on l'a dit oralement"); one who
         //                lived it takes it at `copy_credit`, children by the
         //                tradition as for any belief.
-        //   margin_minutes_per_point: 1 — the lever of a belief of the dark
-        //                (a suspect of kind `light`: `set_off_early`): its
-        //                holder sets off home while the light left, read on
-        //                the sun, is its walk home and a margin of a game
-        //                minute a point of the belief's strength (an hour
-        //                for one lived, half for one told), wherever it is
-        //                away from its camp, the half hour around it too;
-        //                its other suspects must hold of the walk as it
-        //                perceives it now (under trees, far, alone...).
-        //                The choice is the trip's (home, stay, go on), and
-        //                staying where its walk home would end in the dark
-        //                risks the belief's strength × `acting.fear_tenths`.
+        // A belief of the dark acts in the trip's choice (home, stay, go
+        // on): staying where its walk home would end in the dark risks the
+        // belief's strength × `acting.fear_tenths`, if its suspects hold
+        // of the walk as it perceives it now (under trees, far, alone...).
         // Absent: getting lost marks nobody.
         lost: (
             problem: "lost_dark",
@@ -2007,7 +1989,6 @@
             woods_permille: 500,
             loaded_percent: 50,
             unlived_copy_credit: 70,
-            margin_minutes_per_point: 1,
         ),
         // A burn lived (2 December 2026, the fire lived; the study
         // lot-5/etude-feu-vecu-2026-12-02.md), on the model of getting

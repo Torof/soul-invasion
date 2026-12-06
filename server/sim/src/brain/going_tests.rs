@@ -291,7 +291,7 @@ fn away_from_its_camp_its_plan_holds_the_hour_to_leave_and_it_rings_then() {
     let mut rules = rules();
     rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
     rules.needs.carte = crate::content::Carte::placeholders();
-    assert!(rules.needs.trips.on());
+    assert!(rules.needs.trips.is_some());
     let map = Map::filled(256, 256, Terrain::Grass).with_camp(5, 5);
     let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
     let here = Pos::new(200, 200);
