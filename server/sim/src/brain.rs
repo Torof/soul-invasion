@@ -13140,7 +13140,8 @@ fn decide_own(
         let lost_off_its_way = mind.blocked.is_some()
             && here != camp
             && too_dark(world, rules, here)
-            && !within(camp, here, sight_at(world, rules, here));
+            && !within(camp, here, sight_at(world, rules, here))
+            && !knows_camp(world, rules, (here, camp));
         // Its walk was for its camp itself (no point of its map's walk
         // left), it came where it went, and in the dark it does
         // not see its camp there: lost (the brain audit of 1 December
@@ -13150,6 +13151,7 @@ fn decide_own(
             && here != camp
             && too_dark(world, rules, here)
             && !within(camp, here, sight_at(world, rules, here))
+            && !knows_camp(world, rules, (here, camp))
             && !hears_camp(world, rules, (id, here, camp));
         // Lost, it has no way home to weigh (the one weighing, 5 December
         // 2026): where it thought it was going, it neither sees nor hears
@@ -13244,18 +13246,24 @@ fn decide_own(
             .is_some_and(|w| w.goal == carte::Goal::Home(camp) && w.point().is_none());
         if next.is_none() && spent && mind.blocked.is_none() && here != camp {
             let sight = sight_at(world, rules, here);
-            let camp_seen = within(camp, here, sight) && clear_line(world.map(), here, camp);
+            let camp_seen = within(camp, here, sight) && clear_line(world.map(), here, camp)
+                || knows_camp(world, rules, (here, camp));
             let heard = hears_camp(world, rules, (id, here, camp));
             let barred = mind.bars(world, (here, camp)) || !feet_clear(world, (id, here, camp));
             if !barred && (camp_seen || heard) {
                 next = Some(camp);
             } else if too_dark(world, rules, here)
                 && !within(camp, here, sight)
+                && !camp_seen
                 && !heard
                 && let Some(target) = found_again(world, rules, (id, here, camp), mind, news)
             {
                 next = Some(target);
-            } else if too_dark(world, rules, here) && !within(camp, here, sight) && !heard {
+            } else if too_dark(world, rules, here)
+                && !within(camp, here, sight)
+                && !camp_seen
+                && !heard
+            {
                 lost_in_the_dark(world, rules, (id, here, camp, seed), mind, (memory, news));
                 if !c.asleep {
                     mind.slot.say(Means::Sleep);
@@ -13360,6 +13368,7 @@ fn decide_own(
     if mind.lost_dark.is_some()
         && too_dark(world, rules, here)
         && !within(camp, here, sight_at(world, rules, here))
+        && !knows_camp(world, rules, (here, camp))
         && !hears_camp(world, rules, (id, here, camp))
     {
         mind.doing = Doing::Nothing;
@@ -17557,7 +17566,11 @@ fn in_the_dark(
     let Some(light) = rules.movement.light.as_ref() else {
         return target;
     };
-    if !too_dark(world, rules, here) {
+    // Within its home ground, known by heart (6 December 2026, the
+    // project lead), the dark does not lead it astray: it walks its way
+    // as by day.
+    let home = i64::from(light.camp_known_m);
+    if !too_dark(world, rules, here) || home > 0 && far(here, camp) <= home * home {
         mind.astray = None;
         return target;
     }
@@ -17568,7 +17581,8 @@ fn in_the_dark(
     let barred = mind.bars(world, (here, camp))
         || mind.detour.is_some_and(|d| d.goal == camp)
         || !feet_clear(world, (id, here, camp));
-    let sees = within(camp, here, sight) && clear_line(world.map(), here, camp);
+    let sees = within(camp, here, sight) && clear_line(world.map(), here, camp)
+        || target == camp && knows_camp(world, rules, (here, camp));
     let heard = target == camp && hears_camp(world, rules, (id, here, camp));
     if !barred && (sees || heard) {
         mind.astray = None;
@@ -17614,6 +17628,21 @@ fn light_rising(world: &World, rules: &Content) -> bool {
     now.tick_of_day * 200
         < u64::from(rules.needs.night_from_percent.get(now.season))
             * world.calendar().ticks_per_day()
+}
+
+/// Whether a body at `here` knows where its `camp` lies, in the dark too
+/// (6 December 2026; the project lead: « si moi je suis à 200 mètres d'une
+/// maison… je vois la maison, je sais où elle est. Même la nuit »): its
+/// home ground, known by heart, within the content's `camp_known_m`, and
+/// nothing between to bar the straight walk (water across, it keeps to its
+/// way round). A simplification, named.
+fn knows_camp(world: &World, rules: &Content, (here, camp): (Pos, Pos)) -> bool {
+    let known = rules
+        .movement
+        .light
+        .as_ref()
+        .map_or(0, |l| i64::from(l.camp_known_m));
+    known > 0 && far(here, camp) <= known * known && clear_line(world.map(), here, camp)
 }
 
 /// Whether `id`, in the dark at `here`, hears its `camp` answer its call
@@ -21133,6 +21162,7 @@ mod tests {
         // reprends le même chemin ».
         let mut rules = rules();
         rules.movement.light = Some(crate::content::Light::placeholders());
+        rules.movement.light.as_mut().unwrap().camp_known_m = 0;
         rules.needs.carte = crate::content::Carte::placeholders();
         (rules.needs.thirst_per_day, rules.needs.hunger_per_day) = (0, 0);
         let camp = Pos::new(500, 500);
@@ -21236,6 +21266,8 @@ mod tests {
         // off, it strays as before.
         let mut rules = rules();
         rules.movement.light = Some(crate::content::Light::placeholders());
+        // Its home ground known by heart off: the voices alone.
+        rules.movement.light.as_mut().unwrap().camp_known_m = 0;
         let mut map = Map::filled(1300, 1000, Terrain::Forest);
         map.set(Pos::new(500, 500), Terrain::Grass);
         let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map);
@@ -21259,6 +21291,39 @@ mod tests {
         // Without the sense in the content, nothing is heard.
         rules.movement.light.as_mut().unwrap().voice_heard_m = 0;
         assert!(!hears_camp(&world, &rules, (id, here, camp)));
+    }
+
+    #[test]
+    fn in_the_dark_within_its_home_ground_it_knows_where_its_camp_lies() {
+        // 6 December 2026 (the project lead: « à 200 mètres d'une maison…
+        // je sais où elle est. Même la nuit »): 100 tiles from its camp
+        // under the trees, nobody there to answer, it walks straight to its
+        // camp; 300 tiles off, it strays as before; with water across the
+        // line, it does not know a straight way.
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        rules.movement.light.as_mut().unwrap().voice_heard_m = 0;
+        let mut map = Map::filled(1300, 1000, Terrain::Forest);
+        map.set(Pos::new(500, 500), Terrain::Grass);
+        let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map);
+        let mut events = Vec::new();
+        let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
+        world.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
+        let (camp, here, far_off) = (Pos::new(500, 500), Pos::new(600, 500), Pos::new(800, 500));
+        let id = world.spawn_body(here);
+        assert!(knows_camp(&world, &rules, (here, camp)));
+        let mut mind = Mind::new(camp);
+        assert_eq!(
+            in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind),
+            camp
+        );
+        assert!(!knows_camp(&world, &rules, (far_off, camp)), "too far");
+        let mut wet = world.map().clone();
+        for y in 400..600 {
+            wet.set(Pos::new(550, y), Terrain::Water);
+        }
+        let world = World::empty(Calendar::new(1, 2400).unwrap(), wet);
+        assert!(!knows_camp(&world, &rules, (here, camp)), "water across");
     }
 
     #[test]
