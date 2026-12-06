@@ -1581,6 +1581,9 @@ pub struct Spent {
 /// A point of fatigue in [`Spent`]'s units.
 pub const SPENT_POINT: u64 = 1_000_000;
 
+/// The highest [`Tiredness::part_milli`]: a full fatigue.
+pub const PART_MILLI_MAX: u64 = 100 * SPENT_POINT / 1000;
+
 impl Tiredness {
     /// The placeholders of `content/needs.ron` (D30).
     #[must_use]
@@ -1604,14 +1607,34 @@ impl Tiredness {
     /// and working alike, before age, weakness and illness.
     #[must_use]
     pub fn permille(&self, spent: Spent) -> u64 {
-        let at = |curve: &[(u32, u32)], raw: u64| {
-            if curve.is_empty() {
-                1000
-            } else {
-                curve_at(curve, raw.min(100 * SPENT_POINT) / 1000).min(1000)
-            }
+        self.part_permille(false, Self::part_milli(spent.short))
+            * self.part_permille(true, Self::part_milli(spent.deep))
+            / 1000
+    }
+
+    /// Where a fatigue `raw` reads its curve ([`Tiredness::part_permille`]),
+    /// in thousandths of a point: from 0 to [`PART_MILLI_MAX`].
+    #[must_use]
+    pub fn part_milli(raw: u64) -> u64 {
+        raw.min(100 * SPENT_POINT) / 1000
+    }
+
+    /// The productivity in per mille the short fatigue (`deep` false) or
+    /// the deep one leaves at `milli` thousandths of a point
+    /// ([`Tiredness::part_milli`]): [`Tiredness::permille`] is the product
+    /// of the two, over a thousand.
+    #[must_use]
+    pub fn part_permille(&self, deep: bool, milli: u64) -> u64 {
+        let curve = if deep {
+            &self.deep_percent
+        } else {
+            &self.short_percent
         };
-        at(&self.short_percent, spent.short) * at(&self.deep_percent, spent.deep) / 1000
+        if curve.is_empty() {
+            1000
+        } else {
+            curve_at(curve, milli).min(1000)
+        }
     }
 
     /// Its productivity in per cent at `spent`, as [`Tiredness::permille`].
