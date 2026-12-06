@@ -87,7 +87,7 @@ pub(super) enum Watch {
 /// mother, grandmother or none. Else its mother alive, else its father,
 /// for a child walking on its own feet younger than the content's
 /// `decisions.follows_mother_years`; none otherwise.
-fn carer_of(
+pub(super) fn carer_of(
     world: &World,
     rules: &Content,
     (body, mind): (&Body, &Mind),

@@ -18078,6 +18078,84 @@ fn sees_food(
         || carried_food(world, rules, id).is_some()
 }
 
+/// Whether a piece of its hands may go on (lot E of the light brain,
+/// amended 6 December 2026): nothing its thought reads before its hands
+/// ([`decide_own`]) could choose otherwise or change what it is about.
+/// Not thirsty nor hungry, awake, in the light, not drowsy; not going
+/// home nor held there; no carer to keep to, nor one calling; no kin
+/// sought; no goal ending; no work or gathering under way, nothing that
+/// stopped or barred its walk; no young one to feed; nothing to lay at its
+/// hearth's reserve; no free moment for its problems. Its turn home is
+/// reckoned as its thought reckons it ([`trip_turn`]): the hour it keeps
+/// set again, or, its point of no return come or its morning's choice to
+/// make, a thought. Read without deciding: any of these, it thinks.
+fn hands_hold(
+    world: &World,
+    rules: &Content,
+    reserves: &mut pooling::Reserves,
+    (id, body, here): (BodyId, &Body, Pos),
+    mind: &mut Mind,
+    (thirsty, hungry): (bool, bool),
+) -> bool {
+    let day = today(world);
+    if thirsty
+        || hungry
+        || world.is_infant(body, rules)
+        || too_dark(world, rules, here)
+        || world.sleep_holds(body, rules) == Some(true)
+        || mind.carer.called
+        || mind.doing == Doing::Home
+        || matches!(
+            mind.doing,
+            Doing::Gathering(_) | Doing::ToGather(_) | Doing::ToPlace(_) | Doing::Search
+        )
+        || mind.stopped
+        || mind.blocked.is_some()
+        || body.work().is_some()
+        || mind.search.is_some()
+        || mind
+            .out
+            .is_some_and(|(d, c)| d == day && c == TripChoice::Home)
+        || goal_ends(world, rules, (id, body, here), mind, (thirsty, hungry)).is_some()
+        || carer::carer_of(world, rules, (body, mind), false).is_some()
+        || pooling::may_feed(world, rules, reserves, (id, body, here), mind)
+        || problems::moment_due(world, rules, (id, here, day), mind)
+    {
+        return false;
+    }
+    let camp = mind.ways.home;
+    let at_home = within(here, camp, HOME_TILES) || pooling::at_reserve_walked_to(here, mind);
+    if at_home
+        && (pooling::at_reserve_walked_to(here, mind)
+            || mind.hearth_carried_kj > 0
+            || pooling::store_short(world, rules, reserves, (id, body), mind))
+    {
+        return false;
+    }
+    // Its turn home, as [`trip_turn`] reckons it.
+    if rules.needs.trips.is_none() {
+        mind.turn_at = None;
+        return true;
+    }
+    if within(here, camp, HOME_TILES) {
+        mind.trip_from = None;
+        mind.turn_at = None;
+        return true;
+    }
+    if mind.goal.is_some() || search::searching(mind) {
+        mind.turn_at = None;
+        return true;
+    }
+    let chosen = mind.out.filter(|&(d, _)| d == day).map(|(_, c)| c);
+    let way = mind.walk_home(rules, here);
+    match turn_due(world, rules, body, (here, camp, way)) {
+        Ok(()) => return false,
+        Err(_) if mind.trip_from.is_some() && chosen.is_none() => return false,
+        Err(at) => mind.turn_at = Some(at),
+    }
+    true
+}
+
 /// The point of no return and the mornings away (D53, D56, amended 25
 /// November 2026; the project lead: "il faut effectivement qu'ils
 /// puissent réfléchir à faire demi-tour, quand c'est nécessaire, mais
