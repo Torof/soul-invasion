@@ -10371,9 +10371,9 @@ impl Brains {
             // was told.
             let mut list = choices(rules, world, (mind, id), camp, &rooms);
             let best = list.first().map_or(0, |l| l.3);
-            // No look out the way an edge of the land it saw lies within
-            // its sight of its camp (lot C of the wakes).
-            let (map_end, out) = (last_tile(world.map()), sight_at(world, rules, camp));
+            // No look out aimed beyond an edge of the land it saw (lot C
+            // of the wakes): its first leg's end, as [`look_out`] walks it.
+            let (map_end, out) = (last_tile(world.map()), 2 * sight_at(world, rules, camp));
             let shut = |dir: usize| mind.carte.beyond_edge(aimed_at(camp, dir, out), map_end);
             let octant = least_known(mind, rules, camp, (seed, id, today64), &shut);
             if best < mind.hope_of_unknown(world, rules, (id, octant)) {
@@ -16220,14 +16220,13 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
         i32::try_from(map.width()).expect("fits") - 1,
         i32::try_from(map.height()).expect("fits") - 1,
     );
-    // Come where an edge of the land it saw lies within its sight its
-    // look's way, its look ends (lot C of the wakes): no land to look
-    // for lies beyond.
+    // Its next leg aimed beyond an edge of the land it saw, its look ends
+    // (lot C of the wakes): no land to look for lies beyond.
     let end = Pos::new(w, h);
     mind.carte.see_edges(here, reach, end);
     if mind
         .carte
-        .beyond_edge(aimed_at(here, usize::from(plan.octant) % 8, reach), end)
+        .beyond_edge(aimed_at(camp, usize::from(plan.octant) % 8, out), end)
     {
         plan_done(mind);
         return Turn::Go;
@@ -16458,9 +16457,8 @@ fn least_known(
     let start =
         usize::try_from(scatter::roll(seed, purpose::FIRE_LOOK, &[u64::from(id.0), day, 1]) % 8)
             .expect("under eight");
-    // A way where an edge of the land it saw lies within its sight is no
-    // way (lot C of the wakes): nothing is known beyond, and nothing ever
-    // will be.
+    // A way aimed beyond an edge of the land it saw is no way (lot C of
+    // the wakes): nothing is known beyond, and nothing ever will be.
     // Every way shut (a land it sees whole), the edge is no help.
     let any = (0..8).any(|i| !shut(i));
     let open = |i: &usize| !any || !shut(*i);
@@ -18983,9 +18981,8 @@ fn explore(
     // edge it knows (lot C of the wakes, 6 December 2026).
     mind.carte.see_edges(here, reach, last);
     let clamped = |p: Pos| Pos::new(p.x.clamp(0, w), p.y.clamp(0, h));
-    // A way where the edge lies within its sight: no land to find there.
-    let edge_seen =
-        |mind: &Mind, dir: usize| mind.carte.beyond_edge(aimed_at(here, dir, reach), last);
+    // A leg aimed beyond an edge it saw: no land to find there.
+    let past_edge = |mind: &Mind, aimed: Pos| mind.carte.beyond_edge(aimed, last);
     // Going on with its trip (amended 25 November 2026, the project
     // lead): it looks on from where it stands, outward, in its trip's
     // direction (where it stands seen from its camp), beyond the land it
@@ -19003,9 +19000,9 @@ fn explore(
             .max(bare)
             .saturating_add(reach)
             .saturating_sub(now_out);
-        let target = clamped(aimed_at(here, dir, step));
-        if open(target) && !edge_seen(mind, dir) {
-            return Some(leg_to(mind, (id, camp), (dir, target), need));
+        let aimed = aimed_at(here, dir, step);
+        if open(clamped(aimed)) && !past_edge(mind, aimed) {
+            return Some(leg_to(mind, (id, camp), (dir, clamped(aimed)), need));
         }
     }
     // Looking for food (O15, 4 December 2026): toward the way it knows
@@ -19018,14 +19015,17 @@ fn explore(
     // land to the map's edge (seed 503, person 32: 4,000 tiles).
     let way = for_food.then(|| {
         let now_out = (here.x - camp.x).abs().max((here.y - camp.y).abs());
-        let shut = |dir: usize| edge_seen(mind, dir);
+        let aimed = |dir: usize| {
+            let bare = i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX);
+            let step = now_out
+                .max(bare)
+                .saturating_add(reach)
+                .saturating_sub(now_out);
+            aimed_at(here, dir, step)
+        };
+        let shut = |dir: usize| past_edge(mind, aimed(dir));
         let dir = usize::from(least_known(mind, rules, camp, (seed, id, day), &shut));
-        let bare = i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX);
-        let step = now_out
-            .max(bare)
-            .saturating_add(reach)
-            .saturating_sub(now_out);
-        (dir, clamped(aimed_at(here, dir, step)))
+        (dir, clamped(aimed(dir)))
     });
     if let Some((dir, target)) = way.filter(|&(_, t)| !within(here, t, 1) && open(t)) {
         return Some(leg_to(mind, (id, camp), (dir, target), need));
@@ -19034,6 +19034,9 @@ fn explore(
     // A leg its map knows barred from here is passed over for the next
     // of the spiral (lot 2); all eight of a ring barred, it is hemmed in.
     let mut tried = 0;
+    // Every leg of a ring aimed beyond an edge it saw (a land it sees
+    // whole), the edge is no help: the ring again, cut at the edge.
+    let (walks, mut by_edge, mut heed_edge) = (mind.walks, 0, true);
     let (dir, target, by_camp) = loop {
         let turn = usize::try_from(mind.walks % 8).expect("under eight");
         let ring = i32::try_from(mind.walks / 8 + 1).unwrap_or(i32::MAX);
@@ -19048,13 +19051,19 @@ fn explore(
             0
         };
         let out = reach.saturating_mul(ring).saturating_add(beyond);
-        let target = clamped(aimed_at(centre, dir, out));
-        if open(target) {
+        let aimed = aimed_at(centre, dir, out);
+        let target = clamped(aimed);
+        let past = heed_edge && past_edge(mind, aimed);
+        if open(target) && !past {
             break (dir, target, by_camp);
         }
+        by_edge += usize::from(past);
         tried += 1;
         if tried >= DIRECTIONS.len() {
-            return None;
+            if by_edge == 0 || !heed_edge {
+                return None;
+            }
+            (mind.walks, tried, heed_edge) = (walks, 0, false);
         }
     };
     mind.leg = (for_food && by_camp).then(|| Leg {
