@@ -832,6 +832,32 @@ fn feeds_on(mind: &mut Mind) {
     mind.go_on = Some(super::Wake::Hearth);
 }
 
+/// Whether [`feed_young`] could decide for `id` now (lot E of the light
+/// brain, 6 December 2026), read without deciding: on its way to feed a
+/// young one, or a hungry young one of its hearth seen near it, whoever
+/// it is. A piece of its hands then gives way to a thought.
+pub(super) fn may_feed(
+    world: &World,
+    rules: &Content,
+    reserves: &Reserves,
+    (id, body, here): (BodyId, &Body, Pos),
+    mind: &Mind,
+) -> bool {
+    if matches!(mind.doing, Doing::ToFeed(_)) {
+        return true;
+    }
+    if !rules.needs.pooling.young_seen
+        || !on(rules)
+        || body.condition().asleep
+        || fed_young(world, rules, reserves, body)
+        || world.is_infant(body, rules)
+    {
+        return false;
+    }
+    let camp = camp_of(reserves, mind.ways.home);
+    hungry_young_seen(world, rules, reserves, (id, here, camp), |_| true).is_some()
+}
+
 /// **Feeding the young** (D58, the audit of wakes, step 5, the project
 /// lead's own point on 26 November 2026): awake, grown or past
 /// `fed_until_years`, `id` sees a young one of its hearth hungry near it

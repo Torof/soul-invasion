@@ -357,9 +357,8 @@ fn lying_at_feet(world: &World, here: Pos, item: crate::ItemId) -> Option<crate:
 }
 
 /// The next piece of its hands (lot E): its thought would come to its
-/// hands with nothing before them, not thirsty nor hungry, in the light,
-/// awake, not going home nor held there, its carer not calling; then the
-/// same next thing let go, or the next step of the gesture it cleared its
+/// hands with nothing before them ([`super::hands_hold`]); then the same
+/// next thing let go, or the next step of the gesture it cleared its
 /// hands for ([`handwork::hands_piece`]). Anything else, it thinks.
 fn hands(
     world: &World,
@@ -370,16 +369,14 @@ fn hands(
     (thirsty, hungry): (bool, bool),
 ) -> Option<Decision> {
     let here = body.pos();
-    if thirsty
-        || hungry
-        || mind.carer.called
-        || mind.doing == Doing::Home
-        || too_dark(world, rules, here)
-        || world.sleep_holds(body, rules) == Some(true)
-        || mind
-            .out
-            .is_some_and(|(d, c)| d == today(world) && c == TripChoice::Home)
-    {
+    if !super::hands_hold(
+        world,
+        rules,
+        land.reserves,
+        (id, body, here),
+        mind,
+        (thirsty, hungry),
+    ) {
         return None;
     }
     // As at a thought ([`super::decide_with_arms`]): its strength felt
