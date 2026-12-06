@@ -717,10 +717,8 @@ impl Report {
     fn meta(&self) -> Value {
         let s = &self.settings;
         let (world, side) = match s.world {
-            WorldKind::Vivarium => ("vivarium", None),
-            WorldKind::VivariumWide => ("vivarium-wide", None),
-            WorldKind::VivariumHuge => ("vivarium-huge", None),
-            WorldKind::Patch { side } => ("patch", Some(side)),
+            WorldKind::Patch { side } => (s.world.key(), Some(side)),
+            _ => (s.world.key(), None),
         };
         json!({
             "format": FORMAT,

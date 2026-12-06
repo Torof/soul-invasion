@@ -78,6 +78,7 @@ pub mod place;
 pub mod pooling;
 pub mod walks;
 // --- end of the hearth's pooling ---
+pub mod planche;
 pub mod png;
 // --- the problems (26 November 2026): their own module ---
 pub mod problems;
@@ -97,7 +98,7 @@ fn elapsed_ns(started: Instant) -> u64 {
 pub const CONTENT_DIRS: [&str; 3] = ["content", "../content", "../../content"];
 
 /// Which world a run lives on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorldKind {
     /// The vivarium's world (D41 lot 0): zone 2 of the atlas of seed 14,
     /// 2,176 m a side, born in some six seconds.
@@ -117,17 +118,56 @@ pub enum WorldKind {
         /// Tiles a side.
         side: u32,
     },
+    /// A map made from a recipe (D71, 6 December 2026): the content's
+    /// `maps/<name>.ron` and a seed (`--world recette:<name>[:<seed>]`),
+    /// the tribes at its starts.
+    Recipe {
+        /// The recipe's name: its file in the content's `maps/`.
+        name: String,
+        /// The map's seed: another seed, a sister map.
+        seed: u64,
+    },
 }
 
 impl WorldKind {
-    /// The vivarium's zone the world is cut from; none for a patch.
+    /// The vivarium's zone the world is cut from; none for a patch or a
+    /// recipe's map.
     #[must_use]
-    pub fn zone(self) -> Option<sim::plan::Zone> {
+    pub fn zone(&self) -> Option<sim::plan::Zone> {
         match self {
             WorldKind::Vivarium => Some(sim::plan::ZONE_2),
             WorldKind::VivariumWide => Some(sim::plan::ZONE_2_WIDE),
             WorldKind::VivariumHuge => Some(sim::plan::ZONE_2_HUGE),
-            WorldKind::Patch { .. } => None,
+            WorldKind::Patch { .. } | WorldKind::Recipe { .. } => None,
+        }
+    }
+
+    /// Its name on the command line: `vivarium-wide`, `patch`,
+    /// `recette:c-prime:3`.
+    #[must_use]
+    pub fn key(&self) -> String {
+        match self {
+            WorldKind::Vivarium => "vivarium".to_owned(),
+            WorldKind::VivariumWide => "vivarium-wide".to_owned(),
+            WorldKind::VivariumHuge => "vivarium-huge".to_owned(),
+            WorldKind::Patch { .. } => "patch".to_owned(),
+            WorldKind::Recipe { name, seed } => format!("recette:{name}:{seed}"),
+        }
+    }
+
+    /// What it is, in words, for the pages.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        match self {
+            WorldKind::Vivarium => "the vivarium's world (zone 2 of seed 14)".to_owned(),
+            WorldKind::VivariumWide => {
+                "the vivarium's wide world (zone 2 of seed 14, twice as wide)".to_owned()
+            }
+            WorldKind::VivariumHuge => {
+                "the vivarium's huge world (zone 2 of seed 14, 16,384 m a side)".to_owned()
+            }
+            WorldKind::Patch { side } => format!("a patch of the valley, {side} × {side} tiles"),
+            WorldKind::Recipe { name, seed } => format!("the map of recipe {name}, seed {seed}"),
         }
     }
 }
@@ -421,6 +461,8 @@ pub enum RunError {
     Calendar(sim::time::CalendarError),
     /// The land cannot be prepared for these settings.
     Prepare(String),
+    /// A map's recipe does not hold together.
+    Recipe(PathBuf, String),
 }
 
 impl std::fmt::Display for RunError {
@@ -435,6 +477,7 @@ impl std::fmt::Display for RunError {
             Self::Content(source) => write!(f, "invalid content: {source}"),
             Self::Calendar(source) => write!(f, "calendar: {source:?}"),
             Self::Prepare(why) => write!(f, "{why}"),
+            Self::Recipe(path, why) => write!(f, "the recipe {}: {why}", path.display()),
         }
     }
 }
@@ -2385,8 +2428,14 @@ pub fn run_with(settings: &Settings, content: &Content) -> Result<Report, RunErr
 /// run's cache of continents when it is kept there, and kept there once
 /// born ([`continents`]); born at every run without a cache. The same
 /// map either way (D28, amended 19 November 2026).
-fn vivarium_map(settings: &Settings) -> Map {
-    let map = vivarium_continent_map(settings);
+/// A recipe's world is made from its `recipe` ([`Map::on_recipe`]).
+fn vivarium_map(settings: &Settings, recipe: Option<&sim::plan::Recipe>) -> Map {
+    let map = match (&settings.world, recipe) {
+        (WorldKind::Recipe { seed, .. }, Some(recipe)) => {
+            Map::on_recipe(recipe, *seed).expect("the recipe's waters checked when it was read")
+        }
+        _ => vivarium_continent_map(settings),
+    };
     // The land of the whole map held (D51 amended 25 November 2026): each
     // chunk made once a run, not again each time the bodies walk back
     // (at richness 1.0 the tiles made again were some 70 % of a run).
@@ -2394,22 +2443,56 @@ fn vivarium_map(settings: &Settings) -> Map {
     map
 }
 
-/// The name of the run's world in the files of its kept land.
-fn world_name(world: WorldKind) -> &'static str {
-    match world {
-        WorldKind::Vivarium => "vivarium",
-        WorldKind::VivariumWide => "vivarium-wide",
-        WorldKind::VivariumHuge => "vivarium-huge",
-        WorldKind::Patch { .. } => "patch",
+/// The name of the run's world in the files of its kept land: a
+/// recipe's map by its name, its seed and its recipe's fingerprint
+/// (`recette-c-prime-3-<print>`), so a recipe changed makes its land
+/// anew ([`lands::generator_of`] reads the prefix).
+fn world_name(world: &WorldKind, recipe: Option<&sim::plan::Recipe>) -> String {
+    match (world, recipe) {
+        (WorldKind::Recipe { name, seed }, Some(recipe)) => {
+            format!(
+                "{}{name}-{seed}-{:016x}",
+                lands::RECIPE_PREFIX,
+                recipe.fingerprint()
+            )
+        }
+        _ => world.key(),
     }
 }
 
-/// Where the run's land is kept ([`lands`]) and its world's name: `None`
-/// without a cache or on a patch.
-fn land_cache(settings: &Settings) -> Option<(&Path, &'static str)> {
+/// Where the run's land is kept ([`lands`]) and its world's name (`name`,
+/// [`world_name`]): `None` without a cache or on a patch.
+fn land_cache<'a>(settings: &'a Settings, name: &'a str) -> Option<(&'a Path, &'a str)> {
     let dir = settings.lands.as_deref()?;
-    settings.world.zone()?;
-    Some((dir, world_name(settings.world)))
+    (!matches!(settings.world, WorldKind::Patch { .. })).then_some((dir, name))
+}
+
+/// The recipe of a recipe's world (`maps/<name>.ron` in the content's
+/// directory), read and checked; `None` for any other world.
+///
+/// # Errors
+///
+/// The content's directory not found, the file unreadable, the recipe
+/// not holding together, or its map for the seed breaking a law of the
+/// waters.
+pub fn recipe_of(settings: &Settings) -> Result<Option<sim::plan::Recipe>, RunError> {
+    let WorldKind::Recipe { name, .. } = &settings.world else {
+        return Ok(None);
+    };
+    let path = content_dir(settings)?
+        .join("maps")
+        .join(format!("{name}.ron"));
+    let text = std::fs::read_to_string(&path).map_err(|e| RunError::Read(path.clone(), e))?;
+    let recipe =
+        sim::plan::Recipe::parse(&text).map_err(|why| RunError::Recipe(path.clone(), why))?;
+    // The laws of the waters, checked once here: a map breaking one is
+    // refused before anything is made of it.
+    if let WorldKind::Recipe { seed, .. } = &settings.world {
+        recipe
+            .region(*seed)
+            .map_err(|why| RunError::Recipe(path, why))?;
+    }
+    Ok(Some(recipe))
 }
 
 /// The vivarium's map from its continent, kept or born.
@@ -2559,11 +2642,16 @@ pub fn run_watched(
         content
     };
     let born = Instant::now();
-    let land_cache = land_cache(settings);
+    let recipe = recipe_of(settings)?;
+    let world_key = world_name(&settings.world, recipe.as_ref());
+    let land_cache = land_cache(settings, &world_key);
     let mut land_got = lands::Got::default();
     let mut world = match settings.world {
-        WorldKind::Vivarium | WorldKind::VivariumWide | WorldKind::VivariumHuge => {
-            let map = vivarium_map(settings);
+        WorldKind::Vivarium
+        | WorldKind::VivariumWide
+        | WorldKind::VivariumHuge
+        | WorldKind::Recipe { .. } => {
+            let map = vivarium_map(settings, recipe.as_ref());
             // The chunks kept, checked and taken before the first is read
             // (the same bytes as made), or the whole land prepared on all
             // cores and kept when no whole file is (D51 amended 25
@@ -2583,7 +2671,7 @@ pub fn run_watched(
     world.set_life_seed(settings.seed);
     let birth_s = born.elapsed().as_secs_f64();
     let map_side = (world.map().width(), world.map().height());
-    let camps = camps(settings, world.map());
+    let camps = camps(settings, world.map(), recipe.as_ref());
     let mut people: BTreeMap<BodyId, Person> = BTreeMap::new();
     let mut chronicle = Vec::new();
     let mut brains = Brains::new(settings.seed);
@@ -4352,11 +4440,7 @@ fn ground_chunks(map: &Map) -> usize {
 /// The terrain under the points of the picture of `map`: kept with the
 /// land under `cache` (not beside a land `refused` by its check), or
 /// else read from the map and kept.
-fn kept_picture(
-    map: &Map,
-    cache: Option<(&Path, &'static str)>,
-    refused: bool,
-) -> Vec<Option<Terrain>> {
+fn kept_picture(map: &Map, cache: Option<(&Path, &str)>, refused: bool) -> Vec<Option<Terrain>> {
     let (_, points_wide, points_high) = picture_size(map);
     let points = usize::try_from(points_wide * points_high).expect("a small picture");
     cache
@@ -4377,6 +4461,47 @@ fn kept_picture(
         })
 }
 
+/// The map of the world of `settings` drawn whole (`--map-png`, D71,
+/// [`planche`]): its land prepared on all cores and kept as
+/// [`prepare`] does, then read point by point. Nothing is simulated. The
+/// PNG and a line saying what was done.
+///
+/// # Errors
+///
+/// As [`run`]; and a patch, which is drawn by its runs.
+pub fn map_sheet(settings: &Settings) -> Result<(Vec<u8>, String), RunError> {
+    if matches!(settings.world, WorldKind::Patch { .. }) {
+        return Err(RunError::Prepare(
+            "--map-png: a vivarium world or a recipe's, not a patch".to_owned(),
+        ));
+    }
+    let started = Instant::now();
+    let recipe = recipe_of(settings)?;
+    let world_key = world_name(&settings.world, recipe.as_ref());
+    let map = vivarium_map(settings, recipe.as_ref());
+    if let Some((dir, name)) = land_cache(settings, &world_key) {
+        let _ = lands::land_into(&map, dir, name, Some(lands::prepare_threads()));
+    }
+    let camps = camps(settings, &map, recipe.as_ref());
+    let region = match (&settings.world, &recipe) {
+        (WorldKind::Recipe { seed, .. }, Some(recipe)) => Some(
+            recipe
+                .region(*seed)
+                .expect("the recipe's waters checked when it was read"),
+        ),
+        _ => None,
+    };
+    let png = planche::sheet(&map, &camps, recipe.as_ref().zip(region.as_ref()));
+    Ok((
+        png,
+        format!(
+            "{} drawn in {:.1} s",
+            settings.world.key(),
+            started.elapsed().as_secs_f64()
+        ),
+    ))
+}
+
 /// Prepares the land of the world of `settings`, its trees and its plants
 /// bearing food with the content of `settings` (`--prepare-land`, D51
 /// amended 25 November 2026): every chunk of the map made on all cores
@@ -4391,14 +4516,16 @@ fn kept_picture(
 pub fn prepare(settings: &Settings) -> Result<String, RunError> {
     let content = load_content(&content_dir(settings)?)?;
     let calendar = settings.calendar().map_err(RunError::Calendar)?;
-    let Some((dir, name)) = land_cache(settings) else {
+    let recipe = recipe_of(settings)?;
+    let world_key = world_name(&settings.world, recipe.as_ref());
+    let Some((dir, name)) = land_cache(settings, &world_key) else {
         return Err(RunError::Prepare(
             "--prepare-land: a vivarium world (not a patch) and the land's cache".to_owned(),
         ));
     };
     let started = Instant::now();
     let threads = lands::prepare_threads();
-    let map = vivarium_map(settings);
+    let map = vivarium_map(settings, recipe.as_ref());
     let land = lands::land_into(&map, dir, name, Some(threads));
     let world = World::on_valley(calendar, &content, map);
     let chunks = world.map().chunks_wide() as usize * world.map().chunks_high() as usize;
@@ -5709,13 +5836,14 @@ fn reserves(world: &World, content: &Content, people: &BTreeMap<BodyId, Person>)
 }
 
 /// The camps of the run's tribes, A first: the map's camp; then, for a
-/// second tribe, camp B of the vivarium's zone, or on a patch the camp's
-/// mirror across the patch's middle.
-fn camps(settings: &Settings, map: &Map) -> Vec<Pos> {
+/// second tribe, camp B of the vivarium's zone, on a recipe's map its
+/// second start's camp, or on a patch the camp's mirror across the
+/// patch's middle.
+fn camps(settings: &Settings, map: &Map, recipe: Option<&sim::plan::Recipe>) -> Vec<Pos> {
     let a = map.camp();
     let mut camps = vec![a];
     if settings.tribes >= 2 {
-        camps.push(match settings.world {
+        camps.push(match &settings.world {
             WorldKind::Vivarium | WorldKind::VivariumWide | WorldKind::VivariumHuge => {
                 let zone = settings.world.zone().unwrap_or(sim::plan::ZONE_2);
                 let (x, y) = zone.tile(zone.camp_b);
@@ -5725,8 +5853,20 @@ fn camps(settings: &Settings, map: &Map) -> Vec<Pos> {
                 )
             }
             WorldKind::Patch { side } => {
-                let last = i32::try_from(side).expect("small") - 1;
+                let last = i32::try_from(*side).expect("small") - 1;
                 Pos::new(last - a.x, last - a.y)
+            }
+            // A recipe's second start (or its first again when it has one).
+            WorldKind::Recipe { seed, .. } => {
+                let camps = recipe
+                    .expect("a recipe's world has its recipe")
+                    .camps(*seed)
+                    .expect("the recipe's waters checked when it was read");
+                let (x, y) = camps.get(1).copied().unwrap_or(camps[0]);
+                Pos::new(
+                    i32::try_from(x).expect("on the map"),
+                    i32::try_from(y).expect("on the map"),
+                )
             }
         });
     }
@@ -6133,16 +6273,7 @@ impl Report {
         let calendar = self.calendar();
         let days_per_year = f64::from(calendar.days_per_cycle());
         let mut h = String::new();
-        let world = match s.world {
-            WorldKind::Vivarium => "the vivarium's world (zone 2 of seed 14)".to_owned(),
-            WorldKind::VivariumWide => {
-                "the vivarium's wide world (zone 2 of seed 14, twice as wide)".to_owned()
-            }
-            WorldKind::VivariumHuge => {
-                "the vivarium's huge world (zone 2 of seed 14, 16,384 m a side)".to_owned()
-            }
-            WorldKind::Patch { side } => format!("a patch of the valley, {side} × {side} tiles"),
-        };
+        let world = s.world.describe();
         let _ = write!(
             h,
             "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Vivarium — {world}, seed {}, {} people, {} days</title>\
@@ -7176,16 +7307,7 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
     /// else is read in the lab's run page, from the data file beside.
     pub fn html(&self) -> String {
         let s = &self.settings;
-        let world = match s.world {
-            WorldKind::Vivarium => "the vivarium's world (zone 2 of seed 14)".to_owned(),
-            WorldKind::VivariumWide => {
-                "the vivarium's wide world (zone 2 of seed 14, twice as wide)".to_owned()
-            }
-            WorldKind::VivariumHuge => {
-                "the vivarium's huge world (zone 2 of seed 14, 16,384 m a side)".to_owned()
-            }
-            WorldKind::Patch { side } => format!("a patch of the valley, {side} × {side} tiles"),
-        };
+        let world = s.world.describe();
         let deaths = self.people.values().filter(|p| p.death.is_some()).count();
         let born = self.people.values().filter(|p| p.born_day >= 0).count();
         let alive = self.samples.last().map_or(0, |last| last.alive);

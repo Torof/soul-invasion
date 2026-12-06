@@ -307,6 +307,80 @@ class Store:
             return None
         return '{"head":' + head + ',"walks":' + line + '}'
 
+    def walks_all(self, serie, run, side):
+        """Every walk of the run at once (6 December 2026, « Tous les trajets »), simplified for one
+        picture of the whole map: the points rounded to a unit of `unit` tiles (the map's longer
+        `side` over 2,048, at least one tile), a point on the unit before dropped, then each
+        person's line of each journée cut to its turns (`simplify`, one unit).
+        `{"unit", "days", "points", "kept", "people": {id: [[day, x, y, x, y, …], …]}}` in units,
+        the last run asked kept until its file changes; None when the file is missing or unreadable."""
+        path = self.walks_path(serie, run)
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            return None
+        unit = max(1, round((side or 0) / 2048))
+        key = (path, unit, mtime)
+        hit = getattr(self, "walks_kept", None)
+        if hit and hit[0] == key:
+            return hit[1]
+        people, days, points, kept = {}, 0, 0, 0
+        try:
+            with open(path, encoding="utf-8") as f:
+                json.loads(f.readline())
+                for line in f:
+                    o = json.loads(line)
+                    if not isinstance(o, dict) or not isinstance(o.get("people"), dict):
+                        continue
+                    days += 1
+                    day = o.get("day")
+                    for pid, a in o["people"].items():
+                        line_pts, last = [], None
+                        for i in range(1, len(a) - 2, 4):
+                            p = (round(a[i] / unit), round(a[i + 1] / unit))
+                            points += 1
+                            if p != last:
+                                line_pts.append(p)
+                                last = p
+                        if len(line_pts) < 2:
+                            continue
+                        line_pts = simplify(line_pts, 1)
+                        kept += len(line_pts)
+                        flat = [day]
+                        for p in line_pts:
+                            flat += p
+                        people.setdefault(pid, []).append(flat)
+        except (OSError, ValueError, UnicodeDecodeError, TypeError):
+            return None
+        out = {"unit": unit, "days": days, "points": points, "kept": kept, "people": people}
+        self.walks_kept = (key, out)   # one run kept: tens of megabytes in memory
+        return out
+
+
+def simplify(pts, eps):
+    """A line's points, one pass: a point is dropped when it stands no more than `eps` off the
+    straight line from the last point kept to the point after it; the ends always kept. Linear in
+    the points (Douglas–Peucker took six times longer on a run of 1.8 million points), and within
+    a unit of the line when a unit is under a pixel."""
+    n = len(pts)
+    if n < 3:
+        return pts
+    out, e2 = [pts[0]], eps * eps
+    for i in range(1, n - 1):
+        (ax, ay), (px, py), (bx, by) = out[-1], pts[i], pts[i + 1]
+        dx, dy = bx - ax, by - ay
+        ll = dx * dx + dy * dy
+        if ll == 0:
+            dd = (px - ax) ** 2 + (py - ay) ** 2
+        else:
+            t = ((px - ax) * dx + (py - ay) * dy) / ll
+            t = 0.0 if t < 0 else 1.0 if t > 1 else t
+            dd = (ax + t * dx - px) ** 2 + (ay + t * dy - py) ** 2
+        if dd > e2:
+            out.append(pts[i])
+    out.append(pts[-1])
+    return out
+
 
 def tribes(d):
     """The tribes' letters, in the order of the camps."""
