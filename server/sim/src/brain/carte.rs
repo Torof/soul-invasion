@@ -180,10 +180,24 @@ impl Obstacles {
 fn bars(
     obstacles: impl Iterator<Item = Obstacle>,
     map: &Map,
+    line: (Pos, Pos),
+    when: (u32, u32),
+) -> bool {
+    bars_until(obstacles, map, line, when).0
+}
+
+/// [`bars`], and the first journée its answer may change: the first an
+/// obstacle it read is fully doubted (`u32::MAX`, none). Its other
+/// obstacles stay out: fully doubted already, or too far to see the
+/// line.
+fn bars_until(
+    obstacles: impl Iterator<Item = Obstacle>,
+    map: &Map,
     (here, to): (Pos, Pos),
     (today, season_days): (u32, u32),
-) -> bool {
+) -> (bool, u32) {
     let mut eyes = Vec::new();
+    let mut until = u32::MAX;
     for (at, sight, day) in obstacles {
         if today.saturating_sub(day) >= season_days.max(1) {
             continue;
@@ -192,9 +206,13 @@ fn bars(
         // farther than what stopped it.
         if near_box(at, sight, (here, to)) {
             eyes.push((at, sight));
+            until = until.min(day.saturating_add(season_days.max(1)));
         }
     }
-    !eyes.is_empty() && !seen_clear(map, &eyes, (here, to))
+    (
+        !eyes.is_empty() && !seen_clear(map, &eyes, (here, to)),
+        until,
+    )
 }
 
 /// Why an obstacle a body kept is let go (lot 2), for the measures.
@@ -368,7 +386,28 @@ pub struct Carte {
     /// the ways kept from where it stood ([`Ways`], [`Leads`]) were found
     /// with (the light brain, 5 December 2026).
     shape: Shape,
+    /// Each landmark's routes ([`Carte::neighbours`]), kept while its
+    /// landmarks and routes hold.
+    neighbours: Neighbours,
 }
+
+/// Each landmark's routes, by index: the route and the landmark at its
+/// other end (a cache, as [`Memo`]; the cost study of 6 December 2026:
+/// before, read again at every search of its ways, 226,279 times in a
+/// run, a landmark looked up at each end of each route).
+#[derive(Debug, Clone, Default)]
+struct Neighbours(RefCell<Option<(usize, Arc<Routes>)>>);
+
+/// Each landmark's routes, by index ([`Neighbours`]).
+type Routes = Vec<Vec<(usize, usize)>>;
+
+impl PartialEq for Neighbours {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Neighbours {}
 
 /// A count of the changes of a map ([`Carte::shape`]): what its caches
 /// were found with. Two maps are the same whatever their counts.
@@ -472,9 +511,10 @@ impl PartialEq for Leads {
 
 impl Eq for Leads {}
 
-/// Answers of [`Carte::bars`], each with the line, the journée and the
-/// map's `lived` count it was given for (a cache: two maps holding the
-/// same landmarks are the same whatever they remember of their answers).
+/// Answers of [`Carte::bars`], each with the line, the journées it holds
+/// for and the map's `lived` count it was given for (a cache: two maps
+/// holding the same landmarks are the same whatever they remember of
+/// their answers).
 #[derive(Debug, Clone, Default)]
 struct Memo(RefCell<Vec<Option<Answer>>>);
 
@@ -482,13 +522,26 @@ struct Memo(RefCell<Vec<Option<Answer>>>);
 #[derive(Debug, Clone, Copy)]
 struct Answer {
     line: (Pos, Pos),
-    today: u32,
+    /// The journées it holds for, `from` to `until` excluded: from the
+    /// journée it was given to the first one an obstacle it read is fully
+    /// doubted (the cost study of 6 December 2026: before, the answer was
+    /// let go each journée, and it changed twice in 250,487 askings).
+    from: u32,
+    until: u32,
+    /// The season, in journées, it was given with.
+    season: u32,
     lived: u32,
     bars: bool,
 }
 
-/// The answers [`Memo`] keeps, at most.
-const MEMO_SLOTS: usize = 64;
+/// The sets of answers [`Memo`] keeps (the cost study of 6 December 2026:
+/// with 64 answers, 3.7 million of 10.6 million were asked again after
+/// another line had taken their place, the same journée, the same map).
+const MEMO_SETS: usize = 256;
+
+/// The answers of one set: a new answer takes the place of its set's
+/// oldest.
+const MEMO_WAYS: usize = 4;
 
 impl PartialEq for Memo {
     fn eq(&self, _: &Self) -> bool {
@@ -499,26 +552,44 @@ impl PartialEq for Memo {
 impl Eq for Memo {}
 
 impl Memo {
-    fn slot((a, b): (Pos, Pos)) -> usize {
+    /// The first slot of the line's set.
+    fn set((a, b): (Pos, Pos)) -> usize {
         let h = [a.x, a.y, b.x, b.y].iter().fold(0x9e37_79b9_u32, |h, &v| {
             (h ^ v.cast_unsigned()).wrapping_mul(0x0100_0193)
         });
-        usize::try_from(h >> 16).unwrap_or(0) % MEMO_SLOTS
+        usize::try_from(h >> 16).unwrap_or(0) % MEMO_SETS * MEMO_WAYS
     }
 
-    fn get(&self, line: (Pos, Pos), today: u32, lived: u32) -> Option<bool> {
+    fn get(&self, line: (Pos, Pos), (today, season): (u32, u32), lived: u32) -> Option<bool> {
         let memo = self.0.borrow();
-        let answer = memo.get(Self::slot(line)).copied().flatten()?;
-        (answer.line == line && answer.today == today && answer.lived == lived)
-            .then_some(answer.bars)
+        let set = Self::set(line);
+        memo.get(set..set + MEMO_WAYS)?
+            .iter()
+            .flatten()
+            .find(|a| {
+                a.line == line
+                    && a.lived == lived
+                    && a.season == season
+                    && (a.from..a.until).contains(&today)
+            })
+            .map(|a| a.bars)
     }
 
     fn put(&self, answer: Answer) {
         let mut memo = self.0.borrow_mut();
         if memo.is_empty() {
-            memo.resize(MEMO_SLOTS, None);
+            memo.resize(MEMO_SETS * MEMO_WAYS, None);
         }
-        memo[Self::slot(answer.line)] = Some(answer);
+        let set = Self::set(answer.line);
+        let ways = &mut memo[set..set + MEMO_WAYS];
+        // An answer of the same line, out of date, gives its place;
+        // else the oldest goes.
+        let end = ways
+            .iter()
+            .position(|a| a.is_some_and(|a| a.line == answer.line))
+            .unwrap_or(MEMO_WAYS - 1);
+        ways[..=end].rotate_right(1);
+        ways[0] = Some(answer);
     }
 }
 
@@ -529,6 +600,7 @@ impl Carte {
         self.moved();
         *self.from_mark.0.get_mut() = (None, None);
         *self.lived_index.0.get_mut() = None;
+        *self.neighbours.0.get_mut() = None;
     }
 
     /// Its thread changed, its landmarks and routes did not (the light
@@ -830,16 +902,20 @@ impl Carte {
     /// doubted by its age (`today`, a season of `season_days`) bars
     /// nothing: it knows nothing of it now.
     /// The answer is kept until something lived changes the obstacles,
-    /// or the journée turns (lot 3: a body standing at its work asked the
-    /// same lines at each thought, 132 million times in a run).
+    /// or one it read is fully doubted (lot 3: a body standing at its work
+    /// asked the same lines at each thought, 132 million times in a run;
+    /// the cost study of 6 December 2026: before, until the journée
+    /// turned).
     pub(super) fn bars(&self, map: &Map, line: (Pos, Pos), when: (u32, u32)) -> bool {
-        if let Some(bars) = self.memo.get(line, when.0, self.lived) {
+        if let Some(bars) = self.memo.get(line, when, self.lived) {
             return bars;
         }
-        let bars = bars(self.marks.iter().flat_map(Landmark::eyes), map, line, when);
+        let (bars, until) = bars_until(self.marks.iter().flat_map(Landmark::eyes), map, line, when);
         self.memo.put(Answer {
             line,
-            today: when.0,
+            from: when.0,
+            until,
+            season: when.1,
             lived: self.lived,
             bars,
         });
@@ -1213,6 +1289,27 @@ impl Carte {
         self.marks.binary_search_by_key(&id, |m| m.id).ok()
     }
 
+    /// Each landmark's routes, read once while its landmarks and routes
+    /// hold ([`Neighbours`]).
+    fn neighbours(&self) -> Arc<Routes> {
+        let n = self.marks.len();
+        if let Some((routes, out)) = self.neighbours.0.borrow().as_ref()
+            && (out.len(), *routes) == (n, self.routes.len())
+        {
+            return Arc::clone(out);
+        }
+        let mut out: Routes = vec![Vec::new(); n];
+        for (r, route) in self.routes.iter().enumerate() {
+            if let (Some(a), Some(b)) = (self.index(route.ends.0), self.index(route.ends.1)) {
+                out[a].push((r, b));
+                out[b].push((r, a));
+            }
+        }
+        let out = Arc::new(out);
+        *self.neighbours.0.borrow_mut() = Some((self.routes.len(), Arc::clone(&out)));
+        out
+    }
+
     /// The shortest way by its routes from `entries` (a landmark's index,
     /// the tiles to reach it, whether by the thread) to the landmark of
     /// index `target`: each landmark's route and landmark before it, and
@@ -1236,14 +1333,7 @@ impl Carte {
                 heap.push(Reverse((c, i)));
             }
         }
-        // Each landmark's routes, read once.
-        let mut out: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
-        for (r, route) in self.routes.iter().enumerate() {
-            if let (Some(a), Some(b)) = (self.index(route.ends.0), self.index(route.ends.1)) {
-                out[a].push((r, b));
-                out[b].push((r, a));
-            }
-        }
+        let out = self.neighbours();
         while let Some(Reverse((c, i))) = heap.pop() {
             if c > cost[i] || i == target {
                 continue;
@@ -1287,13 +1377,7 @@ impl Carte {
                 heap.push(Reverse((c, i)));
             }
         }
-        let mut out: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
-        for (r, route) in self.routes.iter().enumerate() {
-            if let (Some(a), Some(b)) = (self.index(route.ends.0), self.index(route.ends.1)) {
-                out[a].push((r, b));
-                out[b].push((r, a));
-            }
-        }
+        let out = self.neighbours();
         while let Some(Reverse((c, i))) = heap.pop() {
             if c > cost[i] {
                 continue;
@@ -1644,6 +1728,65 @@ mod tests {
         // Doubted out a season on: answered anew, open.
         carte.doubt_obstacles((40, 30));
         assert!(!carte.bars(&map, line, (40, 30)));
+    }
+
+    #[test]
+    fn a_barred_answer_holds_across_journees_until_its_obstacle_is_fully_doubted() {
+        let mut map = Map::filled(100, 100, Terrain::Grass);
+        for y in 0..100 {
+            map.set(Pos::new(50, y), Terrain::Water);
+        }
+        let mut carte = Carte::default();
+        carte.barred(
+            (Pos::new(48, 50), (3, 3), 1),
+            (Blockage::Water, 10),
+            &[],
+            ((128, 128), (0, 0)),
+        );
+        let line = (Pos::new(40, 50), Pos::new(60, 50));
+        // Its obstacles apart from the map: asked without its memo.
+        let fresh = |today: u32| carte.obstacles().bars(&map, line, (today, 30));
+        // Kept on journée 1, asked again each journée: the same answer as
+        // a map that never answered, until the season is out (journée 31)
+        // and the obstacle, unlived since journée 1, bars nothing.
+        for today in [1, 2, 15, 30, 31, 40] {
+            assert_eq!(carte.bars(&map, line, (today, 30)), fresh(today), "{today}");
+        }
+        assert!(carte.bars(&map, line, (30, 30)));
+        assert!(!carte.bars(&map, line, (31, 30)));
+        // Another season length: answered anew.
+        assert!(!carte.bars(&map, line, (30, 20)));
+    }
+
+    #[test]
+    fn many_lines_asked_keep_their_answers_each_its_own() {
+        let mut map = Map::filled(100, 100, Terrain::Grass);
+        for y in 0..100 {
+            map.set(Pos::new(50, y), Terrain::Water);
+        }
+        let mut carte = Carte::default();
+        carte.barred(
+            (Pos::new(48, 50), (3, 3), 1),
+            (Blockage::Water, 10),
+            &[],
+            ((128, 128), (0, 0)),
+        );
+        // More lines than the memo holds, asked twice: each answer as a
+        // map that never answered gives it.
+        let lines: Vec<(Pos, Pos)> = (0..40)
+            .flat_map(|y| {
+                (0..40).map(move |x| (Pos::new(30 + x / 4, 30 + y), Pos::new(55 + x % 4, 40 + y)))
+            })
+            .collect();
+        for _ in 0..2 {
+            for &line in &lines {
+                assert_eq!(
+                    carte.bars(&map, line, (2, 30)),
+                    carte.obstacles().bars(&map, line, (2, 30)),
+                    "{line:?}"
+                );
+            }
+        }
     }
 
     #[test]

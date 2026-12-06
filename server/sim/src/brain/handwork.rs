@@ -67,6 +67,7 @@
 //! whose product is of a kind a kept deed uses ([`Handwork::thread`],
 //! [`keep_what_served`]).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::content::{Content, Folded, Form};
@@ -1419,15 +1420,25 @@ fn things_near<'w>(
     mind: &Mind,
     wet: Option<&str>,
 ) -> Vec<(ItemId, Pos, &'w str)> {
+    let mut out = things_seen(world, (here, near), mind, wet);
+    out.retain(|&(_, at, _)| !mind.bars(world, (here, at)));
+    out
+}
+
+/// [`things_near`], whether it could reach each not asked.
+fn things_seen<'w>(
+    world: &'w World,
+    (here, near): (Pos, i32),
+    mind: &Mind,
+    wet: Option<&str>,
+) -> Vec<(ItemId, Pos, &'w str)> {
     // Water lying in a hollow is no thing to take up (amended 29
     // November 2026): the hands hold none.
     let mut out: Vec<(ItemId, Pos, &str)> = world
         .things_near(here, near, |m| Some(m) != wet)
         .into_iter()
-        .filter(|&(id, at, _)| {
-            !mind.handwork.barred(world, Barred::Item(id))
-                && !heavy(world, mind, id)
-                && !mind.bars(world, (here, at))
+        .filter(|&(id, _, _)| {
+            !mind.handwork.barred(world, Barred::Item(id)) && !heavy(world, mind, id)
         })
         .collect();
     out.sort_by_key(|&(id, p, _)| (super::far(p, here), id));
@@ -1530,22 +1541,27 @@ fn nearest_kinds(
         .collect();
     let mut best: Vec<(u16, (i64, ItemId), Pos)> = Vec::new();
     for (id, p, _) in world.things_near(here, near, |m| names.contains(&m)) {
-        if mind.handwork.barred(world, Barred::Item(id))
-            || heavy(world, mind, id)
-            || mind.barred(world, rules, (here, p))
-        {
-            continue;
-        }
         let Some(kind) = world.item(id).and_then(|t| kind_of(world, rules, t)) else {
             continue;
         };
         if !kinds.contains(&kind) {
             continue;
         }
+        // Only a thing nearer than the nearest of its kind found yet can
+        // be chosen: whether it could reach it is asked of that one alone
+        // (the cost study of 6 December 2026: before, of every thing in
+        // sight; the same things chosen).
         let key = (super::far(p, here), id);
-        match best.iter_mut().find(|b| b.0 == kind) {
-            Some(b) if key < b.1 => *b = (kind, key, p),
-            Some(_) => {}
+        let at = best.iter().position(|b| b.0 == kind);
+        if at.is_some_and(|i| key >= best[i].1)
+            || mind.handwork.barred(world, Barred::Item(id))
+            || heavy(world, mind, id)
+            || mind.barred(world, rules, (here, p))
+        {
+            continue;
+        }
+        match at {
+            Some(i) => best[i] = (kind, key, p),
             None => best.push((kind, key, p)),
         }
     }
@@ -2550,6 +2566,10 @@ struct Plausible {
 }
 
 impl Plausible {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one look over every gesture at hand, in order"
+    )]
     fn seen(
         world: &World,
         rules: &Content,
@@ -2561,7 +2581,8 @@ impl Plausible {
         let mut out = Self::default();
         let mut aside: Vec<Deed> = Vec::new();
         let mut back: Vec<Deed> = Vec::new();
-        let mut remembered = asked_once(|deed: Deed| {
+        let asked = RefCell::new(BTreeMap::new());
+        let mut remembered = asked_once(&asked, |deed: Deed| {
             if !mind.handwork.knows(deed) {
                 return false;
             }
@@ -2576,7 +2597,8 @@ impl Plausible {
             }
             true
         });
-        out.picks = picks(world, rules, (here, near), mind, &mut remembered);
+        let known = |deed: Deed| asked.borrow().get(&deed).copied();
+        out.picks = picks(world, rules, (here, near), mind, (&mut remembered, &known));
         let tools: Vec<(ItemId, u16)> = have
             .iter()
             .copied()
@@ -2668,10 +2690,13 @@ impl Plausible {
 /// What a body remembers of a deed, asked once a look (lot 3b of the
 /// mental map, 4 December 2026: the same deed came up for every pair of
 /// things at hand, and each asking read its whole memory): `recall`
-/// answers a deed the first time, its answer kept after; the last answers
-/// of a few deeds are kept at hand.
-fn asked_once(mut recall: impl FnMut(Deed) -> bool) -> impl FnMut(Deed) -> bool {
-    let mut asked: BTreeMap<Deed, bool> = BTreeMap::new();
+/// answers a deed the first time, its answer kept after (in `asked`, which
+/// tells what it answered without asking again); the last answers of a few
+/// deeds are kept at hand.
+fn asked_once<'a>(
+    asked: &'a RefCell<BTreeMap<Deed, bool>>,
+    mut recall: impl FnMut(Deed) -> bool + 'a,
+) -> impl FnMut(Deed) -> bool + 'a {
     let mut last: [Option<(Deed, bool)>; 64] = [None; 64];
     move |deed: Deed| {
         let slot =
@@ -2681,7 +2706,12 @@ fn asked_once(mut recall: impl FnMut(Deed) -> bool) -> impl FnMut(Deed) -> bool 
         {
             return known;
         }
-        let known = *asked.entry(deed).or_insert_with(|| recall(deed));
+        let kept = asked.borrow().get(&deed).copied();
+        let known = kept.unwrap_or_else(|| {
+            let known = recall(deed);
+            asked.borrow_mut().insert(deed, known);
+            known
+        });
         last[slot] = Some((deed, known));
         known
     }
@@ -2793,18 +2823,21 @@ fn takes_out(
 }
 
 /// The takings up a body sees as plausible (D57): of each thing lying
-/// within its hands' sight, those `remembered` as a known result set
-/// aside (amended 28 November 2026, third round).
+/// within its hands' sight it could reach today, those `remembered` as a
+/// known result set aside (amended 28 November 2026, third round). A
+/// deed it already remembers this look (`known`) is set aside without
+/// asking whether it could reach the thing (the cost study of 6 December
+/// 2026: before, asked of every thing in sight).
 fn picks(
     world: &World,
     rules: &Content,
     (here, near): (Pos, i32),
     mind: &Mind,
-    remembered: &mut impl FnMut(Deed) -> bool,
+    (remembered, known): (&mut impl FnMut(Deed) -> bool, &dyn Fn(Deed) -> Option<bool>),
 ) -> Vec<(HandTarget, Deed)> {
     let mut out = Vec::new();
     let wet = rules.water().map(|w| w.material.as_str());
-    for (thing, pos, material) in things_near(world, (here, near), mind, wet) {
+    for (thing, pos, material) in things_seen(world, (here, near), mind, wet) {
         // What it laid at its feet is at hand already: no thing to take.
         if mind
             .handwork
@@ -2828,6 +2861,9 @@ fn picks(
             on,
             with: NOTHING,
         };
+        if known(deed) == Some(true) || mind.bars(world, (here, pos)) {
+            continue;
+        }
         if !remembered(deed) {
             out.push((HandTarget::Item(thing, pos), deed));
         }
@@ -4542,7 +4578,13 @@ mod tests {
         assert_eq!(kind_material(lit), usize::from(plain));
         let mind = &brains.minds[&id];
         let near = i32::try_from(rules.needs.hands.near_tiles).unwrap();
-        let seen = picks(&world, &rules, (here, near), mind, &mut |_| false);
+        let seen = picks(
+            &world,
+            &rules,
+            (here, near),
+            mind,
+            (&mut |_| false, &|_| None),
+        );
         assert!(
             seen.iter()
                 .any(|(t, d)| *t == HandTarget::Item(branch, here) && d.on == plain | FLAMES),

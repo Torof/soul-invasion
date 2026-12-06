@@ -14715,10 +14715,14 @@ fn seen_clear(map: &Map, eyes: &[(Pos, i32)], (a, b): (Pos, Pos)) -> bool {
     // Only the stretches of the line some eye saw are looked at, each
     // once (lot 2b: before, every tile of the whole line, often a
     // thousand, read the land).
+    // A tile passable bars nothing, seen or not: the land is read first,
+    // the eyes only for water or rock (the cost study of 6 December
+    // 2026: the tile lies in an eye's view 99 % of the time, and each
+    // tile looked through every eye).
     let seen = |p: Pos| eyes.iter().any(|&(at, sight)| within(p, at, sight));
     seen_spans(eyes, (a.centre(), b.centre()))
         .into_iter()
-        .all(|(from, to)| crate::map::line_clear(from, to, |p| !seen(p) || map.is_passable(p)))
+        .all(|(from, to)| crate::map::line_clear(from, to, |p| map.is_passable(p) || !seen(p)))
 }
 
 /// The stretches of the line from `a` to `b` that lie within the sight
@@ -16218,21 +16222,51 @@ fn read_place(
     let changes = world.changes_in(chunk);
     for (bearer, kind) in held.food() {
         let tile = bearer.at.tile();
+        let inside = within(tile);
+        // Around the place, only a plant a patch of it reaches counts
+        // (asked first, the cost study of 6 December 2026: before, what
+        // bars the line to every plant of the chunk was asked, 12.7
+        // million times in a run, for the plants a patch never reaches
+        // too).
+        if !inside && (reach == 0 || !near_place(tile, corner, side, reach)) {
+            continue;
+        }
         // Its hour as it believes it (N3).
         let Some(bears) = food.now_by(kind, &mind.stores) else {
             continue;
         };
         let k = (chunk, bearer.source);
-        let inside = within(tile);
         if inside && place.is_spent(kind, bears.year) {
+            continue;
+        }
+        let left_alone = mind.left_alone.get(&k).is_some_and(|&tick| now < tick);
+        if !inside {
+            // A plant around: of a patch if nothing keeps it from it,
+            // what bars the line to it asked last, of a plant holding food
+            // (the same plants as before).
+            if left_alone || taken.contains(&k) {
+                continue;
+            }
+            let Some((_, left_g)) =
+                world.ripe_of_crop_in(changes, bearer.source, bearer.at, bears.crop)
+            else {
+                continue;
+            };
+            if mind.barred(world, rules, (here, tile)) {
+                continue;
+            }
+            read.patched.push(Patched {
+                tile,
+                kind,
+                left_g,
+                alone: true,
+            });
             continue;
         }
         // Left alone, or beyond what its map keeps barred from here
         // (lot 2 of the mental map: a bush it found no way to).
-        if mind.left_alone.get(&k).is_some_and(|&tick| now < tick)
-            || mind.barred(world, rules, (here, tile))
-        {
-            read.left_alone |= inside;
+        if left_alone || mind.barred(world, rules, (here, tile)) {
+            read.left_alone = true;
             continue;
         }
         if taken.contains(&k) {
@@ -16241,13 +16275,10 @@ fn read_place(
             // (amended 30 November 2026: before, a place whose every bush
             // had a mate at it read as nothing in season and was spent for
             // the crop's year).
-            read.mate_at |= inside;
+            read.mate_at = true;
             continue;
         }
-        if !inside && (reach == 0 || !near_place(tile, corner, side, reach)) {
-            continue;
-        }
-        if inside && !read.bearing.iter().any(|b| b.0 == kind) {
+        if !read.bearing.iter().any(|b| b.0 == kind) {
             read.bearing.push((kind, bears, 0, 0));
         }
         let Some((_, left_g)) =
@@ -16255,14 +16286,7 @@ fn read_place(
         else {
             continue;
         };
-        if !inside {
-            read.patched.push(Patched {
-                tile,
-                kind,
-                left_g,
-                alone: true,
-            });
-        } else if left_g > 0 {
+        if left_g > 0 {
             let aim = Aim {
                 key: k,
                 at: bearer.at,
@@ -25662,7 +25686,7 @@ mod tests {
                 ("beast", beast.clone(), 60),
             );
             let body = world.body(id).unwrap();
-            weigh::night_out_risk(&world, &rules, (id, body, here, camp), &mind, &memory)
+            weigh::night_out_risk(&world, &rules, (id, body, here, camp), &mind, &memory, None)
         };
         let near = Pos::new(515, 500);
         assert_eq!(risk_at(far_off, false), 300);
