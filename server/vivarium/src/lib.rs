@@ -3824,6 +3824,9 @@ pub fn run_watched(
                 | News::ObstacleKept { .. }
                 | News::Detour { .. }
                 | News::ObstacleFaded { .. }
+                | News::ObstacleCrossed { .. }
+                | News::RouteForgotten { .. }
+                | News::WayFoundAgain { .. }
                 | News::MoveCalled { .. }
                 | News::MoveFelt { .. }
                 | News::Surprised { .. }
@@ -7821,10 +7824,12 @@ mod tests {
     fn the_trials_are_told_on_the_pages_and_counted_by_the_year() {
         let settings = Settings { days: 6, ..small() };
         let report = run_checked(&settings, &forced_trials());
+        // A trial begun at the run's last tick falls on the journée after
+        // its last: no year counts it.
         let started = report
             .trials
             .iter()
-            .filter(|t| t.told == Told::Trying)
+            .filter(|t| t.told == Told::Trying && t.day <= u64::from(settings.days))
             .count();
         assert!(started > 0, "hungry on the patch, somebody tries");
         let judged = report
@@ -7837,18 +7842,25 @@ mod tests {
             "and is judged within six days: {:?}",
             report.trials
         );
-        let year = &report.years()[0];
-        assert_eq!(usize::try_from(year.trials).unwrap(), started);
-        assert!(year.kept <= year.trials);
+        // Counted by the year: every year of the run together (six days
+        // may run past the first cycle).
+        let years = report.years();
+        let year = &years[0];
+        let all = |f: fn(&Year) -> u32| years.iter().map(f).sum::<u32>();
+        assert_eq!(usize::try_from(all(|y| y.trials)).unwrap(), started);
+        assert!(all(|y| y.kept) <= all(|y| y.trials));
         assert!(year.ways.minds > 0 && year.ways.camp.is_some());
         let homes = report
             .trials
             .iter()
             .filter(|t| {
-                t.way == Way::Home && t.told != Told::Tried(true) && t.told != Told::Tried(false)
+                t.way == Way::Home
+                    && t.day <= u64::from(settings.days)
+                    && t.told != Told::Tried(true)
+                    && t.told != Told::Tried(false)
             })
             .count();
-        assert_eq!(usize::try_from(year.homes_moved).unwrap(), homes);
+        assert_eq!(usize::try_from(all(|y| y.homes_moved)).unwrap(), homes);
         let html = report.fixed();
         assert!(
             html.contains(" tries a way: "),

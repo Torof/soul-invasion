@@ -83,14 +83,26 @@ pub struct CarteProbe {
     pub obstacles_kept: [u64; 3],
     /// Of them, a new obstacle.
     pub obstacles_new: u64,
-    /// Obstacles let go, by why (beyond, route, room, doubt).
-    pub obstacles_faded: [u64; 4],
+    /// Obstacles let go, by why (room, doubt).
+    pub obstacles_faded: [u64; 2],
+    /// Obstacles crossed or gone round, lived again and kept (6 December
+    /// 2026).
+    pub obstacles_crossed: u64,
+    /// Routes forgotten, and the turns they left as landmarks (6 December
+    /// 2026).
+    pub routes_forgotten: u64,
+    /// Turns kept by the routes forgotten.
+    pub turns_kept: u64,
+    /// Bodies lost off their way in the dark that saw a way they knew
+    /// and took it (6 December 2026).
+    pub found_again: u64,
     /// The searches of a way round, by step ([`DetourStep::ALL`], lot 2b).
     pub detours: [u64; 4],
-    /// Arrivals at a landmark, by kind (home, water, gathered, ford).
-    pub arrivals: [u64; 4],
+    /// Arrivals at a landmark, by kind (home, water, gathered, ford,
+    /// turn).
+    pub arrivals: [u64; 5],
     /// Landmarks new, by kind.
-    pub new_landmarks: [u64; 4],
+    pub new_landmarks: [u64; 5],
     /// By person: routes learnt new, and routes walked again.
     pub people: BTreeMap<BodyId, (u64, u64)>,
     /// Walks by the map to a place begun.
@@ -120,6 +132,16 @@ pub struct CarteProbe {
 }
 
 impl CarteProbe {
+    /// What the maps forgot and found again (6 December 2026): routes
+    /// forgotten, the turns they left, the ways found again in the dark.
+    fn memory_json(&self) -> Value {
+        json!({
+            "routes_forgotten": self.routes_forgotten,
+            "turns_kept": self.turns_kept,
+            "found_again": self.found_again,
+        })
+    }
+
     /// Reads one piece of the brain's news.
     pub fn news(&mut self, news: &News, brains: &Brains) {
         match news {
@@ -137,6 +159,12 @@ impl CarteProbe {
             News::ObstacleFaded { why, .. } => {
                 self.obstacles_faded[FADES.iter().position(|f| f == why).unwrap_or(0)] += 1;
             }
+            News::ObstacleCrossed { .. } => self.obstacles_crossed += 1,
+            News::RouteForgotten { turns, .. } => {
+                self.routes_forgotten += 1;
+                self.turns_kept += u64::from(*turns);
+            }
+            News::WayFoundAgain { .. } => self.found_again += 1,
             News::Route {
                 step, body, place, ..
             } => match *step {
@@ -241,7 +269,7 @@ impl CarteProbe {
             .camps
             .values()
             .fold((0, 0), |(a, b), c| (a + c.kj.0, b + c.kj.1));
-        let by_kind = |v: &[u64; 4]| {
+        let by_kind = |v: &[u64; 5]| {
             let mut o = serde_json::Map::new();
             for (i, kind) in KINDS.iter().enumerate() {
                 o.insert(kind.name().to_owned(), json!(v[i]));
@@ -268,7 +296,9 @@ impl CarteProbe {
                     .zip(self.obstacles_faded)
                     .map(|(f, n)| (f.name().to_owned(), json!(n)))
                     .collect::<serde_json::Map<_, _>>(),
+                "crossed": self.obstacles_crossed,
             },
+            "memory": self.memory_json(),
             "detours": DetourStep::ALL
                 .iter()
                 .zip(self.detours)
@@ -334,15 +364,16 @@ impl CarteProbe {
 }
 
 /// The kinds of landmark, in the order of the counters.
-const KINDS: [LandmarkKind; 4] = [
+const KINDS: [LandmarkKind; 5] = [
     LandmarkKind::Home,
     LandmarkKind::Water,
     LandmarkKind::Gathered,
     LandmarkKind::Ford,
+    LandmarkKind::Turn,
 ];
 
 /// Why an obstacle is let go, in the order of the counters.
-const FADES: [Fade; 4] = [Fade::Beyond, Fade::Route, Fade::Room, Fade::Doubt];
+const FADES: [Fade; 2] = [Fade::Room, Fade::Doubt];
 
 fn kind_index(kind: LandmarkKind) -> usize {
     KINDS.iter().position(|&k| k == kind).unwrap_or(0)
@@ -425,7 +456,7 @@ mod tests {
                 &brains,
             );
         }
-        for why in [Fade::Beyond, Fade::Doubt, Fade::Doubt] {
+        for why in [Fade::Room, Fade::Doubt, Fade::Doubt] {
             probe.news(
                 &News::ObstacleFaded {
                     body: BodyId(1),
@@ -439,9 +470,8 @@ mod tests {
         assert_eq!(json["obstacles"]["kept"]["water"], 2);
         assert_eq!(json["obstacles"]["none_seen"], 1);
         assert_eq!(json["obstacles"]["new"], 2);
-        assert_eq!(json["obstacles"]["faded"]["beyond"], 1);
+        assert_eq!(json["obstacles"]["faded"]["room"], 1);
         assert_eq!(json["obstacles"]["faded"]["doubt"], 2);
-        assert_eq!(json["obstacles"]["faded"]["room"], 0);
         assert_eq!(json["detours"]["walked"], 2);
         assert_eq!(json["detours"]["gave_up"], 0);
     }
