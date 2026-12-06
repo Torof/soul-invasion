@@ -717,16 +717,23 @@ impl Window {
 
     /// The window of `side` tiles (a multiple of 64) whose north-west
     /// corner is cell `corner` of `region`, cut from `continent`.
+    pub fn cut(continent: &Continent, region: &Region, corner: (usize, usize), side: u32) -> Self {
+        Self::cut_by(continent.seed, region, corner, side)
+    }
+
+    /// [`Window::cut`] keyed by `seed` alone: of the continent, the cut
+    /// reads its seed and nothing else (checked on 6 December 2026), so a
+    /// region made without a continent, from a recipe
+    /// ([`super::recipe`]), is cut and refined the same way.
     #[allow(
         clippy::too_many_lines,
         reason = "one straight reading, top to bottom; splitting it would scatter the rule"
     )]
-    pub fn cut(continent: &Continent, region: &Region, corner: (usize, usize), side: u32) -> Self {
+    pub fn cut_by(seed: u64, region: &Region, corner: (usize, usize), side: u32) -> Self {
         assert!(
             side.is_multiple_of(CHUNK_SIZE) && i64::from(side) % CELL == 0,
             "a window of whole cells"
         );
-        let seed = continent.seed;
         let n = i64::from(side) / CELL;
         let cells = n + 2 * MARGIN;
         let rs = i64::try_from(region.grid.side).expect("small");

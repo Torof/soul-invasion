@@ -1431,6 +1431,80 @@ pub(crate) fn stems(
     out
 }
 
+/// A river laid by a recipe ([`super::recipe`], the project lead's map
+/// C′ of 6 December 2026) rather than followed on a continent: along
+/// `points` (absolute region cells, upstream first, each pair joined by
+/// the region's meandering line, [`region::course`]), its level falling
+/// evenly from `levels.0` to `levels.1` (cm), its width and depth those a
+/// continent river of `discharge` (mL/s) has. Then the continent's own
+/// steps: thinned to its scale, meandered, rounded, settled on `ground`,
+/// its banks walked, and a ford's bar at the node nearest each of
+/// `fords` (absolute mm). `key` stands for the continent cell that keys
+/// a continent river's course: one run for the whole river.
+pub(crate) fn laid(
+    seed: u64,
+    key: usize,
+    points: &[(i64, i64)],
+    levels: (i64, i64),
+    discharge: u64,
+    fords: &[(i64, i64)],
+    ground: &dyn Fn((i64, i64)) -> Option<i64>,
+) -> Stem {
+    assert!(points.len() >= 2, "a river of two points at least");
+    let mm = |g: (i64, i64)| (g.0 * CELL_MM + CELL_MM / 2, g.1 * CELL_MM + CELL_MM / 2);
+    let width = (i64::try_from(measure::width_cm(discharge)).expect("small") * 10).max(2000);
+    let depth = i64::try_from(measure::depth_cm(discharge)).expect("small");
+    let mut path = vec![points[0]];
+    for pair in points.windows(2) {
+        path.extend(region::course(seed, pair[0], pair[1]).into_iter().skip(1));
+    }
+    let mut along = vec![0_i64];
+    for pair in path.windows(2) {
+        let last = along[along.len() - 1];
+        along.push(last + distance(mm(pair[0]), mm(pair[1])));
+    }
+    let length = along[along.len() - 1].max(1);
+    let raw: Vec<Node> = path
+        .iter()
+        .zip(&along)
+        .map(|(&g, &a)| Node {
+            p: mm(g),
+            level: levels.0 - (levels.0 - levels.1) * a / length,
+            half: (width / 2, width / 2),
+            width,
+            depth,
+            ford: false,
+            cell: key,
+        })
+        .collect();
+    let piece = (PIECE_WIDTHS * width).max(PIECE_LEAST_CELLS * CELL_MM);
+    let mut nodes = tidy(&thin(&raw, piece), 1, HAIRPIN_COS_MILLI);
+    nodes = meander(seed, None, &nodes, None, piece);
+    nodes = round_cells(&nodes, |_| smooth_passes(piece));
+    nodes = tidy(&nodes, LEAST_PIECE_MM, SPIKE_COS_MILLI);
+    settle(&mut nodes, ground);
+    let mut bars: Vec<usize> = fords
+        .iter()
+        .filter_map(|&f| (0..nodes.len()).min_by_key(|&j| distance(nodes[j].p, f)))
+        .collect();
+    bars.sort_unstable();
+    bars.dedup();
+    let quiet: Vec<(usize, i64)> = bars
+        .iter()
+        .map(|&at| (at, nodes[at].width * FORD_BAR_WIDTHS_PER_MILLE / 2000))
+        .collect();
+    let xy = (-1 - i32::try_from(key).expect("a few rivers"), -1);
+    walk_banks(seed, &mut nodes, xy, width, &quiet);
+    for &at in &bars {
+        spread_ford(&mut nodes, at);
+    }
+    Stem {
+        nodes,
+        cells: vec![key],
+        joins: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::OnceLock;

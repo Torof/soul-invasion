@@ -63,6 +63,7 @@ mod kept;
 pub mod measure;
 #[cfg(test)]
 mod net;
+pub mod recipe;
 pub mod region;
 pub mod relief;
 pub mod vivarium;
@@ -76,6 +77,7 @@ pub use kept::born_within;
 pub use measure::Numbers;
 #[cfg(test)]
 pub(crate) use net::zone_window;
+pub use recipe::Recipe;
 pub use region::Region;
 pub use relief::{Stroke, StrokeKind};
 pub use vivarium::{VIVARIUM_SEED, ZONE_2, ZONE_2_HUGE, ZONE_2_WIDE, ZONES, Zone};

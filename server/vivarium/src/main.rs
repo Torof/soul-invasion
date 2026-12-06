@@ -3,18 +3,21 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use vivarium::{Settings, Start, WorldKind, prepare, run};
+use vivarium::{Settings, Start, WorldKind, map_sheet, prepare, run};
 
 const USAGE: &str = "\
 vivarium [options]   runs a world of the simulation headless and accelerated,
                      and writes an HTML report (D41)
 
-  --world vivarium|vivarium-wide|vivarium-huge|patch
+  --world vivarium|vivarium-wide|vivarium-huge|patch|recette:NAME[:SEED]
                            the vivarium's world (zone 2 of seed 14, some six
                            seconds to be born), the same twice as wide
                            (4,352 m a side), the same at the scale of a
-                           valley (16,384 m a side), or a patch of the
-                           valley (default: patch)
+                           valley (16,384 m a side), a patch of the
+                           valley (default: patch), or the map of the
+                           recipe maps/NAME.ron of the content, made with
+                           SEED (default 1; another seed, a sister map;
+                           D71)
   --side N                 the patch's side in tiles (default 50)
   --people N               people born at each camp (default 5): the whole
                            band with the pyramid start; the grown alone,
@@ -149,6 +152,12 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            file a world and a land-making code, the plants'
                            also a content, checked when read; a run that
                            finds none prepares it on all cores; same pages)
+  --map-png FILE           simulate nothing: draw the map of --world to FILE
+                           (PNG): the terrain shaded by its relief, 10 m
+                           contours, the marsh, the camps; beside it, on a
+                           recipe's map, the region's bedrock and alluvium.
+                           Its land is prepared and kept as --prepare-land
+                           does
   --prepare-land           simulate nothing: make the whole land of --world,
                            its trees and its plants (with --content) on all
                            cores and keep them, for the runs of a series to
@@ -175,6 +184,8 @@ struct Options {
     full_page: bool,
     /// Prepare the land and keep it, run nothing (`--prepare-land`).
     prepare: bool,
+    /// Draw the map to this file, run nothing (`--map-png`).
+    map_png: Option<PathBuf>,
 }
 
 #[allow(
@@ -188,6 +199,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut out = PathBuf::from("vivarium-report.html");
     let mut full_page = false;
     let mut prepare = false;
+    let mut map_png = None;
     let mut tribes: Option<u32> = None;
     // The start asked, and whether a founders' flag was given.
     let mut start: Option<Start> = None;
@@ -269,6 +281,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--no-continent-cache" => settings.continents = None,
             "--no-land-cache" => settings.lands = None,
             "--prepare-land" => prepare = true,
+            "--map-png" => map_png = Some(PathBuf::from(value(&mut i, "--map-png")?)),
             "--helpers" => settings.helpers = small(&mut i, "--helpers", "too many")?,
             "--fed" => settings.fed = true,
             "--ages" => {
@@ -322,15 +335,36 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         "vivarium-wide" => WorldKind::VivariumWide,
         "vivarium-huge" => WorldKind::VivariumHuge,
         "patch" => WorldKind::Patch { side },
-        other => {
-            return Err(format!(
-                "--world: vivarium, vivarium-wide, vivarium-huge or patch, not {other}"
-            ));
-        }
+        other => match other.strip_prefix("recette:") {
+            Some(rest) => {
+                let (name, seed) = match rest.split_once(':') {
+                    Some((name, seed)) => (name, number(seed.to_owned(), "--world")?),
+                    None => (rest, 1),
+                };
+                if name.is_empty()
+                    || !name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    return Err(format!(
+                        "--world: a recipe's name of letters, digits, - and _, not {name}"
+                    ));
+                }
+                WorldKind::Recipe {
+                    name: name.to_owned(),
+                    seed,
+                }
+            }
+            None => {
+                return Err(format!(
+                    "--world: vivarium, vivarium-wide, vivarium-huge, patch or recette:NAME[:SEED], not {other}"
+                ));
+            }
+        },
     };
     settings.tribes = tribes.unwrap_or(match settings.world {
-        WorldKind::Vivarium | WorldKind::VivariumWide | WorldKind::VivariumHuge => 2,
         WorldKind::Patch { .. } => 1,
+        _ => 2,
     });
     if !(1..=2).contains(&settings.tribes) {
         return Err("--tribes: 1 or 2".to_owned());
@@ -346,6 +380,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         out,
         full_page,
         prepare,
+        map_png,
     }))
 }
 
@@ -368,6 +403,24 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(path) = &options.map_png {
+        return match map_sheet(&options.settings) {
+            Ok((png, line)) => match std::fs::write(path, png) {
+                Ok(()) => {
+                    println!("{line}: {}", path.display());
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("vivarium: cannot write {}: {error}", path.display());
+                    ExitCode::FAILURE
+                }
+            },
+            Err(error) => {
+                eprintln!("vivarium: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if options.prepare {
         return match prepare(&options.settings) {
             Ok(line) => {
@@ -546,6 +599,33 @@ mod tests {
         );
         assert!(parse(&args(&["--days-per-cycle", "3"])).is_err());
         assert!(parse(&args(&["--seconds-per-day", "0"])).is_err());
+    }
+
+    #[test]
+    fn a_recipe_world_is_read_with_its_seed() {
+        let recipe = parse(&args(&[
+            "--world",
+            "recette:c-prime:3",
+            "--map-png",
+            "c.png",
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            recipe.settings.world,
+            WorldKind::Recipe {
+                name: "c-prime".to_owned(),
+                seed: 3
+            }
+        );
+        assert_eq!(recipe.settings.tribes, 2);
+        assert_eq!(recipe.map_png, Some(PathBuf::from("c.png")));
+        let first = parse(&args(&["--world", "recette:c-prime"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.settings.world.key(), "recette:c-prime:1");
+        assert!(parse(&args(&["--world", "recette:../x"])).is_err());
+        assert!(parse(&args(&["--world", "recette:c-prime:x"])).is_err());
     }
 
     #[test]
