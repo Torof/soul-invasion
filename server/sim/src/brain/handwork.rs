@@ -2433,8 +2433,7 @@ fn back_to_laid(
     let_be(id, mind, &choice.let_be, now, news);
     mind.handwork.taking.clone_from(&choice.take);
     mind.handwork.along = choice.take;
-    mind.wake_at = Some(mind.wake_at.map_or(now + 1, |w| w.min(now + 1)));
-    mind.woke |= super::Wake::Hands.bit();
+    mind.wake_later(now, now + 1, super::Wake::Hands);
     mind.doing = Doing::ToHands;
     mind.handwork.to = None;
     Some(Decision {

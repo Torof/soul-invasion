@@ -161,6 +161,12 @@ pub struct Parts {
 pub struct Cost {
     /// Thoughts by cause ([`Wake::ALL`]'s order) and age group ([`AGES`]).
     pub thoughts: [[u64; 4]; 17],
+    /// The register of the door of wakes (6 December 2026): by cause
+    /// ([`Wake::ALL`]'s order), the thoughts that changed something: what
+    /// the mind is about, or a new order to its body (not the one its
+    /// last thought or piece gave). The others took up the same thing
+    /// again.
+    pub changed: [u64; 17],
     /// The minds swept, summed over the ticks: a mind-tick each.
     pub mind_ticks: u64,
     /// The pieces of an activity a body did with no thought (the light
@@ -178,11 +184,13 @@ impl PartialEq for Cost {
     fn eq(&self, other: &Self) -> bool {
         (
             self.thoughts,
+            self.changed,
             self.mind_ticks,
             self.pieces,
             self.explore_arrivals,
         ) == (
             other.thoughts,
+            other.changed,
             other.mind_ticks,
             other.pieces,
             other.explore_arrivals,
