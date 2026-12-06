@@ -433,7 +433,18 @@ pub struct Carte {
     /// Each landmark's routes ([`Carte::neighbours`]), kept while its
     /// landmarks and routes hold.
     neighbours: Neighbours,
+    /// The edges of the land it saw ([`Carte::see_edges`]), a bit a side.
+    edges: u8,
 }
+
+/// The side of the land at x = 0 ([`Carte::see_edges`]).
+const EDGE_X_LOW: u8 = 1;
+/// The side at y = 0.
+const EDGE_Y_LOW: u8 = 2;
+/// The side at the map's last column.
+const EDGE_X_HIGH: u8 = 4;
+/// The side at the map's last row.
+const EDGE_Y_HIGH: u8 = 8;
 
 /// Each landmark's routes, by index: the route and the landmark at its
 /// other end (a cache, as [`Memo`]; the cost study of 6 December 2026:
@@ -638,6 +649,36 @@ impl Memo {
 }
 
 impl Carte {
+    /// The land's edge seen from `at`, `sight` tiles around it, on a map
+    /// whose last tile is `last` (lot C of the wakes, 6 December 2026):
+    /// land it sees it cannot enter, kept like an obstacle it never
+    /// crosses, and never let go (the land does not move). Before, a body
+    /// looking for food the way it knew least aimed beyond the edge again
+    /// and again, its leg cut at the edge: it went to and fro along it
+    /// (map C′, seed 520, person 24, journée 65).
+    pub(super) fn see_edges(&mut self, at: Pos, sight: i32, last: Pos) {
+        let sides = [
+            (at.x - sight <= 0, EDGE_X_LOW),
+            (at.y - sight <= 0, EDGE_Y_LOW),
+            (at.x + sight >= last.x, EDGE_X_HIGH),
+            (at.y + sight >= last.y, EDGE_Y_HIGH),
+        ];
+        for (seen, side) in sides {
+            if seen {
+                self.edges |= side;
+            }
+        }
+    }
+
+    /// Whether `aim` lies beyond an edge of the land it saw, on a map
+    /// whose last tile is `last` ([`Carte::see_edges`]).
+    pub(super) fn beyond_edge(&self, aim: Pos, last: Pos) -> bool {
+        (self.edges & EDGE_X_LOW != 0 && aim.x < 0)
+            || (self.edges & EDGE_Y_LOW != 0 && aim.y < 0)
+            || (self.edges & EDGE_X_HIGH != 0 && aim.x > last.x)
+            || (self.edges & EDGE_Y_HIGH != 0 && aim.y > last.y)
+    }
+
     /// The map changed: the ways found from where it stood are let go
     /// (lot 3d).
     fn changed(&mut self) {

@@ -7920,6 +7920,9 @@ impl Brains {
             mind.thoughts += 1;
             let why = cost::cause(std::mem::take(&mut mind.woke));
             self.cost.thoughts[why as usize][age_group(world.age_milli(body))] += 1;
+            if why == Wake::Arrived && matches!(mind.doing, Doing::Exploring(_)) {
+                self.cost.explore_arrivals += 1;
+            }
             land.food.refresh(world, rules);
             let looked = Instant::now();
             used += 1 + look_timed(
@@ -8042,6 +8045,7 @@ impl Brains {
         if goers.is_empty() {
             return pieces;
         }
+        let seed = self.seed;
         let mut land = Land {
             groups: &mut self.groups,
             bearers: &mut self.bearers,
@@ -8062,7 +8066,7 @@ impl Brains {
                 continue;
             }
             let going = mind.going;
-            if matches!(going, Some(going::Going::Leg(_))) {
+            if matches!(going, Some(going::Going::Leg(_) | going::Going::Look)) {
                 land.food.refresh(world, rules);
                 let looked = Instant::now();
                 look_timed(
@@ -8083,7 +8087,7 @@ impl Brains {
             // anew by what it does ([`Brains::think`]: its rest weighed
             // again with the piece); its thought, it is given back.
             let timer = mind.wake_at.take();
-            if let Some(decision) = going::piece(world, rules, &mut land, (id, body), mind) {
+            if let Some(decision) = going::piece(world, rules, &mut land, (id, body), mind, seed) {
                 if let Some(g) = going {
                     self.cost.pieces[g.index()] += 1;
                 }
@@ -10367,7 +10371,11 @@ impl Brains {
             // was told.
             let mut list = choices(rules, world, (mind, id), camp, &rooms);
             let best = list.first().map_or(0, |l| l.3);
-            let octant = least_known(mind, rules, camp, seed, id, today64);
+            // No look out the way an edge of the land it saw lies within
+            // its sight of its camp (lot C of the wakes).
+            let (map_end, out) = (last_tile(world.map()), sight_at(world, rules, camp));
+            let shut = |dir: usize| mind.carte.beyond_edge(aimed_at(camp, dir, out), map_end);
+            let octant = least_known(mind, rules, camp, (seed, id, today64), &shut);
             if best < mind.hope_of_unknown(world, rules, (id, octant)) {
                 unreserve(&mut reserved, &mut rooms, id);
                 said.insert(id, (Act::Looked, None, None, octant));
@@ -11916,6 +11924,8 @@ fn look_timed(
     let map = world.map();
     let camp = mind.ways.home;
     let sight = sight_at(world, rules, at);
+    // The land's edge in its sight is kept on its map (lot C of the wakes).
+    mind.carte.see_edges(at, sight, last_tile(map));
     let in_sight = |p: Pos| (p.x - at.x).abs() <= sight && (p.y - at.y).abs() <= sight;
     let (low, high) = (
         Pos::new(at.x - sight, at.y - sight).chunk(),
@@ -16210,6 +16220,18 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
         i32::try_from(map.width()).expect("fits") - 1,
         i32::try_from(map.height()).expect("fits") - 1,
     );
+    // Come where an edge of the land it saw lies within its sight its
+    // look's way, its look ends (lot C of the wakes): no land to look
+    // for lies beyond.
+    let end = Pos::new(w, h);
+    mind.carte.see_edges(here, reach, end);
+    if mind
+        .carte
+        .beyond_edge(aimed_at(here, usize::from(plan.octant) % 8, reach), end)
+    {
+        plan_done(mind);
+        return Turn::Go;
+    }
     let target = Pos::new(
         camp.x.saturating_add(dx.saturating_mul(out)).clamp(0, w),
         camp.y.saturating_add(dy.saturating_mul(out)).clamp(0, h),
@@ -16417,7 +16439,13 @@ fn share(kj: u64, plants: u32, others: u32) -> u64 {
 /// The way, one of eight from the camp, where `mind` knows the fewest
 /// places (D56): where one who goes looking goes; between ways as little
 /// known, the first from a turn drawn from the seed, the body and the day.
-fn least_known(mind: &Mind, rules: &Content, camp: Pos, seed: u64, id: BodyId, day: u64) -> u8 {
+fn least_known(
+    mind: &Mind,
+    rules: &Content,
+    camp: Pos,
+    (seed, id, day): (u64, BodyId, u64),
+    shut: &dyn Fn(usize) -> bool,
+) -> u8 {
     let side = place_side(rules);
     let mut counts = [0_u32; 8];
     for &key in mind.places.keys() {
@@ -16430,9 +16458,16 @@ fn least_known(mind: &Mind, rules: &Content, camp: Pos, seed: u64, id: BodyId, d
     let start =
         usize::try_from(scatter::roll(seed, purpose::FIRE_LOOK, &[u64::from(id.0), day, 1]) % 8)
             .expect("under eight");
-    let least = counts.iter().copied().min().unwrap_or(0);
+    // A way where an edge of the land it saw lies within its sight is no
+    // way (lot C of the wakes): nothing is known beyond, and nothing ever
+    // will be.
+    // Every way shut (a land it sees whole), the edge is no help.
+    let any = (0..8).any(|i| !shut(i));
+    let open = |i: &usize| !any || !shut(*i);
+    let least = (0..8).filter(open).map(|i| counts[i]).min().unwrap_or(0);
     let way = (0..8)
         .map(|i| (start + i) % 8)
+        .filter(open)
         .find(|&i| counts[i] == least)
         .unwrap_or(start);
     u8::try_from(way).expect("under eight")
@@ -18442,7 +18477,15 @@ fn hands_hold(
     {
         return false;
     }
-    // Its turn home, as [`trip_turn`] reckons it.
+    turn_holds(world, rules, (body, here), mind)
+}
+
+/// Its turn home, as [`trip_turn`] reckons it, for a piece (lots E and C
+/// of the light brain): the hour it keeps set again, and `true`; its
+/// point of no return come or its morning's choice to make, `false`: it
+/// thinks.
+fn turn_holds(world: &World, rules: &Content, (body, here): (&Body, Pos), mind: &mut Mind) -> bool {
+    let (camp, day) = (mind.ways.home, today(world));
     if rules.needs.trips.is_none() {
         mind.turn_at = None;
         return true;
@@ -18464,6 +18507,81 @@ fn hands_hold(
         Err(at) => mind.turn_at = Some(at),
     }
     true
+}
+
+/// Whether its search for food goes on with no thought (lot C of the
+/// wakes, 6 December 2026; the project lead: « je vais jusque-là pour
+/// trouver ça, sinon demi-tour »; Simon's satisficing). The thought that
+/// set it off fixed what it looks for, food for its hunger, and how far,
+/// its hour to turn home ([`going::back_before_dark`]); at each stop it
+/// looks, and goes on while nothing it sees looks like food and nothing
+/// its thought reads before its search ([`decide_own`]) could choose
+/// otherwise. A thought comes on a find (a place it knows bearing in its
+/// sight, food lying in its sight, food in its arms); on a surprise (its
+/// thirst, its hunger met, the dark, drowsiness, its walk barred, its
+/// carer calling or to keep to, a young one to feed, a goal ending, kin
+/// sought, home reached, its group leading, nothing it knows in season);
+/// on its limit (its point of no return, or a morning away: it weighs its
+/// plans once, [`trip_turn`]). Read without deciding.
+fn look_on(
+    world: &World,
+    rules: &Content,
+    land: &mut Land<'_>,
+    (id, body): (BodyId, &Body),
+    mind: &mut Mind,
+    (thirsty, hungry): (bool, bool),
+) -> bool {
+    let (here, day) = (body.pos(), today(world));
+    if thirsty
+        || !hungry
+        || mind.doing != Doing::Exploring(Why::Hunger)
+        || world.is_infant(body, rules)
+        || too_dark(world, rules, here)
+        || world.sleep_holds(body, rules) == Some(true)
+        || mind.carer.called
+        || mind.blocked.is_some()
+        || body.work().is_some()
+        || mind.search.is_some()
+        || mind
+            .out
+            .is_some_and(|(d, c)| d == day && c == TripChoice::Home)
+        || !ripe_known(mind)
+        || plan_today(world, mind).is_some_and(|p| p.leader.is_some())
+        || within(here, mind.ways.home, HOME_TILES)
+        || pooling::at_reserve_walked_to(here, mind)
+        || carried_food(world, rules, id).is_some()
+    {
+        return false;
+    }
+    // A find: food it sees, lying or on a place it knows bearing.
+    let sight = sight_at(world, rules, here);
+    if sees_food(world, rules, (id, here), mind, land.food)
+        || mind.food.values().any(|&(p, _)| within(p, here, sight))
+    {
+        return false;
+    }
+    if goal_ends(world, rules, (id, body, here), mind, (thirsty, hungry)).is_some()
+        || carer::carer_of(world, rules, (body, mind), false).is_some()
+        || pooling::may_feed(world, rules, land.reserves, (id, body, here), mind)
+        || pooling::fed_by_hearth(world, rules, land.reserves, body)
+    {
+        return false;
+    }
+    turn_holds(world, rules, (body, here), mind)
+}
+
+/// The next leg of its search for food from `here` (lot C of the wakes),
+/// by the reckoning its thought walks it ([`go_looking`]): none (hemmed
+/// in), it thinks.
+fn look_further(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+    seed: u64,
+) -> Option<Decision> {
+    let comings = mind.seasons.comings;
+    go_looking(world, rules, id, here, mind, (seed, comings), Why::Hunger)
 }
 
 /// The point of no return and the mornings away (D53, D56, amended 25
@@ -18778,6 +18896,24 @@ fn go_looking(
     leg
 }
 
+/// Where a leg of `out` tiles from `from` the way `dir` ([`DIRECTIONS`])
+/// aims, on the map or beyond its edge.
+fn aimed_at(from: Pos, dir: usize, out: i32) -> Pos {
+    let (dx, dy) = DIRECTIONS[dir];
+    Pos::new(
+        from.x.saturating_add(dx.saturating_mul(out)),
+        from.y.saturating_add(dy.saturating_mul(out)),
+    )
+}
+
+/// The map's last tile: its last column and its last row.
+fn last_tile(map: &Map) -> Pos {
+    Pos::new(
+        i32::try_from(map.width()).expect("fits") - 1,
+        i32::try_from(map.height()).expect("fits") - 1,
+    )
+}
+
 /// A new day of looking for `mind` on `day`: the spiral starts again,
 /// unless it is on a trip ([`explore`]).
 fn walks_day(mind: &mut Mind, day: u64) {
@@ -18833,10 +18969,15 @@ fn explore(
         }
     }
     let first = usize::try_from(mix(seed ^ u64::from(id.0)) % 8).expect("under eight");
-    let (w, h) = (
-        i32::try_from(map.width()).expect("fits") - 1,
-        i32::try_from(map.height()).expect("fits") - 1,
-    );
+    let last = last_tile(map);
+    let (w, h) = (last.x, last.y);
+    // The land's edge it sees is kept on its map; no leg aims beyond an
+    // edge it knows (lot C of the wakes, 6 December 2026).
+    mind.carte.see_edges(here, reach, last);
+    let clamped = |p: Pos| Pos::new(p.x.clamp(0, w), p.y.clamp(0, h));
+    // A way where the edge lies within its sight: no land to find there.
+    let edge_seen =
+        |mind: &Mind, dir: usize| mind.carte.beyond_edge(aimed_at(here, dir, reach), last);
     // Going on with its trip (amended 25 November 2026, the project
     // lead): it looks on from where it stands, outward, in its trip's
     // direction (where it stands seen from its camp), beyond the land it
@@ -18848,18 +18989,14 @@ fn explore(
         } else {
             octant(cx, cy)
         };
-        let (dx, dy) = DIRECTIONS[dir];
         let now_out = cx.abs().max(cy.abs());
         let bare = i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX);
         let step = now_out
             .max(bare)
             .saturating_add(reach)
             .saturating_sub(now_out);
-        let target = Pos::new(
-            here.x.saturating_add(dx.saturating_mul(step)).clamp(0, w),
-            here.y.saturating_add(dy.saturating_mul(step)).clamp(0, h),
-        );
-        if open(target) {
+        let target = clamped(aimed_at(here, dir, step));
+        if open(target) && !edge_seen(mind, dir) {
             return Some(leg_to(mind, (id, camp), (dir, target), need));
         }
     }
@@ -18872,19 +19009,15 @@ fn explore(
     // before, a body far out walked a leg aimed from its camp, across the
     // land to the map's edge (seed 503, person 32: 4,000 tiles).
     let way = for_food.then(|| {
-        let dir = usize::from(least_known(mind, rules, camp, seed, id, day));
-        let (dx, dy) = DIRECTIONS[dir];
         let now_out = (here.x - camp.x).abs().max((here.y - camp.y).abs());
+        let shut = |dir: usize| edge_seen(mind, dir);
+        let dir = usize::from(least_known(mind, rules, camp, (seed, id, day), &shut));
         let bare = i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX);
         let step = now_out
             .max(bare)
             .saturating_add(reach)
             .saturating_sub(now_out);
-        let target = Pos::new(
-            here.x.saturating_add(dx.saturating_mul(step)).clamp(0, w),
-            here.y.saturating_add(dy.saturating_mul(step)).clamp(0, h),
-        );
-        (dir, target)
+        (dir, clamped(aimed_at(here, dir, step)))
     });
     if let Some((dir, target)) = way.filter(|&(_, t)| !within(here, t, 1) && open(t)) {
         return Some(leg_to(mind, (id, camp), (dir, target), need));
@@ -18897,7 +19030,6 @@ fn explore(
         let turn = usize::try_from(mind.walks % 8).expect("under eight");
         let ring = i32::try_from(mind.walks / 8 + 1).unwrap_or(i32::MAX);
         let dir = (first + turn) % 8;
-        let (dx, dy) = DIRECTIONS[dir];
         mind.walks += 1;
         // The land known bare is known by its direction from the camp: a
         // spiral round the camp starts each leg beyond it, and marks it.
@@ -18908,10 +19040,7 @@ fn explore(
             0
         };
         let out = reach.saturating_mul(ring).saturating_add(beyond);
-        let target = Pos::new(
-            centre.x.saturating_add(dx.saturating_mul(out)).clamp(0, w),
-            centre.y.saturating_add(dy.saturating_mul(out)).clamp(0, h),
-        );
+        let target = clamped(aimed_at(centre, dir, out));
         if open(target) {
             break (dir, target, by_camp);
         }
@@ -26242,11 +26371,12 @@ mod tests {
             leg(&mut bare, Pos::new(300, 100), Why::Hunger),
             Pos::new(560, 100)
         );
-        // South-west of its camp: on south-west (clamped to the map).
-        assert_eq!(
-            leg(&mut mind, Pos::new(40, 160), Why::Explore),
-            Pos::new(0, 220)
-        );
+        // South-west of its camp, the map's west edge in its sight: no
+        // leg that way, beyond the land it sees end (lot C of the wakes,
+        // 6 December 2026; before, on south-west, cut at the edge, at
+        // (0, 220)); the way it knows least of those left.
+        let along = leg(&mut mind, Pos::new(40, 160), Why::Explore);
+        assert!(along.x > 0, "not cut at the edge: {along:?}");
         // Not going on: the way it knows least from its camp, a sight
         // beyond where it stands (O15, 4 December 2026; before, a spiral),
         // the leg set off from where it stands (lot A, 5 December 2026:

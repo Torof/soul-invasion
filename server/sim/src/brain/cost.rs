@@ -117,8 +117,9 @@ pub(super) fn cause(woke: Woke) -> Wake {
 /// The kinds of pieces done with no thought (the light brain, lot 3): a
 /// corner's next plant, a meal's next mouthful, the next heap laid at the
 /// hearth, the next mouthful to a young one, the next leg of a walk by
-/// the map, walking behind one's carer again.
-pub const PIECES: [&str; 7] = super::going::Going::KINDS;
+/// the map, walking behind one's carer again; the next step of its
+/// hands' work; the next leg of a search for food.
+pub const PIECES: [&str; 8] = super::going::Going::KINDS;
 
 /// The age groups thoughts are counted by.
 pub const AGES: [&str; 4] = ["infant", "child", "adult", "elder"];
@@ -164,15 +165,28 @@ pub struct Cost {
     pub mind_ticks: u64,
     /// The pieces of an activity a body did with no thought (the light
     /// brain, lot 3), by kind ([`PIECES`]'s order).
-    pub pieces: [u64; 7],
+    pub pieces: [u64; 8],
+    /// The thoughts woken by a stop while it looked for something (lot C
+    /// of the wakes, 6 December 2026): the legs of a search that were
+    /// thoughts, not pieces.
+    pub explore_arrivals: u64,
     /// Wall time of each part, in nanoseconds.
     pub nanos: Parts,
 }
 
 impl PartialEq for Cost {
     fn eq(&self, other: &Self) -> bool {
-        (self.thoughts, self.mind_ticks, self.pieces)
-            == (other.thoughts, other.mind_ticks, other.pieces)
+        (
+            self.thoughts,
+            self.mind_ticks,
+            self.pieces,
+            self.explore_arrivals,
+        ) == (
+            other.thoughts,
+            other.mind_ticks,
+            other.pieces,
+            other.explore_arrivals,
+        )
     }
 }
 
