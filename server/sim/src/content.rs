@@ -1810,6 +1810,48 @@ fn upright_collapse_points() -> u32 {
     95
 }
 
+/// A need's part of the thresholds not yet read ([`SleepHour`]).
+const NOT_READ: u64 = u64::MAX;
+
+/// The law of sleep at one hour ([`Sleep::at_hour`]): the same thresholds
+/// as [`Sleep::onset_tenths`] and [`Sleep::wake_tenths`] at that hour.
+#[derive(Debug, Clone)]
+pub struct SleepHour<'a> {
+    sleep: &'a Sleep,
+    /// The hour's part, in tenths of a point.
+    hour: u64,
+    /// Each need's part, by its points, [`NOT_READ`] until read.
+    needs: [u64; 101],
+}
+
+impl SleepHour<'_> {
+    /// The need's part, in tenths of a point.
+    fn need(&mut self, need: u32) -> u64 {
+        let Some(slot) = usize::try_from(need).ok().and_then(|n| self.needs.get_mut(n)) else {
+            return self.sleep.need_tenths(need);
+        };
+        if *slot == NOT_READ {
+            *slot = self.sleep.need_tenths(need);
+        }
+        *slot
+    }
+
+    /// [`Sleep::onset_tenths`] at this hour.
+    pub fn onset_tenths(&mut self, toiling: bool, need: u32) -> u64 {
+        let toil = if toiling {
+            u64::from(self.sleep.toil_points) * 10
+        } else {
+            0
+        };
+        self.hour + toil + self.need(need)
+    }
+
+    /// [`Sleep::wake_tenths`] at this hour.
+    pub fn wake_tenths(&mut self, need: u32) -> u64 {
+        (self.hour + self.need(need)).saturating_sub(u64::from(self.sleep.wake_gap) * 10)
+    }
+}
+
 impl Sleep {
     /// The placeholders of `content/needs.ron` (D30).
     #[must_use]
@@ -1888,6 +1930,18 @@ impl Sleep {
 
     fn need_tenths(&self, need: u32) -> u64 {
         curve_at(&self.need_points, u64::from(need) * 1000)
+    }
+
+    /// The thresholds at `hour` for all the bodies of a tick
+    /// ([`Sleep::onset_tenths`], [`Sleep::wake_tenths`]): the hour's part
+    /// read once, each need's part once.
+    #[must_use]
+    pub fn at_hour(&self, hour: u64) -> SleepHour<'_> {
+        SleepHour {
+            sleep: self,
+            hour: curve_at(&self.onset_by_hour, hour),
+            needs: [NOT_READ; 101],
+        }
     }
 
     /// The pressure `raw` (of `full` at most) after `ticks` awake or

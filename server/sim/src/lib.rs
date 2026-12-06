@@ -4032,6 +4032,7 @@ impl World {
         let hour = needs.sleep.as_ref().map_or(0, |sleep| {
             sleep.hour_milli(self.time().tick_of_day, per_day, dusk_tick)
         });
+        let mut at_hour = needs.sleep.as_ref().map(|sleep| sleep.at_hour(hour));
         // Size, burn and pace follow the age, which moves once a day,
         // and what changed among the bodies since (`grow_due`).
         if day_start {
@@ -4168,7 +4169,7 @@ impl World {
             } else {
                 c.cold.lower(step(needs.cold_relief_per_day));
             }
-            if let Some(sleep) = &needs.sleep {
+            if let (Some(sleep), Some(at_hour)) = (&needs.sleep, at_hour.as_mut()) {
                 // One law, the same by day and by night (D34, amended 1
                 // December 2026): the pressure against the body clock's
                 // thresholds, raised by what keeps the body awake.
@@ -4182,10 +4183,10 @@ impl World {
                 ));
                 let tenths = c.fatigue.0 / (GAUGE_SCALE / 10);
                 if c.asleep {
-                    if tenths <= sleep.wake_tenths(hour, need) {
+                    if tenths <= at_hour.wake_tenths(need) {
                         c.asleep = false;
                     }
-                } else if tenths >= sleep.onset_tenths(hour, toil.toiling, need)
+                } else if tenths >= at_hour.onset_tenths(toil.toiling, need)
                     && (lying || tenths >= u64::from(sleep.upright_collapse_points) * 10)
                 {
                     // Only lying down does a body fall asleep at its
@@ -6074,14 +6075,28 @@ impl World {
     /// without the law in the content.
     #[must_use]
     pub fn sleep_holds(&self, body: &Body, rules: &Content) -> Option<bool> {
+        let mut hour = self.sleep_hour(rules)?;
+        Some(Self::sleep_holds_at(body, &mut hour))
+    }
+
+    /// The law of sleep at this tick's hour of the body clock, for
+    /// [`World::sleep_holds_at`] over many bodies: `None` without the law
+    /// in the content.
+    #[must_use]
+    pub fn sleep_hour<'a>(&self, rules: &'a Content) -> Option<content::SleepHour<'a>> {
         let sleep = rules.needs.sleep.as_ref()?;
         let per_day = self.calendar.ticks_per_day();
         let now = self.time();
         let dusk = per_day * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
-        let hour = sleep.hour_milli(now.tick_of_day, per_day, dusk);
+        Some(sleep.at_hour(sleep.hour_milli(now.tick_of_day, per_day, dusk)))
+    }
+
+    /// [`World::sleep_holds`] by the law at this tick's hour
+    /// ([`World::sleep_hour`]).
+    pub fn sleep_holds_at(body: &Body, hour: &mut content::SleepHour<'_>) -> bool {
         let c = &body.condition;
         let need = c.hunger.points().max(c.thirst.points());
-        Some(c.fatigue.0 / (GAUGE_SCALE / 10) >= sleep.onset_tenths(hour, false, need))
+        c.fatigue.0 / (GAUGE_SCALE / 10) >= hour.onset_tenths(false, need)
     }
 
     /// How far a body standing on `pos` sees a body, a camp or a landmark
