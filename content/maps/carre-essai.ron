@@ -1,0 +1,39 @@
+// The test square of map C′ (D71; step 1 of the card
+// content/ai-reserve/review/vivarium/carte-neuve/fiche-carte-neuve-2026-12-06.md):
+// what a recipe can lay today on a small square. A recipe works in cells
+// of 64 m, so its smallest square is 128 m; this one is 256 m (four
+// cells), the card's 50 × 50 m in its middle. It holds the foot of a
+// limestone scarp, a stream, a lake's corner with its marsh on the
+// clay-to-be shore, chalk and sandstone as the bedrock. Not yet (the
+// card's step 3): the shelter and the cave in the scarp, the spring, the
+// clay, the flint, the ochre, the scarp as rock. See c-prime.ron for the
+// fields.
+(
+    name: "carre-essai",
+    side_m: 256,
+    areas: {
+        "tout": Everywhere,
+        "plateau": Polygon([(110, -200), (500, -200), (500, 110), (110, 40)]),
+        "lac": Ellipse(x: 190, y: 195, rx: 75, ry: 55, turn_deg: 15),
+        "marais": Ellipse(x: 105, y: 215, rx: 70, ry: 45, turn_deg: -10),
+        "craie": Polygon([(-200, 120), (60, 120), (60, 500), (-200, 500)]),
+        "gres": Polygon([(60, 230), (500, 230), (500, 500), (60, 500)]),
+    },
+    ground: (level_m: 113, noise_m: 1, lattice_m: 128, rise_m_per_km: 10, border_m: 12),
+    plateaus: [(area: "plateau", level_m: 135, noise_m: 2, karst: true)],
+    lakes: [(area: "lac", level_m: 110, depth_m: 9)],
+    rivers: [
+        (
+            points: [(30, 60), (90, 120), (160, 180)],
+            discharge_l_s: 300,
+            levels_m: (113, 110),
+            floor_m: 0,
+            flank_per_mille: 300,
+        ),
+    ],
+    marshes: [(area: "marais", level_cm: 11040)],
+    pays: [(name: "le carré", area: "tout", forest_per_mille: 300, woods_lattice_m: 96)],
+    rock: limestone,
+    rocks: [(rock: chalk, area: "craie"), (rock: sandstone, area: "gres")],
+    starts: [(name: "A", x: 40, y: 200, radius_m: 80)],
+)

@@ -43,7 +43,7 @@ clock, the only field no seed decides.
 | Key | Meaning | Unit or form |
 |---|---|---|
 | `meta.format` | The format marker, `1` since 22 November 2026, `2` since 26 November 2026 (the ways' `worth_half_tiles` became `worth_half_minutes`), `3` since 3 December 2026 (`chain.away[]`: `stopped` and `stopped_by` gone, `exhausted` now overcome on its feet) | integer |
-| `meta.settings.world` | The world; `"vivarium-wide"` the vivarium's zone twice as wide, `"vivarium-huge"` the same zone 16,384 m a side (24 November 2026) | `"vivarium"`, `"vivarium-wide"`, `"vivarium-huge"` or `"patch"` |
+| `meta.settings.world` | The world; `"vivarium-wide"` the vivarium's zone twice as wide, `"vivarium-huge"` the same zone 16,384 m a side (24 November 2026) | `"vivarium"`, `"vivarium-wide"`, `"vivarium-huge"`, `"patch"`, or `"recette:<name>:<seed>"`, a map made from a recipe (D71, 6 December 2026) |
 | `meta.settings.side` | A patch's side; `null` on the vivarium's world | tiles |
 | `meta.settings.people` | People born at each camp: the whole band with the pyramid start, the grown alone with the founders' | count |
 | `meta.settings.start` | How a camp is born (`--start`, the life lot, 25 November 2026): `"pyramid"`, a band of every age shaped on the Hadza and the !Kung (D41, amended), the default since then; `"founders"`, the grown of `adult_years` with `children` and `infants`, as every run before; a run without the key is a founders' run | `"pyramid"` or `"founders"` |

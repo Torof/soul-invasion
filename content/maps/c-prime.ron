@@ -1,0 +1,114 @@
+// Map C′, "le causse et le lac" (docs/04-architecture.md, D71; the
+// project lead's choice of 6 December 2026, sketch
+// content/ai-reserve/review/vivarium/carte-neuve/croquis-C-prime.png).
+// Read by the vivarium only (`--world recette:c-prime`); one recipe and a
+// seed make one map, another seed a sister of the same family.
+//
+// Metres from the map's north-west corner, x to the east, y to the south.
+// The map is 6,144 m a side (96 cells of 64 m, 36,864 chunks). Three pays:
+// 1 the causse, lean (a karst limestone plateau, its scarp, its gorge);
+// 2 the lake country, rich (one lake and its marsh, open ground and
+// woods); 3 the wooded south (sandstone, a chalk rise). Not laid yet (the
+// card's step 3): springs, clay, ochre, flint by the rock, caves, rock
+// shelters, dolines, the scarp drawn as rock, the pays' richness.
+//
+// areas:    named shapes the rest refers to: Ellipse(x, y, rx, ry,
+//           turn_deg clockwise from the east), Polygon([corners]), or
+//           Everywhere. Their borders wander by ground.border_m.
+// ground:   level_m by the lakes, its noise (noise_m either way, swells of
+//           lattice_m), its rise away from the lakes (m a km).
+// plateaus: an area at its own level; karst: no brook runs on it.
+// hills:    smooth bumps (top, foot's radius, height).
+// lakes:    an area, the water's level, the basin's depth (8 m at least).
+// rivers:   points upstream first, discharge (L/s), levels at both ends,
+//           the valley's floor each side (m) and flank (per mille; 750 is
+//           the steepest ground, a gorge in the plateau), fords.
+// marshes:  an area whose ground lies flat at level_cm: grass, waterlogged.
+// pays:     an area and its share of forest (per mille, exact), the size
+//           of its woods' patches; the later over the earlier.
+// rock, rocks: the bedrock, and by area (the later over the earlier).
+// starts:   a disc per tribe, A first (the map's camp).
+(
+    name: "c-prime",
+    side_m: 6144,
+    areas: {
+        "tout": Everywhere,
+        "causse": Polygon([
+            (1600, -200), (2300, 900), (3000, 1600), (3500, 2600),
+            (4400, 3100), (5200, 3900), (6400, 4300), (6400, -200),
+        ]),
+        "lac": Ellipse(x: 2250, y: 3550, rx: 850, ry: 520, turn_deg: 20),
+        "marais-ouest": Ellipse(x: 1450, y: 4050, rx: 800, ry: 450, turn_deg: 29),
+        "marais-embouchure": Ellipse(x: 3150, y: 3750, rx: 420, ry: 260, turn_deg: 11),
+        "sud": Polygon([
+            (-200, 4550), (900, 4750), (1600, 4500), (2400, 4300), (3400, 4450),
+            (4300, 4750), (6400, 4600), (6400, 6400), (-200, 6400),
+        ]),
+        "craie": Ellipse(x: 4900, y: 5250, rx: 900, ry: 500, turn_deg: -11),
+    },
+    ground: (
+        level_m: 120,
+        noise_m: 6,
+        lattice_m: 1400,
+        rise_m_per_km: 4,
+        border_m: 90,
+    ),
+    plateaus: [
+        (area: "causse", level_m: 255, noise_m: 15, karst: true),
+    ],
+    hills: [
+        // Two points of view on the causse, the chalk rise in the south.
+        (x: 4900, y: 1100, radius_m: 700, height_m: 30),
+        (x: 3500, y: 900, radius_m: 500, height_m: 20),
+        (x: 4900, y: 5250, radius_m: 900, height_m: 30),
+    ],
+    lakes: [
+        (area: "lac", level_m: 112, depth_m: 14),
+    ],
+    rivers: [
+        // Out of the gorge, into the lake by the east.
+        (
+            points: [
+                (6240, 1500), (5400, 1900), (4800, 2300), (4200, 2550),
+                (3600, 2950), (2950, 3350), (2700, 3450),
+            ],
+            discharge_l_s: 6000,
+            levels_m: (150, 112),
+            floor_m: 64,
+            flank_per_mille: 750,
+            fords: [(5700, 1770), (5000, 2170)],
+        ),
+        // Out of the lake to the south-west, through the marsh: the same
+        // water as comes in (the sketch's brook; a lake sends out what it
+        // receives).
+        (
+            points: [
+                (1750, 3800), (1550, 3950), (1100, 4600), (700, 5300),
+                (400, 5800), (300, 6250),
+            ],
+            discharge_l_s: 6500,
+            levels_m: (112, 106),
+            floor_m: 192,
+            flank_per_mille: 150,
+            fords: [(900, 4950)],
+        ),
+    ],
+    marshes: [
+        (area: "marais-ouest", level_cm: 11260),
+        (area: "marais-embouchure", level_cm: 11260),
+    ],
+    pays: [
+        (name: "le pays du lac", area: "tout", forest_per_mille: 350, woods_lattice_m: 700),
+        (name: "le causse", area: "causse", forest_per_mille: 120, woods_lattice_m: 500),
+        (name: "le bas-pays sud", area: "sud", forest_per_mille: 650, woods_lattice_m: 800),
+    ],
+    rock: limestone,
+    rocks: [
+        (rock: sandstone, area: "sud"),
+        (rock: chalk, area: "craie"),
+    ],
+    starts: [
+        (name: "A", x: 1750, y: 2550, radius_m: 380),
+        (name: "B", x: 3300, y: 5150, radius_m: 380),
+    ],
+)

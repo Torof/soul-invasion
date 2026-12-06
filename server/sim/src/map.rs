@@ -279,6 +279,14 @@ pub const PLAN_GENERATOR: u32 = 3;
 /// only when asked (`--world vivarium`).
 pub const VIVARIUM_GENERATOR: u32 = 4;
 
+/// The generator of a map made from a recipe (D71, the project lead's
+/// map C′ of 6 December 2026): the recipe's region
+/// ([`crate::plan::Recipe`]) cut and refined like the vivarium's zone. The
+/// recipe is content the spec does not hold, so a spec of this version
+/// is refused ([`MapSpec::check`]): only the vivarium makes such a map,
+/// and never stores it.
+pub const RECIPE_GENERATOR: u32 = 5;
+
 /// A world saved before versions were stored was made by the first.
 fn first_generator() -> u32 {
     FIRST_GENERATOR
@@ -304,6 +312,11 @@ pub enum MapSpecError {
     /// No generator of this build.
     #[error("generator version {0} is unknown to this build (1 to {VIVARIUM_GENERATOR})")]
     Generator(u32),
+    /// A map made from a recipe, which a spec does not hold.
+    #[error(
+        "generator version {RECIPE_GENERATOR} makes a map from a recipe, which a spec does not hold"
+    )]
+    Recipe,
     /// A window of the atlas is square, the vivarium's of one size.
     #[error("generator version {generator} makes a map of {side} tiles a side only")]
     Window {
@@ -328,6 +341,9 @@ impl MapSpec {
             return Err(MapSpecError::Size { width, height });
         }
         if let MapSpec::Valley { generator, .. } = *self {
+            if generator == RECIPE_GENERATOR {
+                return Err(MapSpecError::Recipe);
+            }
             if !(FIRST_GENERATOR..=VIVARIUM_GENERATOR).contains(&generator) {
                 return Err(MapSpecError::Generator(generator));
             }
@@ -475,6 +491,10 @@ impl Map {
             assert_eq!(width, height, "a window of the atlas is square");
             return Self::on_window(Window::atlas(seed, width), seed);
         }
+        assert_ne!(
+            generator, RECIPE_GENERATOR,
+            "a recipe's map is made from its recipe (Map::on_recipe)"
+        );
         if generator == VIVARIUM_GENERATOR {
             let zone = crate::plan::Zone::of_side(width)
                 .filter(|_| width == height)
@@ -526,6 +546,13 @@ impl Map {
     pub fn vivarium_of(zone: crate::plan::Zone) -> Self {
         let side = zone.side();
         Self::valley_by(VIVARIUM_GENERATOR, side, side, crate::plan::VIVARIUM_SEED)
+    }
+
+    /// The map of `recipe` for `seed` (generator version 5, D71): its
+    /// window ([`crate::plan::Recipe::window`]), the camp at its first
+    /// start.
+    pub fn on_recipe(recipe: &crate::plan::Recipe, seed: u64) -> Self {
+        Self::on_window_by(recipe.window(seed), seed, RECIPE_GENERATOR)
     }
 
     /// The map of an atlas's `window`: its waters, the valley's woods
@@ -627,6 +654,15 @@ impl Map {
             Made::Valley(land) => land.relief().map(|w| w.biome(i64::from(x), i64::from(y))),
             Made::Filled(_) => None,
         }
+    }
+
+    /// Whether `pos` is waterlogged ground: grass in a marsh's biome (a
+    /// recipe's marsh, D71). A flag on the grass, no terrain of its own:
+    /// nothing on the wire changes, and no rule reads it yet (walking in
+    /// the marsh comes with the marsh, the card's step 3).
+    #[must_use]
+    pub fn waterlogged(&self, pos: Pos) -> bool {
+        self.get(pos) == Some(Terrain::Grass) && self.biome(pos) == Some(crate::plan::Biome::Marsh)
     }
 
     /// The kind of place `pos` is for trees; `Habitat::None` on water,
