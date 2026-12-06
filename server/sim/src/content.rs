@@ -4213,6 +4213,16 @@ pub struct Thought {
     /// work, not itself alone. 0, or absent: each plant weighed alone.
     #[serde(default)]
     pub patch_tiles: u32,
+    /// How many goals at most a choice of a place to gather at or of a
+    /// food lying weighs whole, the best by the straight line (the project
+    /// lead, 6 December 2026: « weigh the true path, and ask "barred?",
+    /// only for the 3 best goals by a rough straight-line estimate »):
+    /// their walks by the body's map and whether its map bars them. 0, or
+    /// absent: no cap; the goals are weighed whole from the best by the
+    /// straight line down, until none left can beat the best weighed (the
+    /// same choice as weighing them all).
+    #[serde(default)]
+    pub true_walk_goals: u32,
     /// Whether food laid at or taken from a hearth's reserve (D58) makes
     /// the bodies of that hearth at the camp think again, awake or asleep.
     /// False, or absent: nobody (D58, amended 26 November 2026 by the
@@ -4376,6 +4386,7 @@ impl Default for Thought {
             place_tiles: 16,
             places_remembered: 48,
             patch_tiles: 4,
+            true_walk_goals: 0,
             hearth_wakes: false,
             wake_on_interrupt: true,
             wake_asleep: true,

@@ -513,6 +513,20 @@
     //                    the walk are the patch's; a tree or bush holding
     //                    them alone is weighed alone, as before. 0: each
     //                    plant alone.
+    // true_walk_goals:   0 — a body choosing a place to gather at or a
+    //                    food lying to go for ranks them by the straight
+    //                    line, a walk never shorter than its map's, and
+    //                    weighs them whole (their walks by its map, whether
+    //                    its map bars them) from the best down, until none
+    //                    left can beat the best weighed: the same choice
+    //                    as weighing them all, a tenth of the walks weighed
+    //                    (the project lead, 6 December 2026: « on préfère
+    //                    avoir une pensée qui va avoir 5 conséquences que
+    //                    500 pensées qui ne vont pas avoir de
+    //                    conséquences »). N > 0: at most the N best by the
+    //                    straight line are weighed whole (his « 3 best »);
+    //                    measured on 6 December 2026, 3 chose worse places
+    //                    (more lost in the dark, more nights out).
     // hearth_wakes:      false — food laid at or taken from a hearth's
     //                    reserve makes nobody think again, awake or
     //                    asleep (the project lead, 26 November 2026: "in
@@ -547,6 +561,7 @@
         place_tiles: 16,
         places_remembered: 48,
         patch_tiles: 4,
+        true_walk_goals: 0,
         hearth_wakes: false,
         wake_on_interrupt: false,
         wake_asleep: false,
