@@ -6138,7 +6138,13 @@ impl World {
     }
 
     /// [`World::seen_mm`] under the sky's light `sky` ([`World::sky_now`]).
-    fn seen_mm_under(&self, pos: Pos, rules: &Content, fruit: bool, sky: Option<f64>) -> Option<u32> {
+    fn seen_mm_under(
+        &self,
+        pos: Pos,
+        rules: &Content,
+        fruit: bool,
+        sky: Option<f64>,
+    ) -> Option<u32> {
         let light = rules.movement.light.as_ref()?;
         let lux = self.lux_under(pos, rules, sky?);
         let target = if fruit { &light.fruit } else { &light.body };
@@ -10458,6 +10464,65 @@ mod tests {
             }
         }
         assert_eq!(w.body(BodyId(1)).expect("body 1").at(), target.centre());
+    }
+
+    #[test]
+    fn a_walk_planned_again_is_read_back_until_a_tree_falls() {
+        let mut w = wooded_world();
+        let mut rules = wooded_rules();
+        let open = |w: &World, p: Pos| {
+            w.map()
+                .get(p)
+                .and_then(|t| rules.movement.cost(t))
+                .is_some()
+                && !w.is_trunk(p)
+        };
+        let (chunk, lone) = every_chunk(&w)
+            .into_iter()
+            .flat_map(|c| w.trees_in(c).iter().map(|t| (c, *t)).collect::<Vec<_>>())
+            .find(|(_, t)| {
+                let t = t.at.tile();
+                (-3..=3).all(|dy| {
+                    (-8..=8).all(|dx| (dx, dy) == (0, 0) || open(&w, Pos::new(t.x + dx, t.y + dy)))
+                })
+            })
+            .expect("a lone tree in the meadow");
+        let tile = lone.at.tile();
+        let (start, target) = (Pos::new(tile.x - 8, tile.y), Pos::new(tile.x + 8, tile.y));
+        let mut events = Vec::new();
+        w.queue(Intention::Teleport {
+            body: BodyId(1),
+            target: start,
+        });
+        w.advance(1, &rules, &mut events);
+        // No search: the body walks straight, stepping round the trunk.
+        rules.movement.path_budget_tiles = 1;
+        let index = w.index_of(BodyId(1)).expect("body 1");
+        let sight = 20;
+        let fresh = |w: &World| format!("{:?}", w.plan_walk(index, target, sight, &rules));
+        let round = fresh(&w);
+        assert_eq!(
+            format!("{:?}", w.plan_kept(index, target, sight, &rules)),
+            round
+        );
+        // Read back, the same plan and the same work.
+        assert_eq!(
+            format!("{:?}", w.plan_kept(index, target, sight, &rules)),
+            round
+        );
+        // The tree felled, the way is planned again: straight on now.
+        let mut changes = crate::changes::ChunkChanges {
+            version: 3,
+            ..Default::default()
+        };
+        changes.felled.insert(lone.key);
+        w.restore_changes(chunk, changes);
+        let straight = fresh(&w);
+        assert_ne!(straight, round, "the trunk no longer stands in the way");
+        assert_eq!(
+            format!("{:?}", w.plan_kept(index, target, sight, &rules)),
+            straight
+        );
     }
 
     #[test]

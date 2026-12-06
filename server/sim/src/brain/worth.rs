@@ -377,10 +377,13 @@ type Cycles = (
 #[derive(Debug, Default)]
 struct Parts {
     /// The curves the tables are of.
-    curves: Option<(Vec<(u32, u32)>, Vec<(u32, u32)>)>,
+    curves: Option<(Curve, Curve)>,
     short: Vec<u16>,
     deep: Vec<u16>,
 }
+
+/// A curve of the law of tiredness: (fatigue, per cent) points.
+type Curve = Vec<(u32, u32)>;
 
 /// A part of the productivity not yet read ([`Parts`]).
 const NOT_READ: u16 = u16::MAX;
@@ -405,7 +408,11 @@ impl Parts {
     fn permille(&mut self, law: &Tiredness, spent: Spent) -> u64 {
         let mut part = |deep: bool, raw: u64| {
             let milli = Tiredness::part_milli(raw);
-            let table = if deep { &mut self.deep } else { &mut self.short };
+            let table = if deep {
+                &mut self.deep
+            } else {
+                &mut self.short
+            };
             let slot = &mut table[usize::try_from(milli).expect("small")];
             if *slot == NOT_READ {
                 *slot = u16::try_from(law.part_permille(deep, milli)).expect("at most 1000");
@@ -525,7 +532,12 @@ impl Ahead<'_> {
         let (short, deep) = if kept == NOT_RISEN {
             let rise = self
                 .tiredness
-                .rise(self.needs, self.at_pace(permille), self.step(), self.per_day)
+                .rise(
+                    self.needs,
+                    self.at_pace(permille),
+                    self.step(),
+                    self.per_day,
+                )
                 .expect("an effort, not a rest");
             rises[slot] = rise;
             rise

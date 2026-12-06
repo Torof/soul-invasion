@@ -1850,7 +1850,10 @@ pub struct SleepHour<'a> {
 impl SleepHour<'_> {
     /// The need's part, in tenths of a point.
     fn need(&mut self, need: u32) -> u64 {
-        let Some(slot) = usize::try_from(need).ok().and_then(|n| self.needs.get_mut(n)) else {
+        let Some(slot) = usize::try_from(need)
+            .ok()
+            .and_then(|n| self.needs.get_mut(n))
+        else {
             return self.sleep.need_tenths(need);
         };
         if *slot == NOT_READ {
