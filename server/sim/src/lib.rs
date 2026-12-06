@@ -2060,8 +2060,69 @@ pub enum Thought {
     NoWay,
 }
 
+/// The walks planned lately ([`World::plan_walk`]): a plan is a pure
+/// answer of where the body stands (to the millimetre), where it is in
+/// skirting, the legs it went, its target and its sight, over a ground
+/// that changes only when a tree falls (the terrain is the map's, the
+/// trunks the seed's less those felled). A plan asked again from the same
+/// place toward the same target is read back, the same route and the
+/// same work counted, rather than searched again; all are forgotten when
+/// a tree falls or the content changes. Held in [`PLAN_SLOTS`] slots, a
+/// plan in the slot of its key, the last asked kept.
+#[derive(Debug, Clone, Default)]
+struct Plans {
+    /// The fellings counted when these were planned.
+    fellings: u64,
+    slots: Vec<Option<(PlanKey, Plan, u32)>>,
+}
+
+/// What a plan is the answer of ([`Plans`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PlanKey {
+    from: FinePos,
+    skirted: Skirted,
+    went: Vec<Pos>,
+    target: Pos,
+    sight: i32,
+}
+
+/// The slots of [`Plans`].
+const PLAN_SLOTS: usize = 16_384;
+
+impl Plans {
+    /// The slot of `key`.
+    fn slot(key: &PlanKey) -> usize {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        key.hash(&mut hasher);
+        usize::try_from(hasher.finish() % PLAN_SLOTS as u64).unwrap_or(0)
+    }
+
+    /// The plan kept for `key`, planned over the ground of `fellings`.
+    fn get(&mut self, fellings: u64, key: &PlanKey) -> Option<(Plan, u32)> {
+        if fellings != self.fellings {
+            self.slots.clear();
+            self.fellings = fellings;
+            return None;
+        }
+        match self.slots.get(Self::slot(key)) {
+            Some(Some((k, plan, work))) if k == key => Some((plan.clone(), *work)),
+            _ => None,
+        }
+    }
+
+    /// Keeps `plan`, the answer of `key`.
+    fn keep(&mut self, key: PlanKey, plan: &Plan, work: u32) {
+        if self.slots.is_empty() {
+            self.slots.resize_with(PLAN_SLOTS, || None);
+        }
+        let slot = Self::slot(&key);
+        self.slots[slot] = Some((key, plan.clone(), work));
+    }
+}
+
 /// Where a body is in skirting an obstacle for its current order (D32).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 enum Skirted {
     /// It has not skirted.
     #[default]
@@ -2073,6 +2134,7 @@ enum Skirted {
 }
 
 /// How a body sets off ([`World::plan_walk`]).
+#[derive(Debug, Clone)]
 enum Plan {
     /// Along a way found to the target.
     Path(Vec<FinePos>),
@@ -2244,6 +2306,10 @@ pub struct World {
     /// read by no rule. Never persisted.
     #[serde(skip)]
     path_searches: [u64; 4],
+    /// The walks planned lately, kept while no tree falls ([`Plans`]).
+    /// Never persisted: planned again, the same.
+    #[serde(skip)]
+    plans: Plans,
     /// The wall time the walks' searches took ([`World::path_nanos`]),
     /// in nanoseconds: a measure, never kept.
     #[serde(skip)]
@@ -2413,6 +2479,7 @@ impl<'de> serde::Deserialize<'de> for World {
             grow_due: true,
             searches: Searches::default(),
             path_searches: [0; 4],
+            plans: Plans::default(),
             path_nanos: 0,
             piloted: BTreeSet::new(),
             homes: BTreeMap::new(),
@@ -2546,6 +2613,7 @@ impl World {
             grow_due: true,
             searches: Searches::default(),
             path_searches: [0; 4],
+            plans: Plans::default(),
             path_nanos: 0,
             piloted: BTreeSet::new(),
             homes: BTreeMap::new(),
@@ -2581,6 +2649,8 @@ impl World {
         self.spawns.clone_from(&content.spawns);
         self.geology.clone_from(&content.geology);
         self.open_ground.clone_from(&content.open_ground);
+        // The trunks may stand elsewhere: the plans made are forgotten.
+        self.plans = Plans::default();
         self.flora.clone_from(&content.flora);
         self.crops.clone_from(&content.crops);
         self.crop_keys = self.crops.iter().map(crops::key_of).collect();
@@ -5537,7 +5607,7 @@ impl World {
         // within it.
         let tile = from.tile();
         let sight = i32::try_from(self.sight_tiles_at(tile, rules)).unwrap_or(i32::MAX);
-        let (plan, work) = self.plan_walk(index, target, sight, rules);
+        let (plan, work) = self.plan_kept(index, target, sight, rules);
         let in_sight = target.x.abs_diff(tile.x) <= sight.unsigned_abs()
             && target.y.abs_diff(tile.y) <= sight.unsigned_abs();
         let no_way = !matches!(plan, Plan::Path(_));
@@ -5662,6 +5732,26 @@ impl World {
     fn plan_walk(&self, index: usize, target: Pos, sight: i32, rules: &Content) -> (Plan, u32) {
         let body = &self.bodies[index];
         self.plan_from((body.at, body.skirted, &body.went), target, sight, rules)
+    }
+
+    /// [`World::plan_walk`], read back when the same plan was made lately
+    /// over the same ground ([`Plans`]).
+    fn plan_kept(&mut self, index: usize, target: Pos, sight: i32, rules: &Content) -> (Plan, u32) {
+        let body = &self.bodies[index];
+        let key = PlanKey {
+            from: body.at,
+            skirted: body.skirted,
+            went: body.went.clone(),
+            target,
+            sight,
+        };
+        let fellings = self.ground_cache.fellings();
+        if let Some(kept) = self.plans.get(fellings, &key) {
+            return kept;
+        }
+        let (plan, work) = self.plan_walk(index, target, sight, rules);
+        self.plans.keep(key, &plan, work);
+        (plan, work)
     }
 
     /// The way `body`, set off now on a new order toward `target`, would

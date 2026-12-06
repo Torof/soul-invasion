@@ -552,6 +552,13 @@ impl Ground {
         self.lock().versions.insert(chunk, version);
     }
 
+    /// How many times the trees felled changed: the trunks, and the
+    /// ways round them, are those of before while it holds.
+    #[must_use]
+    pub fn fellings(&self) -> u64 {
+        self.lock().fellings
+    }
+
     /// Sets the trees of the seed felled in `chunk` (D57, amended 27
     /// November 2026): as a tree falls, and as a world is loaded. A
     /// patch: the chunk's seed trees held stay, those felled are taken
