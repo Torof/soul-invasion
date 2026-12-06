@@ -4437,7 +4437,11 @@ impl Mind {
                 .carte
                 .way_tiles((here, view_from(world, rules, here), lived), &sees)
             {
-                return way.saturating_add(tiles(landmark, to));
+                // Never shorter than the straight line (the real law):
+                // each leg of its way is counted in whole tiles, rounded
+                // down, and a way of many legs came out shorter (6
+                // December 2026: 0.4 % of the walks weighed).
+                return way.saturating_add(tiles(landmark, to)).max(tiles(here, to));
             }
         }
         tiles(here, to).saturating_mul(self.carte.detour_permille()) / 1000
@@ -4463,9 +4467,11 @@ impl Mind {
             self.carte.lived_in(place_of(from, side)),
         ) && let Some((way, home_mark, mark)) = self.carte.between(at_home, lived)
         {
+            // Never shorter than the straight line ([`Mind::walk_cost`]).
             return way
                 .saturating_add(tiles(home_mark, home))
-                .saturating_add(tiles(mark, from));
+                .saturating_add(tiles(mark, from))
+                .max(tiles(from, home));
         }
         tiles(from, home).saturating_mul(self.carte.detour_permille()) / 1000
     }
@@ -13733,45 +13739,52 @@ fn food_to_go_for(
         worth_by((kj, 0), (way_home, 0), Trip { dark_kj, ..trip }).max(0)
     });
     let tiles = |d: i64| u64::try_from(d.isqrt()).unwrap_or(u64::MAX);
-    // Weighed lazily (the light brain, 5 December 2026), with the same
-    // choice: each food ranked by what its trip is worth at most whatever
-    // the dark ([`worth_bound`]), then its line looked along and its dark
-    // weighed from the best rank down, until no rank left can beat the
-    // best weighed (before, the line to each food it remembered was
-    // looked along first).
+    // Weighed lazily (the light brain, 5 December 2026): each food ranked
+    // by what its trip is worth at most whatever the dark ([`worth_bound`]),
+    // its walks by the straight line, a walk never shorter (the project
+    // lead, 6 December 2026: the true walk and « barred? » only for the
+    // goals that can win); then, from the
+    // best rank down, its walks by its map, its line looked along and its
+    // dark weighed, until no rank left can beat the best weighed. Before,
+    // the walks by its map of every food it remembered were weighed
+    // first.
     let mut ranked: Vec<Ranked> = mind
         .food
         .iter()
         .filter_map(|(&item, &(pos, kj))| {
-            let home = mind.walk_home(rules, pos);
             let d = far(pos, here);
-            let seen = within(pos, here, sight);
-            let there = if seen {
-                tiles(d)
-            } else {
-                mind.walk_cost(world, rules, (here, pos))
-            };
             let mut trip = mind.trip_now();
-            if seen {
+            if within(pos, here, sight) {
                 trip.light_umin = u64::MAX;
             }
-            let bound = worth_bound((kj, 0), (there, home), trip);
+            let straight = (tiles(d), straight_tiles(pos, mind.ways.home));
+            let bound = worth_bound((kj, 0), straight, trip);
             (bound > bar).then_some((
                 (bound, std::cmp::Reverse((d, item))),
                 pos,
                 trip,
-                (there, home),
+                straight,
                 kj,
             ))
         })
         .collect();
     ranked.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
     let mut best: Option<(i64, Near, Pos)> = None;
-    for ((bound, near), pos, trip, (there, home), kj) in ranked {
-        if best.is_some_and(|(worth, n, _)| (bound, near) <= (worth, n)) {
-            // Its worth is at most its bound: neither it nor any after it
-            // beats the best.
+    for ((rough, near), pos, trip, _, kj) in ranked {
+        if best.is_some_and(|(worth, n, _)| (rough, near) <= (worth, n)) {
+            // Its worth is at most its bound by the straight line: neither
+            // it nor any after it beats the best.
             break;
+        }
+        let home = mind.walk_home(rules, pos);
+        let there = if within(pos, here, sight) {
+            tiles(far(pos, here))
+        } else {
+            mind.walk_cost(world, rules, (here, pos))
+        };
+        let bound = worth_bound((kj, 0), (there, home), trip);
+        if bound <= bar || best.is_some_and(|(worth, n, _)| (bound, near) <= (worth, n)) {
+            continue;
         }
         if !open(pos) {
             continue;
@@ -16025,9 +16038,11 @@ fn place_to_gather(
     // A place's rank: the best its worth may be, then the tie-breaks of
     // the choice (more plants holding food, the lesser key).
     type Rank = (i64, u16, std::cmp::Reverse<PlaceKey>);
-    // With what weighing it whole asks: its load and share, its centre,
-    // its walks there and home.
-    type Ranked = (Rank, (u64, u64), u64, Pos, (u64, u64));
+    // With what weighing it whole asks: its load and share, its centre.
+    type Ranked = (Rank, (u64, u64), u64, Pos);
+    // Its walks there and home by the straight line first (the project
+    // lead, 6 December 2026: the true walk and « barred? » only for the
+    // goals that can win).
     let mut ranked: Vec<Ranked> = mind
         .places
         .iter()
@@ -16038,30 +16053,40 @@ fn place_to_gather(
             let load = load(bears, seen.best_kj, mind.room_g);
             let share = armful_permille(bears, load.0, mind.room_g);
             let at = place_centre(*key, side);
-            let there = mind.walk_cost(world, rules, (here, at));
-            let home = mind.walk_home(rules, at);
             let trip = Trip {
                 return_permille: share,
                 ..mind.trip_now()
             };
-            let bound = worth_bound(load, (there, home), trip);
+            let straight = (straight_tiles(here, at), straight_tiles(at, mind.ways.home));
+            let bound = worth_bound(load, straight, trip);
             // At most nothing: no choice, whatever its dark.
             (bound > 0).then_some((
                 (bound, seen.holding, std::cmp::Reverse(*key)),
                 load,
                 share,
                 at,
-                (there, home),
             ))
         })
         .collect();
     ranked.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
     let mut best: Option<Rank> = None;
-    for ((bound, holding, key), load, share, at, (there, home)) in ranked {
-        if best.is_some_and(|b| (bound, holding, key) <= b) {
-            // Its worth is at most its bound: neither it nor any after it
-            // beats the best, ties broken the same way.
+    for ((rough, holding, key), load, share, at) in ranked {
+        if best.is_some_and(|b| (rough, holding, key) <= b) {
+            // Its worth is at most its bound by the straight line: neither
+            // it nor any after it beats the best, ties broken the same way.
             break;
+        }
+        // Weighed whole: its walks by its map, its way barred or not,
+        // its dark.
+        let there = mind.walk_cost(world, rules, (here, at));
+        let home = mind.walk_home(rules, at);
+        let trip = Trip {
+            return_permille: share,
+            ..mind.trip_now()
+        };
+        let bound = worth_bound(load, (there, home), trip);
+        if bound <= 0 || best.is_some_and(|b| (bound, holding, key) <= b) {
+            continue;
         }
         if mind.barred(world, rules, (here, at)) {
             continue;
@@ -16072,6 +16097,12 @@ fn place_to_gather(
         }
     }
     best.map(|(worth, _, key)| (key.0, worth))
+}
+
+/// The straight line from `a` to `b`, in whole tiles: the walk a goal is
+/// first ranked by (branch and bound, 6 December 2026).
+fn straight_tiles(a: Pos, b: Pos) -> u64 {
+    u64::try_from(far(a, b).isqrt()).unwrap_or(u64::MAX)
 }
 
 /// A habit's byte (D56): the day it found a place new to it.
@@ -22153,6 +22184,86 @@ mod tests {
         assert_eq!(mind.forgotten().0, 1);
     }
 
+    /// [`place_to_gather`] weighing every place whole: the choice the
+    /// branch and bound by the straight line must give.
+    fn gather_weighing_every_place(
+        world: &World,
+        rules: &Content,
+        here: Pos,
+        mind: &Mind,
+        side: i32,
+    ) -> Option<(PlaceKey, i64)> {
+        let mut best: Option<(i64, u16, std::cmp::Reverse<PlaceKey>)> = None;
+        for (&key, place) in &mind.places {
+            if place.closed_now(&mind.seasons) {
+                continue;
+            }
+            let Some(seen) = place.bearing(&mind.seasons) else {
+                continue;
+            };
+            let bears = mind.seasons.now(seen.kind).map(|b| mind.stores.believed(b));
+            let load = load(bears, seen.best_kj, mind.room_g);
+            let share = armful_permille(bears, load.0, mind.room_g);
+            let at = place_centre(key, side);
+            let (there, home) = (
+                mind.walk_cost(world, rules, (here, at)),
+                mind.walk_home(rules, at),
+            );
+            let trip = Trip {
+                return_permille: share,
+                ..mind.trip_now()
+            };
+            if worth_bound(load, (there, home), trip) <= 0 || mind.barred(world, rules, (here, at))
+            {
+                continue;
+            }
+            let worth = worth_now(world, rules, mind, (load, share), (at, there, home));
+            let rank = (worth, seen.holding, std::cmp::Reverse(key));
+            if worth > 0 && best.is_none_or(|b| rank > b) {
+                best = Some(rank);
+            }
+        }
+        best.map(|(worth, _, key)| (key.0, worth))
+    }
+
+    #[test]
+    fn the_place_chosen_by_the_straight_line_first_is_the_one_every_place_weighed_gives() {
+        // The cost study of 6 December 2026: places ranked by their
+        // worth with their walks by the straight line (never longer than
+        // the walks by its map), weighed whole from the best down until
+        // none left can beat the best: the same choice, ties too.
+        let (world, rules, id, _) = by_a_ripe_bramble(0);
+        let start = world.body(id).unwrap().pos();
+        let side = place_side(&rules);
+        let own = place_of(start, side);
+        let mut mind = Mind::new(start);
+        mind.stores = store::Stores::default().knowing(&rules);
+        let food = food_now(&world, &rules);
+        let (bramble, hazel) = (food.numbers["bramble"], food.numbers["hazel"]);
+        mind_saw_seasons(&food, &mut mind);
+        for i in 0..40_i32 {
+            let key = (own.0 + (i * 7) % 23 - 11, own.1 + (i * 5) % 17 - 8);
+            let (kind, count) = if i % 5 == 0 {
+                (hazel, 1)
+            } else {
+                (bramble, 1 + u16::try_from(i % 4).unwrap())
+            };
+            mind.places.insert(key, place_with(&food, kind, count));
+        }
+        let mut chosen = 0;
+        for (dx, dy) in [(0, 0), (40, 0), (-90, 30), (160, -120), (5, 250)] {
+            let here = Pos::new(start.x + dx, start.y + dy);
+            let place = place_to_gather(&world, &rules, here, &mind, side, None);
+            assert_eq!(
+                place,
+                gather_weighing_every_place(&world, &rules, here, &mind, side),
+                "from {here:?}"
+            );
+            chosen += usize::from(place.is_some());
+        }
+        assert!(chosen >= 3, "{chosen}");
+    }
+
     #[test]
     fn it_goes_to_the_richer_place_unless_it_is_too_far() {
         let (world, rules, id, _) = by_a_ripe_bramble(0);
@@ -22569,6 +22680,51 @@ mod tests {
         assert_eq!(mind.walk_home(&rules, elsewhere), straight * detour / 1000);
         // By the camp, the steps straight.
         assert_eq!(mind.walk_home(&rules, Pos::new(42, 7)), 2);
+    }
+
+    #[test]
+    fn a_walk_by_its_map_is_never_shorter_than_the_straight_line() {
+        // The real law (6 December 2026): its ways are counted leg by
+        // leg in whole tiles, rounded down; a way of many legs came out
+        // shorter than the straight line, and the straight line is what a
+        // choice ranks its goals by first.
+        let rules = carte_rules();
+        let straight = |a: Pos, b: Pos| u64::try_from(far(a, b).isqrt()).unwrap();
+        // Out from home at (0, 0) to a place at (12, 20), 23.3 tiles
+        // walked, 23 counted; from (15, 25) in that square, 5.8 more, 5
+        // counted: 28 tiles home by its route, 29.2 straight.
+        let map = Map::filled(100, 100, Terrain::Grass);
+        let mut mind = Mind::new(Pos::new(0, 0));
+        walk_mind(
+            &map,
+            &rules,
+            &mut mind,
+            &line_of(Pos::new(0, 0), Pos::new(12, 20)),
+        );
+        let place = Pos::new(12, 20);
+        mind.places
+            .insert(place_of(place, place_side(&rules)), Place::default());
+        mind.arrive(&map, &rules, (carte::Kind::Gathered, place, 0));
+        let from = Pos::new(15, 25);
+        assert_eq!(mind.walk_home(&rules, from), straight(from, Pos::new(0, 0)));
+        assert_eq!(straight(from, Pos::new(0, 0)), 29);
+        // And over a river's crossing, everywhere.
+        let (world, _, mind, _, there) = a_crossing();
+        let home = Pos::new(40, 5);
+        for x in (0..200).step_by(13) {
+            for y in (0..200).step_by(17) {
+                let p = Pos::new(x, y);
+                assert!(mind.walk_home(&rules, p) >= straight(p, home), "{p:?}");
+                assert!(
+                    mind.walk_cost(&world, &rules, (there, p)) >= straight(there, p),
+                    "{p:?}"
+                );
+                assert!(
+                    mind.walk_cost(&world, &rules, (p, there)) >= straight(p, there),
+                    "{p:?}"
+                );
+            }
+        }
     }
 
     #[test]
