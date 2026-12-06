@@ -2764,3 +2764,122 @@ details.famc{background:var(--surface);border:1px solid var(--edge);border-radiu
 
 
 
+
+
+# --- every walk at once (6 December 2026, « Tous les trajets ») ---------------------------------
+
+def _path_d(flat):
+    """`[day, x, y, x, y, …]` → `M x y l dx dy …`, the shortest SVG path text."""
+    x, y = flat[1], flat[2]
+    out = [f"M{x} {y}l"]
+    for i in range(3, len(flat) - 1, 2):
+        dx, dy = flat[i] - x, flat[i + 1] - y
+        x, y = flat[i], flat[i + 1]
+        out.append(f"{dx}" if dx < 0 or len(out) == 1 else f" {dx}")
+        out.append(f"{dy}" if dy < 0 else f" {dy}")
+    return "".join(out)
+
+
+def all_walks_svg(d, w):
+    """One picture of every walk of the run (`reading.Store.walks_all`): one path a person a
+    journée, thin and translucent in its tribe's colour, so that where many walked darkens; the
+    camps at the run's end as circles by their people; each home change as a cross. The map's
+    picture is drawn under it by `ALL_WALKS_JS` from `/morceau/…?quoi=fond`.
+    Returns `(svg text, counts)`."""
+    m = d.get("map") or {}
+    W, Hh = m.get("tiles") or (d.get("meta") or {}).get("map_tiles") or [0, 0]
+    u = w["unit"]
+    vw, vh = max(1, round(W / u)), max(1, round(Hh / u))
+    ts = reading.tribes(d)
+    tribe_of = {str(p.get("id")): p.get("tribe") for p in d.get("people", [])}
+    names = {str(p.get("id")): p.get("name") for p in d.get("people", [])}
+    groups = {t: [] for t in ts}
+    other = []
+    lines = 0
+    for pid in sorted(w["people"], key=lambda k: int(k) if k.isdigit() else 0):
+        t = tribe_of.get(pid)
+        days = w["people"][pid]
+        lines += len(days)
+        title = f"n° {pid}" + (f" ({names[pid]})" if names.get(pid) else "") + (f", tribu {t}" if t else "") + \
+            f" : {len(days)} journée{'s' if len(days) > 1 else ''} de marche"
+        g = f'<g><title>{h(title)}</title>' + "".join(f'<path d="{_path_d(f)}"/>' for f in days) + "</g>"
+        (groups[t] if t in groups else other).append(g)
+    walks = "".join(f'<g class="tw-l t{h(t)}" stroke="{reading.tribe_color(t, i)}">{"".join(groups[t])}</g>'
+                    for i, t in enumerate(ts))
+    if other:
+        walks += f'<g class="tw-l" stroke="#888">{"".join(other)}</g>'
+    unit = lambda v: round(v / u)  # noqa: E731
+    # The camps at the run's end and the home changes.
+    camps = []
+    last = (d.get("settlements") or [{}])[-1] if d.get("settlements") else {}
+    for c in sorted(last.get("groups") or [], key=lambda c: -(c.get("people") or 0)):
+        at, n = c.get("at") or [0, 0], c.get("people") or 0
+        r = max(vw, vh) * 0.004 * math.sqrt(max(1, n))
+        bt = ", ".join(f"{t} {k}" for t, k in zip(ts, c.get("by_tribe") or []) if k)
+        camps.append(f'<g><title>{h(f"campement de {n} personne" + ("s" if n > 1 else "") + (f" ({bt})" if bt else "") + " à la fin")}</title>'
+                     f'<circle cx="{unit(at[0])}" cy="{unit(at[1])}" r="{r:.0f}"/>'
+                     + (f'<text x="{unit(at[0])}" y="{unit(at[1])}">{n}</text>' if n >= 5 else "") + "</g>")
+    crosses = []
+    k = max(vw, vh) * 0.005
+    for c in d.get("home_changes") or []:
+        to = c.get("to")
+        if not (isinstance(to, list) and len(to) == 2):
+            continue
+        x, y = unit(to[0]), unit(to[1])
+        tip = f"journée {c.get('day')} : n° {c.get('body')} change de foyer"
+        crosses.append(f'<g><title>{h(tip)}</title><path d="M{x - k:.0f} {y - k:.0f}L{x + k:.0f} {y + k:.0f}M{x - k:.0f} {y + k:.0f}L{x + k:.0f} {y - k:.0f}"/></g>')
+    fs = max(vw, vh) * 0.013
+    svg = (f'<svg class=tw-svg viewBox="0 0 {vw} {vh}" preserveAspectRatio="none" role=img aria-label="tous les trajets">'
+           f'<g class=tw-walks fill=none stroke-linejoin=round stroke-linecap=round>{walks}</g>'
+           f'<g class=tw-moves stroke="#111" fill=none>{"".join(crosses)}</g>'
+           f'<g class=tw-camps style="font-size:{fs:.0f}px">{"".join(camps)}</g></svg>')
+    return svg, {"lines": lines, "camps": len(camps), "crosses": len(crosses), "size": [vw, vh]}
+
+
+ALL_WALKS_CSS = """
+.tw-box{position:relative;width:min(100%,calc(92vh * var(--ar)));aspect-ratio:var(--ar);background:var(--surface);border:1px solid var(--edge);margin:.6em 0}
+.tw-box canvas,.tw-box svg{position:absolute;inset:0;width:100%;height:100%}
+.tw-box canvas{opacity:.45;image-rendering:pixelated}
+.tw-walks path{stroke-width:1px;stroke-opacity:.14;vector-effect:non-scaling-stroke}
+.tw-l>g:hover path{stroke-opacity:.9;stroke-width:2px}
+.tw-moves path{stroke-width:1.6px;vector-effect:non-scaling-stroke}
+.tw-camps circle{fill:#f2c230;fill-opacity:.85;stroke:#333;stroke-width:1px;vector-effect:non-scaling-stroke}
+.tw-camps text{text-anchor:middle;dominant-baseline:central;fill:#222;font-weight:600;pointer-events:none}
+.tw-legend{display:flex;flex-wrap:wrap;gap:.4em 1.2em;align-items:center;margin:.4em 0}
+.tw-legend label{display:inline-flex;gap:.35em;align-items:center;cursor:pointer}
+.tw-legend .sw{display:inline-block;width:1.6em;height:3px;border-radius:2px}
+.tw-legend .dot{display:inline-block;width:.9em;height:.9em;border-radius:50%;background:#f2c230;border:1px solid #333}
+"""
+
+ALL_WALKS_JS = r"""
+(() => {
+  const box = document.querySelector('.tw-box'); if (!box) return;
+  const svg = box.querySelector('svg');
+  document.querySelectorAll('.tw-legend input[data-t]').forEach(c => c.addEventListener('change', () => {
+    svg.querySelectorAll('.tw-l.t' + c.dataset.t).forEach(g => { g.style.display = c.checked ? '' : 'none'; });
+  }));
+  document.querySelectorAll('.tw-legend input[data-g]').forEach(c => c.addEventListener('change', () => {
+    svg.querySelector('.' + c.dataset.g).style.display = c.checked ? '' : 'none';
+  }));
+  // The map under the walks: the vivarium's picture, its dots (camps, living, dead) erased, as on the run page.
+  (async () => {
+    try {
+      const r = await fetch(box.dataset.fond); if (!r.ok) return;
+      const bmp = await createImageBitmap(await r.blob());
+      const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+      const g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
+      const im = g.getImageData(0, 0, c.width, c.height), p = im.data, marks = JSON.parse(box.dataset.marks || '[]');
+      const mark = i => marks.some(m => p[i] === m[0] && p[i + 1] === m[1] && p[i + 2] === m[2]);
+      for (let pass = 0; pass < 2; pass++)
+        for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+          const i = (y * c.width + x) * 4;
+          if (!mark(i)) continue;
+          const j = x > 1 ? i - 8 : y > 1 ? i - c.width * 8 : i + 8;
+          p[i] = p[j]; p[i + 1] = p[j + 1]; p[i + 2] = p[j + 2];
+        }
+      g.putImageData(im, 0, 0);
+      box.prepend(c);
+    } catch (e) { /* the walks stand without the map */ }
+  })();
+})();
+"""
