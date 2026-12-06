@@ -3,9 +3,9 @@
 // what a recipe can lay today on a small square. A recipe works in cells
 // of 64 m, so its smallest square is 128 m; this one is 256 m (four
 // cells), the card's 50 × 50 m in its middle. It holds the foot of a
-// limestone scarp, a stream come in at the west edge, a basin whose lake
-// the water fills, its marsh the stream's delta on the clay-to-be shore,
-// chalk and sandstone as the bedrock. Not yet (the
+// limestone scarp, a basin whose lake the rain fills, reeds where it is
+// shallow, chalk and sandstone as the bedrock. No stream: a brook's delta
+// (some 150 m at least) would fill so small a lake. Not yet (the
 // card's step 3): the shelter and the cave in the scarp, the spring, the
 // clay, the flint, the ochre, the scarp as rock. See c-prime.ron for the
 // fields.
@@ -15,22 +15,12 @@
     areas: {
         "tout": Everywhere,
         "plateau": Polygon([(110, -200), (500, -200), (500, 110), (110, 40)]),
-        "lac": Ellipse(x: 190, y: 195, rx: 75, ry: 55, turn_deg: 15),
         "craie": Polygon([(-200, 120), (60, 120), (60, 500), (-200, 500)]),
         "gres": Polygon([(60, 230), (500, 230), (500, 500), (60, 500)]),
     },
-    ground: (level_m: 113, noise_m: 1, lattice_m: 128, rise_m_per_km: 10, border_m: 12),
-    plateaus: [(area: "plateau", level_m: 135, noise_m: 2, karst: true)],
-    basins: [(area: "lac", floor_m: 101)],
-    valleys: [
-        (
-            points: [(-100, 10), (30, 60), (90, 120), (160, 180)],
-            floor_levels_m: (113, 111),
-            floor_m: 0,
-            flank_per_mille: 300,
-        ),
-    ],
-    inflows: [(x: 0, y: 50, discharge_l_s: 300)],
+    ground: (level_m: 114, tilt_m_per_km: 10, noise_m: 1, lattice_m: 128, border_m: 12),
+    plateaus: [(area: "plateau", level_m: 135, noise_m: 2, karst: true, scarp_m: 40)],
+    hollows: [(x: 190, y: 195, rx: 60, ry: 45, depth_m: 12, lake: true)],
     pays: [(name: "le carré", area: "tout", forest_per_mille: 300, woods_lattice_m: 96)],
     rock: limestone,
     rocks: [(rock: chalk, area: "craie"), (rock: sandstone, area: "gres")],

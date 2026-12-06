@@ -8,9 +8,12 @@
 // The map is 6,144 m a side (96 cells of 64 m, 36,864 chunks). Three pays:
 // 1 the causse, lean (a karst limestone plateau, its scarp, its gorge);
 // 2 the lake country, rich (one lake and its marsh, open ground and
-// woods); 3 the wooded south (sandstone, a chalk rise). Not laid yet (the
-// card's step 3): springs, clay, ochre, flint by the rock, caves, rock
-// shelters, dolines, the scarp drawn as rock, the pays' richness.
+// woods); 3 the wooded south (sandstone, a chalk band). Not laid yet (the
+// card's step 3): clay, ochre, flint by the rock, caves, rock shelters,
+// dolines, the scarp drawn as rock, the pays' richness.
+//
+// The reference is the lead's validated sketch (carte-neuve/croquis-C-prime.png,
+// croquis-reference-C-prime.py, sketch_c_prime): its relief, in metres.
 //
 // areas:    named shapes the rest refers to: Ellipse(x, y, rx, ry,
 //           turn_deg clockwise from the east), Polygon([corners]), or
@@ -20,21 +23,24 @@
 // only; the generator floods it from the map's edges, and the lake, its
 // one outlet, the rivers, the brooks and the marshes are what the water
 // does on that ground:
-// ground:   its level by the basins, its noise (noise_m either way, swells
-//           of lattice_m), its rise away from the basins (m a km).
-// plateaus: an area at its own level; karst: permeable, a brook sinks in
-//           it and comes out at its foot.
-// hills:    smooth bumps (top, foot's radius, height).
-// basins:   an area hollowed to its floor (m); the flood fills it to its
-//           spill: the lake, its level the lowest rim, its outlet there.
-// valleys:  a floor falling along a line (upstream first; m at both ends),
-//           its half-width beyond the line, its flank (per mille; 750 the
-//           steepest ground: a gorge in the plateau).
+// ground:   its level at the north edge, falling tilt_m_per_km to the
+//           south; its noise (noise_m either way, swells of lattice_m) and
+//           small bumps.
+// plateaus: an area at its own level behind its edge (a scarp scarp_m
+//           wide, the ground at its foot rising foot_rise_m over foot_m);
+//           karst: permeable, a brook sinks in it.
+// hills:    bells (top, spread, height).
+// hollows:  bells pressed in (middle, spreads, depth); lake: a lake's
+//           basin, the flood fills it to its spill, its one outlet there.
+// valleys:  a bed falling along a line (upstream first; m at both ends),
+//           its half-width beyond the line, its flank (per mille).
 // inflows:  water coming onto the map at its edge (L/s): it runs down the
 //           flood's way, a river.
-// fords:    a river's bar at its nearest point to each (within 200 m).
-// No marsh is placed: a lake's marsh is read where water comes in (a
-// delta at each mouth, a thin fringe elsewhere), a spring's fen where it
+// springs:  water coming out of the ground (L/s): a brook down from it,
+//           sinking in permeable ground and rising again below it.
+// fords:    a river's bar at its nearest point to each (within 400 m).
+// No marsh is placed: a lake's reeds are read where water comes in (a
+// delta at each mouth) and where it is shallow, a spring's fen where it
 // rises on flat, tight ground.
 // pays:     an area and its share of forest (per mille, exact), the size
 //           of its woods' patches; the later over the earlier.
@@ -48,65 +54,87 @@
     side_m: 6144,
     areas: {
         "tout": Everywhere,
+        // Behind the sketch's edge path (its line, smoothed as drawn),
+        // closed off the map.
         "causse": Polygon([
-            (1600, -200), (2300, 900), (3000, 1600), (3500, 2600),
-            (4400, 3100), (5200, 3900), (6400, 4300), (6400, -200),
+            (1564, -75), (1722, -18), (1799, 159), (1864, 385), (2043, 550),
+            (2184, 733), (2292, 907), (2397, 1053), (2559, 1124), (2687, 1222),
+            (2753, 1386), (2889, 1475), (3005, 1596), (3113, 1744), (3158, 1933),
+            (3214, 2122), (3334, 2283), (3413, 2449), (3472, 2626), (3616, 2726),
+            (3799, 2742), (3930, 2867), (4079, 2960), (4252, 3003), (4408, 3090),
+            (4551, 3205), (4642, 3377), (4778, 3514), (4938, 3630), (5053, 3784),
+            (5181, 3930), (5380, 3991), (5587, 4073), (5794, 4169), (6010, 4189),
+            (6183, 4241), (6308, 4277), (7000, 4300), (7000, -500), (1564, -500),
         ]),
-        "lac": Ellipse(x: 2250, y: 3550, rx: 850, ry: 520, turn_deg: 20),
         "sud": Polygon([
-            (-200, 4550), (900, 4750), (1600, 4500), (2400, 4300), (3400, 4450),
+            (-200, 4700), (900, 4850), (1600, 4850), (2400, 4700), (3400, 4550),
             (4300, 4750), (6400, 4600), (6400, 6400), (-200, 6400),
         ]),
+        // The sketch's chalk band: a flat band, no rise.
         "craie": Ellipse(x: 4900, y: 5250, rx: 900, ry: 500, turn_deg: -11),
     },
     ground: (
-        level_m: 120,
-        noise_m: 6,
-        lattice_m: 1400,
-        rise_m_per_km: 4,
-        border_m: 90,
+        level_m: 150,
+        tilt_m_per_km: 9,
+        noise_m: 5,
+        lattice_m: 900,
+        bumps_m: 2,
+        bumps_lattice_m: 250,
+        border_m: 40,
     ),
     plateaus: [
-        (area: "causse", level_m: 255, noise_m: 15, karst: true),
+        (
+            area: "causse",
+            level_m: 270,
+            noise_m: 10,
+            karst: true,
+            scarp_m: 260,
+            foot_rise_m: 18,
+            foot_m: 1200,
+        ),
     ],
     hills: [
-        // Two points of view on the causse, the chalk rise in the south.
-        (x: 4900, y: 1100, radius_m: 700, height_m: 30),
-        (x: 3500, y: 900, radius_m: 500, height_m: 20),
-        (x: 4900, y: 5250, radius_m: 900, height_m: 30),
+        // A point of view on the causse.
+        (x: 4900, y: 1100, spread_m: 450, height_m: 30),
     ],
-    basins: [
-        // The lake's hollow, its rim the ground around it.
-        (area: "lac", floor_m: 98),
+    hollows: [
+        // The lake's basin.
+        (x: 2250, y: 3550, rx: 750, ry: 420, depth_m: 26, lake: true),
+        // Two shallow flats, south-west and at the gorge's mouth.
+        (x: 1500, y: 4000, rx: 550, ry: 350, depth_m: 3),
+        (x: 3200, y: 3750, rx: 300, ry: 220, depth_m: 6),
     ],
     valleys: [
-        // The gorge: out of the causse's east edge down to the lake.
+        // The gorge: the river's bed cut down through the causse, from
+        // 210 m at the east edge to 112 m at its mouth, its walls 350 per
+        // mille.
         (
             points: [
-                (6240, 1500), (5400, 1900), (4800, 2300), (4200, 2550),
-                (3600, 2950), (2950, 3350), (2700, 3450),
+                (6304, 1509), (6119, 1542), (5896, 1696), (5616, 1770), (5390, 1882),
+                (5240, 2020), (5095, 2128), (4920, 2177), (4796, 2293), (4662, 2400),
+                (4502, 2430), (4348, 2475), (4184, 2521), (4063, 2658), (3923, 2768),
+                (3729, 2811), (3594, 2940), (3453, 3094), (3248, 3170), (3057, 3234),
+                (2956, 3361), (2880, 3414), (2828, 3425), (2802, 3433), (2787, 3446),
             ],
-            floor_levels_m: (150, 114),
-            floor_m: 64,
-            flank_per_mille: 750,
-        ),
-        // A shallow dale off the lake's west tip, then south to the map's
-        // edge: the lowest of the lake's rim, so the lake spills there.
-        (
-            points: [
-                (1600, 3480), (1050, 3450), (550, 3750), (350, 4600),
-                (300, 5400), (250, 6250),
-            ],
-            floor_levels_m: (113, 104),
-            floor_m: 192,
-            flank_per_mille: 150,
+            floor_levels_m: (210, 112),
+            floor_m: 20,
+            flank_per_mille: 350,
         ),
     ],
     inflows: [
         // The gorge's river, fed from far beyond the causse.
-        (x: 6143, y: 1500, discharge_l_s: 6000),
+        (x: 6120, y: 1530, discharge_l_s: 6000),
     ],
-    fords: [(5700, 1770), (5000, 2170), (330, 5000)],
+    springs: [
+        // At the causse's foot, fed by its rain sunk in the karst (some
+        // 150 L/s over 11.5 km², shared).
+        (x: 2250, y: 950, discharge_l_s: 35),
+        (x: 2950, y: 1750, discharge_l_s: 35),
+        (x: 4450, y: 3250, discharge_l_s: 35),
+        (x: 5300, y: 4050, discharge_l_s: 35),
+    ],
+    // Two in the gorge, two on the outlet (the tribes cross south).
+    fords: [(5700, 1770), (5000, 2170), (2000, 4900), (2000, 5700)],
     pays: [
         (name: "le pays du lac", area: "tout", forest_per_mille: 350, woods_lattice_m: 700),
         (name: "le causse", area: "causse", forest_per_mille: 120, woods_lattice_m: 500),

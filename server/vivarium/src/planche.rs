@@ -2,7 +2,7 @@
 //! land before anybody lives on it. Only reads the map.
 //!
 //! - **Left, the land**: the terrain under each point's middle (grass,
-//!   forest, river, ford, brook, rock), the marsh's waterlogged grass in
+//!   forest, river, ford, rock; a brook wherever one runs in the point), the marsh's waterlogged grass in
 //!   grey green, paler the higher, shaded by the relief (light from the
 //!   north-west), a contour every 10 m, the camps in red.
 //! - **Right, on a recipe's map, the ground under it**: the region's
@@ -53,10 +53,31 @@ pub fn sheet(map: &Map, camps: &[Pos], ground: Option<(&Recipe, &Region)>) -> Ve
     let mut terrain = Vec::with_capacity(n);
     let mut marsh = Vec::with_capacity(n);
     let mut dm = Vec::with_capacity(n);
+    // A brook is a metre or two wide: any of it in a pixel's tiles shows.
+    let brook_in = |px: u32, py: u32| {
+        (0..scale).any(|dy| {
+            (0..scale).any(|dx| {
+                let (x, y) = (px * scale + dx, py * scale + dy);
+                x < map.width()
+                    && y < map.height()
+                    && map.get(Pos::new(
+                        i32::try_from(x).expect("fits"),
+                        i32::try_from(y).expect("fits"),
+                    )) == Some(Terrain::Brook)
+            })
+        })
+    };
     for py in 0..h {
         for px in 0..w {
             let at = tile(px, py);
-            terrain.push(map.get(at));
+            let here = map.get(at);
+            terrain.push(
+                if scale > 1 && here != Some(Terrain::Water) && brook_in(px, py) {
+                    Some(Terrain::Brook)
+                } else {
+                    here
+                },
+            );
             marsh.push(map.waterlogged(at));
             dm.push(i32::from(map.elevation(at).unwrap_or(0)));
         }
