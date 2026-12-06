@@ -14715,10 +14715,14 @@ fn seen_clear(map: &Map, eyes: &[(Pos, i32)], (a, b): (Pos, Pos)) -> bool {
     // Only the stretches of the line some eye saw are looked at, each
     // once (lot 2b: before, every tile of the whole line, often a
     // thousand, read the land).
+    // A tile passable bars nothing, seen or not: the land is read first,
+    // the eyes only for water or rock (the cost study of 6 December
+    // 2026: the tile lies in an eye's view 99 % of the time, and each
+    // tile looked through every eye).
     let seen = |p: Pos| eyes.iter().any(|&(at, sight)| within(p, at, sight));
     seen_spans(eyes, (a.centre(), b.centre()))
         .into_iter()
-        .all(|(from, to)| crate::map::line_clear(from, to, |p| !seen(p) || map.is_passable(p)))
+        .all(|(from, to)| crate::map::line_clear(from, to, |p| map.is_passable(p) || !seen(p)))
 }
 
 /// The stretches of the line from `a` to `b` that lie within the sight
@@ -25651,7 +25655,7 @@ mod tests {
                 ("beast", beast.clone(), 60),
             );
             let body = world.body(id).unwrap();
-            weigh::night_out_risk(&world, &rules, (id, body, here, camp), &mind, &memory)
+            weigh::night_out_risk(&world, &rules, (id, body, here, camp), &mind, &memory, None)
         };
         let near = Pos::new(515, 500);
         assert_eq!(risk_at(far_off, false), 300);

@@ -172,7 +172,7 @@ pub(super) fn plans(
     // belief says « out at night », lying or walking), read as it perceives
     // here (alone, far...: a simplification, named, the walk nearing its
     // camp read as here).
-    let night_risk = night_out_risk(world, rules, (id, body, here, camp), mind, memory);
+    let night_risk = night_out_risk(world, rules, (id, body, here, camp), mind, memory, None);
     let (night_left, night_whole) = night_ahead(world, mind);
     let pace = u64::from(mind.night_pace.unwrap_or(1000).clamp(1, 1000));
     let per_minute = (world.calendar().ticks_per_day() / 1440).max(1);
@@ -282,12 +282,17 @@ pub(super) fn dark_walk_risk(
 /// the light one sets off in, or of a load, says nothing of a night lying
 /// down and is not counted. No such belief, no risk: the ignorant make the
 /// error.
+///
+/// `night`: whom it would lie with here ([`worth::night_here`]), when the
+/// caller counted it already; else counted here, once (the cost study of
+/// 6 December 2026: [`out_kj`] counted it, then each belief again).
 pub(super) fn night_out_risk(
     world: &World,
     rules: &Content,
     (id, body, here, camp): (BodyId, &Body, Pos, Pos),
     mind: &Mind,
     memory: &Store,
+    night: Option<worth::Night>,
 ) -> i64 {
     let Some(learning) = rules.needs.learning.as_ref() else {
         return 0;
@@ -298,6 +303,15 @@ pub(super) fn night_out_risk(
     }
     let cycle = world.calendar().days_per_cycle();
     let day = today_u32(world);
+    let night = std::cell::Cell::new(night);
+    let alone = || {
+        let n = night
+            .get()
+            .unwrap_or_else(|| worth::night_here(world, rules, (id, mind), here));
+        night.set(Some(n));
+        n.others == 0
+    };
+    let far = std::cell::OnceCell::new();
     let mut risk = 0;
     for held in mind
         .learner
@@ -317,8 +331,11 @@ pub(super) fn night_out_risk(
         for s in suspects {
             let holds = match s.clue {
                 Clue::SetOffLight(_) | Clue::Loaded => continue,
-                Clue::Alone => worth::night_here(world, rules, (id, mind), here).others == 0,
-                Clue::Walk(w) => night_far(world, rules, (body, here, camp), mind) == (w == 1),
+                Clue::Alone => alone(),
+                Clue::Walk(w) => {
+                    *far.get_or_init(|| night_far(world, rules, (body, here, camp), mind))
+                        == (w == 1)
+                }
                 Clue::Woods => world.map().get(here) == Some(crate::map::Terrain::Forest),
                 Clue::Moon => world.moon_lights(rules),
                 Clue::Season(season) => super::season_of_day(world, super::today(world)) == season,
@@ -418,8 +435,14 @@ pub(super) fn out_kj(
     let at_home = mind.home_night.unwrap_or(night);
     let lack = |n| i64::try_from(worth::night_ties(rules, mind.sociable, n)).unwrap_or(0);
     let ties = (lack(night) - lack(at_home)).max(0);
-    let risk = night_out_risk(world, rules, (id, body, here, mind.ways.home), mind, memory)
-        * caution_percent(rules, mind.will)
+    let risk = night_out_risk(
+        world,
+        rules,
+        (id, body, here, mind.ways.home),
+        mind,
+        memory,
+        Some(night),
+    ) * caution_percent(rules, mind.will)
         / 100;
     let permille = u64::try_from(ties + risk).unwrap_or(0);
     permille * need_kj_per_day(rules, body) / 1000
