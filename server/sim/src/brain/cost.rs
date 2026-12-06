@@ -238,7 +238,7 @@ pub struct Cost {
     /// again.
     pub changed: [u64; 17],
     /// The same register, coarse: by cause, the thoughts that took up the
-    /// same thing again ([`same_again`]): the same activity at the same
+    /// same thing again (`same_again`): the same activity at the same
     /// place, or what it did before a bite or a sip.
     pub same: [u64; 17],
     /// The minds swept, summed over the ticks: a mind-tick each.
