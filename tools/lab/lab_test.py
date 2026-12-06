@@ -940,6 +940,26 @@ class SeriesReading(unittest.TestCase):
         self.assertIsNone(json.loads(self.lab.store.walks_day("etalon-test-1", "t-s1-avec", 2))["walks"])
         self.assertIsNone(self.lab.store.walks_day("etalon-test-1", "t-s1-sans", 1))
 
+    def test_every_walk_drawn_on_one_map(self):
+        # « Tous les trajets » (6 December 2026): each person's line of each journée, its points
+        # rounded to the unit and kept only where it turns by more than one unit.
+        self.write_walks()
+        w = self.lab.store.walks_all("etalon-test-1", "t-s1-avec", 512)
+        self.assertEqual((w["unit"], w["days"], w["points"], w["kept"]), (1, 2, 6, 2))
+        self.assertEqual(w["people"], {"1": [[1, 10, 10, 30, 12]]})   # (20, 12) is under a unit off the line
+        self.assertEqual(reading.simplify([(0, 0), (5, 3), (10, 0)], 1), [(0, 0), (5, 3), (10, 0)])
+        self.assertEqual(self.lab.store.walks_all("etalon-test-1", "t-s1-avec", 6144)["unit"], 3)
+        self.assertIsNone(self.lab.store.walks_all("etalon-test-1", "t-s1-sans", 512))
+        self.assertEqual(panels._path_d([1, 10, 10, 30, 12, 25, 20]), "M10 10l20 2-5 8")
+        d = self.lab.store.load("etalon-test-1", "t-s1-avec")
+        d = dict(d, settlements=[{"groups": [{"at": [30, 12], "by_tribe": [3], "people": 3}]}],
+                 home_changes=[{"day": 1, "body": 1, "to": [30, 12]}])
+        svg, n = panels.all_walks_svg(d, w)
+        self.assertIn('<path d="M10 10l20 2"/>', svg)
+        self.assertIn("campement de 3 personnes", svg)
+        self.assertIn("journée 1 : n° 1 change de foyer", svg)
+        self.assertEqual((n["lines"], n["camps"], n["crosses"]), (1, 1, 1))
+
     def test_routes_serve_the_reading_pages(self):
         import threading
         import urllib.request
@@ -951,6 +971,10 @@ class SeriesReading(unittest.TestCase):
         try:
             for path, code, needle in (("/lire", 200, "Lire / Comparer"), ("/serie/etalon-test-1", 200, "Réponse : pas encore écrite"),
                                        ("/run/etalon-test-1/t-s1-avec", 200, "← retour à la série"),
+                                       ("/run/etalon-test-1/t-s1-avec", 200, 'href="/trajets/etalon-test-1/t-s1-avec">Tous les trajets'),
+                                       ("/trajets/etalon-test-1/t-s1-avec", 200, "M10 10l20 2"),
+                                       ("/trajets/etalon-test-1/t-s1-sans", 200, "n’a pas ses marches"),
+                                       ("/trajets/autre/rien", 404, "introuvable"),
                                        ("/fiche/etalon-test-1/t-s1-avec?id=1", 200, "personne 1"),
                                        ("/fiche/etalon-test-1/t-s1-avec?id=x", 404, "introuvable"),
                                        ("/chronique/etalon-test-1/t-s1-avec?an=1", 200, '"seasons"'),

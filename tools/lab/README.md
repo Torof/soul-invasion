@@ -237,6 +237,25 @@ says so. Above the map, **« Les marches »**: four cards from the data's
 walks a journée, walks toward a target in sight with no way found, nights
 lain away with no way home).
 
+**Since 6 December 2026 (« Tous les trajets »)** the run page's header has a
+button **« Tous les trajets »** (shown when the run has its
+`NAME.walks.jsonl`) opening `/trajets/<serie>/<run>`: one map with every walk
+of every person over every journée, one thin translucent line a person a
+journée in its tribe's colour (where many walked darkens), the camps at the
+end of the run (`settlements[-1].groups`) as yellow circles sized by their
+people, each home change (`home_changes[].to`) as a cross, the run's map
+faded underneath (the `fond` piece, its dots erased as on the run page), a
+legend whose boxes hide a tribe, the camps or the crosses, and hovering a
+line names who walked it. The server simplifies before drawing
+(`reading.Store.walks_all`, `reading.simplify`): the points are rounded to a
+unit of the map's longer side over 2,048 tiles (3 m on a 6,144-tile map), a
+point on the unit before dropped, and a point kept only where the line turns
+by more than a unit (one linear pass: Douglas–Peucker took six times longer);
+each line is one SVG path in relative moves. On map C′ (1.5 million points
+over 96 journées) 0.26 million are kept and the page weighs 1.4 MB; it is
+built in about two seconds the first time, then the last run asked is kept
+in memory until its walks file changes.
+
 **Since 24 November 2026 (D52 amended again, the pages in plain words)** the
 series and run pages are laid out once more (`plain.py`); where the lists
 above and the pages differ, the pages are right:

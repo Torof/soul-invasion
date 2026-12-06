@@ -698,7 +698,9 @@ def run_body(s, r, d, store=None, year=None):
     label = names.get(name) or r.get("note") or name
     back = reading.serie_url(serie)
     head = [crumbs([("Labo", "/"), (s.get("title") or serie, back), (label, None)]),
-            f'<p class=back><a class=button href="{back}">← retour à la série</a></p>',
+            f'<p class=back><a class=button href="{back}">← retour à la série</a>'
+            + (f' <a class=button href="{h(all_walks_url(serie, name))}">Tous les trajets</a>'
+               if store is not None and os.path.exists(store.walks_path(serie, name)) else "") + '</p>',
             f'<h1>{h(label)}' + (f' <span class=etat>{h(state_words(r))}</span>' if state_words(r) else "") + "</h1>"]
     ref = parse_ref(r.get("ref"), serie)
     if ref:
@@ -733,6 +735,48 @@ def run_body(s, r, d, store=None, year=None):
     base = f"{urllib.parse.quote(serie)}/{urllib.parse.quote(name)}"
     return ("".join(head) + f'<div class=runpage data-fiche="/fiche/{h(base)}" data-morceau="/morceau/{h(base)}">{reading.toc_html(toc)}'
             f'<div class=runmain>{"".join(body)}</div></div>')
+
+
+def all_walks_url(serie, run):
+    return f"/trajets/{urllib.parse.quote(serie)}/{urllib.parse.quote(run)}"
+
+
+def all_walks_body(s, r, d, store):
+    """« Tous les trajets » (6 December 2026, the lead: « voir absolument tous les trajets de tout
+    le monde en même temps de tous les jours ») : one map, every walk of every journée, the camps
+    at the end and each home change, over the run's map faded."""
+    serie, name = s["name"], r["name"]
+    label = run_names(s, store).get(name) or r.get("note") or name
+    run = reading.run_url(serie, name)
+    head = (crumbs([("Labo", "/"), (s.get("title") or serie, reading.serie_url(serie)), (label, run), ("Tous les trajets", None)])
+            + f'<p class=back><a class=button href="{run}">← retour au run</a></p><h1>Tous les trajets</h1>')
+    if d is None:
+        return head + f'<p class="err">{reading.NO_DATA}.</p>'
+    m = d.get("map") or {}
+    side = max((m.get("tiles") or (d.get("meta") or {}).get("map_tiles") or [0, 0]))
+    w = store.walks_all(serie, name, side)
+    if w is None:
+        return head + ('<p class=muted>Ce run n’a pas ses marches : il a été fait avant le 4 décembre 2026 '
+                       '(le relancer avec le vivarium récent).</p>')
+    svg, n = panels.all_walks_svg(d, w)
+    ts = reading.tribes(d)
+    tribes = "".join(f'<label><input type=checkbox checked data-t="{h(t)}"><span class=sw style="background:{reading.tribe_color(t, i)}"></span>'
+                     f'tribu {h(t)}</label>' for i, t in enumerate(ts))
+    legend = (f'<div class=tw-legend>{tribes}'
+              f'<label><input type=checkbox checked data-g=tw-camps><span class=dot></span>campements à la fin</label>'
+              f'<label><input type=checkbox checked data-g=tw-moves><b>✕</b>&nbsp;nouveaux foyers</label></div>')
+    lead = (f'<p class=lead>Chaque trait fin est la marche d’une personne pendant une journée, de tournant en tournant, '
+            f'dans la couleur de sa tribu : plus c’est foncé, plus on y est passé. Les cercles jaunes sont les campements '
+            f'à la fin du run (la taille suit le nombre de personnes), chaque ✕ un foyer où quelqu’un est allé vivre. '
+            f'Le fond est la carte du run, pâlie. Le survol d’un trait dit qui l’a marché.</p>')
+    counts = (f'<p class=muted>{fmt(w["days"])} journées, {fmt(len(w["people"]))} personnes, {fmt(n["lines"])} marches ; '
+              f'{fmt(w["points"])} points de marche, {fmt(w["kept"])} gardés pour le dessin (arrondis à {fmt(w["unit"])} m, '
+              f'un point gardé seulement où le trait tourne de plus de {fmt(w["unit"])} m).</p>')
+    marks = [v for v in ((m.get("legend") or {}).get(k) for k in ("camp", "alive", "dead")) if isinstance(v, list)]
+    vw, vh = n["size"]
+    fond = f"/morceau/{urllib.parse.quote(serie)}/{urllib.parse.quote(name)}?quoi=fond"
+    box = (f'<div class=tw-box style="--ar:{vw}/{vh}" data-fond="{h(fond)}" data-marks="{h(json.dumps(marks))}">{svg}</div>')
+    return head + lead + legend + box + counts + f"<script>{panels.ALL_WALKS_JS}</script>"
 
 
 PLAIN_CSS = """
