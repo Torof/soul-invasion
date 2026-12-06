@@ -77,6 +77,10 @@ impl CostProbe {
             .iter()
             .map(|w| (w.name().to_owned(), json!(self.brain.changed[*w as usize])))
             .collect();
+        let same: serde_json::Map<String, Value> = Wake::ALL
+            .iter()
+            .map(|w| (w.name().to_owned(), json!(self.brain.same[*w as usize])))
+            .collect();
         let by_age: serde_json::Map<String, Value> = AGES
             .iter()
             .enumerate()
@@ -108,6 +112,7 @@ impl CostProbe {
             "thoughts_per_person_day": total as f64 / days,
             "by_wake": by_wake,
             "by_wake_changed": changed,
+            "by_wake_same": same,
             "explore_arrivals": self.brain.explore_arrivals,
             "by_age": by_age,
             "seconds": {

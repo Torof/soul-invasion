@@ -3772,6 +3772,12 @@ pub struct Mind {
     /// thought that gives the same one again, its activity the same,
     /// changed nothing. No rule reads it.
     told: Option<Intention>,
+    /// The kind of that last order, read where it was given, for the
+    /// coarse register ([`cost::same_again`]). No rule reads it.
+    told_kind: Option<cost::OrderKind>,
+    /// The last thing it was about after a thought, and the journée,
+    /// for the coarse register ([`cost::same_again`]). No rule reads it.
+    last_act: Option<(cost::Act, u64)>,
     /// Its hands (D57): what it tries, steps to and practised.
     handwork: Handwork,
     /// The problems it lived and still remembers (D50, amended 26
@@ -4044,6 +4050,8 @@ impl Mind {
             thoughts: 0,
             woke: 0,
             told: None,
+            told_kind: None,
+            last_act: None,
             handwork: Handwork::default(),
             problems: Vec::new(),
             learner: Learner::default(),
@@ -8014,6 +8022,22 @@ impl Brains {
             if new_order {
                 mind.told = decision.as_ref().map(|d| d.intention.clone());
             }
+            let side = place_side(rules);
+            let day = today(world);
+            let (act, was_act) = (cost::Act::of(mind.doing, side), cost::Act::of(was, side));
+            let order = decision
+                .as_ref()
+                .map(|d| cost::OrderKind::of(&d.intention, body.pos()));
+            let before = mind.last_act.filter(|(_, d)| *d == day).map(|(a, _)| a);
+            if cost::same_again((was_act, act), before, (mind.told_kind, order)) {
+                self.cost.same[why as usize] += 1;
+            }
+            if order.is_some() {
+                mind.told_kind = order;
+            }
+            if act != cost::Act::NOTHING {
+                mind.last_act = Some((act, day));
+            }
             if let Some(decision) = decision {
                 problems::thirst_called(mind, body.pos(), &decision);
                 if decision.why == Why::Night
@@ -8132,6 +8156,7 @@ impl Brains {
                 (mind.stopped, mind.blocked) = (false, None);
                 note_busy(world, land.groups, id, mind, Some(&decision));
                 mind.told = Some(decision.intention.clone());
+                mind.told_kind = Some(cost::OrderKind::of(&decision.intention, body.pos()));
                 pieces.push((id, decision));
             } else {
                 (mind.carte.walk, mind.doing, mind.corner) = (walk, doing, corner);
