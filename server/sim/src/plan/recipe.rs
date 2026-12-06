@@ -42,7 +42,7 @@
 //!    the lake narrows to it and the river leaves from its tip, heading
 //!    away, down the flood's way to the edge.
 //! 3. An inflow's water runs down the same way: a river (a continent
-//!    river's course, [`course::laid`]), ending at the shore of the lake
+//!    river's course, `course::laid`), ending at the shore of the lake
 //!    it reaches; the lake's outlet carries what the lake receives.
 //! 4. A spring's water runs down as a brook; a brook of the rain alone
 //!    runs where 2 km² of tight ground drain. Permeable ground (the karst
