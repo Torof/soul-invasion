@@ -13741,9 +13741,9 @@ fn food_to_go_for(
     let tiles = |d: i64| u64::try_from(d.isqrt()).unwrap_or(u64::MAX);
     // Weighed lazily (the light brain, 5 December 2026): each food ranked
     // by what its trip is worth at most whatever the dark ([`worth_bound`]),
-    // its walks by the straight line (the project lead, 6 December 2026:
-    // the true walk and « barred? » only for the few best goals by a rough
-    // straight-line estimate, `thought.true_walk_goals`); then, from the
+    // its walks by the straight line, a walk never shorter (the project
+    // lead, 6 December 2026: the true walk and « barred? » only for the
+    // goals that can win); then, from the
     // best rank down, its walks by its map, its line looked along and its
     // dark weighed, until no rank left can beat the best weighed. Before,
     // the walks by its map of every food it remembered were weighed
@@ -13770,7 +13770,7 @@ fn food_to_go_for(
         .collect();
     ranked.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
     let mut best: Option<(i64, Near, Pos)> = None;
-    for ((rough, near), pos, trip, _, kj) in ranked.into_iter().take(true_walk_goals(rules)) {
+    for ((rough, near), pos, trip, _, kj) in ranked {
         if best.is_some_and(|(worth, n, _)| (rough, near) <= (worth, n)) {
             // Its worth is at most its bound by the straight line: neither
             // it nor any after it beats the best.
@@ -16042,8 +16042,7 @@ fn place_to_gather(
     type Ranked = (Rank, (u64, u64), u64, Pos);
     // Its walks there and home by the straight line first (the project
     // lead, 6 December 2026: the true walk and « barred? » only for the
-    // few best goals by a rough straight-line estimate,
-    // `thought.true_walk_goals`).
+    // goals that can win).
     let mut ranked: Vec<Ranked> = mind
         .places
         .iter()
@@ -16071,8 +16070,7 @@ fn place_to_gather(
         .collect();
     ranked.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
     let mut best: Option<Rank> = None;
-    for ((rough, holding, key), load, share, at) in ranked.into_iter().take(true_walk_goals(rules))
-    {
+    for ((rough, holding, key), load, share, at) in ranked {
         if best.is_some_and(|b| (rough, holding, key) <= b) {
             // Its worth is at most its bound by the straight line: neither
             // it nor any after it beats the best, ties broken the same way.
@@ -16102,21 +16100,9 @@ fn place_to_gather(
 }
 
 /// The straight line from `a` to `b`, in whole tiles: the walk a goal is
-/// first ranked by ([`true_walk_goals`]).
+/// first ranked by (branch and bound, 6 December 2026).
 fn straight_tiles(a: Pos, b: Pos) -> u64 {
     u64::try_from(far(a, b).isqrt()).unwrap_or(u64::MAX)
-}
-
-/// How many goals at most, the best by the straight line, a choice weighs
-/// whole (`thought.true_walk_goals`; the project lead, 6 December 2026:
-/// « the true path and "barred?" only for the 3 best goals by a rough
-/// straight-line estimate »): their walks by its map and whether its map
-/// bars them. 0: no such cap, every goal that can still win is weighed.
-fn true_walk_goals(rules: &Content) -> usize {
-    match rules.needs.thought.true_walk_goals {
-        0 => usize::MAX,
-        n => usize::try_from(n).unwrap_or(usize::MAX),
-    }
 }
 
 /// A habit's byte (D56): the day it found a place new to it.
