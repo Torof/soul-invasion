@@ -2431,7 +2431,9 @@ pub fn run_with(settings: &Settings, content: &Content) -> Result<Report, RunErr
 /// A recipe's world is made from its `recipe` ([`Map::on_recipe`]).
 fn vivarium_map(settings: &Settings, recipe: Option<&sim::plan::Recipe>) -> Map {
     let map = match (&settings.world, recipe) {
-        (WorldKind::Recipe { seed, .. }, Some(recipe)) => Map::on_recipe(recipe, *seed),
+        (WorldKind::Recipe { seed, .. }, Some(recipe)) => {
+            Map::on_recipe(recipe, *seed).expect("the recipe's waters checked when it was read")
+        }
         _ => vivarium_continent_map(settings),
     };
     // The land of the whole map held (D51 amended 25 November 2026): each
@@ -2470,8 +2472,9 @@ fn land_cache<'a>(settings: &'a Settings, name: &'a str) -> Option<(&'a Path, &'
 ///
 /// # Errors
 ///
-/// The content's directory not found, the file unreadable, or the
-/// recipe not holding together.
+/// The content's directory not found, the file unreadable, the recipe
+/// not holding together, or its map for the seed breaking a law of the
+/// waters.
 pub fn recipe_of(settings: &Settings) -> Result<Option<sim::plan::Recipe>, RunError> {
     let WorldKind::Recipe { name, .. } = &settings.world else {
         return Ok(None);
@@ -2480,9 +2483,16 @@ pub fn recipe_of(settings: &Settings) -> Result<Option<sim::plan::Recipe>, RunEr
         .join("maps")
         .join(format!("{name}.ron"));
     let text = std::fs::read_to_string(&path).map_err(|e| RunError::Read(path.clone(), e))?;
-    sim::plan::Recipe::parse(&text)
-        .map(Some)
-        .map_err(|why| RunError::Recipe(path, why))
+    let recipe =
+        sim::plan::Recipe::parse(&text).map_err(|why| RunError::Recipe(path.clone(), why))?;
+    // The laws of the waters, checked once here: a map breaking one is
+    // refused before anything is made of it.
+    if let WorldKind::Recipe { seed, .. } = &settings.world {
+        recipe
+            .region(*seed)
+            .map_err(|why| RunError::Recipe(path, why))?;
+    }
+    Ok(Some(recipe))
 }
 
 /// The vivarium's map from its continent, kept or born.
@@ -4471,7 +4481,11 @@ pub fn map_sheet(settings: &Settings) -> Result<(Vec<u8>, String), RunError> {
     }
     let camps = camps(settings, &map, recipe.as_ref());
     let region = match (&settings.world, &recipe) {
-        (WorldKind::Recipe { seed, .. }, Some(recipe)) => Some(recipe.region(*seed)),
+        (WorldKind::Recipe { seed, .. }, Some(recipe)) => Some(
+            recipe
+                .region(*seed)
+                .expect("the recipe's waters checked when it was read"),
+        ),
         _ => None,
     };
     let png = planche::sheet(&map, &camps, recipe.as_ref().zip(region.as_ref()));
@@ -5843,7 +5857,8 @@ fn camps(settings: &Settings, map: &Map, recipe: Option<&sim::plan::Recipe>) -> 
             WorldKind::Recipe { seed, .. } => {
                 let camps = recipe
                     .expect("a recipe's world has its recipe")
-                    .camps(*seed);
+                    .camps(*seed)
+                    .expect("the recipe's waters checked when it was read");
                 let (x, y) = camps.get(1).copied().unwrap_or(camps[0]);
                 Pos::new(
                     i32::try_from(x).expect("on the map"),

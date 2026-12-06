@@ -551,8 +551,16 @@ impl Map {
     /// The map of `recipe` for `seed` (generator version 5, D71): its
     /// window ([`crate::plan::Recipe::window`]), the camp at its first
     /// start.
-    pub fn on_recipe(recipe: &crate::plan::Recipe, seed: u64) -> Self {
-        Self::on_window_by(recipe.window(seed), seed, RECIPE_GENERATOR)
+    ///
+    /// # Errors
+    ///
+    /// The recipe's waters break a law ([`crate::plan::Recipe::hydrology`]).
+    pub fn on_recipe(recipe: &crate::plan::Recipe, seed: u64) -> Result<Self, String> {
+        Ok(Self::on_window_by(
+            recipe.window(seed)?,
+            seed,
+            RECIPE_GENERATOR,
+        ))
     }
 
     /// The map of an atlas's `window`: its waters, the valley's woods

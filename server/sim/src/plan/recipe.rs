@@ -1,6 +1,6 @@
 //! A map made from a recipe (D71, the project lead's map C′ of 6
 //! December 2026, "le causse et le lac"): a content file
-//! (`content/maps/<name>.ron`, read by the vivarium only, D27) lays the
+//! (`content/maps/<name>.ron`, read by the vivarium only, D27) shapes the
 //! great features of a map, and the seed fills in the details, so one
 //! recipe and one seed give one map and another seed a sister of the same
 //! family.
@@ -8,36 +8,55 @@
 //! The recipe makes a [`Region`] (64 m a cell) instead of cutting one from
 //! a continent; the window cuts and refines it at the metre as it does a
 //! continent's region ([`Window::cut_by`]: of the continent the cut reads
-//! the seed alone). What the recipe says, in metres from the map's
-//! north-west corner (y to the south):
+//! the seed alone).
+//!
+//! **The relief is the recipe's choice; the water is read from it, never
+//! drawn** (the project lead, 6 December 2026). The recipe says, in metres
+//! from the map's north-west corner (y to the south):
 //!
 //! - **areas**, named: an ellipse, a polygon, or everywhere. Their borders
-//!   wander by [`Ground::border_m`] either way with the seed, so a cliff's
-//!   line, a lake's shore or a pays' limit is never the recipe's line;
-//! - **the ground**: a level, a noise, and a rise away from the lakes, so
-//!   the low country drains to them; **plateaus** at their own level (a
-//!   step the ground's ceiling, [`region::MAX_RISE_PER_MILLE`], turns into
-//!   a scarp: no cliff of rock yet); **hills**, smooth bumps;
-//! - **lakes**: an area, a level and a depth; their basins are held by the
-//!   ground around them, and the region's flood fills them;
-//! - **rivers**: points, a discharge, the levels at both ends, a valley
-//!   floor and flank, fords; laid as a continent's river is drawn
-//!   ([`course::laid`]: meandered, rounded, settled, banks walking) and
-//!   their valleys carved, a gorge where the flank is steep in a plateau;
-//! - **marshes**: an area whose ground lies flat a little over the
-//!   water, of biome [`Biome::Marsh`]: grass on the map, waterlogged
-//!   ([`crate::map::Map::waterlogged`]); no terrain of their own;
-//! - **pays**: an area and its share of forest (the cells of the pays
-//!   wooded where a noise of the seed is lowest, so the share is exact);
-//! - **rocks**: the bedrock by area (the region's, not yet the map's
-//!   geology, which still draws its own regions: D42);
-//! - **starts**: a disc per tribe; its camp is the dry cell of the disc
-//!   nearest a water, not in a marsh, with dry land all around.
+//!   wander by [`Ground::border_m`] either way with the seed, so a scarp's
+//!   line, a basin's rim or a pays' limit is never the recipe's line;
+//! - **the ground**: a level, a noise, and a rise away from the basins;
+//!   **plateaus** at their own level (a step the ground's ceiling,
+//!   [`region::MAX_RISE_PER_MILLE`], turns into a scarp: no cliff of rock
+//!   yet); **hills**, smooth bumps; **basins**, hollows down to a floor;
+//!   **valleys**, a floor falling along a line with its flank (a gorge
+//!   where the flank is steep in a plateau);
+//! - **inflows**: water coming onto the map at its edge, a discharge;
+//! - **pays** (an area and its exact share of forest), **rocks** (the
+//!   bedrock by area: the region's, not yet the map's geology, which still
+//!   draws its own regions, D42), **starts** (a disc per tribe), **fords**
+//!   (a point: the river's nearest point is its bar).
 //!
-//! A karst plateau sends no water over its ground (it sinks: the brooks
-//! count none of its cells); its springs come later, with the marks.
-//! Lakes lie where the recipe puts them and nowhere else: a hollow of the
-//! noise the flood fills is filled flat, a bog.
+//! **The laws of the waters**, the generator's (checked at the end,
+//! [`Recipe::hydrology`]; a map breaking one is refused, with where):
+//!
+//! 1. Water flows downhill: a priority flood from the map's edges (the
+//!    region's own) drains every cell to the edge; a basin fills to its
+//!    spill and is a lake.
+//! 2. A lake has one outlet: where its full basin overflows, then down
+//!    the flood's way to the edge.
+//! 3. An inflow's water runs down the same way: a river (a continent
+//!    river's course, [`course::laid`]), ending at the shore of the lake
+//!    it reaches, the lake's outlet leaving its shore, each carrying the
+//!    water it gathers.
+//! 4. Permeable ground (the karst plateau, chalk) drinks a brook: a
+//!    brook's way down sinks there and runs on underground, and comes out
+//!    as a spring where it leaves the permeable ground. A river fed from
+//!    far keeps flowing across.
+//! 5. A lake's marsh lies where water comes in: a course coming into
+//!    still water slows and drops its silt, a delta of flats at the
+//!    water's level, the larger the more water it brings, reeds on it
+//!    (the map has no reed water yet: the shallows are drawn as the
+//!    flats, waterlogged ground). Elsewhere a thin fringe, ground barely
+//!    over the water; none at the lake's spill, which stays open. A river
+//!    keeps its channel through its delta; a brook reaching a marsh ends
+//!    in it; a marsh is never on a channel's bed and drains to its water.
+//!    A spring on flat, tight ground soaks its surroundings into a small
+//!    fen, as far as the ground stays flat.
+//! 6. Every course ends in a lake, a marsh, another water, permeable
+//!    ground, or off the map's edge, never in nothing.
 //!
 //! Everything is integer and keyed by the seed: the same recipe and seed
 //! give the same region on every machine (D24).
@@ -60,15 +79,54 @@ pub const MARGIN_CELLS: usize = 2;
 /// A region cell, in metres.
 const CELL: i64 = REGION_CELL_M;
 
-/// How much a marsh's ground swells either way around its level (cm).
+/// How much a delta's flats swell over their least (cm).
 const MARSH_SWELL_CM: i64 = 20;
 
-/// A valley floor rises this much a cell away from its river (cm): flat
-/// to the eye, enough to drain to the river.
+/// A delta's flats lie at least this much over the lake's water (cm).
+const MARSH_LEAST_CM: i64 = 10;
+
+/// A valley floor rises this much a cell away from its line (cm): flat
+/// to the eye, enough to drain to the line.
 const FLOOR_RISE_CM: i64 = 30;
 
 /// The alluvium along a lake: this many metres of its shore.
 const SHORE_ALLUVIUM_M: i64 = 130;
+
+/// The water a cell of the map gathers from the rain, in mL/s: some
+/// 1,000 mm of rain a year, two fifths of it running off, over 64 × 64 m
+/// (a placeholder, D30). Beside an inflow of several m³/s it is little.
+const RUNOFF_ML_S: u64 = 52;
+
+/// A delta reaches this many metres into the lake a root of the litres a
+/// second its course brings: some 460 m for the gorge's 6 m³/s, a cell
+/// for a brook.
+const DELTA_M_PER_ROOT: i64 = 6;
+
+/// A river's lane through its delta lies this much over the lake's water
+/// (cm), under the flats beside it: its way to the open water.
+const LANE_CM: i32 = 2;
+
+/// A lake's spill stays open this far around (m): no delta, no reeds.
+const SILL_OPEN_M: i64 = 130;
+
+/// Reeds grow in still water shallower than this (cm): a sheet of water
+/// no deeper is a marsh, not a lake.
+const REED_CM: i32 = 150;
+
+/// The marsh's fringe along a lake: ground at most this much over its
+/// water (cm).
+const FRINGE_CM: i32 = 30;
+
+/// How far a ford of the recipe may lie from a river to be its bar (m).
+const FORD_REACH_M: i64 = 200;
+
+/// A spring's fen reaches this far at most (m), as far as the ground
+/// stays flat.
+const FEN_REACH_M: i64 = 180;
+
+/// Flat ground, for a fen: no neighbour more than this many per mille
+/// higher or lower (12 m a km).
+const FEN_FLAT_PER_MILLE: i64 = 12;
 
 /// A shape of the recipe, in metres from the map's north-west corner.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -97,13 +155,13 @@ pub enum Shape {
 /// The ground between the features.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Ground {
-    /// Its level by the lakes (m).
+    /// Its level by the basins (m).
     pub level_m: i64,
     /// How far its noise swings either way (m).
     pub noise_m: i64,
     /// The noise's lattice (m): the size of its swells.
     pub lattice_m: i64,
-    /// How fast it rises away from the nearest lake (m a km).
+    /// How fast it rises away from the nearest basin (m a km).
     #[serde(default)]
     pub rise_m_per_km: i64,
     /// How far the areas' borders wander either way (m).
@@ -119,7 +177,8 @@ pub struct Plateau {
     pub level_m: i64,
     /// Its noise's swing either way (m).
     pub noise_m: i64,
-    /// Karst: the rain sinks, no brook runs on it.
+    /// Karst: permeable, the rain sinks, a brook's way down runs on
+    /// underground.
     #[serde(default)]
     pub karst: bool,
 }
@@ -137,43 +196,39 @@ pub struct Hill {
     pub height_m: i64,
 }
 
-/// A lake.
+/// A basin: a hollow of the ground down to a floor. The flood fills it
+/// to its spill: a lake, if its rim holds 8 m of water over its floor.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Lake {
+pub struct Basin {
     /// Its area's name.
     pub area: String,
-    /// Its water's level (m).
-    pub level_m: i64,
-    /// Its depth under that level (m): at least the region's least lake.
-    pub depth_m: i64,
-}
-
-/// A river.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct River {
-    /// Its course, upstream first (m); the ends may lie a little off the
-    /// map, in the region's margin.
-    pub points: Vec<(i64, i64)>,
-    /// Its discharge (L/s).
-    pub discharge_l_s: u64,
-    /// Its water's level upstream and downstream (m).
-    pub levels_m: (i64, i64),
-    /// Its valley's floor beyond its banks, each side (m).
+    /// Its floor (m).
     pub floor_m: i64,
-    /// Its valley's flank beyond the floor, per mille (750 a gorge).
-    pub flank_per_mille: i64,
-    /// Where its fords lie (m): the nearest point of its course.
-    #[serde(default)]
-    pub fords: Vec<(i64, i64)>,
 }
 
-/// A marsh.
+/// A valley: a floor falling along a line, its flank beyond.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Marsh {
-    /// Its area's name.
-    pub area: String,
-    /// Its ground's level (cm).
-    pub level_cm: i64,
+pub struct Valley {
+    /// Its line, upstream first (m); the ends may lie off the map, in the
+    /// region's margin.
+    pub points: Vec<(i64, i64)>,
+    /// Its floor's level at both ends (m).
+    pub floor_levels_m: (i64, i64),
+    /// Its floor's half-width beyond its line (m).
+    pub floor_m: i64,
+    /// Its flank beyond the floor, per mille (750 the steepest ground).
+    pub flank_per_mille: i64,
+}
+
+/// Water coming onto the map at its edge.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Inflow {
+    /// Where, east (m): on the map's edge, or within a cell of it.
+    pub x: i64,
+    /// Where, south (m).
+    pub y: i64,
+    /// How much (L/s).
+    pub discharge_l_s: u64,
 }
 
 /// A pays: an area and how much of it is forest.
@@ -228,15 +283,18 @@ pub struct Recipe {
     /// The hills.
     #[serde(default)]
     pub hills: Vec<Hill>,
-    /// The lakes.
+    /// The basins.
     #[serde(default)]
-    pub lakes: Vec<Lake>,
-    /// The rivers.
+    pub basins: Vec<Basin>,
+    /// The valleys.
     #[serde(default)]
-    pub rivers: Vec<River>,
-    /// The marshes.
+    pub valleys: Vec<Valley>,
+    /// The inflows.
     #[serde(default)]
-    pub marshes: Vec<Marsh>,
+    pub inflows: Vec<Inflow>,
+    /// The fords (m).
+    #[serde(default)]
+    pub fords: Vec<(i64, i64)>,
     /// The pays, the later over the earlier where they overlap.
     pub pays: Vec<Pays>,
     /// The bedrock where no area of `rocks` says.
@@ -252,13 +310,22 @@ pub struct Recipe {
     print: u64,
 }
 
-/// What the recipe lays on each region cell before the waters.
+/// The ground the recipe shapes, before the waters.
 struct Laid {
     grid: Grid,
-    lake: Vec<Option<usize>>,
+    basin: Vec<Option<usize>>,
     plateau: Vec<Option<usize>>,
-    marsh: Vec<bool>,
     height: Vec<i32>,
+    rock: Vec<Rock>,
+    wandered: Vec<(i64, i64)>,
+}
+
+/// The flood over a ground: its routing, its lakes, how many cells drain
+/// through each.
+struct Flood {
+    routing: Routing,
+    lake: Vec<bool>,
+    area: Vec<u32>,
 }
 
 impl Recipe {
@@ -279,8 +346,9 @@ impl Recipe {
         Ok(recipe)
     }
 
-    /// Checks the recipe holds together: whole cells, areas named, lakes
-    /// deep enough, rivers of two points, shares within a whole, a start.
+    /// Checks the recipe holds together: whole cells, areas named,
+    /// valleys of two points, inflows at the edge, shares within a whole,
+    /// a start.
     ///
     /// # Errors
     ///
@@ -305,18 +373,8 @@ impl Recipe {
         for p in &self.plateaus {
             named(&p.area)?;
         }
-        for l in &self.lakes {
-            named(&l.area)?;
-            if l.depth_m * 100 < i64::from(region::LAKE_MIN_CM) {
-                return Err(format!(
-                    "a lake of {} m: {} m deep at least",
-                    l.depth_m,
-                    region::LAKE_MIN_CM / 100
-                ));
-            }
-        }
-        for m in &self.marshes {
-            named(&m.area)?;
+        for b in &self.basins {
+            named(&b.area)?;
         }
         for p in &self.pays {
             named(&p.area)?;
@@ -330,10 +388,18 @@ impl Recipe {
         for r in &self.rocks {
             named(&r.area)?;
         }
-        for r in &self.rivers {
-            if r.points.len() < 2 || r.discharge_l_s == 0 || r.floor_m < 0 || r.flank_per_mille <= 0
-            {
-                return Err("a river: two points, some water, a floor and a flank".to_owned());
+        for v in &self.valleys {
+            if v.points.len() < 2 || v.floor_m < 0 || v.flank_per_mille <= 0 {
+                return Err("a valley: two points, a floor and a flank".to_owned());
+            }
+        }
+        for f in &self.inflows {
+            let off = f.x.min(f.y).min(side - 1 - f.x).min(side - 1 - f.y);
+            if off > CELL || f.discharge_l_s == 0 {
+                return Err(format!(
+                    "an inflow at ({}, {}): on the map's edge, with water",
+                    f.x, f.y
+                ));
             }
         }
         if self.ground.lattice_m < CELL || self.ground.border_m < 0 {
@@ -379,6 +445,17 @@ impl Recipe {
         )
     }
 
+    /// The region cell `(x, y)` under the map's metre `p`, held inside
+    /// the region.
+    fn cell_at(grid: Grid, p: (i64, i64)) -> (i64, i64) {
+        let margin = i64::try_from(MARGIN_CELLS).expect("small") * CELL;
+        let last = i64::try_from(grid.side).expect("small") - 1;
+        (
+            (p.0 + margin).div_euclid(CELL).clamp(0, last),
+            (p.1 + margin).div_euclid(CELL).clamp(0, last),
+        )
+    }
+
     /// A noise of the seed in -500..=500, of lattice `lattice` metres,
     /// read at metre `(x, y)`.
     fn wave(seed: u64, k: u64, lattice: i64, (x, y): (i64, i64)) -> i64 {
@@ -388,15 +465,20 @@ impl Recipe {
         i64::from(noise(s, cell, at(x), at(y))) - 500
     }
 
+    /// Two octaves of [`Recipe::wave`] swinging `swing` either way.
+    fn swell(seed: u64, k: u64, lattice: i64, at: (i64, i64), swing: i64) -> i64 {
+        (Self::wave(seed, k, lattice, at) * 2 + Self::wave(seed, k + 1, lattice / 3, at)) * swing
+            / 1500
+    }
+
     /// The point `(x, y)` moved by the wandering of the borders.
     fn wandered(&self, seed: u64, p: (i64, i64)) -> (i64, i64) {
         let b = self.ground.border_m;
         let lattice = (b * 6).max(CELL * 2);
-        let shift = |k: u64| {
-            (Self::wave(seed, k, lattice, p) * 2 + Self::wave(seed, k + 2, lattice / 3, p)) * b
-                / 1500
-        };
-        (p.0 + shift(1), p.1 + shift(2))
+        (
+            p.0 + Self::swell(seed, 1, lattice, p, b),
+            p.1 + Self::swell(seed, 3, lattice, p, b),
+        )
     }
 
     /// Whether area `name` holds point `p`.
@@ -448,7 +530,8 @@ impl Recipe {
         items.iter().rposition(|t| self.holds(area(t), p))
     }
 
-    /// The ground the recipe lays, before its rivers.
+    /// The ground the recipe shapes: plateaus, basins, the ground, hills,
+    /// then the valleys carved, then the ground's ceiling.
     fn lay(&self, seed: u64) -> Laid {
         let side = self.cells();
         let grid = Grid { side };
@@ -456,58 +539,38 @@ impl Recipe {
         let wandered: Vec<(i64, i64)> = (0..n)
             .map(|i| self.wandered(seed, Self::centre(grid, i)))
             .collect();
-        let lake: Vec<Option<usize>> = wandered
+        let basin: Vec<Option<usize>> = wandered
             .iter()
-            .map(|&p| self.last_holding(&self.lakes, |l| &l.area, p))
+            .map(|&p| self.last_holding(&self.basins, |b| &b.area, p))
             .collect();
         let plateau: Vec<Option<usize>> = (0..n)
             .map(|i| {
-                lake[i]
+                basin[i]
                     .is_none()
                     .then(|| self.last_holding(&self.plateaus, |p| &p.area, wandered[i]))
                     .flatten()
             })
             .collect();
-        let marsh: Vec<bool> = (0..n)
-            .map(|i| {
-                lake[i].is_none()
-                    && plateau[i].is_none()
-                    && self
-                        .last_holding(&self.marshes, |m| &m.area, wandered[i])
-                        .is_some()
-            })
-            .collect();
-        let from_lake = chamfer(grid, |i| lake[i].is_some());
+        let from_basin = nearest(grid, |i| basin[i].is_some()).0;
         let g = &self.ground;
         let mut height = vec![0_i32; n];
         for (i, h) in height.iter_mut().enumerate() {
             let at = Self::centre(grid, i);
-            let swell = |k: u64, swing: i64| {
-                (Self::wave(seed, k, g.lattice_m, at) * 2
-                    + Self::wave(seed, k + 1, g.lattice_m / 3, at))
-                    * swing
-                    / 1500
-            };
-            let mut cm = if let Some(l) = lake[i] {
-                (self.lakes[l].level_m - self.lakes[l].depth_m) * 100
+            let mut cm = if let Some(b) = basin[i] {
+                self.basins[b].floor_m * 100
             } else if let Some(p) = plateau[i] {
                 let p = &self.plateaus[p];
-                p.level_m * 100 + swell(10, p.noise_m * 100)
-            } else if marsh[i] {
-                let m = &self.marshes[self
-                    .last_holding(&self.marshes, |m| &m.area, wandered[i])
-                    .expect("a marsh")];
-                m.level_cm + swell(12, MARSH_SWELL_CM)
+                p.level_m * 100 + Self::swell(seed, 10, g.lattice_m, at, p.noise_m * 100)
             } else {
                 g.level_m * 100
-                    + swell(14, g.noise_m * 100)
-                    + if self.lakes.is_empty() {
+                    + Self::swell(seed, 14, g.lattice_m, at, g.noise_m * 100)
+                    + if self.basins.is_empty() {
                         0
                     } else {
-                        g.rise_m_per_km * from_lake[i] / 10
+                        g.rise_m_per_km * from_basin[i] / 10
                     }
             };
-            if lake[i].is_none() && !marsh[i] {
+            if basin[i].is_none() {
                 for hill in &self.hills {
                     let d = distance((hill.x, hill.y), at);
                     if d < hill.radius_m {
@@ -517,107 +580,57 @@ impl Recipe {
             }
             *h = i32::try_from(cm.max(0)).expect("small");
         }
+        self.carve_valleys(seed, grid, &basin, &mut height);
+        region::limit_rise(grid, &mut height);
+        let rock: Vec<Rock> = wandered
+            .iter()
+            .map(|&p| {
+                self.last_holding(&self.rocks, |r| &r.area, p)
+                    .map_or(self.rock, |k| self.rocks[k].rock)
+            })
+            .collect();
         Laid {
             grid,
-            lake,
+            basin,
             plateau,
-            marsh,
             height,
+            rock,
+            wandered,
         }
     }
 
-    /// The recipe's region for `seed` (see the module).
-    #[must_use]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one straight reading, top to bottom; splitting it would scatter the rule"
-    )]
-    pub fn region(&self, seed: u64) -> Region {
-        let Laid {
-            grid,
-            lake,
-            plateau,
-            marsh,
-            mut height,
-        } = self.lay(seed);
-        let side = grid.side;
+    /// The valleys carved in the ground: along each line (meandered by the
+    /// region's line, keyed by the seed), its floor falling evenly, the
+    /// nearest point of any valley ruling a cell: the floor (its dips
+    /// filled), then the flank up to the ground. A basin is left as it is.
+    fn carve_valleys(&self, seed: u64, grid: Grid, basin: &[Option<usize>], height: &mut [i32]) {
         let n = grid.len();
-        let s = i64::try_from(side).expect("small");
-        let lake_level = |i: usize| lake[i].map(|l| self.lakes[l].level_m * 100);
-        let cell_mm = CELL * 1000;
-        let margin_m = i64::try_from(MARGIN_CELLS).expect("small") * CELL;
-        let cell_of_m = |(x, y): (i64, i64)| {
-            (
-                (x + margin_m).div_euclid(CELL),
-                (y + margin_m).div_euclid(CELL),
-            )
-        };
-
-        // The rivers, settled on the ground as laid (a lake's water, not
-        // its bed, where they cross one).
-        let ground_around = |p: (i64, i64)| -> Option<i64> {
-            let (px, py) = (p.0.div_euclid(cell_mm), p.1.div_euclid(cell_mm));
-            if px < 1 || py < 1 || px >= s - 1 || py >= s - 1 {
-                return None;
-            }
-            let mut low = i64::MAX;
-            for dy in -1..=1 {
-                for dx in -1..=1 {
-                    let j = usize::try_from((py + dy) * s + px + dx).expect("inside");
-                    low = low.min(lake_level(j).unwrap_or(i64::from(height[j])));
-                }
-            }
-            Some(low)
-        };
-        let stems: Vec<Stem> = self
-            .rivers
-            .iter()
-            .enumerate()
-            .map(|(k, r)| {
-                let points: Vec<(i64, i64)> = r.points.iter().map(|&p| cell_of_m(p)).collect();
-                let fords: Vec<(i64, i64)> = r
-                    .fords
-                    .iter()
-                    .map(|&(x, y)| ((x + margin_m) * 1000, (y + margin_m) * 1000))
-                    .collect();
-                course::laid(
-                    seed,
-                    k,
-                    &points,
-                    (r.levels_m.0 * 100, r.levels_m.1 * 100),
-                    r.discharge_l_s * 1000,
-                    &fords,
-                    &ground_around,
-                )
-            })
-            .collect();
-
-        // Their valleys: the channel, the floor, the flank, the nearest
-        // point of any course ruling a cell (as the region's do); a lake
-        // holds its water, no course carves in it.
+        let s = i64::try_from(grid.side).expect("small");
         let top = i64::from(height.iter().copied().max().unwrap_or(0));
-        let mut river = vec![false; n];
-        let mut plain = vec![false; n];
-        let mut nearest = vec![i64::MAX; n];
+        let mut nearest_d2 = vec![i64::MAX; n];
         let mut cap = vec![i32::MAX; n];
         let mut floor = vec![i32::MIN; n];
-        for (stem, r) in stems.iter().zip(&self.rivers) {
-            let floor_cells = r.floor_m / CELL;
-            let flank = r.flank_per_mille * CELL / 10;
-            let mut last: Option<(i64, i64)> = None;
-            for (k, node) in stem.nodes.iter().enumerate() {
-                if last.is_some_and(|l| {
-                    (node.p.0 - l.0).abs().max((node.p.1 - l.1).abs()) < cell_mm / 2
-                }) && k + 1 < stem.nodes.len()
-                {
-                    continue;
-                }
-                last = Some(node.p);
-                let (px, py) = (node.p.0.div_euclid(cell_mm), node.p.1.div_euclid(cell_mm));
-                let half_width = node.width / 2 / cell_mm;
-                let on_floor = FLOOR_RISE_CM * floor_cells;
-                let climb = (top - node.level - on_floor).max(0);
-                let reach = half_width + floor_cells + (climb + flank - 1) / flank + 1;
+        for v in &self.valleys {
+            let points: Vec<(i64, i64)> =
+                v.points.iter().map(|&p| Self::cell_at(grid, p)).collect();
+            let mut path = vec![points[0]];
+            for pair in points.windows(2) {
+                path.extend(region::course(seed, pair[0], pair[1]).into_iter().skip(1));
+            }
+            let mut along = vec![0_i64];
+            for pair in path.windows(2) {
+                let last = along[along.len() - 1];
+                along.push(last + distance(pair[0], pair[1]));
+            }
+            let length = along[along.len() - 1].max(1);
+            let (high, low) = (v.floor_levels_m.0 * 100, v.floor_levels_m.1 * 100);
+            let floor_cells = v.floor_m / CELL;
+            let flank = v.flank_per_mille * CELL / 10;
+            let on_floor = FLOOR_RISE_CM * floor_cells;
+            for (&(px, py), &a) in path.iter().zip(&along) {
+                let level = high - (high - low) * a / length;
+                let climb = (top - level - on_floor).max(0);
+                let reach = floor_cells + (climb + flank - 1) / flank + 1;
                 for dy in -reach..=reach {
                     for dx in -reach..=reach {
                         let (lx, ly) = (px + dx, py + dy);
@@ -625,32 +638,21 @@ impl Recipe {
                             continue;
                         }
                         let j = usize::try_from(ly * s + lx).expect("inside");
-                        if lake[j].is_some() {
+                        let d2 = dx * dx + dy * dy;
+                        if basin[j].is_some() || d2 >= nearest_d2[j] {
                             continue;
                         }
-                        let d2 = dx * dx + dy * dy;
                         let d = i64::try_from(isqrt(u64::try_from(d2).expect("a square")))
                             .expect("small");
                         if d > reach {
                             continue;
                         }
-                        if d <= half_width + floor_cells {
-                            plain[j] = true;
-                        }
-                        if d2 >= nearest[j] {
-                            continue;
-                        }
-                        nearest[j] = d2;
-                        river[j] = d <= half_width;
-                        let out = d - half_width;
-                        let (c, f) = if out <= 0 {
-                            let bed = node.level - node.depth;
-                            (bed, bed)
-                        } else if out <= floor_cells {
-                            (node.level + FLOOR_RISE_CM * out, node.level)
+                        nearest_d2[j] = d2;
+                        let (c, f) = if d <= floor_cells {
+                            (level + FLOOR_RISE_CM * d, level)
                         } else {
                             (
-                                node.level + on_floor + flank * (out - floor_cells),
+                                level + on_floor + flank * (d - floor_cells),
                                 i64::from(i32::MIN),
                             )
                         };
@@ -663,43 +665,25 @@ impl Recipe {
         for (i, h) in height.iter_mut().enumerate() {
             *h = (*h).clamp(floor[i], cap[i]);
         }
-        // A river's channel meeting a lake stands at the lake's level: the
-        // lake's sill, so the lake keeps the level the recipe gives it
-        // instead of draining down to the channel's bed.
-        for i in 0..n {
-            if !river[i] {
-                continue;
-            }
-            let (x, y) = grid.xy(i);
-            let mut sill = None;
-            for dy in -1..=1 {
-                for dx in -1..=1 {
-                    if grid.inside(x + dx, y + dy)
-                        && let Some(level) = lake_level(grid.index(x + dx, y + dy))
-                    {
-                        sill = Some(sill.map_or(level, |s: i64| s.max(level)));
-                    }
-                }
-            }
-            if let Some(level) = sill {
-                height[i] = height[i].max(i32::try_from(level).expect("small"));
-            }
-        }
-        // The ground's ceiling (no cliff of rock yet).
-        region::limit_rise(grid, &mut height);
+    }
 
-        // The water: a flood from the edges.
+    /// The flood over `height` from the region's edges (an inflow's cell
+    /// excepted: water comes in there): its routing, its lakes (a sheet of
+    /// water filling a basin 1.5 m deep or 8 m deep somewhere), the cells
+    /// draining
+    /// through each.
+    fn flood(grid: Grid, height: &[i32], inlet: &[bool], basin: &[Option<usize>]) -> Flood {
+        let n = grid.len();
+        let last = i32::try_from(grid.side).expect("small") - 1;
         let outlet: Vec<bool> = (0..n)
             .map(|i| {
                 let (x, y) = grid.xy(i);
-                let last = i32::try_from(side).expect("small") - 1;
-                x == 0 || y == 0 || x == last || y == last
+                !inlet[i] && (x == 0 || y == 0 || x == last || y == last)
             })
             .collect();
         let mut routing = Routing::new(n);
-        routing.route_from(grid, &height, &outlet, &vec![false; n]);
-        let karst = |i: usize| plateau[i].is_some_and(|p| self.plateaus[p].karst);
-        let mut area: Vec<u32> = (0..n).map(|i| u32::from(!karst(i))).collect();
+        routing.route_from(grid, height, &outlet, &vec![false; n]);
+        let mut area = vec![1_u32; n];
         for &k in routing.order.iter().rev() {
             let k = k as usize;
             let r = routing.receiver[k] as usize;
@@ -707,20 +691,581 @@ impl Recipe {
                 area[r] += area[k];
             }
         }
-        let water: Vec<Water> = (0..n)
-            .map(|i| {
-                if lake[i].is_some() && routing.filled[i] > height[i] {
-                    Water::Lake
-                } else if river[i] {
-                    Water::River
-                } else if area[i] >= region::BROOK_CELLS {
-                    Water::Brook
-                } else {
-                    Water::Land
+        // The water lying on the ground, each sheet joined side by side: a
+        // lake where it fills a basin over the reeds' depth or lies 8 m
+        // deep somewhere; shallower, reeds grow through it.
+        let (_, sheets) = joined(grid, |i| routing.filled[i] > height[i]);
+        let mut lake = vec![false; n];
+        for sheet in sheets {
+            if sheet.iter().any(|&j| {
+                let deep = routing.filled[j] - height[j];
+                (basin[j].is_some() && deep >= REED_CM) || deep >= region::LAKE_MIN_CM
+            }) {
+                for j in sheet {
+                    lake[j] = true;
                 }
+            }
+        }
+        Flood {
+            routing,
+            lake,
+            area,
+        }
+    }
+
+    /// The deltas on `height`, raised there; which cells they cover.
+    ///
+    /// A flood of the ground finds where each course comes into still
+    /// water (a lake): the inflows' water down its way, a brook where
+    /// enough tight ground drains. At its mouth a fan of flats at the
+    /// water's level (10 to 30 cm over it: reeds, the shallows and the
+    /// silt) reaches out into the lake, [`DELTA_M_PER_ROOT`] metres a root
+    /// of its litres a second, two thirds of it ahead of the mouth. None
+    /// within [`SILL_OPEN_M`] of a lake's spill: the water runs out there.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the region's own pieces, handed down once"
+    )]
+    fn deltas(
+        seed: u64,
+        grid: Grid,
+        height: &mut [i32],
+        inlet: &[bool],
+        inflows: &[(usize, u64)],
+        basin: &[Option<usize>],
+        permeable: &[bool],
+    ) -> Vec<bool> {
+        let n = grid.len();
+        let flood = Self::flood(grid, height, inlet, basin);
+        let receiver = |i: usize| flood.routing.receiver[i] as usize;
+        // The water each cell carries (mL/s): its rain, and an inflow's
+        // down its way.
+        let mut carried: Vec<u64> = flood
+            .area
+            .iter()
+            .map(|&a| u64::from(a) * RUNOFF_ML_S)
+            .collect();
+        let mut fed = vec![false; n];
+        for &(start, water) in inflows {
+            let mut at = start;
+            for _ in 0..n {
+                fed[at] = true;
+                carried[at] += water;
+                if receiver(at) == at {
+                    break;
+                }
+                at = receiver(at);
+            }
+        }
+        let spills: Vec<usize> = (0..n)
+            .filter(|&i| flood.lake[i] && !flood.lake[receiver(i)])
+            .map(receiver)
+            .collect();
+        let mut delta = vec![false; n];
+        let mut lanes: Vec<(usize, i32)> = Vec::new();
+        for j in 0..n {
+            let mouth = receiver(j);
+            if flood.lake[j] || mouth == j || !flood.lake[mouth] {
+                continue;
+            }
+            let course = fed[j] || (flood.area[j] >= region::BROOK_CELLS && !permeable[j]);
+            if !course {
+                continue;
+            }
+            let litres = carried[j] / 1000;
+            let reach = DELTA_M_PER_ROOT * i64::try_from(isqrt(litres)).expect("small");
+            let level = flood.routing.filled[mouth];
+            let (from, to) = (Self::centre(grid, j), Self::centre(grid, mouth));
+            let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+            let along = distance((0, 0), (dx, dy)).max(1);
+            let centre = (to.0 + dx * reach / 3 / along, to.1 + dy * reach / 3 / along);
+            let radius = reach * 2 / 3;
+            let r = i32::try_from(radius / CELL + 2).expect("small");
+            let (cx, cy) = grid.xy(mouth);
+            for oy in -r..=r {
+                for ox in -r..=r {
+                    let (x, y) = (cx + ox, cy + oy);
+                    if !grid.inside(x, y) {
+                        continue;
+                    }
+                    let k = grid.index(x, y);
+                    let at = Self::centre(grid, k);
+                    if !flood.lake[k]
+                        || (k != mouth && distance(at, centre) > radius)
+                        || spills
+                            .iter()
+                            .any(|&s| distance(Self::centre(grid, s), at) <= SILL_OPEN_M)
+                    {
+                        continue;
+                    }
+                    let swell = Self::swell(seed, 12, CELL * 4, at, MARSH_SWELL_CM / 2);
+                    let flat = i64::from(level) + MARSH_LEAST_CM + MARSH_SWELL_CM / 2 + swell;
+                    height[k] = height[k].max(i32::try_from(flat).expect("small"));
+                    delta[k] = true;
+                    // A river keeps its channel through its delta: a lane
+                    // from its mouth to the open water, under the flats.
+                    let tip = (to.0 + dx * reach / along, to.1 + dy * reach / along);
+                    if fed[j] && to_segment(at, to, tip) <= CELL / 2 {
+                        lanes.push((k, level + LANE_CM));
+                    }
+                }
+            }
+        }
+        for (k, lane) in lanes {
+            height[k] = lane;
+            delta[k] = false;
+        }
+        delta
+    }
+
+    /// The recipe's region for `seed` (see the module), its waters
+    /// checked ([`Recipe::hydrology`]).
+    ///
+    /// # Errors
+    ///
+    /// A law of the waters broken, in words, with where.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one straight reading, top to bottom; splitting it would scatter the rule"
+    )]
+    pub fn region(&self, seed: u64) -> Result<Region, String> {
+        let Laid {
+            grid,
+            basin,
+            plateau,
+            mut height,
+            rock,
+            wandered,
+        } = self.lay(seed);
+        let n = grid.len();
+        let s = i64::try_from(grid.side).expect("small");
+        let cell_mm = CELL * 1000;
+        let index = |(x, y): (i64, i64)| usize::try_from(y * s + x).expect("inside");
+
+        // The inflows' cells: at the region's edge, beside the map's.
+        let last = s - 1;
+        let inlets: Vec<usize> = self
+            .inflows
+            .iter()
+            .map(|f| {
+                let (mut x, mut y) = Self::cell_at(grid, (f.x, f.y));
+                let side = i64::from(self.side_m);
+                let off = [f.x, f.y, side - 1 - f.x, side - 1 - f.y];
+                let edge = (0..4).min_by_key(|&k| off[k]).expect("four edges");
+                match edge {
+                    0 => x = 0,
+                    1 => y = 0,
+                    2 => x = last,
+                    _ => y = last,
+                }
+                index((x, y))
             })
             .collect();
-        // Off the recipe's lakes, a hollow the flood fills is filled flat.
+        let mut inlet = vec![false; n];
+        for &i in &inlets {
+            inlet[i] = true;
+        }
+
+        let karst = |i: usize| plateau[i].is_some_and(|p| self.plateaus[p].karst);
+        let permeable: Vec<bool> = (0..n).map(|i| karst(i) || rock[i] == Rock::Chalk).collect();
+
+        // The deltas, read from a flood of the ground as laid: where a
+        // course comes into still water it slows and drops its silt, a fan
+        // of flats at the water's level out into the lake from its mouth,
+        // the wider the more water it brings. A lake's spill stays open.
+        let inflows: Vec<(usize, u64)> = inlets
+            .iter()
+            .zip(&self.inflows)
+            .map(|(&i, f)| (i, f.discharge_l_s * 1000))
+            .collect();
+        let delta = Self::deltas(
+            seed,
+            grid,
+            &mut height,
+            &inlet,
+            &inflows,
+            &basin,
+            &permeable,
+        );
+
+        // The first flood: the lakes and the ways down.
+        let first = Self::flood(grid, &height, &inlet, &basin);
+
+        // The rivers: each inflow's water down the flood's way, a river
+        // from the edge to the shore of the lake it reaches, then from the
+        // lake's spill (its outlet) on, a reach ending where it meets a
+        // river already laid.
+        let mut on_river = vec![false; n];
+        let mut reaches: Vec<(Vec<usize>, u64)> = Vec::new();
+        for (f, &start) in self.inflows.iter().zip(&inlets) {
+            let water = f.discharge_l_s * 1000;
+            let mut reach: Vec<usize> = Vec::new();
+            let mut at = start;
+            let mut was_lake = false;
+            loop {
+                let lake = first.lake[at];
+                if lake && !was_lake && !reach.is_empty() {
+                    // Into a lake: the reach ends at its shore.
+                    reach.push(at);
+                    let end = at;
+                    reaches.push((std::mem::take(&mut reach), water));
+                    let _ = end;
+                } else if !lake && was_lake {
+                    // Out of it, by its spill: the outlet leaves its shore.
+                    let shore = reach.pop().unwrap_or(at);
+                    reach = vec![shore, at];
+                } else if lake {
+                    reach = vec![at];
+                } else {
+                    reach.push(at);
+                }
+                if on_river[at] && reach.len() > 1 {
+                    break;
+                }
+                on_river[at] = !lake;
+                let r = first.routing.receiver[at] as usize;
+                if r == at {
+                    break;
+                }
+                was_lake = lake;
+                at = r;
+            }
+            if reach.len() >= 2 && !first.lake[reach[reach.len() - 1]] {
+                let end = reach[reach.len() - 1];
+                let gathered = water + u64::from(first.area[end]) * RUNOFF_ML_S;
+                reaches.push((reach, gathered));
+            }
+        }
+        let filled = &first.routing.filled;
+        let ground_around = |p: (i64, i64)| -> Option<i64> {
+            let (px, py) = (p.0.div_euclid(cell_mm), p.1.div_euclid(cell_mm));
+            if px < 1 || py < 1 || px >= s - 1 || py >= s - 1 {
+                return None;
+            }
+            let mut low = i64::MAX;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    low = low.min(i64::from(filled[index((px + dx, py + dy))]));
+                }
+            }
+            Some(low)
+        };
+        let margin_mm = i64::try_from(MARGIN_CELLS).expect("small") * cell_mm;
+        let stems: Vec<Stem> = reaches
+            .iter()
+            .enumerate()
+            .map(|(k, (cells, water))| {
+                let points: Vec<(i64, i64)> = cells
+                    .iter()
+                    .map(|&i| {
+                        let (x, y) = grid.xy(i);
+                        (i64::from(x), i64::from(y))
+                    })
+                    .collect();
+                let fords: Vec<(i64, i64)> = self
+                    .fords
+                    .iter()
+                    .filter(|&&p| {
+                        cells
+                            .iter()
+                            .any(|&i| distance(Self::centre(grid, i), p) <= FORD_REACH_M)
+                    })
+                    .map(|&(x, y)| (x * 1000 + margin_mm, y * 1000 + margin_mm))
+                    .collect();
+                let levels = (
+                    i64::from(filled[cells[0]]),
+                    i64::from(filled[cells[cells.len() - 1]]),
+                );
+                let mut stem =
+                    course::laid(seed, k, &points, levels, *water, &fords, &ground_around);
+                // At the shore, neither short of it nor on inside: an outlet
+                // from its last node in the lake, an inflow to its first.
+                let wet = |node: &course::Node| {
+                    first.lake[index((node.p.0.div_euclid(cell_mm), node.p.1.div_euclid(cell_mm)))]
+                };
+                if wet(&stem.nodes[0]) {
+                    let out = stem.nodes.iter().position(|node| !wet(node)).unwrap_or(1);
+                    stem.nodes.drain(..out - 1);
+                }
+                if let Some(into) = stem.nodes.iter().skip(1).position(wet) {
+                    stem.nodes.truncate(into + 2);
+                }
+                stem
+            })
+            .collect();
+
+        // Their channels cut in the ground (never in a lake), and where a
+        // channel meets a lake, its sill at the lake's water, so the lake
+        // keeps the level its rim gives it.
+        let mut river = vec![false; n];
+        let mut channel_by = vec![false; n];
+        let mut bed = vec![i32::MAX; n];
+        // Whose channel: an outlet's (from a lake), or a river's coming in.
+        let mut outlet_bed = vec![false; n];
+        let mut inflow_bed = vec![false; n];
+        let lake_at =
+            |p: (i64, i64)| first.lake[index((p.0.div_euclid(cell_mm), p.1.div_euclid(cell_mm)))];
+        for stem in &stems {
+            let from_lake = lake_at(stem.nodes[0].p);
+            let into_lake = lake_at(stem.nodes[stem.nodes.len() - 1].p);
+            let mut last_cell: Option<(i64, i64, i64)> = None;
+            for node in &stem.nodes {
+                let (px, py) = (node.p.0.div_euclid(cell_mm), node.p.1.div_euclid(cell_mm));
+                // A cell once, at its lowest bed and widest channel.
+                let key = (px, py, node.width);
+                if last_cell.is_some_and(|l| (l.0, l.1) == (px, py) && l.2 >= node.width)
+                    && bed[index((px, py))]
+                        <= i32::try_from(node.level - node.depth).expect("small")
+                {
+                    continue;
+                }
+                last_cell = Some(key);
+                let half_width = node.width / 2 / cell_mm;
+                let r = half_width + 1;
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        let (lx, ly) = (px + dx, py + dy);
+                        if lx < 0 || ly < 0 || lx >= s || ly >= s {
+                            continue;
+                        }
+                        let j = index((lx, ly));
+                        if first.lake[j] {
+                            continue;
+                        }
+                        let d = i64::try_from(isqrt(
+                            u64::try_from(dx * dx + dy * dy).expect("a square"),
+                        ))
+                        .expect("small");
+                        channel_by[j] |= d <= r;
+                        if d <= half_width {
+                            river[j] = true;
+                            outlet_bed[j] |= from_lake;
+                            inflow_bed[j] |= into_lake;
+                            bed[j] =
+                                bed[j].min(i32::try_from(node.level - node.depth).expect("small"));
+                        }
+                    }
+                }
+            }
+        }
+        for i in 0..n {
+            if !river[i] {
+                continue;
+            }
+            height[i] = height[i].min(bed[i]);
+            let (x, y) = grid.xy(i);
+            let mut sill: Option<i32> = None;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if grid.inside(x + dx, y + dy) {
+                        let j = grid.index(x + dx, y + dy);
+                        if first.lake[j] {
+                            sill = Some(sill.map_or(filled[j], |v| v.max(filled[j])));
+                        }
+                    }
+                }
+            }
+            // A river coming into the lake meets it a centimetre over its
+            // water, so the lake's one spill stays its outlet's sill.
+            let into = usize::from(inflow_bed[i] && !outlet_bed[i]);
+            if let Some(level) = sill {
+                height[i] = height[i].max(level + i32::try_from(into).expect("0 or 1"));
+            }
+        }
+
+        region::limit_rise(grid, &mut height);
+
+        // A lake's rim stands over its water but at its one spill: the
+        // first flood's, its outlet's sill where a river leaves it. Where
+        // the rim lies flat at the water's level, its other cells are
+        // raised a centimetre, so the water has one way out (the flood's
+        // ties are no second outlet).
+        let (lake_id, lakes) = joined(grid, |i| first.lake[i]);
+        let mut spill = vec![usize::MAX; lakes.len()];
+        for (id, cells) in lakes.iter().enumerate() {
+            let level = filled[cells[0]];
+            let outlet_sill = cells
+                .iter()
+                .flat_map(|&c| around(grid, c))
+                .filter(|&k| !first.lake[k] && river[k] && height[k] <= level)
+                .min();
+            spill[id] = outlet_sill
+                .or_else(|| {
+                    cells
+                        .iter()
+                        .map(|&i| first.routing.receiver[i] as usize)
+                        .filter(|&r| !first.lake[r])
+                        .min()
+                })
+                .unwrap_or(usize::MAX);
+        }
+        for i in 0..n {
+            if first.lake[i] {
+                continue;
+            }
+            let (x, y) = grid.xy(i);
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if !grid.inside(x + dx, y + dy) {
+                        continue;
+                    }
+                    let j = grid.index(x + dx, y + dy);
+                    if first.lake[j] && spill[lake_id[j]] != i {
+                        height[i] = height[i].max(filled[j] + 1);
+                    }
+                }
+            }
+        }
+
+        // The marshes: reeds on the deltas' flats, never on a channel's
+        // bed; and a thin fringe, the ground by a lake barely over its
+        // water, but at its spill, which stays open, and on permeable
+        // ground, which drinks it.
+        let mut marsh: Vec<bool> = (0..n)
+            .map(|i| delta[i] && !first.lake[i] && !river[i])
+            .collect();
+        for i in 0..n {
+            if first.lake[i] || river[i] || permeable[i] {
+                continue;
+            }
+            let shore = around(grid, i).into_iter().find(|&j| first.lake[j]);
+            if let Some(j) = shore {
+                let open = spill[lake_id[j]];
+                let by_spill = open != usize::MAX
+                    && distance(Self::centre(grid, open), Self::centre(grid, i)) <= SILL_OPEN_M;
+                marsh[i] |= !by_spill && height[i] <= filled[j] + FRINGE_CM;
+            }
+        }
+
+        // The second flood, on the ground with its channels: the waters as
+        // they lie.
+        let last_flood = Self::flood(grid, &height, &inlet, &basin);
+        let routing = &last_flood.routing;
+        // A brook runs where enough ground drains, on tight ground and out
+        // of the marsh; on permeable ground its water runs underground and
+        // comes out where it leaves it. A brook reaching a marsh ends in
+        // its first cell.
+        let classify = |marsh: &[bool]| -> Vec<Water> {
+            let mut water: Vec<Water> = (0..n)
+                .map(|i| {
+                    if last_flood.lake[i] {
+                        Water::Lake
+                    } else if river[i] {
+                        Water::River
+                    } else if last_flood.area[i] >= region::BROOK_CELLS
+                        && !marsh[i]
+                        && !permeable[i]
+                    {
+                        Water::Brook
+                    } else {
+                        Water::Land
+                    }
+                })
+                .collect();
+            let ends: Vec<usize> = (0..n)
+                .filter(|&j| water[j] == Water::Brook)
+                .map(|j| routing.receiver[j] as usize)
+                .filter(|&r| marsh[r] && water[r] == Water::Land)
+                .collect();
+            for r in ends {
+                water[r] = Water::Brook;
+            }
+            water
+        };
+        let mut water = classify(&marsh);
+        // A spring on flat, tight ground soaks its fen: a brook's head on
+        // tight ground fed by water come from permeable ground, the flat
+        // ground around it as far as it stays flat.
+        let flat = |i: usize| {
+            let (x, y) = grid.xy(i);
+            (-1..=1).all(|dy| {
+                (-1..=1).all(|dx| {
+                    !grid.inside(x + dx, y + dy) || {
+                        let j = grid.index(x + dx, y + dy);
+                        let run = if dx != 0 && dy != 0 {
+                            CELL * 1414 / 10
+                        } else {
+                            CELL * 100
+                        };
+                        (i64::from(height[j]) - i64::from(height[i])).abs() * 1000
+                            <= FEN_FLAT_PER_MILLE * run
+                    }
+                })
+            })
+        };
+        let mut fed_from_permeable = vec![false; n];
+        let mut fed_by_brook = vec![false; n];
+        for j in 0..n {
+            let r = routing.receiver[j] as usize;
+            if r != j {
+                fed_from_permeable[r] |= permeable[j];
+                fed_by_brook[r] |= water[j] == Water::Brook;
+            }
+        }
+        let springs: Vec<usize> = (0..n)
+            .filter(|&i| {
+                water[i] == Water::Brook
+                    && !marsh[i]
+                    && !fed_by_brook[i]
+                    && fed_from_permeable[i]
+                    && flat(i)
+            })
+            .collect();
+        for &spring in &springs {
+            let centre = Self::centre(grid, spring);
+            let mut stack = vec![spring];
+            let mut soaked = vec![spring];
+            while let Some(i) = stack.pop() {
+                marsh[i] = true;
+                let (x, y) = grid.xy(i);
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    if !grid.inside(x + dx, y + dy) {
+                        continue;
+                    }
+                    let j = grid.index(x + dx, y + dy);
+                    if soaked.contains(&j)
+                        || distance(Self::centre(grid, j), centre) > FEN_REACH_M
+                        || water[j] != Water::Land && water[j] != Water::Brook
+                        || permeable[j]
+                        || channel_by[j]
+                        || !flat(j)
+                    {
+                        continue;
+                    }
+                    soaked.push(j);
+                    stack.push(j);
+                }
+            }
+        }
+        if !springs.is_empty() {
+            water = classify(&marsh);
+        }
+        // A marsh drains to its water: a cell whose water, run down
+        // through the marsh, comes out on dry land is no marsh.
+        let drains = |i: usize, marsh: &[bool], water: &[Water]| {
+            let mut at = i;
+            for _ in 0..n {
+                let r = routing.receiver[at] as usize;
+                if r == at {
+                    return false;
+                }
+                if !marsh[r] || water[r] != Water::Land {
+                    return water[r] != Water::Land;
+                }
+                at = r;
+            }
+            false
+        };
+        let dry: Vec<usize> = (0..n)
+            .filter(|&i| marsh[i] && !drains(i, &marsh, &water))
+            .collect();
+        if !dry.is_empty() {
+            for i in dry {
+                marsh[i] = false;
+            }
+            water = classify(&marsh);
+        }
+        // A hollow the flood fills short of a lake is filled flat.
         for i in 0..n {
             if water[i] != Water::Lake {
                 height[i] = height[i].max(routing.filled[i]);
@@ -729,9 +1274,6 @@ impl Recipe {
 
         // The pays' woods: in each pays, its share of its cells, where a
         // noise of the seed is lowest.
-        let wandered: Vec<(i64, i64)> = (0..n)
-            .map(|i| self.wandered(seed, Self::centre(grid, i)))
-            .collect();
         let pays: Vec<usize> = wandered
             .iter()
             .map(|&p| self.last_holding(&self.pays, |p| &p.area, p).unwrap_or(0))
@@ -739,8 +1281,7 @@ impl Recipe {
         let woods_noise: Vec<i64> = (0..n)
             .map(|i| {
                 let lattice = self.pays[pays[i]].woods_lattice_m;
-                let at = Self::centre(grid, i);
-                Self::wave(seed, 20, lattice, at) * 2 + Self::wave(seed, 21, lattice / 3, at)
+                Self::swell(seed, 20, lattice, Self::centre(grid, i), 1000)
             })
             .collect();
         let mut wooded = vec![false; n];
@@ -754,7 +1295,7 @@ impl Recipe {
                 wooded[i] = true;
             }
         }
-        let shore = chamfer(grid, |i| water[i] == Water::Lake);
+        let shore = nearest(grid, |i| water[i] == Water::Lake).0;
         let biome: Vec<Biome> = (0..n)
             .map(|i| {
                 if water[i] == Water::Lake {
@@ -768,30 +1309,169 @@ impl Recipe {
                 }
             })
             .collect();
-        let rock: Vec<Rock> = wandered
-            .iter()
-            .map(|&p| {
-                self.last_holding(&self.rocks, |r| &r.area, p)
-                    .map_or(self.rock, |k| self.rocks[k].rock)
-            })
-            .collect();
         let alluvium: Vec<bool> = (0..n)
             .map(|i| {
-                water[i] != Water::Lake && (plain[i] || marsh[i] || shore[i] <= SHORE_ALLUVIUM_M)
+                water[i] != Water::Lake
+                    && (channel_by[i] || marsh[i] || shore[i] <= SHORE_ALLUVIUM_M)
             })
             .collect();
-        Region {
+        let region = Region {
             grid,
             origin: (0, 0),
             height,
             water,
-            surface: routing.filled,
-            receiver: routing.receiver,
+            surface: last_flood.routing.filled,
+            receiver: last_flood.routing.receiver,
             biome,
             rock,
             alluvium,
             stems,
+        };
+        self.hydrology(&region, &basin, &permeable)?;
+        Ok(region)
+    }
+
+    /// The laws of the waters, checked on a region of this recipe
+    /// (`basin`, the recipe's basin of each cell; `permeable`, the ground
+    /// that drinks a brook):
+    ///
+    /// - water flows downhill: a river's level never rises downstream, a
+    ///   brook's water never goes up to its receiver;
+    /// - every course ends in a lake, a marsh, another water, permeable
+    ///   ground, or off the map's edge, never in nothing;
+    /// - each lake spills at one place only, and where a river leaves it,
+    ///   that place is the river's channel; each basin holds a lake;
+    /// - a marsh drains to its water.
+    ///
+    /// # Errors
+    ///
+    /// The first law broken, in words, with where.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one law after another, read top to bottom"
+    )]
+    pub fn hydrology(
+        &self,
+        region: &Region,
+        basin: &[Option<usize>],
+        permeable: &[bool],
+    ) -> Result<(), String> {
+        let grid = region.grid;
+        let n = grid.len();
+        let last = i32::try_from(grid.side).expect("small") - 1;
+        let edge = |i: usize| {
+            let (x, y) = grid.xy(i);
+            x <= 1 || y <= 1 || x >= last - 1 || y >= last - 1
+        };
+        let marsh = |i: usize| region.biome[i] == Biome::Marsh;
+        let wet = |i: usize| region.water[i] != Water::Land || marsh(i);
+        let at_m = |i: usize| Self::centre(grid, i);
+        let cell_mm = CELL * 1000;
+        let cell_of = |p: (i64, i64)| {
+            grid.index(
+                i32::try_from(p.0.div_euclid(cell_mm)).expect("small"),
+                i32::try_from(p.1.div_euclid(cell_mm)).expect("small"),
+            )
+        };
+        for (k, stem) in region.stems.iter().enumerate() {
+            if let Some(w) = stem.nodes.windows(2).find(|w| w[1].level > w[0].level) {
+                return Err(format!(
+                    "river {k} rises downstream at {:?} m",
+                    (w[1].p.0 / 1000, w[1].p.1 / 1000)
+                ));
+            }
+            let end = cell_of(stem.nodes[stem.nodes.len() - 1].p);
+            let in_other =
+                region.stems.iter().enumerate().any(|(o, other)| {
+                    o != k && other.nodes.iter().any(|node| cell_of(node.p) == end)
+                });
+            if region.water[end] != Water::Lake && !edge(end) && !marsh(end) && !in_other {
+                return Err(format!("river {k} ends in nothing at {:?} m", at_m(end)));
+            }
         }
+        for i in 0..n {
+            if region.water[i] != Water::Brook {
+                continue;
+            }
+            let r = region.receiver[i] as usize;
+            if r == i {
+                if !edge(i) {
+                    return Err(format!("a brook ends in nothing at {:?} m", at_m(i)));
+                }
+                continue;
+            }
+            if !wet(r) && !marsh(i) && !permeable[r] {
+                return Err(format!("a brook ends in nothing at {:?} m", at_m(i)));
+            }
+            if region.surface[r] > region.surface[i] {
+                return Err(format!("a brook flows uphill at {:?} m", at_m(i)));
+            }
+        }
+        for (b, basin_of) in self.basins.iter().enumerate() {
+            if !(0..n).any(|i| basin[i] == Some(b) && region.water[i] == Water::Lake) {
+                return Err(format!(
+                    "the basin {} holds no lake: its rim lets the water out",
+                    basin_of.area
+                ));
+            }
+        }
+        // Each lake, by its cells joined side by side.
+        let (lake_of, lakes) = joined(grid, |i| region.water[i] == Water::Lake);
+        for (id, cells) in lakes.iter().enumerate() {
+            let mut spills: Vec<usize> = cells
+                .iter()
+                .map(|&i| region.receiver[i] as usize)
+                .filter(|&r| lake_of[r] != id)
+                .collect();
+            spills.sort_unstable();
+            spills.dedup();
+            if spills.len() != 1 {
+                let places: Vec<String> = spills
+                    .iter()
+                    .map(|&r| {
+                        let (x, y) = at_m(r);
+                        format!(
+                            "({x}, {y}) m, {:?}, {} cm",
+                            region.water[r], region.surface[r]
+                        )
+                    })
+                    .collect();
+                return Err(format!(
+                    "the lake at {:?} m, {} cm, spills at {} places, not one: {}",
+                    at_m(cells[0]),
+                    region.surface[cells[0]],
+                    spills.len(),
+                    places.join("; ")
+                ));
+            }
+            let outlet = region
+                .stems
+                .iter()
+                .any(|stem| lake_of[cell_of(stem.nodes[0].p)] == id);
+            if outlet && region.water[spills[0]] != Water::River {
+                return Err(format!(
+                    "the lake at {:?} m spills at {:?} m, not by its outlet",
+                    at_m(cells[0]),
+                    at_m(spills[0])
+                ));
+            }
+        }
+        for i in (0..n).filter(|&i| marsh(i)) {
+            let mut at = i;
+            let mut steps = 0;
+            while marsh(at) && region.water[at] == Water::Land {
+                let r = region.receiver[at] as usize;
+                steps += 1;
+                if r == at || steps > n {
+                    return Err(format!("a marsh does not drain at {:?} m", at_m(i)));
+                }
+                at = r;
+            }
+            if !wet(at) {
+                return Err(format!("a marsh drains to dry land at {:?} m", at_m(i)));
+            }
+        }
+        Ok(())
     }
 
     /// The camps of the starts on `region` (this recipe's), in the map's
@@ -803,7 +1483,7 @@ impl Recipe {
         let grid = region.grid;
         let n = grid.len();
         let dry = |i: usize| region.water[i] == Water::Land && region.biome[i] != Biome::Marsh;
-        let to_water = chamfer(grid, |i| region.water[i] != Water::Land);
+        let to_water = nearest(grid, |i| region.water[i] != Water::Land).0;
         let side = i64::from(self.side_m);
         let tile = |m: i64| u32::try_from(m.clamp(0, side - 1)).expect("on the map");
         self.starts
@@ -831,22 +1511,90 @@ impl Recipe {
     }
 
     /// The camps of the starts for `seed` ([`Recipe::camps_on`]).
-    #[must_use]
-    pub fn camps(&self, seed: u64) -> Vec<(u32, u32)> {
-        self.camps_on(&self.region(seed))
+    ///
+    /// # Errors
+    ///
+    /// As [`Recipe::region`].
+    pub fn camps(&self, seed: u64) -> Result<Vec<(u32, u32)>, String> {
+        Ok(self.camps_on(&self.region(seed)?))
     }
 
     /// The recipe's window for `seed`: its region cut and refined at the
     /// metre, its camp at the first start's.
-    #[must_use]
-    pub fn window(&self, seed: u64) -> Window {
-        let region = self.region(seed);
+    ///
+    /// # Errors
+    ///
+    /// As [`Recipe::region`].
+    pub fn window(&self, seed: u64) -> Result<Window, String> {
+        let region = self.region(seed)?;
         let camp = self.camps_on(&region)[0];
-        Window::cut_by(seed, &region, (MARGIN_CELLS, MARGIN_CELLS), self.side_m).with_camp(camp)
+        Ok(
+            Window::cut_by(seed, &region, (MARGIN_CELLS, MARGIN_CELLS), self.side_m)
+                .with_camp(camp),
+        )
     }
 }
 
-/// The distance between two points (m).
+/// The distance from point `p` to the segment from `a` to `b`.
+fn to_segment(p: (i64, i64), a: (i64, i64), b: (i64, i64)) -> i64 {
+    let (vx, vy) = (i128::from(b.0 - a.0), i128::from(b.1 - a.1));
+    let (wx, wy) = (i128::from(p.0 - a.0), i128::from(p.1 - a.1));
+    let length2 = vx * vx + vy * vy;
+    if length2 == 0 {
+        return distance(p, a);
+    }
+    let along = (wx * vx + wy * vy).clamp(0, length2);
+    let at = |o: i64, v: i128| o + i64::try_from(v * along / length2).expect("on the segment");
+    distance(p, (at(a.0, vx), at(a.1, vy)))
+}
+
+/// The eight cells around cell `i`, those inside the grid.
+fn around(grid: Grid, i: usize) -> Vec<usize> {
+    let (x, y) = grid.xy(i);
+    let mut cells = Vec::with_capacity(8);
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            if (dx, dy) != (0, 0) && grid.inside(x + dx, y + dy) {
+                cells.push(grid.index(x + dx, y + dy));
+            }
+        }
+    }
+    cells
+}
+
+/// The cells where `inside` holds, joined side by side: each one's
+/// group (`usize::MAX` where it does not hold), and each group's cells.
+fn joined(grid: Grid, inside: impl Fn(usize) -> bool) -> (Vec<usize>, Vec<Vec<usize>>) {
+    let n = grid.len();
+    let mut group = vec![usize::MAX; n];
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for i in 0..n {
+        if !inside(i) || group[i] != usize::MAX {
+            continue;
+        }
+        let id = groups.len();
+        group[i] = id;
+        let mut cells = vec![i];
+        let mut k = 0;
+        while k < cells.len() {
+            let (x, y) = grid.xy(cells[k]);
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                if grid.inside(x + dx, y + dy) {
+                    let j = grid.index(x + dx, y + dy);
+                    if inside(j) && group[j] == usize::MAX {
+                        group[j] = id;
+                        cells.push(j);
+                    }
+                }
+            }
+            k += 1;
+        }
+        groups.push(cells);
+    }
+    (group, groups)
+}
+
+/// The distance between two points (any unit).
 fn distance(a: (i64, i64), b: (i64, i64)) -> i64 {
     let d2 = (a.0 - b.0).pow(2) + (a.1 - b.1).pow(2);
     i64::try_from(isqrt(u64::try_from(d2).expect("a square"))).expect("small")
@@ -870,23 +1618,15 @@ fn sin_cos_per_mille(deg: i64) -> (i64, i64) {
     (sin(deg), sin(deg + 90))
 }
 
-/// The metres from each cell to the nearest cell where `from` holds
-/// (chamfer, 64 m straight and 90 m across); far for every cell when
-/// none does.
-fn chamfer(grid: Grid, from: impl Fn(usize) -> bool) -> Vec<i64> {
+/// The metres from each cell to the nearest cell where `from` holds, and
+/// that cell (chamfer, 64 m straight and 90 m across); far, and none,
+/// for every cell when none does.
+fn nearest(grid: Grid, from: impl Fn(usize) -> bool) -> (Vec<i64>, Vec<Option<usize>>) {
     const FAR: i64 = i64::MAX / 4;
     let n = grid.len();
     let mut d: Vec<i64> = (0..n).map(|i| if from(i) { 0 } else { FAR }).collect();
+    let mut src: Vec<Option<usize>> = (0..n).map(|i| (d[i] == 0).then_some(i)).collect();
     let side = i32::try_from(grid.side).expect("small");
-    let step = |d: &mut Vec<i64>, x: i32, y: i32, around: &[(i32, i32, i64)]| {
-        let i = grid.index(x, y);
-        for &(dx, dy, w) in around {
-            if grid.inside(x + dx, y + dy) {
-                let j = grid.index(x + dx, y + dy);
-                d[i] = d[i].min(d[j].saturating_add(w));
-            }
-        }
-    };
     let diagonal = CELL * 1414 / 1000;
     let before = [
         (-1, -1, diagonal),
@@ -900,17 +1640,29 @@ fn chamfer(grid: Grid, from: impl Fn(usize) -> bool) -> Vec<i64> {
         (-1, 1, diagonal),
         (1, 0, CELL),
     ];
+    let mut step = |x: i32, y: i32, around: &[(i32, i32, i64)]| {
+        let i = grid.index(x, y);
+        for &(dx, dy, w) in around {
+            if grid.inside(x + dx, y + dy) {
+                let j = grid.index(x + dx, y + dy);
+                if d[j].saturating_add(w) < d[i] {
+                    d[i] = d[j] + w;
+                    src[i] = src[j];
+                }
+            }
+        }
+    };
     for y in 0..side {
         for x in 0..side {
-            step(&mut d, x, y, &before);
+            step(x, y, &before);
         }
     }
     for y in (0..side).rev() {
         for x in (0..side).rev() {
-            step(&mut d, x, y, &after);
+            step(x, y, &after);
         }
     }
-    d
+    (d, src)
 }
 
 #[cfg(test)]
@@ -935,14 +1687,12 @@ mod tests {
     #[test]
     fn a_recipe_that_names_no_such_area_is_refused() {
         let mut recipe = c_prime();
-        recipe.lakes[0].area = "nowhere".to_owned();
+        recipe.basins[0].area = "nowhere".to_owned();
         assert!(recipe.check().is_err());
         let mut recipe = c_prime();
-        recipe.lakes[0].depth_m = 3;
-        assert!(
-            recipe.check().is_err(),
-            "a lake shallower than the region's least"
-        );
+        recipe.inflows[0].x = 3000;
+        recipe.inflows[0].y = 3000;
+        assert!(recipe.check().is_err(), "an inflow off the edge");
     }
 
     #[test]
@@ -973,12 +1723,12 @@ mod tests {
     }
 
     /// The region of C′ holds its lake, its river, its marsh and its
-    /// causse; no brook on the karst; the camps on dry land; the same
-    /// region for the same seed, another for another.
+    /// causse; no brook on permeable ground; the camps on dry land; the
+    /// same region for the same seed, another for another.
     #[test]
     fn the_region_of_c_prime_holds_its_features() {
         let recipe = c_prime();
-        let region = recipe.region(1);
+        let region = recipe.region(1).expect("the waters hold");
         let count = |w: Water| region.water.iter().filter(|&&x| x == w).count();
         assert!(count(Water::Lake) > 100, "a lake of some 1.5 km²");
         assert!(count(Water::River) > 50, "the gorge's river and the outlet");
@@ -986,9 +1736,10 @@ mod tests {
         assert!(region.biome.contains(&Biome::Broadleaf));
         let laid = recipe.lay(1);
         for i in 0..region.grid.len() {
+            let permeable = laid.plateau[i].is_some() || laid.rock[i] == Rock::Chalk;
             assert!(
-                laid.plateau[i].is_none() || region.water[i] != Water::Brook,
-                "a brook on the karst at {:?}",
+                !permeable || region.water[i] != Water::Brook,
+                "a brook on permeable ground at {:?}",
                 region.grid.xy(i)
             );
         }
@@ -1009,7 +1760,76 @@ mod tests {
             assert_eq!(region.water[i], Water::Land);
             assert_ne!(region.biome[i], Biome::Marsh);
         }
-        assert_eq!(recipe.region(1).height, region.height);
-        assert_ne!(recipe.region(2).height, region.height);
+        assert_eq!(recipe.region(1).unwrap().height, region.height);
+        assert_ne!(recipe.region(2).unwrap().height, region.height);
+    }
+
+    /// The laws of the waters hold on C′ for several seeds and on the
+    /// test square: the inflow's river ends at the lake's shore, the
+    /// lake's one outlet leaves its shore and is where it spills, no
+    /// channel crosses a marsh, no brook runs on in one.
+    #[test]
+    fn the_waters_keep_their_laws() {
+        let recipe = c_prime();
+        for seed in 1..=5 {
+            let region = recipe
+                .region(seed)
+                .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+            let cell_mm = CELL * 1000;
+            let cell = |p: (i64, i64)| {
+                region.grid.index(
+                    i32::try_from(p.0 / cell_mm).unwrap(),
+                    i32::try_from(p.1 / cell_mm).unwrap(),
+                )
+            };
+            let water = |p: (i64, i64)| region.water[cell(p)];
+            assert_eq!(region.stems.len(), 2, "the gorge's river and the outlet");
+            let gorge = &region.stems[0].nodes;
+            assert_eq!(water(gorge[gorge.len() - 1].p), Water::Lake, "seed {seed}");
+            let outlet = &region.stems[1].nodes;
+            assert_eq!(water(outlet[0].p), Water::Lake, "seed {seed}");
+            // At the shore, neither short of it nor running on inside:
+            // each river's nodes in the lake are in its shore cell only.
+            for stem in [gorge, outlet] {
+                let mut in_lake: Vec<usize> = stem
+                    .iter()
+                    .map(|node| cell(node.p))
+                    .filter(|&i| region.water[i] == Water::Lake)
+                    .collect();
+                in_lake.dedup();
+                assert_eq!(in_lake.len(), 1, "seed {seed}: in the lake at {in_lake:?}");
+            }
+            for stem in &region.stems {
+                for node in &stem.nodes {
+                    assert_ne!(
+                        region.biome[cell(node.p)],
+                        Biome::Marsh,
+                        "a channel in the marsh, seed {seed}"
+                    );
+                }
+            }
+            for i in 0..region.grid.len() {
+                if region.water[i] == Water::Brook && region.biome[i] == Biome::Marsh {
+                    let r = region.receiver[i] as usize;
+                    assert_ne!(
+                        region.water[r],
+                        Water::Brook,
+                        "a brook runs on in the marsh"
+                    );
+                }
+            }
+        }
+        let square =
+            Recipe::parse(include_str!("../../../../content/maps/carre-essai.ron")).unwrap();
+        square.region(1).expect("the test square's waters hold");
+    }
+
+    #[test]
+    fn a_basin_that_cannot_hold_its_water_is_refused() {
+        let mut open = c_prime();
+        // Its floor over the ground around: no lake.
+        open.basins[0].floor_m = 200;
+        let why = open.region(1).expect_err("a basin without a lake");
+        assert!(why.contains("holds no lake"), "{why}");
     }
 }

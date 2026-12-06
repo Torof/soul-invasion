@@ -15,19 +15,34 @@
 // areas:    named shapes the rest refers to: Ellipse(x, y, rx, ry,
 //           turn_deg clockwise from the east), Polygon([corners]), or
 //           Everywhere. Their borders wander by ground.border_m.
-// ground:   level_m by the lakes, its noise (noise_m either way, swells of
-//           lattice_m), its rise away from the lakes (m a km).
-// plateaus: an area at its own level; karst: no brook runs on it.
+// THE RELIEF IS THE RECIPE'S CHOICE; THE WATER IS READ FROM IT, NEVER
+// DRAWN (the project lead, 6 December 2026). The recipe shapes the ground
+// only; the generator floods it from the map's edges, and the lake, its
+// one outlet, the rivers, the brooks and the marshes are what the water
+// does on that ground:
+// ground:   its level by the basins, its noise (noise_m either way, swells
+//           of lattice_m), its rise away from the basins (m a km).
+// plateaus: an area at its own level; karst: permeable, a brook sinks in
+//           it and comes out at its foot.
 // hills:    smooth bumps (top, foot's radius, height).
-// lakes:    an area, the water's level, the basin's depth (8 m at least).
-// rivers:   points upstream first, discharge (L/s), levels at both ends,
-//           the valley's floor each side (m) and flank (per mille; 750 is
-//           the steepest ground, a gorge in the plateau), fords.
-// marshes:  an area whose ground lies flat at level_cm: grass, waterlogged.
+// basins:   an area hollowed to its floor (m); the flood fills it to its
+//           spill: the lake, its level the lowest rim, its outlet there.
+// valleys:  a floor falling along a line (upstream first; m at both ends),
+//           its half-width beyond the line, its flank (per mille; 750 the
+//           steepest ground: a gorge in the plateau).
+// inflows:  water coming onto the map at its edge (L/s): it runs down the
+//           flood's way, a river.
+// fords:    a river's bar at its nearest point to each (within 200 m).
+// No marsh is placed: a lake's marsh is read where water comes in (a
+// delta at each mouth, a thin fringe elsewhere), a spring's fen where it
+// rises on flat, tight ground.
 // pays:     an area and its share of forest (per mille, exact), the size
 //           of its woods' patches; the later over the earlier.
-// rock, rocks: the bedrock, and by area (the later over the earlier).
+// rock, rocks: the bedrock, and by area (the later over the earlier);
+//           chalk is permeable as the karst.
 // starts:   a disc per tribe, A first (the map's camp).
+// The laws of the waters are checked; a map breaking one is refused, with
+// where (server/sim/src/plan/recipe.rs).
 (
     name: "c-prime",
     side_m: 6144,
@@ -38,8 +53,6 @@
             (4400, 3100), (5200, 3900), (6400, 4300), (6400, -200),
         ]),
         "lac": Ellipse(x: 2250, y: 3550, rx: 850, ry: 520, turn_deg: 20),
-        "marais-ouest": Ellipse(x: 1450, y: 4050, rx: 800, ry: 450, turn_deg: 29),
-        "marais-embouchure": Ellipse(x: 3150, y: 3750, rx: 420, ry: 260, turn_deg: 11),
         "sud": Polygon([
             (-200, 4550), (900, 4750), (1600, 4500), (2400, 4300), (3400, 4450),
             (4300, 4750), (6400, 4600), (6400, 6400), (-200, 6400),
@@ -62,41 +75,38 @@
         (x: 3500, y: 900, radius_m: 500, height_m: 20),
         (x: 4900, y: 5250, radius_m: 900, height_m: 30),
     ],
-    lakes: [
-        (area: "lac", level_m: 112, depth_m: 14),
+    basins: [
+        // The lake's hollow, its rim the ground around it.
+        (area: "lac", floor_m: 98),
     ],
-    rivers: [
-        // Out of the gorge, into the lake by the east.
+    valleys: [
+        // The gorge: out of the causse's east edge down to the lake.
         (
             points: [
                 (6240, 1500), (5400, 1900), (4800, 2300), (4200, 2550),
                 (3600, 2950), (2950, 3350), (2700, 3450),
             ],
-            discharge_l_s: 6000,
-            levels_m: (150, 112),
+            floor_levels_m: (150, 114),
             floor_m: 64,
             flank_per_mille: 750,
-            fords: [(5700, 1770), (5000, 2170)],
         ),
-        // Out of the lake to the south-west, through the marsh: the same
-        // water as comes in (the sketch's brook; a lake sends out what it
-        // receives).
+        // A shallow dale off the lake's west tip, then south to the map's
+        // edge: the lowest of the lake's rim, so the lake spills there.
         (
             points: [
-                (1750, 3800), (1550, 3950), (1100, 4600), (700, 5300),
-                (400, 5800), (300, 6250),
+                (1600, 3480), (1050, 3450), (550, 3750), (350, 4600),
+                (300, 5400), (250, 6250),
             ],
-            discharge_l_s: 6500,
-            levels_m: (112, 106),
+            floor_levels_m: (113, 104),
             floor_m: 192,
             flank_per_mille: 150,
-            fords: [(900, 4950)],
         ),
     ],
-    marshes: [
-        (area: "marais-ouest", level_cm: 11260),
-        (area: "marais-embouchure", level_cm: 11260),
+    inflows: [
+        // The gorge's river, fed from far beyond the causse.
+        (x: 6143, y: 1500, discharge_l_s: 6000),
     ],
+    fords: [(5700, 1770), (5000, 2170), (330, 5000)],
     pays: [
         (name: "le pays du lac", area: "tout", forest_per_mille: 350, woods_lattice_m: 700),
         (name: "le causse", area: "causse", forest_per_mille: 120, woods_lattice_m: 500),
