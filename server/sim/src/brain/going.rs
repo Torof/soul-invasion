@@ -35,11 +35,21 @@
 //!
 //! The light brain's lot 4 (5 December 2026): a meal is also mouthful
 //! after mouthful from its hearth's reserve or the food at its feet.
+//!
+//! - **Its hands** (lot E, 6 December 2026, the project lead: « une
+//!   pensée qui va avoir 5 conséquences plutôt que 500 pensées qui ne
+//!   vont pas avoir de conséquences »): the things it lets go, one after
+//!   the other, and the things it lays down or takes up for the gesture
+//!   its thought chose, then the gesture itself
+//!   ([`super::handwork::hands_piece`]). What the gesture gives, the
+//!   things let go all gone, or anything else its hands would choose
+//!   wakes its mind.
 
 use super::{
     Decision, Doing, ELBOW_TILES, Land, Mind, TripChoice, Why, carer, carried_believed,
-    carried_food, carte, corner_kept, go_gather, hour, on_the_way, pasts, place_of, place_open,
-    place_side, pooling, read_place, seen_at_work, store, today, too_dark, way_back, within,
+    carried_food, carte, corner_kept, go_gather, handwork, hour, on_the_way, pasts, place_of,
+    place_open, place_side, pooling, read_place, seen_at_work, store, today, too_dark, way_back,
+    within,
 };
 use crate::content::Content;
 use crate::{Body, BodyId, Intention, Pos, World};
@@ -59,11 +69,15 @@ pub(super) enum Going {
     Leg(Why),
     /// Behind its carer (a young child).
     Follow,
+    /// Thing after thing let go, laid down or taken up by its hands, and
+    /// the gesture they were cleared for (lot E).
+    Hands,
 }
 
 impl Going {
     /// Every kind, in the order of the measure ([`super::cost::Cost::pieces`]).
-    pub(super) const KINDS: [&'static str; 6] = ["corner", "meal", "lay", "feed", "leg", "follow"];
+    pub(super) const KINDS: [&'static str; 7] =
+        ["corner", "meal", "lay", "feed", "leg", "follow", "hands"];
 
     /// Its index in [`Going::KINDS`].
     pub(super) fn index(self) -> usize {
@@ -74,6 +88,7 @@ impl Going {
             Going::Feed => 3,
             Going::Leg(_) => 4,
             Going::Follow => 5,
+            Going::Hands => 6,
         }
     }
 }
@@ -127,6 +142,13 @@ fn going_of(
         // light brain, lot 4): a meal too, mouthful after mouthful.
         (Intention::Eat { .. }, _) => Some(Going::Meal),
         (Intention::Follow { leader, .. }, Doing::Carer(c)) if *leader == c => Some(Going::Follow),
+        // A thing let go, laid down or taken up by its hands, the next
+        // one to come with no thought ([`super::handwork::hands_turn`]).
+        (Intention::PickUp { .. } | Intention::Drop { .. }, _)
+            if d.why == Why::Hands && mind.go_on == Some(super::Wake::Hands) =>
+        {
+            Some(Going::Hands)
+        }
         (Intention::MoveTo { target, .. }, _)
             if mind
                 .carte
@@ -181,7 +203,11 @@ pub(super) fn back_before_dark(
 ) -> Option<Result<(), u64>> {
     if matches!(
         going,
-        Going::Leg(Why::Home | Why::Night) | Going::Follow | Going::Lay | Going::Feed
+        Going::Leg(Why::Home | Why::Night)
+            | Going::Follow
+            | Going::Lay
+            | Going::Feed
+            | Going::Hands
     ) || rules.needs.trips.is_none()
         || within(here, mind.ways.home, super::HOME_TILES)
     {
@@ -268,6 +294,7 @@ pub(super) fn piece(
             let fed = pooling::fed_by_hearth(world, rules, land.reserves, body);
             return carer::behind_again(world, rules, (id, body, here), mind, fed);
         }
+        Going::Hands => hands(world, rules, land, (id, body), mind, (thirsty, hungry))?,
     };
     passes(world, rules, land, (id, body), mind, decision)
 }
@@ -327,6 +354,45 @@ fn meal(
 fn lying_at_feet(world: &World, here: Pos, item: crate::ItemId) -> Option<crate::ItemId> {
     let at = world.item(item)?.pos()?;
     ((at.x - here.x).abs() <= 1 && (at.y - here.y).abs() <= 1).then_some(item)
+}
+
+/// The next piece of its hands (lot E): its thought would come to its
+/// hands with nothing before them, not thirsty nor hungry, in the light,
+/// awake, not going home nor held there, its carer not calling; then the
+/// same next thing let go, or the next step of the gesture it cleared its
+/// hands for ([`handwork::hands_piece`]). Anything else, it thinks.
+fn hands(
+    world: &World,
+    rules: &Content,
+    land: &mut Land<'_>,
+    (id, body): (BodyId, &Body),
+    mind: &mut Mind,
+    (thirsty, hungry): (bool, bool),
+) -> Option<Decision> {
+    let here = body.pos();
+    if thirsty
+        || hungry
+        || mind.carer.called
+        || mind.doing == Doing::Home
+        || too_dark(world, rules, here)
+        || world.sleep_holds(body, rules) == Some(true)
+        || mind
+            .out
+            .is_some_and(|(d, c)| d == today(world) && c == TripChoice::Home)
+    {
+        return None;
+    }
+    // As at a thought ([`super::decide_with_arms`]): its strength felt
+    // in its arms, a full armful forgotten when its arms lighten.
+    mind.handwork.feel_strength(
+        body.arms_g(&rules.movement),
+        body.capacity_g(&rules.movement),
+    );
+    let decision = handwork::hands_piece(world, rules, (id, here), mind, land.news)?;
+    if super::lightens_arms(&decision.intention) {
+        mind.full_armful = None;
+    }
+    Some(decision)
 }
 
 /// The steps a thought's walk passes through ([`super::Brains::think`]):

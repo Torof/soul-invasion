@@ -1863,10 +1863,14 @@ pub(super) enum HandsTurn {
 /// keeps a free hand).
 ///
 /// A thing taken up or laid down takes a tick and tells its mind nothing
-/// (amended 28 November 2026): its hands think again at the next tick,
-/// where before they waited for whatever next woke the mind, and a body
-/// that had laid its things down for a gesture would have stood over
-/// them.
+/// (amended 28 November 2026): its hands go on at the next tick, where
+/// before they waited for whatever next woke the mind, and a body that
+/// had laid its things down for a gesture would have stood over them.
+/// They go on with no thought (lot E of the light brain, 6 December
+/// 2026): the next thing let go, or the next step of the gesture it
+/// clears its hands for, is a piece ([`hands_piece`]); before, each was a
+/// whole thought, and 83 % of them changed nothing (seed 503, 96
+/// journées).
 pub(super) fn hands_turn(
     world: &World,
     rules: &Content,
@@ -1876,34 +1880,68 @@ pub(super) fn hands_turn(
 ) -> HandsTurn {
     let turn = hands_think(world, rules, (id, here), mind, (seed, news));
     mind.handwork.idle = turn == HandsTurn::Free;
-    if let HandsTurn::Decide(Some(Decision {
-        intention: Intention::PickUp { .. } | Intention::Drop { .. },
-        ..
-    })) = turn
-    {
-        let next = world.tick().0 + 1;
-        mind.wake_at = Some(mind.wake_at.map_or(next, |w| w.min(next)));
-        mind.woke |= super::Wake::Hands.bit();
+    if let HandsTurn::Decide(Some(decision)) = &turn {
+        go_on_after(mind, decision);
     }
     turn
 }
 
-/// [`hands_turn`], but for the thought it asks for after a taking up or
-/// a laying down.
-fn hands_think(
+/// After a thing taken up or laid down by its hands, they go on at the
+/// next tick with no thought ([`hands_piece`]).
+fn go_on_after(mind: &mut Mind, decision: &Decision) {
+    if matches!(
+        decision.intention,
+        Intention::PickUp { .. } | Intention::Drop { .. }
+    ) {
+        mind.go_on = Some(super::Wake::Hands);
+    }
+}
+
+/// The next piece of what its hands are about, with no thought (lot E of
+/// the light brain, 6 December 2026): its hands look as at a thought
+/// (what came of the last gesture, what it holds, what became of the
+/// things it laid), then, out of a trial, the next thing they no longer
+/// know is let go ([`let_go`]), or the next step of the gesture its
+/// thought chose and clears its hands for ([`clear_on`]: a thing laid
+/// down, a thing taken up from its feet, the gesture itself). Its menus
+/// are its thought's, read in the same order. Nothing of either: the
+/// activity is over, or something changed (the things all let go, the
+/// gesture's thing gone, a refusal), and its mind thinks: `None`. The
+/// gesture's result wakes it as before.
+pub(super) fn hands_piece(
     world: &World,
     rules: &Content,
     (id, here): (BodyId, Pos),
     mind: &mut Mind,
-    (seed, news): (u64, &mut Vec<News>),
-) -> HandsTurn {
-    let hands = &rules.needs.hands;
-    let Some(body) = world.body(id).filter(|_| hands.on()) else {
-        return HandsTurn::Free;
-    };
+    news: &mut Vec<News>,
+) -> Option<Decision> {
+    let body = world.body(id).filter(|_| rules.needs.hands.on())?;
     if body.making().is_some() {
-        return HandsTurn::Decide(None);
+        return None;
     }
+    let (trying, in_arms) = hands_look(world, rules, (id, here), mind, news);
+    let decision = match (!trying)
+        .then(|| let_go(rules, id, mind, &in_arms))
+        .flatten()
+    {
+        Some(decision) => decision,
+        None => clear_on(world, rules, (id, here), mind, news)?,
+    };
+    go_on_after(mind, &decision);
+    Some(decision)
+}
+
+/// What its hands see first, at a thought or a piece (D57): the deeds it
+/// kept, told; what came of its last gesture; what it holds; the kinds
+/// that served it; what became of the things it laid. Whether it is in a
+/// trial of its hands, and what it carries.
+fn hands_look(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) -> (bool, Vec<(ItemId, u16)>) {
     let now = world.tick().0;
     for kept in std::mem::take(&mut mind.handwork.kept_news) {
         // Its count is born (D66): the occasion that kept it, in its season.
@@ -1931,8 +1969,29 @@ fn hands_think(
     holding.sort_unstable();
     mind.handwork.look_again(world, holding);
     note_served(world, rules, id, mind);
-    let near = i32::try_from(hands.near_tiles).unwrap_or(4);
+    let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
     look_at_laid(world, (id, here), near, mind, news);
+    (trying, in_arms)
+}
+
+/// [`hands_turn`], but for the thought it asks for after a taking up or
+/// a laying down.
+fn hands_think(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+    (seed, news): (u64, &mut Vec<News>),
+) -> HandsTurn {
+    let hands = &rules.needs.hands;
+    let Some(body) = world.body(id).filter(|_| hands.on()) else {
+        return HandsTurn::Free;
+    };
+    if body.making().is_some() {
+        return HandsTurn::Decide(None);
+    }
+    let (trying, in_arms) = hands_look(world, rules, (id, here), mind, news);
+    let near = i32::try_from(hands.near_tiles).unwrap_or(4);
     if !trying && let Some(decision) = let_go(rules, id, mind, &in_arms) {
         return HandsTurn::Decide(Some(decision));
     }
@@ -2004,7 +2063,7 @@ fn hands_think(
                 news.push(News::Drew {
                     body: id,
                     heard: !mind.handwork.aim.is_empty(),
-                    at: now,
+                    at: world.tick().0,
                 });
             }
             drawn
@@ -7899,6 +7958,107 @@ mod tests {
             format!("{:?}", world.body(id)),
             format!("{:?}", twin_world.body(id))
         );
+    }
+
+    #[test]
+    fn the_steps_its_hands_clear_for_a_gesture_are_pieces_its_thought_would_decide() {
+        // Lot E of the light brain (6 December 2026): the layings down
+        // its thought chose for a gesture, then the gesture, come with no
+        // thought, each what a thought would have decided in its place.
+        let (rules, mut world, mut brains, id, birch) = by_a_birch();
+        picked(&mut world, &rules, id, "flint");
+        loaded(&mut world, &rules, id, "hazelnuts", 448);
+        loaded(&mut world, &rules, id, "berries", 300);
+        brains.minds.get_mut(&id).unwrap().ways.hands = bark_deeds(&rules, birch);
+        let here = world.body(id).unwrap().pos();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let HandsTurn::Decide(Some(mut decision)) =
+            hands_turn(&world, &rules, (id, here), mind, (7, &mut Vec::new()))
+        else {
+            panic!("a deed");
+        };
+        assert!(matches!(decision.intention, Intention::Drop { .. }));
+        assert_eq!(
+            mind.go_on,
+            Some(super::super::Wake::Hands),
+            "its hands go on"
+        );
+        let mut pieces = 0;
+        while matches!(
+            decision.intention,
+            Intention::Drop { .. } | Intention::PickUp { .. }
+        ) {
+            let mut events = Vec::new();
+            world.queue(decision.intention.clone());
+            world.advance(1, &rules, &mut events);
+            brains.notice(&events, &world, &rules);
+            let mind = brains.minds.get_mut(&id).unwrap();
+            let mut thinking = mind.clone();
+            mind.go_on = None;
+            let piece = hands_piece(&world, &rules, (id, here), mind, &mut Vec::new())
+                .expect("the next step of its gesture, with no thought");
+            let HandsTurn::Decide(Some(thought)) = hands_turn(
+                &world,
+                &rules,
+                (id, here),
+                &mut thinking,
+                (7, &mut Vec::new()),
+            ) else {
+                panic!("its thought decides it too");
+            };
+            assert_eq!(piece, thought, "the piece is its thought's");
+            pieces += 1;
+            decision = piece;
+        }
+        assert!(pieces >= 2, "both things laid down, then the cut: {pieces}");
+        assert!(
+            matches!(decision.intention, Intention::Cut { .. }),
+            "{decision:?}"
+        );
+        assert_eq!(
+            brains.minds[&id].go_on, None,
+            "what the cut gives wakes its mind"
+        );
+    }
+
+    #[test]
+    fn its_things_let_go_one_after_the_other_ask_one_thought() {
+        // Lot E of the light brain (6 December 2026): before, each thing
+        // let go was a thought, and most changed nothing.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let things = [
+            picked(&mut world, &rules, id, "pebble"),
+            picked(&mut world, &rules, id, "flint"),
+            picked(&mut world, &rules, id, "pebble"),
+        ];
+        let here = world.body(id).unwrap().pos();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let HandsTurn::Decide(Some(first)) =
+            hands_turn(&world, &rules, (id, here), mind, (7, &mut Vec::new()))
+        else {
+            panic!("a thing let go");
+        };
+        let mut decisions = vec![first.intention];
+        loop {
+            let mut events = Vec::new();
+            world.queue(decisions.last().unwrap().clone());
+            world.advance(1, &rules, &mut events);
+            brains.notice(&events, &world, &rules);
+            let mind = brains.minds.get_mut(&id).unwrap();
+            match hands_piece(&world, &rules, (id, here), mind, &mut Vec::new()) {
+                Some(next) => decisions.push(next.intention),
+                None => break,
+            }
+        }
+        assert_eq!(
+            decisions,
+            things
+                .iter()
+                .map(|&item| Intention::Drop { body: id, item })
+                .collect::<Vec<_>>(),
+            "one thought, then each thing let go in turn"
+        );
+        assert!(things.iter().all(|&t| !world.body(id).unwrap().has(t)));
     }
 
     #[test]
