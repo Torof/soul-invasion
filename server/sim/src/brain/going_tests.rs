@@ -402,3 +402,177 @@ fn a_hungry_body_eats_the_food_at_its_feet_mouthful_after_mouthful_with_one_thou
     assert!(pieces >= 1, "{pieces} mouthfuls with no thought");
     assert_eq!(thoughts(&brains), at_meal, "no thought after the first");
 }
+
+/// Lot C of the wakes: open grass 600 tiles wide, the camp at its middle,
+/// nothing anywhere to eat, the body at its camp at the morning's end.
+fn hungry_on_bare_land() -> (World, Content, Brains, BodyId) {
+    let rules = rules();
+    let map = Map::filled(600, 600, Terrain::Grass);
+    let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+    let camp = Pos::new(300, 300);
+    let id = world.spawn_body(camp);
+    world.tick.0 = world.calendar().ticks_per_day() * 3 / 10;
+    let mut brains = Brains::new(7);
+    brains.adopt_at(&world, &rules, id, camp);
+    (world, rules, brains, id)
+}
+
+/// Runs the world and the brain `ticks` ticks, its body hungry, not
+/// thirsty nor tired, or until `until` holds of the brain.
+fn run_hungry(
+    world: &mut World,
+    rules: &Content,
+    brains: &mut Brains,
+    ticks: u64,
+    until: &dyn Fn(&Brains) -> bool,
+) {
+    let mut events = Vec::new();
+    for _ in 0..ticks {
+        events.clear();
+        world.step(rules, &mut events);
+        for body in &mut world.bodies {
+            body.condition.thirst = Gauge::at(0);
+            body.condition.hunger = Gauge::at(super::HUNGRY + 10);
+            body.condition.fatigue = Gauge::at(0);
+        }
+        for (_, decision) in brains.think(world, rules, &events) {
+            world.queue(decision.intention);
+        }
+        if until(brains) {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_search_for_food_that_finds_nothing_is_one_thought_till_its_limit() {
+    // « Je vais jusque-là pour trouver ça, sinon demi-tour »: the thought
+    // that sets off to look for food is the search's one thought; leg
+    // after leg, nothing seen looking like food, the body walks on with
+    // none; its hour to turn home come, it thinks once.
+    let (mut world, rules, mut brains, id) = hungry_on_bare_land();
+    let look = Going::Look.index();
+    run_hungry(&mut world, &rules, &mut brains, 40_000, &|b| {
+        b.cost.pieces[look] >= 4
+    });
+    let mind = &brains.minds[&id];
+    assert_eq!(
+        mind.doing,
+        Doing::Exploring(Why::Hunger),
+        "it looks for food"
+    );
+    assert!(brains.cost.pieces[look] >= 4, "legs walked as pieces");
+    assert_eq!(
+        brains.cost.explore_arrivals, 0,
+        "no leg's end was a thought"
+    );
+    let arrived: u64 = brains.cost.thoughts[Wake::Arrived as usize].iter().sum();
+    assert_eq!(arrived, 0, "no stop woke it");
+    let walked = world.body(id).unwrap().pos();
+    assert!(
+        (walked.x - 300).abs().max((walked.y - 300).abs()) > 30,
+        "it went out: {walked:?}"
+    );
+    // The light nearly gone: at its next stop its limit is come, and it
+    // thinks, once.
+    world.tick.0 = world.calendar().ticks_per_day() * 66 / 100;
+    let before = brains.cost.explore_arrivals;
+    run_hungry(&mut world, &rules, &mut brains, 20_000, &|b| {
+        b.cost.explore_arrivals > before || b.minds[&id].doing != Doing::Exploring(Why::Hunger)
+    });
+    let mind = &brains.minds[&id];
+    assert!(
+        brains.cost.explore_arrivals == before + 1 || mind.doing != Doing::Exploring(Why::Hunger),
+        "a thought at its limit"
+    );
+}
+
+#[test]
+fn a_find_on_its_search_wakes_its_thought() {
+    // A leg's end with nothing like food in sight: the next leg is a
+    // piece; the same stop with food lying in its sight: it thinks.
+    let (mut world, rules, mut brains, id) = hungry_on_bare_land();
+    let look = Going::Look.index();
+    run_hungry(&mut world, &rules, &mut brains, 40_000, &|b| {
+        b.cost.pieces[look] >= 1
+    });
+    let mind = brains.minds.get_mut(&id).unwrap();
+    assert_eq!(mind.going, Some(Going::Look));
+    // Stopped at the end of its leg, as the world tells it.
+    let to = mind.leg.expect("a leg").to;
+    world.teleport(id, to, &rules, &mut Vec::new());
+    for body in &mut world.bodies {
+        body.condition.hunger = Gauge::at(super::HUNGRY + 10);
+    }
+    let stop = |brains: &mut Brains| {
+        let mind = brains.minds.get_mut(&id).unwrap();
+        (mind.go_on, mind.stopped, mind.due) = (Some(Wake::Arrived), true, false);
+        mind.going = Some(Going::Look);
+        brains.goers = vec![id];
+    };
+    let mut seen = brains.clone();
+    stop(&mut brains);
+    let mut due = Vec::new();
+    let pieces = brains.go_on(&world, &rules, &mut due);
+    assert!(due.is_empty(), "nothing like food: no thought");
+    assert!(
+        matches!(pieces.as_slice(), [(b, d)] if *b == id && d.why == Why::Explore),
+        "the next leg: {pieces:?}"
+    );
+    // The same stop, berries lying in its sight.
+    world.spawn_item("berries", 2_000, Pos::new(to.x + 2, to.y));
+    stop(&mut seen);
+    let mut due = Vec::new();
+    let pieces = seen.go_on(&world, &rules, &mut due);
+    assert_eq!(pieces, [], "no piece");
+    assert_eq!(due, [id], "food seen: it thinks");
+    assert_ne!(seen.minds[&id].woke & Wake::Arrived.bit(), 0);
+}
+
+#[test]
+fn an_edge_of_the_land_it_saw_is_never_aimed_beyond() {
+    // Map C′, seed 520, person 24, journée 65: looking for food the way
+    // it knew least, beyond the map's edge, it went to and fro along it.
+    // The edge it sees is kept on its map, and no leg aims beyond it.
+    let rules = rules();
+    let map = Map::filled(400, 400, Terrain::Grass);
+    let world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+    let mut world = world;
+    let camp = Pos::new(200, 4);
+    let id = world.spawn_body(camp);
+    let mut brains = Brains::new(7);
+    brains.adopt_at(&world, &rules, id, camp);
+    let side = place_side(&rules);
+    let mind = brains.minds.get_mut(&id).unwrap();
+    // A place known every way but the edge's: the edge's ways are the
+    // least known.
+    for (dx, dy) in super::DIRECTIONS {
+        if dy >= 0 {
+            let at = Pos::new(camp.x + dx * 40, camp.y + dy * 40);
+            mind.places.insert(place_of(at, side), Place::default());
+        }
+    }
+    let mut here = camp;
+    for leg in 0..12 {
+        let decision = super::explore(
+            world.map(),
+            &rules,
+            id,
+            here,
+            mind,
+            (7, 0, 0),
+            (Why::Hunger, &|_| true),
+        )
+        .expect("a leg");
+        let Intention::MoveTo { target, .. } = decision.intention else {
+            panic!("a walk");
+        };
+        assert!(target.y > 0, "leg {leg} along the edge: {target:?}");
+        here = target;
+    }
+    assert!(
+        mind.carte
+            .beyond_edge(Pos::new(200, -1), Pos::new(399, 399)),
+        "the edge kept"
+    );
+}

@@ -44,6 +44,15 @@
 //!   ([`super::handwork::hands_piece`]). What the gesture gives, the
 //!   things let go all gone, or anything else its hands would choose
 //!   wakes its mind.
+//!
+//! - **A search for food** (lot C of the wakes, 6 December 2026, the
+//!   project lead: « je vais jusque-là pour trouver ça, sinon
+//!   demi-tour »; Simon's satisficing): the thought that sets off to look
+//!   for food fixes what it looks for (food, from its hunger), how far (its
+//!   hour to turn home, [`back_before_dark`], its own reckoning) and the
+//!   way (the least known); each leg after it is a piece while nothing it
+//!   sees at the leg's end looks like food ([`super::look_on`]). A find, a
+//!   surprise or its hour wakes its mind.
 
 use super::{
     Decision, Doing, ELBOW_TILES, Land, Mind, TripChoice, Why, carer, carried_believed,
@@ -72,12 +81,16 @@ pub(super) enum Going {
     /// Thing after thing let go, laid down or taken up by its hands, and
     /// the gesture they were cleared for (lot E).
     Hands,
+    /// Leg after leg of a search for food, while nothing it sees looks
+    /// like food (lot C of the wakes).
+    Look,
 }
 
 impl Going {
     /// Every kind, in the order of the measure ([`super::cost::Cost::pieces`]).
-    pub(super) const KINDS: [&'static str; 7] =
-        ["corner", "meal", "lay", "feed", "leg", "follow", "hands"];
+    pub(super) const KINDS: [&'static str; 8] = [
+        "corner", "meal", "lay", "feed", "leg", "follow", "hands", "look",
+    ];
 
     /// Its index in [`Going::KINDS`].
     pub(super) fn index(self) -> usize {
@@ -89,6 +102,7 @@ impl Going {
             Going::Leg(_) => 4,
             Going::Follow => 5,
             Going::Hands => 6,
+            Going::Look => 7,
         }
     }
 }
@@ -149,6 +163,11 @@ fn going_of(
         {
             Some(Going::Hands)
         }
+        // A leg of its search for food (lot C of the wakes): the legs
+        // after it come with no thought while nothing seen looks like food.
+        (Intention::MoveTo { .. }, Doing::Exploring(Why::Hunger)) if d.why == Why::Explore => {
+            Some(Going::Look)
+        }
         (Intention::MoveTo { target, .. }, _)
             if mind
                 .carte
@@ -177,7 +196,7 @@ pub(super) fn ends_a_piece(going: Option<Going>, event: &crate::Event, doing: Do
         ) => matches!(doing, Doing::Gathering(_)),
         (Some(Going::Corner(_)), Event::BodyStopped { .. }) => matches!(doing, Doing::ToGather(_)),
         (Some(Going::Corner(Why::Hunger) | Going::Meal), Event::BodyAte { .. })
-        | (Some(Going::Leg(_) | Going::Follow), Event::BodyStopped { .. }) => true,
+        | (Some(Going::Leg(_) | Going::Follow | Going::Look), Event::BodyStopped { .. }) => true,
         _ => false,
     }
 }
@@ -238,6 +257,7 @@ pub(super) fn piece(
     land: &mut Land<'_>,
     (id, body): (BodyId, &Body),
     mind: &mut Mind,
+    seed: u64,
 ) -> Option<Decision> {
     let going = mind.going?;
     let here = body.pos();
@@ -249,7 +269,7 @@ pub(super) fn piece(
     // weighed between), or at each leg's end (its walk home changes), it
     // reckons again: past it, it thinks; else the next hour is kept.
     let at_hour = mind.leave_by.is_some_and(|at| world.tick().0 >= at);
-    if at_hour || matches!(going, Going::Leg(_)) {
+    if at_hour || matches!(going, Going::Leg(_) | Going::Look) {
         let reckoned = back_before_dark(world, rules, (body, here), mind, going);
         if reckoned == Some(Ok(())) {
             return None;
@@ -295,6 +315,15 @@ pub(super) fn piece(
             return carer::behind_again(world, rules, (id, body, here), mind, fed);
         }
         Going::Hands => hands(world, rules, land, (id, body), mind, (thirsty, hungry))?,
+        Going::Look => look(
+            world,
+            rules,
+            land,
+            (id, body),
+            mind,
+            (thirsty, hungry),
+            seed,
+        )?,
     };
     passes(world, rules, land, (id, body), mind, decision)
 }
@@ -390,6 +419,31 @@ fn hands(
         mind.full_armful = None;
     }
     Some(decision)
+}
+
+/// The next leg of its search for food (lot C of the wakes), what its
+/// thought would walk: nothing its thought reads first could choose
+/// otherwise, and nothing it sees looks like food ([`super::look_on`]);
+/// a point of its map's way to the leg's end not the last, it walks on to
+/// it ([`leg`]); at the leg's end, the next leg by the same reckoning as
+/// its thought ([`super::go_looking`]). Anything else, it thinks.
+fn look(
+    world: &World,
+    rules: &Content,
+    land: &mut Land<'_>,
+    (id, body): (BodyId, &Body),
+    mind: &mut Mind,
+    (thirsty, hungry): (bool, bool),
+    seed: u64,
+) -> Option<Decision> {
+    if !super::look_on(world, rules, land, (id, body), mind, (thirsty, hungry)) {
+        return None;
+    }
+    let here = body.pos();
+    if let Some(on) = leg(world, rules, (id, here), mind, Why::Explore) {
+        return Some(on);
+    }
+    super::look_further(world, rules, (id, here), mind, seed)
 }
 
 /// The steps a thought's walk passes through ([`super::Brains::think`]):

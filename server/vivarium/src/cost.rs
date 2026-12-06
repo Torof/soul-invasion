@@ -103,6 +103,7 @@ impl CostProbe {
             "person_days": self.person_days_all(),
             "thoughts_per_person_day": total as f64 / days,
             "by_wake": by_wake,
+            "explore_arrivals": self.brain.explore_arrivals,
             "by_age": by_age,
             "seconds": {
                 "look": s(n.look),
