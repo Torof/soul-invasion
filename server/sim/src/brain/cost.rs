@@ -322,6 +322,12 @@ pub struct Parts {
     pub sweep: u64,
     /// The whole of [`super::Brains::think`], the parts above included.
     pub think: u64,
+    /// Of it, the mental maps making room: routes and landmarks let go
+    /// (keep what is read, 7 December 2026).
+    pub map_room: u64,
+    /// Of it, the mental maps searching their shortest ways by their
+    /// routes.
+    pub map_paths: u64,
 }
 
 /// The brain's cost over a run. Two costs are equal by their counts:
@@ -368,6 +374,14 @@ pub struct Cost {
     pub arrived_by: [u64; 13],
     /// Wall time of each part, in nanoseconds.
     pub nanos: Parts,
+    /// The mental maps' room and shortest ways (keep what is read, 7
+    /// December 2026), summed over every map, the dead's too: routes and
+    /// landmarks let go to make room ([`super::carte::MapCost`]).
+    pub map_evicted: u64,
+    /// The shortest ways found and held that making room threw away.
+    pub map_thrown: u64,
+    /// The searches of shortest ways by the maps' routes.
+    pub map_paths: u64,
 }
 
 impl PartialEq for Cost {
@@ -409,6 +423,15 @@ impl Cost {
         self.corner_ends_plants[i] += u64::from(plants);
         let bin = usize::try_from(plants).map_or(CORNER_PLANTS_MAX, |p| p.min(CORNER_PLANTS_MAX));
         self.corner_plants[bin] += 1;
+    }
+
+    /// Takes what the map `cost` counted since last taken.
+    pub(super) fn take_map(&mut self, cost: &super::carte::MapCost) {
+        self.map_evicted += cost.evicted.take();
+        self.map_thrown += cost.thrown.take();
+        self.map_paths += cost.paths.take();
+        self.nanos.map_room += cost.room_ns.take();
+        self.nanos.map_paths += cost.paths_ns.take();
     }
 
     /// Every thought counted.

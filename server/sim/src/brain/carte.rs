@@ -58,10 +58,11 @@
 //! leaves its turns round water or rock as landmarks ([`Kind::Turn`]),
 //! forgotten in their turn when they are the least used.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use super::{PlaceKey, clear_line, far, seen_clear};
 use crate::Blockage;
@@ -406,7 +407,13 @@ pub struct Carte {
     /// The last answers of [`Carte::bars`] (lot 3): a body asks the same
     /// lines again and again while it stands and works; nothing it lived
     /// changed, the answer is the same.
-    memo: Memo,
+    memo: Memo<bool, MEMO_SETS>,
+    /// The same for [`Carte::knows_water`] (keep what is read, 7 December
+    /// 2026).
+    memo_water: Memo<bool, WATER_SETS>,
+    /// The same for [`Carte::barred_by`] (keep what is read, 7 December
+    /// 2026).
+    memo_by: Memo<Option<Blockage>, BY_SETS>,
     /// The landmarks its way reaches from where it stood when last asked
     /// ([`Carte::leads_to`]), for that tick and that map.
     leads: Leads,
@@ -435,6 +442,66 @@ pub struct Carte {
     neighbours: Neighbours,
     /// The edges of the land it saw ([`Carte::see_edges`]), a bit a side.
     edges: u8,
+    /// What its room and its shortest ways cost (a measure, [`MapCost`]).
+    pub(super) cost: MapCost,
+}
+
+/// What a map's room and its shortest ways cost (keep what is read, 7
+/// December 2026: the audit of what grows saw full maps let a route go
+/// about nine times a person-journée, each time throwing away the
+/// shortest ways found): a measure, read by no rule, taken by the brains
+/// ([`super::Brains`]'s cost). Not cloned with the map, not compared.
+#[derive(Debug, Default)]
+pub(super) struct MapCost {
+    /// Routes and landmarks let go to make room.
+    pub evicted: Cell<u64>,
+    /// Of the shortest ways found (from a landmark, from where it stood),
+    /// those held when room was made, thrown away.
+    pub thrown: Cell<u64>,
+    /// Wall time making room, in nanoseconds.
+    pub room_ns: Cell<u64>,
+    /// Shortest ways searched by its routes.
+    pub paths: Cell<u64>,
+    /// Wall time searching them, in nanoseconds.
+    pub paths_ns: Cell<u64>,
+}
+
+impl Clone for MapCost {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for MapCost {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for MapCost {}
+
+impl MapCost {
+    /// A search of shortest ways begun: timed until the guard drops.
+    fn path(&self) -> PathTimer<'_> {
+        self.paths.set(self.paths.get() + 1);
+        PathTimer {
+            cost: self,
+            started: Instant::now(),
+        }
+    }
+}
+
+/// Times a search of shortest ways ([`MapCost::path`]).
+struct PathTimer<'a> {
+    cost: &'a MapCost,
+    started: Instant,
+}
+
+impl Drop for PathTimer<'_> {
+    fn drop(&mut self) {
+        let ns = super::cost::since(self.started);
+        self.cost.paths_ns.set(self.cost.paths_ns.get() + ns);
+    }
 }
 
 /// The side of the land at x = 0 ([`Carte::see_edges`]).
@@ -566,16 +633,24 @@ impl PartialEq for Leads {
 
 impl Eq for Leads {}
 
-/// Answers of [`Carte::bars`], each with the line, the journées it holds
-/// for and the map's `lived` count it was given for (a cache: two maps
-/// holding the same landmarks are the same whatever they remember of
-/// their answers).
-#[derive(Debug, Clone, Default)]
-struct Memo(RefCell<Vec<Option<Answer>>>);
+/// Answers of [`Carte::bars`] (and of [`Carte::knows_water`] and
+/// [`Carte::barred_by`], keep what is read, 7 December 2026: before,
+/// worked out again at each question), each with the line, the journées
+/// it holds for and the map's `lived` count it was given for (a cache: two
+/// maps holding the same landmarks are the same whatever they remember of
+/// their answers), in `SETS` sets.
+#[derive(Debug, Clone)]
+struct Memo<T, const SETS: usize>(RefCell<Vec<Option<Answer<T>>>>);
+
+impl<T, const SETS: usize> Default for Memo<T, SETS> {
+    fn default() -> Self {
+        Self(RefCell::new(Vec::new()))
+    }
+}
 
 /// One answer kept by [`Memo`].
 #[derive(Debug, Clone, Copy)]
-struct Answer {
+struct Answer<T> {
     line: (Pos, Pos),
     /// The journées it holds for, `from` to `until` excluded: from the
     /// journée it was given to the first one an obstacle it read is fully
@@ -586,36 +661,46 @@ struct Answer {
     /// The season, in journées, it was given with.
     season: u32,
     lived: u32,
-    bars: bool,
+    value: T,
 }
 
-/// The sets of answers [`Memo`] keeps (the cost study of 6 December 2026:
-/// with 64 answers, 3.7 million of 10.6 million were asked again after
-/// another line had taken their place, the same journée, the same map).
+/// The sets of answers of [`Carte::bars`] a [`Memo`] keeps (the cost
+/// study of 6 December 2026: with 64 answers, 3.7 million of 10.6 million
+/// were asked again after another line had taken their place, the same
+/// journée, the same map).
 const MEMO_SETS: usize = 256;
+
+/// The sets of answers of [`Carte::knows_water`]: asked after the line is
+/// found barred by nothing it keeps, or its known way is longer than the
+/// line, fewer lines than [`Carte::bars`].
+const WATER_SETS: usize = 64;
+
+/// The sets of answers of [`Carte::barred_by`]: a measure's, asked when a
+/// walk is barred.
+const BY_SETS: usize = 16;
 
 /// The answers of one set: a new answer takes the place of its set's
 /// oldest.
 const MEMO_WAYS: usize = 4;
 
-impl PartialEq for Memo {
+impl<T, const SETS: usize> PartialEq for Memo<T, SETS> {
     fn eq(&self, _: &Self) -> bool {
         true
     }
 }
 
-impl Eq for Memo {}
+impl<T, const SETS: usize> Eq for Memo<T, SETS> {}
 
-impl Memo {
+impl<T: Copy, const SETS: usize> Memo<T, SETS> {
     /// The first slot of the line's set.
     fn set((a, b): (Pos, Pos)) -> usize {
         let h = [a.x, a.y, b.x, b.y].iter().fold(0x9e37_79b9_u32, |h, &v| {
             (h ^ v.cast_unsigned()).wrapping_mul(0x0100_0193)
         });
-        usize::try_from(h >> 16).unwrap_or(0) % MEMO_SETS * MEMO_WAYS
+        usize::try_from(h >> 16).unwrap_or(0) % SETS * MEMO_WAYS
     }
 
-    fn get(&self, line: (Pos, Pos), (today, season): (u32, u32), lived: u32) -> Option<bool> {
+    fn get(&self, line: (Pos, Pos), (today, season): (u32, u32), lived: u32) -> Option<T> {
         let memo = self.0.borrow();
         let set = Self::set(line);
         memo.get(set..set + MEMO_WAYS)?
@@ -627,13 +712,13 @@ impl Memo {
                     && a.season == season
                     && (a.from..a.until).contains(&today)
             })
-            .map(|a| a.bars)
+            .map(|a| a.value)
     }
 
-    fn put(&self, answer: Answer) {
+    fn put(&self, answer: Answer<T>) {
         let mut memo = self.0.borrow_mut();
         if memo.is_empty() {
-            memo.resize(MEMO_SETS * MEMO_WAYS, None);
+            memo.resize(SETS * MEMO_WAYS, None);
         }
         let set = Self::set(answer.line);
         let ways = &mut memo[set..set + MEMO_WAYS];
@@ -1065,7 +1150,7 @@ impl Carte {
             until,
             season: when.1,
             lived: self.lived,
-            bars,
+            value: bars,
         });
         bars
     }
@@ -1106,12 +1191,32 @@ impl Carte {
         line: (Pos, Pos),
         when: (u32, u32),
     ) -> Option<Blockage> {
-        self.marks
+        if let Some(by) = self.memo_by.get(line, when, self.lived) {
+            return by;
+        }
+        // Each obstacle alone: the answer holds until the first that sees
+        // the line is fully doubted, as [`Carte::bars`]'s.
+        let mut until = u32::MAX;
+        let by = self
+            .marks
             .iter()
             .filter(|m| m.barred.is_some() && !m.over)
-            .filter(|m| bars(m.eyes(), map, line, when))
+            .filter(|m| {
+                let (bars, by_then) = bars_until(m.eyes(), map, line, when);
+                until = until.min(by_then);
+                bars
+            })
             .max_by_key(|m| m.day)
-            .and_then(|m| m.barred.map(|(cause, _)| cause))
+            .and_then(|m| m.barred.map(|(cause, _)| cause));
+        self.memo_by.put(Answer {
+            line,
+            from: when.0,
+            until,
+            season: when.1,
+            lived: self.lived,
+            value: by,
+        });
+        by
     }
 
     /// Its obstacles, apart from the map (to ask [`Obstacles::bars`] while
@@ -1132,12 +1237,24 @@ impl Carte {
     /// reach ([`Carte::bars`]), but its known way or the passage is taken
     /// rather than the straight line. Not fully doubted by `when`.
     pub(super) fn knows_water(&self, map: &Map, line: (Pos, Pos), when: (u32, u32)) -> bool {
+        if let Some(knows) = self.memo_water.get(line, when, self.lived) {
+            return knows;
+        }
         let crossed = self
             .marks
             .iter()
             .filter(|m| m.over)
             .flat_map(Landmark::eyes);
-        bars(crossed, map, line, when)
+        let (knows, until) = bars_until(crossed, map, line, when);
+        self.memo_water.put(Answer {
+            line,
+            from: when.0,
+            until,
+            season: when.1,
+            lived: self.lived,
+            value: knows,
+        });
+        knows
     }
 
     /// The obstacles unlived for a season by `today` (a season of
@@ -1304,9 +1421,32 @@ impl Carte {
     /// alone or with a landmark at its end, leaves its turns
     /// ([`Carte::forget_route`]).
     fn make_room(&mut self, map: &Map, ((landmarks, routes), home, side): Keep, today: u32) {
-        if self.marks.len() > landmarks.max(1) || self.routes.len() > routes {
-            self.changed();
+        if self.marks.len() <= landmarks.max(1) && self.routes.len() <= routes {
+            return;
         }
+        let started = Instant::now();
+        let held = usize::from(self.from_mark.0.get_mut().0.is_some())
+            + usize::from(self.ways.0.get_mut().is_some());
+        self.cost
+            .thrown
+            .set(self.cost.thrown.get() + u64::try_from(held).unwrap_or(0));
+        self.changed();
+        let evicted = self.make_room_now(map, ((landmarks, routes), home, side), today);
+        self.cost.evicted.set(self.cost.evicted.get() + evicted);
+        self.cost
+            .room_ns
+            .set(self.cost.room_ns.get() + super::cost::since(started));
+    }
+
+    /// [`Carte::make_room`], the map over its room: how many routes and
+    /// landmarks it let go.
+    fn make_room_now(
+        &mut self,
+        map: &Map,
+        ((landmarks, routes), home, side): Keep,
+        today: u32,
+    ) -> u64 {
+        let mut evicted = 0;
         loop {
             if self.routes.len() > routes
                 && let Some(i) = (0..self.routes.len()).min_by_key(|&i| {
@@ -1315,6 +1455,7 @@ impl Carte {
                 })
             {
                 let gone = self.routes.remove(i);
+                evicted += 1;
                 self.forget_route(map, &gone, side);
                 continue;
             }
@@ -1333,6 +1474,7 @@ impl Carte {
                 break;
             };
             let gone = self.marks.remove(i);
+            evicted += 1;
             if gone.barred.is_some() {
                 self.faded.push(Fade::Room);
                 self.lived = self.lived.wrapping_add(1);
@@ -1341,10 +1483,12 @@ impl Carte {
                 .into_iter()
                 .partition(|r| r.ends.0 == gone.id || r.ends.1 == gone.id);
             self.routes = kept;
+            evicted += lost.len() as u64;
             for route in &lost {
                 self.forget_route(map, route, side);
             }
         }
+        evicted
     }
 
     /// The route `gone` forgotten (6 December 2026, the project lead: «
@@ -1650,6 +1794,7 @@ impl Carte {
         entries: &[(usize, u64, bool)],
         target: usize,
     ) -> Option<(Vec<Option<(usize, usize)>>, bool, u64)> {
+        let _timer = self.cost.path();
         let n = self.marks.len();
         let mut cost = vec![u64::MAX; n];
         let mut via: Vec<Option<(usize, usize)>> = vec![None; n];
@@ -1694,6 +1839,7 @@ impl Carte {
         &self,
         entries: &[(usize, u64, bool)],
     ) -> (Vec<u64>, Vec<Option<(usize, usize)>>, Vec<bool>) {
+        let _timer = self.cost.path();
         let n = self.marks.len();
         let mut cost = vec![u64::MAX; n];
         let mut via: Vec<Option<(usize, usize)>> = vec![None; n];
@@ -2103,6 +2249,58 @@ mod tests {
         assert!(!carte.bars(&map, line, (31, 30)));
         // Another season length: answered anew.
         assert!(!carte.bars(&map, line, (30, 20)));
+    }
+
+    #[test]
+    fn its_water_known_and_what_bars_hold_as_a_map_that_never_answered_gives_them() {
+        // Keep what is read (7 December 2026): `knows_water` and
+        // `barred_by` keep their answers as `bars` does.
+        let mut map = Map::filled(100, 100, Terrain::Grass);
+        for y in 0..100 {
+            map.set(Pos::new(50, y), Terrain::Water);
+        }
+        let never_answered = |c: &Carte| Carte {
+            memo: Memo::default(),
+            memo_water: Memo::default(),
+            memo_by: Memo::default(),
+            ..c.clone()
+        };
+        let mut carte = Carte::default();
+        carte.barred(
+            &map,
+            (Pos::new(48, 50), (3, 3), 1),
+            (Blockage::Water, 10),
+            &[],
+            ((128, 128), (0, 0), 16),
+        );
+        let line = (Pos::new(40, 50), Pos::new(60, 50));
+        let check = |carte: &Carte, days: &[u32]| {
+            for &today in days {
+                let fresh = never_answered(carte);
+                for _ in 0..2 {
+                    assert_eq!(
+                        carte.barred_by(&map, line, (today, 30)),
+                        fresh.barred_by(&map, line, (today, 30)),
+                        "{today}"
+                    );
+                    assert_eq!(
+                        carte.knows_water(&map, line, (today, 30)),
+                        fresh.knows_water(&map, line, (today, 30)),
+                        "{today}"
+                    );
+                }
+            }
+        };
+        check(&carte, &[1, 2, 15]);
+        assert_eq!(carte.barred_by(&map, line, (2, 30)), Some(Blockage::Water));
+        assert!(!carte.knows_water(&map, line, (2, 30)));
+        // Crossed on journée 3: water it knows, barring nothing, until
+        // the season is out.
+        carte.passed((0, 1), &map, line, 3);
+        check(&carte, &[3, 15, 32, 33, 40]);
+        assert_eq!(carte.barred_by(&map, line, (4, 30)), None);
+        assert!(carte.knows_water(&map, line, (32, 30)));
+        assert!(!carte.knows_water(&map, line, (33, 30)));
     }
 
     #[test]
