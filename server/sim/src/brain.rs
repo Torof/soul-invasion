@@ -137,7 +137,10 @@ pub use carte::{
     Barred as ObstacleBarred, Carte, Fade, Kind as LandmarkKind, Learnt, Size as CarteSize,
 };
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
-pub use cost::{AGES, Cost, PIECES, Parts, Wake, age_group};
+pub use cost::{
+    AGES, ARRIVED_DOING, CORNER_ENDS, CORNER_PLANTS_MAX, Cost, LOOKS, PIECES, Parts, Wake,
+    age_group,
+};
 pub use deaths::DeathLearnt;
 pub use dependence::{Bond, Count as DependenceCount, Giver};
 pub use doubt::{Checked, Doubted};
@@ -3479,7 +3482,14 @@ pub struct Mind {
     /// around from, and the state of the ground it saw in view ([`view_of`]);
     /// back there with nothing changed, it remembers what it saw instead of
     /// looking it all over again. Forgotten at nightfall.
-    looks: Vec<(Pos, u64)>,
+    looks: Vec<Looked>,
+    /// Its own pinches of fruit (step 0 of gathering by patch): a
+    /// measure, no rule reads it ([`cost::LOOKS`]).
+    own_pinches: u64,
+    /// The plants gathered in its corner's run since its last thought
+    /// (step 0 of gathering by patch), and why the run's piece refused
+    /// the next: a measure, no rule reads it ([`cost::CORNER_ENDS`]).
+    corner_run: (u32, Option<cost::CornerEnd>),
     /// The drinking places it knows, one a chunk.
     water: BTreeMap<ChunkPos, DrinkingPlace>,
     /// The food it saw, where, and the kilojoules it saw it to be (its
@@ -3980,6 +3990,8 @@ impl Mind {
             looked_from: None,
             plants_from: None,
             looks: Vec::new(),
+            own_pinches: 0,
+            corner_run: (0, None),
             water: BTreeMap::new(),
             food: BTreeMap::new(),
             places: BTreeMap::new(),
@@ -6977,6 +6989,9 @@ pub struct Brains {
     search_nanos: u64,
     /// What the brain cost (the light brain's step 0): a measure.
     cost: Cost,
+    /// The pinches of fruit by chunk, every body's (step 0 of gathering by
+    /// patch): a measure, no rule reads it ([`cost::LOOKS`]).
+    pinches: BTreeMap<ChunkPos, u64>,
 }
 
 /// A group's return, told at the next fire (D56, PR 1 ter): its caller,
@@ -7206,6 +7221,147 @@ struct Held {
     /// minds (lesson 2, 7 December 2026): fixed for the year, drawn once,
     /// where every look drew it again for each plant in sight.
     yearly: Vec<Yearly>,
+    /// Its plants tallied by place and kind, kept for all the minds while
+    /// the chunk and its crops are as they were (gathering by patch, lot
+    /// 1, 7 December 2026).
+    tallies: Tallies,
+}
+
+/// A chunk's trees and plants bearing food tallied by place and kind
+/// ([`count_plants`], gathering by patch, lot 1, 7 December 2026): what
+/// every mind looking at them would count, its beliefs aside. The places
+/// and kinds are drawn once ([`Tallies::groups`], [`Tallies::plants`]);
+/// the grams left on each plant and the counts once a version of the
+/// chunk and of what its kinds bear on the plants (`version`, `states`),
+/// for all the minds: before, each look counted each plant in sight,
+/// every mind again. Only what an hour of a kind gives stays each mind's
+/// own ([`Food::now_by`]): the plants a place holds, those holding food
+/// and the fullest are the same for all.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Tallies {
+    /// The side of the places they are tallied by; 0 before the first.
+    side: i32,
+    /// The chunk's version the counts hold for.
+    version: crate::ground::Version,
+    /// By kind of [`Tallies::groups`], in kind order: the crop it bears
+    /// now, its year and its share on the plants
+    /// ([`World::crop_on_plants`]); `None` out of season. The counts
+    /// hold for these.
+    states: Vec<(u16, Option<CropNow>)>,
+    /// Whether the counts were made for `version` and `states`.
+    counted: bool,
+    /// By place and kind, in that order.
+    groups: Vec<PlaceTally>,
+    /// The bearers of food, by place and kind as `groups` hold them: their
+    /// index among the chunk's bearers and their tile.
+    plants: Vec<(usize, Pos)>,
+    /// What each of `plants` holds now, in grams.
+    left: Vec<u32>,
+}
+
+/// What a kind bears now on the plants ([`Tallies::states`]): its crop,
+/// the crop's year and its share on the plants.
+type CropNow = (usize, u64, u64);
+
+/// The trees and plants of one kind at one place of a chunk
+/// ([`Tallies`]): theirs in [`Tallies::plants`], and of them how many
+/// hold food and the most grams left on one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PlaceTally {
+    place: PlaceKey,
+    kind: u16,
+    from: usize,
+    to: usize,
+    holding: u32,
+    most_g: u32,
+}
+
+impl Held {
+    /// Its plants tallied by place (of `side` tiles) and kind, counted for
+    /// the chunk's `changes` and what its kinds bear now ([`Tallies`]):
+    /// counted again only when one of them changed.
+    fn tallies(
+        &mut self,
+        world: &World,
+        food: &Food,
+        changes: Option<&crate::changes::ChunkChanges>,
+        side: i32,
+    ) -> &Tallies {
+        let mut t = std::mem::take(&mut self.tallies);
+        if t.side != side {
+            let mut order: Vec<(PlaceKey, u16, usize)> = self
+                .bearers
+                .iter()
+                .zip(&self.kinds)
+                .enumerate()
+                .filter(|(_, (_, k))| **k != NOT_FOOD)
+                .map(|(i, (b, &k))| (place_of(b.at.tile(), side), k, i))
+                .collect();
+            order.sort_unstable();
+            t = Tallies {
+                side,
+                plants: order
+                    .iter()
+                    .map(|&(_, _, i)| (i, self.bearers[i].at.tile()))
+                    .collect(),
+                left: vec![0; order.len()],
+                ..Tallies::default()
+            };
+            let mut from = 0;
+            while from < order.len() {
+                let (place, kind, _) = order[from];
+                let to = from + order[from..].partition_point(|o| (o.0, o.1) == (place, kind));
+                t.groups.push(PlaceTally {
+                    place,
+                    kind,
+                    from,
+                    to,
+                    holding: 0,
+                    most_g: 0,
+                });
+                from = to;
+            }
+            let mut kinds: Vec<u16> = t.groups.iter().map(|g| g.kind).collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            t.states = kinds.into_iter().map(|k| (k, None)).collect();
+        }
+        let version = changes.map_or(0, |c| c.version);
+        let mut same = t.counted && t.version == version;
+        for (kind, state) in &mut t.states {
+            let now = food.now(*kind).and_then(|bears| {
+                let (year, share) = world.crop_on_plants(bears.crop)?;
+                Some((bears.crop, year, share))
+            });
+            same &= *state == now;
+            *state = now;
+        }
+        if !same {
+            t.version = version;
+            t.counted = true;
+            for g in &mut t.groups {
+                let state = t
+                    .states
+                    .binary_search_by_key(&g.kind, |(k, _)| *k)
+                    .ok()
+                    .and_then(|at| t.states[at].1);
+                (g.holding, g.most_g) = (0, 0);
+                let Some((crop, year, share)) = state else {
+                    t.left[g.from..g.to].fill(0);
+                    continue;
+                };
+                let yearly = self.yearly(world, changes, (g.kind, crop, year));
+                for at in g.from..g.to {
+                    let left = self.left(world, changes, (t.plants[at].0, yearly, share));
+                    t.left[at] = left;
+                    g.holding += u32::from(left > 0);
+                    g.most_g = g.most_g.max(left);
+                }
+            }
+        }
+        self.tallies = t;
+        &self.tallies
+    }
 }
 
 /// What the plants of a chunk ([`Held::bearers`]) bear of one crop in
@@ -7509,6 +7665,7 @@ fn food_bearers_in(world: &World, food: &Food, chunk: ChunkPos) -> Held {
         bearers,
         kinds,
         yearly: Vec::new(),
+        tallies: Tallies::default(),
     }
 }
 
@@ -7616,6 +7773,7 @@ impl Brains {
             searching: BTreeSet::new(),
             search_nanos: 0,
             cost: Cost::default(),
+            pinches: BTreeMap::new(),
         }
     }
 
@@ -8230,10 +8388,20 @@ impl Brains {
             mind.wake_at = None;
             mind.glance = None;
             mind.go_on = None;
+            // A corner's run a thought broke into (step 0 of gathering by
+            // patch: a measure).
+            if matches!(mind.going, Some(going::Going::Corner(_))) {
+                self.cost
+                    .corner_run(mind.corner_run.0, cost::CornerEnd::Woken);
+            }
+            mind.corner_run = (0, None);
             mind.going = None;
             mind.thoughts += 1;
             let why = cost::cause(std::mem::take(&mut mind.woke));
             self.cost.thoughts[why as usize][age_group(world.age_milli(body))] += 1;
+            if why == Wake::Arrived {
+                self.cost.arrived_by[doing_index(mind.doing)] += 1;
+            }
             if why == Wake::Arrived && matches!(mind.doing, Doing::Exploring(_)) {
                 self.cost.explore_arrivals += 1;
             }
@@ -8246,7 +8414,7 @@ impl Brains {
                 (id, body.pos()),
                 mind,
                 &mut land,
-                &mut self.cost.nanos,
+                (&mut self.cost, &self.pinches),
             );
             deaths::beast_dead_in_sight(
                 &mut self.deaths,
@@ -8427,7 +8595,7 @@ impl Brains {
                     (id, body.pos()),
                     mind,
                     &mut land,
-                    &mut self.cost.nanos,
+                    (&mut self.cost, &self.pinches),
                 );
                 self.cost.nanos.look += cost::since(looked);
                 deaths::beast_dead_in_sight(
@@ -8442,17 +8610,23 @@ impl Brains {
                     self.pending.insert(id);
                 }
             }
-            let (walk, doing, corner) = (mind.carte.walk.clone(), mind.doing, mind.corner);
+            let (walk, doing, held) = (mind.carte.walk.clone(), mind.doing, mind.corner);
             // As at a thought, the time it set itself is let go and set
             // anew by what it does ([`Brains::think`]: its rest weighed
             // again with the piece); its thought, it is given back.
             let timer = mind.wake_at.take();
+            let corner = matches!(going, Some(going::Going::Corner(_)));
             if let Some(decision) = going::piece(world, rules, &mut land, (id, body), mind, seed) {
                 if let Some(g) = going {
                     self.cost.pieces[g.index()] += 1;
                 }
                 if decision.why == Why::Rest {
                     mind.going = None;
+                    if corner {
+                        self.cost
+                            .corner_run(mind.corner_run.0, cost::CornerEnd::Rest);
+                        mind.corner_run = (0, None);
+                    }
                 }
                 (mind.stopped, mind.blocked) = (false, None);
                 note_busy(world, land.groups, id, mind, Some(&decision));
@@ -8460,8 +8634,13 @@ impl Brains {
                 mind.told_kind = Some(cost::OrderKind::of(&decision.intention, body.pos()));
                 pieces.push((id, decision));
             } else {
-                (mind.carte.walk, mind.doing, mind.corner) = (walk, doing, corner);
+                (mind.carte.walk, mind.doing, mind.corner) = (walk, doing, held);
                 mind.wake_at = timer;
+                if corner {
+                    let end = mind.corner_run.1.unwrap_or(cost::CornerEnd::Passes);
+                    self.cost.corner_run(mind.corner_run.0, end);
+                    mind.corner_run = (0, None);
+                }
                 mind.going = None;
                 mind.wake(wake);
                 due.push(id);
@@ -8576,13 +8755,29 @@ impl Brains {
 
     /// What each body gathered this tick goes to its day's count (D50);
     /// the nightfall is noted for [`Brains::close_day`].
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one pass over the tick's events, each arm its own"
+    )]
     fn count_gathers(&mut self, events: &[Event], world: &World, rules: &Content) {
         let side = place_side(rules);
         let grove = grove_side(rules);
         let now = world.tick().0;
         let per_day = world.calendar().ticks_per_day().max(1);
+        // A pinch just recorded, the body it went to not yet told (step 0
+        // of gathering by patch: a measure).
+        let mut pinched = false;
         for (index, event) in events.iter().enumerate() {
             match event {
+                Event::CropPicked { chunk, .. } => {
+                    *self.pinches.entry(*chunk).or_default() += 1;
+                    pinched = true;
+                }
+                Event::InventoryChanged { body, .. } if std::mem::take(&mut pinched) => {
+                    if let Some(mind) = self.minds.get_mut(body) {
+                        mind.own_pinches += 1;
+                    }
+                }
                 Event::NightFell { .. } => self.dusk = true,
                 Event::DayStarted { .. } => self.dawn = true,
                 Event::BodyMoved { body, to, .. } => self.moved(world, rules, *body, *to),
@@ -8657,6 +8852,9 @@ impl Brains {
                     if let Some(mind) = self.minds.get_mut(body)
                         && let Some(food) = food_index(rules, gives)
                     {
+                        if matches!(mind.going, Some(going::Going::Corner(_))) {
+                            mind.corner_run.0 += 1;
+                        }
                         // As it believes a kilogram of it feeds (K3).
                         let kj = mind.stores.kj_of(food, u64::from(*grams));
                         mind.gathered_today_kj += kj;
@@ -12198,10 +12396,20 @@ fn look(
     mind: &mut Mind,
     land: &mut Land<'_>,
 ) -> u64 {
-    look_timed(world, rules, (id, at), mind, land, &mut Parts::default())
+    let mut cost = Cost::default();
+    look_timed(
+        world,
+        rules,
+        (id, at),
+        mind,
+        land,
+        (&mut cost, &BTreeMap::new()),
+    )
 }
 
-/// [`look`], its parts timed into `nanos` (the light brain's measure).
+/// [`look`], its parts timed into `cost`'s nanos (the light brain's
+/// measure), what it did of the plants in view counted there with the
+/// pinches of each chunk (`pinches`, step 0 of gathering by patch).
 #[allow(
     clippy::too_many_lines,
     reason = "one straight reading, top to bottom; splitting it would scatter the rule"
@@ -12212,8 +12420,9 @@ fn look_timed(
     (id, at): (BodyId, Pos),
     mind: &mut Mind,
     land: &mut Land<'_>,
-    nanos: &mut Parts,
+    (cost, pinches): (&mut Cost, &BTreeMap<ChunkPos, u64>),
 ) -> u64 {
+    let nanos = &mut cost.nanos;
     let started = Instant::now();
     let map = world.map();
     let camp = mind.ways.home;
@@ -12384,6 +12593,9 @@ fn look_timed(
         .plants_from
         .is_none_or(|from| (from.x - at.x).abs().max((from.y - at.y).abs()) >= LOOK_STEP);
     let mut read = 0;
+    if !moved {
+        cost.looks[0] += 1;
+    }
     if moved {
         mind.plants_from = Some(at);
         mind.unseen.clear();
@@ -12395,9 +12607,47 @@ fn look_timed(
         // Back where it looked around this journée, nothing changed in
         // view: it remembers what it saw (amended 3 December 2026).
         let view = view_of(world, (low, high));
-        let remembered = mind.looks.iter().any(|&(from, v)| {
-            v == view && (from.x - at.x).abs().max((from.y - at.y).abs()) < LOOK_STEP
-        });
+        let near = |from: Pos| (from.x - at.x).abs().max((from.y - at.y).abs()) < LOOK_STEP;
+        let remembered = mind.looks.iter().any(|l| l.view == view && near(l.from));
+        let mut looked = Looked {
+            from: at,
+            view,
+            chunks: (low, high),
+            versions: 0,
+            pinches: 0,
+            own: mind.own_pinches,
+        };
+        if remembered {
+            cost.looks[1] += 1;
+        } else {
+            // Why it reads them again (step 0 of gathering by patch): a
+            // measure, no rule reads it.
+            for cy in low.y..=high.y {
+                for cx in low.x..=high.x {
+                    let chunk = ChunkPos::new(cx, cy);
+                    looked.versions += u64::from(world.chunk_version(chunk));
+                    looked.pinches += pinches.get(&chunk).copied().unwrap_or(0);
+                }
+            }
+            let why = mind
+                .looks
+                .iter()
+                .rev()
+                .find(|l| near(l.from) && l.chunks == looked.chunks)
+                .map_or(2, |l| {
+                    let changed = looked.versions.wrapping_sub(l.versions);
+                    let picked = looked.pinches.wrapping_sub(l.pinches);
+                    let own = looked.own.wrapping_sub(l.own);
+                    if changed == own && picked == own {
+                        3
+                    } else if changed == picked {
+                        4
+                    } else {
+                        5
+                    }
+                });
+            cost.looks[why] += 1;
+        }
         if !remembered {
             // The nearest chunks first: a turn may not place them all.
             let mut chunks: Vec<ChunkPos> = (low.y..=high.y)
@@ -12447,7 +12697,9 @@ fn look_timed(
                 if mind.looks.len() >= LOOKS_KEPT {
                     mind.looks.remove(0);
                 }
-                mind.looks.push((at, view));
+                mind.looks.push(looked);
+            } else {
+                cost.looks_unplaced += 1;
             }
         }
     }
@@ -12475,6 +12727,41 @@ fn look_timed(
 
 /// The looks of a journée a mind keeps ([`Mind::looks`]).
 const LOOKS_KEPT: usize = 8;
+
+/// What a mind is about, as [`cost::ARRIVED_DOING`] names it (step 0 of
+/// gathering by patch: a measure).
+fn doing_index(doing: Doing) -> usize {
+    match doing {
+        Doing::Nothing => 0,
+        Doing::ToDrink(_) => 1,
+        Doing::ToEat(..) => 2,
+        Doing::Exploring(_) => 3,
+        Doing::Home => 4,
+        Doing::ToPlace(_) => 5,
+        Doing::ToGather(_) => 6,
+        Doing::Gathering(_) => 7,
+        Doing::ToReserve(_) => 8,
+        Doing::ToHands => 9,
+        Doing::ToFeed(_) => 10,
+        Doing::Search => 11,
+        Doing::Carer(_) => 12,
+    }
+}
+
+/// A look of the journée a mind keeps ([`Mind::looks`]): where it looked
+/// around from and the state of the ground in view ([`view_of`]); and,
+/// for the measure only (step 0 of gathering by patch, no rule reads
+/// them), the chunks in view, their versions and their pinches summed,
+/// and its own pinches then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Looked {
+    from: Pos,
+    view: u64,
+    chunks: (ChunkPos, ChunkPos),
+    versions: u64,
+    pinches: u64,
+    own: u64,
+}
 
 /// The state of the ground in view over the chunks `low` to `high`: their
 /// versions, mixed. A plant picked, a tree felled, a thing laid down or
@@ -12513,82 +12800,70 @@ fn count_plants(
     let Some(placed) = bearers.get_mut(world, food, chunk) else {
         return false;
     };
-    // The chunk's changes found once, and its few places tallied here
-    // before they join `seen`: the same sums, not a search a plant.
-    let changes = world.changes_in(chunk);
-    let mut tally: Vec<(PlaceKey, Vec<Seen>)> = Vec::new();
-    // Of each kind, what it believes it bears now, the crop's year and
-    // share on its plants and where the chunk keeps what they bear that
-    // year (lesson 2, 7 December 2026): found once a kind, not a plant.
-    let mut by_kind: Vec<(u16, Option<KindNow>)> = Vec::new();
-    for i in 0..placed.bearers.len() {
-        let kind = placed.kinds[i];
-        if kind == NOT_FOOD {
-            continue;
-        }
-        let bearer = &placed.bearers[i];
-        let tile = bearer.at.tile();
-        if (tile.x - at.x).abs() > sight || (tile.y - at.y).abs() > sight {
-            continue;
-        }
-        let now = if let Some(&(_, now)) = by_kind.iter().find(|(k, _)| *k == kind) {
-            now
+    // The chunk's plants tallied by place and kind once for all the minds
+    // (gathering by patch, lot 1, 7 December 2026): a place whole in
+    // sight is read from its tally, one at its edge plant by plant, the
+    // grams left on each read once; the same sums.
+    let tallies = placed.tallies(world, food, world.changes_in(chunk), side);
+    let in_sight = |p: Pos| (p.x - at.x).abs() <= sight && (p.y - at.y).abs() <= sight;
+    let short = |n: u32| u16::try_from(n).unwrap_or(u16::MAX);
+    for g in &tallies.groups {
+        let corner = Pos::new(g.place.0 * side, g.place.1 * side);
+        let whole =
+            in_sight(corner) && in_sight(Pos::new(corner.x + side - 1, corner.y + side - 1));
+        let plants = g.from..g.to;
+        let (count, holding, most_g) = if whole {
+            (
+                u32::try_from(plants.len()).unwrap_or(u32::MAX),
+                g.holding,
+                g.most_g,
+            )
         } else {
-            let now = food.now_by(kind, beliefs).and_then(|bears| {
-                let on = world.crop_on_plants(bears.crop)?;
-                let yearly = placed.yearly(world, changes, (kind, bears.crop, on.0));
-                Some((bears, on.1, yearly))
-            });
-            by_kind.push((kind, now));
-            now
+            let mut c = (0u32, 0u32, 0u32);
+            for at in plants.clone() {
+                if in_sight(tallies.plants[at].1) {
+                    let left = tallies.left[at];
+                    c = (c.0 + 1, c.1 + u32::from(left > 0), c.2.max(left));
+                }
+            }
+            c
         };
-        // What it sees on the plant, its hour as it believes it (N3).
-        let left = now.and_then(|(bears, share, yearly)| {
-            let left_g = placed.left(world, changes, (i, yearly, share));
-            (left_g > 0).then_some((bears, left_g))
-        });
-        let kj = left.and_then(|(bears, left_g)| kj_of_an_hour(bears.kj, bears.per_hour_g, left_g));
-        if by_patch && let Some((bears, left_g)) = left.filter(|l| l.1 > 0) {
-            patched.push(Patched {
-                tile,
-                kind,
-                left_g,
-                alone: fills_an_hour(bears.per_hour_g, left_g),
-            });
+        if count == 0 {
+            continue;
         }
-        let place = place_of(tile, side);
-        let at_place = tally
-            .iter()
-            .position(|(p, _)| *p == place)
-            .unwrap_or_else(|| {
-                tally.push((place, Vec::new()));
-                tally.len() - 1
-            });
+        // What an hour of it gives as it believes (N3), of the fullest.
+        let bears = (holding > 0)
+            .then(|| food.now_by(g.kind, beliefs))
+            .flatten();
+        let best_kj = bears
+            .and_then(|b| kj_of_an_hour(b.kj, b.per_hour_g, most_g))
+            .unwrap_or(0);
         add_seen(
-            &mut tally[at_place].1,
+            seen.entry(g.place).or_default(),
             Seen {
-                kind,
-                plants: 1,
-                holding: u16::from(kj.is_some()),
-                best_kj: kj.unwrap_or(0),
-                looked: Some(u16::from(kj.is_some())),
+                kind: g.kind,
+                plants: short(count),
+                holding: short(holding),
+                best_kj,
+                looked: Some(short(holding)),
             },
         );
-    }
-    for (place, kinds) in tally {
-        let into = seen.entry(place).or_default();
-        for one in kinds {
-            add_seen(into, one);
+        if by_patch && let Some(bears) = bears {
+            for at in plants {
+                let (left_g, tile) = (tallies.left[at], tallies.plants[at].1);
+                if left_g > 0 && (whole || in_sight(tile)) {
+                    patched.push(Patched {
+                        tile,
+                        kind: g.kind,
+                        left_g,
+                        alone: fills_an_hour(bears.per_hour_g, left_g),
+                    });
+                }
+            }
         }
     }
     true
 }
-
-/// What a look holds of a kind of plant in a chunk ([`count_plants`]):
-/// what it believes the kind bears now, the share of the crop's year on
-/// its plants ([`World::crop_on_plants`]) and where the chunk keeps what
-/// they bear that year ([`Held::yearly`]).
-type KindNow = (Bears, u64, usize);
 
 /// The small plants `patched` in sight not filling the trip's hour alone,
 /// weighed by their patch ([`patch_grams`], D53 amended 25 November 2026
@@ -15426,16 +15701,14 @@ fn seen_spans(eyes: &[(Pos, i32)], (a, b): (FinePos, FinePos)) -> Vec<(FinePos, 
 /// the picker is in sight.
 fn seen_at_work(world: &World, rules: &Content, id: BodyId, here: Pos) -> Vec<(ChunkPos, Source)> {
     let sight = plant_sight_at(world, rules, here);
-    let mut taken = Vec::new();
-    for b in world.bodies() {
-        if b.id() != id
-            && within(b.pos(), here, sight)
-            && let Some(work) = b.work()
-        {
-            taken.push((work.chunk, work.bearer.source));
-        }
-    }
-    taken
+    // The bodies in sight found by their chunks (gathering by patch, lot
+    // 1, 7 December 2026: before, every body of the world was looked at).
+    world
+        .bodies_within(here, sight)
+        .into_iter()
+        .filter(|b| b.id() != id)
+        .filter_map(|b| b.work().map(|work| (work.chunk, work.bearer.source)))
+        .collect()
 }
 
 /// Whether `a` and `b` stand within `tiles` of each other on each axis.
@@ -18663,6 +18936,20 @@ fn carried_believed(world: &World, rules: &Content, id: BodyId, mind: &mut Mind)
     let Some(body) = world.body(id) else {
         return 0;
     };
+    read_arms(world, rules, body, mind);
+    let now = world.tick().0;
+    mind.arms
+        .items
+        .iter()
+        // Spoiled, as [`World::is_spoiled`] reads it of the item in hand.
+        .filter(|c| c.spoils.is_none_or(|at| now < at))
+        .filter_map(|c| Some(mind.stores.kj_of(c.food?, u64::from(c.grams))))
+        .sum()
+}
+
+/// What `body` carries as its mind holds it ([`Arms`]), read again only
+/// when its arms changed ([`Body::arms`]).
+fn read_arms(world: &World, rules: &Content, body: &Body, mind: &mut Mind) {
     let arms = &mut mind.arms;
     if arms.change != Some(body.arms()) {
         arms.change = Some(body.arms());
@@ -18702,13 +18989,6 @@ fn carried_believed(world: &World, rules: &Content, id: BodyId, mind: &mut Mind)
             arms.items.push(carried);
         }
     }
-    let now = world.tick().0;
-    arms.items
-        .iter()
-        // Spoiled, as [`World::is_spoiled`] reads it of the item in hand.
-        .filter(|c| c.spoils.is_none_or(|at| now < at))
-        .filter_map(|c| Some(mind.stores.kj_of(c.food?, u64::from(c.grams))))
-        .sum()
 }
 
 /// The things a body carries as its mind counts them ([`carried_believed`]),
@@ -21497,6 +21777,193 @@ mod tests {
 
     fn rules() -> Content {
         Content::sample()
+    }
+
+    /// What a look held of a kind of plant in a chunk, before the tallies.
+    type KindNow = (Bears, u64, usize);
+
+    /// [`count_plants`] as it was before the tallies (gathering by patch,
+    /// lot 1, 7 December 2026): each plant in sight counted by each look.
+    #[allow(clippy::too_many_lines, reason = "the former reading, kept as it was")]
+    fn count_plants_plant_by_plant(
+        world: &World,
+        rules: &Content,
+        bearers: &mut Placed,
+        (food, beliefs): (&Food, &store::Stores),
+        (seen, patched): (&mut BTreeMap<PlaceKey, Vec<Seen>>, &mut Vec<Patched>),
+        (chunk, at, sight): (ChunkPos, Pos, i32),
+    ) -> bool {
+        let by_patch = patch_reach(rules) > 0;
+        let side = place_side(rules);
+        let Some(placed) = bearers.get_mut(world, food, chunk) else {
+            return false;
+        };
+        // The chunk's changes found once, and its few places tallied here
+        // before they join `seen`: the same sums, not a search a plant.
+        let changes = world.changes_in(chunk);
+        let mut tally: Vec<(PlaceKey, Vec<Seen>)> = Vec::new();
+        // Of each kind, what it believes it bears now, the crop's year and
+        // share on its plants and where the chunk keeps what they bear that
+        // year (lesson 2, 7 December 2026): found once a kind, not a plant.
+        let mut by_kind: Vec<(u16, Option<KindNow>)> = Vec::new();
+        for i in 0..placed.bearers.len() {
+            let kind = placed.kinds[i];
+            if kind == NOT_FOOD {
+                continue;
+            }
+            let bearer = &placed.bearers[i];
+            let tile = bearer.at.tile();
+            if (tile.x - at.x).abs() > sight || (tile.y - at.y).abs() > sight {
+                continue;
+            }
+            let now = if let Some(&(_, now)) = by_kind.iter().find(|(k, _)| *k == kind) {
+                now
+            } else {
+                let now = food.now_by(kind, beliefs).and_then(|bears| {
+                    let on = world.crop_on_plants(bears.crop)?;
+                    let yearly = placed.yearly(world, changes, (kind, bears.crop, on.0));
+                    Some((bears, on.1, yearly))
+                });
+                by_kind.push((kind, now));
+                now
+            };
+            // What it sees on the plant, its hour as it believes it (N3).
+            let left = now.and_then(|(bears, share, yearly)| {
+                let left_g = placed.left(world, changes, (i, yearly, share));
+                (left_g > 0).then_some((bears, left_g))
+            });
+            let kj =
+                left.and_then(|(bears, left_g)| kj_of_an_hour(bears.kj, bears.per_hour_g, left_g));
+            if by_patch && let Some((bears, left_g)) = left.filter(|l| l.1 > 0) {
+                patched.push(Patched {
+                    tile,
+                    kind,
+                    left_g,
+                    alone: fills_an_hour(bears.per_hour_g, left_g),
+                });
+            }
+            let place = place_of(tile, side);
+            let at_place = tally
+                .iter()
+                .position(|(p, _)| *p == place)
+                .unwrap_or_else(|| {
+                    tally.push((place, Vec::new()));
+                    tally.len() - 1
+                });
+            add_seen(
+                &mut tally[at_place].1,
+                Seen {
+                    kind,
+                    plants: 1,
+                    holding: u16::from(kj.is_some()),
+                    best_kj: kj.unwrap_or(0),
+                    looked: Some(u16::from(kj.is_some())),
+                },
+            );
+        }
+        for (place, kinds) in tally {
+            let into = seen.entry(place).or_default();
+            for one in kinds {
+                add_seen(into, one);
+            }
+        }
+        true
+    }
+
+    /// The plants tallied once for all the minds are what each look
+    /// counted plant by plant (gathering by patch, lot 1, 7 December
+    /// 2026): over a year of the valley, its crops rising, ripe and
+    /// falling, picks here and there, two minds of their own beliefs,
+    /// looking from anywhere with sights cutting places at their edges.
+    #[test]
+    fn the_plants_tallied_once_for_all_are_what_each_look_counted_plant_by_plant() {
+        use crate::crops::tests::{calendar, content};
+        let rules = content();
+        let mut world = World::with_valley(calendar(), &rules, 256);
+        let mut brains = Brains::new(7);
+        let camp = Pos::new(128, 128);
+        let ids: Vec<BodyId> = (0..2)
+            .map(|_| {
+                let id = world.spawn_at_camp().expect("grass by the camp");
+                brains.adopt_at(&world, &rules, id, camp);
+                id
+            })
+            .collect();
+        let mut roll: u64 = 5;
+        let mut next = |n: i32| {
+            roll = roll
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            i32::try_from((roll >> 33) % u64::try_from(n).expect("positive")).expect("small")
+        };
+        let (mut looked, mut held) = (0, 0);
+        let mut events = Vec::new();
+        for _ in 0..140 {
+            world.advance(37, &rules, &mut events);
+            events.clear();
+            // Some picks here and there, of what is ripe.
+            for _ in 0..30 {
+                let chunk = ChunkPos::new(next(8), next(8));
+                let bearers = world.bearers_in(chunk);
+                if bearers.is_empty() {
+                    continue;
+                }
+                let b =
+                    &bearers[usize::try_from(next(i32::try_from(bearers.len()).expect("small")))
+                        .expect("small")];
+                for (crop, c) in rules.crops.iter().enumerate() {
+                    if *c.on == *b.kind
+                        && let Some((year, _)) = world.crop_on_plants(crop)
+                    {
+                        let grams = u32::try_from(next(400)).expect("small");
+                        world.record_pick(chunk, b.source, &c.gives, year, grams);
+                    }
+                }
+            }
+            brains.food.refresh(&world, &rules);
+            for _ in 0..12 {
+                let at = Pos::new(next(300) - 20, next(300) - 20);
+                let sight = [3, 13, 16, 30, 31][usize::try_from(next(5)).expect("small")];
+                let mind = &brains.minds[&ids[usize::try_from(next(2)).expect("small")]];
+                let (low, high) = (
+                    Pos::new(at.x - sight, at.y - sight).chunk(),
+                    Pos::new(at.x + sight, at.y + sight).chunk(),
+                );
+                let (mut a, mut b) = ((BTreeMap::new(), Vec::new()), (BTreeMap::new(), Vec::new()));
+                for cy in low.y..=high.y {
+                    for cx in low.x..=high.x {
+                        let chunk = ChunkPos::new(cx, cy);
+                        let old = count_plants_plant_by_plant(
+                            &world,
+                            &rules,
+                            &mut brains.bearers,
+                            (&brains.food, &mind.stores),
+                            (&mut a.0, &mut a.1),
+                            (chunk, at, sight),
+                        );
+                        let new = count_plants(
+                            &world,
+                            &rules,
+                            &mut brains.bearers,
+                            (&brains.food, &mind.stores),
+                            (&mut b.0, &mut b.1),
+                            (chunk, at, sight),
+                        );
+                        assert_eq!(old, new);
+                    }
+                }
+                let key = |p: &Patched| (p.tile.y, p.tile.x, p.kind, p.left_g, p.alone);
+                a.1.sort_by_key(key);
+                b.1.sort_by_key(key);
+                assert_eq!(a.1, b.1, "patched from {at:?} at {sight}");
+                see_patches(&rules, (&brains.food, &mind.stores), &a.1, &mut a.0);
+                see_patches(&rules, (&brains.food, &mind.stores), &b.1, &mut b.0);
+                assert_eq!(a.0, b.0, "seen from {at:?} at {sight}");
+                looked += 1;
+                held += usize::from(a.0.values().flatten().any(|k| k.holding > 0));
+            }
+        }
+        assert!(held > looked / 4, "{held} of {looked} looks saw food");
     }
 
     /// A field `side` tiles of grass, the camp at (5, 5), a river down

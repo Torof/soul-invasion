@@ -145,7 +145,7 @@ impl World {
             inv.add("world/changes/built", c.built.len());
             inv.add("world/changes/picked", c.picked.len());
         }
-        inv.add("world/effort", self.effort.len());
+        inv.add("world/effort", self.effort.0.len());
         inv.add("world/homes", self.homes.len());
         inv.add("world/camps", self.camps.len());
         inv.add("world/fouling", self.fouling.len());

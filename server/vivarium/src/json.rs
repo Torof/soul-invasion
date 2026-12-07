@@ -580,6 +580,7 @@ impl Report {
         value["campements"] = self.campements.json();
         value["place"] = self.place.json();
         value["walks"] = self.walks.json();
+        value["gathering_measure"] = self.gathering_measure.clone();
         // --- the children (3 December 2026) ---
         value["children"] = self.children.json();
         // --- fire in the world (2 December 2026) ---
@@ -711,6 +712,9 @@ impl Report {
         // --- the deaths of a home left (N8, 3 December 2026): last ---
         out.push_str(",\n  \"ties_deaths\": ");
         layout(&value["ties_deaths"], 1, &mut out);
+        // --- gathering by patch, step 0 (7 December 2026): last ---
+        out.push_str(",\n  \"gathering_measure\": ");
+        layout(&value["gathering_measure"], 1, &mut out);
         // --- what grows (7 December 2026): last ---
         out.push_str(",\n  \"inventory\": ");
         layout(&value["inventory"], 1, &mut out);
