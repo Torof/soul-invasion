@@ -455,9 +455,12 @@ pub struct Carte {
 pub(super) struct MapCost {
     /// Routes and landmarks let go to make room.
     pub evicted: Cell<u64>,
-    /// Of the shortest ways found (from a landmark, from where it stood),
-    /// those held when room was made, thrown away.
+    /// Of the shortest ways found from a landmark and from where it stood,
+    /// those held when its landmarks or routes changed, thrown away.
     pub thrown: Cell<u64>,
+    /// Of them, those thrown away by making room (the 7 December 2026
+    /// run: none, the landmark or route new to it threw them first).
+    pub thrown_by_room: Cell<u64>,
     /// Wall time making room, in nanoseconds.
     pub room_ns: Cell<u64>,
     /// Shortest ways searched by its routes.
@@ -787,10 +790,19 @@ impl Carte {
     /// The map changed: the ways found from where it stood are let go
     /// (lot 3d).
     fn changed(&mut self) {
+        let held = self.held_ways();
+        self.cost.thrown.set(self.cost.thrown.get() + held);
         self.moved();
         *self.from_mark.0.get_mut() = (None, None);
         *self.lived_index.0.get_mut() = None;
         *self.neighbours.0.get_mut() = None;
+    }
+
+    /// How many shortest ways it holds found: from a landmark, from where
+    /// it stood (a measure, [`MapCost`]).
+    fn held_ways(&mut self) -> u64 {
+        u64::from(self.from_mark.0.get_mut().0.is_some())
+            + u64::from(self.ways.0.get_mut().is_some())
     }
 
     /// Its thread changed, its landmarks and routes did not (the light
@@ -1425,11 +1437,10 @@ impl Carte {
             return;
         }
         let started = Instant::now();
-        let held = usize::from(self.from_mark.0.get_mut().0.is_some())
-            + usize::from(self.ways.0.get_mut().is_some());
+        let held = self.held_ways();
         self.cost
-            .thrown
-            .set(self.cost.thrown.get() + u64::try_from(held).unwrap_or(0));
+            .thrown_by_room
+            .set(self.cost.thrown_by_room.get() + held);
         self.changed();
         let evicted = self.make_room_now(map, ((landmarks, routes), home, side), today);
         self.cost.evicted.set(self.cost.evicted.get() + evicted);

@@ -378,8 +378,11 @@ pub struct Cost {
     /// December 2026), summed over every map, the dead's too: routes and
     /// landmarks let go to make room ([`super::carte::MapCost`]).
     pub map_evicted: u64,
-    /// The shortest ways found and held that making room threw away.
+    /// The shortest ways found and held that a change of the maps'
+    /// landmarks or routes threw away.
     pub map_thrown: u64,
+    /// Of them, those making room threw away.
+    pub map_thrown_by_room: u64,
     /// The searches of shortest ways by the maps' routes.
     pub map_paths: u64,
 }
@@ -429,6 +432,7 @@ impl Cost {
     pub(super) fn take_map(&mut self, cost: &super::carte::MapCost) {
         self.map_evicted += cost.evicted.take();
         self.map_thrown += cost.thrown.take();
+        self.map_thrown_by_room += cost.thrown_by_room.take();
         self.map_paths += cost.paths.take();
         self.nanos.map_room += cost.room_ns.take();
         self.nanos.map_paths += cost.paths_ns.take();

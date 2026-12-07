@@ -117,6 +117,7 @@ impl CostProbe {
             "map": {
                 "evicted": self.brain.map_evicted,
                 "thrown": self.brain.map_thrown,
+                "thrown_by_room": self.brain.map_thrown_by_room,
                 "paths": self.brain.map_paths,
             },
             "by_age": by_age,

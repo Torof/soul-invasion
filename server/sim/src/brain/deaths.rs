@@ -447,7 +447,7 @@ mod tests {
         brains.search_events(&events, &rules);
         brains.ties_deaths(&events, &world, &rules);
         // It saw the body fall; no one has it to learn: kept by no one.
-        assert!(brains.deaths.unheard.is_empty());
+        assert_eq!(brains.deaths.unheard, Vec::new());
         assert!(brains.deaths.known.is_empty());
         let dawn = |world: &mut World, days: u64| {
             let mut events = Vec::new();
