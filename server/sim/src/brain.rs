@@ -6495,13 +6495,19 @@ impl Mind {
             }) => {
                 let (key, rec_day, states) = (*key, *rec_day, states.clone());
                 if let Some(place) = self.places.get(&key) {
-                    // The latest by its day, the smaller number at a tie;
-                    // its own look later than the record is the latest.
+                    // The latest by its day, at a tie the one that says
+                    // less (7 December 2026: before, the smaller number,
+                    // which a store freeing sooner or later gives
+                    // otherwise); its own look later than the record is
+                    // the latest.
                     let own_later = place.looked_day.is_some_and(|d| d > rec_day);
+                    let told_key = memory.get(record).map(Record::key);
                     let held_later = place
                         .access
-                        .and_then(|a| memory.get(a.record).map(|r| (r.day(), a.record)))
-                        .is_some_and(|(d, id)| d > rec_day || (d == rec_day && id <= record));
+                        .and_then(|a| memory.get(a.record).map(|r| (r.day(), r.key())))
+                        .is_some_and(|(d, key)| {
+                            d > rec_day || (d == rec_day && Some(key) <= told_key)
+                        });
                     if own_later || held_later {
                         return false;
                     }
@@ -6932,6 +6938,17 @@ pub struct Brains {
 /// (amended 29 November 2026: no telepathy), how many, how many fed, how
 /// many empty.
 type Account = (BodyId, Vec<BodyId>, (u32, u32, u32));
+
+/// A thing heard at the fire as the listener sorts them (`fire_hear`): its
+/// credit, the record's day, the teller, what it says, then its number for
+/// two saying the same: never the number first.
+type Heard = (
+    std::cmp::Reverse<u8>,
+    std::cmp::Reverse<u32>,
+    BodyId,
+    memory::Key,
+    RecordId,
+);
 
 /// The content's kinds of trees and plants bearing food, numbered, and
 /// what each bears at one tick: a thought weighs hundreds of plants, and
@@ -9089,14 +9106,15 @@ impl Brains {
             if let Some((asked, activity)) = plan.asked {
                 push(asked, FOLLOW_ASKED, activity);
             } else if plan.act == Act::Alone
-                && let Some(witness) = plan
+                && let Some(teller) = plan
                     .place
                     .and_then(|key| mind.places.get(&key))
                     .and_then(|place| place.access)
-                    .and_then(|a| self.memory.get(a.record))
-                    .and_then(Record::witness)
+                    .map(|a| a.by)
             {
-                push(witness, FOLLOW_TOLD, explore);
+                // The one it heard the place from (7 December 2026: before,
+                // the record's witness, read from the well).
+                push(teller, FOLLOW_TOLD, explore);
             }
         }
         follows
@@ -10016,12 +10034,7 @@ impl Brains {
             let listener = self.minds.get(&id).expect("present");
             let own_will = listener.will;
             let reputed = listener.reputed(&self.memory, &rules.needs.reputation, dawn);
-            let mut heard: Vec<(
-                std::cmp::Reverse<u8>,
-                std::cmp::Reverse<u32>,
-                RecordId,
-                BodyId,
-            )> = told
+            let mut heard: Vec<Heard> = told
                 .iter()
                 .filter(|(_, teller)| *teller != id)
                 .filter_map(|&(record, teller)| {
@@ -10048,11 +10061,15 @@ impl Brains {
                         (rec_day, day, dawn),
                         record_days(rules, self.memory.get(record), &listener.seasons),
                     );
+                    // At a tie, by its teller, then by what it says: never
+                    // by its number, which a store freeing sooner or later
+                    // gives otherwise (7 December 2026).
                     Some((
                         std::cmp::Reverse(credit),
                         std::cmp::Reverse(rec_day),
-                        record,
                         teller,
+                        self.memory.get(record)?.key(),
+                        record,
                     ))
                 })
                 .collect();
@@ -10062,20 +10079,22 @@ impl Brains {
             // 2026: `dedup` after the sort by credit left both, two places
             // of its `keep` for one thing).
             let mut once = BTreeSet::new();
-            heard.retain(|h| once.insert(h.2));
+            heard.retain(|h| once.insert(h.4));
             let mind = self.minds.get_mut(&id).expect("present");
-            for (credit, _, record, teller) in heard.into_iter().take(keep) {
+            for (credit, _, teller, _, record) in heard.into_iter().take(keep) {
                 // A place new to the listener (D56): what its finder found,
                 // when the finder told it tonight itself (B12: not only
-                // when the teller it believes best is the finder).
+                // when the teller it believes best is the finder). The
+                // finder is the first who told it tonight, other than the
+                // listener: one tells only a place it looked at itself (7
+                // December 2026: before, the record's witness, the first
+                // to write it, read from the well; whether an older look
+                // of the same day was still held there decided who).
                 let finder = match self.memory.get(record) {
-                    Some(Record::Place { place, witness, .. })
-                        if *witness != id
-                            && !mind.places.contains_key(place)
-                            && told.contains(&(record, *witness)) =>
-                    {
-                        Some(*witness)
-                    }
+                    Some(Record::Place { place, .. }) if !mind.places.contains_key(place) => told
+                        .iter()
+                        .find(|&&(r, by)| r == record && by != id)
+                        .map(|&(_, by)| by),
                     _ => None,
                 };
                 if mind.hear(

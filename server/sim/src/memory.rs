@@ -349,8 +349,12 @@ impl Record {
 
     /// What makes it the same record as another: a place, a day and its
     /// states, whoever looked; a water, a day and where; a body's way on a
-    /// day; a camp's night; who is reputed at what, renewed on a day.
-    fn key(&self) -> Key {
+    /// day; a camp's night; who is reputed at what, renewed on a day. It
+    /// orders two records by what they say, never by their numbers, which
+    /// the store gives again once freed (7 December 2026): a tie broken by
+    /// it does not move when the store frees sooner or later.
+    #[must_use]
+    pub fn key(&self) -> Key {
         match self {
             Record::Place {
                 place, day, states, ..
@@ -380,14 +384,22 @@ impl Record {
 
 /// The index's key: what a record says ([`Record::key`]).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Key {
+pub enum Key {
+    /// A place, its day, its states.
     Place(PlaceKey, u32, Vec<(u16, Bucket)>),
+    /// A water's chunk, its day, where to stand.
     Water(ChunkPos, u32, Pos),
+    /// A body's trial of a way on a day.
     Trial(BodyId, u32, Way),
+    /// A body's deed told on a day.
     Deed(BodyId, u32, Deed),
+    /// A camp's night.
     Night(Pos, u32),
+    /// Who is reputed at what, on a day.
     Reputed(BodyId, u8, u32),
+    /// A body's episode of a problem on a day.
     Episode(BodyId, u32, u8),
+    /// A body's belief of a problem on a day.
     Belief(BodyId, u32, u8, Sign, Vec<Suspect>),
 }
 

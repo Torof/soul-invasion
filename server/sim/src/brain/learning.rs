@@ -614,12 +614,9 @@ fn mark(
         let roll = scatter::roll(
             seed,
             purpose::LEARN_NOTICE,
-            &[
-                u64::from(id.0),
-                day,
-                u64::from(kind),
-                u64::from(access.record),
-            ],
+            // Its episode is the one of this body, day and kind; never the
+            // record's number, which depends on what the well still holds.
+            &[u64::from(id.0), day, u64::from(kind)],
         ) % 1_000_000;
         if roll < chance {
             news.push(step(LearnStep::Noticed { kind }));
