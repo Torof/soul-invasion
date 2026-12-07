@@ -169,6 +169,7 @@ pub(super) fn turn(
         }
         mind.doing = Doing::Carer(carer);
         mind.carer.watch = Some((carer, Watch::Behind));
+        mind.slot.chooses(super::going::Going::Follow);
         return decide(
             mind,
             Intention::Follow {
