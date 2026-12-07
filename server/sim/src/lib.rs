@@ -3303,6 +3303,31 @@ impl World {
         })
     }
 
+    /// The bodies standing within `tiles` of `at` on each axis, in id
+    /// order: found by the chunks they stand in (D39), not by a look at
+    /// every body of the world (gathering by patch, lot 1, 7 December
+    /// 2026: a scale defect at tens of thousands of bodies).
+    pub fn bodies_within(&self, at: Pos, tiles: i32) -> Vec<&Body> {
+        let tiles = tiles.max(0);
+        let (low, high) = (
+            Pos::new(at.x.saturating_sub(tiles), at.y.saturating_sub(tiles)).chunk(),
+            Pos::new(at.x.saturating_add(tiles), at.y.saturating_add(tiles)).chunk(),
+        );
+        let mut found: Vec<&Body> = self
+            .by_chunk
+            .range(ChunkPos::new(low.x, i32::MIN)..=ChunkPos::new(high.x, i32::MAX))
+            .filter(|(chunk, _)| (low.y..=high.y).contains(&chunk.y))
+            .flat_map(|(_, ids)| ids.iter().filter_map(|id| self.body(*id)))
+            .filter(|b| {
+                let p = b.pos();
+                p.x.abs_diff(at.x) <= tiles.unsigned_abs()
+                    && p.y.abs_diff(at.y) <= tiles.unsigned_abs()
+            })
+            .collect();
+        found.sort_unstable_by_key(|b| b.id);
+        found
+    }
+
     /// Notes a body standing in a chunk.
     fn enter_chunk(&mut self, id: BodyId, chunk: ChunkPos) {
         let ids = self.by_chunk.entry(chunk).or_default();
@@ -6118,6 +6143,7 @@ impl World {
     /// straight walk, back to its line beyond it; else, having skirted
     /// once, nowhere; else straight to the obstacle when it stands short
     /// of it, and along it when it stands before it ([`Map::skirt`]).
+    #[cfg(test)]
     fn plan_walk(&self, index: usize, target: Pos, sight: i32, rules: &Content) -> (Plan, u32) {
         let body = &self.bodies[index];
         self.plan_from((body.at, body.skirted, &body.went), target, sight, rules)
@@ -6127,6 +6153,9 @@ impl World {
     /// over the same ground ([`Plans`]).
     fn plan_kept(&mut self, index: usize, target: Pos, sight: i32, rules: &Content) -> (Plan, u32) {
         let body = &self.bodies[index];
+        if let Some(step) = self.straight_step(body.at, target, sight, rules) {
+            return step;
+        }
         let key = PlanKey {
             from: body.at,
             skirted: body.skirted,
@@ -6138,7 +6167,8 @@ impl World {
         if let Some(kept) = self.plans.get(fellings, &key) {
             return kept;
         }
-        let (plan, work) = self.plan_walk(index, target, sight, rules);
+        let (plan, work) =
+            self.plan_searched((body.at, body.skirted, &body.went), target, sight, rules);
         self.plans.keep(key, &plan, work);
         (plan, work)
     }
@@ -6170,8 +6200,21 @@ impl World {
     }
 
     /// [`World::plan_walk`] for a body at `from`, where it is in skirting
-    /// and the legs it `went` for its order.
+    /// and the legs it `went` for its order: the straight step when it
+    /// holds ([`World::straight_step`]), else as searched.
     fn plan_from(
+        &self,
+        (from, skirted, went): (FinePos, Skirted, &[Pos]),
+        target: Pos,
+        sight: i32,
+        rules: &Content,
+    ) -> (Plan, u32) {
+        self.straight_step(from, target, sight, rules)
+            .unwrap_or_else(|| self.plan_searched((from, skirted, went), target, sight, rules))
+    }
+
+    /// [`World::plan_from`] by the search, the straight step not tried.
+    fn plan_searched(
         &self,
         (from, skirted, went): (FinePos, Skirted, &[Pos]),
         target: Pos,
@@ -6253,6 +6296,70 @@ impl World {
             None => Plan::Straight(straight, false),
         };
         (plan, work)
+    }
+
+    /// The straight step (gathering by patch, lot 1, 7 December 2026): a
+    /// short walk to a target in sight whose straight line from where the
+    /// body stands to the target's centre crosses only open ground no
+    /// dearer than the target's tile, with no trunk, is the one segment to
+    /// the target's centre, and no search is made: that is the way the
+    /// search and its pull ([`World::plan_searched`]) find, to the
+    /// millimetre.
+    ///
+    /// Why it is the same way. The line's tiles join the two ends by
+    /// straight steps, one a tile of the axes' distances `dx + dy` (where
+    /// the line crosses a corner, one of the two tiles beside it is open,
+    /// or the line is barred), each no dearer than the target's tile
+    /// (`c`): the search's best way costs at most `(dx + dy) c`. Its
+    /// heuristic never overestimates and, the cheapest terrain a whole
+    /// number of straight steps, never decreases along a step: it expands
+    /// each tile once at most, and only tiles whose distances (on the
+    /// longer axis, at the cheapest terrain) from both ends sum to no
+    /// more, which lie within `(dx + dy) c / cheapest` tiles on each axis.
+    /// When that square holds no more tiles than the search's budget, the
+    /// search finds a way (the pre-test by the chunks' pieces says
+    /// « maybe » where a way exists). The way it finds ends on the
+    /// target's tile, so the pull may cross any tile no dearer than it:
+    /// from where the body stands, the farthest point it reaches in a
+    /// straight line is the target, and the way pulled is the one segment.
+    /// Its work counted is the tiles of the line, not the search's.
+    /// Outside these bounds, the search as ever.
+    fn straight_step(
+        &self,
+        from: FinePos,
+        target: Pos,
+        sight: i32,
+        rules: &Content,
+    ) -> Option<(Plan, u32)> {
+        let tile = from.tile();
+        if tile == target {
+            return None;
+        }
+        let (dx, dy) = (target.x.abs_diff(tile.x), target.y.abs_diff(tile.y));
+        if dx > sight.unsigned_abs() || dy > sight.unsigned_abs() {
+            return None;
+        }
+        let cost = |t: Terrain| rules.movement.cost(t);
+        let cheapest = Terrain::ALL.iter().filter_map(|t| cost(*t)).min()?;
+        if cheapest == 0 || cheapest % map::STRAIGHT_COST != 0 {
+            return None;
+        }
+        let dearest = self.map.get(target).and_then(cost)?;
+        let side = u64::from(dx + dy) * u64::from(dearest) / u64::from(cheapest) + 1;
+        if side * side > u64::from(rules.movement.path_budget_tiles) {
+            return None;
+        }
+        let trunks = self.trunks();
+        if self.map.get(tile).and_then(cost).is_none() || trunks.blocks(tile) {
+            return None;
+        }
+        let open = |p: Pos| {
+            p == tile
+                || (self.map.get(p).and_then(cost).is_some_and(|c| c <= dearest)
+                    && !trunks.blocks(p))
+        };
+        line_clear(from, target.centre(), open)
+            .then(|| (Plan::Path(vec![target.centre()]), dx + dy + 1))
     }
 
     /// A body that walked straight for want of a way and stopped looks
@@ -10768,6 +10875,34 @@ mod tests {
     }
 
     #[test]
+    fn the_bodies_within_a_square_are_those_a_look_at_every_body_finds() {
+        let map = Map::filled(160, 160, Terrain::Grass);
+        let mut w = World::empty(Calendar::new(1, 1_000_000).unwrap(), map);
+        let mut roll: u64 = 3;
+        let mut next = |n: u64| {
+            roll = roll
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            i32::try_from((roll >> 33) % n).expect("small")
+        };
+        for _ in 0..120 {
+            let at = Pos::new(next(160), next(160));
+            w.spawn_body(at);
+        }
+        for _ in 0..400 {
+            let (at, tiles) = (Pos::new(next(200) - 20, next(200) - 20), next(70));
+            let every: Vec<BodyId> = w
+                .bodies()
+                .iter()
+                .filter(|b| (b.pos().x - at.x).abs() <= tiles && (b.pos().y - at.y).abs() <= tiles)
+                .map(Body::id)
+                .collect();
+            let found: Vec<BodyId> = w.bodies_within(at, tiles).iter().map(|b| b.id).collect();
+            assert_eq!(found, every, "{at:?} within {tiles}");
+        }
+    }
+
+    #[test]
     fn bodies_are_found_by_id_and_by_chunk() {
         // Bodies across chunks, found by id and by the chunk they stand
         // in; a walk over a chunk's edge, a teleport and a death move
@@ -10992,6 +11127,91 @@ mod tests {
             .into_iter()
             .max_by_key(|&c| w.trees_in(c).len())
             .expect("chunks")
+    }
+
+    /// The straight step (gathering by patch, lot 1, 7 December 2026) is
+    /// the way the search and its pull find, to the millimetre, wherever
+    /// it is taken: bodies standing anywhere in their tile, in the valley's
+    /// meadows, along its woods, lone trees and waters, skirting or not.
+    #[test]
+    fn the_straight_step_is_the_searched_way_to_the_millimetre() {
+        let w = wooded_world();
+        let rules = wooded_rules();
+        let cost = |t: Terrain| rules.movement.cost(t);
+        let cheapest = Terrain::ALL.iter().filter_map(|t| cost(*t)).min();
+        let (wide, high) = (
+            i32::try_from(w.map().width()).expect("small"),
+            i32::try_from(w.map().height()).expect("small"),
+        );
+        let mut roll: u64 = 11;
+        let mut next = |n: i32| {
+            roll = roll
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            i32::try_from((roll >> 33) % u64::try_from(n).expect("positive")).expect("small")
+        };
+        let lookup = w.trunks();
+        let plain = |p: Pos| w.map().get(p).and_then(cost) == cheapest && !lookup.blocks(p);
+        // The trunks standing on the cheapest ground: lone trees, the woods'
+        // edges. Half the walks set off beside one of them.
+        let lone: Vec<Pos> = every_chunk(&w)
+            .into_iter()
+            .flat_map(|c| {
+                w.trees_in(c)
+                    .iter()
+                    .map(|t| t.at.tile())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|&p| w.map().get(p).and_then(cost) == cheapest)
+            .collect();
+        assert!(lone.len() > 50, "{} lone trunks", lone.len());
+        let (mut taken, mut beside, mut dearer) = (0, 0, 0);
+        for i in 0..100_000 {
+            let tile = if i % 2 == 0 {
+                let trunk = lone[usize::try_from(next(i32::try_from(lone.len()).expect("small")))
+                    .expect("small")];
+                Pos::new(trunk.x + next(13) - 6, trunk.y + next(13) - 6)
+            } else {
+                Pos::new(next(wide), next(high))
+            };
+            let from = FinePos::new(
+                tile.x * MM_PER_TILE + next(MM_PER_TILE),
+                tile.y * MM_PER_TILE + next(MM_PER_TILE),
+            );
+            let target = Pos::new(tile.x + next(37) - 18, tile.y + next(37) - 18);
+            let sight = i32::try_from(w.sight_tiles_at(tile, &rules)).expect("small");
+            let Some((step, _)) = w.straight_step(from, target, sight, &rules) else {
+                continue;
+            };
+            taken += 1;
+            let went = [tile];
+            let (skirted, went): (Skirted, &[Pos]) = match i % 3 {
+                0 => (Skirted::Not, &[]),
+                1 => (Skirted::Along, &went),
+                _ => (Skirted::Beyond, &went),
+            };
+            let searched = w
+                .plan_searched((from, skirted, went), target, sight, &rules)
+                .0;
+            assert_eq!(
+                format!("{step:?}"),
+                format!("{searched:?}"),
+                "{from:?} to {target:?}"
+            );
+            // On dearer ground than the cheapest, or something else than
+            // plain ground beside the line's box: a search could have gone
+            // another way.
+            let (x0, x1) = (tile.x.min(target.x) - 1, tile.x.max(target.x) + 1);
+            let (y0, y1) = (tile.y.min(target.y) - 1, tile.y.max(target.y) + 1);
+            if (y0..=y1).any(|y| (x0..=x1).any(|x| !plain(Pos::new(x, y)))) {
+                beside += 1;
+            }
+            dearer += usize::from(!plain(target));
+        }
+        assert!(
+            taken > 20_000 && beside > 5_000 && dearer > 2_000,
+            "{taken} taken, {beside} beside, {dearer} on dearer ground"
+        );
     }
 
     #[test]
