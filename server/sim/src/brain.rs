@@ -7142,9 +7142,6 @@ impl Food {
 struct Held {
     bearers: Arc<[Bearer]>,
     kinds: Box<[u16]>,
-    /// The bearers' places in [`Held::bearers`], by their source: what
-    /// was picked off a source is found by halving ([`Held::yearly`]).
-    by_source: Box<[u32]>,
     /// What the chunk's plants bear in a year, by crop, kept for all the
     /// minds (lesson 2, 7 December 2026): fixed for the year, drawn once,
     /// where every look drew it again for each plant in sight.
@@ -7154,19 +7151,20 @@ struct Held {
 /// What the plants of a chunk ([`Held::bearers`]) bear of one crop in
 /// one year, before anything is picked ([`World::bears_in_year`]), and
 /// what was picked off them at the chunk's version `version`
-/// ([`World::picked_of_crop`]): a plant's grams at its place among the
-/// bearers, 0 for those of another kind. A look multiplies what it bears
-/// by the crop's share on the plants now ([`crops::ripe_grams`]) and takes
-/// off what was picked.
+/// ([`World::taken_of_crop`]), read as a look meets them: a plant's
+/// grams at its place among the bearers, 0 for those of another kind. A
+/// look multiplies what it bears by the crop's share on the plants now
+/// ([`crops::ripe_grams`]) and takes off what was picked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Yearly {
     crop: usize,
     year: u64,
     grams: Box<[u32]>,
-    /// The chunk's version `taken` was read at.
+    /// The chunk's version `taken` holds for.
     version: crate::ground::Version,
-    /// Picked off each plant this year; all of it off a tree felled.
-    taken: Box<[u32]>,
+    /// Picked off each plant this year, once read; all of it off a tree
+    /// felled.
+    taken: Box<[Option<u32>]>,
 }
 
 /// The kind's number of a bearer whose crops are not food.
@@ -7213,7 +7211,7 @@ impl Held {
                     year,
                     grams,
                     version,
-                    taken: self.read_taken(world, changes, (crop, year)),
+                    taken: vec![None; self.bearers.len()].into_boxed_slice(),
                 };
                 // The year before is let go in its place: the places of
                 // the other crops, which a look holds, do not move.
@@ -7225,47 +7223,29 @@ impl Held {
                 return self.yearly.len() - 1;
             }
         };
-        if self.yearly[i].version != version {
-            self.yearly[i].taken = self.read_taken(world, changes, (crop, year));
-            self.yearly[i].version = version;
+        let kept = &mut self.yearly[i];
+        if kept.version != version {
+            kept.taken.fill(None);
+            kept.version = version;
         }
         i
     }
 
-    /// What was picked of the crop `crop` in `year` off each of the
-    /// chunk's plants, at their places among the bearers; all of it off a
-    /// tree felled ([`World::ripe_of_crop_in`]'s reading).
-    fn read_taken(
-        &self,
+    /// What the plant at `i` among the bearers holds now of the crop kept
+    /// at `yearly` in [`Held::yearly`], `share` of its year on the plants
+    /// ([`World::crop_on_plants`]): [`World::ripe_of_crop_in`]'s grams,
+    /// what was picked read once a version of the chunk.
+    fn left(
+        &mut self,
         world: &World,
         changes: Option<&crate::changes::ChunkChanges>,
-        (crop, year): (usize, u64),
-    ) -> Box<[u32]> {
-        let mut taken = vec![0; self.bearers.len()];
-        let Some(changes) = changes else {
-            return taken.into_boxed_slice();
-        };
-        for (source, grams) in world.picked_of_crop(Some(changes), crop, year) {
-            let from = self
-                .by_source
-                .partition_point(|&i| self.bearers[i as usize].source < source);
-            for &i in &self.by_source[from..] {
-                if self.bearers[i as usize].source != source {
-                    break;
-                }
-                taken[i as usize] = grams;
-            }
-        }
-        if !changes.felled.is_empty() {
-            for (i, bearer) in self.bearers.iter().enumerate() {
-                if let Source::Tree(tree) = bearer.source
-                    && changes.felled.contains(&tree)
-                {
-                    taken[i] = u32::MAX;
-                }
-            }
-        }
-        taken.into_boxed_slice()
+        (i, yearly, share): (usize, usize, u64),
+    ) -> u32 {
+        let source = self.bearers[i].source;
+        let kept = &mut self.yearly[yearly];
+        let taken = *kept.taken[i]
+            .get_or_insert_with(|| world.taken_of_crop(changes, source, kept.crop, kept.year));
+        crops::ripe_grams(kept.grams[i], share).saturating_sub(taken)
     }
 }
 
@@ -7461,13 +7441,9 @@ fn food_bearers_in(world: &World, food: &Food, chunk: ChunkPos) -> Held {
         .iter()
         .map(|b: &Bearer| food.numbers.get(&*b.kind).copied().unwrap_or(NOT_FOOD))
         .collect();
-    let mut by_source: Vec<u32> =
-        (0..u32::try_from(bearers.len()).expect("a chunk's bearers")).collect();
-    by_source.sort_by_key(|&i| (bearers[i as usize].source, i));
     Held {
         bearers,
         kinds,
-        by_source: by_source.into_boxed_slice(),
         yearly: Vec::new(),
     }
 }
@@ -12540,8 +12516,7 @@ fn count_plants(
         };
         // What it sees on the plant, its hour as it believes it (N3).
         let left = now.and_then(|(bears, share, yearly)| {
-            let kept = &placed.yearly[yearly];
-            let left_g = crops::ripe_grams(kept.grams[i], share).saturating_sub(kept.taken[i]);
+            let left_g = placed.left(world, changes, (i, yearly, share));
             (left_g > 0).then_some((bears, left_g))
         });
         let kj = left.and_then(|(bears, left_g)| kj_of_an_hour(bears.kj, bears.per_hour_g, left_g));
@@ -22125,9 +22100,7 @@ mod tests {
                 let told = world.ripe_of_crop_in(changes, bearer.source, bearer.at, bears.crop);
                 let kept = world.crop_on_plants(bears.crop).and_then(|(year, share)| {
                     let y = held.yearly(world, changes, (kind, bears.crop, year));
-                    let kept = &held.yearly[y];
-                    let left =
-                        crops::ripe_grams(kept.grams[i], share).saturating_sub(kept.taken[i]);
+                    let left = held.left(world, changes, (i, y, share));
                     (left > 0).then_some((year, left))
                 });
                 assert_eq!(kept, told, "{bearer:?}");

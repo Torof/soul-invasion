@@ -2821,30 +2821,49 @@ impl World {
         at: FinePos,
         crop: usize,
     ) -> Option<(u64, u32)> {
+        let (year, share) = self.crop_on_plants(crop)?;
+        let grams = crops::ripe_grams(self.bears_in_year(crop, at, year), share);
+        let left = grams.saturating_sub(self.taken_of_crop(changes, source, crop, year));
+        (left > 0).then_some((year, left))
+    }
+
+    /// What was picked of the crop at `crop` (the content's order) in its
+    /// year `year` off the tree or plant `source` of the chunk whose
+    /// changes are `changes`, in grams, taken off what it bears
+    /// ([`World::ripe_of_crop_in`]); all of it (`u32::MAX`) off a felled
+    /// tree. The same while the chunk's version holds: a mind keeps it
+    /// (lesson 2, 7 December 2026).
+    #[must_use]
+    pub fn taken_of_crop(
+        &self,
+        changes: Option<&changes::ChunkChanges>,
+        source: crops::Source,
+        crop: usize,
+        year: u64,
+    ) -> u32 {
+        let Some(changes) = changes else {
+            return 0;
+        };
         // A felled tree bears nothing (D57, amended 27 November 2026):
         // it stays among the seed's bearers, so that nothing else moves.
         if let crops::Source::Tree(tree) = source
-            && changes.is_some_and(|c| c.felled.contains(&tree))
+            && changes.felled.contains(&tree)
         {
-            return None;
+            return u32::MAX;
         }
-        let (year, share) = self.crop_on_plants(crop)?;
-        let grams = crops::ripe_grams(self.bears_in_year(crop, at, year), share);
-        let crop = &self.crops[crop];
+        let Some(crop) = self.crops.get(crop) else {
+            return 0;
+        };
         // Looked up without making the key's text: the picks of one
         // source sit together, few of them.
-        let taken = changes
-            .and_then(|c| {
-                c.picked
-                    .range((source, String::new())..)
-                    .take_while(|((s, _), _)| *s == source)
-                    .find(|((_, g), _)| *g == crop.gives)
-                    .map(|(_, p)| *p)
-            })
+        changes
+            .picked
+            .range((source, String::new())..)
+            .take_while(|((s, _), _)| *s == source)
+            .find(|((_, g), _)| *g == crop.gives)
+            .map(|(_, p)| *p)
             .filter(|p| p.year == year)
-            .map_or(0, |p| p.grams);
-        let left = grams.saturating_sub(taken);
-        (left > 0).then_some((year, left))
+            .map_or(0, |p| p.grams)
     }
 
     /// The year whose crop `crop` (the content's order) is on its plants
@@ -2874,26 +2893,6 @@ impl World {
         let crop = &self.crops[crop];
         let key = key.unwrap_or_else(|| crops::key_of(crop));
         crops::bears_keyed(crop, key, &self.calendar, self.seed(), frame, at, year)
-    }
-
-    /// What was picked of the crop at `crop` (the content's order) in its
-    /// year `year` off each tree or plant of the chunk whose changes are
-    /// `changes`, in grams: what [`World::ripe_of_crop_in`] takes off what
-    /// it bears, for a mind keeping it while the chunk's version holds
-    /// (lesson 2, 7 December 2026). The trees felled there bear nothing:
-    /// their own reading, [`changes::ChunkChanges::felled`].
-    pub fn picked_of_crop<'a>(
-        &'a self,
-        changes: Option<&'a changes::ChunkChanges>,
-        crop: usize,
-        year: u64,
-    ) -> impl Iterator<Item = (crops::Source, u32)> + 'a {
-        let gives = self.crops.get(crop).map(|c| c.gives.as_str());
-        changes
-            .into_iter()
-            .flat_map(|c| c.picked.iter())
-            .filter(move |((_, g), p)| Some(g.as_str()) == gives && p.year == year)
-            .map(|((source, _), p)| (*source, p.grams))
     }
 
     /// What the tree or plant `bearer` bears of the crop at `crop` (the

@@ -3195,7 +3195,7 @@ pub fn run_watched(
             let food_ms = format!("{}.{:02}", micros / 1000, micros % 1000 / 10);
             year_food = food_now;
             eprintln!(
-                "year {year}: {} alive, {} dead so far, {:.0} s, {} chunks placed ahead, {} chunks of land made, look at food {food_ms:.2} ms a person-journée",
+                "year {year}: {} alive, {} dead so far, {:.0} s, {} chunks placed ahead, {} chunks of land made, look at food {food_ms} ms a person-journée",
                 world.bodies().len(),
                 people.values().filter(|p| p.death.is_some()).count(),
                 started.elapsed().as_secs_f64(),
