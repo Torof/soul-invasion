@@ -224,11 +224,10 @@ impl Brains {
             && self
                 .corpses
                 .get(&dead)
-                .and_then(|c| world.item(*c))
-                .is_some_and(|item| {
-                    matches!(item.place(), Place::Ground { pos }
-                        if within(pos, me.pos(), most)
-                            && within(pos, me.pos(), sight_at(world, rules, me.pos())))
+                .and_then(|c| world.lying_dead(dead, *c))
+                .is_some_and(|pos| {
+                    within(pos, me.pos(), most)
+                        && within(pos, me.pos(), sight_at(world, rules, me.pos()))
                 })
     }
 

@@ -2335,6 +2335,15 @@ pub struct World {
     /// persisted.
     #[serde(skip)]
     fallen: VecDeque<Body>,
+    /// The corpses lying, by item: whose body each is (7 December 2026).
+    /// One rotted leaves its bones in [`World::remains`].
+    #[serde(default)]
+    corpses: BTreeMap<ItemId, BodyId>,
+    /// Where the bones of each body whose corpse rotted lie (7 December
+    /// 2026): bones weather over years in the open (Behrensmeyer 1978);
+    /// one small entry a death, never expired.
+    #[serde(default)]
+    remains: BTreeMap<BodyId, Pos>,
     /// The body-nights slept at each place, in thousandths, fading day by
     /// day (D49, amended 26 November 2026: a camp long slept at fouls).
     /// Only places worth a body-night are kept: never the whole map.
@@ -2485,6 +2494,8 @@ impl<'de> serde::Deserialize<'de> for World {
             homes: BTreeMap::new(),
             camps: BTreeMap::new(),
             fallen: VecDeque::new(),
+            corpses: BTreeMap::new(),
+            remains: BTreeMap::new(),
             fouling: stored
                 .fouling
                 .into_iter()
@@ -2619,6 +2630,8 @@ impl World {
             homes: BTreeMap::new(),
             camps: BTreeMap::new(),
             fallen: VecDeque::new(),
+            corpses: BTreeMap::new(),
+            remains: BTreeMap::new(),
             fouling: BTreeMap::new(),
             hearths: illness::Hearths::default(),
             breath: illness::Breath::new(),
@@ -4312,6 +4325,7 @@ impl World {
         }
         let corpse_g = rules.material("corpse").map_or(1, Material::mass_g);
         let corpse = self.spawn_item("corpse", corpse_g, at);
+        self.corpses.insert(corpse, id);
         events.push(Event::ItemAdded {
             item: corpse,
             material: "corpse".to_owned(),
@@ -5022,8 +5036,10 @@ impl World {
     }
 
     /// Takes away what lies on the ground past the journées its material
-    /// lasts there (its `gone_days`, 7 December 2026): a corpse, eaten by
-    /// scavengers and rotted. Done as each day starts.
+    /// lasts there (its `gone_days`, 7 December 2026): a corpse, its flesh
+    /// eaten by scavengers and rotted in days (Reeves 2009); its bones stay
+    /// where it lay ([`World::remains`], Behrensmeyer 1978). Done as each
+    /// day starts.
     fn rot_away(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let (now, per_day) = (self.tick.0, self.calendar.ticks_per_day());
         let gone: Vec<ItemId> = self
@@ -5045,11 +5061,26 @@ impl World {
             else {
                 continue;
             };
+            if let Some(body) = self.corpses.remove(&id) {
+                self.remains.insert(body, pos);
+            }
             events.push(Event::ItemRemoved {
                 item: id,
                 at: pos,
                 version: self.chunk_version(pos.chunk()),
             });
+        }
+    }
+
+    /// Where the dead `body` lies, its `corpse` on the ground or, rotted,
+    /// its bones (7 December 2026): what one who passes may see of it.
+    /// None when its corpse is carried.
+    #[must_use]
+    pub fn lying_dead(&self, body: BodyId, corpse: ItemId) -> Option<Pos> {
+        match self.items.get(&corpse).map(|item| item.place) {
+            Some(Place::Ground { pos }) => Some(pos),
+            Some(Place::Carried { .. }) => None,
+            None => self.remains.get(&body).copied(),
         }
     }
 
@@ -9814,6 +9845,43 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e,
             Event::ItemRemoved { item, at, .. } if *item == rotting && *at == Pos::new(2, 2))));
         assert!(w.item(flint).is_some(), "a stone lasts");
+    }
+
+    #[test]
+    fn a_corpse_rots_in_three_journees_and_its_bones_stay_where_it_lay() {
+        // 7 December 2026: the content's corpse lasts three journées
+        // (Reeves 2009); the dead is still seen lying there, as bones
+        // (Behrensmeyer 1978).
+        let mut w = fed_world();
+        let mut rules = without_thirst();
+        rules.materials = Content::from_ron(
+            include_str!("../../../content/materials.ron"),
+            crate::content::SAMPLE_SPAWNS,
+            crate::content::SAMPLE_MOVEMENT,
+            crate::content::SAMPLE_NEEDS,
+        )
+        .unwrap()
+        .materials;
+        assert_eq!(rules.material("corpse").unwrap().gone_days, 3);
+        let per_day = w.calendar().ticks_per_day();
+        let mut events = Vec::new();
+        w.die(BodyId(1), Death::Starved, &rules, &mut events);
+        let corpse = events
+            .iter()
+            .find_map(|e| match e {
+                Event::BodyDied { corpse, .. } => Some(*corpse),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(w.lying_dead(BodyId(1), corpse), Some(Pos::new(1, 1)));
+        w.advance(3 * per_day + 1, &rules, &mut Vec::new());
+        assert!(w.item(corpse).is_none(), "the flesh gone");
+        assert_eq!(
+            w.lying_dead(BodyId(1), corpse),
+            Some(Pos::new(1, 1)),
+            "its bones"
+        );
+        assert_eq!(w.lying_dead(BodyId(2), ItemId(999)), None);
     }
 
     #[test]
