@@ -48,17 +48,21 @@
 //! - **A search for food** (lot C of the wakes, 6 December 2026, the
 //!   project lead: « je vais jusque-là pour trouver ça, sinon
 //!   demi-tour »; Simon's satisficing): the thought that sets off to look
-//!   for food fixes what it looks for (food, from its hunger), how far (its
-//!   hour to turn home, [`back_before_dark`], its own reckoning) and the
-//!   way (the least known); each leg after it is a piece while nothing it
-//!   sees at the leg's end looks like food ([`super::look_on`]). A find, a
-//!   surprise or its hour wakes its mind.
+//!   for food fixes what it looks for (food, from its hunger), how far (the
+//!   hour it set itself for its outing, [`super::clock`], reckoned again
+//!   from each leg's end) and the way (the least known); each leg after it
+//!   is a piece while nothing it sees at the leg's end looks like food
+//!   ([`super::look_on`]). A find, a surprise or its hour wakes its mind.
+//!
+//! No activity keeps an hour of its own (step 3 of the core refound, 7
+//! December 2026): the hour the body set itself for its outing rings for
+//! all of them ([`super::clock`]).
 
 use super::{
     Aim, Bears, Decision, Doing, ELBOW_TILES, Land, Mind, PlaceKey, Target, TripChoice, Why, carer,
-    carried_believed, carried_food, carte, far, go_gather, handwork, hour, kj_of_an_hour, load,
-    on_the_way, pasts, pays, place_of, place_open, place_side, pooling, read_place, seen_at_work,
-    store, today, too_dark, way_back, within,
+    carried_believed, carried_food, carte, clock, far, go_gather, handwork, kj_of_an_hour, load,
+    on_the_way, pasts, pays, place_centre, place_of, place_open, place_side, pooling, read_place,
+    seen_at_work, store, today, too_dark, way_back, within,
 };
 use crate::content::Content;
 use crate::{Body, BodyId, Intention, Pos, World};
@@ -127,10 +131,38 @@ pub(super) fn set_going(
         Some(&Intention::Eat { item, .. }) => lying_at_feet(world, here, item),
         _ => None,
     };
-    mind.leave_by = mind
-        .going
-        .zip(world.body(id))
-        .and_then(|(g, body)| leave_hour(back_before_dark(world, rules, (body, here), mind, g)));
+    // Going elsewhere for it, it sets its hour from there (step 3 of the
+    // core refound, [`clock::going_to`]): « en fait je vais aller
+    // ailleurs ».
+    if let Some(to) = mind.going.and_then(|g| where_to(rules, here, mind, g))
+        && let Some(body) = world.body(id)
+    {
+        clock::going_to(world, rules, body, mind, to);
+    }
+}
+
+/// Where the activity `going` takes the body, for the hour it sets
+/// itself ([`clock`]): its corner, the place or spot its walk goes to, or
+/// where it stands for a search; `None` for an activity at hand or a walk
+/// home.
+fn where_to(rules: &Content, here: Pos, mind: &Mind, going: Going) -> Option<Pos> {
+    match going {
+        Going::Corner(_) => Some(
+            mind.corner
+                .map_or(here, |c| place_centre(c.key, place_side(rules))),
+        ),
+        Going::Leg(why) if !matches!(why, Why::Home | Why::Night) => {
+            match mind.carte.walk.as_ref().map(|w| w.goal) {
+                Some(carte::Goal::Place(key)) => Some(place_centre(key, place_side(rules))),
+                Some(carte::Goal::Spot(spot)) => Some(spot),
+                _ => None,
+            }
+        }
+        Going::Look => Some(here),
+        Going::Leg(_) | Going::Meal | Going::Lay | Going::Feed | Going::Follow | Going::Hands => {
+            None
+        }
+    }
 }
 
 /// Whether `event`, heard by a mind whose body goes on with `going`, ends
@@ -153,51 +185,6 @@ pub(super) fn ends_a_piece(going: Option<Going>, event: &crate::Event, doing: Do
     }
 }
 
-/// Back before dark (the light brain, lot 3): the hour an activity away
-/// from its camp expects the body to leave to be home before the dark,
-/// from its own walk home by its map ([`Mind::walk_home`]) and the light
-/// it expects ([`super::past_no_return_by`]), reckoned once, as one plans
-/// a day's outing: `Err` with that hour, `Ok` when it is already past it
-/// (its thought weighed its plans to the next dawn then,
-/// [`super::trip_turn`]); `None` for a walk home, a child behind its
-/// carer, or at its camp. The clock
-/// reaching that hour is a bell; so is its walk home changing, which a
-/// leg's walk reckons again. It replaces the hourly choice of a place
-/// that weighed the dark before (D53, S8), and is no order: its own
-/// expectation of its plan.
-pub(super) fn back_before_dark(
-    world: &World,
-    rules: &Content,
-    (body, here): (&Body, Pos),
-    mind: &Mind,
-    going: Going,
-) -> Option<Result<(), u64>> {
-    if matches!(
-        going,
-        Going::Leg(Why::Home | Why::Night)
-            | Going::Follow
-            | Going::Lay
-            | Going::Feed
-            | Going::Hands
-    ) || rules.needs.trips.is_none()
-        || within(here, mind.ways.home, super::HOME_TILES)
-    {
-        return None;
-    }
-    let way = mind.walk_home(rules, here);
-    Some(super::past_no_return_by(world, rules, body, way))
-}
-
-/// The hour kept in its plan ([`Mind::leave_by`]): its hour to leave; 0
-/// when it was past it already as it chose: from then on each piece is a
-/// thought again, its plans to the next dawn weighed afresh as the light
-/// goes (the second tour of lot 3: past its hour, one weighing for the
-/// rest of the activity left 49 of 185 bodies lost in the dark on seed
-/// 503, gathering on till the dark and then walking home in it).
-fn leave_hour(reckoned: Option<Result<(), u64>>) -> Option<u64> {
-    reckoned.map(|r| r.err().unwrap_or(0))
-}
-
 /// The next piece of what `id`'s body goes on with, or `None`: it sees
 /// none, or a bell rang, and it thinks (lot 3). The piece is what its
 /// thought would decide by the same reading; it passes through the same
@@ -217,16 +204,24 @@ pub(super) fn piece(
     if asleep || mind.resting.is_some() || mind.lost_dark.is_some() {
         return None;
     }
-    // Back before dark: at its hour (the clock against its plan, nothing
-    // weighed between), or at each leg's end (its walk home changes), it
-    // reckons again: past it, it thinks; else the next hour is kept.
-    let at_hour = mind.leave_by.is_some_and(|at| world.tick().0 >= at);
-    if at_hour || matches!(going, Going::Leg(_) | Going::Look) {
-        let reckoned = back_before_dark(world, rules, (body, here), mind, going);
-        if reckoned == Some(Ok(())) {
-            return None;
-        }
-        mind.leave_by = leave_hour(reckoned);
+    // Past the hour it set itself for its outing, unanswered (within the
+    // walk of no choice around its camp its turn waits, a later step),
+    // each piece of an activity out there is a thought, as each was past
+    // its hour before step 3 of the core refound ([`clock`]); a walk home,
+    // its carer, its hearth or its hands, none.
+    let out_there = matches!(going, Going::Corner(_) | Going::Meal | Going::Look)
+        || matches!(going, Going::Leg(why) if !matches!(why, Why::Home | Why::Night));
+    if out_there
+        && mind
+            .clock
+            .is_some_and(|c| !c.answered && world.tick().0 >= c.at)
+    {
+        return None;
+    }
+    // A search's leg ends elsewhere: its hour is set from there (step 3
+    // of the core refound, [`clock::going_to`]); come, it thinks.
+    if going == Going::Look {
+        clock::going_to(world, rules, body, mind, here);
     }
     let decision = match going {
         Going::Corner(why) => corner(world, rules, land, (id, body), mind, why, (thirsty, hungry))?,
@@ -538,11 +533,12 @@ fn corner(
         return None;
     }
     let picks = corner_picks(world, rules, land, mind, &taken, (key, now, here))?;
-    let (target, _) = corner_next(rules, mind, &picks, (key, here, now, hour(world)))?;
+    let (target, _) = corner_next(rules, mind, &picks, (key, here))?;
     go_gather(world, rules, id, mind, target, why)
 }
 
-/// The corner rule, judged here only (D53, amended 3 December 2026; one
+/// The corner rule, judged here only (D53, amended 3 December 2026, then
+/// 7 December 2026: no hour of its own, step 3 of the core refound; one
 /// place since step 2 of the core refound, 7 December 2026: before, the
 /// thought judged it too): its corner at `key` still held now, the
 /// nearest plant of its kind among `picks` is the next its hand goes to,
@@ -554,7 +550,7 @@ pub(super) fn corner_next<'a>(
     rules: &'a Content,
     mind: &mut Mind,
     picks: &[(Aim, Bears, u32)],
-    (key, here, now, hour): (PlaceKey, Pos, u64, u64),
+    (key, here): (PlaceKey, Pos),
 ) -> Option<(Target<'a>, i64)> {
     let c = mind.corner.filter(|c| c.key == key)?;
     let held: u64 = picks
@@ -574,9 +570,7 @@ pub(super) fn corner_next<'a>(
         pays(load(Some(bears), kj, mind.room_g), tiles, mind.trip_now())
     };
     match next {
-        Some(&(aim, bears, g))
-            if now < c.weighed + hour && held * 2 >= c.held_g && pays_its_way(&(aim, bears, g)) =>
-        {
+        Some(&(aim, bears, g)) if held * 2 >= c.held_g && pays_its_way(&(aim, bears, g)) => {
             let gives = rules.crops[bears.crop].gives.as_str();
             Some((Target { aim, gives }, c.worth))
         }

@@ -1493,6 +1493,12 @@ pub struct Trips {
     /// 2026: nobody sleeps out half an hour from the hearth).
     #[serde(default)]
     pub choice_beyond_minutes: u32,
+    /// The start kit's lived returns (step 3 of the core refound, 7
+    /// December 2026): by how many game minutes a founder's last walks
+    /// home overran what it expected, the oldest first; its margin is read
+    /// from them until its own returns replace them. Empty: none.
+    #[serde(default)]
+    pub lived_overruns_minutes: Vec<u32>,
 }
 
 /// The body's tiredness from effort (D61; the project lead, 30 November
@@ -2193,6 +2199,7 @@ impl Trips {
     pub fn placeholders() -> Self {
         Self {
             choice_beyond_minutes: 30,
+            lived_overruns_minutes: vec![0, 1, 2, 3, 4, 6, 10, 15],
         }
     }
 
@@ -2200,6 +2207,11 @@ impl Trips {
         if self.choice_beyond_minutes > 1440 {
             return Err(ContentError::Needs(
                 "trips: choice_beyond_minutes at most 1440",
+            ));
+        }
+        if self.lived_overruns_minutes.iter().any(|&m| m > 1440) {
+            return Err(ContentError::Needs(
+                "trips: lived_overruns_minutes at most 1440 each",
             ));
         }
         Ok(())
