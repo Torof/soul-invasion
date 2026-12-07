@@ -223,6 +223,11 @@ pub struct Material {
     /// 0: not in seasons; never both; neither, it never wears.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub wears_seasons: u32,
+    /// The journées a piece of it lying on the ground lasts before it is
+    /// gone of itself (7 December 2026): a corpse, eaten by scavengers and
+    /// rotted. 0: it lasts.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub gone_days: u32,
     /// What a piece broken off it by a blow is made of (D57, amended 27
     /// November 2026), when the break changes what the eye and the hand
     /// find: a nodule of flint breaks into keen flint. None: its pieces
@@ -418,6 +423,14 @@ pub struct Light {
     /// the night experiment of 18–19 July 2009); 0: nothing is heard.
     #[serde(default)]
     pub voice_heard_m: u32,
+    /// How near its camp, in metres, a body knows where its camp lies even
+    /// in the dark (6 December 2026; the project lead: « à tel périmètre
+    /// d'un camp, on le voit et on sait où il est… même la nuit »): a
+    /// simplification, named, of the home ground one knows by heart (the
+    /// lie of the land, the smell of smoke, the sounds of the camp). Within
+    /// it, a body in the dark is never lost: it walks to its camp. 0: none.
+    #[serde(default)]
+    pub camp_known_m: u32,
     /// How far, in millimetres, a walker must see a body (the ground
     /// ahead, as far) to walk at its whole pace (3 December 2026, P3 of
     /// the paths study); seeing less, it walks slower, in proportion, down
@@ -474,6 +487,7 @@ impl Light {
             astray_open_permille: 100,
             astray_canopy_permille: 1000,
             voice_heard_m: 150,
+            camp_known_m: 200,
             pace_sight_mm: pace_sight_mm(),
             pace_slowest_permille: pace_slowest_permille(),
         }
@@ -826,7 +840,7 @@ pub struct Needs {
     /// home, to stay out or to go on. Absent: nobody chooses; a body
     /// gathers until night and walks home in the dark, as before.
     #[serde(default)]
-    pub trips: Trips,
+    pub trips: Option<Trips>,
     /// The body's tiredness from effort (D61): walking, carrying,
     /// gathering and working with the hands tire the body, short and deep,
     /// rest lowers both, and a tired body walks, gathers and works slower.
@@ -846,12 +860,10 @@ pub struct Needs {
     /// or every weight at zero: the choices are as before.
     #[serde(default)]
     pub worth: Worth,
-    /// The passages remembered and told (D53, amended 26 November 2026):
-    /// a body that reached a place across water or rock keeps the point of
-    /// its way through which it did, tells it at the fire with the place,
-    /// and walks there in two legs. Absent: nobody keeps a passage.
+    /// The mental map (D53, amended 4 December 2026, lot 1: the routes):
+    /// its innate capacity. Absent: a map holds its home and nothing more.
     #[serde(default)]
-    pub passages: Passages,
+    pub carte: Carte,
     /// Illness as episodes (D49, amended 26 November 2026): a body falls
     /// ill of the gut or of the chest by its age, the season, its camp's
     /// fouling, its hearth's crowd and sick, goes slower a few days, then
@@ -868,9 +880,9 @@ pub struct Needs {
     #[serde(default, deserialize_with = "present")]
     pub learning: Option<Learning>,
     /// The search for an absent kin (D56, amended 27 November 2026): a
-    /// close one not seen at the fire for `after_nights` nights is
-    /// noticed, and one of its kin goes to the last place it knew it to
-    /// be. Absent: nobody notices, bit for bit as before.
+    /// close one out longer than it is known to stay out is noticed, and
+    /// those of its kin moved enough go to the last place they knew it
+    /// to be. Absent: nobody notices, bit for bit as before.
     #[serde(default, deserialize_with = "present")]
     pub search: Option<Search>,
     /// The objective slot (D60): each mind holds what it is after, for
@@ -899,6 +911,66 @@ pub struct Needs {
     /// count (D66). Absent: none of it, bit for bit as before.
     #[serde(default, deserialize_with = "present")]
     pub place: Option<Place>,
+    /// Deaths by beasts (5 December 2026, a law of the world, the
+    /// placeholder of the real animals): a body asleep out of its camp at
+    /// night may be killed, more alone and far from its camp, much less
+    /// in company. Absent: no beast kills, bit for bit as before.
+    #[serde(default, deserialize_with = "present")]
+    pub beasts: Option<Beasts>,
+}
+
+/// Deaths by beasts (5 December 2026; the project lead: « les animaux
+/// peuvent tuer : dehors la nuit, seul, loin du camp, c'est dangereux »),
+/// the placeholder of the real animals: when they come, they replace this
+/// law. Every value is a D30 placeholder, named and explained, with its
+/// sources, in `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Beasts {
+    /// The chance, in millionths, that a body asleep at night, alone and
+    /// far from its camp, is killed in an hour.
+    pub ppm_per_hour: u32,
+    /// What company leaves of it, in thousandths: another body not an
+    /// infant within `company_tiles`.
+    pub company_permille: u32,
+    /// What lying near its camp leaves of it, in thousandths: out of its
+    /// camp, but within `far_minutes` of it.
+    pub near_permille: u32,
+    /// Within this many tiles of its home, a body lies in its camp: no
+    /// beast comes.
+    pub camp_tiles: u32,
+    /// From this many game minutes of walking, straight at the reference
+    /// pace, its camp is far.
+    pub far_minutes: u32,
+    /// Another body within this many tiles is company.
+    pub company_tiles: u32,
+}
+
+impl Beasts {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            ppm_per_hour: 480,
+            company_permille: 100,
+            near_permille: 300,
+            camp_tiles: 20,
+            far_minutes: 30,
+            company_tiles: 12,
+        }
+    }
+
+    fn validate(&self) -> Result<(), ContentError> {
+        if self.ppm_per_hour > 1_000_000
+            || self.company_permille > 1000
+            || self.near_permille > 1000
+            || self.far_minutes == 0
+        {
+            return Err(ContentError::Needs(
+                "beasts: ppm at most a million, per mille at most 1000, far_minutes above 0",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Doubt and verification (D67; the study
@@ -1058,29 +1130,17 @@ pub struct ObjectiveSlot {
     /// most: one more pushes the oldest out.
     pub waiting: u32,
     /// Thirst goes through the slot the new way (D60, second step):
-    /// water seen is drunk by reflex; else the body walks to a place
-    /// where it lived its thirst ceasing; else it walks on and looks.
+    /// water seen, or in a hollow, is drunk by reflex; else the body
+    /// walks to a place where it lived its thirst ceasing; else to a
+    /// water it noted, seen or heard of; else it walks on and looks.
     /// Nobody is born knowing its camp's water, and nobody walks back to
-    /// its camp to find the way to water. False: the written way, bit for
-    /// bit as before.
+    /// its camp to find the way to water. False: the written way.
     #[serde(default)]
     pub thirst: bool,
     /// The places where its thirst ceased a mind remembers, at most; the
     /// least lately lived is forgotten first.
     #[serde(default)]
     pub water_places: u32,
-    /// The game minutes after which a thirst unanswered is given up, by
-    /// will: (will, minutes). The time counted is the objective's as the
-    /// active one. Given up, it is borne until it grows to its next
-    /// notch; parched, the body walks on and looks all the same.
-    #[serde(default)]
-    pub give_up_minutes_by_will: Vec<(u32, u32)>,
-    /// Thirsty with no water seen and none remembered, a body walks
-    /// behind one of its own it sees walking away: the tiles behind it,
-    /// on each axis, within which it lets it walk on some steps before
-    /// walking again, and within which one that stopped is reached.
-    #[serde(default)]
-    pub behind_tiles: u32,
 }
 
 impl ObjectiveSlot {
@@ -1089,42 +1149,22 @@ impl ObjectiveSlot {
     pub fn placeholders() -> Self {
         Self {
             waiting: 3,
-            thirst: false,
+            thirst: true,
             water_places: 6,
-            give_up_minutes_by_will: vec![(0, 360), (100, 1440)],
-            behind_tiles: 4,
         }
-    }
-
-    /// `behind_tiles`, as tiles on an axis.
-    #[must_use]
-    pub fn behind(&self) -> i32 {
-        i32::try_from(self.behind_tiles).unwrap_or(i32::MAX)
-    }
-
-    /// The game minutes after which a body of `will` gives up a thirst
-    /// unanswered.
-    #[must_use]
-    pub fn give_up_minutes(&self, will: u8) -> u64 {
-        along(&self.give_up_minutes_by_will, u64::from(will) * 1000, 1)
     }
 
     fn validate(&self) -> Result<(), ContentError> {
         if self.waiting == 0 || self.waiting > 8 {
             return Err(ContentError::Needs("objective: waiting from 1 to 8"));
         }
-        if self.thirst && (self.water_places == 0 || self.give_up_minutes_by_will.is_empty()) {
+        if self.thirst && self.water_places == 0 {
             return Err(ContentError::Needs(
-                "objective: thirst needs water_places at least 1 and give_up_minutes_by_will",
+                "objective: thirst needs water_places at least 1",
             ));
         }
         if self.water_places > 64 {
             return Err(ContentError::Needs("objective: water_places at most 64"));
-        }
-        if self.behind_tiles > 64 || (self.thirst && self.behind_tiles == 0) {
-            return Err(ContentError::Needs(
-                "objective: behind_tiles at most 64, and at least 1 with thirst",
-            ));
         }
         Ok(())
     }
@@ -1133,14 +1173,13 @@ impl ObjectiveSlot {
 /// The search for an absent kin (D56, amended 27 November 2026; the
 /// project lead: "people notice that someone is absent from the fire,
 /// and go and search the last place they knew her to be"). At the dawn's
-/// fire a spouse, a parent or a child not seen for `after_nights` nights
-/// is noticed; one kin, grown, goes to the place the absent said it was
-/// going to, or the last place it saw it. Every value is a D30
+/// fire a spouse, a parent or a child out longer than it is known to stay
+/// out is noticed; each kin, grown, moved enough, goes to the place the
+/// absent said it was going to, or the last place it saw it (O53, 4
+/// December 2026: `after_nights` is gone; one kin went, in an order). Every value is a D30
 /// placeholder, named and explained in `content/needs.ron`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Search {
-    /// The nights a kin is not seen before its absence is noticed.
-    pub after_nights: u32,
     /// The age from which one goes searching, in years.
     pub from_years: u32,
     /// The longest absence a mind keeps of a close one come back, in
@@ -1162,7 +1201,6 @@ impl Search {
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
-            after_nights: 2,
             from_years: 16,
             usual_max_nights: 16,
             usual_seasons: 4,
@@ -1170,13 +1208,6 @@ impl Search {
             told_per_fire: 2,
             findings_kept: 4,
         }
-    }
-
-    fn validate(&self) -> Result<(), ContentError> {
-        if self.after_nights == 0 {
-            return Err(ContentError::Needs("search: after_nights at least 1"));
-        }
-        Ok(())
     }
 }
 
@@ -1454,28 +1485,25 @@ impl Pooling {
 /// réfléchir à faire demi-tour, quand c'est nécessaire, mais aussi prendre
 /// la décision de dormir sur place et de continuer le voyage"). A body
 /// away from its camp chooses, when the walk home would take the rest of
-/// the day's light and each morning it wakes away: hungry with no food
-/// in sight it goes home; food in sight, it may stay out by
-/// `stay_percent_by_will`; not hungry, it may go on by
-/// `go_on_percent_by_will`; its way to sleep out (D50) raises either
-/// chance to `sleep_out_percent`. Every value is a D30 placeholder, named
-/// and explained in `content/needs.ron`.
+/// the day's light and each morning it wakes away, by its one weighing (5
+/// December 2026).
+/// The value is a D30 placeholder, named and explained in
+/// `content/needs.ron` (6 December 2026: the chances by will of 25
+/// November, read no more since the weighing chooses, are gone).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trips {
-    /// The chance, in per cent by will, that a body seeing food around it
-    /// stays out: (will, per cent). Empty: nobody chooses (off).
-    pub stay_percent_by_will: Vec<(u32, u32)>,
-    /// The chance, in per cent by will, that a body neither hungry nor
-    /// seeing food goes on with its trip.
-    pub go_on_percent_by_will: Vec<(u32, u32)>,
-    /// With its way to sleep out (D50), either chance is at least this.
-    pub sleep_out_percent: u32,
     /// Home nearer than this, in game minutes of walking at its pace
     /// (a game minute a 1,440th of the game day), a body does not choose:
     /// it goes home, even after nightfall (the project lead, 25 November
     /// 2026: nobody sleeps out half an hour from the hearth).
     #[serde(default)]
     pub choice_beyond_minutes: u32,
+    /// The start kit's lived returns (step 3 of the core refound, 7
+    /// December 2026): by how many game minutes a founder's last walks
+    /// home overran what it expected, the oldest first; its margin is read
+    /// from them until its own returns replace them. Empty: none.
+    #[serde(default)]
+    pub lived_overruns_minutes: Vec<u32>,
 }
 
 /// The body's tiredness from effort (D61; the project lead, 30 November
@@ -1573,6 +1601,9 @@ pub struct Spent {
 /// A point of fatigue in [`Spent`]'s units.
 pub const SPENT_POINT: u64 = 1_000_000;
 
+/// The highest [`Tiredness::part_milli`]: a full fatigue.
+pub const PART_MILLI_MAX: u64 = 100 * SPENT_POINT / 1000;
+
 impl Tiredness {
     /// The placeholders of `content/needs.ron` (D30).
     #[must_use]
@@ -1596,14 +1627,34 @@ impl Tiredness {
     /// and working alike, before age, weakness and illness.
     #[must_use]
     pub fn permille(&self, spent: Spent) -> u64 {
-        let at = |curve: &[(u32, u32)], raw: u64| {
-            if curve.is_empty() {
-                1000
-            } else {
-                curve_at(curve, raw.min(100 * SPENT_POINT) / 1000).min(1000)
-            }
+        self.part_permille(false, Self::part_milli(spent.short))
+            * self.part_permille(true, Self::part_milli(spent.deep))
+            / 1000
+    }
+
+    /// Where a fatigue `raw` reads its curve ([`Tiredness::part_permille`]),
+    /// in thousandths of a point: from 0 to [`PART_MILLI_MAX`].
+    #[must_use]
+    pub fn part_milli(raw: u64) -> u64 {
+        raw.min(100 * SPENT_POINT) / 1000
+    }
+
+    /// The productivity in per mille the short fatigue (`deep` false) or
+    /// the deep one leaves at `milli` thousandths of a point
+    /// ([`Tiredness::part_milli`]): [`Tiredness::permille`] is the product
+    /// of the two, over a thousand.
+    #[must_use]
+    pub fn part_permille(&self, deep: bool, milli: u64) -> u64 {
+        let curve = if deep {
+            &self.deep_percent
+        } else {
+            &self.short_percent
         };
-        at(&self.short_percent, spent.short) * at(&self.deep_percent, spent.deep) / 1000
+        if curve.is_empty() {
+            1000
+        } else {
+            curve_at(curve, milli).min(1000)
+        }
     }
 
     /// Its productivity in per cent at `spent`, as [`Tiredness::permille`].
@@ -1666,6 +1717,26 @@ impl Tiredness {
         spent.deep = (spent.deep + deep).min(max);
     }
 
+    /// What `ticks` of `exertion` add to the two fatigues, a day being
+    /// `per_day` ticks, before the ceiling ([`Tiredness::spend`]): `None`
+    /// at rest.
+    #[must_use]
+    pub fn rise(
+        &self,
+        needs: &Needs,
+        exertion: Exertion,
+        ticks: u64,
+        per_day: u64,
+    ) -> Option<(u64, u64)> {
+        let per_day = per_day.max(1);
+        let (short, deep) = self.per_hour(needs, exertion)?;
+        let up = |rate: u64| {
+            u64::try_from(u128::from(rate) * u128::from(ticks) * 24 / u128::from(per_day))
+                .unwrap_or(u64::MAX)
+        };
+        Some((up(short), up(deep)))
+    }
+
     /// `ticks` of `exertion` on `spent`, a day being `per_day` ticks: the
     /// effort raises both by their rates; rest lowers the short one by its
     /// share a minute and refills the store, fast fed, slowly fasting.
@@ -1681,13 +1752,9 @@ impl Tiredness {
     ) {
         let per_day = per_day.max(1);
         let max = 100 * SPENT_POINT;
-        if let Some((short, deep)) = self.per_hour(needs, exertion) {
-            let up = |rate: u64| {
-                u64::try_from(u128::from(rate) * u128::from(ticks) * 24 / u128::from(per_day))
-                    .unwrap_or(u64::MAX)
-            };
-            spent.short = (spent.short + up(short)).min(max);
-            spent.deep = (spent.deep + up(deep)).min(max);
+        if let Some((short, deep)) = self.rise(needs, exertion, ticks, per_day) {
+            spent.short = (spent.short + short).min(max);
+            spent.deep = (spent.deep + deep).min(max);
             return;
         }
         let fed = matches!(exertion, Exertion::Rest { fed: true, .. });
@@ -1786,6 +1853,51 @@ fn upright_collapse_points() -> u32 {
     95
 }
 
+/// A need's part of the thresholds not yet read ([`SleepHour`]).
+const NOT_READ: u64 = u64::MAX;
+
+/// The law of sleep at one hour ([`Sleep::at_hour`]): the same thresholds
+/// as [`Sleep::onset_tenths`] and [`Sleep::wake_tenths`] at that hour.
+#[derive(Debug, Clone)]
+pub struct SleepHour<'a> {
+    sleep: &'a Sleep,
+    /// The hour's part, in tenths of a point.
+    hour: u64,
+    /// Each need's part, by its points, [`NOT_READ`] until read.
+    needs: [u64; 101],
+}
+
+impl SleepHour<'_> {
+    /// The need's part, in tenths of a point.
+    fn need(&mut self, need: u32) -> u64 {
+        let Some(slot) = usize::try_from(need)
+            .ok()
+            .and_then(|n| self.needs.get_mut(n))
+        else {
+            return self.sleep.need_tenths(need);
+        };
+        if *slot == NOT_READ {
+            *slot = self.sleep.need_tenths(need);
+        }
+        *slot
+    }
+
+    /// [`Sleep::onset_tenths`] at this hour.
+    pub fn onset_tenths(&mut self, toiling: bool, need: u32) -> u64 {
+        let toil = if toiling {
+            u64::from(self.sleep.toil_points) * 10
+        } else {
+            0
+        };
+        self.hour + toil + self.need(need)
+    }
+
+    /// [`Sleep::wake_tenths`] at this hour.
+    pub fn wake_tenths(&mut self, need: u32) -> u64 {
+        (self.hour + self.need(need)).saturating_sub(u64::from(self.sleep.wake_gap) * 10)
+    }
+}
+
 impl Sleep {
     /// The placeholders of `content/needs.ron` (D30).
     #[must_use]
@@ -1864,6 +1976,18 @@ impl Sleep {
 
     fn need_tenths(&self, need: u32) -> u64 {
         curve_at(&self.need_points, u64::from(need) * 1000)
+    }
+
+    /// The thresholds at `hour` for all the bodies of a tick
+    /// ([`Sleep::onset_tenths`], [`Sleep::wake_tenths`]): the hour's part
+    /// read once, each need's part once.
+    #[must_use]
+    pub fn at_hour(&self, hour: u64) -> SleepHour<'_> {
+        SleepHour {
+            sleep: self,
+            hour: curve_at(&self.onset_by_hour, hour),
+            needs: [NOT_READ; 101],
+        }
     }
 
     /// The pressure `raw` (of `full` at most) after `ticks` awake or
@@ -1964,6 +2088,12 @@ pub struct Worth {
     /// amended 1 December 2026). 0: a minute sat is a minute.
     #[serde(default)]
     pub need_percent: u32,
+    /// The weight of a risk in the one weighing by the body's will, in
+    /// per cent: (will, per cent), in a straight line between, the will
+    /// rising (D61, amended 5 December 2026; the project lead: the
+    /// cautious count the risk heavier). Empty: 100 for every will.
+    #[serde(default)]
+    pub risk_percent_by_will: Vec<(u8, u32)>,
 }
 
 fn hundred() -> u32 {
@@ -1984,6 +2114,7 @@ impl Worth {
             family_percent: 100,
             company_percent: 100,
             need_percent: 100,
+            risk_percent_by_will: vec![(0, 150), (100, 50)],
         }
     }
 
@@ -2048,6 +2179,14 @@ impl Worth {
             || self.family_percent > 1000
             || self.company_percent > 1000
             || self.need_percent > 1000
+            || !self
+                .risk_percent_by_will
+                .windows(2)
+                .all(|p| p[0].0 < p[1].0)
+            || self
+                .risk_percent_by_will
+                .iter()
+                .any(|p| p.0 > 100 || p.1 > 1000)
         {
             return Err(ContentError::Needs(
                 "worth: shift_percent_by_permille's balance rising, its points within 100 \
@@ -2064,114 +2203,57 @@ impl Trips {
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
-            stay_percent_by_will: vec![(0, 30), (100, 90)],
-            go_on_percent_by_will: vec![(0, 0), (100, 60)],
-            sleep_out_percent: 90,
             choice_beyond_minutes: 30,
-        }
-    }
-
-    /// Whether a body chooses at the point of no return.
-    #[must_use]
-    pub fn on(&self) -> bool {
-        !self.stay_percent_by_will.is_empty()
-    }
-
-    /// The chance, in per cent, that a body of `will` seeing food stays
-    /// out; with its way to sleep out, at least `sleep_out_percent`.
-    #[must_use]
-    pub fn stay_percent(&self, will: u8, sleeps_out: bool) -> u64 {
-        self.with_way(&self.stay_percent_by_will, will, sleeps_out)
-    }
-
-    /// The chance, in per cent, that a body of `will` neither hungry nor
-    /// seeing food goes on; with its way to sleep out, at least
-    /// `sleep_out_percent`.
-    #[must_use]
-    pub fn go_on_percent(&self, will: u8, sleeps_out: bool) -> u64 {
-        self.with_way(&self.go_on_percent_by_will, will, sleeps_out)
-    }
-
-    fn with_way(&self, curve: &[(u32, u32)], will: u8, sleeps_out: bool) -> u64 {
-        if curve.is_empty() {
-            return 0;
-        }
-        let by_will = along(curve, u64::from(will) * 1000, 1);
-        if sleeps_out {
-            by_will.max(u64::from(self.sleep_out_percent))
-        } else {
-            by_will
+            lived_overruns_minutes: vec![0, 1, 2, 3, 4, 6, 10, 15],
         }
     }
 
     fn validate(&self) -> Result<(), ContentError> {
-        let fine = |curve: &[(u32, u32)]| {
-            curve.windows(2).all(|p| p[0].0 < p[1].0)
-                && curve.iter().all(|p| p.0 <= 100 && p.1 <= 100)
-        };
-        if self.stay_percent_by_will.is_empty() != self.go_on_percent_by_will.is_empty()
-            || !fine(&self.stay_percent_by_will)
-            || !fine(&self.go_on_percent_by_will)
-            || self.sleep_out_percent > 100
-            || self.choice_beyond_minutes > 1440
-        {
+        if self.choice_beyond_minutes > 1440 {
             return Err(ContentError::Needs(
-                "trips: stay_percent_by_will and go_on_percent_by_will both empty or both \
-                 given, their wills rising, every value at most 100; sleep_out_percent at \
-                 most 100; choice_beyond_minutes at most 1440",
+                "trips: choice_beyond_minutes at most 1440",
+            ));
+        }
+        if self.lived_overruns_minutes.iter().any(|&m| m > 1440) {
+            return Err(ContentError::Needs(
+                "trips: lived_overruns_minutes at most 1440 each",
             ));
         }
         Ok(())
     }
 }
 
-/// The passages remembered and told (D53, amended 26 November 2026; the
-/// project lead, 24 November 2026: "Une personne qui trouve le chemin vient
-/// le dire"). A body standing on a place of its notebook that a straight
-/// walk from its camp could not reach, water or rock in the way, keeps the
-/// elbow of its way through which it came: a ford, the end of a lake. It
-/// tells it at the fire with the place; a listener who knows the place but
-/// not the way holds it; going there, it walks first to the elbow, then to
-/// the place. Every value is a D30 placeholder, named and explained in
-/// `content/needs.ron`.
+/// The mental map (D53, amended 4 December 2026; the study
+/// `content/ai-reserve/review/vivarium/lot-5/fiche-carte-mentale-2026-12-04.md`,
+/// lot 1): the landmarks a body lived (its homes, the waters it drank at,
+/// the places it gathered at, the fords it crossed) and the routes it
+/// walked between them. Its capacity is an innate limit of the memory, a
+/// D30 placeholder named and explained in `content/needs.ron` (no study
+/// gives a number of routes: Maguire et al. 2000 show a cost that grows,
+/// not a ceiling); past it the landmark or route lived longest ago goes
+/// first.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Passages {
-    /// A passage neither found, heard nor walked through for this many
-    /// seasons (a quarter of the calendar's cycle, D09) is forgotten. 0:
-    /// nobody keeps a passage (off).
-    pub fade_seasons: u32,
-    /// The passages a body tells at a fire at most, apart from the
-    /// places' slots like a mark of seen, not reached.
-    pub told_per_night: u32,
+pub struct Carte {
+    /// The landmarks a map holds at most, its homes included.
+    pub landmarks: u32,
+    /// The routes a map holds at most.
+    pub routes: u32,
 }
 
-impl Passages {
+impl Carte {
     /// The placeholders of `content/needs.ron` (D30).
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
-            fade_seasons: 4,
-            told_per_night: 2,
+            landmarks: 128,
+            routes: 128,
         }
     }
 
-    /// Whether anybody keeps a passage.
-    #[must_use]
-    pub fn on(&self) -> bool {
-        self.fade_seasons > 0
-    }
-
-    /// The days a passage is kept in a cycle of `days_per_cycle` days: its
-    /// `fade_seasons` in whole days.
-    #[must_use]
-    pub fn fade_days(&self, days_per_cycle: u32) -> u32 {
-        season_days(self.fade_seasons, days_per_cycle)
-    }
-
     fn validate(&self) -> Result<(), ContentError> {
-        if self.fade_seasons > 400 || self.told_per_night > 64 {
+        if self.landmarks > 4096 || self.routes > 4096 {
             return Err(ContentError::Needs(
-                "passages: fade_seasons at most 400, told_per_night at most 64",
+                "carte: landmarks and routes at most 4096",
             ));
         }
         Ok(())
@@ -2272,6 +2354,16 @@ pub struct Learning {
     pub half_seasons: u32,
     /// The beliefs a body tells at a fire at most.
     pub told_per_night: u32,
+    /// The oral tradition (5 December 2026; the project lead, 1 December:
+    /// the start kit's beliefs pass « by tradition, following elders, or
+    /// living it »): a belief held at this strength or more, as it holds it
+    /// now, is told at the fire in the slots left, whatever its source
+    /// (lived, heard, or held from the start kit), once a night a fire for
+    /// each belief. It fades in each mind as any belief unless renewed.
+    /// Absent: a belief is told only when it comes or is renewed, or
+    /// recalled by a cue, as before.
+    #[serde(default)]
+    pub retold_from_strength: Option<u32>,
     /// The least credit a listener must have in a teller to take its
     /// belief (1 to 100).
     pub copy_credit: u32,
@@ -2294,6 +2386,11 @@ pub struct Learning {
     /// Absent: a burn marks nobody.
     #[serde(default, deserialize_with = "present")]
     pub burn: Option<BurnMark>,
+    /// A body killed by a beast, seen, lived as a problem (5 December
+    /// 2026): whoever sees the body lying lives the episode of what it
+    /// sees of that death. Absent: such a death marks nobody.
+    #[serde(default, deserialize_with = "present")]
+    pub beast: Option<BeastMark>,
     /// The beliefs the founding people hold at the world's birth (the
     /// project lead, 1 December 2026: "on veut qu'il l'ait appris"):
     /// content, never a rule, each the same record a belief come to by
@@ -2335,10 +2432,6 @@ pub struct Lost {
     /// December 2026: "on l'a dit oralement"); one who lived it needs the
     /// learning's `copy_credit`.
     pub unlived_copy_credit: u32,
-    /// The margin a belief of the dark gives its holder, in game minutes
-    /// a point of its strength: it sets off home while the light left is
-    /// its walk home and that margin (the lever `set_off_early`).
-    pub margin_minutes_per_point: u32,
 }
 
 impl Lost {
@@ -2364,7 +2457,6 @@ impl Lost {
             woods_permille: 500,
             loaded_percent: 50,
             unlived_copy_credit: 70,
-            margin_minutes_per_point: 1,
         }
     }
 }
@@ -2397,6 +2489,45 @@ impl BurnMark {
             .iter()
             .map(|&(a, b)| (a.to_owned(), b.to_owned()))
             .collect(),
+        }
+    }
+}
+
+/// A body killed by a beast, seen, lived as a problem (5 December 2026;
+/// the project lead: « les animaux peuvent tuer : dehors la nuit, seul,
+/// loin du camp, c'est dangereux »), on the model of [`BurnMark`]. Every
+/// value is a D30 placeholder, named and explained in `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeastMark {
+    /// The problem (a refusal of `problems.kinds`) it is lived as.
+    pub problem: String,
+    /// The circumstances of the death noted in its episode, as the one who
+    /// sees the body reads them, each a name of [`CLUES`] and its kind, a
+    /// name of [`CLUE_KINDS`].
+    pub clues: Vec<(String, String)>,
+    /// The least credit a grown listener who never saw such a death must
+    /// have in a teller to take its belief (1 to 100), as for getting lost
+    /// in the dark: it is said aloud.
+    pub unlived_copy_credit: u32,
+}
+
+impl BeastMark {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            problem: "beast".to_owned(),
+            clues: [
+                ("alone", "company"),
+                ("walk", "way"),
+                ("woods", "way"),
+                ("moon", "weather"),
+                ("season", "season"),
+            ]
+            .iter()
+            .map(|&(a, b)| (a.to_owned(), b.to_owned()))
+            .collect(),
+            unlived_copy_credit: 70,
         }
     }
 }
@@ -2585,17 +2716,30 @@ impl Learning {
             whole_seasons: 4,
             half_seasons: 4,
             told_per_night: 2,
+            retold_from_strength: Some(30),
             copy_credit: 50,
             child_years: 16,
             acting: Some(Acting::placeholders()),
             lost: Some(Lost::placeholders()),
             burn: Some(BurnMark::placeholders()),
-            starting: vec![StartingBelief {
-                problem: "lost_dark".to_owned(),
-                suspects: vec![("set_off_light".to_owned(), "dark".to_owned())],
-                strength: (30, 60),
-                from_years: 16,
-            }],
+            beast: Some(BeastMark::placeholders()),
+            starting: vec![
+                StartingBelief {
+                    problem: "lost_dark".to_owned(),
+                    suspects: vec![("set_off_light".to_owned(), "dark".to_owned())],
+                    strength: (30, 60),
+                    from_years: 16,
+                },
+                StartingBelief {
+                    problem: "beast".to_owned(),
+                    suspects: vec![
+                        ("alone".to_owned(), "yes".to_owned()),
+                        ("walk".to_owned(), "far".to_owned()),
+                    ],
+                    strength: (30, 60),
+                    from_years: 16,
+                },
+            ],
             starting_spread_permille: Some((700, 1300)),
         }
     }
@@ -2615,6 +2759,7 @@ impl Learning {
         self.ailments.iter().any(|(_, p)| p == refusal)
             || self.lost.as_ref().is_some_and(|l| l.problem == refusal)
             || self.burn.as_ref().is_some_and(|b| b.problem == refusal)
+            || self.beast.as_ref().is_some_and(|b| b.problem == refusal)
     }
 
     /// The kind of the clue named `clue` (its index in [`CLUE_KINDS`]),
@@ -2623,11 +2768,13 @@ impl Learning {
     pub fn kind_of(&self, clue: &str) -> Option<u8> {
         let lost = self.lost.iter().flat_map(|l| l.clues.iter());
         let burn = self.burn.iter().flat_map(|b| b.clues.iter());
+        let beast = self.beast.iter().flat_map(|b| b.clues.iter());
         let (_, kind) = self
             .clues
             .iter()
             .chain(lost)
             .chain(burn)
+            .chain(beast)
             .find(|(c, _)| c == clue)?;
         CLUE_KINDS
             .iter()
@@ -2711,6 +2858,21 @@ impl Learning {
                         .all(|(o, ok)| o != c || ok == k)
             })
         });
+        // The beast's the same way, its kinds those of the lost's and the
+        // burn's when they note the same circumstance.
+        let beast_known = self.beast.as_ref().is_none_or(|b| {
+            b.clues.iter().enumerate().all(|(i, (c, k))| {
+                CLUES.contains(&c.as_str())
+                    && CLUE_KINDS.contains(&k.as_str())
+                    && b.clues[..i].iter().all(|(o, _)| o != c)
+                    && self
+                        .clues
+                        .iter()
+                        .chain(self.lost.iter().flat_map(|l| l.clues.iter()))
+                        .chain(self.burn.iter().flat_map(|l| l.clues.iter()))
+                        .all(|(o, ok)| o != c || ok == k)
+            }) && (1..=100).contains(&b.unlived_copy_credit)
+        });
         let starting_known = self.starting.iter().all(|b| {
             !b.suspects.is_empty()
                 && b.strength.0 <= b.strength.1
@@ -2722,7 +2884,9 @@ impl Learning {
         if !clues_known
             || !lost_known
             || !burn_known
+            || !beast_known
             || !starting_known
+            || self.retold_from_strength.is_some_and(|s| s > 100)
             || self.episodes_kept == 0
             || self.episodes_kept > 64
             || self.crowd_some > self.crowd_many
@@ -2765,9 +2929,11 @@ pub struct Hands {
     /// How far around itself a body sees what it may try a gesture on, in
     /// tiles on each axis.
     pub near_tiles: u32,
-    /// The gestures a body in a trial of its hands tries a day, at most.
-    /// 0: nobody tries one, and the hands are never a trial.
-    pub tries_per_day: u32,
+    /// Whether a body in a trial of its hands tries gestures; false: nobody
+    /// tries one, and the hands are never a trial. How many a journée is
+    /// no longer written (O40, 4 December 2026): a gesture's time is
+    /// gathering not done, so it draws one only while its store is met.
+    pub tries: bool,
     /// The suppleness from which a sheet folded takes a hollow; a
     /// stiffer one breaks.
     #[serde(default = "Hands::default_fold_suppleness")]
@@ -2782,6 +2948,11 @@ pub struct Hands {
     /// remembered.
     #[serde(default = "Hands::default_failures_kept")]
     pub failures_kept: u32,
+    /// The seasons after which a gesture that gave nothing, not lived
+    /// again, is forgotten (7 December 2026: real memory forgets). 0:
+    /// never. Written in seasons, it follows the calendar (D09).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub failures_fade_seasons: u32,
     /// The deeds a body remembers having seen give a thing in its own
     /// hands, without keeping them, at most (D57, amended 28 November
     /// 2026: seen is not kept). Since the third round of that day this
@@ -2789,13 +2960,6 @@ pub struct Hands {
     /// the oldest goes.
     #[serde(default = "Hands::default_seen_kept")]
     pub seen_kept: u32,
-    /// The chance, in per mille a journée, that a body is ready to take
-    /// up again one deed whose result it knows and that brought it
-    /// nothing (D57, amended 28 November 2026, third round: "one can
-    /// take it up again later"), drawn from the seed for that body, that
-    /// journée and that deed. 0: never.
-    #[serde(default = "Hands::default_again_permille")]
-    pub again_permille: u32,
     /// The things on which a deed done for what it gives did not give it
     /// into its hands that a body remembers, at most (D57, amended 28
     /// November 2026: "told bark, here it gave no bark"): the oldest goes
@@ -3107,7 +3271,7 @@ impl Default for Hands {
         Self {
             gesture_minutes: 10,
             near_tiles: 4,
-            tries_per_day: 0,
+            tries: false,
             ..Self::placeholders()
         }
     }
@@ -3120,12 +3284,12 @@ impl Hands {
         Self {
             gesture_minutes: 10,
             near_tiles: 4,
-            tries_per_day: 4,
+            tries: true,
             fold_suppleness: Self::default_fold_suppleness(),
             loose_g_per_litre: Self::default_loose_g_per_litre(),
             failures_kept: Self::default_failures_kept(),
+            failures_fade_seasons: 0,
             seen_kept: Self::default_seen_kept(),
-            again_permille: Self::default_again_permille(),
             amiss_kept: Self::default_amiss_kept(),
             laid_kept: Self::default_laid_kept(),
             edge_seen: Self::default_edge_seen(),
@@ -3147,12 +3311,16 @@ impl Hands {
         1024
     }
 
-    fn default_seen_kept() -> u32 {
-        1024
+    /// The journées after which a gesture that gave nothing, not lived
+    /// again, is forgotten in a cycle of `days_per_cycle` days: its
+    /// `failures_fade_seasons`; 0, never.
+    #[must_use]
+    pub fn failures_fade_days(&self, days_per_cycle: u32) -> u32 {
+        season_days(self.failures_fade_seasons, days_per_cycle)
     }
 
-    fn default_again_permille() -> u32 {
-        10
+    fn default_seen_kept() -> u32 {
+        1024
     }
 
     fn default_amiss_kept() -> u32 {
@@ -3181,7 +3349,7 @@ impl Hands {
     /// Whether anybody tries a gesture.
     #[must_use]
     pub fn on(&self) -> bool {
-        self.tries_per_day > 0
+        self.tries
     }
 
     fn validate(&self) -> Result<(), ContentError> {
@@ -3195,13 +3363,13 @@ impl Hands {
             || self.supple_seen > 10
             || !(1..=2000).contains(&self.loose_g_per_litre)
             || self.failures_kept > 4096
+            || self.failures_fade_seasons > 400
             || self.seen_kept > 4096
-            || self.again_permille > 1000
             || self.amiss_kept > 64
             || self.laid_kept > 64
         {
             return Err(ContentError::Needs(
-                "hands: fold_suppleness, edge_seen and supple_seen 0 to 10, loose_g_per_litre 1 to 2000, failures_kept and seen_kept at most 4096, again_permille at most 1000, amiss_kept and laid_kept at most 64",
+                "hands: fold_suppleness, edge_seen and supple_seen 0 to 10, loose_g_per_litre 1 to 2000, failures_kept and seen_kept at most 4096, failures_fade_seasons at most 400, amiss_kept and laid_kept at most 64",
             ));
         }
         if let Some(trees) = &self.trees {
@@ -3265,8 +3433,10 @@ pub struct ProblemKind {
     /// `thirst` (thirst called and the body had to walk to drink; D57,
     /// amended 29 November 2026), `ill_gut` and `ill_chest` (D59).
     pub refusal: String,
-    /// The trials a body begins from this problem in a season, at most.
-    pub trials_per_season: u32,
+    /// Whether a body tries its hands on this problem (a trial begins
+    /// from it); how many a season is no longer written (O49, 4 December
+    /// 2026).
+    pub tried: bool,
     /// A trial from this problem is given up when this many seasons
     /// passed since it began with the problem lived again and the limit
     /// unmoved (D09: written in seasons).
@@ -3280,7 +3450,7 @@ impl ProblemKind {
     pub fn felt(refusal: &str) -> Self {
         Self {
             refusal: refusal.to_owned(),
-            trials_per_season: 0,
+            tried: false,
             gives_up_seasons: 1,
         }
     }
@@ -3294,7 +3464,7 @@ impl ProblemKind {
 }
 
 /// The refusals a problem may name (D50, amended 26 November 2026).
-const PROBLEM_REFUSALS: [&str; 7] = [
+const PROBLEM_REFUSALS: [&str; 8] = [
     "full",
     "ill_gut",
     "ill_chest",
@@ -3302,6 +3472,7 @@ const PROBLEM_REFUSALS: [&str; 7] = [
     "lost_dark",
     "cold",
     "burnt",
+    "beast",
 ];
 
 impl Problems {
@@ -3312,7 +3483,7 @@ impl Problems {
             kinds: vec![
                 ProblemKind {
                     refusal: "full".to_owned(),
-                    trials_per_season: 1,
+                    tried: true,
                     gives_up_seasons: 1,
                 },
                 ProblemKind::felt("ill_gut"),
@@ -3321,7 +3492,7 @@ impl Problems {
                 // or without it (the control run `--no-thirst-problem`).
                 ProblemKind {
                     refusal: "thirst".to_owned(),
-                    trials_per_season: 1,
+                    tried: true,
                     gives_up_seasons: 1,
                 },
                 // Lost in the dark (1 December 2026): believed, no trial of
@@ -3331,10 +3502,13 @@ impl Problems {
                 // lived).
                 ProblemKind {
                     refusal: "cold".to_owned(),
-                    trials_per_season: 1,
+                    tried: true,
                     gives_up_seasons: 1,
                 },
                 ProblemKind::felt("burnt"),
+                // Killed by a beast, seen (5 December 2026): believed, no
+                // trial of the hands.
+                ProblemKind::felt("beast"),
             ],
             fades_seasons: 2,
             mind_slots: 3,
@@ -3458,9 +3632,6 @@ pub struct Moving {
     /// gave the camp-mates who stayed near home, in per mille of a day of
     /// need, to be a surprise. 0: nobody is ever surprised, nobody moves.
     pub surprise_permille: u32,
-    /// A surprise this many times `surprise_permille` calls a move
-    /// without any push.
-    pub huge_times: u32,
     /// How much worse its recent days must be than its usual days of the
     /// season, in per mille of a day of need, for a body to feel pushed.
     pub push_permille: u32,
@@ -3470,9 +3641,6 @@ pub struct Moving {
     /// What its usual days of a season keep from one day of that season
     /// to the next, per mille: a long memory.
     pub usual_keep_permille: u32,
-    /// The chance, in per cent by will, that a listener who believes a
-    /// surprise told at the fire goes and sees it the next day.
-    pub see_percent_by_will: Vec<(u32, u32)>,
     /// A place is judged on the water trips really made (D53, amended
     /// 29 November 2026): in a place's grade the walk to water counts
     /// as many times a day as the body really drinks at a bank. `false`
@@ -3487,11 +3655,9 @@ impl Default for Moving {
     fn default() -> Self {
         Self {
             surprise_permille: 0,
-            huge_times: 4,
             push_permille: 100,
             recent_keep_permille: 700,
             usual_keep_permille: 950,
-            see_percent_by_will: vec![(0, 0)],
             water_trips: false,
         }
     }
@@ -3503,11 +3669,9 @@ impl Moving {
     pub fn placeholders() -> Self {
         Self {
             surprise_permille: 250,
-            huge_times: 4,
             push_permille: 100,
             recent_keep_permille: 700,
             usual_keep_permille: 950,
-            see_percent_by_will: vec![(0, 20), (100, 80)],
             water_trips: true,
         }
     }
@@ -3518,29 +3682,10 @@ impl Moving {
         self.surprise_permille > 0
     }
 
-    /// The chance, in per cent, that a listener of `will` goes and sees a
-    /// surprise it believes.
-    #[must_use]
-    pub fn see_percent(&self, will: u8) -> u64 {
-        along(&self.see_percent_by_will, u64::from(will) * 1000, 1)
-    }
-
     fn validate(&self) -> Result<(), ContentError> {
-        let rising = self.see_percent_by_will.windows(2).all(|p| p[0].0 < p[1].0);
-        if self.see_percent_by_will.is_empty()
-            || !rising
-            || self
-                .see_percent_by_will
-                .iter()
-                .any(|p| p.0 > 100 || p.1 > 100)
-            || self.recent_keep_permille > 1000
-            || self.usual_keep_permille > 1000
-            || self.huge_times == 0
-        {
+        if self.recent_keep_permille > 1000 || self.usual_keep_permille > 1000 {
             return Err(ContentError::Needs(
-                "moving: see_percent_by_will not empty, its wills rising, every value at most \
-                 100; recent_keep_permille and usual_keep_permille at most 1000; \
-                 huge_times at least 1",
+                "moving: recent_keep_permille and usual_keep_permille at most 1000",
             ));
         }
         Ok(())
@@ -3726,24 +3871,12 @@ pub struct Decisions {
     /// How many of its best places from the camp a present weighs when
     /// it speaks. 0: no decisions.
     pub choices: u32,
-    /// How many trees and plants holding food one gatherer takes at a
-    /// place: the room a place has is what holds there divided by it.
-    pub plants_per_gatherer: u32,
-    /// The most a group may hold, its caller with it.
-    pub group_max: u32,
     /// A child younger than this, in years, keeps to its carer it sees
     /// (amended 1 December 2026, O16: before, it took its mother's
     /// decision at the fire). Read only without the dependence count
     /// deciding (D69, step 3: then its person by the count).
     #[serde(default)]
     pub follows_mother_years: u32,
-    /// The chance, in per cent, that a present goes looking tomorrow
-    /// instead of to a place it knows, by its will: (will, per cent), the
-    /// wills rising, straight lines between.
-    pub look_percent_by_will: Vec<(u32, u32)>,
-    /// How many legs one who goes looking walks out, each a sight
-    /// farther than the last, before it gathers as any day.
-    pub look_legs: u32,
     /// How many seasons of what it did a mind keeps (its habit), one
     /// byte a day: a long duration, written in seasons (D09); see
     /// [`Decisions::habit_days`].
@@ -3821,11 +3954,7 @@ impl Default for Decisions {
     fn default() -> Self {
         Self {
             choices: 0,
-            plants_per_gatherer: 2,
-            group_max: 6,
             follows_mother_years: 12,
-            look_percent_by_will: vec![(0, 0)],
-            look_legs: 3,
             habit_seasons: 4,
             habit_weight: 50,
             habit_floor: 10,
@@ -3855,7 +3984,6 @@ impl Decisions {
     pub fn placeholders() -> Self {
         Self {
             choices: 3,
-            look_percent_by_will: vec![(0, 0), (100, 40)],
             behind_tiles: 24,
             behind_wait_minutes: 30,
             facts_kept: 32,
@@ -3884,30 +4012,7 @@ impl Decisions {
         self.review_parts.iter().any(|p| p == part)
     }
 
-    /// The chance, in per cent, that a body of `will` goes looking.
-    #[must_use]
-    pub fn look_percent(&self, will: u8) -> u64 {
-        along(&self.look_percent_by_will, u64::from(will) * 1000, 1)
-    }
-
     fn validate(&self) -> Result<(), ContentError> {
-        let rising = self
-            .look_percent_by_will
-            .windows(2)
-            .all(|p| p[0].0 < p[1].0);
-        if self.look_percent_by_will.is_empty()
-            || !rising
-            || self.look_percent_by_will.iter().any(|p| p.1 > 100)
-        {
-            return Err(ContentError::Needs(
-                "decisions: look_percent_by_will not empty, its wills rising, each 100 at most",
-            ));
-        }
-        if self.on() && (self.plants_per_gatherer == 0 || self.group_max == 0) {
-            return Err(ContentError::Needs(
-                "decisions: plants_per_gatherer and group_max are 1 or more",
-            ));
-        }
         if self.habit_floor > 100 {
             return Err(ContentError::Needs("decisions: habit_floor is a per cent"));
         }
@@ -4143,9 +4248,11 @@ pub struct Reputation {
     pub wear: u32,
     /// What a credit loses each day since its record's day.
     pub fade_per_day: u32,
-    /// The chance, in per cent of its credit, that one joins first the
-    /// call of whom it believes best at gathering, when that call is among
-    /// its choices.
+    /// Whether a call weighs by the trust in its caller (O26, 4 December
+    /// 2026): above 0, a place called is worth what its caller said,
+    /// believed at the credit in it at gathering, when more than one's own
+    /// notes say. Before, the chance in per cent of the credit that one
+    /// joined first the call of whom it believed best at gathering.
     pub join_percent: u32,
     /// How many questions ("where is food?") are answered at one fire,
     /// apart from the accounts' slots. 0: nobody asks.
@@ -4229,11 +4336,6 @@ pub struct Thought {
     /// meal at every mouthful, nor think of hunger ninety times a day
     /// while it hovers at the threshold.
     pub fed_under: u32,
-    /// How long, in game hours, a body sticks to the tree or plant it
-    /// chose to gather from: chosen again only after that long, or when
-    /// the plant is spent or out of reach, or another need calls. One
-    /// looks at the pantry once in a while, not at every step.
-    pub plant_choice_hours: u32,
     /// The side, in tiles, of a place a body remembers trees and plants
     /// bearing food by (a corner, not a bush): divides a chunk's side
     /// ([`crate::map::CHUNK_SIZE`]), so a place lies in one chunk.
@@ -4408,7 +4510,6 @@ impl Default for Thought {
         Self {
             plant_sight_tiles: 30,
             fed_under: 30,
-            plant_choice_hours: 1,
             place_tiles: 16,
             places_remembered: 48,
             patch_tiles: 4,
@@ -4429,11 +4530,6 @@ impl Thought {
         if self.fed_under > 100 {
             return Err(ContentError::Needs(
                 "thought: fed_under is a point of a 0 to 100 gauge",
-            ));
-        }
-        if self.plant_choice_hours == 0 {
-            return Err(ContentError::Needs(
-                "thought: plant_choice_hours is an hour or more",
             ));
         }
         if self.place_tiles == 0 || !CHUNK_SIZE.is_multiple_of(self.place_tiles) {
@@ -5032,13 +5128,6 @@ pub struct Life {
     /// rise further. Over 100: never.
     #[serde(default = "percent_101")]
     pub conceive_full_percent: u32,
-    /// The quarter's first nights she may conceive in (D49, amended): at
-    /// the start of each of these days, a wife not yet with child whose
-    /// spouse is back within `mate_within_tiles` meets the quarter's draw.
-    /// A night apart no longer loses the quarter; 1 is the quarter's very
-    /// start alone.
-    #[serde(default = "one")]
-    pub conceive_nights: u32,
     /// Spouses apart beyond `mate_within_tiles` at this many dawns in a
     /// row part (D49, amended 24 November 2026): both become free to take
     /// another, the children staying with their mother. 0: never.
@@ -5101,7 +5190,6 @@ impl Default for Life {
             conceive_gain_days: 1,
             conceive_percent_by_gain: Vec::new(),
             conceive_full_percent: 101,
-            conceive_nights: 1,
             part_after_days: 0,
             together_nights: 0,
             wed_at_hearth: false,
@@ -5165,14 +5253,13 @@ impl Life {
             || !percent(self.boys_percent)
             || !percent(self.childbirth_death_percent)
             || self.pregnancy_quarters == 0
-            || self.conceive_nights == 0
             || self.pregnant_percent < 100
         {
             return Err(ContentError::Needs(
                 "life: death_by_age not empty, its ages rising and its per mille at most 1000; \
                  fertile_years and mate_years rising; the percents at most 100; \
                  conceive_percent_by_gain's gains rising; \
-                 pregnancy_quarters, conceive_nights and conceive_gain_days positive, \
+                 pregnancy_quarters and conceive_gain_days positive, \
                  pregnant_percent at least 100",
             ));
         }
@@ -5565,7 +5652,9 @@ impl Needs {
             ));
         }
         self.camps.validate()?;
-        self.trips.validate()?;
+        if let Some(trips) = &self.trips {
+            trips.validate()?;
+        }
         if let Some(tiredness) = &self.tiredness {
             tiredness.validate()?;
         }
@@ -5574,21 +5663,21 @@ impl Needs {
         }
         self.worth.validate()?;
         self.problems.validate()?;
-        self.passages.validate()?;
+        self.carte.validate()?;
         if let Some(illness) = &self.illness {
             illness.validate()?;
         }
         if let Some(learning) = &self.learning {
             learning.validate()?;
         }
-        if let Some(search) = &self.search {
-            search.validate()?;
-        }
         if let Some(objective) = &self.objective {
             objective.validate()?;
         }
         if let Some(doubt) = &self.doubt {
             doubt.validate()?;
+        }
+        if let Some(beasts) = &self.beasts {
+            beasts.validate()?;
         }
         if let Some(place) = &self.place {
             place.validate()?;
@@ -5625,6 +5714,13 @@ impl Needs {
     pub fn reserve_j(&self) -> u64 {
         u64::from(self.reserve_kj) * 1000
     }
+}
+
+thread_local! {
+    /// The place last found of each id ([`Content::material_index`]): a
+    /// guess by the id's hash, checked before use.
+    static FOUND: std::cell::RefCell<[(u64, usize); 256]> =
+        const { std::cell::RefCell::new([(0, 0); 256]) };
 }
 
 /// Everything loaded from the content files, validated.
@@ -6405,10 +6501,6 @@ impl Content {
                 self.needs.thought.plant_sight_tiles,
             ),
             (
-                "thought.plant_choice_hours",
-                self.needs.thought.plant_choice_hours,
-            ),
-            (
                 "thought.places_remembered",
                 self.needs.thought.places_remembered,
             ),
@@ -6569,7 +6661,35 @@ impl Content {
 
     /// A material by id.
     pub fn material(&self, id: &str) -> Option<&Material> {
-        self.materials.iter().find(|m| m.id == id)
+        self.material_index(id).map(|i| &self.materials[i])
+    }
+
+    /// The place of the material `id` among [`Content::materials`]. The
+    /// brains ask it for every thing they look at (the waste hunt of lot
+    /// 3b of the mental map, 4 December 2026: the scan of every id, a
+    /// string compared with each, was some 6 % of a run), so the place
+    /// last found for an id is remembered,
+    /// a guess checked against the materials as they are now: a wrong
+    /// guess (materials changed since) falls back to the scan.
+    #[must_use]
+    pub fn material_index(&self, id: &str) -> Option<usize> {
+        // FNV-1a of the id: cheap for a short id, and only a guess.
+        let hash = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let slot = usize::try_from(hash % 256).unwrap_or(0);
+        let guess = FOUND.with_borrow(|found| {
+            let (h, i) = found[slot];
+            (h == hash).then_some(i)
+        });
+        if let Some(i) = guess
+            && self.materials.get(i).is_some_and(|m| m.id == id)
+        {
+            return Some(i);
+        }
+        let i = self.materials.iter().position(|m| m.id == id)?;
+        FOUND.with_borrow_mut(|found| found[slot] = (hash, i));
+        Some(i)
     }
 
     /// The rules of water held in a hollow (D57, amended 29 November
@@ -6693,6 +6813,7 @@ pub const SAMPLE_NEEDS: &str = r"(
     meal_g: 300,
     reserve_kj: 3300,
     intake_ceiling_percent: 400,
+    carte: (landmarks: 128, routes: 128),
 )";
 
 /// Spawn rules of [`Content::sample`].
@@ -6780,7 +6901,7 @@ mod tests {
 
     /// Moving as a consequence (amended 24 November 2026): off by
     /// default; the placeholders on; a spouse's day never more than one's
-    /// own; the chance to go and see rising with the will.
+    /// own.
     #[test]
     fn moving_is_off_without_its_section_and_its_placeholders_hold() {
         let off = Moving::default();
@@ -6788,8 +6909,6 @@ mod tests {
         assert!(off.validate().is_ok());
         let m = Moving::placeholders();
         assert!(m.on() && m.validate().is_ok());
-        assert_eq!((m.see_percent(0), m.see_percent(100)), (20, 80));
-        assert!(m.see_percent(50) > 20 && m.see_percent(50) < 80);
         let too_much = Moving {
             recent_keep_permille: 1001,
             ..Moving::placeholders()

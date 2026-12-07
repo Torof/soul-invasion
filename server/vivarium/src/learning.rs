@@ -142,6 +142,17 @@ fn burn_truth(clue: Clue) -> u8 {
     }
 }
 
+/// What a suspect of a death by a beast is worth against the beasts' law
+/// (5 December 2026, [`sim::beasts`]): 2 true, 1 partly, 0 false. Lying
+/// alone and far from the camp are the cause; the woods, the moon and the
+/// season play no part.
+fn beast_truth(clue: Clue) -> u8 {
+    match clue {
+        Clue::Alone | Clue::Walk(1) => 2,
+        _ => 0,
+    }
+}
+
 /// A belief's verdict: `true` when each suspect is true or partly and one
 /// is true, `false` when none is, `partly` otherwise.
 fn verdict(worths: &[u8]) -> &'static str {
@@ -276,6 +287,8 @@ pub struct LearningProbe {
     lost: Option<u8>,
     /// The problem index of a burn.
     burnt: Option<u8>,
+    /// The problem index of a death by a beast, seen.
+    beast: Option<u8>,
     /// Beliefs held from the starting memory.
     started: u32,
     minded: u32,
@@ -378,12 +391,19 @@ impl LearningProbe {
                 .position(|r| *r == b.problem)
                 .and_then(|i| u8::try_from(i).ok())
         });
+        let beast = learning.beast.as_ref().and_then(|b| {
+            problems
+                .iter()
+                .position(|r| *r == b.problem)
+                .and_then(|i| u8::try_from(i).ok())
+        });
         Self {
             on: true,
             acting: learning.acting.is_some(),
             gut,
             lost,
             burnt,
+            beast,
             problems,
             ailments,
             illness: content.needs.illness.clone(),
@@ -492,6 +512,7 @@ impl LearningProbe {
         let ailment = self.ailments.get(kind).copied();
         let lost = Some(*kind) == self.lost;
         let burnt = Some(*kind) == self.burnt;
+        let beast = Some(*kind) == self.beast;
         let worths: Vec<u8> = suspects
             .iter()
             .map(|s| {
@@ -499,6 +520,8 @@ impl LearningProbe {
                     lost_truth(s.clue)
                 } else if burnt {
                     burn_truth(s.clue)
+                } else if beast {
+                    beast_truth(s.clue)
                 } else {
                     truth(self.illness.as_ref(), ailment, s.clue)
                 }

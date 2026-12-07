@@ -13,7 +13,7 @@
 //! **Prepared ahead, shared by every build of the same land-making code**
 //! (the project lead, 25 November 2026: "charger à l'avant"; a file
 //! written by another build may be read, a check guarding it). The files
-//! are named by the world, the generator's version ([`VIVARIUM_GENERATOR`])
+//! are named by the world, the generator's version ([`VIVARIUM_GENERATOR`], a recipe's map [`RECIPE_GENERATOR`])
 //! and a fingerprint of the code that makes the land ([`land_code`]: the
 //! sources of `sim` that make tiles, woods, water and trees, hashed) or
 //! the trees and plants ([`ground_code`]), no longer of the whole
@@ -37,7 +37,7 @@ use std::time::Instant;
 
 use sim::ahead::Placing;
 use sim::land::{Refused, Taken};
-use sim::map::{ChunkPos, Map, Terrain, VIVARIUM_GENERATOR};
+use sim::map::{ChunkPos, Map, RECIPE_GENERATOR, Terrain, VIVARIUM_GENERATOR};
 
 /// Days a kept land of another code is left before it is cleared, when
 /// a run keeps its own: long enough for the builds of several worktrees
@@ -49,11 +49,26 @@ pub const STALE_DAYS: u64 = 3;
 /// tiles of the 25 chunks around, a chunk's plants the trees of the nine).
 pub const CHECK_CHUNKS: usize = 30;
 
-/// The largest map a run prepares whole when no whole file is kept: the
-/// vivarium's wide world (18,496 chunks, some 57 MB of land and 39 MB of
-/// trees and plants). The huge world's, some 800 MB, is kept as the runs
-/// make it.
-pub const PREPARE_MAX_CHUNKS: usize = 20_000;
+/// The largest map a run prepares whole when no whole file is kept: a
+/// recipe's map of 6,144 m (36,864 chunks, D71; the vivarium's wide
+/// world has 18,496, some 57 MB of land and 39 MB of trees and plants).
+/// The huge world's, some 800 MB, is kept as the runs make it.
+pub const PREPARE_MAX_CHUNKS: usize = 40_000;
+
+/// The start of the name of a recipe's world in the files ([`generator_of`]).
+pub const RECIPE_PREFIX: &str = "recette-";
+
+/// The generator that made the land of `world`, by its name: a recipe's
+/// map ([`RECIPE_PREFIX`]) the recipe's ([`RECIPE_GENERATOR`]), every
+/// other the vivarium's.
+#[must_use]
+pub fn generator_of(world: &str) -> u32 {
+    if world.starts_with(RECIPE_PREFIX) {
+        RECIPE_GENERATOR
+    } else {
+        VIVARIUM_GENERATOR
+    }
+}
 
 /// The sources of `sim` that make a chunk's tiles, woods and water, the
 /// continent under them, and the trees (which the continent's net reads):
@@ -92,6 +107,10 @@ const LAND_SOURCES: &[(&str, &[u8])] = &[
     ("plan/mod.rs", include_bytes!("../../sim/src/plan/mod.rs")),
     ("plan/net.rs", include_bytes!("../../sim/src/plan/net.rs")),
     (
+        "plan/recipe.rs",
+        include_bytes!("../../sim/src/plan/recipe.rs"),
+    ),
+    (
         "plan/region.rs",
         include_bytes!("../../sim/src/plan/region.rs"),
     ),
@@ -126,6 +145,7 @@ const GROUND_SOURCES: &[(&str, &[u8])] = &[
 #[cfg(test)]
 const NOT_LAND_SOURCES: &[&str] = &[
     "lib.rs",
+    "beasts.rs",
     "brain.rs",
     "burning.rs",
     "campement.rs",
@@ -217,7 +237,8 @@ fn salt() -> u64 {
 #[must_use]
 pub fn path_of(dir: &Path, world: &str, code: u64) -> PathBuf {
     dir.join(format!(
-        "land-{world}-g{VIVARIUM_GENERATOR}-{code:016x}.bin"
+        "land-{world}-g{}-{code:016x}.bin",
+        generator_of(world)
     ))
 }
 
@@ -228,7 +249,8 @@ pub fn path_of(dir: &Path, world: &str, code: u64) -> PathBuf {
 #[must_use]
 pub fn ground_path_of(dir: &Path, world: &str, code: u64, placing: u64) -> PathBuf {
     dir.join(format!(
-        "ground-{world}-g{VIVARIUM_GENERATOR}-{placing:016x}-{code:016x}.bin"
+        "ground-{world}-g{}-{placing:016x}-{code:016x}.bin",
+        generator_of(world)
     ))
 }
 
@@ -237,7 +259,8 @@ pub fn ground_path_of(dir: &Path, world: &str, code: u64, placing: u64) -> PathB
 #[must_use]
 pub fn picture_path_of(dir: &Path, world: &str, code: u64) -> PathBuf {
     dir.join(format!(
-        "picture-{world}-g{VIVARIUM_GENERATOR}-{code:016x}.bin"
+        "picture-{world}-g{}-{code:016x}.bin",
+        generator_of(world)
     ))
 }
 

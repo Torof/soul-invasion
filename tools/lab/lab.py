@@ -856,7 +856,7 @@ details.detail>summary::after{content:" — tout le reste : réglages, autres co
 ul.lines{font-size:.8em;columns:2;margin:.2em 0}.controls{background:var(--surface);border-radius:12px;padding:.7em 1.2em;margin:.6em 0 1em;box-shadow:0 1px 3px rgba(0,0,0,.06)}
 form.inline{display:inline-block;margin:.2em 1em .2em 0}form.inline select{max-width:28em}
 .plans input[type=text]{width:16em}
-"""+reading.RUN_CSS+panels.PANELS_CSS+panels.HOME_CSS+panels.SECTIONS_CSS+plain.PLAIN_CSS+atelier.ATELIER_CSS
+"""+reading.RUN_CSS+panels.PANELS_CSS+panels.HOME_CSS+panels.SECTIONS_CSS+plain.PLAIN_CSS+panels.ALL_WALKS_CSS+atelier.ATELIER_CSS
 
 
 def page(title, body, tab, port):
@@ -1079,9 +1079,27 @@ class Handler(BaseHTTPRequestHandler):
                 body = plain.run_body(s, r, self.lab.store.load(s["name"], r["name"]), store=self.lab.store,
                                       year=int(year) if year.isdigit() else None)
                 self._page(page(f"Run {r['name']}", body, "lire", self.port))
+        elif url.path.startswith("/trajets/"):
+            found, err = target(self.lab, urllib.parse.unquote(url.path[len("/trajets/"):]))
+            if err or found[1] is None:
+                self._page(not_found(self.port, "Run introuvable"), 404)
+            else:
+                s, r = found
+                body = plain.all_walks_body(s, r, self.lab.store.load(s["name"], r["name"]), self.lab.store)
+                self._page(page(f"Tous les trajets — {r['name']}", body, "lire", self.port))
         elif url.path.startswith("/fiche/") or url.path.startswith("/chronique/") or url.path.startswith("/morceau/"):
             kind, _, spec = url.path[1:].partition("/")
             found, err = target(self.lab, urllib.parse.unquote(spec))
+            # One journée of the walks (4 December 2026), read from the file beside the data.
+            if kind == "morceau" and (q.get("quoi") or [""])[0] == "marches":
+                j = (q.get("j") or [""])[0]
+                text = None if err or found[1] is None or not j.isdigit() else \
+                    self.lab.store.walks_day(found[0]["name"], found[1]["name"], int(j))
+                if text is None:
+                    self._send(404, "pas de marches pour ce run", "text/plain; charset=utf-8")
+                else:
+                    self._send(200, text, "application/json; charset=utf-8")
+                return
             d = None if err or found[1] is None else self.lab.store.load(found[0]["name"], found[1]["name"])
             arg = (q.get({"fiche": "id", "chronique": "an"}.get(kind, "quoi")) or [""])[0]
             an = (q.get("an") or [""])[0]

@@ -981,13 +981,24 @@ impl World {
     /// empty hollow it finds by trying.
     #[must_use]
     pub fn hollow_shows_no_room(&self, hollow: ItemId, thing: ItemId, rules: &Content) -> bool {
-        let Some(h) = self.item(hollow).filter(|h| h.hollow_ml > 0) else {
-            return false;
-        };
+        self.hollow_room_seen(hollow, rules)
+            .is_some_and(|room| self.shows_no_room(room, thing, rules))
+    }
+
+    /// The room `hollow` shows left, when something lies in it already
+    /// ([`World::hollow_shows_no_room`], read once for every thing a body
+    /// weighs putting in it): `None` for no hollow or an empty one.
+    #[must_use]
+    pub fn hollow_room_seen(&self, hollow: ItemId, rules: &Content) -> Option<u32> {
+        let h = self.item(hollow).filter(|h| h.hollow_ml > 0)?;
         let room = self.hollow_room_g(hollow, rules);
-        if room >= rules.needs.hands.holds_g(h.hollow_ml) {
-            return false;
-        }
+        (room < rules.needs.hands.holds_g(h.hollow_ml)).then_some(room)
+    }
+
+    /// Whether `thing` shows it does not go in a hollow with `room` grams
+    /// left ([`World::hollow_room_seen`]).
+    #[must_use]
+    pub fn shows_no_room(&self, room: u32, thing: ItemId, rules: &Content) -> bool {
         // A loose thing goes in as far as the room allows; a whole thing
         // needs room for all of itself.
         self.item(thing).is_some_and(|t| {

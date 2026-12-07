@@ -292,3 +292,30 @@ fn a_parent_judges_its_day_at_the_camp_by_the_children_it_sees() {
     near_body.at = Pos::new(50, 52).centre();
     assert!(!super::kin_fed(&world, &rules, &brains.minds, &brains.reserves).contains_key(&mother));
 }
+
+#[test]
+fn an_infant_is_woken_neither_by_the_dawn_nor_by_what_it_hears_only_by_its_needs() {
+    // The light brain, lot 3: an infant carried thinks only of its needs.
+    let (mut world, mut rules, mut brains) = field(2);
+    rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
+    let (grown, infant) = (world.bodies()[0].id(), world.bodies()[1].id());
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    world.set_birth(grown, 30 * per_year, crate::content::Sex::Female);
+    world.set_birth(infant, 0, crate::content::Sex::Female);
+    assert!(world.is_infant(world.body(infant).unwrap(), &rules));
+    brains.notice(&[Event::DayStarted { day: 2 }], &world, &rules);
+    assert!(brains.minds[&grown].wake_at.is_some() || brains.minds[&grown].due);
+    let mind = &brains.minds[&infant];
+    assert!(mind.wake_at.is_none() && !mind.due, "the dawn");
+    let stopped = Event::BodyStopped {
+        body: infant,
+        at: world.body(infant).unwrap().at(),
+    };
+    brains.notice(&[stopped], &world, &rules);
+    assert!(!brains.minds[&infant].due, "what it hears");
+    // Its thirst, past its threshold, wakes it.
+    world.bodies[1].condition.thirst = crate::Gauge::at(super::THIRSTY);
+    let now = world.tick().0;
+    let due = brains.sweep_minds(&world, &rules, now);
+    assert!(due.contains(&infant) || brains.minds[&infant].wake_at.is_some());
+}

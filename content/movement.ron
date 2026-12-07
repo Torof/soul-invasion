@@ -150,6 +150,11 @@
         // open and under the trees (a simplification: the open carries
         // farther, no figure verified). 0: nothing is heard.
         voice_heard_m: 150,
+        // How near its camp a body knows where its camp lies even in the
+        // dark (6 December 2026, the project lead: « si moi je suis à 200
+        // mètres d'une maison… je sais où elle est. Même la nuit »): the
+        // home ground known by heart, a simplification named. 0: none.
+        camp_known_m: 200,
         // The pace in the dark (3 December 2026, P3 of the paths study; the
         // project lead: the slower night pace is a law of the world, the
         // mind holds only an estimate it learnt). A walker who sees the

@@ -48,6 +48,8 @@ pub struct Fared {
     pub thirsty: bool,
     /// Cold the night before.
     pub cold: bool,
+    /// Hungry at nightfall (O36, 4 December 2026: what it felt is told).
+    pub hungry: bool,
     /// It changed its ways these days: a trial under way, a way copied or
     /// kept within `trial_days`. The judge leaves those out.
     pub changed: bool,
@@ -206,30 +208,6 @@ pub enum Record {
         /// Each kind seen there and its state, the kinds rising.
         states: Vec<(u16, Bucket)>,
     },
-    /// A place seen, not reached (D53, amended 24 November 2026): its
-    /// witness's walk there was barred on that day.
-    Barred {
-        /// The place.
-        place: PlaceKey,
-        /// The day the walk was barred.
-        day: u32,
-        /// Whose walk.
-        witness: BodyId,
-    },
-    /// A passage (D53, amended 26 November 2026): the point or two of its
-    /// witness's way through which it reached a place that a straight walk
-    /// from its camp could not, water or rock in the way: a ford, the end
-    /// of a lake. Told with the place it opens.
-    Passage {
-        /// The place it opens.
-        place: PlaceKey,
-        /// The day it was found.
-        day: u32,
-        /// Who walked it.
-        witness: BodyId,
-        /// The elbows, the nearest its camp first: one, or two at most.
-        via: Vec<Pos>,
-    },
     /// A place to drink found.
     Water {
         /// Its chunk.
@@ -346,8 +324,6 @@ impl Record {
     pub fn day(&self) -> u32 {
         match self {
             Record::Place { day, .. }
-            | Record::Barred { day, .. }
-            | Record::Passage { day, .. }
             | Record::Water { day, .. }
             | Record::Trial { day, .. }
             | Record::Deed { day, .. }
@@ -362,10 +338,7 @@ impl Record {
     #[must_use]
     pub fn witness(&self) -> Option<BodyId> {
         match self {
-            Record::Place { witness, .. }
-            | Record::Barred { witness, .. }
-            | Record::Passage { witness, .. }
-            | Record::Water { witness, .. } => Some(*witness),
+            Record::Place { witness, .. } | Record::Water { witness, .. } => Some(*witness),
             Record::Trial { body, .. }
             | Record::Deed { body, .. }
             | Record::Episode { body, .. }
@@ -382,17 +355,6 @@ impl Record {
             Record::Place {
                 place, day, states, ..
             } => Key::Place(*place, *day, states.clone()),
-            Record::Barred {
-                place,
-                day,
-                witness,
-            } => Key::Barred(*place, *day, *witness),
-            Record::Passage {
-                place,
-                day,
-                witness,
-                ..
-            } => Key::Passage(*place, *day, *witness),
             Record::Water {
                 chunk, day, stand, ..
             } => Key::Water(*chunk, *day, *stand),
@@ -420,8 +382,6 @@ impl Record {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Key {
     Place(PlaceKey, u32, Vec<(u16, Bucket)>),
-    Barred(PlaceKey, u32, BodyId),
-    Passage(PlaceKey, u32, BodyId),
     Water(ChunkPos, u32, Pos),
     Trial(BodyId, u32, Way),
     Deed(BodyId, u32, Deed),

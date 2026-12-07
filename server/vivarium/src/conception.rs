@@ -7,7 +7,7 @@
 //! draw are counted by her gain.
 //!
 //! - **Every check**: at each dawn the world's conception rule runs
-//!   (`World::conceive`, the quarter's first `conceive_nights` days), each
+//!   (`World::conceive`, every dawn since O63, 4 December 2026), each
 //!   woman of the fertile years, by the first condition that bars her, in
 //!   the rule's own order: with child already; weak; an infant in her
 //!   arms; no spouse (never wed, widowed, parted); her spouse beyond
@@ -19,8 +19,8 @@
 //!   her reserve full). Read on the world just before the tick that runs the rule
 //!   (what runs before it in that tick, the spoiling, touches no body);
 //!   whether she conceived is read from the world just after.
-//! - **Every woman-quarter**: a woman is checked on several dawns of a
-//!   quarter with the one draw, so the checks over-count; a quarter counts
+//! - **Every woman-quarter**: a woman is checked on every dawn of a
+//!   quarter, each with its own draw, so the checks over-count; a quarter counts
 //!   as barred by a condition when it barred her on every check, as
 //!   conceived when she conceived on one, else as mixed.
 //! - **The pregnancies lost**, with the day and the mother's reserve; **the
@@ -268,7 +268,6 @@ impl ConceptionProbe {
             return;
         }
         let life = &content.needs.life;
-        let checking = next.day_of_age_quarter() < u64::from(life.conceive_nights);
         let reach = i32::try_from(life.mate_within_tiles).unwrap_or(i32::MAX);
         let mut season = SeasonDawns::default();
         for woman in world.bodies() {
@@ -287,9 +286,6 @@ impl ConceptionProbe {
             if !pregnant && !infant {
                 season.free += 1;
                 season.free_rising += u64::from(rising);
-            }
-            if !checking {
-                continue;
             }
             let spouse = match woman.spouse().and_then(|s| world.body(s)) {
                 Some(s) => Spouse::Alive {
@@ -498,7 +494,6 @@ mod tests {
             wake_all: false,
             old_wakes: false,
             old_illness: false,
-            passages: true,
             learning: true,
             learning_act: true,
             search: true,
@@ -517,13 +512,7 @@ mod tests {
         assert!(checks > 0, "{probe:?}");
         let listed: usize = probe.quarters.values().map(|q| q.checks.len()).sum();
         assert_eq!(checks, listed as u64);
-        let nights = content.needs.life.conceive_nights as usize;
-        assert!(
-            probe
-                .quarters
-                .values()
-                .all(|q| !q.checks.is_empty() && q.checks.len() <= nights)
-        );
+        assert!(probe.quarters.values().all(|q| !q.checks.is_empty()));
         let (quarters, mixed) = probe.by_quarter();
         assert_eq!(
             quarters.iter().sum::<u64>() + mixed,

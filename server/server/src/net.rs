@@ -1006,7 +1006,8 @@ impl AddressRecord {
 }
 
 /// A death's cause as the wire carries it: the three the protocol names;
-/// the life rule's (D49: childbirth, illness, old age) as none, the way a
+/// the life rule's (D49: childbirth, illness, old age), a burn's and a
+/// beast's (5 December 2026) as none, the way a
 /// witness is told of a death, until births come to the game and the
 /// protocol learns them. Nothing changes on the wire.
 pub fn wire_cause(cause: sim::Death) -> Option<DeathCause> {
@@ -1014,9 +1015,11 @@ pub fn wire_cause(cause: sim::Death) -> Option<DeathCause> {
         sim::Death::Starved => Some(DeathCause::Starved),
         sim::Death::Froze => Some(DeathCause::Froze),
         sim::Death::Dehydrated => Some(DeathCause::Dehydrated),
-        sim::Death::Childbirth | sim::Death::Illness | sim::Death::OldAge | sim::Death::Burnt => {
-            None
-        }
+        sim::Death::Childbirth
+        | sim::Death::Illness
+        | sim::Death::OldAge
+        | sim::Death::Burnt
+        | sim::Death::Beast => None,
     }
 }
 

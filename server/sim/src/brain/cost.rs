@@ -1,0 +1,318 @@
+//! What the brain costs, a measure (the light brain's step 0, 5 December
+//! 2026): how many thoughts, by what woke each one and by the thinker's
+//! age, and the wall time of its parts. The one measuring tool of the
+//! light brain's lots (`content/ai-reserve/review/vivarium/lot-5/plan-cerveau-leger-2026-12-05.md`):
+//! the vivarium writes it in its report's timing (`meta.timing.brain`,
+//! D52), each lot compares to the last. No rule reads it: the counts are
+//! the same whatever the machine, the times are not.
+
+use std::time::Instant;
+
+use super::{Doing, Intention, PlaceKey, place_of};
+use crate::map::Pos;
+
+/// What a mind is about, as the register of wakes reads it (the
+/// measure of wakes, 6 December 2026): the activity and its place, a
+/// gathering by its corner (the place it lies in), a drink by where it
+/// stands, a meal by where the food lies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Act {
+    Gather(PlaceKey),
+    Drink(Pos),
+    Eat(Pos),
+    Other(Doing),
+}
+
+impl Act {
+    pub(super) const NOTHING: Act = Act::Other(Doing::Nothing);
+
+    /// What `doing` is about, for places `side` tiles wide.
+    pub(super) fn of(doing: Doing, side: i32) -> Act {
+        match doing {
+            Doing::Gathering(a) | Doing::ToGather(a) => Act::Gather(place_of(a.at.tile(), side)),
+            Doing::ToDrink(d) => Act::Drink(d.stand),
+            Doing::ToEat(_, at) => Act::Eat(at),
+            other => Act::Other(other),
+        }
+    }
+}
+
+/// The kind of an order, as the register of wakes reads it: a walk, a
+/// halt (a walk to where it stands), or the order's kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OrderKind {
+    Halt,
+    Walk,
+    Other(std::mem::Discriminant<Intention>),
+}
+
+impl OrderKind {
+    /// The kind of `order`, given at `here`.
+    pub(super) fn of(order: &Intention, here: Pos) -> OrderKind {
+        match order {
+            Intention::MoveTo { target, .. } if *target == here => OrderKind::Halt,
+            Intention::MoveTo { .. } => OrderKind::Walk,
+            other => OrderKind::Other(std::mem::discriminant(other)),
+        }
+    }
+}
+
+/// Did a thought take up the same thing again (the measure of wakes, 6
+/// December 2026)? After it, the mind does the same thing at the same
+/// place (`was` then `now`), or takes up again, its hands free, what it
+/// did last today (`before`, a bite or a sip between); with no order,
+/// the same activity; with an order and nothing to be about before and
+/// after, an order of the same kind as its last (`told`, `order`).
+/// Moving to the next corner is a change.
+pub(super) fn same_again(
+    (was, now): (Act, Act),
+    before: Option<Act>,
+    (told, order): (Option<OrderKind>, Option<OrderKind>),
+) -> bool {
+    if was == Act::NOTHING && before == Some(now) {
+        return true;
+    }
+    match order {
+        None => now == was,
+        Some(order) => now == was && (now != Act::NOTHING || told == Some(order)),
+    }
+}
+
+/// What woke a mind for a thought, the first of [`Wake::ALL`] it was
+/// woken by since its last thought.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wake {
+    /// Its walk was blocked or refused.
+    Blocked,
+    /// It stopped: arrived, or stopped short.
+    Arrived,
+    /// It ate or drank (a mouthful, a draught).
+    Ate,
+    /// Its gathering stopped (a plant picked, or the work ended).
+    Gathered,
+    /// Its hands: a gesture made or refused, a thing taken or laid.
+    Hands,
+    /// A drink, a gather or a meal refused, or food spoiling in its hands.
+    Refused,
+    /// The dawn or the dusk.
+    DawnDusk,
+    /// A gauge crossed a threshold (thirst, hunger, sleep, collapse).
+    Need,
+    /// It grew drowsy.
+    Drowsy,
+    /// The dark fell where it stands.
+    Dark,
+    /// Its point of no return came.
+    Turn,
+    /// A time it set itself came (a wait, a group's hour).
+    Timer,
+    /// What it watched without a thought moved: its group's caller, the
+    /// child it carries for.
+    Glance,
+    /// Its own thought asked for another (stopped short of its goal).
+    Again,
+    /// The hearth: pooling, a meal handed, a child grown.
+    Hearth,
+    /// A search for one missing.
+    Search,
+    /// Anything else: a place taken, a mind new.
+    Other,
+}
+
+impl Wake {
+    /// Every cause, in the order a thought is told by when several woke it.
+    pub const ALL: [Wake; 17] = [
+        Wake::Blocked,
+        Wake::Arrived,
+        Wake::Ate,
+        Wake::Gathered,
+        Wake::Hands,
+        Wake::Refused,
+        Wake::DawnDusk,
+        Wake::Need,
+        Wake::Drowsy,
+        Wake::Dark,
+        Wake::Turn,
+        Wake::Timer,
+        Wake::Glance,
+        Wake::Again,
+        Wake::Hearth,
+        Wake::Search,
+        Wake::Other,
+    ];
+
+    /// Its name in the report.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Wake::Blocked => "blocked",
+            Wake::Arrived => "arrived",
+            Wake::Ate => "ate_drank",
+            Wake::Gathered => "gathered",
+            Wake::Hands => "hands",
+            Wake::Refused => "refused",
+            Wake::DawnDusk => "dawn_dusk",
+            Wake::Need => "need",
+            Wake::Drowsy => "drowsy",
+            Wake::Dark => "dark",
+            Wake::Turn => "turn",
+            Wake::Timer => "timer",
+            Wake::Glance => "glance",
+            Wake::Again => "again",
+            Wake::Hearth => "hearth",
+            Wake::Search => "search",
+            Wake::Other => "other",
+        }
+    }
+
+    /// Its bit in a mind's [`Woke`].
+    #[must_use]
+    pub(super) fn bit(self) -> u32 {
+        1 << (self as u32)
+    }
+}
+
+/// The causes a mind was woken by since its last thought, as bits.
+pub(super) type Woke = u32;
+
+/// The cause a thought is told by: the first of [`Wake::ALL`] in `woke`,
+/// [`Wake::Other`] if none.
+pub(super) fn cause(woke: Woke) -> Wake {
+    Wake::ALL
+        .into_iter()
+        .find(|w| woke & w.bit() != 0)
+        .unwrap_or(Wake::Other)
+}
+
+/// The kinds of pieces done with no thought (the light brain, lot 3): a
+/// corner's next plant, a meal's next mouthful, the next heap laid at the
+/// hearth, the next mouthful to a young one, the next leg of a walk by
+/// the map, walking behind one's carer again; the next step of its
+/// hands' work; the next leg of a search for food.
+pub const PIECES: [&str; 8] = super::going::Going::KINDS;
+
+/// The age groups thoughts are counted by.
+pub const AGES: [&str; 4] = ["infant", "child", "adult", "elder"];
+
+/// The age group of an age in thousandths of a year: under 3, under 16,
+/// under 50, then the elders.
+#[must_use]
+pub fn age_group(age_milli: u64) -> usize {
+    match age_milli / 1000 {
+        0..3 => 0,
+        3..16 => 1,
+        16..50 => 2,
+        _ => 3,
+    }
+}
+
+/// The parts of a turn timed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Parts {
+    /// Looking around (the brain's `look`), each thought.
+    pub look: u64,
+    /// Of which the water in sight.
+    pub look_water: u64,
+    /// Of which the food lying in sight.
+    pub look_food: u64,
+    /// Of which the trees and plants bearing food.
+    pub look_plants: u64,
+    /// Deciding, each thought: the decision, its place to lie, its way.
+    pub decide: u64,
+    /// The sweep over every mind, each tick.
+    pub sweep: u64,
+    /// The whole of [`super::Brains::think`], the parts above included.
+    pub think: u64,
+}
+
+/// The brain's cost over a run. Two costs are equal by their counts:
+/// the times are the machine's.
+#[derive(Debug, Clone, Default)]
+pub struct Cost {
+    /// Thoughts by cause ([`Wake::ALL`]'s order) and age group ([`AGES`]).
+    pub thoughts: [[u64; 4]; 17],
+    /// The register of the door of wakes (6 December 2026): by cause
+    /// ([`Wake::ALL`]'s order), the thoughts that changed something: what
+    /// the mind is about, or a new order to its body (not the one its
+    /// last thought or piece gave). The others took up the same thing
+    /// again.
+    pub changed: [u64; 17],
+    /// The same register, coarse: by cause, the thoughts that took up the
+    /// same thing again (`same_again`): the same activity at the same
+    /// place, or what it did before a bite or a sip.
+    pub same: [u64; 17],
+    /// The minds swept, summed over the ticks: a mind-tick each.
+    pub mind_ticks: u64,
+    /// The pieces of an activity a body did with no thought (the light
+    /// brain, lot 3), by kind ([`PIECES`]'s order).
+    pub pieces: [u64; 8],
+    /// The thoughts woken by a stop while it looked for something (lot C
+    /// of the wakes, 6 December 2026): the legs of a search that were
+    /// thoughts, not pieces.
+    pub explore_arrivals: u64,
+    /// Wall time of each part, in nanoseconds.
+    pub nanos: Parts,
+}
+
+impl PartialEq for Cost {
+    fn eq(&self, other: &Self) -> bool {
+        (
+            self.thoughts,
+            self.changed,
+            self.same,
+            self.mind_ticks,
+            self.pieces,
+            self.explore_arrivals,
+        ) == (
+            other.thoughts,
+            other.changed,
+            other.same,
+            other.mind_ticks,
+            other.pieces,
+            other.explore_arrivals,
+        )
+    }
+}
+
+impl Eq for Cost {}
+
+impl Cost {
+    /// Every thought counted.
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.thoughts.iter().flatten().sum()
+    }
+}
+
+/// Nanoseconds since `started`, saturated.
+pub(super) fn since(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// Nanoseconds from `started` to `until`, saturated.
+pub(super) fn since_until(started: Instant, until: Instant) -> u64 {
+    u64::try_from(until.duration_since(started).as_nanos()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thought_is_told_by_its_first_cause() {
+        assert_eq!(cause(0), Wake::Other);
+        assert_eq!(cause(Wake::Need.bit() | Wake::Arrived.bit()), Wake::Arrived);
+        assert_eq!(cause(Wake::Timer.bit()), Wake::Timer);
+        for (i, w) in Wake::ALL.into_iter().enumerate() {
+            assert_eq!(w as usize, i);
+        }
+    }
+
+    #[test]
+    fn ages_fall_in_their_groups() {
+        assert_eq!(age_group(2_999), 0);
+        assert_eq!(age_group(3_000), 1);
+        assert_eq!(age_group(16_000), 2);
+        assert_eq!(age_group(50_000), 3);
+    }
+}
