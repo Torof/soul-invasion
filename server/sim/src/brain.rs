@@ -6181,7 +6181,6 @@ impl Mind {
 
     /// Forgets the place `key`, dropping its accesses.
     fn forget_place(&mut self, key: PlaceKey, memory: &mut Store) {
-        self.ranks.worth.remove(&key);
         if let Some(place) = self.places.remove(&key)
             && let Some(access) = place.access
         {
@@ -6773,24 +6772,29 @@ fn trim_places(food: &Food, rules: &Content, mind: &mut Mind, memory: &mut Store
     // What a trip to each is worth from its home, weighed again only for a
     // place whose hour changed, or when its home or its pace did (lesson
     // 3, 7 December 2026: every look ranked its 48 places whole).
+    // Both in the order of their keys: the one kept read alongside.
     let worths = &mut mind.ranks;
-    if worths.trip != Some(trip) {
+    let was = if worths.trip == Some(trip) {
+        std::mem::take(&mut worths.worth)
+    } else {
         worths.trip = Some(trip);
         worths.worth.clear();
+        Vec::new()
+    };
+    let mut was = was.into_iter().peekable();
+    let mut ranked: Vec<Rank> = Vec::with_capacity(mind.places.len());
+    for (&key, place) in &mind.places {
+        while was.next_if(|w| w.0 < key).is_some() {}
+        let kept = was.next_if(|w| w.0 == key).map(|w| (w.1, w.2));
+        let (rank, kj) = rank_place(
+            (food, &mind.seasons, &mind.stores),
+            (trip, side),
+            (key, place),
+            kept,
+        );
+        worths.worth.push((key, kj, rank.0.0.1));
+        ranked.push(rank);
     }
-    let mut ranked: Vec<Rank> = mind
-        .places
-        .iter()
-        .map(|(key, place)| {
-            rank_place(
-                (food, &mind.seasons, &mind.stores),
-                trip,
-                side,
-                (*key, place),
-                &mut worths.worth,
-            )
-        })
-        .collect();
     ranked.select_nth_unstable(keep);
     let gone: Vec<PlaceKey> = ranked[keep..].iter().map(|(_, key)| *key).collect();
     for key in gone {
@@ -12654,25 +12658,21 @@ type Rank = (std::cmp::Reverse<(bool, i64)>, PlaceKey);
 /// first, by the net rate of a trip there for an hour of its best kind;
 /// then
 /// the rest by their best crop: a fruit corner out of season does not
-/// crowd out the spring's leaves. The worth of the place's hour kept in
-/// `worths` ([`Ranks`]), weighed again when its hour changed.
+/// crowd out the spring's leaves. The worth of a trip there for the hour
+/// `kept` ([`Ranks`]) is not weighed again if its hour is the same; with
+/// the rank, the hour weighed.
 fn rank_place(
     (food, known, beliefs): (&Food, &Seasons, &store::Stores),
-    trip: Trip,
-    side: i32,
+    (trip, side): (Trip, i32),
     (key, place): (PlaceKey, &Place),
-    worths: &mut BTreeMap<PlaceKey, (u64, i64)>,
-) -> Rank {
+    kept: Option<(u64, i64)>,
+) -> (Rank, u64) {
     let (now, kj) = place.rank_kj(food, known, beliefs);
-    let worth = match worths.get(&key) {
-        Some(&(was, worth)) if was == kj => worth,
-        _ => {
-            let worth = worth((kj, HOUR_UMIN), trip.home, place_centre(key, side), trip);
-            worths.insert(key, (kj, worth));
-            worth
-        }
+    let worth = match kept {
+        Some((was, worth)) if was == kj => worth,
+        _ => worth((kj, HOUR_UMIN), trip.home, place_centre(key, side), trip),
     };
-    (std::cmp::Reverse((now, worth)), key)
+    ((std::cmp::Reverse((now, worth)), key), kj)
 }
 
 /// What a mind keeps of its weighing of its places (lesson 3, 7 December
@@ -12683,8 +12683,9 @@ fn rank_place(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Ranks {
     trip: Option<Trip>,
-    /// By place: the kilojoules of its hour, and the worth of a trip there.
-    worth: BTreeMap<PlaceKey, (u64, i64)>,
+    /// By place, in the order of their keys: the kilojoules of its hour,
+    /// and the worth of a trip there.
+    worth: Vec<(PlaceKey, u64, i64)>,
 }
 
 /// The places `seen` by `id` on `day` (what and how many of each kind)
