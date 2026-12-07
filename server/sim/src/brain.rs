@@ -7724,11 +7724,19 @@ impl Brains {
 
     /// What each body came to believe of a kind's season since the last
     /// turn, told as news (a measure).
-    fn seasons_learnt(&mut self, world: &World) {
+    fn seasons_learnt(&mut self, world: &World, rules: &Content) {
         let now = world.tick().0;
         let today = today_u32(world);
+        let fade_days = rules
+            .needs
+            .hands
+            .failures_fade_days(world.calendar().days_per_cycle());
         for (&id, mind) in &mut self.minds {
-            // The journée its hands live their results on (O41).
+            // The journée its hands live their results on (O41); a new
+            // one lets fade what gave nothing long ago (7 December 2026).
+            if mind.handwork.today != today {
+                mind.handwork.fade(today, fade_days);
+            }
             mind.handwork.today = today;
             for (kind, on, told) in std::mem::take(&mut mind.seasons.noted) {
                 let truth = self.food.now(kind).is_some() == on;
@@ -7905,7 +7913,7 @@ impl Brains {
         self.widows(events, world, rules);
         self.ties_deaths(events, world, rules);
         self.beasts_seen(events, world, rules);
-        self.seasons_learnt(world);
+        self.seasons_learnt(world, rules);
         self.mourn_known(world, rules);
         self.watch_searches(world, rules);
         let now = world.tick().0;
