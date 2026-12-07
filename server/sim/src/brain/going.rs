@@ -166,8 +166,17 @@ fn where_to(rules: &Content, here: Pos, mind: &Mind, going: Going) -> Option<Pos
 }
 
 /// Whether `event`, heard by a mind whose body goes on with `going`, ends
-/// a piece of it (lot 3): its body then does the next without a thought
-/// ([`piece`]).
+/// a piece of it (lot 3): a routine wake, which asks the quick question
+/// (step 4 of the core refound, 7 December 2026: « does my objective
+/// still hold? »). Its body then does the next piece without a thought
+/// ([`piece`]): the piece checks only what its objective expected (its
+/// limit, what it counted on, its needs, a glance), no look, no cascade;
+/// any of them broken, it thinks a whole thought. The routine wakes: an
+/// arrival where it meant to go, a bite or a sip while its meal goes on, a
+/// plant picked while its corner holds, a gesture done while its trial
+/// goes on. Every other wake is a whole thought; so is the dusk (the night
+/// falling, measured: the dusk heard as routine with its clock set doubled
+/// the lost in the dark, seeds 503 and 512).
 pub(super) fn ends_a_piece(going: Option<Going>, event: &crate::Event, doing: Doing) -> bool {
     use crate::Event;
     match (going, event) {
@@ -179,8 +188,23 @@ pub(super) fn ends_a_piece(going: Option<Going>, event: &crate::Event, doing: Do
             },
         ) => matches!(doing, Doing::Gathering(_)),
         (Some(Going::Corner(_)), Event::BodyStopped { .. }) => matches!(doing, Doing::ToGather(_)),
-        (Some(Going::Corner(Why::Hunger) | Going::Meal), Event::BodyAte { .. })
-        | (Some(Going::Leg(_) | Going::Follow | Going::Look), Event::BodyStopped { .. }) => true,
+        (
+            Some(Going::Corner(Why::Hunger) | Going::Meal),
+            Event::BodyAte { .. } | Event::BodyDrank { .. },
+        )
+        | (
+            Some(
+                Going::Leg(_)
+                | Going::Follow
+                | Going::Look
+                | Going::Meal
+                | Going::Lay
+                | Going::Feed
+                | Going::Hands,
+            ),
+            Event::BodyStopped { .. },
+        )
+        | (Some(Going::Hands), Event::Gestured { .. }) => true,
         _ => false,
     }
 }

@@ -285,6 +285,54 @@ fn only_its_own_ends_go_on_with_no_thought() {
 }
 
 #[test]
+fn routine_wakes_ask_the_quick_question() {
+    // Step 4 of the core refound (7 December 2026): a routine wake is a
+    // piece when the mind holds an activity; every other wake, or no
+    // activity held, is a whole thought.
+    let body = BodyId(1);
+    let stopped = Event::BodyStopped {
+        body,
+        at: FinePos::new(0, 0),
+    };
+    let drank = Event::BodyDrank {
+        body,
+        at: Pos::new(0, 0),
+    };
+    let gestured = Event::Gestured {
+        body,
+        gesture: crate::hands::Gesture::Cut,
+        item: crate::ItemId(1),
+        on: "oak".to_owned(),
+        into: None,
+        part: None,
+        gave: None,
+        broke: false,
+    };
+    let nothing = Doing::Nothing;
+    // A sip while its meal goes on; an arrival where it meant to go with
+    // its hands, its meal, its heaps or a young one to feed.
+    assert!(ends_a_piece(Some(Going::Meal), &drank, nothing));
+    assert!(ends_a_piece(
+        Some(Going::Corner(Why::Hunger)),
+        &drank,
+        nothing
+    ));
+    for going in [Going::Hands, Going::Meal, Going::Lay, Going::Feed] {
+        assert!(ends_a_piece(Some(going), &stopped, nothing), "{going:?}");
+    }
+    // A gesture done while its trial goes on.
+    assert!(ends_a_piece(Some(Going::Hands), &gestured, nothing));
+    assert!(!ends_a_piece(Some(Going::Meal), &gestured, nothing));
+    assert!(!ends_a_piece(None, &gestured, nothing));
+    // A drink while it gathers for its store is no piece of it.
+    assert!(!ends_a_piece(
+        Some(Going::Corner(Why::Gather)),
+        &drank,
+        nothing
+    ));
+}
+
+#[test]
 fn away_from_its_camp_it_sets_its_hour_once_and_it_rings_then() {
     // Step 3 of the core refound (7 December 2026): setting off, a body
     // sets its own hour, the light's end less its walk home and its
