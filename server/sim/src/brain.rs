@@ -6495,13 +6495,19 @@ impl Mind {
             }) => {
                 let (key, rec_day, states) = (*key, *rec_day, states.clone());
                 if let Some(place) = self.places.get(&key) {
-                    // The latest by its day, the smaller number at a tie;
-                    // its own look later than the record is the latest.
+                    // The latest by its day, at a tie the one that says
+                    // less (7 December 2026: before, the smaller number,
+                    // which a store freeing sooner or later gives
+                    // otherwise); its own look later than the record is
+                    // the latest.
                     let own_later = place.looked_day.is_some_and(|d| d > rec_day);
+                    let told_key = memory.get(record).map(Record::key);
                     let held_later = place
                         .access
-                        .and_then(|a| memory.get(a.record).map(|r| (r.day(), a.record)))
-                        .is_some_and(|(d, id)| d > rec_day || (d == rec_day && id <= record));
+                        .and_then(|a| memory.get(a.record).map(|r| (r.day(), r.key())))
+                        .is_some_and(|(d, key)| {
+                            d > rec_day || (d == rec_day && Some(key) <= told_key)
+                        });
                     if own_later || held_later {
                         return false;
                     }
@@ -6810,6 +6816,24 @@ fn trim_water(mind: &mut Mind, rules: &Content) {
     }
 }
 
+/// A night held at a camp's fire (D55, amended 7 December 2026): who was
+/// there and what was told by whom. Not a record of the well: no thought
+/// reads a night; the vivarium logs it as it comes
+/// ([`Brains::take_nights`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NightTold {
+    /// The camp.
+    pub camp: Pos,
+    /// The day that closed.
+    pub day: u32,
+    /// What was told, with its teller, in the order told: the denials
+    /// after the slots. A record told and kept by nobody is freed at the
+    /// next turn: read it now.
+    pub told: Vec<(RecordId, BodyId)>,
+    /// Who was there, rising.
+    pub present: Vec<BodyId>,
+}
+
 /// The minds of the bodies the brain pilots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Brains {
@@ -6860,9 +6884,14 @@ pub struct Brains {
     dawn: bool,
     /// The well (D55): every record, written once.
     memory: Store,
-    /// Each camp's hearth: the nights of its last `fire.hearth_seasons`
-    /// ([`Fire::hearth_nights`]), the oldest first.
-    hearths: BTreeMap<Pos, Vec<RecordId>>,
+    /// The nights held at the fires since the vivarium last took them
+    /// ([`Brains::take_nights`]): the well keeps no night (7 December
+    /// 2026), the report logs them as they come.
+    nights: Vec<NightTold>,
+    /// What tonight's fires told, one access each, released at the next
+    /// turn (7 December 2026): a thing told and kept by nobody is freed
+    /// once the vivarium has read the night's news.
+    told_tonight: Vec<RecordId>,
     /// Who lay down at each camp tonight, by the fire of their home's
     /// campement at dusk (D64, 2 December 2026; before, the 16-tile place
     /// of the home): the fire's circle, a campement's neighbours sharing
@@ -6935,6 +6964,17 @@ pub struct Brains {
 /// (amended 29 November 2026: no telepathy), how many, how many fed, how
 /// many empty.
 type Account = (BodyId, Vec<BodyId>, (u32, u32, u32));
+
+/// A thing heard at the fire as the listener sorts them (`fire_hear`): its
+/// credit, the record's day, the teller, what it says, then its number for
+/// two saying the same: never the number first.
+type Heard = (
+    std::cmp::Reverse<u8>,
+    std::cmp::Reverse<u32>,
+    BodyId,
+    memory::Key,
+    RecordId,
+);
 
 /// The content's kinds of trees and plants bearing food, numbered, and
 /// what each bears at one tick: a thought weighs hundreds of plants, and
@@ -7529,7 +7569,8 @@ impl Brains {
             dusk: false,
             dawn: false,
             memory: Store::new(),
-            hearths: BTreeMap::new(),
+            nights: Vec::new(),
+            told_tonight: Vec::new(),
             at_fire: BTreeMap::new(),
             evening: None,
             fell_asleep: Vec::new(),
@@ -7824,10 +7865,11 @@ impl Brains {
         &self.memory
     }
 
-    /// Each camp's hearth (D55): the records of its last nights, the
-    /// oldest first.
-    pub fn hearths(&self) -> &BTreeMap<Pos, Vec<RecordId>> {
-        &self.hearths
+    /// The nights held at the fires since the last call (D55, amended
+    /// 7 December 2026: the well keeps none), in the order held: a
+    /// measure, no thought reads a night.
+    pub fn take_nights(&mut self) -> Vec<NightTold> {
+        std::mem::take(&mut self.nights)
     }
 
     /// The fires that passed and what the minds made of it (N2a).
@@ -8062,6 +8104,9 @@ impl Brains {
         events: &[Event],
     ) -> Vec<(BodyId, Decision)> {
         let started = Instant::now();
+        for told in std::mem::take(&mut self.told_tonight) {
+            self.memory.release(told);
+        }
         self.notice(events, world, rules);
         self.note_place(events);
         self.hearth_events(events, world, rules);
@@ -9277,14 +9322,15 @@ impl Brains {
             if let Some((asked, activity)) = plan.asked {
                 push(asked, FOLLOW_ASKED, activity);
             } else if plan.act == Act::Alone
-                && let Some(witness) = plan
+                && let Some(teller) = plan
                     .place
                     .and_then(|key| mind.places.get(&key))
                     .and_then(|place| place.access)
-                    .and_then(|a| self.memory.get(a.record))
-                    .and_then(Record::witness)
+                    .map(|a| a.by)
             {
-                push(witness, FOLLOW_TOLD, explore);
+                // The one it heard the place from (7 December 2026: before,
+                // the record's witness, read from the well).
+                push(teller, FOLLOW_TOLD, explore);
             }
         }
         follows
@@ -9512,71 +9558,6 @@ impl Brains {
             })
             .collect();
         self.reserves.rekey(&moves);
-        self.rekey_hearths(world, rules, &synced.rekeys);
-    }
-
-    /// The hearths of fires that moved (D64): a fire moved or fused takes
-    /// its nights to the new fire; a campement split away keeps a copy of
-    /// the nights it lived. Merged by their day, the last
-    /// `fire.hearth_seasons` kept.
-    fn rekey_hearths(
-        &mut self,
-        world: &World,
-        rules: &Content,
-        rekeys: &[crate::campement::Rekey],
-    ) {
-        use crate::campement::Rekey;
-        let taken: Vec<(Pos, Vec<RecordId>, bool)> = rekeys
-            .iter()
-            .map(|r| match *r {
-                Rekey::Moved { from, to } => (
-                    to,
-                    self.hearths.get(&from).cloned().unwrap_or_default(),
-                    true,
-                ),
-                Rekey::Copied { from, to } => (
-                    to,
-                    self.hearths.get(&from).cloned().unwrap_or_default(),
-                    false,
-                ),
-            })
-            .collect();
-        for r in rekeys {
-            if let Rekey::Moved { from, .. } = r {
-                self.hearths.remove(from);
-            }
-        }
-        let keep = usize::try_from(
-            rules
-                .needs
-                .fire
-                .hearth_nights(world.calendar().days_per_cycle()),
-        )
-        .unwrap_or(usize::MAX);
-        for (to, nights, moved) in taken {
-            let hearth = self.hearths.entry(to).or_default();
-            for night in nights {
-                if hearth.contains(&night) {
-                    if moved {
-                        self.memory.release(night);
-                    }
-                } else {
-                    if !moved {
-                        self.memory.hold(night);
-                    }
-                    hearth.push(night);
-                }
-            }
-            let memory = &self.memory;
-            hearth.sort_by_key(|&r| match memory.get(r) {
-                Some(Record::Night { day, .. }) => (*day, r),
-                _ => (0, r),
-            });
-            while hearth.len() > keep {
-                let oldest = hearth.remove(0);
-                self.memory.release(oldest);
-            }
-        }
     }
 
     /// The campements (D64): the world's and the vivarium's, nobody's
@@ -9665,22 +9646,19 @@ impl Brains {
             let learnt = self.fire_hear(world, rules, (camp, day, now), &present, &told, &fared);
             self.fire_accounts(rules, dawn, &present, (&learnt, &accounts));
             self.fire_deny(world, rules, (camp, day, now), &present, &denied);
-            // The night, in the hearth: the denials after the slots.
-            let (night, _) = self.memory.intern(Record::Night {
+            // The night, for the report: the denials after the slots.
+            // Its accesses to what was told are let go at the next turn
+            // (7 December 2026: before, the hearth held them for its
+            // seasons, nine records in ten of the well for nobody).
+            let told: Vec<(RecordId, BodyId)> = told.into_iter().chain(denied).collect();
+            self.told_tonight
+                .extend(told.iter().map(|&(record, _)| record));
+            self.nights.push(NightTold {
                 camp,
                 day,
-                told: told.into_iter().chain(denied).collect(),
+                told,
                 present: present.clone(),
-                fared,
             });
-            let hearth = self.hearths.entry(camp).or_default();
-            hearth.push(night);
-            let keep = usize::try_from(fire.hearth_nights(world.calendar().days_per_cycle()))
-                .unwrap_or(usize::MAX);
-            while hearth.len() > keep {
-                let oldest = hearth.remove(0);
-                self.memory.release(oldest);
-            }
             self.fire_surprise(world, rules, (camp, day, now), &present);
             self.fire_decide(world, rules, (camp, day, now), &present, full_told);
             self.copies_told(world, rules, &present);
@@ -10204,12 +10182,7 @@ impl Brains {
             let listener = self.minds.get(&id).expect("present");
             let own_will = listener.will;
             let reputed = listener.reputed(&self.memory, &rules.needs.reputation, dawn);
-            let mut heard: Vec<(
-                std::cmp::Reverse<u8>,
-                std::cmp::Reverse<u32>,
-                RecordId,
-                BodyId,
-            )> = told
+            let mut heard: Vec<Heard> = told
                 .iter()
                 .filter(|(_, teller)| *teller != id)
                 .filter_map(|&(record, teller)| {
@@ -10236,11 +10209,15 @@ impl Brains {
                         (rec_day, day, dawn),
                         record_days(rules, self.memory.get(record), &listener.seasons),
                     );
+                    // At a tie, by its teller, then by what it says: never
+                    // by its number, which a store freeing sooner or later
+                    // gives otherwise (7 December 2026).
                     Some((
                         std::cmp::Reverse(credit),
                         std::cmp::Reverse(rec_day),
-                        record,
                         teller,
+                        self.memory.get(record)?.key(),
+                        record,
                     ))
                 })
                 .collect();
@@ -10250,20 +10227,22 @@ impl Brains {
             // 2026: `dedup` after the sort by credit left both, two places
             // of its `keep` for one thing).
             let mut once = BTreeSet::new();
-            heard.retain(|h| once.insert(h.2));
+            heard.retain(|h| once.insert(h.4));
             let mind = self.minds.get_mut(&id).expect("present");
-            for (credit, _, record, teller) in heard.into_iter().take(keep) {
+            for (credit, _, teller, _, record) in heard.into_iter().take(keep) {
                 // A place new to the listener (D56): what its finder found,
                 // when the finder told it tonight itself (B12: not only
-                // when the teller it believes best is the finder).
+                // when the teller it believes best is the finder). The
+                // finder is the first who told it tonight, other than the
+                // listener: one tells only a place it looked at itself (7
+                // December 2026: before, the record's witness, the first
+                // to write it, read from the well; whether an older look
+                // of the same day was still held there decided who).
                 let finder = match self.memory.get(record) {
-                    Some(Record::Place { place, witness, .. })
-                        if *witness != id
-                            && !mind.places.contains_key(place)
-                            && told.contains(&(record, *witness)) =>
-                    {
-                        Some(*witness)
-                    }
+                    Some(Record::Place { place, .. }) if !mind.places.contains_key(place) => told
+                        .iter()
+                        .find(|&&(r, by)| r == record && by != id)
+                        .map(|&(_, by)| by),
                     _ => None,
                 };
                 if mind.hear(
@@ -29045,18 +29024,14 @@ mod tests {
             mind.night = Some(night_with([0; SENSES], 0, Vec::new()));
         }
         let news = night(&mut world, &rules, &mut brains, &ids);
-        assert_eq!(
-            brains.hearths().len(),
-            1,
-            "one fire: {:?}",
-            brains.hearths()
-        );
+        let nights = brains.take_nights();
         // Nobody slept there before: the lower id holds the fire.
-        let hearth = &brains.hearths()[&Pos::new(5, 5)];
-        let Some(Record::Night { present, .. }) = brains.memory.get(hearth[0]) else {
-            panic!("a night in the hearth");
-        };
-        assert_eq!(present.len(), 2);
+        assert_eq!(
+            nights.iter().map(|n| n.camp).collect::<Vec<_>>(),
+            vec![Pos::new(5, 5)],
+            "one fire: {nights:?}"
+        );
+        assert_eq!(nights[0].present.len(), 2);
         let others: Vec<u32> = news
             .iter()
             .filter_map(|n| match n {
@@ -29094,7 +29069,13 @@ mod tests {
             mind.night = Some(night_with([0; SENSES], 0, Vec::new()));
         }
         night(&mut world, &rules, &mut brains, &ids);
-        let fires: Vec<Pos> = brains.hearths().keys().copied().collect();
+        let fires: Vec<Pos> = brains
+            .take_nights()
+            .iter()
+            .map(|n| n.camp)
+            .collect::<BTreeSet<Pos>>()
+            .into_iter()
+            .collect();
         assert_eq!(fires, vec![Pos::new(5, 5), Pos::new(45, 5)]);
         let camps = brains.campements();
         assert_eq!(camps.of(ids[0]), camps.of(ids[1]));
@@ -31971,9 +31952,10 @@ mod tests {
             "the same place, the same state, the same day: one number"
         );
         let record = told[0].1;
-        // The place, the listener's credit in its finder (who told it
-        // too: B12, amended 2 December 2026), and the night.
-        assert_eq!(brains.memory.len(), 3);
+        // The place and the listener's credit in its finder (who told it
+        // too: B12, amended 2 December 2026); the well keeps no night (7
+        // December 2026).
+        assert_eq!(brains.memory.len(), 2);
         assert!(brains.memory.records().any(|(_, r, _)| matches!(
             r,
             Record::Reputed { who, .. } if *who == teller
@@ -32026,12 +32008,12 @@ mod tests {
         );
         assert_eq!(heard[0], again);
         // The tellers hold their own record, the listener its access, and
-        // the night its two tellings.
+        // the night its two tellings until the next turn (7 December 2026:
+        // the well keeps no night).
         assert_eq!(brains.memory.refs(record), 5);
-        assert_eq!(
-            brains.hearths().values().map(Vec::len).collect::<Vec<_>>(),
-            vec![1]
-        );
+        assert_eq!(brains.take_nights().len(), 1);
+        brains.think(&world, &rules, &[]);
+        assert_eq!(brains.memory.refs(record), 3);
     }
 
     #[test]
@@ -32372,11 +32354,8 @@ mod tests {
 
     #[test]
     fn forgetting_frees_the_record_at_its_last_access_and_the_dead_release_theirs() {
-        let mut rules = fire_rules();
-        rules.needs.fire.hearth_seasons = 1;
+        let rules = fire_rules();
         let (mut world, mut brains) = camp_of(2, &rules);
-        // A cycle of four days: the hearth's season is one night.
-        world.calendar = world.calendar.with_cycle(4, 1).unwrap();
         let (teller, listener) = (BodyId(1), BodyId(2));
         let kind = brains.food.numbers["bramble"];
         saw_place(&world, &rules, &mut brains, teller, (2, 2), kind, 5);
@@ -32391,11 +32370,11 @@ mod tests {
         assert_eq!(
             brains.memory.refs(record),
             3,
-            "the teller, the listener, the night"
+            "the teller, the listener, the night's telling"
         );
-        // A night more: the hearth keeps one, the older night is freed.
-        saw_place(&world, &rules, &mut brains, teller, (3, 3), kind, 5);
-        night(&mut world, &rules, &mut brains, &[teller, listener]);
+        // The next turn lets the night's telling go (7 December 2026:
+        // the well keeps no night).
+        brains.think(&world, &rules, &[]);
         assert_eq!(brains.memory.refs(record), 2);
         // The listener forgets the place: one access fewer.
         brains
@@ -32648,6 +32627,7 @@ mod tests {
             }
             let mut brains = piloted(&world);
             let mut news = Vec::new();
+            let mut nights = Vec::new();
             let mut events = Vec::new();
             for _ in 0..4 * world.calendar().ticks_per_day() {
                 events.clear();
@@ -32656,18 +32636,18 @@ mod tests {
                     world.queue(decision.intention);
                 }
                 news.extend(brains.news());
+                nights.extend(brains.take_nights());
             }
             let records: Vec<(RecordId, Record, u32)> = brains
                 .memory
                 .records()
                 .map(|(id, r, refs)| (id, r.clone(), refs))
                 .collect();
-            (news, records, brains.hearths().clone())
+            (news, records, nights)
         };
-        let (news, records, hearths) = twice();
-        assert!(!hearths.is_empty(), "nights were held: {news:?}");
-        assert_ne!(records.len(), 0);
-        assert_eq!((news, records, hearths), twice());
+        let (news, records, nights) = twice();
+        assert!(!nights.is_empty(), "nights were held: {news:?}");
+        assert_eq!((news, records, nights), twice());
     }
 
     /// A trial of `me` judged at nightfall with `heard` days of unchanged

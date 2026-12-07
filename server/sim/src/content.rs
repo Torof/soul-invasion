@@ -4575,9 +4575,9 @@ pub struct Fire {
     /// held food worth a step when looked at: bare under the first, some
     /// from the first to under the second, full from the second.
     pub place_buckets: (u32, u32),
-    /// How many seasons of nights a camp's hearth keeps: what the tribe
-    /// knows is the union of them. A long duration, written in seasons
-    /// (D09); see [`Fire::hearth_nights`].
+    /// How many seasons of nights of a camp's hearth the vivarium's report
+    /// shows (the well keeps no night, 7 December 2026). A long duration,
+    /// written in seasons (D09); see [`Fire::hearth_nights`].
     pub hearth_seasons: u32,
     /// The most journées a told state is worth believing, whatever the
     /// listener remembers its kind bore (K12, 2 December 2026: before, a
@@ -4607,8 +4607,9 @@ impl Default for Fire {
 }
 
 impl Fire {
-    /// The nights a camp's hearth keeps in a cycle of `days_per_cycle`
-    /// days: its `hearth_seasons` in whole days, a night each.
+    /// The nights of a camp's hearth the report shows in a cycle of
+    /// `days_per_cycle` days: its `hearth_seasons` in whole days, a night
+    /// each.
     #[must_use]
     pub fn hearth_nights(&self, days_per_cycle: u32) -> u32 {
         season_days(self.hearth_seasons, days_per_cycle)

@@ -292,12 +292,16 @@ fn remembered_at(memory: &Store, mind: &Mind, there: PlaceKey) -> Vec<Clue> {
         .flat_map(|q| q.episodes.iter())
         .filter(|(_, grave)| *grave == GRAVE_OWN)
         .filter_map(|(access, _)| match memory.get(access.record) {
-            Some(Record::Episode { day, clues, .. }) if clues.contains(&Clue::Camp(there)) => {
-                Some((*day, access.record, clues))
+            Some(record @ Record::Episode { day, clues, .. })
+                if clues.contains(&Clue::Camp(there)) =>
+            {
+                Some((*day, record.key(), clues))
             }
             _ => None,
         })
-        .max_by_key(|&(day, record, _)| (day, record))
+        // The latest, at a tie by what it says, not by its number (7
+        // December 2026).
+        .max_by_key(|(day, key, _)| (*day, key.clone()))
         .map(|(.., clues)| clues.clone())
         .unwrap_or_default()
 }

@@ -774,28 +774,7 @@ impl Report {
     /// The records of the common memory at the end (D55); a key of another
     /// kind is `null`.
     fn records_json(&self) -> Value {
-        Value::Array(
-            self.records
-                .iter()
-                .map(|r| {
-                    json!({
-                        "id": r.id,
-                        "kind": r.kind,
-                        "day": r.day,
-                        "witness": r.witness.map(id),
-                        "refs": r.refs,
-                        "place": r.place.map(|(x, y)| [x, y]),
-                        "states": (r.kind == "place").then(|| r.states.iter().map(|&(k, b)| [u32::from(k), u32::from(b)]).collect::<Vec<_>>()),
-                        "way": r.way.map(way_key),
-                        "up": r.up,
-                        "kept": r.kept,
-                        "will": r.will,
-                        "present": (r.kind == "night").then_some(r.present),
-                        "told": (r.kind == "night").then_some(r.told),
-                    })
-                })
-                .collect(),
-        )
+        Value::Array(self.records.iter().map(record_json).collect())
     }
 
     /// The nights the hearths hold at the end (D55), by tribe.
@@ -813,7 +792,7 @@ impl Report {
                                 "day": n.day,
                                 "camp": pos(n.camp),
                                 "present": n.present,
-                                "told": n.told.iter().map(|&(record, by)| json!({"record": record, "by": id(by)})).collect::<Vec<_>>(),
+                                "told": n.told.iter().map(|(record, by, row)| json!({"record": record, "by": id(*by), "what": record_json(row)})).collect::<Vec<_>>(),
                             })
                         })
                         .collect();
@@ -1467,6 +1446,24 @@ fn checked_name(c: Checked) -> &'static str {
         Checked::Own => "own",
         Checked::Trial => "trial",
     }
+}
+
+/// A record of the common memory (D55) for the report; a key of another
+/// kind is `null`.
+fn record_json(r: &crate::RecordRow) -> Value {
+    json!({
+        "id": r.id,
+        "kind": r.kind,
+        "day": r.day,
+        "witness": r.witness.map(id),
+        "refs": r.refs,
+        "place": r.place.map(|(x, y)| [x, y]),
+        "states": (r.kind == "place").then(|| r.states.iter().map(|&(k, b)| [u32::from(k), u32::from(b)]).collect::<Vec<_>>()),
+        "way": r.way.map(way_key),
+        "up": r.up,
+        "kept": r.kept,
+        "will": r.will,
+    })
 }
 
 #[cfg(test)]

@@ -1288,7 +1288,7 @@ def nights_html(d):
             continue
         rows = []
         for n in sorted(nights, key=lambda n: n.get("day") or 0):
-            told = " ; ".join(f"{h(person_fr(t.get('by')))} : {h(record_fr(d, recs.get(t.get('record'))))}" for t in n.get("told") or [])
+            told = " ; ".join(f"{h(person_fr(t.get('by')))} : {h(record_fr(d, t.get('what') or recs.get(t.get('record'))))}" for t in n.get("told") or [])
             rows.append(f"<tr><td class=n>{fmt(n.get('day'))}</td><td class=n>{fmt(n.get('present'))}</td><td>{told or '<span class=muted>rien dit</span>'}</td></tr>")
         out.append(f"<h4>Tribu {h(hearth.get('tribe', ''))}, {plural(len(nights), 'nuit')} gardée{'s' if len(nights) > 1 else ''} au foyer</h4>"
                    '<table class="clean"><thead><tr><th class=n>journée</th><th class=n>présents</th><th>qui a dit quoi</th></tr></thead><tbody>'

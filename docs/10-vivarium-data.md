@@ -310,24 +310,23 @@ clock, the only field no seed decides.
 | `people[].lines[].tick` | The tick | tick |
 | `people[].lines[].what` | The line, as the chronicle says it | string |
 | `records[].id` | A record of the common memory at the end (D55): its number | integer |
-| `records[].kind` | `place`, `water`, `trial`, `night`, `reputed` (who is believed to know, D56, PR 1 ter), or `passage` (the elbows of a way to a place across water or rock, D53 amended 26 November 2026)  (`barred`, a place seen, not reached, is gone with lot 2 of the mental map, 4 December 2026) | string |
+| `records[].kind` | `place`, `water`, `trial`, `reputed` (who is believed to know, D56, PR 1 ter), or `passage` (the elbows of a way to a place across water or rock, D53 amended 26 November 2026)  (`barred`, a place seen, not reached, is gone with lot 2 of the mental map, 4 December 2026; `night` is gone on 7 December 2026: the well keeps no night, the nights are in `hearth`) | string |
 | `records[].day` | Its day | day |
-| `records[].witness` | Who saw it first, or the trial's body; `null` for a night | integer |
-| `records[].refs` | Accesses and nights holding it | count |
+| `records[].witness` | Who saw it first, or the trial's body | integer |
+| `records[].refs` | Accesses holding it (people only since 7 December 2026: before, the hearths' nights held nine records in ten) | count |
 | `records[].place` | A place record: the place's key; `null` for another kind, as every key of one kind is | `[x, y]` |
 | `records[].states` | Its states, each a kind of food and the bucket of plants bearing it (`place_buckets`) | `[[kind, bucket], …]` |
 | `records[].way` | A trial record: the way, `sleep_out`, `home` or `hands` (`stock_kj` until 3 December 2026, `worth_half_minutes` until 2 December 2026, `worth_half_tiles` until 26 November 2026) | string |
 | `records[].up` | Whether the step went up (out, more; a home moved is up) | boolean |
 | `records[].kept` | Whether the trial was kept | boolean |
 | `records[].will` | The body's will when it was judged | 0 to 100 |
-| `records[].present` | A night record: how many lay down | count |
-| `records[].told` | How many records were told | count |
-| `hearth[].tribe` | The nights a tribe's hearth still holds at the end (those of its last `hearth_seasons`, D55, D09): the tribe | `"A"` or `"B"` |
+| `hearth[].tribe` | The nights of a tribe's hearths the run logged as they were held (D55, amended 7 December 2026: the well keeps none), the last `hearth_seasons` of each camp (D09), a camp with no night for a cycle dropped: the tribe | `"A"` or `"B"` |
 | `hearth[].nights[].day` | A night: the day that closed with it | day |
 | `hearth[].nights[].camp` | The camp: the middle of the place (16 tiles) where the circle gathered (D55, amended 24 November 2026) | `[x, y]` |
 | `hearth[].nights[].present` | How many lay down | count |
 | `hearth[].nights[].told[].record` | A record told | integer |
 | `hearth[].nights[].told[].by` | Its teller | integer |
+| `hearth[].nights[].told[].what.*` | The record as it was when told, with the keys of `records[]` (a thing told that nobody kept leaves the well the next turn) | object |
 | `rumours[].day` | A rumour dispelled (D55), the first 1,000 of the run only (the counts in `years[].fire.dispelled` and `found[].heard.dispelled` take them all; a camp of 25 dispels about 27 a day, mostly at a look in passing): the day | day |
 | `rumours[].tribe` | The tribe of who went | `"A"` or `"B"` |
 | `rumours[].body` | Who went where a teller had said and found nothing | integer |

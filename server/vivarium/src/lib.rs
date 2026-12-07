@@ -1012,7 +1012,8 @@ pub struct Rumour {
     pub from: BodyId,
 }
 
-/// A night of a hearth (D55), as the memory holds it at the end.
+/// A night of a hearth (D55), as the report logged it when it was held
+/// (7 December 2026: the well keeps no night).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Night {
     /// The tribe of the first present.
@@ -1023,8 +1024,68 @@ pub struct Night {
     pub day: u32,
     /// How many lay down there.
     pub present: u32,
-    /// What was told, each with its teller.
-    pub told: Vec<(RecordId, BodyId)>,
+    /// What was told, each with its teller and the record as it was
+    /// then: a thing told that nobody kept leaves the well.
+    pub told: Vec<(RecordId, BodyId, RecordRow)>,
+}
+
+/// The nights of each hearth the report shows (D55, amended 7 December
+/// 2026): logged as they are held, the last `fire.hearth_seasons` of each
+/// camp; a camp with no night for a cycle is dropped; a campement split
+/// or moved copies nothing (its nights stay at the camp they were held).
+#[derive(Debug, Default)]
+struct HearthLog {
+    camps: BTreeMap<Pos, std::collections::VecDeque<Night>>,
+}
+
+impl HearthLog {
+    /// The nights `brains` held since the last turn, read now (what was
+    /// told and kept by nobody is freed at the next turn).
+    fn add(
+        &mut self,
+        brains: &Brains,
+        nights: &[sim::brain::NightTold],
+        tribe_of: impl Fn(BodyId) -> u8,
+        (keep, cycle): (usize, u32),
+    ) {
+        if nights.is_empty() {
+            return;
+        }
+        let memory = brains.memory();
+        for night in nights {
+            let told = night
+                .told
+                .iter()
+                .filter_map(|&(record, by)| {
+                    memory
+                        .get(record)
+                        .map(|r| (record, by, record_row(record, r, memory.refs(record))))
+                })
+                .collect();
+            let hearth = self.camps.entry(night.camp).or_default();
+            hearth.push_back(Night {
+                tribe: night.present.first().map_or(0, |b| tribe_of(*b)),
+                camp: night.camp,
+                day: night.day,
+                present: u32::try_from(night.present.len()).unwrap_or(u32::MAX),
+                told,
+            });
+            while hearth.len() > keep {
+                hearth.pop_front();
+            }
+        }
+        let today = nights.iter().map(|n| n.day).max().unwrap_or(0);
+        self.camps.retain(|_, hearth| {
+            hearth
+                .back()
+                .is_some_and(|last| last.day.saturating_add(cycle) > today)
+        });
+    }
+
+    /// The nights the hearths show at the end, by camp then day.
+    fn nights(self) -> Vec<Night> {
+        self.camps.into_values().flatten().collect()
+    }
 }
 
 /// A record of the common memory at the end (D55), flat for the report.
@@ -1032,7 +1093,7 @@ pub struct Night {
 pub struct RecordRow {
     /// Its number.
     pub id: RecordId,
-    /// `place`, `water`, `trial` or `night`.
+    /// `place`, `water`, `trial`, `reputed`, `deed`, `episode` or `belief`.
     pub kind: &'static str,
     /// Its day.
     pub day: u32,
@@ -1050,11 +1111,7 @@ pub struct RecordRow {
     pub will: Option<u8>,
     /// A place's states, `(kind, bucket)`.
     pub states: Vec<(u16, u8)>,
-    /// A night's present count.
-    pub present: u32,
-    /// A night's told count.
-    pub told: u32,
-    /// Accesses and nights holding it.
+    /// Accesses holding it.
     pub refs: u32,
 }
 
@@ -1070,8 +1127,6 @@ fn record_row(id: RecordId, record: &Record, refs: u32) -> RecordRow {
         up: None,
         will: None,
         states: Vec::new(),
-        present: 0,
-        told: 0,
         refs,
     };
     match record {
@@ -1093,11 +1148,6 @@ fn record_row(id: RecordId, record: &Record, refs: u32) -> RecordRow {
             row.up = Some(*up);
             row.kept = Some(*kept);
             row.will = Some(*will);
-        }
-        Record::Night { told, present, .. } => {
-            row.kind = "night";
-            row.present = u32::try_from(present.len()).unwrap_or(u32::MAX);
-            row.told = u32::try_from(told.len()).unwrap_or(u32::MAX);
         }
         Record::Reputed { .. } => row.kind = "reputed",
         Record::Deed { will, .. } => {
@@ -3076,6 +3126,9 @@ pub fn run_watched(
     }
     let tribe_of =
         |people: &BTreeMap<BodyId, Person>, body: BodyId| people.get(&body).map_or(0, |p| p.tribe);
+    let mut hearth_log = HearthLog::default();
+    let hearth_keep = usize::try_from(content.needs.fire.hearth_nights(calendar.days_per_cycle()))
+        .unwrap_or(usize::MAX);
     let started = Instant::now();
     // A sample 24 times a day: the day is 7,200 game seconds, so a
     // "hour" of the curves is a twenty-fourth of it, 300 game seconds.
@@ -3535,6 +3588,16 @@ pub fn run_watched(
         let thinking = Instant::now();
         let decisions = brains.think(&world, content, &events);
         cost.think_ns += elapsed_ns(thinking);
+        // The nights held at the fires, logged now (D55, amended 7
+        // December 2026).
+        let nights_held = brains.take_nights();
+        hands.nights(&nights_held);
+        hearth_log.add(
+            &brains,
+            &nights_held,
+            |b| tribe_of(&people, b),
+            (hearth_keep, calendar.days_per_cycle()),
+        );
         camps_probe.tick(&mut brains);
         // A spouse learnt the death (D49, amended 1 December 2026).
         for id in brains.take_widowed() {
@@ -4231,30 +4294,13 @@ pub fn run_watched(
             .collect();
     }
     // The common memory at the end (D55): its records, and the nights the
-    // hearths still hold.
+    // report logged for each hearth.
     let memory = brains.memory();
     let records: Vec<RecordRow> = memory
         .records()
         .map(|(id, record, refs)| record_row(id, record, refs))
         .collect();
-    let nights: Vec<Night> = brains
-        .hearths()
-        .iter()
-        .flat_map(|(camp, ids)| {
-            ids.iter().filter_map(|id| match memory.get(*id) {
-                Some(Record::Night {
-                    day, told, present, ..
-                }) => Some(Night {
-                    tribe: present.first().map_or(0, |b| tribe_of(&people, *b)),
-                    camp: *camp,
-                    day: *day,
-                    present: u32::try_from(present.len()).unwrap_or(u32::MAX),
-                    told: told.clone(),
-                }),
-                _ => None,
-            })
-        })
-        .collect();
+    let nights: Vec<Night> = hearth_log.nights();
     let memory_counts = memory.counts();
     // --- the hearth's pooling (25 November 2026) ---
     pooling.finish(

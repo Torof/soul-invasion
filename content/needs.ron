@@ -581,11 +581,12 @@
     //                   how many of its plants held food worth a step:
     //                   bare (none), some (1 to 3), full (4 and more), so
     //                   that one berry more does not make a record more.
-    // hearth_seasons: 4 — a camp's hearth keeps the nights of its last
-    //                   four seasons, a cycle (64 nights in calendar v1;
-    //                   written in seasons, it follows the calendar, D09):
-    //                   what the tribe knows is their union; a record
-    //                   nobody holds any more is freed.
+    // hearth_seasons: 4 — the nights of a camp's hearth the vivarium's
+    //                   report shows: its last four seasons, a cycle (64
+    //                   nights in calendar v1; written in seasons, it
+    //                   follows the calendar, D09). The well keeps no
+    //                   night (7 December 2026): a record nobody holds
+    //                   any more is freed.
     // told_days_max:  20 — how long a told state is worth believing follows
     //                   what the listener lived of the kind (K12, 2 December
     //                   2026): as many journées as it remembers the kind's
