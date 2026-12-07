@@ -649,6 +649,26 @@ impl Memo {
 }
 
 impl Carte {
+    /// Its lists that can grow, summed into `inv` (a measure: the
+    /// vivarium's inventory, [`crate::inventory`]).
+    pub(super) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
+        let obstacles = self
+            .marks
+            .iter()
+            .filter(|m| m.kind == Kind::Obstacle)
+            .count();
+        inv.add("mind/carte/landmarks", self.marks.len() - obstacles);
+        inv.add("mind/carte/obstacles", obstacles);
+        inv.add("mind/carte/routes", self.routes.len());
+        inv.add(
+            "mind/carte/route_elbows",
+            self.routes.iter().map(|r| r.elbows.len()).sum(),
+        );
+        inv.add("mind/carte/thread", self.thread.len());
+        inv.add("events/mind/carte/faded", self.faded.len());
+        inv.add("events/mind/carte/map_news", self.map_news.len());
+    }
+
     /// The land's edge seen from `at`, `sight` tiles around it, on a map
     /// whose last tile is `last` (lot C of the wakes, 6 December 2026):
     /// land it sees it cannot enter, kept like an obstacle it never

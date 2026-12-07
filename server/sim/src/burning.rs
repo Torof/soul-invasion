@@ -558,6 +558,29 @@ pub struct Fires {
 }
 
 impl Fires {
+    /// The fires' lists that can grow, and the log's (a measure: the
+    /// vivarium's inventory, [`crate::inventory`]).
+    pub(crate) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
+        inv.add("world/fires/things", self.things.len());
+        inv.add("world/fires/ground", self.ground.len());
+        inv.add("world/fires/trees", self.trees.len());
+        inv.add("world/fires/burnt", self.burnt.len());
+        inv.add("world/fires/warmth", self.warmth.len());
+        inv.add("world/fires/natural", self.natural.len());
+        let log = &self.log;
+        inv.add("events/fire_log/fires", log.fires.len());
+        inv.add("events/fire_log/seen", log.seen.len());
+        inv.add("events/fire_log/lit_nights", log.lit_nights.len());
+        inv.add("events/fire_log/warm_nights", log.warm_nights.len());
+        inv.add("events/fire_log/at_hand", log.at_hand.len());
+        inv.add("events/fire_log/brands", log.brands.len());
+        inv.add("events/fire_log/burns", log.burns.len());
+        inv.add("events/fire_log/burnt_dead", log.burnt_dead.len());
+        inv.add("events/fire_log/lays", log.lays.len());
+        inv.add("events/fire_log/breaks", log.breaks.len());
+        inv.add("events/fire_log/left_food", log.left_food.len());
+    }
+
     /// Whether nothing burns and no strike waits.
     fn quiet(&self) -> bool {
         self.things.is_empty()

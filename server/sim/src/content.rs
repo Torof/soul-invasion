@@ -157,6 +157,14 @@ impl Material {
         self.form == Form::Liquid
     }
 
+    /// The journées after the death that its bones lie, in a cycle of
+    /// `days_per_cycle` journées: its `bones_seasons` in whole journées; 0
+    /// when they never go.
+    #[must_use]
+    pub fn bones_days(&self, days_per_cycle: u32) -> u32 {
+        season_days(self.bones_seasons, days_per_cycle)
+    }
+
     /// The days after it was made that it tears, in a cycle of
     /// `days_per_cycle` days: its `wears_seasons` in whole days when set,
     /// else its `wears_days`; 0 when it never wears.
@@ -228,6 +236,12 @@ pub struct Material {
     /// rotted. 0: it lasts.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub gone_days: u32,
+    /// The seasons after the death that the bones a piece of it leaves
+    /// when it is gone lie before they weather away (7 December 2026, D49
+    /// amended): a corpse's, one cycle. Written in seasons, so it follows
+    /// the world's cycle (D09). 0: it leaves no bones that go.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub bones_seasons: u32,
     /// What a piece broken off it by a blow is made of (D57, amended 27
     /// November 2026), when the break changes what the eye and the hand
     /// find: a nodule of flint breaks into keen flint. None: its pieces

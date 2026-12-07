@@ -171,6 +171,25 @@ fn dist2(a: Pos, b: Pos) -> i64 {
 }
 
 impl Campements {
+    /// Its lists that can grow, added to `inv` (a measure: the
+    /// vivarium's inventory, [`crate::inventory`]).
+    pub(crate) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
+        inv.add("brains/campements/homes", self.homes.len());
+        inv.add("brains/campements/of", self.of.len());
+        inv.add("brains/campements/camps", self.camps.len());
+        inv.add(
+            "brains/campements/members",
+            self.camps.values().map(|c| c.members.len()).sum(),
+        );
+        inv.add(
+            "brains/campements/camp_homes",
+            self.camps.values().map(|c| c.homes.len()).sum(),
+        );
+        inv.add("brains/campements/nights", self.nights.len());
+        inv.add("brains/campements/at", self.at.len());
+        inv.add("events/brains/campements", self.events.len());
+    }
+
     /// The campement of `body`, if it has a home.
     #[must_use]
     pub fn of(&self, body: BodyId) -> Option<CampId> {

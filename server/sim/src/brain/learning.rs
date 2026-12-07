@@ -360,6 +360,17 @@ pub struct BeliefHeld {
 }
 
 impl Learner {
+    /// Its lists that can grow, summed into `inv` (a measure: the
+    /// vivarium's inventory, [`crate::inventory`]).
+    pub(super) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
+        inv.add("mind/learner/ate_today", self.ate_today.len());
+        inv.add(
+            "mind/learner/episodes",
+            self.queues.iter().map(|q| q.episodes.len()).sum(),
+        );
+        inv.add("mind/learner/beliefs", self.beliefs.len());
+    }
+
     /// Drops every access it holds.
     pub(super) fn forget_all(&mut self, memory: &mut Store) {
         for queue in self.queues.drain(..) {

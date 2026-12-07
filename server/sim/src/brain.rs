@@ -114,6 +114,7 @@ mod going;
 #[cfg(test)]
 mod going_tests;
 mod handwork;
+mod inventory;
 #[cfg(test)]
 mod kit_tests;
 mod learning;

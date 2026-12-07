@@ -204,10 +204,13 @@
     // "Taphonomic effects of vulture scavenging", J. Forensic Sci. 54(3)).
     // Its bones stay where it lay, one small entry of the world a death
     // (World::remains): bones in the open weather over years (Behrensmeyer
-    // 1978, Paleobiology 4(2)); who passes sees the dead there.
+    // 1978, Paleobiology 4(2)); who passes sees the dead there. They weather
+    // away one cycle after the death (bones_seasons, 7 December 2026): in
+    // the open, bones crack and flake within years and are gone in 6 to 15
+    // (Behrensmeyer 1978); a cycle is the world's eight years.
     (id: "corpse", name: "Corpse",
      description: "Someone who died here.",
-     kind: animal, mass_kg: 60.0, hardness: 1, gone_days: 3,
+     kind: animal, mass_kg: 60.0, hardness: 1, gone_days: 3, bones_seasons: 4,
      flammable: false, food: None, look: (colour: "#4a3a3a")),
     // More of the valley (16 November 2026): shrubs and plants for every season.
     (id: "asparagus_shoots", name: "Wild asparagus",

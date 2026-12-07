@@ -165,6 +165,14 @@ pub(super) struct Bed {
 }
 
 impl Bed {
+    /// Its lists that can grow, summed into `inv` (a measure: the
+    /// vivarium's inventory, [`crate::inventory`]).
+    pub(super) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
+        inv.add("mind/bed/pending", self.pending.len());
+        inv.add("mind/bed/mate_pending", self.mate_pending.len());
+        inv.add("mind/bed/own", self.own.len());
+    }
+
     /// A newborn's ways of lying, from its mother's (tradition): her
     /// levers, and her lived counts as heard at `percent`.
     pub(super) fn tradition(&self, percent: u32) -> Self {

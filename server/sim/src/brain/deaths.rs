@@ -72,6 +72,21 @@ struct BeastDead {
 }
 
 impl Deaths {
+    /// Its lists that can grow, added to `inv` (a measure: the
+    /// vivarium's inventory, [`crate::inventory`]).
+    pub(super) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
+        inv.add("brains/deaths/unheard", self.unheard.len());
+        inv.add(
+            "brains/deaths/known",
+            self.known.values().map(BTreeSet::len).sum(),
+        );
+        inv.add("brains/deaths/learnt", self.learnt.len());
+        inv.add(
+            "brains/deaths/beast",
+            self.beast.values().map(Vec::len).sum(),
+        );
+    }
+
     /// Whether `who` still believes `b` alive: `b` is, or `who` has not
     /// learnt its death.
     pub(super) fn believed_alive(&self, world: &World, who: BodyId, b: BodyId) -> bool {

@@ -52,6 +52,7 @@ pub mod continents;
 pub mod cost;
 pub mod hands;
 pub mod illness;
+pub mod inventory;
 // --- learning causes (27 November 2026): their own module ---
 pub mod learning;
 // --- end of learning causes ---
@@ -2337,6 +2338,9 @@ pub struct Report {
     pub search: search::SearchProbe,
     /// What the run cost, part by part (the light brain's step 0).
     pub cost: cost::CostProbe,
+    /// What grows, counted at the start, each cycle's end and the end
+    /// ([`inventory::InventoryProbe`], 7 December 2026).
+    pub inventory: inventory::InventoryProbe,
     /// The objective slot (D60).
     pub objectives: objectives::ObjectivesProbe,
     /// The goals held, in the order set (D56, amended 24 November 2026).
@@ -3148,6 +3152,11 @@ pub fn run_watched(
     // dawn's eve.
     let mut camps_told = false;
     let mut cost = cost::CostProbe::default();
+    // What grows (7 December 2026): counted at the start, at each cycle's
+    // end and at the end.
+    let days_per_cycle = u64::from(calendar.days_per_cycle());
+    let mut inventory = inventory::InventoryProbe::default();
+    inventory.take((&world, &brains), "start", (0, 0, days_per_cycle));
     // The brain's look at food and the person-journées at the last year's
     // line: that year's share, told on the next (lesson 2 bis, 7 December
     // 2026: the look's cost must stay flat as the camps grow).
@@ -3256,6 +3265,11 @@ pub fn run_watched(
                 started.elapsed().as_secs_f64(),
                 placer.as_ref().map_or(0, sim::ahead::Placer::placed),
                 world.map().land_made()[0]
+            );
+            inventory.take(
+                (&world, &brains),
+                "cycle",
+                (year, tick / ticks_per_day, days_per_cycle),
             );
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
@@ -4313,6 +4327,11 @@ pub fn run_watched(
         ),
     );
     // --- end of the hearth's pooling ---
+    inventory.take(
+        (&world, &brains),
+        "end",
+        (ticks / per_year, ticks / ticks_per_day, days_per_cycle),
+    );
     let wall_s = started.elapsed().as_secs_f64();
     cost.loop_ns = elapsed_ns(looping);
     cost.brain = brains.cost().clone();
@@ -4401,6 +4420,7 @@ pub fn run_watched(
         learning: learning_probe,
         search: search_probe,
         cost,
+        inventory,
         objectives: objectives_probe,
         water: water_probe,
         learnt: learnt_json(&brains, &world),

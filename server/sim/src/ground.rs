@@ -965,6 +965,16 @@ impl Ground {
         [held.trees.len(), held.bearers.len()]
     }
 
+    /// What grows with men's changes, never with the land visited: the
+    /// trees felled and the chunks changed (a measure: the vivarium's
+    /// inventory, [`crate::inventory`]). The rest is held by chunk, the
+    /// least recently used out first.
+    pub(crate) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
+        let held = self.lock();
+        inv.add("world/ground_cache/felled", held.felled.len());
+        inv.add("world/ground_cache/versions", held.versions.len());
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Held> {
         // A reader that panicked while holding the lock left nothing half
         // written: every change here is one insert.

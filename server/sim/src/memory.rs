@@ -502,6 +502,32 @@ impl Store {
             .map_or(0, |slot| slot.refs)
     }
 
+    /// The well's lists (a measure: the vivarium's inventory,
+    /// [`crate::inventory`]): its live records by kind, its numbers ever
+    /// given (freed ones included), those freed and its index.
+    pub fn inventory(&self, inv: &mut crate::inventory::Inventory) {
+        for kind in [
+            "place", "water", "trial", "deed", "episode", "belief", "reputed",
+        ] {
+            inv.add(&format!("well/records/{kind}"), 0);
+        }
+        for (_, record, _) in self.records() {
+            let kind = match record {
+                Record::Place { .. } => "place",
+                Record::Water { .. } => "water",
+                Record::Trial { .. } => "trial",
+                Record::Deed { .. } => "deed",
+                Record::Episode { .. } => "episode",
+                Record::Belief { .. } => "belief",
+                Record::Reputed { .. } => "reputed",
+            };
+            inv.add(&format!("well/records/{kind}"), 1);
+        }
+        inv.add("well/slots", self.slots.len());
+        inv.add("well/free", self.free.len());
+        inv.add("well/index", self.index.len());
+    }
+
     /// Every live record, by number, with its accesses.
     pub fn records(&self) -> impl Iterator<Item = (RecordId, &Record, u32)> {
         self.slots.iter().enumerate().filter_map(|(i, slot)| {
