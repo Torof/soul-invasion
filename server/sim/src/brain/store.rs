@@ -953,18 +953,19 @@ impl Brains {
 /// journée's eating. Kept in its [`Stores`] for the rules that read it.
 pub(super) fn refresh_store(world: &World, rules: &Content, id: BodyId, mind: &mut Mind) {
     let need = mind.stores.need_kj();
+    // What it carries as its mind holds it, read again only when its arms
+    // changed (gathering by patch, lot 1, 7 December 2026: before, each
+    // item was found again and its material looked for by name, at each
+    // plant of a corner).
     let most = world.body(id).and_then(|b| {
-        b.inventory()
-            .filter_map(|item| world.item(item))
-            .filter_map(|item| {
-                let i = rules
-                    .materials
-                    .iter()
-                    .position(|m| m.id == item.material())?;
-                rules.materials[i].food?;
-                let m = u16::try_from(i).ok()?;
+        super::read_arms(world, rules, b, mind);
+        mind.arms
+            .items
+            .iter()
+            .filter_map(|c| {
+                let m = c.food?;
                 // By what it believes it feeds (K3).
-                Some((mind.stores.kj_of(m, u64::from(item.mass_g())), m))
+                Some((mind.stores.kj_of(m, u64::from(c.grams)), m))
             })
             .max()
     });

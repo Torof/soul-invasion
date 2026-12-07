@@ -36,7 +36,7 @@ pub const CHUNK_SIZE: u32 = 32;
 pub const MM_PER_TILE: i32 = 1000;
 
 /// Walking cost of a straight step, in path units.
-const STRAIGHT_COST: u32 = 10;
+pub(crate) const STRAIGHT_COST: u32 = 10;
 /// Walking cost of a diagonal step: √2 straight steps, rounded (D32).
 const DIAGONAL_COST: u32 = 14;
 
