@@ -6830,6 +6830,9 @@ pub struct Brains {
     /// The places to drink at of each chunk a body looked at, found once
     /// for all the minds: the map never changes under a world.
     shores: Lru<ChunkPos, Vec<Shore>>,
+    /// The food lying in each chunk a body looked at, read once a version
+    /// of the chunk for all the minds (lesson 2, 7 December 2026).
+    laid_food: BTreeMap<ChunkPos, LaidFood>,
     /// The content's kinds bearing food, numbered, and what each bears now.
     food: Food,
     /// The minds whose last look left chunks `unseen`, learnt at the next
@@ -7139,6 +7142,31 @@ impl Food {
 struct Held {
     bearers: Arc<[Bearer]>,
     kinds: Box<[u16]>,
+    /// The bearers' places in [`Held::bearers`], by their source: what
+    /// was picked off a source is found by halving ([`Held::yearly`]).
+    by_source: Box<[u32]>,
+    /// What the chunk's plants bear in a year, by crop, kept for all the
+    /// minds (lesson 2, 7 December 2026): fixed for the year, drawn once,
+    /// where every look drew it again for each plant in sight.
+    yearly: Vec<Yearly>,
+}
+
+/// What the plants of a chunk ([`Held::bearers`]) bear of one crop in
+/// one year, before anything is picked ([`World::bears_in_year`]), and
+/// what was picked off them at the chunk's version `version`
+/// ([`World::picked_of_crop`]): a plant's grams at its place among the
+/// bearers, 0 for those of another kind. A look multiplies what it bears
+/// by the crop's share on the plants now ([`crops::ripe_grams`]) and takes
+/// off what was picked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Yearly {
+    crop: usize,
+    year: u64,
+    grams: Box<[u32]>,
+    /// The chunk's version `taken` was read at.
+    version: crate::ground::Version,
+    /// Picked off each plant this year; all of it off a tree felled.
+    taken: Box<[u32]>,
 }
 
 /// The kind's number of a bearer whose crops are not food.
@@ -7151,6 +7179,140 @@ impl Held {
             .iter()
             .zip(&self.kinds)
             .filter_map(|(bearer, &kind)| (kind != NOT_FOOD).then_some((bearer, kind)))
+    }
+
+    /// Where in [`Held::yearly`] the chunk's plants of `kind` bear the
+    /// crop `crop` in `year`, what was picked off them read at the chunk's
+    /// `changes`: drawn now if they are not yet, one year kept a crop, the
+    /// year before let go; the picks read again when the chunk changed.
+    fn yearly(
+        &mut self,
+        world: &World,
+        changes: Option<&crate::changes::ChunkChanges>,
+        (kind, crop, year): (u16, usize, u64),
+    ) -> usize {
+        let version = changes.map_or(0, |c| c.version);
+        let found = self.yearly.iter().position(|y| y.crop == crop);
+        let i = match found {
+            Some(i) if self.yearly[i].year == year => i,
+            _ => {
+                let grams = self
+                    .bearers
+                    .iter()
+                    .zip(&self.kinds)
+                    .map(|(bearer, &k)| {
+                        if k == kind {
+                            world.bears_in_year(crop, bearer.at, year)
+                        } else {
+                            0
+                        }
+                    })
+                    .collect();
+                let kept = Yearly {
+                    crop,
+                    year,
+                    grams,
+                    version,
+                    taken: self.read_taken(world, changes, (crop, year)),
+                };
+                // The year before is let go in its place: the places of
+                // the other crops, which a look holds, do not move.
+                if let Some(i) = found {
+                    self.yearly[i] = kept;
+                    return i;
+                }
+                self.yearly.push(kept);
+                return self.yearly.len() - 1;
+            }
+        };
+        if self.yearly[i].version != version {
+            self.yearly[i].taken = self.read_taken(world, changes, (crop, year));
+            self.yearly[i].version = version;
+        }
+        i
+    }
+
+    /// What was picked of the crop `crop` in `year` off each of the
+    /// chunk's plants, at their places among the bearers; all of it off a
+    /// tree felled ([`World::ripe_of_crop_in`]'s reading).
+    fn read_taken(
+        &self,
+        world: &World,
+        changes: Option<&crate::changes::ChunkChanges>,
+        (crop, year): (usize, u64),
+    ) -> Box<[u32]> {
+        let mut taken = vec![0; self.bearers.len()];
+        let Some(changes) = changes else {
+            return taken.into_boxed_slice();
+        };
+        for (source, grams) in world.picked_of_crop(Some(changes), crop, year) {
+            let from = self
+                .by_source
+                .partition_point(|&i| self.bearers[i as usize].source < source);
+            for &i in &self.by_source[from..] {
+                if self.bearers[i as usize].source != source {
+                    break;
+                }
+                taken[i as usize] = grams;
+            }
+        }
+        if !changes.felled.is_empty() {
+            for (i, bearer) in self.bearers.iter().enumerate() {
+                if let Source::Tree(tree) = bearer.source
+                    && changes.felled.contains(&tree)
+                {
+                    taken[i] = u32::MAX;
+                }
+            }
+        }
+        taken.into_boxed_slice()
+    }
+}
+
+/// The food lying in a chunk as the minds read it (lesson 2 and 2 bis,
+/// 7 December 2026): of the items bodies laid there, the food only
+/// ([`World::food_laid_in`]), each read once, kept while the chunk's
+/// version holds. A look reads a chunk again only when something was laid,
+/// taken, eaten from or picked there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LaidFood {
+    /// The chunk's version when it was read ([`World::chunk_version`]).
+    version: crate::ground::Version,
+    /// Its food, in id order.
+    food: Vec<Lying>,
+}
+
+/// A piece of food lying ([`LaidFood`]): what a look wants of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Lying {
+    item: ItemId,
+    pos: Pos,
+    /// What it is worth to eat, in kilojoules.
+    kj: u64,
+    /// The tick from which it is spoiled, if it spoils
+    /// ([`World::spoils_at`]).
+    spoils: Option<u64>,
+}
+
+impl LaidFood {
+    /// The food lying in `chunk` now, read from the world.
+    fn read(world: &World, rules: &Content, chunk: ChunkPos) -> Self {
+        let food = world
+            .food_laid_in(chunk)
+            .filter_map(|item| {
+                let food = rules.material(item.material())?.food.as_ref()?;
+                Some(Lying {
+                    item: item.id(),
+                    pos: item.pos()?,
+                    kj: u64::from(item.mass_g()) * u64::from(food.energy_kj_per_kg) / 1000,
+                    spoils: world.spoils_at(item, rules),
+                })
+            })
+            .collect();
+        Self {
+            version: world.chunk_version(chunk),
+            food,
+        }
     }
 }
 
@@ -7255,6 +7417,20 @@ impl Placed {
         self.chunks.get(&chunk)
     }
 
+    /// [`Placed::get`], the chunk's to change in place: the memo of what
+    /// its plants bear in the year ([`Held::yearly`]).
+    fn get_mut(&mut self, world: &World, food: &Food, chunk: ChunkPos) -> Option<&mut Held> {
+        if !self.chunks.contains(&chunk) {
+            if self.left == 0 {
+                return None;
+            }
+            self.left -= 1;
+            self.chunks
+                .insert(chunk, food_bearers_in(world, food, chunk));
+        }
+        self.chunks.get_mut(&chunk)
+    }
+
     /// Places `chunk`'s now, out of any turn's count.
     fn warm(&mut self, world: &World, food: &Food, chunk: ChunkPos) {
         if !self.chunks.contains(&chunk) {
@@ -7285,7 +7461,15 @@ fn food_bearers_in(world: &World, food: &Food, chunk: ChunkPos) -> Held {
         .iter()
         .map(|b: &Bearer| food.numbers.get(&*b.kind).copied().unwrap_or(NOT_FOOD))
         .collect();
-    Held { bearers, kinds }
+    let mut by_source: Vec<u32> =
+        (0..u32::try_from(bearers.len()).expect("a chunk's bearers")).collect();
+    by_source.sort_by_key(|&i| (bearers[i as usize].source, i));
+    Held {
+        bearers,
+        kinds,
+        by_source: by_source.into_boxed_slice(),
+        yearly: Vec::new(),
+    }
 }
 
 /// Whether it is too dark on `at` to see fruit within a hand's reach: the
@@ -7357,6 +7541,7 @@ impl Brains {
             camp_waters: BTreeMap::new(),
             bearers: Placed::new(),
             shores: Lru::new(BEARER_CHUNKS),
+            laid_food: BTreeMap::new(),
             food: Food::default(),
             pending: BTreeSet::new(),
             work_per_second: THOUGHT_WORK_PER_SECOND,
@@ -7964,6 +8149,7 @@ impl Brains {
             groups: &mut self.groups,
             bearers: &mut self.bearers,
             shores: &mut self.shores,
+            laid_food: &mut self.laid_food,
             food: &mut self.food,
             memory: &mut self.memory,
             news: &mut self.news,
@@ -8153,6 +8339,7 @@ impl Brains {
             groups: &mut self.groups,
             bearers: &mut self.bearers,
             shores: &mut self.shores,
+            laid_food: &mut self.laid_food,
             food: &mut self.food,
             memory: &mut self.memory,
             news: &mut self.news,
@@ -12139,14 +12326,35 @@ fn look_timed(
     } else {
         // It lays none (dead wood and pebbles, today): only the items
         // bodies laid can be food, and making the ground's own for every
-        // chunk in sight would cost a thought forty milliseconds.
+        // chunk in sight would cost a thought forty milliseconds. Of
+        // those, the food alone, read again only where the chunk changed
+        // (lessons 2 and 2 bis, 7 December 2026: a look read every flake,
+        // cut piece and hollow piling up at a camp, at each thought).
         for cy in low.y..=high.y {
             for cx in low.x..=high.x {
-                for item in world.laid_in(ChunkPos::new(cx, cy)) {
-                    if let Some(pos) = item.pos().filter(|p| in_sight(*p))
-                        && let Some(kj) = food_of(item)
+                let chunk = ChunkPos::new(cx, cy);
+                if world.food_laid_in(chunk).next().is_none() {
+                    continue;
+                }
+                let version = world.chunk_version(chunk);
+                if land
+                    .laid_food
+                    .get(&chunk)
+                    .is_none_or(|laid| laid.version != version)
+                {
+                    if land.laid_food.len() >= BEARER_CHUNKS {
+                        // A memo: let go all at once, read again as looked.
+                        land.laid_food.clear();
+                    }
+                    land.laid_food
+                        .insert(chunk, LaidFood::read(world, rules, chunk));
+                }
+                for lying in &land.laid_food[&chunk].food {
+                    if in_sight(lying.pos)
+                        && land.reserves.camp_holding(lying.item).is_none()
+                        && lying.spoils.is_none_or(|at| now < at)
                     {
-                        seen.push((item.id(), (pos, kj)));
+                        seen.push((lying.item, (lying.pos, lying.kj)));
                     }
                 }
             }
@@ -12298,23 +12506,43 @@ fn count_plants(
 ) -> bool {
     let by_patch = patch_reach(rules) > 0;
     let side = place_side(rules);
-    let Some(placed) = bearers.get(world, food, chunk) else {
+    let Some(placed) = bearers.get_mut(world, food, chunk) else {
         return false;
     };
     // The chunk's changes found once, and its few places tallied here
     // before they join `seen`: the same sums, not a search a plant.
     let changes = world.changes_in(chunk);
     let mut tally: Vec<(PlaceKey, Vec<Seen>)> = Vec::new();
-    for (bearer, kind) in placed.food() {
+    // Of each kind, what it believes it bears now, the crop's year and
+    // share on its plants and where the chunk keeps what they bear that
+    // year (lesson 2, 7 December 2026): found once a kind, not a plant.
+    let mut by_kind: Vec<(u16, Option<KindNow>)> = Vec::new();
+    for i in 0..placed.bearers.len() {
+        let kind = placed.kinds[i];
+        if kind == NOT_FOOD {
+            continue;
+        }
+        let bearer = &placed.bearers[i];
         let tile = bearer.at.tile();
         if (tile.x - at.x).abs() > sight || (tile.y - at.y).abs() > sight {
             continue;
         }
+        let now = if let Some(&(_, now)) = by_kind.iter().find(|(k, _)| *k == kind) {
+            now
+        } else {
+            let now = food.now_by(kind, beliefs).and_then(|bears| {
+                let on = world.crop_on_plants(bears.crop)?;
+                let yearly = placed.yearly(world, changes, (kind, bears.crop, on.0));
+                Some((bears, on.1, yearly))
+            });
+            by_kind.push((kind, now));
+            now
+        };
         // What it sees on the plant, its hour as it believes it (N3).
-        let left = food.now_by(kind, beliefs).and_then(|bears| {
-            let (_, left_g) =
-                world.ripe_of_crop_in(changes, bearer.source, bearer.at, bears.crop)?;
-            Some((bears, left_g))
+        let left = now.and_then(|(bears, share, yearly)| {
+            let kept = &placed.yearly[yearly];
+            let left_g = crops::ripe_grams(kept.grams[i], share).saturating_sub(kept.taken[i]);
+            (left_g > 0).then_some((bears, left_g))
         });
         let kj = left.and_then(|(bears, left_g)| kj_of_an_hour(bears.kj, bears.per_hour_g, left_g));
         if by_patch && let Some((bears, left_g)) = left.filter(|l| l.1 > 0) {
@@ -12352,6 +12580,12 @@ fn count_plants(
     }
     true
 }
+
+/// What a look holds of a kind of plant in a chunk ([`count_plants`]):
+/// what it believes the kind bears now, the share of the crop's year on
+/// its plants ([`World::crop_on_plants`]) and where the chunk keeps what
+/// they bear that year ([`Held::yearly`]).
+type KindNow = (Bears, u64, usize);
 
 /// The small plants `patched` in sight not filling the trip's hour alone,
 /// weighed by their patch ([`patch_grams`], D53 amended 25 November 2026
@@ -12543,6 +12777,8 @@ struct Land<'a> {
     groups: &'a mut BTreeMap<BodyId, Group>,
     bearers: &'a mut Placed,
     shores: &'a mut Lru<ChunkPos, Vec<Shore>>,
+    /// The food lying in each chunk, by its version ([`LaidFood`]).
+    laid_food: &'a mut BTreeMap<ChunkPos, LaidFood>,
     food: &'a mut Food,
     /// The well (D55): the accesses a look confirms or drops.
     memory: &'a mut Store,
@@ -21591,6 +21827,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -21643,6 +21880,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -21693,6 +21931,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -21738,6 +21977,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -21760,6 +22000,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -21860,6 +22101,57 @@ mod tests {
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.tile_umin = HOUR_UMIN;
         mind.effort_j = (0, 0);
+    }
+
+    #[test]
+    fn a_chunk_keeps_what_its_plants_bear_in_the_year_and_reads_the_picks_again() {
+        // Lesson 2 (7 December 2026): what a plant bears in the year is
+        // kept, ripening multiplies it, and a pick changes the chunk's
+        // version: what is left is the world's, plant by plant.
+        use crate::crops::tests::{run_to, valley_with};
+        let (mut world, rules, chunk, _) = valley_with("bramble");
+        let mut food = Food::default();
+        let mut placed = Placed::new();
+        let agree = |world: &World, food: &Food, placed: &mut Placed| {
+            let held = placed.get_mut(world, food, chunk).expect("placed");
+            let changes = world.changes_in(chunk);
+            let mut holding = Vec::new();
+            for i in 0..held.bearers.len() {
+                let kind = held.kinds[i];
+                let Some(bears) = food.now(kind).filter(|_| kind != NOT_FOOD) else {
+                    continue;
+                };
+                let bearer = held.bearers[i].clone();
+                let told = world.ripe_of_crop_in(changes, bearer.source, bearer.at, bears.crop);
+                let kept = world.crop_on_plants(bears.crop).and_then(|(year, share)| {
+                    let y = held.yearly(world, changes, (kind, bears.crop, year));
+                    let kept = &held.yearly[y];
+                    let left =
+                        crops::ripe_grams(kept.grams[i], share).saturating_sub(kept.taken[i]);
+                    (left > 0).then_some((year, left))
+                });
+                assert_eq!(kept, told, "{bearer:?}");
+                if told.is_some() {
+                    holding.push((bearer.source, bears.crop));
+                }
+            }
+            holding
+        };
+        for day in [20, 28, 40] {
+            run_to(&mut world, &rules, day);
+            food.refresh(&world, &rules);
+            agree(&world, &food, &mut placed);
+        }
+        let before = agree(&world, &food, &mut placed);
+        assert!(!before.is_empty(), "the brambles bear");
+        let (source, crop) = before[0];
+        let gives = rules.crops[crop].gives.clone();
+        assert!(world.pick(chunk, source, &gives, 1_000_000) > 0);
+        assert_eq!(
+            agree(&world, &food, &mut placed),
+            before[1..],
+            "picked bare"
+        );
     }
 
     #[test]
@@ -22804,6 +23096,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut all,
             shores: &mut shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -25394,6 +25687,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -25464,6 +25758,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -25498,6 +25793,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -25523,6 +25819,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -26090,6 +26387,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -26844,6 +27142,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut food,
             memory,
             news: &mut news,
@@ -27661,6 +27960,7 @@ mod tests {
                 groups: &mut BTreeMap::new(),
                 bearers: &mut bearers,
                 shores: &mut shores,
+                laid_food: &mut BTreeMap::new(),
                 food: &mut food,
                 memory: &mut memory,
                 news: &mut news,
@@ -30746,6 +31046,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -31197,6 +31498,7 @@ mod tests {
                 groups: &mut brains.groups,
                 bearers: &mut brains.bearers,
                 shores: &mut brains.shores,
+                laid_food: &mut BTreeMap::new(),
                 food: &mut brains.food,
                 memory: &mut brains.memory,
                 news: &mut news,
@@ -31270,6 +31572,7 @@ mod tests {
                 groups: &mut brains.groups,
                 bearers: &mut brains.bearers,
                 shores: &mut brains.shores,
+                laid_food: &mut BTreeMap::new(),
                 food: &mut brains.food,
                 memory: &mut brains.memory,
                 news: &mut news,
@@ -34885,6 +35188,7 @@ mod tests {
             groups: &mut brains.groups,
             bearers: &mut brains.bearers,
             shores: &mut brains.shores,
+            laid_food: &mut BTreeMap::new(),
             food: &mut brains.food,
             memory: &mut brains.memory,
             news: &mut Vec::new(),
@@ -35310,6 +35614,7 @@ mod tests {
                 groups: &mut brains.groups,
                 bearers: &mut brains.bearers,
                 shores: &mut brains.shores,
+                laid_food: &mut BTreeMap::new(),
                 food: &mut brains.food,
                 memory: &mut brains.memory,
                 news: &mut news,
