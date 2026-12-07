@@ -510,11 +510,7 @@ pub(super) fn perceive(
 
 /// The material named `id`, by its index in the content.
 fn material_index(rules: &Content, id: &str) -> Option<u16> {
-    rules
-        .materials
-        .iter()
-        .position(|m| m.id == id)
-        .and_then(|i| u16::try_from(i).ok())
+    rules.material_index(id).and_then(|i| u16::try_from(i).ok())
 }
 
 /// The problem `ailment` is lived as, if it marks.
@@ -977,12 +973,177 @@ pub(super) fn burn_mark(
     );
 }
 
+/// The scene of a body killed by a beast (5 December 2026), each
+/// circumstance the content's `learning.beast` notes, read at the death
+/// from the place it lies: whether it lay alone (nobody in sight of it),
+/// under trees, the moon, the season. Read once: the scene is the same to
+/// every seer. « Far from its camp » is not the scene's: the slot of
+/// `walk` holds its place in the content's order, and each seer judges
+/// it from its own camp ([`seer_reads`]).
+pub(super) fn perceive_beast(
+    world: &World,
+    rules: &Content,
+    (dead, at): (BodyId, crate::Pos),
+) -> Vec<Clue> {
+    let Some(learning) = &rules.needs.learning else {
+        return Vec::new();
+    };
+    let Some(beast) = &learning.beast else {
+        return Vec::new();
+    };
+    let day = today(world);
+    let mut clues = Vec::with_capacity(beast.clues.len());
+    for (name, _) in &beast.clues {
+        let clue = match name.as_str() {
+            "alone" => super::sees_nobody(world, rules, (dead, at)).then_some(Clue::Alone),
+            // Its seer's own ([`seer_reads`]).
+            "walk" => Some(Clue::Walk(0)),
+            "woods" => {
+                (world.map().get(at) == Some(crate::map::Terrain::Forest)).then_some(Clue::Woods)
+            }
+            "moon" => world.moon_lights(rules).then_some(Clue::Moon),
+            "season" => Some(Clue::Season(season_of_day(world, day))),
+            _ => None,
+        };
+        clues.extend(clue);
+    }
+    clues
+}
+
+/// What `body` reads of a body a beast killed, lying at `at`: the scene
+/// ([`perceive_beast`]), and « far from its camp » judged by itself, from
+/// its own camp, as it weighs a night out
+/// ([`super::weigh::night_far`]): its walk home from the body, at its
+/// pace, is `lost.far_minutes` or more (C3 of the inventory of whispers,
+/// 6 December 2026: before, read once from the world's nearest
+/// campement fire at the dead's pace, the same for every seer, even of a
+/// camp it never saw).
+pub(super) fn seer_reads(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    at: crate::Pos,
+    scene: &[Clue],
+) -> Vec<Clue> {
+    scene
+        .iter()
+        .map(|&clue| match clue {
+            Clue::Walk(_) => Clue::Walk(u8::from(super::weigh::night_far(
+                world,
+                rules,
+                (body, at, mind.ways.home),
+                mind,
+            ))),
+            clue => clue,
+        })
+        .collect()
+}
+
+/// `id` comes upon a body a beast killed (5 December 2026): a mark of the
+/// problem its content's `learning.beast` names, the episode of what it
+/// reads of that death (`clues`, [`seer_reads`]), of a death's
+/// gravity. Then the chain of every mark: noticing, cross-checking, a
+/// belief told at the fire and taken; its weight is the one weighing's
+/// risk of a night out ([`super::weigh::night_out_risk`]). Nothing when
+/// the content's `learning.beast` is absent.
+pub(super) fn beast_mark(
+    world: &World,
+    rules: &Content,
+    seed: u64,
+    (id, body, mind): (BodyId, &Body, &mut Mind),
+    clues: Vec<Clue>,
+    (memory, news): (&mut Store, &mut Vec<News>),
+) {
+    let Some(learning) = &rules.needs.learning else {
+        return;
+    };
+    let Some(beast) = &learning.beast else {
+        return;
+    };
+    let Some(kind) = rules.needs.problems.kind_of(&beast.problem) else {
+        return;
+    };
+    let day = today(world);
+    let today = u32::try_from(day).unwrap_or(u32::MAX);
+    let (record, _) = memory.intern(Record::Episode {
+        body: id,
+        day: today,
+        kind,
+        clues,
+    });
+    let ctx = Ctx {
+        world,
+        rules,
+        learning,
+        seed,
+        day,
+        now: world.tick().0,
+    };
+    let access = Access {
+        record,
+        by: id,
+        day: today,
+    };
+    mark(
+        &ctx,
+        (id, body, mind),
+        (kind, access, 1, GRAVE_DEATH),
+        memory,
+        news,
+    );
+}
+
+/// The oral tradition (5 December 2026; the project lead, 1 December: the
+/// start kit passes « by tradition, following elders, or living it »):
+/// of `beliefs`, those held at the learning's `retold_from_strength` or
+/// more as held now, whatever their source, the strongest first, at most
+/// `slots`, none told already tonight (`recalled`) nor the same problem
+/// and suspects told by another at this fire (`retold`), both noted.
+/// None without the tradition.
+fn retold_tonight(
+    (learning, dawn32, cycle): (&Learning, u32, u32),
+    (beliefs, memory): (&[Held], &Store),
+    (recalled, retold): (&mut Vec<RecordId>, &mut Vec<(u8, Vec<Suspect>)>),
+    slots: usize,
+) -> Vec<Held> {
+    let Some(from) = learning.retold_from_strength else {
+        return Vec::new();
+    };
+    let mut strong: Vec<Held> = beliefs
+        .iter()
+        .filter(|h| {
+            u32::from(h.strength_on(learning, dawn32, cycle)) >= from
+                && !recalled.contains(&h.access.record)
+        })
+        .copied()
+        .collect();
+    strong.sort_by_key(|h| std::cmp::Reverse(h.strength_on(learning, dawn32, cycle)));
+    let mut told = Vec::new();
+    for held in strong {
+        if told.len() >= slots {
+            break;
+        }
+        let Some(Record::Belief { kind, suspects, .. }) = memory.get(held.access.record) else {
+            continue;
+        };
+        let tale = (*kind, suspects.clone());
+        if retold.contains(&tale) {
+            continue;
+        }
+        retold.push(tale);
+        recalled.push(held.access.record);
+        told.push(held);
+    }
+    told
+}
+
 /// The credit a listener needs in a teller to take a belief of `kind`
 /// (D59): `copy_credit` when it carries the problem or is a child (the
 /// tradition); none otherwise, but for getting lost in the dark (the
-/// project lead, 1 December 2026: "on l'a dit oralement"): a grown
-/// listener who never lived it takes it believing its teller more
-/// (`lost.unlived_copy_credit`).
+/// project lead, 1 December 2026: "on l'a dit oralement") and a death by a
+/// beast (5 December 2026): a grown listener who never lived it takes it
+/// believing its teller more (`lost.unlived_copy_credit`,
+/// `beast.unlived_copy_credit`).
 fn copy_needed(
     rules: &Content,
     learning: &Learning,
@@ -992,11 +1153,18 @@ fn copy_needed(
     if carries || child {
         return Some(learning.copy_credit);
     }
-    learning
+    let lost = learning
         .lost
         .as_ref()
-        .filter(|l| rules.needs.problems.kind_of(&l.problem) == Some(kind))
-        .map(|l| l.unlived_copy_credit.max(learning.copy_credit))
+        .map(|l| (l.problem.as_str(), l.unlived_copy_credit));
+    let beast = learning
+        .beast
+        .as_ref()
+        .map(|b| (b.problem.as_str(), b.unlived_copy_credit));
+    lost.into_iter()
+        .chain(beast)
+        .find(|&(problem, _)| rules.needs.problems.kind_of(problem) == Some(kind))
+        .map(|(_, credit)| credit.max(learning.copy_credit))
 }
 
 /// Whether `body`, with `mind`, is young to its parents (D69, step 3):
@@ -1673,6 +1841,7 @@ impl Brains {
         // there, by the first who holds it.
         let mut tellings: Vec<(BodyId, u8, Held, bool)> = Vec::new();
         let mut recalled: Vec<RecordId> = Vec::new();
+        let mut retold: Vec<(u8, Vec<Suspect>)> = Vec::new();
         for &id in present {
             if parent.is_some_and(|p| p != id) {
                 continue;
@@ -1703,6 +1872,15 @@ impl Brains {
                     recalled.push(held.access.record);
                     slots -= 1;
                 }
+            }
+            // The oral tradition (5 December 2026), in the slots left.
+            for held in retold_tonight(
+                (learning, dawn32, cycle),
+                (&mind.learner.beliefs, &self.memory),
+                (&mut recalled, &mut retold),
+                slots,
+            ) {
+                tellings.push((id, will, held, true));
             }
         }
         let listeners = u32::try_from(present.len() - 1).unwrap_or(u32::MAX);
@@ -2200,6 +2378,8 @@ pub(super) mod tests {
         l.notice_percent_by_will = vec![(0, 100)];
         l.episodes_kept = 3;
         l.copy_credit = 1;
+        // The rule of the fresh alone, without the oral tradition.
+        l.retold_from_strength = None;
         let years = u64::from(world.calendar().days_per_age_year());
         world.set_birth(child, 8 * years, Sex::Male);
         for day in 0..3 {
@@ -2701,6 +2881,126 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_body_a_beast_killed_marks_who_comes_upon_it_with_what_its_death_shows() {
+        // 5 December 2026: the body lies where the beast left it; whoever
+        // sees it lives the episode « killed by a beast, here, alone, far
+        // from its camp », once; who does not see it lives nothing.
+        let (mut rules, mut world, mut brains, ids) = valley(3);
+        let (dead, seer, other) = (ids[0], ids[1], ids[2]);
+        let kind = rules.needs.problems.kind_of("beast").unwrap();
+        let mut beasts = crate::content::Beasts::placeholders();
+        beasts.ppm_per_hour = 1_000_000;
+        rules.needs.beasts = Some(beasts);
+        let here = world.body(dead).unwrap().pos();
+        world.advance(1100, &rules, &mut Vec::new());
+        assert!(world.is_night(&rules));
+        // The two others stand far beyond sight; the dead lies asleep,
+        // its campement's fire 300 tiles off.
+        let away = (0..768)
+            .flat_map(|y| (0..768).map(move |x| Pos::new(x, y)))
+            .find(|&p| world.map().is_passable(p) && super::super::far(p, here) > 300 * 300)
+            .unwrap();
+        for b in &mut world.bodies {
+            if b.id() == dead {
+                b.condition.asleep = true;
+            } else {
+                b.at = away.centre();
+            }
+        }
+        let fire = Pos::new(here.x + 300, here.y);
+        world.set_camps([(dead, 0, fire), (seer, 0, fire), (other, 0, fire)]);
+        // The seer's camp is that fire: far is its own walk home (C3, 6
+        // December 2026).
+        brains.minds.get_mut(&seer).unwrap().ways.home = fire;
+        let mut events = Vec::new();
+        world.beasts_hour(&rules, &mut events);
+        assert!(world.body(dead).is_none(), "killed");
+        brains.beasts_seen(&events, &world, &rules);
+        brains.beasts_looked(&world, &rules);
+        assert_eq!(
+            episodes(&brains, seer, kind),
+            Vec::<Vec<Clue>>::new(),
+            "unseen"
+        );
+        // The seer comes upon it.
+        for b in &mut world.bodies {
+            if b.id() == seer {
+                b.at = here.centre();
+            }
+        }
+        brains.beasts_looked(&world, &rules);
+        brains.beasts_looked(&world, &rules);
+        let found = episodes(&brains, seer, kind);
+        assert_eq!(found.len(), 1, "once");
+        assert!(
+            found[0].contains(&Clue::Alone) && found[0].contains(&Clue::Walk(1)),
+            "{found:?}"
+        );
+        assert_eq!(episodes(&brains, other, kind), Vec::<Vec<Clue>>::new());
+    }
+
+    #[test]
+    fn two_seers_of_a_body_a_beast_killed_judge_far_each_from_its_own_camp() {
+        // C3 of the inventory of whispers (6 December 2026): « far from
+        // its camp » is the seer's own walk home from the body, not the
+        // world's nearest fire; the scene's other clues are the same to
+        // both, in the content's order.
+        let (mut rules, mut world, mut brains, ids) = valley(3);
+        let (dead, near, far_one) = (ids[0], ids[1], ids[2]);
+        let kind = rules.needs.problems.kind_of("beast").unwrap();
+        let mut beasts = crate::content::Beasts::placeholders();
+        beasts.ppm_per_hour = 1_000_000;
+        rules.needs.beasts = Some(beasts);
+        let here = world.body(dead).unwrap().pos();
+        world.advance(1100, &rules, &mut Vec::new());
+        let away = (0..768)
+            .flat_map(|y| (0..768).map(move |x| Pos::new(x, y)))
+            .find(|&p| world.map().is_passable(p) && super::super::far(p, here) > 300 * 300)
+            .unwrap();
+        for b in &mut world.bodies {
+            if b.id() == dead {
+                b.condition.asleep = true;
+            } else {
+                b.at = away.centre();
+            }
+        }
+        // The world's only campement fire is 300 tiles off; one seer
+        // lives by the body, the other at that fire.
+        let fire = Pos::new(here.x + 300, here.y);
+        world.set_camps([(dead, 0, fire), (near, 0, fire), (far_one, 0, fire)]);
+        brains.minds.get_mut(&near).unwrap().ways.home = here;
+        brains.minds.get_mut(&far_one).unwrap().ways.home = fire;
+        let mut events = Vec::new();
+        world.beasts_hour(&rules, &mut events);
+        assert!(world.body(dead).is_none(), "killed");
+        brains.beasts_seen(&events, &world, &rules);
+        for b in &mut world.bodies {
+            b.at = here.centre();
+        }
+        brains.beasts_looked(&world, &rules);
+        let (seen_near, seen_far) = (
+            episodes(&brains, near, kind),
+            episodes(&brains, far_one, kind),
+        );
+        assert_eq!((seen_near.len(), seen_far.len()), (1, 1));
+        assert!(seen_near[0].contains(&Clue::Walk(0)), "{seen_near:?}");
+        assert!(seen_far[0].contains(&Clue::Walk(1)), "{seen_far:?}");
+        let scene = |clues: &[Clue]| -> Vec<Clue> {
+            clues
+                .iter()
+                .map(|&c| {
+                    if matches!(c, Clue::Walk(_)) {
+                        Clue::Walk(0)
+                    } else {
+                        c
+                    }
+                })
+                .collect()
+        };
+        assert_eq!(scene(&seen_near[0]), scene(&seen_far[0]));
+    }
+
+    #[test]
     fn getting_lost_in_the_dark_keeps_an_episode_of_the_light_it_set_off_in() {
         // 1 December 2026: a lost night leaves its mark and its episode,
         // each circumstance perceived by the body itself.
@@ -2869,6 +3169,67 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_belief_held_strongly_is_told_at_the_fire_whatever_its_source_and_a_child_takes_it() {
+        // 5 December 2026, the oral tradition (the project lead, 1
+        // December: the start kit passes « by tradition, following elders,
+        // or living it »): a founder's start-kit beliefs, long past their
+        // first night, no mark renewing them, are told at the fire, the
+        // strongest first, once a night for each; a child sitting there
+        // takes them.
+        let (mut rules, mut world, mut brains, ids) = valley(3);
+        let (elder, child) = (ids[0], ids[1]);
+        learning_mut(&mut rules).copy_credit = 1;
+        let years = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(child, 8 * years, Sex::Male);
+        brains.raised(&world, &rules, child, Some(elder));
+        brains.start_beliefs(&world, &rules, elder);
+        brains.start_beliefs(&world, &rules, ids[2]);
+        for id in [elder, ids[2]] {
+            for h in &mut brains.minds.get_mut(&id).unwrap().learner.beliefs {
+                h.fresh = false;
+            }
+        }
+        steps(&mut brains);
+        on_day(&mut world, 3);
+        let learning = rules.needs.learning.clone().unwrap();
+        brains.tell_beliefs(&world, &rules, &learning, &ids);
+        let told: Vec<LearnStep> = steps(&mut brains)
+            .into_iter()
+            .filter(|s| matches!(s, LearnStep::Told { .. }))
+            .collect();
+        // Two beliefs, each told once though two hold it.
+        assert_eq!(told.len(), 2, "{told:?}");
+        let beast = rules.needs.problems.kind_of("beast").unwrap();
+        assert!(
+            brains
+                .beliefs()
+                .iter()
+                .any(|b| b.body == child && b.kind == beast),
+            "the child took it"
+        );
+        // Without the tradition, nothing renewed is told.
+        learning_mut(&mut rules).retold_from_strength = None;
+        let (rules, mut world, mut brains, ids) =
+            (rules.clone(), world.clone(), Brains::new(7), ids);
+        for &id in &ids {
+            brains.adopt(&world, &rules, id);
+        }
+        brains.start_beliefs(&world, &rules, ids[0]);
+        for h in &mut brains.minds.get_mut(&ids[0]).unwrap().learner.beliefs {
+            h.fresh = false;
+        }
+        on_day(&mut world, 4);
+        let learning = rules.needs.learning.clone().unwrap();
+        steps(&mut brains);
+        brains.tell_beliefs(&world, &rules, &learning, &ids);
+        assert!(
+            !steps(&mut brains)
+                .iter()
+                .any(|s| matches!(s, LearnStep::Told { .. }))
+        );
+    }
+
+    #[test]
     fn the_founders_hold_the_starting_belief_as_the_record_a_learnt_one_leaves() {
         // The project lead, 1 December 2026: "Tous les adultes devraient
         // l'avoir, ce savoir… on veut qu'il l'ait appris". Content, never
@@ -2881,8 +3242,20 @@ pub(super) mod tests {
         brains.start_beliefs(&world, &rules, grown);
         brains.start_beliefs(&world, &rules, child);
         let held = brains.beliefs();
-        assert_eq!(held.len(), 1);
-        let h = held[0];
+        // The dark's and the beast's (5 December 2026), both the grown's.
+        assert_eq!(held.len(), 2);
+        assert!(held.iter().all(|h| h.body == grown));
+        let beast = rules.needs.problems.kind_of("beast");
+        let b = held
+            .iter()
+            .find(|h| Some(h.kind) == beast)
+            .expect("the beast's");
+        let Some(Record::Belief { suspects, .. }) = brains.memory.get(b.record) else {
+            panic!("a belief");
+        };
+        let clues: Vec<Clue> = suspects.iter().map(|s| s.clue).collect();
+        assert!(clues.contains(&Clue::Alone) && clues.contains(&Clue::Walk(1)));
+        let h = *held.iter().find(|h| h.kind == kind).expect("the dark's");
         assert!(h.body == grown && h.start && h.tradition && !h.own && h.kind == kind);
         assert!((30..=60).contains(&h.strength), "{}", h.strength);
         let Some(Record::Belief {

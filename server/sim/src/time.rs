@@ -224,6 +224,15 @@ impl Calendar {
         self.days_per_cycle / self.age_years_per_cycle
     }
 
+    /// Game days in the quarter `quarter` (0 to 3) of an age-year: a
+    /// quarter of [`Calendar::days_per_age_year`], cut at whole days as
+    /// the quarters are.
+    pub fn age_quarter_days(&self, quarter: u8) -> u64 {
+        let days = u64::from(self.days_per_age_year());
+        let q = u64::from(quarter);
+        quarter_first_day(q + 1, days) - quarter_first_day(q, days)
+    }
+
     /// The season of a day of the cycle (0 for its first). The cycle is
     /// cut in four at whole days, `day × 4 / days_per_cycle`: equal
     /// seasons when the cycle is a multiple of four, else as near as whole

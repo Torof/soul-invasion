@@ -15,13 +15,19 @@
 //!   is heard by all who sit there).
 //!
 //! Lightness: a few dozen deaths a run, each with its knowers; checked at
-//! the turn for those still to learn, and at each fire.
+//! the turn for those still to learn, and at each fire. A body a beast
+//! killed is kept by its chunk and seen by who looks over that chunk
+//! ([`beast_dead_in_sight`]): before (7 December 2026), every body awake
+//! was asked at every tick whether it saw it, 4.5 % of a sixth cycle for
+//! one body nobody passed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Brains, sight_at, within};
+use super::{Brains, Mind, News, learning, sight_at, within};
 use crate::content::Content;
-use crate::{BodyId, Event, Place, World};
+use crate::map::ChunkPos;
+use crate::memory::{Clue, Store};
+use crate::{Body, BodyId, Death, Event, ItemId, Place, Pos, World};
 
 /// A death learnt by one whose ties weighed the dead (N8): who, the
 /// dead, how, and how long after the death.
@@ -47,6 +53,22 @@ pub(super) struct Deaths {
     known: BTreeMap<BodyId, BTreeSet<BodyId>>,
     /// The deaths learnt, in order.
     pub(super) learnt: Vec<DeathLearnt>,
+    /// The bodies a beast killed still lying (5 December 2026), by the
+    /// chunk they lie in (7 December 2026): each one's corpse, what its
+    /// death reads as, and who saw it already.
+    beast: BTreeMap<ChunkPos, Vec<BeastDead>>,
+}
+
+/// A body a beast killed, lying where it died (5 December 2026).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BeastDead {
+    /// Its corpse.
+    corpse: ItemId,
+    /// The scene of that death ([`learning::perceive_beast`]), each
+    /// seer's « far » judged when it sees it ([`learning::seer_reads`]).
+    clues: Vec<Clue>,
+    /// Who saw it: each lives the episode once.
+    seen: BTreeSet<BodyId>,
 }
 
 impl Deaths {
@@ -202,11 +224,10 @@ impl Brains {
             && self
                 .corpses
                 .get(&dead)
-                .and_then(|c| world.item(*c))
-                .is_some_and(|item| {
-                    matches!(item.place(), Place::Ground { pos }
-                        if within(pos, me.pos(), most)
-                            && within(pos, me.pos(), sight_at(world, rules, me.pos())))
+                .and_then(|c| world.lying_dead(dead, *c))
+                .is_some_and(|pos| {
+                    within(pos, me.pos(), most)
+                        && within(pos, me.pos(), sight_at(world, rules, me.pos()))
                 })
     }
 
@@ -221,5 +242,109 @@ impl Brains {
     #[must_use]
     pub fn deaths_unheard(&self) -> &[(BodyId, BodyId, u64)] {
         &self.deaths.unheard
+    }
+
+    /// The bodies a beast killed (5 December 2026): each death of this
+    /// tick is read as its place shows it and kept by the chunk it lies
+    /// in; a corpse gone (rotted, 7 December 2026) is forgotten. Who sees
+    /// one is found as it looks ([`beast_dead_in_sight`]).
+    pub(super) fn beasts_seen(&mut self, events: &[Event], world: &World, rules: &Content) {
+        for event in events {
+            if let Event::BodyDied {
+                body,
+                cause: Death::Beast,
+                at,
+                corpse,
+            } = event
+            {
+                self.deaths
+                    .beast
+                    .entry(at.chunk())
+                    .or_default()
+                    .push(BeastDead {
+                        corpse: *corpse,
+                        clues: learning::perceive_beast(world, rules, (*body, *at)),
+                        seen: BTreeSet::new(),
+                    });
+            }
+        }
+        if self.deaths.beast.is_empty() {
+            return;
+        }
+        self.deaths.beast.retain(|_, lying| {
+            lying.retain(|dead| lying_at(world, dead.corpse).is_some());
+            !lying.is_empty()
+        });
+    }
+
+    /// Every body with a mind looks over its sight for the bodies a beast
+    /// killed ([`beast_dead_in_sight`]), as at a thought: for the tests.
+    #[cfg(test)]
+    pub(super) fn beasts_looked(&mut self, world: &World, rules: &Content) {
+        let seed = self.seed;
+        for body in world.bodies() {
+            if let Some(mind) = self.minds.get_mut(&body.id()) {
+                beast_dead_in_sight(
+                    &mut self.deaths,
+                    world,
+                    rules,
+                    seed,
+                    (body.id(), body, mind),
+                    (&mut self.memory, &mut self.news),
+                );
+            }
+        }
+    }
+}
+
+/// Where `corpse` lies, if it lies on the ground.
+fn lying_at(world: &World, corpse: ItemId) -> Option<Pos> {
+    world.item(corpse).and_then(|item| match item.place() {
+        Place::Ground { pos } => Some(pos),
+        Place::Carried { .. } => None,
+    })
+}
+
+/// The body `id`, awake, looks over the chunks in its sight (7 December
+/// 2026): each body a beast killed lying within its sight that it never
+/// saw makes it live the episode « killed by a beast, here »
+/// ([`learning::beast_mark`]), « far from its camp » judged from its own
+/// camp. Nothing when none lies, which is nearly always.
+pub(super) fn beast_dead_in_sight(
+    deaths: &mut Deaths,
+    world: &World,
+    rules: &Content,
+    seed: u64,
+    (id, body, mind): (BodyId, &Body, &mut Mind),
+    (memory, news): (&mut Store, &mut Vec<News>),
+) {
+    if deaths.beast.is_empty() || body.condition().asleep {
+        return;
+    }
+    let here = body.pos();
+    let sight = sight_at(world, rules, here);
+    let (low, high) = (
+        Pos::new(here.x - sight, here.y - sight).chunk(),
+        Pos::new(here.x + sight, here.y + sight).chunk(),
+    );
+    for (_, lying) in deaths
+        .beast
+        .range_mut(ChunkPos::new(low.x, i32::MIN)..=ChunkPos::new(high.x, i32::MAX))
+    {
+        for dead in lying.iter_mut() {
+            let Some(at) = lying_at(world, dead.corpse) else {
+                continue;
+            };
+            let chunk = at.chunk();
+            if chunk.y < low.y
+                || chunk.y > high.y
+                || !within(at, here, sight)
+                || !dead.seen.insert(id)
+            {
+                continue;
+            }
+            let clues = learning::seer_reads(world, rules, (body, &*mind), at, &dead.clues);
+            learning::beast_mark(world, rules, seed, (id, body, mind), clues, (memory, news));
+        }
     }
 }

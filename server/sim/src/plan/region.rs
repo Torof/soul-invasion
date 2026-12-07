@@ -106,7 +106,7 @@ const PLAIN_DISCHARGE: u64 = 5_000_000;
 /// hollows of the detail are filled flat (a pond, a bog, the ground
 /// raised to the spill level), else every dip of the noise would hold a
 /// lake.
-const LAKE_MIN_CM: i32 = 800;
+pub(super) const LAKE_MIN_CM: i32 = 800;
 
 /// A course within this much (cm) under the water a lake holds before
 /// any carving runs at the lake's level: it is the lake's own river (its
@@ -119,7 +119,7 @@ const NO_HOLD: i32 = i32::MIN;
 
 /// A brook runs where at least this many cells drain: half a square
 /// kilometre (122 cells of 64 m).
-const BROOK_CELLS: u32 = 122;
+pub(super) const BROOK_CELLS: u32 = 122;
 
 /// How far the continent's biome and rock borders wander, in region
 /// cells either way, so they do not draw its 2 km squares.
@@ -251,7 +251,7 @@ fn valley_rise(t: i64) -> i64 {
 /// region's edge (3.3 km of relief over the 128 cells of
 /// [`Window::of_cell`](super::Window::of_cell)) gets the same ground as
 /// from a region of any size (D39).
-fn limit_rise(grid: Grid, height: &mut [i32]) {
+pub(super) fn limit_rise(grid: Grid, height: &mut [i32]) {
     let rise = i32::try_from(MAX_RISE_PER_MILLE * REGION_CELL_M / 10).expect("small");
     let diagonal = rise * 1414 / 1000;
     let mut heap: BinaryHeap<Reverse<(i32, u32)>> = height

@@ -85,10 +85,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     Brains, Content, Decision, Doing, HOME_TILES, HUNGRY, Intention, Mind, News, need_kj_per_day,
-    today,
 };
 use crate::content::HungerTier;
-use crate::r#gen::scatter::{self, purpose};
 use crate::map::Pos;
 use crate::{Body, BodyId, ItemId, World};
 
@@ -322,6 +320,8 @@ struct Heap {
     item: ItemId,
     at: Option<Pos>,
     kj: u64,
+    /// Its mass, what is seen of it (N3, K3).
+    grams: u64,
     ends: u64,
     material: Option<u16>,
     made: u64,
@@ -376,6 +376,7 @@ fn heap_of(world: &World, rules: &Content, found: &crate::Item) -> Option<Heap> 
         item: found.id(),
         at: found.pos(),
         kj: u64::from(food.energy_kj(found.mass_g())),
+        grams: u64::from(found.mass_g()),
         ends,
         material: rules
             .materials
@@ -453,6 +454,23 @@ impl Reserves {
     /// What the reserve of `camp` holds, in kilojoules.
     pub(super) fn kj(&self, world: &World, rules: &Content, camp: Pos) -> u64 {
         self.heaps(world, rules, camp).1
+    }
+
+    /// What the reserve of `camp` holds as `beliefs` hold what a kilogram
+    /// of each food feeds (N3, K3): its heaps seen, each worth what the
+    /// body believes.
+    pub(super) fn kj_by(
+        &self,
+        world: &World,
+        rules: &Content,
+        camp: Pos,
+        beliefs: &super::Stores,
+    ) -> u64 {
+        self.heaps(world, rules, camp)
+            .0
+            .iter()
+            .filter_map(|h| Some(beliefs.kj_of(h.material?, h.grams)))
+            .sum()
     }
 
     /// The camp whose reserve holds `item`, if one does.
@@ -687,7 +705,7 @@ pub(super) fn see_reserve(
     }
     let camp = camp_of(reserves, mind.ways.home);
     mind.hearth_seen = Some(HearthSeen {
-        kj: reserves.kj(world, rules, camp),
+        kj: reserves.kj_by(world, rules, camp, &mind.stores),
         eaters: reserves.eaters.get(&camp).copied(),
         at: world.tick().0,
     });
@@ -805,6 +823,41 @@ fn hungry_young_seen(
         .map(|y| (y.id(), y.pos()))
 }
 
+/// The next mouthful or handful for the young one is a piece of the same
+/// feeding, no new thought (the light brain, lot 3): its body goes on at
+/// the next turn ([`super::going::piece`]), or, seeing it cannot, it
+/// thinks.
+fn feeds_on(mind: &mut Mind) {
+    mind.going = Some(super::going::Going::Feed);
+    mind.go_on = Some(super::Wake::Hearth);
+}
+
+/// Whether [`feed_young`] could decide for `id` now (lot E of the light
+/// brain, 6 December 2026), read without deciding: on its way to feed a
+/// young one, or a hungry young one of its hearth seen near it, whoever
+/// it is. A piece of its hands then gives way to a thought.
+pub(super) fn may_feed(
+    world: &World,
+    rules: &Content,
+    reserves: &Reserves,
+    (id, body, here): (BodyId, &Body, Pos),
+    mind: &Mind,
+) -> bool {
+    if matches!(mind.doing, Doing::ToFeed(_)) {
+        return true;
+    }
+    if !rules.needs.pooling.young_seen
+        || !on(rules)
+        || body.condition().asleep
+        || fed_young(world, rules, reserves, body)
+        || world.is_infant(body, rules)
+    {
+        return false;
+    }
+    let camp = camp_of(reserves, mind.ways.home);
+    hungry_young_seen(world, rules, reserves, (id, here, camp), |_| true).is_some()
+}
+
 /// **Feeding the young** (D58, the audit of wakes, step 5, the project
 /// lead's own point on 26 November 2026): awake, grown or past
 /// `fed_until_years`, `id` sees a young one of its hearth hungry near it
@@ -824,7 +877,6 @@ pub(super) fn feed_young(
     reserves: &mut Reserves,
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
-    seed: u64,
 ) -> Option<Decision> {
     let pooling = &rules.needs.pooling;
     if !pooling.young_seen
@@ -839,7 +891,7 @@ pub(super) fn feed_young(
     // 2026): hungry, and its hunger giving way, it eats; it gives nothing.
     if !pooling.giver_care
         && body.condition().hunger.points() >= HUNGRY
-        && gives_way(world, rules, body, mind, seed).is_some()
+        && gives_way(world, rules, body, mind).is_some()
     {
         return None;
     }
@@ -850,7 +902,7 @@ pub(super) fn feed_young(
     if short && fat_left_percent(rules, body) < u64::from(pooling.giver_starving_fat_percent) {
         return None;
     }
-    let gives = |young: &Body| !short || cares_enough(world, rules, (body, mind.care), young, seed);
+    let gives = |young: &Body| !short || cares_enough(world, rules, (body, mind.care), young);
     let camp = camp_of(reserves, mind.ways.home);
     let Some((young, at)) = hungry_young_seen(world, rules, reserves, (id, here, camp), gives)
     else {
@@ -872,7 +924,7 @@ pub(super) fn feed_young(
             // back (no event of its own follows a meal it gives: without
             // this it stood a mouthful later, the handful in its arms).
             mind.doing = Doing::Nothing;
-            mind.due = true;
+            feeds_on(mind);
             reserves.handed.insert(young);
             if rules.needs.dependence.on() {
                 reserves.feeding.insert(item, id);
@@ -907,7 +959,7 @@ pub(super) fn feed_young(
                     .saturating_sub(first.kj * take / u64::from(mass.max(1)));
             }
             mind.doing = Doing::ToFeed(young);
-            mind.due = true;
+            feeds_on(mind);
             return decision(Intention::PickUp {
                 body: id,
                 item: first.item,
@@ -915,9 +967,11 @@ pub(super) fn feed_young(
         }
         heap_at
     };
-    if mind.doing == Doing::ToFeed(young) && mind.stopped {
-        // Stopped short: not now.
-        mind.doing = Doing::Nothing;
+    if mind.barred(world, rules, (here, target)) {
+        // Its map holds what bars the way there: not by that line.
+        if mind.doing == Doing::ToFeed(young) {
+            mind.doing = Doing::Nothing;
+        }
         return None;
     }
     mind.doing = Doing::ToFeed(young);
@@ -949,41 +1003,51 @@ fn own_young(world: &World, body: &Body, young: &Body) -> bool {
 /// **The giver's care** (D58, amended 26 November 2026; the project
 /// lead: "an old man who goes without for his grandchildren is a story;
 /// an old man who ruins himself for any child of the camp is a defect"):
-/// whether `body`, short, feeds `young` this journée. Its innate `care`
-/// (`care_percent`, drawn for life) is the chance, its care for its own
-/// (`own_care_percent`, at most certain) for a child or grandchild of
-/// its own, drawn once a journée for the two of them so that it does not
-/// change its mind each thought; under `giver_kin_only_fat_percent` of
-/// its fat reserve left, its own only; under `giver_starving_fat_percent`
-/// it is never asked ([`feed_young`] has it eat first).
-fn cares_enough(
-    world: &World,
-    rules: &Content,
-    (body, care): (&Body, u8),
-    young: &Body,
-    seed: u64,
-) -> bool {
+/// whether `body`, short, feeds `young` this journée. Its care weighs
+/// against what going without costs its own body (O20, 4 December 2026,
+/// D61's frame; before, its care was the chance of a die): its innate
+/// `care` (`care_percent`, drawn for life), its care for its own
+/// (`own_care_percent`, at most a hundred) for a child or grandchild of
+/// its own, against how deep it has sunk into its short band, in per
+/// cent: nothing at `giver_short_fat_percent` of its fat reserve left, a
+/// hundred at `giver_kin_only_fat_percent` for another's young, at
+/// `giver_starving_fat_percent` for its own; it feeds while its care is
+/// more. Under `giver_kin_only_fat_percent`, its own only; under
+/// `giver_starving_fat_percent` it is never asked ([`feed_young`] has it
+/// eat first).
+fn cares_enough(world: &World, rules: &Content, (body, care): (&Body, u8), young: &Body) -> bool {
     let pooling = &rules.needs.pooling;
     let own = own_young(world, body, young);
-    if !own && fat_left_percent(rules, body) < u64::from(pooling.giver_kin_only_fat_percent) {
+    let left = fat_left_percent(rules, body);
+    if !own && left < u64::from(pooling.giver_kin_only_fat_percent) {
         return false;
     }
     let care = u64::from(care);
-    let chance = if own {
+    let care = if own {
         (care * u64::from(pooling.own_care_percent) / 100).min(100)
     } else {
         care
     };
-    let roll = scatter::roll(
-        seed,
-        purpose::GIVER_CARE,
-        &[
-            u64::from(body.id().0),
-            u64::from(young.id().0),
-            today(world),
-        ],
-    ) % 100;
-    roll < chance
+    let bottom = if own {
+        pooling.giver_starving_fat_percent
+    } else {
+        pooling.giver_kin_only_fat_percent
+    };
+    care > band_depth(left, pooling.giver_short_fat_percent, bottom)
+}
+
+/// How deep `left` per cent of a fat reserve has sunk into a band from
+/// `top` down to `bottom` per cent, in per cent: 0 at or above `top`, 100
+/// at or under `bottom`.
+fn band_depth(left: u64, top: u32, bottom: u32) -> u64 {
+    let (top, bottom) = (u64::from(top), u64::from(bottom));
+    if left >= top {
+        return 0;
+    }
+    if top <= bottom || left <= bottom {
+        return 100;
+    }
+    (top - left) * 100 / (top - bottom)
 }
 
 /// **Taking from the common reserve** (D58, the hearth's own act, never
@@ -1001,13 +1065,14 @@ pub(super) fn eat_at_hearth(
     (reserves, news): (&mut Reserves, &mut Vec<News>),
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
-    seed: u64,
 ) -> Option<Decision> {
-    if !on(rules) || !at_camp(reserves, here, mind) {
-        return None;
-    }
-    let day = today(world);
-    if mind.hearth_barred == Some(day) {
+    // At the heap of its hearth's reserve it walked to, it is at its
+    // hearth: a heap may still lie at a fire the camp left, beyond its
+    // homes (D64; 7 December 2026, seed 512: before, arrived there it was
+    // not « at its camp », walked home, was hungry at home and walked back,
+    // a thousand walks a journée, 346 body-journées).
+    let at_heap = matches!(mind.doing, Doing::ToReserve(at) if near(at, here));
+    if !on(rules) || !at_camp(reserves, here, mind) && !at_heap {
         return None;
     }
     let camp = camp_of(reserves, mind.ways.home);
@@ -1017,7 +1082,7 @@ pub(super) fn eat_at_hearth(
     }
     // The young first, unless its hunger gives way.
     let despite = if holds <= young_ahead(world, rules, reserves, (camp, body)) {
-        Some(gives_way(world, rules, body, mind, seed)?)
+        Some(gives_way(world, rules, body, mind)?)
     } else {
         None
     };
@@ -1027,6 +1092,12 @@ pub(super) fn eat_at_hearth(
     let not_the_worlds = heaps.first().is_some_and(|h| h.item != first.item);
     drop(heaps);
     let at = first.at?;
+    // Beyond an obstacle its map keeps from here (lot 2 of the mental
+    // map, 4 December 2026; before, not again the day its walk there was
+    // stopped).
+    if mind.barred(world, rules, (here, at)) {
+        return None;
+    }
     let decision = |intention| {
         Some(Decision {
             intention,
@@ -1044,14 +1115,14 @@ pub(super) fn eat_at_hearth(
             });
         }
         reserves.counted_meal(not_the_worlds);
+        mind.slot.chooses(super::going::Going::Meal);
         return decision(Intention::Eat {
             body: id,
             item: first.item,
         });
     }
     if mind.doing == Doing::ToReserve(at) && mind.stopped {
-        // Stopped short of it: not again today.
-        mind.hearth_barred = Some(day);
+        // Stopped short of it: what barred it is kept by its map (lot 2).
         mind.doing = Doing::Nothing;
         return None;
     }
@@ -1076,10 +1147,6 @@ pub(super) fn put_down(
     news: &mut Vec<News>,
 ) -> Option<Decision> {
     if !on(rules) || body.condition().asleep {
-        return None;
-    }
-    let day = today(world);
-    if mind.hearth_barred == Some(day) {
         return None;
     }
     let mut carried: Vec<Heap> = body
@@ -1137,6 +1204,10 @@ pub(super) fn put_down(
     } else {
         super::Why::Home
     };
+    // Beyond an obstacle its map keeps from here (lot 2).
+    if !near(tile, here) && mind.barred(world, rules, (here, tile)) {
+        return None;
+    }
     if near(tile, here) {
         reserves.put(camp, tile, spare.item);
         mind.hearth_put_kj += spare.kj;
@@ -1162,8 +1233,15 @@ pub(super) fn put_down(
             seen.kj += spare.kj;
         }
         mind.hearth_carried_kj = mind.hearth_carried_kj.saturating_sub(spare.kj);
-        mind.doing = Doing::Nothing;
-        mind.due = true;
+        // Laying down is held until what it lays is laid (corrected 4
+        // December 2026: before, it was done after one heap, stood no
+        // longer home at a reserve beyond its home's few tiles, walked
+        // home and back to the reserve for the next heap).
+        mind.doing = Doing::ToReserve(tile);
+        // The next heap is a piece of the same laying down, no new
+        // thought (the light brain, lot 3).
+        mind.going = Some(super::going::Going::Lay);
+        mind.go_on = Some(super::Wake::Hearth);
         news.push(News::PutDown {
             body: id,
             item: spare.item,
@@ -1180,7 +1258,7 @@ pub(super) fn put_down(
         });
     }
     if mind.doing == Doing::ToReserve(tile) && mind.stopped {
-        mind.hearth_barred = Some(day);
+        // Stopped short of it: what barred it is kept by its map (lot 2).
         mind.doing = Doing::Nothing;
         return None;
     }
@@ -1207,7 +1285,8 @@ pub(super) fn store_short(
 ) -> bool {
     on(rules)
         && !fed_by_hearth(world, rules, reserves, body)
-        && super::carried_kj(world, rules, id) + known_share_kj(world, rules, reserves, mind)
+        && super::carried_believed(world, rules, id, &mind.stores)
+            + known_share_kj(world, rules, reserves, mind)
             < mind.stores.wanted() + mind.hearth_owed()
 }
 
@@ -1231,32 +1310,35 @@ pub(super) fn fat_left_percent(rules: &Content, body: &Body) -> u64 {
 /// ne le fera jamais"): whether a hungry `body` eats its hearth's food,
 /// what it carries for it or what the reserve keeps for the young, and
 /// how hungry it is then. By the share of its fat reserve left: hungry,
-/// it keeps it (`None`); very hungry, it eats it unless its will keeps it,
-/// by `keep_percent_by_will`, drawn once a game day so that it does not
-/// change its mind each thought; starving, it eats it. A child the hearth
-/// feeds is not concerned.
+/// it keeps it (`None`); very hungry, its hunger weighs against its will
+/// (O19, 4 December 2026, D61's frame; before, a die on its will drawn
+/// once a game day): how deep it has sunk into the very hungry band, in
+/// per cent (nothing at `very_hungry_fat_percent`, a hundred at
+/// `starving_fat_percent`), against what its will holds
+/// (`keep_percent_by_will`); it eats once its hunger is deeper. Starving,
+/// it eats it. A child the hearth feeds is not concerned.
 pub(super) fn gives_way(
     world: &World,
     rules: &Content,
     body: &Body,
     mind: &Mind,
-    seed: u64,
 ) -> Option<HungerTier> {
     let pooling = &rules.needs.pooling;
     // A dependent bears no hunger bar (D69, step 3).
     if !on(rules) || fed_by_own_count(world, rules, body, mind) {
         return None;
     }
-    match pooling.tier(fat_left_percent(rules, body)) {
+    let left = fat_left_percent(rules, body);
+    match pooling.tier(left) {
         HungerTier::Hungry => None,
         HungerTier::Starving => Some(HungerTier::Starving),
         HungerTier::VeryHungry => {
-            let roll = scatter::roll(
-                seed,
-                purpose::HUNGER_BAR,
-                &[u64::from(body.id().0), today(world)],
-            ) % 100;
-            (roll >= pooling.keep_percent(mind.will)).then_some(HungerTier::VeryHungry)
+            let depth = band_depth(
+                left,
+                pooling.very_hungry_fat_percent,
+                pooling.starving_fat_percent,
+            );
+            (depth >= pooling.keep_percent(mind.will)).then_some(HungerTier::VeryHungry)
         }
     }
 }
@@ -1615,7 +1697,7 @@ impl Brains {
                                     .body(*id)
                                     .is_some_and(|b| at_camp(&self.reserves, b.pos(), mind))
                             {
-                                mind.due = true;
+                                mind.wake(super::Wake::Hearth);
                             }
                         }
                     }
@@ -1658,6 +1740,7 @@ mod tests {
             item: ItemId(item),
             at: None,
             kj: 100,
+            grams: 100,
             ends,
             material: Some(material),
             made,
@@ -1920,6 +2003,40 @@ mod tests {
     }
 
     #[test]
+    fn hungry_at_a_heap_of_its_reserve_beyond_its_homes_it_eats_there() {
+        // 7 December 2026 (seed 512): a heap of its hearth's reserve lay at
+        // a fire the camp had left, beyond its homes; arrived there to eat,
+        // it walked home, hungry at home walked back, again and again.
+        let rules = pooled();
+        let at = Pos::new(5, 5);
+        let (mut world, mut brains, ids) = field(&rules, &[(at, 30)]);
+        let id = ids[0];
+        let camp = camp_of(&brains.reserves, at);
+        let old_fire = Pos::new(at.x + HOME_TILES + 20, at.y);
+        let pooled = world.spawn_kept("berries", 200, old_fire);
+        brains.reserves.put(camp, old_fire, pooled);
+        hungry(&mut world, &rules, id, 70);
+        let walk = think(&world, &rules, &mut brains, id).expect("to the reserve");
+        assert_eq!(
+            walk.intention,
+            Intention::MoveTo {
+                body: id,
+                target: old_fire
+            }
+        );
+        world.teleport(id, old_fire, &rules, &mut Vec::new());
+        let meal = think(&world, &rules, &mut brains, id).expect("it eats");
+        assert_eq!(
+            meal.intention,
+            Intention::Eat {
+                body: id,
+                item: pooled
+            },
+            "it eats there, no walk home first"
+        );
+    }
+
+    #[test]
     fn the_young_eat_from_a_short_reserve_first() {
         let rules = pooled();
         let at = Pos::new(5, 5);
@@ -1981,7 +2098,8 @@ mod tests {
             world.queue(Intention::PickUp { body: id, item });
             world.step(&rules, &mut Vec::new());
         }
-        brains.minds.get_mut(&id).unwrap().stores = super::super::Stores::wanting(500);
+        brains.minds.get_mut(&id).unwrap().stores =
+            super::super::Stores::wanting(500).knowing(&rules);
         brains.minds.get_mut(&id).unwrap().hearth_extra_kj = 1000;
         brains.minds.get_mut(&id).unwrap().hearth_carried_kj = 1000;
         // Home from its day.
@@ -2042,7 +2160,7 @@ mod tests {
             },
         );
         let mind = brains.minds.get_mut(&id).unwrap();
-        mind.stores = super::super::Stores::wanting(500);
+        mind.stores = super::super::Stores::wanting(500).knowing(&rules);
         (mind.hearth_extra_kj, mind.hearth_carried_kj) = (1000, 1000);
         mind.doing = Doing::Home;
         let walk = think(&world, &rules, &mut brains, id).expect("it walks to the reserve");
@@ -2073,7 +2191,8 @@ mod tests {
                 item
             })
             .collect();
-        brains.minds.get_mut(&id).unwrap().stores = super::super::Stores::wanting(0);
+        brains.minds.get_mut(&id).unwrap().stores =
+            super::super::Stores::wanting(0).knowing(&rules);
         brains.minds.get_mut(&id).unwrap().hearth_extra_kj = 1500;
         brains.minds.get_mut(&id).unwrap().hearth_carried_kj = 1500;
         let lay = |world: &mut World, brains: &mut Brains| {
@@ -2201,7 +2320,7 @@ mod tests {
         brains.adopt_at(&world, &rules, id, at);
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.tile_umin = crate::brain::HOUR_UMIN;
-        mind.stores = super::super::Stores::wanting(stock);
+        mind.stores = super::super::Stores::wanting(stock).knowing(&rules);
         let home = mind.ways.home;
         let camp = camp_of(&brains.reserves, home);
         let mut present = vec![id];
@@ -2313,7 +2432,7 @@ mod tests {
             brains.adopt_at(&world, &rules, id, home);
             let mind = brains.minds.get_mut(&id).unwrap();
             mind.tile_umin = crate::brain::HOUR_UMIN;
-            mind.stores = super::super::Stores::wanting(stock);
+            mind.stores = super::super::Stores::wanting(stock).knowing(&rules);
             brains.see_hearths(
                 &world,
                 &rules,
@@ -2351,14 +2470,16 @@ mod tests {
         brains.see_hearths(&world, &rules, &[(camp, vec![id])]);
         // 750 kJ carried, a store of 1000 kJ: short, it lays it down, though
         // its store alone would have kept it on itself.
-        brains.minds.get_mut(&id).unwrap().stores = super::super::Stores::wanting(1000);
+        brains.minds.get_mut(&id).unwrap().stores =
+            super::super::Stores::wanting(1000).knowing(&rules);
         let decision = think(&world, &rules, &mut brains, id).unwrap();
         assert!(
             matches!(decision.intention, Intention::Keep { item: kept, .. } if kept == item),
             "it lays it down: {decision:?}"
         );
         // A store of 500 kJ: reached by what it carries, it keeps it.
-        brains.minds.get_mut(&id).unwrap().stores = super::super::Stores::wanting(500);
+        brains.minds.get_mut(&id).unwrap().stores =
+            super::super::Stores::wanting(500).knowing(&rules);
         let decision = think(&world, &rules, &mut brains, id);
         assert!(
             !decision.is_some_and(|d| matches!(d.intention, Intention::Keep { .. })),
@@ -2388,7 +2509,7 @@ mod tests {
         }
         hungry(&mut world, rules, id, points);
         let mind = brains.minds.get_mut(&id).unwrap();
-        mind.stores = super::super::Stores::wanting(0);
+        mind.stores = super::super::Stores::wanting(0).knowing(rules);
         mind.hearth_extra_kj = 1500;
         mind.hearth_carried_kj = 1500;
         mind.doing = Doing::Home;
@@ -2481,7 +2602,8 @@ mod tests {
             },
         );
         let mind = brains.minds.get_mut(&id).unwrap();
-        (mind.stores, mind.hearth_carried_kj) = (super::super::Stores::wanting(0), 750);
+        (mind.stores, mind.hearth_carried_kj) =
+            (super::super::Stores::wanting(0).knowing(&rules), 750);
         mind.fire_seen = Some(Pos::new(5, 5));
         let body = world.body(id).unwrap().clone();
         let lay = |world: &World, brains: &mut Brains| {
@@ -2729,7 +2851,6 @@ mod tests {
                 &mut brains.reserves,
                 (grown, body, at),
                 mind,
-                7,
             );
             assert_eq!(
                 gives
@@ -2784,7 +2905,6 @@ mod tests {
             &mut brains.reserves,
             (grown, body, at),
             mind,
-            7,
         );
         gives.is_some_and(|d| matches!(d.intention, Intention::Feed { .. }))
     }
@@ -2845,7 +2965,11 @@ mod tests {
             let past = super::super::pasts(&world, &rules, child, false);
             let child_mind = brains.minds.get_mut(&child).unwrap();
             (child_mind.due, child_mind.wake_at, child_mind.past) = (false, None, past);
-            brains.minds.get_mut(&grown).unwrap().due = true;
+            brains
+                .minds
+                .get_mut(&grown)
+                .unwrap()
+                .wake(crate::brain::Wake::Other);
             let (mut events, mut fed, mut thought) = (Vec::new(), false, false);
             for _ in 0..100 {
                 events.clear();
@@ -2890,7 +3014,8 @@ mod tests {
         world.step(rules, &mut Vec::new());
         hungry(&mut world, rules, child, 70);
         // Her store is what she carries: she keeps it until it is owed.
-        brains.minds.get_mut(&grown).unwrap().stores = super::super::Stores::wanting(1000);
+        brains.minds.get_mut(&grown).unwrap().stores =
+            super::super::Stores::wanting(1000).knowing(rules);
         if fed_by_her {
             let dep = rules.needs.dependence.clone();
             let need = need_kj_per_day(rules, world.body(child).unwrap());
@@ -2920,9 +3045,17 @@ mod tests {
         run(&mut world, &mut brains, 20);
         // Its mother comes home with 1000 kJ for her own.
         brains.minds.get_mut(&grown).unwrap().hearth_carried_kj = 1000;
-        brains.minds.get_mut(&grown).unwrap().due = true;
+        brains
+            .minds
+            .get_mut(&grown)
+            .unwrap()
+            .wake(crate::brain::Wake::Other);
         let at_once = run(&mut world, &mut brains, 300);
-        brains.minds.get_mut(&child).unwrap().due = true;
+        brains
+            .minds
+            .get_mut(&child)
+            .unwrap()
+            .wake(crate::brain::Wake::Other);
         let at_its_wake = at_once || run(&mut world, &mut brains, 300);
         (at_once, at_its_wake, brains, grown, child)
     }
@@ -3165,26 +3298,22 @@ mod tests {
             assert!(eats(decision.as_ref()), "{left} % fat, will {will}");
             assert_eq!(bar_told(&news), None);
         }
-        // The bar's draw, still read for the reserve, is made once a game
-        // day: a will of 50 does not change its mind from one tick to the
-        // next.
+        // The bar, still read for the reserve, weighs the hunger against
+        // the will, no die (O19, 4 December 2026): deeper into the very
+        // hungry band, the same will gives way.
         let rules = pooled();
-        let (mut world, mut brains, id) = carrying_home(&rules, 40, 50);
-        let first = gives_way(
-            &world,
-            &rules,
-            world.body(id).unwrap(),
-            &brains.minds[&id],
-            7,
+        let bar = |left: u64, will: u8| {
+            let (world, brains, id) = carrying_home(&rules, left, will);
+            gives_way(&world, &rules, world.body(id).unwrap(), &brains.minds[&id])
+        };
+        assert_eq!(bar(48, 50), None, "barely very hungry: its will holds");
+        assert_eq!(
+            bar(27, 50),
+            Some(HungerTier::VeryHungry),
+            "deep: it gives way"
         );
-        for _ in 0..20 {
-            world.step(&rules, &mut Vec::new());
-            let mind = brains.minds.get_mut(&id).unwrap();
-            assert_eq!(
-                gives_way(&world, &rules, world.body(id).unwrap(), mind, 7),
-                first
-            );
-        }
+        assert_eq!(bar(48, 0), None, "even no will holds at the band's top");
+        assert_eq!(bar(40, 100), None, "a strong will holds deep");
     }
 
     /// A grown body and a hungry child of five at the camp, the reserve
@@ -3267,7 +3396,7 @@ mod tests {
         thin(&mut world, &rules, ids[0], 10);
         let body = world.body(ids[0]).unwrap();
         assert_eq!(
-            gives_way(&world, &rules, body, &brains.minds[&ids[0]], 7),
+            gives_way(&world, &rules, body, &brains.minds[&ids[0]]),
             None
         );
     }

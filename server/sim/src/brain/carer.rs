@@ -32,7 +32,13 @@
 //!   some three to eight stay in camp when their mothers go out).
 //! - **She stands in its sight**: it lives its own day, but no walk of its
 //!   own takes it beyond its sight of her (the leash, [`leashed`]), but for
-//!   thirst. In the dark, near her, it lies down by her.
+//!   thirst: neither its end nor, along the part of its way it sees, any
+//!   point where, with the sight it will have there, it would no longer
+//!   see her (lot 3d of the mental map, 4 December 2026: before, only the
+//!   end was asked, with its sight from where it stood; its first step
+//!   into a wood, or one tile beyond its sight of her, lost her, it walked
+//!   back to her, saw her and set off again, every tick, 8,925 times on
+//!   seed 503). In the dark, near her, it lies down by her.
 //! - **Out of its sight**: it walks to where it last saw her, if it saw
 //!   her lately enough (`decisions.carer_look_minutes`, by day and by
 //!   night); there, not seeing her, it has lost her ([`News::CarerLost`])
@@ -81,7 +87,7 @@ pub(super) enum Watch {
 /// mother, grandmother or none. Else its mother alive, else its father,
 /// for a child walking on its own feet younger than the content's
 /// `decisions.follows_mother_years`; none otherwise.
-fn carer_of(
+pub(super) fn carer_of(
     world: &World,
     rules: &Content,
     (body, mind): (&Body, &Mind),
@@ -163,6 +169,7 @@ pub(super) fn turn(
         }
         mind.doing = Doing::Carer(carer);
         mind.carer.watch = Some((carer, Watch::Behind));
+        mind.slot.chooses(super::going::Going::Follow);
         return decide(
             mind,
             Intention::Follow {
@@ -261,8 +268,8 @@ fn look_for(
     if within(at, here, 1) {
         return lost(mind);
     }
-    if looking && !body.is_walking() && mind.stopped {
-        // Stopped short of the place: it cannot reach it.
+    if looking && !body.is_walking() && mind.barred(world, rules, (here, at)) {
+        // Its map holds what bars the way to the place: it cannot reach it.
         return lost(mind);
     }
     if looking && body.is_walking() && !called {
@@ -284,7 +291,9 @@ fn look_for(
 
 /// `decision`, by the leash of a child that sees its carer standing
 /// (O16): a walk of its own whose end lies beyond its sight of her is not
-/// taken, but for thirst; it stays, and thinks again when she walks.
+/// taken, nor one whose way, as far as it sees it, takes it where it would
+/// not see her ([`keeps_her`], lot 3d), but for thirst; it stays, and
+/// thinks again when she walks.
 pub(super) fn leashed(
     world: &World,
     rules: &Content,
@@ -301,12 +310,51 @@ pub(super) fn leashed(
         return decision;
     }
     let sight = sight_at(world, rules, here);
-    if within(target, her, sight) {
+    if within(target, her, sight) && keeps_her(world, rules, (here, sight, her), &d.intention) {
         return decision;
     }
     mind.doing = Doing::Nothing;
     mind.slot.say(Means::ByCarer);
     None
+}
+
+/// Whether a walk of its own keeps a child at `here`, seeing `sight`
+/// tiles, in its sight of its carer standing at `her`, all along the part
+/// of its way it sees (lot 3d of the mental map): the way its legs would
+/// take ([`World::way_planned`]: the way it sees round what it sees, or
+/// straight on), tile by tile within its sight, each with the sight it
+/// will have there ([`sight_at`]: the wood's edge it sees ahead). What it
+/// does not see of its way, it cannot weigh. A walk behind someone is
+/// weighed by its end alone.
+fn keeps_her(
+    world: &World,
+    rules: &Content,
+    (here, sight, her): (Pos, i32, Pos),
+    intention: &Intention,
+) -> bool {
+    let Intention::MoveTo { body, target } = *intention else {
+        return true;
+    };
+    let mut from = here;
+    for point in world.way_planned(body, target, rules) {
+        let (dx, dy) = (i64::from(point.x - from.x), i64::from(point.y - from.y));
+        let steps = dx.abs().max(dy.abs());
+        for k in 1..=steps {
+            let at = |d: i64, o: i32| {
+                o + i32::try_from((2 * d * k + steps).div_euclid(2 * steps)).unwrap_or(0)
+            };
+            let p = Pos::new(at(dx, from.x), at(dy, from.y));
+            if !within(p, here, sight) {
+                // Beyond its sight: the rest of its way it does not see.
+                return true;
+            }
+            if !within(her, p, sight_at(world, rules, p)) {
+                return false;
+            }
+        }
+        from = point;
+    }
+    true
 }
 
 /// What a child watches of its carer, between two thoughts (O16): its
@@ -333,6 +381,50 @@ pub(super) fn glance(world: &World, rules: &Content, body: &Body, mind: &mut Min
     if wake {
         mind.carer.watch = None;
         mind.carer.called = true;
-        mind.due = true;
+        // She sets off in its sight: walking behind her again is the
+        // following it chose, no new thought (the light brain, lot 3,
+        // [`behind_again`]); seeing it cannot, it thinks.
+        if watch == Watch::Near && seen.is_some_and(|b| walks_away(b, here)) && !mind.due {
+            mind.going = Some(super::going::Going::Follow);
+            mind.go_on = Some(super::Wake::Glance);
+        } else {
+            mind.wake(super::Wake::Glance);
+        }
     }
+}
+
+/// Its carer, seen, sets off again (the light brain, lot 3): it walks
+/// behind her as its thought chose before, with no new thought. Not when
+/// its carer is another now, out of its sight, not walking away, or when,
+/// fed by its hearth at its camp, it is left in camp: then it thinks.
+pub(super) fn behind_again(
+    world: &World,
+    rules: &Content,
+    (id, body, here): (BodyId, &Body, Pos),
+    mind: &mut Mind,
+    fed: bool,
+) -> Option<Decision> {
+    let carer = carer_of(world, rules, (body, mind), false)?;
+    let her = world
+        .body(carer)
+        .filter(|b| b.condition().vitality.points() > 0)?;
+    if !sees(world, rules, here, her)
+        || !walks_away(her, here)
+        || (fed && within(mind.ways.home, here, HOME_TILES))
+    {
+        return None;
+    }
+    mind.carer.called = false;
+    mind.carer.leash = None;
+    mind.carer.seen = Some((carer, her.pos(), world.tick().0));
+    mind.carer.watch = Some((carer, Watch::Behind));
+    mind.doing = Doing::Carer(carer);
+    Some(Decision {
+        intention: Intention::Follow {
+            body: id,
+            leader: carer,
+            target: her.pos(),
+        },
+        why: Why::Carer,
+    })
 }

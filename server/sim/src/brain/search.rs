@@ -7,9 +7,12 @@
 //! **No telepathy.** A mind keeps, of each close one (spouse, parent,
 //! child) it sat with at a fire, where and when it last saw it and the
 //! place it said there it was going to ([`KinSeen`]). At the dawn's fire
-//! a close one not seen for `search.after_nights` nights is noticed
-//! absent; one kin present, grown, goes to the place it said it was going
-//! to, or else to the last place it saw it. Never to where it is: the
+//! a close one out longer than it is known to stay out is noticed absent
+//! (O53, 4 December 2026: before, not before `search.after_nights` nights);
+//! each kin present, grown, weighs its care against its hunger, the most
+//! moved first, and goes to the place it said it was going to, or else to
+//! the last place it saw it; one who sees others go weighs its going the
+//! less (before, one kin went, the spouse first, then a parent, a child). Never to where it is: the
 //! searcher reads the world only within its own sight, as it walks.
 //!
 //! What it may see there: the absent alive (nothing more for now), its
@@ -40,9 +43,8 @@ use super::{
     place_centre, place_side, plan_done, sight_at, today, today_u32, within,
 };
 use crate::content::{Content, Sex};
-use crate::r#gen::scatter::{self, purpose};
 use crate::map::Pos;
-use crate::{Body, BodyId, Event, Intention, Place, World};
+use crate::{Body, BodyId, Event, Intention, World};
 
 /// What a close one is to the mind that remembers it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,6 +73,9 @@ pub(super) struct KinSeen {
     settled: bool,
     /// The last day the two sat at a fire together.
     fire_day: u32,
+    /// The fire they sat at that day: the fire of the campement where it
+    /// slept then (a dawn's circle, D64).
+    fire: Pos,
     /// The longest it is known to have stayed away from the fire and
     /// come back, in nights, and the day it came back from it.
     usual: u32,
@@ -170,6 +175,9 @@ pub enum Stayed {
     /// Noticed by children alone: no grown one at the fire answered them,
     /// each by its own care for the young.
     NoneAnswered,
+    /// No kin was moved enough: each one's care for the absent, shared
+    /// with those it saw set off, was no more than its hunger (O53).
+    Unmoved,
 }
 
 /// A step of a search, told as [`News::Search`].
@@ -385,11 +393,8 @@ impl Brains {
                 && self
                     .corpses
                     .get(&dead)
-                    .and_then(|c| world.item(*c))
-                    .is_some_and(|item| {
-                        matches!(item.place(), Place::Ground { pos }
-                            if within(pos, me.pos(), sight_at(world, rules, me.pos())))
-                    });
+                    .and_then(|c| world.lying_dead(dead, *c))
+                    .is_some_and(|pos| within(pos, me.pos(), sight_at(world, rules, me.pos())));
             if !(told || seen) {
                 self.unwidowed.push((id, dead, died));
                 continue;
@@ -488,7 +493,7 @@ impl Brains {
                     stage: Stage::Fetching(infant),
                     seen: None,
                 });
-                mind.due = true;
+                mind.wake(super::Wake::Search);
                 plan_done(mind);
                 if let Some(group) = plan
                     .and_then(|plan| plan.leader)
@@ -564,7 +569,7 @@ impl Brains {
                 None => body_within(corpses, world, who, (here, sight)).then_some(Sight::Dead),
             };
             if search.seen.is_some() {
-                mind.due = true;
+                mind.wake(super::Wake::Search);
             }
             true
         });
@@ -576,12 +581,14 @@ impl Brains {
     /// back after nights away is known to stay out that long (the
     /// longest kept, bounded, faded after `usual_seasons`); one whose
     /// home is elsewhere says so: it lives there.
-    fn sit_with_kin(&mut self, world: &World, rules: &Content, present: &[BodyId]) {
+    fn sit_with_kin(&mut self, world: &World, rules: &Content, (camp, present): (&Pos, &[BodyId])) {
         let Some(search) = &rules.needs.search else {
             return;
         };
         let (side, day) = (place_side(rules), today_u32(world));
         let camps = &self.reserves.camps;
+        let reach = rules.needs.camps.chain_tiles;
+        let fire_of = |home: Pos| camps.fire_by_chain(home, reach).unwrap_or(home);
         let season = world.calendar().days_per_cycle() / 4;
         // Who sits with whom.
         let mut ties: Vec<(BodyId, BodyId, Tie)> = Vec::new();
@@ -612,9 +619,9 @@ impl Brains {
             let Some(mind) = self.minds.get_mut(&p) else {
                 continue;
             };
-            // At another campement's fire (D64).
-            let elsewhere = camps.fire_of_home(mind.ways.home).unwrap_or(mind.ways.home)
-                != camps.fire_of_home(their_home).unwrap_or(their_home);
+            // At another campement's fire (D64), by the chain: a bed
+            // moved at dawn is still of the campement it lay by.
+            let elsewhere = fire_of(mind.ways.home) != fire_of(their_home);
             let seen = mind.kin.entry(k).or_insert(KinSeen {
                 tie,
                 day,
@@ -622,6 +629,7 @@ impl Brains {
                 going,
                 settled: false,
                 fire_day: day,
+                fire: *camp,
                 usual: 0,
                 usual_day: day,
                 lives: None,
@@ -636,7 +644,7 @@ impl Brains {
                 seen.usual_day = day;
             }
             (seen.tie, seen.day, seen.at, seen.going) = (tie, day, kin.pos(), going);
-            (seen.settled, seen.quiet, seen.fire_day) = (false, false, day);
+            (seen.settled, seen.quiet, seen.fire_day, seen.fire) = (false, false, day, *camp);
             seen.lives = elsewhere.then_some((their_home, day));
         }
     }
@@ -722,7 +730,7 @@ impl Brains {
             let sight = sight_at(world, rules, here);
             for (&k, seen) in &mut mind.kin {
                 let nights = day.saturating_sub(seen.day);
-                if present.contains(&k) || nights < search.after_nights {
+                if present.contains(&k) || nights == 0 {
                     continue;
                 }
                 if seen.lives.is_some_and(|(_, since)| {
@@ -836,8 +844,10 @@ impl Brains {
     /// than what it held, as a finding told at the fire is taken, and
     /// nobody goes. With none, each grown one present, free today,
     /// answers the child by its own care for the young (D58, its innate
-    /// care: the chance, in per cent, that it stands up); the first on its
-    /// feet goes to the place the child says, and the others see it go
+    /// care, more for its own kin) against its own hunger (O54, 4 December
+    /// 2026: before, its care was the chance of a die); the most moved is
+    /// first on its feet, goes to the place the child says, and the
+    /// others see it go
     /// (no telepathy, amended 1 December 2026: before, the code sent the
     /// one whose hidden care was highest). Who went, and for which child;
     /// or why nobody.
@@ -880,21 +890,26 @@ impl Brains {
         if free.is_empty() {
             return Err(Stayed::Young);
         }
-        // Each draws when it would stand up; it stands if its own care
-        // moves it. The soonest up goes.
-        let day = today(world);
+        // Each weighs it (O54, 4 December 2026, D61's frame; before, a die
+        // on its care): its care for the young, doubled for one of its
+        // own kin (`pooling.own_care_percent`), against its own hunger
+        // today; it stands when its care is more. The most moved is the
+        // soonest up and goes; the others see it go.
+        let own = u64::from(rules.needs.pooling.own_care_percent);
         let helper = free
             .iter()
             .filter_map(|&p| {
-                let care = u64::from(self.minds.get(&p)?.care);
-                let draw = scatter::roll(
-                    self.seed,
-                    purpose::SEARCH_ANSWER,
-                    &[u64::from(p.0), day, u64::from(who.0)],
-                ) % 100;
-                (draw < care).then_some((draw, p))
+                let mind = self.minds.get(&p)?;
+                let care = u64::from(mind.care);
+                let care = if mind.kin.contains_key(&who) {
+                    (care * own / 100).min(100)
+                } else {
+                    care
+                };
+                let hunger = u64::from(world.body(p)?.condition().hunger.points());
+                (care > hunger).then(|| (care - hunger, p))
             })
-            .min()
+            .max_by_key(|&(moved, p)| (moved, std::cmp::Reverse(p)))
             .map(|(_, p)| p);
         let Some(helper) = helper else {
             return Err(Stayed::NoneAnswered);
@@ -906,11 +921,15 @@ impl Brains {
     /// The absences noticed at the dawn's fires, once the day is said.
     /// Each present first notes the close ones sitting there with it,
     /// and hears what the searchers found. Then each close one not at
-    /// this fire nor seen from it, not known to live elsewhere, not seen
-    /// for `search.after_nights` nights and out longer than it is known
-    /// to stay out, is noticed: one kin goes (its spouse first, then a
-    /// parent, then a child; grown, holding no goal, not moving today),
-    /// leaving the group of its day; the others know it went. Noticed by
+    /// this fire nor seen from it, not known to live elsewhere, out longer
+    /// than it is known to stay out, is noticed. Each kin, grown, holding
+    /// no goal, not moving today, weighs its care for its close one (its
+    /// care, `pooling.own_care_percent` of it for its own) against its
+    /// hunger today, the most moved first; one who saw others set off
+    /// weighs its going the less, its care shared among them and itself
+    /// (O53, 4 December 2026: before, one kin went, the spouse first, then
+    /// a parent, a child). Each who goes leaves the group of its day; the
+    /// others know it went. Noticed by
     /// children alone, they tell the fire ([`Brains::child_tells`]).
     #[allow(
         clippy::too_many_lines,
@@ -928,10 +947,25 @@ impl Brains {
         let started = Instant::now();
         let (day, now) = (today_u32(world), world.tick().0);
         for (camp, present) in circles {
-            self.sit_with_kin(world, rules, present);
+            self.sit_with_kin(world, rules, (camp, present));
             self.tell_findings(world, rules, present);
             for (who, mut by) in self.missed_at(world, rules, present) {
-                by.sort_unstable();
+                // The most moved first (O53): its care for a close one
+                // against its hunger today.
+                let moved = |brains: &Self, p: BodyId| -> (u64, u64) {
+                    let care = brains.minds.get(&p).map_or(0, |m| {
+                        (u64::from(m.care) * u64::from(rules.needs.pooling.own_care_percent) / 100)
+                            .min(100)
+                    });
+                    let hunger = world
+                        .body(p)
+                        .map_or(100, |b| u64::from(b.condition().hunger.points()));
+                    (care, hunger)
+                };
+                by.sort_by_key(|&(tie, p)| {
+                    let (care, hunger) = moved(self, p);
+                    (std::cmp::Reverse(care.saturating_sub(hunger)), tie, p)
+                });
                 // The measure of the notice, as its first kin holds it.
                 let first = self.minds.get(&by[0].1).and_then(|m| m.kin.get(&who));
                 let noticed = self.news.len();
@@ -948,9 +982,11 @@ impl Brains {
                     at: now,
                 });
                 let mut gone = false;
+                let mut went = 0_u64;
                 let mut why = None;
                 let mut young = Vec::new();
                 for &(tie, p) in &by {
+                    let (care, hunger) = moved(self, p);
                     let stays = self.stays(world, rules, p);
                     let Some(seen) = self.minds.get_mut(&p).and_then(|m| m.kin.get_mut(&who))
                     else {
@@ -959,9 +995,6 @@ impl Brains {
                     seen.settled = true;
                     let to = seen.going.unwrap_or(seen.at);
                     let (said, nights) = (seen.going.is_some(), day.saturating_sub(seen.day));
-                    if gone {
-                        continue;
-                    }
                     if stays == Some(Stayed::Young) {
                         young.push(p);
                     }
@@ -970,7 +1003,13 @@ impl Brains {
                         why = why.or(stays);
                         continue;
                     }
+                    // Its care shared with those it saw set off.
+                    if care / (went + 1) <= hunger {
+                        why = why.or(Some(Stayed::Unmoved));
+                        continue;
+                    }
                     gone = true;
+                    went += 1;
                     let from = world.body(p).map_or(to, Body::pos);
                     self.set_off(world, p, who, to);
                     self.news.push(News::Search {
@@ -1041,9 +1080,10 @@ fn body_within(
     who: BodyId,
     (here, sight): (Pos, i32),
 ) -> bool {
-    corpses.get(&who).and_then(|c| world.item(*c)).is_some_and(
-        |item| matches!(item.place(), Place::Ground { pos } if within(pos, here, sight)),
-    )
+    corpses
+        .get(&who)
+        .and_then(|c| world.lying_dead(who, *c))
+        .is_some_and(|pos| within(pos, here, sight))
 }
 
 /// Nanoseconds since `started`, saturated.
@@ -1062,6 +1102,30 @@ fn found(rules: &Content, mind: &mut Mind, who: BodyId, at: Pos, day: u32, what:
         .len()
         .saturating_sub(usize::try_from(kept).unwrap_or(usize::MAX));
     mind.findings.drain(..over);
+}
+
+impl KinSeen {
+    /// Where it is known to live, if not at the mind's own hearth, and
+    /// since when.
+    #[cfg(test)]
+    pub(super) fn lives(&self) -> Option<(Pos, u32)> {
+        self.lives
+    }
+
+    /// Whether it lives at the campement of the fire `fire`, as the mind
+    /// knows it (C4 of the inventory of whispers, 6 December 2026): the
+    /// two last sat at that fire, and it did not say there, nor was it
+    /// found or told since, that it lives at another campement's
+    /// (`fire_of`: the fire of the campement a home spot is of by the
+    /// chain, if any; a spot beyond every home says nothing). One that moved
+    /// away while the mind was out is still believed there until the
+    /// mind learns it.
+    pub(super) fn lives_at(&self, fire: Pos, fire_of: impl Fn(Pos) -> Option<Pos>) -> bool {
+        self.fire == fire
+            && self
+                .lives
+                .is_none_or(|(home, _)| fire_of(home).is_none_or(|f| f == fire))
+    }
 }
 
 /// What a child takes of the reason a grown kin gave it at the fire not
@@ -1176,7 +1240,8 @@ pub(super) fn turn(
             Some(Sight::Alive(at, home)) => {
                 // Another hearth than its own (D64: another campement's
                 // fire): it lives there.
-                let fire = |h: Pos| camps.fire_of_home(h).unwrap_or(h);
+                let reach = rules.needs.camps.chain_tiles;
+                let fire = |h: Pos| camps.fire_by_chain(h, reach).unwrap_or(h);
                 let lives = (fire(home) != fire(mind.ways.home)).then_some(home);
                 let day = today_u32(world);
                 if let Some(seen) = mind.kin.get_mut(&who) {
@@ -1239,7 +1304,7 @@ pub(super) fn turn(
             search.stage = Stage::Taking(infant);
             mind.search = Some(search);
             mind.doing = Doing::Nothing;
-            mind.due = true;
+            mind.wake(super::Wake::Search);
             return Turn::Decide(Some(Decision {
                 intention: Intention::Carry {
                     body: id,
@@ -1249,8 +1314,8 @@ pub(super) fn turn(
                 why: Why::Search,
             }));
         }
-        if mind.doing == Doing::Search && mind.stopped {
-            // Stopped short of it: it cannot get there.
+        if mind.barred(world, rules, (here, at)) {
+            // Its map holds what bars the way there: it cannot get there.
             return end(mind);
         }
         mind.search = Some(search);
@@ -1266,7 +1331,7 @@ pub(super) fn turn(
             let home = Some((today(world), TripChoice::Home));
             if mind.out != home {
                 mind.out = home;
-                mind.due = true;
+                mind.wake(super::Wake::Search);
                 return Turn::Decide(None);
             }
             return Turn::Go;
@@ -1301,7 +1366,7 @@ pub(super) fn turn(
             search.stage = Stage::Giving(infant, nurse, true);
             mind.search = Some(search);
             mind.doing = Doing::Nothing;
-            mind.due = true;
+            mind.wake(super::Wake::Search);
             return Turn::Decide(Some(Decision {
                 intention: Intention::Carry {
                     body: id,
@@ -1311,7 +1376,7 @@ pub(super) fn turn(
                 why: Why::Search,
             }));
         }
-        if mind.doing == Doing::Search && mind.stopped {
+        if mind.barred(world, rules, (here, at)) {
             return end(mind);
         }
         mind.search = Some(search);

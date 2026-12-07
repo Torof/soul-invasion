@@ -43,7 +43,7 @@ struct Memo {
     /// ticks a day, dusk) and its lux.
     sky: Option<((u64, u64, u64, u64), f64)>,
     /// The tick of the dark by (ticks a day, dusk).
-    dark: BTreeMap<(u64, u64), u64>,
+    dark: BTreeMap<(u64, u64, bool), u64>,
     /// The distance seen by (luminance's bits, target's size and contrast).
     seen: BTreeMap<(u64, u32, u32), u32>,
 }
@@ -147,26 +147,47 @@ pub fn moon_lights(
 /// night is not read on the sun.
 #[must_use]
 pub fn open_dark_tick(light: &Light, per_day: u64, dusk_tick: u64) -> u64 {
-    let key = (per_day, dusk_tick);
+    dark_tick(light, per_day, dusk_tick, false)
+}
+
+/// [`open_dark_tick`] on open ground, or under the canopy of a wood
+/// (`forest`), where the dark comes sooner (7 December 2026, step 3 of
+/// the core refound: the hour a body sets itself is read on the light
+/// where it gathers).
+#[must_use]
+pub fn dark_tick(light: &Light, per_day: u64, dusk_tick: u64, forest: bool) -> u64 {
+    let key = (per_day, dusk_tick, forest);
     if let Some(tick) = memo(light, |m| m.dark.get(&key).copied()) {
         return tick;
     }
-    let tick = open_dark_tick_weighed(light, per_day, dusk_tick);
+    let tick = dark_tick_weighed(light, per_day, dusk_tick, forest);
     memo(light, |m| m.dark.insert(key, tick));
     tick
 }
 
-/// [`open_dark_tick`] weighed.
-fn open_dark_tick_weighed(light: &Light, per_day: u64, dusk_tick: u64) -> u64 {
+/// [`dark_tick`] weighed.
+fn dark_tick_weighed(light: &Light, per_day: u64, dusk_tick: u64, forest: bool) -> u64 {
     let per_day = per_day.max(2);
     let dusk = dusk_tick.clamp(1, per_day - 1);
     let stars = f64::from(light.starlight_micro_lux) / 1_000_000.0;
     let dark = |tick: u64| {
-        let lux = sun_lux(light, sun_altitude(light, tick, per_day, dusk)) + stars;
-        seen_mm_weighed(light, &light.fruit, ground_luminance(light, lux)) < light.reach_mm
+        let sun = through_canopy(
+            light,
+            sun_lux(light, sun_altitude(light, tick, per_day, dusk)),
+            forest,
+        );
+        seen_mm_weighed(light, &light.fruit, ground_luminance(light, sun + stars)) < light.reach_mm
     };
-    // Bisection between dusk, still light, and the middle of the night.
+    // Bisection between a time still light (dusk on open ground; under
+    // the canopy, halfway to it from the day's start) and the middle of
+    // the night.
     let (mut lo, mut hi) = (dusk, dusk + (per_day - dusk) / 2);
+    if forest {
+        lo = dusk / 2;
+        if dark(lo) {
+            return lo;
+        }
+    }
     if !dark(hi) {
         return per_day;
     }
@@ -365,6 +386,18 @@ mod tests {
         assert!((1760..1850).contains(&at), "{at}");
         let lux = sun_lux(&light, sun_altitude(&light, at, 2400, 1680));
         assert!(lux < 1.0, "{lux}");
+    }
+
+    #[test]
+    fn under_a_canopy_the_dark_comes_sooner() {
+        // Step 3 of the core refound (7 December 2026): the hour a body
+        // sets itself is read on the light where it gathers.
+        let light = Light::placeholders();
+        let open = open_dark_tick(&light, 2400, 1680);
+        let wood = dark_tick(&light, 2400, 1680, true);
+        assert!(wood < open, "{wood} {open}");
+        assert!(wood > 1200, "{wood}: by day, light enough in a wood");
+        assert_eq!(dark_tick(&light, 2400, 1680, false), open);
     }
 
     #[test]

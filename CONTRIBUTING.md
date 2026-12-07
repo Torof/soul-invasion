@@ -32,10 +32,10 @@ as welcome as technical ones.
    - Server: `cd server && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
    - Client: `godot --headless --path client --import && godot --headless --path client -s tests/run_tests.gd`
    - A change to what the client ships (art, scenes, the export preset): `client/tools/export_size.sh` prints what the game weighs, to put in the pull request (D39).
-6. The CI must be green. Pull requests that touch a **protected area**
-   (`docs/`, the protocol, dependencies, storage schema, `.github/`, licenses)
-   need the project lead's approval, given by the `lead-approved` label; the
-   rest merges automatically once the CI passes.
+6. The CI must be green, and the pull request then merges automatically.
+   A sensitive change (the protocol, dependencies, the storage schema,
+   `.github/`, licences) needs the project lead's yes first, said in the
+   pull request.
 
 Architecture rules that every change must respect are summarised in
 [`CLAUDE.md`](CLAUDE.md) (written for AI-assisted sessions, but valid for

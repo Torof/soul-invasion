@@ -85,17 +85,17 @@ impl World {
         parent_of(a, b) || parent_of(b, a) || share(a.mother, b.mother) || share(a.father, b.father)
     }
 
-    /// The conceptions of a quarter of an age-year (D49, amended; D09,
-    /// amended 24 November 2026: a season while the age-year is the
-    /// cycle), at the dawn of each of the quarter's first `conceive_nights`
-    /// days: every woman of the content's fertile years, not weak, carrying
-    /// no infant and no unborn child, whose spouse is alive within its
-    /// reach that dawn, conceives with the chance her reserve's gain gives
-    /// (amended 25 November 2026: fertility follows the gain, see
-    /// [`conceive_chance`]), drawn from the seed, her id, the age-year and
-    /// the quarter: one draw a quarter, met on any of those dawns her
-    /// spouse is back.
-    pub(crate) fn conceive(&mut self, rules: &Content, age_year: u64, quarter: u8) {
+    /// The conceptions of a night (D49, amended; O63, 4 December 2026), at
+    /// each dawn: every woman of the content's fertile years, not weak,
+    /// carrying no infant and no unborn child, whose spouse is alive
+    /// within its reach that dawn, conceives with a chance a night drawn
+    /// from the seed, her id and the day. That chance is the one her
+    /// reserve's gain gives for a quarter of an age-year (amended 25
+    /// November 2026, see [`conceive_chance`]) spread over the quarter's
+    /// `nights` ([`nightly_ppm`]): a quarter of nights together gives it
+    /// whole, at any pace of ages. Before, one draw a quarter, met only on
+    /// its first `conceive_nights` dawns.
+    pub(crate) fn conceive(&mut self, rules: &Content, day: u64, nights: u64) {
         if !self.life {
             return;
         }
@@ -105,6 +105,7 @@ impl World {
         let today = self.today();
         let seed = self.life_dice();
         let mut conceived = Vec::new();
+        let mut nightly = std::collections::BTreeMap::new();
         for woman in &self.bodies {
             if woman.sex != Sex::Female
                 || woman.pregnant.is_some()
@@ -125,12 +126,12 @@ impl World {
             if tiles_apart(spouse.pos(), woman.pos()) > reach {
                 continue;
             }
-            if scatter::chance(
-                u32::try_from(chance * 10).unwrap_or(1000),
-                seed,
-                purpose::LIFE_CONCEIVE,
-                &[u64::from(woman.id.0), age_year, u64::from(quarter)],
-            ) {
+            let ppm = *nightly
+                .entry(chance)
+                .or_insert_with(|| nightly_ppm(chance, nights));
+            if scatter::roll(seed, purpose::LIFE_CONCEIVE, &[u64::from(woman.id.0), day]) % MILLION
+                < ppm
+            {
                 conceived.push((woman.id, spouse.id));
             }
         }
@@ -192,6 +193,7 @@ impl World {
         let hour = (self.calendar.ticks_per_day() / 24).max(1);
         if tick_of_day != 0 && tick_of_day.is_multiple_of(hour) {
             self.illness_hour(rules);
+            self.beasts_hour(rules, events);
         }
         if tick_of_day == 0 {
             self.illness_dawn(rules);
@@ -704,6 +706,39 @@ impl World {
     }
 }
 
+const MILLION: u64 = 1_000_000;
+
+/// The chance a night, in millionths, that a quarter's `nights` nights
+/// turn into `per_cent` over the quarter (O63, 4 December 2026): the
+/// least `p` with `(1 - p)^nights` no more than `1 - per_cent`, so that
+/// a night together is worth the same whatever the pace of ages. Every
+/// night when `per_cent` is a hundred, never at nought.
+#[must_use]
+pub fn nightly_ppm(per_cent: u64, nights: u64) -> u64 {
+    if per_cent == 0 {
+        return 0;
+    }
+    if per_cent >= 100 {
+        return MILLION;
+    }
+    let target = u128::from(MILLION - per_cent * 10_000);
+    let left = |p: u64| {
+        (0..nights.max(1)).fold(u128::from(MILLION), |s, _| {
+            s * u128::from(MILLION - p) / u128::from(MILLION)
+        })
+    };
+    let (mut low, mut high) = (0, MILLION);
+    while low < high {
+        let mid = u64::midpoint(low, high);
+        if left(mid) <= target {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    low
+}
+
 /// A woman's chance to conceive this quarter, in percent (D49, amended
 /// 25 November 2026: fertility follows the gain): never when weak; the
 /// content's chance by her reserve's gain ([`Body::reserve_gain_percent`]),
@@ -858,23 +893,24 @@ mod tests {
     }
 
     #[test]
-    fn a_fertile_fed_wife_with_her_husband_near_conceives_at_a_seasons_start() {
+    fn a_fertile_fed_wife_with_her_husband_near_conceives_on_a_night_together() {
+        // A certain chance: the first dawn is enough (O63, 4 December
+        // 2026: any night, not the season's first ones).
         let mut rules = fed_rules();
         certain(&mut rules);
-        // The season's dawn alone (the tests' seasons last two days).
-        rules.needs.life.conceive_nights = 1;
         let mut w = world();
         let (wife, husband) = couple_of(&mut w);
         let mut events = Vec::new();
-        w.step(&rules, &mut events);
-        assert!(!w.time().is_season_start());
-        assert_eq!(pregnancy(&w, wife), None, "only at a season's start");
         to_season_start(&mut w, &rules, &mut events);
+        to_dawn(&mut w, &rules, &mut events);
+        assert!(!w.time().is_season_start());
         let today = w.today();
+        let conceived = pregnancy(&w, wife).expect("with child").since_day;
+        assert!(conceived <= today);
         assert_eq!(
             pregnancy(&w, wife),
             Some(Pregnancy {
-                since_day: today,
+                since_day: conceived,
                 father: husband,
             })
         );
@@ -882,7 +918,7 @@ mod tests {
         to_season_start(&mut w, &rules, &mut events);
         assert_eq!(
             pregnancy(&w, wife).map(|p| p.since_day),
-            Some(today),
+            Some(conceived),
             "not twice"
         );
     }
@@ -897,57 +933,57 @@ mod tests {
     }
 
     #[test]
-    fn a_husband_back_on_one_of_the_seasons_first_dawns_is_in_time_and_not_after() {
+    fn a_husband_back_on_any_dawn_of_the_season_is_in_time() {
+        // Seasons of ten days (the tests' calendar has seasons of two).
+        // Away, never; back on the sixth dawn, that night (O63, 4 December
+        // 2026: before, only on the season's first four dawns).
         let mut rules = fed_rules();
         certain(&mut rules);
-        let nights = u64::from(rules.needs.life.conceive_nights);
-        // Seasons of ten days, longer than the first dawns (the tests'
-        // calendar has seasons of two).
-        let long = || {
-            let calendar = calendar().with_days_per_cycle(40).unwrap();
-            let mut w = World::empty(calendar, Map::filled(128, 16, Terrain::Grass));
-            w.set_life(true);
-            w
-        };
-        assert!(
-            nights > 1 && nights < 10,
-            "a few dawns, fewer than the season's days"
-        );
+        // Apart long, they do not part here.
+        rules.needs.life.part_after_days = 0;
+        let calendar = calendar().with_days_per_cycle(40).unwrap();
+        let mut w = World::empty(calendar, Map::filled(128, 16, Terrain::Grass));
+        w.set_life(true);
         let mut events = Vec::new();
         let away = Pos::new(110, 5).centre();
-
-        let mut w = long();
         let (wife, husband) = couple_of(&mut w);
         let home = w.body(husband).unwrap().at;
         set(&mut w, husband, |b| b.at = away);
         to_season_start(&mut w, &rules, &mut events);
-        assert_eq!(pregnancy(&w, wife), None, "away at the season's dawn");
-        set(&mut w, husband, |b| b.at = home);
-        to_dawn(&mut w, &rules, &mut events);
-        assert_eq!(w.time().day_of_season(), 1);
-        assert!(pregnancy(&w, wife).is_some(), "back the next dawn: in time");
-
-        let mut w = long();
-        let (wife, husband) = couple_of(&mut w);
-        set(&mut w, husband, |b| b.at = away);
-        to_season_start(&mut w, &rules, &mut events);
-        for _ in 1..nights {
+        for _ in 0..4 {
             to_dawn(&mut w, &rules, &mut events);
         }
-        assert_eq!(
-            w.time().day_of_season(),
-            nights - 1,
-            "the last of the first dawns"
-        );
-        events.clear();
+        assert_eq!(w.time().day_of_season(), 4);
+        assert_eq!(pregnancy(&w, wife), None, "away every dawn");
         set(&mut w, husband, |b| b.at = home);
         to_dawn(&mut w, &rules, &mut events);
-        assert_eq!(w.time().day_of_season(), nights);
+        assert_eq!(w.time().day_of_season(), 5);
         assert_eq!(
-            pregnancy(&w, wife),
-            None,
-            "back after the first dawns: next season"
+            pregnancy(&w, wife).map(|p| p.since_day),
+            Some(w.today()),
+            "back on the sixth dawn: in time"
         );
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss)]
+    fn a_quarters_chance_is_spread_over_its_nights() {
+        assert_eq!(nightly_ppm(0, 12), 0);
+        assert_eq!(nightly_ppm(100, 12), MILLION);
+        assert_eq!(nightly_ppm(40, 1), 400_000);
+        // Two nights of 22.5 %: 40 % over the two.
+        let two = nightly_ppm(40, 2);
+        assert!((225_000..226_000).contains(&two), "{two}");
+        // Whatever the nights, the quarter's nights together give its
+        // chance, within a millionth a night.
+        for nights in [1, 2, 12, 90] {
+            let p = nightly_ppm(40, nights);
+            let left = (0..nights).fold(1.0_f64, |s, _| s * (1.0 - p as f64 / 1e6));
+            assert!(
+                (left - 0.6).abs() < 0.001 * nights as f64,
+                "{nights}: {left}"
+            );
+        }
     }
 
     #[test]
@@ -1146,14 +1182,13 @@ mod tests {
 
     #[test]
     fn the_contents_share_of_wives_conceive_each_season_the_same_ones_every_run() {
-        let mut rules = fed_rules();
+        let rules = fed_rules();
         // Fed and full: the table's best, whatever her gain.
         assert_eq!(
             rules.needs.life.conceive_percent_by_gain.last().unwrap().1,
             40
         );
-        // The season's dawn alone (the tests' seasons last two days).
-        rules.needs.life.conceive_nights = 1;
+        // A season's two nights (the tests' seasons last two days).
         let run = || {
             let mut w = world();
             for i in 0..200 {
@@ -1163,7 +1198,11 @@ mod tests {
                 let husband = person(&mut w, x, y + 1, 27, Sex::Male);
                 wed(&mut w, wife, husband);
             }
-            to_season_start(&mut w, &rules, &mut Vec::new());
+            let mut events = Vec::new();
+            assert!(w.time().is_season_start());
+            to_dawn(&mut w, &rules, &mut events);
+            to_dawn(&mut w, &rules, &mut events);
+            assert_eq!(w.time().day_of_season(), 0);
             w.bodies
                 .iter()
                 .filter(|b| b.pregnant.is_some())
@@ -1176,7 +1215,7 @@ mod tests {
             "{} of 200 conceived, about 40 % expected",
             first.len()
         );
-        assert_eq!(first, run(), "fixed by the seed, the id and the season");
+        assert_eq!(first, run(), "fixed by the seed, the id and the night");
     }
 
     #[test]

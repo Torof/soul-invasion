@@ -31,7 +31,6 @@ fn couple() -> (World, Content, Brains, BodyId, BodyId) {
     let mut rules = Content::sample();
     rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
     rules.needs.search = Some(Search {
-        after_nights: 1,
         ..Search::placeholders()
     });
     let mut brains = Brains::new(7);
@@ -394,7 +393,11 @@ fn who_finds_her_body_learns_her_death_itself() {
     // found, as one told it, wherever it then stands.
     let (mut world, rules, mut brains, husband, wife, _) = she_died_out_there();
     put(&mut world, &rules, husband, Pos::new(110, 8));
-    brains.minds.get_mut(&husband).unwrap().due = true;
+    brains
+        .minds
+        .get_mut(&husband)
+        .unwrap()
+        .wake(crate::brain::Wake::Other);
     brains.think(&world, &rules, &[]);
     assert!(
         brains.told_dead.contains(&(husband, wife)),
@@ -570,6 +573,8 @@ fn one_seen_from_the_fire_is_at_the_camp_and_not_missed() {
 fn found_alive_at_another_hearth_she_lives_there_and_her_kin_hear_it_at_the_fire() {
     let (mut world, rules, mut brains, husband, wife) = couple();
     let daughter = kin_of(&mut world, &rules, &mut brains, (20, wife, Some(husband)));
+    // She cares too little to go herself (O53): her father goes.
+    brains.minds.get_mut(&daughter).unwrap().care = 0;
     let said = Pos::new(150, 5);
     says(&world, &rules, brains.minds.get_mut(&wife).unwrap(), said);
     let all = [(CAMP, vec![husband, wife, daughter])];
@@ -624,6 +629,68 @@ fn found_alive_at_another_hearth_she_lives_there_and_her_kin_hear_it_at_the_fire
         "{quiet:?}"
     );
     assert!(brains.minds.values().all(|m| m.search.is_none()));
+}
+
+/// A wife gone out, her husband and their grown daughter at the fire:
+/// each with its care and its hunger.
+fn missed_by(
+    care: [u8; 2],
+    hunger: [u8; 2],
+) -> (Vec<(BodyId, BodyId, SearchStep)>, BodyId, BodyId) {
+    let (mut world, rules, mut brains, husband, wife) = couple();
+    let daughter = kin_of(&mut world, &rules, &mut brains, (20, wife, Some(husband)));
+    says(&world, &rules, brains.minds.get_mut(&wife).unwrap(), FAR);
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, daughter])]);
+    put(&mut world, &rules, wife, FAR);
+    next_day(&mut world);
+    for (i, id) in [husband, daughter].into_iter().enumerate() {
+        brains.minds.get_mut(&id).unwrap().care = care[i];
+        let index = world.index_of(id).unwrap();
+        world.bodies[index].condition.hunger = crate::Gauge::at(hunger[i].into());
+    }
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, daughter])]);
+    (steps(&mut brains), husband, daughter)
+}
+
+fn begun(told: &[(BodyId, BodyId, SearchStep)]) -> Vec<BodyId> {
+    told.iter()
+        .filter(|t| matches!(t.2, SearchStep::Begun { .. }))
+        .map(|t| t.0)
+        .collect()
+}
+
+#[test]
+fn each_kin_moved_enough_goes_the_most_moved_first() {
+    // Her care for her own, 100 at most, against no hunger; his 60.
+    let (told, husband, daughter) = missed_by([30, 100], [0, 0]);
+    assert!(matches!(
+        told[0].2,
+        SearchStep::Noticed { stayed: None, .. }
+    ));
+    assert_eq!(begun(&told), [daughter, husband]);
+}
+
+#[test]
+fn one_who_saw_another_go_weighs_its_going_the_less() {
+    // His 60 alone would beat a hunger of 40; shared with her who went
+    // first, 30 does not.
+    let (told, _, daughter) = missed_by([30, 100], [40, 0]);
+    assert_eq!(begun(&told), [daughter]);
+    let (told, husband, _) = missed_by([30, 0], [40, 0]);
+    assert_eq!(begun(&told), [husband]);
+}
+
+#[test]
+fn hungrier_than_it_cares_nobody_goes_and_it_is_said_why() {
+    let (told, _, _) = missed_by([30, 40], [70, 90]);
+    assert_eq!(begun(&told), []);
+    assert!(matches!(
+        told[0].2,
+        SearchStep::Noticed {
+            stayed: Some(super::search::Stayed::Unmoved),
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -762,6 +829,7 @@ fn a_grown_kin_who_misses_her_too_but_holds_a_goal_stops_nobody() {
         to: super::GoalTo::Home(Pos::new(100, 100)),
         day: 0,
         load_kj: 0,
+        tiles: 0,
     });
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, stranger, child])]);
     let told = steps(&mut brains);
@@ -934,4 +1002,28 @@ fn a_drink_from_a_hollow_is_no_water_place_for_the_infant_nor_its_carrier() {
         assert_eq!(kept(infant), !hollow, "the infant (hollow: {hollow})");
         assert_eq!(kept(wife), !hollow, "its carrier (hollow: {hollow})");
     }
+}
+
+#[test]
+fn kin_at_one_circle_live_at_one_campement_though_a_bed_moved_at_dawn() {
+    // 6 December 2026, found by the C4 replay of seed 503: a home moved
+    // since the last sync (a bed moved at dawn, D70) belonged to no
+    // campement, so a spouse sitting at the same fire was noted living
+    // elsewhere. The campement is read by the chain (D64).
+    let (world, rules, mut brains, husband, wife) = couple();
+    brains.sync_camps(&world, &rules);
+    brains.minds.get_mut(&wife).unwrap().ways.home = Pos::new(8, 5);
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
+    assert_eq!(brains.minds[&husband].kin[&wife].lives(), None);
+    assert_eq!(brains.minds[&wife].kin[&husband].lives(), None);
+    // A home set beyond every home of the campement: it lives there.
+    let far = Pos::new(100, 5);
+    brains.minds.get_mut(&wife).unwrap().ways.home = far;
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
+    assert_eq!(
+        brains.minds[&husband].kin[&wife]
+            .lives()
+            .map(|(home, _)| home),
+        Some(far)
+    );
 }
