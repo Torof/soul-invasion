@@ -255,8 +255,17 @@ impl World {
         for y in low.y..=high.y {
             for x in low.x..=high.x {
                 let chunk = ChunkPos::new(x, y);
-                // Not the food kept in a store (D58), as `items_near`.
-                for i in self.laid_in(chunk) {
+                // Not the food kept in a store (D58), as `items_near`; by
+                // the tile each was laid on first, the item read only near
+                // (lesson 3, 7 December 2026).
+                for (id, laid) in self.laid_tiles_in(chunk) {
+                    if laid.is_some_and(|p| !near(p)) {
+                        continue;
+                    }
+                    let Some(i) = self.items.get(&id) else {
+                        continue;
+                    };
+                    debug_assert!(laid.is_none() || laid == i.pos(), "laid where it lies");
                     if let Some(p) = i.pos().filter(|&p| near(p))
                         && wanted(i.material())
                     {

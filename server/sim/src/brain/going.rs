@@ -488,7 +488,7 @@ fn corner(
         } else {
             mind.stores.wanted() + mind.hearth_owed()
         };
-        let carried = carried_believed(world, rules, id, &mind.stores);
+        let carried = carried_believed(world, rules, id, mind);
         let full = carried >= wanted
             || carried + pooling::known_share_kj(world, rules, land.reserves, mind) >= wanted;
         if full && !on_the_way(world, land.groups, id, mind) {
@@ -591,20 +591,21 @@ fn corner_picks(
     taken: &[(crate::map::ChunkPos, crate::crops::Source)],
     (key, now, here): (super::PlaceKey, u64, Pos),
 ) -> Option<Vec<(super::Aim, super::Bears, u32)>> {
-    if let Some(picks) = super::corner_plants_now(world, land.food, mind, taken, (key, now)) {
+    if let Some(picks) =
+        super::corner_plants_now(world, (land.food, land.bearers), mind, taken, (key, now))
+    {
         return Some(picks);
     }
-    let picks = read_place(
+    let read = read_place(
         world,
         rules,
         (land.food, land.bearers),
         mind,
         taken,
         (key, now, here),
-    )?
-    .picks;
-    super::keep_corner_plants(mind, &picks);
-    Some(picks)
+    )?;
+    super::keep_corner_plants(mind, &read.picks, &read.index);
+    Some(read.picks)
 }
 
 /// The next point of its walk by its map (lot 3): stopped at the point it

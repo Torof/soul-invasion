@@ -617,6 +617,12 @@ pub struct Body {
     /// never stored.
     #[serde(skip)]
     stowed_g: u32,
+    /// How many times what it carries changed (an item taken or let go, a
+    /// carried item lighter or heavier), counted since the world was made
+    /// or read back: a mind counts what it carries once a change (lesson
+    /// 3, 7 December 2026). Derived, never stored.
+    #[serde(skip)]
+    arms: u64,
     /// The work it is busy at, if any (D45): gathering, a pinch at a time.
     #[serde(default)]
     work: Option<Work>,
@@ -866,6 +872,7 @@ impl Body {
     }
 
     fn let_go(&mut self, item: ItemId) {
+        self.arms = self.arms.wrapping_add(1);
         if self.held == Some(item) {
             self.held = None;
         }
@@ -915,6 +922,13 @@ impl Body {
     /// Grams the body carries in all, as last weighed.
     pub fn load_g(&self) -> u32 {
         self.load_g
+    }
+
+    /// How many times what it carries changed since the world was made or
+    /// read back ([`Body::arms`]'s count): the same number, the same items
+    /// of the same weights.
+    pub fn arms(&self) -> u64 {
+        self.arms
     }
 
     /// The day it was born, counted from the world's first.
@@ -2261,11 +2275,14 @@ pub struct World {
     /// lookup, never a scan of them all (D39). Derived: rebuilt on load.
     #[serde(skip)]
     by_chunk: BTreeMap<ChunkPos, Vec<BodyId>>,
-    /// The stored items lying in each chunk: kept as items are laid,
-    /// taken, dropped and eaten, so the items of a place are a lookup
-    /// (D39). Derived: rebuilt on load.
+    /// The stored items lying in each chunk, each with its tile: kept as
+    /// items are laid, taken, dropped and eaten, so the items of a place
+    /// are a lookup (D39), and the things near a body's hands are read by
+    /// their tile before the item (lesson 3, 7 December 2026: every item
+    /// of the chunk was found again to learn where it lies). Derived:
+    /// rebuilt on load.
     #[serde(skip)]
-    ground: BTreeMap<ChunkPos, BTreeSet<ItemId>>,
+    ground: BTreeMap<ChunkPos, BTreeMap<ItemId, Option<Pos>>>,
     /// Of `ground`, the items that are food, by chunk (lesson 2 bis, 7
     /// December 2026): a look for food reads these, never the flakes, cut
     /// pieces and hollows piling up at a camp. Kept with `ground`, by
@@ -2708,7 +2725,7 @@ impl World {
         let lying: Vec<(ItemId, ChunkPos)> = self
             .ground
             .iter()
-            .flat_map(|(&chunk, ids)| ids.iter().map(move |&id| (id, chunk)))
+            .flat_map(|(&chunk, ids)| ids.keys().map(move |&id| (id, chunk)))
             .collect();
         for (id, chunk) in lying {
             self.note_food(id, chunk);
@@ -3331,7 +3348,7 @@ impl World {
     /// order.
     pub fn items_in(&self, chunk: ChunkPos) -> Vec<Item> {
         let mut here: Vec<Item> = self.ground.get(&chunk).map_or_else(Vec::new, |ids| {
-            ids.iter()
+            ids.keys()
                 .filter_map(|id| self.items.get(id).cloned())
                 .collect()
         });
@@ -3348,8 +3365,22 @@ impl World {
         self.ground
             .get(&chunk)
             .into_iter()
-            .flatten()
+            .flat_map(BTreeMap::keys)
             .filter_map(|id| self.items.get(id))
+    }
+
+    /// The stored items lying in `chunk`, in id order, each with the tile
+    /// it lies on as it was laid ([`Self::laid_in`] without reading the
+    /// items): the things near a body's hands sorted out by their tile
+    /// first (lesson 3, 7 December 2026).
+    pub(crate) fn laid_tiles_in(
+        &self,
+        chunk: ChunkPos,
+    ) -> impl Iterator<Item = (ItemId, Option<Pos>)> + '_ {
+        self.ground
+            .get(&chunk)
+            .into_iter()
+            .flat_map(|ids| ids.iter().map(|(&id, &pos)| (id, pos)))
     }
 
     /// The stored items lying in `chunk` that are food, in id order
@@ -3359,15 +3390,12 @@ impl World {
     /// given its content yet ([`World::take_content`]) knows no food: it
     /// tells all it holds there.
     pub fn food_laid_in(&self, chunk: ChunkPos) -> impl Iterator<Item = &Item> + '_ {
-        let ids = if self.food_materials.is_some() {
-            &self.food_ground
+        let ids: Box<dyn Iterator<Item = &ItemId>> = if self.food_materials.is_some() {
+            Box::new(self.food_ground.get(&chunk).into_iter().flatten())
         } else {
-            &self.ground
+            Box::new(self.ground.get(&chunk).into_iter().flat_map(BTreeMap::keys))
         };
-        ids.get(&chunk)
-            .into_iter()
-            .flatten()
-            .filter_map(|id| self.items.get(id))
+        ids.filter_map(|id| self.items.get(id))
     }
 
     /// A stored item by id (natural items are stored once taken).
@@ -3424,7 +3452,8 @@ impl World {
     /// Notes a stored item lying in a chunk: a change to what the chunk
     /// holds, which bumps its version as an item taken does (D4).
     fn lay(&mut self, id: ItemId, chunk: ChunkPos) {
-        self.ground.entry(chunk).or_default().insert(id);
+        let pos = self.items.get(&id).and_then(Item::pos);
+        self.ground.entry(chunk).or_default().insert(id, pos);
         self.note_food(id, chunk);
         self.change(chunk, |_| {});
     }
@@ -3468,9 +3497,10 @@ impl World {
         }
         if let Some(item) = items::natural_item(&self.map, &self.spawns, self.seed(), id) {
             let chunk = items::chunk_of(id);
+            let pos = item.pos();
             self.items.insert(id, item);
             // Laid as a stored item where it lay: one change, counted once.
-            self.ground.entry(chunk).or_default().insert(id);
+            self.ground.entry(chunk).or_default().insert(id, pos);
             self.note_food(id, chunk);
             self.change(chunk, |c| {
                 c.taken.insert(items::slot_of(id));
@@ -3500,6 +3530,7 @@ impl World {
         }
         let body = &mut self.bodies[index];
         (body.load_g, body.food_g, body.stowed_g) = (load, food, stowed);
+        body.arms = body.arms.wrapping_add(1);
     }
 
     /// Grams a body carries in all, its items' own (the body keeps the
@@ -3595,6 +3626,7 @@ impl World {
             load_g: 0,
             food_g: 0,
             stowed_g: 0,
+            arms: 0,
             work: None,
             making: None,
             lying: false,
@@ -4742,8 +4774,10 @@ impl World {
         self.inventory_told(index, rules, events);
     }
 
-    /// Tells that a body's inventory changed, its load kept already.
-    fn inventory_told(&self, index: usize, rules: &Content, events: &mut Vec<Event>) {
+    /// Tells that a body's inventory changed, its load kept already, and
+    /// counts the change ([`Body::arms`]).
+    fn inventory_told(&mut self, index: usize, rules: &Content, events: &mut Vec<Event>) {
+        self.bodies[index].arms = self.bodies[index].arms.wrapping_add(1);
         let body = &self.bodies[index];
         events.push(Event::InventoryChanged {
             body: body.id,

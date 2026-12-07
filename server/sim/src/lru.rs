@@ -85,6 +85,12 @@ impl<K: Ord + Copy, V> Lru<K, V> {
         Some(value)
     }
 
+    /// The value held for `key`, to change in place (a memo kept with
+    /// it), not counted as a use: what goes first stays the same.
+    pub fn peek_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.entries.get_mut(key).map(|(value, _)| value)
+    }
+
     /// [`Lru::get`], the value to change in place (a memo kept with it):
     /// the same use.
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
