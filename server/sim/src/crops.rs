@@ -380,9 +380,21 @@ pub(crate) fn there_keyed(
     at: FinePos,
 ) -> Option<(u64, u32)> {
     let (year, share) = on_plant(crop, calendar, tick)?;
-    let grams =
-        u64::from(bears_keyed(crop, on_key, calendar, seed, frame, at, year)) * share / WHOLE;
-    Some((year, u32::try_from(grams).expect("at most what it bears")))
+    let bears_g = bears_keyed(crop, on_key, calendar, seed, frame, at, year);
+    Some((year, ripe_grams(bears_g, share)))
+}
+
+/// What is on a plant bearing `bears_g` grams in the year when `share`
+/// of its crop is on it ([`on_plant`], in [`WHOLE`]ths): ripening is a
+/// multiplication of what it bears, fixed for the year (lesson 2, 7
+/// December 2026).
+///
+/// # Panics
+///
+/// If `share` is more than [`WHOLE`].
+#[must_use]
+pub fn ripe_grams(bears_g: u32, share: u64) -> u32 {
+    u32::try_from(u64::from(bears_g) * share / WHOLE).expect("at most what it bears")
 }
 
 /// The number standing for `crop`'s kind in its draws (a hash of its

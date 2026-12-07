@@ -3148,6 +3148,10 @@ pub fn run_watched(
     // dawn's eve.
     let mut camps_told = false;
     let mut cost = cost::CostProbe::default();
+    // The brain's look at food and the person-journées at the last year's
+    // line: that year's share, told on the next (lesson 2 bis, 7 December
+    // 2026: the look's cost must stay flat as the camps grow).
+    let mut year_food = (0_u64, 0_u64);
     let looping = Instant::now();
     for _ in 0..ticks {
         if world.tick().0.is_multiple_of(ticks_per_day) {
@@ -3240,8 +3244,13 @@ pub fn run_watched(
         if tick.is_multiple_of(per_year) {
             // One plain line a year on stderr, so nobody waits blind on a
             // long run.
+            let food_now = (brains.cost().nanos.look_food, cost.person_days_all());
+            // In microseconds a person-journée, told in milliseconds.
+            let micros = (food_now.0 - year_food.0) / (food_now.1 - year_food.1).max(1) / 1000;
+            let food_ms = format!("{}.{:02}", micros / 1000, micros % 1000 / 10);
+            year_food = food_now;
             eprintln!(
-                "year {year}: {} alive, {} dead so far, {:.0} s, {} chunks placed ahead, {} chunks of land made",
+                "year {year}: {} alive, {} dead so far, {:.0} s, {} chunks placed ahead, {} chunks of land made, look at food {food_ms} ms a person-journée",
                 world.bodies().len(),
                 people.values().filter(|p| p.death.is_some()).count(),
                 started.elapsed().as_secs_f64(),

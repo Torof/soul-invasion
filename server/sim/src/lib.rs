@@ -2266,6 +2266,18 @@ pub struct World {
     /// (D39). Derived: rebuilt on load.
     #[serde(skip)]
     ground: BTreeMap<ChunkPos, BTreeSet<ItemId>>,
+    /// Of `ground`, the items that are food, by chunk (lesson 2 bis, 7
+    /// December 2026): a look for food reads these, never the flakes, cut
+    /// pieces and hollows piling up at a camp. Kept with `ground`, by
+    /// [`World::food_materials`]. Derived: rebuilt with the content.
+    #[serde(skip)]
+    food_ground: BTreeMap<ChunkPos, BTreeSet<ItemId>>,
+    /// The content's materials that are food: what `food_ground` keeps.
+    /// Set with the content ([`World::take_content`]), never persisted;
+    /// `None` before (a world made without content, for the tests): then
+    /// every item laid is told as food lying, for the caller to sort.
+    #[serde(skip)]
+    food_materials: Option<BTreeSet<String>>,
     /// The food kept in the stores the brains keep (D58, a hearth's
     /// reserve as a ledger): records, by id, each where it is kept, no
     /// longer items of the world nor lying on the ground, so that no look
@@ -2491,6 +2503,8 @@ impl<'de> serde::Deserialize<'de> for World {
             changes: BTreeMap::new(),
             by_chunk: BTreeMap::new(),
             ground: BTreeMap::new(),
+            food_ground: BTreeMap::new(),
+            food_materials: None,
             kept: BTreeMap::new(),
             effort: BTreeMap::new(),
             kept_in: BTreeMap::new(),
@@ -2627,6 +2641,8 @@ impl World {
             changes: BTreeMap::new(),
             by_chunk: BTreeMap::new(),
             ground: BTreeMap::new(),
+            food_ground: BTreeMap::new(),
+            food_materials: None,
             kept: BTreeMap::new(),
             effort: BTreeMap::new(),
             kept_in: BTreeMap::new(),
@@ -2679,6 +2695,24 @@ impl World {
         self.plans = Plans::default();
         self.flora.clone_from(&content.flora);
         self.crops.clone_from(&content.crops);
+        // The food lying, sorted out again under the content's materials.
+        self.food_materials = Some(
+            content
+                .materials
+                .iter()
+                .filter(|m| m.food.is_some())
+                .map(|m| m.id.clone())
+                .collect(),
+        );
+        self.food_ground.clear();
+        let lying: Vec<(ItemId, ChunkPos)> = self
+            .ground
+            .iter()
+            .flat_map(|(&chunk, ids)| ids.iter().map(move |&id| (id, chunk)))
+            .collect();
+        for (id, chunk) in lying {
+            self.note_food(id, chunk);
+        }
         self.crop_keys = self.crops.iter().map(crops::key_of).collect();
         for index in 0..self.bodies.len() {
             self.refresh_load(index, content);
@@ -2813,33 +2847,78 @@ impl World {
         at: FinePos,
         crop: usize,
     ) -> Option<(u64, u32)> {
+        let (year, share) = self.crop_on_plants(crop)?;
+        let grams = crops::ripe_grams(self.bears_in_year(crop, at, year), share);
+        let left = grams.saturating_sub(self.taken_of_crop(changes, source, crop, year));
+        (left > 0).then_some((year, left))
+    }
+
+    /// What was picked of the crop at `crop` (the content's order) in its
+    /// year `year` off the tree or plant `source` of the chunk whose
+    /// changes are `changes`, in grams, taken off what it bears
+    /// ([`World::ripe_of_crop_in`]); all of it (`u32::MAX`) off a felled
+    /// tree. The same while the chunk's version holds: a mind keeps it
+    /// (lesson 2, 7 December 2026).
+    #[must_use]
+    pub fn taken_of_crop(
+        &self,
+        changes: Option<&changes::ChunkChanges>,
+        source: crops::Source,
+        crop: usize,
+        year: u64,
+    ) -> u32 {
+        let Some(changes) = changes else {
+            return 0;
+        };
         // A felled tree bears nothing (D57, amended 27 November 2026):
         // it stays among the seed's bearers, so that nothing else moves.
         if let crops::Source::Tree(tree) = source
-            && changes.is_some_and(|c| c.felled.contains(&tree))
+            && changes.felled.contains(&tree)
         {
-            return None;
+            return u32::MAX;
         }
+        let Some(crop) = self.crops.get(crop) else {
+            return 0;
+        };
+        // Looked up without making the key's text: the picks of one
+        // source sit together, few of them.
+        changes
+            .picked
+            .range((source, String::new())..)
+            .take_while(|((s, _), _)| *s == source)
+            .find(|((_, g), _)| *g == crop.gives)
+            .map(|(_, p)| *p)
+            .filter(|p| p.year == year)
+            .map_or(0, |p| p.grams)
+    }
+
+    /// The year whose crop `crop` (the content's order) is on its plants
+    /// now and the share of what they bear that year on them, in
+    /// [`crops::WHOLE`]ths; `None` out of its season or for no such crop.
+    /// The same for every plant of the crop: a mind looking over many asks
+    /// it once (lesson 2, 7 December 2026).
+    #[must_use]
+    pub fn crop_on_plants(&self, crop: usize) -> Option<(u64, u64)> {
+        crops::on_plant(self.crops.get(crop)?, &self.calendar, self.tick)
+    }
+
+    /// What the tree or plant standing at `at` bears of the crop at `crop`
+    /// (the content's order) in the crop's year `year`, in grams, before
+    /// anything is picked: fixed for the year, so a mind keeps it and
+    /// multiplies it by the share on the plants now ([`crops::ripe_grams`],
+    /// lesson 2, 7 December 2026). The caller asks it of a plant of the
+    /// crop's kind.
+    ///
+    /// # Panics
+    ///
+    /// If there is no crop at `crop`.
+    #[must_use]
+    pub fn bears_in_year(&self, crop: usize, at: FinePos, year: u64) -> u32 {
         let frame = r#gen::scatter::Frame::at(self.map.origin());
         let key = self.crop_keys.get(crop).copied();
         let crop = &self.crops[crop];
         let key = key.unwrap_or_else(|| crops::key_of(crop));
-        let (year, grams) =
-            crops::there_keyed(crop, key, &self.calendar, self.tick, self.seed(), frame, at)?;
-        // Looked up without making the key's text: the picks of one
-        // source sit together, few of them.
-        let taken = changes
-            .and_then(|c| {
-                c.picked
-                    .range((source, String::new())..)
-                    .take_while(|((s, _), _)| *s == source)
-                    .find(|((_, g), _)| *g == crop.gives)
-                    .map(|(_, p)| *p)
-            })
-            .filter(|p| p.year == year)
-            .map_or(0, |p| p.grams);
-        let left = grams.saturating_sub(taken);
-        (left > 0).then_some((year, left))
+        crops::bears_keyed(crop, key, &self.calendar, self.seed(), frame, at, year)
     }
 
     /// What the tree or plant `bearer` bears of the crop at `crop` (the
@@ -3273,6 +3352,24 @@ impl World {
             .filter_map(|id| self.items.get(id))
     }
 
+    /// The stored items lying in `chunk` that are food, in id order
+    /// (lesson 2 bis, 7 December 2026): of [`Self::laid_in`], what a look
+    /// for food wants, sorted out once as each is laid, so that a look
+    /// never reads the stones and pieces lying about a camp. A world not
+    /// given its content yet ([`World::take_content`]) knows no food: it
+    /// tells all it holds there.
+    pub fn food_laid_in(&self, chunk: ChunkPos) -> impl Iterator<Item = &Item> + '_ {
+        let ids = if self.food_materials.is_some() {
+            &self.food_ground
+        } else {
+            &self.ground
+        };
+        ids.get(&chunk)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.items.get(id))
+    }
+
     /// A stored item by id (natural items are stored once taken).
     pub fn item(&self, id: ItemId) -> Option<&Item> {
         self.items.get(&id)
@@ -3328,7 +3425,21 @@ impl World {
     /// holds, which bumps its version as an item taken does (D4).
     fn lay(&mut self, id: ItemId, chunk: ChunkPos) {
         self.ground.entry(chunk).or_default().insert(id);
+        self.note_food(id, chunk);
         self.change(chunk, |_| {});
+    }
+
+    /// Notes the stored item `id` lying in `chunk` among its food, if it
+    /// is food ([`World::food_laid_in`]).
+    fn note_food(&mut self, id: ItemId, chunk: ChunkPos) {
+        if let Some(food) = &self.food_materials
+            && self
+                .items
+                .get(&id)
+                .is_some_and(|item| food.contains(&item.material))
+        {
+            self.food_ground.entry(chunk).or_default().insert(id);
+        }
     }
 
     /// Notes a stored item no longer lying in a chunk; its version bumps.
@@ -3337,6 +3448,12 @@ impl World {
             ids.remove(&id);
             if ids.is_empty() {
                 self.ground.remove(&chunk);
+            }
+        }
+        if let Some(ids) = self.food_ground.get_mut(&chunk) {
+            ids.remove(&id);
+            if ids.is_empty() {
+                self.food_ground.remove(&chunk);
             }
         }
         self.change(chunk, |_| {});
@@ -3354,6 +3471,7 @@ impl World {
             self.items.insert(id, item);
             // Laid as a stored item where it lay: one change, counted once.
             self.ground.entry(chunk).or_default().insert(id);
+            self.note_food(id, chunk);
             self.change(chunk, |c| {
                 c.taken.insert(items::slot_of(id));
             });
@@ -8802,6 +8920,35 @@ mod tests {
             )
         });
         assert!(walk < stop && walk.is_some(), "{events:?}");
+    }
+
+    #[test]
+    fn the_food_laid_in_a_chunk_is_kept_apart_from_the_stones() {
+        // Lesson 2 bis (7 December 2026): a look for food reads the food
+        // laid, never the flint lying beside it.
+        let mut w = fed_world();
+        let berries = w.spawn_item("berries", 100, Pos::new(2, 2));
+        let stone = w.spawn_item("flint", 400, Pos::new(1, 1));
+        let chunk = Pos::new(2, 2).chunk();
+        // Without its content, the world tells all it holds.
+        assert_eq!(w.food_laid_in(chunk).count(), 2);
+        w.take_content(&rules());
+        let food = |w: &World| w.food_laid_in(chunk).map(|i| i.id).collect::<Vec<_>>();
+        let laid = |w: &World| {
+            let mut ids: Vec<ItemId> = w.laid_in(chunk).map(|i| i.id).collect();
+            ids.sort_unstable();
+            ids
+        };
+        assert_eq!(laid(&w), vec![berries, stone]);
+        assert_eq!(food(&w), vec![berries]);
+        // Taken off the ground, it is no food lying; the content given
+        // again sorts the ground out as before.
+        w.remove_item(berries);
+        assert_eq!(food(&w), vec![]);
+        let more = w.spawn_item("berries", 50, Pos::new(3, 3));
+        w.take_content(&rules());
+        assert_eq!(food(&w), vec![more]);
+        assert_eq!(laid(&w), vec![stone, more]);
     }
 
     #[test]
