@@ -13259,13 +13259,19 @@ fn decide_own(
             && !within(camp, here, sight_at(world, rules, here))
             && !knows_camp(world, rules, (here, camp));
         // Its walk was for its camp itself (no point of its map's walk
-        // left), it came where it went, and in the dark it does
-        // not see its camp there: lost (the brain audit of 1 December
-        // 2026, B2), not stopped for want of a way; not on its home ground,
-        // known by heart (7 December 2026, seed 503: lost 166 m from its
-        // camp across water, nothing barring it yet).
-        let came_unseen = mind.carte.walk.as_ref().is_none_or(|w| w.point().is_none())
-            && mind.blocked.is_none()
+        // left, or no map walk and it set off for its camp), it came where
+        // it went, and in the dark it does not see its camp there: lost
+        // (the brain audit of 1 December 2026, B2), not stopped for want
+        // of a way; not on its home ground, known by heart (7 December
+        // 2026, seed 503: lost 166 m from its camp across water, nothing
+        // barring it yet). A step of a way round, or a leg to another
+        // point, is not where it went (7 December 2026, seed 512, person
+        // 49: lost 206 m from its fire at the end of a step round the
+        // water, on the nightfall tick).
+        let came_unseen = mind.carte.walk.as_ref().map_or_else(
+            || mind.set_off_at.is_some_and(|(_, to)| to == camp),
+            |w| w.point().is_none(),
+        ) && mind.blocked.is_none()
             && here != camp
             && too_dark(world, rules, here)
             && !home_ground(rules, here, camp)
@@ -21397,7 +21403,7 @@ mod tests {
         // of metres from their camp, across the stream they cross every
         // evening): on its home ground, known by heart, the water across
         // its way in the dark does not make it lost; off it, it does.
-        let lost = |camp_known_m: u32, barred: bool| {
+        let lost = |camp_known_m: u32, barred: bool, set_off_for_camp: bool| {
             let mut rules = rules();
             rules.movement.light = Some(crate::content::Light::placeholders());
             rules.movement.light.as_mut().unwrap().camp_known_m = camp_known_m;
@@ -21417,6 +21423,13 @@ mod tests {
             let mind = brains.minds.get_mut(&id).unwrap();
             mind.ways.home = camp;
             (mind.doing, mind.stopped) = (Doing::Home, true);
+            // Set off for its camp, or for a point of a way round it.
+            let to = if set_off_for_camp {
+                camp
+            } else {
+                Pos::new(101, 130)
+            };
+            mind.set_off_at = Some((Pos::new(101, 80), to));
             if barred {
                 mind.blocked = Some(Blockage::Water);
             }
@@ -21426,9 +21439,12 @@ mod tests {
         // Stopped by the water, and come where it went with nothing
         // barring it yet (its camp across the water, unseen in the dark).
         for barred in [true, false] {
-            assert!(!lost(200, barred), "barred {barred}");
-            assert!(lost(0, barred), "barred {barred}");
+            assert!(!lost(200, barred, true), "barred {barred}");
+            assert!(lost(0, barred, true), "barred {barred}");
         }
+        // Come to the end of a step round the water, not to where it
+        // believed its camp was (person 49): not lost for that.
+        assert!(!lost(0, false, false));
     }
 
     #[test]
@@ -21701,6 +21717,8 @@ mod tests {
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.ways.home = camp;
         (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, None);
+        // Set off straight for its camp (no map walk).
+        mind.set_off_at = Some((Pos::new(900, 520), camp));
         let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
         let mut food = food_now(&world, &rules);
         let (mut memory, mut news) = (Store::new(), Vec::new());
