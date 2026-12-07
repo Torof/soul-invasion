@@ -2706,6 +2706,8 @@ impl World {
         }
         self.species.clone_from(&content.species);
         self.spawns.clone_from(&content.spawns);
+        // What the ground drops, drawn again under these rules.
+        self.ground_cache.forget_naturals();
         self.geology.clone_from(&content.geology);
         self.open_ground.clone_from(&content.open_ground);
         // The trunks may stand elsewhere: the plans made are forgotten.
@@ -3390,12 +3392,13 @@ impl World {
     /// given its content yet ([`World::take_content`]) knows no food: it
     /// tells all it holds there.
     pub fn food_laid_in(&self, chunk: ChunkPos) -> impl Iterator<Item = &Item> + '_ {
-        let ids: Box<dyn Iterator<Item = &ItemId>> = if self.food_materials.is_some() {
-            Box::new(self.food_ground.get(&chunk).into_iter().flatten())
-        } else {
-            Box::new(self.ground.get(&chunk).into_iter().flat_map(BTreeMap::keys))
-        };
-        ids.filter_map(|id| self.items.get(id))
+        let sorted = self.food_materials.is_some();
+        let food = self.food_ground.get(&chunk).filter(|_| sorted);
+        let all = self.ground.get(&chunk).filter(|_| !sorted);
+        food.into_iter()
+            .flatten()
+            .chain(all.into_iter().flat_map(BTreeMap::keys))
+            .filter_map(|id| self.items.get(id))
     }
 
     /// A stored item by id (natural items are stored once taken).

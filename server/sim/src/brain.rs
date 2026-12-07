@@ -16682,7 +16682,13 @@ fn place_to_gather(
     side: i32,
     not: Option<PlaceKey>,
 ) -> Option<(PlaceKey, i64)> {
-    place_to_gather_kept(world, rules, (here, side, not), mind, &mut Gathering::default())
+    place_to_gather_kept(
+        world,
+        rules,
+        (here, side, not),
+        mind,
+        &mut Gathering::default(),
+    )
 }
 
 /// [`place_to_gather`] for its own mind, the ranking of its places kept
@@ -16784,19 +16790,21 @@ fn place_to_gather_kept(
     let mut ranked: Vec<Ranked> = kept
         .places
         .iter()
-        .filter_map(|&((key, holding, load, share, at), straight, whole_day, uncut)| {
-            let bound = if trip_now.light_umin >= uncut {
-                whole_day
-            } else {
-                let trip = Trip {
-                    return_permille: share,
-                    ..trip_now
+        .filter_map(
+            |&((key, holding, load, share, at), straight, whole_day, uncut)| {
+                let bound = if trip_now.light_umin >= uncut {
+                    whole_day
+                } else {
+                    let trip = Trip {
+                        return_permille: share,
+                        ..trip_now
+                    };
+                    worth_bound(load, straight, trip)
                 };
-                worth_bound(load, straight, trip)
-            };
-            // At most nothing: no choice, whatever its dark.
-            (bound > 0).then_some(((bound, holding, std::cmp::Reverse(key)), load, share, at))
-        })
+                // At most nothing: no choice, whatever its dark.
+                (bound > 0).then_some(((bound, holding, std::cmp::Reverse(key)), load, share, at))
+            },
+        )
         .collect();
     ranked.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
     let mut best: Option<Rank> = None;
@@ -17163,7 +17171,11 @@ fn corner_plants_now(
                     .filter(|h| h.bearers.get(i).is_some_and(|b| b.source == aim.key.1))
                 {
                     Some(held) => held.ripe(world, changes, (i, aim.kind, bears.crop))?,
-                    None => world.ripe_of_crop_in(changes, aim.key.1, aim.at, bears.crop)?.1,
+                    None => {
+                        world
+                            .ripe_of_crop_in(changes, aim.key.1, aim.at, bears.crop)?
+                            .1
+                    }
                 };
                 Some((aim, bears, left_g))
             })
@@ -18748,35 +18760,69 @@ fn carried_believed(world: &World, rules: &Content, id: BodyId, mind: &mut Mind)
     let arms = &mut mind.arms;
     if arms.change != Some(body.arms()) {
         arms.change = Some(body.arms());
-        arms.food.clear();
-        arms.food.extend(
+        // Its grams read again; what it is and when it spoils only for an
+        // item new to its arms, of another date (a heap joined) or of
+        // another material (a stone broken in hand).
+        let was = std::mem::take(&mut arms.items);
+        arms.items.extend(
             body.inventory()
                 .filter_map(|item| world.item(item))
-                .filter_map(|item| {
-                    let food = food_index(rules, item.material())?;
-                    Some((food, item.mass_g(), world.spoils_at(item, rules)))
+                .map(|item| {
+                    let (id, made, grams) = (item.id(), item.made(), item.mass_g());
+                    let same = |c: &&Carried| {
+                        c.id == id
+                            && c.made == made
+                            && c.material
+                                .is_some_and(|m| rules.materials[m].id == item.material())
+                    };
+                    match was.iter().find(same) {
+                        Some(c) => Carried { grams, ..*c },
+                        None => {
+                            let food = food_index(rules, item.material());
+                            Carried {
+                                id,
+                                made,
+                                material: rules.material_index(item.material()),
+                                food,
+                                grams,
+                                spoils: food.and_then(|_| world.spoils_at(item, rules)),
+                            }
+                        }
+                    }
                 }),
         );
     }
     let now = world.tick().0;
-    arms.food
+    arms.items
         .iter()
         // Spoiled, as [`World::is_spoiled`] reads it of the item in hand.
-        .filter(|(_, _, spoils)| spoils.is_none_or(|at| now < at))
-        .map(|&(food, grams, _)| mind.stores.kj_of(food, u64::from(grams)))
+        .filter(|c| c.spoils.is_none_or(|at| now < at))
+        .filter_map(|c| Some(mind.stores.kj_of(c.food?, u64::from(c.grams))))
         .sum()
 }
 
-/// The food a body carries as its mind counts it ([`carried_believed`]):
-/// of each item of food it carries, its material's index, its grams and
-/// the tick it spoils at, read again only when what it carries changed
-/// ([`Body::arms`], lesson 3, 7 December 2026: before, at every count,
-/// 1.6 a thought, each item was found again and its material by name).
+/// The things a body carries as its mind counts them ([`carried_believed`]),
+/// read again only when what it carries changed ([`Body::arms`], lesson 3,
+/// 7 December 2026: before, at every count, 1.6 a thought, each item was
+/// found again and its material by name, twice).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Arms {
     /// The count of changes of its arms it was read at.
     change: Option<u64>,
-    food: Vec<(u16, u32, Option<u64>)>,
+    items: Vec<Carried>,
+}
+
+/// A thing a body carries as its mind counts it ([`Arms`]): its id and
+/// date, its material's index, and again if it is food, its grams, the
+/// tick it spoils at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Carried {
+    id: ItemId,
+    made: crate::Tick,
+    material: Option<usize>,
+    food: Option<u16>,
+    grams: u32,
+    spoils: Option<u64>,
 }
 
 /// [`carried_believed`], read afresh, for a mind not its own to count
@@ -22437,6 +22483,23 @@ mod tests {
     }
 
     #[test]
+    fn what_it_carries_counted_once_a_change_of_its_arms_is_what_it_carries() {
+        // Lesson 3 (7 December 2026): the food in its arms read again only
+        // when they changed, the same count as reading it afresh, tick
+        // after tick as it picks and eats.
+        let (mut world, rules, id, mut brains) = by_a_ripe_bramble(0);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..120 {
+            run_valley(&mut world, &rules, &mut brains, 1);
+            let mind = brains.minds.get_mut(&id).expect("its mind");
+            let afresh = carried_read(&world, &rules, id, &mind.stores);
+            assert_eq!(carried_believed(&world, &rules, id, mind), afresh);
+            seen.insert(afresh);
+        }
+        assert!(seen.len() > 2, "its arms changed: {seen:?}");
+    }
+
+    #[test]
     fn by_day_carrying_little_it_gathers_a_store() {
         let (mut world, rules, id, mut brains) = by_a_ripe_bramble(0);
         assert_eq!(carried_kj(&world, &rules, id), 0);
@@ -23770,6 +23833,56 @@ mod tests {
             place_to_gather(&world, &rules, here, &mind, side, None).map(|p| p.0),
             None,
             "closed until news"
+        );
+    }
+
+    #[test]
+    fn the_ranking_kept_chooses_as_the_ranking_read_afresh() {
+        // Lesson 3 (7 December 2026): its ranking of its places kept while
+        // they and where it stands hold, the light left weighed afresh:
+        // the same choice and worth as ranking them all again.
+        let (world, rules, id, _) = by_a_ripe_bramble(0);
+        let side = place_side(&rules);
+        let own = place_of(world.body(id).unwrap().pos(), side);
+        let here = place_centre(own, side);
+        let mut mind = Mind::new(here);
+        let food = food_now(&world, &rules);
+        let bramble = food.numbers["bramble"];
+        mind_saw_seasons(&food, &mut mind);
+        let mut half = place_with(&food, bramble, 3);
+        half.kinds[0].best_kj /= 2;
+        mind.places.insert(own, half);
+        for off in 1..6 {
+            mind.places
+                .insert((own.0 + off, own.1), place_with(&food, bramble, 3));
+        }
+        let there = place_centre((own.0 + 2, own.1), side);
+        let mut choices = std::collections::BTreeSet::new();
+        for (light, at, fuller) in [
+            (u64::MAX, here, false),
+            (600, here, false),
+            (30, here, false),
+            (1, here, true),
+            (30, here, false),
+            (600, there, false),
+            (5, there, false),
+            (u64::MAX, there, true),
+        ] {
+            if fuller {
+                mind.places.get_mut(&own).unwrap().kinds[0].best_kj *= 3;
+            }
+            mind.light_umin = light.saturating_mul(1_000_000);
+            let afresh = place_to_gather(&world, &rules, at, &mind, side, None);
+            assert_eq!(
+                place_to_gather_own(&world, &rules, at, &mut mind, side, None),
+                afresh,
+                "light {light}, at {at:?}"
+            );
+            choices.insert(afresh.map(|c| c.0));
+        }
+        assert!(
+            choices.len() > 1,
+            "the light and the places changed the choice"
         );
     }
 

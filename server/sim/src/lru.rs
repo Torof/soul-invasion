@@ -147,6 +147,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_peek_is_no_use() {
+        let mut cache = Lru::new(2);
+        cache.insert(1, 10);
+        cache.insert(2, 20);
+        *cache.peek_mut(&1).expect("held") += 1;
+        cache.insert(3, 30);
+        assert!(!cache.contains(&1), "1, peeked at, still went first");
+        assert_eq!(cache.peek_mut(&2), Some(&mut 20));
+    }
+
+    #[test]
     fn the_least_recently_used_goes_first() {
         let mut cache = Lru::new(3);
         for key in 1..=3 {
