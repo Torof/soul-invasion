@@ -819,7 +819,7 @@ clock, the only field no seed decides.
 | `search.infants_seen_after_ticks` | The ticks from the carrier's death to that sight, summed over `infants_seen_lying` | ticks |
 | `search.infants_taken` | Infants lying alone taken up by a searcher | count |
 | `search.infants_brought_home` | Of them, carried to the searcher's camp | count |
-| `search.infants_given_to_a_woman` | Of them, given there by a man to a grown woman | count |
+| `search.infants_given_to_a_woman` | Of them, given there by one without milk to a woman seen nursing (O21, 4 December 2026; before, by a man to any grown woman) | count |
 | `search.infants_survived_a_season` | Infants brought home still alive a season (a quarter of `meta.days_per_year`) later | count |
 | `search.infants_died_within_a_season` | Infants brought home dead before that | count |
 | `search.infants_season_not_over` | Infants brought home alive when the run ended less than a season later | count |
