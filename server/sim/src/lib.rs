@@ -340,14 +340,21 @@ impl Efforts {
     /// id order: the cursor is left on the body's place.
     fn at(&mut self, cursor: &mut usize, id: BodyId) -> &mut Effort {
         let from = (*cursor).min(self.0.len());
-        let at = from
-            + match self.0[from..].binary_search_by_key(&id, |(b, _)| *b) {
+        // The next body's place is most often where the cursor stands
+        // or the one after it.
+        let at = if self.0.get(from).is_some_and(|(b, _)| *b == id) {
+            from
+        } else if self.0.get(from + 1).is_some_and(|(b, _)| *b == id) {
+            from + 1
+        } else {
+            from + match self.0[from..].binary_search_by_key(&id, |(b, _)| *b) {
                 Ok(i) => i,
                 Err(i) => {
                     self.0.insert(from + i, (id, Effort::default()));
                     i
                 }
-            };
+            }
+        };
         *cursor = at;
         &mut self.0[at].1
     }
@@ -3942,7 +3949,7 @@ impl World {
     fn walk_all(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let per_second = f64::from(self.calendar.ticks_per_second());
         // The sky's light, the same for every body this tick.
-        let sight = self.sky_sight(rules);
+        let mut sight = self.sky_sight(rules);
         for index in 0..self.bodies.len() {
             if self.bodies[index].route.is_empty() {
                 continue;
@@ -3951,7 +3958,7 @@ impl World {
             let speed = loaded_speed(&rules.movement, body.burden_g())
                 * body.condition.pace_percent(&rules.needs)
                 / 100
-                * self.dark_pace_in(body.pos(), rules, sight.as_ref())
+                * self.dark_pace_in(body.pos(), rules, &mut sight)
                 / 1000;
             let before = self.bodies[index].pos().chunk();
             let from = self.bodies[index].at;
@@ -5055,7 +5062,7 @@ impl World {
     fn labour(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let per_hour = (self.calendar.ticks_per_day() / 24).max(1);
         // The sky's light, the same for every body this tick.
-        let sight = self.sky_sight(rules);
+        let mut sight = self.sky_sight(rules);
         for index in 0..self.bodies.len() {
             let body = &self.bodies[index];
             let Some(work) = &body.work else {
@@ -5070,7 +5077,7 @@ impl World {
             let kept = work.crop;
             let crop = kept.or_else(|| self.crop_of(&work.bearer.kind, &work.gives));
             // In the dark, fruit is groped for (1 December 2026).
-            let seen = self.picking_in(body.pos(), rules, sight.as_ref());
+            let seen = self.picking_in(body.pos(), rules, &mut sight);
             let body = &self.bodies[index];
             // What is dug goes at the body's strength by age too (the
             // children's lot, 3 December 2026).
@@ -6588,66 +6595,74 @@ impl World {
     }
 
     /// The sky's light this tick as the walkers and pickers see it
-    /// (lesson 5): worked out once for the open ground and once under the
-    /// canopy, where it was worked out again for every body. `None`
-    /// without a light in the content.
+    /// (lesson 5): the light without fire for the open ground and under
+    /// the canopy, and the shares it gives, each worked out once for the
+    /// tick when first needed, where they were worked out again for every
+    /// body. `None` without a light in the content.
     fn sky_sight(&self, rules: &Content) -> Option<SkySight> {
         let light = rules.movement.light.as_ref()?;
         let sky = self.sky_now(rules)?;
         let fires = self.lights_burn();
         let lux = [false, true].map(|forest| sky::through_canopy(light, sky, forest));
-        let seen = |forest: usize, target: &content::Target| {
-            sky::seen_mm(light, target, sky::ground_luminance(light, lux[forest]))
-        };
         Some(SkySight {
             lux,
             // What burns lights a tile only under 100 lux ([`World::lit`]).
             fire: lux.map(|l| fires && l < 100.0),
-            pace: [0, 1].map(|f| pace_by_seen(light, seen(f, &light.body))),
-            picking: [0, 1].map(|f| picking_by_seen(light, seen(f, &light.fruit))),
+            pace: [None; 2],
+            picking: [None; 2],
         })
     }
 
     /// [`World::dark_pace_permille`] under the tick's [`SkySight`]: the
-    /// same, the tile's canopy read only when it changes the answer, the
-    /// light worked out again only where a fire may add to it.
-    fn dark_pace_in(&self, pos: Pos, rules: &Content, sight: Option<&SkySight>) -> u32 {
-        let Some(s) = sight else {
+    /// same. The tile's canopy is read only when it changes the answer,
+    /// the light worked out again only where a fire adds to it.
+    fn dark_pace_in(&self, pos: Pos, rules: &Content, sight: &mut Option<SkySight>) -> u32 {
+        let (Some(s), Some(light)) = (sight.as_mut(), rules.movement.light.as_ref()) else {
             return 1000;
         };
-        if s.fire == [false, false] && s.pace[0] == s.pace[1] {
-            return s.pace[0];
+        if let [Some(open), Some(under)] = s.pace
+            && open == under
+            && s.fire == [false, false]
+        {
+            return open;
         }
         let forest = usize::from(self.map.get(pos) == Some(Terrain::Forest));
-        match s.lit(self, pos, rules, forest) {
-            None => s.pace[forest],
-            Some(lux) => rules.movement.light.as_ref().map_or(1000, |light| {
-                pace_by_seen(
-                    light,
-                    sky::seen_mm(light, &light.body, sky::ground_luminance(light, lux)),
-                )
-            }),
+        let lux = s.lit(self, pos, rules, forest);
+        let pace = |lux: f64| {
+            pace_by_seen(
+                light,
+                sky::seen_mm(light, &light.body, sky::ground_luminance(light, lux)),
+            )
+        };
+        match lux {
+            Some(lux) => pace(lux),
+            None => *s.pace[forest].get_or_insert_with(|| pace(s.lux[forest])),
         }
     }
 
     /// [`World::picking_permille`] under the tick's [`SkySight`], as
     /// [`World::dark_pace_in`].
-    fn picking_in(&self, pos: Pos, rules: &Content, sight: Option<&SkySight>) -> u64 {
-        let Some(s) = sight else {
+    fn picking_in(&self, pos: Pos, rules: &Content, sight: &mut Option<SkySight>) -> u64 {
+        let (Some(s), Some(light)) = (sight.as_mut(), rules.movement.light.as_ref()) else {
             return 1000;
         };
-        if s.fire == [false, false] && s.picking[0] == s.picking[1] {
-            return s.picking[0];
+        if let [Some(open), Some(under)] = s.picking
+            && open == under
+            && s.fire == [false, false]
+        {
+            return open;
         }
         let forest = usize::from(self.map.get(pos) == Some(Terrain::Forest));
-        match s.lit(self, pos, rules, forest) {
-            None => s.picking[forest],
-            Some(lux) => rules.movement.light.as_ref().map_or(1000, |light| {
-                picking_by_seen(
-                    light,
-                    sky::seen_mm(light, &light.fruit, sky::ground_luminance(light, lux)),
-                )
-            }),
+        let lux = s.lit(self, pos, rules, forest);
+        let picking = |lux: f64| {
+            picking_by_seen(
+                light,
+                sky::seen_mm(light, &light.fruit, sky::ground_luminance(light, lux)),
+            )
+        };
+        match lux {
+            Some(lux) => picking(lux),
+            None => *s.picking[forest].get_or_insert_with(|| picking(s.lux[forest])),
         }
     }
 
@@ -6758,12 +6773,12 @@ fn loaded_speed(movement: &Movement, load_g: u32) -> u32 {
 /// The tick's sky as the walkers and pickers see it ([`World::sky_sight`]),
 /// for the open ground (0) and under the canopy (1): the light without
 /// fire, whether a fire may add to it, and the pace and picking shares
-/// it gives.
+/// it gives, once worked out.
 struct SkySight {
     lux: [f64; 2],
     fire: [bool; 2],
-    pace: [u32; 2],
-    picking: [u64; 2],
+    pace: [Option<u32>; 2],
+    picking: [Option<u64>; 2],
 }
 
 impl SkySight {
