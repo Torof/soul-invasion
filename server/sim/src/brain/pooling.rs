@@ -1066,7 +1066,13 @@ pub(super) fn eat_at_hearth(
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
 ) -> Option<Decision> {
-    if !on(rules) || !at_camp(reserves, here, mind) {
+    // At the heap of its hearth's reserve it walked to, it is at its
+    // hearth: a heap may still lie at a fire the camp left, beyond its
+    // homes (D64; 7 December 2026, seed 512: before, arrived there it was
+    // not « at its camp », walked home, was hungry at home and walked back,
+    // a thousand walks a journée, 346 body-journées).
+    let at_heap = matches!(mind.doing, Doing::ToReserve(at) if near(at, here));
+    if !on(rules) || !at_camp(reserves, here, mind) && !at_heap {
         return None;
     }
     let camp = camp_of(reserves, mind.ways.home);
@@ -1993,6 +1999,40 @@ mod tests {
                 body: id,
                 item: own
             }
+        );
+    }
+
+    #[test]
+    fn hungry_at_a_heap_of_its_reserve_beyond_its_homes_it_eats_there() {
+        // 7 December 2026 (seed 512): a heap of its hearth's reserve lay at
+        // a fire the camp had left, beyond its homes; arrived there to eat,
+        // it walked home, hungry at home walked back, again and again.
+        let rules = pooled();
+        let at = Pos::new(5, 5);
+        let (mut world, mut brains, ids) = field(&rules, &[(at, 30)]);
+        let id = ids[0];
+        let camp = camp_of(&brains.reserves, at);
+        let old_fire = Pos::new(at.x + HOME_TILES + 20, at.y);
+        let pooled = world.spawn_kept("berries", 200, old_fire);
+        brains.reserves.put(camp, old_fire, pooled);
+        hungry(&mut world, &rules, id, 70);
+        let walk = think(&world, &rules, &mut brains, id).expect("to the reserve");
+        assert_eq!(
+            walk.intention,
+            Intention::MoveTo {
+                body: id,
+                target: old_fire
+            }
+        );
+        world.teleport(id, old_fire, &rules, &mut Vec::new());
+        let meal = think(&world, &rules, &mut brains, id).expect("it eats");
+        assert_eq!(
+            meal.intention,
+            Intention::Eat {
+                body: id,
+                item: pooled
+            },
+            "it eats there, no walk home first"
         );
     }
 

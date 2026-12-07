@@ -595,6 +595,22 @@ fn keep_obstacle(
     news.extend(map_news(body, &mut mind.carte, now));
 }
 
+/// Where `mind`'s body, standing at `here`, sets off on the walk its
+/// `decision` gives (7 December 2026): a walk to a new target begins
+/// here; the same target asked again goes on from where it began; any
+/// other order ends the walk.
+fn set_off_at(mind: &mut Mind, here: Pos, decision: Option<&Decision>) {
+    match decision.map(|d| &d.intention) {
+        Some(Intention::MoveTo { target, .. }) => {
+            if mind.set_off_at.is_none_or(|(_, to)| to != *target) {
+                mind.set_off_at = Some((here, *target));
+            }
+        }
+        Some(_) => mind.set_off_at = None,
+        None => {}
+    }
+}
+
 /// What `body`'s map let go and lived since last read (lot 2; 6 December
 /// 2026), as news: the measures.
 fn map_news(body: BodyId, carte: &mut Carte, now: u64) -> impl Iterator<Item = News> {
@@ -3634,6 +3650,10 @@ pub struct Mind {
     /// keeps bars, with no way it knows (lot 2b of the mental map,
     /// [`detour_step`]).
     detour: Option<Detour>,
+    /// Where it stood when it set off on its walk to a target, and that
+    /// target (7 December 2026): the line it set off on, what the world
+    /// barring that walk teaches it ([`Mind::keep_obstacle`]).
+    set_off_at: Option<(Pos, Pos)>,
     /// What its searches of a way round did since last told (a measure).
     detour_news: Vec<DetourStep>,
     /// The goals whose search of a way round it gave up, with what its
@@ -4003,6 +4023,7 @@ impl Mind {
             carte: carte::Carte::default(),
             astray: None,
             detour: None,
+            set_off_at: None,
             refused: None,
             detour_news: Vec::new(),
             given_up: Vec::new(),
@@ -4443,6 +4464,23 @@ impl Mind {
         // points of its way back from there from which it still saw water
         // or rock between it and its goal, a sight apart, kept with it.
         let mut bank: Vec<(Pos, i32)> = Vec::with_capacity(carte::BANK_EYES);
+        // Where it set off on the walk the world barred (7 December 2026;
+        // seed 503, person 38): the line from there to its goal is the way
+        // that failed, and the water or rock it saw across it from there
+        // is kept first. Before, only its thread back from where it stood
+        // at the end was asked; gone round along the bank back to where
+        // it came from, its thread held none of it, and the next evening
+        // its map sent it the same way again, to the same water, 47
+        // nights of 82 near its camp.
+        if let Some((from, goal)) = self.set_off_at
+            && goal == toward
+            && !within(from, at, sight)
+        {
+            let seen_from = day_sight_at(map, rules, from).min(sight);
+            if seen_on_line(map, (from, seen_from), (from, toward)).is_some() {
+                bank.push((from, seen_from));
+            }
+        }
         let mut last = (at, sight);
         for (p, s) in eyes {
             if bank.len() == carte::BANK_EYES || seen_on_line(map, (p, s), (p, toward)).is_none() {
@@ -8007,6 +8045,7 @@ impl Brains {
             if mind.going.is_none() {
                 going::set_going(world, rules, (id, body.pos()), mind, decision.as_ref());
             }
+            set_off_at(mind, body.pos(), decision.as_ref());
             note_busy(world, land.groups, id, mind, decision.as_ref());
             settle_objective(
                 world,
@@ -24613,6 +24652,57 @@ mod tests {
                 .collect();
             assert!(at.iter().all(|p| p.x > 2), "kept where it saw it: {at:?}");
         }
+    }
+
+    #[test]
+    fn barred_far_from_where_it_set_off_the_line_it_set_off_on_is_kept_barred() {
+        // 7 December 2026 (seed 503, person 38): her way home led her to a
+        // point from which the straight line home crosses a river; the
+        // world stopped her at the water, she went round along the bank,
+        // far, and found no way. Kept only where she stood at the end,
+        // with her thread back the way she came, the line from that point
+        // stayed open in her map, and the next evening her map sent her
+        // there again. The line she set off on is what failed: the water
+        // she saw across it from there is kept with the obstacle.
+        let rules = carte_rules();
+        let camp = Pos::new(100, 20);
+        let mut map = Map::filled(240, 140, Terrain::Grass).with_camp(100, 20);
+        for x in 0..240 {
+            map.set(Pos::new(x, 60), Terrain::Water);
+        }
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let set_off = Pos::new(100, 70);
+        let id = world.spawn_body(set_off);
+        let mut mind = Mind::new(camp);
+        let order = |target| Decision {
+            intention: Intention::MoveTo { body: id, target },
+            why: Why::Night,
+        };
+        set_off_at(&mut mind, set_off, Some(&order(camp)));
+        // The same walk asked again on the way goes on from where it began.
+        set_off_at(&mut mind, Pos::new(110, 70), Some(&order(camp)));
+        assert_eq!(mind.set_off_at, Some((set_off, camp)));
+        // Gone round along the bank, far east, and no way found.
+        let stood = Pos::new(200, 70);
+        assert!(
+            !within(set_off, stood, sight_at(&world, &rules, stood)),
+            "far from where it set off"
+        );
+        let kept = mind
+            .keep_obstacle(&world, &rules, (stood, camp), Blockage::Water)
+            .expect("the water seen");
+        assert_eq!(kept.cause, Blockage::Water);
+        assert!(mind.bars(&world, (stood, camp)));
+        assert!(mind.bars(&world, (set_off, camp)), "the line it set off on");
+        assert!(mind.barred(&world, &rules, (set_off, camp)));
+        // A walk to another goal is another line: nothing of it is kept
+        // there.
+        let mut other = Mind::new(camp);
+        set_off_at(&mut other, set_off, Some(&order(Pos::new(100, 130))));
+        other
+            .keep_obstacle(&world, &rules, (stood, camp), Blockage::Water)
+            .expect("the water seen");
+        assert!(!other.bars(&world, (set_off, camp)));
     }
 
     #[test]
