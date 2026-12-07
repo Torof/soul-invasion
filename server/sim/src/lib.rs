@@ -3704,6 +3704,7 @@ impl World {
         if now.is_day_start() {
             events.push(Event::DayStarted { day: now.day });
             self.spoil(rules, events);
+            self.rot_away(rules, events);
             self.water_day(rules, events);
         }
         if now.is_season_start() {
@@ -5016,6 +5017,38 @@ impl World {
                 material: item.material,
                 grams: item.mass_g,
                 holder,
+            });
+        }
+    }
+
+    /// Takes away what lies on the ground past the journées its material
+    /// lasts there (its `gone_days`, 7 December 2026): a corpse, eaten by
+    /// scavengers and rotted. Done as each day starts.
+    fn rot_away(&mut self, rules: &Content, events: &mut Vec<Event>) {
+        let (now, per_day) = (self.tick.0, self.calendar.ticks_per_day());
+        let gone: Vec<ItemId> = self
+            .items
+            .values()
+            .filter(|item| {
+                matches!(item.place, Place::Ground { .. })
+                    && rules.material(&item.material).is_some_and(|m| {
+                        m.gone_days > 0 && now >= item.made.0 + u64::from(m.gone_days) * per_day
+                    })
+            })
+            .map(|item| item.id)
+            .collect();
+        for id in gone {
+            let Some(Item {
+                place: Place::Ground { pos },
+                ..
+            }) = self.remove_item(id)
+            else {
+                continue;
+            };
+            events.push(Event::ItemRemoved {
+                item: id,
+                at: pos,
+                version: self.chunk_version(pos.chunk()),
             });
         }
     }
@@ -9759,6 +9792,28 @@ mod tests {
                 (2, Season::Spring)
             ]
         );
+    }
+
+    #[test]
+    fn a_thing_lying_is_gone_after_the_journees_its_material_lasts() {
+        // 7 December 2026: scavengers and rot take a corpse in the
+        // journées of its material's `gone_days` (three in the content);
+        // a branch made so here, a flint that lasts beside it.
+        let mut w = fed_world();
+        let mut rules = without_thirst();
+        let branch = rules.material_index("branch").unwrap();
+        rules.materials[branch].gone_days = 3;
+        let per_day = w.calendar().ticks_per_day();
+        let rotting = w.spawn_item("branch", 1_500, Pos::new(2, 2));
+        let flint = w.spawn_item("flint", 400, Pos::new(2, 3));
+        w.advance(3 * per_day - 1, &rules, &mut Vec::new());
+        assert!(w.item(rotting).is_some(), "still lying");
+        let mut events = Vec::new();
+        w.advance(per_day, &rules, &mut events);
+        assert!(w.item(rotting).is_none(), "gone");
+        assert!(events.iter().any(|e| matches!(e,
+            Event::ItemRemoved { item, at, .. } if *item == rotting && *at == Pos::new(2, 2))));
+        assert!(w.item(flint).is_some(), "a stone lasts");
     }
 
     #[test]

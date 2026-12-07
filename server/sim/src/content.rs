@@ -223,6 +223,11 @@ pub struct Material {
     /// 0: not in seasons; never both; neither, it never wears.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub wears_seasons: u32,
+    /// The journées a piece of it lying on the ground lasts before it is
+    /// gone of itself (7 December 2026): a corpse, eaten by scavengers and
+    /// rotted. 0: it lasts.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub gone_days: u32,
     /// What a piece broken off it by a blow is made of (D57, amended 27
     /// November 2026), when the break changes what the eye and the hand
     /// find: a nodule of flint breaks into keen flint. None: its pieces

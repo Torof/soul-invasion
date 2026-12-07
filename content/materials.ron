@@ -199,9 +199,13 @@
      kind: animal, mass_kg: 0.5, hardness: 4, edge: 1, toughness: 6,
      flammable: false, food: None, look: (colour: "#e8e0c8")),
     // What a dead body becomes: a thing on the ground, like any other (D33).
+    // Gone in three journées (7 December 2026): a body left in the open to
+    // scavengers is reduced to scattered bones within days (Reeves 2009,
+    // "Taphonomic effects of vulture scavenging", J. Forensic Sci. 54(3));
+    // the bones are not kept.
     (id: "corpse", name: "Corpse",
      description: "Someone who died here.",
-     kind: animal, mass_kg: 60.0, hardness: 1,
+     kind: animal, mass_kg: 60.0, hardness: 1, gone_days: 3,
      flammable: false, food: None, look: (colour: "#4a3a3a")),
     // More of the valley (16 November 2026): shrubs and plants for every season.
     (id: "asparagus_shoots", name: "Wild asparagus",
