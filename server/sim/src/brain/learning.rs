@@ -2913,6 +2913,7 @@ pub(super) mod tests {
         world.beasts_hour(&rules, &mut events);
         assert!(world.body(dead).is_none(), "killed");
         brains.beasts_seen(&events, &world, &rules);
+        brains.beasts_looked(&world, &rules);
         assert_eq!(
             episodes(&brains, seer, kind),
             Vec::<Vec<Clue>>::new(),
@@ -2924,8 +2925,8 @@ pub(super) mod tests {
                 b.at = here.centre();
             }
         }
-        brains.beasts_seen(&[], &world, &rules);
-        brains.beasts_seen(&[], &world, &rules);
+        brains.beasts_looked(&world, &rules);
+        brains.beasts_looked(&world, &rules);
         let found = episodes(&brains, seer, kind);
         assert_eq!(found.len(), 1, "once");
         assert!(
@@ -2973,7 +2974,7 @@ pub(super) mod tests {
         for b in &mut world.bodies {
             b.at = here.centre();
         }
-        brains.beasts_seen(&[], &world, &rules);
+        brains.beasts_looked(&world, &rules);
         let (seen_near, seen_far) = (
             episodes(&brains, near, kind),
             episodes(&brains, far_one, kind),

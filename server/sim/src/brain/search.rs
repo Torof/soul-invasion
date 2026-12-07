@@ -44,7 +44,7 @@ use super::{
 };
 use crate::content::{Content, Sex};
 use crate::map::Pos;
-use crate::{Body, BodyId, Event, Intention, Place, World};
+use crate::{Body, BodyId, Event, Intention, World};
 
 /// What a close one is to the mind that remembers it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -393,11 +393,8 @@ impl Brains {
                 && self
                     .corpses
                     .get(&dead)
-                    .and_then(|c| world.item(*c))
-                    .is_some_and(|item| {
-                        matches!(item.place(), Place::Ground { pos }
-                            if within(pos, me.pos(), sight_at(world, rules, me.pos())))
-                    });
+                    .and_then(|c| world.lying_dead(dead, *c))
+                    .is_some_and(|pos| within(pos, me.pos(), sight_at(world, rules, me.pos())));
             if !(told || seen) {
                 self.unwidowed.push((id, dead, died));
                 continue;
@@ -1083,9 +1080,10 @@ fn body_within(
     who: BodyId,
     (here, sight): (Pos, i32),
 ) -> bool {
-    corpses.get(&who).and_then(|c| world.item(*c)).is_some_and(
-        |item| matches!(item.place(), Place::Ground { pos } if within(pos, here, sight)),
-    )
+    corpses
+        .get(&who)
+        .and_then(|c| world.lying_dead(who, *c))
+        .is_some_and(|pos| within(pos, here, sight))
 }
 
 /// Nanoseconds since `started`, saturated.

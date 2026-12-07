@@ -532,13 +532,16 @@ pub struct Handwork {
     /// (amended 28 November 2026, third round): not drawn nor aimed at
     /// again, but for the rare chance (`Again`). A deed is in one of
     /// the two lists at most; the content's `failures_kept` is a guard
-    /// no life reaches.
-    pub failed: Vec<Deed>,
+    /// no life reaches. Forgotten when not lived again for the content's
+    /// `failures_fade_seasons` (7 December 2026: real memory forgets;
+    /// 92 a person at the sixth cycle, 521 for the most, read by
+    /// walking the list). Indexed by the deed.
+    pub failed: BTreeSet<Deed>,
     /// The journée it last lived the result of each deed of `failed` and
     /// `seen` (O41, 4 December 2026): gave nothing, gave a thing that
     /// brought it nothing, or fell by its count. Its memory of that
     /// result grows uncertain with time ([`Again`]).
-    pub(super) results: Vec<(Deed, u32)>,
+    pub(super) results: BTreeMap<Deed, u32>,
     /// The journée its hands live on, set each thought.
     pub(super) today: u32,
     /// The deeds a kept trial of its own left it: something came of them
@@ -662,15 +665,38 @@ impl Handwork {
             return;
         }
         self.lived_result(deed);
-        if self.failed.contains(&deed) {
+        if !self.failed.insert(deed) {
             return;
         }
-        self.failed.push(deed);
         let most = usize::try_from(most).unwrap_or(usize::MAX);
-        if self.failed.len() > most {
-            let over = self.failed.len() - most;
-            self.failed.drain(..over);
+        while self.failed.len() > most {
+            // The oldest lived goes, the smaller deed at a tie.
+            let oldest = self
+                .failed
+                .iter()
+                .min_by_key(|d| (self.results.get(d).copied().unwrap_or(0), **d))
+                .copied()
+                .expect("over the guard");
+            self.failed.remove(&oldest);
         }
+    }
+
+    /// A new journée, `today`: what gave nothing and was not lived again
+    /// for `days` journées is forgotten (7 December 2026: real memory
+    /// forgets); 0, never.
+    pub(super) fn fade(&mut self, today: u32, days: u32) {
+        if days == 0 || self.failed.is_empty() {
+            return;
+        }
+        let results = &mut self.results;
+        self.failed.retain(|deed| {
+            let lived = results.get(deed).copied().unwrap_or(0);
+            let kept = lived.saturating_add(days) > today;
+            if !kept {
+                results.remove(deed);
+            }
+            kept
+        });
     }
 
     /// Whether it remembers that `deed` gave a thing in its hands, and
@@ -701,7 +727,7 @@ impl Handwork {
     }
 
     pub(super) fn see(&mut self, deed: Deed, most: u32) -> bool {
-        self.failed.retain(|d| *d != deed);
+        self.failed.remove(&deed);
         self.lived_result(deed);
         if !self.seen.contains(&deed) {
             self.seen.push(deed);
@@ -721,19 +747,12 @@ impl Handwork {
     /// It lived the result of `deed` today: its memory of it renewed
     /// (O41). One entry a deed, as `failed` and `seen` hold it.
     fn lived_result(&mut self, deed: Deed) {
-        let today = self.today;
-        match self.results.iter_mut().find(|(d, _)| *d == deed) {
-            Some((_, day)) => *day = today,
-            None => self.results.push((deed, today)),
-        }
+        self.results.insert(deed, self.today);
     }
 
     /// The journée it last lived the result of `deed`, if it holds one.
     fn result_day(&self, deed: Deed) -> Option<u32> {
-        self.results
-            .iter()
-            .find(|(d, _)| *d == deed)
-            .map(|&(_, day)| day)
+        self.results.get(&deed).copied()
     }
 
     /// Whether it remembers that `deed`, done on `thing` for what it
@@ -5897,10 +5916,41 @@ mod tests {
             small.fail(deed(on), 2);
             small.see(deed(100 + on), 2);
         }
-        assert_eq!(small.failed, [deed(1), deed(2)]);
+        assert_eq!(small.failed, BTreeSet::from([deed(1), deed(2)]));
         assert_eq!(small.seen, [deed(101), deed(102)]);
         small.fail(deed(7), 0);
-        assert_eq!(small.failed, []);
+        assert_eq!(small.failed, BTreeSet::new());
+    }
+
+    #[test]
+    fn a_gesture_that_gave_nothing_is_forgotten_when_not_lived_again_for_a_cycle() {
+        // 7 December 2026: real memory forgets; what gave a thing lasts.
+        let deed = |on| Deed {
+            gesture: Gesture::Fold,
+            on,
+            with: NOTHING,
+        };
+        let mut hands = Handwork {
+            today: 10,
+            ..Handwork::default()
+        };
+        hands.fail(deed(1), 1024);
+        hands.fail(deed(2), 1024);
+        hands.see(deed(3), 1024);
+        hands.today = 30;
+        hands.fail(deed(2), 1024);
+        hands.fade(49, 40);
+        assert!(
+            hands.failed(deed(1)) && hands.failed(deed(2)),
+            "within a cycle"
+        );
+        hands.fade(50, 40);
+        assert!(!hands.failed(deed(1)) && !hands.knows(deed(1)), "forgotten");
+        assert_eq!(hands.result_day(deed(1)), None);
+        assert!(hands.failed(deed(2)), "lived again on the 30th");
+        hands.fade(500, 40);
+        assert!(hands.saw(deed(3)), "what gave a thing lasts");
+        hands.fade(500, 0);
     }
 
     /// A deed told as a novelty by `teller`: its record.

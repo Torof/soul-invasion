@@ -25,20 +25,15 @@ conductor: vision, decisions, practices, audits, security. The AI writes the cod
   reason, in the same pull request as the code that depends on it.
 - **Everything is in English**: documents, code, comments, identifiers, commit
   messages. Conversation with the project lead may be in any language.
-- `main` is protected. All work goes through a branch and a pull request.
-  The CI must be green. Protected areas (see `.github/CODEOWNERS`) need the
-  project lead's approval, given by adding the `lead-approved` label to the
-  pull request; everything else merges on its own. Since 25 November 2026
-  `docs/` is not protected (its licence is): a decision is validated in
-  conversation before it is built, and its PR merges on green CI.
-- **The AI never adds the `lead-approved` label, never approves a pull
-  request, and never merges one by hand.** The AI works from the project
-  lead's GitHub account, so this is a matter of trust, not of mechanics:
-  the label is the project lead's decision and theirs alone.
-- **The label comes last.** The project lead adds it after the final
-  commit, once the pull request is complete. A pull request that changes
-  after its label (a new commit, a force push) asks for the label again:
-  say so in the pull request, and never push on a labelled one.
+- `main` is protected. All work goes through a branch and a pull request,
+  and merges on green CI (squash auto-merge). There is no approval label
+  since 7 December 2026: sensitive changes (dependencies, the protocol, the
+  storage schema, `.github/`, the licences, this file) are asked of the
+  project lead in conversation, and his yes there is the approval; the pull
+  request says so, with his words.
+- **The AI never approves a pull request and never merges one by hand.**
+  The AI works from the project lead's GitHub account, so this is a matter
+  of trust: nothing sensitive merges without his yes in conversation.
 - Before any pull request touching `server/sim/src/plan`, run the ignored
   `plan::net` tests by hand (`cargo test --release -p sim --lib plan::net -- --ignored`)
   and say so in the pull request.

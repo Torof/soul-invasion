@@ -223,6 +223,11 @@ pub struct Material {
     /// 0: not in seasons; never both; neither, it never wears.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub wears_seasons: u32,
+    /// The journées a piece of it lying on the ground lasts before it is
+    /// gone of itself (7 December 2026): a corpse, eaten by scavengers and
+    /// rotted. 0: it lasts.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub gone_days: u32,
     /// What a piece broken off it by a blow is made of (D57, amended 27
     /// November 2026), when the break changes what the eye and the hand
     /// find: a nodule of flint breaks into keen flint. None: its pieces
@@ -2943,6 +2948,11 @@ pub struct Hands {
     /// remembered.
     #[serde(default = "Hands::default_failures_kept")]
     pub failures_kept: u32,
+    /// The seasons after which a gesture that gave nothing, not lived
+    /// again, is forgotten (7 December 2026: real memory forgets). 0:
+    /// never. Written in seasons, it follows the calendar (D09).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub failures_fade_seasons: u32,
     /// The deeds a body remembers having seen give a thing in its own
     /// hands, without keeping them, at most (D57, amended 28 November
     /// 2026: seen is not kept). Since the third round of that day this
@@ -3278,6 +3288,7 @@ impl Hands {
             fold_suppleness: Self::default_fold_suppleness(),
             loose_g_per_litre: Self::default_loose_g_per_litre(),
             failures_kept: Self::default_failures_kept(),
+            failures_fade_seasons: 0,
             seen_kept: Self::default_seen_kept(),
             amiss_kept: Self::default_amiss_kept(),
             laid_kept: Self::default_laid_kept(),
@@ -3298,6 +3309,14 @@ impl Hands {
 
     fn default_failures_kept() -> u32 {
         1024
+    }
+
+    /// The journées after which a gesture that gave nothing, not lived
+    /// again, is forgotten in a cycle of `days_per_cycle` days: its
+    /// `failures_fade_seasons`; 0, never.
+    #[must_use]
+    pub fn failures_fade_days(&self, days_per_cycle: u32) -> u32 {
+        season_days(self.failures_fade_seasons, days_per_cycle)
     }
 
     fn default_seen_kept() -> u32 {
@@ -3344,12 +3363,13 @@ impl Hands {
             || self.supple_seen > 10
             || !(1..=2000).contains(&self.loose_g_per_litre)
             || self.failures_kept > 4096
+            || self.failures_fade_seasons > 400
             || self.seen_kept > 4096
             || self.amiss_kept > 64
             || self.laid_kept > 64
         {
             return Err(ContentError::Needs(
-                "hands: fold_suppleness, edge_seen and supple_seen 0 to 10, loose_g_per_litre 1 to 2000, failures_kept and seen_kept at most 4096, amiss_kept and laid_kept at most 64",
+                "hands: fold_suppleness, edge_seen and supple_seen 0 to 10, loose_g_per_litre 1 to 2000, failures_kept and seen_kept at most 4096, failures_fade_seasons at most 400, amiss_kept and laid_kept at most 64",
             ));
         }
         if let Some(trees) = &self.trees {

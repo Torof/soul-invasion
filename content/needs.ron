@@ -1127,6 +1127,10 @@
     //                       thing (the gesture, on what kind, with or in
     //                       what kind) a body remembers: "this gives
     //                       nothing" (0: none remembered).
+    // failures_fade_seasons: 4 — a gesture that gave nothing and was not
+    //                       lived again for four seasons, a cycle, is
+    //                       forgotten (7 December 2026, the project lead:
+    //                       real memory forgets; what gave a thing lasts).
     // seen_kept:     1024 — the deeds a body remembers having seen give
     //                       a thing in its own hands without keeping
     //                       them: "this gives that, and it brought me
@@ -1172,6 +1176,7 @@
         fold_suppleness: 5,
         loose_g_per_litre: 500,
         failures_kept: 1024,
+        failures_fade_seasons: 4,
         seen_kept: 1024,
         amiss_kept: 32,
         laid_kept: 32,
