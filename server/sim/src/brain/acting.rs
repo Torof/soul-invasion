@@ -545,10 +545,9 @@ impl Brains {
                 && self
                     .corpses
                     .get(&dead)
-                    .and_then(|c| world.item(*c))
-                    .is_some_and(|item| {
-                        matches!(item.place(), crate::Place::Ground { pos }
-                            if super::within(pos, me.pos(), super::sight_at(world, rules, me.pos())))
+                    .and_then(|c| world.lying_dead(dead, *c))
+                    .is_some_and(|pos| {
+                        super::within(pos, me.pos(), super::sight_at(world, rules, me.pos()))
                     });
             if !(told || seen) {
                 self.unmourned.push((id, dead, kind));
