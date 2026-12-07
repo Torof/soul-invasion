@@ -39,7 +39,7 @@ use sim::{CHUNK_SIZE, ChunkPos, Content, Pos, World};
 
 /// Version of the serialized `World` inside a snapshot. Bump on any change
 /// to `World`'s shape, and add a migration in `decode_world`.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 23;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 24;
 
 /// Version of a chunk's changes as stored (`encode_changes`). Bump on any
 /// change to their bytes, and read the old ones in `decode_changes`.
@@ -918,6 +918,7 @@ fn decode_world(format_version: u32, data: &str, content: &Content) -> Result<Wo
             20 => migrate_v20_to_v21(data),
             21 => migrate_v21_to_v22(data),
             22 => migrate_v22_to_v23(data),
+            23 => migrate_v23_to_v24(data),
             _ => return Err(unsupported()),
         };
         version += 1;
@@ -1239,6 +1240,14 @@ fn migrate_v21_to_v22(data: String) -> String {
 /// nursing, which is what the field reads as when absent: its infants
 /// carried go unfed until a birth. The data is the same.
 fn migrate_v22_to_v23(data: String) -> String {
+    data
+}
+
+/// v24: a couple parts no more after so many dawns apart; a spouse
+/// believes the other dead by what it learnt of absences (D49, amended 7
+/// December 2026): a body's `apart_days` is gone. A world saved before
+/// may hold it; it is read and ignored: the data is the same.
+fn migrate_v23_to_v24(data: String) -> String {
     data
 }
 
