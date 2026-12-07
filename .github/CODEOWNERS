@@ -25,8 +25,11 @@
 # source or the compiler while Cargo.lock stays identical
 .cargo/                     @Torof
 
-# Persistence schema (the CREATE TABLE statements live in storage.rs)
-/server/server/src/storage.rs @Torof
+# The persistence schema (storage.rs) is NOT protected since 7 December 2026
+# (the project lead): every new field of a person bumps the snapshot version
+# there, so simulation pull requests waited for a label with no player and no
+# saved world to protect. A schema change is still said in its pull request
+# (CLAUDE.md). To protect again once real players keep real worlds.
 
 # The rules of the project itself
 /.github/                   @Torof
