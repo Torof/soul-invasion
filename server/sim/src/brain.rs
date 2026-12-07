@@ -13253,11 +13253,14 @@ fn decide_own(
         // Its walk was for its camp itself (no point of its map's walk
         // left), it came where it went, and in the dark it does
         // not see its camp there: lost (the brain audit of 1 December
-        // 2026, B2), not stopped for want of a way.
+        // 2026, B2), not stopped for want of a way; not on its home ground,
+        // known by heart (7 December 2026, seed 503: lost 166 m from its
+        // camp across water, nothing barring it yet).
         let came_unseen = mind.carte.walk.as_ref().is_none_or(|w| w.point().is_none())
             && mind.blocked.is_none()
             && here != camp
             && too_dark(world, rules, here)
+            && !home_ground(rules, here, camp)
             && !within(camp, here, sight_at(world, rules, here))
             && !knows_camp(world, rules, (here, camp))
             && !hears_camp(world, rules, (id, here, camp));
@@ -13346,7 +13349,8 @@ fn decide_own(
         // its camp on a clear line or hearing it, and nothing it knows
         // barring the line, it walks there (as `in_the_dark`); in the
         // dark, neither seeing nor hearing it, it is lost (as
-        // `came_unseen`).
+        // `came_unseen`), but not on its home ground, known by heart: there
+        // it goes on as by day (7 December 2026).
         let spent = mind
             .carte
             .walk
@@ -13361,6 +13365,7 @@ fn decide_own(
             if !barred && (camp_seen || heard) {
                 next = Some(camp);
             } else if too_dark(world, rules, here)
+                && !home_ground(rules, here, camp)
                 && !within(camp, here, sight)
                 && !camp_seen
                 && !heard
@@ -13368,6 +13373,7 @@ fn decide_own(
             {
                 next = Some(target);
             } else if too_dark(world, rules, here)
+                && !home_ground(rules, here, camp)
                 && !within(camp, here, sight)
                 && !camp_seen
                 && !heard
@@ -21383,7 +21389,7 @@ mod tests {
         // of metres from their camp, across the stream they cross every
         // evening): on its home ground, known by heart, the water across
         // its way in the dark does not make it lost; off it, it does.
-        let lost = |camp_known_m: u32| {
+        let lost = |camp_known_m: u32, barred: bool| {
             let mut rules = rules();
             rules.movement.light = Some(crate::content::Light::placeholders());
             rules.movement.light.as_mut().unwrap().camp_known_m = camp_known_m;
@@ -21402,12 +21408,19 @@ mod tests {
             let mut brains = piloted_with(&world, &rules);
             let mind = brains.minds.get_mut(&id).unwrap();
             mind.ways.home = camp;
-            (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, Some(Blockage::Water));
+            (mind.doing, mind.stopped) = (Doing::Home, true);
+            if barred {
+                mind.blocked = Some(Blockage::Water);
+            }
             let (_, news) = decide_in(&world, &rules, &mut brains, id);
             news.iter().any(|n| matches!(n, News::LostInTheDark { .. }))
         };
-        assert!(!lost(200));
-        assert!(lost(0));
+        // Stopped by the water, and come where it went with nothing
+        // barring it yet (its camp across the water, unseen in the dark).
+        for barred in [true, false] {
+            assert!(!lost(200, barred), "barred {barred}");
+            assert!(lost(0, barred), "barred {barred}");
+        }
     }
 
     #[test]
