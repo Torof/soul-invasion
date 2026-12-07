@@ -1219,6 +1219,70 @@ clock, the only field no seed decides.
 | `children.bands[].stayed_behind` | Those whose camp is not hers after it | count |
 | `children.mother_moves` | Mothers' changes of camp with a living child under sixteen | count |
 | `children.deaths[]` | Each death under sixteen: `body`, `day`, `age_milli`, `cause` (the `people[].died.cause` keys), `nearest_grown_tiles` (to the nearest living body of sixteen or more; null if none), `mother_tiles` (null if she is dead or unknown), `person` and `person_tiles` (its person by the dependence count and how far), `strength_permille` | list |
+| `inventory.growing_percent` | A list is flagged when its size per person alive grew by more than this over the last two cycles (25) | per cent |
+| `inventory.taken[]` | What grows (7 December 2026, the project lead: « qu'il n'y ait pas des listes qui augmentent de façon infinie »): every list of the world and the minds not bounded by construction, counted at the run's start, at each cycle's end and at the run's end (`sim::inventory`, `vivarium/src/inventory.rs`; what is not counted and why: below the table). Each list is `[total, per person alive]` | list of objects |
+| `inventory.taken[].at` | `"start"`, `"cycle"` (a cycle's end) or `"end"` | text |
+| `inventory.taken[].cycle` | Cycles ended by then | count |
+| `inventory.taken[].day` | Journées elapsed by then | journées |
+| `inventory.taken[].alive` | Bodies alive then: the divisor of the sizes per person | count |
+| `inventory.taken[].growing.*` | The lists flagged: whose size per person grew by more than `growing_percent` since the last cycle's end two cycles before at least (the start is no base: the founders' minds start empty; a list from nothing is not flagged), each `[before, now]` a person; also told on stderr, one line an inventory | `[per person, per person]` |
+| `inventory.taken[].lying.*` | The items lying on the ground, by material (corpses included) | `[total, per person]` |
+| `inventory.taken[].food_lying.*.*` | The food lying, by material and age since it was made: `journee` (its first), `season` (its first season), `cycle` (its first cycle), `older` | `[total, per person]` |
+| `inventory.taken[].lists.world/bodies` | Bodies alive | `[total, per person]` |
+| `inventory.taken[].lists.world/body/route`, `world/body/carried` | Summed over the bodies: the waypoints of their walks under way; the items they carry | `[total, per person]` |
+| `inventory.taken[].lists.world/items`, `world/items/carried`, `world/items/lying_camp`, `world/items/lying_away` | The items the world stores (the ground's own natural ones are drawn per chunk, never stored): all; carried; lying within `HOME_NIGHT_TILES` (12) of a home or a campement's fire (laid in a camp); lying elsewhere | `[total, per person]` |
+| `inventory.taken[].lists.world/corpses`, `world/remains` | The corpses lying; the bones left where a corpse rotted, one a death until they weather away (D49, amended 7 December 2026) | `[total, per person]` |
+| `inventory.taken[].lists.world/kept`, `world/kept_in`, `world/kept_stamps`, `world/kept_chunks`, `world/kept_parts` | The heaps of the hearths' stores (D58) and their memos: by chunk, each heap's and each chunk's stamp of its last change (lesson 4), each heap's count of pieces | `[total, per person]` |
+| `inventory.taken[].lists.world/ground/chunks`, `world/food_ground/chunks`, `world/food_ground/items`, `world/by_chunk` | The chunks with stored items lying (lesson 3); of them, the chunks with food lying and that food (lesson 2 bis); the chunks with a body standing | `[total, per person]` |
+| `inventory.taken[].lists.world/changes/chunks`, `world/changes/taken`, `world/changes/felled`, `world/changes/scars`, `world/changes/planted`, `world/changes/built`, `world/changes/picked` | What men changed (D28): the chunks changed; summed over them, the natural items taken, the trees felled, scarred and planted, what was built, the crops picked | `[total, per person]` |
+| `inventory.taken[].lists.world/effort`, `world/homes`, `world/camps` | By body: the day's toil (D61), the home its mind holds, its campement's fire (D64) | `[total, per person]` |
+| `inventory.taken[].lists.world/fouling` | The places a camp fouled (D49), fading | `[total, per person]` |
+| `inventory.taken[].lists.world/hearths`, `world/breath`, `world/drank_stale` | The illness's dawn counts (hearths and the cold), what each body breathed of the sick since its draw (D68), who drank stale water | `[total, per person]` |
+| `inventory.taken[].lists.world/ground_cache/felled`, `world/ground_cache/versions` | The placed trees' cache: the chunks with trees felled, the chunks changed by men | `[total, per person]` |
+| `inventory.taken[].lists.world/fires/things`, `world/fires/ground`, `world/fires/trees`, `world/fires/burnt`, `world/fires/warmth`, `world/fires/natural` | What burns (D62): things, ground tiles, trees; the chunks burnt; the bodies a fire warms; the chunks whose natural items burn | `[total, per person]` |
+| `inventory.taken[].lists.events/fire_log/fires`, `events/fire_log/seen`, `events/fire_log/lit_nights`, `events/fire_log/warm_nights`, `events/fire_log/at_hand`, `events/fire_log/brands`, `events/fire_log/burns`, `events/fire_log/burnt_dead`, `events/fire_log/lays`, `events/fire_log/breaks`, `events/fire_log/left_food` | The world's log of fire (`World::fire_log`, a measure never emptied): every fire; the bodies by journée that saw one, stood in its light at night, were warmed, had one at hand; the brands carried; the burns; the burnt dead; every `lay on` and `break off`; the food a burn left | `[total, per person]` |
+| `inventory.taken[].lists.events/brains/news`, `events/brains/nights`, `events/brains/campements`, `events/brains/fire_moves` | What waits for its reader: the trials' news, the nights at the fires, the campements' events, the fires moved (a measure never emptied) | `[total, per person]` |
+| `inventory.taken[].lists.events/mind/carte/faded`, `events/mind/carte/map_news`, `events/mind/detour_news`, `events/mind/seasons/noted`, `events/mind/handwork/kept_news` | Summed over the minds, what waits for its reader: obstacles let go and other news of the mental map, the searches of a way round, the changes of belief on the crops, the deeds a trial left kept | `[total, per person]` |
+| `inventory.taken[].lists.well/records/place`, `well/records/water`, `well/records/trial`, `well/records/deed`, `well/records/episode`, `well/records/belief`, `well/records/reputed` | The well's live records (the one memory), by kind | `[total, per person]` |
+| `inventory.taken[].lists.well/slots`, `well/free`, `well/index` | The well's numbers ever given (freed ones included), those freed, its index of live records | `[total, per person]` |
+| `inventory.taken[].lists.brains/minds` | The minds | `[total, per person]` |
+| `inventory.taken[].lists.brains/camp_waters`, `brains/camp_waters/places`, `brains/laid_food`, `brains/laid_food/food`, `brains/bearers`, `brains/bearers/yearly` | The minds' shared memos: the camps whose drinking places were found and those places (O66); the chunks whose food lying was read and that food (lesson 2); the chunks whose bearing plants were placed (held least recently used out) and their crops' years kept (lesson 2) | `[total, per person]` |
+| `inventory.taken[].lists.brains/pending`, `brains/at_fire`, `brains/groups`, `brains/accounts`, `brains/carried`, `brains/searching` | The minds whose look left chunks unseen; who lay at each fire tonight; the day's groups (D56) and their accounts; the infants carried; the minds on a search | `[total, per person]` |
+| `inventory.taken[].lists.brains/corpses`, `brains/unmourned`, `brains/copied`, `brains/unwidowed`, `brains/left_lying` | The corpse of each body dead (D56); the kin and the spouses who have not learnt a death yet; the ways copied out of their teller's sight; the infants lying alone | `[total, per person]` |
+| `inventory.taken[].lists.brains/deaths/unheard`, `brains/deaths/known`, `brains/deaths/learnt`, `brains/deaths/beast` | The deaths: not learnt yet by a tie, who knows each, those learnt, the bodies a beast killed still lying | `[total, per person]` |
+| `inventory.taken[].lists.brains/reserves/by_camp`, `brains/reserves/heaps`, `brains/reserves/tiles`, `brains/reserves/camp_of`, `brains/reserves/young`, `brains/reserves/eaters`, `brains/reserves/handed`, `brains/reserves/young_ate`, `brains/reserves/feeding`, `brains/reserves/dependent` | The hearths' reserves (D58): by camp, their heaps and tiles, each heap's camp; the young of each hearth, its eaters, the young handed food, the meals seen of the young, the food set out to feed one, who depends on others (D69) | `[total, per person]` |
+| `inventory.taken[].lists.brains/campements/homes`, `brains/campements/of`, `brains/campements/camps`, `brains/campements/members`, `brains/campements/camp_homes`, `brains/campements/nights`, `brains/campements/at` | The campements (D64): the homes synced, each body's campement, the campements, their members and homes, the nights each body slept at its own, each home's campement | `[total, per person]` |
+| `inventory.taken[].lists.mind/water`, `mind/water_found`, `mind/food`, `mind/places`, `mind/denials`, `mind/looks`, `mind/left_alone`, `mind/unseen` | Summed over the minds: the drinking places known, those found to tell, the food seen, the places of plants bearing food (D53), the bare places to deny, the journée's looks, the plants left alone, the chunks in sight not yet learnt | `[total, per person]` |
+| `inventory.taken[].lists.mind/vouched`, `mind/corner_plants`, `mind/joined_left`, `mind/tried`, `mind/kin`, `mind/findings`, `mind/ranks/worth`, `mind/dark_fear/suspects`, `mind/arms/items` | Summed over the minds: what its checks found of each teller (D67), the plants of its corner, those it left joining a move, the homes it tried, the close ones it last saw (the absences a search reads), what its searches found, the places ranked by worth (lesson 3), the dark's suspects, what its arms hold | `[total, per person]` |
+| `inventory.taken[].lists.mind/counts/held`, `mind/counts/fallen`, `mind/counts/felt`, `mind/dependence/by`, `mind/dependence/gave` | Summed over the minds: the things it counts (causes), those fallen since its last fire, what each problem cost it; who fed or carried it lately, whom it fed (D69) | `[total, per person]` |
+| `inventory.taken[].lists.mind/handwork/barred`, `mind/handwork/holding`, `mind/handwork/practised`, `mind/handwork/served`, `mind/handwork/made_kinds`, `mind/handwork/novel`, `mind/handwork/tried_heard`, `mind/handwork/failed`, `mind/handwork/results`, `mind/handwork/kept`, `mind/handwork/seen`, `mind/handwork/trial_seen`, `mind/handwork/thread`, `mind/handwork/eased`, `mind/handwork/amiss`, `mind/handwork/heavy`, `mind/handwork/taking`, `mind/handwork/along` | Summed over the minds, its hands (D57): the things barred, what it holds, the deeds practised, the kinds that served, made, the novelties to tell, the heard deeds tried, the failures (gestures that gave nothing) and their journées, the deeds kept and seen, the trial's thread and what eased in it, the deeds amiss, the things too heavy, those to take up | `[total, per person]` |
+| `inventory.taken[].lists.mind/carte/landmarks`, `mind/carte/obstacles`, `mind/carte/routes`, `mind/carte/route_elbows`, `mind/carte/thread` | Summed over the minds, its mental map: landmarks (obstacles apart), obstacles, routes and their elbows, the day's thread | `[total, per person]` |
+| `inventory.taken[].lists.mind/stores/keeps`, `mind/learner/ate_today`, `mind/learner/episodes`, `mind/learner/beliefs`, `mind/slot/waiting`, `mind/slot/quenched`, `mind/bed/pending`, `mind/bed/mate_pending`, `mind/bed/own` | Summed over the minds: the stores it believes (N3); what it ate since dawn, its episodes and beliefs (D50); its objectives waiting and the places its thirst ceased (D60); the nights by the sick not judged yet and its own sought at night | `[total, per person]` |
+
+## What the inventory does not count, and why
+
+A list is bounded by construction when a cap holds it, when it has one entry a kind of the content,
+or when it is emptied at every turn; the inventory counts every other (7 December 2026). Not counted:
+
+- **Capped**: a mind's places of the day and places lived (`LIVED_MAX`), its last days (twice the
+  longest trial), its ways heard (`fire.heard_max`), its habit (its last days), its overruns
+  (`clock::RETURNS_KEPT`), its goals given up (`GIVEN_UP`), its companions' facts
+  (`decisions.facts_kept`), the deeds told (`TOLD_KEPT`), the things laid at its feet (content),
+  its filled hollows (`KEPT_HOLLOWS`), its days eaten (`DAYS_EATEN`); a body's skirts (content) and
+  a woman's reserve at her last dawns (`conceive_gain_days`); the world's last dead
+  (`FALLEN_KEPT`), its planned walks (`PLAN_SLOTS`); the map's landmarks and routes are capped too
+  (`carte.landmarks`, `carte.routes`, 128 each) but counted, as the project lead asked.
+- **One a kind**: a mind's confidence and reputed (one an activity), its problems and its learner's
+  queues (one a problem; the episodes in them are counted), its seasons' kinds and spans and its
+  stores' yields and energies (one a kind of food or a crop), a place's kinds and bare years (one a
+  kind of plant); the brains' food table; the world's content tables (kinds of tree, rock, flora,
+  crops, spawns).
+- **Emptied at every turn**: who fell asleep, the goers, what tonight's fires told, the deaths
+  learnt and the widowed of the turn; the world's intentions waiting and its path searches (one a
+  body at most).
+- **Held least recently used out**: the minds' shores, the world's placed trees, walkable links,
+  rocks, bearing plants and natural items, the map's tiles and woods (each a fixed capacity); the
+  mental map's caches (one answer each, of its landmarks).
 
 ## Beside the data: the walks
 

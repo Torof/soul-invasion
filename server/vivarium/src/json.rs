@@ -571,6 +571,7 @@ impl Report {
         value["water"] = self.water.json(self.ticks_per_day());
         value["learnt"] = self.learnt.clone();
         value["ties_deaths"] = self.ties_deaths.clone();
+        value["inventory"] = self.inventory.json();
         // --- end of water held in a hollow ---
         value["fatigue"] = self.fatigue.json();
         value["stores"] = self.stores.clone();
@@ -714,6 +715,9 @@ impl Report {
         // --- gathering by patch, step 0 (7 December 2026): last ---
         out.push_str(",\n  \"gathering_measure\": ");
         layout(&value["gathering_measure"], 1, &mut out);
+        // --- what grows (7 December 2026): last ---
+        out.push_str(",\n  \"inventory\": ");
+        layout(&value["inventory"], 1, &mut out);
         out.push_str("\n}\n");
         out
     }

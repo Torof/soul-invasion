@@ -158,6 +158,12 @@ struct Lean {
 }
 
 impl Stores {
+    /// Its lists that can grow, summed into `inv` (a measure: the
+    /// vivarium's inventory, [`crate::inventory`]).
+    pub(super) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
+        inv.add("mind/stores/keeps", self.keeps.len());
+    }
+
     /// Its belief of `material`'s keep.
     #[must_use]
     pub fn keep(&self, material: u16) -> Option<&Keep> {

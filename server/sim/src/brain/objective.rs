@@ -442,6 +442,13 @@ pub(super) struct Slot {
 }
 
 impl Slot {
+    /// Its lists that can grow, summed into `inv` (a measure: the
+    /// vivarium's inventory, [`crate::inventory`]).
+    pub(super) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
+        inv.add("mind/slot/waiting", self.waiting.len());
+        inv.add("mind/slot/quenched", self.quenched.len());
+    }
+
     /// The thought under way takes `means`.
     pub(super) fn say(&mut self, means: Means) {
         self.said = Some((means, None));

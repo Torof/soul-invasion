@@ -487,6 +487,32 @@ fn near(a: Pos, b: Pos) -> bool {
 }
 
 impl Reserves {
+    /// Its lists that can grow, added to `inv` (a measure: the
+    /// vivarium's inventory, [`crate::inventory`]).
+    pub(super) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
+        inv.add("brains/reserves/by_camp", self.by_camp.len());
+        inv.add(
+            "brains/reserves/heaps",
+            self.by_camp.values().map(|r| r.items.len()).sum(),
+        );
+        inv.add(
+            "brains/reserves/tiles",
+            self.by_camp.values().map(|r| r.tiles.len()).sum(),
+        );
+        inv.add("brains/reserves/camp_of", self.camp_of.len());
+        inv.add(
+            "brains/reserves/young",
+            self.young.values().map(Vec::len).sum(),
+        );
+        inv.add("brains/reserves/eaters", self.eaters.len());
+        inv.add("brains/reserves/handed", self.handed.len());
+        inv.add("brains/reserves/young_ate", self.young_ate.len());
+        inv.add("brains/reserves/feeding", self.feeding.len());
+        inv.add("brains/reserves/dependent", self.dependent.len());
+        inv.add("events/brains/fire_moves", self.fire_moves.passed.len());
+        self.camps.inventory(inv);
+    }
+
     /// A heap taken from a reserve to eat or to feed: `not_the_worlds`
     /// when it is not the world's first to spoil there (a measure).
     fn counted_meal(&mut self, not_the_worlds: bool) {

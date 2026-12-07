@@ -260,6 +260,14 @@ pub(crate) struct Hearths {
     cold: BTreeSet<BodyId>,
 }
 
+impl Hearths {
+    /// The hearths counted and the bodies whose night was cold (a
+    /// measure: the vivarium's inventory, [`crate::inventory`]).
+    pub(crate) fn len(&self) -> usize {
+        self.counts.len() + self.cold.len()
+    }
+}
+
 /// One thousandth of a body-night: the fouling's unit.
 const BODY_NIGHT: u64 = 1000;
 

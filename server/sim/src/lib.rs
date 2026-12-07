@@ -29,6 +29,7 @@ pub mod illness;
 pub(crate) mod r#gen;
 pub mod ground;
 pub mod invariants;
+pub mod inventory;
 pub mod items;
 pub mod land;
 pub mod life;
@@ -2445,10 +2446,12 @@ pub struct World {
     #[serde(default)]
     corpses: BTreeMap<ItemId, BodyId>,
     /// Where the bones of each body whose corpse rotted lie (7 December
-    /// 2026): bones weather over years in the open (Behrensmeyer 1978);
-    /// one small entry a death, never expired.
-    #[serde(default)]
-    remains: BTreeMap<BodyId, Pos>,
+    /// 2026), and the tick they weather away: one cycle after the death
+    /// (the corpse's `bones_seasons`; bones in the open are gone in years,
+    /// Behrensmeyer 1978). One small entry a death, until then. Written as
+    /// it always was, the place alone ([`write_remains`]).
+    #[serde(default, serialize_with = "write_remains")]
+    remains: BTreeMap<BodyId, (Pos, Tick)>,
     /// The body-nights slept at each place, in thousandths, fading day by
     /// day (D49, amended 26 November 2026: a camp long slept at fouls).
     /// Only places worth a body-night are kept: never the whole map.
@@ -2530,6 +2533,13 @@ fn write_fouling<S: serde::Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     serializer.collect_seq(fouling.iter().map(|(&(x, y), &f)| (x, y, f)))
+}
+
+fn write_remains<S: serde::Serializer>(
+    remains: &BTreeMap<BodyId, (Pos, Tick)>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(remains.iter().map(|(body, (at, _))| (body, at)))
 }
 
 fn write_items<S: serde::Serializer>(
@@ -5380,10 +5390,12 @@ impl World {
     /// Takes away what lies on the ground past the journées its material
     /// lasts there (its `gone_days`, 7 December 2026): a corpse, its flesh
     /// eaten by scavengers and rotted in days (Reeves 2009); its bones stay
-    /// where it lay ([`World::remains`], Behrensmeyer 1978). Done as each
-    /// day starts.
+    /// where it lay ([`World::remains`], Behrensmeyer 1978) until they
+    /// weather away, its material's `bones_seasons` after the death. Done
+    /// as each day starts.
     fn rot_away(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let (now, per_day) = (self.tick.0, self.calendar.ticks_per_day());
+        self.remains.retain(|_, (_, gone)| gone.0 > now);
         let gone: Vec<ItemId> = self
             .items
             .values()
@@ -5395,16 +5407,28 @@ impl World {
             })
             .map(|item| item.id)
             .collect();
+        let per_cycle = self.calendar.days_per_cycle();
         for id in gone {
             let Some(Item {
                 place: Place::Ground { pos },
+                material,
+                made,
                 ..
             }) = self.remove_item(id)
             else {
                 continue;
             };
             if let Some(body) = self.corpses.remove(&id) {
-                self.remains.insert(body, pos);
+                // Bones that never go when the material says none.
+                let days = rules
+                    .material(&material)
+                    .map_or(0, |m| u64::from(m.bones_days(per_cycle)));
+                let gone = if days == 0 {
+                    u64::MAX
+                } else {
+                    made.0.saturating_add(days * per_day)
+                };
+                self.remains.insert(body, (pos, Tick(gone)));
             }
             events.push(Event::ItemRemoved {
                 item: id,
@@ -5422,7 +5446,7 @@ impl World {
         match self.items.get(&corpse).map(|item| item.place) {
             Some(Place::Ground { pos }) => Some(pos),
             Some(Place::Carried { .. }) => None,
-            None => self.remains.get(&body).copied(),
+            None => self.remains.get(&body).map(|(at, _)| *at),
         }
     }
 
@@ -10462,10 +10486,10 @@ mod tests {
     }
 
     #[test]
-    fn a_corpse_rots_in_three_journees_and_its_bones_stay_where_it_lay() {
+    fn a_corpse_rots_in_three_journees_and_its_bones_weather_away_a_cycle_after_the_death() {
         // 7 December 2026: the content's corpse lasts three journées
         // (Reeves 2009); the dead is still seen lying there, as bones
-        // (Behrensmeyer 1978).
+        // (Behrensmeyer 1978), until a cycle after the death.
         let mut w = fed_world();
         let mut rules = without_thirst();
         rules.materials = Content::from_ron(
@@ -10496,6 +10520,21 @@ mod tests {
             "its bones"
         );
         assert_eq!(w.lying_dead(BodyId(2), ItemId(999)), None);
+        let cycle = u64::from(w.calendar().days_per_cycle());
+        assert_eq!(
+            u64::from(rules.material("corpse").unwrap().bones_days(64)),
+            64,
+            "a cycle of the content's calendar"
+        );
+        w.advance((cycle - 4) * per_day, &rules, &mut Vec::new());
+        assert_eq!(
+            w.lying_dead(BodyId(1), corpse),
+            Some(Pos::new(1, 1)),
+            "still"
+        );
+        w.advance(per_day + 1, &rules, &mut Vec::new());
+        assert_eq!(w.lying_dead(BodyId(1), corpse), None, "weathered away");
+        assert!(w.remains.is_empty(), "and no entry left");
     }
 
     #[test]
