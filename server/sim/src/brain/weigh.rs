@@ -29,7 +29,8 @@
 //! simplification, named), so that in the morning the plans differ only by
 //! the walk and the night, and at its point of no return only staying
 //! gathers. The best plan wins: no dice (the project lead, 5 December
-//! 2026). Its will is a weight of its own: the cautious count the risk
+//! 2026); plans worth the same, it keeps what it is doing
+//! ([`Plans::best`], 7 December 2026). Its will is a weight of its own: the cautious count the risk
 //! heavier (`worth.risk_percent_by_will`), the bold the hope of the
 //! unknown (the will already weighs [`Mind::hope_of_unknown`]).
 //!
@@ -72,22 +73,31 @@ pub(super) struct Plans {
 }
 
 impl Plans {
-    /// The plan worth most; a tie goes to the first of home, stay, go on,
-    /// lie.
-    pub fn best(&self) -> Plan {
-        let mut best = (Plan::Lie, self.lie);
-        for (plan, worth) in [
-            (Plan::On, self.on),
-            (Plan::Stay, self.stay),
+    /// The plan worth most (amended 7 December 2026, the project lead: «
+    /// je suis tout à fait d'accord pour tes suggestions »). Plans worth
+    /// the same, it keeps its `course`, the plan what it is doing already
+    /// is ([`super::course`]); its course not among them, it stays as it
+    /// is (lie, else stay and gather): no act without a reason. `out`
+    /// false, lying out is no plan (near its camp by day,
+    /// `trips.choice_beyond_minutes`). Left, named: home and go on tied
+    /// above the rest, its course neither (gathering or idle, or lying
+    /// out no plan), it goes home. Before, every tie went to the first of
+    /// home, stay, go on, lie, the order of a list.
+    pub fn best(&self, course: Plan, out: bool) -> Plan {
+        let worths = [
             (Plan::Home, self.home),
-        ] {
-            if let Some(w) = worth
-                && w >= best.1
-            {
-                best = (plan, w);
-            }
-        }
-        best.0
+            (Plan::Stay, self.stay.filter(|_| out)),
+            (Plan::On, self.on),
+            (Plan::Lie, out.then_some(self.lie)),
+        ];
+        let Some(top) = worths.iter().filter_map(|&(_, w)| w).max() else {
+            return Plan::Home;
+        };
+        let tied = |plan: Plan| worths.iter().any(|&(p, w)| p == plan && w == Some(top));
+        [course, Plan::Lie, Plan::Stay, Plan::Home, Plan::On]
+            .into_iter()
+            .find(|&plan| tied(plan))
+            .unwrap_or(Plan::Home)
     }
 
     /// The best plan out against home (the balance D61 told; home with no
@@ -452,4 +462,52 @@ pub(super) fn out_kj(
         / 100;
     let permille = u64::try_from(ties + risk).unwrap_or(0);
     permille * need_kj_per_day(rules, body) / 1000
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Plan, Plans};
+
+    /// Plans worth the same, it keeps what it is doing; with nothing
+    /// under way, it stays as it is; the worth decides before the course
+    /// (7 December 2026: before, a tie went to the first of home, stay, go
+    /// on, lie).
+    #[test]
+    fn plans_worth_the_same_it_keeps_what_it_is_doing() {
+        let all = Plans {
+            home: Some(0),
+            stay: Some(0),
+            on: None,
+            lie: 0,
+            felt: 0,
+        };
+        for course in [Plan::Home, Plan::Stay, Plan::Lie] {
+            assert_eq!(all.best(course, true), course);
+        }
+        // Going farther, with go on in the tie.
+        let on = Plans {
+            stay: None,
+            on: Some(0),
+            ..all
+        };
+        assert_eq!(on.best(Plan::On, true), Plan::On);
+        // Its course out of the tie: it stays as it is, lying.
+        assert_eq!(on.best(Plan::Stay, true), Plan::Lie);
+        // A plan worth more wins whatever it is doing.
+        let home = Plans {
+            home: Some(1),
+            ..all
+        };
+        assert_eq!(home.best(Plan::Lie, true), Plan::Home);
+        let lie = Plans { lie: 1, ..all };
+        assert_eq!(lie.best(Plan::Home, true), Plan::Lie);
+        // Near its camp lying out is no plan: home and go on tied, it
+        // keeps going on, else it goes home.
+        assert_eq!(on.best(Plan::On, false), Plan::On);
+        assert_eq!(on.best(Plan::Lie, false), Plan::Home);
+        assert_eq!(
+            Plans { on: Some(5), ..on }.best(Plan::Home, false),
+            Plan::On
+        );
+    }
 }

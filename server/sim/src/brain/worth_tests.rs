@@ -4,7 +4,8 @@
 
 use super::worth::{self, Apart, Night};
 use super::{
-    Food, HeardDays, Judged, Mind, News, Trial, TripChoice, Way, judge, past_no_return, trip_turn,
+    Doing, Food, HeardDays, Judged, Mind, News, Trial, TripChoice, Way, judge, past_no_return,
+    trip_turn,
 };
 use crate::content::{Content, Exertion, SPENT_POINT, Spent, Tiredness, Trips, Worth};
 use crate::map::{Map, Terrain};
@@ -64,6 +65,9 @@ fn turned(
     let body = &world.bodies[0];
     let id = body.id();
     let mut mind = Mind::new(Pos::new(5, 5));
+    // On its way home: its plans worth the same, it goes on (7 December
+    // 2026, the tie keeps what it is doing).
+    mind.doing = Doing::Home;
     // It lived the season's night before (K8, 2 December 2026).
     let per_day = world.calendar().ticks_per_day();
     let light = per_day * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100;

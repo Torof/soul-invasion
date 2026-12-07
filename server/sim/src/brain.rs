@@ -18823,7 +18823,7 @@ fn trip_turn(
             home_tiles: Some(way),
         },
     );
-    let choice = turn_choice(&plans, child, near);
+    let choice = turn_choice(&plans, course(body, mind, day), child, near);
     if let Some(c) = mind.clock.as_mut() {
         c.rested = Some((sighted, hungry, mind.past.0));
     }
@@ -18852,21 +18852,36 @@ fn trip_turn(
     });
 }
 
+/// The plan what `body` is doing already is, on journée `day` (7
+/// December 2026, the tie of the one weighing, [`weigh::Plans::best`]):
+/// on its way home or to its hearth's reserve, home; gathering here,
+/// stay; looking farther, or on its way to a place it knows bearing
+/// food, go on; lying, lie; else the plan of its outing chosen today;
+/// with nothing under way, lie: it stays as it is.
+fn course(body: &Body, mind: &Mind, day: u64) -> weigh::Plan {
+    match mind.doing {
+        Doing::Home | Doing::ToReserve(_) => weigh::Plan::Home,
+        Doing::Gathering(_) | Doing::ToGather(_) => weigh::Plan::Stay,
+        Doing::Exploring(_) | Doing::ToPlace(_) => weigh::Plan::On,
+        _ if body.is_lying() => weigh::Plan::Lie,
+        _ => match mind.out.filter(|&(d, _)| d == day).map(|(_, c)| c) {
+            Some(TripChoice::Home) => weigh::Plan::Home,
+            Some(TripChoice::Stay) => weigh::Plan::Stay,
+            Some(TripChoice::On) => weigh::Plan::On,
+            None => weigh::Plan::Lie,
+        },
+    }
+}
+
 /// What a turn chooses from its `plans` ([`trip_turn`]): a `child` goes
 /// home; `near` its camp (within `trips.choice_beyond_minutes`), lying out
-/// is no plan: home or go on; else the best plan.
-fn turn_choice(plans: &weigh::Plans, child: bool, near: bool) -> TripChoice {
+/// is no plan: home or go on; else the best plan; a tie keeps its
+/// `course` ([`weigh::Plans::best`]).
+fn turn_choice(plans: &weigh::Plans, course: weigh::Plan, child: bool, near: bool) -> TripChoice {
     if child {
         return TripChoice::Home;
     }
-    if near {
-        return match (plans.home, plans.on) {
-            (Some(h), Some(o)) if o > h => TripChoice::On,
-            (None, Some(_)) => TripChoice::On,
-            _ => TripChoice::Home,
-        };
-    }
-    match plans.best() {
+    match plans.best(course, !near) {
         weigh::Plan::Home => TripChoice::Home,
         weigh::Plan::Stay | weigh::Plan::Lie => TripChoice::Stay,
         weigh::Plan::On => TripChoice::On,
@@ -18898,7 +18913,8 @@ fn lies_rather(
             home_tiles: Some(mind.walk_home(rules, here)),
         },
     );
-    plans.best() != weigh::Plan::Home
+    // On its way home: a tie keeps it on its way.
+    plans.best(weigh::Plan::Home, true) != weigh::Plan::Home
 }
 
 /// In the dark away from its camp `camp`, at `here`, whether `id` lies
@@ -18954,7 +18970,7 @@ fn dark_turn(
             home_tiles: Some(way),
         },
     );
-    let lie = plans.best() != weigh::Plan::Home;
+    let lie = plans.best(course(body, mind, day), true) != weigh::Plan::Home;
     // Forced out by the dark with no night out chosen today: a return
     // that overran, its margin learns it (step 3 of the core refound,
     // [`clock::caught`]).
@@ -21361,10 +21377,13 @@ mod tests {
         let (_, news) = decide_in(&world, &rules, &mut brains, id);
         assert!(news.iter().any(|n| matches!(n, News::LostInTheDark { .. })));
         // In the dark, choosing to walk home with no way it knows there:
-        // it does not set off straight into the unknown.
+        // it does not set off straight into the unknown. Home is its
+        // outing today: its plans tied, it keeps to it (7 December 2026).
         let (world, id) = dark_world(Pos::new(700, 800));
         let mut brains = piloted_with(&world, &rules);
-        brains.minds.get_mut(&id).unwrap().ways.home = camp;
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.ways.home = camp;
+        mind.out = Some((today(&world), TripChoice::Home));
         let (decision, _) = decide_in(&world, &rules, &mut brains, id);
         assert!(
             !matches!(
@@ -25642,6 +25661,11 @@ mod tests {
             decided.iter().all(|(_, d)| d.why != Why::Home),
             "{decided:?}"
         );
+        // Carrying food, it takes it home (O3): idle at nightfall, its
+        // plans worth the same, it would lie where it stands (7 December
+        // 2026, the tie keeps what it is doing).
+        let id = world.bodies[0].id();
+        laden(&mut world, &rules(), id);
         let (events, decided) = run(&mut world, &mut brains, 7200);
         assert!(events.iter().any(|e| matches!(e, Event::NightFell { .. })));
         assert!(
@@ -26551,8 +26575,17 @@ mod tests {
             }
         };
         // The one weighing (5 December 2026): no dice, the best plan wins.
-        // Hungry, no food in sight, its hearth's share known: home.
+        // Hungry, no food in sight, its hearth's share waits for it home
+        // tonight or tomorrow: worth the same, it keeps what it is doing
+        // (7 December 2026). Idle, it stays as it is.
         let mut mind = Mind::new(camp);
+        assert_eq!(
+            chosen(true, &mut mind, (5_000, u64::MAX)),
+            (TripChoice::Stay, TripWhen::NoReturn)
+        );
+        // On its way home, it goes on.
+        let mut mind = Mind::new(camp);
+        mind.doing = Doing::Home;
         assert_eq!(
             chosen(true, &mut mind, (5_000, u64::MAX)),
             (TripChoice::Home, TripWhen::NoReturn)
@@ -26570,9 +26603,15 @@ mod tests {
         assert_eq!(chosen(true, &mut mind, (0, 4_000)).0, TripChoice::Stay);
         assert!(mind.on_trip(today(&world)));
         // The same food, its store met and not hungry: nothing out is worth
-        // its night at home.
+        // more than its night at home, nor less (a lone body, a walk that
+        // costs a rested body nothing): idle, it stays as it is; on its
+        // way home, it goes on.
         let mut mind = Mind::new(camp);
         mind.food.insert(ItemId(1), (Pos::new(605, 6), 500));
+        assert_eq!(chosen(false, &mut mind, (0, 0)).0, TripChoice::Stay);
+        let mut mind = Mind::new(camp);
+        mind.food.insert(ItemId(1), (Pos::new(605, 6), 500));
+        mind.doing = Doing::Home;
         assert_eq!(chosen(false, &mut mind, (0, 0)).0, TripChoice::Home);
         // Off: nobody chooses.
         let mut off = rules.clone();
@@ -26692,9 +26731,11 @@ mod tests {
         }
         let night = decide_alone(&world, &rules, id, &mut mind).expect("it lies down");
         assert_eq!(night.intention, Intention::Sleep { body: id });
-        // Without the trip, it walks home in the dark, as before, by the
-        // way it walked out (6 December 2026).
+        // Without the trip, on its outing home, it walks home in the dark,
+        // as before, by the way it walked out (6 December 2026); its plans
+        // worth the same, it keeps to its outing (7 December 2026).
         let mut day_trip = came_from(&world, &rules, camp, id);
+        day_trip.out = Some((today(&world), TripChoice::Home));
         let home = decide_alone(&world, &rules, id, &mut day_trip).expect("home");
         assert!(homeward(&world, &home.intention, (id, camp)), "{home:?}");
         // The next morning, its first thought away: it chooses again.
@@ -26966,6 +27007,10 @@ mod tests {
         };
         let mut ignorant = came_from(&world, &rules, camp, id);
         ignorant.home_night = Some(at_home);
+        // Home is its outing today: what it weighs worth the same (a walk
+        // free to the rested, nobody sociable), it keeps to it (7 December
+        // 2026).
+        ignorant.out = Some((today(&world), TripChoice::Home));
         let (decision, news) =
             decide_with((&world, &rules), (id, &mut ignorant, &mut Store::new()), 7);
         let (choice, plain) = dark_balance(&news).expect("it chooses");
@@ -27000,20 +27045,16 @@ mod tests {
             decision.map(|d| d.intention),
             Some(Intention::Sleep { .. }) | None
         ));
-        // Near its camp, one holding nothing weighs too, and its short
-        // walk wins: home (before, it walked home there without choosing).
+        // Near its camp, one holding nothing weighs too, and on its outing
+        // home it goes on: home (before, it walked home there without
+        // choosing).
         let near = Pos::new(560, 500);
         let (rules, mut world, id) = dark_field(near);
         world.bodies[0].condition.fatigue = Gauge::at(0);
-        let (decision, news) = decide_with(
-            (&world, &rules),
-            (
-                id,
-                &mut came_from(&world, &rules, camp, id),
-                &mut Store::new(),
-            ),
-            7,
-        );
+        let mut homeward = came_from(&world, &rules, camp, id);
+        homeward.out = Some((today(&world), TripChoice::Home));
+        let (decision, news) =
+            decide_with((&world, &rules), (id, &mut homeward, &mut Store::new()), 7);
         assert_eq!(dark_balance(&news).map(|b| b.0), Some(TripChoice::Home));
         assert!(matches!(
             decision.map(|d| d.intention),
@@ -27161,13 +27202,17 @@ mod tests {
         for body in &mut world.bodies {
             (body.condition.thirst, body.condition.hunger) = (Gauge::at(0), Gauge::at(0));
         }
-        // By the way it walked out (6 December 2026).
+        // Its plans worth the same (a walk free to the rested, nobody
+        // sociable), it keeps its outing (7 December 2026): staying out,
+        // it lies down here; going home, it walks home by the way it
+        // walked out (6 December 2026).
         let mut trip = came_from(&world, &rules, camp, id);
         trip.out = Some((today(&world), TripChoice::Stay));
-        let walk = decide_alone(&world, &rules, id, &mut trip).unwrap();
-        assert!(homeward(&world, &walk.intention, (id, camp)), "{walk:?}");
+        let lies = decide_alone(&world, &rules, id, &mut trip).unwrap();
+        assert_eq!(lies.intention, Intention::Sleep { body: id });
         let mut way = came_from(&world, &rules, camp, id);
         way.ways.sleep_out = true;
+        way.out = Some((today(&world), TripChoice::Home));
         let walk = decide_alone(&world, &rules, id, &mut way).unwrap();
         assert!(homeward(&world, &walk.intention, (id, camp)), "{walk:?}");
         // Without the trips' content, its way lays it down as before.
@@ -27301,6 +27346,10 @@ mod tests {
             "the nearest, among its own (O66): {places:?}"
         );
         world.bodies[1].condition.thirst = Gauge::at(60);
+        // Its load is what takes it home after it drank (O3): idle at the
+        // water at nightfall, its plans worth the same, it would lie there
+        // (7 December 2026, the tie keeps what it is doing).
+        laden(&mut world, &rules, BodyId(2));
         let (events, _) = run(&mut world, &mut brains, 7200);
         assert!(events.iter().any(|e| matches!(
             e,
@@ -28682,11 +28731,14 @@ mod tests {
         while !world.is_night(&rules) {
             world.advance(1, &rules, &mut events);
         }
-        // Neither thirsty nor hungry: the night alone speaks.
+        // Neither thirsty nor hungry: the night alone speaks. On its
+        // outing home, it walks home (its plans worth the same, it keeps
+        // to its outing, 7 December 2026).
         thirst(&mut world, 0);
         world.bodies[0].condition.hunger = Gauge::at(0);
         let id = world.bodies[0].id();
         let mut mind = Mind::new(Pos::new(5, 5));
+        mind.out = Some((today(&world), TripChoice::Home));
         assert_eq!(
             decide_alone(&world, &rules, id, &mut mind),
             Some(Decision {
@@ -32328,6 +32380,16 @@ mod tests {
                 world.spawn_body(Pos::new(5 + k, 5));
             }
             let mut brains = piloted(&world);
+            // A band that slept together: a night alone lacks the others
+            // (idle away at nightfall, its plans worth the same, a body
+            // stays as it is, 7 December 2026).
+            for mind in brains.minds.values_mut() {
+                mind.sociable = 80;
+                mind.home_night = Some(worth::Night {
+                    others: 5,
+                    ..worth::Night::default()
+                });
+            }
             let mut news = Vec::new();
             let mut events = Vec::new();
             for _ in 0..4 * world.calendar().ticks_per_day() {
