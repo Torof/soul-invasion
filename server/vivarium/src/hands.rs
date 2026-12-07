@@ -169,6 +169,10 @@ impl KnownResults {
 /// What the vivarium measures of the hands (D57).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HandsProbe {
+    /// How many lay at each camp's fire at the night last held there
+    /// (D55, amended 7 December 2026: read from the night as it comes,
+    /// the well keeps none).
+    pub present_at: BTreeMap<sim::Pos, usize>,
     /// By (tribe, age-year from 1).
     pub years: BTreeMap<(u8, u64), HandsYear>,
     /// Every container made, in order.
@@ -669,6 +673,13 @@ impl HandsProbe {
         }
     }
 
+    /// The nights held this turn: how many lay at each fire.
+    pub fn nights(&mut self, nights: &[sim::brain::NightTold]) {
+        for night in nights {
+            self.present_at.insert(night.camp, night.present.len());
+        }
+    }
+
     /// The brains' news of a turn: the trials of the hands, the deeds told
     /// and heard.
     pub fn news(
@@ -738,15 +749,7 @@ impl HandsProbe {
                                 if r == record && from == body)
                         })
                         .count();
-                    let present = brains
-                        .hearths()
-                        .get(camp)
-                        .and_then(|ids| ids.last())
-                        .and_then(|id| match memory.get(*id) {
-                            Some(Record::Night { present, .. }) => Some(present.len()),
-                            _ => None,
-                        })
-                        .unwrap_or(0);
+                    let present = self.present_at.get(camp).copied().unwrap_or(0);
                     let members = world
                         .bodies()
                         .iter()

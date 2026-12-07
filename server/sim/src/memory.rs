@@ -264,20 +264,6 @@ pub enum Record {
         /// Its will when told: the prestige a listener weighs.
         will: u8,
     },
-    /// A night at a camp's fire: who was there, what was told by whom,
-    /// how each fared that day.
-    Night {
-        /// The camp.
-        camp: Pos,
-        /// The day that closed.
-        day: u32,
-        /// What was told, with its teller, in the order told.
-        told: Vec<(RecordId, BodyId)>,
-        /// Who was there, rising.
-        present: Vec<BodyId>,
-        /// How each present fared that day.
-        fared: Vec<(BodyId, Fared)>,
-    },
     /// An episode (D59): an ailment that marked its witness, lived or
     /// seen in a kin, and what it perceived then.
     Episode {
@@ -327,7 +313,6 @@ impl Record {
             | Record::Water { day, .. }
             | Record::Trial { day, .. }
             | Record::Deed { day, .. }
-            | Record::Night { day, .. }
             | Record::Episode { day, .. }
             | Record::Belief { day, .. }
             | Record::Reputed { day, .. } => *day,
@@ -343,16 +328,16 @@ impl Record {
             | Record::Deed { body, .. }
             | Record::Episode { body, .. }
             | Record::Belief { body, .. } => Some(*body),
-            Record::Night { .. } | Record::Reputed { .. } => None,
+            Record::Reputed { .. } => None,
         }
     }
 
     /// What makes it the same record as another: a place, a day and its
     /// states, whoever looked; a water, a day and where; a body's way on a
-    /// day; a camp's night; who is reputed at what, renewed on a day. It
-    /// orders two records by what they say, never by their numbers, which
-    /// the store gives again once freed (7 December 2026): a tie broken by
-    /// it does not move when the store frees sooner or later.
+    /// day; who is reputed at what, renewed on a day. It orders two
+    /// records by what they say, never by their numbers, which the store
+    /// gives again once freed (7 December 2026): a tie broken by it does
+    /// not move when the store frees sooner or later.
     #[must_use]
     pub fn key(&self) -> Key {
         match self {
@@ -366,7 +351,6 @@ impl Record {
             Record::Deed {
                 body, day, deed, ..
             } => Key::Deed(*body, *day, *deed),
-            Record::Night { camp, day, .. } => Key::Night(*camp, *day),
             Record::Episode {
                 body, day, kind, ..
             } => Key::Episode(*body, *day, *kind),
@@ -393,8 +377,6 @@ pub enum Key {
     Trial(BodyId, u32, Way),
     /// A body's deed told on a day.
     Deed(BodyId, u32, Deed),
-    /// A camp's night.
-    Night(Pos, u32),
     /// Who is reputed at what, on a day.
     Reputed(BodyId, u8, u32),
     /// A body's episode of a problem on a day.
@@ -484,8 +466,7 @@ impl Store {
         }
     }
 
-    /// One access to `id` fewer; at none the record is freed, and a night
-    /// freed releases what was told at it.
+    /// One access to `id` fewer; at none the record is freed.
     pub fn release(&mut self, id: RecordId) {
         let Some(slot) = self.slots.get_mut(id as usize) else {
             return;
@@ -501,11 +482,6 @@ impl Store {
         self.index.remove(&record.key());
         self.free.push(id);
         self.freed += 1;
-        if let Record::Night { told, .. } = record {
-            for (told, _) in told {
-                self.release(told);
-            }
-        }
     }
 
     /// The record `id`, if live.
@@ -672,23 +648,6 @@ mod tests {
             (a, false),
             "the number serves again, as a new record"
         );
-    }
-
-    #[test]
-    fn a_night_freed_releases_what_was_told_at_it() {
-        let mut store = Store::new();
-        let (a, _) = store.intern(place(12, 14, &[(1, 2)]));
-        let (night, _) = store.intern(Record::Night {
-            camp: Pos::new(5, 5),
-            day: 12,
-            told: vec![(a, BodyId(14))],
-            present: vec![BodyId(7), BodyId(14)],
-            fared: Vec::new(),
-        });
-        assert_eq!(store.refs(a), 1);
-        store.release(night);
-        assert_eq!(store.get(night), None);
-        assert_eq!(store.get(a), None, "the night held the only access");
     }
 
     #[test]
