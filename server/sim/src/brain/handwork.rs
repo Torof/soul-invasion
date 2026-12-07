@@ -2417,6 +2417,13 @@ fn let_be(id: BodyId, mind: &mut Mind, let_be: &[ItemId], now: u64, news: &mut V
 /// within its reach where it stands is taken along first ([`along`]): it
 /// leaves this place. With all its things at its feet it does nothing:
 /// they stay there while it works here (fifth round).
+///
+/// The walk back is a piece of its hands' activity (step 4b of the core
+/// refound, 7 December 2026, the pattern of lot E): its body walks there
+/// with no thought, and its arrival, or any bell on the way, wakes its
+/// mind. Before, a whole thought came at the next tick, and most of them
+/// took up the same walk again (seed 503, 30 journées, the probe of step
+/// 4).
 fn back_to_laid(
     world: &World,
     rules: &Content,
@@ -2434,7 +2441,6 @@ fn back_to_laid(
     let_be(id, mind, &choice.let_be, now, news);
     mind.handwork.taking.clone_from(&choice.take);
     mind.handwork.along = choice.take;
-    mind.wake_later(now, now + 1, super::Wake::Hands);
     mind.doing = Doing::ToHands;
     mind.handwork.to = None;
     Some(Decision {
@@ -8091,6 +8097,75 @@ mod tests {
             "one thought, then each thing let go in turn"
         );
         assert!(things.iter().all(|&t| !world.body(id).unwrap().has(t)));
+    }
+
+    #[test]
+    fn its_walk_back_to_what_it_laid_is_no_thought_till_it_comes() {
+        // Step 4b of the core refound (7 December 2026): its hands idle, a
+        // few steps from the things it laid, it walks back to them with no
+        // thought at the next tick; its arrival wakes its mind.
+        let (rules, mut world, mut brains, id, birch) = by_a_birch();
+        let here = world.body(id).unwrap().pos();
+        let _flint = picked(&mut world, &rules, id, "flint");
+        let _nuts = loaded(&mut world, &rules, id, "hazelnuts", 448);
+        let _berries = loaded(&mut world, &rules, id, "berries", 300);
+        brains.minds.get_mut(&id).unwrap().ways.hands = bark_deeds(&rules, birch);
+        let mut news = Vec::new();
+        for _ in 0..2 {
+            let mind = brains.minds.get_mut(&id).unwrap();
+            let HandsTurn::Decide(Some(decision)) =
+                hands_turn(&world, &rules, (id, here), mind, (7, &mut news))
+            else {
+                panic!("a laying");
+            };
+            world.queue(decision.intention);
+            world.advance(1, &rules, &mut Vec::new());
+        }
+        // No deed left to do: its hands are idle, a few steps away.
+        let near = i32::try_from(rules.needs.hands.near_tiles).unwrap();
+        let there = (2..near)
+            .map(|d| Pos::new(here.x + d, here.y))
+            .find(|&p| world.map().is_passable(p))
+            .expect("open ground in sight");
+        world.queue(Intention::Teleport {
+            body: id,
+            target: there,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        brains.minds.get_mut(&id).unwrap().ways.hands = Deeds::default();
+        // What no deed of its uses any more is let go first.
+        let (turn, woke, wake_at) = loop {
+            let mind = brains.minds.get_mut(&id).unwrap();
+            let (woke, wake_at) = (mind.woke, mind.wake_at);
+            let turn = hands_turn(&world, &rules, (id, there), mind, (7, &mut news));
+            match &turn {
+                HandsTurn::Decide(Some(Decision {
+                    intention: intention @ Intention::Drop { .. },
+                    ..
+                })) => {
+                    world.queue(intention.clone());
+                    world.advance(1, &rules, &mut Vec::new());
+                }
+                _ => break (turn, woke, wake_at),
+            }
+        };
+        let mind = brains.minds.get_mut(&id).unwrap();
+        assert!(
+            matches!(
+                turn,
+                HandsTurn::Decide(Some(Decision {
+                    intention: Intention::MoveTo { .. },
+                    ..
+                }))
+            ),
+            "it walks back to its things: {turn:?}"
+        );
+        assert_eq!(mind.doing, Doing::ToHands);
+        assert_eq!(
+            (mind.woke, mind.wake_at),
+            (woke, wake_at),
+            "no thought at the next tick"
+        );
     }
 
     #[test]
