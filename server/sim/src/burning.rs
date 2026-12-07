@@ -1689,7 +1689,7 @@ impl World {
                 .ground
                 .get(chunk)
                 .into_iter()
-                .flatten()
+                .flat_map(BTreeMap::keys)
                 .filter_map(|id| self.items.get(id))
                 .filter(|i| rules.material(&i.material).is_some_and(|m| m.flammable))
                 .filter_map(|i| Some((i.id, i.pos()?, i.mass_g)))

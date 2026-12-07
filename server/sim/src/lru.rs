@@ -85,6 +85,12 @@ impl<K: Ord + Copy, V> Lru<K, V> {
         Some(value)
     }
 
+    /// The value held for `key`, to change in place (a memo kept with
+    /// it), not counted as a use: what goes first stays the same.
+    pub fn peek_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.entries.get_mut(key).map(|(value, _)| value)
+    }
+
     /// [`Lru::get`], the value to change in place (a memo kept with it):
     /// the same use.
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
@@ -139,6 +145,17 @@ impl<K: Ord + Copy, V> Lru<K, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_peek_is_no_use() {
+        let mut cache = Lru::new(2);
+        cache.insert(1, 10);
+        cache.insert(2, 20);
+        *cache.peek_mut(&1).expect("held") += 1;
+        cache.insert(3, 30);
+        assert!(!cache.contains(&1), "1, peeked at, still went first");
+        assert_eq!(cache.peek_mut(&2), Some(&mut 20));
+    }
 
     #[test]
     fn the_least_recently_used_goes_first() {

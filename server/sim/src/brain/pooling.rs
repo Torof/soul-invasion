@@ -1281,11 +1281,11 @@ pub(super) fn store_short(
     rules: &Content,
     reserves: &mut Reserves,
     (id, body): (BodyId, &Body),
-    mind: &Mind,
+    mind: &mut Mind,
 ) -> bool {
     on(rules)
         && !fed_by_hearth(world, rules, reserves, body)
-        && super::carried_believed(world, rules, id, &mind.stores)
+        && super::carried_believed(world, rules, id, mind)
             + known_share_kj(world, rules, reserves, mind)
             < mind.stores.wanted() + mind.hearth_owed()
 }

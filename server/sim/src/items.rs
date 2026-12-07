@@ -117,6 +117,42 @@ pub fn natural_items(map: &Map, spawns: &[Spawn], seed: u64, chunk: ChunkPos) ->
     out
 }
 
+/// Where the ground drops a thing in a chunk ([`natural_spots`]): the
+/// natural item's id, its tile and the spawn rule that drops it.
+pub type Spot = (ItemId, Pos, usize);
+
+/// The things the ground itself drops in `chunk`, taken or not, as
+/// [`natural_items`] makes them, tile after tile (rows first) and rule
+/// after rule, without making the items: what a body's hands read near it
+/// (lesson 3, 7 December 2026).
+#[must_use]
+pub fn natural_spots(map: &Map, spawns: &[Spawn], seed: u64, chunk: ChunkPos) -> Vec<Spot> {
+    let mut out = Vec::new();
+    let origin = chunk.origin();
+    let side = i32::try_from(CHUNK_SIZE).expect("small chunk");
+    for dy in 0..side {
+        for dx in 0..side {
+            let tile = Pos::new(origin.x + dx, origin.y + dy);
+            let Some(terrain) = map.get(tile) else {
+                continue;
+            };
+            for (rule, spawn) in spawns.iter().enumerate() {
+                if spawn.terrain != terrain
+                    || roll(seed, tile, rule) >= u64::from(spawn.per_thousand)
+                {
+                    continue;
+                }
+                if near_enough(map, tile, spawn)
+                    && let Some(id) = natural_id(tile, rule)
+                {
+                    out.push((id, tile, rule));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The tile a natural item's id names, read from the id alone, with no
 /// map and no roll: where the piece lies if the ground drops it at all.
 /// `None` for an id that is not a natural item's or that names no tile of
@@ -272,6 +308,28 @@ mod tests {
             })
             .collect();
         assert_eq!(ids.len(), 32 * 32 * 2);
+    }
+
+    #[test]
+    fn the_spots_of_a_chunk_are_its_natural_items() {
+        // Lesson 3 (7 December 2026): what the hands read near them, drawn
+        // once a chunk, is the chunk's natural items, in their order.
+        let map = Map::valley(256, 256, 4);
+        let spawns = rules();
+        for cy in 0..8 {
+            for cx in 0..8 {
+                let chunk = ChunkPos::new(cx, cy);
+                let items: Vec<(ItemId, Pos, String)> = natural_items(&map, &spawns, 4, chunk)
+                    .into_iter()
+                    .map(|i| (i.id, i.pos().expect("lies"), i.material))
+                    .collect();
+                let spots: Vec<(ItemId, Pos, String)> = natural_spots(&map, &spawns, 4, chunk)
+                    .into_iter()
+                    .map(|(id, at, rule)| (id, at, spawns[rule].material.clone()))
+                    .collect();
+                assert_eq!(spots, items, "{chunk:?}");
+            }
+        }
     }
 
     #[test]

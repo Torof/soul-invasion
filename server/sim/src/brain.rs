@@ -3607,7 +3607,12 @@ pub struct Mind {
     /// The plants of its corner's kind it read when it weighed the corner
     /// (the light brain, lot 3): its hand goes on among them, what is left
     /// on each seen afresh, without reading the place again.
-    corner_plants: Vec<(Aim, Bears)>,
+    corner_plants: Vec<(Aim, Bears, usize)>,
+    /// The food it carries as it last counted it ([`carried_believed`]),
+    /// counted again only when its arms changed (lesson 3).
+    arms: Arms,
+    /// Its weighing of its places kept ([`Ranks`], lesson 3).
+    ranks: Ranks,
     /// When its weighing of a rest is due again (the light brain, lot 3):
     /// the tick its last weighing said to weigh again, `u64::MAX` when it
     /// named none; `None`, at the next thought or piece. An activity's
@@ -4012,6 +4017,8 @@ impl Mind {
             bare_today: 0,
             corner: None,
             corner_plants: Vec::new(),
+            arms: Arms::default(),
+            ranks: Ranks::default(),
             rest_due: None,
             clock: None,
             homeward: None,
@@ -6758,20 +6765,32 @@ fn trim_places(food: &Food, rules: &Content, mind: &mut Mind, memory: &mut Store
         return;
     }
     let (trip, side) = (mind.trip(), place_side(rules));
-    let mut ranked: Vec<Rank> = mind
-        .places
-        .iter()
-        .map(|(key, place)| {
-            rank_place(
-                (food, &mind.seasons, &mind.stores),
-                mind.ways.home,
-                trip,
-                side,
-                *key,
-                place,
-            )
-        })
-        .collect();
+    // What a trip to each is worth from its home, weighed again only for a
+    // place whose hour changed, or when its home or its pace did (lesson
+    // 3, 7 December 2026: every look ranked its 48 places whole).
+    // Both in the order of their keys: the one kept read alongside.
+    let worths = &mut mind.ranks;
+    let was = if worths.trip == Some(trip) {
+        std::mem::take(&mut worths.worth)
+    } else {
+        worths.trip = Some(trip);
+        worths.worth.clear();
+        Vec::new()
+    };
+    let mut was = was.into_iter().peekable();
+    let mut ranked: Vec<Rank> = Vec::with_capacity(mind.places.len());
+    for (&key, place) in &mind.places {
+        while was.next_if(|w| w.0 < key).is_some() {}
+        let kept = was.next_if(|w| w.0 == key).map(|w| (w.1, w.2));
+        let (rank, kj) = rank_place(
+            (food, &mind.seasons, &mind.stores),
+            (trip, side),
+            (key, place),
+            kept,
+        );
+        worths.worth.push((key, kj, rank.0.0.1));
+        ranked.push(rank);
+    }
     ranked.select_nth_unstable(keep);
     let gone: Vec<PlaceKey> = ranked[keep..].iter().map(|(_, key)| *key).collect();
     for key in gone {
@@ -7211,14 +7230,6 @@ struct Yearly {
 const NOT_FOOD: u16 = u16::MAX;
 
 impl Held {
-    /// The chunk's bearers of food, each with its kind's number.
-    fn food(&self) -> impl Iterator<Item = (&Bearer, u16)> {
-        self.bearers
-            .iter()
-            .zip(&self.kinds)
-            .filter_map(|(bearer, &kind)| (kind != NOT_FOOD).then_some((bearer, kind)))
-    }
-
     /// Where in [`Held::yearly`] the chunk's plants of `kind` bear the
     /// crop `crop` in `year`, what was picked off them read at the chunk's
     /// `changes`: drawn now if they are not yet, one year kept a crop, the
@@ -7286,6 +7297,23 @@ impl Held {
         let taken = *kept.taken[i]
             .get_or_insert_with(|| world.taken_of_crop(changes, source, kept.crop, kept.year));
         crops::ripe_grams(kept.grams[i], share).saturating_sub(taken)
+    }
+
+    /// What the plant at `i` among the bearers, of `kind`, holds now of
+    /// the crop `crop`, if anything: [`World::ripe_of_crop_in`]'s grams,
+    /// read from what the looks keep of the chunk ([`Held::yearly`],
+    /// lesson 3, 7 December 2026: a corner weighed read its plants again
+    /// from the world, plant by plant, just after the look kept them).
+    fn ripe(
+        &mut self,
+        world: &World,
+        changes: Option<&crate::changes::ChunkChanges>,
+        (i, kind, crop): (usize, u16, usize),
+    ) -> Option<u32> {
+        let (year, share) = world.crop_on_plants(crop)?;
+        let yearly = self.yearly(world, changes, (kind, crop, year));
+        let left = self.left(world, changes, (i, yearly, share));
+        (left > 0).then_some(left)
     }
 }
 
@@ -7423,22 +7451,9 @@ impl Placed {
         }
     }
 
-    /// The trees and plants bearing food of `chunk`; placed now if they
-    /// are not yet and the turn allows one more, else `None`.
-    fn get(&mut self, world: &World, food: &Food, chunk: ChunkPos) -> Option<&Held> {
-        if !self.chunks.contains(&chunk) {
-            if self.left == 0 {
-                return None;
-            }
-            self.left -= 1;
-            self.chunks
-                .insert(chunk, food_bearers_in(world, food, chunk));
-        }
-        self.chunks.get(&chunk)
-    }
-
-    /// [`Placed::get`], the chunk's to change in place: the memo of what
-    /// its plants bear in the year ([`Held::yearly`]).
+    /// The trees and plants bearing food of `chunk`, with the memo of what
+    /// they bear in the year ([`Held::yearly`]); placed now if they are not
+    /// yet and the turn allows one more, else `None`.
     fn get_mut(&mut self, world: &World, food: &Food, chunk: ChunkPos) -> Option<&mut Held> {
         if !self.chunks.contains(&chunk) {
             if self.left == 0 {
@@ -7462,9 +7477,17 @@ impl Placed {
     /// The trees and plants bearing food of `chunk`, placed now if need be
     /// out of any turn's count: a body arrived at a place it saw, whose
     /// chunk is all but always placed.
-    fn held(&mut self, world: &World, food: &Food, chunk: ChunkPos) -> &Held {
+    fn held(&mut self, world: &World, food: &Food, chunk: ChunkPos) -> &mut Held {
         self.warm(world, food, chunk);
-        self.chunks.get(&chunk).expect("just placed")
+        self.chunks.get_mut(&chunk).expect("just placed")
+    }
+
+    /// The trees and plants of `chunk` if they are placed, not counted a
+    /// use: a hand going on in its corner reads what the looks keep
+    /// without moving what the cache lets go first (lesson 3, 7 December
+    /// 2026).
+    fn peek(&mut self, chunk: ChunkPos) -> Option<&mut Held> {
+        self.chunks.peek_mut(&chunk)
     }
 }
 
@@ -9393,7 +9416,7 @@ impl Brains {
                 if !within(body.pos(), at, sight) {
                     continue;
                 }
-                let gathered = carried_believed(world, rules, m, &mind.stores) + mind.put_seen_kj;
+                let gathered = carried_read(world, rules, m, &mind.stores) + mind.put_seen_kj;
                 seen += 1;
                 let little = gathered < need_kj_per_day(rules, body);
                 fed += u32::from(!little);
@@ -10619,7 +10642,7 @@ impl Brains {
                 said.insert(id, (Act::Alone, Some(spot), None, 0));
                 continue;
             }
-            if carried_believed(world, rules, id, &mind.stores)
+            if carried_read(world, rules, id, &mind.stores)
                 + pooling::known_share_kj(world, rules, &self.reserves, mind)
                 >= mind.stores.wanted() + mind.stores.need_kj()
             {
@@ -12626,28 +12649,39 @@ fn add_seen(kinds: &mut Vec<Seen>, one: Seen) {
 /// better kept; total, the key breaking ties.
 type Rank = (std::cmp::Reverse<(bool, i64)>, PlaceKey);
 
-/// The rank of the place `key`, for a body at `at` weighing a trip by
-/// `trip` ([`worth`]): what it believes bears now ([`Seasons`]) comes
+/// The rank of the place `key`, for a body weighing a trip from its home
+/// by `trip` ([`worth`]): what it believes bears now ([`Seasons`]) comes
 /// first, by the net rate of a trip there for an hour of its best kind;
 /// then
 /// the rest by their best crop: a fruit corner out of season does not
-/// crowd out the spring's leaves.
+/// crowd out the spring's leaves. The worth of a trip there for the hour
+/// `kept` ([`Ranks`]) is not weighed again if its hour is the same; with
+/// the rank, the hour weighed.
 fn rank_place(
     (food, known, beliefs): (&Food, &Seasons, &store::Stores),
-    at: Pos,
-    trip: Trip,
-    side: i32,
-    key: PlaceKey,
-    place: &Place,
-) -> Rank {
+    (trip, side): (Trip, i32),
+    (key, place): (PlaceKey, &Place),
+    kept: Option<(u64, i64)>,
+) -> (Rank, u64) {
     let (now, kj) = place.rank_kj(food, known, beliefs);
-    (
-        std::cmp::Reverse((
-            now,
-            worth((kj, HOUR_UMIN), at, place_centre(key, side), trip),
-        )),
-        key,
-    )
+    let worth = match kept {
+        Some((was, worth)) if was == kj => worth,
+        _ => worth((kj, HOUR_UMIN), trip.home, place_centre(key, side), trip),
+    };
+    ((std::cmp::Reverse((now, worth)), key), kj)
+}
+
+/// What a mind keeps of its weighing of its places (lesson 3, 7 December
+/// 2026): for its notebook ([`trim_places`]), what a trip from its home
+/// to each is worth for the hour it gives there, kept while its home and
+/// its pace (`trip`) hold. A place's worth is weighed again only when its
+/// hour changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Ranks {
+    trip: Option<Trip>,
+    /// By place, in the order of their keys: the kilojoules of its hour,
+    /// and the worth of a trip there.
+    worth: Vec<(PlaceKey, u64, i64)>,
 }
 
 /// The places `seen` by `id` on `day` (what and how many of each kind)
@@ -12864,7 +12898,7 @@ fn decide_own(
         } else {
             mind.stores.wanted() + mind.hearth_owed()
         };
-        let carried = carried_believed(world, rules, id, &mind.stores);
+        let carried = carried_believed(world, rules, id, mind);
         (share, store.saturating_sub(carried.saturating_add(share)))
     };
     // Away from its camp, past its point of no return or on a morning
@@ -13297,7 +13331,7 @@ fn decide_own(
     } else {
         mind.stores.wanted() + mind.hearth_owed()
     };
-    let carried = carried_believed(world, rules, id, &mind.stores);
+    let carried = carried_believed(world, rules, id, mind);
     let full = !can_carry
         || carried >= store
         || carried + pooling::known_share_kj(world, rules, reserves, mind) >= store;
@@ -16833,6 +16867,9 @@ struct PlaceRead {
     /// The plants it may pick, of the place, each with its crop and the
     /// grams left on it.
     picks: Vec<(Aim, Bears, u32)>,
+    /// Where each of `picks` stands among its chunk's trees and plants
+    /// ([`Held::bearers`]): its hand reads them there again (lesson 3).
+    index: Vec<usize>,
     /// With patches, the plants bearing now around the place, as far as
     /// a patch of it reaches ([`patch_grams`]).
     patched: Vec<Patched>,
@@ -16865,6 +16902,7 @@ fn read_place(
     let place = mind.places.get(&key)?;
     let mut read = PlaceRead {
         picks: Vec::new(),
+        index: Vec::new(),
         patched: Vec::new(),
         bearing: Vec::new(),
         left_alone: false,
@@ -16872,8 +16910,15 @@ fn read_place(
     };
     let held = bearers.held(world, food, chunk);
     let changes = world.changes_in(chunk);
-    for (bearer, kind) in held.food() {
-        let tile = bearer.at.tile();
+    // What is left on each plant read where the looks keep it (lesson 3,
+    // 7 December 2026), not drawn again from the world.
+    for i in 0..held.bearers.len() {
+        let kind = held.kinds[i];
+        if kind == NOT_FOOD {
+            continue;
+        }
+        let (source, at) = (held.bearers[i].source, held.bearers[i].at);
+        let tile = at.tile();
         let inside = within(tile);
         // Around the place, only a plant a patch of it reaches counts
         // (asked first, the cost study of 6 December 2026: before, what
@@ -16887,7 +16932,7 @@ fn read_place(
         let Some(bears) = food.now_by(kind, &mind.stores) else {
             continue;
         };
-        let k = (chunk, bearer.source);
+        let k = (chunk, source);
         if inside && place.is_spent(kind, bears.year) {
             continue;
         }
@@ -16899,9 +16944,7 @@ fn read_place(
             if left_alone || taken.contains(&k) {
                 continue;
             }
-            let Some((_, left_g)) =
-                world.ripe_of_crop_in(changes, bearer.source, bearer.at, bears.crop)
-            else {
+            let Some(left_g) = held.ripe(world, changes, (i, kind, bears.crop)) else {
                 continue;
             };
             if mind.barred(world, rules, (here, tile)) {
@@ -16933,19 +16976,12 @@ fn read_place(
         if !read.bearing.iter().any(|b| b.0 == kind) {
             read.bearing.push((kind, bears, 0, 0));
         }
-        let Some((_, left_g)) =
-            world.ripe_of_crop_in(changes, bearer.source, bearer.at, bears.crop)
-        else {
+        let Some(left_g) = held.ripe(world, changes, (i, kind, bears.crop)) else {
             continue;
         };
-        if left_g > 0 {
-            let aim = Aim {
-                key: k,
-                at: bearer.at,
-                kind,
-            };
-            read.picks.push((aim, bears, left_g));
-        }
+        let aim = Aim { key: k, at, kind };
+        read.picks.push((aim, bears, left_g));
+        read.index.push(i);
     }
     Some(read)
 }
@@ -16987,15 +17023,17 @@ impl Corner {
 }
 
 /// The plants of its corner's kind among `picks` kept for its hand to go
-/// on among ([`corner_plants_now`]).
-fn keep_corner_plants(mind: &mut Mind, picks: &[(Aim, Bears, u32)]) {
+/// on among ([`corner_plants_now`]), each with where it stands among its
+/// chunk's trees and plants (`index`, [`PlaceRead::index`]).
+fn keep_corner_plants(mind: &mut Mind, picks: &[(Aim, Bears, u32)], index: &[usize]) {
     let Some(c) = mind.corner else {
         return;
     };
     mind.corner_plants = picks
         .iter()
-        .filter(|p| p.0.kind == c.kind)
-        .map(|&(aim, bears, _)| (aim, bears))
+        .zip(index)
+        .filter(|(p, _)| p.0.kind == c.kind)
+        .map(|(&(aim, bears, _), &i)| (aim, bears, i))
         .collect();
 }
 
@@ -17007,7 +17045,7 @@ fn keep_corner_plants(mind: &mut Mind, picks: &[(Aim, Bears, u32)]) {
 /// Before, the whole place was read again at each plant ([`read_place`]).
 fn corner_plants_now(
     world: &World,
-    food: &Food,
+    (food, bearers): (&Food, &mut Placed),
     mind: &Mind,
     taken: &[(ChunkPos, Source)],
     (key, now): (PlaceKey, u64),
@@ -17022,15 +17060,29 @@ fn corner_plants_now(
         return None;
     }
     let changes = world.changes_in(first.0.key.0);
+    // What is left on each read where the looks keep it (lesson 3, 7
+    // December 2026), without counting a use of the chunk's memo: the
+    // world's own reading if it is let go.
+    let mut held = bearers.peek(first.0.key.0);
     Some(
         mind.corner_plants
             .iter()
-            .filter(|(aim, _)| {
+            .filter(|(aim, _, _)| {
                 !taken.contains(&aim.key) && mind.left_alone.get(&aim.key).is_none_or(|&t| now >= t)
             })
-            .filter_map(|&(aim, bears)| {
-                let (_, left_g) = world.ripe_of_crop_in(changes, aim.key.1, aim.at, bears.crop)?;
-                (left_g > 0).then_some((aim, bears, left_g))
+            .filter_map(|&(aim, bears, i)| {
+                let left_g = match held
+                    .as_deref_mut()
+                    .filter(|h| h.bearers.get(i).is_some_and(|b| b.source == aim.key.1))
+                {
+                    Some(held) => held.ripe(world, changes, (i, aim.kind, bears.crop))?,
+                    None => {
+                        world
+                            .ripe_of_crop_in(changes, aim.key.1, aim.at, bears.crop)?
+                            .1
+                    }
+                };
+                Some((aim, bears, left_g))
             })
             .collect(),
     )
@@ -17079,6 +17131,7 @@ fn pick_in_place<'a>(
     let reach = patch_reach(rules);
     let PlaceRead {
         picks,
+        index,
         mut patched,
         mut bearing,
         left_alone,
@@ -17166,7 +17219,7 @@ fn pick_in_place<'a>(
     place.looked_day = Some(u32::try_from(today(world)).unwrap_or(u32::MAX));
     if let Some((rank, target)) = best {
         mind.corner = Some(Corner::weighed(&picks, (key, target.aim.kind), rank.0));
-        keep_corner_plants(mind, &picks);
+        keep_corner_plants(mind, &picks, &index);
         return Some((target, rank.0));
     }
     left_unpicked(
@@ -17282,20 +17335,22 @@ fn patch_beside(
             if beside == chunk {
                 continue;
             }
-            let Some(held) = bearers.get(world, food, beside) else {
+            let Some(held) = bearers.get_mut(world, food, beside) else {
                 continue;
             };
             let changes = world.changes_in(beside);
-            for (bearer, kind) in held.food() {
-                let tile = bearer.at.tile();
-                if !near_place(tile, corner, side, reach)
-                    || taken.contains(&(beside, bearer.source))
+            // What is left read where the looks keep it (lesson 3).
+            for i in 0..held.bearers.len() {
+                let kind = held.kinds[i];
+                let tile = held.bearers[i].at.tile();
+                if kind == NOT_FOOD
+                    || !near_place(tile, corner, side, reach)
+                    || taken.contains(&(beside, held.bearers[i].source))
                 {
                     continue;
                 }
                 if let Some(bears) = food.now(kind)
-                    && let Some((_, left_g)) =
-                        world.ripe_of_crop_in(changes, bearer.source, bearer.at, bears.crop)
+                    && let Some(left_g) = held.ripe(world, changes, (i, kind, bears.crop))
                 {
                     patched.push(Patched {
                         tile,
@@ -18603,7 +18658,85 @@ fn food_index(rules: &Content, material: &str) -> Option<u16> {
 /// The energy of the food the body carries, not spoiled, as `beliefs`
 /// hold what a kilogram of each feeds (N3, K3): nothing for a food it
 /// knows nothing of.
-fn carried_believed(world: &World, rules: &Content, id: BodyId, beliefs: &store::Stores) -> u64 {
+fn carried_believed(world: &World, rules: &Content, id: BodyId, mind: &mut Mind) -> u64 {
+    let Some(body) = world.body(id) else {
+        return 0;
+    };
+    let arms = &mut mind.arms;
+    if arms.change != Some(body.arms()) {
+        arms.change = Some(body.arms());
+        // Its grams read again; what it is and when it spoils only for an
+        // item new to its arms, of another date (a heap joined) or of
+        // another material (a stone broken in hand).
+        // Read in the order it carries them, as they were kept: what it
+        // carried before is where it was, or after a thing let go.
+        let was = std::mem::take(&mut arms.items);
+        let mut next = 0;
+        for item in body.inventory().filter_map(|item| world.item(item)) {
+            let (id, made, grams) = (item.id(), item.made(), item.mass_g());
+            let same = |c: &Carried| {
+                c.id == id
+                    && c.made == made
+                    && c.material
+                        .is_some_and(|m| rules.materials[m].id == item.material())
+            };
+            let found = was
+                .get(next..)
+                .and_then(|rest| rest.iter().position(same))
+                .map(|at| next + at);
+            let carried = if let Some(at) = found {
+                next = at + 1;
+                Carried { grams, ..was[at] }
+            } else {
+                let food = food_index(rules, item.material());
+                Carried {
+                    id,
+                    made,
+                    material: rules.material_index(item.material()),
+                    food,
+                    grams,
+                    spoils: food.and_then(|_| world.spoils_at(item, rules)),
+                }
+            };
+            arms.items.push(carried);
+        }
+    }
+    let now = world.tick().0;
+    arms.items
+        .iter()
+        // Spoiled, as [`World::is_spoiled`] reads it of the item in hand.
+        .filter(|c| c.spoils.is_none_or(|at| now < at))
+        .filter_map(|c| Some(mind.stores.kj_of(c.food?, u64::from(c.grams))))
+        .sum()
+}
+
+/// The things a body carries as its mind counts them ([`carried_believed`]),
+/// read again only when what it carries changed ([`Body::arms`], lesson 3,
+/// 7 December 2026: before, at every count, 1.6 a thought, each item was
+/// found again and its material by name, twice).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Arms {
+    /// The count of changes of its arms it was read at.
+    change: Option<u64>,
+    items: Vec<Carried>,
+}
+
+/// A thing a body carries as its mind counts it ([`Arms`]): its id and
+/// date, its material's index, and again if it is food, its grams, the
+/// tick it spoils at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Carried {
+    id: ItemId,
+    made: crate::Tick,
+    material: Option<usize>,
+    food: Option<u16>,
+    grams: u32,
+    spoils: Option<u64>,
+}
+
+/// [`carried_believed`], read afresh, for a mind not its own to count
+/// with.
+fn carried_read(world: &World, rules: &Content, id: BodyId, beliefs: &store::Stores) -> u64 {
     let now = world.tick().0;
     world.body(id).map_or(0, |body| {
         body.inventory()
@@ -22256,6 +22389,23 @@ mod tests {
                 .any(|e| matches!(e, Event::BodyAte { body, .. } if *body == id)),
             "then ate what it carries: {decided:?}"
         );
+    }
+
+    #[test]
+    fn what_it_carries_counted_once_a_change_of_its_arms_is_what_it_carries() {
+        // Lesson 3 (7 December 2026): the food in its arms read again only
+        // when they changed, the same count as reading it afresh, tick
+        // after tick as it picks and eats.
+        let (mut world, rules, id, mut brains) = by_a_ripe_bramble(0);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..120 {
+            run_valley(&mut world, &rules, &mut brains, 1);
+            let mind = brains.minds.get_mut(&id).expect("its mind");
+            let afresh = carried_read(&world, &rules, id, &mind.stores);
+            assert_eq!(carried_believed(&world, &rules, id, mind), afresh);
+            seen.insert(afresh);
+        }
+        assert!(seen.len() > 2, "its arms changed: {seen:?}");
     }
 
     #[test]
