@@ -2,8 +2,10 @@
 //! activity going, the body does its pieces with no thought, a bell makes
 //! the next thought.
 
-use super::going::{Going, back_before_dark, ends_a_piece};
-use super::{Aim, Brains, Decision, Doing, Place, Wake, Why, carte, place_of, place_side, set_off};
+use super::going::{Going, ends_a_piece};
+use super::{
+    Aim, Brains, Decision, Doing, Place, Wake, Why, carte, clock, place_of, place_side, set_off,
+};
 use crate::content::Content;
 use crate::crops::{PlantKey, Source};
 use crate::map::{ChunkPos, FinePos};
@@ -283,11 +285,10 @@ fn only_its_own_ends_go_on_with_no_thought() {
 }
 
 #[test]
-fn away_from_its_camp_its_plan_holds_the_hour_to_leave_and_it_rings_then() {
-    // The light brain, lot 3: an activity away from its camp reckons once
-    // the hour it must leave to be home before the dark, from its walk
-    // home and the light it expects; the clock reaching it is a bell. A
-    // walk home holds no such hour.
+fn away_from_its_camp_it_sets_its_hour_once_and_it_rings_then() {
+    // Step 3 of the core refound (7 December 2026): setting off, a body
+    // sets its own hour, the light's end less its walk home and its
+    // margin; the glance at the sky rings it once. At its camp, none.
     let mut rules = rules();
     rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
     rules.needs.carte = crate::content::Carte::placeholders();
@@ -300,38 +301,42 @@ fn away_from_its_camp_its_plan_holds_the_hour_to_leave_and_it_rings_then() {
     brains.adopt_at(&world, &rules, id, Pos::new(5, 5));
     let per_day = world.calendar().ticks_per_day();
     world.tick.0 = per_day / 5;
-    let mind = &brains.minds[&id];
-    let reckon = |world: &World, mind: &super::Mind, going: Going| {
-        back_before_dark(world, &rules, (world.body(id).unwrap(), here), mind, going)
-    };
-    let Some(Err(hour)) = reckon(&world, mind, Going::Corner(Why::Gather)) else {
-        panic!("an hour to leave");
-    };
-    let night = u64::from(rules.needs.night_from_percent.get(world.time().season));
+    let night = per_day * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100;
+    let body = world.body(id).unwrap();
+    let mind = brains.minds.get_mut(&id).unwrap();
+    let clock = clock::reckon(&world, &rules, body, mind, here).expect("an hour away");
     assert!(
-        hour > world.tick().0 && hour < per_day * night / 100,
-        "{hour}"
+        clock.at > world.tick().0 && clock.at < night,
+        "{}",
+        clock.at
     );
-    assert_eq!(
-        reckon(&world, mind, Going::Leg(Why::Home)),
-        None,
-        "walking home"
+    assert!(
+        clock::reckon(&world, &rules, body, mind, Pos::new(5, 5)).is_none(),
+        "at its camp"
     );
-    // At that hour it reckons again (its walk home as it stands then):
-    // a later hour, or past it, the bell, before the night.
-    let mut at = hour;
-    let rang = loop {
-        world.tick.0 = at;
-        match reckon(&world, mind, Going::Meal) {
-            Some(Ok(())) => break at,
-            Some(Err(next)) => {
-                assert!(next > at, "{next} after {at}");
-                at = next;
-            }
-            None => panic!("away from its camp"),
-        }
-    };
-    assert!(rang < per_day * night / 100, "{rang}");
+    // Its margin from its returns: the cautious leave at the worst, the
+    // bold at the middle, so earlier and later.
+    for ticks in [0, 6, 60, 600] {
+        clock::overran(mind, ticks);
+    }
+    mind.will = 0;
+    assert_eq!(clock::margin_ticks(mind), 600);
+    let cautious = clock::reckon(&world, &rules, body, mind, here).unwrap().at;
+    mind.will = 100;
+    assert_eq!(clock::margin_ticks(mind), 6);
+    let bold = clock::reckon(&world, &rules, body, mind, here).unwrap().at;
+    assert_eq!(bold - cautious, 600 - 6);
+    assert_eq!(clock.at - bold, 6);
+    // Its last eight returns only.
+    for _ in 0..clock::RETURNS_KEPT {
+        clock::overran(mind, 5);
+    }
+    assert_eq!(mind.overruns, vec![5; clock::RETURNS_KEPT]);
+    // The glance rings once, at the hour.
+    mind.clock = Some(clock);
+    assert!(!clock::ring(mind, clock.at - 1));
+    assert!(clock::ring(mind, clock.at));
+    assert!(!clock::ring(mind, clock.at + 1), "once");
 }
 
 /// Runs `world` and `brains` until `done` says so or `ticks` pass, needs
