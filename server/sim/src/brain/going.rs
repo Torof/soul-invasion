@@ -204,11 +204,10 @@ pub(super) fn piece(
     if asleep || mind.resting.is_some() || mind.lost_dark.is_some() {
         return None;
     }
-    // Past the hour it set itself for its outing, unanswered (within the
-    // walk of no choice around its camp its turn waits, a later step),
-    // each piece of an activity out there is a thought, as each was past
-    // its hour before step 3 of the core refound ([`clock`]); a walk home,
-    // its carer, its hearth or its hands, none.
+    // Past the hour it set itself for its outing and not yet weighed (the
+    // glance rang it asleep or in the dark), a piece of an activity out
+    // there is a thought ([`clock`]); a walk home, its carer, its hearth or
+    // its hands, none.
     let out_there = matches!(going, Going::Corner(_) | Going::Meal | Going::Look)
         || matches!(going, Going::Leg(why) if !matches!(why, Why::Home | Why::Night));
     if out_there

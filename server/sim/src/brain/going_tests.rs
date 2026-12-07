@@ -334,10 +334,9 @@ fn away_from_its_camp_it_sets_its_hour_once_and_it_rings_then() {
     assert_eq!(mind.overruns, vec![5; clock::RETURNS_KEPT]);
     // The glance rings once, at the hour.
     mind.clock = Some(clock);
-    assert!(!clock::ring(mind, clock.at - 1, || true));
-    assert!(!clock::ring(mind, clock.at, || false), "near its camp");
-    assert!(clock::ring(mind, clock.at + 1, || true));
-    assert!(!clock::ring(mind, clock.at + 2, || true), "once");
+    assert!(!clock::ring(mind, clock.at - 1));
+    assert!(clock::ring(mind, clock.at));
+    assert!(!clock::ring(mind, clock.at + 1), "once");
 }
 
 /// Runs `world` and `brains` until `done` says so or `ticks` pass, needs

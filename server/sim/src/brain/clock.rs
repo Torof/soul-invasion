@@ -49,6 +49,11 @@ pub(super) struct Clock {
     pub rung: bool,
     /// Its thought weighed its plans at the hour: it holds what it chose.
     pub answered: bool,
+    /// What its last weighing rested on: food in its sight, hungry,
+    /// thirsty.
+    pub rested: Option<(bool, bool, bool)>,
+    /// It weighed again once, a gap from what it expected.
+    pub again: bool,
 }
 
 /// The game ticks `body` takes to walk `tiles` at its pace on the
@@ -74,7 +79,8 @@ pub(super) fn margin_ticks(mind: &Mind) -> u64 {
 }
 
 /// The hour `body` sets itself, its activity at `from`: the light's end
-/// less its walk home from there and its margin (at the earliest now);
+/// there (under a wood's canopy, sooner), less its walk home from there
+/// and its margin (at the earliest now);
 /// `None` without trips, in the dark (it sets it in the light), or `from`
 /// at its camp.
 pub(super) fn reckon(
@@ -84,11 +90,18 @@ pub(super) fn reckon(
     mind: &Mind,
     from: Pos,
 ) -> Option<Clock> {
-    let light = light_left_ticks(world, rules);
-    if rules.needs.trips.is_none() || light == 0 || within(from, mind.ways.home, HOME_TILES) {
+    if rules.needs.trips.is_none()
+        || light_left_ticks(world, rules) == 0
+        || within(from, mind.ways.home, HOME_TILES)
+    {
         return None;
     }
     let now = world.tick().0;
+    // The light where it will be: under a wood's canopy the dark comes
+    // sooner than on open ground.
+    let light = world
+        .light_left_ticks_at(from, rules)
+        .unwrap_or_else(|| light_left_ticks(world, rules));
     let walk = walk_ticks(world, rules, body, mind.walk_home(rules, from));
     let dusk = now.saturating_add(light);
     Some(Clock {
@@ -99,6 +112,8 @@ pub(super) fn reckon(
         day: today(world),
         rung: false,
         answered: false,
+        rested: None,
+        again: false,
     })
 }
 
@@ -130,12 +145,10 @@ pub(super) fn going_to(world: &World, rules: &Content, body: &Body, mind: &mut M
 }
 
 /// The glance at the sky (each tick, no thought): its hour come, and not
-/// yet seen, it rings once; `beyond` says it stands beyond the walk of no
-/// choice around its camp (`trips.choice_beyond_minutes`): nearer, its
-/// hour waits until it is.
-pub(super) fn ring(mind: &mut Mind, now: u64, beyond: impl FnOnce() -> bool) -> bool {
+/// yet seen, it rings once.
+pub(super) fn ring(mind: &mut Mind, now: u64) -> bool {
     match mind.clock.as_mut() {
-        Some(c) if !c.rung && !c.answered && now >= c.at && beyond() => {
+        Some(c) if !c.rung && !c.answered && now >= c.at => {
             c.rung = true;
             true
         }

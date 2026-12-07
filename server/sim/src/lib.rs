@@ -6075,6 +6075,18 @@ impl World {
         Some(sky::open_dark_tick(light, per_day, dusk).saturating_sub(now.tick_of_day))
     }
 
+    /// [`World::open_light_left_ticks`] where `pos` stands: under the
+    /// canopy of a wood the dark comes sooner (7 December 2026).
+    #[must_use]
+    pub fn light_left_ticks_at(&self, pos: Pos, rules: &Content) -> Option<u64> {
+        let light = rules.movement.light.as_ref()?;
+        let now = self.time();
+        let per_day = self.calendar.ticks_per_day();
+        let dusk = per_day * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
+        let forest = self.map.get(pos) == Some(Terrain::Forest);
+        Some(sky::dark_tick(light, per_day, dusk, forest).saturating_sub(now.tick_of_day))
+    }
+
     /// Whether the moon lights the sky now, above the stars' own glow (1
     /// December 2026). False in a world whose content has no light.
     #[must_use]
