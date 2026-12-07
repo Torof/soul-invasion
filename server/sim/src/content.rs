@@ -1233,8 +1233,8 @@ impl Search {
             findings_kept: 4,
             starting: Some(StartingAbsences {
                 from_years: 16,
-                returns: vec![24, 8, 4, 2, 1, 0, 0, 0],
-                dead: 2,
+                returns: vec![24, 12, 8, 6, 4, 2, 1, 0],
+                dead: 1,
                 spread_permille: (500, 1500),
             }),
         }

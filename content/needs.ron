@@ -2136,12 +2136,14 @@
     //   starting:   what a founder of 16 and over remembers having lived
     //               before the world began, each count drawn for it
     //               between half and one and a half of it: returns 24
-    //               after a night, 8 after two, 4 after three or four, 2
-    //               after five to eight, 1 after nine to sixteen; 2 close
-    //               ones dead while away. Such a founder hopes through
-    //               about eight nights and despairs from nine to
-    //               seventeen. Children start empty. Absent: every founder
-    //               starts empty and hopes until it lives or hears a death.
+    //               after a night, 12 after two, 8 after three or four, 6
+    //               after five to eight, 4 after nine to sixteen, 2 after
+    //               17 to 32, 1 after 33 to 64; 1 close one dead while
+    //               away (foragers come back from trips of one to several
+    //               weeks, and few die away). Such a founder hopes through
+    //               about two months (64 nights) and despairs after.
+    //               Children start empty. Absent: every founder starts
+    //               empty and hopes until it lives or hears a death.
     // The section absent: nobody notices, nobody goes.
     search: (
         from_years: 16,
@@ -2152,8 +2154,8 @@
         findings_kept: 4,
         starting: Some((
             from_years: 16,
-            returns: [24, 8, 4, 2, 1, 0, 0, 0],
-            dead: 2,
+            returns: [24, 12, 8, 6, 4, 2, 1, 0],
+            dead: 1,
             spread_permille: (500, 1500),
         )),
     ),
