@@ -67,6 +67,9 @@
 //! whose product is of a kind a kept deed uses ([`Handwork::thread`],
 //! [`keep_what_served`]).
 
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::content::{Content, Folded, Form};
 use crate::r#gen::scatter::{self, purpose};
 use crate::hands::{BARE_HANDS, Gesture, Part};
@@ -529,13 +532,16 @@ pub struct Handwork {
     /// (amended 28 November 2026, third round): not drawn nor aimed at
     /// again, but for the rare chance (`Again`). A deed is in one of
     /// the two lists at most; the content's `failures_kept` is a guard
-    /// no life reaches.
-    pub failed: Vec<Deed>,
+    /// no life reaches. Forgotten when not lived again for the content's
+    /// `failures_fade_seasons` (7 December 2026: real memory forgets;
+    /// 92 a person at the sixth cycle, 521 for the most, read by
+    /// walking the list). Indexed by the deed.
+    pub failed: BTreeSet<Deed>,
     /// The journée it last lived the result of each deed of `failed` and
     /// `seen` (O41, 4 December 2026): gave nothing, gave a thing that
     /// brought it nothing, or fell by its count. Its memory of that
     /// result grows uncertain with time ([`Again`]).
-    pub(super) results: Vec<(Deed, u32)>,
+    pub(super) results: BTreeMap<Deed, u32>,
     /// The journée its hands live on, set each thought.
     pub(super) today: u32,
     /// The deeds a kept trial of its own left it: something came of them
@@ -659,15 +665,38 @@ impl Handwork {
             return;
         }
         self.lived_result(deed);
-        if self.failed.contains(&deed) {
+        if !self.failed.insert(deed) {
             return;
         }
-        self.failed.push(deed);
         let most = usize::try_from(most).unwrap_or(usize::MAX);
-        if self.failed.len() > most {
-            let over = self.failed.len() - most;
-            self.failed.drain(..over);
+        while self.failed.len() > most {
+            // The oldest lived goes, the smaller deed at a tie.
+            let oldest = self
+                .failed
+                .iter()
+                .min_by_key(|d| (self.results.get(d).copied().unwrap_or(0), **d))
+                .copied()
+                .expect("over the guard");
+            self.failed.remove(&oldest);
         }
+    }
+
+    /// A new journée, `today`: what gave nothing and was not lived again
+    /// for `days` journées is forgotten (7 December 2026: real memory
+    /// forgets); 0, never.
+    pub(super) fn fade(&mut self, today: u32, days: u32) {
+        if days == 0 || self.failed.is_empty() {
+            return;
+        }
+        let results = &mut self.results;
+        self.failed.retain(|deed| {
+            let lived = results.get(deed).copied().unwrap_or(0);
+            let kept = lived.saturating_add(days) > today;
+            if !kept {
+                results.remove(deed);
+            }
+            kept
+        });
     }
 
     /// Whether it remembers that `deed` gave a thing in its hands, and
@@ -698,7 +727,7 @@ impl Handwork {
     }
 
     pub(super) fn see(&mut self, deed: Deed, most: u32) -> bool {
-        self.failed.retain(|d| *d != deed);
+        self.failed.remove(&deed);
         self.lived_result(deed);
         if !self.seen.contains(&deed) {
             self.seen.push(deed);
@@ -718,19 +747,12 @@ impl Handwork {
     /// It lived the result of `deed` today: its memory of it renewed
     /// (O41). One entry a deed, as `failed` and `seen` hold it.
     fn lived_result(&mut self, deed: Deed) {
-        let today = self.today;
-        match self.results.iter_mut().find(|(d, _)| *d == deed) {
-            Some((_, day)) => *day = today,
-            None => self.results.push((deed, today)),
-        }
+        self.results.insert(deed, self.today);
     }
 
     /// The journée it last lived the result of `deed`, if it holds one.
     fn result_day(&self, deed: Deed) -> Option<u32> {
-        self.results
-            .iter()
-            .find(|(d, _)| *d == deed)
-            .map(|&(_, day)| day)
+        self.results.get(&deed).copied()
     }
 
     /// Whether it remembers that `deed`, done on `thing` for what it
@@ -1214,11 +1236,7 @@ pub fn container_deeds(rules: &Content) -> Deeds {
 
 /// A material's index in the content.
 fn material_index(rules: &Content, id: &str) -> Option<u16> {
-    rules
-        .materials
-        .iter()
-        .position(|m| m.id == id)
-        .and_then(|i| u16::try_from(i).ok())
+    rules.material_index(id).and_then(|i| u16::try_from(i).ok())
 }
 
 /// What a thing of the kind `kind` becomes when folded: itself with a
@@ -1421,6 +1439,18 @@ fn things_near<'w>(
     mind: &Mind,
     wet: Option<&str>,
 ) -> Vec<(ItemId, Pos, &'w str)> {
+    let mut out = things_seen(world, (here, near), mind, wet);
+    out.retain(|&(_, at, _)| !mind.bars(world, (here, at)));
+    out
+}
+
+/// [`things_near`], whether it could reach each not asked.
+fn things_seen<'w>(
+    world: &'w World,
+    (here, near): (Pos, i32),
+    mind: &Mind,
+    wet: Option<&str>,
+) -> Vec<(ItemId, Pos, &'w str)> {
     // Water lying in a hollow is no thing to take up (amended 29
     // November 2026): the hands hold none.
     let mut out: Vec<(ItemId, Pos, &str)> = world
@@ -1530,19 +1560,27 @@ fn nearest_kinds(
         .collect();
     let mut best: Vec<(u16, (i64, ItemId), Pos)> = Vec::new();
     for (id, p, _) in world.things_near(here, near, |m| names.contains(&m)) {
-        if mind.handwork.barred(world, Barred::Item(id)) || heavy(world, mind, id) {
-            continue;
-        }
         let Some(kind) = world.item(id).and_then(|t| kind_of(world, rules, t)) else {
             continue;
         };
         if !kinds.contains(&kind) {
             continue;
         }
+        // Only a thing nearer than the nearest of its kind found yet can
+        // be chosen: whether it could reach it is asked of that one alone
+        // (the cost study of 6 December 2026: before, of every thing in
+        // sight; the same things chosen).
         let key = (super::far(p, here), id);
-        match best.iter_mut().find(|b| b.0 == kind) {
-            Some(b) if key < b.1 => *b = (kind, key, p),
-            Some(_) => {}
+        let at = best.iter().position(|b| b.0 == kind);
+        if at.is_some_and(|i| key >= best[i].1)
+            || mind.handwork.barred(world, Barred::Item(id))
+            || heavy(world, mind, id)
+            || mind.barred(world, rules, (here, p))
+        {
+            continue;
+        }
+        match at {
+            Some(i) => best[i] = (kind, key, p),
             None => best.push((kind, key, p)),
         }
     }
@@ -1610,6 +1648,7 @@ fn trees_near(
             (p.x - here.x).abs() <= near
                 && (p.y - here.y).abs() <= near
                 && !mind.handwork.barred(world, Barred::Tree(*chunk, *key))
+                && !mind.bars(world, (here, p))
         })
         .collect();
     out.sort_by_key(|(_, key, at, _)| (super::far(at.tile(), here), *key));
@@ -1843,10 +1882,14 @@ pub(super) enum HandsTurn {
 /// keeps a free hand).
 ///
 /// A thing taken up or laid down takes a tick and tells its mind nothing
-/// (amended 28 November 2026): its hands think again at the next tick,
-/// where before they waited for whatever next woke the mind, and a body
-/// that had laid its things down for a gesture would have stood over
-/// them.
+/// (amended 28 November 2026): its hands go on at the next tick, where
+/// before they waited for whatever next woke the mind, and a body that
+/// had laid its things down for a gesture would have stood over them.
+/// They go on with no thought (lot E of the light brain, 6 December
+/// 2026): the next thing let go, or the next step of the gesture it
+/// clears its hands for, is a piece ([`hands_piece`]); before, each was a
+/// whole thought, and 83 % of them changed nothing (seed 503, 96
+/// journées).
 pub(super) fn hands_turn(
     world: &World,
     rules: &Content,
@@ -1856,33 +1899,69 @@ pub(super) fn hands_turn(
 ) -> HandsTurn {
     let turn = hands_think(world, rules, (id, here), mind, (seed, news));
     mind.handwork.idle = turn == HandsTurn::Free;
-    if let HandsTurn::Decide(Some(Decision {
-        intention: Intention::PickUp { .. } | Intention::Drop { .. },
-        ..
-    })) = turn
-    {
-        let next = world.tick().0 + 1;
-        mind.wake_at = Some(mind.wake_at.map_or(next, |w| w.min(next)));
+    if let HandsTurn::Decide(Some(decision)) = &turn {
+        go_on_after(mind, decision);
     }
     turn
 }
 
-/// [`hands_turn`], but for the thought it asks for after a taking up or
-/// a laying down.
-fn hands_think(
+/// After a thing taken up or laid down by its hands, they go on at the
+/// next tick with no thought ([`hands_piece`]).
+fn go_on_after(mind: &mut Mind, decision: &Decision) {
+    if matches!(
+        decision.intention,
+        Intention::PickUp { .. } | Intention::Drop { .. }
+    ) {
+        mind.go_on = Some(super::Wake::Hands);
+        mind.slot.chooses(super::going::Going::Hands);
+    }
+}
+
+/// The next piece of what its hands are about, with no thought (lot E of
+/// the light brain, 6 December 2026): its hands look as at a thought
+/// (what came of the last gesture, what it holds, what became of the
+/// things it laid), then, out of a trial, the next thing they no longer
+/// know is let go ([`let_go`]), or the next step of the gesture its
+/// thought chose and clears its hands for ([`clear_on`]: a thing laid
+/// down, a thing taken up from its feet, the gesture itself). Its menus
+/// are its thought's, read in the same order. Nothing of either: the
+/// activity is over, or something changed (the things all let go, the
+/// gesture's thing gone, a refusal), and its mind thinks: `None`. The
+/// gesture's result wakes it as before.
+pub(super) fn hands_piece(
     world: &World,
     rules: &Content,
     (id, here): (BodyId, Pos),
     mind: &mut Mind,
-    (seed, news): (u64, &mut Vec<News>),
-) -> HandsTurn {
-    let hands = &rules.needs.hands;
-    let Some(body) = world.body(id).filter(|_| hands.on()) else {
-        return HandsTurn::Free;
-    };
+    news: &mut Vec<News>,
+) -> Option<Decision> {
+    let body = world.body(id).filter(|_| rules.needs.hands.on())?;
     if body.making().is_some() {
-        return HandsTurn::Decide(None);
+        return None;
     }
+    let (trying, in_arms) = hands_look(world, rules, (id, here), mind, news);
+    let decision = match (!trying)
+        .then(|| let_go(rules, id, mind, &in_arms))
+        .flatten()
+    {
+        Some(decision) => decision,
+        None => clear_on(world, rules, (id, here), mind, news)?,
+    };
+    go_on_after(mind, &decision);
+    Some(decision)
+}
+
+/// What its hands see first, at a thought or a piece (D57): the deeds it
+/// kept, told; what came of its last gesture; what it holds; the kinds
+/// that served it; what became of the things it laid. Whether it is in a
+/// trial of its hands, and what it carries.
+fn hands_look(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) -> (bool, Vec<(ItemId, u16)>) {
     let now = world.tick().0;
     for kept in std::mem::take(&mut mind.handwork.kept_news) {
         // Its count is born (D66): the occasion that kept it, in its season.
@@ -1910,8 +1989,29 @@ fn hands_think(
     holding.sort_unstable();
     mind.handwork.look_again(world, holding);
     note_served(world, rules, id, mind);
-    let near = i32::try_from(hands.near_tiles).unwrap_or(4);
+    let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
     look_at_laid(world, (id, here), near, mind, news);
+    (trying, in_arms)
+}
+
+/// [`hands_turn`], but for the thought it asks for after a taking up or
+/// a laying down.
+fn hands_think(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+    (seed, news): (u64, &mut Vec<News>),
+) -> HandsTurn {
+    let hands = &rules.needs.hands;
+    let Some(body) = world.body(id).filter(|_| hands.on()) else {
+        return HandsTurn::Free;
+    };
+    if body.making().is_some() {
+        return HandsTurn::Decide(None);
+    }
+    let (trying, in_arms) = hands_look(world, rules, (id, here), mind, news);
+    let near = i32::try_from(hands.near_tiles).unwrap_or(4);
     if !trying && let Some(decision) = let_go(rules, id, mind, &in_arms) {
         return HandsTurn::Decide(Some(decision));
     }
@@ -1927,12 +2027,13 @@ fn hands_think(
             return HandsTurn::Decide(None);
         }
         mind.doing = Doing::Nothing;
-        if let Some((target, deed)) = mind.handwork.to.take() {
-            if let Some(decision) = act_on(world, rules, (id, here), (target, deed), mind, news) {
-                return HandsTurn::Decide(Some(decision));
-            }
-            // Stopped short of it: left alone today.
-            mind.handwork.bar(world, target.barred());
+        // Stopped short of it, what barred it is kept by its map where it
+        // stands (lot 2 of the mental map, 4 December 2026; before, the
+        // thing was left alone today).
+        if let Some((target, deed)) = mind.handwork.to.take()
+            && let Some(decision) = act_on(world, rules, (id, here), (target, deed), mind, news)
+        {
+            return HandsTurn::Decide(Some(decision));
         }
     }
     // The deeds it keeps, and those its trial is after, the later steps
@@ -1982,7 +2083,7 @@ fn hands_think(
                 news.push(News::Drew {
                     body: id,
                     heard: !mind.handwork.aim.is_empty(),
-                    at: now,
+                    at: world.tick().0,
                 });
             }
             drawn
@@ -2352,7 +2453,7 @@ fn back_to_laid(
     let_be(id, mind, &choice.let_be, now, news);
     mind.handwork.taking.clone_from(&choice.take);
     mind.handwork.along = choice.take;
-    mind.wake_at = Some(mind.wake_at.map_or(now + 1, |w| w.min(now + 1)));
+    mind.wake_later(now, now + 1, super::Wake::Hands);
     mind.doing = Doing::ToHands;
     mind.handwork.to = None;
     Some(Decision {
@@ -2543,6 +2644,10 @@ struct Plausible {
 }
 
 impl Plausible {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one look over every gesture at hand, in order"
+    )]
     fn seen(
         world: &World,
         rules: &Content,
@@ -2554,7 +2659,8 @@ impl Plausible {
         let mut out = Self::default();
         let mut aside: Vec<Deed> = Vec::new();
         let mut back: Vec<Deed> = Vec::new();
-        let mut remembered = |deed: Deed| {
+        let asked = RefCell::new(BTreeMap::new());
+        let mut remembered = asked_once(&asked, |deed: Deed| {
             if !mind.handwork.knows(deed) {
                 return false;
             }
@@ -2568,8 +2674,9 @@ impl Plausible {
                 aside.push(deed);
             }
             true
-        };
-        out.picks = picks(world, rules, (here, near), mind, &mut remembered);
+        });
+        let known = |deed: Deed| asked.borrow().get(&deed).copied();
+        out.picks = picks(world, rules, (here, near), mind, (&mut remembered, &known));
         let tools: Vec<(ItemId, u16)> = have
             .iter()
             .copied()
@@ -2616,14 +2723,19 @@ impl Plausible {
                 out.folds.push((HandTarget::Item(item, here), deed));
             }
         }
+        // What lies in a thing already is not put in another.
+        let loose: Vec<bool> = have
+            .iter()
+            .map(|&(item, _)| world.item(item).is_some_and(|t| t.within().is_none()))
+            .collect();
         for &(into, with) in have.iter().filter(|&&(_, m)| holds_to_the_eye(rules, m)) {
-            for &(item, on) in have {
-                // What lies in a thing already is not put in another.
-                if item == into || world.item(item).is_none_or(|t| t.within().is_some()) {
+            let room = world.hollow_room_seen(into, rules);
+            for (&(item, on), &free) in have.iter().zip(&loose) {
+                if item == into || !free {
                     continue;
                 }
                 // A hollow that shows no room for it is not tried.
-                if world.hollow_shows_no_room(into, item, rules) {
+                if room.is_some_and(|room| world.shows_no_room(room, item, rules)) {
                     continue;
                 }
                 let deed = Deed {
@@ -2644,11 +2756,42 @@ impl Plausible {
         out.lays.extend(against);
         out.breaks = breaks;
         out.takes = takes_out(world, have, &mut remembered);
+        drop(remembered);
         let failed = aside.iter().filter(|d| mind.handwork.failed(**d)).count();
         out.skipped = u32::try_from(failed).unwrap_or(u32::MAX);
         out.known = u32::try_from(aside.len() - failed).unwrap_or(u32::MAX);
         out.again = back;
         out
+    }
+}
+
+/// What a body remembers of a deed, asked once a look (lot 3b of the
+/// mental map, 4 December 2026: the same deed came up for every pair of
+/// things at hand, and each asking read its whole memory): `recall`
+/// answers a deed the first time, its answer kept after (in `asked`, which
+/// tells what it answered without asking again); the last answers of a few
+/// deeds are kept at hand.
+fn asked_once<'a>(
+    asked: &'a RefCell<BTreeMap<Deed, bool>>,
+    mut recall: impl FnMut(Deed) -> bool + 'a,
+) -> impl FnMut(Deed) -> bool + 'a {
+    let mut last: [Option<(Deed, bool)>; 64] = [None; 64];
+    move |deed: Deed| {
+        let slot =
+            (usize::from(deed.on) * 7 + usize::from(deed.with) * 31 + deed.gesture as usize) % 64;
+        if let Some((d, known)) = last[slot]
+            && d == deed
+        {
+            return known;
+        }
+        let kept = asked.borrow().get(&deed).copied();
+        let known = kept.unwrap_or_else(|| {
+            let known = recall(deed);
+            asked.borrow_mut().insert(deed, known);
+            known
+        });
+        last[slot] = Some((deed, known));
+        known
     }
 }
 
@@ -2758,18 +2901,21 @@ fn takes_out(
 }
 
 /// The takings up a body sees as plausible (D57): of each thing lying
-/// within its hands' sight, those `remembered` as a known result set
-/// aside (amended 28 November 2026, third round).
+/// within its hands' sight it could reach today, those `remembered` as a
+/// known result set aside (amended 28 November 2026, third round). A
+/// deed it already remembers this look (`known`) is set aside without
+/// asking whether it could reach the thing (the cost study of 6 December
+/// 2026: before, asked of every thing in sight).
 fn picks(
     world: &World,
     rules: &Content,
     (here, near): (Pos, i32),
     mind: &Mind,
-    remembered: &mut impl FnMut(Deed) -> bool,
+    (remembered, known): (&mut impl FnMut(Deed) -> bool, &dyn Fn(Deed) -> Option<bool>),
 ) -> Vec<(HandTarget, Deed)> {
     let mut out = Vec::new();
     let wet = rules.water().map(|w| w.material.as_str());
-    for (thing, pos, material) in things_near(world, (here, near), mind, wet) {
+    for (thing, pos, material) in things_seen(world, (here, near), mind, wet) {
         // What it laid at its feet is at hand already: no thing to take.
         if mind
             .handwork
@@ -2793,6 +2939,9 @@ fn picks(
             on,
             with: NOTHING,
         };
+        if known(deed) == Some(true) || mind.bars(world, (here, pos)) {
+            continue;
+        }
         if !remembered(deed) {
             out.push((HandTarget::Item(thing, pos), deed));
         }
@@ -2947,15 +3096,20 @@ fn strikes(
     remembered: &mut impl FnMut(Deed) -> bool,
 ) -> Vec<(HandTarget, Deed)> {
     let mut out: Vec<(HandTarget, Deed)> = Vec::new();
-    let free = |i: ItemId| world.item(i).is_some_and(|t| t.within().is_none());
-    for &(with, with_m) in have.iter().filter(|&&(_, m)| hits_to_the_eye(rules, m)) {
-        for &(item, on) in have {
-            if item == with
-                || kind_hollow(on)
-                || loose_food(rules, on)
-                || !free(item)
-                || !free(with)
-            {
+    // Each blow once (lot 3b: before, the blows found so far were read
+    // again for every pair).
+    let mut struck: BTreeSet<Deed> = BTreeSet::new();
+    let free: Vec<bool> = have
+        .iter()
+        .map(|&(i, _)| world.item(i).is_some_and(|t| t.within().is_none()))
+        .collect();
+    for (&(with, with_m), _) in have
+        .iter()
+        .zip(&free)
+        .filter(|&(&(_, m), &f)| hits_to_the_eye(rules, m) && f)
+    {
+        for (&(item, on), &f) in have.iter().zip(&free) {
+            if item == with || kind_hollow(on) || loose_food(rules, on) || !f {
                 continue;
             }
             let deed = Deed {
@@ -2963,7 +3117,7 @@ fn strikes(
                 on,
                 with: with_m,
             };
-            if !remembered(deed) && !out.iter().any(|(_, d)| *d == deed) {
+            if !remembered(deed) && struck.insert(deed) {
                 out.push((HandTarget::Strike { item, with }, deed));
             }
         }
@@ -4502,7 +4656,13 @@ mod tests {
         assert_eq!(kind_material(lit), usize::from(plain));
         let mind = &brains.minds[&id];
         let near = i32::try_from(rules.needs.hands.near_tiles).unwrap();
-        let seen = picks(&world, &rules, (here, near), mind, &mut |_| false);
+        let seen = picks(
+            &world,
+            &rules,
+            (here, near),
+            mind,
+            (&mut |_| false, &|_| None),
+        );
         assert!(
             seen.iter()
                 .any(|(t, d)| *t == HandTarget::Item(branch, here) && d.on == plain | FLAMES),
@@ -5756,10 +5916,41 @@ mod tests {
             small.fail(deed(on), 2);
             small.see(deed(100 + on), 2);
         }
-        assert_eq!(small.failed, [deed(1), deed(2)]);
+        assert_eq!(small.failed, BTreeSet::from([deed(1), deed(2)]));
         assert_eq!(small.seen, [deed(101), deed(102)]);
         small.fail(deed(7), 0);
-        assert_eq!(small.failed, []);
+        assert_eq!(small.failed, BTreeSet::new());
+    }
+
+    #[test]
+    fn a_gesture_that_gave_nothing_is_forgotten_when_not_lived_again_for_a_cycle() {
+        // 7 December 2026: real memory forgets; what gave a thing lasts.
+        let deed = |on| Deed {
+            gesture: Gesture::Fold,
+            on,
+            with: NOTHING,
+        };
+        let mut hands = Handwork {
+            today: 10,
+            ..Handwork::default()
+        };
+        hands.fail(deed(1), 1024);
+        hands.fail(deed(2), 1024);
+        hands.see(deed(3), 1024);
+        hands.today = 30;
+        hands.fail(deed(2), 1024);
+        hands.fade(49, 40);
+        assert!(
+            hands.failed(deed(1)) && hands.failed(deed(2)),
+            "within a cycle"
+        );
+        hands.fade(50, 40);
+        assert!(!hands.failed(deed(1)) && !hands.knows(deed(1)), "forgotten");
+        assert_eq!(hands.result_day(deed(1)), None);
+        assert!(hands.failed(deed(2)), "lived again on the 30th");
+        hands.fade(500, 40);
+        assert!(hands.saw(deed(3)), "what gave a thing lasts");
+        hands.fade(500, 0);
     }
 
     /// A deed told as a novelty by `teller`: its record.
@@ -7817,6 +8008,139 @@ mod tests {
             format!("{:?}", world.body(id)),
             format!("{:?}", twin_world.body(id))
         );
+    }
+
+    #[test]
+    fn the_steps_its_hands_clear_for_a_gesture_are_pieces_its_thought_would_decide() {
+        // Lot E of the light brain (6 December 2026): the layings down
+        // its thought chose for a gesture, then the gesture, come with no
+        // thought, each what a thought would have decided in its place.
+        let (rules, mut world, mut brains, id, birch) = by_a_birch();
+        picked(&mut world, &rules, id, "flint");
+        loaded(&mut world, &rules, id, "hazelnuts", 448);
+        loaded(&mut world, &rules, id, "berries", 300);
+        brains.minds.get_mut(&id).unwrap().ways.hands = bark_deeds(&rules, birch);
+        let here = world.body(id).unwrap().pos();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let HandsTurn::Decide(Some(mut decision)) =
+            hands_turn(&world, &rules, (id, here), mind, (7, &mut Vec::new()))
+        else {
+            panic!("a deed");
+        };
+        assert!(matches!(decision.intention, Intention::Drop { .. }));
+        assert_eq!(
+            mind.go_on,
+            Some(super::super::Wake::Hands),
+            "its hands go on"
+        );
+        let mut pieces = 0;
+        while matches!(
+            decision.intention,
+            Intention::Drop { .. } | Intention::PickUp { .. }
+        ) {
+            let mut events = Vec::new();
+            world.queue(decision.intention.clone());
+            world.advance(1, &rules, &mut events);
+            brains.notice(&events, &world, &rules);
+            let mind = brains.minds.get_mut(&id).unwrap();
+            let mut thinking = mind.clone();
+            mind.go_on = None;
+            let piece = hands_piece(&world, &rules, (id, here), mind, &mut Vec::new())
+                .expect("the next step of its gesture, with no thought");
+            let HandsTurn::Decide(Some(thought)) = hands_turn(
+                &world,
+                &rules,
+                (id, here),
+                &mut thinking,
+                (7, &mut Vec::new()),
+            ) else {
+                panic!("its thought decides it too");
+            };
+            assert_eq!(piece, thought, "the piece is its thought's");
+            pieces += 1;
+            decision = piece;
+        }
+        assert!(pieces >= 2, "both things laid down, then the cut: {pieces}");
+        assert!(
+            matches!(decision.intention, Intention::Cut { .. }),
+            "{decision:?}"
+        );
+        assert_eq!(
+            brains.minds[&id].go_on, None,
+            "what the cut gives wakes its mind"
+        );
+    }
+
+    #[test]
+    fn a_hands_piece_gives_way_where_an_earlier_step_of_its_thought_could_choose() {
+        // Lot E, amended 6 December 2026 (the shadow diagnostic): at its
+        // camp with its hearth's share in its arms, its thought lays it at
+        // the reserve before its hands; sought by kin, it searches. The
+        // piece then hands back to a thought.
+        let (rules, world, mut brains, id, _) = by_a_birch();
+        let body = world.body(id).unwrap();
+        let here = body.pos();
+        let super::super::Brains {
+            minds, reserves, ..
+        } = &mut brains;
+        let mind = minds.get_mut(&id).unwrap();
+        mind.ways.home = here;
+        let mut hold = |mind: &mut Mind| {
+            super::super::hands_hold(
+                &world,
+                &rules,
+                reserves,
+                (id, body, here),
+                mind,
+                (false, false),
+            )
+        };
+        assert!(hold(mind), "nothing before its hands");
+        mind.hearth_carried_kj = 1;
+        assert!(!hold(mind), "its hearth's share to lay at the reserve");
+        mind.hearth_carried_kj = 0;
+        mind.stopped = true;
+        assert!(!hold(mind), "its walk stopped: its thought reads why");
+    }
+
+    #[test]
+    fn its_things_let_go_one_after_the_other_ask_one_thought() {
+        // Lot E of the light brain (6 December 2026): before, each thing
+        // let go was a thought, and most changed nothing.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let things = [
+            picked(&mut world, &rules, id, "pebble"),
+            picked(&mut world, &rules, id, "flint"),
+            picked(&mut world, &rules, id, "pebble"),
+        ];
+        let here = world.body(id).unwrap().pos();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let HandsTurn::Decide(Some(first)) =
+            hands_turn(&world, &rules, (id, here), mind, (7, &mut Vec::new()))
+        else {
+            panic!("a thing let go");
+        };
+        let mut decisions = vec![first.intention];
+        loop {
+            let mut events = Vec::new();
+            world.queue(decisions.last().unwrap().clone());
+            world.advance(1, &rules, &mut events);
+            brains.notice(&events, &world, &rules);
+            let mind = brains.minds.get_mut(&id).unwrap();
+            match hands_piece(&world, &rules, (id, here), mind, &mut Vec::new()) {
+                Some(next) => decisions.push(next.intention),
+                None => break,
+            }
+        }
+        assert_eq!(
+            decisions,
+            things
+                .iter()
+                .map(|&item| Intention::Drop { body: id, item })
+                .collect::<Vec<_>>(),
+            "one thought, then each thing let go in turn"
+        );
+        assert!(things.iter().all(|&t| !world.body(id).unwrap().has(t)));
     }
 
     #[test]

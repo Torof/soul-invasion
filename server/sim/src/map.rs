@@ -279,6 +279,14 @@ pub const PLAN_GENERATOR: u32 = 3;
 /// only when asked (`--world vivarium`).
 pub const VIVARIUM_GENERATOR: u32 = 4;
 
+/// The generator of a map made from a recipe (D71, the project lead's
+/// map C′ of 6 December 2026): the recipe's region
+/// ([`crate::plan::Recipe`]) cut and refined like the vivarium's zone. The
+/// recipe is content the spec does not hold, so a spec of this version
+/// is refused ([`MapSpec::check`]): only the vivarium makes such a map,
+/// and never stores it.
+pub const RECIPE_GENERATOR: u32 = 5;
+
 /// A world saved before versions were stored was made by the first.
 fn first_generator() -> u32 {
     FIRST_GENERATOR
@@ -304,6 +312,11 @@ pub enum MapSpecError {
     /// No generator of this build.
     #[error("generator version {0} is unknown to this build (1 to {VIVARIUM_GENERATOR})")]
     Generator(u32),
+    /// A map made from a recipe, which a spec does not hold.
+    #[error(
+        "generator version {RECIPE_GENERATOR} makes a map from a recipe, which a spec does not hold"
+    )]
+    Recipe,
     /// A window of the atlas is square, the vivarium's of one size.
     #[error("generator version {generator} makes a map of {side} tiles a side only")]
     Window {
@@ -328,6 +341,9 @@ impl MapSpec {
             return Err(MapSpecError::Size { width, height });
         }
         if let MapSpec::Valley { generator, .. } = *self {
+            if generator == RECIPE_GENERATOR {
+                return Err(MapSpecError::Recipe);
+            }
             if !(FIRST_GENERATOR..=VIVARIUM_GENERATOR).contains(&generator) {
                 return Err(MapSpecError::Generator(generator));
             }
@@ -475,6 +491,10 @@ impl Map {
             assert_eq!(width, height, "a window of the atlas is square");
             return Self::on_window(Window::atlas(seed, width), seed);
         }
+        assert_ne!(
+            generator, RECIPE_GENERATOR,
+            "a recipe's map is made from its recipe (Map::on_recipe)"
+        );
         if generator == VIVARIUM_GENERATOR {
             let zone = crate::plan::Zone::of_side(width)
                 .filter(|_| width == height)
@@ -526,6 +546,21 @@ impl Map {
     pub fn vivarium_of(zone: crate::plan::Zone) -> Self {
         let side = zone.side();
         Self::valley_by(VIVARIUM_GENERATOR, side, side, crate::plan::VIVARIUM_SEED)
+    }
+
+    /// The map of `recipe` for `seed` (generator version 5, D71): its
+    /// window ([`crate::plan::Recipe::window`]), the camp at its first
+    /// start.
+    ///
+    /// # Errors
+    ///
+    /// The recipe's waters break a law ([`crate::plan::Recipe::hydrology`]).
+    pub fn on_recipe(recipe: &crate::plan::Recipe, seed: u64) -> Result<Self, String> {
+        Ok(Self::on_window_by(
+            recipe.window(seed)?,
+            seed,
+            RECIPE_GENERATOR,
+        ))
     }
 
     /// The map of an atlas's `window`: its waters, the valley's woods
@@ -627,6 +662,15 @@ impl Map {
             Made::Valley(land) => land.relief().map(|w| w.biome(i64::from(x), i64::from(y))),
             Made::Filled(_) => None,
         }
+    }
+
+    /// Whether `pos` is waterlogged ground: grass in a marsh's biome (a
+    /// recipe's marsh, D71). A flag on the grass, no terrain of its own:
+    /// nothing on the wire changes, and no rule reads it yet (walking in
+    /// the marsh comes with the marsh, the card's step 3).
+    #[must_use]
+    pub fn waterlogged(&self, pos: Pos) -> bool {
+        self.get(pos) == Some(Terrain::Grass) && self.biome(pos) == Some(crate::plan::Biome::Marsh)
     }
 
     /// The kind of place `pos` is for trees; `Habitat::None` on water,
@@ -2057,8 +2101,18 @@ struct Arena {
     cost: Vec<u32>,
     /// Which of [`Pos::neighbours`] of the previous tile this one is.
     step: Vec<u8>,
+    /// The search that last read a slot's terrain cost (`read`; equal
+    /// to `now`: read) and what it read (`terrain`, [`UNWALKABLE`] where
+    /// a body may not step): a tile is read once a search, though a
+    /// search asks each tile up to three times, once as a step and twice
+    /// as a corner a diagonal passes.
+    read: Vec<u32>,
+    terrain: Vec<u32>,
     open: BinaryHeap<Reverse<(u32, u64, Pos)>>,
 }
+
+/// A slot's terrain cost where a body may not step ([`Arena::terrain`]).
+const UNWALKABLE: u32 = u32::MAX;
 
 impl Default for Arena {
     fn default() -> Self {
@@ -2069,6 +2123,8 @@ impl Default for Arena {
             stamp: Vec::new(),
             cost: Vec::new(),
             step: Vec::new(),
+            read: Vec::new(),
+            terrain: Vec::new(),
             open: BinaryHeap::new(),
         }
     }
@@ -2086,11 +2142,14 @@ impl Arena {
             self.stamp.resize(slots, 0);
             self.cost.resize(slots, u32::MAX);
             self.step.resize(slots, 0);
+            self.read.resize(slots, 0);
+            self.terrain.resize(slots, UNWALKABLE);
         }
         self.now = self.now.wrapping_add(1);
         if self.now == 0 {
             // Once in four billion searches: every old stamp forgotten.
             self.stamp.fill(0);
+            self.read.fill(0);
             self.now = 1;
         }
         self.open.clear();
@@ -2110,6 +2169,24 @@ impl Arena {
             self.cost[slot]
         } else {
             u32::MAX
+        }
+    }
+
+    /// What `cost_at` says of `pos`, a tile of the square: read once a
+    /// search, the same answer after (`cost_at` reads the terrain and
+    /// the trunks, which do not change during a search).
+    fn terrain(&mut self, pos: Pos, cost_at: &impl Fn(Pos) -> Option<u32>) -> Option<u32> {
+        let slot = self.slot(pos);
+        if self.read[slot] != self.now {
+            self.read[slot] = self.now;
+            self.terrain[slot] = cost_at(pos).map_or(UNWALKABLE, |c| {
+                debug_assert!(c != UNWALKABLE, "a terrain cost under u32::MAX");
+                c
+            });
+        }
+        match self.terrain[slot] {
+            UNWALKABLE => None,
+            cost => Some(cost),
         }
     }
 
@@ -2183,12 +2260,12 @@ impl Arena {
                 if !within(next) {
                     continue;
                 }
-                let Some(terrain_cost) = cost_at(next) else {
+                let Some(terrain_cost) = self.terrain(next, cost_at) else {
                     continue;
                 };
                 let step_cost = if here.is_diagonal_to(next) {
-                    if cost_at(Pos::new(here.x, next.y)).is_none()
-                        || cost_at(Pos::new(next.x, here.y)).is_none()
+                    if self.terrain(Pos::new(here.x, next.y), cost_at).is_none()
+                        || self.terrain(Pos::new(next.x, here.y), cost_at).is_none()
                     {
                         continue; // no cutting corners
                     }

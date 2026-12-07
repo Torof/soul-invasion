@@ -499,13 +499,6 @@
     //                    quarter of an hour while it hovers there (90 to
     //                    115 thoughts a body-day in the brain audit of 22
     //                    November 2026).
-    // plant_choice_hours: 1 — the tree or plant to gather from is chosen
-    //                    once a game hour, not at every thought: a body
-    //                    sticks to its choice unless the plant is spent or
-    //                    out of reach, or a need calls (one looks at the
-    //                    pantry once in a while). It may keep a target a
-    //                    few minutes while a neighbour plant just overtook
-    //                    it by a gram.
     // place_tiles:       16 — a body remembers the places where it saw
     //                    trees and plants bearing food, squares of 16
     //                    tiles on a side (a quarter of a chunk), with what
@@ -557,7 +550,6 @@
     thought: (
         plant_sight_tiles: 30,
         fed_under: 30,
-        plant_choice_hours: 1,
         place_tiles: 16,
         places_remembered: 48,
         patch_tiles: 4,
@@ -650,13 +642,11 @@
     //                          six game hours by day, one by night (never
     //                          from its camp by night); there, not seeing
     //                          her, it has lost her. A D30 placeholder.
-    // look_percent_by_will:  a present goes looking tomorrow instead of to
-    //                          a place it knows: none at will 0, 40 % at
-    //                          will 100, straight between; twice as often
-    //                          when nobody told a full place tonight.
-    // look_legs:            3 — one who goes looking walks three legs out
-    //                          that way, each a sight farther, then
-    //                          gathers as any day.
+    // (Who goes looking, and how far, is no longer written: one goes when
+    //  the best place it knows is worth less than what it hopes of land it
+    //  does not know, the richest hour it believes a crop bearing now
+    //  gives at its will; it walks legs out until a place worth that, or
+    //  the light left, ends it. O15 and O25, 4 December 2026.)
     // habit_seasons:        4 — a mind keeps what it did each day of its
     //                          last four seasons, a cycle (64 days in
     //                          calendar v1; in seasons, it follows the
@@ -713,8 +703,6 @@
     decisions: (
         choices: 3,
         carer_look_minutes: (360, 60),
-        look_percent_by_will: [(0, 0), (100, 40)],
-        look_legs: 3,
         habit_seasons: 4,
         habit_weight: 50,
         habit_floor: 10,
@@ -887,9 +875,9 @@
     // conséquence, pas une cause"; the synthesis
     // content/ai-reserve/review/vivarium/lot-5/synthese-penseurs-demenager-2026-11-24.md).
     // Nobody draws a move by chance any more. A body calls a move only when
-    // it feels it is not going well here (the push), or it lived a huge
-    // surprise somewhere (a day clearly better than the camp-mates who
-    // stayed near home that same day), and its notes grade a place it lived
+    // it feels it is not going well here (the push; a huge surprise no
+    // longer calls a move by itself since 4 December 2026, O28), and its
+    // notes grade a place it lived
     // in better than its home (amended 30 November 2026: any place lived on
     // home_nights_by_will days, faded, whatever it did there; before, only
     // a place of surprises or a bank). Every value is a D30 placeholder.
@@ -898,11 +886,15 @@
     //                    what the camp-mates who stayed near home gathered
     //                    the same day, as heard at the fire; 0: nobody is
     //                    ever surprised, nobody moves home;
-    // push_permille:     100 — felt pushed, a measure only (4 December
-    //                    2026, O28: the push is in the gain of a move, no
-    //                    gate; before, a move was called only when pushed
-    //                    by this much or the surprise was four times the
-    //                    threshold, huge_times, now gone);
+    // push_permille:     100 — the push: a move is called only when its
+    //                    recent days are a tenth of a day of need worse
+    //                    than its usual days of the season (longer walks
+    //                    for the same harvest, longer walks to drink,
+    //                    hungrier or thirstier nights) and a place it
+    //                    lived grades better (24 November 2026; restored 4
+    //                    December 2026 after lot 5 put the push in the
+    //                    gain instead; a huge surprise, huge_times, no
+    //                    longer calls a move by itself);
     // recent_keep_permille: 700 — its recent days fade fast (a day weighs
     //                    half after two days);
     // usual_keep_permille:  950 — its usual days of a season fade only on
@@ -1140,6 +1132,10 @@
     //                       thing (the gesture, on what kind, with or in
     //                       what kind) a body remembers: "this gives
     //                       nothing" (0: none remembered).
+    // failures_fade_seasons: 4 — a gesture that gave nothing and was not
+    //                       lived again for four seasons, a cycle, is
+    //                       forgotten (7 December 2026, the project lead:
+    //                       real memory forgets; what gave a thing lasts).
     // seen_kept:     1024 — the deeds a body remembers having seen give
     //                       a thing in its own hands without keeping
     //                       them: "this gives that, and it brought me
@@ -1185,6 +1181,7 @@
         fold_suppleness: 5,
         loose_g_per_litre: 500,
         failures_kept: 1024,
+        failures_fade_seasons: 4,
         seen_kept: 1024,
         amiss_kept: 32,
         laid_kept: 32,
@@ -1431,6 +1428,9 @@
     //                      one 57, a summer one 24: cold three seasons of
     //                      four. A D30 placeholder; 0 with a kind `cold`
     //                      is refused.
+    // beast:              a body killed by a beast, seen (5 December 2026;
+    //                      the law of `beasts`), believed through the
+    //                      learning's `beast`, never tried with the hands.
     // burnt:              a burn lived (the law of content/burning.ron),
     //                      believed through the learning's `burn`, never
     //                      tried with the hands.
@@ -1498,6 +1498,13 @@
                 tried: false,
                 gives_up_seasons: 1,
             ),
+            // Killed by a beast, seen (5 December 2026): believed, no
+            // trial of the hands.
+            (
+                refusal: "beast",
+                tried: false,
+                gives_up_seasons: 1,
+            ),
         ],
         fades_seasons: 2,
         mind_slots: 3,
@@ -1508,22 +1515,16 @@
     // The point of no return and the trips (D53, D56, amended 25 November
     // 2026; the project lead: "réfléchir à faire demi-tour, quand c'est
     // nécessaire, mais aussi prendre la décision de dormir sur place et de
-    // continuer le voyage"). Away from its camp, when the straight walk home
-    // at its pace would take the rest of the day's light, and each morning
-    // it wakes away, a body chooses, by what it perceives: hungry with no
-    // food in sight, it goes home (the hearth's reserve is there, D58);
-    // food in sight, it may stay out there, gather and sleep; neither
-    // hungry nor seeing food, it may go on with its trip and sleep out.
-    // Otherwise it goes home. The timid go home, the bold stay out. Absent:
+    // continuer le voyage"). Away from its camp, at the hour it set itself
+    // for its outing (7 December 2026, step 3 of the core refound: when the
+    // light left covers its walk home and its margin, « c'est la personne
+    // qui se la met »), and each morning it wakes away, a body chooses, by
+    // what it perceives, its one weighing (5 December 2026): go home, stay
+    // out there, or go on with its trip. Absent:
     // nobody chooses, a body gathers until night and walks home in the
-    // dark, as before. Every value is a D30 placeholder.
-    // stay_percent_by_will: [(0, 30), (100, 90)] — the chance it stays out
-    //                        seeing food, by its will (0 to 100);
-    // go_on_percent_by_will: [(0, 0), (100, 60)] — the chance it goes on
-    //                        neither hungry nor seeing food, by its will;
-    // sleep_out_percent: 90 — with its way to sleep out (D50: learnt by
-    //                        trials, told, copied), either chance is at
-    //                        least this;
+    // dark, as before. The value is a D30 placeholder (6 December 2026:
+    // the chances by will of 25 November, read no more since the
+    // weighing chooses, are gone).
     // choice_beyond_minutes: 30 — home nearer than half an hour of walking
     //                        at its pace (game minutes, a 1,440th of the
     //                        game day), a body does not choose: it goes
@@ -1534,12 +1535,20 @@
     //                        the hearth; "s'il sait être pas trop loin du
     //                        camp en termes de temps, il décide de rentrer
     //                        même après la tombée de la nuit".
-    trips: (
-        stay_percent_by_will: [(0, 30), (100, 90)],
-        go_on_percent_by_will: [(0, 0), (100, 60)],
-        sleep_out_percent: 90,
+    // lived_overruns_minutes: [0, 1, 2, 3, 4, 6, 10, 15] — the start
+    //                        kit's past (7 December 2026): by how many
+    //                        game minutes a founder's last eight walks
+    //                        home overran what it expected as it set off.
+    //                        Its margin is read from its last eight returns,
+    //                        lived ones replacing these: the cautious take
+    //                        the worst, the bold the middle. A newborn has
+    //                        none and learns them. Placeholder (D30): the
+    //                        estimate of a walk's time falls short by a few
+    //                        minutes, sometimes by a quarter of an hour.
+    trips: Some((
         choice_beyond_minutes: 30,
-    ),
+        lived_overruns_minutes: [0, 1, 2, 3, 4, 6, 10, 15],
+    )),
     // The tiredness from effort (D61; the project lead, 30 November and 1
     // December 2026: "la fatigue monte avec l'effort et redescend avec le
     // repos"; "plus il se repose et plus ils sont reposés et plus leur
@@ -1747,30 +1756,31 @@
         family_percent: 100,
         company_percent: 100,
         need_percent: 100,
+        risk_percent_by_will: [(0, 150), (100, 50)],
     ),
-    // The passages remembered and told (D53, amended 26 November 2026; the
-    // project lead, 24 November 2026: "Une personne qui trouve le chemin
-    // vient le dire"). A body standing on a place it remembers that a
-    // straight walk from its camp could not reach (water or rock in the
-    // way) keeps the elbow of its way through which it came: the point of
-    // its way from which the place lies on a clear line, a second one before
-    // it when the first is not on a clear line from the camp (a ford, the
-    // end of a lake). It tells it at the fire with the place; a listener who
-    // knows the place but not the way holds it, and a mark of seen, not
-    // reached it held on the place is lifted. Going there, a body walks
-    // first to the elbow, then to the place, with the same sight as any
-    // walk. Absent: nobody keeps a passage, as before. Every value is a D30
-    // placeholder.
-    // fade_seasons: 4 — a passage neither found, heard nor walked through
-    //                 for a cycle (four seasons, D09) is forgotten; one
-    //                 walked through and barred is dropped at once, the
-    //                 place marked seen, not reached;
-    // told_per_night: 2 — the passages a body tells at a fire at most, apart
-    //                 from the places' slots, its new ones first, then those
-    //                 of the places it tells tonight.
-    passages: (
-        fade_seasons: 4,
-        told_per_night: 2,
+    // The mental map, lot 1: the routes (D53, amended 4 December 2026; the
+    // study lot-5/fiche-carte-mentale-2026-12-04.md, validated by the
+    // project lead that day). A body keeps the landmarks it lived (its
+    // homes, the waters it drank at, the places it gathered at, the fords
+    // it crossed) and the routes it walked between them, each kept as its
+    // elbows, walked again counting one time more. A walk whose straight
+    // line crosses water or rock the body saw goes by its map when it knows
+    // a way. It replaces the passages (and their fade_seasons and
+    // told_per_night) and the way between two homes. Nothing is told yet
+    // (lot 4). Each value is an innate limit of the memory, a D30
+    // placeholder: no study gives a number of routes (Maguire et al. 2000:
+    // the London cab drivers' knowledge costs, it has no plain ceiling);
+    // the study's guess was ~128 landmarks and ~64 routes, the routes
+    // doubled here since a day's thread breaks at every landmark.
+    // landmarks: 128 — the landmarks a map holds at most, its homes
+    //                 included; past it the one lived longest ago goes
+    //                 first, with its routes (its home and the landmark its
+    //                 thread started from stay);
+    // routes: 128   — the routes a map holds at most; past it the one
+    //                 walked longest ago goes first.
+    carte: (
+        landmarks: 128,
+        routes: 128,
     ),
     // Learning causes, its first step: believe without acting (D59; the
     // study lot-5/etude-apprentissage-2026-11-27.md, its five
@@ -1839,6 +1849,16 @@
     //                belief heard), at half a cycle more, then is forgotten;
     // told_per_night: 2 — beliefs a body tells at a fire at most (one it
     //                just came to, heard, or renewed by a mark);
+    // retold_from_strength: 30 — the oral tradition (5 December 2026; the
+    //                project lead, 1 December: the start kit's beliefs pass
+    //                « by tradition, following elders, or living it »): in
+    //                the slots left, a belief held at 30 or more (a belief
+    //                told, as the start kit's weakest) is told at the fire
+    //                whatever its source, the strongest first, once a night
+    //                a fire; it fades as any belief unless renewed, and a
+    //                belief at half strength (past whole_seasons) under 30
+    //                is no longer told. Absent: told only when it comes or is
+    //                renewed, or recalled;
     // copy_credit:   50 — the least credit in the teller to take it;
     // child_years:   absent (D69, step 3: no age written) — one that
     //                depends on others by its dependence count takes a
@@ -1919,6 +1939,7 @@
         whole_seasons: 4,
         half_seasons: 4,
         told_per_night: 2,
+        retold_from_strength: Some(30),
         copy_credit: 50,
         acting: (
             strength_kin_death: 100,
@@ -1970,18 +1991,10 @@
         //                December 2026: "on l'a dit oralement"); one who
         //                lived it takes it at `copy_credit`, children by the
         //                tradition as for any belief.
-        //   margin_minutes_per_point: 1 — the lever of a belief of the dark
-        //                (a suspect of kind `light`: `set_off_early`): its
-        //                holder sets off home while the light left, read on
-        //                the sun, is its walk home and a margin of a game
-        //                minute a point of the belief's strength (an hour
-        //                for one lived, half for one told), wherever it is
-        //                away from its camp, the half hour around it too;
-        //                its other suspects must hold of the walk as it
-        //                perceives it now (under trees, far, alone...).
-        //                The choice is the trip's (home, stay, go on), and
-        //                staying where its walk home would end in the dark
-        //                risks the belief's strength × `acting.fear_tenths`.
+        // A belief of the dark acts in the trip's choice (home, stay, go
+        // on): staying where its walk home would end in the dark risks the
+        // belief's strength × `acting.fear_tenths`, if its suspects hold
+        // of the walk as it perceives it now (under trees, far, alone...).
         // Absent: getting lost marks nobody.
         lost: (
             problem: "lost_dark",
@@ -1999,7 +2012,6 @@
             woods_permille: 500,
             loaded_percent: 50,
             unlived_copy_credit: 70,
-            margin_minutes_per_point: 1,
         ),
         // A burn lived (2 December 2026, the fire lived; the study
         // lot-5/etude-feu-vecu-2026-12-02.md), on the model of getting
@@ -2021,6 +2033,30 @@
                 ("season", "season"),
             ],
         ),
+        // A body killed by a beast, seen (5 December 2026; the project
+        // lead: « les animaux peuvent tuer : dehors la nuit, seul, loin du
+        // camp, c'est dangereux »): whoever sees the body lying where the
+        // beast left it lives the problem `problem`; its episode holds what
+        // it reads of that death: whether the dead lay alone (`alone`), far
+        // from its camp or near (`walk`), under the trees (`woods`), the
+        // moon, the season. Noticing, cross-checking, telling and the
+        // tradition are the illness's; its lever is the one weighing (D61):
+        // a belief of it prices a night out where its circumstances hold.
+        //   unlived_copy_credit: 70 — as getting lost: it is said aloud,
+        //                a grown listener who never saw it takes it from a
+        //                teller it trusts this much.
+        // Absent: such a death marks nobody.
+        beast: (
+            problem: "beast",
+            clues: [
+                ("alone", "company"),
+                ("walk", "way"),
+                ("woods", "way"),
+                ("moon", "weather"),
+                ("season", "season"),
+            ],
+            unlived_copy_credit: 70,
+        ),
         // The starting memory: the beliefs the founding people hold when the
         // world is born (the project lead, 1 December 2026: "Tous les
         // adultes devraient l'avoir, ce savoir… on ne veut pas l'écrire
@@ -2036,10 +2072,21 @@
         // nobody holds anything at birth.
         //   "walking home in the dark, one gets lost": the founders of 16
         //                and over.
+        //   "animals can kill: out at night, alone, far from the camp, it is
+        //                dangerous" (5 December 2026, the project lead): the
+        //                founders of 16 and over. It accuses being alone
+        //                and far; a night out in company or near the camp
+        //                matches less of it, so it weighs less there.
         starting: [
             (
                 problem: "lost_dark",
                 suspects: [("set_off_light", "dark")],
+                strength: (30, 60),
+                from_years: 16,
+            ),
+            (
+                problem: "beast",
+                suspects: [("alone", "yes"), ("walk", "far")],
                 strength: (30, 60),
                 from_years: 16,
             ),
@@ -2245,5 +2292,46 @@
         sick_window_nights: 4,
         bond_innate: [(0, 5), (25, 20), (81, 60), (100, 100)],
         bond_felt_tiles: 1,
+    ),
+    // Deaths by beasts (5 December 2026; the project lead: « les animaux
+    // peuvent tuer : dehors la nuit, seul, loin du camp, c'est dangereux »):
+    // a law of the world, never a behaviour, and the placeholder of the
+    // real animals (when they come, they replace it; the belief the people
+    // hold of it stays). Each hour of the night, a body asleep out of its
+    // camp may be killed; the body lies where it died, and whoever sees it
+    // lives the episode of the learning's `beast`. No injury: the world
+    // holds none yet, so the outcome is death. Absent: no beast kills.
+    //   ppm_per_hour: 480 — alone and far from its camp. The real, from
+    //              memory and to be checked: foragers' adults die about
+    //              1 % a year (Gurven and Kaplan 2007); animals take a
+    //              few per cent of those deaths (snakes and big cats among
+    //              the Ache of the forest period, Hill and Hurtado 1996;
+    //              fewer among the !Kung, Howell 1979, and the Hadza,
+    //              Blurton Jones 2016): some 500 a million a year. Charged
+    //              whole to the nights lain alone and far, perhaps 5 to 10
+    //              a year, a real night out of that kind risks some 75 a
+    //              million. A journée stands for about 46 real days (8
+    //              journées an age-year): a night out of the game stands
+    //              for 46 real ones, some 3,450 a million, over a night of
+    //              about 7 hours (night_from_percent): 480 an hour. Never
+    //              tuned on the deaths of a run.
+    //   company_permille: 100 — another body within company_tiles leaves a
+    //              tenth: the big cats take the lone sleeper; a group
+    //              wakes, calls, defends.
+    //   near_permille: 300 — out of its camp but within far_minutes of it,
+    //              nearer its camp's noise and fire: three tenths.
+    //   camp_tiles: 20 — within this of the home its mind holds, a body
+    //              lies in its camp: no beast comes.
+    //   far_minutes: 30 — a walk of half a game hour straight at the
+    //              reference pace is far, the « far » of getting lost.
+    //   company_tiles: 12 — company is within this, the reach of a night's
+    //              company (trials.imitate_tiles).
+    beasts: (
+        ppm_per_hour: 480,
+        company_permille: 100,
+        near_permille: 300,
+        camp_tiles: 20,
+        far_minutes: 30,
+        company_tiles: 12,
     ),
 )

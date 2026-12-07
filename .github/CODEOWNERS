@@ -1,38 +1,10 @@
-# Protected areas: any pull request touching these paths requires a review
-# from the project lead before it can be merged (enforced by branch protection).
-# Everything else merges automatically once CI is green.
-
-# Design decisions and documents are NOT protected since 25 November 2026
-# (the project lead: nearly every pull request amends a decision in docs/,
-# each one already validated in conversation before it is built, so the
-# label there was a click without a reading). Only the licence stays below.
-
-# The client <-> server contract
-/server/protocol/           @Torof
-/client/net/                @Torof
-
-# Dependencies (new or changed)
-/server/Cargo.toml          @Torof
-/server/Cargo.lock          @Torof
-/server/*/Cargo.toml        @Torof
-/server/deny.toml           @Torof
-/server/rust-toolchain.toml @Torof
-/client/project.godot       @Torof
-/client/override.cfg        @Torof
-/client/export_presets.cfg  @Torof
-
-# Cargo configuration, wherever it sits: it can replace a dependency's
-# source or the compiler while Cargo.lock stays identical
-.cargo/                     @Torof
-
-# Persistence schema (the CREATE TABLE statements live in storage.rs)
-/server/server/src/storage.rs @Torof
-
-# The rules of the project itself
-/.github/                   @Torof
-/.github/workflows/protected-areas.yml @Torof
-/LICENSE                    @Torof
-/docs/LICENSE               @Torof
-/CLAUDE.md                  @Torof
-/CONTRIBUTING.md            @Torof
-/README.md                  @Torof
+# No protected areas since 7 December 2026 (the project lead: « J'aimerais
+# qu'on arrête ce qui attend mon étiquette… Tu me demandes mon avis et je te
+# dis oui ou non »). Sensitive changes (dependencies, the protocol, the
+# storage schema, .github/, the licences, CLAUDE.md) are asked of the project
+# lead in conversation before they are built or merged; his yes there is the
+# approval, and the pull request says so. Everything merges on green CI.
+#
+# The `Protected areas` check (.github/workflows/protected-areas.yml) stays:
+# it is a required status check of `main`, and with no rule here it passes.
+# To protect a path again, add a line `/path @Torof`.

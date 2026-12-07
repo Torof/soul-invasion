@@ -44,7 +44,13 @@
 //! December 2026: before, given up after `give_up_minutes_by_will` and
 //! walked behind its own seen walking away). Judged by the one judge:
 //! the thirst ceased.
+//!
+//! **The activity written, not guessed** (step 2 of the core refound, 7
+//! December 2026): the decision writes in the slot the activity it chose
+//! for its body to go on with ([`super::going::Going`]); the thought over,
+//! it is read from there ([`super::going::set_going`]).
 
+use super::going::Going;
 use super::{
     Decision, Doing, DrinkingPlace, Mind, News, Why, far, go_looking, hollow_to_drink, sight_at,
     water_by, within,
@@ -411,6 +417,14 @@ pub(super) struct Slot {
     /// What the thought under way said: the means, and for whom when not
     /// for itself.
     pub(super) said: Option<(Means, Option<BodyId>)>,
+    /// The activity the thought under way chose for its body to go on
+    /// with, piece after piece with no thought ([`super::going`]): written
+    /// by the decision that chose it, read when the thought is over
+    /// ([`super::going::set_going`]).
+    going: Option<Going>,
+    /// The point of its walk by its map ([`super::carte::Walk`]) the
+    /// thought under way chose to walk to: a leg of that walk.
+    leg: Option<Pos>,
     /// The number of its next objective.
     next: u32,
     /// The tick it fell asleep with no thought, if it did since its last
@@ -438,9 +452,42 @@ impl Slot {
         self.said = Some((means, whom));
     }
 
-    /// A thought begins: nothing said yet.
+    /// A thought begins: nothing said yet, no activity chosen.
     pub(super) fn begin(&mut self) {
         self.said = None;
+        self.going = None;
+        self.leg = None;
+    }
+
+    /// The thought under way chooses the activity `going`.
+    pub(super) fn chooses(&mut self, going: Going) {
+        self.going = Some(going);
+    }
+
+    /// The thought under way chooses to walk to `point`, the next point of
+    /// its walk by its map, or (`None`) to no point of it.
+    pub(super) fn by_map(&mut self, point: Option<Pos>) {
+        self.leg = point;
+    }
+
+    /// The thought under way lets go the activity it chose: its decision
+    /// is replaced by another that sets none going (a rest, a walk behind
+    /// its group).
+    pub(super) fn chooses_none(&mut self) {
+        self.going = None;
+        self.leg = None;
+    }
+
+    /// The activity the thought chose, `decision` the one it took: what it
+    /// chose by name, else a leg of its walk by its map when it walks to
+    /// the point it chose.
+    pub(super) fn chosen(&self, decision: &Decision) -> Option<Going> {
+        self.going.or_else(|| match decision.intention {
+            Intention::MoveTo { target, .. } if self.leg == Some(target) => {
+                Some(Going::Leg(decision.why))
+            }
+            _ => None,
+        })
     }
 
     /// The body is asleep, since `now` if not noted before.
@@ -671,8 +718,6 @@ pub struct Quenched {
     pub last_day: u32,
     /// Held from the start and not lived yet.
     pub given: bool,
-    /// The day its walk there was last barred: left alone that day.
-    barred_day: Option<u32>,
 }
 
 impl Slot {
@@ -696,7 +741,6 @@ impl Slot {
                 times: q.times.saturating_add(1),
                 last_day: day,
                 given: false,
-                barred_day: None,
             };
         } else {
             self.quenched.push(Quenched {
@@ -704,7 +748,6 @@ impl Slot {
                 times: 1,
                 last_day: day,
                 given: false,
-                barred_day: None,
             });
         }
         while self.quenched.len() > cap.max(1) {
@@ -727,7 +770,6 @@ impl Slot {
                 times: 0,
                 last_day: day,
                 given: true,
-                barred_day: None,
             });
         }
     }
@@ -742,12 +784,15 @@ impl Slot {
 ///
 /// The reflexes first, always: at the water it drinks; water in a hollow
 /// it carries or sees, it drinks or walks there; water in its sight, it
-/// walks there. Then the nearest place where it lived its thirst
-/// ceasing, not barred today; else the nearest water it noted (seen on
-/// its way, heard of at the fire); else it walks on and looks. A walk
-/// stopped short of the water forgets the place seen or noted, and
-/// leaves the place remembered for the day. Never given up by a clock,
-/// never answered by walking behind another (O50, 4 December 2026).
+/// walks there. Then the place where it lived its thirst ceasing that
+/// its map puts nearest by the walk ([`Mind::walk_cost`], lot 3c); else
+/// the water it noted (seen on its way, heard of at the fire) nearest
+/// the same way; else it walks on and looks. A water beyond an obstacle its
+/// map keeps from here is out of reach (lot 2 of the mental map, 4
+/// December 2026: before, a walk stopped short forgot the water seen or
+/// noted and left the place remembered for the day). Never given up by a
+/// clock, never answered by walking behind another (O50, 4 December
+/// 2026).
 pub(super) fn thirst(
     world: &World,
     rules: &Content,
@@ -773,24 +818,18 @@ pub(super) fn thirst(
             why: Why::Thirst,
         });
     }
-    let day = super::today_u32(world);
-    if let Doing::ToDrink(place) = mind.doing
+    if let Doing::ToDrink(_) = mind.doing
         && mind.stopped
     {
-        // Stopped short of it: the world refused the way.
-        mind.water.retain(|_, p| *p != place);
-        for q in &mut mind.slot.quenched {
-            if q.place == place {
-                q.barred_day = Some(day);
-            }
-        }
+        // Stopped short of it: what barred it is kept by its map.
         mind.doing = Doing::Nothing;
     }
     let sight = sight_at(world, rules, here);
+    let open = |p: &DrinkingPlace| !mind.barred(world, rules, (here, p.stand));
     let in_sight = mind
         .water
         .values()
-        .filter(|p| within(p.stand, here, sight) && within(p.water, here, sight))
+        .filter(|p| within(p.stand, here, sight) && within(p.water, here, sight) && open(p))
         .min_by_key(|p| (far(p.stand, here), p.stand.y, p.stand.x))
         .copied();
     // Water in a hollow is water (D57, amended 29 November 2026): in one
@@ -809,12 +848,25 @@ pub(super) fn thirst(
         mind.slot.say(Means::ToSeenWater);
         return walk(place.stand);
     }
+    // Each water it knows weighed by the walk its map gives there (lot 3c
+    // of the mental map): its known way, else the line times its learnt
+    // detour. Before, by the straight line, while it walked its known
+    // way: from a point of that way behind it the other water was the
+    // nearer, and a body walked between two points 638 times in a journée
+    // and died of thirst (seed 503, person 11).
+    let cost = |p: &DrinkingPlace| {
+        (
+            mind.walk_cost(world, rules, (here, p.stand)),
+            p.stand.y,
+            p.stand.x,
+        )
+    };
     let remembered = mind
         .slot
         .quenched
         .iter()
-        .filter(|q| q.barred_day != Some(day))
-        .min_by_key(|q| (far(q.place.stand, here), q.place.stand.y, q.place.stand.x))
+        .filter(|q| open(&q.place))
+        .min_by_key(|q| cost(&q.place))
         .copied();
     if let Some(q) = remembered {
         mind.doing = Doing::ToDrink(q.place);
@@ -830,12 +882,30 @@ pub(super) fn thirst(
     let noted = mind
         .water
         .values()
-        .min_by_key(|p| (far(p.stand, here), p.stand.y, p.stand.x))
+        .filter(|p| open(p))
+        .min_by_key(|p| cost(p))
         .copied();
     if let Some(place) = noted {
         mind.doing = Doing::ToDrink(place);
         mind.slot.say(Means::ToNotedWater);
         return walk(place.stand);
+    }
+    // Every water it knows lies beyond an obstacle it keeps (lot 2b of
+    // the mental map): still thirsty, it searches a way round to the
+    // nearest, as to its home; with none, it looks for water.
+    let barred = mind
+        .slot
+        .quenched
+        .iter()
+        .map(|q| (q.place, Means::ToRememberedWater))
+        .chain(mind.water.values().map(|p| (*p, Means::ToNotedWater)))
+        .min_by_key(|(p, _)| (far(p.stand, here), p.stand.y, p.stand.x));
+    if let Some((place, means)) = barred
+        && let Some(step) = super::detour_step(world, rules, mind, (id, here, place.stand))
+    {
+        mind.doing = Doing::ToDrink(place);
+        mind.slot.say(means);
+        return walk(step);
     }
     let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Thirst);
     mind.says(looks, Means::LookForWater)

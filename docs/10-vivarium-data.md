@@ -43,7 +43,7 @@ clock, the only field no seed decides.
 | Key | Meaning | Unit or form |
 |---|---|---|
 | `meta.format` | The format marker, `1` since 22 November 2026, `2` since 26 November 2026 (the ways' `worth_half_tiles` became `worth_half_minutes`), `3` since 3 December 2026 (`chain.away[]`: `stopped` and `stopped_by` gone, `exhausted` now overcome on its feet) | integer |
-| `meta.settings.world` | The world; `"vivarium-wide"` the vivarium's zone twice as wide, `"vivarium-huge"` the same zone 16,384 m a side (24 November 2026) | `"vivarium"`, `"vivarium-wide"`, `"vivarium-huge"` or `"patch"` |
+| `meta.settings.world` | The world; `"vivarium-wide"` the vivarium's zone twice as wide, `"vivarium-huge"` the same zone 16,384 m a side (24 November 2026) | `"vivarium"`, `"vivarium-wide"`, `"vivarium-huge"`, `"patch"`, or `"recette:<name>:<seed>"`, a map made from a recipe (D71, 6 December 2026) |
 | `meta.settings.side` | A patch's side; `null` on the vivarium's world | tiles |
 | `meta.settings.people` | People born at each camp: the whole band with the pyramid start, the grown alone with the founders' | count |
 | `meta.settings.start` | How a camp is born (`--start`, the life lot, 25 November 2026): `"pyramid"`, a band of every age shaped on the Hadza and the !Kung (D41, amended), the default since then; `"founders"`, the grown of `adult_years` with `children` and `infants`, as every run before; a run without the key is a founders' run | `"pyramid"` or `"founders"` |
@@ -62,7 +62,6 @@ clock, the only field no seed decides.
 | `meta.settings.fire` | The evening fire and the common memory, D55 (false: `--no-fire`); since 23 November 2026 | boolean |
 | `meta.settings.decisions` | The decisions at the evening fire, D56 (false: `--no-decisions`); since 23 November 2026 | boolean |
 | `meta.settings.moves` | Moving home as a consequence (amended 24 November 2026); `false`: the control run, `--no-moves`, nobody is surprised nor moves home | boolean |
-| `meta.settings.passages` | The passages remembered and told (D53, amended 26 November 2026); `false`: the control run, `--no-passages`, nobody keeps, tells or walks through a passage | boolean |
 | `meta.settings.learning` | Learning causes, believe without acting (D59, 27 November 2026); `false`: the control run, `--no-learning`, the content's `learning` section replaced by none and the problems it marks (`ill_gut`, `ill_chest`) taken out: behaviour bit for bit the run's before the change | boolean |
 | `meta.settings.learning_act` | Learning causes, acting (D59, amended 27 November 2026); `false`: `--learning-believe-only`, the content's `learning.acting` replaced by none: beliefs come to, told and taken, no lever, no weight on moves, no trial | boolean |
 | `meta.settings.search` | The search for an absent kin (D56, amended 27 November 2026); `false`: the control run, `--no-search`, the content's `search` section replaced by none: behaviour bit for bit the run's before the change | boolean |
@@ -97,6 +96,23 @@ clock, the only field no seed decides.
 | `meta.timing.land_prepared_s` | Seconds on the wall the run spent preparing the whole land, then its trees and plants, on all cores, when no whole file was kept; 0 when it read them | `[seconds, seconds]` |
 | `meta.timing.learning_s` | Seconds on the wall the brains spent in their learning (D59): the ailments' marks, the episodes and beliefs, the tales of beliefs at dawn; 0 without it | seconds |
 | `meta.timing.search_s` | Seconds on the wall the brains spent in the search for absent kin (D56): the dead noted, the searchers' watch each tick, the fire's noticing and telling; the searcher's own turn in its thought is counted with the thoughts; 0 without it | seconds |
+| `meta.timing.brain` | What the run cost, part by part (the light brain's measuring tool, 5 December 2026): the counts are the same on any machine, the seconds are not. Since 5 December 2026 | object |
+| `meta.timing.brain.thoughts` | Thoughts over the run | count |
+| `meta.timing.brain.person_days` | The living counted at each journée's first tick, summed: person-journées | count |
+| `meta.timing.brain.thoughts_per_person_day` | Thoughts a person-journée | ratio |
+| `meta.timing.brain.by_wake.blocked`, `.arrived`, `.ate_drank`, `.gathered`, `.hands`, `.refused`, `.dawn_dusk`, `.need`, `.drowsy`, `.dark`, `.turn`, `.timer`, `.glance`, `.again`, `.hearth`, `.search`, `.other` | Thoughts by what woke each one, the first of: its walk blocked or refused; it stopped (arrived, or short); a mouthful or a draught; its gathering stopped; its hands (a gesture made or refused, a thing taken or laid); a drink, a gather or a meal refused, food spoiling in hand; the dawn or the dusk; a gauge past a threshold; drowsy; the dark fell where it stands; its point of no return; a time it set itself; what it watched without a thought moved; its own thought asked for another; the hearth (pooling, a meal handed, a child grown); a search for one missing; anything else | count each |
+| `meta.timing.brain.by_wake_changed.blocked`, `.arrived`, `.ate_drank`, `.gathered`, `.hands`, `.refused`, `.dawn_dusk`, `.need`, `.drowsy`, `.dark`, `.turn`, `.timer`, `.glance`, `.again`, `.hearth`, `.search`, `.other` | The register of the door of wakes (every wake of a mind goes through one door, 6 December 2026): of the thoughts each cause of `by_wake` started, those that changed something, what the mind is about or a new order to its body (not the one its last thought or piece of its activity gave); the rest took up the same thing again. Since 6 December 2026 | count each |
+| `meta.timing.brain.by_wake_same.blocked`, `.arrived`, `.ate_drank`, `.gathered`, `.hands`, `.refused`, `.dawn_dusk`, `.need`, `.drowsy`, `.dark`, `.turn`, `.timer`, `.glance`, `.again`, `.hearth`, `.search`, `.other` | The same register, coarse (the definition of the measure of wakes, 6 December 2026): of the thoughts each cause of `by_wake` started, those that took up the same thing again: after the thought the mind does the same thing at the same place (the same gathering corner, the same walk to camp, the same gesture for a meal or its hands), or takes up again what it did that journée before a bite or a sip. Moving to the next corner is a change. Since 6 December 2026 | count each |
+| `meta.timing.brain.pieces.corner`, `.meal`, `.lay`, `.feed`, `.leg`, `.follow`, `.hands`, `.look` | The pieces of an activity a body did with no thought, the thought that set it going made once (the light brain, lot 3, 5 December 2026): the next plant of its corner, the next mouthful of what it carries, the next heap laid at its hearth's reserve, the next mouthful to a young one, the next point of its way, walking behind its carer again; since 6 December 2026 the next step of its hands' work (a thing let go, laid down or taken up before the gesture), and the next leg of a search for food (`look`, nothing seen like food at the last one's end). Since 5 December 2026 | count each |
+| `meta.timing.brain.explore_arrivals` | Thoughts woken by a stop while the body was looking for something (any search: for food, the morning's look out, water): the legs of a search that were thoughts, not pieces (lot C of the wakes). Since 6 December 2026 | count |
+| `meta.timing.brain.pieces_per_person_day` | Those pieces, all kinds, a person-journée | ratio |
+| `meta.timing.brain.by_age.infant.thoughts`, `.person_days`, `.per_person_day` | The thinkers under 3 (in years of age): their thoughts, their person-journées, the thoughts a person-journée | count, count, ratio |
+| `meta.timing.brain.by_age.child.thoughts`, `.person_days`, `.per_person_day` | The thinkers 3 to 15 (in years of age): their thoughts, their person-journées, the thoughts a person-journée | count, count, ratio |
+| `meta.timing.brain.by_age.adult.thoughts`, `.person_days`, `.per_person_day` | The thinkers 16 to 49 (in years of age): their thoughts, their person-journées, the thoughts a person-journée | count, count, ratio |
+| `meta.timing.brain.by_age.elder.thoughts`, `.person_days`, `.per_person_day` | The thinkers 50 and older (in years of age): their thoughts, their person-journées, the thoughts a person-journée | count, count, ratio |
+| `meta.timing.brain.seconds.look`, `.look_water`, `.look_food`, `.look_plants`, `.decide`, `.sweep`, `.think_rest`, `.think`, `.world_step`, `.path_search`, `.probes`, `.loop` | Seconds on the wall: the look (and its parts: the water, the food lying, the trees and plants bearing), the decision, the sweep over every mind each tick, the rest of the brain's turn, the whole turn, the world's step, the walks' searches within it, the vivarium's own counting (the loop less the world and the brain), the whole run of ticks | seconds each |
+| `meta.timing.brain.us_per_thought` | The brain's turn over its thoughts | microseconds |
+| `meta.timing.brain.ms_per_person_day` | The brain's turn over the person-journées | milliseconds |
 | `meta.memory.written` | Records written to the common memory over the run (D55) | count |
 | `meta.memory.freed` | Records freed, their last access dropped | count |
 | `meta.memory.held` | Records held at the end, those of `records` | count |
@@ -110,7 +126,7 @@ clock, the only field no seed decides.
 | `years[].population_before` | Alive at the year's start | count |
 | `years[].growth_permille` | The growth over the year, (end − start) × 1000 / start, rounded towards zero; `null` when nobody was alive at the start | per mille |
 | `years[].births` | Born in the year | count |
-| `years[].deaths.*` | Died in the year, by cause: `illness`, `old_age`, `childbirth`, `hunger`, `thirst`, `cold`, `burnt` (2 December 2026, D63) | count |
+| `years[].deaths.*` | Died in the year, by cause: `illness`, `old_age`, `childbirth`, `hunger`, `thirst`, `cold`, `burnt` (2 December 2026, D63), `beast` (5 December 2026: killed by a beast, asleep out of its camp at night, `sim::beasts`) | count |
 | `years[].deaths_total` | Died in the year | count |
 | `years[].hunger_seasons` | The season of each death of hunger | `["winter", …]` |
 | `years[].intervals_days` | Each birth's interval since its mother's birth before it | `[days, …]` |
@@ -175,12 +191,9 @@ clock, the only field no seed decides.
 | `years[].decisions.groups.left_lost` | Of `left`, those who lost sight of their caller when it moved the group on, or could not reach the place (since 30 November 2026) | count |
 | `years[].decisions.groups.left_home_full` | Of `left`, those who went home full alone, out of their caller's sight (since 30 November 2026) | count |
 | `years[].decisions.groups.ended.*` | How the groups ended: `home` (the caller called them home), `bare` (the place bare and nothing to go on to), `night` (night came first, or the caller died), `blocked` (the caller could not walk to the place: seen, not reached, D53 amended 24 November 2026; told as `bare` before) | count |
-| `years[].decisions.barred.*` | Marks of seen, not reached (D53, amended 24 November 2026): `made` (a walk barred by water or rock), `heard` (at the fire), `cleared_stood` (the body stood on the place itself: nothing else clears a mark) | count |
-| `years[].decisions.barred.held` | Marks of seen, not reached held by the tribe's living at the year's end (the last year's is the run's end) | count |
-| `years[].decisions.barred.causes.*` | What barred the walks that made a mark in the year: `water` or `rock` (the cliff or other ground no body enters); a walk stopped with no way in sight makes no mark | count |
-| `years[].decisions.ways_remembered` | Walks home set off by the way the body walked itself between that home and the home it left (D53, amended 30 November 2026): its last point first, then point by point, rather than straight | count |
+| `years[].decisions.ways_remembered` | Walks home set off by the body's map (D53, amended 30 November 2026, then 4 December 2026): the straight line home crossing water or rock it saw, a way known back along its thread or from a landmark it sees, then by its routes, point by point, rather than straight | count |
 | `years[].decisions.lost_in_dark` | Walks home in the dark that ended where the body thought its camp was, the camp not seen (there is no fire yet): it lay down there (1 December 2026) | count |
-| `years[].decisions.home_walks_stopped.*` | Walks home (or to a move's new home) stopped short with no way left the body knew (D53, amended 30 November 2026), by what stopped them: `water` or `rock` seen ahead, `no_way` (nothing barred the walk ahead, yet no way was found: `Blockage::NoWay`; apart since 2 December 2026, B5, before counted in `none_seen`), `none_seen` (stopped with nothing seen stopping it); `by_remembered_way`, those of them that had set off by a remembered way. The body tries again at the next change | count |
+| `years[].decisions.home_walks_stopped.*` | Walks home (or to a move's new home) stopped short with no way left the body knew (D53, amended 30 November 2026), by what stopped them: `water` or `rock` seen ahead, `no_way` (nothing barred the walk ahead, yet no way was found: `Blockage::NoWay`; apart since 2 December 2026, B5, before counted in `none_seen`), `none_seen` (stopped with nothing seen stopping it); `by_remembered_way`, those of them that had walked by their map (4 December 2026: before, by the way walked between two homes). Since lot 2 of the mental map (4 December 2026) a walk home the body does not set off on, its line barred by an obstacle its map keeps and no way round known, counts here too, by the obstacle's cause; before, the body tried again at the next change | count |
 | `years[].decisions.groups.moved_on` | Groups that found their place bare and went on to the caller's next | count |
 | `years[].decisions.groups.stretch_ticks.mean` | The stretch of a group: from its caller's arrival at the place to its last member's; the mean over the groups where both arrived; `null` without one | ticks |
 | `years[].decisions.groups.stretch_ticks.max` | The longest | ticks |
@@ -242,7 +255,7 @@ clock, the only field no seed decides.
 | `people[].born_at` | Where it was born; `null` if unknown | `[x, y]` |
 | `people[].died.day` | The day it died; the whole object is `null` while alive at the end | day |
 | `people[].died.tick` | The tick | tick |
-| `people[].died.cause` | Of what: `illness`, `old_age`, `childbirth`, `hunger`, `thirst`, `cold`, `burnt` | string |
+| `people[].died.cause` | Of what: `illness`, `old_age`, `childbirth`, `hunger`, `thirst`, `cold`, `burnt`, `beast` | string |
 | `people[].died.season` | The season | `"winter"` |
 | `people[].died.at` | Where | `[x, y]` |
 | `people[].mother` | Its mother's id; `null` when unknown | integer |
@@ -297,7 +310,7 @@ clock, the only field no seed decides.
 | `people[].lines[].tick` | The tick | tick |
 | `people[].lines[].what` | The line, as the chronicle says it | string |
 | `records[].id` | A record of the common memory at the end (D55): its number | integer |
-| `records[].kind` | `place`, `water`, `trial`, `night`, `reputed` (who is believed to know, D56, PR 1 ter) `barred` (a place seen, not reached, D53 amended 24 November 2026) or `passage` (the elbows of a way to a place across water or rock, D53 amended 26 November 2026) | string |
+| `records[].kind` | `place`, `water`, `trial`, `night`, `reputed` (who is believed to know, D56, PR 1 ter), or `passage` (the elbows of a way to a place across water or rock, D53 amended 26 November 2026)  (`barred`, a place seen, not reached, is gone with lot 2 of the mental map, 4 December 2026) | string |
 | `records[].day` | Its day | day |
 | `records[].witness` | Who saw it first, or the trial's body; `null` for a night | integer |
 | `records[].refs` | Accesses and nights holding it | count |
@@ -370,6 +383,16 @@ clock, the only field no seed decides.
 | `presence[].cell_tiles` | The side of a cell, 32 | tiles |
 | `presence[].cells` | Each cell where somebody stood at noon, with the count of living bodies there over the year's noons (one a day); cells at zero omitted; `cx = x / 32`, `cy = y / 32` | `[[cx, cy, count], …]` |
 | `positions` | Where every living body stood at noon, day by day (the lab's map of the movements): each day in order, with its living bodies in id order, each `[id, x, y]`; a body dead by noon is not there, so a day's list is the living of `people` that noon. One day a line in the file | `[[day, [[id, x, y], …]], …]` |
+| `walks` | The walks as they were (4 December 2026), so that the lab draws a person's real line over a journée instead of straight lines from noon to noon: each body's turning points go to the file beside this one, `NAME.walks.jsonl` (below, « Beside the data: the walks »); here, what they add up to. A measure: no rule reads it | |
+| `walks.chunk_tiles` | The side of a chunk, the unit of the map seen | tiles |
+| `walks.chunks` | The chunks of the whole map, land and sea | count |
+| `walks.seen_chunks` | The chunks seen by at least one living body over the run: within its sight (the world's `sight_tiles_at`, by day and by night) at each dawn, each noon and each time it stepped into another chunk | count |
+| `walks.seen_by_day` | The chunks seen so far, at the end of each journée a new one was seen | `[[day, chunks], …]` |
+| `walks.path_searches`, `path_searches_failed` | The walks the world planned (D32: each order to walk and each look again), and of them those whose search found no way to the target: they went straight, past or along an obstacle, or nowhere (`World::path_searches`). A target beyond sight is never searched for (the way is looked for within sight), so its walk counts here by the rule | count |
+| `walks.path_searches_in_sight`, `path_searches_in_sight_failed` | Of those walks, the ones whose target stood within the body's sight when it set off, and of them those whose search found no way to it within sight and budget: the walks a way search could have served and did not | count |
+| `walks.grown_days` | The grown (sixteen and more, standing at dawn) counted at each dawn: grown-journées | count |
+| `walks.grown_walked_m` | What the grown walked along their turning points (straight from point to point), summed; `/ grown_days` is metres a grown body a journée | metres |
+| `walks.trace_points` | The turning points written in `NAME.walks.jsonl` | count |
 | `move_calls[]` | Each move called at a fire (D56, amended 24 November 2026), in order | list |
 | `move_calls[].day`, `.tribe`, `.caller`, `.caller_spouse` | The day (from 1), the caller's tribe, the caller, its spouse then | |
 | `move_calls[].camp`, `.to`, `.tiles` | The fire, the new home, the distance between | `[x, y]`, tiles |
@@ -531,7 +554,7 @@ clock, the only field no seed decides.
 | `nights_apart[].goal` | Apart: one away from home holds a goal beyond a day (D56) | dawns |
 | `nights_apart[].home_trial` | Apart: one away from home is on its home trial | dawns |
 | `nights_apart[].caught_out` | Apart: none of these; the night caught one out | dawns |
-| `nights_out[]` | The grown bodies' dawns, by age-year from the first (25 November 2026, the project lead: do small groups ever spend nights out together?); away is farther from its home than the fire's reach (`trials.imitate_tiles`) on either axis | list, one per year |
+| `nights_out[]` | The grown bodies' dawns, by age-year from the first (25 November 2026, the project lead: do small groups ever spend nights out together?); away is farther from its home than the fire's reach (`trials.imitate_tiles`) on either axis, counted where it lay down to sleep since the dawn before (or asleep still), else where it stands at dawn (corrected 4 December 2026: before, where it stood at dawn, so a body that slept at its hearth and rose minutes before the dawn was counted away) | list, one per year |
 | `nights_out[].dawns` | The grown bodies' dawns | dawns |
 | `nights_out[].away` | Those away from home | dawns |
 | `nights_out[].asleep` | Of them, asleep | dawns |
@@ -669,23 +692,37 @@ clock, the only field no seed decides.
 | `chain.outings` | Every outing of a grown body beyond the fire's reach of its home (`trials.imitate_tiles`), as it ended, in order (25 November 2026): the day it woke home again, the tribe (0 or 1), the nights it woke away (0: out and back by the next dawn), and the farthest it stood from its home, on the longer axis, looked at once a game minute; then who went, as it was when the outing began (the first game minute it stood beyond the fire's reach): its will (0 to 100), whether it was a parent of a living child under 8 age-years, of one under 16, its sex (`"female"` or `"male"`), and its age in whole age-years. An outing still open at the end, or ended by death, is not there | `[[day, tribe, nights, tiles, will, parent_under_8, parent_under_16, sex, age_years], …]` |
 | `chain.turns.no_return.*` | What the bodies chose away from home when the straight walk home took the rest of the day's light (`News::Turned`, D53, D56, amended 25 November 2026): `home`, `stay` (food in sight, it stays out) or `on` (it goes on with its trip) | choices |
 | `chain.turns.morning.*` | The same, on a morning they woke on a trip | choices |
-| `passages.dawns_stopped_by_water` | The passages (D53, amended 26 November 2026; measures counted the same with `--no-passages`, where only this key, `marks.made`, `marks.lifted_stood` and `beyond_reached` can be other than 0), their own block, last: the body-days on which a walk was barred by water (`Event::BodyBlocked` or `MoveRefused` with `Blockage::Water`), once a body a day | body-days |
-| `passages.marks.made` | Marks of seen, not reached made by a body's own barred walk (`News::Barred` with a cause; the same as the sum of `years[].decisions.barred.made`) | marks |
-| `passages.marks.lifted_stood` | Marks lifted by the body standing on the place (`News::Reached`) | marks |
-| `passages.marks.lifted_heard` | Marks lifted by hearing a passage to the place at the fire: the way now known | marks |
-| `passages.found` | Passages found: a body stood on a place of its notebook that a straight walk from its camp could not reach (water or rock in the way) and kept the elbows of the way it came | passages |
-| `passages.told` | Passages told at a fire, a telling each (its new ones, then those of the places it told that night; `passages.told_per_night` at most) | tellings |
-| `passages.heard` | Passages heard and held: a present who knew the place and held no passage to it | listeners |
-| `passages.walks.begun` | Walks to a place begun through a passage: the place not on a clear line from where the body stood | walks |
-| `passages.walks.arrived` | Of them, those that stood on the place at the end | walks |
-| `passages.walks.dropped` | Passages dropped, a walk there barred by water or rock (the place then marked seen, not reached) | passages |
-| `passages.beyond_reached` | Places of their notebooks the bodies stood on, the first time a day, that a straight walk from their camp could not reach, water or rock in the way, whether through a passage or not | body-place-days |
-| `passages.dropped_heard` | Of `walks.dropped`, the passages heard from another, not found | passages |
-| `passages.beyond_places` | The distinct places of `beyond_reached` | places |
-| `passages.gathered_kj` | What the living gathered, the gathers' kilojoules (`Event::WorkStopped`) | kJ |
-| `passages.gathered_kj_beyond` | Of it, what was gathered where the straight line from the gatherer's home crosses water or rock (`sim::map::line_clear`, the brain's clear line) | kJ |
-| `passages.camps[].*` | The same by home (`Mind::home`, the camp), in order of the home: `home` (`[x, y]`), `beyond_reached`, `beyond_places`, `gathers`, `gathers_beyond`, `gathered_kj`, `gathered_kj_beyond`; the land around a camp decides most of the beyond (the audit of 26 November 2026) | tiles, counts, kJ |
-| `passages.farthest_through_minutes_x10` | The farthest place reached through a passage: the straight walk from the walker's home to where it stood, at its own pace (`Mind::walk_milliminutes`); 0 when none | tenths of a game minute |
+| `carte.dawns_stopped_by_water` | The mental map, lot 1: the routes (D53, amended 26 November 2026 for the passages, then 4 December 2026: the passages replaced by the map's routes), its own block, last: the body-days on which a walk was barred by water (`Event::BodyBlocked` or `MoveRefused` with `Blockage::Water`), once a body a day | body-days |
+| `carte.obstacles.kept.*` | Walks barred that kept an obstacle on the body's map (lot 2 of the mental map, 4 December 2026, D53 amended; before, `carte.marks` counted the marks of seen, not reached it replaced), by what the body saw barring its line: `water`, `rock` (`Event::BodyBlocked` or `MoveRefused`; `News::ObstacleKept`). Lot 2 counted a third key, `no_way` (a walk refused with nothing seen ahead, its goal kept); since lot 2b such a walk keeps the water or rock in its view on its line, counted here by it, or nothing (`carte.obstacles.none_seen`) | walks |
+| `carte.obstacles.none_seen` | Walks refused with no way found and no water nor rock in the body's view on their line (a trunk, a thicket): nothing kept (lot 2b, 4 December 2026) | walks |
+| `carte.obstacles.new` | Of them, those that made an obstacle new to the map (no obstacle of the body in that place square before; else the one there was renewed: its spot, cause, sight and journée) | walks |
+| `carte.obstacles.faded.*` | Obstacles let go (`News::ObstacleFaded`), by why: `room` (the map full, used least, it went first; the one lived longest ago among those used as often), `doubt` (unlived for a season, fully doubted by its age, D67). Before 6 December 2026, also `beyond` and `route`: crossing or going round an obstacle let it go; it no longer does (D53, amended that day) | obstacles |
+| `carte.obstacles.crossed` | Obstacles crossed or gone round (`News::ObstacleCrossed`, 6 December 2026): the body stood on the obstacle's other side for the first time since it was barred there, or walked a route past it; the obstacle is lived again, kept, and the route kept as its passage | obstacles |
+| `carte.memory.routes_forgotten`, `turns_kept` | Routes a full map forgot, the least used first (`News::RouteForgotten`, 6 December 2026), and the turns round water or rock they left as landmarks (`turn`) | routes, turns |
+| `carte.memory.found_again` | Bodies lost off their way in the dark that saw a landmark or a point of a route on a way home and took that way rather than lie lost (`News::WayFoundAgain`, 6 December 2026) | walks |
+| `carte.detours.*` | The searches of a way round (lot 2b of the mental map, 4 December 2026, D53 amended; `News::Detour`): a goal whose line an obstacle the body keeps bars, with no way its map knows (home, a water, a place bearing food, a leg of looking out). `began` (a search to a goal new to it), `walked` (a point of it walked to: a ford seen, or the first open bearing on its side), `turned` (back in sight of where it began, or nothing open on its side: the other side, once), `gave_up` (no way round: both sides went round, or nothing open) | steps |
+| `carte.arrivals.*` | Arrivals at a landmark of a body's map (`News::Route` with `RouteStep::Arrived`), by kind: `home` (a step within 16 tiles of its home, coming from elsewhere), `water` (a drink at a water place), `gathered` (a gather that gave food), `ford` (a step on a ford tile, coming from elsewhere), `turn` (a step within 4 tiles of a turn a forgotten route left, coming from elsewhere; 6 December 2026). Since 6 December 2026 a step within 16 tiles of home counts as home only on a clear line to it, not across water or rock | arrivals |
+| `carte.landmarks_new.*` | Of them, the landmarks new to the map, by the same kinds | landmarks |
+| `carte.routes.learnt` | Routes learnt new: arriving at a landmark, the thread walked from the landmark it started at became a route | routes |
+| `carte.routes.redone` | Routes walked again: the thread joined two landmarks a route already joined; the route counts one time more and keeps the shorter of its two ways | walks |
+| `carte.routes.people` | The bodies that learnt or walked a route at least once | bodies |
+| `carte.routes.by_person` | Each such body, by id: `[id, learnt, redone]` | ids, routes, walks |
+| `carte.walks.begun` | Walks by the map to a place begun: the place's stand not seen on a clear line, the straight line to it crossing water or rock the body saw, a way known by its map; once a place a day | walks |
+| `carte.walks.reached` | Of them, those that stood on the place at the end | walks |
+| `carte.walks.failed` | Walks by the map to a place stopped short of the place (since lot 2, 4 December 2026, the route is kept: what barred the walk is kept as an obstacle; before, the route was forgotten) | walks |
+| `carte.size.samples` | The living's maps read at the noons (a map a noon) | maps |
+| `carte.size.landmarks_x10`, `routes_x10`, `redone_x10`, `elbows_x10`, `thread_x10`, `obstacles_x10` | Means over those maps, in tenths: landmarks, routes, routes walked more than once, elbows of the routes, points of the day's thread, obstacles held (lot 2); `null` with no sample | tenths |
+| `carte.size.bytes` | The mean bytes a map takes (its landmarks, routes, elbows, thread and walk; `Carte::size`) | bytes |
+| `carte.size.bytes_max` | The most bytes one map took at a noon | bytes |
+| `carte.size.most_times` | The most times one route was walked | walks |
+| `carte.last_noon.people` | The living read at the run's last noon | bodies |
+| `carte.last_noon.routes_by_times.*` | The routes they held then, by the times each was walked: `1`, `2`, `3-5`, `6-10`, `11+` | routes |
+| `carte.beyond_reached` | Places of their notebooks the bodies stood on, the first time a day, that a straight walk from their camp could not reach, water or rock on the line (the map's truth, `clear_line`; before 4 December 2026, the water the body saw along the way it came) | body-place-days |
+| `carte.beyond_places` | The distinct places of `beyond_reached` | places |
+| `carte.gathered_kj` | What the living gathered, the gathers' kilojoules (`Event::WorkStopped`) | kJ |
+| `carte.gathered_kj_beyond` | Of it, what was gathered where the straight line from the gatherer's home crosses water or rock (`sim::map::line_clear`, the brain's clear line) | kJ |
+| `carte.camps[].*` | The same by home (`Mind::home`, the camp), in order of the home: `home` (`[x, y]`), `beyond_reached`, `beyond_places`, `gathers`, `gathers_beyond`, `gathered_kj`, `gathered_kj_beyond`; the land around a camp decides most of the beyond (the audit of 26 November 2026) | tiles, counts, kJ |
+| `carte.farthest_by_map_minutes_x10` | The farthest place reached by a walk by the map: the straight walk from the walker's home to where it stood, at its own pace (`Mind::walk_milliminutes`); 0 when none | tenths of a game minute |
 | `illness.on` | Illness as episodes (D49, amended 26 November 2026), its own block, last: whether the content holds an `illness` section (`content/needs.ron`); `false`, and no other key, under the old rule (the section absent, or the control run `--old-illness`) | bool |
 | `illness.body_days` | The bodies counted at each dawn, summed: the body-days the sick days are taken over | body-days |
 | `illness.sick_body_days.*` | Of them, ill at dawn, by ailment: `gut`, `chest` | body-days |
@@ -711,8 +748,8 @@ clock, the only field no seed decides.
 | `illness.dried_healed` | Episodes ended healed that had dried (a dawn of the episode at `dry_thirst_points` of thirst or more; D68, amended 3 December 2026) | episodes |
 | `illness.dried_died` | Episodes ended in death that had dried | episodes |
 | `learning.on` | Learning causes, believe without acting (D59, 27 November 2026), its own block, last: whether the content holds a `learning` section (`content/needs.ron`); `false`, and no other key, without it (or in the control run `--no-learning`). Its bands of will: `timid` under 20, `middle` 20 to 49, `willing` 50 and more, the will of the body at the step | bool |
-| `learning.marks.*.own` | Marks lived, by problem (`ill_gut`, `ill_chest`, `lost_dark`, `burnt`): falling ill (`Event::FellIll`); for `lost_dark` (1 December 2026), a walk home that ended lost in the dark; for `burnt` (2 December 2026, D63), a burn (`Event::Burnt`) | count |
-| `learning.marks.*.kin` | The same: a kin (spouse, child under 16, parent) seen sick at its fire at dawn | count |
+| `learning.marks.*.own` | Marks lived, by problem (`ill_gut`, `ill_chest`, `lost_dark`, `burnt`, `beast`): falling ill (`Event::FellIll`); for `lost_dark` (1 December 2026), a walk home that ended lost in the dark; for `burnt` (2 December 2026, D63), a burn (`Event::Burnt`); `beast` is never lived as one's own (its own death) | count |
+| `learning.marks.*.kin` | The same: a kin (spouse, child under 16, parent) seen sick at its fire at dawn; for `beast` (5 December 2026), a body killed by a beast seen lying, whoever's, once by each who sees it | count |
 | `learning.noticed.*` | Times a body marked noticed its problem comes back (the draw by will), by band | count |
 | `learning.saw_nothing.*` | Of them, the times nothing was there in each episode it laid side by side, by band | count |
 | `learning.believed.*` | Beliefs come to by cross-checking (new, or another than the one held), by band of the one who came to it | count |
@@ -731,8 +768,8 @@ clock, the only field no seed decides.
 | `learning.told_again` | Of `told`, told again, not fresh, the evening's situation recalling its problem (D59, amended 2 December 2026) | count |
 | `learning.copied_again` | Of `copied`, taken from such a telling | count |
 | `learning.forgotten.*` | Beliefs let go, by why: `faded` (not renewed in `whole_seasons` + `half_seasons`), `countered` (`counter_examples` episodes without its suspects), `replaced` (by its holder's own new one, or one heard believed more). Beliefs gone with their holder's death are not counted | count |
-| `learning.beliefs[].belief` | A belief by its content, the problem then its suspects joined by ` + `: `camp` (its camp, whichever), `camp_age:new`/`settled`/`old`, `season:spring` … `winter`, `crowd:few`/`some`/`many`, `cold_night`, `sick_at_fire`, `near_cough` and `drank_kept:unknown`/`fresh`/`old` (D68, amended 3 December 2026), `ate:<material>`, `drank_there` (where it drank, whichever); for `lost_dark` (1 December 2026): `set_off:high_sun`/`low_sun`/`twilight`/`dark`, `walk:near`/`far`, `woods`, `moon`, `alone`, `loaded`; for `burnt` (2 December 2026): `held:<material>` (the glowing thing its hand held), `underfoot` (something burnt where it stood or lay), `asleep`, `season:…`; the most born first | text |
-| `learning.beliefs[].verdict` | Its verdict, as in `born_by_verdict`; for `lost_dark`, against the dark's stray: setting off in the dark and a way under trees true, the twilight and a far walk partly, the rest false; for `burnt`, against the burn's law: what the hand held and what burnt underfoot true, the sleep partly, the season false | `true`, `partly`, `false` |
+| `learning.beliefs[].belief` | A belief by its content, the problem then its suspects joined by ` + `: `camp` (its camp, whichever), `camp_age:new`/`settled`/`old`, `season:spring` … `winter`, `crowd:few`/`some`/`many`, `cold_night`, `sick_at_fire`, `near_cough` and `drank_kept:unknown`/`fresh`/`old` (D68, amended 3 December 2026), `ate:<material>`, `drank_there` (where it drank, whichever); for `lost_dark` (1 December 2026): `set_off:high_sun`/`low_sun`/`twilight`/`dark`, `walk:near`/`far`, `woods`, `moon`, `alone`, `loaded`; for `burnt` (2 December 2026): `held:<material>` (the glowing thing its hand held), `underfoot` (something burnt where it stood or lay), `asleep`, `season:…`; for `beast` (5 December 2026): `alone`, `walk:near`/`far` (from the nearest camp), `woods`, `moon`, `season:…`; the most born first | text |
+| `learning.beliefs[].verdict` | Its verdict, as in `born_by_verdict`; for `lost_dark`, against the dark's stray: setting off in the dark and a way under trees true, the twilight and a far walk partly, the rest false; for `burnt`, against the burn's law: what the hand held and what burnt underfoot true, the sleep partly, the season false; for `beast`, against the beasts' law: alone and far true, the rest false | `true`, `partly`, `false` |
 | `learning.beliefs[].kinds` | The kind of cause of each suspect, from the content (`place`, `season`, `weather`, `company`, `food`, `water`, `gesture`, `light`, `way`): recorded, read by no rule yet | names |
 | `learning.beliefs[].born.*` | Times it was come to, by band | count |
 | `learning.beliefs[].started` | Times it was held from the starting memory | count |
@@ -1174,6 +1211,29 @@ clock, the only field no seed decides.
 | `children.bands[].stayed_behind` | Those whose camp is not hers after it | count |
 | `children.mother_moves` | Mothers' changes of camp with a living child under sixteen | count |
 | `children.deaths[]` | Each death under sixteen: `body`, `day`, `age_milli`, `cause` (the `people[].died.cause` keys), `nearest_grown_tiles` (to the nearest living body of sixteen or more; null if none), `mother_tiles` (null if she is dead or unknown), `person` and `person_tiles` (its person by the dependence count and how far), `strength_permille` | list |
+
+## Beside the data: the walks
+
+`NAME.walks.jsonl`, written beside `NAME.json` (4 December 2026), one JSON object a line. The
+first line says how to read the others: `format` (1), `ticks_per_day`, `night_from_percent` (the
+content's, spring to winter: the dark begins at that share of the journée, which begins at dawn)
+and `codes`, the reasons the points name. Then one line a journée with a point, in order:
+`{"day": N, "people": {"id": [tick, x, y, code, tick, x, y, code, …]}}`, a body's points in
+order, `tick` counted from the journée's dawn, `x` and `y` the tile, `code` an index into `codes`;
+the last line is the dawn the run's last tick begins, where each one stood at the end.
+The line through a body's points is its walk: a route is straight from waypoint to waypoint, and a
+new walk sets off from where the body stands. A carried infant has no point.
+
+The codes: `dawn` (where it stood at dawn); `walk:WHY:MEANS` (it set off on the walk its brain
+ordered: `WHY` the brain's `Why` in snake case, `MEANS` the means its objective took, empty when it
+had none); `turn` (a waypoint of its route passed: its way turns); `arrive` (the route's end
+reached); `stop` (it stopped short of its route's end); `again` (it walked on toward the same
+target after looking again); `skirt` (it walks along an obstacle, seeing no way past); `noway`
+(it sees no way and stops); `refused:BLOCKAGE` (an order to walk could not even set off);
+`blocked:BLOCKAGE` (it stopped for good short of its target), `BLOCKAGE` one of `water`, `rock`,
+`no_way`; `pause:WHY:MEANS` (ordered to stay where it stands: a rest, a stop); `sleep:WHY:MEANS`
+(it lies down to sleep). A turn or an arrival on the tile of the point before is not written;
+a point of the same tick and tile as the one before replaces it.
 
 ## Beside the data: the lab's series file
 

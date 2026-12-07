@@ -398,7 +398,11 @@ fn who_finds_her_body_learns_her_death_itself() {
     // found, as one told it, wherever it then stands.
     let (mut world, rules, mut brains, husband, wife, _) = she_died_out_there();
     put(&mut world, &rules, husband, Pos::new(110, 8));
-    brains.minds.get_mut(&husband).unwrap().due = true;
+    brains
+        .minds
+        .get_mut(&husband)
+        .unwrap()
+        .wake(crate::brain::Wake::Other);
     brains.think(&world, &rules, &[]);
     assert!(
         brains.told_dead.contains(&(husband, wife)),
@@ -1003,4 +1007,28 @@ fn a_drink_from_a_hollow_is_no_water_place_for_the_infant_nor_its_carrier() {
         assert_eq!(kept(infant), !hollow, "the infant (hollow: {hollow})");
         assert_eq!(kept(wife), !hollow, "its carrier (hollow: {hollow})");
     }
+}
+
+#[test]
+fn kin_at_one_circle_live_at_one_campement_though_a_bed_moved_at_dawn() {
+    // 6 December 2026, found by the C4 replay of seed 503: a home moved
+    // since the last sync (a bed moved at dawn, D70) belonged to no
+    // campement, so a spouse sitting at the same fire was noted living
+    // elsewhere. The campement is read by the chain (D64).
+    let (world, rules, mut brains, husband, wife) = couple();
+    brains.sync_camps(&world, &rules);
+    brains.minds.get_mut(&wife).unwrap().ways.home = Pos::new(8, 5);
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
+    assert_eq!(brains.minds[&husband].kin[&wife].lives(), None);
+    assert_eq!(brains.minds[&wife].kin[&husband].lives(), None);
+    // A home set beyond every home of the campement: it lives there.
+    let far = Pos::new(100, 5);
+    brains.minds.get_mut(&wife).unwrap().ways.home = far;
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
+    assert_eq!(
+        brains.minds[&husband].kin[&wife]
+            .lives()
+            .map(|(home, _)| home),
+        Some(far)
+    );
 }

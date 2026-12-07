@@ -85,7 +85,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     Brains, Content, Decision, Doing, HOME_TILES, HUNGRY, Intention, Mind, News, need_kj_per_day,
-    today,
 };
 use crate::content::HungerTier;
 use crate::map::Pos;
@@ -824,6 +823,41 @@ fn hungry_young_seen(
         .map(|y| (y.id(), y.pos()))
 }
 
+/// The next mouthful or handful for the young one is a piece of the same
+/// feeding, no new thought (the light brain, lot 3): its body goes on at
+/// the next turn ([`super::going::piece`]), or, seeing it cannot, it
+/// thinks.
+fn feeds_on(mind: &mut Mind) {
+    mind.going = Some(super::going::Going::Feed);
+    mind.go_on = Some(super::Wake::Hearth);
+}
+
+/// Whether [`feed_young`] could decide for `id` now (lot E of the light
+/// brain, 6 December 2026), read without deciding: on its way to feed a
+/// young one, or a hungry young one of its hearth seen near it, whoever
+/// it is. A piece of its hands then gives way to a thought.
+pub(super) fn may_feed(
+    world: &World,
+    rules: &Content,
+    reserves: &Reserves,
+    (id, body, here): (BodyId, &Body, Pos),
+    mind: &Mind,
+) -> bool {
+    if matches!(mind.doing, Doing::ToFeed(_)) {
+        return true;
+    }
+    if !rules.needs.pooling.young_seen
+        || !on(rules)
+        || body.condition().asleep
+        || fed_young(world, rules, reserves, body)
+        || world.is_infant(body, rules)
+    {
+        return false;
+    }
+    let camp = camp_of(reserves, mind.ways.home);
+    hungry_young_seen(world, rules, reserves, (id, here, camp), |_| true).is_some()
+}
+
 /// **Feeding the young** (D58, the audit of wakes, step 5, the project
 /// lead's own point on 26 November 2026): awake, grown or past
 /// `fed_until_years`, `id` sees a young one of its hearth hungry near it
@@ -890,7 +924,7 @@ pub(super) fn feed_young(
             // back (no event of its own follows a meal it gives: without
             // this it stood a mouthful later, the handful in its arms).
             mind.doing = Doing::Nothing;
-            mind.due = true;
+            feeds_on(mind);
             reserves.handed.insert(young);
             if rules.needs.dependence.on() {
                 reserves.feeding.insert(item, id);
@@ -925,7 +959,7 @@ pub(super) fn feed_young(
                     .saturating_sub(first.kj * take / u64::from(mass.max(1)));
             }
             mind.doing = Doing::ToFeed(young);
-            mind.due = true;
+            feeds_on(mind);
             return decision(Intention::PickUp {
                 body: id,
                 item: first.item,
@@ -933,9 +967,11 @@ pub(super) fn feed_young(
         }
         heap_at
     };
-    if mind.doing == Doing::ToFeed(young) && mind.stopped {
-        // Stopped short: not now.
-        mind.doing = Doing::Nothing;
+    if mind.barred(world, rules, (here, target)) {
+        // Its map holds what bars the way there: not by that line.
+        if mind.doing == Doing::ToFeed(young) {
+            mind.doing = Doing::Nothing;
+        }
         return None;
     }
     mind.doing = Doing::ToFeed(young);
@@ -1030,11 +1066,13 @@ pub(super) fn eat_at_hearth(
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
 ) -> Option<Decision> {
-    if !on(rules) || !at_camp(reserves, here, mind) {
-        return None;
-    }
-    let day = today(world);
-    if mind.hearth_barred == Some(day) {
+    // At the heap of its hearth's reserve it walked to, it is at its
+    // hearth: a heap may still lie at a fire the camp left, beyond its
+    // homes (D64; 7 December 2026, seed 512: before, arrived there it was
+    // not « at its camp », walked home, was hungry at home and walked back,
+    // a thousand walks a journée, 346 body-journées).
+    let at_heap = matches!(mind.doing, Doing::ToReserve(at) if near(at, here));
+    if !on(rules) || !at_camp(reserves, here, mind) && !at_heap {
         return None;
     }
     let camp = camp_of(reserves, mind.ways.home);
@@ -1054,6 +1092,12 @@ pub(super) fn eat_at_hearth(
     let not_the_worlds = heaps.first().is_some_and(|h| h.item != first.item);
     drop(heaps);
     let at = first.at?;
+    // Beyond an obstacle its map keeps from here (lot 2 of the mental
+    // map, 4 December 2026; before, not again the day its walk there was
+    // stopped).
+    if mind.barred(world, rules, (here, at)) {
+        return None;
+    }
     let decision = |intention| {
         Some(Decision {
             intention,
@@ -1071,14 +1115,14 @@ pub(super) fn eat_at_hearth(
             });
         }
         reserves.counted_meal(not_the_worlds);
+        mind.slot.chooses(super::going::Going::Meal);
         return decision(Intention::Eat {
             body: id,
             item: first.item,
         });
     }
     if mind.doing == Doing::ToReserve(at) && mind.stopped {
-        // Stopped short of it: not again today.
-        mind.hearth_barred = Some(day);
+        // Stopped short of it: what barred it is kept by its map (lot 2).
         mind.doing = Doing::Nothing;
         return None;
     }
@@ -1103,10 +1147,6 @@ pub(super) fn put_down(
     news: &mut Vec<News>,
 ) -> Option<Decision> {
     if !on(rules) || body.condition().asleep {
-        return None;
-    }
-    let day = today(world);
-    if mind.hearth_barred == Some(day) {
         return None;
     }
     let mut carried: Vec<Heap> = body
@@ -1164,6 +1204,10 @@ pub(super) fn put_down(
     } else {
         super::Why::Home
     };
+    // Beyond an obstacle its map keeps from here (lot 2).
+    if !near(tile, here) && mind.barred(world, rules, (here, tile)) {
+        return None;
+    }
     if near(tile, here) {
         reserves.put(camp, tile, spare.item);
         mind.hearth_put_kj += spare.kj;
@@ -1189,8 +1233,15 @@ pub(super) fn put_down(
             seen.kj += spare.kj;
         }
         mind.hearth_carried_kj = mind.hearth_carried_kj.saturating_sub(spare.kj);
-        mind.doing = Doing::Nothing;
-        mind.due = true;
+        // Laying down is held until what it lays is laid (corrected 4
+        // December 2026: before, it was done after one heap, stood no
+        // longer home at a reserve beyond its home's few tiles, walked
+        // home and back to the reserve for the next heap).
+        mind.doing = Doing::ToReserve(tile);
+        // The next heap is a piece of the same laying down, no new
+        // thought (the light brain, lot 3).
+        mind.going = Some(super::going::Going::Lay);
+        mind.go_on = Some(super::Wake::Hearth);
         news.push(News::PutDown {
             body: id,
             item: spare.item,
@@ -1207,7 +1258,7 @@ pub(super) fn put_down(
         });
     }
     if mind.doing == Doing::ToReserve(tile) && mind.stopped {
-        mind.hearth_barred = Some(day);
+        // Stopped short of it: what barred it is kept by its map (lot 2).
         mind.doing = Doing::Nothing;
         return None;
     }
@@ -1646,7 +1697,7 @@ impl Brains {
                                     .body(*id)
                                     .is_some_and(|b| at_camp(&self.reserves, b.pos(), mind))
                             {
-                                mind.due = true;
+                                mind.wake(super::Wake::Hearth);
                             }
                         }
                     }
@@ -1948,6 +1999,40 @@ mod tests {
                 body: id,
                 item: own
             }
+        );
+    }
+
+    #[test]
+    fn hungry_at_a_heap_of_its_reserve_beyond_its_homes_it_eats_there() {
+        // 7 December 2026 (seed 512): a heap of its hearth's reserve lay at
+        // a fire the camp had left, beyond its homes; arrived there to eat,
+        // it walked home, hungry at home walked back, again and again.
+        let rules = pooled();
+        let at = Pos::new(5, 5);
+        let (mut world, mut brains, ids) = field(&rules, &[(at, 30)]);
+        let id = ids[0];
+        let camp = camp_of(&brains.reserves, at);
+        let old_fire = Pos::new(at.x + HOME_TILES + 20, at.y);
+        let pooled = world.spawn_kept("berries", 200, old_fire);
+        brains.reserves.put(camp, old_fire, pooled);
+        hungry(&mut world, &rules, id, 70);
+        let walk = think(&world, &rules, &mut brains, id).expect("to the reserve");
+        assert_eq!(
+            walk.intention,
+            Intention::MoveTo {
+                body: id,
+                target: old_fire
+            }
+        );
+        world.teleport(id, old_fire, &rules, &mut Vec::new());
+        let meal = think(&world, &rules, &mut brains, id).expect("it eats");
+        assert_eq!(
+            meal.intention,
+            Intention::Eat {
+                body: id,
+                item: pooled
+            },
+            "it eats there, no walk home first"
         );
     }
 
@@ -2880,7 +2965,11 @@ mod tests {
             let past = super::super::pasts(&world, &rules, child, false);
             let child_mind = brains.minds.get_mut(&child).unwrap();
             (child_mind.due, child_mind.wake_at, child_mind.past) = (false, None, past);
-            brains.minds.get_mut(&grown).unwrap().due = true;
+            brains
+                .minds
+                .get_mut(&grown)
+                .unwrap()
+                .wake(crate::brain::Wake::Other);
             let (mut events, mut fed, mut thought) = (Vec::new(), false, false);
             for _ in 0..100 {
                 events.clear();
@@ -2956,9 +3045,17 @@ mod tests {
         run(&mut world, &mut brains, 20);
         // Its mother comes home with 1000 kJ for her own.
         brains.minds.get_mut(&grown).unwrap().hearth_carried_kj = 1000;
-        brains.minds.get_mut(&grown).unwrap().due = true;
+        brains
+            .minds
+            .get_mut(&grown)
+            .unwrap()
+            .wake(crate::brain::Wake::Other);
         let at_once = run(&mut world, &mut brains, 300);
-        brains.minds.get_mut(&child).unwrap().due = true;
+        brains
+            .minds
+            .get_mut(&child)
+            .unwrap()
+            .wake(crate::brain::Wake::Other);
         let at_its_wake = at_once || run(&mut world, &mut brains, 300);
         (at_once, at_its_wake, brains, grown, child)
     }

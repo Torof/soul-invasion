@@ -318,9 +318,13 @@ fn own_ones(world: &World, rules: &Content, body: &crate::Body, mind: &Mind) -> 
 }
 
 impl Around {
-    /// Nobody lies there, and it is walkable.
+    /// Nobody lies there, and it is walkable: no trunk stands there (6
+    /// December 2026: a spot on a trunk was turned to the trunk's foot
+    /// where it stood, [`super::beside_trunk`], and it asked the same
+    /// walk to where it stood at each tick of the night, 3,205 thoughts on
+    /// seed 503 × 30; as [`super::on_foot`] refuses a trunk).
     fn free(&self, world: &World, p: Pos) -> bool {
-        world.map().is_passable(p) && !self.lying.contains(&p)
+        world.map().is_passable(p) && !world.is_trunk(p) && !self.lying.contains(&p)
     }
 
     /// Nobody but its own lies within `room` tiles of `p` (0: always).
@@ -348,12 +352,13 @@ fn home_spot(
     seen: &Around,
     bed: &Bed,
     (id, here, home, anchor): (BodyId, Pos, Pos, Pos),
+    open: &dyn Fn(Pos) -> bool,
 ) -> Option<Pos> {
     let mut first_free = None;
     let mut best = None;
     'rings: for r in 0..=HOME_TILES {
         for p in ring(anchor, r, id.0) {
-            if !within(p, home, HOME_TILES) || !seen.free(world, p) {
+            if !within(p, home, HOME_TILES) || !seen.free(world, p) || !open(p) {
                 continue;
             }
             first_free.get_or_insert(p);
@@ -427,6 +432,10 @@ pub(super) fn place(
         mind.bed.own.push(s.id());
     }
     let seen = around(world, rules, (id, here, &mind.bed.own), claimed);
+    // A spot beyond what its map keeps barred from here is not one it
+    // walks to (lot 2 of the mental map, 4 December 2026: before, refused
+    // there, it asked the same spot again at each tick of the night).
+    let open = |p: Pos| p == here || !mind.barred(world, rules, (here, p));
     // The flames in its sight, the nearest within its home's reach.
     let glow = if at_home {
         world
@@ -457,13 +466,13 @@ pub(super) fn place(
             .map(reach)
             .or(glow.filter(|_| mind.bed.warms))
             .unwrap_or(fire);
-        home_spot(world, &seen, &mind.bed, (id, here, home, anchor))
+        home_spot(world, &seen, &mind.bed, (id, here, home, anchor), &open)
     } else if seen.free(world, here) {
         Some(here)
     } else {
         (1..=OUT_TILES)
             .flat_map(|r| ring(here, r, id.0))
-            .find(|&p| seen.free(world, p))
+            .find(|&p| seen.free(world, p) && open(p))
     };
     let Some(spot) = target else {
         // Nowhere free near: it stands (the world refuses it lying).
@@ -640,6 +649,37 @@ mod tests {
             toward: false,
             mate_sick: false,
         }
+    }
+
+    #[test]
+    fn no_spot_to_lie_on_a_trunk() {
+        // 6 December 2026: a trunk's tile is passable ground on the map,
+        // but no body stands in it; taken for a spot, the walk to it was
+        // turned to the trunk's foot where the body stood, and it asked
+        // the same walk at each tick of the night.
+        let rules = Content::from_ron(
+            include_str!("../../../../content/materials.ron"),
+            crate::content::SAMPLE_SPAWNS,
+            crate::content::SAMPLE_MOVEMENT,
+            crate::content::SAMPLE_NEEDS,
+        )
+        .expect("repository materials parse")
+        .with_species(include_str!("../../../../content/species.ron"))
+        .expect("species.ron parses");
+        let world = World::with_valley(Calendar::new(10, 1_000_000).unwrap(), &rules, 768);
+        let side = i32::try_from(world.map().width()).unwrap();
+        let trunk = (0..side * side)
+            .map(|i| Pos::new(i % side, i / side))
+            .find(|&p| world.is_trunk(p) && world.map().is_passable(p))
+            .expect("a trunk on passable ground in the valley");
+        let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .map(|(dx, dy)| Pos::new(trunk.x + dx, trunk.y + dy))
+            .into_iter()
+            .find(|&p| world.map().is_passable(p) && !world.is_trunk(p))
+            .expect("open ground beside it");
+        let seen = around(&world, &rules, (BodyId(1), beside, &[]), &BTreeSet::new());
+        assert!(!seen.free(&world, trunk), "{trunk:?} is a trunk");
+        assert!(seen.free(&world, beside));
     }
 
     #[test]

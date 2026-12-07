@@ -71,6 +71,7 @@ pub(crate) const fn cause_key(cause: Death) -> &'static str {
         Death::Starved => "hunger",
         Death::Dehydrated => "thirst",
         Death::Burnt => "burnt",
+        Death::Beast => "beast",
         Death::Froze => "cold",
     }
 }
@@ -558,9 +559,9 @@ impl Report {
         // --- the problems (26 November 2026) ---
         value["problems"] = self.problems.json(&self.hands);
         // --- end of the problems ---
-        // --- the passages (26 November 2026) ---
-        value["passages"] = self.passages.json();
-        // --- end of the passages ---
+        // --- the mental map (4 December 2026) ---
+        value["carte"] = self.carte.json();
+        // --- end of the mental map ---
         // --- illness as episodes (26 November 2026) ---
         value["illness"] = self.illness.json();
         // --- end of illness as episodes ---
@@ -577,6 +578,7 @@ impl Report {
         value["fire_presence"] = self.fire_presence.json();
         value["campements"] = self.campements.json();
         value["place"] = self.place.json();
+        value["walks"] = self.walks.json();
         // --- the children (3 December 2026) ---
         value["children"] = self.children.json();
         // --- fire in the world (2 December 2026) ---
@@ -618,6 +620,7 @@ impl Report {
                     "land_prepared_s": self.land_prepared_s,
                     "learning_s": self.learning.seconds,
                     "search_s": self.search.seconds,
+                    "brain": self.cost.json(),
                 }),
             );
         }
@@ -650,10 +653,10 @@ impl Report {
         out.push_str(",\n  \"problems\": ");
         layout(&value["problems"], 1, &mut out);
         // --- end of the problems ---
-        // --- the passages (26 November 2026): last ---
-        out.push_str(",\n  \"passages\": ");
-        layout(&value["passages"], 1, &mut out);
-        // --- end of the passages ---
+        // --- the mental map (4 December 2026): last ---
+        out.push_str(",\n  \"carte\": ");
+        layout(&value["carte"], 1, &mut out);
+        // --- end of the mental map ---
         // --- illness as episodes (26 November 2026): last ---
         out.push_str(",\n  \"illness\": ");
         layout(&value["illness"], 1, &mut out);
@@ -686,6 +689,9 @@ impl Report {
         // --- where one lies (D70, 3 December 2026): last ---
         out.push_str(",\n  \"place\": ");
         layout(&value["place"], 1, &mut out);
+        // --- the walks as they were (4 December 2026): last ---
+        out.push_str(",\n  \"walks\": ");
+        layout(&value["walks"], 1, &mut out);
         // --- the children (3 December 2026): last ---
         out.push_str(",\n  \"children\": ");
         layout(&value["children"], 1, &mut out);
@@ -711,10 +717,8 @@ impl Report {
     fn meta(&self) -> Value {
         let s = &self.settings;
         let (world, side) = match s.world {
-            WorldKind::Vivarium => ("vivarium", None),
-            WorldKind::VivariumWide => ("vivarium-wide", None),
-            WorldKind::VivariumHuge => ("vivarium-huge", None),
-            WorldKind::Patch { side } => ("patch", Some(side)),
+            WorldKind::Patch { side } => (s.world.key(), Some(side)),
+            _ => (s.world.key(), None),
         };
         json!({
             "format": FORMAT,
@@ -738,7 +742,6 @@ impl Report {
                 "fire": s.fire,
                 "decisions": s.decisions,
                 "moves": s.moves,
-                "passages": s.passages,
                 "learning": s.learning,
                 "learning_act": s.learning_act,
                 "objective_thirst": s.objective_thirst,
@@ -1382,13 +1385,6 @@ fn decisions_json(dec: &DecisionYear) -> Value {
         "said": by_act(dec.said),
         "calls_full": dec.calls_full,
         "joins_crowded": dec.crowded,
-        "barred": {
-            "made": dec.barred[0],
-            "heard": dec.barred[1],
-            "cleared_stood": dec.barred[2],
-            "held": dec.barred_held,
-            "causes": {"water": dec.barred_causes[0], "rock": dec.barred_causes[1]},
-        },
         "ways_remembered": dec.ways_remembered,
         "lost_in_dark": dec.lost_in_dark,
         "home_walks_stopped": {

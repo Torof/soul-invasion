@@ -615,6 +615,42 @@ pub(super) fn push(
     mind.problems.truncate(slots.max(1));
 }
 
+/// Whether [`free_moment`] would do anything for `id` at `here` on `day`
+/// (lot E of the light brain, 6 December 2026): a problem to fade, or
+/// its top problem in mind, not looked at here today, the body free and a
+/// trial able to begin. A piece of its hands then gives way to a thought.
+pub(super) fn moment_due(
+    world: &World,
+    rules: &Content,
+    (id, here, day): (BodyId, Pos, u64),
+    mind: &Mind,
+) -> bool {
+    if mind.problems.is_empty() {
+        return false;
+    }
+    let keep = u64::from(
+        rules
+            .needs
+            .problems
+            .fade_days(world.calendar().days_per_cycle()),
+    );
+    if mind
+        .problems
+        .iter()
+        .any(|p| day.saturating_sub(p.day) >= keep)
+    {
+        return true;
+    }
+    let Some(p) = mind.problems.iter().find(|p| p.minded) else {
+        return false;
+    };
+    let near = i64::from(rules.needs.hands.near_tiles);
+    !p.looked
+        .is_some_and(|(d, at)| d == day && super::far(at, here) <= near)
+        && world.body(id).is_some_and(free)
+        && may_begin(rules, p.kind, mind)
+}
+
 /// A free moment of `id` at `here` (D50, amended 26 November 2026; the
 /// project lead's design, "when one is free", by day as by night): a
 /// calm thought its hands reach (no need called it, not at night nor

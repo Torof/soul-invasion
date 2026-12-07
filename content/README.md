@@ -33,6 +33,10 @@ real values live in a private repository (D30). Files here hold placeholders.
   biomes of the atlas (grassland, wooded steppe, steppe, marsh): how many
   of each a square kilometre, how large a grove. Worlds cut from the
   atlas only (versions 3 on); the valley's meadows have their own.
+- `maps/` — the vivarium's maps made from a recipe (D71): `c-prime.ron`,
+  map C′ « le causse et le lac », and `carre-essai.ron`, its test square.
+  Read by the vivarium only (`--world recette:<name>[:<seed>]`); the
+  server never reads them.
 
 The server looks for this directory as `content`, `../content` or
 `../../content` from where it runs, or where `--content <DIR>` points. An

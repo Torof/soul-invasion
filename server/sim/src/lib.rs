@@ -13,6 +13,7 @@
 #![warn(clippy::float_arithmetic)]
 
 pub mod ahead;
+pub mod beasts;
 pub mod brain;
 pub mod burning;
 pub mod campement;
@@ -176,6 +177,9 @@ pub enum Death {
     /// Vitality burnt away: a body that stood in a fire or held what
     /// burnt (the burn, D62 amended 2 December 2026).
     Burnt,
+    /// Killed by a beast, asleep out of its camp at night (5 December
+    /// 2026, [`beasts`]): the placeholder of the real animals.
+    Beast,
 }
 
 /// The state of a body: what hurts and what kills (D34).
@@ -2069,8 +2073,69 @@ pub enum Thought {
     NoWay,
 }
 
+/// The walks planned lately ([`World::plan_walk`]): a plan is a pure
+/// answer of where the body stands (to the millimetre), where it is in
+/// skirting, the legs it went, its target and its sight, over a ground
+/// that changes only when a tree falls (the terrain is the map's, the
+/// trunks the seed's less those felled). A plan asked again from the same
+/// place toward the same target is read back, the same route and the
+/// same work counted, rather than searched again; all are forgotten when
+/// a tree falls or the content changes. Held in [`PLAN_SLOTS`] slots, a
+/// plan in the slot of its key, the last asked kept.
+#[derive(Debug, Clone, Default)]
+struct Plans {
+    /// The fellings counted when these were planned.
+    fellings: u64,
+    slots: Vec<Option<(PlanKey, Plan, u32)>>,
+}
+
+/// What a plan is the answer of ([`Plans`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PlanKey {
+    from: FinePos,
+    skirted: Skirted,
+    went: Vec<Pos>,
+    target: Pos,
+    sight: i32,
+}
+
+/// The slots of [`Plans`].
+const PLAN_SLOTS: usize = 16_384;
+
+impl Plans {
+    /// The slot of `key`.
+    fn slot(key: &PlanKey) -> usize {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        key.hash(&mut hasher);
+        usize::try_from(hasher.finish() % PLAN_SLOTS as u64).unwrap_or(0)
+    }
+
+    /// The plan kept for `key`, planned over the ground of `fellings`.
+    fn get(&mut self, fellings: u64, key: &PlanKey) -> Option<(Plan, u32)> {
+        if fellings != self.fellings {
+            self.slots.clear();
+            self.fellings = fellings;
+            return None;
+        }
+        match self.slots.get(Self::slot(key)) {
+            Some(Some((k, plan, work))) if k == key => Some((plan.clone(), *work)),
+            _ => None,
+        }
+    }
+
+    /// Keeps `plan`, the answer of `key`.
+    fn keep(&mut self, key: PlanKey, plan: &Plan, work: u32) {
+        if self.slots.is_empty() {
+            self.slots.resize_with(PLAN_SLOTS, || None);
+        }
+        let slot = Self::slot(&key);
+        self.slots[slot] = Some((key, plan.clone(), work));
+    }
+}
+
 /// Where a body is in skirting an obstacle for its current order (D32).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 enum Skirted {
     /// It has not skirted.
     #[default]
@@ -2082,6 +2147,7 @@ enum Skirted {
 }
 
 /// How a body sets off ([`World::plan_walk`]).
+#[derive(Debug, Clone)]
 enum Plan {
     /// Along a way found to the target.
     Path(Vec<FinePos>),
@@ -2248,6 +2314,19 @@ pub struct World {
     /// in two lanes ([`Searches`], D32). Never persisted, as `pending`.
     #[serde(skip)]
     searches: Searches,
+    /// The walks planned and their searches' outcomes
+    /// ([`World::path_searches`]): a count for the vivarium's measure,
+    /// read by no rule. Never persisted.
+    #[serde(skip)]
+    path_searches: [u64; 4],
+    /// The walks planned lately, kept while no tree falls ([`Plans`]).
+    /// Never persisted: planned again, the same.
+    #[serde(skip)]
+    plans: Plans,
+    /// The wall time the walks' searches took ([`World::path_nanos`]),
+    /// in nanoseconds: a measure, never kept.
+    #[serde(skip)]
+    path_nanos: u64,
     /// The bodies a player pilots, as the server last told
     /// ([`World::set_piloted`]): their searches go in the players' lane.
     /// Never persisted.
@@ -2269,6 +2348,15 @@ pub struct World {
     /// persisted.
     #[serde(skip)]
     fallen: VecDeque<Body>,
+    /// The corpses lying, by item: whose body each is (7 December 2026).
+    /// One rotted leaves its bones in [`World::remains`].
+    #[serde(default)]
+    corpses: BTreeMap<ItemId, BodyId>,
+    /// Where the bones of each body whose corpse rotted lie (7 December
+    /// 2026): bones weather over years in the open (Behrensmeyer 1978);
+    /// one small entry a death, never expired.
+    #[serde(default)]
+    remains: BTreeMap<BodyId, Pos>,
     /// The body-nights slept at each place, in thousandths, fading day by
     /// day (D49, amended 26 November 2026: a camp long slept at fouls).
     /// Only places worth a body-night are kept: never the whole map.
@@ -2412,10 +2500,15 @@ impl<'de> serde::Deserialize<'de> for World {
             pending: Vec::new(),
             grow_due: true,
             searches: Searches::default(),
+            path_searches: [0; 4],
+            plans: Plans::default(),
+            path_nanos: 0,
             piloted: BTreeSet::new(),
             homes: BTreeMap::new(),
             camps: BTreeMap::new(),
             fallen: VecDeque::new(),
+            corpses: BTreeMap::new(),
+            remains: BTreeMap::new(),
             fouling: stored
                 .fouling
                 .into_iter()
@@ -2543,10 +2636,15 @@ impl World {
             pending: Vec::new(),
             grow_due: true,
             searches: Searches::default(),
+            path_searches: [0; 4],
+            plans: Plans::default(),
+            path_nanos: 0,
             piloted: BTreeSet::new(),
             homes: BTreeMap::new(),
             camps: BTreeMap::new(),
             fallen: VecDeque::new(),
+            corpses: BTreeMap::new(),
+            remains: BTreeMap::new(),
             fouling: BTreeMap::new(),
             hearths: illness::Hearths::default(),
             breath: illness::Breath::new(),
@@ -2577,6 +2675,8 @@ impl World {
         self.spawns.clone_from(&content.spawns);
         self.geology.clone_from(&content.geology);
         self.open_ground.clone_from(&content.open_ground);
+        // The trunks may stand elsewhere: the plans made are forgotten.
+        self.plans = Plans::default();
         self.flora.clone_from(&content.flora);
         self.crops.clone_from(&content.crops);
         self.crop_keys = self.crops.iter().map(crops::key_of).collect();
@@ -2967,6 +3067,26 @@ impl World {
         &self.bodies
     }
 
+    /// The walks planned since the world was made or loaded (D32: each
+    /// order to walk and each look again), as `[planned, no way, target
+    /// in sight, target in sight and no way]`: a walk with no way found
+    /// to its target within sight and budget went straight, past or
+    /// along an obstacle, or nowhere; a target beyond sight is never
+    /// searched for, so its walk has no way by the rule. A measure for
+    /// the vivarium (4 December 2026); no rule reads it.
+    #[must_use]
+    pub fn path_searches(&self) -> [u64; 4] {
+        self.path_searches
+    }
+
+    /// The wall time the walks' searches took since the world was made
+    /// or loaded, in nanoseconds (the light brain's step 0, 5 December
+    /// 2026): a measure for the vivarium; no rule reads it.
+    #[must_use]
+    pub fn path_nanos(&self) -> u64 {
+        self.path_nanos
+    }
+
     /// A body by id.
     pub fn body(&self, id: BodyId) -> Option<&Body> {
         self.index_of(id).map(|index| &self.bodies[index])
@@ -3320,6 +3440,16 @@ impl World {
         id
     }
 
+    /// Sets `id` standing at `at` within its tile, for the tests: where a
+    /// body stands in a tile is what a walk leaves it at.
+    #[cfg(test)]
+    pub(crate) fn stand_at(&mut self, id: BodyId, at: FinePos) {
+        if let Some(b) = self.bodies.iter_mut().find(|b| b.id == id) {
+            assert_eq!(b.at.tile(), at.tile(), "within its own tile");
+            b.at = at;
+        }
+    }
+
     /// Adds a body standing at `pos`. The tile must be passable.
     ///
     /// # Panics
@@ -3565,6 +3695,8 @@ impl World {
     /// amended 24 November 2026).
     fn walk_all(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let per_second = f64::from(self.calendar.ticks_per_second());
+        // The sky's light, the same for every body this tick.
+        let sky = self.sky_now(rules);
         for index in 0..self.bodies.len() {
             if self.bodies[index].route.is_empty() {
                 continue;
@@ -3573,7 +3705,7 @@ impl World {
             let speed = loaded_speed(&rules.movement, body.burden_g())
                 * body.condition.pace_percent(&rules.needs)
                 / 100
-                * self.dark_pace_permille(body.pos(), rules)
+                * self.dark_pace_permille_under(body.pos(), rules, sky)
                 / 1000;
             let before = self.bodies[index].pos().chunk();
             let from = self.bodies[index].at;
@@ -3616,6 +3748,7 @@ impl World {
         if now.is_day_start() {
             events.push(Event::DayStarted { day: now.day });
             self.spoil(rules, events);
+            self.rot_away(rules, events);
             self.water_day(rules, events);
         }
         if now.is_season_start() {
@@ -3699,7 +3832,9 @@ impl World {
                 self.searches.ask(id, None, lane);
             }
         }
+        let searched = std::time::Instant::now();
         self.search(rules, events);
+        self.path_nanos += u64::try_from(searched.elapsed().as_nanos()).unwrap_or(u64::MAX);
 
         self.walk_all(rules, events);
 
@@ -3954,6 +4089,7 @@ impl World {
         let hour = needs.sleep.as_ref().map_or(0, |sleep| {
             sleep.hour_milli(self.time().tick_of_day, per_day, dusk_tick)
         });
+        let mut at_hour = needs.sleep.as_ref().map(|sleep| sleep.at_hour(hour));
         // Size, burn and pace follow the age, which moves once a day,
         // and what changed among the bodies since (`grow_due`).
         if day_start {
@@ -4099,7 +4235,7 @@ impl World {
             } else {
                 c.cold.lower(step(needs.cold_relief_per_day));
             }
-            if let Some(sleep) = &needs.sleep {
+            if let (Some(sleep), Some(at_hour)) = (&needs.sleep, at_hour.as_mut()) {
                 // One law, the same by day and by night (D34, amended 1
                 // December 2026): the pressure against the body clock's
                 // thresholds, raised by what keeps the body awake.
@@ -4113,10 +4249,10 @@ impl World {
                 ));
                 let tenths = c.fatigue.0 / (GAUGE_SCALE / 10);
                 if c.asleep {
-                    if tenths <= sleep.wake_tenths(hour, need) {
+                    if tenths <= at_hour.wake_tenths(need) {
                         c.asleep = false;
                     }
-                } else if tenths >= sleep.onset_tenths(hour, toil.toiling, need)
+                } else if tenths >= at_hour.onset_tenths(toil.toiling, need)
                     && (lying || tenths >= u64::from(sleep.upright_collapse_points) * 10)
                 {
                     // Only lying down does a body fall asleep at its
@@ -4239,6 +4375,7 @@ impl World {
         }
         let corpse_g = rules.material("corpse").map_or(1, Material::mass_g);
         let corpse = self.spawn_item("corpse", corpse_g, at);
+        self.corpses.insert(corpse, id);
         events.push(Event::ItemAdded {
             item: corpse,
             material: "corpse".to_owned(),
@@ -4657,6 +4794,8 @@ impl World {
     /// bare or its load full. A body that walks or sleeps has stopped.
     fn labour(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let per_hour = (self.calendar.ticks_per_day() / 24).max(1);
+        // The sky's light, the same for every body this tick.
+        let sky = self.sky_now(rules);
         for index in 0..self.bodies.len() {
             let body = &self.bodies[index];
             let Some(work) = &body.work else {
@@ -4671,7 +4810,7 @@ impl World {
             let kept = work.crop;
             let crop = kept.or_else(|| self.crop_of(&work.bearer.kind, &work.gives));
             // In the dark, fruit is groped for (1 December 2026).
-            let seen = self.picking_permille(body.pos(), rules);
+            let seen = self.picking_permille_under(body.pos(), rules, sky);
             let body = &self.bodies[index];
             // What is dug goes at the body's strength by age too (the
             // children's lot, 3 December 2026).
@@ -4943,6 +5082,55 @@ impl World {
                 grams: item.mass_g,
                 holder,
             });
+        }
+    }
+
+    /// Takes away what lies on the ground past the journées its material
+    /// lasts there (its `gone_days`, 7 December 2026): a corpse, its flesh
+    /// eaten by scavengers and rotted in days (Reeves 2009); its bones stay
+    /// where it lay ([`World::remains`], Behrensmeyer 1978). Done as each
+    /// day starts.
+    fn rot_away(&mut self, rules: &Content, events: &mut Vec<Event>) {
+        let (now, per_day) = (self.tick.0, self.calendar.ticks_per_day());
+        let gone: Vec<ItemId> = self
+            .items
+            .values()
+            .filter(|item| {
+                matches!(item.place, Place::Ground { .. })
+                    && rules.material(&item.material).is_some_and(|m| {
+                        m.gone_days > 0 && now >= item.made.0 + u64::from(m.gone_days) * per_day
+                    })
+            })
+            .map(|item| item.id)
+            .collect();
+        for id in gone {
+            let Some(Item {
+                place: Place::Ground { pos },
+                ..
+            }) = self.remove_item(id)
+            else {
+                continue;
+            };
+            if let Some(body) = self.corpses.remove(&id) {
+                self.remains.insert(body, pos);
+            }
+            events.push(Event::ItemRemoved {
+                item: id,
+                at: pos,
+                version: self.chunk_version(pos.chunk()),
+            });
+        }
+    }
+
+    /// Where the dead `body` lies, its `corpse` on the ground or, rotted,
+    /// its bones (7 December 2026): what one who passes may see of it.
+    /// None when its corpse is carried.
+    #[must_use]
+    pub fn lying_dead(&self, body: BodyId, corpse: ItemId) -> Option<Pos> {
+        match self.items.get(&corpse).map(|item| item.place) {
+            Some(Place::Ground { pos }) => Some(pos),
+            Some(Place::Carried { .. }) => None,
+            None => self.remains.get(&body).copied(),
         }
     }
 
@@ -5534,7 +5722,19 @@ impl World {
             self.bodies[index].skirted = Skirted::Not;
             self.bodies[index].went.clear();
         }
-        let (plan, work) = self.plan_walk(index, target, rules);
+        // What it sees from where it stands (D32): its way is looked for
+        // within it.
+        let tile = from.tile();
+        let sight = i32::try_from(self.sight_tiles_at(tile, rules)).unwrap_or(i32::MAX);
+        let (plan, work) = self.plan_kept(index, target, sight, rules);
+        let in_sight = target.x.abs_diff(tile.x) <= sight.unsigned_abs()
+            && target.y.abs_diff(tile.y) <= sight.unsigned_abs();
+        let no_way = !matches!(plan, Plan::Path(_));
+        let counts = &mut self.path_searches;
+        counts[0] += 1;
+        counts[1] += u64::from(no_way);
+        counts[2] += u64::from(in_sight);
+        counts[3] += u64::from(in_sight && no_way);
         let walk_speed = rules.movement.walk_speed_cm_per_s;
         let walks = |route: Vec<FinePos>| Event::BodyWalks {
             body: id,
@@ -5648,13 +5848,69 @@ impl World {
     /// straight walk, back to its line beyond it; else, having skirted
     /// once, nowhere; else straight to the obstacle when it stands short
     /// of it, and along it when it stands before it ([`Map::skirt`]).
-    fn plan_walk(&self, index: usize, target: Pos, rules: &Content) -> (Plan, u32) {
+    fn plan_walk(&self, index: usize, target: Pos, sight: i32, rules: &Content) -> (Plan, u32) {
+        let body = &self.bodies[index];
+        self.plan_from((body.at, body.skirted, &body.went), target, sight, rules)
+    }
+
+    /// [`World::plan_walk`], read back when the same plan was made lately
+    /// over the same ground ([`Plans`]).
+    fn plan_kept(&mut self, index: usize, target: Pos, sight: i32, rules: &Content) -> (Plan, u32) {
+        let body = &self.bodies[index];
+        let key = PlanKey {
+            from: body.at,
+            skirted: body.skirted,
+            went: body.went.clone(),
+            target,
+            sight,
+        };
+        let fellings = self.ground_cache.fellings();
+        if let Some(kept) = self.plans.get(fellings, &key) {
+            return kept;
+        }
+        let (plan, work) = self.plan_walk(index, target, sight, rules);
+        self.plans.keep(key, &plan, work);
+        (plan, work)
+    }
+
+    /// The way `body`, set off now on a new order toward `target`, would
+    /// walk, as a walk it sets off on is planned (D32): its route's tiles,
+    /// none when it would see no way (lot 3d of the mental map, 4
+    /// December 2026). A perception of the ground in its view, not a walk:
+    /// what its legs would take, the way it sees round what it sees, the
+    /// trees' trunks too. A young child weighs by it whether a walk of its
+    /// own keeps its carer in its sight (`brain::carer::leashed`).
+    #[must_use]
+    pub fn way_planned(&self, body: BodyId, target: Pos, rules: &Content) -> Vec<Pos> {
+        let Some(index) = self.index_of(body) else {
+            return Vec::new();
+        };
+        let from = self.bodies[index].at;
+        let sight = i32::try_from(self.sight_tiles_at(from.tile(), rules)).unwrap_or(i32::MAX);
+        match self
+            .plan_from((from, Skirted::Not, &[]), target, sight, rules)
+            .0
+        {
+            Plan::Path(route)
+            | Plan::Past(route)
+            | Plan::Skirt(route, _)
+            | Plan::Straight(route, _) => route.iter().map(|p| p.tile()).collect(),
+            Plan::GiveUp => Vec::new(),
+        }
+    }
+
+    /// [`World::plan_walk`] for a body at `from`, where it is in skirting
+    /// and the legs it `went` for its order.
+    fn plan_from(
+        &self,
+        (from, skirted, went): (FinePos, Skirted, &[Pos]),
+        target: Pos,
+        sight: i32,
+        rules: &Content,
+    ) -> (Plan, u32) {
         let movement = &rules.movement;
         let cost = |t: Terrain| movement.cost(t);
-        let body = &self.bodies[index];
-        let from = body.at;
         let tile = from.tile();
-        let sight = i32::try_from(self.sight_tiles_at(tile, rules)).unwrap_or(i32::MAX);
         let trunks = self.trunks();
         let blocked = |p: Pos| trunks.blocks(p);
         let budget = movement.path_budget_tiles;
@@ -5684,7 +5940,7 @@ impl World {
         // Straight on while nothing in sight stops it; and a target seen on
         // ground it may not enter is only walked toward.
         if end == target.centre() || !seen(end.tile()) {
-            let seen_way = body.skirted == Skirted::Along;
+            let seen_way = skirted == Skirted::Along;
             return (Plan::Straight(straight, seen_way), work);
         }
         if seen(target) && self.map.get(target).and_then(cost).is_none() {
@@ -5711,7 +5967,7 @@ impl World {
         // allows, after each a look from where it stands, none ending on
         // a tile a leg of this order began or ended on (it never circles);
         // the legs spent, it stops and says so (D54).
-        let legs = body.went.len().saturating_sub(1);
+        let legs = went.len().saturating_sub(1);
         if legs >= usize::try_from(movement.skirts_per_order).unwrap_or(usize::MAX) {
             return (Plan::GiveUp, work);
         }
@@ -5720,9 +5976,7 @@ impl World {
             return (Plan::Straight(straight, false), work);
         }
         let plan = match self.map.skirt(from, target, sight, cost, blocked) {
-            Some((_, path)) if path.last().is_some_and(|end| body.went.contains(end)) => {
-                Plan::GiveUp
-            }
+            Some((_, path)) if path.last().is_some_and(|end| went.contains(end)) => Plan::GiveUp,
             Some((side, path)) => {
                 Plan::Skirt(self.map.pull_around(from, &path, cost, blocked), side)
             }
@@ -5829,6 +6083,32 @@ impl World {
         Blockage::NoWay
     }
 
+    /// Whether a body standing at `from` sees a way on foot to `to`
+    /// within `sight` tiles (lot 3 of the mental map, 4 December 2026):
+    /// the search its walk would make first (`World::set_off`, D32),
+    /// round what it sees, the trees' trunks too. A perception of the
+    /// ground in its view, not a walk.
+    #[must_use]
+    pub fn way_in_sight(&self, from: Pos, to: Pos, sight: i32, rules: &Content) -> bool {
+        let movement = &rules.movement;
+        let cost = |t: Terrain| movement.cost(t);
+        let trunks = self.trunks();
+        let blocked = |p: Pos| trunks.blocks(p);
+        let mask = ground::walkable_mask(cost);
+        self.map
+            .search_gated(
+                from,
+                to,
+                sight,
+                movement.path_budget_tiles,
+                cost,
+                blocked,
+                || trunks.may_join(from, to, sight, mask),
+            )
+            .0
+            .is_some()
+    }
+
     /// How far a body standing on `pos` sees, in tiles on each axis
     /// (D32): the content's sight from the most open walkable ground it
     /// stands on or touches. In the heart of a wood, the forest's; at its
@@ -5855,17 +6135,33 @@ impl World {
     /// whose content has no light: there, the night's sight is the day's.
     #[must_use]
     pub fn lux_at(&self, pos: Pos, rules: &Content) -> Option<f64> {
+        let sky = self.sky_now(rules)?;
+        Some(self.lux_under(pos, rules, sky))
+    }
+
+    /// The sky's light now, in lux, before any canopy or fire: the same
+    /// for every body of a tick. `None` in a world whose content has no
+    /// light.
+    fn sky_now(&self, rules: &Content) -> Option<f64> {
         let light = rules.movement.light.as_ref()?;
         let now = self.time();
         let per_day = self.calendar.ticks_per_day();
         let dusk = per_day * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
-        let sky = sky::sky_lux(light, now.day, now.tick_of_day, per_day, dusk);
+        Some(sky::sky_lux(light, now.day, now.tick_of_day, per_day, dusk))
+    }
+
+    /// [`World::lux_at`] under the sky's light `sky` ([`World::sky_now`]),
+    /// the content having a light.
+    fn lux_under(&self, pos: Pos, rules: &Content, sky: f64) -> f64 {
+        let Some(light) = rules.movement.light.as_ref() else {
+            return sky;
+        };
         // The light of what burns near, under the canopy with it (D62).
-        Some(self.lit(
+        self.lit(
             pos,
             rules,
             sky::through_canopy(light, sky, self.map.get(pos) == Some(Terrain::Forest)),
-        ))
+        )
     }
 
     /// The sun's height above (or under) the horizon now, in whole
@@ -5893,6 +6189,18 @@ impl World {
         Some(sky::open_dark_tick(light, per_day, dusk).saturating_sub(now.tick_of_day))
     }
 
+    /// [`World::open_light_left_ticks`] where `pos` stands: under the
+    /// canopy of a wood the dark comes sooner (7 December 2026).
+    #[must_use]
+    pub fn light_left_ticks_at(&self, pos: Pos, rules: &Content) -> Option<u64> {
+        let light = rules.movement.light.as_ref()?;
+        let now = self.time();
+        let per_day = self.calendar.ticks_per_day();
+        let dusk = per_day * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
+        let forest = self.map.get(pos) == Some(Terrain::Forest);
+        Some(sky::dark_tick(light, per_day, dusk, forest).saturating_sub(now.tick_of_day))
+    }
+
     /// Whether the moon lights the sky now, above the stars' own glow (1
     /// December 2026). False in a world whose content has no light.
     #[must_use]
@@ -5913,14 +6221,28 @@ impl World {
     /// without the law in the content.
     #[must_use]
     pub fn sleep_holds(&self, body: &Body, rules: &Content) -> Option<bool> {
+        let mut hour = self.sleep_hour(rules)?;
+        Some(Self::sleep_holds_at(body, &mut hour))
+    }
+
+    /// The law of sleep at this tick's hour of the body clock, for
+    /// [`World::sleep_holds_at`] over many bodies: `None` without the law
+    /// in the content.
+    #[must_use]
+    pub fn sleep_hour<'a>(&self, rules: &'a Content) -> Option<content::SleepHour<'a>> {
         let sleep = rules.needs.sleep.as_ref()?;
         let per_day = self.calendar.ticks_per_day();
         let now = self.time();
         let dusk = per_day * u64::from(rules.needs.night_from_percent.get(now.season)) / 100;
-        let hour = sleep.hour_milli(now.tick_of_day, per_day, dusk);
+        Some(sleep.at_hour(sleep.hour_milli(now.tick_of_day, per_day, dusk)))
+    }
+
+    /// [`World::sleep_holds`] by the law at this tick's hour
+    /// ([`World::sleep_hour`]).
+    pub fn sleep_holds_at(body: &Body, hour: &mut content::SleepHour<'_>) -> bool {
         let c = &body.condition;
         let need = c.hunger.points().max(c.thirst.points());
-        Some(c.fatigue.0 / (GAUGE_SCALE / 10) >= sleep.onset_tenths(hour, false, need))
+        c.fatigue.0 / (GAUGE_SCALE / 10) >= hour.onset_tenths(false, need)
     }
 
     /// How far a body standing on `pos` sees a body, a camp or a landmark
@@ -5938,8 +6260,19 @@ impl World {
     /// `None` without a light in the content.
     #[must_use]
     pub fn seen_mm(&self, pos: Pos, rules: &Content, fruit: bool) -> Option<u32> {
+        self.seen_mm_under(pos, rules, fruit, self.sky_now(rules))
+    }
+
+    /// [`World::seen_mm`] under the sky's light `sky` ([`World::sky_now`]).
+    fn seen_mm_under(
+        &self,
+        pos: Pos,
+        rules: &Content,
+        fruit: bool,
+        sky: Option<f64>,
+    ) -> Option<u32> {
         let light = rules.movement.light.as_ref()?;
-        let lux = self.lux_at(pos, rules)?;
+        let lux = self.lux_under(pos, rules, sky?);
         let target = if fruit { &light.fruit } else { &light.body };
         Some(sky::seen_mm(
             light,
@@ -5954,9 +6287,15 @@ impl World {
     /// without a light in the content.
     #[must_use]
     pub fn picking_permille(&self, pos: Pos, rules: &Content) -> u64 {
+        self.picking_permille_under(pos, rules, self.sky_now(rules))
+    }
+
+    /// [`World::picking_permille`] under the sky's light `sky`
+    /// ([`World::sky_now`]).
+    fn picking_permille_under(&self, pos: Pos, rules: &Content, sky: Option<f64>) -> u64 {
         match (
             rules.movement.light.as_ref(),
-            self.seen_mm(pos, rules, true),
+            self.seen_mm_under(pos, rules, true, sky),
         ) {
             (Some(light), Some(mm)) => {
                 (u64::from(mm) * 1000 / u64::from(light.reach_mm.max(1))).min(1000)
@@ -5972,9 +6311,15 @@ impl World {
     /// nothing. 1000 without a light in the content.
     #[must_use]
     pub fn dark_pace_permille(&self, pos: Pos, rules: &Content) -> u32 {
+        self.dark_pace_permille_under(pos, rules, self.sky_now(rules))
+    }
+
+    /// [`World::dark_pace_permille`] under the sky's light `sky`
+    /// ([`World::sky_now`]).
+    fn dark_pace_permille_under(&self, pos: Pos, rules: &Content, sky: Option<f64>) -> u32 {
         match (
             rules.movement.light.as_ref(),
-            self.seen_mm(pos, rules, false),
+            self.seen_mm_under(pos, rules, false, sky),
         ) {
             (Some(light), Some(mm)) => {
                 let sight = u64::from(light.pace_sight_mm.max(1));
@@ -9552,6 +9897,65 @@ mod tests {
     }
 
     #[test]
+    fn a_thing_lying_is_gone_after_the_journees_its_material_lasts() {
+        // 7 December 2026: scavengers and rot take a corpse in the
+        // journées of its material's `gone_days` (three in the content);
+        // a branch made so here, a flint that lasts beside it.
+        let mut w = fed_world();
+        let mut rules = without_thirst();
+        let branch = rules.material_index("branch").unwrap();
+        rules.materials[branch].gone_days = 3;
+        let per_day = w.calendar().ticks_per_day();
+        let rotting = w.spawn_item("branch", 1_500, Pos::new(2, 2));
+        let flint = w.spawn_item("flint", 400, Pos::new(2, 3));
+        w.advance(3 * per_day - 1, &rules, &mut Vec::new());
+        assert!(w.item(rotting).is_some(), "still lying");
+        let mut events = Vec::new();
+        w.advance(per_day, &rules, &mut events);
+        assert!(w.item(rotting).is_none(), "gone");
+        assert!(events.iter().any(|e| matches!(e,
+            Event::ItemRemoved { item, at, .. } if *item == rotting && *at == Pos::new(2, 2))));
+        assert!(w.item(flint).is_some(), "a stone lasts");
+    }
+
+    #[test]
+    fn a_corpse_rots_in_three_journees_and_its_bones_stay_where_it_lay() {
+        // 7 December 2026: the content's corpse lasts three journées
+        // (Reeves 2009); the dead is still seen lying there, as bones
+        // (Behrensmeyer 1978).
+        let mut w = fed_world();
+        let mut rules = without_thirst();
+        rules.materials = Content::from_ron(
+            include_str!("../../../content/materials.ron"),
+            crate::content::SAMPLE_SPAWNS,
+            crate::content::SAMPLE_MOVEMENT,
+            crate::content::SAMPLE_NEEDS,
+        )
+        .unwrap()
+        .materials;
+        assert_eq!(rules.material("corpse").unwrap().gone_days, 3);
+        let per_day = w.calendar().ticks_per_day();
+        let mut events = Vec::new();
+        w.die(BodyId(1), Death::Starved, &rules, &mut events);
+        let corpse = events
+            .iter()
+            .find_map(|e| match e {
+                Event::BodyDied { corpse, .. } => Some(*corpse),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(w.lying_dead(BodyId(1), corpse), Some(Pos::new(1, 1)));
+        w.advance(3 * per_day + 1, &rules, &mut Vec::new());
+        assert!(w.item(corpse).is_none(), "the flesh gone");
+        assert_eq!(
+            w.lying_dead(BodyId(1), corpse),
+            Some(Pos::new(1, 1)),
+            "its bones"
+        );
+        assert_eq!(w.lying_dead(BodyId(2), ItemId(999)), None);
+    }
+
+    #[test]
     fn starving_drains_vitality_and_kills_leaving_a_corpse() {
         let mut w = fed_world();
         let mut events = Vec::new();
@@ -10266,6 +10670,65 @@ mod tests {
             }
         }
         assert_eq!(w.body(BodyId(1)).expect("body 1").at(), target.centre());
+    }
+
+    #[test]
+    fn a_walk_planned_again_is_read_back_until_a_tree_falls() {
+        let mut w = wooded_world();
+        let mut rules = wooded_rules();
+        let open = |w: &World, p: Pos| {
+            w.map()
+                .get(p)
+                .and_then(|t| rules.movement.cost(t))
+                .is_some()
+                && !w.is_trunk(p)
+        };
+        let (chunk, lone) = every_chunk(&w)
+            .into_iter()
+            .flat_map(|c| w.trees_in(c).iter().map(|t| (c, *t)).collect::<Vec<_>>())
+            .find(|(_, t)| {
+                let t = t.at.tile();
+                (-3..=3).all(|dy| {
+                    (-8..=8).all(|dx| (dx, dy) == (0, 0) || open(&w, Pos::new(t.x + dx, t.y + dy)))
+                })
+            })
+            .expect("a lone tree in the meadow");
+        let tile = lone.at.tile();
+        let (start, target) = (Pos::new(tile.x - 8, tile.y), Pos::new(tile.x + 8, tile.y));
+        let mut events = Vec::new();
+        w.queue(Intention::Teleport {
+            body: BodyId(1),
+            target: start,
+        });
+        w.advance(1, &rules, &mut events);
+        // No search: the body walks straight, stepping round the trunk.
+        rules.movement.path_budget_tiles = 1;
+        let index = w.index_of(BodyId(1)).expect("body 1");
+        let sight = 20;
+        let fresh = |w: &World| format!("{:?}", w.plan_walk(index, target, sight, &rules));
+        let round = fresh(&w);
+        assert_eq!(
+            format!("{:?}", w.plan_kept(index, target, sight, &rules)),
+            round
+        );
+        // Read back, the same plan and the same work.
+        assert_eq!(
+            format!("{:?}", w.plan_kept(index, target, sight, &rules)),
+            round
+        );
+        // The tree felled, the way is planned again: straight on now.
+        let mut changes = crate::changes::ChunkChanges {
+            version: 3,
+            ..Default::default()
+        };
+        changes.felled.insert(lone.key);
+        w.restore_changes(chunk, changes);
+        let straight = fresh(&w);
+        assert_ne!(straight, round, "the trunk no longer stands in the way");
+        assert_eq!(
+            format!("{:?}", w.plan_kept(index, target, sight, &rules)),
+            straight
+        );
     }
 
     #[test]

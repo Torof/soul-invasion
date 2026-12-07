@@ -35,9 +35,9 @@
 //!    its load is not full, it gathers from the nearest tree or plant it
 //!    knows bearing food now.
 //!    It works at it until the plant is bare or its load full (or night,
-//!    thirst or hunger calls it away). The plant is chosen once in the
-//!    content's `thought.plant_choice_hours` (D53): on its way to one it
-//!    sticks to it unless it is spent or out of reach, or a need calls.
+//!    thirst or hunger calls it away). The plant and the place are chosen
+//!    once an outing (the light brain, lot 3): on its way to one it sticks
+//!    to it unless it is spent or out of reach, or a need calls.
 //! 5. Otherwise, by day: home to the camp if it is away, and waits there.
 //!
 //! It remembers the **places** where it saw trees and plants bearing food
@@ -86,6 +86,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::content::{Content, Decisions, Fire, Reputation, Temperance, Trials};
 use crate::crops::{self, Bearer, Source};
@@ -94,17 +95,24 @@ use crate::lru::Lru;
 use crate::map::{CHUNK_SIZE, ChunkPos, FinePos, Map, Pos, Terrain};
 use crate::memory::{self, Access, Fared, Record, RecordId, Store};
 use crate::{Blockage, Body, BodyId, Event, GATHER_REACH_MM, Intention, ItemId, World};
+use going::Going;
 
 mod acting;
 mod bed;
 mod carer;
 #[cfg(test)]
 mod carer_tests;
+mod carte;
 mod causes;
+mod clock;
+mod cost;
 mod deaths;
 mod dependence;
 mod doubt;
 mod effort;
+mod going;
+#[cfg(test)]
+mod going_tests;
 mod handwork;
 #[cfg(test)]
 mod kit_tests;
@@ -120,10 +128,15 @@ mod search_tests;
 mod store;
 #[cfg(test)]
 mod wake_tests;
+mod weigh;
 mod worth;
 #[cfg(test)]
 mod worth_tests;
+pub use carte::{
+    Barred as ObstacleBarred, Carte, Fade, Kind as LandmarkKind, Learnt, Size as CarteSize,
+};
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
+pub use cost::{AGES, Cost, PIECES, Parts, Wake, age_group};
 pub use deaths::DeathLearnt;
 pub use dependence::{Bond, Count as DependenceCount, Giver};
 pub use doubt::{Checked, Doubted};
@@ -316,6 +329,141 @@ enum Doing {
     Carer(BodyId),
 }
 
+/// What its map answers to « can I get there, which way » (lot 3 of the
+/// mental map, [`Mind::reach`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MapReach {
+    /// At hand, or in its sight with nothing it keeps across the line:
+    /// straight, the world's reflex finding the way it sees.
+    Seen,
+    /// A way it knows: the walk.
+    Known(carte::Walk),
+    /// An obstacle it keeps across the line, no way known: out of reach
+    /// from here.
+    Barred,
+    /// Beyond what it knows: straight, as far as it knows.
+    Unknown,
+}
+
+/// What a search of a way round did (lot 2b of the mental map,
+/// [`News::Detour`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DetourStep {
+    /// A search began, to a goal new to it.
+    Began,
+    /// It walked one more point of it.
+    Walked,
+    /// Back where it began, it turned to the other side.
+    Turned,
+    /// It knew no way round: both sides went round, or every bearing in
+    /// its view was barred.
+    GaveUp,
+}
+
+impl DetourStep {
+    /// Every step, in order.
+    pub const ALL: [Self; 4] = [Self::Began, Self::Walked, Self::Turned, Self::GaveUp];
+
+    /// Its name in the measures.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Began => "began",
+            Self::Walked => "walked",
+            Self::Turned => "turned",
+            Self::GaveUp => "gave_up",
+        }
+    }
+}
+
+/// A way round searched (lot 2b of the mental map, the study's step 4:
+/// unknown, straight; barred, a detour it walks and keeps): the goal, the
+/// side it keeps the obstacle on, where its search began, whether it
+/// walked out of sight of there since, whether it turned back to the
+/// other side already, the point it walks to now and where it chose it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Detour {
+    goal: Pos,
+    /// 1: it turns left of the goal's bearing to find open ground; -1,
+    /// right.
+    side: i32,
+    start: Pos,
+    away: bool,
+    turned: bool,
+    at: Pos,
+    /// Where it stood when it chose `at`.
+    stood: Pos,
+    /// Where the world last stopped it on this search (blocked or
+    /// refused): stopped there again, it has come round to where it was.
+    stopped: Option<Pos>,
+    /// The points this search reached (lot 3e), as its map stood
+    /// ([`carte::Carte::news`]).
+    searched: Searched,
+    /// The tiles it walked on this search (the one weighing, 5 December
+    /// 2026).
+    walked: u64,
+    /// What it was ready to spend on the way round when it began, in
+    /// kilojoules: the walk its learnt detour gave it then
+    /// ([`search_kj`]).
+    accepted_kj: u64,
+}
+
+/// The most points of a search of a way round a mind keeps (lot 3e of
+/// the mental map, 5 December 2026): some 32 legs of a sight each, the
+/// oldest forgotten first. Not a give-up: going on is weighed
+/// ([`search_kj`]).
+const SEARCH_POINTS: usize = 32;
+
+/// The goals a mind keeps given up at once (lot 3e of the mental map,
+/// decided by the coordinator on 5 December 2026): the last four.
+const GIVEN_UP: usize = 4;
+
+/// The points a search of a way round reached (lot 3e of the mental
+/// map), and what its map knew then: when it learns something new, the
+/// points no longer bar a heading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Searched {
+    points: [Pos; SEARCH_POINTS],
+    len: usize,
+    news: u32,
+}
+
+impl Searched {
+    fn new(news: u32) -> Self {
+        Self {
+            points: [Pos::new(0, 0); SEARCH_POINTS],
+            len: 0,
+            news,
+        }
+    }
+
+    /// `here` reached: kept unless a point within [`ELBOW_TILES`] of it
+    /// is; with no room left, the oldest point is forgotten (a memory's
+    /// room, not a give-up: the one weighing, 5 December 2026).
+    fn reach(&mut self, here: Pos) {
+        if self.points[..self.len]
+            .iter()
+            .any(|&p| within(p, here, ELBOW_TILES))
+        {
+            return;
+        }
+        if self.len == SEARCH_POINTS {
+            self.points.copy_within(1.., 0);
+            self.len -= 1;
+        }
+        self.points[self.len] = here;
+        self.len += 1;
+    }
+
+    /// Whether `end` lies within [`ELBOW_TILES`] of a point reached other
+    /// than where it stands, `here`: walked to already on this search.
+    fn walked(&self, end: Pos, here: Pos) -> bool {
+        self.points[..self.len]
+            .iter()
+            .any(|&p| !within(p, here, ELBOW_TILES) && within(p, end, ELBOW_TILES))
+    }
+}
+
 /// What a mind watches without a thought (D56, the audit of wakes, step
 /// 3, `decisions.behind_glance`): it thinks when what it waits for comes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -357,10 +505,11 @@ struct Place {
     /// The crop years it found the place bare for, by kind: left alone
     /// until the next.
     spent: Vec<(u16, u64)>,
-    /// The tick before which it is left alone: nothing could be gathered
-    /// there for now (its plants still ripening, a gather refused). It
-    /// tries again [`RETRY_HOURS`] later, or another place meanwhile.
-    not_before: Option<u64>,
+    /// Why it is out of its choices for now (lot A of the search for
+    /// food, 5 December 2026): searched and nothing worth a step found, or
+    /// its mates at its plants; only news opens it again ([`Closed`]).
+    /// Before, left alone [`RETRY_HOURS`] after, a written hour.
+    closed: Option<Closed>,
     /// The record it holds of this place (D55): its own, told at the
     /// fire; or one heard, by whom and when. `None` for a draft never
     /// told: what it saw is in `kinds`.
@@ -371,51 +520,113 @@ struct Place {
     /// (D55): the bare place is told tonight, worth telling as much as
     /// the rumour was; 0 when none.
     rumour_kj: u64,
-    /// Seen, not reached (D53, amended 24 November 2026): its own mark,
-    /// a walk to it barred by water or rock, or one heard at the fire.
-    /// The place is no longer chosen nor called while it holds; it clears
-    /// only when the body itself stands on it, or hears the way there, a
-    /// passage (amended 26 November 2026).
-    barred: Option<Mark>,
     /// The last day it stood on the place.
     stood: Option<u32>,
-    /// The passage it knows to the place (D53, amended 26 November 2026):
-    /// its own, found standing there, or heard at the fire.
-    passage: Option<Passage>,
 }
 
-/// A passage a body holds (D53, amended 26 November 2026; the project
-/// lead, 24 November 2026: "Une personne qui trouve le chemin vient le
-/// dire"): the elbow of a way through which a place across water or rock
-/// was reached, a ford, the end of a lake; a second elbow before it when
-/// the first is not on a clear line from the camp. Two legs, or three at
-/// most.
+/// Why a place is out of a body's choices (lot A of the search for food,
+/// 5 December 2026; the project lead: « elle n'y revient pas tant que rien
+/// de neuf ne lui dit que ça a changé », no written duration).
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Passage {
-    /// The elbows, the nearest the camp first: one or two.
-    via: Vec<Pos>,
-    /// The day it found it, heard it or last walked through it: forgotten
-    /// the content's `passages.fade_seasons` later.
-    day: u32,
-    /// The record it holds (D55): its own, told at the fire; or one heard,
-    /// by whom and when. `None` for a draft never told.
-    access: Option<Access>,
-}
-
-/// A mark of seen, not reached a body holds (D53, amended 24 November
-/// 2026), as it holds a place (D55).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mark {
-    /// Its own, not yet told: the day its walk was barred.
-    Draft(u32),
-    /// The record it holds: its own, told at the fire; or one heard, by
-    /// whom and when.
-    Held(Access),
+enum Closed {
+    /// It searched the place on `day` and found nothing worth a step;
+    /// `kj`, the fullest hour it saw there then. Open again when it sees a
+    /// plant there fuller than that ([`remember_places`]), when it is told
+    /// at the fire of a visit later than its own ([`Mind::hear`]), or when
+    /// a new crop of a kind of the place came on after, by its seasons
+    /// ([`Place::closed_now`]).
+    Searched { day: u32, kj: u64 },
+    /// Its mates were at the place's plants: open again when it sees the
+    /// place without them, or one of them elsewhere ([`see_mates_gone`]).
+    Mates(Vec<BodyId>),
 }
 
 /// The day of the world as a `u32`.
 fn today_u32(world: &World) -> u32 {
     u32::try_from(today(world)).unwrap_or(u32::MAX)
+}
+
+/// The journées of a season: a quarter of the cycle (D67's measure of a
+/// memory's doubt).
+fn season_days(world: &World) -> u32 {
+    world.calendar().days_per_cycle() / 4
+}
+
+/// `body`, barred at `at` going to `toward` by `reason` (an `Event::BodyBlocked` or
+/// `MoveRefused` it heard): its map keeps what barred it where it stands
+/// (lot 2 of the mental map, 4 December 2026), one place in the code for
+/// every walk, whatever it was for; the measures told.
+fn keep_obstacle(
+    world: &World,
+    rules: &Content,
+    (body, (at, toward), reason): (BodyId, (Pos, Pos), Blockage),
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) {
+    let kept = mind.keep_obstacle(world, rules, (at, toward), reason);
+    let now = world.tick().0;
+    let Some(kept) = kept else {
+        news.push(News::ObstacleKept {
+            body,
+            cause: Blockage::NoWay,
+            new: false,
+            at: now,
+        });
+        return;
+    };
+    // A measure (D53, amended 26 November 2026): the days a walk of it
+    // was barred by water.
+    let day = today_u32(world);
+    if reason == Blockage::Water && mind.water_day != day {
+        mind.water_day = day;
+        news.push(News::Route {
+            body,
+            place: (at.x, at.y),
+            step: RouteStep::WaterDay,
+            at: now,
+        });
+    }
+    news.push(News::ObstacleKept {
+        body,
+        cause: kept.cause,
+        new: kept.new,
+        at: now,
+    });
+    news.extend(map_news(body, &mut mind.carte, now));
+}
+
+/// Where `mind`'s body, standing at `here`, sets off on the walk its
+/// `decision` gives (7 December 2026): a walk to a new target begins
+/// here; the same target asked again goes on from where it began; any
+/// other order ends the walk.
+fn set_off_at(mind: &mut Mind, here: Pos, decision: Option<&Decision>) {
+    match decision.map(|d| &d.intention) {
+        Some(Intention::MoveTo { target, .. }) => {
+            if mind.set_off_at.is_none_or(|(_, to)| to != *target) {
+                mind.set_off_at = Some((here, *target));
+            }
+        }
+        Some(_) => mind.set_off_at = None,
+        None => {}
+    }
+}
+
+/// What `body`'s map let go and lived since last read (lot 2; 6 December
+/// 2026), as news: the measures.
+fn map_news(body: BodyId, carte: &mut Carte, now: u64) -> impl Iterator<Item = News> {
+    let faded = carte
+        .faded()
+        .into_iter()
+        .map(move |why| News::ObstacleFaded { body, why, at: now });
+    let lived = carte.map_news().into_iter().map(move |n| match n {
+        carte::MapNews::Crossed => News::ObstacleCrossed { body, at: now },
+        carte::MapNews::Forgot { turns } => News::RouteForgotten {
+            body,
+            turns,
+            at: now,
+        },
+    });
+    faded.chain(lived)
 }
 
 /// A place found bare where the record it held said food (D55, amended by
@@ -482,9 +693,20 @@ impl Place {
         }
     }
 
-    /// Marked seen, not reached.
-    fn is_barred(&self) -> bool {
-        self.barred.is_some()
+    /// Whether it is out of its choices now ([`Closed`]): its mates seen
+    /// at it, or searched with nothing found and no crop of its kinds come
+    /// on since, by what the body lived (`known`).
+    fn closed_now(&self, known: &Seasons) -> bool {
+        match &self.closed {
+            None => false,
+            Some(Closed::Mates(_)) => true,
+            Some(Closed::Searched { day, .. }) => !self.kinds.iter().any(|seen| {
+                known
+                    .lived(seen.kind)
+                    .and_then(|l| l.came)
+                    .is_some_and(|(_, came)| came > *day)
+            }),
+        }
     }
 
     /// Found bare of `kind` for the crop's `year`.
@@ -1169,56 +1391,6 @@ struct Day {
 /// 23 November 2026): the least lived forgotten first.
 const LIVED_MAX: usize = 8;
 
-/// The way a body came (D53, amended 25 November 2026, the project lead:
-/// "the way home is the way it came"): a point of its walk kept each time
-/// it stands this many tiles from the last one kept.
-const TRAIL_STEP_TILES: i64 = 16;
-
-/// The most points of the way it came a body keeps, the quick memory of
-/// its trip (amended 25 November 2026, the lead's "mémoire rapide du
-/// voyage"): 1,024 points of eight bytes, 8 KiB a body away at most,
-/// some sixteen thousand tiles of way. Past it, the points whose
-/// neighbours see each other along a clear line are let go first
-/// ([`thin_way`]), never one whose loss would send the way home
-/// across water or rock.
-const TRAIL_MAX: usize = 1024;
-
-/// The way a body walked between its home and the home it left last (D53,
-/// amended 30 November 2026; the project lead: "On se souvient du chemin
-/// pour aller à tel endroit… si on se souvient du chemin plutôt qu'autre
-/// chose, ça sera suffisant"). Its own walk, never told: no way it did not
-/// walk. One way a body, the last home it left: at most [`TRAIL_MAX`]
-/// points while it walks it, a few dozen once kept coarse.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct HomeWays {
-    /// The way it came from the home it left last, kept as
-    /// [`Mind::trail`] is, from that home, while it walks to its new one;
-    /// standing there, kept coarse ([`coarse_way`]) and no longer walked.
-    /// Its home going back there, it is the way it came
-    /// ([`Mind::swap_trails`]).
-    left: Vec<Pos>,
-    /// The home that way started from.
-    left_home: Pos,
-    /// Whether it still walks that way: until it stands at its new home.
-    open: bool,
-    /// Whether [`Mind::trail`] is a way it walked between its home and the
-    /// home it left, not the way of an outing: walked from its start, not
-    /// after a straight walk stopped short ([`set_off`]).
-    remembered: bool,
-}
-
-impl HomeWays {
-    /// None walked yet, its home `home`.
-    fn at(home: Pos) -> Self {
-        Self {
-            left: Vec::new(),
-            left_home: home,
-            open: false,
-            remembered: false,
-        }
-    }
-}
-
 /// What a body believes of each kind's season (see the `impl`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Seasons {
@@ -1282,6 +1454,18 @@ impl Seasons {
             .ok()
             .map(|i| self.kinds[i])
             .filter(|k| k.2 > day)
+    }
+
+    /// The richest hour it believes a crop bearing now gives, as
+    /// `beliefs` value it, kJ (O25): what it may hope of land it does
+    /// not know.
+    fn richest_now(&self, beliefs: &store::Stores) -> u64 {
+        self.kinds
+            .iter()
+            .filter_map(|k| k.1)
+            .map(|b| beliefs.believed(b).kj)
+            .max()
+            .unwrap_or(0)
     }
 
     /// Whether it believes anything bearing, or knows no kind at all.
@@ -2077,42 +2261,42 @@ pub const FOLLOW_ASKED: u8 = 1;
 /// A follower went to a place another found and told.
 pub const FOLLOW_TOLD: u8 = 2;
 
-/// A step of a passage (D53, amended 26 November 2026), for the measures.
+/// A step of a body's map, or of the water's barring it answers (D53,
+/// amended 26 November 2026, then 4 December 2026: the passages replaced
+/// by the routes of the mental map), for the measures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PassageStep {
-    /// Its first walk of the day barred by water (told with the passages
-    /// on or off).
+pub enum RouteStep {
+    /// Its first walk of the day barred by water.
     WaterDay,
     /// It stood, the first time that day, on a place of its notebook that
-    /// a straight walk from its camp could not reach, water or rock in the
-    /// way (told with the passages on or off).
+    /// a straight walk from its camp could not reach, water or rock on the
+    /// line (the map's truth: a measure, not what it knows).
     Beyond,
-    /// It found a passage to the place, standing on it.
-    Found,
-    /// It told the passage at the fire.
-    Told,
-    /// It heard the passage at the fire and holds it now; `lifted`: a
-    /// mark of seen, not reached it held there was lifted.
-    Heard {
-        /// A mark lifted.
-        lifted: bool,
-    },
-    /// It began a walk through the passage: once a place and a day, a
-    /// walk taken up again after a drink or a meal the same walk.
-    Begun,
-    /// It stood on the place at the end of a walk through the passage,
-    /// the place lying `milliminutes` of its walk from its home in a
-    /// straight line.
+    /// It arrived at a landmark (`kind`) of its map, a new one or not, and
+    /// the thread it walked from the landmark it started at became a
+    /// route: `Some(true)` a route it knew, walked again; `Some(false)` a
+    /// new one; `None` no route (back where it started).
     Arrived {
+        /// The landmark's kind.
+        kind: carte::Kind,
+        /// The landmark was new.
+        new_landmark: bool,
+        /// The route walked, if any.
+        route: Option<bool>,
+    },
+    /// It began a walk by its map to a place of its notebook it did not
+    /// see on a clear line: once a place and a day, a walk taken up
+    /// again after a drink or a meal the same walk.
+    Begun,
+    /// It stood on the place at the end of a walk by its map, the place
+    /// lying `milliminutes` of its walk from its home in a straight line.
+    Reached {
         /// Thousandths of a game minute.
         milliminutes: u64,
     },
-    /// A walk through the passage barred by water or rock: the passage
-    /// dropped; `heard`: it had it from another.
-    Failed {
-        /// Heard, not its own.
-        heard: bool,
-    },
+    /// A walk by its map to a place barred by water or rock on a route's
+    /// leg: that route forgotten, it did not lead.
+    Failed,
 }
 
 /// What the brain tells of its trials (D50), drained with
@@ -2238,7 +2422,8 @@ pub enum News {
         push: u64,
         /// Its greatest surprise there, per mille of a day of need.
         surprise: u64,
-        /// Not pushed: the surprise alone was huge.
+        /// Not pushed: the surprise alone was huge (never since 4
+        /// December 2026: a move is called only when pushed, O28).
         huge: bool,
         /// The tick.
         at: u64,
@@ -2469,25 +2654,66 @@ pub enum News {
         /// In its camp's circle that night (D55), alone in it or not.
         at_fire: bool,
     },
-    /// `body` marked `place` seen, not reached (D53, amended 24 November
-    /// 2026): its own walk there was barred, or `heard` at the fire.
-    Barred {
+    /// `body`'s walk was barred where it stood (lot 2 of the mental map,
+    /// 4 December 2026): its map keeps an obstacle there, `new` or lived
+    /// again, for what it saw barring its line. A measure.
+    ObstacleKept {
         /// Who.
         body: BodyId,
-        /// The place.
-        place: PlaceKey,
-        /// What barred its own walk; `None` when heard at the fire.
-        cause: Option<Blockage>,
+        /// What it saw barring its line, water or rock; `NoWay` when none
+        /// lay in its view (lot 2b: a trunk, a thicket): nothing kept.
+        cause: Blockage,
+        /// No obstacle of its in that square before.
+        new: bool,
         /// When.
         at: u64,
     },
-    /// `body`'s mark on `place` cleared: it stood on it itself (the way
-    /// is not told: a mate who stood there does not clear it).
-    Reached {
+    /// `body` searched a way round an obstacle it keeps (lot 2b of the
+    /// mental map, `detour_step`): what it did. A measure.
+    Detour {
         /// Who.
         body: BodyId,
-        /// The place.
-        place: PlaceKey,
+        /// What.
+        step: DetourStep,
+        /// When.
+        at: u64,
+    },
+    /// `body`'s map let an obstacle go, and why (lot 2). A measure.
+    ObstacleFaded {
+        /// Who.
+        body: BodyId,
+        /// Why.
+        why: carte::Fade,
+        /// When.
+        at: u64,
+    },
+    /// `body` crossed or went round an obstacle its map keeps: lived
+    /// again, kept, the route past it kept as its passage (6 December
+    /// 2026). A measure.
+    ObstacleCrossed {
+        /// Who.
+        body: BodyId,
+        /// When.
+        at: u64,
+    },
+    /// `body`'s map forgot a route, its least used, and kept `turns` of
+    /// its turns as landmarks (6 December 2026). A measure.
+    RouteForgotten {
+        /// Who.
+        body: BodyId,
+        /// The turns kept.
+        turns: u32,
+        /// When.
+        at: u64,
+    },
+    /// `body`, lost off its way in the dark, saw a landmark or a point of
+    /// a way its map knows and took that way home, `tiles` long (6
+    /// December 2026). A measure.
+    WayFoundAgain {
+        /// Who.
+        body: BodyId,
+        /// The way's length, in tiles.
+        tiles: u32,
         /// When.
         at: u64,
     },
@@ -2561,16 +2787,17 @@ pub enum News {
         /// When.
         at: u64,
     },
-    /// A step of a passage, or of the water's barring it answers (D53,
-    /// amended 26 November 2026): a measure.
-    Passage {
+    /// A step of its map, or of the water's barring it answers (D53,
+    /// amended 26 November 2026 and 4 December 2026): a measure.
+    Route {
         /// Who.
         body: BodyId,
-        /// The place concerned; for [`PassageStep::WaterDay`], the tile
-        /// the body stood on.
+        /// The place concerned; for [`RouteStep::WaterDay`], the tile the
+        /// body stood on; for [`RouteStep::Arrived`], the landmark's
+        /// square.
         place: PlaceKey,
         /// What happened.
-        step: PassageStep,
+        step: RouteStep,
         /// When.
         at: u64,
     },
@@ -3252,18 +3479,33 @@ pub struct Mind {
     /// back there with nothing changed, it remembers what it saw instead of
     /// looking it all over again. Forgotten at nightfall.
     looks: Vec<(Pos, u64)>,
-    /// Where its last leg of looking around set off from.
-    set_off_from: Option<Pos>,
     /// The drinking places it knows, one a chunk.
     water: BTreeMap<ChunkPos, DrinkingPlace>,
-    /// The food it saw, and where.
-    food: BTreeMap<ItemId, Pos>,
+    /// The food it saw, where, and the kilojoules it saw it to be (its
+    /// kind and size, at sight; lot A of the search for food, 5 December
+    /// 2026: a walk to it is weighed as a trip).
+    food: BTreeMap<ItemId, (Pos, u64)>,
     /// The places where it saw trees and plants bearing food (D53).
     places: BTreeMap<PlaceKey, Place>,
     /// The trees and plants whose gather the world refused, and the tick
     /// before which each is left alone ([`RETRY_HOURS`]); a few at most.
     left_alone: BTreeMap<(ChunkPos, Source), u64>,
     doing: Doing,
+    /// The activity its last thought set going, that its body goes on
+    /// with piece after piece between two thoughts (the light brain, lot
+    /// 3: thinking and doing apart, [`going`]).
+    going: Option<going::Going>,
+    /// A piece of its activity ended this turn: its body does the next
+    /// one without a thought, or, seeing none, it thinks, woken by this
+    /// cause ([`going::piece`]).
+    go_on: Option<Wake>,
+    /// The place it chose to gather at and what it expected of it then,
+    /// the trip's worth by its memory (the light brain, lot 3): what it
+    /// sees there on arrival is judged against it.
+    expected: Option<(PlaceKey, i64)>,
+    /// The food lying at its feet it is eating mouthful after mouthful
+    /// (the light brain, lot 4): seen as it eats, while it is still there.
+    eating: Option<ItemId>,
     /// Which thresholds its gauges were past when it last thought:
     /// thirsty, parched, hungry, asleep, collapsed.
     past: (bool, bool, bool, bool, bool),
@@ -3277,34 +3519,18 @@ pub struct Mind {
     /// What barred its walk since it last thought: blocked short of its
     /// target with no way seen, or refused at the start (D32).
     blocked: Option<Blockage>,
-    /// The places it marked seen, not reached, since its last fire, with
-    /// the day: told at the next one like a denial.
-    barred_new: Vec<(PlaceKey, u32)>,
-    /// The places it found a passage to since its last fire (D53, amended
-    /// 26 November 2026): told at the next one.
-    passages_new: Vec<PlaceKey>,
-    /// Its walk through a passage (D53, amended 26 November 2026): the
-    /// place, and the next elbow it walks to ([`VIA_PLACE`]: the place
-    /// itself, its last leg; [`VIA_STRAIGHT`]: straight, no passage).
-    via: Option<(PlaceKey, u8)>,
-    /// The place and the day of its last walk through a passage begun: a
-    /// walk taken up again after a drink or a meal is the same walk (a
-    /// measure).
-    via_begun: Option<(PlaceKey, u32)>,
+    /// The place and the day of its last walk by its map to a place
+    /// begun: a walk taken up again after a drink or a meal is the same
+    /// walk (a measure).
+    map_walk_begun: Option<(PlaceKey, u32)>,
     /// The last day a walk of it was barred by water: a measure.
     water_day: u32,
-    /// The places it could not walk to, and the day it tried: left alone
-    /// until the next day, when it may stand elsewhere.
-    out_of_reach: BTreeMap<PlaceKey, u64>,
     /// The chunks in sight from `plants_from` whose plants were not
     /// placed yet ([`COLD_CHUNKS_PER_SECOND`]): learnt at the next turns.
     unseen: Vec<ChunkPos>,
     /// The tick it thinks at for the dawn or the nightfall
     /// ([`WAKE_SPREAD_SECONDS`]), unless it thought since.
     wake_at: Option<u64>,
-    /// The tick it chose the plant it is going to gather from at: kept
-    /// for the content's `thought.plant_choice_hours` (D53).
-    chose_at: Option<u64>,
     /// What it said at the fire it will do today (D56), and how far it is.
     plan: Option<Plan>,
     /// The goal it holds over several days, if any (D56, amended 24
@@ -3353,6 +3579,10 @@ pub struct Mind {
     /// December 2026): the risk it puts on a walk home in the dark and
     /// what it accuses. `None` without the belief.
     dark_fear: Option<DarkFear>,
+    /// What a night lying out costs it now against its night at home, in
+    /// kilojoules (the one weighing, 5 December 2026; [`Trip::out_kj`]),
+    /// read at each thought.
+    out_kj: u64,
     /// The places its notebook forgot for want of room, and the tiles from
     /// home they lay at, summed: a measure.
     forgotten: (u64, u64),
@@ -3374,37 +3604,87 @@ pub struct Mind {
     /// The corner it picks plant after plant (D53, amended 3 December
     /// 2026): the hand goes on to the next without weighing it again.
     corner: Option<Corner>,
+    /// The plants of its corner's kind it read when it weighed the corner
+    /// (the light brain, lot 3): its hand goes on among them, what is left
+    /// on each seen afresh, without reading the place again.
+    corner_plants: Vec<(Aim, Bears)>,
+    /// When its weighing of a rest is due again (the light brain, lot 3):
+    /// the tick its last weighing said to weigh again, `u64::MAX` when it
+    /// named none; `None`, at the next thought or piece. An activity's
+    /// pieces weigh a rest only then, as a thought woke for it before.
+    rest_due: Option<u64>,
+    /// The hour it set itself for its outing (step 3 of the core
+    /// refound, 7 December 2026, [`clock`]): one alarm for the whole
+    /// outing; `None` at its camp.
+    clock: Option<clock::Clock>,
+    /// Its walk home under way, away from its camp: the tick it set off
+    /// and the ticks it expected it to take ([`clock::homeward`]).
+    homeward: Option<(u64, u64)>,
+    /// By how many ticks its last returns overran what it expected, the
+    /// oldest first ([`clock::RETURNS_KEPT`] at most): its margin is read
+    /// from them ([`clock::margin_ticks`]).
+    overruns: Vec<u64>,
+    /// Its searches of a way round as it lived them (the light brain, lot
+    /// 3): found (the line to its goal came open), given up.
+    searches: (u32, u32),
     /// Whom it believes best at each activity of the content's
     /// `reputation` (D56, PR 1 ter): one at most an activity.
     reputed: Vec<Belief>,
     /// Why it first went home from gathering today, and what it carried
     /// then (a measure, told at nightfall).
     stop: Option<(u8, u64)>,
-    /// The way it came since it left its home (D53, amended 25 November
-    /// 2026): points of its walk [`TRAIL_STEP_TILES`] apart, its loops
-    /// cut, the nearest home first. Walked back when the way home stops.
-    trail: Vec<Pos>,
-    /// The home its way started from: another home, another way.
-    trail_home: Pos,
-    /// The point of its way it walks back to, stopped short of its camp.
-    back_to: Option<Pos>,
-    /// How far, on each axis, its sense of the way strays from the truth
-    /// while it walks home in the dark out of sight of its camp and its
-    /// fire (1 December 2026): its goals lie that much off. Cleared when
-    /// it sees its camp or the fire, and when the dark ends.
-    astray: Option<(i32, i32)>,
+    /// Its mental map (D53, amended 4 December 2026, [`carte`]): the
+    /// landmarks it lived, the routes it walked between them, the day's
+    /// thread since the last landmark, and the walk by the map it walks
+    /// now. It replaces the way it came from home, the point of it it
+    /// walked back to, the passages and the way between two homes.
+    carte: carte::Carte,
+    /// The direction, in degrees, its sense of the way strays from the
+    /// truth while it walks home in the dark out of sight of its camp and
+    /// its fire (1 December 2026): each goal lies off that way by a share
+    /// of the walk to it (corrected 4 December 2026: the error of a sense
+    /// of one's own motion grows with the walk made, Loomis et al. 1993).
+    /// Cleared when it sees its camp or the fire, and when the dark ends.
+    astray: Option<u64>,
+    /// The way round it searches to a goal whose line an obstacle it
+    /// keeps bars, with no way it knows (lot 2b of the mental map,
+    /// [`detour_step`]).
+    detour: Option<Detour>,
+    /// Where it stood when it set off on its walk to a target, and that
+    /// target (7 December 2026): the line it set off on, what the world
+    /// barring that walk teaches it ([`Mind::keep_obstacle`]).
+    set_off_at: Option<(Pos, Pos)>,
+    /// What its searches of a way round did since last told (a measure).
+    detour_news: Vec<DetourStep>,
+    /// The goals whose search of a way round it gave up, with what its
+    /// map knew then (lot 3e of the mental map): no new search toward
+    /// them until it learns something new ([`carte::Carte::news`]); a
+    /// change of goal does not clear them. The last [`GIVEN_UP`].
+    given_up: Vec<(Pos, u32)>,
+    /// Where it stood and the target of the walk the world last refused
+    /// it, water or rock at its very feet (lot 2b, [`not_again`]).
+    refused: Option<(FinePos, Pos)>,
     /// The tick it got lost in this dark ([`lost_in_the_dark`]): it knows
     /// it, and lies where it is till the light, unless it sees or hears
     /// its camp (B7, amended 2 December 2026). Cleared in the light.
     lost_dark: Option<u64>,
+    /// The journée and the length in tiles of the way home it last found
+    /// again, lost off its way in the dark ([`found_again`]): it takes a
+    /// way it sees again only when it is shorter.
+    found_again: Option<(u32, u64)>,
+    /// What its map knew ([`carte::Carte::news`]), the goal and the tiles
+    /// it walked searching a way round to it since ([`detour_step`]): a
+    /// search begun again for the same goal, nothing new learnt, reckons
+    /// from what it walked already without finding it (6 December 2026).
+    search_walked: Option<(u32, Pos, u64)>,
+    /// The journée and the goal whose search it left for want of light
+    /// ([`search_in_light`]): not begun again before the next journée.
+    no_light: Option<(u32, Pos)>,
     /// Its drowsiness and the dark, as it last felt them ([`Sensed`]).
     felt: Sensed,
     /// The journée it chose, in the dark, to lie where it stood rather
     /// than walk home (1 December 2026).
     lay_out: Option<u64>,
-    /// The way it walked between its home and the home it left (D53,
-    /// amended 30 November 2026).
-    home_ways: HomeWays,
     /// The dated facts it keeps on its companions as a caller (D56, PR 1
     /// ter), the oldest first: at most the content's
     /// `decisions.facts_kept`.
@@ -3443,9 +3723,6 @@ pub struct Mind {
     /// it lays): eaten, its `hearth_carried_kj` is lowered to what it
     /// holds, and what it ate it owes its hearth again.
     hearth_meal: Option<u64>,
-    /// The day it could not reach its hearth's reserve: not again that
-    /// day (D58).
-    hearth_barred: Option<u64>,
     /// What it believes food keeps and it eats in a day, and the reserve
     /// it wants from them (O11).
     stores: store::Stores,
@@ -3505,14 +3782,26 @@ pub struct Mind {
     /// The day its trip began, the day it first chose to stay out; `None`
     /// once home.
     trip_from: Option<u64>,
-    /// The tick its point of no return may come at the earliest, walking
-    /// straight away from its camp: looked at then, without a thought.
-    turn_at: Option<u64>,
     /// What a group's caller, or a member waiting by its caller, watches
     /// without a thought (D56, the audit of wakes, step 3).
     glance: Option<Glance>,
     /// How many times it thought.
     thoughts: u64,
+    /// What woke it since its last thought, for the measure of the
+    /// brain's cost ([`cost::Wake`]); no rule reads it. Written only by
+    /// the door of wakes ([`Mind::wake`]).
+    woke: cost::Woke,
+    /// The last order its thought or a piece of its activity gave its
+    /// body, for the register of wakes ([`cost::Cost::changed`]): a
+    /// thought that gives the same one again, its activity the same,
+    /// changed nothing. No rule reads it.
+    told: Option<Intention>,
+    /// The kind of that last order, read where it was given, for the
+    /// coarse register ([`cost::same_again`]). No rule reads it.
+    told_kind: Option<cost::OrderKind>,
+    /// The last thing it was about after a thought, and the journée,
+    /// for the coarse register ([`cost::same_again`]). No rule reads it.
+    last_act: Option<(cost::Act, u64)>,
     /// Its hands (D57): what it tries, steps to and practised.
     handwork: Handwork,
     /// The problems it lived and still remembers (D50, amended 26
@@ -3683,7 +3972,6 @@ impl Mind {
             changed_day: None,
             copied_night: None,
             looked_from: None,
-            set_off_from: None,
             plants_from: None,
             looks: Vec::new(),
             water: BTreeMap::new(),
@@ -3691,19 +3979,18 @@ impl Mind {
             places: BTreeMap::new(),
             left_alone: BTreeMap::new(),
             doing: Doing::Nothing,
+            going: None,
+            go_on: None,
+            expected: None,
+            eating: None,
             past: (false, false, false, false, false),
             due: true,
             stopped: false,
             blocked: None,
-            barred_new: Vec::new(),
-            passages_new: Vec::new(),
-            via: None,
-            via_begun: None,
+            map_walk_begun: None,
             water_day: u32::MAX,
-            out_of_reach: BTreeMap::new(),
             unseen: Vec::new(),
             wake_at: None,
-            chose_at: None,
             plan: None,
             goal: None,
             calling: None,
@@ -3718,22 +4005,34 @@ impl Mind {
             room_g: 0,
             light_umin: u64::MAX,
             dark_fear: None,
+            out_kj: u64::MAX,
             forgotten: (0, 0),
             gathered: (0, 0),
             habit: Vec::new(),
             bare_today: 0,
             corner: None,
+            corner_plants: Vec::new(),
+            rest_due: None,
+            clock: None,
+            homeward: None,
+            overruns: Vec::new(),
+            searches: (0, 0),
             reputed: Vec::new(),
             companions: Vec::new(),
             stop: None,
-            trail: Vec::new(),
-            trail_home: home,
-            back_to: None,
+            carte: carte::Carte::default(),
             astray: None,
+            detour: None,
+            set_off_at: None,
+            refused: None,
+            detour_news: Vec::new(),
+            given_up: Vec::new(),
             lost_dark: None,
+            found_again: None,
+            search_walked: None,
+            no_light: None,
             felt: Sensed::default(),
             lay_out: None,
-            home_ways: HomeWays::at(home),
             drank_at: 0,
             walked_today: 0,
             from_home: 0,
@@ -3757,7 +4056,6 @@ impl Mind {
             hearth_carried_kj: 0,
             hearth_seen: None,
             hearth_meal: None,
-            hearth_barred: None,
             stores: store::Stores::default(),
             fire_seen: None,
             walks: 0,
@@ -3774,9 +4072,12 @@ impl Mind {
             leg: None,
             out: None,
             trip_from: None,
-            turn_at: None,
             glance: None,
             thoughts: 0,
+            woke: 0,
+            told: None,
+            told_kind: None,
+            last_act: None,
             handwork: Handwork::default(),
             problems: Vec::new(),
             learner: Learner::default(),
@@ -3791,16 +4092,34 @@ impl Mind {
         }
     }
 
+    /// The door of wakes: `why` woke it, it thinks at the next turn.
+    /// The only writer of `due` set and of `woke`. A time it set itself
+    /// that rings ([`Wake::Timer`]) is told as the timer only when
+    /// nothing else woke it: it may be the delivery of a wake spread or
+    /// put off ([`Mind::wake_later`]), told by that wake's cause.
+    fn wake(&mut self, why: Wake) {
+        if why != Wake::Timer || self.woke == 0 {
+            self.woke |= why.bit();
+        }
+        self.due = true;
+    }
+
+    /// `why` woke it, for a thought at tick `at` (now, or later: the
+    /// time it set itself rings then, [`Wake::Timer`]).
+    fn wake_later(&mut self, now: u64, at: u64, why: Wake) {
+        if at == now {
+            self.wake(why);
+        } else {
+            self.woke |= why.bit();
+            self.wake_at = Some(self.wake_at.map_or(at, |w| w.min(at)));
+        }
+    }
+
     /// Something every mind hears at once (the dawn, the nightfall) or
     /// a gauge past a threshold: it thinks in its own tick, `body`'s id
     /// modulo `spread` ticks after `now` ([`WAKE_SPREAD_SECONDS`]).
-    fn wake(&mut self, body: BodyId, now: u64, spread: u64) {
-        let at = now + u64::from(body.0) % spread;
-        if at == now {
-            self.due = true;
-        } else {
-            self.wake_at = Some(self.wake_at.map_or(at, |w| w.min(at)));
-        }
+    fn wake_spread(&mut self, body: BodyId, now: u64, spread: u64, why: Wake) {
+        self.wake_later(now, now + u64::from(body.0) % spread, why);
     }
 
     /// A gather of `key` was refused: left alone until `until`. A few are
@@ -3818,13 +4137,6 @@ impl Mind {
         }
     }
 
-    /// The places it holds marked seen, not reached (D53, amended 24
-    /// November 2026).
-    #[must_use]
-    pub fn marks_held(&self) -> u32 {
-        u32::try_from(self.places.values().filter(|p| p.is_barred()).count()).unwrap_or(u32::MAX)
-    }
-
     /// What it believes food keeps and it eats in a day (O11).
     #[must_use]
     pub fn stores(&self) -> &Stores {
@@ -3839,6 +4151,13 @@ impl Mind {
     /// How many times it thought.
     pub fn thoughts(&self) -> u64 {
         self.thoughts
+    }
+
+    /// Its mental map (D53, amended 4 December 2026): read by the
+    /// measures.
+    #[must_use]
+    pub fn carte(&self) -> &Carte {
+        &self.carte
     }
 
     /// Its camp.
@@ -3870,6 +4189,7 @@ impl Mind {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: u64::from(self.night_pace.unwrap_or(1000)),
+            out_kj: self.out_kj,
         }
     }
 
@@ -4010,65 +4330,501 @@ impl Mind {
     /// What walking costs it (D53, amended 24 November 2026): its
     /// energy and the time, at what it gathered its last days, else at
     /// `trials.idle_day_permille`.
-    /// It stands at `to` (D53, amended 25 November 2026): the way it came
-    /// keeps a point each [`TRAIL_STEP_TILES`] from the last; near home
-    /// it starts again. Another home, another way. The quick memory of
-    /// the trip (amended again the same day, the lead's "mémoire rapide du
-    /// voyage"): the way is kept whole while it is away, never halved
-    /// ([`TRAIL_MAX`]), and a loop is cut back to an earlier point only
-    /// when that point lies within a step along a clear line (`map`):
-    /// never across water or rock, where the first way cut them and sent
-    /// the bodies home over a lake.
-    fn walked_to(&mut self, map: &Map, to: Pos) {
-        // On its way home it walks its way back: it cuts it, never adds.
-        let homeward = self.doing == Doing::Home;
-        self.swap_trails();
-        let step = TRAIL_STEP_TILES * TRAIL_STEP_TILES;
-        // The way from the home it left goes on to its new home, whatever
-        // it does on the way (amended 30 November 2026).
-        if self.home_ways.open && far(to, self.ways.home) >= step {
-            let left = self.home_ways.left_home;
-            extend_way(map, &mut self.home_ways.left, (left, to), false);
-        }
-        if far(to, self.ways.home) < step {
-            self.trail.clear();
-            self.home_ways.remembered = false;
-            return;
-        }
+    /// It stands at `to` (D53, amended 25 November 2026, then 4 December
+    /// 2026: the mental map): the day's thread keeps a point each
+    /// [`carte::TRAIL_STEP_TILES`] from the last since the landmark it
+    /// started at ([`carte::Carte::walked`]). Within a step of its home
+    /// on a clear line, on a ford, or at a turn of a way it forgot
+    /// ([`carte::Kind::Turn`]), it arrived at a landmark
+    /// ([`Mind::arrive`]): what that made of its thread, and the
+    /// landmark's square. Across water or rock from its home, it is not
+    /// home (6 December 2026: before, a step from its home on the far
+    /// bank, its thread became a route home across the water, and in the
+    /// dark it walked that route into the water, seed 503, person 39,
+    /// 12 tiles from its camp).
+    fn walked_to(
+        &mut self,
+        map: &Map,
+        rules: &Content,
+        to: Pos,
+        day: u32,
+    ) -> Option<(Learnt, PlaceKey)> {
+        let step = carte::TRAIL_STEP_TILES * carte::TRAIL_STEP_TILES;
+        let side = place_side(rules);
         let home = self.ways.home;
-        extend_way(map, &mut self.trail, (home, to), homeward);
+        if far(to, home) < step && clear_line(map, to, home) {
+            let key = place_of(home, side);
+            let there = self
+                .carte
+                .start()
+                .is_some_and(|m| m.kind == carte::Kind::Home && m.key == key);
+            if there {
+                self.carte.walked(map, to, day);
+                return None;
+            }
+            return Some((self.arrive(map, rules, (carte::Kind::Home, home, day)), key));
+        }
+        if map.get(to) == Some(Terrain::Ford) {
+            let key = place_of(to, side);
+            if self
+                .carte
+                .start()
+                .is_none_or(|m| m.kind != carte::Kind::Ford || m.key != key)
+            {
+                return Some((self.arrive(map, rules, (carte::Kind::Ford, to, day)), key));
+            }
+        }
+        // A turn is arrived at passing it on a way from afar, not
+        // wandering about it from a landmark near (the first tour of 6
+        // December 2026: gathering by a turn, a body arrived at it and at
+        // its grove again at each step, 627 times a journée, seed 503).
+        let key = place_of(to, side);
+        let far_from = carte::TRAIL_STEP_TILES * carte::TRAIL_STEP_TILES * 4;
+        if let Some(turn) = self.carte.turn_in(key)
+            && within(to, turn, ELBOW_TILES)
+            && self
+                .carte
+                .start()
+                .is_none_or(|m| far(m.at, turn) > far_from)
+        {
+            return Some((self.arrive(map, rules, (carte::Kind::Turn, turn, day)), key));
+        }
+        self.carte.walked(map, to, day);
+        None
     }
 
-    /// Its home changed (D53, amended 30 November 2026): the way it came
-    /// from the home it left is kept, and walked on to the new one
-    /// ([`HomeWays::left`]); its home going back to the home it left
-    /// last, the way it walked from there is the way it came. Another
-    /// home, else, another way, as before.
-    fn swap_trails(&mut self) {
-        if self.trail_home == self.ways.home {
-            return;
-        }
-        let old = std::mem::take(&mut self.trail);
-        self.home_ways.remembered = false;
-        if self.home_ways.left_home == self.ways.home {
-            self.trail = std::mem::take(&mut self.home_ways.left);
-            self.home_ways.remembered = !self.trail.is_empty();
-        }
-        (self.home_ways.left_home, self.home_ways.left) = (self.trail_home, old);
-        self.home_ways.open = true;
-        self.trail_home = self.ways.home;
+    /// It arrived at a landmark of `kind` at `at` on `day` (D53, amended
+    /// 4 December 2026): its map learns the route it walked there
+    /// ([`carte::Carte::arrive`]), at its pace and within its capacity.
+    fn arrive(
+        &mut self,
+        map: &Map,
+        rules: &Content,
+        (kind, at, day): (carte::Kind, Pos, u32),
+    ) -> Learnt {
+        let side = place_side(rules);
+        let sight = |p: Pos| day_sight_at(map, rules, p);
+        self.carte.arrive(
+            map,
+            &sight,
+            (kind, at, place_of(at, side), day),
+            (self.tile_umin, self.keep(rules)),
+        )
     }
 
-    /// [`Mind::swap_trails`], and standing at its new home, `here`, the
-    /// way from the home it left is walked: kept coarse ([`coarse_way`]),
-    /// no longer walked on.
-    fn sync_trail(&mut self, map: &Map, rules: &Content, here: Pos) {
-        self.swap_trails();
-        let step = TRAIL_STEP_TILES * TRAIL_STEP_TILES;
-        if self.home_ways.open && far(here, self.ways.home) < step {
-            self.home_ways.open = false;
-            coarse_way(map, rules, &mut self.home_ways.left);
+    /// What its map keeps within ([`carte::Keep`]): the content's
+    /// capacity, its home's square, the squares' side.
+    fn keep(&self, rules: &Content) -> carte::Keep {
+        let side = place_side(rules);
+        let cap = &rules.needs.carte;
+        (
+            (
+                usize::try_from(cap.landmarks).unwrap_or(usize::MAX),
+                usize::try_from(cap.routes).unwrap_or(usize::MAX),
+            ),
+            place_of(self.ways.home, side),
+            side,
+        )
+    }
+
+    /// A walk of it to `toward` was barred by `cause` where it stands, `at`
+    /// (lot 2 of the mental map, 4 December 2026): its map keeps an obstacle there,
+    /// with how far it saw then, within its capacity.
+    fn keep_obstacle(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        (at, toward): (Pos, Pos),
+        cause: Blockage,
+    ) -> Option<carte::Barred> {
+        let side = place_side(rules);
+        let sight = sight_at(world, rules, at);
+        // What it sees barring its line (lot 2b): what the world stopped
+        // it on; or, with no way found, the water or rock it saw on that
+        // line, from here or from a point of the way it walked today (the
+        // bank it skirted), kept where it saw it from; none (a trunk, a
+        // thicket), nothing is kept.
+        let day = today_u32(world);
+        let map = world.map();
+        let mut eyes = std::iter::once((at, sight)).chain(
+            self.carte
+                .thread()
+                .iter()
+                .rev()
+                .map(|&p| (p, day_sight_at(map, rules, p).min(sight))),
+        );
+        let ((at, sight), seen) = match cause {
+            Blockage::NoWay => eyes
+                .by_ref()
+                .find_map(|eye| seen_on_line(map, eye, (at, toward)).map(|c| (eye, c)))?,
+            seen => (eyes.next().unwrap_or((at, sight)), seen),
+        };
+        // The bank it walked along looking for a way round (lot 3b, the
+        // project lead's case of seed 503, person 13, journée 14): the
+        // points of its way back from there from which it still saw water
+        // or rock between it and its goal, a sight apart, kept with it.
+        let mut bank: Vec<(Pos, i32)> = Vec::with_capacity(carte::BANK_EYES);
+        // Where it set off on the walk the world barred (7 December 2026;
+        // seed 503, person 38): the line from there to its goal is the way
+        // that failed, and the water or rock it saw across it from there
+        // is kept first. Before, only its thread back from where it stood
+        // at the end was asked; gone round along the bank back to where
+        // it came from, its thread held none of it, and the next evening
+        // its map sent it the same way again, to the same water, 47
+        // nights of 82 near its camp.
+        if let Some((from, goal)) = self.set_off_at
+            && goal == toward
+            && !within(from, at, sight)
+        {
+            let seen_from = day_sight_at(map, rules, from).min(sight);
+            if seen_on_line(map, (from, seen_from), (from, toward)).is_some() {
+                bank.push((from, seen_from));
+            }
         }
+        let mut last = (at, sight);
+        for (p, s) in eyes {
+            if bank.len() == carte::BANK_EYES || seen_on_line(map, (p, s), (p, toward)).is_none() {
+                break;
+            }
+            if !within(p, last.0, last.1.min(s)) {
+                bank.push((p, s));
+                last = (p, s);
+            }
+        }
+        Some(self.carte.barred(
+            map,
+            (at, place_of(at, side), day),
+            (seen, sight),
+            &bank,
+            self.keep(rules),
+        ))
+    }
+
+    /// Whether the line from `here` to `to` crosses water or rock within
+    /// the sight of an obstacle its map keeps, not fully doubted (lot 2,
+    /// [`carte::Carte::bars`]): out of reach from here, as far as it
+    /// knows.
+    fn bars(&self, world: &World, (here, to): (Pos, Pos)) -> bool {
+        // What lies at hand is reached without a walk.
+        !within(here, to, 1)
+            && self.carte.bars(
+                world.map(),
+                (here, to),
+                (today_u32(world), season_days(world)),
+            )
+    }
+
+    /// Whether the line from `here` to `to` crosses water or rock it
+    /// crossed or went round (6 December 2026, [`carte::Carte::knows_water`]).
+    fn knows_water(&self, world: &World, (here, to): (Pos, Pos)) -> bool {
+        !within(here, to, 1)
+            && self.carte.knows_water(
+                world.map(),
+                (here, to),
+                (today_u32(world), season_days(world)),
+            )
+    }
+
+    /// The single query of its map (lot 3 of the mental map, the study's
+    /// § 3.4; the project lead, 4 December 2026: « pour retourner à un
+    /// endroit où on est déjà allé, il ne devrait pas y avoir de chemin
+    /// barré »): can it get from where it stands, `here`, to `to`, and
+    /// which way. In this order: at hand, or within its sight a clear
+    /// line no obstacle it keeps crosses, a way round what crosses it that
+    /// it sees now, or nothing kept and no way known: straight, the
+    /// world's reflex walking what it sees ([`MapReach::Seen`]); in a square it lived
+    /// and a way its map knows there, that way ([`MapReach::Known`],
+    /// [`Mind::known_way`]), unless that way is longer than the straight
+    /// line it expects (the line times its learnt detour) and nothing it
+    /// knows bars the line; an obstacle it keeps across the line and no
+    /// way known, out of reach from here ([`MapReach::Barred`]); else it
+    /// does not know: straight ([`MapReach::Unknown`]), the world's reflex
+    /// and the search of a way round when stopped (lot 2b). Water it
+    /// crossed across the line (6 December 2026, [`Mind::knows_water`]):
+    /// its known way or the passage past it, whatever its length; with
+    /// none, it is not out of reach: straight.
+    fn reach(&self, world: &World, rules: &Content, (here, to): (Pos, Pos)) -> MapReach {
+        if within(here, to, 1) {
+            return MapReach::Seen;
+        }
+        // In its sight on a clear line, straight; and with no way it
+        // knows, the world's reflex finds what it sees (D32).
+        let sight = sight_at(world, rules, here);
+        let kept = self.bars(world, (here, to));
+        let in_sight = within(here, to, sight);
+        if !kept && in_sight && clear_line(world.map(), here, to) {
+            return MapReach::Seen;
+        }
+        // In its sight, water or rock across the line: with no way it
+        // knows and nothing kept, the world's reflex finds what it sees
+        // (D32); else a way round it it sees now (a pond seen whole, the
+        // stand by a water) is walked as seen, what it sees outweighing
+        // what it keeps.
+        let known = self.known_way(world, rules, (here, to));
+        if in_sight && ((!kept && known.is_none()) || world.way_in_sight(here, to, sight, rules)) {
+            return MapReach::Seen;
+        }
+        let Some(walk) = known else {
+            return if kept {
+                MapReach::Barred
+            } else {
+                MapReach::Unknown
+            };
+        };
+        // Its known way, unless the straight line is worth the risk: its
+        // way is longer than the line it expects to walk (the line times
+        // its learnt detour) and nothing it knows bars the line, an
+        // obstacle kept or water or rock it saw ([`seen_barred`]). In the
+        // dark it sees nothing of the land a shortcut would cross, so it
+        // cannot judge one: its known way (lot 3c; the project lead's case
+        // of seed 503, person 13, journée 14, back home at 2:00 after a
+        // river stopped her on the unseen line).
+        let straight = u64::try_from(far(here, to).isqrt()).unwrap_or(u64::MAX);
+        let expected = straight.saturating_mul(self.carte.detour_permille()) / 1000;
+        let way = u64::try_from(walk_tiles(here, &walk.points)).unwrap_or(u64::MAX);
+        if way <= expected
+            || kept
+            || self.knows_water(world, (here, to))
+            || too_dark(world, rules, here)
+            || seen_barred(world, rules, self, (here, to))
+        {
+            MapReach::Known(walk)
+        } else {
+            MapReach::Unknown
+        }
+    }
+
+    /// What the walk from `here` to `to` is, as its map knows it, in
+    /// tiles (lot 3c of the mental map; lot 6's principle brought forward
+    /// for water): the way its map knows there, as long as its map holds
+    /// it (`carte::Walk::tiles`: its routes as long as it walked them, the
+    /// measure its map chose the way by), if any, else the straight line
+    /// times its learnt detour. Never the straight line alone: it knows
+    /// how long its ways are.
+    fn walk_cost(&self, world: &World, rules: &Content, (here, to): (Pos, Pos)) -> u64 {
+        let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b).isqrt()).unwrap_or(u64::MAX);
+        if let Some(lived) = self.carte.lived_in(place_of(to, place_side(rules))) {
+            let sees = seer(world, rules, here);
+            // Its ways from here found once for every water it weighs
+            // (lot 3d: before, its whole map searched once a water).
+            if let Some((way, landmark)) = self
+                .carte
+                .way_tiles((here, view_from(world, rules, here), lived), &sees)
+            {
+                // Never shorter than the straight line (the real law):
+                // each leg of its way is counted in whole tiles, rounded
+                // down, and a way of many legs came out shorter (6
+                // December 2026: 0.4 % of the walks weighed).
+                return way.saturating_add(tiles(landmark, to)).max(tiles(here, to));
+            }
+        }
+        tiles(here, to).saturating_mul(self.carte.detour_permille()) / 1000
+    }
+
+    /// What the walk home from `from` is, as its map knows it, in tiles
+    /// (lot A of the search for food, 5 December 2026): from the landmark
+    /// it lived in `from`'s square, its routes to the landmark of its home
+    /// (walked either way), with the steps from each to where it stands;
+    /// else the straight line times its learnt detour, as
+    /// [`Mind::walk_cost`]. Within [`HOME_TILES`] of home, the straight
+    /// steps. Before, every walk home a choice weighed was the straight
+    /// line.
+    fn walk_home(&self, rules: &Content, from: Pos) -> u64 {
+        let home = self.ways.home;
+        let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b).isqrt()).unwrap_or(u64::MAX);
+        if within(from, home, HOME_TILES) {
+            return tiles(from, home);
+        }
+        let side = place_side(rules);
+        if let (Some(at_home), Some(lived)) = (
+            self.carte.lived_in(place_of(home, side)),
+            self.carte.lived_in(place_of(from, side)),
+        ) && let Some((way, home_mark, mark)) = self.carte.between(at_home, lived)
+        {
+            // Never shorter than the straight line ([`Mind::walk_cost`]).
+            return way
+                .saturating_add(tiles(home_mark, home))
+                .saturating_add(tiles(mark, from))
+                .max(tiles(from, home));
+        }
+        tiles(from, home).saturating_mul(self.carte.detour_permille()) / 1000
+    }
+
+    /// The way its map knows from `here` to the spot `to` of a square it
+    /// lived (its home's, a water it drank at, a place it gathered at, a
+    /// ford it crossed), if any (lot 3; [`carte::Carte::way`]): to that
+    /// square's landmark, then to the spot. Else, the line barred by an
+    /// obstacle it keeps, by its passage ([`Mind::passage_way`]).
+    fn known_way(
+        &self,
+        world: &World,
+        rules: &Content,
+        (here, to): (Pos, Pos),
+    ) -> Option<carte::Walk> {
+        let sees = seer(world, rules, here);
+        if let Some(lived) = self.carte.lived_in(place_of(to, place_side(rules)))
+            && let Some(mut walk) = self.carte.way(
+                (
+                    here,
+                    view_from(world, rules, here),
+                    lived,
+                    carte::Goal::Spot(to),
+                ),
+                &sees,
+            )
+        {
+            if walk.points.last() != Some(&to) {
+                walk.points.push(to);
+            }
+            return Some(walk);
+        }
+        self.passage_way(world, rules, (here, to))
+    }
+
+    /// The way past what bars the line from `here` to `to` (6 December
+    /// 2026; the project lead: crossing a water never erases it, « c'est
+    /// renforcé », the passage found kept with it): the line barred by an
+    /// obstacle it keeps, the shortest of its ways to a landmark of that
+    /// obstacle's passage from which nothing it keeps bars the line to
+    /// `to` ([`carte::Carte::passages`]), then straight to `to`. Before,
+    /// crossing it erased the obstacle and the next walk went straight.
+    fn passage_way(
+        &self,
+        world: &World,
+        rules: &Content,
+        (here, to): (Pos, Pos),
+    ) -> Option<carte::Walk> {
+        let ends = self.passages(world, (here, to));
+        if ends.is_empty() {
+            return None;
+        }
+        let sees = seer(world, rules, here);
+        let view = view_from(world, rules, here);
+        ends.into_iter()
+            .filter_map(|end| {
+                let mut walk = self
+                    .carte
+                    .way((here, view, end, carte::Goal::Spot(to)), &sees)?;
+                let last = *walk.points.last()?;
+                let tail = u64::try_from(far(last, to).isqrt()).unwrap_or(u64::MAX);
+                walk.tiles = walk.tiles.saturating_add(tail);
+                walk.points.push(to);
+                Some(walk)
+            })
+            .min_by_key(|w| w.tiles)
+    }
+
+    /// The landmarks of the passages past what bars the line from `here`
+    /// to `to` ([`carte::Carte::passages`]); none when nothing it keeps
+    /// bars it nor water it crossed lies across it.
+    fn passages(&self, world: &World, (here, to): (Pos, Pos)) -> Vec<u32> {
+        if !self.bars(world, (here, to)) && !self.knows_water(world, (here, to)) {
+            return Vec::new();
+        }
+        self.carte.passages(
+            world.map(),
+            (here, to),
+            (today_u32(world), season_days(world)),
+        )
+    }
+
+    /// Whether `to` is out of reach from `here` as far as it knows (lot
+    /// 3, [`Mind::reach`]'s « barred »): an obstacle it keeps bars the
+    /// line ([`Mind::bars`]) and no way it knows leads there. What every
+    /// choice of a goal by its position asks.
+    fn barred(&self, world: &World, rules: &Content, (here, to): (Pos, Pos)) -> bool {
+        self.bars(world, (here, to)) && !self.way_known(world, rules, (here, to))
+    }
+
+    /// The same, what it sees now asked too (lot 3d of the mental map):
+    /// an obstacle it keeps, or water or rock it sees on the line with no
+    /// way round it sees ([`seen_cut`]), bars the line, and no way it
+    /// knows leads there. Food it walks to asks it (before, only its
+    /// obstacles: a few tiles from where the water stopped it, the one it
+    /// kept no longer covered its line).
+    /// Whether it gave up its search of a way round to `goal` and has
+    /// learnt nothing new on its map since (lot 3e of the mental map):
+    /// news lets every goal given up go at once.
+    fn given_up(&mut self, goal: Pos) -> bool {
+        let news = self.carte.news();
+        self.given_up.retain(|&(_, n)| n == news);
+        self.given_up.iter().any(|&(g, _)| g == goal)
+    }
+
+    /// Whether it gave up its search of a way round to `goal` and has
+    /// learnt nothing new since ([`Mind::given_up`], read without letting
+    /// the old ones go).
+    fn gave_up(&self, goal: Pos) -> bool {
+        let news = self.carte.news();
+        self.given_up.iter().any(|&(g, n)| g == goal && n == news)
+    }
+
+    /// Its search of a way round to `goal` given up (lot 3e of the mental
+    /// map): kept with what its map knows now, the oldest of
+    /// [`GIVEN_UP`] let go.
+    fn give_up(&mut self, goal: Pos) {
+        self.searches.1 = self.searches.1.saturating_add(1);
+        let news = self.carte.news();
+        self.given_up.retain(|&(g, n)| n == news && g != goal);
+        if self.given_up.len() == GIVEN_UP {
+            self.given_up.remove(0);
+        }
+        self.given_up.push((goal, news));
+    }
+
+    fn barred_seeing(&self, world: &World, rules: &Content, (here, to): (Pos, Pos)) -> bool {
+        (self.bars(world, (here, to))
+            || seen_cut(world, rules, (here, sight_at(world, rules, here)), to))
+            && !self.way_known(world, rules, (here, to))
+    }
+
+    /// Whether a way it knows leads from `here` to the square of `to` (lot
+    /// 3, [`carte::Carte::leads_to`]): a square it never lived, none.
+    /// A passage is not asked here: the walks this filter lets go (food
+    /// seen, a place) walk straight, not by the passage (the first tour
+    /// of 6 December 2026: answered « a way known » by a passage, a body
+    /// walked straight at food across a stream, barred, 631 times a
+    /// journée, seed 503, person 36).
+    fn way_known(&self, world: &World, rules: &Content, (here, to): (Pos, Pos)) -> bool {
+        let Some(lived) = self.carte.lived_in(place_of(to, place_side(rules))) else {
+            return false;
+        };
+        let sees = seer(world, rules, here);
+        self.carte
+            .leads_to((here, view_from(world, rules, here)), lived, &sees)
+    }
+
+    /// The same, from its home (a choice weighed from its camp, lot 3): an
+    /// obstacle it keeps bars the line from its home to `to`, and its
+    /// routes do not join its home to the landmark of `to`'s square.
+    fn barred_from_home(&self, world: &World, rules: &Content, to: Pos) -> bool {
+        let home = self.ways.home;
+        if !self.bars(world, (home, to)) {
+            return false;
+        }
+        let side = place_side(rules);
+        let Some(at_home) = self
+            .carte
+            .landmark(carte::Kind::Home, place_of(home, side))
+            .map(|h| h.id)
+        else {
+            return true;
+        };
+        let joined = self
+            .carte
+            .lived_in(place_of(to, side))
+            .is_some_and(|t| self.carte.joined(at_home, t));
+        !joined
+    }
+
+    /// What bars the line from `here` to `to` by its map, if anything
+    /// does ([`Mind::bars`]): the cause it kept there. A measure.
+    fn barred_by(&self, world: &World, (here, to): (Pos, Pos)) -> Option<Blockage> {
+        self.carte.barred_by(
+            world.map(),
+            (here, to),
+            (today_u32(world), season_days(world)),
+        )
     }
 
     /// Whether it is out on a trip it chose (amended 25 November 2026):
@@ -4817,6 +5573,52 @@ impl Place {
 }
 
 impl Mind {
+    /// What `id` hopes of land it does not know the way `dir` from its
+    /// camp (one of eight, [`DIRECTIONS`]; the way it would go,
+    /// [`least_known`]), a net rate as the places it knows are weighed
+    /// ([`worth`]), kJ a game hour (O25 and O15, 4 December 2026): an hour
+    /// of the richest crop it believes bearing now, at its taste for the
+    /// unknown (its will, in per cent), as its own days of looking weigh
+    /// it ([`Mind::lean_to_look`]), gathered one leg (a sight from its
+    /// camp) beyond the edge of what it knows that way, the walk there
+    /// and home counted. The edge is the farthest place that way it saw
+    /// itself, or the land it knows bare that way ([`Bare`]); a place only
+    /// heard of tells nothing of the land on the way. Corrected the same
+    /// day (Q5): the hope was the gross hour, set against the best place's
+    /// net rate, so the unknown nearly always won. The farther it knows
+    /// that way, the less it hopes there.
+    fn hope_of_unknown(&self, world: &World, rules: &Content, (id, dir): (BodyId, u8)) -> i64 {
+        let hope = self.seasons.richest_now(&self.stores)
+            * u64::from(self.will)
+            * self.lean_to_look(rules)
+            / 10_000;
+        let camp = self.ways.home;
+        let side = place_side(rules);
+        let dir = usize::from(dir) % 8;
+        let seen = self
+            .places
+            .iter()
+            .filter(|(_, place)| place.access.is_none_or(|a| a.is_own(id)))
+            .map(|(&key, _)| place_centre(key, side))
+            .filter(|at| {
+                let (dx, dy) = (at.x - camp.x, at.y - camp.y);
+                (dx, dy) != (0, 0) && octant(dx, dy) == dir
+            })
+            .map(|at| far(camp, at).isqrt())
+            .max()
+            .unwrap_or(0);
+        let bare = if self.bare.home == camp {
+            i64::from(self.bare.tiles[dir])
+        } else {
+            0
+        };
+        let leg = i64::from(sight_at(world, rules, camp).max(1));
+        let out = i32::try_from(seen.max(bare).saturating_add(leg)).unwrap_or(i32::MAX);
+        // A trip's worth reads only how far: the point is set out east.
+        let to = Pos::new(camp.x.saturating_add(out), camp.y);
+        worth((hope, HOUR_UMIN), camp, to, self.trip())
+    }
+
     /// What weighs its going looking at the fire, in per cent (D56): its
     /// habit's look outs ([`Mind::look_weight`]); with the will tempered,
     /// that habit times its confidence in exploring against its
@@ -5356,12 +6158,6 @@ impl Mind {
             if let Some(access) = place.access.take() {
                 memory.release(access.record);
             }
-            if let Some(Mark::Held(access)) = place.barred.take() {
-                memory.release(access.record);
-            }
-            if let Some(access) = place.passage.take().and_then(|p| p.access) {
-                memory.release(access.record);
-            }
         }
         for access in self.heard_ways.drain(..) {
             memory.release(access.record);
@@ -5374,100 +6170,11 @@ impl Mind {
 
     /// Forgets the place `key`, dropping its accesses.
     fn forget_place(&mut self, key: PlaceKey, memory: &mut Store) {
-        if let Some(place) = self.places.remove(&key) {
-            if let Some(access) = place.access {
-                memory.release(access.record);
-            }
-            if let Some(Mark::Held(access)) = place.barred {
-                memory.release(access.record);
-            }
-            if let Some(access) = place.passage.and_then(|p| p.access) {
-                memory.release(access.record);
-            }
+        if let Some(place) = self.places.remove(&key)
+            && let Some(access) = place.access
+        {
+            memory.release(access.record);
         }
-        self.passages_new.retain(|k| *k != key);
-    }
-
-    /// Its passages at the fire (D53, amended 26 November 2026): the
-    /// passages faded past `keep` days (the content's
-    /// `passages.fade_seasons`) let go
-    /// first; then, apart from the slots like a mark, at most
-    /// `passages.told_per_night`, the ones found since its last fire
-    /// first, then those of the places it `told` tonight ("it travels
-    /// with the place"). A draft told becomes its own record held; one
-    /// beyond the cap waits for another night.
-    fn tell_passages(
-        &mut self,
-        passages: &crate::content::Passages,
-        told: &[RecordId],
-        (day, dawn, keep, me): (u32, u32, u32, BodyId),
-        memory: &mut Store,
-    ) -> Vec<RecordId> {
-        for place in self.places.values_mut() {
-            if place
-                .passage
-                .as_ref()
-                .is_some_and(|p| !passage_fresh(p, keep, dawn))
-                && let Some(access) = place.passage.take().and_then(|p| p.access)
-            {
-                memory.release(access.record);
-            }
-        }
-        let fresh = |mind: &Mind, key: &PlaceKey| {
-            mind.places
-                .get(key)
-                .is_some_and(|p| p.passage.is_some() && !p.is_barred())
-        };
-        let mut keys: Vec<PlaceKey> = std::mem::take(&mut self.passages_new)
-            .into_iter()
-            .filter(|k| fresh(self, k))
-            .collect();
-        for record in told {
-            if let Some(Record::Place { place, .. }) = memory.get(*record)
-                && !keys.contains(place)
-                && fresh(self, place)
-            {
-                keys.push(*place);
-            }
-        }
-        let most = usize::try_from(passages.told_per_night).unwrap_or(usize::MAX);
-        if keys.len() > most {
-            self.passages_new = keys
-                .split_off(most)
-                .into_iter()
-                .filter(|k| {
-                    self.places
-                        .get(k)
-                        .and_then(|p| p.passage.as_ref())
-                        .is_some_and(|p| p.access.is_none())
-                })
-                .collect();
-        }
-        let mut records = Vec::new();
-        for key in keys {
-            let Some(passage) = self.places.get_mut(&key).and_then(|p| p.passage.as_mut()) else {
-                continue;
-            };
-            let record = if let Some(access) = passage.access {
-                access.record
-            } else {
-                let (id, _) = memory.intern(Record::Passage {
-                    place: key,
-                    day: passage.day,
-                    witness: me,
-                    via: passage.via.clone(),
-                });
-                memory.hold(id);
-                passage.access = Some(Access {
-                    record: id,
-                    by: me,
-                    day,
-                });
-                id
-            };
-            records.push(record);
-        }
-        records
     }
 
     /// Holds a heard trial (a kept way, a lesson): at most `heard_max`,
@@ -5622,7 +6329,7 @@ impl Mind {
             .places
             .iter()
             .filter(|(_, place)| place.looked_day.is_some() && place.changed(fire, memory))
-            .filter(|(_, place)| !place.is_denied(fire) && !place.is_barred())
+            .filter(|(_, place)| !place.is_denied(fire))
             .filter(|(key, _)| !self.denials.iter().any(|d| d.place == **key))
             .map(|(&key, place)| {
                 (
@@ -5706,54 +6413,8 @@ impl Mind {
                 at: now,
             });
         }
-        let mut denied = self.deny(fire, (day, me), memory);
-        denied.extend(self.tell_barred(fire, (day, me), memory));
+        let denied = self.deny(fire, (day, me), memory);
         (told, denied)
-    }
-
-    /// Its marks of seen, not reached since its last fire (D53, amended
-    /// 24 November 2026), each written once as a record, the latest
-    /// first, `denied_per_night` at most, told apart from the slots like
-    /// a denial; one beyond the cap is not told. A mark cleared since is
-    /// not told. A mark told becomes its own record held.
-    fn tell_barred(
-        &mut self,
-        fire: &Fire,
-        (day, me): (u32, BodyId),
-        memory: &mut Store,
-    ) -> Vec<RecordId> {
-        let mut marks = std::mem::take(&mut self.barred_new);
-        marks.sort_by_key(|&(key, day)| (std::cmp::Reverse(day), key));
-        marks.dedup_by_key(|m| m.0);
-        let most = usize::try_from(fire.denied_per_night).unwrap_or(usize::MAX);
-        let drafts: Vec<(PlaceKey, u32)> = marks
-            .into_iter()
-            .filter(|(key, _)| {
-                self.places
-                    .get(key)
-                    .is_some_and(|p| matches!(p.barred, Some(Mark::Draft(_))))
-            })
-            .take(most)
-            .collect();
-        drafts
-            .into_iter()
-            .map(|(place, barred_day)| {
-                let (id, _) = memory.intern(Record::Barred {
-                    place,
-                    day: barred_day,
-                    witness: me,
-                });
-                memory.hold(id);
-                if let Some(held) = self.places.get_mut(&place) {
-                    held.barred = Some(Mark::Held(Access {
-                        record: id,
-                        by: me,
-                        day,
-                    }));
-                }
-                id
-            })
-            .collect()
     }
 
     /// Its denials of tonight (lot 5a), each written once as a bare
@@ -5875,7 +6536,14 @@ impl Mind {
                     })
                     .collect();
                 place.spent.clear();
-                place.not_before = None;
+                // Told of a visit later than its own search, it may go and
+                // see (lot A): a record of that day or before tells nothing
+                // new.
+                if !matches!(place.closed, Some(Closed::Searched { day, .. }) if rec_day <= day)
+                    && !matches!(place.closed, Some(Closed::Mates(_)))
+                {
+                    place.closed = None;
+                }
                 if let Some(old) = place.access.replace(access) {
                     memory.release(old.record);
                 }
@@ -6205,6 +6873,9 @@ pub struct Brains {
     /// sleep, lying by its carer): at night at its camp, it is at the
     /// fire.
     fell_asleep: Vec<BodyId>,
+    /// The minds whose body goes on with what it is about this turn,
+    /// with no thought (the light brain, lot 3; [`going::piece`]).
+    goers: Vec<BodyId>,
     /// The groups of the day (D56), by their caller.
     groups: BTreeMap<BodyId, Group>,
     /// The day's groups as they came home, told at the next fire (D56,
@@ -6252,6 +6923,8 @@ pub struct Brains {
     searching: BTreeSet<BodyId>,
     /// The wall time the search took, in nanoseconds: a measure.
     search_nanos: u64,
+    /// What the brain cost (the light brain's step 0): a measure.
+    cost: Cost,
 }
 
 /// A group's return, told at the next fire (D56, PR 1 ter): its caller,
@@ -6699,6 +7372,7 @@ impl Brains {
             at_fire: BTreeMap::new(),
             evening: None,
             fell_asleep: Vec::new(),
+            goers: Vec::new(),
             groups: BTreeMap::new(),
             accounts: Vec::new(),
             measure_stops: false,
@@ -6715,6 +7389,7 @@ impl Brains {
             widowed: Vec::new(),
             searching: BTreeSet::new(),
             search_nanos: 0,
+            cost: Cost::default(),
         }
     }
 
@@ -6963,6 +7638,11 @@ impl Brains {
     /// the new way of thirst. Never called for a carried infant or a
     /// newborn: they learn it by living it.
     pub fn start_memory(&mut self, world: &World, rules: &Content, body: BodyId) {
+        // Its lived returns, the start kit's (step 3 of the core refound,
+        // [`clock::start`]): its margin from the first outing.
+        if let Some(mind) = self.minds.get_mut(&body) {
+            clock::start(world, rules, mind);
+        }
         let Some(slot) = rules.needs.objective.as_ref().filter(|o| o.thirst) else {
             return;
         };
@@ -7044,11 +7724,19 @@ impl Brains {
 
     /// What each body came to believe of a kind's season since the last
     /// turn, told as news (a measure).
-    fn seasons_learnt(&mut self, world: &World) {
+    fn seasons_learnt(&mut self, world: &World, rules: &Content) {
         let now = world.tick().0;
         let today = today_u32(world);
+        let fade_days = rules
+            .needs
+            .hands
+            .failures_fade_days(world.calendar().days_per_cycle());
         for (&id, mind) in &mut self.minds {
-            // The journée its hands live their results on (O41).
+            // The journée its hands live their results on (O41); a new
+            // one lets fade what gave nothing long ago (7 December 2026).
+            if mind.handwork.today != today {
+                mind.handwork.fade(today, fade_days);
+            }
             mind.handwork.today = today;
             for (kind, on, told) in std::mem::take(&mut mind.seasons.noted) {
                 let truth = self.food.now(kind).is_some() == on;
@@ -7098,6 +7786,10 @@ impl Brains {
         let memory = &mut self.memory;
         let groups = &self.groups;
         let fell_asleep = &mut self.fell_asleep;
+        let goers = &mut self.goers;
+        goers.clear();
+        // The law of sleep at this tick's hour, read once for all.
+        let mut sleep_hour = world.sleep_hour(rules);
         // Bodies and minds both by id: one walk through each.
         let (bodies, mut at) = (world.bodies(), 0);
         self.minds.retain(|&id, mind| {
@@ -7112,15 +7804,23 @@ impl Brains {
             if body.condition().cold.is_full() {
                 mind.cold_night = true;
             }
-            // The light back, it is no longer lost (B7).
-            if mind.lost_dark.is_some() && !too_dark(world, rules, body.pos()) {
-                mind.lost_dark = None;
-            }
+            // The light back, it is no longer lost (B7): the dawn's light
+            // at its place, not a lighter tile at dusk (6 December 2026,
+            // seed 503, person 32, journée 81: lost under the trees, it
+            // lay down a tile off in the open, was no longer lost there,
+            // set off home and was lost again, 129 times a night).
+            light_back(world, rules, mind, body.pos());
             // Drowsy, it thinks where to lie (amended 3 December 2026): a
             // body falls asleep only lying down, and lies down by its mind.
-            let drowsy = !body.condition().asleep && world.sleep_holds(body, rules) == Some(true);
-            if drowsy && !mind.felt.drowsy {
-                mind.wake(id, now, spread);
+            let drowsy = !body.condition().asleep
+                && sleep_hour
+                    .as_mut()
+                    .is_some_and(|hour| World::sleep_holds_at(body, hour));
+            // An infant carried thinks only of its needs (lot 3): its
+            // carrier lays it down.
+            let infant = world.is_infant(body, rules);
+            if drowsy && !mind.felt.drowsy && !infant {
+                mind.wake_spread(id, now, spread, Wake::Drowsy);
             }
             mind.felt.drowsy = drowsy;
             // The dark falling, seen where it stands, once a game minute
@@ -7129,8 +7829,8 @@ impl Brains {
             // and a body standing out then never thought again that night.
             if !body.condition().asleep && (now + u64::from(id.0)).is_multiple_of(per_minute) {
                 let dark = too_dark(world, rules, body.pos());
-                if dark && !mind.felt.dark {
-                    mind.wake(id, now, spread);
+                if dark && !mind.felt.dark && !infant {
+                    mind.wake_spread(id, now, spread, Wake::Dark);
                 }
                 mind.felt.dark = dark;
                 // Walking in the dark, it feels its pace (3 December 2026,
@@ -7148,7 +7848,7 @@ impl Brains {
                 // dawn (a tribe born at once grows hungry at once).
                 mind.past = past;
                 if wake_asleep || !(past.3 && (!past.1 || past.4)) {
-                    mind.wake(id, now, spread);
+                    mind.wake_spread(id, now, spread, Wake::Need);
                 } else {
                     // Falling asleep, or a gauge moving in its sleep: no
                     // thought (the audit of wakes, step 2). It drops what
@@ -7160,22 +7860,18 @@ impl Brains {
                 }
             }
             if mind.wake_at.is_some_and(|tick| now >= tick) {
-                mind.due = true;
+                mind.wake(Wake::Timer);
             }
-            // Its point of no return may have come (amended 25 November
-            // 2026): looked at without a thought, a thought if it came.
-            if let Some(at) = mind.turn_at
-                && now >= at
+            // The hour it set itself for its outing (step 3 of the core
+            // refound): a glance at the sky, a thought when it comes; its
+            // walk home as it lives it, no thought.
+            if clock::ring(mind, now)
+                && !body.condition().asleep
+                && !too_dark(world, rules, body.pos())
             {
-                mind.turn_at = None;
-                let (here, home) = (body.pos(), mind.ways.home);
-                if !too_dark(world, rules, here) && !body.condition().asleep {
-                    match turn_due(world, rules, body, (here, home)) {
-                        Ok(()) => mind.due = true,
-                        Err(next) => mind.turn_at = Some(next),
-                    }
-                }
+                mind.wake(Wake::Turn);
             }
+            clock::homeward(world, rules, body, mind, now);
             if mind.glance.is_some() {
                 glance(world, rules, groups, (id, body), mind, now);
             }
@@ -7184,6 +7880,8 @@ impl Brains {
             }
             if mind.due {
                 due.push(id);
+            } else if mind.go_on.is_some() {
+                goers.push(id);
             }
             true
         });
@@ -7202,6 +7900,7 @@ impl Brains {
         rules: &Content,
         events: &[Event],
     ) -> Vec<(BodyId, Decision)> {
+        let started = Instant::now();
         self.notice(events, world, rules);
         self.note_place(events);
         self.hearth_events(events, world, rules);
@@ -7213,7 +7912,8 @@ impl Brains {
         self.search_events(events, rules);
         self.widows(events, world, rules);
         self.ties_deaths(events, world, rules);
-        self.seasons_learnt(world);
+        self.beasts_seen(events, world, rules);
+        self.seasons_learnt(world, rules);
         self.mourn_known(world, rules);
         self.watch_searches(world, rules);
         let now = world.tick().0;
@@ -7222,7 +7922,10 @@ impl Brains {
         self.bearers.chunks.widen(chunks);
         self.shores.widen(chunks);
         self.learn_unseen(world, rules);
+        let swept = Instant::now();
         let mut due = self.sweep_minds(world, rules, now);
+        self.cost.nanos.sweep += cost::since(swept);
+        self.cost.mind_ticks += u64::try_from(self.minds.len()).unwrap_or(u64::MAX);
         self.sync_camps(world, rules);
         if std::mem::take(&mut self.dusk) {
             // Each body saw the sky darken (K7, 2 December 2026).
@@ -7252,6 +7955,10 @@ impl Brains {
             self.evening = None;
         }
         self.sleepers_at_fire(world, rules);
+        // The bodies that go on with what they are about, piece after
+        // piece, with no thought (the light brain, lot 3, [`going`]):
+        // seeing no next piece, or a bell rung, they think with the due.
+        let pieces = self.go_on(world, rules, &mut due);
         // The due think, by their ids from the first one the last turn
         // left waiting, while the turn's share of work lasts.
         let cap = tick_share(world, now, self.work_per_second);
@@ -7261,6 +7968,7 @@ impl Brains {
         let first = due.partition_point(|&id| id < from);
         due.rotate_left(first);
         let mut decisions = Vec::new();
+        let seed = self.seed;
         let mut land = Land {
             groups: &mut self.groups,
             bearers: &mut self.bearers,
@@ -7290,9 +7998,35 @@ impl Brains {
             mind.due = false;
             mind.wake_at = None;
             mind.glance = None;
+            mind.go_on = None;
+            mind.going = None;
             mind.thoughts += 1;
+            let why = cost::cause(std::mem::take(&mut mind.woke));
+            self.cost.thoughts[why as usize][age_group(world.age_milli(body))] += 1;
+            if why == Wake::Arrived && matches!(mind.doing, Doing::Exploring(_)) {
+                self.cost.explore_arrivals += 1;
+            }
+            let was = mind.doing;
             land.food.refresh(world, rules);
-            used += 1 + look(world, rules, id, body.pos(), mind, &mut land);
+            let looked = Instant::now();
+            used += 1 + look_timed(
+                world,
+                rules,
+                (id, body.pos()),
+                mind,
+                &mut land,
+                &mut self.cost.nanos,
+            );
+            deaths::beast_dead_in_sight(
+                &mut self.deaths,
+                world,
+                rules,
+                seed,
+                (id, body, mind),
+                (land.memory, land.news),
+            );
+            let deciding = Instant::now();
+            self.cost.nanos.look += cost::since_until(looked, deciding);
             if !mind.unseen.is_empty() {
                 pending.push(id);
             }
@@ -7308,6 +8042,27 @@ impl Brains {
                 decision,
                 &mut claimed,
             );
+            let decision = decision
+                .map(|d| beside_trunk(world, rules, body.pos(), d))
+                .map(|d| by_known_way(world, rules, body.pos(), mind, d))
+                // A young child's own walk, as it will walk it (its map's
+                // way, the trunk beside its target), keeps it in its sight
+                // of its carer (O16; lot 3d of the mental map: before, the
+                // walk to the food was weighed, and its map's way set off
+                // the other way, out of its sight of her, every tick).
+                .and_then(|d| carer::leashed(world, rules, (body.pos(), mind), Some(d)))
+                .and_then(|d| not_again(world, rules, (id, body), mind, d));
+            let now = world.tick().0;
+            land.news
+                .extend(mind.detour_news.drain(..).map(|step| News::Detour {
+                    body: id,
+                    step,
+                    at: now,
+                }));
+            if mind.going.is_none() {
+                going::set_going(world, rules, (id, body.pos()), mind, decision.as_ref());
+            }
+            set_off_at(mind, body.pos(), decision.as_ref());
             note_busy(world, land.groups, id, mind, decision.as_ref());
             settle_objective(
                 world,
@@ -7317,6 +8072,33 @@ impl Brains {
                 decision.is_some(),
                 land.news,
             );
+            // The register of wakes: did this thought change what it is
+            // about, or give its body a new order?
+            let new_order = decision
+                .as_ref()
+                .is_some_and(|d| mind.told.as_ref() != Some(&d.intention));
+            if new_order || mind.doing != was {
+                self.cost.changed[why as usize] += 1;
+            }
+            if new_order {
+                mind.told = decision.as_ref().map(|d| d.intention.clone());
+            }
+            let side = place_side(rules);
+            let day = today(world);
+            let (act, was_act) = (cost::Act::of(mind.doing, side), cost::Act::of(was, side));
+            let order = decision
+                .as_ref()
+                .map(|d| cost::OrderKind::of(&d.intention, body.pos()));
+            let before = mind.last_act.filter(|(_, d)| *d == day).map(|(a, _)| a);
+            if cost::same_again((was_act, act), before, (mind.told_kind, order)) {
+                self.cost.same[why as usize] += 1;
+            }
+            if order.is_some() {
+                mind.told_kind = order;
+            }
+            if act != cost::Act::NOTHING {
+                mind.last_act = Some((act, day));
+            }
             if let Some(decision) = decision {
                 problems::thirst_called(mind, body.pos(), &decision);
                 if decision.why == Why::Night
@@ -7334,6 +8116,7 @@ impl Brains {
                 decisions.push((id, decision));
             }
             (mind.stopped, mind.blocked) = (false, None);
+            self.cost.nanos.decide += cost::since(deciding);
         }
         self.owed += used.saturating_sub(allowance);
         self.work = used;
@@ -7358,8 +8141,111 @@ impl Brains {
                 self.imitate_at_camp(world, rules, id);
             }
         }
+        decisions.extend(pieces);
         decisions.sort_by_key(|(id, _)| *id);
+        self.cost.nanos.think += cost::since(started);
         decisions
+    }
+
+    /// The bodies of this turn's goers do the next piece of what they are
+    /// about, with no thought (the light brain, lot 3, [`going::piece`]);
+    /// at the end of a leg of a walk by its map, a body looks around
+    /// first, as at a thought: its memory kept, nothing decided. One that
+    /// sees no next piece, or whose bell rang, joins `due` and thinks,
+    /// woken by what ended its piece; what the piece's reading moved in its
+    /// mind is put back for its thought.
+    fn go_on(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        due: &mut Vec<BodyId>,
+    ) -> Vec<(BodyId, Decision)> {
+        let goers = std::mem::take(&mut self.goers);
+        let mut pieces = Vec::new();
+        if goers.is_empty() {
+            return pieces;
+        }
+        let seed = self.seed;
+        let mut land = Land {
+            groups: &mut self.groups,
+            bearers: &mut self.bearers,
+            shores: &mut self.shores,
+            food: &mut self.food,
+            memory: &mut self.memory,
+            news: &mut self.news,
+            reserves: &mut self.reserves,
+        };
+        for &id in &goers {
+            let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
+                continue;
+            };
+            let Some(wake) = mind.go_on.take() else {
+                continue;
+            };
+            if mind.due {
+                continue;
+            }
+            let going = mind.going;
+            if matches!(going, Some(going::Going::Leg(_) | going::Going::Look)) {
+                land.food.refresh(world, rules);
+                let looked = Instant::now();
+                look_timed(
+                    world,
+                    rules,
+                    (id, body.pos()),
+                    mind,
+                    &mut land,
+                    &mut self.cost.nanos,
+                );
+                self.cost.nanos.look += cost::since(looked);
+                deaths::beast_dead_in_sight(
+                    &mut self.deaths,
+                    world,
+                    rules,
+                    seed,
+                    (id, body, mind),
+                    (land.memory, land.news),
+                );
+                if !mind.unseen.is_empty() {
+                    self.pending.insert(id);
+                }
+            }
+            let (walk, doing, corner) = (mind.carte.walk.clone(), mind.doing, mind.corner);
+            // As at a thought, the time it set itself is let go and set
+            // anew by what it does ([`Brains::think`]: its rest weighed
+            // again with the piece); its thought, it is given back.
+            let timer = mind.wake_at.take();
+            if let Some(decision) = going::piece(world, rules, &mut land, (id, body), mind, seed) {
+                if let Some(g) = going {
+                    self.cost.pieces[g.index()] += 1;
+                }
+                if decision.why == Why::Rest {
+                    mind.going = None;
+                }
+                (mind.stopped, mind.blocked) = (false, None);
+                note_busy(world, land.groups, id, mind, Some(&decision));
+                mind.told = Some(decision.intention.clone());
+                mind.told_kind = Some(cost::OrderKind::of(&decision.intention, body.pos()));
+                pieces.push((id, decision));
+            } else {
+                (mind.carte.walk, mind.doing, mind.corner) = (walk, doing, corner);
+                mind.wake_at = timer;
+                mind.going = None;
+                mind.wake(wake);
+                due.push(id);
+            }
+        }
+        due.sort_unstable();
+        due.dedup();
+        self.goers = goers;
+        pieces
+    }
+
+    /// What the brain cost so far (the light brain's step 0): a measure,
+    /// no rule reads it.
+    #[must_use]
+    pub fn cost(&self) -> &Cost {
+        &self.cost
     }
 
     /// The infants `carrier` carries live its drink at `at` with it and
@@ -7374,7 +8260,7 @@ impl Brains {
             return;
         };
         let place = DrinkingPlace {
-            stand: b.pos(),
+            stand: drinking_stand(world, rules, b.pos(), at),
             water: at,
         };
         let slot = rules.needs.objective.as_ref().filter(|o| o.thirst);
@@ -7425,6 +8311,37 @@ impl Brains {
         }
     }
 
+    /// `body` stepped to `to`: its walk counted, its thread and its map
+    /// ([`Mind::walked_to`]), and the infants it carries go its way, and
+    /// keep it for the day they are weaned (D53, amended 25 November
+    /// 2026).
+    fn moved(&mut self, world: &World, rules: &Content, body: BodyId, to: Pos) {
+        let side = place_side(rules);
+        let (now, day) = (world.tick().0, today_u32(world));
+        if let Some(mind) = self.minds.get_mut(&body) {
+            mind.walked_today += 1;
+            if let Some((learnt, place)) = mind.walked_to(world.map(), rules, to, day) {
+                self.news.push(arrived_news(body, place, learnt, now));
+            }
+            self.news.extend(map_news(body, &mut mind.carte, now));
+            mind.from_home = if place_of(to, side) == place_of(mind.ways.home, side) {
+                0
+            } else {
+                mind.from_home + 1
+            };
+        }
+        for infant in self.carried.get(&body).into_iter().flatten() {
+            let still = world
+                .body(*infant)
+                .is_some_and(|b| b.carried_by() == Some(body));
+            if let (true, Some(mind)) = (still, self.minds.get_mut(infant))
+                && let Some((learnt, place)) = mind.walked_to(world.map(), rules, to, day)
+            {
+                self.news.push(arrived_news(*infant, place, learnt, now));
+            }
+        }
+    }
+
     /// What each body gathered this tick goes to its day's count (D50);
     /// the nightfall is noted for [`Brains::close_day`].
     fn count_gathers(&mut self, events: &[Event], world: &World, rules: &Content) {
@@ -7436,28 +8353,7 @@ impl Brains {
             match event {
                 Event::NightFell { .. } => self.dusk = true,
                 Event::DayStarted { .. } => self.dawn = true,
-                Event::BodyMoved { body, to, .. } => {
-                    if let Some(mind) = self.minds.get_mut(body) {
-                        mind.walked_today += 1;
-                        mind.walked_to(world.map(), *to);
-                        mind.from_home = if place_of(*to, side) == place_of(mind.ways.home, side) {
-                            0
-                        } else {
-                            mind.from_home + 1
-                        };
-                    }
-                    // The infants it carries go its way, and keep it for
-                    // the day they are weaned (D53, amended 25 November
-                    // 2026).
-                    for infant in self.carried.get(body).into_iter().flatten() {
-                        let still = world
-                            .body(*infant)
-                            .is_some_and(|b| b.carried_by() == Some(*body));
-                        if let (true, Some(mind)) = (still, self.minds.get_mut(infant)) {
-                            mind.walked_to(world.map(), *to);
-                        }
-                    }
-                }
+                Event::BodyMoved { body, to, .. } => self.moved(world, rules, *body, *to),
                 Event::BodyDrank { body, at } => {
                     // A drink from a hollow is told again by the event
                     // that follows (D53, amended 29 November 2026): no
@@ -7479,7 +8375,7 @@ impl Brains {
                             && let Some(slot) = rules.needs.objective.as_ref().filter(|o| o.thirst)
                         {
                             let place = DrinkingPlace {
-                                stand: b.pos(),
+                                stand: drinking_stand(world, rules, b.pos(), *at),
                                 water: *at,
                             };
                             mind.slot.quenched_at(
@@ -7511,6 +8407,16 @@ impl Brains {
                         {
                             act.banks += 1;
                         }
+                        // A water it drank at, a landmark of its map (D53,
+                        // amended 4 December 2026).
+                        if !hollow {
+                            let learnt = mind.arrive(
+                                world.map(),
+                                rules,
+                                (carte::Kind::Water, b.pos(), today_u32(world)),
+                            );
+                            self.news.push(arrived_news(*body, spot, learnt, now));
+                        }
                     }
                 }
                 Event::WorkStopped {
@@ -7535,6 +8441,19 @@ impl Brains {
                                 gains,
                             );
                             mind.acted_on((place_of(b.pos(), grove), true), b.pos());
+                            // A place it gathered at, a landmark of its
+                            // map (D53, amended 4 December 2026).
+                            let learnt = mind.arrive(
+                                world.map(),
+                                rules,
+                                (carte::Kind::Gathered, b.pos(), today_u32(world)),
+                            );
+                            self.news.push(arrived_news(
+                                *body,
+                                place_of(b.pos(), side),
+                                learnt,
+                                now,
+                            ));
                         }
                     }
                 }
@@ -7587,6 +8506,10 @@ impl Brains {
             };
             let mind = self.minds.get_mut(&id).expect("its mind");
             let gathered_kj = std::mem::take(&mut mind.gathered_today_kj);
+            // The obstacles unlived for a season are doubted out (lot 2).
+            mind.carte
+                .doubt_obstacles((today_u32(world), season_days(world)));
+            self.news.extend(map_news(id, &mut mind.carte, now));
             if world.is_infant(body, rules) {
                 // Carried and nursed: no day of its own yet.
                 mind.distress_days = 0;
@@ -8873,7 +9796,11 @@ impl Brains {
                     rules,
                 );
             }
-            if mind.places.get(&spot).is_some_and(|p| !p.is_barred()) {
+            // Seen from its camp beyond an obstacle it keeps, it is not
+            // gone to (lot 2).
+            if mind.places.contains_key(&spot)
+                && !mind.barred_from_home(world, rules, place_centre(spot, side))
+            {
                 mind.to_see = Some((today, spot, teller));
                 self.news.push(News::GoSee {
                     body: id,
@@ -8975,7 +9902,7 @@ impl Brains {
             };
             let need = need_kj_per_day(rules, body);
             let mind = self.minds.get_mut(&id).expect("present");
-            let (slots, mut denials) = mind.tell(
+            let (slots, denials) = mind.tell(
                 (fire, Some(rules)),
                 &self.food,
                 (camp, side, day, now),
@@ -8983,32 +9910,6 @@ impl Brains {
                 &mut self.memory,
                 &mut self.news,
             );
-            if rules.needs.passages.on() {
-                let passages = mind.tell_passages(
-                    &rules.needs.passages,
-                    &slots,
-                    (
-                        day,
-                        today_u32(world),
-                        keep_days(world, &rules.needs.passages),
-                        id,
-                    ),
-                    &mut self.memory,
-                );
-                for &record in &passages {
-                    let place = match self.memory.get(record) {
-                        Some(Record::Passage { place, .. }) => *place,
-                        _ => continue,
-                    };
-                    self.news.push(News::Passage {
-                        body: id,
-                        place,
-                        step: PassageStep::Told,
-                        at: now,
-                    });
-                }
-                denials.extend(passages);
-            }
             told.extend(slots.iter().map(|&record| (record, id)));
             denied.extend(denials.iter().map(|&record| (record, id)));
             for record in slots.into_iter().chain(denials) {
@@ -9056,14 +9957,6 @@ impl Brains {
         let seed = self.seed;
         let dawn = u32::try_from(today(world)).unwrap_or(u32::MAX);
         for &(record, teller) in denied {
-            if matches!(self.memory.get(record), Some(Record::Barred { .. })) {
-                self.hear_barred(present, (record, teller), (day, now));
-                continue;
-            }
-            if matches!(self.memory.get(record), Some(Record::Passage { .. })) {
-                self.hear_passage(present, (record, teller), (day, dawn, now));
-                continue;
-            }
             let Some(&Record::Place {
                 place: key,
                 day: rec_day,
@@ -9111,117 +10004,6 @@ impl Brains {
             }
         }
     }
-
-    /// A mark of seen, not reached told at the fire (D53, amended 24
-    /// November 2026), heard like a denial: each present but its teller
-    /// who holds the place and has not stood on it since the mark's day
-    /// marks it too, holding the record heard. A listener who does not
-    /// know the place hears nothing: a mark adds no place.
-    fn hear_barred(
-        &mut self,
-        present: &[BodyId],
-        (record, teller): (RecordId, BodyId),
-        (night, now): (u32, u64),
-    ) {
-        let Some(&Record::Barred {
-            place: key, day, ..
-        }) = self.memory.get(record)
-        else {
-            return;
-        };
-        for &id in present {
-            if id == teller {
-                continue;
-            }
-            let Some(place) = self.minds.get_mut(&id).and_then(|m| m.places.get_mut(&key)) else {
-                continue;
-            };
-            // One who knows a way there (D53, amended 26 November 2026)
-            // is not barred by another's failure.
-            if place.is_barred()
-                || place.stood.is_some_and(|stood| stood >= day)
-                || place.passage.is_some()
-            {
-                continue;
-            }
-            self.memory.hold(record);
-            place.barred = Some(Mark::Held(Access {
-                record,
-                by: teller,
-                day: night,
-            }));
-            self.news.push(News::Barred {
-                body: id,
-                place: key,
-                cause: None,
-                at: now,
-            });
-        }
-    }
-
-    /// A passage told at the fire (D53, amended 26 November 2026; the
-    /// project lead, 24 November 2026: "Une personne qui trouve le chemin
-    /// vient le dire"), heard like a mark: each present but its teller who
-    /// knows the place and holds no passage to it holds this one, dated
-    /// by the `dawn` it heard it; a mark of seen, not reached it held on
-    /// the place is lifted, the way now known. A listener who does not
-    /// know the place hears nothing: a passage adds no place.
-    fn hear_passage(
-        &mut self,
-        present: &[BodyId],
-        (record, teller): (RecordId, BodyId),
-        (night, dawn, now): (u32, u32, u64),
-    ) {
-        let Some(Record::Passage {
-            place: key, via, ..
-        }) = self.memory.get(record)
-        else {
-            return;
-        };
-        let (key, via) = (*key, via.clone());
-        for &id in present {
-            if id == teller {
-                continue;
-            }
-            let Some(mind) = self.minds.get_mut(&id) else {
-                continue;
-            };
-            let Some(place) = mind.places.get_mut(&key) else {
-                continue;
-            };
-            if place.passage.is_some() {
-                continue;
-            }
-            self.memory.hold(record);
-            place.passage = Some(Passage {
-                via: via.clone(),
-                day: dawn,
-                access: Some(Access {
-                    record,
-                    by: teller,
-                    day: night,
-                }),
-            });
-            let lifted = match place.barred.take() {
-                Some(Mark::Held(access)) => {
-                    self.memory.release(access.record);
-                    true
-                }
-                Some(Mark::Draft(_)) => true,
-                None => false,
-            };
-            if lifted {
-                mind.barred_new.retain(|(k, _)| *k != key);
-            }
-            self.news.push(News::Passage {
-                body: id,
-                place: key,
-                step: PassageStep::Heard { lifted },
-                at: now,
-            });
-        }
-    }
-
     /// Each present hears the others, by its id ([`Mind::hear`]): it
     /// keeps the first `heard_by_age` things told by its credit in them
     /// (judged now and never again, [`memory::credit`], on what it has
@@ -9624,7 +10406,7 @@ impl Brains {
                     .collect();
                 // The place it gathered at there, that it can tell (D67):
                 // where a listener in doubt would go to see.
-                let spot = mind.spot_at(rules, c.to, true);
+                let spot = mind.spot_at(world, rules, c.to, true);
                 rounds = weigh_in_rounds(
                     world,
                     rules,
@@ -9640,7 +10422,7 @@ impl Brains {
                 .collect();
                 let weighed: Vec<Weighed> = rounds.values().copied().collect();
                 self.go_to_check(
-                    rules,
+                    (world, rules),
                     (camp, day),
                     (&|_| id, id),
                     (c.to, c.gain, spot),
@@ -9688,7 +10470,8 @@ impl Brains {
             // It goes to see a surprise told tonight (amended 24 November
             // 2026): a day gathering there, alone.
             if let Some((_, spot, _)) = mind.to_see.filter(|t| t.0 == today)
-                && mind.places.get(&spot).is_some_and(|p| !p.is_barred())
+                && mind.places.contains_key(&spot)
+                && !mind.barred_from_home(world, rules, place_centre(spot, place_side(rules)))
             {
                 unreserve(&mut reserved, &mut rooms, id);
                 said.insert(id, (Act::Alone, Some(spot), None, 0));
@@ -9706,13 +10489,23 @@ impl Brains {
                 said.insert(id, (Act::Nothing, None, None, 0));
                 continue;
             }
-            let percent = dec.look_percent(mind.will) * if full_told { 1 } else { 2 };
-            let chance = percent * mind.lean_to_look(rules) / 100;
-            if chance > 0
-                && scatter::roll(seed, purpose::FIRE_LOOK, &[u64::from(id.0), today64]) % 100
-                    < chance
-            {
-                let octant = least_known(mind, rules, camp, seed, id, today64);
+            // It goes looking when the best it knows is poor against what
+            // it hopes of land it does not know (O25, 4 December 2026):
+            // the richest hour it believes a crop bearing now gives, at
+            // its taste for the unknown (its will), as its own days of
+            // looking weigh it (found or not), net of the walk a leg
+            // beyond what it knows the way it would go (corrected the same
+            // day, Q5). Before, a
+            // die of 0 to 40 % on the will, doubled when no full place
+            // was told.
+            let mut list = choices(rules, world, (mind, id), camp, &rooms);
+            let best = list.first().map_or(0, |l| l.3);
+            // No look out aimed beyond an edge of the land it saw (lot C
+            // of the wakes): its first leg's end, as [`look_out`] walks it.
+            let (map_end, out) = (last_tile(world.map()), 2 * sight_at(world, rules, camp));
+            let shut = |dir: usize| mind.carte.beyond_edge(aimed_at(camp, dir, out), map_end);
+            let octant = least_known(mind, rules, camp, (seed, id, today64), &shut);
+            if best < mind.hope_of_unknown(world, rules, (id, octant)) {
                 unreserve(&mut reserved, &mut rooms, id);
                 said.insert(id, (Act::Looked, None, None, octant));
                 continue;
@@ -9727,7 +10520,6 @@ impl Brains {
                 });
                 continue;
             }
-            let mut list = choices(rules, world, (mind, id), camp, &rooms);
             if review.aside > 0 && aside_by.values().any(|s| s.contains(&id)) && near > 0 {
                 // Set aside, it weighs first the places near the camp.
                 list.sort_by_key(|(key, ..)| {
@@ -10282,7 +11074,7 @@ impl Brains {
             let spot = self
                 .minds
                 .get(&k.caller)
-                .and_then(|m| m.spot_at(rules, k.to, true));
+                .and_then(|m| m.spot_at(world, rules, k.to, true));
             let weighed = weigh_in_rounds(
                 world,
                 rules,
@@ -10294,7 +11086,7 @@ impl Brains {
                 &|_| None,
             );
             self.go_to_check(
-                rules,
+                (world, rules),
                 (camp, today.saturating_sub(1)),
                 (&teller, k.caller),
                 (k.to, k.gain, spot),
@@ -10896,11 +11688,38 @@ impl Brains {
                 }
                 Event::PlaceTaken { body, .. } => {
                     if let Some(mind) = self.minds.get_mut(body) {
-                        mind.due = true;
+                        mind.wake(Wake::Other);
                     }
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// The dawn or the dusk heard (the audit of wakes): each awake mind
+    /// thinks, in its own tick by its id.
+    fn dawn_dusk(&mut self, world: &World, rules: &Content) {
+        let thought = &rules.needs.thought;
+        // Each in its tick, by its id: not all at once.
+        let now = world.tick().0;
+        let spread = wake_spread(world);
+        for (id, mind) in &mut self.minds {
+            // A sleeper does not hear the dawn nor the dusk
+            // (the audit of wakes, step 2): it thinks when it
+            // wakes, its sleep done.
+            if !thought.wake_asleep
+                && world
+                    .body(*id)
+                    .is_some_and(|b| sleeps_on(world, b, rules, mind.past.2))
+            {
+                continue;
+            }
+            // An infant carried thinks only of its needs (the
+            // light brain, lot 3).
+            if world.body(*id).is_some_and(|b| world.is_infant(b, rules)) {
+                continue;
+            }
+            mind.wake_spread(*id, now, spread, Wake::DawnDusk);
         }
     }
 
@@ -10913,22 +11732,7 @@ impl Brains {
         for event in events {
             let body = match event {
                 Event::DayStarted { .. } | Event::NightFell { .. } => {
-                    // Each in its tick, by its id: not all at once.
-                    let now = world.tick().0;
-                    let spread = wake_spread(world);
-                    for (id, mind) in &mut self.minds {
-                        // A sleeper does not hear the dawn nor the dusk
-                        // (the audit of wakes, step 2): it thinks when it
-                        // wakes, its sleep done.
-                        if !thought.wake_asleep
-                            && world
-                                .body(*id)
-                                .is_some_and(|b| sleeps_on(world, b, rules, mind.past.2))
-                        {
-                            continue;
-                        }
-                        mind.wake(*id, now, spread);
-                    }
+                    self.dawn_dusk(world, rules);
                     continue;
                 }
                 Event::BodyStopped { body, .. }
@@ -10965,8 +11769,15 @@ impl Brains {
                     || !world
                         .body(body)
                         .is_some_and(|b| sleeps_on(world, b, rules, mind.past.2));
-                if heard {
-                    mind.due = true;
+                if heard && !mind.due && going::ends_a_piece(mind.going, event, mind.doing) {
+                    // A piece of what it is about ended: its body does the
+                    // next, or it thinks (the light brain, lot 3).
+                    mind.go_on = Some(wake_of(event));
+                } else if heard {
+                    // An infant carried thinks only of its needs (lot 3).
+                    if !world.body(body).is_some_and(|b| world.is_infant(b, rules)) {
+                        mind.wake(wake_of(event));
+                    }
                 } else {
                     // Asleep, it hears nothing (step 2): fallen asleep
                     // on its way or at its work, it drops what it was
@@ -10983,22 +11794,19 @@ impl Brains {
                 {
                     mind.stopped = true;
                 }
-                if let Event::BodyBlocked { reason, .. } | Event::MoveRefused { reason, .. } = event
+                if let Event::MoveRefused { target, .. } = event
+                    && heard
+                {
+                    mind.refused = world.body(body).map(|b| (b.at(), *target));
+                }
+                if let Event::BodyBlocked { reason, target, .. }
+                | Event::MoveRefused { reason, target, .. } = event
                     && heard
                 {
                     mind.blocked = Some(*reason);
-                    // A measure (D53, amended 26 November 2026): the days
-                    // a walk of it was barred by water.
-                    let day = today_u32(world);
-                    if *reason == Blockage::Water && mind.water_day != day {
-                        mind.water_day = day;
-                        let tile = world.body(body).map_or(mind.ways.home, Body::pos);
-                        self.news.push(News::Passage {
-                            body,
-                            place: (tile.x, tile.y),
-                            step: PassageStep::WaterDay,
-                            at: world.tick().0,
-                        });
+                    if let Some(b) = world.body(body) {
+                        let line = (b.pos(), *target);
+                        keep_obstacle(world, rules, (body, line, *reason), mind, &mut self.news);
                     }
                 }
                 if let Event::BodyAte { item, .. } | Event::ActRefused { item, .. } = event {
@@ -11024,6 +11832,21 @@ impl Brains {
                 }
             }
         }
+    }
+}
+
+/// What an event a body hears wakes it by, for the measure of the
+/// brain's cost ([`cost::Wake`]).
+fn wake_of(event: &Event) -> Wake {
+    match event {
+        Event::BodyStopped { .. } => Wake::Arrived,
+        Event::BodyBlocked { .. } | Event::MoveRefused { .. } => Wake::Blocked,
+        Event::BodyDrank { .. } | Event::BodyAte { .. } => Wake::Ate,
+        Event::WorkStopped { .. } => Wake::Gathered,
+        Event::Gestured { .. } | Event::GestureRefused { .. } | Event::ActRefused { .. } => {
+            Wake::Hands
+        }
+        _ => Wake::Refused,
     }
 }
 
@@ -11200,10 +12023,7 @@ fn far(a: Pos, b: Pos) -> i64 {
 /// sees is forgotten. Sight is the ground's under its feet, a square of
 /// that half-side. Gives back how many chunks it read for trees and
 /// plants ([`THOUGHT_WORK_PER_SECOND`]).
-#[allow(
-    clippy::too_many_lines,
-    reason = "one straight reading, top to bottom; splitting it would scatter the rule"
-)] // one reading, top to bottom, of what it sees or does
+#[cfg(test)]
 fn look(
     world: &World,
     rules: &Content,
@@ -11212,9 +12032,28 @@ fn look(
     mind: &mut Mind,
     land: &mut Land<'_>,
 ) -> u64 {
+    look_timed(world, rules, (id, at), mind, land, &mut Parts::default())
+}
+
+/// [`look`], its parts timed into `nanos` (the light brain's measure).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one straight reading, top to bottom; splitting it would scatter the rule"
+)]
+fn look_timed(
+    world: &World,
+    rules: &Content,
+    (id, at): (BodyId, Pos),
+    mind: &mut Mind,
+    land: &mut Land<'_>,
+    nanos: &mut Parts,
+) -> u64 {
+    let started = Instant::now();
     let map = world.map();
     let camp = mind.ways.home;
     let sight = sight_at(world, rules, at);
+    // The land's edge in its sight is kept on its map (lot C of the wakes).
+    mind.carte.see_edges(at, sight, last_tile(map));
     let in_sight = |p: Pos| (p.x - at.x).abs() <= sight && (p.y - at.y).abs() <= sight;
     let (low, high) = (
         Pos::new(at.x - sight, at.y - sight).chunk(),
@@ -11281,12 +12120,30 @@ fn look(
             }
         }
     }
+    let food_from = Instant::now();
+    nanos.look_water += cost::since_until(started, food_from);
     // Food: what lies in the chunks in sight, within sight; a hearth's
     // reserve is no food lying about (D58). Rotten food is seen and smelt
     // for what it is (D45, amended 3 December 2026): no food to want.
-    mind.food.retain(|_, pos| !in_sight(*pos));
-    let is_food =
-        |item: &crate::Item| is_food(rules, item.material()) && !world.is_spoiled(item.id(), rules);
+    // A heap of a hearth's reserve is set aside first: it is no food
+    // lying about, and its reserve is most of what lies at a camp (lot
+    // 3b: the reading of each heap's material and spoiling came first).
+    let now = world.tick().0;
+    let mut seen: Vec<(ItemId, (Pos, u64))> = Vec::new();
+    // What a thing lying is worth to want, in kilojoules: none if it is
+    // no food, a reserve's or spoiled. Its material read once, and first
+    // (the light brain, 5 December 2026: before, a reserve's was asked
+    // first and its material found three times, for each pebble and
+    // branch in sight; the same answers).
+    let food_of = |item: &crate::Item| -> Option<u64> {
+        let food = rules.material(item.material())?.food.as_ref()?;
+        if land.reserves.camp_holding(item.id()).is_some()
+            || world.spoils_at(item, rules).is_some_and(|at| now >= at)
+        {
+            return None;
+        }
+        Some(u64::from(item.mass_g()) * u64::from(food.energy_kj_per_kg) / 1000)
+    };
     if rules
         .spawns
         .iter()
@@ -11297,10 +12154,9 @@ fn look(
             for cx in low.x..=high.x {
                 for item in world.items_in(ChunkPos::new(cx, cy)) {
                     if let Some(pos) = item.pos().filter(|p| in_sight(*p))
-                        && is_food(&item)
-                        && land.reserves.camp_holding(item.id()).is_none()
+                        && let Some(kj) = food_of(&item)
                     {
-                        mind.food.insert(item.id(), pos);
+                        seen.push((item.id(), (pos, kj)));
                     }
                 }
             }
@@ -11313,15 +12169,26 @@ fn look(
             for cx in low.x..=high.x {
                 for item in world.laid_in(ChunkPos::new(cx, cy)) {
                     if let Some(pos) = item.pos().filter(|p| in_sight(*p))
-                        && is_food(item)
-                        && land.reserves.camp_holding(item.id()).is_none()
+                        && let Some(kj) = food_of(item)
                     {
-                        mind.food.insert(item.id(), pos);
+                        seen.push((item.id(), (pos, kj)));
                     }
                 }
             }
         }
     }
+    // What it remembered in sight and no longer sees is forgotten; what
+    // it sees is where it sees it (lot 3b: before, all it remembered in
+    // sight was let go and taken again at each thought).
+    seen.sort_unstable_by_key(|&(item, _)| item);
+    mind.food.retain(|item, (pos, _)| {
+        !in_sight(*pos) || seen.binary_search_by_key(item, |&(i, _)| i).is_ok()
+    });
+    for (item, pos) in seen {
+        mind.food.insert(item, pos);
+    }
+    let plants_from = Instant::now();
+    nanos.look_food += cost::since_until(food_from, plants_from);
     // Trees and plants bearing food, seen again only some steps away:
     // the brains place a chunk's plants once, but a meadow holds
     // thousands to look over. Seen closer than the horizon (D53,
@@ -11397,6 +12264,7 @@ fn look(
             }
         }
     }
+    nanos.look_plants += cost::since(plants_from);
     // Kept small: the water nearest home or its places, the food nearest
     // the camp.
     trim_water(mind, rules);
@@ -11408,7 +12276,7 @@ fn look(
         let mut by_far: Vec<(i64, ItemId)> = mind
             .food
             .iter()
-            .map(|(&id, &pos)| (far(pos, camp), id))
+            .map(|(&id, &(pos, _))| (far(pos, camp), id))
             .collect();
         by_far.sort_unstable();
         for &(_, id) in &by_far[MEMORY_PLACES..] {
@@ -11637,6 +12505,14 @@ fn remember_places(
             // Kept from a look over the whole place only, standing at it:
             // a look from afar or from its edge shows part of it.
             let whole = standing && before.is_none_or(|b| seen.plants >= b.plants);
+            // A place it searched, seen bearing fuller than it left it,
+            // is news: open again (lot A).
+            if let Some(Closed::Searched { kj, .. }) = place.closed
+                && seen.holding > 0
+                && seen.best_kj > kj
+            {
+                place.closed = None;
+            }
             place.saw(seen.kind, seen.plants, seen.holding, seen.best_kj);
             if whole && let Some(k) = place.kinds.iter_mut().find(|k| k.kind == seen.kind) {
                 k.looked = seen.looked;
@@ -11711,11 +12587,11 @@ fn decide(
     seed: u64,
 ) -> Option<Decision> {
     // A young child sees its carer standing: no walk of its own takes it
-    // out of its sight of her (O16, amended 1 December 2026).
+    // out of its sight of her (O16, amended 1 December 2026), weighed on
+    // the walk as it will be taken ([`carer::leashed`], after the way its
+    // map gives, lot 3d).
     mind.carer.leash = None;
-    let decision = decide_own(world, rules, land, id, mind, seed);
-    let here = world.body(id).map(Body::pos)?;
-    carer::leashed(world, rules, (here, mind), decision)
+    decide_own(world, rules, land, id, mind, seed)
 }
 
 /// What `id` decides by its own rules ([`decide`]).
@@ -11748,10 +12624,8 @@ fn decide_own(
     }
     let c = body.condition();
     let here = body.pos();
-    stand_on(world, rules, (id, here), mind, (memory, news));
+    stand_on(world, rules, (id, here), mind, news);
     let map = world.map();
-    // Its ways as its home is now (amended 30 November 2026).
-    mind.sync_trail(map, rules, here);
     let decision = |intention, why| Some(Decision { intention, why });
     let (thirsty, parched, hungry, asleep, collapsed) = pasts(world, rules, id, mind.past.2);
     if !asleep {
@@ -11770,6 +12644,7 @@ fn decide_own(
         (body, here),
         (held.as_ref(), memory),
     );
+    mind.out_kj = weigh::out_kj(world, rules, (id, body, here), mind, memory);
     let can_carry = mind.room_g > 0;
     // Night is the dark it perceives, not an hour (1 December 2026): too
     // dark to see fruit within a hand's reach. Drowsy, it is its body's
@@ -11787,22 +12662,46 @@ fn decide_own(
     if !asleep {
         search::see_kin(world, rules, here, mind);
         search::homeward(world, here, mind);
+        see_mates_gone(world, rules, here, mind);
     }
-    // Away from its camp, once a day, it chooses: home, stay or go on
-    // (amended 25 November 2026).
+    // What home holds for it and what it still wants today, as it knows
+    // them (its hearth's share it saw, its store less what it carries and
+    // that share): the one weighing reads both (5 December 2026).
+    let home_seen = {
+        let share = pooling::known_share_kj(world, rules, reserves, mind);
+        let store = if mind.stores.need_how().is_none() {
+            need_kj_per_day(rules, body)
+        } else {
+            mind.stores.wanted() + mind.hearth_owed()
+        };
+        let carried = carried_believed(world, rules, id, &mind.stores);
+        (share, store.saturating_sub(carried.saturating_add(share)))
+    };
+    // Away from its camp, past its point of no return or on a morning
+    // away, it weighs its plans: home, stay, go on or lie here (amended 25
+    // November 2026, then 5 December 2026: the one weighing).
     if !asleep {
         trip_turn(
             world,
             rules,
             (id, body, here),
             mind,
-            (food, seed, hungry),
+            (food, hungry, home_seen),
             (memory, news),
         );
     }
     let day = today(world);
     let out_today = mind.out.filter(|&(d, _)| d == day).map(|(_, c)| c);
     let going_home = out_today == Some(TripChoice::Home);
+    // A walk home it chose is held (corrected 4 December 2026): a stop on
+    // the way is no news, and what it knew when it chose (its places,
+    // the day's plans, its hands' things) does not make it choose again;
+    // what it lives (thirst, hunger, the night, a walk barred, its kin,
+    // its carer) and what it sees now (food lying, the plants of a place
+    // it stands on) do. Before, it chose again at each point of its way:
+    // a place it knew, home, the place again, some twenty times in an
+    // evening where the trees darken before the open ground.
+    let held_home = mind.doing == Doing::Home;
     if let Doing::Gathering(_) = mind.doing {
         if body.work().is_some() {
             // At work: it goes on unless thirst, hunger, night, its
@@ -11825,26 +12724,35 @@ fn decide_own(
     if let Doing::ToGather(aim) = mind.doing
         && mind.stopped
     {
-        stopped_short(world, rules, id, mind, aim, (memory, news));
+        stopped_short(world, id, mind, aim);
     }
-    // Its walk through a passage (D53, amended 26 November 2026): going
-    // elsewhere, it is over; stopped at an elbow, it walks the next leg.
-    let at_elbow = elbow_reached(mind, here);
+    // Its walk by its map (D53, amended 26 November 2026, then 4 December
+    // 2026): going elsewhere, it is over; stopped at a point of it, it
+    // walks the next leg.
+    let at_elbow = point_reached(mind, here);
     if let Doing::ToPlace(place) = mind.doing
         && mind.stopped
         && !at_elbow
         && !at_place(here, place, place_side(rules))
     {
-        mind.via = None;
-        // Stopped short of the place: the way there is not one it knows.
-        // Left for the day, or it would try every corner beyond the same
-        // river one after the other. Barred by water or rock (D32), the
-        // place is seen, not reached, until one stands on it; stopped by
-        // anything else, only the day.
+        // Stopped short of the place: what barred it is kept by its map
+        // where it stands (lot 2, 4 December 2026), and every place whose
+        // line crosses it from here is out of reach; the route it walked
+        // stays (before: the place left for the day, marked seen, not
+        // reached, and the route forgotten).
         mind.doing = Doing::Nothing;
-        leave_for_today(world, mind, place);
-        if let Some(cause @ (Blockage::Water | Blockage::Rock)) = mind.blocked {
-            bar(world, (id, place, cause), mind, (memory, news));
+        if mind
+            .carte
+            .walk
+            .take()
+            .is_some_and(|w| w.goal == carte::Goal::Place(place))
+        {
+            news.push(News::Route {
+                body: id,
+                place,
+                step: RouteStep::Failed,
+                at: world.tick().0,
+            });
         }
     }
     // What to gather, chosen once a thought: hunger and the day's
@@ -11904,6 +12812,7 @@ fn decide_own(
         let nearest = mind
             .water
             .values()
+            .filter(|place| !mind.barred(world, rules, (here, place.stand)))
             .min_by_key(|place| (far(place.stand, here), place.stand.y, place.stand.x))
             .copied();
         // Water in a hollow is water (D57, amended 29 November 2026): in
@@ -11915,11 +12824,10 @@ fn decide_own(
         }
         if let Some(place) = nearest {
             if mind.doing == Doing::ToDrink(place) && mind.stopped {
-                // Stopped short of it: forget it, look again (O5, 4
-                // December 2026: before, stopped far from its camp, it
-                // walked back to its camp to take the way from there).
-                mind.water.retain(|_, p| *p != place);
-                mind.due = true;
+                // Stopped short of it: what barred it is kept by its map
+                // (lot 2); it looks again (O5, 4 December 2026).
+                mind.doing = Doing::Nothing;
+                mind.wake(Wake::Again);
                 return None;
             }
             mind.doing = Doing::ToDrink(place);
@@ -11937,6 +12845,26 @@ fn decide_own(
                 Intention::MoveTo {
                     body: id,
                     target: place.stand,
+                },
+                Why::Thirst,
+            );
+        }
+        // Every water it knows barred (lot 2b): a way round to the
+        // nearest, as to its home.
+        let barred = mind
+            .water
+            .values()
+            .min_by_key(|place| (far(place.stand, here), place.stand.y, place.stand.x))
+            .copied();
+        if let Some(place) = barred
+            && let Some(step) = detour_step(world, rules, mind, (id, here, place.stand))
+        {
+            mind.doing = Doing::ToDrink(place);
+            mind.slot.say(Means::ToKnownWater);
+            return decision(
+                Intention::MoveTo {
+                    body: id,
+                    target: step,
                 },
                 Why::Thirst,
             );
@@ -11977,6 +12905,16 @@ fn decide_own(
         }
         mind.doing = Doing::Nothing;
         mind.slot.say(Means::EatCarried);
+        let side = place_side(rules);
+        mind.slot.chooses(
+            if mind.corner.is_some_and(|c| c.key == place_of(here, side)) {
+                // Eating what it picked in the corner it stands in: eating
+                // there until sated, picking again when its hands are empty.
+                Going::Corner(Why::Hunger)
+            } else {
+                Going::Meal
+            },
+        );
         return decision(Intention::Eat { body: id, item }, Why::Hunger);
     }
     // A child fed by its hearth does not gather alone (D58).
@@ -11991,9 +12929,11 @@ fn decide_own(
     // reserve again, every few seconds, never laying anything.
     let at_home = (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES
         || pooling::at_reserve_walked_to(here, mind);
+    let laying = pooling::at_reserve_walked_to(here, mind);
     if at_home
         && (night
             || mind.doing == Doing::Home
+            || laying
             || mind.hearth_carried_kj > 0
             || pooling::store_short(world, rules, reserves, (id, body), mind))
         && let Some(decision) =
@@ -12001,6 +12941,10 @@ fn decide_own(
     {
         mind.slot.say(Means::PutDown);
         return Some(decision);
+    }
+    if laying {
+        // Laid what it lays: done at the reserve.
+        mind.doing = Doing::Nothing;
     }
     // A young child keeps to its carer it sees, or looks for her where it
     // last saw her (O16, amended 1 December 2026).
@@ -12012,20 +12956,58 @@ fn decide_own(
     // Hungry by night, it sleeps on it unless its reserve is weak: the
     // night's gathering gave crumbs and cost the sleep.
     if hungry && (!night || c.is_weak(&rules.needs)) {
-        let nearest = mind
-            .food
-            .iter()
-            .min_by_key(|(item, pos)| (far(**pos, here), **item))
-            .map(|(item, pos)| (*item, *pos));
+        // Food lying beyond an obstacle it keeps is out of reach from
+        // here (lot 2 of the mental map, 4 December 2026; before, the
+        // day's leaving of its place, since #480; before that, it walked
+        // again at each thought to the food seen across the water, 2,157
+        // h on seed 503). So is food beyond water or rock it sees now on
+        // its line, with no way round it sees, unless a way it knows leads
+        // there ([`Mind::barred_seeing`], lot 3d: before, only its
+        // obstacles were asked; a few tiles from where the water stopped
+        // it, the obstacle it kept no longer covered its line, and it
+        // walked at the same water again, 176 times in a journée, seed
+        // 503, person 61). The nearest first, the others asked only if
+        // it is out of reach.
+        let sight = sight_at(world, rules, here);
+        // Stopped short of the food it walked to straight (not at a point
+        // of its map's way there), the world telling nothing of what
+        // stopped it (its straight walk ended at the water's edge), water
+        // or rock it sees now across its line: what
+        // barred it is kept where it stands, as when the world tells it
+        // (lot 2; lot 3d: before, from a few tiles back it no longer saw
+        // that water, walked at the food again and was stopped at the
+        // same edge, 602 times in a journée, seed 503, person 1).
+        if let Doing::ToEat(_, pos) = mind.doing
+            && mind.stopped
+            && mind.blocked.is_none()
+            && !mind
+                .carte
+                .walk
+                .as_ref()
+                .is_some_and(|w| w.goal == carte::Goal::Spot(pos))
+            && let Some(cause) = seen_on_line(world.map(), (here, sight), (here, pos))
+        {
+            keep_obstacle(world, rules, (id, (here, pos), cause), mind, news);
+        }
+        let nearest = food_to_go_for(
+            world,
+            rules,
+            (here, sight),
+            mind,
+            going_home.then_some(home_seen.0),
+        );
         if let Some((item, pos)) = nearest {
             if (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1 {
                 mind.doing = Doing::Nothing;
                 mind.slot.say(Means::EatSeen);
+                mind.slot.chooses(Going::Meal);
                 return decision(Intention::Eat { body: id, item }, Why::Hunger);
             }
             if mind.doing == Doing::ToEat(item, pos) && mind.stopped {
-                mind.food.remove(&item);
-                mind.due = true;
+                // Stopped short of it: what barred it is kept where it
+                // stands (lot 2); it thinks again.
+                mind.doing = Doing::Nothing;
+                mind.wake(Wake::Again);
                 return None;
             }
             mind.doing = Doing::ToEat(item, pos);
@@ -12042,11 +13024,8 @@ fn decide_own(
         if can_carry
             && !fed
             && !going_home
-            && let (Some(goal), fresh) = to_gather(mind, bearers, groups)
+            && let (Some(goal), _) = to_gather(mind, bearers, groups)
         {
-            if fresh {
-                mind.chose_at = Some(now);
-            }
             let decision = go_for(world, rules, (id, here), mind, goal, (Why::Hunger, news));
             let decision = follow_or_wait(world, rules, groups, id, mind, decision, now);
             return mind.says(decision, Means::GatherHungry);
@@ -12057,6 +13036,24 @@ fn decide_own(
         // notes (amended 29 November 2026: before, every kind of the
         // calendar, seen or not); knowing none, nothing tells it to wait.
         let ripe_somewhere = ripe_known(mind);
+        // Every place it knows bearing now lies beyond an obstacle it
+        // keeps (lot 2b of the mental map): still hungry, it searches a
+        // way round to the nearest, as to its home.
+        if !night
+            && !fed
+            && !going_home
+            && let Some(step) = barred_food_detour(world, rules, (id, here), mind)
+        {
+            mind.doing = Doing::Exploring(Why::Hunger);
+            mind.slot.say(Means::GatherHungry);
+            return decision(
+                Intention::MoveTo {
+                    body: id,
+                    target: step,
+                },
+                Why::Hunger,
+            );
+        }
         if !night && !fed && !going_home && ripe_somewhere {
             let comings = mind.seasons.comings;
             let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Hunger);
@@ -12119,6 +13116,7 @@ fn decide_own(
     mind.handwork.owes = !full;
     if !night
         && !going_home
+        && !held_home
         && let handwork::HandsTurn::Decide(decision) =
             handwork::hands_turn(world, rules, (id, here), mind, (seed, news))
     {
@@ -12129,12 +13127,17 @@ fn decide_own(
         !night && !fed && !going_home && (!full || on_the_way(world, groups, id, mind));
     let mut group_home = false;
     if !night {
-        if let Turn::Decide(decision) =
-            move_turn(world, rules, groups, (id, here), mind, (now, news))
-        {
+        if let Turn::Decide(decision) = move_turn(
+            world,
+            rules,
+            groups,
+            (id, here, at_elbow),
+            mind,
+            (now, news),
+        ) {
             return mind.says(decision, Means::Move);
         }
-        if !fed && !going_home {
+        if !fed && !going_home && !held_home {
             match group_turn(world, rules, groups, (id, here), mind, full, now) {
                 Turn::Go => {}
                 Turn::Home => {
@@ -12144,14 +13147,26 @@ fn decide_own(
                 Turn::Decide(decision) => return mind.says(decision, Means::Group),
             }
         }
-        if gathers && let Turn::Decide(decision) = look_out(world, rules, id, here, mind) {
+        if gathers
+            && !held_home
+            && let Turn::Decide(decision) = look_out(world, rules, id, here, mind)
+        {
             return mind.says(decision, Means::LookOut);
         }
     }
-    if gathers && let (Some(goal), fresh) = to_gather(mind, bearers, groups) {
-        if fresh {
-            mind.chose_at = Some(now);
+    let gather = if gathers {
+        match to_gather(mind, bearers, groups) {
+            // A place it knew when it chose home: no news.
+            (Some(Goal::Place(..)), _) if held_home => {
+                mind.set_off = None;
+                (None, false)
+            }
+            chosen => chosen,
         }
+    } else {
+        (None, false)
+    };
+    if let (Some(goal), _) = gather {
         let decision = go_for(world, rules, (id, here), mind, goal, (Why::Gather, news));
         let decision = follow_or_wait(world, rules, groups, id, mind, decision, now);
         return mind.says(decision, Means::GatherStore);
@@ -12222,7 +13237,7 @@ fn decide_own(
     // temps, il décide de rentrer même après la tombée de la nuit"),
     // unless stopped short or exhausted (below, and the world).
     let lies_out = ((mind.ways.sleep_out || mind.on_trip(day))
-        && (!rules.needs.trips.on() || beyond_choice(world, rules, body, (here, camp))))
+        && (rules.needs.trips.is_none() || beyond_choice(world, rules, body, (here, camp))))
         || mind.lay_out == Some(day);
     if home || (night && (lies_out || mind.goal.is_some() || search::halts_at_night(mind))) {
         mind.doing = Doing::Nothing;
@@ -12242,21 +13257,60 @@ fn decide_own(
         if !mind.stopped {
             return None;
         }
-        // Stopped short of its camp, or at the point of its way it walked
-        // back to (D53, amended 25 November 2026): the way home is the
-        // way it came, point by point, the latest first ([`way_back`]).
+        // Stopped short of its camp, or at the point of its walk by its
+        // map it walked to (D53, amended 25 November 2026, then 4 December
+        // 2026): its map's way, point by point ([`way_back`]).
         mind.slot.say(Means::GoHome);
-        // Its walk was for its camp itself (no point of its way left to
-        // walk back to), it came where it went, and in the dark it does
-        // not see its camp there: lost (the brain audit of 1 December
-        // 2026, B2), not stopped for want of a way.
-        if mind.back_to.is_none()
-            && mind.blocked.is_none()
+        // In the dark, the world stopped it short (water or rock at its
+        // feet, where its way, as it walked it by its sense of its own
+        // motion, did not go), and it does not see its camp: it is off
+        // its way and sees nothing to find it again by; lost, it lies
+        // down there till the light (lot 3 of the mental map: before, it
+        // let that point go and walked at the next, astray the same way,
+        // or searched a way round by a tile's sight, 2,094 barred walks
+        // home by night a run).
+        let lost_off_its_way = mind.blocked.is_some()
             && here != camp
             && too_dark(world, rules, here)
+            && !home_ground(rules, here, camp)
             && !within(camp, here, sight_at(world, rules, here))
-            && !hears_camp(world, rules, (id, here, camp))
+            && !knows_camp(world, rules, (here, camp));
+        // Its walk was for its camp itself (no point of its map's walk
+        // left, or no map walk and it set off for its camp), it came where
+        // it went, and in the dark it does not see its camp there: lost
+        // (the brain audit of 1 December 2026, B2), not stopped for want
+        // of a way; not on its home ground, known by heart (7 December
+        // 2026, seed 503: lost 166 m from its camp across water, nothing
+        // barring it yet). A step of a way round, or a leg to another
+        // point, is not where it went (7 December 2026, seed 512, person
+        // 49: lost 206 m from its fire at the end of a step round the
+        // water, on the nightfall tick).
+        let came_unseen = mind.carte.walk.as_ref().map_or_else(
+            || mind.set_off_at.is_some_and(|(_, to)| to == camp),
+            |w| w.point().is_none(),
+        ) && mind.blocked.is_none()
+            && here != camp
+            && too_dark(world, rules, here)
+            && !home_ground(rules, here, camp)
+            && !within(camp, here, sight_at(world, rules, here))
+            && !knows_camp(world, rules, (here, camp))
+            && !hears_camp(world, rules, (id, here, camp));
+        // Lost, it has no way home to weigh (the one weighing, 5 December
+        // 2026): where it thought it was going, it neither sees nor hears
+        // its camp, and in the dark it sees no way round to search; lying
+        // here is the one plan left. The mark it lives teaches it.
+        if (lost_off_its_way || came_unseen)
+            && let Some(target) = found_again(world, rules, (id, here, camp), mind, news)
         {
+            return decision(
+                Intention::MoveTo {
+                    body: id,
+                    target: in_the_dark(world, rules, (id, here, camp, target), mind),
+                },
+                why,
+            );
+        }
+        if lost_off_its_way || came_unseen {
             lost_in_the_dark(world, rules, (id, here, camp, seed), mind, (memory, news));
             if !c.asleep {
                 mind.slot.say(Means::Sleep);
@@ -12264,18 +13318,148 @@ fn decide_own(
             }
             return None;
         }
-        // A point of its way under its feet is reached, not where it
+        // A point of its walk under its feet is reached, not where it
         // got lost: it walks on to the next (B6, amended 2 December 2026:
         // before, it was counted lost there, by day too).
-        let mut next = way_back(world, rules, mind, (here, camp));
+        let mut next = way_back(world, rules, mind, (here, camp, at_elbow));
         while let Some(target) = next
             && target == here
             && target != camp
         {
-            next = way_back(world, rules, mind, (here, camp));
+            next = way_back(world, rules, mind, (here, camp, false));
+        }
+        // Stopped in the dark, nothing barring it: the dark stopped it at
+        // the edge of what it sees. It weighs again (the one weighing, 5
+        // December 2026, [`weigh::plans`]): the rest of its walk home, at
+        // its pace in the dark as it learnt it, in the state it is in, with
+        // the risk its beliefs put on it, against lying here till the
+        // light. Too long, too tired or too afraid, it lies down here, by
+        // its choice, not lost: it still knows where it goes. Before (lot
+        // 3f of the mental map), seeing neither its point nor its camp and
+        // not hearing its camp, it was lost for the night by a written
+        // law, whatever it held.
+        if next.is_some()
+            && mind.blocked.is_none()
+            && here != camp
+            && too_dark(world, rules, here)
+            && lies_rather(
+                world,
+                rules,
+                (id, body, here, camp),
+                mind,
+                memory,
+                (hungry, home_seen),
+            )
+        {
+            mind.lay_out = Some(today(world));
+            mind.doing = Doing::Nothing;
+            news.push(News::Turned {
+                body: id,
+                choice: TripChoice::Stay,
+                when: TripWhen::Dark,
+                hungry,
+                sees_food: false,
+                tiles: u32::try_from(mind.walk_home(rules, here)).unwrap_or(u32::MAX),
+                nights: 0,
+                balance: 0,
+                felt: 0,
+                chance: 100,
+                at: world.tick().0,
+            });
+            if !c.asleep {
+                mind.slot.say(Means::Sleep);
+                return decision(Intention::Sleep { body: id }, Why::Night);
+            }
+            return None;
+        }
+        // Its way spent short of its camp, nothing barring it: it came
+        // where its way went (lot 3d of the mental map, 4 December 2026:
+        // before, this was asked before its step was taken, while its
+        // last point was still ahead, and it lay down "with no way" 13
+        // tiles from its camp in the dark, 56 times on seed 503). Seeing
+        // its camp on a clear line or hearing it, and nothing it knows
+        // barring the line, it walks there (as `in_the_dark`); in the
+        // dark, neither seeing nor hearing it, it is lost (as
+        // `came_unseen`), but not on its home ground, known by heart: there
+        // it goes on as by day (7 December 2026).
+        let spent = mind
+            .carte
+            .walk
+            .as_ref()
+            .is_some_and(|w| w.goal == carte::Goal::Home(camp) && w.point().is_none());
+        if next.is_none() && spent && mind.blocked.is_none() && here != camp {
+            let sight = sight_at(world, rules, here);
+            let camp_seen = within(camp, here, sight) && clear_line(world.map(), here, camp)
+                || knows_camp(world, rules, (here, camp));
+            let heard = hears_camp(world, rules, (id, here, camp));
+            let barred = mind.bars(world, (here, camp)) || !feet_clear(world, (id, here, camp));
+            if !barred && (camp_seen || heard) {
+                next = Some(camp);
+            } else if too_dark(world, rules, here)
+                && !home_ground(rules, here, camp)
+                && !within(camp, here, sight)
+                && !camp_seen
+                && !heard
+                && let Some(target) = found_again(world, rules, (id, here, camp), mind, news)
+            {
+                next = Some(target);
+            } else if too_dark(world, rules, here)
+                && !home_ground(rules, here, camp)
+                && !within(camp, here, sight)
+                && !camp_seen
+                && !heard
+            {
+                lost_in_the_dark(world, rules, (id, here, camp, seed), mind, (memory, news));
+                if !c.asleep {
+                    mind.slot.say(Means::Sleep);
+                    return decision(Intention::Sleep { body: id }, Why::Night);
+                }
+                return None;
+            }
+        }
+        // No way its map knows (lot 2b): the line barred by an obstacle it
+        // keeps, it searches on round it; come to the point of its search
+        // and the line open, home straight. Open as it sees it too (lot
+        // 3c: before, only its obstacles were asked; a body whose camp had
+        // moved while it was away saw the river a few tiles ahead on its
+        // line home, left its search, was stopped and began a new one,
+        // 802 times, seed 503, person 23).
+        if next.is_none() {
+            let at_turn = mind
+                .detour
+                .is_some_and(|d| d.goal == camp && within(here, d.at, 1));
+            next = if mind.bars(world, (here, camp))
+                || mind.blocked.is_some()
+                || !feet_clear(world, (id, here, camp))
+                || at_turn
+                    && seen_on_line(
+                        world.map(),
+                        (here, sight_at(world, rules, here)),
+                        (here, camp),
+                    )
+                    .is_some()
+            {
+                detour_step(world, rules, mind, (id, here, camp))
+            } else if at_turn {
+                if mind.detour.take().is_some() {
+                    mind.searches.0 = mind.searches.0.saturating_add(1);
+                }
+                Some(camp)
+            } else {
+                None
+            };
+            // Its search given up, the way its map knows is left to it
+            // (the light brain, lot 3, [`search_first`]).
+            if next.is_none() && mind.gave_up(camp) {
+                next = way_back(world, rules, mind, (here, camp, false));
+            }
         }
         if let Some(target) = next {
             let aim = in_the_dark(world, rules, (id, here, camp, target), mind);
+            if aim == camp && target != camp {
+                // It walks to its camp, not to that point of its walk.
+                mind.carte.walk = None;
+            }
             if aim != here {
                 return decision(
                     Intention::MoveTo {
@@ -12286,7 +13470,20 @@ fn decide_own(
                 );
             }
             // Where it thought its camp was, it does not see it: lost, it
-            // lies down there till the light.
+            // lies down there till the light; unless it sees a landmark or
+            // a point of a way it knows (6 December 2026).
+            if let Some(target) = found_again(world, rules, (id, here, camp), mind, news) {
+                let aim = in_the_dark(world, rules, (id, here, camp, target), mind);
+                if aim != here {
+                    return decision(
+                        Intention::MoveTo {
+                            body: id,
+                            target: aim,
+                        },
+                        why,
+                    );
+                }
+            }
             lost_in_the_dark(world, rules, (id, here, camp, seed), mind, (memory, news));
             if !c.asleep {
                 mind.slot.say(Means::Sleep);
@@ -12316,6 +13513,7 @@ fn decide_own(
     if mind.lost_dark.is_some()
         && too_dark(world, rules, here)
         && !within(camp, here, sight_at(world, rules, here))
+        && !knows_camp(world, rules, (here, camp))
         && !hears_camp(world, rules, (id, here, camp))
     {
         mind.doing = Doing::Nothing;
@@ -12338,7 +13536,7 @@ fn decide_own(
             rules,
             (id, body, here, camp),
             mind,
-            (food, seed, hungry),
+            (food, hungry, home_seen),
             (memory, news),
         )
     {
@@ -12346,15 +13544,39 @@ fn decide_own(
         mind.slot.say(Means::Sleep);
         return decision(Intention::Sleep { body: id }, Why::Night);
     }
+    // By its map when the line home crosses water or rock it saw and it
+    // knows a way (4 December 2026), else straight; the line barred by an
+    // obstacle it keeps and no way round it knows, it does not set off
+    // (lot 2): it stays where it stands, by night it lies down there.
+    let Some((target, by_way)) = set_off(world, rules, mind, (id, here, camp)) else {
+        news.push(News::HomeWalkStopped {
+            body: id,
+            tiles: u32::try_from(far(here, camp).isqrt()).unwrap_or(u32::MAX),
+            cause: mind.barred_by(world, (here, camp)),
+            remembered: false,
+            at: world.tick().0,
+        });
+        mind.doing = Doing::Nothing;
+        if night && !c.asleep {
+            mind.slot.say(Means::Sleep);
+            return decision(Intention::Sleep { body: id }, Why::Night);
+        }
+        if !c.asleep {
+            mind.slot.say(Means::Idle);
+        }
+        return None;
+    };
     mind.doing = Doing::Home;
     setting_off(world, rules, (id, here, camp), mind, news);
-    // By the way it walked between its homes, if it holds one (amended
-    // 30 November 2026), else straight.
-    let (target, by_way) = set_off(world, rules, mind, (here, camp));
     if by_way {
         way_remembered(world, (id, here, camp), news);
     }
-    let target = in_the_dark(world, rules, (id, here, camp, target), mind);
+    let aimed = in_the_dark(world, rules, (id, here, camp, target), mind);
+    if aimed == camp && target != camp {
+        // It walks to its camp, not to that point of its walk.
+        mind.carte.walk = None;
+    }
+    let target = aimed;
     mind.slot.say(Means::GoHome);
     if mind.stop.is_none() {
         let reason = if night {
@@ -12665,6 +13887,12 @@ struct Trip {
     /// in the dark): the share of the walk past the light takes that much
     /// longer (3 December 2026, P3).
     night_pace_permille: u64,
+    /// What a night lying out at the place costs it against its night at
+    /// home, in kilojoules (the one weighing, 5 December 2026,
+    /// [`weigh::out_kj`]): the company and family it lacks there, the
+    /// risk its beliefs put on a night out, by its caution. `u64::MAX`:
+    /// lying out is no plan of its (a child the hearth feeds).
+    out_kj: u64,
 }
 
 /// A body's belief of the dark as it weighs a trip (2 December 2026; the
@@ -12777,12 +14005,18 @@ impl DarkFear {
 /// ending in it, in the twilight at best (a simplification: its light is
 /// not read ahead). A body without the belief weighs nothing: the
 /// ignorant make the error.
+///
+/// Lot A of the search for food (5 December 2026): the walks are `there`
+/// and `home` tiles by the way its map knows. The one weighing (the same
+/// day): its gathering of `gathered_umin` lasts while the light does, and
+/// its walk home sets off then: in the dark when the gathering met the
+/// dark (or its walk there did), else ending in it when the light left
+/// does not cover it.
 fn dark_kj(
     world: &World,
     rules: &Content,
     fear: Option<&DarkFear>,
-    (from, to): (Pos, Pos),
-    gathered_umin: u64,
+    (to, there, home, gathered_umin): (Pos, u64, u64, u64),
     trip: Trip,
 ) -> u64 {
     let Some(fear) = fear else {
@@ -12791,42 +14025,189 @@ fn dark_kj(
     if trip.light_umin == u64::MAX || within(to, trip.home, HOME_TILES) {
         return 0;
     }
-    let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b)).unwrap_or(0).isqrt();
-    let light = trip
-        .light_umin
-        .saturating_sub(tiles(from, to).saturating_mul(trip.tile_umin));
-    let back = tiles(to, trip.home);
-    let set_off = if gathered_umin >= light {
+    let there_umin = there.saturating_mul(trip.tile_umin);
+    let gathered = gathered_umin.min(trip.light_umin.saturating_sub(there_umin));
+    let leaves = there_umin.saturating_add(gathered);
+    let set_off = if leaves >= trip.light_umin {
         3
-    } else if gathered_umin.saturating_add(back.saturating_mul(trip.tile_umin)) > light {
+    } else if leaves.saturating_add(home.saturating_mul(trip.tile_umin)) > trip.light_umin {
         2
     } else {
         return 0;
     };
-    if fear.accuses(world, rules, (to, trip.home, back, trip.tile_umin), set_off) {
+    if fear.accuses(world, rules, (to, trip.home, home, trip.tile_umin), set_off) {
         fear.risk_kj
     } else {
         0
     }
 }
 
-/// What a trip `mind` would set off on now from `from` to gather `load`
-/// at `to` is worth to it ([`worth`] by [`Mind::trip_now`]), its belief
-/// of the dark weighed ([`dark_kj`]).
+/// The food lying it remembers that a hungry body at `here` goes for
+/// (lot A of the search for food, 5 December 2026): at hand, the nearest;
+/// else the one worth most as a trip to it ([`worth_by`]: what it saw it
+/// to be, the walk there and home by the ways its map knows, home before
+/// the night), worth more than the walk burns (the zero line). What lies
+/// in its `sight` now it sees: no walk home before the night is asked for
+/// it. Going home by its weighing, its hearth is a food too
+/// (`hearth`: the share it knows of, met on its walk home): food
+/// remembered is gone for only if it is worth more than that meal (the
+/// one weighing, 5 December 2026; before, the order « a decision to go
+/// home is not overridden by food remembered behind it »). Beyond what its map keeps
+/// barred, nothing. Before, the nearest by the straight line, whatever
+/// the distance, the hour and its choice to go home (seed 503, person 1,
+/// journée 82: 928 then 734 tiles at nightfall, away from its camp).
+fn food_to_go_for(
+    world: &World,
+    rules: &Content,
+    (here, sight): (Pos, i32),
+    mind: &Mind,
+    hearth: Option<u64>,
+) -> Option<(ItemId, Pos)> {
+    // A food's rank (its bound, the nearer then the lesser id), with what
+    // weighing it whole asks: where it lies, the trip, its walks, its
+    // kilojoules.
+    type Near = std::cmp::Reverse<(i64, ItemId)>;
+    type Ranked = ((i64, Near), Pos, Trip, (u64, u64), u64);
+    let open = |pos: Pos| !mind.barred_seeing(world, rules, (here, pos));
+    let at_hand = mind
+        .food
+        .iter()
+        .filter(|(_, (pos, _))| (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1)
+        .map(|(&item, &(pos, _))| (far(pos, here), item, pos))
+        .filter(|&(_, _, pos)| open(pos))
+        .min_by_key(|&(d, item, _)| (d, item));
+    if let Some((_, item, pos)) = at_hand {
+        return Some((item, pos));
+    }
+    let way_home = mind.walk_home(rules, here);
+    let fear = mind.dark_fear.as_ref();
+    let bar = hearth.map_or(0, |kj| {
+        let trip = mind.trip_now();
+        let dark_kj = dark_kj(world, rules, fear, (trip.home, way_home, 0, 0), trip);
+        worth_by((kj, 0), (way_home, 0), Trip { dark_kj, ..trip }).max(0)
+    });
+    let tiles = |d: i64| u64::try_from(d.isqrt()).unwrap_or(u64::MAX);
+    // Weighed lazily (the light brain, 5 December 2026): each food ranked
+    // by what its trip is worth at most whatever the dark ([`worth_bound`]),
+    // its walks by the straight line, a walk never shorter (the project
+    // lead, 6 December 2026: the true walk and « barred? » only for the
+    // goals that can win); then, from the
+    // best rank down, its walks by its map, its line looked along and its
+    // dark weighed, until no rank left can beat the best weighed. Before,
+    // the walks by its map of every food it remembered were weighed
+    // first.
+    let mut ranked: Vec<Ranked> = mind
+        .food
+        .iter()
+        .filter_map(|(&item, &(pos, kj))| {
+            let d = far(pos, here);
+            let mut trip = mind.trip_now();
+            if within(pos, here, sight) {
+                trip.light_umin = u64::MAX;
+            }
+            let straight = (tiles(d), straight_tiles(pos, mind.ways.home));
+            let bound = worth_bound((kj, 0), straight, trip);
+            (bound > bar).then_some((
+                (bound, std::cmp::Reverse((d, item))),
+                pos,
+                trip,
+                straight,
+                kj,
+            ))
+        })
+        .collect();
+    ranked.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
+    let mut best: Option<(i64, Near, Pos)> = None;
+    for ((rough, near), pos, trip, _, kj) in ranked {
+        if best.is_some_and(|(worth, n, _)| (rough, near) <= (worth, n)) {
+            // Its worth is at most its bound by the straight line: neither
+            // it nor any after it beats the best.
+            break;
+        }
+        let home = mind.walk_home(rules, pos);
+        let there = if within(pos, here, sight) {
+            tiles(far(pos, here))
+        } else {
+            mind.walk_cost(world, rules, (here, pos))
+        };
+        let bound = worth_bound((kj, 0), (there, home), trip);
+        if bound <= bar || best.is_some_and(|(worth, n, _)| (bound, near) <= (worth, n)) {
+            continue;
+        }
+        if !open(pos) {
+            continue;
+        }
+        let dark_kj = dark_kj(world, rules, fear, (pos, there, home, 0), trip);
+        let worth = worth_by((kj, 0), (there, home), Trip { dark_kj, ..trip });
+        if worth > bar && best.is_none_or(|(w, n, _)| (worth, near) > (w, n)) {
+            best = Some((worth, near, pos));
+        }
+    }
+    best.map(|(_, std::cmp::Reverse((_, item)), pos)| (item, pos))
+}
+
+/// The places its mates kept it from ([`Closed::Mates`]) opened again by
+/// what it sees from `here` (lot A of the search for food, 5 December
+/// 2026; perception only, no hour): the place in its sight without them,
+/// or one of them in its sight elsewhere.
+fn see_mates_gone(world: &World, rules: &Content, here: Pos, mind: &mut Mind) {
+    if !mind
+        .places
+        .values()
+        .any(|p| matches!(p.closed, Some(Closed::Mates(_))))
+    {
+        return;
+    }
+    let (side, sight) = (place_side(rules), sight_at(world, rules, here));
+    for (&key, place) in &mut mind.places {
+        let Some(Closed::Mates(mates)) = &place.closed else {
+            continue;
+        };
+        let at = |m: &BodyId| world.body(*m).map(Body::pos);
+        let elsewhere = mates
+            .iter()
+            .filter_map(at)
+            .any(|p| within(p, here, sight) && !at_place(p, key, side));
+        let left = within(place_centre(key, side), here, sight)
+            && !mates.iter().filter_map(at).any(|p| at_place(p, key, side));
+        if elsewhere || left {
+            place.closed = None;
+        }
+    }
+}
+
+/// What a trip `mind` would set off on now to gather `load` at `to`,
+/// walking `there` tiles there and `home` tiles from there home by the
+/// ways its map knows (lot A, [`Mind::walk_cost`], [`Mind::walk_home`]),
+/// is worth to it ([`worth_by`] by [`Mind::trip_now`]), its belief of
+/// the dark weighed ([`dark_kj`]).
 fn worth_now(
     world: &World,
     rules: &Content,
     mind: &Mind,
     (load, return_permille): ((u64, u64), u64),
-    (from, to): (Pos, Pos),
+    (to, there, home): (Pos, u64, u64),
 ) -> i64 {
     let trip = Trip {
         return_permille,
         ..mind.trip_now()
     };
     let fear = mind.dark_fear.as_ref();
-    let dark_kj = dark_kj(world, rules, fear, (from, to), load.1, trip);
-    worth(load, from, to, Trip { dark_kj, ..trip })
+    let dark_kj = dark_kj(world, rules, fear, (to, there, home, load.1), trip);
+    worth_by(load, (there, home), Trip { dark_kj, ..trip })
+}
+
+/// Whether picking a load of `kj` that takes `gathered_umin`, `tiles`
+/// from where the body stands, gives more than the step to it and the
+/// picking burn by `trip` (lot A of the search for food, 5 December
+/// 2026: the zero line; the optimal diet of `MacArthur` and Pianka, 1966: a
+/// forager never takes what costs more than it gives). Its walk home is
+/// paid whatever it picks there.
+fn pays((kj, gathered_umin): (u64, u64), tiles: u64, trip: Trip) -> bool {
+    let spent_j = tiles
+        .saturating_mul(trip.walk_j_per_tile)
+        .saturating_add(trip.gather_j_per_hour.saturating_mul(gathered_umin) / HOUR_UMIN);
+    kj.saturating_mul(1000) > spent_j
 }
 
 /// A game hour, in millionths of a game minute.
@@ -12856,35 +14237,105 @@ const HOUR_UMIN: u64 = 60_000_000;
 /// walk home may end in the dark: its time and energy count, and for a
 /// body holding a belief of the dark, the risk that belief puts on it
 /// (`trip.dark_kj`, [`dark_kj`], 2 December 2026), as a loss of energy.
-fn worth((kj, gathered_umin): (u64, u64), from: Pos, to: Pos, trip: Trip) -> i64 {
+///
+/// The straight walks from `from` to `to` and from `to` home: the measure
+/// of a place weighed without its map (a memory's rank, a record told).
+/// A body choosing where to go weighs its ways ([`worth_by`]).
+fn worth(load: (u64, u64), from: Pos, to: Pos, trip: Trip) -> i64 {
     let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b)).unwrap_or(0).isqrt();
-    let there = tiles(from, to);
-    let back = tiles(to, trip.home).saturating_mul(trip.return_permille.min(1000)) / 1000;
+    worth_by(load, (tiles(from, to), tiles(to, trip.home)), trip)
+}
+
+/// [`worth`] of a trip walking `there` tiles there and `home` tiles from
+/// there home (lot A of the search for food, 5 December 2026: the ways
+/// its map knows, [`Mind::walk_cost`] and [`Mind::walk_home`], no longer
+/// the straight lines). Fruit is seen only in the light: the gathering
+/// lasts at most the light its walk there leaves, and gives that share of
+/// its load (a law of the world). The walk home that ends past the light
+/// is priced, not cut (the one weighing, 5 December 2026): at its pace in
+/// the dark as it learnt it, with the risk its belief of the dark puts on
+/// it (`trip.dark_kj`); or, the cheaper of the two, it lies out there
+/// tonight (`trip.out_kj`) and walks home rested in the morning. Before
+/// (lot A), the gathering was cut to the light left less the walks there
+/// and home: home before the night, written.
+fn worth_by((kj, gathered_umin): (u64, u64), (there, home): (u64, u64), trip: Trip) -> i64 {
+    worth_and_bound((kj, gathered_umin), (there, home), trip).0
+}
+
+/// What [`worth_by`] gives at most for a trip of `there` and `home`
+/// tiles whatever the trip's dark (its `dark_kj`, `out_kj` and
+/// `night_pace_permille`): the net rate of the trip with no loss to the
+/// dark and its walks at their pace in the light (the light brain, 5
+/// December 2026: the bound a lazy weighing ranks places by,
+/// [`place_to_gather`]).
+///
+/// Why it is a bound: [`worth_by`] is the greater of one or two rates,
+/// each `(gain − spent − loss) × hour / (gathered + walk) / 1000` with the
+/// same gain, spent and gathered as here, a loss of `dark_kj` or
+/// `out_kj` (never below zero) and a walk time of the walks' time in the
+/// light plus what the dark adds ([`dark_walk_extra_umin`], never below
+/// zero). When the numerator with no loss is positive, a smaller one and
+/// a greater denominator give a smaller rate; when it is not, every rate
+/// is at most zero, and so is the bound (a longer walk divides a loss
+/// into a smaller one: the bound is never below zero). The divisions
+/// truncate toward zero, which keeps that order. So no dark makes a trip
+/// worth more than this.
+fn worth_bound(load: (u64, u64), walks: (u64, u64), trip: Trip) -> i64 {
+    worth_and_bound(load, walks, trip).1
+}
+
+/// [`worth_by`] and [`worth_bound`] at once: the same reading of the trip.
+fn worth_and_bound(
+    (kj, gathered_umin): (u64, u64),
+    (there, home): (u64, u64),
+    trip: Trip,
+) -> (i64, i64) {
+    let back = home.saturating_mul(trip.return_permille.min(1000)) / 1000;
     let walked = there.saturating_add(back);
-    // The walks past the light, at its pace in the dark as it learnt it
-    // (3 December 2026, P3): the walk there, then home after the gathering.
-    let walk_umin = walked
-        .saturating_mul(trip.tile_umin)
-        .saturating_add(dark_walk_extra_umin(there, back, gathered_umin, trip));
-    let light = trip
-        .light_umin
-        .saturating_sub(there.saturating_mul(trip.tile_umin));
-    let (kj, gathered_umin) = if gathered_umin > light {
-        let share = u128::from(kj) * u128::from(light) / u128::from(gathered_umin);
-        (u64::try_from(share).unwrap_or(u64::MAX), light)
+    let there_umin = there.saturating_mul(trip.tile_umin);
+    let window = trip.light_umin.saturating_sub(there_umin);
+    let (kj, gathered_umin) = if gathered_umin > window {
+        let share = u128::from(kj) * u128::from(window) / u128::from(gathered_umin.max(1));
+        (u64::try_from(share).unwrap_or(u64::MAX), window)
     } else {
         (kj, gathered_umin)
     };
     let spent_j = walked
         .saturating_mul(trip.walk_j_per_tile)
         .saturating_add(trip.gather_j_per_hour.saturating_mul(gathered_umin) / HOUR_UMIN);
-    let net_j = i128::from(kj.saturating_mul(1000))
-        - i128::from(spent_j)
-        - i128::from(trip.dark_kj.saturating_mul(1000));
-    let rate = net_j * i128::from(HOUR_UMIN)
-        / i128::from(gathered_umin.saturating_add(walk_umin).max(1))
-        / 1000;
-    i64::try_from(rate).unwrap_or(if rate < 0 { i64::MIN } else { i64::MAX })
+    let rate = |loss_kj: u64, walk_umin: u64| {
+        let net_j = i128::from(kj.saturating_mul(1000))
+            - i128::from(spent_j)
+            - i128::from(loss_kj.saturating_mul(1000));
+        let rate = net_j * i128::from(HOUR_UMIN)
+            / i128::from(gathered_umin.saturating_add(walk_umin).max(1))
+            / 1000;
+        i64::try_from(rate).unwrap_or(if rate < 0 { i64::MIN } else { i64::MAX })
+    };
+    // Home tonight: the walks past the light at its pace in the dark as
+    // it learnt it (3 December 2026, P3).
+    let walk_umin = walked.saturating_mul(trip.tile_umin);
+    // A trip burning more than it brings is worth nothing or less,
+    // whatever its walk's time: its bound is zero.
+    let bound = rate(0, walk_umin).max(0);
+    let home_tonight = rate(
+        trip.dark_kj,
+        walk_umin.saturating_add(dark_walk_extra_umin(there, back, gathered_umin, trip)),
+    );
+    let ends_dark = trip.light_umin != u64::MAX
+        && there_umin
+            .saturating_add(gathered_umin)
+            .saturating_add(back.saturating_mul(trip.tile_umin))
+            > trip.light_umin;
+    if !ends_dark || trip.out_kj == u64::MAX {
+        return (home_tonight, bound);
+    }
+    // Or it lies out there and walks home in the morning's light.
+    let lies_out = rate(
+        trip.out_kj,
+        walk_umin.saturating_add(dark_walk_extra_umin(there, 0, gathered_umin, trip)),
+    );
+    (home_tonight.max(lies_out), bound)
 }
 
 /// The time the walks of a trip past the light add, in millionths of a
@@ -12914,28 +14365,29 @@ fn dark_walk_extra_umin(there: u64, back: u64, gathered_umin: u64, trip: Trip) -
     dark.saturating_mul(1000 - pace) / pace
 }
 
-/// Is the choice made at `Mind::chose_at` still fresh: less than the
-/// content's `thought.plant_choice_hours` old (D53).
-fn still_chosen(world: &World, rules: &Content, mind: &Mind, now: u64) -> bool {
-    let hours = u64::from(rules.needs.thought.plant_choice_hours);
-    mind.chose_at
-        .is_some_and(|at| now < at.saturating_add(hours.saturating_mul(hour(world))))
-}
-
-/// Is the place `key` one to go to now: known, bearing something not
-/// spent, within reach today, not left alone for now.
-fn place_open(world: &World, mind: &Mind, key: PlaceKey, now: u64) -> bool {
+/// Is the place `key` (squares of `side`) one to go to now from `here`:
+/// known, bearing something not spent, not closed by what it lived there
+/// ([`Closed`], lot A), and not
+/// beyond an obstacle its map keeps (lot 2 of the mental map, 4 December
+/// 2026: before, left for the day after a walk there was stopped, or
+/// marked seen, not reached).
+fn place_open(
+    world: &World,
+    rules: &Content,
+    mind: &Mind,
+    (key, side, here): (PlaceKey, i32, Pos),
+) -> bool {
     mind.places.get(&key).is_some_and(|place| {
         place.bearing(&mind.seasons).is_some()
-            && !place.is_barred()
-            && place.not_before.is_none_or(|tick| now >= tick)
-            && mind.out_of_reach.get(&key) != Some(&today(world))
+            && !place.closed_now(&mind.seasons)
+            && !mind.barred(world, rules, (here, place_centre(key, side)))
     })
 }
 
 /// What the body goes for to gather (D53), and whether the choice is
-/// fresh. Kept while it holds and was chosen less than the content's
-/// `thought.plant_choice_hours` ago: the tree or plant it is going to
+/// fresh. Kept while it holds (chosen once an outing, the light brain,
+/// lot 3: before, an hour at most, `thought.plant_choice_hours`): the
+/// tree or plant it is going to
 /// (`Doing::ToGather`), if its kind bears, it is not left alone and its
 /// place is open; else the place it is going to (`Doing::ToPlace`), if
 /// open. Else chosen anew: the place worth most ([`place_to_gather`]);
@@ -12953,19 +14405,27 @@ fn goal<'a>(
     now: u64,
 ) -> (Option<Goal<'a>>, bool) {
     let side = place_side(rules);
-    let kept = still_chosen(world, rules, mind, now);
+    // Chosen once an outing (the light brain, lot 3): what it goes to is
+    // kept while it holds (its kind bearing, its place open, not barred),
+    // not weighed again at each thought nor each hour; the plan failing,
+    // it chooses anew.
     // The plants it sees another at work on (D45, amended 3 December
     // 2026): one does not go to a bush someone is picking.
     let taken = seen_at_work(world, rules, id, here);
     if let Doing::ToGather(aim) = mind.doing
-        && kept
         && !taken.contains(&aim.key)
         && let Some(bears) = mind.seasons.now(aim.kind)
         && mind
             .left_alone
             .get(&aim.key)
             .is_none_or(|&tick| now >= tick)
-        && place_open(world, mind, place_of(aim.at.tile(), side), now)
+        && place_open(
+            world,
+            rules,
+            mind,
+            (place_of(aim.at.tile(), side), side, here),
+        )
+        && !mind.barred(world, rules, (here, aim.at.tile()))
     {
         return (
             Some(Goal::Plant(Target {
@@ -12977,10 +14437,21 @@ fn goal<'a>(
     }
     let mut fresh = false;
     let mut place = match mind.doing {
-        Doing::ToPlace(key) if kept && place_open(world, mind, key, now) => Some(key),
+        Doing::ToPlace(key) if place_open(world, rules, mind, (key, side, here)) => Some(key),
         _ => {
             fresh = true;
-            place_to_gather(world, rules, here, mind, now, side, None).map(|(key, _)| key)
+            // The place it stands on is read as it is, no trip to weigh
+            // (lot A: a trip worth nothing is no choice, but standing on
+            // it the plants are before its eyes).
+            let standing = place_of(here, side);
+            if place_open(world, rules, mind, (standing, side, here)) {
+                Some(standing)
+            } else {
+                place_to_gather(world, rules, here, mind, side, None).map(|(key, worth)| {
+                    mind.expected = Some((key, worth));
+                    key
+                })
+            }
         }
     };
     let mut tried = 0;
@@ -12990,20 +14461,40 @@ fn goal<'a>(
             break;
         }
         if at_place(here, key, side) {
-            if let Some((target, worth)) =
-                pick_in_place(world, rules, food, bearers, mind, &taken, key, here, now)
-            {
+            // Its corner as it held it before this look: kept, if the look
+            // leaves it as it was.
+            let held_before = mind.corner;
+            if let Some((target, worth)) = pick_in_place(
+                world,
+                rules,
+                food,
+                bearers,
+                mind,
+                &taken,
+                key,
+                (id, here),
+                now,
+            ) {
                 // The look on arrival refreshed what this place holds:
                 // another remembered fuller, less the walk, is gone to
                 // instead; its corner kept, the other places are not
                 // weighed again (amended 3 December 2026).
-                let kept = mind.corner.is_some_and(|c| c.key == key && c.weighed < now);
+                let kept = held_before.is_some_and(|c| c.key == key) && mind.corner == held_before;
+                // The quick sort (the light brain, lot 3): what it sees
+                // here is worth what it expected when it chose the place,
+                // by its own memory then; it stays. Less, it was let down:
+                // the other places are weighed.
+                let met = mind
+                    .expected
+                    .is_some_and(|(k, expected)| k == key && worth >= expected);
                 if !kept
+                    && !met
                     && let Some((other, better)) =
-                        place_to_gather(world, rules, here, mind, now, side, Some(key))
+                        place_to_gather(world, rules, here, mind, side, Some(key))
                     && better > worth
                 {
                     fresh = true;
+                    mind.expected = Some((other, better));
                     place = Some(other);
                     continue;
                 }
@@ -13018,11 +14509,21 @@ fn goal<'a>(
                 mind.set_off = Some((tiles, seen.best_kj));
             }
             return (Some(Goal::Place(key, stand)), fresh);
-        } else {
-            leave_for_today(world, mind, key);
+        } else if let Some(place) = mind.places.get_mut(&key) {
+            // No ground to stand on there: nothing to gather there, as a
+            // place searched (lot A: before, left an hour; lot 2: before
+            // that, for the day).
+            let kj = place.kinds.iter().map(|k| k.best_kj).max().unwrap_or(0);
+            place.closed = Some(Closed::Searched {
+                day: today_u32(world),
+                kj,
+            });
         }
         fresh = true;
-        place = place_to_gather(world, rules, here, mind, now, side, None).map(|(key, _)| key);
+        place = place_to_gather(world, rules, here, mind, side, None).map(|(key, worth)| {
+            mind.expected = Some((key, worth));
+            key
+        });
     }
     (None, fresh)
 }
@@ -13046,15 +14547,585 @@ fn clear_line(map: &Map, a: Pos, b: Pos) -> bool {
     crate::map::line_clear(a.centre(), b.centre(), |p| map.is_passable(p))
 }
 
-/// Where a body looked from, each with how far it saw from there: the
-/// points of its way `trail` and where it stood, `stood` (its camp, where
-/// it stands now): the land it saw ([`seen_clear`]).
-fn eyes_of(world: &World, rules: &Content, trail: &[Pos], stood: [Pos; 2]) -> Vec<(Pos, i32)> {
-    stood
+/// The next point of a way round ([`detour_step`]) to the nearest place
+/// `mind` knows bearing food now, open by the hour `now`, when its line
+/// from `here` is barred by an obstacle it keeps (lot 2b of the mental
+/// map). `None` when one it knows is open (it goes there by its choice),
+/// none is barred, or it knows no way round.
+fn barred_food_detour(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+) -> Option<Pos> {
+    let side = place_side(rules);
+    let bearing: Vec<Pos> = mind
+        .places
         .iter()
-        .chain(trail)
-        .map(|&p| (p, sight_at(world, rules, p)))
-        .collect()
+        .filter(|(_, p)| !p.closed_now(&mind.seasons) && p.bearing(&mind.seasons).is_some())
+        .map(|(key, _)| place_centre(*key, side))
+        .collect();
+    if bearing
+        .iter()
+        .any(|&c| !mind.barred(world, rules, (here, c)))
+    {
+        return None;
+    }
+    let goal = bearing
+        .into_iter()
+        .min_by_key(|c| (far(*c, here), c.y, c.x))?;
+    detour_step(world, rules, mind, (id, here, goal))
+}
+
+/// Whether the walk a way round to `goal` from `here` is expected to take
+/// `id` ([`search_tiles`], at least what it walked already) ends in the
+/// day's light left ([`light_left_umin`]), in its own walking time.
+fn search_in_light(
+    world: &World,
+    rules: &Content,
+    (id, here, goal): (BodyId, Pos, Pos),
+    mind: &Mind,
+    walked: u64,
+) -> bool {
+    let Some(body) = world.body(id) else {
+        return false;
+    };
+    let minutes = worth::walk_minutes(world, rules, body, search_tiles(mind, (here, goal), walked));
+    minutes.saturating_mul(1_000_000) <= light_left_umin(world, rules)
+}
+
+/// The tiles a body expects a way round to `goal` from `here` to take:
+/// its learnt detour times the straight line, at least the `walked`
+/// tiles of the search so far ([`search_kj`]).
+fn search_tiles(mind: &Mind, (here, goal): (Pos, Pos), walked: u64) -> u64 {
+    let straight = u64::try_from(far(here, goal).isqrt()).unwrap_or(u64::MAX);
+    (straight.saturating_mul(mind.carte.detour_permille().max(1000)) / 1000).max(walked)
+}
+
+/// The bearings a body looks along for open ground, a step of 15°.
+const BEARINGS: i32 = 24;
+
+/// The next point of a way round to `goal` from `here`, whose line an
+/// obstacle it keeps bars and no way its map knows (lot 2b of the mental
+/// map; the project lead, 4 December 2026: cut from home, « elle doit
+/// avoir envie de chercher »). What it sees: a ford in its view nearer
+/// the goal, on a clear line, it crosses there; else it follows what bars
+/// it, keeping it on one side: of the bearings from the goal's, turning
+/// toward that side, the first whose line it sees open to its sight's
+/// end (or the goal's distance) and its map does not bar. The side is
+/// chosen once, the one whose first open bearing ends nearer the goal,
+/// and held. Back in sight of where its search began after walking out
+/// of sight of it, that side went round: it tries the other once, then
+/// knows no way round (`None`, as when hemmed in). The lines are seen
+/// from where the body `id` stands, to the millimetre (a line from its
+/// tile's centre may pass a bank its feet touch), its first step clear of
+/// a trunk; stopped where it chose its last point, that point's way is
+/// not taken again. What it walks is its thread, kept as a route when it
+/// arrives (the map learns the detour).
+#[allow(clippy::too_many_lines, reason = "one step of a detour, read in order")]
+fn detour_step(
+    world: &World,
+    rules: &Content,
+    mind: &mut Mind,
+    (id, here, goal): (BodyId, Pos, Pos),
+) -> Option<Pos> {
+    // In the dark it sees no way round: there is nothing to search with
+    // (lot 3: the searches of lot 2b by night went a tile or two a leg,
+    // 369 legs stopped a run). On its home ground, known by heart, it
+    // goes round as by day (7 December 2026: before, the water a few tens
+    // of metres from its camp stopped it in the dark, and it lay down
+    // there « lost », 14 of the 23 lost of seed 512).
+    if too_dark(world, rules, here) && !(goal == mind.ways.home && home_ground(rules, here, goal)) {
+        if mind.detour.take().is_some() {
+            mind.detour_news.push(DetourStep::GaveUp);
+        }
+        return None;
+    }
+    // Given up, and nothing new learnt since: it searches no more (lot
+    // 3e of the mental map).
+    if mind.given_up(goal) {
+        mind.detour = None;
+        return None;
+    }
+    let news = mind.carte.news();
+    let sight = sight_at(world, rules, here).max(1);
+    let from = world
+        .body(id)
+        .filter(|b| b.pos() == here)
+        .map_or(here.centre(), Body::at);
+    let held = mind.detour.filter(|d| d.goal == goal);
+    let not = held
+        .filter(|d| d.stood == here && mind.blocked.is_some())
+        .map(|d| d.at);
+    let mut d = held.unwrap_or(Detour {
+        goal,
+        side: 0,
+        start: here,
+        away: false,
+        turned: false,
+        at: here,
+        stood: here,
+        stopped: None,
+        searched: Searched::new(news),
+        walked: 0,
+        accepted_kj: 0,
+    });
+    let day = today_u32(world);
+    if mind.no_light == Some((day, goal)) {
+        mind.detour = None;
+        return None;
+    }
+    if held.is_none() {
+        d.accepted_kj = search_kj(world, rules, (id, here, goal), mind, 0, false);
+        // Begun again this journée for the same goal, it knows what it
+        // walked already without finding the way (6 December 2026; seed
+        // 503, person 11: 95 searches for her home over the journées,
+        // each reckoned from nothing, 4,750 legs).
+        d.walked = mind
+            .search_walked
+            .filter(|&(n, g, _)| n == news && g == goal)
+            .map_or(0, |(_, _, tiles)| tiles);
+    } else {
+        d.walked = d
+            .walked
+            .saturating_add(u64::try_from(far(d.stood, here).isqrt()).unwrap_or(0));
+    }
+    mind.search_walked = Some((news, goal, d.walked));
+    searched_on(mind, &mut d, here);
+    // Going on is weighed (the one weighing, 5 December 2026; the project
+    // lead: the giving up comes from tiredness, hunger, the night falling,
+    // or the cost of going on against the other choices): what is left of
+    // the way round, as it expects it now, is its learnt detour from here,
+    // and at least what it has walked on it already without finding it.
+    // Home, it goes on while that walk's toll on its fatigue, now rather
+    // than rested tomorrow, costs less than a night out ([`Mind::out_kj`]);
+    // elsewhere, while it costs no more than the way round it was ready
+    // to walk when it chose it. Before, it gave up after 32 points
+    // reached, a number.
+    //
+    // And while there is light left (6 December 2026; the project lead:
+    // « tant que ça vaut l'effort et qu'il reste de la lumière »): the
+    // walk it expects left, in its own walking time, must end before the
+    // dark; past that, it searches no more, and lies out, or takes
+    // another goal (a passage it knows was its way before any search,
+    // `known_way`).
+    if !search_in_light(world, rules, (id, here, goal), mind, d.walked) {
+        if held.is_some() {
+            mind.detour_news.push(DetourStep::GaveUp);
+        }
+        mind.detour = None;
+        mind.no_light = Some((day, goal));
+        return None;
+    }
+    if held.is_none() {
+        mind.detour_news.push(DetourStep::Began);
+    }
+    if held.is_some() || d.walked > 0 {
+        let home = goal == mind.ways.home;
+        let left = search_kj(world, rules, (id, here, goal), mind, d.walked, home);
+        let worth = if home { mind.out_kj } else { d.accepted_kj };
+        if left > worth {
+            mind.detour = None;
+            mind.detour_news.push(DetourStep::GaveUp);
+            mind.give_up(goal);
+            return None;
+        }
+    }
+    // Stopped again where it was stopped on this search (4 December 2026,
+    // the timed run, seed 503: a body went round three tiles by a bank
+    // 433 times, its goal beyond a corner of the water): it knows the
+    // spot, it has come round, as back where it began.
+    let again = mind.blocked.is_some() && d.stopped == Some(here);
+    if mind.blocked.is_some() {
+        d.stopped = Some(here);
+    }
+    if !again && !within(here, d.start, sight) {
+        d.away = true;
+    } else if d.away || again {
+        if d.turned {
+            mind.detour = None;
+            mind.detour_news.push(DetourStep::GaveUp);
+            mind.give_up(goal);
+            return None;
+        }
+        mind.detour_news.push(DetourStep::Turned);
+        d = Detour {
+            side: -d.side,
+            start: here,
+            away: false,
+            turned: true,
+            ..d
+        };
+    }
+    let look = (from, goal, sight, not);
+    let searched = d.searched;
+    let open_ray = |side: i32| open_bearing(world, mind, (look, &searched), side);
+    let ford = seen_ford(world, look).filter(|&f| !searched.walked(f, here));
+    let target = match ford {
+        Some(ford) => Some(ford),
+        None if d.side == 0 => {
+            let (left, right) = (open_ray(1), open_ray(-1));
+            let nearer = |p: Option<Pos>| p.map_or(i64::MAX, |p| far(p, goal));
+            d.side = if nearer(right) < nearer(left) { -1 } else { 1 };
+            if d.side == 1 { left } else { right }
+        }
+        None => open_ray(d.side).or_else(|| {
+            // Nothing open on its side (the land's edge, a bay): the other
+            // side, once, from here.
+            if d.turned {
+                return None;
+            }
+            mind.detour_news.push(DetourStep::Turned);
+            d = Detour {
+                side: -d.side,
+                start: here,
+                away: false,
+                turned: true,
+                ..d
+            };
+            open_bearing(world, mind, (look, &searched), d.side)
+        }),
+    };
+    let Some(target) = target else {
+        mind.detour = None;
+        mind.detour_news.push(DetourStep::GaveUp);
+        mind.give_up(goal);
+        return None;
+    };
+    d.at = target;
+    d.stood = here;
+    mind.detour = Some(d);
+    mind.detour_news.push(DetourStep::Walked);
+    Some(target)
+}
+
+/// Where `here` stands, reached by the search `d` (lot 3e of the mental
+/// map): something new on its map since, the points it reached no longer
+/// bar a heading (before lot 3e, a body went between two points a sight
+/// apart 659 times a journée, seed 503, person 19, journée 32). Whether it
+/// goes on is weighed ([`search_kj`]).
+fn searched_on(mind: &Mind, d: &mut Detour, here: Pos) {
+    let news = mind.carte.news();
+    if d.searched.news != news {
+        d.searched = Searched::new(news);
+    }
+    d.searched.reach(here);
+}
+
+/// What a way round to `goal` from `here` costs `id`, in kilojoules (the
+/// one weighing, 5 December 2026): its learnt detour times the straight
+/// line, at least the `walked` tiles of the search so far (having walked
+/// that much without finding it, it expects as much again), its energy
+/// and its fatigue's toll in its state ([`worth::walk_cost`]); `toll`, the
+/// toll alone, against the same walk rested.
+fn search_kj(
+    world: &World,
+    rules: &Content,
+    (id, here, goal): (BodyId, Pos, Pos),
+    mind: &Mind,
+    walked: u64,
+    toll: bool,
+) -> u64 {
+    let Some(body) = world.body(id) else {
+        return 0;
+    };
+    let tiles = search_tiles(mind, (here, goal), walked);
+    let minutes = worth::walk_minutes(world, rules, body, tiles);
+    let c = body.condition();
+    let speed = worth::m_per_hour(world, rules);
+    let now = worth::walk_cost(
+        rules,
+        (c.fatigue.points(), c.weariness.points()),
+        minutes,
+        speed,
+    );
+    let rested = worth::walk_cost(rules, (0, 0), minutes, speed);
+    let need = i64::try_from(need_kj_per_day(rules, body)).unwrap_or(0);
+    let fatigue_kj = |permille: i64| u64::try_from(permille * need / 1000).unwrap_or(0);
+    if toll {
+        return fatigue_kj(now - rested);
+    }
+    tiles.saturating_mul(mind.effort_j.0) / 1000 + fatigue_kj(now)
+}
+
+/// Standing at `from`, seeing `sight` tiles, toward `goal`: the end of
+/// the first bearing, from the goal's and turning toward `side`, whose
+/// line is open ground in its view to its sight's end (or the goal's
+/// distance), its first step clear of a trunk, not barred by an obstacle
+/// its map keeps, not ending on a trunk nor at `not`, nor where this
+/// search walked already (`searched`, lot 3e) ([`detour_step`]).
+fn open_bearing(
+    world: &World,
+    mind: &Mind,
+    ((from, goal, sight, not), searched): ((FinePos, Pos, i32, Option<Pos>), &Searched),
+    side: i32,
+) -> Option<Pos> {
+    let map = world.map();
+    let here = from.tile();
+    let reach = i64::from(sight).min(far(here, goal).isqrt());
+    let (dx, dy) = (i64::from(goal.x - here.x), i64::from(goal.y - here.y));
+    let dir = |k: i32| {
+        let (sin, cos) = sin_cos_permille(u64::try_from(k.rem_euclid(BEARINGS) * 15).unwrap_or(0));
+        (cos, sin)
+    };
+    let toward = (0..BEARINGS)
+        .max_by_key(|&k| {
+            let (cx, cy) = dir(k);
+            (dx * cx + dy * cy, -k)
+        })
+        .unwrap_or(0);
+    (0..BEARINGS).find_map(|j| {
+        let (cx, cy) = dir(toward + side * j);
+        let at = |c: i32, d: i64| i32::try_from(i64::from(c) + d * reach / 1000).unwrap_or(c);
+        let end = Pos::new(at(here.x, cx), at(here.y, cy));
+        let step = |c: i32, d: i64| c.saturating_add(i32::try_from(d).unwrap_or(0));
+        let first = FinePos::new(step(from.x, cx), step(from.y, cy)).tile();
+        // Past the land's edge is no ground: not open.
+        (end != here
+            && Some(end) != not
+            && !searched.walked(end, here)
+            && map.get(end).is_some()
+            && crate::map::line_clear(from, end.centre(), |p| map.is_passable(p))
+            && !world.is_trunk(first)
+            && !world.is_trunk(end)
+            && !mind.bars(world, (here, end)))
+        .then_some(end)
+    })
+}
+
+/// Whether the first step of the straight line from where `id` stands
+/// at `here` toward `goal` is open ground (lot 2b, 4 December 2026): the
+/// water or rock at its very feet, a tile ahead, is what it perceives,
+/// measured from where its body stands in the tile, not from the tile's
+/// middle (before, a body at the edge of a bank was told the line home
+/// open, from the tile's middle, and asked the same walk into the water
+/// each tick). What lies farther on the line is the world's to meet.
+fn feet_clear(world: &World, (id, here, goal): (BodyId, Pos, Pos)) -> bool {
+    let map = world.map();
+    let from = world
+        .body(id)
+        .filter(|b| b.pos() == here)
+        .map_or(here.centre(), Body::at);
+    let to = goal.centre();
+    let (dx, dy) = (i64::from(to.x - from.x), i64::from(to.y - from.y));
+    let length = (dx * dx + dy * dy).isqrt();
+    if length <= 1000 {
+        return crate::map::line_clear(from, to, |p| map.is_passable(p));
+    }
+    let at = |c: i32, d: i64| i32::try_from(i64::from(c) + d * 1000 / length).unwrap_or(c);
+    let step = FinePos::new(at(from.x, dx), at(from.y, dy));
+    crate::map::line_clear(from, step, |p| map.is_passable(p))
+}
+
+/// A ford a body standing at `from` sees within `sight` tiles, on a
+/// clear line, nearer `goal` than it stands, not `not`: the one nearest
+/// the goal ([`detour_step`]).
+fn seen_ford(
+    world: &World,
+    (from, goal, sight, not): (FinePos, Pos, i32, Option<Pos>),
+) -> Option<Pos> {
+    let map = world.map();
+    let here = from.tile();
+    let now = far(here, goal);
+    (here.y - sight..=here.y + sight)
+        .flat_map(|y| (here.x - sight..=here.x + sight).map(move |x| Pos::new(x, y)))
+        .filter(|&p| {
+            p != here && Some(p) != not && far(p, goal) < now && map.get(p) == Some(Terrain::Ford)
+        })
+        .filter(|&p| crate::map::line_clear(from, p.centre(), |t| map.is_passable(t)))
+        .min_by_key(|&p| (far(p, goal), p.y, p.x))
+}
+
+/// Where a body that drank at `water` stood to drink, read where it
+/// stands now, `here` (lot 2b of the mental map): beside the water, as
+/// every drink is; moved on since, the open tile beside the water nearest
+/// to here. Before, where it stood when the drink was read, a step or two
+/// on: back there it found no water at hand and stood waiting for it.
+fn drinking_stand(world: &World, rules: &Content, here: Pos, water: Pos) -> Pos {
+    if within(here, water, 1) {
+        return here;
+    }
+    let map = world.map();
+    AROUND
+        .iter()
+        .map(|(dx, dy)| Pos::new(water.x + dx, water.y + dy))
+        .filter(|p| {
+            map.get(*p)
+                .is_some_and(|t| rules.movement.cost(t).is_some())
+                && !world.is_trunk(*p)
+        })
+        .min_by_key(|p| (far(*p, here), p.y, p.x))
+        .unwrap_or(here)
+}
+
+/// A walk to a tile a trunk stands on goes to the foot of the tree
+/// (lot 2b of the mental map): the trunk is in plain view, and a body
+/// never meant to stand in it; the open tile beside it nearest to where
+/// it stands `here`. Any other decision is left as it is.
+fn beside_trunk(world: &World, rules: &Content, here: Pos, decision: Decision) -> Decision {
+    let Intention::MoveTo { body, target } = decision.intention else {
+        return decision;
+    };
+    if !world.is_trunk(target) {
+        return decision;
+    }
+    let map = world.map();
+    let foot = AROUND
+        .iter()
+        .map(|(dx, dy)| Pos::new(target.x + dx, target.y + dy))
+        .filter(|p| {
+            map.get(*p)
+                .is_some_and(|t| rules.movement.cost(t).is_some())
+                && !world.is_trunk(*p)
+        })
+        .min_by_key(|p| (far(*p, here), p.y, p.x));
+    match foot {
+        Some(target) => Decision {
+            intention: Intention::MoveTo { body, target },
+            ..decision
+        },
+        None => decision,
+    }
+}
+
+/// A walk to a spot of a square it lived goes by the way its map knows
+/// (lot 3 of the mental map; the project lead, 4 December 2026: « pour
+/// retourner à un endroit où on est déjà allé, il ne devrait pas y avoir
+/// de chemin barré »): the water it drank at, food lying or a bush in a
+/// place it gathered at, out of its sight, is walked to by its thread
+/// back and its routes ([`Mind::reach`], [`MapReach::Known`]), a point after
+/// the other, each taken up at the farthest point of the way it sees,
+/// never straight across what it does not see. Seen, or in a square it
+/// never lived, the decision is left as it is. Its walks home and to a
+/// place of its notebook are their own ([`set_off`], [`map_target`]); a
+/// child walking to its carer and a search walk to someone, not a spot.
+/// Stopped short of a point of the way (the world barred it there), that
+/// point is let go and the next walked to.
+fn by_known_way(
+    world: &World,
+    rules: &Content,
+    here: Pos,
+    mind: &mut Mind,
+    decision: Decision,
+) -> Decision {
+    let Intention::MoveTo { body, target } = decision.intention else {
+        return decision;
+    };
+    if matches!(
+        mind.doing,
+        Doing::Home | Doing::ToPlace(_) | Doing::Carer(_) | Doing::Search | Doing::ToReserve(_)
+    ) {
+        return decision;
+    }
+    let goal = carte::Goal::Spot(target);
+    if mind.carte.walk.as_ref().is_some_and(|w| w.goal == goal) {
+        if mind.blocked.is_some()
+            && let Some(walk) = mind.carte.walk.as_mut()
+        {
+            walk.next += 1;
+        }
+    } else if let MapReach::Known(walk) = mind.reach(world, rules, (here, target)) {
+        mind.carte.walk = Some(walk);
+    } else {
+        if mind
+            .carte
+            .walk
+            .as_ref()
+            .is_some_and(|w| matches!(w.goal, carte::Goal::Spot(_)))
+        {
+            mind.carte.walk = None;
+        }
+        return decision;
+    }
+    let sight = sight_at(world, rules, here);
+    let map = world.map();
+    let Some(walk) = mind.carte.walk.as_mut() else {
+        return decision;
+    };
+    if let Some(i) = (walk.next..walk.points.len())
+        .rev()
+        .find(|&i| within(here, walk.points[i], sight) && clear_line(map, here, walk.points[i]))
+    {
+        walk.next = i;
+    }
+    // A point under its feet is walked already.
+    while walk.next + 1 < walk.points.len() && within(here, walk.points[walk.next], ELBOW_TILES) {
+        walk.next += 1;
+    }
+    if let Some(point) = walk.point() {
+        mind.slot.by_map(Some(point));
+        Decision {
+            intention: Intention::MoveTo {
+                body,
+                target: point,
+            },
+            ..decision
+        }
+    } else {
+        mind.carte.walk = None;
+        mind.slot.by_map(None);
+        decision
+    }
+}
+
+/// The walk the world refused it where it stands, water or rock at its
+/// very feet, is not asked again from that spot (lot 2b, 4 December 2026:
+/// the timed run, seed 503, a body by a pond asked the same walk 3,498
+/// ticks running). It saw what stopped it there: it searches a way round
+/// to the same target ([`detour_step`]), or stays where it is when it
+/// knows none. Any other decision is left as it is.
+fn not_again(
+    world: &World,
+    rules: &Content,
+    (id, body): (BodyId, &Body),
+    mind: &mut Mind,
+    decision: Decision,
+) -> Option<Decision> {
+    let Intention::MoveTo { target, .. } = decision.intention else {
+        return Some(decision);
+    };
+    if mind.refused != Some((body.at(), target)) {
+        return Some(decision);
+    }
+    let target = detour_step(world, rules, mind, (id, body.pos(), target))?;
+    Some(Decision {
+        intention: Intention::MoveTo { body: id, target },
+        ..decision
+    })
+}
+
+/// Whether water or rock a body at `here`, seeing `sight` tiles, sees
+/// now cuts its line to `to`, and it sees no way round (lot 3d of the
+/// mental map): out of reach from here as it sees it. What lies at hand
+/// is reached without a walk.
+fn seen_cut(world: &World, rules: &Content, (here, sight): (Pos, i32), to: Pos) -> bool {
+    !within(here, to, 1)
+        && seen_on_line(world.map(), (here, sight), (here, to)).is_some()
+        && !(within(here, to, sight) && world.way_in_sight(here, to, sight, rules))
+}
+
+/// The water or rock a body looking from `eye`, seeing `sight` tiles,
+/// sees on the line from `a` to `b` (lot 2b of the mental map): the first
+/// such tile in its view, if any.
+fn seen_on_line(map: &Map, (eye, sight): (Pos, i32), (a, b): (Pos, Pos)) -> Option<Blockage> {
+    if !carte::near_box(eye, sight, (a, b)) {
+        return None;
+    }
+    let at = eye;
+    let seen = std::cell::Cell::new(None);
+    let clear = crate::map::line_clear(a.centre(), b.centre(), |p| {
+        let terrain = map.get(p).filter(|_| within(p, at, sight));
+        let cause = match terrain {
+            Some(Terrain::Water) => Blockage::Water,
+            Some(Terrain::Rock) => Blockage::Rock,
+            _ => return true,
+        };
+        if seen.get().is_none() {
+            seen.set(Some(cause));
+        }
+        false
+    });
+    if clear { None } else { seen.get() }
 }
 
 /// Whether the straight line from `a` to `b` crosses no water nor rock
@@ -13062,9 +15133,66 @@ fn eyes_of(world: &World, rules: &Content, trail: &[Pos], stood: [Pos; 2]) -> Ve
 /// of where it looked from (`eyes`, [`eyes_of`]). A tile it never saw is
 /// not known to bar the way.
 fn seen_clear(map: &Map, eyes: &[(Pos, i32)], (a, b): (Pos, Pos)) -> bool {
-    crate::map::line_clear(a.centre(), b.centre(), |p| {
-        map.is_passable(p) || !eyes.iter().any(|&(at, sight)| within(p, at, sight))
-    })
+    // Only the stretches of the line some eye saw are looked at, each
+    // once (lot 2b: before, every tile of the whole line, often a
+    // thousand, read the land).
+    // A tile passable bars nothing, seen or not: the land is read first,
+    // the eyes only for water or rock (the cost study of 6 December
+    // 2026: the tile lies in an eye's view 99 % of the time, and each
+    // tile looked through every eye).
+    let seen = |p: Pos| eyes.iter().any(|&(at, sight)| within(p, at, sight));
+    seen_spans(eyes, (a.centre(), b.centre()))
+        .into_iter()
+        .all(|(from, to)| crate::map::line_clear(from, to, |p| map.is_passable(p) || !seen(p)))
+}
+
+/// The stretches of the line from `a` to `b` that lie within the sight
+/// of one of `eyes` (a tile's margin around each), merged, in order.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::float_arithmetic,
+    reason = "values bounded by the world size; float maths of the simulation, the same result on every run"
+)]
+fn seen_spans(eyes: &[(Pos, i32)], (a, b): (FinePos, FinePos)) -> Vec<(FinePos, FinePos)> {
+    let mm = f64::from(crate::map::MM_PER_TILE);
+    let (x0, y0) = (f64::from(a.x), f64::from(a.y));
+    let (dx, dy) = (f64::from(b.x) - x0, f64::from(b.y) - y0);
+    let mut spans: Vec<(f64, f64)> = eyes
+        .iter()
+        .filter_map(|&(at, sight)| {
+            let low = |c: i32| f64::from(c - sight - 1) * mm;
+            let high = |c: i32| f64::from(c + sight + 2) * mm;
+            let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+            for (p, d, lo, hi) in [
+                (x0, dx, low(at.x), high(at.x)),
+                (y0, dy, low(at.y), high(at.y)),
+            ] {
+                if d == 0.0 {
+                    if p < lo || p > hi {
+                        return None;
+                    }
+                } else {
+                    let (ta, tb) = ((lo - p) / d, (hi - p) / d);
+                    t0 = t0.max(ta.min(tb));
+                    t1 = t1.min(ta.max(tb));
+                }
+            }
+            (t0 <= t1).then_some((t0, t1))
+        })
+        .collect();
+    spans.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let mut merged: Vec<(f64, f64)> = Vec::with_capacity(spans.len());
+    for (t0, t1) in spans {
+        match merged.last_mut() {
+            Some(last) if t0 <= last.1 => last.1 = last.1.max(t1),
+            _ => merged.push((t0, t1)),
+        }
+    }
+    let at = |t: f64| FinePos::new((x0 + dx * t).round() as i32, (y0 + dy * t).round() as i32);
+    merged
+        .into_iter()
+        .map(|(t0, t1)| (at(t0), at(t1)))
+        .collect()
 }
 
 /// The plants the body `id` standing at `here` sees another at work on
@@ -13115,7 +15243,6 @@ fn planned<'a>(
     let plan = plan_today(world, mind)?;
     let mut key = plan.place?;
     let side = place_side(rules);
-    let day = today(world);
     let mut group = plan.leader.and_then(|leader| groups.get_mut(&leader));
     if let Some(g) = group.as_deref_mut() {
         // Its caller's call home or end is known only when it sees the
@@ -13146,8 +15273,8 @@ fn planned<'a>(
             }
         }
     }
-    let blocked = mind.out_of_reach.get(&key) == Some(&day)
-        || mind.places.get(&key).is_some_and(Place::is_barred);
+    // Beyond an obstacle its map keeps (lot 2).
+    let blocked = mind.barred(world, rules, (here, place_centre(key, side)));
     if blocked || !mind.places.contains_key(&key) {
         if let Some(g) = group.as_deref_mut() {
             if g.members[0] == id {
@@ -13186,9 +15313,17 @@ fn planned<'a>(
         if let Some(g) = group.as_deref_mut() {
             g.arrived.entry(id).or_insert(now);
         }
-        if let Some((target, _)) =
-            pick_in_place(world, rules, food, bearers, mind, &taken, key, here, now)
-        {
+        if let Some((target, _)) = pick_in_place(
+            world,
+            rules,
+            food,
+            bearers,
+            mind,
+            &taken,
+            key,
+            (id, here),
+            now,
+        ) {
             if let Some(g) = group.as_deref_mut() {
                 g.taken.insert(id, target.aim.key);
             }
@@ -13207,7 +15342,7 @@ fn planned<'a>(
         if let Some(g) = group
             && g.members[0] == id
         {
-            if let Some((next, _)) = place_to_gather(world, rules, here, mind, now, side, Some(key))
+            if let Some((next, _)) = place_to_gather(world, rules, here, mind, side, Some(key))
                 && let Some(stand) = place_stand(world, rules, next, side)
             {
                 g.place = next;
@@ -13299,6 +15434,7 @@ fn follow_or_wait(
         if near {
             g.followed.insert(id);
         }
+        mind.slot.chooses_none();
         return Some(Decision {
             intention: Intention::Follow {
                 body: id,
@@ -14069,7 +16205,7 @@ fn glance(
     };
     if wake {
         mind.glance = None;
-        mind.due = true;
+        mind.wake(Wake::Glance);
     }
 }
 
@@ -14122,9 +16258,9 @@ fn group_turn(
     // Its caller's corpse seen lying ends the group for it (amended 30
     // November 2026: before, a member went on as if it lived).
     let corpse_seen = id != leader
-        && g.corpse.and_then(|c| world.item(c)).is_some_and(
-            |item| matches!(item.place(), crate::Place::Ground { pos } if in_sight(pos)),
-        );
+        && g.corpse
+            .and_then(|c| world.lying_dead(leader, c))
+            .is_some_and(in_sight);
     if full {
         g.full.insert(id);
     }
@@ -14197,8 +16333,12 @@ fn group_turn(
 
 /// One who said it goes looking (D56) walks out its way from the camp,
 /// leg after leg, each a sight farther than the last, looking from each
-/// leg's end; its legs walked, it gathers as any day. [`Turn::Go`]: no
-/// such plan, or its legs walked; [`Turn::Decide`]: what it does.
+/// leg's end, until it found a place worth what it hoped of the unknown
+/// (O15, 4 December 2026: before, three legs written); its point of no
+/// return weighs going on against home and a night out (the one weighing,
+/// 5 December 2026: before, the look ended when the light left would not
+/// bring it home from the next leg); then it gathers as any day. [`Turn::Go`]: no such plan, or its look ended; [`Turn::Decide`]:
+/// what it does.
 fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mind) -> Turn {
     let Some(plan) = plan_today(world, mind).filter(|p| p.act == Act::Looked) else {
         return Turn::Go;
@@ -14206,7 +16346,34 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
     if mind.doing == Doing::Exploring(Why::Gather) && !mind.stopped {
         return Turn::Decide(None);
     }
-    if plan.legs >= rules.needs.decisions.look_legs {
+    let go = |target| {
+        Turn::Decide(Some(Decision {
+            intention: Intention::MoveTo { body: id, target },
+            why: Why::Explore,
+        }))
+    };
+    // Come to a point of its way round to its leg's end (lot 2b): on to
+    // the end, straight when its line is open, else round on.
+    if mind.doing == Doing::Exploring(Why::Gather)
+        && let Some(d) = mind.detour.filter(|d| within(here, d.at, 1))
+    {
+        let next = if mind.barred(world, rules, (here, d.goal)) {
+            detour_step(world, rules, mind, (id, here, d.goal))
+        } else {
+            Some(d.goal)
+        };
+        if let Some(target) = next.filter(|t| *t != here) {
+            return go(target);
+        }
+        plan_done(mind);
+        return Turn::Go;
+    }
+    let side = place_side(rules);
+    if plan.legs > 0
+        && place_to_gather(world, rules, here, mind, side, None).is_some_and(|(_, worth)| {
+            worth >= mind.hope_of_unknown(world, rules, (id, plan.octant))
+        })
+    {
         plan_done(mind);
         return Turn::Go;
     }
@@ -14220,63 +16387,141 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
         i32::try_from(map.width()).expect("fits") - 1,
         i32::try_from(map.height()).expect("fits") - 1,
     );
+    // Its next leg aimed beyond an edge of the land it saw, its look ends
+    // (lot C of the wakes): no land to look for lies beyond.
+    let end = Pos::new(w, h);
+    mind.carte.see_edges(here, reach, end);
+    if mind
+        .carte
+        .beyond_edge(aimed_at(camp, usize::from(plan.octant) % 8, out), end)
+    {
+        plan_done(mind);
+        return Turn::Go;
+    }
     let target = Pos::new(
         camp.x.saturating_add(dx.saturating_mul(out)).clamp(0, w),
         camp.y.saturating_add(dy.saturating_mul(out)).clamp(0, h),
     );
+    // No written end by the light (the one weighing, 5 December 2026):
+    // at its point of no return it weighs going on against home and the
+    // night out ([`trip_turn`]); before, the look ended when the walk to
+    // the next leg's end and home no longer fitted the light.
     if let Some(p) = mind.plan.as_mut() {
         p.legs += 1;
     }
+    // The leg's line barred by an obstacle it keeps (lot 2b: before, it
+    // walked the next leg on the same line, barred again each time), it
+    // searches a way round to the leg's end; with none, its look ends.
+    let target = if mind.barred(world, rules, (here, target)) {
+        match detour_step(world, rules, mind, (id, here, target)) {
+            Some(step) => step,
+            None => here,
+        }
+    } else {
+        target
+    };
     if target == here {
         plan_done(mind);
         return Turn::Go;
     }
     mind.doing = Doing::Exploring(Why::Gather);
-    Turn::Decide(Some(Decision {
-        intention: Intention::MoveTo { body: id, target },
-        why: Why::Explore,
-    }))
+    go(target)
 }
 
 /// The place it knows bearing food now worth most, open
 /// ([`place_open`]), but for `not` if given: by the net rate of a trip
-/// there for an hour of the fullest plant seen there ([`worth`]), the
+/// there for an hour of the fullest plant seen there ([`worth_now`]), the
 /// more plants holding food breaking ties; with its worth. Nothing
 /// of the world is read: a memory, and the seasons it saw or was told.
+///
+/// Lot A of the search for food (5 December 2026): the walks there and
+/// home are the ways its map knows ([`Mind::walk_cost`],
+/// [`Mind::walk_home`]), and a trip that burns more than it brings is no
+/// choice (the zero line): two losses are never weighed against each
+/// other, the longer walk losing less an hour (seed 503, journée 1: 978
+/// walks back and forth between two places of crumbs).
+///
+/// Weighed lazily (the light brain, 5 December 2026), with the same
+/// choice: each place is ranked first by what its trip is worth at most
+/// whatever the dark ([`worth_bound`], its walks by its map as they are),
+/// then weighed whole (its way barred or not, its dark) from the best
+/// rank down, until no rank left can beat the best place weighed.
 fn place_to_gather(
     world: &World,
     rules: &Content,
     here: Pos,
     mind: &Mind,
-    now: u64,
     side: i32,
     not: Option<PlaceKey>,
 ) -> Option<(PlaceKey, i64)> {
-    let today = today(world);
-    mind.places
+    // A place's rank: the best its worth may be, then the tie-breaks of
+    // the choice (more plants holding food, the lesser key).
+    type Rank = (i64, u16, std::cmp::Reverse<PlaceKey>);
+    // With what weighing it whole asks: its load and share, its centre.
+    type Ranked = (Rank, (u64, u64), u64, Pos);
+    // Its walks there and home by the straight line first (the project
+    // lead, 6 December 2026: the true walk and « barred? » only for the
+    // goals that can win).
+    let mut ranked: Vec<Ranked> = mind
+        .places
         .iter()
-        .filter(|(key, place)| {
-            not != Some(**key)
-                && !place.is_barred()
-                && mind.out_of_reach.get(key) != Some(&today)
-                && place.not_before.is_none_or(|tick| now >= tick)
-        })
+        .filter(|(key, place)| not != Some(**key) && !place.closed_now(&mind.seasons))
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
             let bears = mind.seasons.now(seen.kind).map(|b| mind.stores.believed(b));
             let load = load(bears, seen.best_kj, mind.room_g);
             let share = armful_permille(bears, load.0, mind.room_g);
-            let worth = worth_now(
-                world,
-                rules,
-                mind,
-                (load, share),
-                (here, place_centre(*key, side)),
-            );
-            Some((*key, worth, seen.holding))
+            let at = place_centre(*key, side);
+            let trip = Trip {
+                return_permille: share,
+                ..mind.trip_now()
+            };
+            let straight = (straight_tiles(here, at), straight_tiles(at, mind.ways.home));
+            let bound = worth_bound(load, straight, trip);
+            // At most nothing: no choice, whatever its dark.
+            (bound > 0).then_some((
+                (bound, seen.holding, std::cmp::Reverse(*key)),
+                load,
+                share,
+                at,
+            ))
         })
-        .max_by_key(|&(key, worth, holding)| (worth, holding, std::cmp::Reverse(key)))
-        .map(|(key, worth, _)| (key, worth))
+        .collect();
+    ranked.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
+    let mut best: Option<Rank> = None;
+    for ((rough, holding, key), load, share, at) in ranked {
+        if best.is_some_and(|b| (rough, holding, key) <= b) {
+            // Its worth is at most its bound by the straight line: neither
+            // it nor any after it beats the best, ties broken the same way.
+            break;
+        }
+        // Weighed whole: its walks by its map, its way barred or not,
+        // its dark.
+        let there = mind.walk_cost(world, rules, (here, at));
+        let home = mind.walk_home(rules, at);
+        let trip = Trip {
+            return_permille: share,
+            ..mind.trip_now()
+        };
+        let bound = worth_bound(load, (there, home), trip);
+        if bound <= 0 || best.is_some_and(|b| (bound, holding, key) <= b) {
+            continue;
+        }
+        if mind.barred(world, rules, (here, at)) {
+            continue;
+        }
+        let worth = worth_now(world, rules, mind, (load, share), (at, there, home));
+        if worth > 0 && best.is_none_or(|b| (worth, holding, key) > b) {
+            best = Some((worth, holding, key));
+        }
+    }
+    best.map(|(worth, _, key)| (key.0, worth))
+}
+
+/// The straight line from `a` to `b`, in whole tiles: the walk a goal is
+/// first ranked by (branch and bound, 6 December 2026).
+fn straight_tiles(a: Pos, b: Pos) -> u64 {
+    u64::try_from(far(a, b).isqrt()).unwrap_or(u64::MAX)
 }
 
 /// A habit's byte (D56): the day it found a place new to it.
@@ -14295,7 +16540,9 @@ const HABIT_FED: u8 = 0x40;
 /// its [`share`] of those plants among the bodies it heard choose the
 /// place tonight before it spoke (`going`, O14, 4 December 2026: before,
 /// a place held two plants a gatherer and six at most, then was passed
-/// over).
+/// over). Lot A (5 December 2026): the walks are the ways its map knows,
+/// a place it searched is out until news ([`Closed`]), and a trip worth
+/// nothing or less is no choice.
 fn choices(
     rules: &Content,
     world: &World,
@@ -14305,15 +16552,12 @@ fn choices(
 ) -> Vec<(PlaceKey, u32, bool, i64)> {
     let dec = &rules.needs.decisions;
     let side = place_side(rules);
-    let today = today(world);
-    let now = world.tick().0;
     let mut ranked: Vec<(i64, u32, PlaceKey, u32, bool)> = mind
         .places
         .iter()
         .filter(|(key, place)| {
-            mind.out_of_reach.get(key) != Some(&today)
-                && !place.is_barred()
-                && place.not_before.is_none_or(|tick| now >= tick)
+            !place.closed_now(&mind.seasons)
+                && !mind.barred_from_home(world, rules, place_centre(**key, side))
         })
         .filter_map(|(key, place)| {
             let seen = place.bearing(&mind.seasons)?;
@@ -14322,17 +16566,22 @@ fn choices(
             let others = going.get(key).map_or(0, |g| g.1);
             let load = load(bears, share(seen.best_kj, plants, others), mind.room_g);
             let return_permille = armful_permille(bears, load.0, mind.room_g);
-            let worth = worth(
+            let at = place_centre(*key, side);
+            let worth = worth_by(
                 load,
-                camp,
-                place_centre(*key, side),
+                (
+                    mind.walk_cost(world, rules, (camp, at)),
+                    mind.walk_home(rules, at),
+                ),
                 Trip {
                     return_permille,
                     ..mind.trip()
                 },
             );
             let own = place.access.is_none_or(|a| a.is_own(id));
-            Some((worth, u32::from(seen.holding), *key, plants, own))
+            // The zero line (lot A): a trip that burns more than it
+            // brings is no plan.
+            (worth > 0).then_some((worth, u32::from(seen.holding), *key, plants, own))
         })
         .collect();
     ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
@@ -14356,7 +16605,13 @@ fn share(kj: u64, plants: u32, others: u32) -> u64 {
 /// The way, one of eight from the camp, where `mind` knows the fewest
 /// places (D56): where one who goes looking goes; between ways as little
 /// known, the first from a turn drawn from the seed, the body and the day.
-fn least_known(mind: &Mind, rules: &Content, camp: Pos, seed: u64, id: BodyId, day: u64) -> u8 {
+fn least_known(
+    mind: &Mind,
+    rules: &Content,
+    camp: Pos,
+    (seed, id, day): (u64, BodyId, u64),
+    shut: &dyn Fn(usize) -> bool,
+) -> u8 {
     let side = place_side(rules);
     let mut counts = [0_u32; 8];
     for &key in mind.places.keys() {
@@ -14369,9 +16624,15 @@ fn least_known(mind: &Mind, rules: &Content, camp: Pos, seed: u64, id: BodyId, d
     let start =
         usize::try_from(scatter::roll(seed, purpose::FIRE_LOOK, &[u64::from(id.0), day, 1]) % 8)
             .expect("under eight");
-    let least = counts.iter().copied().min().unwrap_or(0);
+    // A way aimed beyond an edge of the land it saw is no way (lot C of
+    // the wakes): nothing is known beyond, and nothing ever will be.
+    // Every way shut (a land it sees whole), the edge is no help.
+    let any = (0..8).any(|i| !shut(i));
+    let open = |i: &usize| !any || !shut(*i);
+    let least = (0..8).filter(open).map(|i| counts[i]).min().unwrap_or(0);
     let way = (0..8)
         .map(|i| (start + i) % 8)
+        .filter(open)
         .find(|&i| counts[i] == least)
         .unwrap_or(start);
     u8::try_from(way).expect("under eight")
@@ -14405,7 +16666,7 @@ fn read_place(
     (food, bearers): (&Food, &mut Placed),
     mind: &Mind,
     taken: &[(ChunkPos, Source)],
-    (key, now): (PlaceKey, u64),
+    (key, now, here): (PlaceKey, u64, Pos),
 ) -> Option<PlaceRead> {
     let (side, reach) = (place_side(rules), patch_reach(rules));
     let chunk = place_centre(key, side).chunk();
@@ -14423,17 +16684,51 @@ fn read_place(
     let changes = world.changes_in(chunk);
     for (bearer, kind) in held.food() {
         let tile = bearer.at.tile();
+        let inside = within(tile);
+        // Around the place, only a plant a patch of it reaches counts
+        // (asked first, the cost study of 6 December 2026: before, what
+        // bars the line to every plant of the chunk was asked, 12.7
+        // million times in a run, for the plants a patch never reaches
+        // too).
+        if !inside && (reach == 0 || !near_place(tile, corner, side, reach)) {
+            continue;
+        }
         // Its hour as it believes it (N3).
         let Some(bears) = food.now_by(kind, &mind.stores) else {
             continue;
         };
         let k = (chunk, bearer.source);
-        let inside = within(tile);
         if inside && place.is_spent(kind, bears.year) {
             continue;
         }
-        if mind.left_alone.get(&k).is_some_and(|&tick| now < tick) {
-            read.left_alone |= inside;
+        let left_alone = mind.left_alone.get(&k).is_some_and(|&tick| now < tick);
+        if !inside {
+            // A plant around: of a patch if nothing keeps it from it,
+            // what bars the line to it asked last, of a plant holding food
+            // (the same plants as before).
+            if left_alone || taken.contains(&k) {
+                continue;
+            }
+            let Some((_, left_g)) =
+                world.ripe_of_crop_in(changes, bearer.source, bearer.at, bears.crop)
+            else {
+                continue;
+            };
+            if mind.barred(world, rules, (here, tile)) {
+                continue;
+            }
+            read.patched.push(Patched {
+                tile,
+                kind,
+                left_g,
+                alone: true,
+            });
+            continue;
+        }
+        // Left alone, or beyond what its map keeps barred from here
+        // (lot 2 of the mental map: a bush it found no way to).
+        if left_alone || mind.barred(world, rules, (here, tile)) {
+            read.left_alone = true;
             continue;
         }
         if taken.contains(&k) {
@@ -14442,13 +16737,10 @@ fn read_place(
             // (amended 30 November 2026: before, a place whose every bush
             // had a mate at it read as nothing in season and was spent for
             // the crop's year).
-            read.mate_at |= inside;
+            read.mate_at = true;
             continue;
         }
-        if !inside && (reach == 0 || !near_place(tile, corner, side, reach)) {
-            continue;
-        }
-        if inside && !read.bearing.iter().any(|b| b.0 == kind) {
+        if !read.bearing.iter().any(|b| b.0 == kind) {
             read.bearing.push((kind, bears, 0, 0));
         }
         let Some((_, left_g)) =
@@ -14456,14 +16748,7 @@ fn read_place(
         else {
             continue;
         };
-        if !inside {
-            read.patched.push(Patched {
-                tile,
-                kind,
-                left_g,
-                alone: true,
-            });
-        } else if left_g > 0 {
+        if left_g > 0 {
             let aim = Aim {
                 key: k,
                 at: bearer.at,
@@ -14479,27 +16764,24 @@ fn read_place(
 /// 2026): the kind chosen there, its worth then, what its plants of that
 /// kind held, and when. Its hand goes on to the nearest plant of that
 /// kind without weighing the corner again, until the corner yields less
-/// (its plants hold less than half of what they held) or the hour is
-/// over: then the corner and the other places are weighed again
-/// (Charnov's marginal value: one leaves a patch when it yields less).
+/// (its plants hold less than half of what they held) or the next plant
+/// does not pay its step: then the corner and the other places are
+/// weighed again (Charnov's marginal value: one leaves a patch when it
+/// yields less). The hour a corner held before is gone (step 3 of the
+/// core refound, 7 December 2026): the hour it set itself for its outing
+/// ([`clock`]) is its one alarm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Corner {
     key: PlaceKey,
     kind: u16,
     worth: i64,
     held_g: u64,
-    weighed: u64,
 }
 
 impl Corner {
-    /// The corner of `kind` at `key` weighed whole at `now`, worth `worth`,
-    /// what its plants of that kind among `picks` hold.
-    fn weighed(
-        picks: &[(Aim, Bears, u32)],
-        (key, kind): (PlaceKey, u16),
-        worth: i64,
-        now: u64,
-    ) -> Self {
+    /// The corner of `kind` at `key` weighed whole, worth `worth`, what
+    /// its plants of that kind among `picks` hold.
+    fn weighed(picks: &[(Aim, Bears, u32)], (key, kind): (PlaceKey, u16), worth: i64) -> Self {
         let held_g = picks
             .iter()
             .filter(|p| p.0.kind == kind)
@@ -14510,38 +16792,58 @@ impl Corner {
             kind,
             worth,
             held_g,
-            weighed: now,
         }
     }
 }
 
-/// Its corner at `key` still held now (D53, amended 3 December 2026): the
-/// nearest plant of its kind among `picks`, with the corner's worth, or
-/// `None` and the corner forgotten, to be weighed again.
-fn corner_kept(
-    mind: &mut Mind,
-    picks: &[(Aim, Bears, u32)],
-    (key, here, now, hour): (PlaceKey, Pos, u64, u64),
-) -> Option<(Aim, Bears, i64)> {
+/// The plants of its corner's kind among `picks` kept for its hand to go
+/// on among ([`corner_plants_now`]).
+fn keep_corner_plants(mind: &mut Mind, picks: &[(Aim, Bears, u32)]) {
+    let Some(c) = mind.corner else {
+        return;
+    };
+    mind.corner_plants = picks
+        .iter()
+        .filter(|p| p.0.kind == c.kind)
+        .map(|&(aim, bears, _)| (aim, bears))
+        .collect();
+}
+
+/// The plants of its corner at `key` as it sees them now (the light
+/// brain, lot 3): those it read when it weighed the corner, each with
+/// what is left on it now, less those it leaves alone or sees a mate of
+/// its group at; `None` when it holds no such list, or its kind's crop
+/// changed since (a new crop's plants are read with the place again).
+/// Before, the whole place was read again at each plant ([`read_place`]).
+fn corner_plants_now(
+    world: &World,
+    food: &Food,
+    mind: &Mind,
+    taken: &[(ChunkPos, Source)],
+    (key, now): (PlaceKey, u64),
+) -> Option<Vec<(Aim, Bears, u32)>> {
     let c = mind.corner.filter(|c| c.key == key)?;
-    let held: u64 = picks
-        .iter()
-        .filter(|p| p.0.kind == c.kind)
-        .map(|p| u64::from(p.2))
-        .sum();
-    let next = picks
-        .iter()
-        .filter(|p| p.0.kind == c.kind)
-        .min_by_key(|p| (far(p.0.at.tile(), here), p.0.key));
-    match next {
-        Some(&(aim, bears, _)) if now < c.weighed + hour && held * 2 >= c.held_g => {
-            Some((aim, bears, c.worth))
-        }
-        _ => {
-            mind.corner = None;
-            None
-        }
+    let first = mind.corner_plants.first()?;
+    if first.0.kind != c.kind
+        || food
+            .now(c.kind)
+            .is_none_or(|b| (b.crop, b.year) != (first.1.crop, first.1.year))
+    {
+        return None;
     }
+    let changes = world.changes_in(first.0.key.0);
+    Some(
+        mind.corner_plants
+            .iter()
+            .filter(|(aim, _)| {
+                !taken.contains(&aim.key) && mind.left_alone.get(&aim.key).is_none_or(|&t| now >= t)
+            })
+            .filter_map(|&(aim, bears)| {
+                let (_, left_g) = world.ripe_of_crop_in(changes, aim.key.1, aim.at, bears.crop)?;
+                (left_g > 0).then_some((aim, bears, left_g))
+            })
+            .collect(),
+    )
 }
 
 /// How a plant ranks at its place ([`pick_in_place`]): its worth, the
@@ -14578,7 +16880,7 @@ fn pick_in_place<'a>(
     mind: &mut Mind,
     taken: &[(ChunkPos, Source)],
     key: PlaceKey,
-    here: Pos,
+    (id, here): (BodyId, Pos),
     now: u64,
 ) -> Option<(Target<'a>, i64)> {
     let side = place_side(rules);
@@ -14591,12 +16893,11 @@ fn pick_in_place<'a>(
         mut bearing,
         left_alone,
         mate_at,
-    } = read_place(world, rules, (food, bearers), mind, taken, (key, now))?;
+    } = read_place(world, rules, (food, bearers), mind, taken, (key, now, here))?;
     // Plant after plant in its corner, the hand goes on (amended 3
     // December 2026).
-    if let Some((aim, bears, worth)) = corner_kept(mind, &picks, (key, here, now, hour(world))) {
-        let gives = rules.crops[bears.crop].gives.as_str();
-        return Some((Target { aim, gives }, worth));
+    if let Some(next) = going::corner_next(rules, mind, &picks, (key, here)) {
+        return Some(next);
     }
     let (own, alone) = own_and_alone(&picks);
     let by_patch = reach > 0 && alone.iter().any(Option::is_none);
@@ -14617,6 +16918,8 @@ fn pick_in_place<'a>(
         vec![0; picks.len()]
     };
     let mut best: Option<(PickRank, Target<'a>)> = None;
+    let trip = mind.trip_now();
+    let home = mind.walk_home(rules, place_centre(key, side));
     for (((&(aim, bears, _), kj), own), grams) in picks.iter().zip(alone).zip(own).zip(grams) {
         let Some(kj) = kj_with_patch(bears, kj, grams).or(own) else {
             continue;
@@ -14629,9 +16932,21 @@ fn pick_in_place<'a>(
         bearing[i].3 = bearing[i].3.max(kj);
         let d = far(aim.at.tile(), here);
         let load = load(Some(bears), kj, mind.room_g);
+        let tiles = u64::try_from(d.isqrt()).unwrap_or(u64::MAX);
+        // The zero line (lot A): a plant that gives less than the step to
+        // it and its picking burn is no food to it.
+        if !pays(load, tiles, trip) {
+            continue;
+        }
         let share = armful_permille(Some(bears), load.0, mind.room_g);
         let rank = (
-            worth_now(world, rules, mind, (load, share), (here, aim.at.tile())),
+            worth_now(
+                world,
+                rules,
+                mind,
+                (load, share),
+                (aim.at.tile(), tiles, home),
+            ),
             std::cmp::Reverse(d),
             std::cmp::Reverse(aim.key),
         );
@@ -14646,24 +16961,84 @@ fn pick_in_place<'a>(
         }
     }
     let place = mind.places.get_mut(&key)?;
+    // The fullest it saw there before this look, and at it: what a later
+    // look must see bettered to call it back (lot A).
+    let seen_kj = place
+        .kinds
+        .iter()
+        .map(|k| k.best_kj)
+        .chain(bearing.iter().map(|b| b.3))
+        .max()
+        .unwrap_or(0);
     for &(kind, _, holding, best_kj) in &bearing {
         place.saw(kind, 0, holding, best_kj);
     }
     place.looked_day = Some(u32::try_from(today(world)).unwrap_or(u32::MAX));
     if let Some((rank, target)) = best {
-        mind.corner = Some(Corner::weighed(&picks, (key, target.aim.kind), rank.0, now));
+        mind.corner = Some(Corner::weighed(&picks, (key, target.aim.kind), rank.0));
+        keep_corner_plants(mind, &picks);
         return Some((target, rank.0));
     }
-    // Nothing worth a step here.
-    let later = now + RETRY_HOURS * hour(world);
+    left_unpicked(
+        world,
+        rules,
+        food,
+        mind,
+        (id, here, key),
+        bearing,
+        (seen_kj, mate_at, left_alone),
+    );
+    None
+}
+
+/// What a body keeps of the place `key` it read from `here` and found
+/// nothing worth a step at ([`pick_in_place`]): the kinds `bearing` there,
+/// the fullest it saw (`seen_kj`), whether its mates were at them
+/// (`mate_at`) and whether it left them alone for now (`left_alone`).
+fn left_unpicked(
+    world: &World,
+    rules: &Content,
+    food: &Food,
+    mind: &mut Mind,
+    (id, here, key): (BodyId, Pos, PlaceKey),
+    bearing: Vec<(u16, Bears, u16, u64)>,
+    (seen_kj, mate_at, left_alone): (u64, bool, bool),
+) {
+    // Nothing worth a step here (lot A: a place of crumbs too, the zero
+    // line). Kept as lived, no written hour: searched today, open again
+    // on news ([`Closed`]).
+    let searched = Closed::Searched {
+        day: today_u32(world),
+        kj: seen_kj,
+    };
+    let side = place_side(rules);
+    let Some(place) = mind.places.get_mut(&key) else {
+        return;
+    };
     if mate_at {
         // Its mates are at what bears here: nothing is spent, nothing
-        // found bare; it comes back later (amended 30 November 2026).
-        place.not_before = Some(later);
-        return None;
+        // found bare (amended 30 November 2026); out of its choices until
+        // it sees the place without them or one of them elsewhere (lot A:
+        // before, an hour). Those it sees there now.
+        let sight = plant_sight_at(world, rules, here);
+        let mates: Vec<BodyId> = world
+            .bodies()
+            .iter()
+            .filter(|b| {
+                b.id() != id && within(b.pos(), here, sight) && at_place(b.pos(), key, side)
+            })
+            .map(Body::id)
+            .collect();
+        place.closed = Some(if mates.is_empty() {
+            searched
+        } else {
+            Closed::Mates(mates)
+        });
+        return;
     }
+    let mut kept = left_alone;
     if left_alone {
-        place.not_before = Some(later);
+        place.closed = Some(searched.clone());
     }
     if bearing.is_empty() && !left_alone {
         // Nothing of what it remembered bearing stands there now in
@@ -14681,16 +17056,16 @@ fn pick_in_place<'a>(
     let today = today_u32(world);
     for (kind, bears, _, _) in bearing {
         if mind.seasons.still_coming(kind, bears, today) {
-            place.not_before = Some(later);
+            place.closed = Some(searched.clone());
+            kept = true;
         } else {
             place.spend(kind, bears.year);
         }
     }
-    if place.not_before != Some(later) {
+    if !kept {
         // Found bare (D56 counts it).
         mind.bare_today += 1;
     }
-    None
 }
 
 /// The plants bearing now of the chunks beside `chunk`, the chunk of the
@@ -14804,11 +17179,19 @@ fn place_stand(world: &World, rules: &Content, key: PlaceKey, side: i32) -> Opti
         .min_by_key(|&p| (far(p, centre), p.y, p.x))
 }
 
-/// The place `key` could not be walked to: left alone for the day.
-fn leave_for_today(world: &World, mind: &mut Mind, key: PlaceKey) {
-    let today = today(world);
-    mind.out_of_reach.retain(|_, day| *day == today);
-    mind.out_of_reach.insert(key, today);
+/// The news of `body`'s arrival at a landmark in the square `place`, and
+/// what it made of its thread (a measure).
+fn arrived_news(body: BodyId, place: PlaceKey, learnt: Learnt, at: u64) -> News {
+    News::Route {
+        body,
+        place,
+        step: RouteStep::Arrived {
+            kind: learnt.kind,
+            new_landmark: learnt.new_landmark,
+            route: learnt.route,
+        },
+        at,
+    }
 }
 
 /// Goes for `goal`: to the place, or to the plant ([`go_gather`]).
@@ -14824,7 +17207,7 @@ fn go_for(
         Goal::Plant(target) => go_gather(world, rules, id, mind, target, why),
         Goal::Place(key, stand) => {
             mind.doing = Doing::ToPlace(key);
-            let target = via_target(world, rules, (id, here, key, stand), mind, news);
+            let target = map_target(world, rules, (id, here, key, stand), mind, news);
             Some(Decision {
                 intention: Intention::MoveTo { body: id, target },
                 why,
@@ -14834,80 +17217,134 @@ fn go_for(
 }
 
 /// Where a body going to the place `key`, its tile to stand on `stand`,
-/// walks now (D53, amended 26 November 2026): holding a passage to it and
-/// not seeing `stand` on a clear line from `here`, it walks through the
-/// passage, an elbow after the other, from the last it sees on a clear
-/// line, then to `stand`; each leg is an ordinary walk, with the same
-/// sight. To see is within its sight (amended 30 November 2026); at its
-/// camp, seeing none, it takes the first elbow, found from there. Seeing
-/// no elbow away from its camp (they were found from the camp), with no passage,
-/// or with the passages off, straight to `stand`, as before; the passage
-/// stays known.
-fn via_target(
+/// walks now (D53, amended 26 November 2026, then 4 December 2026: the
+/// passages replaced by the routes of its map; lot 3, the single query).
+/// Walking there by its map, the point of the walk it walks to; else as
+/// its map answers ([`Mind::reach`]): a way it knows, that way, back
+/// along its thread or from a landmark it sees, then by the routes it
+/// walked, a point after the other, each an ordinary walk; seen, unknown
+/// or barred, straight to `stand` (a place barred is not chosen).
+fn map_target(
     world: &World,
     rules: &Content,
     (id, here, key, stand): (BodyId, Pos, PlaceKey, Pos),
     mind: &mut Mind,
     news: &mut Vec<News>,
 ) -> Pos {
-    let passages = &rules.needs.passages;
-    if !passages.on() {
-        return stand;
+    let goal = carte::Goal::Place(key);
+    if let Some(walk) = mind.carte.walk.as_ref().filter(|w| w.goal == goal) {
+        let point = walk.point();
+        mind.slot.by_map(point);
+        return point.unwrap_or(stand);
     }
-    let held = |mind: &Mind| -> Option<Vec<Pos>> {
-        mind.places
-            .get(&key)
-            .and_then(|p| p.passage.as_ref())
-            .filter(|p| passage_fresh(p, keep_days(world, passages), today_u32(world)))
-            .map(|p| p.via.clone())
-    };
-    let next = match mind.via {
-        Some((k, next)) if k == key => next,
-        _ => {
-            let map = world.map();
-            // The elbows were found from the camp: a body uses them only
-            // from where it sees one on a clear line, the last it sees;
-            // seeing none, it walks straight as without them, the passage
-            // still known (the project lead, 26 November 2026, on the
-            // audit of the passages: the walk "à l'aveugle" removed).
-            // Seen on a clear line: within its sight (amended 30 November
-            // 2026: before, the line was tested on tiles it never saw).
-            // At its camp, where the elbows were found from, it takes the
-            // first when it sees none, as it was told.
-            let sight = sight_at(world, rules, here);
-            let sees = |to: Pos| within(here, to, sight) && clear_line(map, here, to);
-            let at_camp = within(here, mind.ways.home, HOME_TILES);
-            let from = held(mind).filter(|_| !sees(stand)).and_then(|via| {
-                via.iter()
-                    .rposition(|&e| sees(e))
-                    .or((at_camp && !via.is_empty()).then_some(0))
-            });
-            let next = match from {
-                Some(from) => {
-                    let begun = Some((key, today_u32(world)));
-                    if mind.via_begun != begun {
-                        mind.via_begun = begun;
-                        news.push(News::Passage {
-                            body: id,
-                            place: key,
-                            step: PassageStep::Begun,
-                            at: world.tick().0,
-                        });
-                    }
-                    u8::try_from(from).unwrap_or(0)
-                }
-                None => VIA_STRAIGHT,
-            };
-            mind.via = Some((key, next));
-            next
-        }
-    };
-    if next == VIA_STRAIGHT {
+    mind.carte.walk = None;
+    let MapReach::Known(mut walk) = mind.reach(world, rules, (here, stand)) else {
         return stand;
+    };
+    walk.goal = goal;
+    let Some(first) = take_walk(mind, here, walk) else {
+        return stand;
+    };
+    let begun = Some((key, today_u32(world)));
+    if mind.map_walk_begun != begun {
+        mind.map_walk_begun = begun;
+        news.push(News::Route {
+            body: id,
+            place: key,
+            step: RouteStep::Begun,
+            at: world.tick().0,
+        });
     }
-    held(mind)
-        .and_then(|via| via.get(usize::from(next)).copied())
-        .unwrap_or(stand)
+    first
+}
+
+/// The walk by its map `walk` taken from `here`, kept as the mind's walk,
+/// a point under its feet skipped: the first point to walk to.
+fn take_walk(mind: &mut Mind, here: Pos, mut walk: carte::Walk) -> Option<Pos> {
+    while walk.next + 1 < walk.points.len() && within(here, walk.points[walk.next], ELBOW_TILES) {
+        walk.next += 1;
+    }
+    let first = walk.point();
+    mind.carte.walk = Some(walk);
+    mind.slot.by_map(first);
+    first
+}
+
+/// The length in tiles of a walk from `here` along `points`.
+fn walk_tiles(here: Pos, points: &[Pos]) -> i64 {
+    let mut at = here;
+    let mut tiles = 0;
+    for &p in points {
+        tiles += far(at, p).isqrt();
+        at = p;
+    }
+    tiles
+}
+
+/// Whether the straight line from `here` to `to` crosses water or rock
+/// that the body saw (D53, amended 4 December 2026; [`seen_clear`]): from
+/// where it stands, from the points of its day's thread and from the
+/// landmarks of its map, each with its day's sight. What it never saw is
+/// not known to bar the way. Asked only when its known way is longer than
+/// the line it expects (lot 3, [`Mind::reach`]); a point too far from
+/// the line for the widest sight there is is not looked at (lot 3: it
+/// read every point's ground before, at each choice).
+fn seen_barred(world: &World, rules: &Content, mind: &Mind, (here, to): (Pos, Pos)) -> bool {
+    let map = world.map();
+    let widest = rules
+        .movement
+        .sight_tiles
+        .values()
+        .copied()
+        .max()
+        .map_or(i32::MAX, |w| i32::try_from(w).unwrap_or(i32::MAX));
+    let eyes: Vec<(Pos, i32)> = [here, to]
+        .into_iter()
+        .chain(mind.carte.thread().iter().copied())
+        .chain(mind.carte.landmarks().map(|m| m.at))
+        .filter(|&p| carte::near_box(p, widest, (here, to)))
+        .map(|p| (p, day_sight_at(map, rules, p)))
+        .filter(|&(p, sight)| carte::near_box(p, sight, (here, to)))
+        .collect();
+    !seen_clear(map, &eyes, (here, to))
+}
+
+/// How far a body at `here` sees, as its map's ways from there are kept
+/// by ([`seer`] sees by it; the light brain, 5 December 2026).
+fn view_from(world: &World, rules: &Content, here: Pos) -> u64 {
+    u64::try_from(sight_at(world, rules, here)).unwrap_or(0)
+}
+
+/// Whether a body at `here` sees a point within its sight now, on a
+/// clear line (no water nor rock): its sight read once for the many
+/// points a way by its map asks of (lot 3c: every point of its routes).
+fn seer<'a>(world: &'a World, rules: &Content, here: Pos) -> impl Fn(Pos) -> bool + 'a {
+    let sight = sight_at(world, rules, here);
+    move |to: Pos| within(here, to, sight) && clear_line(world.map(), here, to)
+}
+
+/// A walk by its map from `here` to the landmark `to`, for `goal`
+/// ([`carte::Carte::way`]): kept as the mind's walk; the first point to
+/// walk to. `None`: no way it knows, no walk kept.
+fn map_walk(
+    world: &World,
+    rules: &Content,
+    mind: &mut Mind,
+    here: Pos,
+    (to, goal): (u32, carte::Goal),
+) -> Option<Pos> {
+    let sees = seer(world, rules, here);
+    let mut walk = mind
+        .carte
+        .way((here, view_from(world, rules, here), to, goal), &sees)?;
+    // A point under its feet is walked already.
+    while walk.next + 1 < walk.points.len() && within(here, walk.points[walk.next], ELBOW_TILES) {
+        walk.next += 1;
+    }
+    let first = walk.point();
+    mind.carte.walk = Some(walk);
+    mind.slot.by_map(first);
+    first
 }
 
 /// Walks to the tree or plant `target`, or gathers from it when within
@@ -14927,6 +17364,7 @@ fn go_gather(
     );
     if dx * dx + dy * dy <= GATHER_REACH_MM * GATHER_REACH_MM {
         mind.doing = Doing::Gathering(aim);
+        mind.slot.chooses(Going::Corner(why));
         return Some(Decision {
             intention: Intention::Gather {
                 body: id,
@@ -14937,37 +17375,44 @@ fn go_gather(
             why,
         });
     }
-    // A tree's trunk takes its tile: it stands beside it.
+    // A tree's trunk takes its tile: it stands beside it, never in the
+    // trunk of another (5 December 2026: before, the nearest tile beside
+    // it was taken even when another trunk stood there, the walk went to
+    // the foot of that trunk, out of reach of the tree, and the body
+    // stood there all day, asking the same walk at each tick).
     let tile = aim.at.tile();
-    let here = body.pos();
     let target = match aim.key.1 {
         Source::Plant(_) => tile,
-        Source::Tree(_) => AROUND
-            .iter()
-            .filter(|&&(dx, dy)| (dx, dy) != (0, 0))
-            .map(|&(dx, dy)| Pos::new(tile.x + dx, tile.y + dy))
-            .filter(|&p| walkable(world.map(), rules, p))
-            .min_by_key(|&p| (far(p, here), p.y, p.x))
-            .unwrap_or(tile),
+        Source::Tree(_) => tree_stand(world, rules, tile, body.pos()),
     };
     mind.doing = Doing::ToGather(aim);
+    mind.slot.chooses(Going::Corner(why));
     Some(Decision {
         intention: Intention::MoveTo { body: id, target },
         why,
     })
 }
 
-/// A walk to a plant ended. Out of reach of it, it stopped short: the
-/// way there is not one it knows. Its whole place is left for the day,
-/// or it would try every bush beyond the same river one after the other.
-fn stopped_short(
-    world: &World,
-    rules: &Content,
-    id: BodyId,
-    mind: &mut Mind,
-    aim: Aim,
-    (memory, news): (&mut Store, &mut Vec<News>),
-) {
+/// Where a body at `here` stands to gather from the tree whose trunk is
+/// on `tile`: the open tile beside it nearest to `here`, never the trunk
+/// of another tree (one cannot stand inside a trunk); the trunk's own
+/// tile when none is open.
+fn tree_stand(world: &World, rules: &Content, tile: Pos, here: Pos) -> Pos {
+    AROUND
+        .iter()
+        .filter(|&&(dx, dy)| (dx, dy) != (0, 0))
+        .map(|&(dx, dy)| Pos::new(tile.x + dx, tile.y + dy))
+        .filter(|&p| walkable(world.map(), rules, p) && !world.is_trunk(p))
+        .min_by_key(|&p| (far(p, here), p.y, p.x))
+        .unwrap_or(tile)
+}
+
+/// A walk to a plant ended. Out of reach of it, it stopped short: what
+/// barred it is kept by its map where it stands (lot 2 of the mental map,
+/// 4 December 2026), and the plants beyond it are out of reach from
+/// there; it thinks again (before: its whole place left for the day, and
+/// marked seen, not reached).
+fn stopped_short(world: &World, id: BodyId, mind: &mut Mind, aim: Aim) {
     let Some(body) = world.body(id) else {
         return;
     };
@@ -14979,70 +17424,15 @@ fn stopped_short(
         return;
     }
     mind.doing = Doing::Nothing;
-    let side = place_side(rules);
-    let place = place_of(aim.at.tile(), side);
-    leave_for_today(world, mind, place);
-    // Barred by water or rock short of a plant of a place it does not
-    // stand on: the place is seen, not reached.
-    if let Some(cause @ (Blockage::Water | Blockage::Rock)) = mind.blocked
-        && !at_place(body.pos(), place, side)
-    {
-        bar(world, (id, place, cause), mind, (memory, news));
-    }
 }
 
-/// `id` marks the place `key` it holds seen, not reached (D53, amended
-/// 24 November 2026): its walk there was barred by water or rock.
-/// Lasting until one stands there, unlike the day's
-/// [`leave_for_today`]; told at its next fire like a denial.
-fn bar(
-    world: &World,
-    (id, key, cause): (BodyId, PlaceKey, Blockage),
-    mind: &mut Mind,
-    (memory, news): (&mut Store, &mut Vec<News>),
-) {
-    let day = today_u32(world);
-    let Some(place) = mind.places.get_mut(&key) else {
-        return;
-    };
-    if place.is_barred() {
-        return;
-    }
-    place.barred = Some(Mark::Draft(day));
-    mind.barred_new.push((key, day));
-    // A passage that did not lead there is dropped (D53, amended 26
-    // November 2026).
-    if let Some(passage) = place.passage.take() {
-        if let Some(access) = passage.access {
-            memory.release(access.record);
-        }
-        mind.passages_new.retain(|k| *k != key);
-        news.push(News::Passage {
-            body: id,
-            place: key,
-            step: PassageStep::Failed {
-                heard: passage.access.is_some_and(|a| !a.is_own(id)),
-            },
-            at: world.tick().0,
-        });
-    }
-    news.push(News::Barred {
-        body: id,
-        place: key,
-        cause: Some(cause),
-        at: world.tick().0,
-    });
-}
-
-/// `id` stands on the place under its feet: the day noted, and a mark of
-/// seen, not reached, cleared (D53, amended 24 November 2026), its record
-/// released.
+/// `id` stands on the place under its feet: the day noted (D53).
 fn stand_on(
     world: &World,
     rules: &Content,
     (id, here): (BodyId, Pos),
     mind: &mut Mind,
-    (memory, news): (&mut Store, &mut Vec<News>),
+    news: &mut Vec<News>,
 ) {
     let key = place_of(here, place_side(rules));
     let Some(place) = mind.places.get_mut(&key) else {
@@ -15051,336 +17441,187 @@ fn stand_on(
     let today = today_u32(world);
     let first = place.stood != Some(today);
     place.stood = Some(today);
-    if let Some(mark) = place.barred.take() {
-        if let Mark::Held(access) = mark {
-            memory.release(access.record);
-        }
-        mind.barred_new.retain(|(k, _)| *k != key);
-        news.push(News::Reached {
-            body: id,
-            place: key,
-            at: world.tick().0,
-        });
-    }
-    if first || mind.via.is_some_and(|(k, _)| k == key) {
-        reached(world, rules, (id, here, key, first), mind, (memory, news));
+    let by_map = mind
+        .carte
+        .walk
+        .as_ref()
+        .is_some_and(|w| w.goal == carte::Goal::Place(key));
+    if first || by_map {
+        reached(world, (id, here, key, first), mind, news);
     }
 }
 
 /// `id` stands at `here` on the place `key` of its notebook, the first
-/// time today or at the end of a walk through a passage (D53, amended 26
-/// November 2026). Through a passage, it arrived: the passage walked is
-/// kept fresh. The `first` time today, a place that a straight walk from
-/// its camp could not reach, water or rock in the way, is a place reached
-/// beyond them; with the
-/// passages on, holding none to it, it keeps one: the elbow of the way it
-/// came ([`elbows`]), told at its next fire.
+/// time today or at the end of a walk by its map (D53, amended 26
+/// November 2026, then 4 December 2026). By its map, it arrived: the walk
+/// is over (a measure). The `first` time today, a place that a straight
+/// walk from its camp could not reach, water or rock on the line, is a
+/// place reached beyond them (a measure, read on the map's truth).
 fn reached(
     world: &World,
-    rules: &Content,
     (id, here, key, first): (BodyId, Pos, PlaceKey, bool),
     mind: &mut Mind,
-    (memory, news): (&mut Store, &mut Vec<News>),
+    news: &mut Vec<News>,
 ) {
-    let today = today_u32(world);
     let at = world.tick().0;
     let home = mind.ways.home;
-    let passages = &rules.needs.passages;
-    if let Some((_, next)) = mind.via.take_if(|(k, _)| *k == key)
-        && next != VIA_STRAIGHT
+    if mind
+        .carte
+        .walk
+        .take_if(|w| w.goal == carte::Goal::Place(key))
+        .is_some()
     {
         let tiles = u64::try_from(far(home, here).isqrt()).unwrap_or(0);
         let milliminutes = mind.walk_milliminutes(tiles);
-        if let Some(passage) = mind.places.get_mut(&key).and_then(|p| p.passage.as_mut()) {
-            passage.day = today;
-        }
-        mind.via_begun = None;
-        news.push(News::Passage {
+        mind.map_walk_begun = None;
+        news.push(News::Route {
             body: id,
             place: key,
-            step: PassageStep::Arrived { milliminutes },
+            step: RouteStep::Reached { milliminutes },
             at,
         });
     }
-    let map = world.map();
-    if !first
-        || at_place(home, key, place_side(rules))
-        || seen_clear(
-            map,
-            &eyes_of(world, rules, &mind.trail, [home, here]),
-            (home, here),
-        )
-    {
-        return;
+    if first && !clear_line(world.map(), home, here) {
+        news.push(News::Route {
+            body: id,
+            place: key,
+            step: RouteStep::Beyond,
+            at,
+        });
     }
-    news.push(News::Passage {
-        body: id,
-        place: key,
-        step: PassageStep::Beyond,
-        at,
-    });
-    if !passages.on() || mind.trail_home != home {
-        return;
-    }
-    let Some(place) = mind.places.get_mut(&key) else {
-        return;
-    };
-    if place
-        .passage
-        .as_ref()
-        .is_some_and(|p| passage_fresh(p, keep_days(world, passages), today))
-    {
-        return;
-    }
-    let Some(via) = elbows(map, home, &mind.trail, here) else {
-        return;
-    };
-    if let Some(old) = place.passage.take().and_then(|p| p.access) {
-        memory.release(old.record);
-    }
-    place.passage = Some(Passage {
-        via,
-        day: today,
-        access: None,
-    });
-    mind.passages_new.retain(|k| *k != key);
-    mind.passages_new.push(key);
-    news.push(News::Passage {
-        body: id,
-        place: key,
-        step: PassageStep::Found,
-        at,
-    });
 }
 
-/// Its walk through a passage at a thought (D53, amended 26 November
-/// 2026): going elsewhere than the place, the walk is over; its walk
-/// ended at the elbow it walked to, it walks the next leg: `true`.
-fn elbow_reached(mind: &mut Mind, here: Pos) -> bool {
-    let Some((key, next)) = mind.via else {
+/// Its walk by its map at a thought (D53, amended 26 November 2026, then
+/// 4 December 2026): going to a place, going elsewhere ends it; its walk
+/// stopped at the point it walked to (within [`ELBOW_TILES`]), it walks
+/// the next leg: `true`.
+fn point_reached(mind: &mut Mind, here: Pos) -> bool {
+    let Some(walk) = mind.carte.walk.as_mut() else {
         return false;
     };
-    if mind.doing != Doing::ToPlace(key) {
-        mind.via = None;
+    if let carte::Goal::Place(key) = walk.goal
+        && mind.doing != Doing::ToPlace(key)
+    {
+        mind.carte.walk = None;
         return false;
     }
-    let at = mind.stopped
-        && next != VIA_STRAIGHT
-        && mind
-            .places
-            .get(&key)
-            .and_then(|p| p.passage.as_ref())
-            .and_then(|p| p.via.get(usize::from(next)))
-            .is_some_and(|&elbow| within(here, elbow, ELBOW_TILES));
+    let at = mind.stopped && walk.point().is_some_and(|p| within(here, p, ELBOW_TILES));
     if at {
-        mind.via = Some((key, next + 1));
+        walk.next += 1;
     }
     at
 }
 
-/// A walk with no passage: straight to the place ([`Mind::via`]).
-const VIA_STRAIGHT: u8 = u8::MAX;
-
-/// A body within this many tiles of an elbow on each axis stands at it.
+/// A body within this many tiles of a point of its walk by its map on
+/// each axis stands at it (decided alone, 26 November 2026, for the
+/// elbows of a passage).
 const ELBOW_TILES: i32 = 4;
 
-/// The most points of its way looked back along for an elbow: a
-/// thousand tiles of way (decided alone, 26 November 2026).
-const ELBOW_SCAN: usize = 64;
-
-/// Whether the passage is still held: found, heard or walked through
-/// within `keep` days (0: the passages off).
-fn passage_fresh(passage: &Passage, keep: u32, today: u32) -> bool {
-    keep > 0 && today.saturating_sub(passage.day) <= keep
-}
-
-/// The days a passage is kept in `world`'s calendar: the content's
-/// `passages.fade_seasons` (D09); 0 with the passages off.
-fn keep_days(world: &World, passages: &crate::content::Passages) -> u32 {
-    if passages.on() {
-        passages.fade_days(world.calendar().days_per_cycle()).max(1)
-    } else {
-        0
-    }
-}
-
-/// The elbows of a passage to `here` along `trail`, the way a body came
-/// from `home`, the nearest home first (D53, amended 26 November 2026):
-/// the first point of the last stretch of its way from which `here` lies
-/// on a clear line (no water nor rock); when that elbow is not itself on
-/// a clear line from `home`, the first point of the stretch before it
-/// from which it does, if any. Two elbows at most, three legs; the first
-/// leg is walked with the same sight as any walk. `None` when even the
-/// way's last point does not see `here`.
-fn elbows(map: &Map, home: Pos, trail: &[Pos], here: Pos) -> Option<Vec<Pos>> {
-    let back = |end: usize, to: Pos| -> Option<usize> {
-        let mut first = None;
-        for i in (end.saturating_sub(ELBOW_SCAN)..end).rev() {
-            if !clear_line(map, trail[i], to) {
-                break;
-            }
-            first = Some(i);
-        }
-        first
-    };
-    let last = back(trail.len(), here)?;
-    let elbow = trail[last];
-    if clear_line(map, home, elbow) {
-        return Some(vec![elbow]);
-    }
-    Some(match back(last, elbow) {
-        Some(i) => vec![trail[i], elbow],
-        None => vec![elbow],
-    })
-}
-
-/// `way`, the way a body came from `home` (D53, amended 25 November
-/// 2026): it stands at `to`. Near `home` it starts again; a point is kept
-/// each [`TRAIL_STEP_TILES`] from the last; a loop is cut back to an
-/// earlier point only when that point lies within a step along a clear
-/// line, never across water or rock. `homeward`, it walks the way back:
-/// it cuts it, never adds.
-fn extend_way(map: &Map, way: &mut Vec<Pos>, (home, to): (Pos, Pos), homeward: bool) {
-    let step = TRAIL_STEP_TILES * TRAIL_STEP_TILES;
-    if far(to, home) < step {
-        way.clear();
-        return;
-    }
-    // Not a step from the last point yet: nothing new.
-    if way.last().is_some_and(|&p| far(p, to) < step) {
-        return;
-    }
-    if let Some(i) = way
-        .iter()
-        .position(|&p| far(p, to) < step && clear_line(map, p, to))
-    {
-        way.truncate(i + 1);
-        return;
-    }
-    if homeward {
-        return;
-    }
-    way.push(to);
-    if way.len() > TRAIL_MAX {
-        thin_way(map, way);
-    }
-}
-
-/// A way grown past [`TRAIL_MAX`]: the points whose two neighbours see
-/// each other along a clear line are let go, the oldest first, until a
-/// quarter of the way is gone; if that is not enough, the oldest points
-/// (the home end, from which it walks straight home).
-fn thin_way(map: &Map, way: &mut Vec<Pos>) {
-    let keep = TRAIL_MAX * 3 / 4;
-    let mut i = 1;
-    while way.len() > keep && i + 1 < way.len() {
-        if clear_line(map, way[i - 1], way[i + 1]) {
-            way.remove(i);
-        }
-        i += 1;
-    }
-    if way.len() > keep {
-        let cut = way.len() - keep;
-        way.drain(..cut);
-    }
-}
-
-/// The most points of a way skipped between two kept ones when a way
-/// walked is kept coarse ([`coarse_way`]): a waypoint at least every 128
-/// tiles (decided alone, 30 November 2026).
-const COARSE_SKIP: usize = 8;
-
-/// A way walked between two homes kept coarse (D53, amended 30 November
-/// 2026): from each point kept, the farthest point ahead it saw on a
-/// clear line, no water nor rock that it saw from either end
-/// ([`seen_clear`]), at most [`COARSE_SKIP`] points ahead; the points
-/// between are let go. The waypoints left are its elbows round water and
-/// rock, and one every few score tiles on open ground: some eight bytes a
-/// waypoint, a few dozen for a thousand tiles of way.
-fn coarse_way(map: &Map, rules: &Content, way: &mut Vec<Pos>) {
-    if way.len() < 3 {
-        return;
-    }
-    let mut kept = vec![way[0]];
-    let mut i = 0;
-    while i + 1 < way.len() {
-        let mut j = i + 1;
-        while j + 1 < way.len()
-            && j + 1 - i <= COARSE_SKIP
-            && seen_clear(
-                map,
-                &[way[i], way[j + 1]].map(|p| (p, day_sight_at(map, rules, p))),
-                (way[i], way[j + 1]),
-            )
-        {
-            j += 1;
-        }
-        kept.push(way[j]);
-        i = j;
-    }
-    *way = kept;
-}
-
-/// It takes its way `way` up again from where it stands, `here` (P4 of
-/// the paths study, 3 December 2026): at the point of it nearest its
-/// home, along the way, that it sees, within its `sight` (tiles) with no
-/// water or rock between; none seen, at the point nearest to here with
-/// no water or rock between, however far; the points beyond it let go.
-/// Before, it took it up at the point it had left it, however far behind
-/// (a body 390 m from its camp sent back 1.2 km); and, the same day, at
-/// the point nearest to here, which could lie farther from home than
-/// where it stood (seed 466: the walks home aimed away from it rose from
-/// 6,791 to 12,152 decisions). None seen clear: the way is kept whole.
-fn take_up_way(map: &Map, way: &mut Vec<Pos>, (here, sight): (Pos, i32)) {
-    let seen = i64::from(sight).pow(2);
-    if let Some(i) = way
-        .iter()
-        .position(|&p| far(p, here) <= seen && clear_line(map, p, here))
-    {
-        way.truncate(i + 1);
-        return;
-    }
-    let mut by_distance: Vec<(i64, usize)> = way
-        .iter()
-        .enumerate()
-        .map(|(i, &p)| (far(p, here), i))
-        .collect();
-    by_distance.sort_unstable();
-    if let Some(&(_, i)) = by_distance
-        .iter()
-        .find(|&&(_, i)| clear_line(map, way[i], here))
-    {
-        way.truncate(i + 1);
-    }
-}
-
-/// Stopped short of its home `camp`, or at the point of its way it walked
-/// back to (D53, amended 25 November 2026): the way home is the way it
-/// came, point by point, the latest first; its way all walked back, home
-/// from there. `None`: no way left it knows.
+/// Stopped short of its home `camp`, or at the point of its walk by its
+/// map it walked to (D53, amended 25 November 2026, then 4 December
+/// 2026: the mental map). Walking by its map, the point it walked to is
+/// let go, there (`at_point`, the walk already moved on) or barred short
+/// of it (stopped short with nothing barring it, it walks to it still,
+/// lot 3e), and the walk taken up at the point nearest its end that it
+/// sees (its last point is its home's landmark). Its walk spent, or with
+/// no way it knows by its map from here: `None`, the spent walk kept for
+/// [`home_walk_stopped`]. Walking straight and stopped short: the way its
+/// map knows from here ([`map_walk`]): back along its thread to the
+/// landmark it started at, then by its routes.
 fn way_back(
     world: &World,
     rules: &Content,
     mind: &mut Mind,
-    (here, camp): (Pos, Pos),
+    (here, camp, at_point): (Pos, Pos, bool),
 ) -> Option<Pos> {
-    let walked_back_to = mind.back_to.take();
-    if let Some(p) = walked_back_to
-        && mind.trail.last() == Some(&p)
-    {
-        mind.trail.pop();
+    let goal = carte::Goal::Home(camp);
+    let blocked = mind.blocked.is_some();
+    if let Some(walk) = mind.carte.walk.as_mut().filter(|w| w.goal == goal) {
+        let aimed = walk.point()?;
+        // Stopped short with nothing barring it (overcome by tiredness,
+        // or the end of the walk the world planned in its sight), the
+        // point it aimed at is still its way (lot 3e of the mental map:
+        // before, it was let go as if barred, and a body 150 to 318 tiles
+        // from its camp found its way spent and was lost in the dark).
+        let walked = if at_point {
+            Some(walk.next.saturating_sub(1))
+        } else if blocked || within(here, aimed, ELBOW_TILES) {
+            walk.next += 1;
+            Some(walk.next - 1)
+        } else {
+            None
+        };
+        // A point of its thread walked to is let go from the thread too,
+        // there or barred short of it (as the way it came was, 25
+        // November 2026).
+        let thread_point = walked.filter(|&w| w < walk.thread).map(|w| walk.points[w]);
+        let sight = sight_at(world, rules, here);
+        let map = world.map();
+        if let Some(i) = (walk.next..walk.points.len())
+            .rev()
+            .find(|&i| within(here, walk.points[i], sight) && clear_line(map, here, walk.points[i]))
+        {
+            walk.next = i;
+        }
+        let next = walk.point();
+        if let Some(p) = thread_point {
+            mind.carte.let_go(p);
+        }
+        mind.slot.by_map(next);
+        return next;
     }
-    if walked_back_to.is_some() && mind.trail.is_empty() {
-        return Some(camp);
+    mind.carte.walk = None;
+    let to = mind
+        .carte
+        .landmark(carte::Kind::Home, place_of(camp, place_side(rules)))?
+        .id;
+    let first = map_walk(world, rules, mind, here, (to, goal))?;
+    // The way its map knows weighed against a way round, as when it sets
+    // off ([`search_first`]; the light brain, lot 3: seed 503, journée
+    // 67, a boy stopped by the river 300 tiles from his camp took the way
+    // back along his whole day's thread, 8,629 tiles, south-west all
+    // night).
+    let tiles = mind.carte.walk.as_ref().map_or(0, |w| {
+        u64::try_from(walk_tiles(here, &w.points)).unwrap_or(u64::MAX)
+    });
+    if search_first(world, rules, mind, (here, camp), tiles) {
+        mind.carte.walk = None;
+        mind.slot.by_map(None);
+        return None;
     }
-    take_up_way(
-        world.map(),
-        &mut mind.trail,
-        (here, sight_at(world, rules, here)),
-    );
-    let p = *mind.trail.last()?;
-    mind.back_to = Some(p);
-    Some(p)
+    Some(first)
+}
+
+/// Whether a body at `here`, the line to `to` barred by an obstacle it
+/// keeps, searches a way round before it takes the way its map knows,
+/// `walk` tiles long (the light brain, lot 3). The search it expects
+/// walks the straight line times its own learnt detour (the measure
+/// [`search_kj`] and [`Mind::reach`] take) if it finds the way; if it
+/// gives up, it walks its known way after all. It weighs the two by its
+/// own searches as it lived them ([`Mind::searches`]): the share it gave
+/// up of them, one in two with none lived (who never searched knows
+/// nothing either way), is the chance the search ends in its known way
+/// too. It searches first when its known way is longer than the search
+/// it expects plus that chance of its known way; by day, and not given
+/// up there since it last learnt something. In the first tour of lot 3
+/// it searched whenever its known way was longer than the search it
+/// expects: half its searches began with a known way less than twice
+/// that, and the bodies walked more.
+fn search_first(
+    world: &World,
+    rules: &Content,
+    mind: &Mind,
+    (here, to): (Pos, Pos),
+    walk: u64,
+) -> bool {
+    let straight = u64::try_from(far(here, to).isqrt()).unwrap_or(u64::MAX);
+    let expected = straight.saturating_mul(mind.carte.detour_permille()) / 1000;
+    let (found, given_up) = (u64::from(mind.searches.0), u64::from(mind.searches.1));
+    // walk > expected + walk × (given_up + 1) / (found + given_up + 2)
+    walk.saturating_mul(found + 1) > expected.saturating_mul(found + given_up + 2)
+        && !too_dark(world, rules, here)
+        && mind.bars(world, (here, to))
+        && !mind.gave_up(to)
 }
 
 /// `id` sets off from `here` to its home `camp` by the way it walked
@@ -15394,31 +17635,46 @@ fn way_remembered(world: &World, (id, here, camp): (BodyId, Pos, Pos), news: &mu
 }
 
 /// `id`'s walk from `here` to its home `camp` stopped short with no way
-/// left it knows ([`News::HomeWalkStopped`]).
+/// left it knows ([`News::HomeWalkStopped`]): whether it walked by its
+/// map is told; the spent walk is kept, so that it asks no new one until
+/// it sets off again ([`set_off`]).
 fn home_walk_stopped(
     world: &World,
     (id, here, camp): (BodyId, Pos, Pos),
-    mind: &Mind,
+    mind: &mut Mind,
     news: &mut Vec<News>,
 ) {
+    let by_map = mind
+        .carte
+        .walk
+        .as_ref()
+        .is_some_and(|w| w.goal == carte::Goal::Home(camp));
     news.push(News::HomeWalkStopped {
         body: id,
         tiles: u32::try_from(far(here, camp).isqrt()).unwrap_or(u32::MAX),
         cause: mind.blocked,
-        remembered: mind.home_ways.remembered,
+        remembered: by_map,
         at: world.tick().0,
     });
 }
 
 /// Where a body walking home in the dark aims for `target` (a point of
-/// its way, or its `camp`), from `here` (1 December 2026). In the light,
+/// its walk by its map, or its `camp`), from `here` (1 December 2026). In the light,
 /// or seeing its goal: the goal. Seeing its camp (its people, its
 /// shelter; there is no fire yet, the camp is seen no farther than the
-/// ground): the camp. Otherwise it walks by its sense of its own motion,
+/// ground) on a clear line: the camp. Hearing it while it walks straight
+/// to it, knowing no way: the camp, the voice its bearing, unless an
+/// obstacle its map keeps bars the line to it (corrected 4 December
+/// 2026, then lot 2 of the mental map: before, it walked at its camp
+/// across the river again and again, barred each time). Walking its
+/// known way, a voice heard is a bearing, not a way: it keeps to its way
+/// (lot 3: before, the camp heard pulled it off its way, straight across
+/// the water it had crossed by a ford, 1,200 barred walks a run). Otherwise it walks by its sense of its own motion,
 /// which strays: by a tenth of the walk under an open sky, by the whole
 /// walk under the trees (the content's `astray_*`), the share of the
-/// line under trees weighing each, in a direction of its own; the stray,
-/// once taken, holds for the rest of the dark.
+/// line under trees weighing each, in a direction of its own; the
+/// direction, once taken, holds for the rest of the dark, the stray of
+/// each walk grows with that walk (corrected 4 December 2026).
 fn in_the_dark(
     world: &World,
     rules: &Content,
@@ -15428,33 +17684,90 @@ fn in_the_dark(
     let Some(light) = rules.movement.light.as_ref() else {
         return target;
     };
-    if !too_dark(world, rules, here) {
+    // Within its home ground, known by heart (6 December 2026, the
+    // project lead), the dark does not lead it astray: it walks its way
+    // as by day.
+    if !too_dark(world, rules, here) || home_ground(rules, here, camp) {
         mind.astray = None;
         return target;
     }
     let sight = sight_at(world, rules, here);
-    if within(camp, here, sight) || hears_camp(world, rules, (id, here, camp)) {
+    // Going round what barred it (lot 2b), or the water at its feet across
+    // the line, the camp heard is a bearing it knows already: its way
+    // round goes on.
+    let barred = mind.bars(world, (here, camp))
+        || mind.detour.is_some_and(|d| d.goal == camp)
+        || !feet_clear(world, (id, here, camp));
+    let sees = within(camp, here, sight) && clear_line(world.map(), here, camp)
+        || target == camp && knows_camp(world, rules, (here, camp));
+    let heard = target == camp && hears_camp(world, rules, (id, here, camp));
+    if !barred && (sees || heard) {
         mind.astray = None;
         return camp;
     }
     if within(target, here, sight) {
         return target;
     }
-    let (dx, dy) = *mind.astray.get_or_insert_with(|| {
-        let walk = i64::from(u32::try_from(far(here, target).isqrt()).unwrap_or(u32::MAX));
-        let woods = wood_share_permille(world, here, target);
-        let permille = i64::from(light.astray_open_permille) * (1000 - woods) / 1000
-            + i64::from(light.astray_canopy_permille) * woods / 1000;
-        let miss = walk * permille / 1000;
-        // A direction of its own, from its id and the day.
-        let turn = mix(u64::from(id.0) ^ today(world).wrapping_mul(0x9e37_79b9)) % 360;
-        let (sin, cos) = sin_cos_permille(turn);
-        (
-            i32::try_from(miss * cos / 1000).unwrap_or(0),
-            i32::try_from(miss * sin / 1000).unwrap_or(0),
-        )
-    });
+    // The direction of its stray is its own, taken once for the dark;
+    // how far it strays grows with the walk it makes now (corrected 4
+    // December 2026: before, the stray taken for its whole walk home
+    // was added to every later goal, so a point of its way ten tiles off
+    // was aimed some two hundred tiles away).
+    let turn = *mind
+        .astray
+        .get_or_insert_with(|| mix(u64::from(id.0) ^ today(world).wrapping_mul(0x9e37_79b9)) % 360);
+    let walk = i64::from(u32::try_from(far(here, target).isqrt()).unwrap_or(u32::MAX));
+    let woods = wood_share_permille(world, here, target);
+    let permille = i64::from(light.astray_open_permille) * (1000 - woods) / 1000
+        + i64::from(light.astray_canopy_permille) * woods / 1000;
+    let miss = walk * permille / 1000;
+    let (sin, cos) = sin_cos_permille(turn);
+    let (dx, dy) = (
+        i32::try_from(miss * cos / 1000).unwrap_or(0),
+        i32::try_from(miss * sin / 1000).unwrap_or(0),
+    );
     on_foot(world, rules, Pos::new(target.x + dx, target.y + dy), target)
+}
+
+/// A body lost in the dark at `here` is lost no more when the dawn's
+/// light reaches it there ([`light_rising`]), B7.
+fn light_back(world: &World, rules: &Content, mind: &mut Mind, here: Pos) {
+    if mind.lost_dark.is_some() && !too_dark(world, rules, here) && light_rising(world, rules) {
+        mind.lost_dark = None;
+    }
+}
+
+/// Whether the day's light is rising: the first half of the day, from
+/// the dawn to midway to the night (6 December 2026: a body lost in the
+/// dark is lost till the dawn, B7).
+fn light_rising(world: &World, rules: &Content) -> bool {
+    let now = world.time();
+    now.tick_of_day * 200
+        < u64::from(rules.needs.night_from_percent.get(now.season))
+            * world.calendar().ticks_per_day()
+}
+
+/// Whether `here` lies on the home ground round its `camp`, known by
+/// heart (6 December 2026, D61): within the content's `camp_known_m`. The
+/// dark neither leads it astray there nor stops it going round what bars
+/// its way (7 December 2026).
+fn home_ground(rules: &Content, here: Pos, camp: Pos) -> bool {
+    let known = rules
+        .movement
+        .light
+        .as_ref()
+        .map_or(0, |l| i64::from(l.camp_known_m));
+    known > 0 && far(here, camp) <= known * known
+}
+
+/// Whether a body at `here` knows where its `camp` lies, in the dark too
+/// (6 December 2026; the project lead: « si moi je suis à 200 mètres d'une
+/// maison… je vois la maison, je sais où elle est. Même la nuit »): its
+/// home ground, known by heart, within the content's `camp_known_m`, and
+/// nothing between to bar the straight walk (water across, it keeps to its
+/// way round). A simplification, named.
+fn knows_camp(world: &World, rules: &Content, (here, camp): (Pos, Pos)) -> bool {
+    home_ground(rules, here, camp) && clear_line(world.map(), here, camp)
 }
 
 /// Whether `id`, in the dark at `here`, hears its `camp` answer its call
@@ -15482,7 +17795,10 @@ fn hears_camp(world: &World, rules: &Content, (id, here, camp): (BodyId, Pos, Po
 /// The ground a body would come to walking for `aim` astray from
 /// `target`: `aim` itself when walkable, else the first walkable point
 /// back on the line from it to `target` (it walks till water or rock
-/// stops it; the brain audit of 1 December 2026, B4).
+/// stops it; the brain audit of 1 December 2026, B4), never a trunk (lot
+/// 3e: an aim on a trunk was turned to the foot of the tree, where it
+/// stood, and with the point of its way kept, it stood there all night
+/// asking the same walk each tick).
 fn on_foot(world: &World, rules: &Content, aim: Pos, target: Pos) -> Pos {
     const POINTS: i32 = 32;
     (0..=POINTS)
@@ -15497,6 +17813,7 @@ fn on_foot(world: &World, rules: &Content, aim: Pos, target: Pos) -> Pos {
                 .map()
                 .get(*p)
                 .is_some_and(|t| rules.movement.cost(t).is_some())
+                && !world.is_trunk(*p)
         })
         .unwrap_or(target)
 }
@@ -15533,6 +17850,53 @@ fn sin_cos_permille(degrees: u64) -> (i64, i64) {
     (sin_of(d), sin_of(d + 90))
 }
 
+/// `id`, off its way in the dark at `here`, sees a landmark or a point of
+/// a route its map knows on a way to its home `camp` (6 December 2026;
+/// the project lead: « si je suis perdu la nuit et que je retrouve des
+/// repères, hop, je reprends le même chemin »): it takes that way, from
+/// the farthest point of it it sees ([`carte::Carte::way_seen`]), and is
+/// not lost. Only what it sees now leads it: not its thread, whose way it
+/// lost. A way no shorter than the last it found again that journée
+/// leads it nowhere new: none. The first point to walk to.
+fn found_again(
+    world: &World,
+    rules: &Content,
+    (id, here, camp): (BodyId, Pos, Pos),
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) -> Option<Pos> {
+    let home = mind
+        .carte
+        .landmark(carte::Kind::Home, place_of(camp, place_side(rules)))?
+        .id;
+    let sees = seer(world, rules, here);
+    let walk = mind.carte.way_seen(
+        (
+            here,
+            view_from(world, rules, here),
+            home,
+            carte::Goal::Home(camp),
+        ),
+        &sees,
+    )?;
+    let day = today_u32(world);
+    if mind
+        .found_again
+        .is_some_and(|(d, tiles)| d == day && walk.tiles >= tiles)
+    {
+        return None;
+    }
+    let tiles = walk.tiles;
+    let first = take_walk(mind, here, walk).filter(|&p| p != here)?;
+    mind.found_again = Some((day, tiles));
+    news.push(News::WayFoundAgain {
+        body: id,
+        tiles: u32::try_from(tiles).unwrap_or(u32::MAX),
+        at: world.tick().0,
+    });
+    Some(first)
+}
+
 /// `id`, in the dark, came to where it thought its camp was and did not
 /// see it ([`News::LostInTheDark`]). Lost in the dark is learnt (1
 /// December 2026): it lives a mark, its episode holding what it perceived
@@ -15545,7 +17909,17 @@ fn lost_in_the_dark(
     (memory, news): (&mut Store, &mut Vec<News>),
 ) {
     mind.doing = Doing::Nothing;
+    // Lost already in this dark, it knows it: once a night (6 December
+    // 2026; the project lead: it lies till the dawn).
+    if mind.lost_dark.is_some() {
+        return;
+    }
     mind.lost_dark = Some(world.tick().0);
+    // A return that overran: its margin learns it (step 3 of the core
+    // refound, [`clock::caught`]).
+    if let Some(body) = world.body(id) {
+        clock::caught(world, rules, body, mind, here);
+    }
     let day = today_u32(world);
     let set_off = mind
         .learner
@@ -15669,33 +18043,65 @@ fn sees_nobody(world: &World, rules: &Content, (id, here): (BodyId, Pos)) -> boo
 
 /// Where a body sets off to its home `camp` from `here` (D53, amended 30
 /// November 2026; the project lead: "Dans un cerveau, on ne part pas en
-/// ligne droite. On se souvient du chemin pour aller à tel endroit"):
-/// holding the way it walked between its home and the home it left
-/// ([`HomeWays::remembered`]), by that way, taken up at its point
-/// nearest to where it stands ([`take_up_way`], 3 December 2026); else
-/// straight, as before, the way it came walked only once stopped short.
-/// Whether it set off by its way.
+/// ligne droite. On se souvient du chemin pour aller à tel endroit"; then
+/// 4 December 2026, the mental map, and its lot 3, the single query, «
+/// il ne doit pas y avoir de chemin barré pour rentrer chez soi »): as
+/// its map answers ([`Mind::reach`]). Its camp seen on a clear line,
+/// straight. A way it knows: that way ([`take_walk`]), back along its
+/// thread or from a landmark it sees, then by the routes it walked,
+/// unless that way is longer than the straight line it expects and
+/// nothing it knows bars the line. Whether it set off by its map. With
+/// no way it knows and the line barred by an obstacle it keeps (lot 2),
+/// or the water at its feet: it searches a way round ([`detour_step`],
+/// lot 2b); `None` when it knows none. Else straight.
 fn set_off(
     world: &World,
     rules: &Content,
     mind: &mut Mind,
-    (here, camp): (Pos, Pos),
-) -> (Pos, bool) {
-    mind.back_to = None;
-    if mind.home_ways.remembered {
-        take_up_way(
-            world.map(),
-            &mut mind.trail,
-            (here, sight_at(world, rules, here)),
-        );
+    (id, here, camp): (BodyId, Pos, Pos),
+) -> Option<(Pos, bool)> {
+    mind.carte.walk = None;
+    let feet = feet_clear(world, (id, here, camp));
+    let reach = mind.reach(world, rules, (here, camp));
+    // Its search home given up, and nothing new learnt since (lot 3e of
+    // the mental map): it sets off only by a way it knows or to its camp
+    // in its sight; else it does something else.
+    if !matches!(reach, MapReach::Known(_) | MapReach::Seen) && mind.given_up(camp) {
+        return None;
     }
-    if mind.home_ways.remembered
-        && let Some(&p) = mind.trail.last()
-    {
-        mind.back_to = Some(p);
-        return (p, true);
+    match reach {
+        MapReach::Known(mut walk) => {
+            // Its known way far longer than a way round it expects, the
+            // line barred: it searches along what bars it first (the
+            // light brain, lot 3, [`search_first`]).
+            let tiles = u64::try_from(walk_tiles(here, &walk.points)).unwrap_or(u64::MAX);
+            if search_first(world, rules, mind, (here, camp), tiles)
+                && let Some(step) = detour_step(world, rules, mind, (id, here, camp))
+            {
+                return Some((step, false));
+            }
+            walk.goal = carte::Goal::Home(camp);
+            take_walk(mind, here, walk).map(|p| (p, true))
+        }
+        // In the dark, with no way it knows home and its camp neither
+        // seen nor heard, it does not set off straight into the unknown
+        // (6 December 2026, the project lead: at night she goes home by a
+        // way already walked, not a straight line into the unknown).
+        MapReach::Unknown
+            if too_dark(world, rules, here) && !hears_camp(world, rules, (id, here, camp)) =>
+        {
+            None
+        }
+        MapReach::Seen | MapReach::Unknown if feet => {
+            // The line open, a way round it searched is over: found.
+            if mind.detour.is_some_and(|d| d.goal == camp) {
+                mind.detour = None;
+                mind.searches.0 = mind.searches.0.saturating_add(1);
+            }
+            Some((camp, false))
+        }
+        _ => detour_step(world, rules, mind, (id, here, camp)).map(|p| (p, false)),
     }
-    (camp, false)
 }
 
 /// The food the body carries that it should eat first: what spoils
@@ -15938,6 +18344,7 @@ fn rest_or_walk(
     let c = body.condition();
     match worth::pause_or_walk(c.spent(), &ahead) {
         worth::Pause::Rest { minutes } => {
+            mind.rest_due = None;
             let until = now + minutes * per_minute;
             mind.resting = Some(Sat {
                 since: now,
@@ -15948,6 +18355,7 @@ fn rest_or_walk(
             });
             mind.wake_at = Some(mind.wake_at.map_or(until, |w| w.min(until)));
             mind.doing = Doing::Nothing;
+            mind.slot.chooses_none();
             news.push(News::Rested {
                 body: id,
                 minutes: u32::try_from(minutes).unwrap_or(u32::MAX),
@@ -15967,9 +18375,11 @@ fn rest_or_walk(
             })
         }
         worth::Pause::Walk { again_in } => {
+            mind.rest_due = Some(u64::MAX);
             if let Some(m) = again_in {
                 let at = now + m * per_minute;
                 mind.wake_at = Some(mind.wake_at.map_or(at, |w| w.min(at)));
+                mind.rest_due = Some(at);
             }
             decision
         }
@@ -15992,7 +18402,10 @@ fn lightens_arms(intention: &Intention) -> bool {
 
 /// The index of the food `material`; `None` for one not food.
 fn food_index(rules: &Content, material: &str) -> Option<u16> {
-    let i = rules.materials.iter().position(|m| m.id == material)?;
+    // The content's own index of its materials, their ids unique (the
+    // light brain, 5 December 2026: a scan comparing the id with each
+    // material's was most of the weighing of what a body carries).
+    let i = rules.material_index(material)?;
     rules.materials[i].food?;
     u16::try_from(i).ok()
 }
@@ -16001,10 +18414,12 @@ fn food_index(rules: &Content, material: &str) -> Option<u16> {
 /// hold what a kilogram of each feeds (N3, K3): nothing for a food it
 /// knows nothing of.
 fn carried_believed(world: &World, rules: &Content, id: BodyId, beliefs: &store::Stores) -> u64 {
+    let now = world.tick().0;
     world.body(id).map_or(0, |body| {
         body.inventory()
             .filter_map(|item| world.item(item))
-            .filter(|item| !world.is_spoiled(item.id(), rules))
+            // Spoiled, as [`World::is_spoiled`] reads it of the item in hand.
+            .filter(|item| world.spoils_at(item, rules).is_none_or(|at| now < at))
             .filter_map(|item| {
                 let food = food_index(rules, item.material())?;
                 Some(beliefs.kj_of(food, u64::from(item.mass_g())))
@@ -16036,6 +18451,7 @@ pub fn carried_kj(world: &World, rules: &Content, id: BodyId) -> u64 {
 /// fruit at hand ([`World::open_light_left_ticks`]). That the dark comes
 /// earlier under the trees is not given: it is learnt. Without a light
 /// in the content, the night by the hour.
+#[cfg(test)]
 fn light_left_tiles(world: &World, rules: &Content, body: &Body) -> u64 {
     let calendar = world.calendar();
     let ticks = light_left_ticks(world, rules);
@@ -16072,6 +18488,7 @@ fn light_left_umin(world: &World, rules: &Content) -> u64 {
 /// shorter). `Err` with the earliest tick it may be, walking straight
 /// away from its camp: the distance home grows at its pace while the
 /// light left shrinks at the clock's, so half the gap.
+#[cfg(test)]
 fn past_no_return(
     world: &World,
     rules: &Content,
@@ -16079,6 +18496,22 @@ fn past_no_return(
     (here, home): (Pos, Pos),
 ) -> Result<(), u64> {
     let home_tiles = u64::try_from(far(here, home).isqrt()).unwrap_or(u64::MAX);
+    past_no_return_by(world, rules, body, home_tiles)
+}
+
+/// [`past_no_return`] for a walk home of `home_tiles` (lot A of the
+/// search for food, 5 December 2026: the way its map knows home,
+/// [`Mind::walk_home`]; before, the straight line, shorter than a way
+/// round the water). The minds watch the hour they set themselves
+/// instead ([`clock`], step 3 of the core refound, 7 December 2026): kept
+/// for the tests that walk a body to it.
+#[cfg(test)]
+fn past_no_return_by(
+    world: &World,
+    rules: &Content,
+    body: &Body,
+    home_tiles: u64,
+) -> Result<(), u64> {
     let left = light_left_tiles(world, rules, body);
     if home_tiles >= left {
         return Ok(());
@@ -16096,7 +18529,12 @@ fn past_no_return(
 /// project lead, 25 November 2026).
 fn choice_tiles(world: &World, rules: &Content, body: &Body) -> u64 {
     let paced = paced_cm(rules, body, rules.movement.walk_speed_cm_per_s);
-    minutes_tiles(world, paced, rules.needs.trips.choice_beyond_minutes)
+    let minutes = rules
+        .needs
+        .trips
+        .as_ref()
+        .map_or(0, |t| t.choice_beyond_minutes);
+    minutes_tiles(world, paced, minutes)
 }
 
 /// Whether `body` at `here` is farther from its camp `home` than
@@ -16105,30 +18543,6 @@ fn beyond_choice(world: &World, rules: &Content, body: &Body, (here, home): (Pos
     !within(here, home, HOME_TILES)
         && u64::try_from(far(here, home).isqrt()).unwrap_or(u64::MAX)
             > choice_tiles(world, rules, body)
-}
-
-/// Whether the choice of [`trip_turn`] is due for `body` at `here`: past
-/// its point of no return and beyond [`choice_tiles`]; else `Err` with
-/// the earliest tick it may be, walking straight away from its camp.
-fn turn_due(
-    world: &World,
-    rules: &Content,
-    body: &Body,
-    (here, home): (Pos, Pos),
-) -> Result<(), u64> {
-    past_no_return(world, rules, body, (here, home))?;
-    if beyond_choice(world, rules, body, (here, home)) {
-        return Ok(());
-    }
-    let home_tiles = u64::try_from(far(here, home).isqrt()).unwrap_or(u64::MAX);
-    let short = choice_tiles(world, rules, body)
-        .max(u64::try_from(HOME_TILES).unwrap_or(0))
-        .saturating_add(1)
-        .saturating_sub(home_tiles);
-    let pace = u64::from(body.condition().pace_percent(&rules.needs)).max(1);
-    let cm_per_s = (u64::from(rules.movement.walk_speed_cm_per_s) * pace / 100).max(1);
-    let ticks = short * 100 / cm_per_s * u64::from(world.calendar().ticks_per_second());
-    Err(world.tick().0 + ticks.max(1))
 }
 
 /// Whether the body sees food around it (D53, amended 25 November 2026):
@@ -16145,79 +18559,277 @@ fn sees_food(
     let sight = plant_sight_at(world, rules, here);
     let side = place_side(rules);
     mind.places.iter().any(|(key, place)| {
-        !place.is_barred()
-            && place.bears_in_sight(food)
+        place.bears_in_sight(food)
             && within(place_centre(*key, side), here, sight)
-    }) || mind.food.values().any(|&p| within(p, here, sight))
+            && !mind.barred(world, rules, (here, place_centre(*key, side)))
+    }) || mind.food.values().any(|&(p, _)| within(p, here, sight))
         || carried_food(world, rules, id).is_some()
+}
+
+/// Whether a piece of its hands may go on (lot E of the light brain,
+/// amended 6 December 2026): nothing its thought reads before its hands
+/// ([`decide_own`]) could choose otherwise or change what it is about.
+/// Not thirsty nor hungry, awake, in the light, not drowsy; not going
+/// home nor held there; no carer to keep to, nor one calling; no kin
+/// sought; no goal ending; no work or gathering under way, nothing that
+/// stopped or barred its walk; no young one to feed; nothing to lay at its
+/// hearth's reserve; no free moment for its problems. Its turn home is
+/// reckoned as its thought reckons it ([`trip_turn`]): the hour it keeps
+/// set again, or, its point of no return come or its morning's choice to
+/// make, a thought. Read without deciding: any of these, it thinks.
+fn hands_hold(
+    world: &World,
+    rules: &Content,
+    reserves: &mut pooling::Reserves,
+    (id, body, here): (BodyId, &Body, Pos),
+    mind: &mut Mind,
+    (thirsty, hungry): (bool, bool),
+) -> bool {
+    let day = today(world);
+    if thirsty
+        || hungry
+        || world.is_infant(body, rules)
+        || too_dark(world, rules, here)
+        || world.sleep_holds(body, rules) == Some(true)
+        || mind.carer.called
+        || mind.doing == Doing::Home
+        || matches!(
+            mind.doing,
+            Doing::Gathering(_) | Doing::ToGather(_) | Doing::ToPlace(_) | Doing::Search
+        )
+        || mind.stopped
+        || mind.blocked.is_some()
+        || body.work().is_some()
+        || mind.search.is_some()
+        || mind
+            .out
+            .is_some_and(|(d, c)| d == day && c == TripChoice::Home)
+        || goal_ends(world, rules, (id, body, here), mind, (thirsty, hungry)).is_some()
+        || carer::carer_of(world, rules, (body, mind), false).is_some()
+        || pooling::may_feed(world, rules, reserves, (id, body, here), mind)
+        || problems::moment_due(world, rules, (id, here, day), mind)
+    {
+        return false;
+    }
+    let camp = mind.ways.home;
+    let at_home = within(here, camp, HOME_TILES) || pooling::at_reserve_walked_to(here, mind);
+    if at_home
+        && (pooling::at_reserve_walked_to(here, mind)
+            || mind.hearth_carried_kj > 0
+            || pooling::store_short(world, rules, reserves, (id, body), mind))
+    {
+        return false;
+    }
+    turn_holds(world, rules, here, mind)
+}
+
+/// Its turn home, as [`trip_turn`] reckons it, for a piece (lots E and C
+/// of the light brain; step 3 of the core refound, 7 December 2026: the
+/// hour it set itself, [`clock`]): its hour not come and no morning's
+/// choice to make, `true`; else `false`: it thinks.
+fn turn_holds(world: &World, rules: &Content, here: Pos, mind: &mut Mind) -> bool {
+    let (camp, day, now) = (mind.ways.home, today(world), world.tick().0);
+    if rules.needs.trips.is_none() {
+        mind.clock = None;
+        return true;
+    }
+    if within(here, camp, HOME_TILES) {
+        mind.trip_from = None;
+        mind.clock = None;
+        return true;
+    }
+    if mind.goal.is_some() || search::searching(mind) {
+        mind.clock = None;
+        return true;
+    }
+    let chosen = mind.out.filter(|&(d, _)| d == day).map(|(_, c)| c);
+    if mind.trip_from.is_some() && chosen.is_none() {
+        return false;
+    }
+    match mind.clock {
+        Some(c) if c.day == day => c.answered || now < c.at,
+        // No hour set today: away, it sets one (a thought); its walk
+        // home chosen, none.
+        _ => chosen == Some(TripChoice::Home),
+    }
+}
+
+/// Whether its search for food goes on with no thought (lot C of the
+/// wakes, 6 December 2026; the project lead: « je vais jusque-là pour
+/// trouver ça, sinon demi-tour »; Simon's satisficing). The thought that
+/// set it off fixed what it looks for, food for its hunger, and how far,
+/// its hour to turn home ([`going::back_before_dark`]); at each stop it
+/// looks, and goes on while nothing it sees looks like food and nothing
+/// its thought reads before its search ([`decide_own`]) could choose
+/// otherwise. A thought comes on a find (a place it knows bearing in its
+/// sight, food lying in its sight, food in its arms); on a surprise (its
+/// thirst, its hunger met, the dark, drowsiness, its walk barred, its
+/// carer calling or to keep to, a young one to feed, a goal ending, kin
+/// sought, home reached, its group leading, nothing it knows in season);
+/// on its limit (its point of no return, or a morning away: it weighs its
+/// plans once, [`trip_turn`]). Read without deciding.
+fn look_on(
+    world: &World,
+    rules: &Content,
+    land: &mut Land<'_>,
+    (id, body): (BodyId, &Body),
+    mind: &mut Mind,
+    (thirsty, hungry): (bool, bool),
+) -> bool {
+    let (here, day) = (body.pos(), today(world));
+    if thirsty
+        || !hungry
+        || mind.doing != Doing::Exploring(Why::Hunger)
+        || world.is_infant(body, rules)
+        || too_dark(world, rules, here)
+        || world.sleep_holds(body, rules) == Some(true)
+        || mind.carer.called
+        || mind.blocked.is_some()
+        || body.work().is_some()
+        || mind.search.is_some()
+        || mind
+            .out
+            .is_some_and(|(d, c)| d == day && c == TripChoice::Home)
+        || !ripe_known(mind)
+        || plan_today(world, mind).is_some_and(|p| p.leader.is_some())
+        || within(here, mind.ways.home, HOME_TILES)
+        || pooling::at_reserve_walked_to(here, mind)
+        || carried_food(world, rules, id).is_some()
+    {
+        return false;
+    }
+    // As its thought reads them first ([`decide_own`]): the light left,
+    // the room in its arms.
+    mind.light_umin = light_left_umin(world, rules);
+    mind.room_g = body.food_room_g(&rules.movement);
+    // A find: food it sees, lying or on a place it knows bearing; or,
+    // from where it stands now, food it remembers lying or a place it
+    // knows bearing worth the trip, as its thought weighs them
+    // ([`food_to_go_for`], [`place_to_gather`]): its known land looks
+    // otherwise from here than from where it set off.
+    let (sight, side) = (sight_at(world, rules, here), place_side(rules));
+    if sees_food(world, rules, (id, here), mind, land.food)
+        || mind.food.values().any(|&(p, _)| within(p, here, sight))
+        || food_to_go_for(world, rules, (here, sight), mind, None).is_some()
+        || (mind.room_g > 0
+            && (place_open(world, rules, mind, (place_of(here, side), side, here))
+                || place_to_gather(world, rules, here, mind, side, None).is_some()))
+    {
+        return false;
+    }
+    if goal_ends(world, rules, (id, body, here), mind, (thirsty, hungry)).is_some()
+        || carer::carer_of(world, rules, (body, mind), false).is_some()
+        || pooling::may_feed(world, rules, land.reserves, (id, body, here), mind)
+        || pooling::fed_by_hearth(world, rules, land.reserves, body)
+    {
+        return false;
+    }
+    turn_holds(world, rules, here, mind)
+}
+
+/// The next leg of its search for food from `here` (lot C of the wakes),
+/// by the reckoning its thought walks it ([`go_looking`]): none (hemmed
+/// in), it thinks.
+fn look_further(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+    seed: u64,
+) -> Option<Decision> {
+    let comings = mind.seasons.comings;
+    go_looking(world, rules, id, here, mind, (seed, comings), Why::Hunger)
 }
 
 /// The point of no return and the mornings away (D53, D56, amended 25
 /// November 2026; the project lead: "il faut effectivement qu'ils
 /// puissent réfléchir à faire demi-tour, quand c'est nécessaire, mais
 /// aussi prendre la décision de dormir sur place et de continuer le
-/// voyage"). Away from its camp, by day, once a day: when the walk home
-/// would take the rest of the light ([`past_no_return`]), or at its first
-/// thought of a morning it woke on a trip, the body chooses by what it
-/// perceives. Hungry and seeing no food, it goes home, where its hearth's
-/// reserve is (D58); seeing food, it stays out by the chance of its will
-/// (`trips.stay_percent_by_will`); neither hungry nor seeing food, it
-/// goes on by `trips.go_on_percent_by_will`; its way to sleep out (D50)
-/// raises either chance to `trips.sleep_out_percent`; otherwise home. A
-/// child the hearth feeds goes home. Not a turn forced on it: what it
-/// chose leads its day ([`decide`]). Before its point of no return, it
-/// notes the tick at which to look again ([`Mind::turn_at`]).
-#[allow(
-    clippy::too_many_lines,
-    reason = "one choice read in order: due, perceived, drawn, told"
-)]
+/// voyage"). Away from its camp, by day: at the hour it set itself for
+/// its outing ([`clock`], step 3 of the core refound, 7 December 2026:
+/// its walk home and its margin left of the light), once, and at its
+/// first thought of a morning it woke on a trip, the body weighs its
+/// plans to the next dawn (the one weighing, 5 December 2026,
+/// [`weigh::plans`]): home now, stay and gather what it sees, go on
+/// looking, or lie where it stands; the best wins, no dice. Going home is
+/// always one of them. Before its hour it gathers on; with no hour set
+/// today, it sets one from where it stands. A child the hearth feeds goes
+/// home (the children's lot, not this one). What it chose leads its day
+/// ([`decide`]), told when it changes.
+///
+/// Before step 3: from its point of no return (its walk home taking the
+/// rest of the light, no margin), weighed again at each thought, the tick
+/// of that point watched each tick; within half an hour's walk of its
+/// camp, not before it was a walk of half an hour.
+///
+/// Before (amended 25 November 2026, then D61): once a day, a chance by
+/// its will moved by the frame's balance; within half an hour's walk of
+/// its camp no choice; hungry with no food in sight, home; a belief of
+/// the dark set it off home at its walk and a margin of a minute a point.
 fn trip_turn(
     world: &World,
     rules: &Content,
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
-    (food, seed, hungry): (&Food, u64, bool),
+    (food, hungry, (hearth_kj, wanted_kj)): (&Food, bool, (u64, u64)),
     (memory, news): (&Store, &mut Vec<News>),
 ) {
-    let trips = &rules.needs.trips;
-    if !trips.on() || too_dark(world, rules, here) {
-        mind.turn_at = None;
+    if rules.needs.trips.is_none() || too_dark(world, rules, here) {
+        mind.clock = None;
         return;
     }
-    let (home, day) = (mind.ways.home, today(world));
-    // Within half an hour's walk of home it does not choose: its trip is
-    // over, it goes home (the project lead, 25 November 2026).
-    let away = beyond_choice(world, rules, body, (here, home));
+    let (home, day, now) = (mind.ways.home, today(world), world.tick().0);
+    let away = !within(here, home, HOME_TILES);
     if !away {
         mind.trip_from = None;
     }
-    if mind.out.is_some_and(|(d, _)| d == day) || mind.goal.is_some() || search::searching(mind) {
-        mind.turn_at = None;
+    if mind.goal.is_some() || search::searching(mind) || !away {
+        mind.clock = None;
         return;
     }
-    // A belief of the dark sets it off while the light lasts (1
-    // December 2026): its lever, the half hour around its camp too.
-    let early = dark_lever(world, rules, (body, here, home), mind, memory);
-    let when = if away && mind.trip_from.is_some() {
+    let chosen = mind.out.filter(|&(d, _)| d == day).map(|(_, c)| c);
+    if mind.clock.is_some_and(|c| c.day != day) {
+        mind.clock = None;
+    }
+    // A morning away: its plans weighed at its first thought, its hour for
+    // the evening set then.
+    let morning = mind.trip_from.is_some() && chosen.is_none();
+    if mind.clock.is_none() && chosen != Some(TripChoice::Home) {
+        mind.clock = clock::reckon(world, rules, body, mind, here);
+    }
+    let rang = mind.clock.is_some_and(|c| !c.answered && now >= c.at);
+    // A night out it chose rests on what it saw and felt then: the food
+    // it counted on gone, or a need crossing its threshold, is a gap from
+    // what it expected; it weighs again, once.
+    let mut sighted = None;
+    let gap = !rang
+        && !morning
+        && matches!(chosen, Some(TripChoice::Stay | TripChoice::On))
+        && mind
+            .clock
+            .and_then(|c| c.rested.filter(|_| c.answered && !c.again))
+            .is_some_and(|(saw, was_hungry, was_thirsty)| {
+                hungry != was_hungry
+                    || mind.past.0 != was_thirsty
+                    || (saw && !*sighted.insert(sees_food(world, rules, (id, here), mind, food)))
+            });
+    let when = if rang || gap {
+        TripWhen::NoReturn
+    } else if morning {
         TripWhen::Morning
     } else {
-        match turn_due(world, rules, body, (here, home)) {
-            Ok(()) => TripWhen::NoReturn,
-            Err(at) => match early.map(|e| early_due(world, rules, body, (here, home), e)) {
-                Some(Ok(())) => TripWhen::Light,
-                Some(Err(sooner)) => {
-                    mind.turn_at = Some(at.min(sooner));
-                    return;
-                }
-                None => {
-                    mind.turn_at = Some(at);
-                    return;
-                }
-            },
-        }
+        return;
     };
-    mind.turn_at = None;
-    let sighted = sees_food(world, rules, (id, here), mind, food);
+    if let Some(c) = mind.clock.as_mut() {
+        c.answered |= rang;
+        c.again |= gap;
+    }
+    let way = mind.walk_home(rules, here);
+    let sighted = sighted.unwrap_or_else(|| sees_food(world, rules, (id, here), mind, food));
+    // Within the walk of no choice around its camp
+    // (`trips.choice_beyond_minutes`), lying out is no plan: it goes home
+    // or goes on (the content's rule, a constraint of the weighing).
+    let near = !beyond_choice(world, rules, body, (here, home));
     // A child stays not out (D69, step 3: one that lives by another's
     // voice; without the count, one its hearth feeds by age).
     let child = rules.needs.pooling.on()
@@ -16228,55 +18840,24 @@ fn trip_turn(
             false,
             u64::from(rules.needs.pooling.fed_until_years) * 1000,
         );
-    let chance = if child || (hungry && !sighted) {
-        0
-    } else if sighted {
-        trips.stay_percent(mind.will, mind.ways.sleep_out)
-    } else if hungry {
-        0
-    } else {
-        trips.go_on_percent(mind.will, mind.ways.sleep_out)
-    };
-    // What staying out is worth against going home moves the will's
-    // chance (D61): the same chance with every weight at zero.
-    let tiles = far(here, home).isqrt();
-    let weighed = (rules.needs.worth.on() && !child && (sighted || !hungry)).then(|| {
-        let food_kj = (rules.needs.worth.food_percent > 0 && sighted)
-            .then(|| best_in_sight_kj(world, rules, here, mind))
-            .flatten();
-        worth::trip_worth(
-            world,
-            rules,
-            (id, body, here),
-            mind,
-            (u64::try_from(tiles).unwrap_or(u64::MAX), food_kj),
-        )
-    });
-    // Staying where its walk home would end in the dark (the half hour
-    // around its camp, where it walks home at nightfall) risks what its
-    // belief of the dark accuses (D61's risk, 1 December 2026).
-    let weighed = weighed.map(|mut w| {
-        if !away && let Some(e) = early {
-            w.out.risk += dark_risk(rules, e.strength);
-        }
-        w
-    });
-    let balance = weighed.map_or(0, worth::TripWorth::balance);
-    let chance = if weighed.is_some() {
-        u64::try_from(
-            (i64::try_from(chance).unwrap_or(100) + rules.needs.worth.shift_percent(balance))
-                .clamp(0, 100),
-        )
-        .unwrap_or(0)
-    } else {
-        chance
-    };
-    let roll = scatter::roll(seed, purpose::TRIP_TURN, &[u64::from(id.0), day]) % 100;
-    let choice = match (roll < chance, sighted) {
-        (false, _) => TripChoice::Home,
-        (true, true) => TripChoice::Stay,
-        (true, false) => TripChoice::On,
-    };
+    let plans = weigh::plans(
+        world,
+        rules,
+        (id, body, here, home),
+        mind,
+        memory,
+        weigh::Seen {
+            hungry,
+            sighted,
+            wanted_kj,
+            hearth_kj,
+            home_tiles: Some(way),
+        },
+    );
+    let choice = turn_choice(&plans, child, near);
+    if let Some(c) = mind.clock.as_mut() {
+        c.rested = Some((sighted, hungry, mind.past.0));
+    }
     let nights = mind.trip_from.map_or(0, |from| {
         u32::try_from(day - from.min(day)).unwrap_or(u32::MAX)
     });
@@ -16284,47 +18865,97 @@ fn trip_turn(
         mind.trip_from = Some(day);
     }
     mind.out = Some((day, choice));
+    if chosen == Some(choice) {
+        return;
+    }
     news.push(News::Turned {
         body: id,
         choice,
         when,
         hungry,
         sees_food: sighted,
-        tiles: u32::try_from(tiles).unwrap_or(u32::MAX),
+        tiles: u32::try_from(way).unwrap_or(u32::MAX),
         nights,
-        balance,
-        felt: weighed.map_or(0, |w| w.felt),
-        chance: u32::try_from(chance).unwrap_or(100),
+        balance: plans.balance(),
+        felt: plans.felt,
+        chance: if choice == TripChoice::Home { 0 } else { 100 },
         at: world.tick().0,
     });
+}
+
+/// What a turn chooses from its `plans` ([`trip_turn`]): a `child` goes
+/// home; `near` its camp (within `trips.choice_beyond_minutes`), lying out
+/// is no plan: home or go on; else the best plan.
+fn turn_choice(plans: &weigh::Plans, child: bool, near: bool) -> TripChoice {
+    if child {
+        return TripChoice::Home;
+    }
+    if near {
+        return match (plans.home, plans.on) {
+            (Some(h), Some(o)) if o > h => TripChoice::On,
+            (None, Some(_)) => TripChoice::On,
+            _ => TripChoice::Home,
+        };
+    }
+    match plans.best() {
+        weigh::Plan::Home => TripChoice::Home,
+        weigh::Plan::Stay | weigh::Plan::Lie => TripChoice::Stay,
+        weigh::Plan::On => TripChoice::On,
+    }
+}
+
+/// Whether `id`, walking home in the dark and stopped at `here`, now
+/// weighs lying here above the rest of its walk home (the one weighing,
+/// 5 December 2026, [`weigh::plans`]).
+fn lies_rather(
+    world: &World,
+    rules: &Content,
+    (id, body, here, camp): (BodyId, &Body, Pos, Pos),
+    mind: &Mind,
+    memory: &Store,
+    (hungry, (hearth_kj, wanted_kj)): (bool, (u64, u64)),
+) -> bool {
+    let plans = weigh::plans(
+        world,
+        rules,
+        (id, body, here, camp),
+        mind,
+        memory,
+        weigh::Seen {
+            hungry,
+            sighted: false,
+            wanted_kj,
+            hearth_kj,
+            home_tiles: Some(mind.walk_home(rules, here)),
+        },
+    );
+    plans.best() != weigh::Plan::Home
 }
 
 /// In the dark away from its camp `camp`, at `here`, whether `id` lies
 /// where it stands tonight rather than walk home in the dark (1 December
 /// 2026; the study's step 4: the order "night, walk home" replaced by a
-/// choice). A child the hearth feeds goes home (D61's hard rule), and so
-/// does one hungry with no food in sight; within the half hour around its
-/// camp, one holding no belief of the dark goes home (the project lead,
-/// 25 November 2026, and his answer 1 of 1 December). Otherwise it weighs
-/// going home now against lying here and walking home rested (D61's
-/// frame: the walk's cost, the night's company and family) and the risk
-/// its belief of the dark puts on a walk in the dark as it accuses it
-/// ([`dark_risk`]): no belief, no risk, and its ties lead it home. The
-/// balance moves a chance from nothing (as the order was), drawn; the
-/// choice holds for the night and is told ([`News::Turned`],
-/// [`TripWhen::Dark`]).
+/// choice): the one weighing (5 December 2026, [`weigh::plans`]): its
+/// walk home now, the part past the light at its pace in the dark as it
+/// learnt it, in its state, with the risk its belief of the dark puts on
+/// it, and the night at home, against lying here (its walk tomorrow
+/// rested, the night here, the risk its beliefs put on a night out),
+/// hunger weighing the meal each gives. A child the hearth feeds goes home
+/// (the children's lot, not this one). The choice holds for the night and
+/// is told ([`News::Turned`], [`TripWhen::Dark`]).
+///
+/// Before: a chance moved by the frame's balance, and three hard rules
+/// (a child, hungry with no food in sight, and within the half hour around
+/// its camp without a belief of the dark: home).
 fn dark_turn(
     world: &World,
     rules: &Content,
     (id, body, here, camp): (BodyId, &Body, Pos, Pos),
     mind: &mut Mind,
-    (food, seed, hungry): (&Food, u64, bool),
+    (food, hungry, (hearth_kj, wanted_kj)): (&Food, bool, (u64, u64)),
     (memory, news): (&Store, &mut Vec<News>),
 ) -> bool {
     let day = today(world);
-    if !rules.needs.worth.on() {
-        return false;
-    }
     // A child stays not out (D69, step 3: one that lives by another's
     // voice; without the count, one its hearth feeds by age).
     let child = rules.needs.pooling.on()
@@ -16335,43 +18966,38 @@ fn dark_turn(
             false,
             u64::from(rules.needs.pooling.fed_until_years) * 1000,
         );
-    let away = beyond_choice(world, rules, body, (here, camp));
-    let holds = holds_dark(rules, mind).is_some();
-    let sighted = hungry && sees_food(world, rules, (id, here), mind, food);
-    if child || (hungry && !sighted) || (!away && !holds) {
+    if child {
         return false;
     }
-    let tiles = far(here, camp).isqrt();
-    let mut weighed = worth::trip_worth(
+    let sighted = hungry && sees_food(world, rules, (id, here), mind, food);
+    let way = mind.walk_home(rules, here);
+    let plans = weigh::plans(
         world,
         rules,
-        (id, body, here),
+        (id, body, here, camp),
         mind,
-        (u64::try_from(tiles).unwrap_or(u64::MAX), None),
+        memory,
+        weigh::Seen {
+            hungry,
+            sighted,
+            wanted_kj,
+            hearth_kj,
+            home_tiles: Some(way),
+        },
     );
-    let light = light_seen(world, rules, here);
-    let risk = holds_dark(rules, mind)
-        .filter(|held| {
-            matches!(memory.get(held.access.record), Some(Record::Belief { suspects, .. })
-                if walk_accused(world, rules, (body, here, camp), suspects, Some(light)))
-        })
-        .and_then(|held| {
-            let learning = rules.needs.learning.as_ref()?;
-            let cycle = world.calendar().days_per_cycle();
-            Some(dark_risk(
-                rules,
-                held.strength_on(learning, today_u32(world), cycle),
-            ))
-        })
-        .unwrap_or(0);
-    weighed.home.risk += risk;
-    let balance = weighed.balance();
-    let chance = rules.needs.worth.shift_percent(balance).clamp(0, 100);
-    let roll = scatter::roll(seed, purpose::TRIP_TURN, &[u64::from(id.0), day, 1]) % 100;
-    let lie = roll < u64::try_from(chance).unwrap_or(0);
+    let lie = plans.best() != weigh::Plan::Home;
+    // Forced out by the dark with no night out chosen today: a return
+    // that overran, its margin learns it (step 3 of the core refound,
+    // [`clock::caught`]).
+    let chosen_out = mind
+        .out
+        .is_some_and(|(d, c)| d == day && c != TripChoice::Home);
+    if lie && !chosen_out && !within(here, camp, HOME_TILES) {
+        clock::caught(world, rules, body, mind, here);
+    }
     if lie {
         mind.lay_out = Some(day);
-        if away && mind.trip_from.is_none() {
+        if !within(here, camp, HOME_TILES) && mind.trip_from.is_none() {
             mind.trip_from = Some(day);
         }
     }
@@ -16385,48 +19011,14 @@ fn dark_turn(
         when: TripWhen::Dark,
         hungry,
         sees_food: sighted,
-        tiles: u32::try_from(tiles).unwrap_or(u32::MAX),
+        tiles: u32::try_from(way).unwrap_or(u32::MAX),
         nights: 0,
-        balance,
-        felt: weighed.felt,
-        chance: u32::try_from(chance).unwrap_or(0),
+        balance: plans.balance(),
+        felt: plans.felt,
+        chance: if lie { 100 } else { 0 },
         at: world.tick().0,
     });
     lie
-}
-
-/// A belief of the dark that applies to the walk home now (1 December
-/// 2026): its strength.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct DarkLever {
-    /// The belief's strength today, in points.
-    strength: u8,
-}
-
-/// The lever of `mind`'s belief of the dark for its walk home from
-/// `here` to `home` (1 December 2026), if it holds one whose suspects
-/// give `set_off_early` (a light) and whose other suspects all hold of
-/// that walk as it perceives it now ([`walk_accused`]).
-fn dark_lever(
-    world: &World,
-    rules: &Content,
-    (body, here, home): (&Body, Pos, Pos),
-    mind: &Mind,
-    memory: &Store,
-) -> Option<DarkLever> {
-    let learning = rules.needs.learning.as_ref()?;
-    let held = holds_dark(rules, mind)?;
-    let Some(Record::Belief { suspects, .. }) = memory.get(held.access.record) else {
-        return None;
-    };
-    if !acting::sets_off_early(learning, suspects)
-        || !walk_accused(world, rules, (body, here, home), suspects, None)
-    {
-        return None;
-    }
-    let cycle = world.calendar().days_per_cycle();
-    let strength = held.strength_on(learning, today_u32(world), cycle);
-    (strength > 0).then_some(DarkLever { strength })
 }
 
 /// Whether the walk home of `body` from `here` to `home`, as it perceives
@@ -16460,41 +19052,6 @@ fn walk_accused(
     })
 }
 
-/// Whether `body` at `here`, holding a belief of the dark of `lever`'s
-/// strength, should choose now (1 December 2026): the light left, read
-/// on the sky, is its walk home and its margin or less (the content's
-/// `lost.margin_minutes_per_point`), and it stands beyond its camp. `Err`
-/// with the earliest tick it may be, walking straight away.
-fn early_due(
-    world: &World,
-    rules: &Content,
-    body: &Body,
-    (here, home): (Pos, Pos),
-    lever: DarkLever,
-) -> Result<(), u64> {
-    let per_point = rules
-        .needs
-        .learning
-        .as_ref()
-        .and_then(|l| l.lost.as_ref())
-        .map_or(0, |l| l.margin_minutes_per_point);
-    let paced = paced_cm(rules, body, rules.movement.walk_speed_cm_per_s);
-    let margin = minutes_tiles(world, paced, u32::from(lever.strength) * per_point);
-    let home_tiles = u64::try_from(far(here, home).isqrt()).unwrap_or(u64::MAX);
-    let left = light_left_tiles(world, rules, body);
-    let need = home_tiles.saturating_add(margin);
-    if within(here, home, HOME_TILES) {
-        return Err(u64::MAX);
-    }
-    if need >= left {
-        return Ok(());
-    }
-    let cm_per_s = paced.max(1);
-    let seconds = (left - need) * 100 / 2 / cm_per_s;
-    let ticks = seconds * u64::from(world.calendar().ticks_per_second());
-    Err(world.tick().0 + ticks.max(1))
-}
-
 /// The risk a belief of the dark of `strength` puts on a walk home that
 /// ends in the dark, in per mille of a day of need (D61's risk, 1
 /// December 2026): its strength × `acting.fear_tenths` / 10, as any fear.
@@ -16516,15 +19073,20 @@ fn best_in_sight_kj(world: &World, rules: &Content, here: Pos, mind: &Mind) -> O
     let side = place_side(rules);
     mind.places
         .iter()
-        .filter(|(key, place)| !place.is_barred() && within(place_centre(**key, side), here, sight))
+        .filter(|(key, _)| {
+            within(place_centre(**key, side), here, sight)
+                && !mind.barred(world, rules, (here, place_centre(**key, side)))
+        })
         .filter_map(|(_, place)| place.bearing(&mind.seasons).map(|seen| seen.best_kj))
         .max()
 }
 
-/// The body goes looking for what it needs ([`explore`]), unless its
-/// last leg went nowhere: hemmed in, it waits for the next change (the
-/// night, the day, a need growing pressing) rather than ask leg after leg
-/// at once, each one out of a wider ring. `comings`: [`Food::comings`].
+/// The body goes looking for what it needs ([`explore`]), by a leg its
+/// map does not know barred from here (lot 2 of the mental map, 4
+/// December 2026): every way it would look barred by an obstacle it
+/// keeps, hemmed in, it waits for the next change (the night, the day, a
+/// need growing pressing). Before, it waited when its last leg ended
+/// where it set off. `comings`: [`Food::comings`].
 fn go_looking(
     world: &World,
     rules: &Content,
@@ -16534,21 +19096,57 @@ fn go_looking(
     (seed, comings): (u64, u32),
     need: Why,
 ) -> Option<Decision> {
-    if matches!(mind.doing, Doing::Exploring(_)) && mind.stopped && mind.set_off_from == Some(here)
-    {
-        mind.doing = Doing::Nothing;
-        return None;
-    }
-    mind.set_off_from = Some(here);
-    Some(explore(
-        world.map(),
+    let (map, day, season) = (world.map(), today_u32(world), season_days(world));
+    let barred = mind.carte.obstacles();
+    let open = |to: Pos| !barred.bars(map, (here, to), (day, season));
+    let leg = explore(
+        map,
         rules,
         id,
         here,
         mind,
         (seed, today(world), comings),
-        need,
-    ))
+        (need, &open),
+    );
+    if leg.is_none() {
+        mind.doing = Doing::Nothing;
+    } else if need == Why::Hunger {
+        // A search for food: leg after leg while nothing seen looks like
+        // food (lot C of the wakes).
+        mind.slot.chooses(Going::Look);
+    }
+    leg
+}
+
+/// Where a leg of `out` tiles from `from` the way `dir` ([`DIRECTIONS`])
+/// aims, on the map or beyond its edge.
+fn aimed_at(from: Pos, dir: usize, out: i32) -> Pos {
+    let (dx, dy) = DIRECTIONS[dir];
+    Pos::new(
+        from.x.saturating_add(dx.saturating_mul(out)),
+        from.y.saturating_add(dy.saturating_mul(out)),
+    )
+}
+
+/// The map's last tile: its last column and its last row.
+fn last_tile(map: &Map) -> Pos {
+    Pos::new(
+        i32::try_from(map.width()).expect("fits") - 1,
+        i32::try_from(map.height()).expect("fits") - 1,
+    )
+}
+
+/// A new day of looking for `mind` on `day`: the spiral starts again,
+/// unless it is on a trip ([`explore`]).
+fn walks_day(mind: &mut Mind, day: u64) {
+    if mind.walks_day != day {
+        mind.walks_day = day;
+        if mind.trip_from.is_none() {
+            mind.walks = 0;
+            mind.search_from = None;
+        }
+        mind.leg = None;
+    }
 }
 
 /// The body goes looking for what it needs: a spiral out of where it
@@ -16572,16 +19170,9 @@ fn explore(
     here: Pos,
     mind: &mut Mind,
     (seed, day, comings): (u64, u64, u32),
-    need: Why,
-) -> Decision {
-    if mind.walks_day != day {
-        mind.walks_day = day;
-        if mind.trip_from.is_none() {
-            mind.walks = 0;
-            mind.search_from = None;
-        }
-        mind.leg = None;
-    }
+    (need, open): (Why, &dyn Fn(Pos) -> bool),
+) -> Option<Decision> {
+    walks_day(mind, day);
     let reach = i32::try_from(
         map.get(here)
             .map_or(1, |terrain| rules.movement.sight_tiles(terrain)),
@@ -16600,10 +19191,14 @@ fn explore(
         }
     }
     let first = usize::try_from(mix(seed ^ u64::from(id.0)) % 8).expect("under eight");
-    let (w, h) = (
-        i32::try_from(map.width()).expect("fits") - 1,
-        i32::try_from(map.height()).expect("fits") - 1,
-    );
+    let last = last_tile(map);
+    let (w, h) = (last.x, last.y);
+    // The land's edge it sees is kept on its map; no leg aims beyond an
+    // edge it knows (lot C of the wakes, 6 December 2026).
+    mind.carte.see_edges(here, reach, last);
+    let clamped = |p: Pos| Pos::new(p.x.clamp(0, w), p.y.clamp(0, h));
+    // A leg aimed beyond an edge it saw: no land to find there.
+    let past_edge = |mind: &Mind, aimed: Pos| mind.carte.beyond_edge(aimed, last);
     // Going on with its trip (amended 25 November 2026, the project
     // lead): it looks on from where it stands, outward, in its trip's
     // direction (where it stands seen from its camp), beyond the land it
@@ -16615,49 +19210,99 @@ fn explore(
         } else {
             octant(cx, cy)
         };
-        let (dx, dy) = DIRECTIONS[dir];
         let now_out = cx.abs().max(cy.abs());
         let bare = i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX);
         let step = now_out
             .max(bare)
             .saturating_add(reach)
             .saturating_sub(now_out);
-        let target = Pos::new(
-            here.x.saturating_add(dx.saturating_mul(step)).clamp(0, w),
-            here.y.saturating_add(dy.saturating_mul(step)).clamp(0, h),
-        );
-        mind.leg = Some(Leg {
-            dir: u8::try_from(dir).expect("under eight"),
-            out: u32::try_from((target.x - camp.x).abs().max((target.y - camp.y).abs()))
-                .unwrap_or(0),
-            to: target,
-        });
-        mind.doing = Doing::Exploring(need);
-        return Decision {
-            intention: Intention::MoveTo { body: id, target },
-            why: Why::Explore,
+        let aimed = aimed_at(here, dir, step);
+        if open(clamped(aimed)) && !past_edge(mind, aimed) {
+            return Some(leg_to(mind, (id, camp), (dir, clamped(aimed)), need));
+        }
+    }
+    // Looking for food (O15, 4 December 2026): toward the way it knows
+    // fewest places from its camp, a sight beyond the land it knows bare
+    // that way and beyond where it stands; leg after leg farther while
+    // that way stays the least known. Before, a spiral of eight legs a
+    // ring round where it began; it is still walked at the map's edge.
+    // Lot A (5 December 2026): from where it stands, not from its camp;
+    // before, a body far out walked a leg aimed from its camp, across the
+    // land to the map's edge (seed 503, person 32: 4,000 tiles).
+    let way = for_food.then(|| {
+        let now_out = (here.x - camp.x).abs().max((here.y - camp.y).abs());
+        let aimed = |dir: usize| {
+            let bare = i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX);
+            let step = now_out
+                .max(bare)
+                .saturating_add(reach)
+                .saturating_sub(now_out);
+            aimed_at(here, dir, step)
         };
+        let shut = |dir: usize| past_edge(mind, aimed(dir));
+        let dir = usize::from(least_known(mind, rules, camp, (seed, id, day), &shut));
+        (dir, clamped(aimed(dir)))
+    });
+    if let Some((dir, target)) = way.filter(|&(_, t)| !within(here, t, 1) && open(t)) {
+        return Some(leg_to(mind, (id, camp), (dir, target), need));
     }
     let centre = search_centre(mind, (here, camp), reach);
-    let turn = usize::try_from(mind.walks % 8).expect("under eight");
-    let ring = i32::try_from(mind.walks / 8 + 1).unwrap_or(i32::MAX);
-    let dir = (first + turn) % 8;
-    let (dx, dy) = DIRECTIONS[dir];
-    mind.walks += 1;
-    // The land known bare is known by its direction from the camp: a
-    // spiral round the camp starts each leg beyond it, and marks it.
-    let by_camp = centre == camp;
-    let beyond = if for_food && by_camp {
-        i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX)
-    } else {
-        0
+    // A leg its map knows barred from here is passed over for the next
+    // of the spiral (lot 2); all eight of a ring barred, it is hemmed in.
+    let mut tried = 0;
+    // Every leg of a ring aimed beyond an edge it saw (a land it sees
+    // whole), the edge is no help: the ring again, cut at the edge.
+    let (walks, mut by_edge, mut heed_edge) = (mind.walks, 0, true);
+    let (dir, target, by_camp) = loop {
+        let turn = usize::try_from(mind.walks % 8).expect("under eight");
+        let ring = i32::try_from(mind.walks / 8 + 1).unwrap_or(i32::MAX);
+        let dir = (first + turn) % 8;
+        mind.walks += 1;
+        // The land known bare is known by its direction from the camp: a
+        // spiral round the camp starts each leg beyond it, and marks it.
+        let by_camp = centre == camp;
+        let beyond = if for_food && by_camp {
+            i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX)
+        } else {
+            0
+        };
+        let out = reach.saturating_mul(ring).saturating_add(beyond);
+        let aimed = aimed_at(centre, dir, out);
+        let target = clamped(aimed);
+        let past = heed_edge && past_edge(mind, aimed);
+        if open(target) && !past {
+            break (dir, target, by_camp);
+        }
+        by_edge += usize::from(past);
+        tried += 1;
+        if tried >= DIRECTIONS.len() {
+            if by_edge == 0 || !heed_edge {
+                return None;
+            }
+            (mind.walks, tried, heed_edge) = (walks, 0, false);
+        }
     };
-    let out = reach.saturating_mul(ring).saturating_add(beyond);
-    let target = Pos::new(
-        centre.x.saturating_add(dx.saturating_mul(out)).clamp(0, w),
-        centre.y.saturating_add(dy.saturating_mul(out)).clamp(0, h),
-    );
     mind.leg = (for_food && by_camp).then(|| Leg {
+        dir: u8::try_from(dir).expect("under eight"),
+        out: u32::try_from((target.x - camp.x).abs().max((target.y - camp.y).abs())).unwrap_or(0),
+        to: target,
+    });
+    mind.doing = Doing::Exploring(need);
+    Some(Decision {
+        intention: Intention::MoveTo { body: id, target },
+        why: Why::Explore,
+    })
+}
+
+/// The leg of a search for food out the way `dir` from the camp to
+/// `target`: kept to mark the land bare if it finds nothing there.
+fn leg_to(
+    mind: &mut Mind,
+    (id, camp): (BodyId, Pos),
+    (dir, target): (usize, Pos),
+    need: Why,
+) -> Decision {
+    mind.leg = Some(Leg {
         dir: u8::try_from(dir).expect("under eight"),
         out: u32::try_from((target.x - camp.x).abs().max((target.y - camp.y).abs())).unwrap_or(0),
         to: target,
@@ -17230,10 +19875,15 @@ fn fare_parts(
 
 /// Whether `id` calls a move tonight (D50, D56, amended 24 November
 /// 2026; the project lead: "le déménagement est une conséquence, pas une
-/// cause"): with a place it lived that repays the move, its push here in
-/// the gain ([`lived_best`]; O28, 4 December 2026: before, only when it
-/// felt pushed by `moving.push_permille` or the surprise there was
-/// `moving.huge_times` the threshold, a gate). With the fire and the decisions on, the call is held for
+/// cause"): only with a place it lived that repays the move
+/// ([`lived_best`], the grades alone) **and** when it feels pushed here
+/// (its recent days worse than its usual days of the season by
+/// `moving.push_permille`, [`push_of`], or its home trial given up). A
+/// huge surprise no longer calls a move by itself (O28, 4 December 2026,
+/// `moving.huge_times` gone). Corrected the same day: lot 5 had dropped
+/// the push as a condition and added it to the gain instead, so anyone
+/// with a better grade moved, and the recent bad days the home's grade
+/// already holds counted twice. With the fire and the decisions on, the call is held for
 /// the dawn's fire ([`Calling`]), where each present decides for itself;
 /// with no fire it goes alone at once. The news of it.
 fn call_move(
@@ -17264,9 +19914,13 @@ fn weigh_moving(
     let Some(c) = lived_best(world, rules, memory, mind) else {
         return Vec::new();
     };
-    // Felt pushed: a measure only (O28, 4 December 2026); the push is in
-    // the gain ([`lived_best`]), no gate.
+    // Felt pushed here (24 November 2026, restored 4 December 2026): a
+    // condition of the call, never a term of the gain. People do not move
+    // easily for nothing.
     let pushed = gave_up || mind.push >= u64::from(moving.push_permille);
+    if !pushed {
+        return Vec::new();
+    }
     // Its own memory of the place, doubted (D67): it may go to see first,
     // or not call at all.
     let mut news = Vec::new();
@@ -17385,7 +20039,7 @@ fn own_memory_weighed(
     let next = today.saturating_add(1);
     let at_fire = rules.needs.fire.on() && rules.needs.decisions.on();
     let spot = mind
-        .spot_at(rules, c.at, false)
+        .spot_at(world, rules, c.at, false)
         .filter(|_| at_fire && mind.to_see.is_none_or(|t| t.0 != next));
     let tiles = u64::try_from(far(home, c.at)).unwrap_or(u64::MAX).isqrt();
     let check = spot.and_then(|_| doubt::check_cost(mind.walk(rules), tiles));
@@ -17712,10 +20366,10 @@ fn weigh_move(
             let tiles = u64::try_from(far(mind.ways.home, to))
                 .unwrap_or(u64::MAX)
                 .isqrt();
-            let seeing = mind.to_see.is_some_and(|t| t.0 == today);
-            let check = (!seeing && (mind.spot_at(rules, to, false).is_some() || spot.is_some()))
-                .then(|| doubt::check_cost(mind.walk(rules), tiles))
-                .flatten();
+            let check = (mind.to_see.is_none_or(|t| t.0 != today)
+                && (mind.spot_at(world, rules, to, false).is_some() || spot.is_some()))
+            .then(|| doubt::check_cost(mind.walk(rules), tiles))
+            .flatten();
             let days = i64::from(
                 rules
                     .needs
@@ -17747,10 +20401,14 @@ fn weigh_move(
 /// at the home it left, less the company it has at its campement, plus
 /// its family ([`family_left`]) where its members live now. At the home
 /// it left: those it saw stay there ([`Mind::joined_left`]), alive and
-/// not come to its campement since (they sleep at its fire: it sees
-/// them), and not known dead (N8, 3 December 2026: a death there is
-/// learnt by seeing the body or told at a fire, [`deaths`]; before, it
-/// was known at once); at its campement: who lives there now. Its spouse counts
+/// not seen living at its campement since, and not known dead (N8, 3
+/// December 2026: a death there is learnt by seeing the body or told at
+/// a fire, [`deaths`]; before, it was known at once); at its campement:
+/// who lives there now. A close one lives with it when it last sat with
+/// it at its campement's fire and has not said, been found or been told
+/// to live elsewhere since ([`search::KinSeen::lives_at`]; C4 of the
+/// inventory of whispers, 6 December 2026: before, the campements'
+/// register, true at once, even of one who moved while it was out). Its spouse counts
 /// `company.spouse_counts` companions, and pulls it `family.spouse_permille`
 /// where it lives: with it, at the home it left (against), or elsewhere
 /// (neither). Its spouse, its child and its child's mother are believed
@@ -17767,7 +20425,17 @@ fn ties_now(
     let alive = |b: BodyId| deaths.believed_alive(world, id, b);
     let spouse = body.spouse().filter(|&s| alive(s));
     let ours = camps.of(id);
-    let with_it = |b: BodyId| ours.is_some() && camps.of(b) == ours;
+    // Its campement's fire, where it sits each dawn.
+    let fire = ours.and_then(|c| camps.camp(c)).map(|c| c.fire);
+    let with_it = |b: BodyId| {
+        fire.is_some_and(|fire| {
+            mind.kin.get(&b).is_some_and(|seen| {
+                seen.lives_at(fire, |h| {
+                    camps.fire_by_chain(h, rules.needs.camps.chain_tiles)
+                })
+            })
+        })
+    };
     let left = |b: BodyId| mind.joined_left.contains(&b) && alive(b) && !with_it(b);
     let company = &rules.needs.company;
     let weight = |b: BodyId| {
@@ -18000,7 +20668,9 @@ struct Candidate {
 /// heard of. Graded season against season with its home, less what its
 /// tried homes lacked it ([`graded`], amended 2 December 2026), the one
 /// grade that also judges the move; chosen by
-/// what it gains a day, with its push here ([`push_of`], O28), less what
+/// what it gains a day (the grades alone: the push, [`push_of`], is not
+/// added, corrected 4 December 2026, as the home's grade already holds the
+/// recent bad days it measures), less what
 /// the move costs a day ([`move_cost`]), less what its beliefs remember of the place ([`acting::there_weight`],
 /// amended 30 November 2026), and only above the margin, exactly (no
 /// rounding). The home never slept at counts 0.
@@ -18037,16 +20707,11 @@ fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Op
             // repaid (D56, amended 24 November 2026), and what it
             // remembers of the place weighs (D59, amended 30 November
             // 2026): a camp it fell ill at as its beliefs accuse.
-            // Its push here (O28, 4 December 2026): its recent days
-            // worse than its usual ones, what the home lacks it a day now;
-            // the grove its home lies in shares it.
-            let here = l.grove && l.place == place_of(mind.ways.home, sides.1);
-            let push = if here {
-                0
-            } else {
-                i64::try_from(mind.push).unwrap_or(i64::MAX)
-            };
-            let net = new - old + push
+            // The grades alone (corrected 4 December 2026): the push is
+            // not added, the home's grade already holding the recent days
+            // it measures.
+            let net = new
+                - old
                 - move_cost(world, rules, mind, (mind.ways.home, there))
                 - acting::there_weight(world, rules, memory, mind, there);
             Some((net, new - old, l))
@@ -18325,7 +20990,7 @@ fn move_turn(
     world: &World,
     rules: &Content,
     groups: &mut BTreeMap<BodyId, Group>,
-    (id, here): (BodyId, Pos),
+    (id, here, at_point): (BodyId, Pos, bool),
     mind: &mut Mind,
     (now, news): (u64, &mut Vec<News>),
 ) -> Turn {
@@ -18358,17 +21023,14 @@ fn move_turn(
         }
         return Turn::Go;
     }
-    // The way it walked between this home and the home it left (amended
-    // 30 November 2026): walked as the way it came, from its start.
-    let by_way = to == mind.ways.home && mind.home_ways.remembered;
+    // By its map, as any walk home (amended 30 November 2026 for the way
+    // between two homes, then 4 December 2026: the route between them is
+    // a route of its map like any other).
     let target = if mind.doing == Doing::Home && mind.stopped {
-        // Stopped short of it: by its way, point by point; with none,
-        // it waits for the next change, as one stopped short of its camp
-        // does.
-        let Some(p) = by_way
-            .then(|| way_back(world, rules, mind, (here, to)))
-            .flatten()
-        else {
+        // Stopped short of it: by its map, point by point; with no way
+        // it knows, it waits for the next change, as one stopped short of
+        // its camp does.
+        let Some(p) = way_back(world, rules, mind, (here, to, at_point)) else {
             home_walk_stopped(world, (id, here, to), mind, news);
             mind.doing = Doing::Nothing;
             return Turn::Decide(None);
@@ -18381,12 +21043,28 @@ fn move_turn(
         }
         if mind.doing == Doing::Home {
             // On its way: where it walks now.
-            mind.back_to.filter(|_| by_way).unwrap_or(to)
-        } else if !by_way {
-            mind.back_to = None;
-            to
+            mind.carte
+                .walk
+                .as_ref()
+                .filter(|w| w.goal == carte::Goal::Home(to))
+                .and_then(carte::Walk::point)
+                .unwrap_or(to)
         } else {
-            let (p, set) = set_off(world, rules, mind, (here, to));
+            // The line barred by an obstacle it keeps and no way round it
+            // knows: it does not set off (lot 2).
+            let Some((p, set)) = set_off(world, rules, mind, (id, here, to)) else {
+                news.push(News::HomeWalkStopped {
+                    body: id,
+                    tiles: u32::try_from(far(here, to).isqrt()).unwrap_or(u32::MAX),
+                    cause: mind.barred_by(world, (here, to)),
+                    remembered: false,
+                    at: now,
+                });
+                if mind.doing == Doing::Home {
+                    mind.doing = Doing::Nothing;
+                }
+                return Turn::Decide(None);
+            };
             if set {
                 way_remembered(world, (id, here, to), news);
             }
@@ -18447,6 +21125,49 @@ fn mix(mut x: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_dark_makes_a_trip_worth_more_than_its_bound() {
+        // The light brain (5 December 2026): the lazy weighing of
+        // `place_to_gather` stops at a place whose bound cannot beat the
+        // best weighed. Over trips of every shape, lit or not, feared or
+        // not, its worth is never above its bound.
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut roll = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        for _ in 0..200_000 {
+            let light = match roll(4) {
+                0 => u64::MAX,
+                _ => roll(600) * 1_000_000,
+            };
+            let trip = Trip {
+                tile_umin: 1 + roll(400_000),
+                home: Pos::new(0, 0),
+                walk_j_per_tile: roll(2_000),
+                gather_j_per_hour: roll(400_000),
+                light_umin: light,
+                dark_kj: if roll(2) == 0 { 0 } else { roll(3_000) },
+                return_permille: roll(1_200),
+                night_pace_permille: 1 + roll(1_000),
+                out_kj: match roll(3) {
+                    0 => u64::MAX,
+                    1 => 0,
+                    _ => roll(3_000),
+                },
+            };
+            let load = (roll(20_000), roll(200) * 1_000_000);
+            let walks = (roll(800), roll(800));
+            let worth = worth_by(load, walks, trip);
+            assert!(
+                worth <= worth_bound(load, walks, trip),
+                "{load:?} {walks:?} {trip:?}"
+            );
+        }
+    }
     use crate::Gauge;
     use crate::time::Calendar;
 
@@ -18542,6 +21263,228 @@ mod tests {
         assert!(short >= long, "{short} {long}");
     }
 
+    /// What `id`'s mind decides now in `brains`, and the news it tells.
+    fn decide_in(
+        world: &World,
+        rules: &Content,
+        brains: &mut Brains,
+        id: BodyId,
+    ) -> (Option<Decision>, Vec<News>) {
+        let mind = brains.minds.get_mut(&id).unwrap();
+        decide_with((world, rules), (id, mind, &mut Store::new()), 7)
+    }
+
+    #[test]
+    fn lost_in_the_dark_it_is_lost_once_and_till_the_dawn_not_a_tile_off_in_the_open() {
+        // 6 December 2026 (seed 503, person 32, journée 81): lost under
+        // the trees, it lay down a tile off in the open, still light at
+        // dusk; there it was no longer lost, set off home, and was lost
+        // again, 129 times a night. The project lead: lost, it lies till
+        // the dawn, or till it sees or hears its camp.
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        let mut map = Map::filled(200, 200, Terrain::Grass);
+        for x in 0..100 {
+            for y in 0..200 {
+                map.set(Pos::new(x, y), Terrain::Forest);
+            }
+        }
+        let (wood, open, camp) = (Pos::new(99, 100), Pos::new(100, 100), Pos::new(190, 10));
+        let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map);
+        let id = world.spawn_body(wood);
+        let mut ticks = 0;
+        while !too_dark(&world, &rules, wood) || too_dark(&world, &rules, open) {
+            world.advance(1, &rules, &mut Vec::new());
+            ticks += 1;
+            assert!(ticks < 4800, "a dusk darker under the trees");
+        }
+        assert!(!light_rising(&world, &rules));
+        let mut mind = Mind::new(camp);
+        let (mut memory, mut news) = (Store::new(), Vec::new());
+        lost_in_the_dark(
+            &world,
+            &rules,
+            (id, wood, camp, 7),
+            &mut mind,
+            (&mut memory, &mut news),
+        );
+        lost_in_the_dark(
+            &world,
+            &rules,
+            (id, wood, camp, 7),
+            &mut mind,
+            (&mut memory, &mut news),
+        );
+        let lost = news
+            .iter()
+            .filter(|n| matches!(n, News::LostInTheDark { .. }))
+            .count();
+        assert_eq!(lost, 1, "once a night");
+        light_back(&world, &rules, &mut mind, open);
+        assert!(mind.lost_dark.is_some(), "a tile off in the open at dusk");
+        // The dawn: lost no more.
+        while !light_rising(&world, &rules) || too_dark(&world, &rules, wood) {
+            world.advance(1, &rules, &mut Vec::new());
+            ticks += 1;
+            assert!(ticks < 9600, "a dawn");
+        }
+        light_back(&world, &rules, &mut mind, wood);
+        assert!(mind.lost_dark.is_none());
+    }
+
+    #[test]
+    fn at_night_it_goes_home_by_a_way_it_walked_and_lost_takes_a_way_it_sees_again() {
+        // 6 December 2026, the project lead: at night she goes home by a
+        // way already walked, not a straight line into the unknown; « si
+        // je suis perdu la nuit et que je retrouve des repères, hop, je
+        // reprends le même chemin ».
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        rules.movement.light.as_mut().unwrap().camp_known_m = 0;
+        rules.needs.carte = crate::content::Carte::placeholders();
+        (rules.needs.thirst_per_day, rules.needs.hunger_per_day) = (0, 0);
+        let camp = Pos::new(500, 500);
+        let grove = Pos::new(900, 500);
+        // Its map: home, the way out to a grove, a route.
+        let mut walked = Mind::new(camp);
+        let map = Map::filled(1300, 1000, Terrain::Grass);
+        walked.arrive(&map, &rules, (carte::Kind::Home, camp, 0));
+        walk_mind(&map, &rules, &mut walked, &line_of(camp, grove));
+        walked.arrive(&map, &rules, (carte::Kind::Gathered, grove, 0));
+        let elbow = walked.carte.routes()[0].elbows[0];
+        let dark_world = |at: Pos| {
+            let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map.clone());
+            let id = world.spawn_body(at);
+            let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
+            world.advance(midnight + (2400 - midnight) / 2, &rules, &mut Vec::new());
+            assert!(too_dark(&world, &rules, at));
+            (world, id)
+        };
+        // Off its way in the dark, a tile from a point of its route home,
+        // stopped by what it met: it sees that point, takes its way home
+        // from there, and is not lost.
+        let here = Pos::new(elbow.x + 1, elbow.y + 1);
+        let (world, id) = dark_world(here);
+        let mut brains = piloted_with(&world, &rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.carte = walked.carte.clone();
+        mind.ways.home = camp;
+        (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, Some(Blockage::Water));
+        let (decision, news) = decide_in(&world, &rules, &mut brains, id);
+        assert!(
+            news.iter().any(|n| matches!(n, News::WayFoundAgain { .. })),
+            "{news:?}"
+        );
+        assert!(!news.iter().any(|n| matches!(n, News::LostInTheDark { .. })));
+        let walk = brains.minds[&id].carte.walk.clone().expect("its way");
+        assert_eq!(walk.points.last(), Some(&camp));
+        assert!(matches!(
+            decision.map(|d| d.intention),
+            Some(Intention::MoveTo { .. })
+        ));
+        // Seeing nothing of its map there, it is lost.
+        let (world, id) = dark_world(Pos::new(700, 800));
+        let mut brains = piloted_with(&world, &rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.carte = walked.carte.clone();
+        mind.ways.home = camp;
+        (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, Some(Blockage::Water));
+        let (_, news) = decide_in(&world, &rules, &mut brains, id);
+        assert!(news.iter().any(|n| matches!(n, News::LostInTheDark { .. })));
+        // In the dark, choosing to walk home with no way it knows there:
+        // it does not set off straight into the unknown.
+        let (world, id) = dark_world(Pos::new(700, 800));
+        let mut brains = piloted_with(&world, &rules);
+        brains.minds.get_mut(&id).unwrap().ways.home = camp;
+        let (decision, _) = decide_in(&world, &rules, &mut brains, id);
+        assert!(
+            !matches!(
+                decision.as_ref().map(|d| &d.intention),
+                Some(Intention::MoveTo { .. })
+            ),
+            "{decision:?}"
+        );
+        // By the way it walked out, it does.
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.arrive(world.map(), &rules, (carte::Kind::Home, camp, 0));
+        let map = world.map().clone();
+        walk_mind(&map, &rules, mind, &line_of(camp, Pos::new(700, 800)));
+        let (decision, _) = decide_in(&world, &rules, &mut brains, id);
+        let walk = decision.expect("home").intention;
+        assert!(homeward(&world, &walk, (id, camp)), "{walk:?}");
+    }
+
+    #[test]
+    fn barred_by_water_in_the_dark_on_its_home_ground_it_is_not_lost() {
+        // 7 December 2026 (seed 512: 14 of the 23 lost lay down a few tens
+        // of metres from their camp, across the stream they cross every
+        // evening): on its home ground, known by heart, the water across
+        // its way in the dark does not make it lost; off it, it does.
+        let lost = |camp_known_m: u32, barred: bool, set_off_for_camp: bool| {
+            let mut rules = rules();
+            rules.movement.light = Some(crate::content::Light::placeholders());
+            rules.movement.light.as_mut().unwrap().camp_known_m = camp_known_m;
+            rules.needs.carte = crate::content::Carte::placeholders();
+            (rules.needs.thirst_per_day, rules.needs.hunger_per_day) = (0, 0);
+            let mut map = Map::filled(200, 200, Terrain::Grass);
+            for y in 0..180 {
+                map.set(Pos::new(100, y), Terrain::Water);
+            }
+            let (camp, here) = (Pos::new(80, 100), Pos::new(101, 100));
+            let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map);
+            let id = world.spawn_body(here);
+            let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
+            world.advance(midnight + (2400 - midnight) / 2, &rules, &mut Vec::new());
+            assert!(too_dark(&world, &rules, here));
+            let mut brains = piloted_with(&world, &rules);
+            let mind = brains.minds.get_mut(&id).unwrap();
+            mind.ways.home = camp;
+            (mind.doing, mind.stopped) = (Doing::Home, true);
+            // Set off for its camp, or for a point of a way round it.
+            let to = if set_off_for_camp {
+                camp
+            } else {
+                Pos::new(101, 130)
+            };
+            mind.set_off_at = Some((Pos::new(101, 80), to));
+            if barred {
+                mind.blocked = Some(Blockage::Water);
+            }
+            let (_, news) = decide_in(&world, &rules, &mut brains, id);
+            news.iter().any(|n| matches!(n, News::LostInTheDark { .. }))
+        };
+        // Stopped by the water, and come where it went with nothing
+        // barring it yet (its camp across the water, unseen in the dark).
+        for barred in [true, false] {
+            assert!(!lost(200, barred, true), "barred {barred}");
+            assert!(lost(0, barred, true), "barred {barred}");
+        }
+        // Come to the end of a step round the water, not to where it
+        // believed its camp was (person 49): not lost for that.
+        assert!(!lost(0, false, false));
+    }
+
+    #[test]
+    fn a_step_from_its_home_across_the_water_it_is_not_home() {
+        // 6 December 2026 (seed 503, person 39): a step from its home on
+        // the far bank of a stream, its thread did not become a route home
+        // across the water.
+        let rules = carte_rules();
+        let mut map = Map::filled(100, 100, Terrain::Grass);
+        for y in 0..100 {
+            map.set(Pos::new(50, y), Terrain::Water);
+        }
+        let camp = Pos::new(45, 50);
+        let mut mind = Mind::new(camp);
+        mind.arrive(&map, &rules, (carte::Kind::Home, camp, 0));
+        walk_mind(&map, &rules, &mut mind, &line_of(camp, Pos::new(45, 90)));
+        mind.arrive(&map, &rules, (carte::Kind::Gathered, Pos::new(45, 90), 0));
+        // Round to the far bank, a step from its camp: not home.
+        assert_eq!(mind.walked_to(&map, &rules, Pos::new(56, 50), 0), None);
+        // On its own bank, home.
+        assert!(mind.walked_to(&map, &rules, Pos::new(40, 50), 0).is_some());
+    }
+
     #[test]
     fn lost_in_the_dark_near_its_camp_it_hears_the_camp_answer_and_walks_to_it() {
         // 1 December 2026 (the project lead: hearing the camp, a real
@@ -18551,6 +21494,8 @@ mod tests {
         // off, it strays as before.
         let mut rules = rules();
         rules.movement.light = Some(crate::content::Light::placeholders());
+        // Its home ground known by heart off: the voices alone.
+        rules.movement.light.as_mut().unwrap().camp_known_m = 0;
         let mut map = Map::filled(1300, 1000, Terrain::Forest);
         map.set(Pos::new(500, 500), Terrain::Grass);
         let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map);
@@ -18577,6 +21522,39 @@ mod tests {
     }
 
     #[test]
+    fn in_the_dark_within_its_home_ground_it_knows_where_its_camp_lies() {
+        // 6 December 2026 (the project lead: « à 200 mètres d'une maison…
+        // je sais où elle est. Même la nuit »): 100 tiles from its camp
+        // under the trees, nobody there to answer, it walks straight to its
+        // camp; 300 tiles off, it strays as before; with water across the
+        // line, it does not know a straight way.
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        rules.movement.light.as_mut().unwrap().voice_heard_m = 0;
+        let mut map = Map::filled(1300, 1000, Terrain::Forest);
+        map.set(Pos::new(500, 500), Terrain::Grass);
+        let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map);
+        let mut events = Vec::new();
+        let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
+        world.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
+        let (camp, here, far_off) = (Pos::new(500, 500), Pos::new(600, 500), Pos::new(800, 500));
+        let id = world.spawn_body(here);
+        assert!(knows_camp(&world, &rules, (here, camp)));
+        let mut mind = Mind::new(camp);
+        assert_eq!(
+            in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind),
+            camp
+        );
+        assert!(!knows_camp(&world, &rules, (far_off, camp)), "too far");
+        let mut wet = world.map().clone();
+        for y in 400..600 {
+            wet.set(Pos::new(550, y), Terrain::Water);
+        }
+        let world = World::empty(Calendar::new(1, 2400).unwrap(), wet);
+        assert!(!knows_camp(&world, &rules, (here, camp)), "water across");
+    }
+
+    #[test]
     fn in_the_dark_a_body_strays_unless_it_sees_its_camp() {
         // 1 December 2026: on a moonless night, 400 tiles from its camp
         // across open grass, it aims 10 % of the walk off; across a wood,
@@ -18598,6 +21576,18 @@ mod tests {
         // The stray holds for the rest of the dark.
         let again = in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind);
         assert_eq!(aim, again);
+        // Its direction held, a shorter walk strays less (corrected 4
+        // December 2026: the stray of the whole walk was added to a point
+        // of its way 40 tiles off): some 4 tiles, the same way.
+        let point = Pos::new(860, 500);
+        let short = in_the_dark(&world, &rules, (id, here, camp, point), &mut mind);
+        let off_short = far(short, point).isqrt();
+        assert!(
+            (3..=5).contains(&off_short),
+            "a short walk: {off_short} tiles off"
+        );
+        let dot = (short.x - point.x) * (aim.x - camp.x) + (short.y - point.y) * (aim.y - camp.y);
+        assert!(dot > 0, "the same way: {short:?} and {aim:?}");
         // Where its stray would take it off the land, it comes to the
         // last ground on the line (B4): a band of grass 40 tiles wide.
         let band = World::empty(
@@ -18631,6 +21621,26 @@ mod tests {
         assert_eq!(
             in_the_dark(&world, &rules, (id, near, camp, camp), &mut mind),
             camp
+        );
+        // Going round what barred it (lot 2b), the point of its way round
+        // it sees holds: the camp seen is a bearing it knows already.
+        let step = Pos::new(511, 501);
+        mind.detour = Some(Detour {
+            goal: camp,
+            side: 1,
+            start: near,
+            away: false,
+            turned: false,
+            at: step,
+            stood: near,
+            stopped: None,
+            searched: Searched::new(0),
+            walked: 0,
+            accepted_kj: 0,
+        });
+        assert_eq!(
+            in_the_dark(&world, &rules, (id, near, camp, step), &mut mind),
+            step
         );
         // In the light: the goal itself.
         let mut day = World::empty(
@@ -18669,8 +21679,9 @@ mod tests {
         let mut brains = piloted_with(&world, &rules);
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.ways.home = camp;
-        (mind.trail_home, mind.trail) = (camp, vec![before, here]);
-        (mind.doing, mind.stopped, mind.back_to, mind.blocked) = (Doing::Home, true, None, None);
+        mind.walked_to(world.map(), &rules, camp, 0);
+        mind.carte.set_thread(vec![before, here]);
+        (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, None);
         let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
         let mut food = food_now(&world, &rules);
         let (mut memory, mut news) = (Store::new(), Vec::new());
@@ -18722,8 +21733,9 @@ mod tests {
         let mut brains = piloted_with(&world, &rules);
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.ways.home = camp;
-        mind.trail.clear();
-        (mind.doing, mind.stopped, mind.back_to, mind.blocked) = (Doing::Home, true, None, None);
+        (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, None);
+        // Set off straight for its camp (no map walk).
+        mind.set_off_at = Some((Pos::new(900, 520), camp));
         let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
         let mut food = food_now(&world, &rules);
         let (mut memory, mut news) = (Store::new(), Vec::new());
@@ -18870,13 +21882,11 @@ mod tests {
                 looked: None,
             }],
             spent: Vec::new(),
-            not_before: None,
+            closed: None,
             access: None,
             looked_day: None,
             rumour_kj: 0,
-            barred: None,
             stood: None,
-            passage: None,
         }
     }
 
@@ -19065,10 +22075,30 @@ mod tests {
                 }
             }
             assert_eq!(world.ripe_on(chunk, &bramble), []);
-            let ticks = hour(&world);
-            run_valley(&mut world, &rules, &mut brains, ticks);
+            // It reads the place again, standing at it (lot A: in this
+            // world of a 100-second day a tile takes an hour's walk, no
+            // trip there is worth a step; the reading is the law here).
             let side = place_side(&rules);
-            let place = &brains.mind(id).unwrap().places[&place_of(bramble.at.tile(), side)];
+            let key = place_of(bramble.at.tile(), side);
+            let here = world.body(id).unwrap().pos();
+            let food = food_now(&world, &rules);
+            let now = world.tick().0;
+            let mind = brains.minds.get_mut(&id).unwrap();
+            assert!(
+                pick_in_place(
+                    &world,
+                    &rules,
+                    &food,
+                    &mut brains.bearers,
+                    mind,
+                    &[],
+                    key,
+                    (id, here),
+                    now,
+                )
+                .is_none()
+            );
+            let place = &brains.mind(id).unwrap().places[&key];
             assert!(place.looked_day.is_some());
             place.is_spent(kind, year)
         };
@@ -19262,6 +22292,7 @@ mod tests {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: 1000,
+            out_kj: u64::MAX,
         };
         let crumb = (190, gather_umin(190, 2850));
         let full = (2850, HOUR_UMIN);
@@ -19303,6 +22334,7 @@ mod tests {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: 1000,
+            out_kj: u64::MAX,
         };
         let far_off = Pos::new(480, 0);
         let by_arms = worth(load(Some(pears), 9600, 1000), home, far_off, trip);
@@ -19325,6 +22357,7 @@ mod tests {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: 1000,
+            out_kj: u64::MAX,
         };
         let (rich, crumbs) = ((2400, 15_000_000), (600, 15_000_000));
         let (far_off, near) = (Pos::new(240, 0), Pos::new(32, 0));
@@ -19381,7 +22414,7 @@ mod tests {
             mind,
             &[],
             key,
-            here,
+            (id, here),
             0,
         ) {
             assert!(
@@ -19412,7 +22445,7 @@ mod tests {
             "all bare: spent for the year, {place:?}"
         );
         assert!(
-            place_to_gather(&world, &rules, here, mind, 0, side, None).map(|p| p.0) != Some(key),
+            place_to_gather(&world, &rules, here, mind, side, None).map(|p| p.0) != Some(key),
             "not chosen again this year"
         );
     }
@@ -19577,7 +22610,7 @@ mod tests {
                 mind,
                 &[],
                 key,
-                here,
+                (id, here),
                 0,
             );
             let seen = mind.places[&key]
@@ -19658,7 +22691,7 @@ mod tests {
                 mind,
                 &[],
                 key,
-                here,
+                (id, here),
                 now,
             )
             .map(|(target, worth)| (target.aim, worth))
@@ -19666,24 +22699,22 @@ mod tests {
         };
         let first = pick(mind, 0);
         let corner = mind.corner.expect("its corner weighed");
-        assert_eq!(
-            (corner.key, corner.kind, corner.weighed),
-            (key, first.0.kind, 0)
-        );
+        assert_eq!((corner.key, corner.kind), (key, first.0.kind));
         // The next thought: the hand goes on, nothing weighed again.
         assert_eq!(pick(mind, 1), first);
-        assert_eq!(mind.corner.map(|c| c.weighed), Some(0));
+        assert_eq!(mind.corner, Some(corner));
         // The corner yields less than half what it held: weighed again.
-        mind.corner = Some(Corner {
+        let richer = Corner {
             held_g: corner.held_g * 3,
             ..corner
-        });
+        };
+        mind.corner = Some(richer);
         pick(mind, 2);
-        assert_eq!(mind.corner.map(|c| c.weighed), Some(2));
-        // The hour over, likewise.
-        let later = 2 + hour(&world);
-        pick(mind, later);
-        assert_eq!(mind.corner.map(|c| c.weighed), Some(later));
+        assert_eq!(mind.corner, Some(corner), "weighed again as it is");
+        // An hour later the corner holds: it has no hour of its own (step
+        // 3 of the core refound: the outing's hour is its one alarm).
+        pick(mind, 2 + hour(&world));
+        assert_eq!(mind.corner, Some(corner));
     }
 
     #[test]
@@ -19707,7 +22738,7 @@ mod tests {
                 mind,
                 &[],
                 key,
-                here,
+                (id, here),
                 0,
             )
             .map(|(target, worth)| (target.aim, target.gives.to_owned(), worth))
@@ -19884,6 +22915,9 @@ mod tests {
         let mut learnt = brains.minds[&id].places.clone();
         for place in learnt.values_mut() {
             place.stood = None;
+            // The place it stands on is read by the thought too (lot A).
+            place.spent.clear();
+            place.closed = None;
         }
         assert_eq!(whole.places, learnt);
     }
@@ -19964,6 +22998,7 @@ mod tests {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: 1000,
+            out_kj: u64::MAX,
         };
         let learnt = Trip {
             night_pace_permille: 500,
@@ -19976,10 +23011,20 @@ mod tests {
             dark_walk_extra_umin(480, 480, HOUR_UMIN, learnt),
             30_000_000
         );
+        // Late (the one weighing, 5 December 2026: no written return): it
+        // gathers the light its walk there leaves, and its walk home in the
+        // dark weighs at the pace it learnt there; the one who never
+        // walked in the dark weighs it lighter, and is caught out.
         let far = Pos::new(480, 0);
-        assert!(
-            worth((2500, HOUR_UMIN), home, far, learnt) < worth((2500, HOUR_UMIN), home, far, day)
+        let late = |t: Trip| Trip {
+            light_umin: 40_000_000,
+            ..t
+        };
+        let (taught, caught) = (
+            worth((2500, HOUR_UMIN), home, far, late(learnt)),
+            worth((2500, HOUR_UMIN), home, far, late(day)),
         );
+        assert!(taught < caught, "{taught} {caught}");
         // In a whole day's light, nothing changes.
         let noon = Trip {
             light_umin: u64::MAX,
@@ -20006,6 +23051,7 @@ mod tests {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: 1000,
+            out_kj: u64::MAX,
         };
         let tenth = Trip {
             return_permille: 100,
@@ -20045,6 +23091,7 @@ mod tests {
             dark_kj: 0,
             return_permille: 1000,
             night_pace_permille: 1000,
+            out_kj: u64::MAX,
         };
         // At home: an hour of a plant giving 2,500 kJ nets 1,880.
         assert_eq!(worth((2500, HOUR_UMIN), home, home, trip), 1880);
@@ -20144,6 +23191,86 @@ mod tests {
         assert_eq!(mind.forgotten().0, 1);
     }
 
+    /// [`place_to_gather`] weighing every place whole: the choice the
+    /// branch and bound by the straight line must give.
+    fn gather_weighing_every_place(
+        world: &World,
+        rules: &Content,
+        here: Pos,
+        mind: &Mind,
+        side: i32,
+    ) -> Option<(PlaceKey, i64)> {
+        let mut best: Option<(i64, u16, std::cmp::Reverse<PlaceKey>)> = None;
+        for (&key, place) in &mind.places {
+            if place.closed_now(&mind.seasons) {
+                continue;
+            }
+            let Some(seen) = place.bearing(&mind.seasons) else {
+                continue;
+            };
+            let bears = mind.seasons.now(seen.kind).map(|b| mind.stores.believed(b));
+            let load = load(bears, seen.best_kj, mind.room_g);
+            let share = armful_permille(bears, load.0, mind.room_g);
+            let at = place_centre(key, side);
+            let (there, home) = (
+                mind.walk_cost(world, rules, (here, at)),
+                mind.walk_home(rules, at),
+            );
+            let trip = Trip {
+                return_permille: share,
+                ..mind.trip_now()
+            };
+            if worth_bound(load, (there, home), trip) <= 0 || mind.barred(world, rules, (here, at))
+            {
+                continue;
+            }
+            let worth = worth_now(world, rules, mind, (load, share), (at, there, home));
+            let rank = (worth, seen.holding, std::cmp::Reverse(key));
+            if worth > 0 && best.is_none_or(|b| rank > b) {
+                best = Some(rank);
+            }
+        }
+        best.map(|(worth, _, key)| (key.0, worth))
+    }
+
+    #[test]
+    fn the_place_chosen_by_the_straight_line_first_is_the_one_every_place_weighed_gives() {
+        // The cost study of 6 December 2026: places ranked by their
+        // worth with their walks by the straight line (never longer than
+        // the walks by its map), weighed whole from the best down until
+        // none left can beat the best: the same choice, ties too.
+        let (world, rules, id, _) = by_a_ripe_bramble(0);
+        let start = world.body(id).unwrap().pos();
+        let side = place_side(&rules);
+        let own = place_of(start, side);
+        let mut mind = Mind::new(start);
+        mind.stores = store::Stores::default().knowing(&rules);
+        let food = food_now(&world, &rules);
+        let (bramble, hazel) = (food.numbers["bramble"], food.numbers["hazel"]);
+        mind_saw_seasons(&food, &mut mind);
+        for i in 0..40_i32 {
+            let key = (own.0 + (i * 7) % 23 - 11, own.1 + (i * 5) % 17 - 8);
+            let (kind, count) = if i % 5 == 0 {
+                (hazel, 1)
+            } else {
+                (bramble, 1 + u16::try_from(i % 4).unwrap())
+            };
+            mind.places.insert(key, place_with(&food, kind, count));
+        }
+        let mut chosen = 0;
+        for (dx, dy) in [(0, 0), (40, 0), (-90, 30), (160, -120), (5, 250)] {
+            let here = Pos::new(start.x + dx, start.y + dy);
+            let place = place_to_gather(&world, &rules, here, &mind, side, None);
+            assert_eq!(
+                place,
+                gather_weighing_every_place(&world, &rules, here, &mind, side),
+                "from {here:?}"
+            );
+            chosen += usize::from(place.is_some());
+        }
+        assert!(chosen >= 3, "{chosen}");
+    }
+
     #[test]
     fn it_goes_to_the_richer_place_unless_it_is_too_far() {
         let (world, rules, id, _) = by_a_ripe_bramble(0);
@@ -20161,7 +23288,7 @@ mod tests {
         // Blackberries give 1,800 kJ an hour, hazelnuts 52,000: the hazel
         // corner two places off is worth the walk.
         assert_eq!(
-            place_to_gather(&world, &rules, here, &mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, &rules, here, &mind, side, None).map(|p| p.0),
             Some(east(2))
         );
         // Sixty places off (some 960 tiles, an hour of walk), it still is:
@@ -20170,13 +23297,13 @@ mod tests {
         mind.places.remove(&east(2));
         mind.places.insert(east(60), place_with(&food, hazel, 1));
         assert_eq!(
-            place_to_gather(&world, &rules, here, &mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, &rules, here, &mind, side, None).map(|p| p.0),
             Some(east(60))
         );
         // A bramble corner as far, fuller, is not worth the hour.
         mind.places.insert(east(60), place_with(&food, bramble, 9));
         assert_eq!(
-            place_to_gather(&world, &rules, here, &mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, &rules, here, &mind, side, None).map(|p| p.0),
             Some(own)
         );
         // Two bramble corners alike but for their plants: its own,
@@ -20187,12 +23314,12 @@ mod tests {
         mind.places
             .insert((own.0, own.1 - 2), place_with(&food, bramble, 3));
         assert_eq!(
-            place_to_gather(&world, &rules, here, &mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, &rules, here, &mind, side, None).map(|p| p.0),
             Some(own),
             "its own, nearest"
         );
         mind.places.remove(&own);
-        let chosen = place_to_gather(&world, &rules, here, &mind, 0, side, None)
+        let chosen = place_to_gather(&world, &rules, here, &mind, side, None)
             .map(|p| p.0)
             .unwrap();
         assert!(
@@ -20202,32 +23329,37 @@ mod tests {
         // Spent for the year, a place is left; left alone for now, too.
         let year = food.now(bramble).unwrap().year;
         mind.places.get_mut(&chosen).unwrap().spend(bramble, year);
-        let other = place_to_gather(&world, &rules, here, &mind, 0, side, None)
+        let other = place_to_gather(&world, &rules, here, &mind, side, None)
             .map(|p| p.0)
             .unwrap();
         assert_ne!(other, chosen);
-        mind.places.get_mut(&other).unwrap().not_before = Some(10);
+        mind.places.get_mut(&other).unwrap().closed = Some(Closed::Searched { day: 0, kj: 0 });
         mind.places.insert(east(60), place_with(&food, hazel, 1));
         assert_eq!(
-            place_to_gather(&world, &rules, here, &mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, &rules, here, &mind, side, None).map(|p| p.0),
             Some(east(60)),
             "the far hazel, all that is left"
         );
         mind.places.remove(&east(60));
+        // Searched and nothing found: no hour opens it again, only news
+        // (lot A, 5 December 2026).
         assert_eq!(
-            place_to_gather(&world, &rules, here, &mind, 10, side, None).map(|p| p.0),
-            Some(other),
-            "the hour over"
+            place_to_gather(&world, &rules, here, &mind, side, None).map(|p| p.0),
+            None,
+            "closed until news"
         );
     }
 
     #[test]
-    fn late_in_the_day_one_who_fears_the_dark_weighs_the_walk_home_in_it_and_the_ignorant_does_not()
-    {
+    fn late_in_the_day_the_walk_home_in_the_dark_is_feared_only_by_who_believes() {
         // 2 December 2026 (approved by the project lead): half an hour of
         // light left; a bramble corner three places off, seen full, and
-        // the camp's own seen half as full. The far trip gathers to the
-        // dark and walks home in it.
+        // the camp's own seen half as full. The one weighing (5 December
+        // 2026): it gathers while the light lasts and walks home in the
+        // dark, priced; the ignorant goes to the fuller, the holder of «
+        // set off in the dark, one gets lost » keeps to its own. Before
+        // (lot A), the gathering was cut so that the walk home ended in the
+        // light, a written return.
         let (world, rules, id, _) = by_a_ripe_bramble(0);
         let side = place_side(&rules);
         let own = place_of(world.body(id).unwrap().pos(), side);
@@ -20243,12 +23375,8 @@ mod tests {
         mind.places.insert(far_off, place_with(&food, bramble, 3));
         mind.light_umin = 30 * 1_000_000;
         let chosen =
-            |mind: &Mind| place_to_gather(&world, &rules, here, mind, 0, side, None).map(|p| p.0);
-        assert_eq!(
-            chosen(&mind),
-            Some(far_off),
-            "without the belief, the fuller"
-        );
+            |mind: &Mind| place_to_gather(&world, &rules, here, mind, side, None).map(|p| p.0);
+        assert_eq!(chosen(&mind), Some(far_off), "the ignorant: the fuller");
         let fear = |light: u8| DarkFear {
             risk_kj: 3_000,
             suspects: vec![memory::Suspect {
@@ -20261,15 +23389,371 @@ mod tests {
             season: 0,
         };
         mind.dark_fear = Some(fear(3));
-        assert_eq!(chosen(&mind), Some(own), "the walk home in the dark feared");
+        assert_eq!(chosen(&mind), Some(own), "its walk home in the dark feared");
+        // A minute of light: too late to go far, its own corner.
+        mind.light_umin = 1_000_000;
+        assert_eq!(chosen(&mind), Some(own), "too late to go far");
         // A belief of setting off in the dark accuses no walk that sets
         // off in the light: with the day before it, the fuller again.
         mind.light_umin = 600 * 1_000_000;
         assert_eq!(chosen(&mind), Some(far_off));
     }
 
+    /// A trip weighed at sixteen tiles a game minute, walking 130 J a
+    /// tile and gathering 620 kJ an hour above rest, in a whole day's
+    /// light.
+    fn lot_a_trip() -> Trip {
+        Trip {
+            tile_umin: 62_500,
+            home: Pos::new(0, 0),
+            walk_j_per_tile: 130,
+            gather_j_per_hour: 620_000,
+            light_umin: u64::MAX,
+            dark_kj: 0,
+            return_permille: 1000,
+            night_pace_permille: 1000,
+            out_kj: u64::MAX,
+        }
+    }
+
     #[test]
-    fn it_sticks_to_the_place_it_chose_for_an_hour_unless_it_is_spent() {
+    fn a_load_worth_less_than_the_step_to_it_is_no_choice_and_two_losses_are_never_compared() {
+        // Lot A of the search for food (5 December 2026, the project
+        // lead's « ligne zéro »): a forager never walks to lose energy.
+        // 30 kJ picked in a game minute burn 10.3 kJ: worth up to 151
+        // tiles of step, no more.
+        let trip = lot_a_trip();
+        assert!(pays((30, 1_000_000), 150, trip));
+        assert!(!pays((30, 1_000_000), 152, trip));
+        // Crumbs a minute away and crumbs an hour away both lose energy;
+        // the far one loses less a game hour, and was chosen (the A-B-A,
+        // 974 a journée on seed 503). Neither is a choice now.
+        let near = worth_by((5, 1_000_000), (16, 16), trip);
+        let far_off = worth_by((5, 1_000_000), (960, 960), trip);
+        assert!(
+            near < 0 && far_off < 0 && far_off > near,
+            "{near} {far_off}"
+        );
+        let (world, rules, id, _) = by_a_ripe_bramble(0);
+        let here = world.body(id).unwrap().pos();
+        let side = place_side(&rules);
+        let own = place_of(here, side);
+        let mut mind = Mind::new(here);
+        let food = food_now(&world, &rules);
+        let bramble = food.numbers["bramble"];
+        mind_saw_seasons(&food, &mut mind);
+        for (key, kj) in [((own.0 + 1, own.1), 1), ((own.0 + 40, own.1), 2)] {
+            let mut crumbs = place_with(&food, bramble, 1);
+            crumbs.kinds[0].best_kj = kj;
+            mind.places.insert(key, crumbs);
+        }
+        assert_eq!(
+            place_to_gather(&world, &rules, here, &mind, side, None).map(|p| p.0),
+            None,
+            "nothing worth a step"
+        );
+        mind.places
+            .insert((own.0 + 40, own.1), place_with(&food, bramble, 3));
+        assert_eq!(
+            place_to_gather(&world, &rules, here, &mind, side, None).map(|p| p.0),
+            Some((own.0 + 40, own.1))
+        );
+    }
+
+    #[test]
+    fn a_trip_gathers_while_the_light_lasts_and_its_walk_home_in_the_dark_is_priced() {
+        // The one weighing (5 December 2026): an hour of light, a quarter
+        // of an hour each way: three quarters of an hour of gathering
+        // (fruit is seen only in the light), and the walk home in the dark
+        // at the pace it learnt there, as if it had planned three quarters
+        // of an hour by day.
+        let lit = Trip {
+            light_umin: HOUR_UMIN,
+            ..lot_a_trip()
+        };
+        let noon = lot_a_trip();
+        assert_eq!(
+            worth_by((2500, HOUR_UMIN), (240, 240), lit),
+            worth_by((1875, HOUR_UMIN * 3 / 4), (240, 240), noon)
+        );
+        // Its belief of the dark weighs on that walk; lying out there is
+        // the cheaper plan when its night out costs it less.
+        let feared = Trip {
+            dark_kj: 1_000,
+            ..lit
+        };
+        let can_lie = Trip {
+            out_kj: 200,
+            ..feared
+        };
+        let (home, lie) = (
+            worth_by((2500, HOUR_UMIN), (240, 240), feared),
+            worth_by((2500, HOUR_UMIN), (240, 240), can_lie),
+        );
+        assert!(home < worth_by((2500, HOUR_UMIN), (240, 240), lit));
+        assert!(lie > home, "{lie} {home}");
+        // The walk there alone takes the hour: nothing gathered, only burnt.
+        assert!(worth_by((2500, HOUR_UMIN), (960, 960), lit) < 0);
+        // The walk home counts by its length, not the straight line: the
+        // same place, its way home round a lake, gathers less.
+        assert!(
+            worth_by((2500, HOUR_UMIN), (240, 400), lit)
+                < worth_by((2500, HOUR_UMIN), (240, 240), lit)
+        );
+    }
+
+    #[test]
+    fn a_place_searched_for_nothing_opens_again_only_on_news() {
+        // Lot A (5 December 2026, the project lead's choice A): no hour
+        // opens a place searched with nothing found; news does. A new
+        // crop of its kind lived since; a look showing it bearing fuller
+        // than left; a visit told at the fire later than its own.
+        let (world, rules, mut brains, bramble, camp) = deciding(1);
+        let food = food_now(&world, &rules);
+        let ripe = food.now(bramble).expect("ripe");
+        let side = place_side(&rules);
+        let key = place_of(camp, side);
+        let day = u32::try_from(today(&world)).unwrap();
+        let mut mind = Mind::new(camp);
+        mind.seasons.learn(bramble, Some(ripe), day, false);
+        let mut place = place_with(&food, bramble, 2);
+        place.closed = Some(Closed::Searched { day, kj: 100 });
+        assert!(place.closed_now(&mind.seasons), "searched today");
+        // The crop of a cycle later, lived: open.
+        let next = Bears {
+            year: ripe.year + 1,
+            ..ripe
+        };
+        let mut lived = mind.seasons.clone();
+        lived.learn(bramble, None, day + 1, false);
+        lived.learn(bramble, Some(next), day + 2, false);
+        assert!(!place.closed_now(&lived), "a new crop came on");
+        // Seen bearing, no fuller than left: closed; fuller: open.
+        mind.places.insert(key, place);
+        let look = |kj: u64| {
+            BTreeMap::from([(
+                key,
+                vec![Seen {
+                    kind: bramble,
+                    plants: 2,
+                    holding: 1,
+                    best_kj: kj,
+                    looked: None,
+                }],
+            )])
+        };
+        let (mut memory, mut news) = (Store::new(), Vec::new());
+        let at = place_centre(key, side);
+        remember_places(
+            &food,
+            &rules,
+            (BodyId(1), day, 0, at),
+            &mut mind,
+            look(100),
+            &mut memory,
+            &mut news,
+        );
+        assert!(mind.places[&key].closed.is_some(), "as it left it");
+        remember_places(
+            &food,
+            &rules,
+            (BodyId(1), day, 0, at),
+            &mut mind,
+            look(101),
+            &mut memory,
+            &mut news,
+        );
+        assert!(mind.places[&key].closed.is_none(), "bearing fuller");
+        // Told at the fire of a visit on the day it searched: nothing new;
+        // of a visit the day after: open.
+        let fire = rules.needs.fire.clone();
+        let told_of = |mind: &mut Mind, seen: u32, memory: &mut Store| {
+            let (record, _) = memory.intern(Record::Place {
+                place: key,
+                day: seen,
+                witness: BodyId(9),
+                states: vec![(bramble, 2)],
+            });
+            mind.hear(
+                &fire,
+                &brains.food,
+                (camp, day + 1),
+                (100, record, BodyId(9)),
+                memory,
+                &rules,
+            );
+        };
+        mind.places.get_mut(&key).unwrap().closed = Some(Closed::Searched { day, kj: 100 });
+        told_of(&mut mind, day, &mut brains.memory);
+        assert!(mind.places[&key].closed.is_some(), "no later than its own");
+        told_of(&mut mind, day + 1, &mut brains.memory);
+        assert!(mind.places[&key].closed.is_none(), "a later visit");
+    }
+
+    #[test]
+    fn a_place_kept_by_mates_opens_when_it_sees_them_gone() {
+        // Lot A (5 December 2026): perception only, no hour. Closed while
+        // its mate is seen at it; open once it sees the mate elsewhere, or
+        // the place without the mate.
+        let (mut world, rules, mut brains, _, _) = deciding(2);
+        let (lead, mate) = (BodyId(1), BodyId(2));
+        let side = place_side(&rules);
+        let here = world.body(lead).unwrap().pos();
+        let at = world.body(mate).unwrap().pos();
+        let key = place_of(at, side);
+        let sight = sight_at(&world, &rules, here);
+        let mind = brains.minds.get_mut(&lead).unwrap();
+        let place = Place {
+            closed: Some(Closed::Mates(vec![mate])),
+            ..Place::default()
+        };
+        mind.places.insert(key, place);
+        let close = |mind: &mut Mind| {
+            mind.places.get_mut(&key).unwrap().closed = Some(Closed::Mates(vec![mate]));
+        };
+        see_mates_gone(&world, &rules, here, mind);
+        assert!(mind.places[&key].closed.is_some(), "the mate at it");
+        // The mate seen in another place of its sight.
+        let aim = Pos::new(here.x, here.y + side.min(sight / 2).max(2) + side);
+        world.teleport(mate, aim, &rules, &mut Vec::new());
+        let elsewhere = world.body(mate).unwrap().pos();
+        assert!(!at_place(elsewhere, key, side) && within(elsewhere, here, sight));
+        see_mates_gone(&world, &rules, here, mind);
+        assert!(mind.places[&key].closed.is_none(), "seen elsewhere");
+        // Out of its sight, the mate: from afar, the place unseen, nothing
+        // changes; the place seen without the mate opens it.
+        close(mind);
+        let gone = Pos::new(here.x + sight * 3, here.y);
+        world.teleport(mate, gone, &rules, &mut Vec::new());
+        let afar = Pos::new(here.x - sight * 2, here.y);
+        see_mates_gone(&world, &rules, afar, mind);
+        assert!(mind.places[&key].closed.is_some(), "nothing seen");
+        see_mates_gone(&world, &rules, here, mind);
+        assert!(mind.places[&key].closed.is_none(), "the place without it");
+    }
+
+    #[test]
+    fn food_seen_is_gone_for_only_if_it_pays_and_going_home_only_if_worth_more_than_its_hearth() {
+        // Lot A (5 December 2026): food it saw lying is weighed like a
+        // place, by the zero line and its walk home. The one weighing (the
+        // same day): going home, its hearth is a food too, met on its walk
+        // home; food remembered is gone for only if worth more than the
+        // meal its hearth holds (before: never behind its walk home,
+        // written; person 1, journée 82, seed 503: 928 tiles out at 23:00
+        // for a nut).
+        let (world, rules, id, _) = by_a_ripe_bramble(0);
+        let here = world.body(id).unwrap().pos();
+        let home = Pos::new(here.x - 20, here.y);
+        let mut mind = Mind::new(home);
+        mind.tile_umin = 62_500;
+        mind.effort_j = (130, 620_000);
+        let sight = 30;
+        let go = |mind: &Mind, hearth: Option<u64>| {
+            food_to_go_for(&world, &rules, (here, sight), mind, hearth).map(|f| f.0)
+        };
+        // At hand, it is eaten whatever it gives.
+        mind.food
+            .insert(ItemId(1), (Pos::new(here.x + 1, here.y), 1));
+        assert_eq!(go(&mind, Some(5_000)), Some(ItemId(1)));
+        mind.food.clear();
+        // A crumb five tiles off costs more than it gives: none.
+        mind.food
+            .insert(ItemId(2), (Pos::new(here.x + 5, here.y), 1));
+        assert_eq!(go(&mind, None), None, "not worth the step");
+        // A nut there: gone for; going home to an empty hearth too; going
+        // home to a full one, it is worth less than the hearth's meal.
+        mind.food
+            .insert(ItemId(3), (Pos::new(here.x + 5, here.y), 500));
+        assert_eq!(go(&mind, None), Some(ItemId(3)));
+        assert_eq!(go(&mind, Some(0)), Some(ItemId(3)));
+        assert_eq!(go(&mind, Some(50_000)), None, "its hearth is worth more");
+    }
+
+    #[test]
+    fn the_walk_home_is_its_routes_from_where_it_stands() {
+        // Lot A (5 December 2026): home from the place it gathered at
+        // round the lake's end is its route, not the 33 tiles straight
+        // across the river.
+        let (_, _, mind, _, there) = a_crossing();
+        let rules = carte_rules();
+        let route = u64::from(mind.carte.routes()[0].tiles);
+        assert!(route > 300, "{route}");
+        assert_eq!(mind.walk_home(&rules, there), route);
+        // Where it lived nothing: the straight line, times its detour.
+        let elsewhere = Pos::new(150, 150);
+        let straight = u64::try_from(far(elsewhere, Pos::new(40, 5)).isqrt()).unwrap();
+        let detour = mind.carte.detour_permille();
+        assert!(detour > 1000);
+        assert_eq!(mind.walk_home(&rules, elsewhere), straight * detour / 1000);
+        // By the camp, the steps straight.
+        assert_eq!(mind.walk_home(&rules, Pos::new(42, 7)), 2);
+    }
+
+    #[test]
+    fn a_walk_by_its_map_is_never_shorter_than_the_straight_line() {
+        // The real law (6 December 2026): its ways are counted leg by
+        // leg in whole tiles, rounded down; a way of many legs came out
+        // shorter than the straight line, and the straight line is what a
+        // choice ranks its goals by first.
+        let rules = carte_rules();
+        let straight = |a: Pos, b: Pos| u64::try_from(far(a, b).isqrt()).unwrap();
+        // Out from home at (0, 0) to a place at (12, 20), 23.3 tiles
+        // walked, 23 counted; from (15, 25) in that square, 5.8 more, 5
+        // counted: 28 tiles home by its route, 29.2 straight.
+        let map = Map::filled(100, 100, Terrain::Grass);
+        let mut mind = Mind::new(Pos::new(0, 0));
+        walk_mind(
+            &map,
+            &rules,
+            &mut mind,
+            &line_of(Pos::new(0, 0), Pos::new(12, 20)),
+        );
+        let place = Pos::new(12, 20);
+        mind.places
+            .insert(place_of(place, place_side(&rules)), Place::default());
+        mind.arrive(&map, &rules, (carte::Kind::Gathered, place, 0));
+        let from = Pos::new(15, 25);
+        assert_eq!(mind.walk_home(&rules, from), straight(from, Pos::new(0, 0)));
+        assert_eq!(straight(from, Pos::new(0, 0)), 29);
+        // And over a river's crossing, everywhere.
+        let (world, _, mind, _, there) = a_crossing();
+        let home = Pos::new(40, 5);
+        for x in (0..200).step_by(13) {
+            for y in (0..200).step_by(17) {
+                let p = Pos::new(x, y);
+                assert!(mind.walk_home(&rules, p) >= straight(p, home), "{p:?}");
+                assert!(
+                    mind.walk_cost(&world, &rules, (there, p)) >= straight(there, p),
+                    "{p:?}"
+                );
+                assert!(
+                    mind.walk_cost(&world, &rules, (p, there)) >= straight(p, there),
+                    "{p:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_point_of_no_return_is_read_on_its_walk_home() {
+        // Lot A (5 December 2026): the point of no return reads the walk
+        // home its map knows; a way twice as long is past it sooner.
+        let (world, rules, id, _) = by_a_ripe_bramble(0);
+        let body = world.body(id).unwrap();
+        let left = light_left_tiles(&world, &rules, body);
+        assert!(left > 8, "{left}");
+        assert!(past_no_return_by(&world, &rules, body, left).is_ok());
+        let (Err(short), Err(long)) = (
+            past_no_return_by(&world, &rules, body, left / 4),
+            past_no_return_by(&world, &rules, body, left / 2),
+        ) else {
+            panic!("not yet past it");
+        };
+        assert!(long < short, "{long} {short}");
+    }
+
+    #[test]
+    fn it_sticks_to_the_place_it_chose_while_it_holds_unless_it_is_spent() {
         let (mut world, rules, id, _) = by_a_ripe_bramble(0);
         let here = world.body(id).unwrap().pos();
         let side = place_side(&rules);
@@ -20288,9 +23772,14 @@ mod tests {
                 other => panic!("not going to a place: {other:?}"),
             }
         };
-        // By day with no store, it sets off for the bramble corner.
+        // By day with no store, it sets off for the bramble corner, what
+        // it expects of it kept: on arrival, what it sees there is sorted
+        // against it.
         assert_eq!(going_to(&world, &mut mind), east(2));
-        let chose_at = mind.chose_at.expect("a fresh choice");
+        assert!(
+            mind.expected
+                .is_some_and(|(k, worth)| k == east(2) && worth > 0)
+        );
         // A hazel corner, far richer, comes to mind: half an hour later
         // it keeps its choice.
         mind.places.insert(east(4), place_with(&food, hazel, 1));
@@ -20298,22 +23787,24 @@ mod tests {
         let half = hour(&world) / 2;
         world.advance(half, &rules, &mut events);
         assert_eq!(going_to(&world, &mut mind), east(2));
-        assert_eq!(mind.chose_at, Some(chose_at), "not chosen again");
-        // The hour over, it chooses again, and takes the richer one.
-        world.advance(hour(&world) - half, &rules, &mut events);
-        assert_eq!(going_to(&world, &mut mind), east(4));
-        assert_eq!(mind.chose_at, Some(world.tick().0));
-        // Spent for the year, it is left at once for the other.
-        let year = food.now(hazel).unwrap().year;
-        mind.places.get_mut(&east(4)).unwrap().spend(hazel, year);
+        // The hour over, it keeps it still: chosen once an outing (the
+        // light brain, lot 3; before, it chose again after an hour).
+        world.advance(hour(&world) * 3, &rules, &mut events);
         assert_eq!(going_to(&world, &mut mind), east(2));
-        // Out of reach today, likewise: nothing left to go to.
-        leave_for_today(&world, &mut mind, east(2));
-        decide_alone(&world, &rules, id, &mut mind);
+        // The place spent for the year, it is left at once: it chooses
+        // again, and takes the richer one.
+        let year = food.now(bramble).unwrap().year;
+        mind.places.get_mut(&east(2)).unwrap().spend(bramble, year);
+        assert_eq!(going_to(&world, &mut mind), east(4));
+        // Walking home, it holds that walk (corrected 4 December 2026):
+        // the place it knew when it chose home is no news.
+        let mut walking_home = mind.clone();
+        walking_home.doing = Doing::Home;
+        decide_alone(&world, &rules, id, &mut walking_home);
         assert!(
-            !matches!(mind.doing, Doing::ToPlace(_)),
-            "the place is left: {:?}",
-            mind.doing
+            !matches!(walking_home.doing, Doing::ToPlace(_)),
+            "the walk home held: {:?}",
+            walking_home.doing
         );
         // Arrived at a place, it picks a plant and keeps it likewise: a
         // body at the bramble's place, going to the bramble.
@@ -20332,13 +23823,12 @@ mod tests {
             mind,
             &[],
             place_of(here, side),
-            here,
+            (id, here),
             0,
         )
         .expect("a plant at its place")
         .0;
         mind.doing = Doing::ToGather(target.aim);
-        mind.chose_at = Some(world.tick().0);
         let mut events = Vec::new();
         world.advance(1, &rules, &mut events);
         let (chosen, fresh) = goal(
@@ -20414,157 +23904,9 @@ mod tests {
             "the farthest garlic went"
         );
         assert_eq!(
-            place_to_gather(&world, &rules, here, &mind, 0, side, None).map(|p| p.0),
+            place_to_gather(&world, &rules, here, &mind, side, None).map(|p| p.0),
             Some(bramble)
         );
-    }
-
-    #[test]
-    fn stopped_short_of_a_plant_it_leaves_its_place_for_the_day() {
-        let (mut world, rules, id, mut brains) = by_a_ripe_bramble(0);
-        let food = food_now(&world, &rules);
-        let side = place_side(&rules);
-        let mind = brains.minds.get_mut(&id).unwrap();
-        let here = world.body(id).unwrap().pos();
-        // A bramble corner said far away, out of reach.
-        let far_at = FinePos::new(here.centre().x + 40_000, here.centre().y);
-        let key = place_of(far_at.tile(), side);
-        mind_saw_seasons(&food, mind);
-        mind.places.clear();
-        mind.places
-            .insert(key, place_with(&food, food.numbers["bramble"], 2));
-        let aim = Aim {
-            key: (
-                far_at.tile().chunk(),
-                Source::Plant(crate::crops::PlantKey { x_mm: 1, y_mm: 1 }),
-            ),
-            at: far_at,
-            kind: food.numbers["bramble"],
-        };
-        mind.doing = Doing::ToGather(aim);
-        mind.stopped = true;
-        stopped_short(
-            &world,
-            &rules,
-            id,
-            mind,
-            aim,
-            (&mut Store::new(), &mut Vec::new()),
-        );
-        assert_eq!(mind.doing, Doing::Nothing);
-        assert_eq!(mind.out_of_reach.get(&key), Some(&today(&world)));
-        assert_eq!(
-            place_to_gather(&world, &rules, here, mind, 0, side, None).map(|p| p.0),
-            None,
-            "the place today"
-        );
-        let next_day = world.tick().0 + world.calendar().ticks_per_day();
-        let mut events = Vec::new();
-        world.advance(next_day - world.tick().0, &rules, &mut events);
-        let mind = brains.minds.get(&id).unwrap();
-        assert_eq!(
-            place_to_gather(&world, &rules, here, mind, 0, side, None).map(|p| p.0),
-            Some(key),
-            "the next day, again"
-        );
-        // Stopped short of a place on the way there, the same.
-        let mut mind = mind.clone();
-        mind.doing = Doing::ToPlace(key);
-        mind.stopped = true;
-        decide_alone(&world, &rules, id, &mut mind);
-        assert_eq!(mind.out_of_reach.get(&key), Some(&today(&world)));
-    }
-
-    #[test]
-    fn barred_short_of_a_place_it_is_seen_not_reached_until_it_stands_on_it() {
-        let (mut world, rules, id, mut brains) = by_a_ripe_bramble(0);
-        let food = food_now(&world, &rules);
-        let side = place_side(&rules);
-        let mind = brains.minds.get_mut(&id).unwrap();
-        let here = world.body(id).unwrap().pos();
-        let far_at = FinePos::new(here.centre().x + 40_000, here.centre().y);
-        let key = place_of(far_at.tile(), side);
-        mind_saw_seasons(&food, mind);
-        mind.places.clear();
-        mind.places
-            .insert(key, place_with(&food, food.numbers["bramble"], 2));
-        let aim = Aim {
-            key: (
-                far_at.tile().chunk(),
-                Source::Plant(crate::crops::PlantKey { x_mm: 1, y_mm: 1 }),
-            ),
-            at: far_at,
-            kind: food.numbers["bramble"],
-        };
-        // Its walk to a plant there ended barred (an obstacle, no way seen).
-        mind.doing = Doing::ToGather(aim);
-        mind.stopped = true;
-        mind.blocked = Some(Blockage::Water);
-        let mut news = Vec::new();
-        stopped_short(
-            &world,
-            &rules,
-            id,
-            mind,
-            aim,
-            (&mut Store::new(), &mut news),
-        );
-        let day = u32::try_from(today(&world)).unwrap();
-        assert_eq!(mind.places[&key].barred, Some(Mark::Draft(day)));
-        assert_eq!(mind.barred_new, vec![(key, day)], "to tell at its fire");
-        assert!(matches!(
-            news[..],
-            [News::Barred {
-                cause: Some(Blockage::Water),
-                ..
-            }]
-        ));
-        // The next day it is still not chosen, nor called: the mark lasts.
-        let next_day = world.tick().0 + world.calendar().ticks_per_day();
-        let mut events = Vec::new();
-        world.advance(next_day - world.tick().0, &rules, &mut events);
-        let mind = brains.minds.get_mut(&id).unwrap();
-        assert_eq!(
-            place_to_gather(&world, &rules, here, mind, 0, side, None),
-            None
-        );
-        assert!(!place_open(&world, mind, key, 0));
-        let camp = mind.ways.home;
-        assert_eq!(
-            choices(&rules, &world, (mind, id), camp, &BTreeMap::new()).len(),
-            0
-        );
-        // Standing on it clears the mark: it is chosen again.
-        let mut news = Vec::new();
-        stand_on(
-            &world,
-            &rules,
-            (id, far_at.tile()),
-            mind,
-            (&mut Store::new(), &mut news),
-        );
-        assert_eq!(mind.places[&key].barred, None);
-        assert!(mind.barred_new.is_empty(), "a mark cleared is not told");
-        assert!(matches!(news[..], [News::Reached { .. }]));
-        assert_eq!(
-            place_to_gather(&world, &rules, here, mind, 0, side, None).map(|p| p.0),
-            Some(key)
-        );
-        // Barred on its way to the place itself, the same; merely stopped
-        // (arrived short, nothing barring), only the day.
-        let mut barred = mind.clone();
-        barred.doing = Doing::ToPlace(key);
-        barred.stopped = true;
-        barred.blocked = Some(Blockage::Rock);
-        decide_alone(&world, &rules, id, &mut barred);
-        assert!(barred.places[&key].barred.is_some());
-        let mut stopped = mind.clone();
-        stopped.doing = Doing::ToPlace(key);
-        stopped.stopped = true;
-        stopped.blocked = None;
-        decide_alone(&world, &rules, id, &mut stopped);
-        assert_eq!(stopped.places[&key].barred, None);
-        assert_eq!(stopped.out_of_reach.get(&key), Some(&today(&world)));
     }
 
     #[test]
@@ -20706,124 +24048,55 @@ mod tests {
         assert_eq!(brains.memory.get(record), None, "its record freed");
     }
 
-    #[test]
-    fn a_mark_is_told_like_a_denial_heard_by_who_holds_the_place_and_cleared_only_by_its_own_feet()
-    {
-        let (world, rules, id, mut brains) = by_a_ripe_bramble(0);
-        let food = food_now(&world, &rules);
-        let side = place_side(&rules);
-        let here = world.body(id).unwrap().pos();
-        let key = place_of(Pos::new(here.x + 40, here.y), side);
-        let day = u32::try_from(today(&world)).unwrap();
-        let mut held = place_with(&food, food.numbers["bramble"], 2);
-        held.looked_day = Some(day);
-        let mind = brains.minds.get_mut(&id).unwrap();
-        mind.places.clear();
-        mind.places.insert(key, held.clone());
-        mind.places.get_mut(&key).unwrap().barred = Some(Mark::Draft(day));
-        mind.barred_new.push((key, day));
-        // Its telling: the mark apart from the slots, the place not told as
-        // food; its draft now the record it holds (D55).
-        let mut news = Vec::new();
-        let memory = &mut brains.memory;
-        let (slots, apart) = mind.tell(
-            (&rules.needs.fire, None),
-            &food,
-            (here, side, day, 0),
-            id,
-            memory,
-            &mut news,
-        );
-        assert!(slots.iter().all(
-            |r| !matches!(memory.get(*r), Some(Record::Place { place, .. }) if *place == key)
-        ));
-        assert!(matches!(
-            apart[..],
-            [r] if memory.get(r) == Some(&Record::Barred { place: key, day, witness: id })
-        ));
-        let record = apart[0];
-        let own = Access {
-            record,
-            by: id,
-            day,
-        };
-        assert_eq!(mind.places[&key].barred, Some(Mark::Held(own)));
-        assert_eq!(memory.refs(record), 2, "the telling's and its own");
-        // Heard: one who holds the place marks it; one who stood on it
-        // since does not; one who does not know it learns nothing.
-        let template = brains.minds[&id].clone();
-        let (holds, stood, stranger) = (BodyId(901), BodyId(902), BodyId(903));
-        for (other, place) in [
-            (holds, Some(held.clone())),
-            (
-                stood,
-                Some(Place {
-                    stood: Some(day),
-                    ..held.clone()
-                }),
-            ),
-            (stranger, None),
-        ] {
-            let mut m = template.clone();
-            m.places.clear();
-            m.barred_new.clear();
-            if let Some(p) = place {
-                m.places.insert(key, p);
-            }
-            brains.minds.insert(other, m);
-        }
-        brains.news.clear();
-        let present = [id, holds, stood, stranger];
-        brains.hear_barred(&present, (record, id), (day, 0));
-        assert_eq!(
-            brains.minds[&holds].places[&key].barred,
-            Some(Mark::Held(Access {
-                record,
-                by: id,
-                day
-            }))
-        );
-        assert_eq!(brains.memory.refs(record), 3, "and the listener's");
-        assert_eq!(brains.minds[&stood].places[&key].barred, None);
-        assert!(brains.minds[&stranger].places.is_empty());
-        // That a mate stood there does not tell the way: nothing at the
-        // fire clears a mark, only its own feet on the place.
-        assert!(
-            !brains
-                .news
-                .iter()
-                .any(|n| matches!(n, News::Reached { .. }))
-        );
-        let mind = brains.minds.get_mut(&holds).unwrap();
-        let mut news = Vec::new();
-        stand_on(
-            &world,
-            &rules,
-            (holds, Pos::new(here.x + 40, here.y)),
-            mind,
-            (&mut brains.memory, &mut news),
-        );
-        assert_eq!(mind.places[&key].barred, None);
-        assert!(matches!(news[..], [News::Reached { .. }]));
-        assert_eq!(brains.memory.refs(record), 2, "a mark cleared, released");
-        // The teller gone, its access goes with it.
-        let mut teller = brains.minds.remove(&id).unwrap();
-        teller.forget_all(&mut brains.memory);
-        assert_eq!(brains.memory.refs(record), 1, "the telling's alone");
-    }
-
     /// The passages' rules (D53, amended 26 November 2026) on the sample.
-    fn passages_rules() -> Content {
+    fn carte_rules() -> Content {
         let mut rules = rules();
-        rules.needs.passages = crate::content::Passages::placeholders();
+        rules.needs.carte = crate::content::Carte::placeholders();
         rules
     }
 
+    /// Walks `mind` along `steps`, a tile after the other, on `day`: what
+    /// each landmark arrived at made of its thread.
+    fn walk_mind(map: &Map, rules: &Content, mind: &mut Mind, steps: &[Pos]) -> Vec<Learnt> {
+        steps
+            .iter()
+            .filter_map(|&p| mind.walked_to(map, rules, p, 0).map(|(l, _)| l))
+            .collect()
+    }
+
+    /// The tiles from `a` to `b` along a row or a column.
+    fn line_of(a: Pos, b: Pos) -> Vec<Pos> {
+        let n = (b.x - a.x).abs().max((b.y - a.y).abs());
+        (0..=n)
+            .map(|i| {
+                Pos::new(
+                    a.x + (b.x - a.x) * i / n.max(1),
+                    a.y + (b.y - a.y) * i / n.max(1),
+                )
+            })
+            .collect()
+    }
+
+    /// The way out of [`a_crossing`]: down the west bank, round the end,
+    /// up the east bank and east to (70, 20).
+    fn crossing_way() -> Vec<Pos> {
+        [
+            line_of(Pos::new(40, 5), Pos::new(42, 5)),
+            line_of(Pos::new(42, 5), Pos::new(42, 195)),
+            line_of(Pos::new(42, 195), Pos::new(54, 195)),
+            line_of(Pos::new(54, 195), Pos::new(54, 20)),
+            line_of(Pos::new(54, 20), Pos::new(70, 20)),
+        ]
+        .concat()
+    }
+
     /// A river down x = 50 from the map's top to y = 190, a lake's end: the
-    /// camp at (40, 5) on its west, one body there. Its way out went down
-    /// the west bank, round the end, up the east bank and east to (70, 20),
-    /// a place of its notebook where it stands.
+    /// camp at (40, 5) on its west, one body there. Its mind walked out
+    /// down the west bank, round the end, up the east bank and east to
+    /// (70, 20), a place of its notebook, and gathered there: a landmark,
+    /// the route from home to it learnt.
     fn a_crossing() -> (World, BodyId, Mind, PlaceKey, Pos) {
+        let rules = carte_rules();
         let mut map = Map::filled(200, 200, Terrain::Grass);
         for y in 0..190 {
             map.set(Pos::new(50, y), Terrain::Water);
@@ -20832,21 +24105,11 @@ mod tests {
         let id = world.spawn_body(Pos::new(40, 5));
         let mut mind = Mind::new(Pos::new(40, 5));
         let map = world.map().clone();
-        for y in 5..=195 {
-            mind.walked_to(&map, Pos::new(42, y));
-        }
-        for x in 42..=54 {
-            mind.walked_to(&map, Pos::new(x, 195));
-        }
-        for y in (20..=195).rev() {
-            mind.walked_to(&map, Pos::new(54, y));
-        }
-        for x in 54..=70 {
-            mind.walked_to(&map, Pos::new(x, 20));
-        }
+        walk_mind(&map, &rules, &mut mind, &crossing_way());
         let here = Pos::new(70, 20);
-        let key = place_of(here, place_side(&rules()));
+        let key = place_of(here, place_side(&rules));
         mind.places.insert(key, Place::default());
+        mind.arrive(&map, &rules, (carte::Kind::Gathered, here, 0));
         (world, id, mind, key, here)
     }
 
@@ -20884,260 +24147,80 @@ mod tests {
     }
 
     #[test]
-    fn a_crossing_is_remembered_by_the_elbows_of_the_way_it_came() {
-        let rules = passages_rules();
-        let (world, id, mut mind, key, here) = a_crossing();
-        let map = world.map();
-        let home = mind.ways.home;
-        assert!(!clear_line(map, home, here), "the river between");
-        let mut news = Vec::new();
-        stand_on(
-            &world,
-            &rules,
-            (id, here),
-            &mut mind,
-            (&mut Store::new(), &mut news),
-        );
-        let passage = mind.places[&key].passage.clone().expect("a passage kept");
-        // The elbow sees the place across nothing; it is round the lake's
-        // end, not seen from the camp, so a second elbow before it, on the
-        // west bank, sees both the camp and the first.
-        let [first, elbow] = passage.via[..] else {
-            panic!("two elbows: {:?}", passage.via);
-        };
-        assert!(first.x < 50 && elbow.x >= 50, "{:?}", passage.via);
-        assert!(clear_line(map, home, first));
-        assert!(clear_line(map, first, elbow));
-        assert!(clear_line(map, elbow, here));
-        assert!(!clear_line(map, home, elbow));
-        assert_eq!(passage.access, None, "a draft, told at the fire");
-        assert_eq!(mind.passages_new, vec![key]);
-        let steps: Vec<PassageStep> = news
-            .iter()
-            .filter_map(|n| match n {
-                News::Passage { step, .. } => Some(*step),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(steps, vec![PassageStep::Beyond, PassageStep::Found]);
-        // Standing there again the same day: nothing new.
-        let mut again = Vec::new();
-        stand_on(
-            &world,
-            &rules,
-            (id, here),
-            &mut mind,
-            (&mut Store::new(), &mut again),
-        );
-        assert!(again.is_empty(), "nothing new: {again:?}");
-        // The passages off: the place is still reached beyond the water
-        // (a measure), and no passage is kept.
-        let (world, id, mut off, key, here) = a_crossing();
-        let mut news = Vec::new();
-        stand_on(
-            &world,
-            &self::rules(),
-            (id, here),
-            &mut off,
-            (&mut Store::new(), &mut news),
-        );
-        assert_eq!(off.places[&key].passage, None);
-        assert!(matches!(
-            news[..],
-            [News::Passage {
-                step: PassageStep::Beyond,
-                ..
-            }]
-        ));
-    }
-
-    #[test]
-    fn a_place_reached_straight_from_the_camp_makes_no_passage() {
-        let rules = passages_rules();
-        let (world, id, mut mind, _, _) = a_crossing();
-        // On the camp's side of the river, its way behind it.
-        let here = Pos::new(30, 120);
-        let key = place_of(here, place_side(&rules));
-        mind.places.insert(key, Place::default());
-        let mut news = Vec::new();
-        stand_on(
-            &world,
-            &rules,
-            (id, here),
-            &mut mind,
-            (&mut Store::new(), &mut news),
-        );
-        assert_eq!(mind.places[&key].passage, None);
-        assert!(mind.passages_new.is_empty(), "no passage to tell");
-        assert!(news.is_empty(), "not beyond the water: {news:?}");
-    }
-
-    #[test]
-    #[allow(clippy::too_many_lines, reason = "one telling, read top to bottom")]
-    fn a_passage_is_told_with_its_place_and_heard_by_who_knows_the_place() {
-        let rules = passages_rules();
-        let passages = &rules.needs.passages;
-        let (world, id, mut mind, key, here) = a_crossing();
-        let mut brains = Brains::new(7);
-        let mut news = Vec::new();
-        stand_on(
-            &world,
-            &rules,
-            (id, here),
-            &mut mind,
-            (&mut brains.memory, &mut news),
-        );
-        let (night, dawn) = (0, 1);
-        let told = mind.tell_passages(passages, &[], (night, dawn, 64, id), &mut brains.memory);
-        let [record] = told[..] else {
-            panic!("one passage told: {told:?}");
-        };
-        let via = mind.places[&key].passage.clone().unwrap().via;
-        assert_eq!(
-            brains.memory.get(record),
-            Some(&Record::Passage {
-                place: key,
-                day: 0,
-                witness: id,
-                via: via.clone(),
-            })
-        );
-        assert!(mind.passages_new.is_empty(), "told");
-        // Told again with the place the next night: the same record.
-        let place_told = brains
-            .memory
-            .intern(Record::Place {
-                place: key,
-                day: 1,
-                witness: id,
-                states: Vec::new(),
-            })
-            .0;
-        let again = mind.tell_passages(passages, &[place_told], (1, 2, 64, id), &mut brains.memory);
-        assert_eq!(again, vec![record], "it travels with the place");
-        // Heard: one who knows the place, marked seen, not reached, holds
-        // the way and the mark is lifted; one who does not know the place
-        // learns nothing; one who holds a passage there keeps its own.
-        let (knows, stranger, holds) = (BodyId(901), BodyId(902), BodyId(903));
-        let marked = Place {
-            barred: Some(Mark::Draft(0)),
-            ..Place::default()
-        };
-        let own = Passage {
-            via: vec![Pos::new(1, 1)],
-            day: 0,
-            access: None,
-        };
-        let home = mind.ways.home;
-        brains.minds.insert(id, mind);
-        for (other, place) in [
-            (knows, Some(marked)),
-            (stranger, None),
-            (
-                holds,
-                Some(Place {
-                    passage: Some(own.clone()),
-                    ..Place::default()
-                }),
-            ),
-        ] {
-            let mut m = Mind::new(home);
-            if let Some(p) = place {
-                m.places.insert(key, p);
-            }
-            m.barred_new.push((key, 0));
-            brains.minds.insert(other, m);
+    fn a_route_is_learnt_from_the_thread_at_a_landmark_kept_coarse_and_walked_again_counts_once_more()
+     {
+        let rules = carte_rules();
+        let mut map = Map::filled(200, 200, Terrain::Grass);
+        for y in 0..190 {
+            map.set(Pos::new(50, y), Terrain::Water);
         }
-        brains.hear_passage(
-            &[id, knows, stranger, holds],
-            (record, id),
-            (night, dawn, 0),
-        );
-        let heard = brains.minds[&knows].places[&key].clone();
+        let mut mind = Mind::new(Pos::new(40, 5));
+        // Its first step home makes its home a landmark: no route yet.
+        let out = walk_mind(&map, &rules, &mut mind, &crossing_way());
+        assert_eq!(out.len(), 1, "{out:?}");
         assert_eq!(
-            heard.passage,
-            Some(Passage {
-                via,
-                day: dawn,
-                access: Some(Access {
-                    record,
-                    by: id,
-                    day: night
-                })
-            })
+            (out[0].kind, out[0].new_landmark, out[0].route),
+            (carte::Kind::Home, true, None)
         );
-        assert_eq!(heard.barred, None, "the way known, the mark lifted");
-        assert!(brains.minds[&knows].barred_new.is_empty(), "nor told");
-        assert!(brains.minds[&stranger].places.is_empty());
-        assert_eq!(brains.minds[&holds].places[&key].passage, Some(own));
-        assert!(matches!(
-            brains.news[..],
-            [News::Passage {
-                body,
-                step: PassageStep::Heard { lifted: true },
-                ..
-            }] if body == knows
-        ));
-        // Who knows a way is not barred by another's failure told.
-        let barred = brains
-            .memory
-            .intern(Record::Barred {
-                place: key,
-                day: 0,
-                witness: stranger,
-            })
-            .0;
-        brains.hear_barred(&[knows, stranger], (barred, stranger), (night, 0));
-        assert_eq!(brains.minds[&knows].places[&key].barred, None);
-        // Gone, the listener's access goes with it.
+        assert!(mind.carte.thread().len() > 20, "a thread round the lake");
+        let here = Pos::new(70, 20);
+        let learnt = mind.arrive(&map, &rules, (carte::Kind::Gathered, here, 0));
+        assert_eq!((learnt.new_landmark, learnt.route), (true, Some(false)));
+        assert!(
+            mind.carte.thread().is_empty(),
+            "the thread starts again here"
+        );
+        let size = mind.carte.size();
+        assert_eq!((size.landmarks, size.routes, size.redone), (2, 1, 0));
+        // Kept coarse: a few elbows round the lake's end, each leg across
+        // no water.
+        let route = &mind.carte.routes()[0];
+        let mut points = vec![Pos::new(40, 5)];
+        points.extend(&route.elbows);
+        points.push(here);
+        assert!(route.elbows.len() < 10, "{:?}", route.elbows);
+        assert!(
+            points.iter().any(|p| p.y > 185),
+            "round the end: {points:?}"
+        );
+        for leg in points.windows(2) {
+            assert!(clear_line(&map, leg[0], leg[1]), "{leg:?}");
+        }
+        // Walked back home by the same way: the route walked again, once
+        // more, the shorter way kept.
+        let mut back = crossing_way();
+        back.reverse();
+        let home = walk_mind(&map, &rules, &mut mind, &back);
+        assert_eq!(home.len(), 1, "{home:?}");
         assert_eq!(
-            brains.memory.refs(record),
-            3,
-            "the teller's, the listener's, the telling's"
+            (home[0].kind, home[0].new_landmark, home[0].route),
+            (carte::Kind::Home, false, Some(true))
         );
-        let mut gone = brains.minds.remove(&knows).unwrap();
-        gone.forget_all(&mut brains.memory);
-        assert_eq!(brains.memory.refs(record), 2);
+        let size = mind.carte.size();
+        assert_eq!(
+            (size.landmarks, size.routes, size.redone, size.most_times),
+            (2, 1, 1, 2)
+        );
     }
 
     #[test]
-    fn a_listener_walks_in_two_legs_through_the_passage_and_arrives() {
-        let rules = passages_rules();
-        let (mut world, id, finder, key, here) = a_crossing();
+    fn a_place_behind_water_is_walked_to_by_the_map_a_point_after_the_other_and_reached() {
+        let rules = carte_rules();
+        let (mut world, id, mut mind, key, _) = a_crossing();
         let side = place_side(&rules);
         let stand = place_stand(&world, &rules, key, side).unwrap();
+        // Back home by the way it came: its thread starts at home again.
+        let mut back = crossing_way();
+        back.reverse();
+        walk_mind(&world.map().clone(), &rules, &mut mind, &back);
         // Straight from the camp, the river bars the walk.
         let mut straight = world.clone();
         let (stopped, _) = walk_to(&mut straight, &rules, id, stand);
         assert!(!at_place(stopped, key, side), "barred short: {stopped:?}");
-        // The listener holds the finder's passage, heard at the fire.
-        let mut mind = Mind::new(finder.ways.home);
-        let via = {
-            let mut f = finder;
-            stand_on(
-                &world,
-                &rules,
-                (id, here),
-                &mut f,
-                (&mut Store::new(), &mut Vec::new()),
-            );
-            f.places[&key].passage.clone().unwrap().via
-        };
-        mind.places.insert(
-            key,
-            Place {
-                passage: Some(Passage {
-                    via: via.clone(),
-                    day: today_u32(&world),
-                    access: None,
-                }),
-                ..Place::default()
-            },
-        );
         let mut news = Vec::new();
         let mut legs = Vec::new();
         let mut at = world.body(id).unwrap().pos();
-        for _ in 0..4 {
+        for _ in 0..12 {
             let decision = go_for(
                 &world,
                 &rules,
@@ -21152,46 +24235,43 @@ mod tests {
             };
             legs.push(target);
             let (end, barred) = walk_to(&mut world, &rules, id, target);
-            assert_eq!(barred, None, "a leg barred at {end:?}, to {target:?}");
+            assert_eq!(
+                barred, None,
+                "a leg barred at {end:?}, to {target:?}: {legs:?}"
+            );
             at = end;
             mind.stopped = true;
-            if !elbow_reached(&mut mind, at) {
+            if at_place(at, key, side) || !point_reached(&mut mind, at) {
                 break;
             }
         }
-        assert_eq!(legs, vec![via[0], via[1], stand], "the legs");
-        assert!(at_place(at, key, side));
-        stand_on(
-            &world,
-            &rules,
-            (id, at),
-            &mut mind,
-            (&mut Store::new(), &mut news),
-        );
-        assert_eq!(mind.via, None);
-        let steps: Vec<PassageStep> = news
+        assert!(legs.len() >= 3, "by the map: {legs:?}");
+        assert!(at_place(at, key, side), "{at:?}, legs {legs:?}");
+        stand_on(&world, &rules, (id, at), &mut mind, &mut news);
+        assert_eq!(mind.carte.walk, None, "the walk is over");
+        let steps: Vec<RouteStep> = news
             .iter()
             .filter_map(|n| match n {
-                News::Passage { step, .. } => Some(*step),
+                News::Route { step, .. } => Some(*step),
                 _ => None,
             })
             .collect();
         assert!(
             matches!(
                 steps[..],
-                [PassageStep::Begun, PassageStep::Arrived { milliminutes }, PassageStep::Beyond]
+                [RouteStep::Begun, RouteStep::Reached { milliminutes }, RouteStep::Beyond]
                     if milliminutes > 0
             ),
             "{steps:?}"
         );
-        // The passages off: straight, as before.
-        let mut off = mind.clone();
-        off.via = None;
+        // Knowing no landmark there: straight, as before.
+        let mut blank = Mind::new(Pos::new(40, 5));
+        blank.places = mind.places.clone();
         let decision = go_for(
             &world,
-            &self::rules(),
+            &rules,
             (id, Pos::new(40, 5)),
-            &mut off,
+            &mut blank,
             Goal::Place(key, stand),
             (Why::Gather, &mut Vec::new()),
         )
@@ -21203,206 +24283,899 @@ mod tests {
                 target: stand
             }
         );
-        assert_eq!(off.via, None);
+        assert_eq!(blank.carte.walk, None);
     }
 
     #[test]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one passage's life, read top to bottom"
-    )]
-    fn a_passage_fades_is_told_within_its_bound_and_drops_when_it_fails() {
-        let mut rules = passages_rules();
-        rules.needs.passages.told_per_night = 1;
-        let passages = rules.needs.passages.clone();
-        let (world, id, mut mind, key, here) = a_crossing();
-        let keep = keep_days(&world, &passages);
-        assert_eq!(
-            keep,
-            world.calendar().days_per_cycle(),
-            "four seasons, a cycle"
+    fn barred_by_the_river_the_obstacle_is_kept_crossed_with_its_passage() {
+        // Lot 2 of the mental map (4 December 2026): what barred a walk is
+        // kept where it stood, tied to the spot. Crossing it or going
+        // round it never erases it (6 December 2026): it is lived again,
+        // and the route past it kept as its passage.
+        let rules = carte_rules();
+        let (world, _, mut mind, key, there) = a_crossing();
+        let map = world.map().clone();
+        let bank = Pos::new(49, 20);
+        assert!(
+            mind.keep_obstacle(&world, &rules, (bank, bank), Blockage::Water)
+                .expect("kept")
+                .new
         );
-        let mut memory = Store::new();
-        stand_on(
+        assert_eq!(mind.carte.size().obstacles, 1);
+        // Barred again in the same square: the obstacle renewed, not a
+        // second one.
+        let again = mind.keep_obstacle(
             &world,
             &rules,
-            (id, here),
-            &mut mind,
-            (&mut memory, &mut Vec::new()),
+            (Pos::new(49, 22), Pos::new(49, 22)),
+            Blockage::Water,
         );
-        // Two more found tonight: one told, the others wait.
-        let others = [(key.0 + 1, key.1), (key.0 + 2, key.1)];
-        for other in others {
-            let mut p = mind.places[&key].clone();
-            p.passage.as_mut().unwrap().access = None;
-            mind.places.insert(other, p);
-            mind.passages_new.push(other);
-        }
-        let told = mind.tell_passages(&passages, &[], (0, 1, keep, id), &mut memory);
-        assert_eq!(told.len(), 1);
-        assert_eq!(mind.passages_new, others.to_vec(), "the rest another night");
-        let told = mind.tell_passages(&passages, &[], (1, 2, keep, id), &mut memory);
-        assert_eq!(told.len(), 1);
-        assert_eq!(mind.passages_new.len(), 1);
-        // A passage not walked for `fade_seasons` is forgotten, its record
-        // released: the walk goes straight again.
-        let record = told[0];
-        let faded = 2 + keep + 1;
-        assert_eq!(memory.refs(record), 2, "the telling's and its own");
-        let none = mind.tell_passages(&passages, &[], (faded, faded, keep, id), &mut memory);
-        assert!(none.is_empty(), "nothing left to tell");
-        assert!(mind.places.values().all(|p| p.passage.is_none()));
-        assert!(mind.passages_new.is_empty(), "the waiting one faded too");
-        assert_eq!(memory.refs(record), 1, "the telling's alone");
-        assert!(!passage_fresh(
-            &Passage {
-                via: Vec::new(),
-                day: 0,
-                access: None
-            },
-            keep,
-            faded
+        assert!(!again.expect("kept").new);
+        assert_eq!(mind.carte.size().obstacles, 1);
+        // The far bank is out of reach from here; this side is not.
+        assert!(mind.bars(&world, (bank, there)));
+        assert!(!mind.bars(&world, (bank, Pos::new(40, 60))));
+        assert!(!place_open(
+            &world,
+            &rules,
+            &mind,
+            (key, place_side(&rules), bank),
         ));
-        // Seeing no elbow from where it stands, it walks straight as
-        // without the passage, which stays known.
-        let (world, id, mut mind, key, here) = a_crossing();
-        stand_on(
-            &world,
+        assert_eq!(mind.barred_by(&world, (bank, there)), Some(Blockage::Water));
+        // Round the lake's end and up the far bank: it stands beyond what
+        // barred it. The water is still there: kept, lived again.
+        let side = place_side(&rules);
+        let uses = |mind: &Mind| {
+            mind.carte
+                .landmark(carte::Kind::Obstacle, place_of(bank, side))
+                .expect("kept")
+                .times
+        };
+        let before = uses(&mind);
+        let round = [
+            line_of(Pos::new(42, 22), Pos::new(42, 195)),
+            line_of(Pos::new(42, 195), Pos::new(54, 195)),
+            line_of(Pos::new(54, 195), Pos::new(54, 22)),
+        ]
+        .concat();
+        walk_mind(&map, &rules, &mut mind, &round);
+        assert!(mind.carte.faded().is_empty(), "nothing let go");
+        assert_eq!(mind.carte.size().obstacles, 1);
+        assert!(mind.bars(&world, (bank, there)));
+        // Back round to a water on its own bank: the route from the far
+        // bank crosses the river's line, the obstacle's passage. A spot
+        // of the far bank it never lived is reached by that passage, not
+        // out of reach: to the grove it gathered at, then on.
+        walk_mind(
+            &map,
             &rules,
-            (id, here),
             &mut mind,
-            (&mut Store::new(), &mut Vec::new()),
+            &[
+                line_of(Pos::new(54, 22), Pos::new(54, 195)),
+                line_of(Pos::new(54, 195), Pos::new(42, 195)),
+                line_of(Pos::new(42, 195), Pos::new(42, 60)),
+            ]
+            .concat(),
         );
-        let stand = place_stand(&world, &rules, key, place_side(&rules)).unwrap();
-        // A wall of rock down x = 30: from (20, 20) neither the place nor
-        // any elbow lies on a clear line.
-        let mut map = world.map().clone();
-        for y in 0..200 {
-            map.set(Pos::new(30, y), Terrain::Rock);
+        mind.arrive(&map, &rules, (carte::Kind::Water, Pos::new(42, 60), 1));
+        assert!(mind.carte.map_news().contains(&carte::MapNews::Crossed));
+        assert!(uses(&mind) > before, "a use more");
+        // « No way past there » lived false: the water known, not out of
+        // reach.
+        assert!(!mind.bars(&world, (bank, there)));
+        assert!(mind.knows_water(&world, (bank, there)));
+        let passage = mind
+            .carte
+            .landmark(carte::Kind::Obstacle, place_of(bank, side))
+            .and_then(|m| m.passage);
+        assert!(passage.is_some(), "its passage kept");
+        let unlived = Pos::new(90, 40);
+        assert!(mind.knows_water(&world, (bank, unlived)));
+        let walk = mind
+            .known_way(&world, &rules, (bank, unlived))
+            .expect("by its passage");
+        assert_eq!(walk.points.last(), Some(&unlived));
+        assert!(walk.points.contains(&there), "by the grove: {walk:?}");
+        assert!(!mind.barred(&world, &rules, (bank, unlived)));
+        let obstacles = mind.carte.size().obstacles;
+        // Refused with no way found (lot 2b): what it keeps is what it
+        // sees on its line, never the goal itself. Along its own bank,
+        // nothing in its view bars the line: nothing is kept.
+        let (spot, goal) = (Pos::new(30, 100), Pos::new(30, 150));
+        assert!(
+            mind.keep_obstacle(&world, &rules, (spot, goal), Blockage::NoWay)
+                .is_none()
+        );
+        assert_eq!(mind.carte.size().obstacles, obstacles);
+        assert!(!mind.bars(&world, (spot, goal)));
+        assert!(!mind.bars(&world, (Pos::new(30, 10), goal)));
+        // Toward the far bank, the water in its view: kept as water.
+        let (near, far_side) = (Pos::new(47, 100), Pos::new(70, 100));
+        let kept = mind
+            .keep_obstacle(&world, &rules, (near, far_side), Blockage::NoWay)
+            .expect("the water seen");
+        assert_eq!(kept.cause, Blockage::Water);
+        assert!(mind.bars(&world, (near, far_side)));
+        assert!(!mind.bars(&world, (near, Pos::new(30, 150))));
+    }
+
+    /// A field of grass 140 tiles a side, its camp at (40, 20), a wall of
+    /// rock down column 70 from the map's edge to row 70, a body standing
+    /// at (100, 20) east of it with a mind whose home is the camp and
+    /// whose map keeps the wall where it was barred (lot 2b).
+    fn behind_a_wall() -> (World, Content, Mind, Pos) {
+        let rules = carte_rules();
+        let mut map = Map::filled(140, 140, Terrain::Grass).with_camp(40, 20);
+        for y in 0..=70 {
+            map.set(Pos::new(70, y), Terrain::Rock);
         }
-        let walled = World::empty(Calendar::new(1, 7200).unwrap(), map);
-        let blind_at = Pos::new(20, 20);
-        let via = mind.places[&key].passage.clone().unwrap().via;
-        assert!(!via.iter().any(|&e| clear_line(walled.map(), blind_at, e)));
-        let decision = go_for(
-            &walled,
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let here = Pos::new(100, 20);
+        world.spawn_body(here);
+        let mut mind = Mind::new(Pos::new(40, 20));
+        mind.keep_obstacle(
+            &world,
             &rules,
-            (id, blind_at),
-            &mut mind,
-            Goal::Place(key, stand),
-            (Why::Gather, &mut Vec::new()),
+            (Pos::new(71, 20), Pos::new(40, 20)),
+            Blockage::Rock,
         )
-        .unwrap();
-        assert_eq!(
-            decision.intention,
-            Intention::MoveTo {
-                body: id,
-                target: stand
-            },
-            "no elbow seen: straight"
-        );
-        assert_eq!(mind.via, Some((key, VIA_STRAIGHT)));
-        mind.via = None;
-        let decision = go_for(
-            &world,
-            &rules,
-            (id, Pos::new(60, 30)),
-            &mut mind,
-            Goal::Place(key, stand),
-            (Why::Gather, &mut Vec::new()),
-        )
-        .unwrap();
-        assert_eq!(
-            decision.intention,
-            Intention::MoveTo {
-                body: id,
-                target: stand
-            },
-            "the place seen from there: straight"
-        );
-        assert!(mind.places[&key].passage.is_some());
-        // A walk through the passage barred by water: the passage is
-        // dropped, the place marked seen, not reached.
-        let (world, id, mut mind, key, here) = a_crossing();
-        stand_on(
-            &world,
-            &rules,
-            (id, here),
-            &mut mind,
-            (&mut Store::new(), &mut Vec::new()),
-        );
-        let mut news = Vec::new();
-        bar(
-            &world,
-            (id, key, Blockage::Water),
-            &mut mind,
-            (&mut Store::new(), &mut news),
-        );
-        assert_eq!(mind.places[&key].passage, None);
-        assert!(mind.places[&key].is_barred());
-        assert!(mind.passages_new.is_empty(), "nor told");
-        assert!(news.iter().any(|n| matches!(
-            n,
-            News::Passage {
-                step: PassageStep::Failed { heard: false },
-                ..
-            }
-        )));
+        .expect("the rock seen");
+        (world, rules, mind, here)
     }
 
     #[test]
-    fn water_or_rock_marks_the_place_for_good_and_no_way_only_for_the_day() {
-        let (mut world, rules, id, mut brains) = by_a_ripe_bramble(0);
-        let food = food_now(&world, &rules);
-        let side = place_side(&rules);
-        let here = world.body(id).unwrap().pos();
-        let key = place_of(Pos::new(here.x + 40, here.y), side);
-        let mind = brains.minds.get_mut(&id).unwrap();
-        mind.places.clear();
-        mind.places
-            .insert(key, place_with(&food, food.numbers["bramble"], 2));
-        let walked = |mind: &Mind, cause: Blockage| {
-            let mut m = mind.clone();
-            m.doing = Doing::ToPlace(key);
-            m.stopped = true;
-            m.blocked = Some(cause);
-            decide_alone(&world, &rules, id, &mut m);
-            m
-        };
-        // No way in sight (a trunk, the map's edge, an order refused):
-        // left for the day, no mark.
-        let no_way = walked(mind, Blockage::NoWay);
-        assert_eq!(no_way.places[&key].barred, None);
-        assert_eq!(no_way.marks_held(), 0);
-        assert_eq!(no_way.out_of_reach.get(&key), Some(&today(&world)));
-        // Water or rock: marked, and the mark does not fade.
-        for cause in [Blockage::Water, Blockage::Rock] {
-            assert!(walked(mind, cause).places[&key].is_barred());
-        }
-        let mut news = Vec::new();
-        bar(
-            &world,
-            (id, key, Blockage::Water),
-            mind,
-            (&mut Store::new(), &mut news),
+    fn stopped_again_where_its_search_was_stopped_it_turns_then_gives_up() {
+        // 4 December 2026 (the timed run, seed 503, journée 57): its goal
+        // beyond a corner of the water, a body went round three tiles by
+        // the bank 433 times, stopped each time on the same spot. Stopped
+        // again where it was stopped on this search, it has come round:
+        // the other side once, then no way it knows.
+        let (world, rules, mut mind, here) = behind_a_wall();
+        let id = world.bodies[0].id();
+        let camp = Pos::new(40, 20);
+        mind.blocked = Some(Blockage::Rock);
+        assert!(detour_step(&world, &rules, &mut mind, (id, here, camp)).is_some());
+        let side = mind.detour.expect("searching").side;
+        mind.detour_news.clear();
+        assert!(detour_step(&world, &rules, &mut mind, (id, here, camp)).is_some());
+        assert_eq!(mind.detour_news, [DetourStep::Turned, DetourStep::Walked]);
+        assert_eq!(mind.detour.expect("searching").side, -side);
+        assert_eq!(
+            detour_step(&world, &rules, &mut mind, (id, here, camp)),
+            None
         );
-        let later = world.tick().0
-            + 2 * u64::from(world.calendar().days_per_cycle()) * world.calendar().ticks_per_day();
-        let mut events = Vec::new();
-        world.advance(later - world.tick().0, &rules, &mut events);
-        let mind = brains.minds.get_mut(&id).unwrap();
-        assert_eq!(mind.marks_held(), 1, "two years on, still held");
-        // Only standing there clears it.
-        let mut news = Vec::new();
-        stand_on(
+        assert_eq!(mind.detour, None);
+    }
+
+    #[test]
+    fn its_search_along_the_water_ends_with_the_light_and_begins_again_from_what_it_walked() {
+        // 6 December 2026 (seed 503, person 11: 95 searches for her home,
+        // each reckoned from nothing, 4,750 legs). The project lead: she
+        // walks along the bank while it is worth it and there is light
+        // left. A search begun again for the same goal, nothing new
+        // learnt, reckons from what it walked already.
+        let (mut world, rules, mut mind, here) = behind_a_wall();
+        let id = world.bodies[0].id();
+        let goal = Pos::new(40, 30);
+        mind.blocked = Some(Blockage::Rock);
+        mind.effort_j = (100_000, 0);
+        let news = mind.carte.news();
+        // What it walked while its map knew less: from nothing, it searches.
+        mind.search_walked = Some((news.wrapping_sub(1), goal, 400));
+        assert!(detour_step(&world, &rules, &mut mind, (id, here, goal)).is_some());
+        // 400 tiles walked on this goal, nothing new learnt since: it
+        // expects as much again, more than the way round was worth.
+        mind.search_walked = Some((news, goal, 400));
+        mind.detour = None;
+        mind.detour_news.clear();
+        assert_eq!(
+            detour_step(&world, &rules, &mut mind, (id, here, goal)),
+            None
+        );
+        assert_eq!(mind.detour_news, [DetourStep::Began, DetourStep::GaveUp]);
+        // Late in the day, the walk it expects is longer than the light
+        // left: it does not begin, and not again this journée.
+        let other = Pos::new(40, 40);
+        mind.detour_news.clear();
+        let ticks_per_day = world.calendar().ticks_per_day();
+        let dusk = ticks_per_day
+            * u64::from(rules.needs.night_from_percent.get(world.time().season))
+            / 100;
+        world.advance(dusk - 20, &rules, &mut Vec::new());
+        assert!(!search_in_light(
             &world,
             &rules,
-            (id, Pos::new(here.x + 40, here.y)),
-            mind,
-            (&mut Store::new(), &mut news),
+            (id, here, other),
+            &mind,
+            0
+        ));
+        assert_eq!(
+            detour_step(&world, &rules, &mut mind, (id, here, other)),
+            None
         );
-        assert_eq!(mind.marks_held(), 0);
-        assert!(matches!(news[..], [News::Reached { .. }]));
+        assert_eq!(mind.no_light, Some((today_u32(&world), other)));
+        assert!(mind.detour_news.is_empty(), "{:?}", mind.detour_news);
+        // The next morning, it searches again.
+        world.advance(ticks_per_day - dusk + 40, &rules, &mut Vec::new());
+        assert!(detour_step(&world, &rules, &mut mind, (id, here, other)).is_some());
+    }
+
+    #[test]
+    fn at_the_edge_of_a_pond_the_water_at_its_feet_turns_its_walk() {
+        // Lot 2b (4 December 2026, the timed run, seed 503, journée 22):
+        // standing at the very edge of a pond, the line home from the
+        // middle of its tile passes the pond, but from where it stands the
+        // first step is water. It sees that water at its feet: it does not
+        // ask the walk the water refuses (before, 774 refusals in a row),
+        // it sets off on a line its feet can take, by day as in the dark.
+        let rules = carte_rules();
+        let camp = Pos::new(30, 106);
+        let mut map = Map::filled(140, 140, Terrain::Grass).with_camp(30, 106);
+        for x in 96..=100 {
+            map.set(Pos::new(x, 101), Terrain::Water);
+        }
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let here = Pos::new(100, 100);
+        let id = world.spawn_body(here);
+        let mut mind = Mind::new(camp);
+        assert!(feet_clear(&world, (id, here, camp)), "from the middle");
+        world.stand_at(id, FinePos::new(100_500, 100_990));
+        assert!(!feet_clear(&world, (id, here, camp)), "at the edge");
+        assert!(!mind.bars(&world, (here, camp)), "nothing kept");
+        let (step, _) = set_off(&world, &rules, &mut mind, (id, here, camp)).expect("a step");
+        assert_ne!(step, camp);
+        let map = world.map();
+        assert!(crate::map::line_clear(
+            FinePos::new(100_500, 100_990),
+            step.centre(),
+            |p| map.is_passable(p)
+        ));
+        // Any walk the world refused it there, at its feet, is not asked
+        // again from that spot: it searches a way round to that target.
+        let food = Pos::new(60, 104);
+        let walk = Decision {
+            intention: Intention::MoveTo {
+                body: id,
+                target: food,
+            },
+            why: Why::Hunger,
+        };
+        let body = world.body(id).unwrap();
+        let same = not_again(&world, &rules, (id, body), &mut mind, walk.clone());
+        assert_eq!(same, Some(walk.clone()), "never refused: asked as it is");
+        mind.refused = Some((FinePos::new(100_500, 100_990), food));
+        let round = not_again(&world, &rules, (id, body), &mut mind, walk);
+        let Some(Intention::MoveTo { target, .. }) = round.map(|d| d.intention) else {
+            panic!("a walk")
+        };
+        assert_ne!(target, food);
+        assert!(crate::map::line_clear(
+            FinePos::new(100_500, 100_990),
+            target.centre(),
+            |p| map.is_passable(p)
+        ));
+    }
+
+    /// [`behind_a_wall`], the body come from its camp by `legs`, the wall
+    /// it saw kept.
+    fn come_round_the_wall(legs: &[Pos]) -> (World, Content, Mind, BodyId, Pos, Pos) {
+        let (world, rules, mut mind, here) = behind_a_wall();
+        let id = world.bodies[0].id();
+        let camp = Pos::new(40, 20);
+        walk_legs(world.map(), &rules, &mut mind, camp, legs);
+        mind.keep_obstacle(&world, &rules, (Pos::new(71, 20), camp), Blockage::Rock);
+        assert!(mind.bars(&world, (here, camp)), "the wall kept");
+        assert!(matches!(
+            mind.reach(&world, &rules, (here, camp)),
+            MapReach::Known(_)
+        ));
+        (world, rules, mind, id, here, camp)
+    }
+
+    #[test]
+    fn barred_from_home_its_known_way_far_longer_than_it_expects_round_it_searches_first() {
+        // The light brain, lot 3 (seed 503, journée 67, person 58): a boy
+        // stopped by the river 300 tiles from his camp took the way back
+        // along his whole day's thread, 8,629 tiles, south-west all night.
+        // The way its map knows is weighed against the walk it expects
+        // round what bars it, the straight line times its own learnt
+        // detour: far longer, it searches along the wall first; given up,
+        // the known way; in the dark, the known way.
+        let legs = [Pos::new(40, 130), Pos::new(100, 130), Pos::new(100, 20)];
+        let (mut world, rules, mut mind, id, here, camp) = come_round_the_wall(&legs);
+        assert_eq!(mind.carte.detour_permille(), 1000, "no detour learnt");
+        let (step, by_map) = set_off(&world, &rules, &mut mind, (id, here, camp)).expect("a step");
+        assert!(!by_map, "it searches round first");
+        assert!(mind.detour.is_some_and(|d| d.goal == camp));
+        assert!(clear_line(world.map(), here, step));
+        // One who gave up its searches three times in four expects its
+        // search to end in its known way more often: with a known way
+        // under five times the search it expects, it takes it.
+        let mut tried = mind.clone();
+        tried.detour = None;
+        tried.searches = (0, 3);
+        let (_, by_map) = set_off(&world, &rules, &mut tried, (id, here, camp)).expect("a step");
+        assert!(by_map, "its known way, by its own searches");
+        // Its search given up, nothing learnt since: its known way.
+        mind.detour = None;
+        mind.give_up(camp);
+        let (_, by_map) = set_off(&world, &rules, &mut mind, (id, here, camp)).expect("a step");
+        assert!(by_map, "its known way after giving up");
+        // In the dark it does not search: its known way.
+        let (_, _, mut dark, _, _, _) = come_round_the_wall(&legs);
+        world.tick.0 = world.calendar().ticks_per_day() * 63 / 100;
+        assert!(too_dark(&world, &rules, here));
+        let (_, by_map) = set_off(&world, &rules, &mut dark, (id, here, camp)).expect("a step");
+        assert!(by_map, "in the dark, its known way");
+    }
+
+    #[test]
+    fn barred_from_home_its_known_way_shorter_than_the_search_it_expects_it_takes_it() {
+        // The same wall, but it learnt that a way round costs it much: a
+        // loop to a grove west of its camp and back, 250 tiles for 30
+        // straight, the only way it knows there. Its
+        // way home round the wall, 170 tiles for 60 straight, is shorter
+        // than the walk it expects round the wall: it takes it.
+        let (world, rules, mut mind, here) = behind_a_wall();
+        let id = world.bodies[0].id();
+        let camp = Pos::new(40, 20);
+        let grove = Pos::new(10, 20);
+        let map = world.map().clone();
+        walk_legs(
+            &map,
+            &rules,
+            &mut mind,
+            camp,
+            &[Pos::new(40, 130), Pos::new(10, 130), grove],
+        );
+        mind.places
+            .insert(place_of(grove, place_side(&rules)), Place::default());
+        mind.arrive(&map, &rules, (carte::Kind::Gathered, grove, 0));
+        walk_legs(
+            &map,
+            &rules,
+            &mut mind,
+            grove,
+            &[Pos::new(10, 130), Pos::new(40, 130), camp],
+        );
+        walk_legs(
+            &map,
+            &rules,
+            &mut mind,
+            camp,
+            &[Pos::new(40, 75), Pos::new(100, 75), here],
+        );
+        mind.keep_obstacle(&world, &rules, (Pos::new(71, 20), camp), Blockage::Rock);
+        assert!(mind.bars(&world, (here, camp)));
+        let detour = mind.carte.detour_permille();
+        assert!(detour > 3000, "{detour}");
+        let (_, by_map) = set_off(&world, &rules, &mut mind, (id, here, camp)).expect("a step");
+        assert!(by_map, "its known way, shorter than its search");
+        assert!(mind.detour.is_none());
+    }
+
+    #[test]
+    fn cut_from_home_by_a_wall_it_knows_no_way_round_it_searches_one_and_comes_round() {
+        // Lot 2b of the mental map (the project lead, 4 December 2026:
+        // « elle doit avoir envie de chercher »): the line home barred by
+        // an obstacle it keeps and no route known, it no longer stays
+        // put. It follows the wall on the side it chose, holding it,
+        // and once round its end the line home is open, or the way round
+        // it in its sight (lot 3): straight home.
+        let (world, rules, mut mind, mut here) = behind_a_wall();
+        let id = world.bodies[0].id();
+        let camp = Pos::new(40, 20);
+        assert!(mind.bars(&world, (here, camp)));
+        let mut path = Vec::new();
+        for _ in 0..200 {
+            let (target, by_map) =
+                set_off(&world, &rules, &mut mind, (id, here, camp)).expect("a way round");
+            assert!(!by_map);
+            if target == camp {
+                break;
+            }
+            assert_ne!(target, here, "it moves on");
+            assert!(
+                clear_line(world.map(), here, target),
+                "it walks open ground it sees"
+            );
+            path.push(target);
+            here = target;
+        }
+        assert!(!path.is_empty(), "it searched");
+        assert!(
+            path.iter().any(|p| p.y > 70),
+            "round the wall's end: {path:?}"
+        );
+        assert!(
+            path.windows(2)
+                .all(|w| w[0].x >= 70 || w[1].x <= 70 || w[1].y > 70),
+            "never through the wall: {path:?}"
+        );
+        assert_eq!(
+            set_off(&world, &rules, &mut mind, (id, here, camp)),
+            Some((camp, false))
+        );
+        assert!(mind.detour_news.contains(&DetourStep::Began));
+        assert!(!mind.detour_news.contains(&DetourStep::GaveUp));
+    }
+
+    #[test]
+    fn stopped_where_it_chose_its_last_point_it_does_not_take_that_way_again() {
+        // Lot 2b, the first run: a body at a bank its feet touch was
+        // refused the same point every tick for five hours (seed 503,
+        // person 25, journée 60). Refused where it chose it, that way is
+        // not taken again.
+        let (world, rules, mut mind, here) = behind_a_wall();
+        let id = world.bodies[0].id();
+        let camp = Pos::new(40, 20);
+        let first = detour_step(&world, &rules, &mut mind, (id, here, camp)).expect("a way round");
+        mind.blocked = Some(Blockage::Water);
+        let again = detour_step(&world, &rules, &mut mind, (id, here, camp)).expect("another");
+        assert_ne!(again, first);
+        mind.blocked = None;
+    }
+
+    #[test]
+    fn refused_with_no_way_far_from_the_bank_it_skirted_it_keeps_the_water_it_saw_there() {
+        // Lot 2b: refused with no way found and no water in its view now,
+        // the water it saw on that line from a point of today's walk (the
+        // bank it skirted) is kept, where it saw it from.
+        let rules = carte_rules();
+        let world = field(100, 50, Pos::new(2, 60));
+        let mut mind = Mind::new(Pos::new(5, 5));
+        let map = world.map().clone();
+        walk_mind(
+            &map,
+            &rules,
+            &mut mind,
+            &line_of(Pos::new(47, 20), Pos::new(47, 60)),
+        );
+        walk_mind(
+            &map,
+            &rules,
+            &mut mind,
+            &line_of(Pos::new(47, 60), Pos::new(2, 60)),
+        );
+        let (spot, far_bank) = (Pos::new(2, 60), Pos::new(70, 60));
+        let kept = mind
+            .keep_obstacle(&world, &rules, (spot, far_bank), Blockage::NoWay)
+            .expect("the water it saw");
+        assert_eq!(kept.cause, Blockage::Water);
+        assert!(mind.bars(&world, (spot, far_bank)));
+        if sight_at(&world, &rules, spot) < 47 {
+            let at: Vec<Pos> = mind
+                .carte
+                .landmarks()
+                .filter(|m| m.barred.is_some())
+                .map(|m| m.at)
+                .collect();
+            assert!(at.iter().all(|p| p.x > 2), "kept where it saw it: {at:?}");
+        }
+    }
+
+    #[test]
+    fn barred_far_from_where_it_set_off_the_line_it_set_off_on_is_kept_barred() {
+        // 7 December 2026 (seed 503, person 38): her way home led her to a
+        // point from which the straight line home crosses a river; the
+        // world stopped her at the water, she went round along the bank,
+        // far, and found no way. Kept only where she stood at the end,
+        // with her thread back the way she came, the line from that point
+        // stayed open in her map, and the next evening her map sent her
+        // there again. The line she set off on is what failed: the water
+        // she saw across it from there is kept with the obstacle.
+        let rules = carte_rules();
+        let camp = Pos::new(100, 20);
+        let mut map = Map::filled(240, 140, Terrain::Grass).with_camp(100, 20);
+        for x in 0..240 {
+            map.set(Pos::new(x, 60), Terrain::Water);
+        }
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let set_off = Pos::new(100, 70);
+        let id = world.spawn_body(set_off);
+        let mut mind = Mind::new(camp);
+        let order = |target| Decision {
+            intention: Intention::MoveTo { body: id, target },
+            why: Why::Night,
+        };
+        set_off_at(&mut mind, set_off, Some(&order(camp)));
+        // The same walk asked again on the way goes on from where it began.
+        set_off_at(&mut mind, Pos::new(110, 70), Some(&order(camp)));
+        assert_eq!(mind.set_off_at, Some((set_off, camp)));
+        // Gone round along the bank, far east, and no way found.
+        let stood = Pos::new(200, 70);
+        assert!(
+            !within(set_off, stood, sight_at(&world, &rules, stood)),
+            "far from where it set off"
+        );
+        let kept = mind
+            .keep_obstacle(&world, &rules, (stood, camp), Blockage::Water)
+            .expect("the water seen");
+        assert_eq!(kept.cause, Blockage::Water);
+        assert!(mind.bars(&world, (stood, camp)));
+        assert!(mind.bars(&world, (set_off, camp)), "the line it set off on");
+        assert!(mind.barred(&world, &rules, (set_off, camp)));
+        // A walk to another goal is another line: nothing of it is kept
+        // there.
+        let mut other = Mind::new(camp);
+        set_off_at(&mut other, set_off, Some(&order(Pos::new(100, 130))));
+        other
+            .keep_obstacle(&world, &rules, (stood, camp), Blockage::Water)
+            .expect("the water seen");
+        assert!(!other.bars(&world, (set_off, camp)));
+    }
+
+    #[test]
+    fn a_ford_in_its_view_nearer_its_goal_it_crosses_there() {
+        // Lot 2b: a river down column 50, one ford in it; barred, the
+        // ford it sees is its way over.
+        let rules = carte_rules();
+        let here = Pos::new(45, 20);
+        let ford = Pos::new(50, 22);
+        let mut map = Map::filled(100, 100, Terrain::Grass).with_camp(5, 5);
+        for y in 0..100 {
+            map.set(Pos::new(50, y), Terrain::Water);
+        }
+        map.set(ford, Terrain::Ford);
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let id = world.spawn_body(here);
+        let mut mind = Mind::new(Pos::new(5, 5));
+        let goal = Pos::new(70, 20);
+        mind.keep_obstacle(&world, &rules, (Pos::new(49, 20), goal), Blockage::Water)
+            .expect("the water seen");
+        assert!(mind.bars(&world, (here, goal)));
+        assert_eq!(
+            detour_step(&world, &rules, &mut mind, (id, here, goal)),
+            Some(ford)
+        );
+    }
+
+    #[test]
+    fn a_search_goes_on_while_what_it_expects_left_costs_no_more_than_its_goal_is_worth() {
+        // The one weighing (5 December 2026): no search gives up at a
+        // number of points. What is left of a way round, as it expects it,
+        // is its learnt detour from here and at least what it walked on it
+        // already; elsewhere it goes on while that costs no more than the
+        // way round it was ready for when it chose; home, while the toll
+        // of that walk on its fatigue, now rather than rested, costs less
+        // than a night out.
+        let mut rules = rules();
+        rules.needs.worth = crate::content::Worth::placeholders();
+        let mut world = field(200, 199, Pos::new(50, 50));
+        let id = world.bodies[0].id();
+        let (here, goal) = (Pos::new(50, 50), Pos::new(150, 50));
+        let mut mind = Mind::new(Pos::new(5, 5));
+        mind.effort_j = (130, 620_000);
+        let news = mind.carte.news();
+        let held = |goal, walked, accepted_kj| Detour {
+            goal,
+            side: 1,
+            start: here,
+            away: false,
+            turned: false,
+            at: here,
+            stood: here,
+            stopped: None,
+            searched: Searched::new(news),
+            walked,
+            accepted_kj,
+        };
+        let ready = search_kj(&world, &rules, (id, here, goal), &mind, 0, false);
+        assert!(ready > 0);
+        mind.detour = Some(held(goal, 0, ready));
+        assert!(detour_step(&world, &rules, &mut mind, (id, here, goal)).is_some());
+        // Walked three times its way already without finding it: it
+        // expects as much again, more than it was ready for.
+        mind.detour = Some(held(goal, 300, ready));
+        assert_eq!(
+            detour_step(&world, &rules, &mut mind, (id, here, goal)),
+            None
+        );
+        assert!(mind.given_up(goal), "given up until news");
+        // Home: rested, the walk costs no toll; tired, its toll against a
+        // night out decides.
+        let camp = mind.ways.home;
+        world.bodies[0].condition.weariness = Gauge::at(95);
+        world.bodies[0].condition.fatigue = Gauge::at(95);
+        mind.out_kj = u64::MAX;
+        mind.detour = Some(held(camp, 300, 0));
+        assert!(detour_step(&world, &rules, &mut mind, (id, here, camp)).is_some());
+        mind.out_kj = 0;
+        mind.detour = Some(held(camp, 300, 0));
+        assert_eq!(
+            detour_step(&world, &rules, &mut mind, (id, here, camp)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_search_never_walks_back_to_a_point_it_reached_and_given_up_waits_for_news() {
+        // Lot 3e of the mental map (5 December 2026, seed 503, person 19,
+        // journée 32): in a dead end, from A the goal's bearing is open to
+        // B, from B the only open bearing is back to A; with no memory of
+        // its points it walked between them 659 times a journée. Now a
+        // point reached is not walked to again: at B, with no other
+        // heading, it gives up; while it learns nothing new it searches no more, even
+        // for another goal in between; news, and it searches again.
+        let rules = carte_rules();
+        let mut map = Map::filled(200, 300, Terrain::Water);
+        for x in 98..=102 {
+            for y in 20..=140 {
+                map.set(Pos::new(x, y), Terrain::Grass);
+            }
+        }
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let a = Pos::new(100, 30);
+        let id = world.spawn_body(a);
+        let goal = Pos::new(100, 250);
+        let mut mind = Mind::new(goal);
+        let b = detour_step(&world, &rules, &mut mind, (id, a, goal)).expect("down the strip");
+        assert!(b.y > a.y, "toward the goal: {b:?}");
+        assert_eq!(
+            detour_step(&world, &rules, &mut mind, (id, b, goal)),
+            None,
+            "from B, A was reached already, and nothing else is open"
+        );
+        assert_eq!(mind.detour_news.last(), Some(&DetourStep::GaveUp));
+        // Another goal in between does not clear it.
+        mind.give_up(Pos::new(1, 1));
+        assert_eq!(detour_step(&world, &rules, &mut mind, (id, a, goal)), None);
+        assert_eq!(mind.detour, None, "no new search");
+        assert_eq!(set_off(&world, &rules, &mut mind, (id, a, goal)), None);
+        // Something new on its map: it searches again.
+        mind.keep_obstacle(&world, &rules, (a, Pos::new(100, 15)), Blockage::Water)
+            .expect("the water seen");
+        assert_eq!(
+            detour_step(&world, &rules, &mut mind, (id, a, goal)),
+            Some(b)
+        );
+    }
+
+    #[test]
+    fn round_a_lake_to_where_it_began_it_tries_the_other_side_then_knows_no_way() {
+        // Lot 2b: its goal on an island, a ring of water round it. Back in
+        // sight of where its search began after walking out of sight of
+        // it, it turns to the other side once; back again, it knows no
+        // way round. No count nor time is written: what it saw.
+        let rules = carte_rules();
+        let mut map = Map::filled(160, 160, Terrain::Grass);
+        for i in 50..=110 {
+            for (x, y) in [(i, 50), (i, 110), (50, i), (110, i)] {
+                map.set(Pos::new(x, y), Terrain::Water);
+            }
+        }
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let mut here = Pos::new(30, 80);
+        let id = world.spawn_body(here);
+        let goal = Pos::new(80, 80);
+        let mut mind = Mind::new(Pos::new(5, 5));
+        mind.keep_obstacle(&world, &rules, (Pos::new(49, 80), goal), Blockage::Water)
+            .expect("the water seen");
+        let mut steps = 0;
+        while let Some(next) = detour_step(&world, &rules, &mut mind, (id, here, goal)) {
+            here = next;
+            steps += 1;
+            assert!(steps < 2000, "it never gives up");
+        }
+        assert!(
+            mind.detour_news.contains(&DetourStep::Turned),
+            "{:?}",
+            mind.detour_news
+        );
+        assert_eq!(mind.detour_news.last(), Some(&DetourStep::GaveUp));
+        assert_eq!(mind.detour, None);
+    }
+
+    #[test]
+    fn every_water_it_knows_barred_thirsty_it_searches_a_way_round_to_the_nearest() {
+        // Lot 2b: the one water it knows lies behind the wall it keeps; it
+        // walks round, not off looking for another.
+        let (mut world, rules, mut mind, here) = behind_a_wall();
+        thirst(&mut world, 60);
+        let id = world.bodies[0].id();
+        let place = DrinkingPlace {
+            stand: Pos::new(40, 30),
+            water: Pos::new(40, 31),
+        };
+        mind.water.insert(place.stand.chunk(), place);
+        assert!(mind.bars(&world, (here, place.stand)));
+        let decision = decide_alone(&world, &rules, id, &mut mind).expect("it walks");
+        let Intention::MoveTo { target, .. } = decision.intention else {
+            panic!("{decision:?}");
+        };
+        assert_eq!(decision.why, Why::Thirst);
+        assert_eq!(
+            mind.detour.map(|d| (d.goal, d.at)),
+            Some((place.stand, target))
+        );
+        assert_eq!(mind.doing, Doing::ToDrink(place));
+    }
+
+    #[test]
+    fn every_place_bearing_it_knows_barred_hungry_it_searches_a_way_round() {
+        // Lot 2b: the place it knows bearing now lies behind the wall it
+        // keeps: a way round to it; one open on its side, it goes there by
+        // its own choice, no way round searched.
+        let (world, rules, mut mind, here) = behind_a_wall();
+        let id = world.bodies[0].id();
+        let bears = Bears {
+            crop: 3,
+            year: 1,
+            kj: 100,
+            per_hour_g: 100,
+        };
+        mind.seasons.learn(1, Some(bears), 0, false);
+        let bearing = || {
+            let mut place = Place::default();
+            place.kinds.push(Seen {
+                kind: 1,
+                plants: 1,
+                holding: 1,
+                best_kj: 100,
+                looked: None,
+            });
+            place
+        };
+        let side = place_side(&rules);
+        let behind = place_of(Pos::new(40, 40), side);
+        mind.places.insert(behind, bearing());
+        assert!(mind.places[&behind].bearing(&mind.seasons).is_some());
+        let goal = place_centre(behind, side);
+        assert!(mind.bars(&world, (here, goal)));
+        let step = barred_food_detour(&world, &rules, (id, here), &mut mind).expect("a way round");
+        assert_eq!(mind.detour.map(|d| (d.goal, d.at)), Some((goal, step)));
+        mind.places
+            .insert(place_of(Pos::new(110, 60), side), bearing());
+        assert_eq!(
+            barred_food_detour(&world, &rules, (id, here), &mut mind),
+            None
+        );
+    }
+
+    #[test]
+    fn a_walk_to_a_trunk_goes_to_the_foot_of_the_tree() {
+        // Lot 2b: a trunk is in plain view; no body means to stand in it.
+        let rules = Content::from_ron(
+            include_str!("../../../content/materials.ron"),
+            crate::content::SAMPLE_SPAWNS,
+            crate::content::SAMPLE_MOVEMENT,
+            crate::content::SAMPLE_NEEDS,
+        )
+        .expect("repository materials parse")
+        .with_species(include_str!("../../../content/species.ron"))
+        .expect("species.ron parses");
+        let world = World::with_valley(Calendar::new(10, 1_000_000).unwrap(), &rules, 768);
+        let side = i32::try_from(world.map().width()).unwrap();
+        let trunk = (0..side * side)
+            .map(|i| Pos::new(i % side, i / side))
+            .find(|&p| world.is_trunk(p))
+            .expect("a trunk in the valley");
+        let here = Pos::new(trunk.x - 6, trunk.y);
+        let to = |target| Decision {
+            intention: Intention::MoveTo {
+                body: BodyId(1),
+                target,
+            },
+            why: Why::Hunger,
+        };
+        let Intention::MoveTo { target, .. } =
+            beside_trunk(&world, &rules, here, to(trunk)).intention
+        else {
+            panic!("a walk");
+        };
+        assert!(within(target, trunk, 1) && target != trunk);
+        assert!(!world.is_trunk(target) && world.map().is_passable(target));
+        let other = beside_trunk(&world, &rules, here, to(target));
+        assert_eq!(
+            other.intention,
+            to(target).intention,
+            "an open tile is left as it is"
+        );
+    }
+
+    #[test]
+    fn it_gathers_from_a_tree_beside_it_never_from_inside_another_trunk() {
+        // 5 December 2026: the nearest tile beside a tree was another
+        // tree's trunk; the walk went to that trunk's foot, out of reach,
+        // and the body stood there all day, asking the walk each tick.
+        let rules = Content::from_ron(
+            include_str!("../../../content/materials.ron"),
+            crate::content::SAMPLE_SPAWNS,
+            crate::content::SAMPLE_MOVEMENT,
+            crate::content::SAMPLE_NEEDS,
+        )
+        .expect("repository materials parse")
+        .with_species(include_str!("../../../content/species.ron"))
+        .expect("species.ron parses");
+        let world = World::with_valley(Calendar::new(10, 1_000_000).unwrap(), &rules, 768);
+        let side = i32::try_from(world.map().width()).unwrap();
+        let (tree, other) = (0..side * side)
+            .map(|i| Pos::new(i % side, i / side))
+            .filter(|&p| world.is_trunk(p))
+            .find_map(|p| {
+                AROUND[1..]
+                    .iter()
+                    .map(|&(dx, dy)| Pos::new(p.x + dx, p.y + dy))
+                    .find(|&q| world.is_trunk(q))
+                    .map(|q| (p, q))
+            })
+            .expect("two trunks side by side in the valley");
+        // It comes from beyond the other trunk.
+        let here = Pos::new(
+            other.x + 3 * (other.x - tree.x),
+            other.y + 3 * (other.y - tree.y),
+        );
+        let stand = tree_stand(&world, &rules, tree, here);
+        assert!(within(stand, tree, 1) && stand != tree);
+        assert!(!world.is_trunk(stand), "{stand:?} is a trunk");
+    }
+
+    #[test]
+    fn walking_astray_in_the_dark_it_never_aims_inside_a_trunk() {
+        // Lot 3e: an aim astray on a trunk was turned to the foot of the
+        // tree, where it stood; the point of its way kept, it asked the
+        // same walk each tick all night.
+        let rules = Content::from_ron(
+            include_str!("../../../content/materials.ron"),
+            crate::content::SAMPLE_SPAWNS,
+            crate::content::SAMPLE_MOVEMENT,
+            crate::content::SAMPLE_NEEDS,
+        )
+        .expect("repository materials parse")
+        .with_species(include_str!("../../../content/species.ron"))
+        .expect("species.ron parses");
+        let world = World::with_valley(Calendar::new(10, 1_000_000).unwrap(), &rules, 768);
+        let side = i32::try_from(world.map().width()).unwrap();
+        let trunk = (0..side * side)
+            .map(|i| Pos::new(i % side, i / side))
+            .find(|&p| world.is_trunk(p))
+            .expect("a trunk in the valley");
+        let target = Pos::new(trunk.x - 8, trunk.y);
+        let aim = on_foot(&world, &rules, trunk, target);
+        assert!(!world.is_trunk(aim), "{aim:?} is a trunk");
+    }
+
+    #[test]
+    fn the_stand_it_drank_from_is_beside_the_water() {
+        // Lot 2b: read a step on, where it stands now; the stand kept is
+        // the open tile beside the water nearest to there (before, it
+        // went back to a stand two tiles off and waited for water).
+        let rules = rules();
+        let world = field(40, 20, Pos::new(5, 5));
+        let water = Pos::new(20, 10);
+        assert_eq!(
+            drinking_stand(&world, &rules, Pos::new(19, 10), water),
+            Pos::new(19, 10)
+        );
+        assert_eq!(
+            drinking_stand(&world, &rules, Pos::new(17, 10), water),
+            Pos::new(19, 10)
+        );
+        assert_eq!(
+            drinking_stand(&world, &rules, Pos::new(23, 12), water),
+            Pos::new(21, 11)
+        );
+    }
+
+    #[test]
+    fn a_place_on_the_camps_side_is_walked_to_straight_and_not_beyond() {
+        let rules = carte_rules();
+        let (world, id, mut mind, _, _) = a_crossing();
+        let here = Pos::new(30, 120);
+        let key = place_of(here, place_side(&rules));
+        mind.places.insert(key, Place::default());
+        let mut news = Vec::new();
+        stand_on(&world, &rules, (id, here), &mut mind, &mut news);
+        assert!(news.is_empty(), "not beyond the water: {news:?}");
+        let target = map_target(
+            &world,
+            &rules,
+            (id, Pos::new(40, 5), key, here),
+            &mut mind,
+            &mut news,
+        );
+        assert_eq!(target, here, "no water seen on the line: straight");
+        assert_eq!(mind.carte.walk, None);
     }
 
     #[test]
@@ -21691,6 +25464,121 @@ mod tests {
     }
 
     #[test]
+    fn food_seen_across_water_a_walk_barred_keeps_the_obstacle_till_doubted() {
+        // Corrected 4 December 2026 (the waste hunt: 2,157 h on seed 503):
+        // a walk to food seen across the water stopped at the water, the
+        // body forgot the food, saw it again at its next thought and
+        // walked again. Then lot 2 of the mental map: what barred the
+        // walk is kept by its map where it stood, and the food beyond is
+        // not walked to while the obstacle bars the line. Then lot 3d:
+        // the river it sees across its line, with no way round it sees,
+        // bars it already, before any walk.
+        let rules = rules();
+        let mut world = field(64, 20, Pos::new(15, 9));
+        let mut events = Vec::new();
+        while world.is_night(&rules) {
+            world.advance(50, &rules, &mut events);
+        }
+        let pos = Pos::new(30, 9);
+        let berries = world.spawn_item("berries", 100, pos);
+        world.bodies[0].condition.deficit_j =
+            u64::from(HUNGRY + 10) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
+        world.bodies[0].condition.hunger = Gauge::at(HUNGRY + 10);
+        world.bodies[0].condition.thirst = Gauge::at(0);
+        let id = world.bodies[0].id();
+        let here = world.bodies[0].pos();
+        let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
+        let mut food = food_now(&world, &rules);
+        let (mut memory, mut news) = (Store::new(), Vec::new());
+        let mut land = Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            food: &mut food,
+            memory: &mut memory,
+            news: &mut news,
+            reserves: &mut pooling::Reserves::default(),
+        };
+        let walks_to = |d: Option<Decision>| matches!(d, Some(Decision { intention: Intention::MoveTo { target, .. }, .. }) if target == pos);
+        let mut mind = Mind::new(Pos::new(5, 5));
+        look(&world, &rules, id, here, &mut mind, &mut land);
+        assert!(mind.food.contains_key(&berries), "seen across the river");
+        assert!(!mind.bars(&world, (here, pos)), "nothing kept yet");
+        assert!(
+            !walks_to(decide(&world, &rules, &mut land, id, &mut mind, 7)),
+            "it sees the river across its line and no way round"
+        );
+        // Barred by the water: the obstacle is kept where it stood (the
+        // world's event does it in a run); seen again, the food is not
+        // walked to.
+        let kept = mind.keep_obstacle(&world, &rules, (here, pos), Blockage::Water);
+        assert!(kept.expect("kept").new);
+        assert!(mind.bars(&world, (here, pos)));
+        (mind.stopped, mind.blocked) = (true, Some(Blockage::Water));
+        assert!(!walks_to(decide(
+            &world, &rules, &mut land, id, &mut mind, 7
+        )));
+        (mind.stopped, mind.blocked) = (false, None);
+        look(&world, &rules, id, here, &mut mind, &mut land);
+        assert!(mind.food.contains_key(&berries), "still seen");
+        assert!(!walks_to(decide(
+            &world, &rules, &mut land, id, &mut mind, 7
+        )));
+        // Unlived for a season, fully doubted (D67): let go, it may try
+        // again.
+        let season = season_days(&world);
+        mind.carte
+            .doubt_obstacles((today_u32(&world) + season, season));
+        assert_eq!(mind.carte.faded(), vec![Fade::Doubt]);
+        assert!(!mind.bars(&world, (here, pos)));
+    }
+
+    #[test]
+    fn food_seen_across_water_with_a_way_round_in_sight_is_walked_to() {
+        // Lot 3d of the mental map: the water it sees across its line
+        // bars the food only when it sees no way round; a gap in the
+        // river within its sight is one.
+        let rules = rules();
+        let mut map = Map::filled(64, 64, Terrain::Grass).with_camp(5, 5);
+        for y in (0..64).filter(|&y| y != 13) {
+            map.set(Pos::new(20, y), Terrain::Water);
+        }
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        world.spawn_body(Pos::new(15, 9));
+        let mut events = Vec::new();
+        while world.is_night(&rules) {
+            world.advance(50, &rules, &mut events);
+        }
+        let pos = Pos::new(30, 9);
+        let berries = world.spawn_item("berries", 100, pos);
+        world.bodies[0].condition.deficit_j =
+            u64::from(HUNGRY + 10) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
+        world.bodies[0].condition.hunger = Gauge::at(HUNGRY + 10);
+        world.bodies[0].condition.thirst = Gauge::at(0);
+        let id = world.bodies[0].id();
+        let here = world.bodies[0].pos();
+        let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
+        let mut food = food_now(&world, &rules);
+        let (mut memory, mut news) = (Store::new(), Vec::new());
+        let mut land = Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            food: &mut food,
+            memory: &mut memory,
+            news: &mut news,
+            reserves: &mut pooling::Reserves::default(),
+        };
+        let mut mind = Mind::new(Pos::new(5, 5));
+        look(&world, &rules, id, here, &mut mind, &mut land);
+        assert!(mind.food.contains_key(&berries));
+        assert!(matches!(
+            decide(&world, &rules, &mut land, id, &mut mind, 7),
+            Some(Decision { intention: Intention::MoveTo { target, .. }, .. }) if target == pos
+        ));
+    }
+
+    #[test]
     fn rotten_food_lying_in_sight_is_seen_for_what_it_is() {
         // D45, amended 3 December 2026: a rotten heap was taken for food,
         // its eating refused, and wanted again at every tick until dawn.
@@ -21813,97 +25701,86 @@ mod tests {
     }
 
     #[test]
-    fn the_way_it_came_keeps_a_point_a_step_cuts_its_loops_and_starts_again_at_home() {
-        let map = Map::filled(2100, 40, Terrain::Grass);
+    fn the_days_thread_keeps_a_point_a_step_cuts_its_loops_and_starts_again_at_a_landmark() {
+        let rules = carte_rules();
+        let map = Map::filled(2100, 60, Terrain::Grass);
         let mut mind = Mind::new(Pos::new(5, 5));
         for x in 5..=60 {
-            mind.walked_to(&map, Pos::new(x, 5));
+            mind.walked_to(&map, &rules, Pos::new(x, 5), 0);
         }
         assert_eq!(
-            mind.trail,
-            vec![Pos::new(21, 5), Pos::new(37, 5), Pos::new(53, 5)]
+            mind.carte.thread(),
+            [Pos::new(21, 5), Pos::new(37, 5), Pos::new(53, 5)]
         );
         // Back on a point kept: the loop is cut there.
         for x in (37..60).rev() {
-            mind.walked_to(&map, Pos::new(x, 5));
+            mind.walked_to(&map, &rules, Pos::new(x, 5), 0);
         }
-        assert_eq!(mind.trail, vec![Pos::new(21, 5), Pos::new(37, 5)]);
+        assert_eq!(mind.carte.thread(), [Pos::new(21, 5), Pos::new(37, 5)]);
         // A long way is kept whole, never halved (the quick memory of the
         // trip, 25 November 2026).
         for x in 38..2000 {
-            mind.walked_to(&map, Pos::new(x, 5));
+            mind.walked_to(&map, &rules, Pos::new(x, 5), 0);
         }
-        assert_eq!(mind.trail.len(), (1997 - 21) / 16 + 1, "a point a step");
-        assert!(mind.trail.windows(2).all(|w| w[1].x - w[0].x == 16));
-        // On its way home it only cuts its way, never adds to it.
-        let before = mind.trail.clone();
-        mind.doing = Doing::Home;
-        mind.walked_to(&map, Pos::new(1000, 30));
-        assert_eq!(mind.trail, before);
-        mind.doing = Doing::Nothing;
-        // Home again: a new way.
-        mind.walked_to(&map, Pos::new(6, 6));
-        assert_eq!(mind.trail, Vec::new());
-        // Another home, another way.
-        mind.walked_to(&map, Pos::new(40, 5));
-        mind.ways.home = Pos::new(40, 40);
-        mind.walked_to(&map, Pos::new(40, 5));
-        assert_eq!(mind.trail, vec![Pos::new(40, 5)]);
+        assert_eq!(
+            mind.carte.thread().len(),
+            (1997 - 21) / 16 + 1,
+            "a point a step"
+        );
+        assert!(
+            mind.carte
+                .thread()
+                .windows(2)
+                .all(|w| w[1].x - w[0].x == 16)
+        );
+        // Home again: back where it started, no route, a new thread.
+        assert_eq!(mind.walked_to(&map, &rules, Pos::new(6, 6), 0), None);
+        assert_eq!(mind.carte.thread(), []);
+        assert_eq!(mind.carte.size().routes, 0);
+        // Another home: the thread from the home it left goes on to it,
+        // and arriving there it is a route between the two homes.
+        mind.walked_to(&map, &rules, Pos::new(40, 5), 0);
+        mind.ways.home = Pos::new(40, 50);
+        mind.walked_to(&map, &rules, Pos::new(40, 5), 0);
+        assert_eq!(mind.carte.thread(), [Pos::new(40, 5)]);
+        let arrived = (6..=40)
+            .filter_map(|y| mind.walked_to(&map, &rules, Pos::new(40, y), 0))
+            .map(|(l, _)| (l.kind, l.new_landmark, l.route))
+            .collect::<Vec<_>>();
+        assert_eq!(arrived, [(carte::Kind::Home, true, Some(false))]);
+        assert_eq!(mind.carte.size().landmarks, 2);
+        // A ford crossed is a landmark too.
+        let mut fords = Map::filled(100, 20, Terrain::Grass);
+        fords.set(Pos::new(30, 5), Terrain::Ford);
+        let mut walker = Mind::new(Pos::new(5, 5));
+        let arrived = (5..=40)
+            .filter_map(|x| walker.walked_to(&fords, &rules, Pos::new(x, 5), 0))
+            .map(|(l, _)| (l.kind, l.route))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            arrived,
+            [(carte::Kind::Home, None), (carte::Kind::Ford, Some(false))]
+        );
     }
 
     #[test]
-    fn the_way_of_a_trip_is_never_cut_across_water_and_thinned_only_along_clear_lines() {
-        // A river at x = 50: out along its west bank, over the ford at the
+    fn the_thread_of_a_trip_is_never_cut_across_water() {
+        // A river at x = 50: out along its west bank, round its end at the
         // south, back up its east bank. The east bank passes within a step
         // of the west bank's points, across the water: never cut there.
+        let rules = carte_rules();
         let mut map = Map::filled(200, 200, Terrain::Grass);
         for y in 0..190 {
             map.set(Pos::new(50, y), Terrain::Water);
         }
         let mut mind = Mind::new(Pos::new(40, 5));
-        for y in 5..=195 {
-            mind.walked_to(&map, Pos::new(42, y));
-        }
-        for x in 42..=54 {
-            mind.walked_to(&map, Pos::new(x, 195));
-        }
-        for y in (20..=195).rev() {
-            mind.walked_to(&map, Pos::new(54, y));
-        }
-        let west = mind.trail.iter().filter(|p| p.x == 42).count();
-        assert_eq!(west, 11, "the west bank kept whole: {:?}", mind.trail);
-        assert!(mind.trail.last().is_some_and(|p| p.x == 54 && p.y < 40));
-        // Past its bound, the points whose neighbours see each other go
-        // first, never one whose loss would cross the river.
-        let mut long = mind.clone();
-        long.trail = (0..=TRAIL_MAX)
-            .map(|i| {
-                let i = i32::try_from(i).unwrap();
-                Pos::new(if i % 2 == 0 { 42 } else { 45 }, 1 + (i % 180))
-            })
-            .collect();
-        thin_way(&map, &mut long.trail);
-        assert!(long.trail.len() <= TRAIL_MAX * 3 / 4);
-        // A zigzag between two rows of water, each point dry: no point's
-        // neighbours see each other, so the oldest go, the latest kept.
-        let n = i32::try_from(TRAIL_MAX).unwrap() + 1;
-        let mut rows = Map::filled(u32::try_from(3 * n + 20).unwrap(), 30, Terrain::Grass);
-        for x in 0..3 * n + 20 {
-            rows.set(Pos::new(x, 10), Terrain::Water);
-            rows.set(Pos::new(x, 20), Terrain::Water);
-        }
-        let zigzag: Vec<Pos> = (0..n)
-            .map(|i| Pos::new(10 + 3 * i, if i % 2 == 0 { 10 } else { 20 }))
-            .collect();
-        for &p in &zigzag {
-            rows.set(p, Terrain::Grass);
-        }
-        let mut wide = mind.clone();
-        wide.trail.clone_from(&zigzag);
-        thin_way(&rows, &mut wide.trail);
-        assert_eq!(wide.trail.len(), TRAIL_MAX * 3 / 4);
-        assert_eq!(wide.trail.last(), zigzag.last());
-        assert!(wide.trail.windows(2).all(|w| w[0].y != w[1].y));
+        let mut way = crossing_way();
+        way.truncate(way.len() - 17);
+        walk_mind(&map, &rules, &mut mind, &way);
+        let thread = mind.carte.thread();
+        let west = thread.iter().filter(|p| p.x == 42).count();
+        assert_eq!(west, 11, "the west bank kept whole: {thread:?}");
+        assert!(thread.last().is_some_and(|p| p.x == 54 && p.y < 40));
     }
 
     #[test]
@@ -21913,27 +25790,32 @@ mod tests {
         let mut brains = piloted(&world);
         let id = world.bodies[0].id();
         let mind = brains.minds.get_mut(&id).unwrap();
-        let way = vec![Pos::new(20, 60), Pos::new(40, 60)];
-        (mind.trail, mind.trail_home) = (way, mind.ways.home);
+        let home = mind.ways.home;
+        mind.walked_to(world.map(), &rules, home, 0);
+        mind.carte
+            .set_thread(vec![Pos::new(20, 60), Pos::new(40, 60)]);
         // Stopped by the river on its way home: back the way it came, the
-        // latest point first.
+        // latest point first (by its map: its thread back to its home).
         (mind.doing, mind.stopped) = (Doing::Home, true);
         let back = decide_alone(&world, &rules, id, mind).expect("it walks back");
         let to = |target| Intention::MoveTo { body: id, target };
         assert_eq!(back.intention, to(Pos::new(40, 60)));
-        // There (or stopped short of it): the point before.
-        mind.stopped = true;
+        // Barred short of it: the point before (lot 3e: stopped short
+        // with nothing barring it, it would walk to the same point).
+        (mind.stopped, mind.blocked) = (true, Some(Blockage::Water));
         let back = decide_alone(&world, &rules, id, mind).expect("on back");
         assert_eq!(back.intention, to(Pos::new(20, 60)));
-        // Its way all walked back: home from there.
-        mind.stopped = true;
+        // Its thread all walked back: its home's landmark, its camp.
+        (mind.stopped, mind.blocked) = (true, Some(Blockage::Water));
         let home = decide_alone(&world, &rules, id, mind).expect("home");
         assert_eq!(home.intention, to(mind.ways.home));
-        // Still stopped: by day it waits for a change, as before.
-        mind.stopped = true;
-        assert!(decide_alone(&world, &rules, id, mind).is_none());
-        assert_eq!(mind.doing, Doing::Nothing);
-        // At night, stopped with no way it knows, it lies down there
+        // Stopped short of it with nothing barring it: its camp still
+        // (lot 3e: before, the point was let go as if barred, its way was
+        // spent, and it waited there for a change).
+        (mind.stopped, mind.blocked) = (true, None);
+        let still = decide_alone(&world, &rules, id, mind).expect("home still");
+        assert_eq!(still.intention, to(mind.ways.home));
+        // At night, barred with no way it knows, it lies down there
         // rather than stand awake till dawn.
         let mut events = Vec::new();
         while !world.is_night(&rules) {
@@ -21944,17 +25826,89 @@ mod tests {
         }
         let mind = brains.minds.get_mut(&id).unwrap();
         (mind.doing, mind.stopped) = (Doing::Home, true);
+        mind.blocked = Some(Blockage::Water);
         let night = decide_alone(&world, &rules, id, mind).expect("it lies down");
         assert_eq!(night.intention, Intention::Sleep { body: id });
+    }
+
+    #[test]
+    fn stopped_in_the_dark_it_weighs_the_rest_of_its_walk_home_against_lying_here() {
+        // The one weighing (5 December 2026) replaces lot 3f's law « seeing
+        // neither its point nor its camp, lost for the night »: stopped by
+        // the dark at the edge of what it sees, it weighs the rest of its
+        // walk home against lying here. Holding nothing, rested, it walks
+        // on (the ignorant's error, if error it is); holding « set off in
+        // the dark, one gets lost », it lies down here by its choice, not
+        // lost.
+        let mut rules = dark_rules();
+        rules.needs.worth = crate::content::Worth::placeholders();
+        (rules.needs.thirst_per_day, rules.needs.hunger_per_day) = (0, 0);
+        let mut world = field(64, 30, Pos::new(40, 10));
+        let mut brains = piloted_with(&world, &rules);
+        let id = world.bodies[0].id();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let home = mind.ways.home;
+        mind.walked_to(world.map(), &rules, home, 0);
+        mind.carte
+            .set_thread(vec![Pos::new(20, 60), Pos::new(40, 60)]);
+        let mut events = Vec::new();
+        while !too_dark(&world, &rules, Pos::new(40, 10)) {
+            world.advance(50, &rules, &mut events);
+        }
+        for body in &mut world.bodies {
+            (body.condition.thirst, body.condition.hunger) = (Gauge::at(0), Gauge::at(0));
+            body.condition.fatigue = Gauge::at(0);
+        }
+        let mind = brains.minds.get(&id).unwrap().clone();
+        let sight = sight_at(&world, &rules, Pos::new(40, 10));
+        assert!(
+            !within(Pos::new(40, 60), Pos::new(40, 10), sight),
+            "{sight}"
+        );
+        // Walking its map's way home, its next point out of its sight.
+        let stopped = |mut m: Mind| {
+            (m.doing, m.stopped, m.blocked) = (Doing::Home, true, None);
+            m.carte.walk = Some(carte::Walk {
+                goal: carte::Goal::Home(home),
+                points: vec![Pos::new(40, 60), home],
+                next: 0,
+                thread: 0,
+                tiles: 80,
+            });
+            m
+        };
+        let mut ignorant = stopped(mind.clone());
+        let (walk, news) = decide_with((&world, &rules), (id, &mut ignorant, &mut Store::new()), 7);
+        assert!(
+            matches!(
+                walk.as_ref().map(|d| &d.intention),
+                Some(Intention::MoveTo { .. })
+            ),
+            "{walk:?} {news:?} {:?}",
+            ignorant.lost_dark
+        );
+        assert!(ignorant.lost_dark.is_none());
+        let mut holder = stopped(mind);
+        let mut memory = Store::new();
+        hold_dark(
+            &rules,
+            (&mut holder, &mut memory),
+            id,
+            (vec![memory::Clue::SetOffLight(3)], 60),
+        );
+        let (night, news) = decide_with((&world, &rules), (id, &mut holder, &mut memory), 7);
+        assert_eq!(night.unwrap().intention, Intention::Sleep { body: id });
+        assert!(holder.lost_dark.is_none(), "by its choice, not lost");
+        assert_eq!(dark_balance(&news).map(|b| b.0), Some(TripChoice::Stay));
     }
 
     #[test]
     fn stopped_short_of_its_camp_it_takes_its_way_up_again_from_where_it_stands() {
         // 3 December 2026 (P4 of the paths study): the way back was taken
         // up at the point it left it, however far behind; it is taken up
-        // at its point nearest its home that it sees (its sight, 60 tiles
-        // here, no water or rock between); none seen, at its point
-        // nearest to where it stands, clear of water and rock.
+        // at its point nearest its home that it sees (within its sight,
+        // 60 tiles here, no water or rock between), its home's landmark
+        // the last point of it (4 December 2026, the mental map).
         let rules = rules();
         let way = vec![
             Pos::new(25, 5),
@@ -21965,25 +25919,37 @@ mod tests {
             Pos::new(85, 40),
         ];
         let home = Pos::new(5, 5);
+        // Its way spent short of its camp, which it sees on a clear line:
+        // it walks there (lot 3d; before, it stood there by day, "no way
+        // left").
         for (river, at, first, then) in [
-            (120, Pos::new(60, 10), Pos::new(25, 5), home),
-            (120, Pos::new(100, 30), Pos::new(65, 5), Pos::new(45, 5)),
-            (40, Pos::new(60, 10), Pos::new(45, 5), Pos::new(25, 5)),
+            (120, Pos::new(60, 10), home, Some(home)),
+            (
+                120,
+                Pos::new(100, 30),
+                Pos::new(45, 5),
+                Some(Pos::new(25, 5)),
+            ),
+            (40, Pos::new(60, 10), Pos::new(45, 5), Some(Pos::new(25, 5))),
         ] {
             let world = field(128, river, at);
             let mut brains = piloted(&world);
             let id = world.bodies[0].id();
             let mind = brains.minds.get_mut(&id).unwrap();
             assert_eq!(mind.ways.home, home);
-            (mind.trail, mind.trail_home) = (way.clone(), mind.ways.home);
+            mind.walked_to(world.map(), &rules, home, 0);
+            mind.carte.set_thread(way.clone());
             (mind.doing, mind.stopped) = (Doing::Home, true);
             let to = |target| Intention::MoveTo { body: id, target };
             // Before: back to (85, 40), farther from its camp.
             let back = decide_alone(&world, &rules, id, mind).expect("it walks back");
             assert_eq!(back.intention, to(first), "river at x {river}, from {at:?}");
+            // Barred short of that point (lot 3e: with nothing barring it,
+            // it walks to the same point still).
             mind.stopped = true;
-            let back = decide_alone(&world, &rules, id, mind).expect("on back");
-            assert_eq!(back.intention, to(then), "river at x {river}, from {at:?}");
+            mind.blocked = (first != home).then_some(Blockage::Water);
+            let back = decide_alone(&world, &rules, id, mind).map(|d| d.intention);
+            assert_eq!(back, then.map(to), "river at x {river}, from {at:?}");
         }
     }
 
@@ -22016,14 +25982,171 @@ mod tests {
 
     /// `mind` walks from `from` along `legs`, tile by tile, each leg
     /// straight along x or y.
-    fn walk_legs(map: &Map, mind: &mut Mind, from: Pos, legs: &[Pos]) {
+    fn walk_legs(map: &Map, rules: &Content, mind: &mut Mind, from: Pos, legs: &[Pos]) {
         let mut at = from;
+        mind.walked_to(map, rules, at, 0);
         for &to in legs {
             while at != to {
                 at = Pos::new(at.x + (to.x - at.x).signum(), at.y + (to.y - at.y).signum());
-                mind.walked_to(map, at);
+                mind.walked_to(map, rules, at, 0);
             }
         }
+    }
+
+    #[test]
+    fn in_the_dark_it_keeps_to_its_way_home_not_its_camp_heard_and_stopped_off_it_lies_down() {
+        // Corrected 4 December 2026 (fix 2 of the study of the nights
+        // out; body 38, seed 503, 39 nights on the wrong bank): hearing
+        // its camp across the lake in the dark, it aimed at it, was
+        // barred, and each stop let a point of its way go that it never
+        // walked to. Lot 3 of the mental map (seed 503: 1,200 walks home
+        // barred a run, the camp heard across the water): walking its
+        // known way, a voice heard is a bearing, not a way; it keeps to
+        // its way and comes home round the lake. Stopped off its way by
+        // the water in the dark, it lies down there till the light.
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        let here = Pos::new(55, 50);
+        let (mut world, a, _) = lake_between(here);
+        let id = world.bodies[0].id();
+        // Someone lies at its camp: it hears the camp across the lake.
+        world.spawn_body(a);
+        let mut brains = piloted_with(&world, &rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.ways.home = a;
+        // Its day: from home round the lake's south end, to the far bank.
+        walk_legs(
+            world.map(),
+            &rules,
+            mind,
+            a,
+            &[Pos::new(10, 110), Pos::new(55, 110), here],
+        );
+        let way = mind.carte.thread().to_vec();
+        assert!(way.len() > 4, "{way:?}");
+        let mut events = Vec::new();
+        while !too_dark(&world, &rules, here) {
+            world.advance(50, &rules, &mut events);
+        }
+        for body in &mut world.bodies {
+            (body.condition.thirst, body.condition.hunger) = (Gauge::at(0), Gauge::at(0));
+        }
+        assert!(hears_camp(&world, &rules, (id, here, a)), "its camp heard");
+        let target = |d: Option<Decision>| match d.map(|d| d.intention) {
+            Some(Intention::MoveTo { target, .. }) => target,
+            other => panic!("{other:?}"),
+        };
+        // Stopped, not barred: it walks its way, not to the camp it hears
+        // across the lake; its thread kept.
+        let mut lost = brains.clone();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, None);
+        let to = target(decide_alone(&world, &rules, id, mind));
+        assert_ne!(to, a, "not at its camp across the water");
+        assert!(mind.carte.walk.is_some(), "its way");
+        assert_eq!(mind.carte.thread(), &way[..], "its thread kept");
+        // On through the night, a point of its way after the other: it
+        // comes home round the lake.
+        let mut at = here;
+        let mut to = to;
+        for _ in 0..4 * way.len() {
+            assert!(clear_line(world.map(), at, to), "never across the lake");
+            at = to;
+            world.teleport(id, at, &rules, &mut Vec::new());
+            if within(at, a, HOME_TILES) {
+                break;
+            }
+            (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, None);
+            to = target(decide_alone(&world, &rules, id, mind));
+        }
+        assert!(within(at, a, HOME_TILES), "home round the lake: {at:?}");
+        // Stopped by the water in the dark, off its way and off its home
+        // ground (this small map lies all within `camp_known_m`; on it, it
+        // goes round as by day, 7 December 2026): it lies down where it
+        // stands, lost till the light.
+        rules.movement.light.as_mut().unwrap().camp_known_m = 0;
+        let mind = lost.minds.get_mut(&id).unwrap();
+        world.teleport(id, here, &rules, &mut Vec::new());
+        mind.keep_obstacle(&world, &rules, (here, a), Blockage::Water);
+        (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, Some(Blockage::Water));
+        let d = decide_alone(&world, &rules, id, mind).map(|d| d.intention);
+        assert!(matches!(d, Some(Intention::Sleep { .. })), "{d:?}");
+        assert!(mind.lost_dark.is_some(), "lost in the dark");
+    }
+
+    #[test]
+    fn a_spot_of_a_square_it_lived_is_walked_to_by_its_way_and_never_barred() {
+        // Lot 3 of the mental map (the project lead, 4 December 2026: «
+        // pour retourner à un endroit où on est déjà allé, il ne devrait
+        // pas y avoir de chemin barré »). It walked from home round the
+        // lake to the far bank. A spot by its home, across the lake, is
+        // in a square it lived: an obstacle kept on this bank does not
+        // bar it, and the walk goes by its way, never across the lake. A
+        // spot across the lake in a square it never lived is out of reach
+        // from here.
+        let rules = rules();
+        let here = Pos::new(55, 50);
+        let (world, a, _) = lake_between(here);
+        let id = world.bodies[0].id();
+        let mut brains = piloted_with(&world, &rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.ways.home = a;
+        walk_legs(
+            world.map(),
+            &rules,
+            mind,
+            a,
+            &[Pos::new(10, 110), Pos::new(55, 110), here],
+        );
+        mind.keep_obstacle(&world, &rules, (here, a), Blockage::Water);
+        let by_home = Pos::new(12, 52);
+        let never = Pos::new(20, 20);
+        assert!(mind.bars(&world, (here, by_home)), "the lake kept");
+        assert!(
+            !mind.barred(&world, &rules, (here, by_home)),
+            "its way leads there"
+        );
+        assert!(
+            mind.barred(&world, &rules, (here, never)),
+            "no way known there"
+        );
+        assert!(matches!(
+            mind.reach(&world, &rules, (here, by_home)),
+            MapReach::Known(_)
+        ));
+        assert_eq!(mind.reach(&world, &rules, (here, never)), MapReach::Barred);
+        assert_eq!(
+            mind.reach(&world, &rules, (here, Pos::new(60, 60))),
+            MapReach::Seen
+        );
+        // Thirsty for a water it drank at by its home: by its way.
+        mind.doing = Doing::ToDrink(DrinkingPlace {
+            stand: by_home,
+            water: Pos::new(11, 52),
+        });
+        let walk = |target: Pos| Decision {
+            intention: Intention::MoveTo { body: id, target },
+            why: Why::Thirst,
+        };
+        let mut at = here;
+        for _ in 0..64 {
+            let d = by_known_way(&world, &rules, at, mind, walk(by_home));
+            let Intention::MoveTo { target, .. } = d.intention else {
+                panic!("{d:?}");
+            };
+            assert!(clear_line(world.map(), at, target), "{at:?} -> {target:?}");
+            if target == by_home {
+                break;
+            }
+            at = target;
+            mind.stopped = true;
+            point_reached(mind, at);
+            mind.stopped = false;
+        }
+        assert!(
+            clear_line(world.map(), at, by_home) && at.y > 50,
+            "round the lake to its water: {at:?}"
+        );
     }
 
     #[test]
@@ -22033,7 +26156,7 @@ mod tests {
         // endroit". It walked from its home A to its new home B round the
         // lake; its home going back to A, it sets off by that way, never
         // straight into the lake.
-        let rules = trips_rules(0);
+        let rules = trips_rules();
         let (mut world, a, b) = lake_between(Pos::new(90, 50));
         // A load for its hearth takes it home (O3, amended 2 December 2026).
         let first_body = world.bodies[0].id();
@@ -22043,22 +26166,22 @@ mod tests {
         let id = world.bodies[0].id();
         let mut brains = piloted_with(&world, &rules);
         let mind = brains.minds.get_mut(&id).unwrap();
-        (mind.ways.home, mind.trail_home, mind.home_ways.left_home) = (a, a, a);
-        // Its home moves to B: it walks there round the lake's end.
+        mind.ways.home = a;
+        mind.walked_to(map, &rules, a, 0);
+        // Its home moves to B: it walks there round the lake's end;
+        // arriving, the route between its homes is learnt.
         mind.ways.home = b;
         walk_legs(
             map,
+            &rules,
             mind,
             a,
             &[Pos::new(10, 110), Pos::new(90, 110), Pos::new(90, 50)],
         );
-        mind.sync_trail(map, &rules, b);
-        assert!(!mind.home_ways.open, "at its new home the way is walked");
-        assert_eq!(mind.home_ways.left_home, a);
-        let way = mind.home_ways.left.clone();
-        assert!(way.len() >= 2, "{way:?}");
-        assert!(way.len() < 25, "kept coarse: {way:?}");
-        assert!(way.windows(2).all(|w| clear_line(map, w[0], w[1])));
+        let size = mind.carte.size();
+        assert_eq!((size.landmarks, size.routes), (2, 1));
+        assert!(size.elbows >= 1, "round the lake: {size:?}");
+        assert!(size.elbows < 25, "kept coarse: {size:?}");
         // Its home goes back to A (a trial given up): by the way it walked,
         // the latest point first, then point by point, then home.
         mind.ways.home = a;
@@ -22081,9 +26204,12 @@ mod tests {
             other => panic!("{other:?}"),
         }];
         assert_ne!(targets[0], a, "not straight into the lake");
-        assert_eq!(Some(targets[0]), way.last().copied());
         assert!(news.iter().any(|n| matches!(n, News::WayRemembered { .. })));
-        for _ in 0..=way.len() {
+        for _ in 0..=size.elbows + 2 {
+            // It walks there and stops (lot 3e: stopped short with nothing
+            // barring it, it would walk to the same point).
+            let there = *targets.last().unwrap();
+            world.bodies[0].at = there.centre();
             mind.stopped = true;
             match decide_alone(&world, &rules, id, mind).map(|d| d.intention) {
                 Some(Intention::MoveTo { target, .. }) => targets.push(target),
@@ -22093,6 +26219,7 @@ mod tests {
                 break;
             }
         }
+        let map = world.map();
         assert_eq!(targets.last(), Some(&a), "{targets:?}");
         let mut legs = vec![b];
         legs.extend(&targets);
@@ -22104,7 +26231,7 @@ mod tests {
 
     #[test]
     fn with_no_way_walked_between_its_homes_a_body_walks_home_straight_as_before() {
-        let rules = trips_rules(0);
+        let rules = trips_rules();
         let (mut world, a, b) = lake_between(Pos::new(90, 50));
         // A load for its hearth takes it home (O3, amended 2 December 2026).
         let first_body = world.bodies[0].id();
@@ -22113,7 +26240,8 @@ mod tests {
         let mut brains = piloted_with(&world, &rules);
         let mind = brains.minds.get_mut(&id).unwrap();
         // Its home was B; it never walked from A: its home now A.
-        (mind.ways.home, mind.trail_home, mind.home_ways.left_home) = (b, b, b);
+        mind.ways.home = b;
+        mind.walked_to(world.map(), &rules, b, 0);
         mind.ways.home = a;
         let walk = decide_alone(&world, &rules, id, mind).expect("it goes home");
         assert_eq!(
@@ -22123,7 +26251,7 @@ mod tests {
                 target: a
             }
         );
-        assert!(!mind.home_ways.remembered);
+        assert_eq!(mind.carte.walk, None, "no way by its map");
         // Stopped by the lake, no way it came: it waits for a change.
         mind.stopped = true;
         assert!(decide_alone(&world, &rules, id, mind).is_none());
@@ -22287,8 +26415,9 @@ mod tests {
                     Pos::new(500, 500),
                     &mut mind,
                     (7, 0, 0),
-                    Why::Thirst,
+                    (Why::Thirst, &|_| true),
                 )
+                .expect("a leg")
                 .intention
                 {
                     Intention::MoveTo { target, .. } => target,
@@ -22310,6 +26439,7 @@ mod tests {
 
     #[test]
     fn the_spiral_starts_again_where_it_stands_each_day() {
+        // Looking for water (food goes the least known way, O15).
         let world = field(1000, 999, Pos::new(5, 5));
         let mut mind = Mind::new(Pos::new(5, 5));
         let leg = |mind: &mut Mind, day: u64| match explore(
@@ -22319,8 +26449,9 @@ mod tests {
             Pos::new(500, 500),
             mind,
             (7, day, 0),
-            Why::Hunger,
+            (Why::Thirst, &|_| true),
         )
+        .expect("a leg")
         .intention
         {
             Intention::MoveTo { target, .. } => target,
@@ -22349,36 +26480,41 @@ mod tests {
             here,
             mind,
             (7, day, comings),
-            need,
+            (need, &|_| true),
         )
+        .expect("a leg")
         .intention
         {
             Intention::MoveTo { target, .. } => target,
             other => panic!("{other:?}"),
         };
         let ring = |p: Pos| (p.x - camp.x).abs().max((p.y - camp.y).abs());
-        // Day 3: its first leg, a sight out; there it looks again for food:
-        // that way is known bare to its end.
+        // Day 3: its first leg, a sight out the way it knows least (O15);
+        // there it looks again for food: that way is known bare to its end,
+        // and the next leg goes on that way, a sight beyond.
         let first = leg(&mut mind, camp, (3, 0), Why::Hunger);
         assert_eq!(ring(first), 60);
-        let second = leg(&mut mind, first, (3, 0), Why::Hunger);
-        assert_eq!(ring(second), 60, "the next way is not known bare");
         let dir = octant(first.x - camp.x, first.y - camp.y);
+        let second = leg(&mut mind, first, (3, 0), Why::Hunger);
         assert_eq!(mind.bare.tiles[dir], 60);
         assert!(
             mind.bare
                 .holds(Pos::new(first.x.midpoint(camp.x), first.y.midpoint(camp.y)))
         );
-        // Stopped short of the second leg: not known bare.
+        assert_eq!(octant(second.x - camp.x, second.y - camp.y), dir);
+        assert_eq!(ring(second), 120, "the same way, beyond the bare land");
+        // Stopped short of the second leg: not known bare farther; from
+        // where it stands, a sight beyond it.
         let third = leg(&mut mind, Pos::new(800, 800), (3, 0), Why::Hunger);
-        let second_dir = octant(second.x - camp.x, second.y - camp.y);
-        assert_eq!(mind.bare.tiles[second_dir], 0);
-        assert_ne!(third, second);
-        // The next day: the spiral starts by the camp again, but that way
-        // goes straight beyond what it knows bare.
+        assert_eq!(mind.bare.tiles[dir], 60);
+        assert_eq!(ring(third), 360);
+        // A place known that way: the way is no longer the least known.
+        let side = place_side(&rules());
+        let at = place_of(Pos::new(first.x, first.y), side);
+        mind.places.insert(at, Place::default());
         let next = leg(&mut mind, camp, (4, 0), Why::Hunger);
-        assert_eq!(octant(next.x - camp.x, next.y - camp.y), dir);
-        assert_eq!(ring(next), 120, "beyond the bare land");
+        assert_ne!(octant(next.x - camp.x, next.y - camp.y), dir);
+        mind.places.clear();
         // Looking for water, the bare land does not count.
         let mut thirsty = mind.clone();
         thirsty.walks_day = 0;
@@ -22394,27 +26530,26 @@ mod tests {
         assert!(!mind.bare.any());
     }
 
-    /// The content with the trips' choice always out (`percent` 100) or
-    /// never (0), whatever the will.
-    fn trips_rules(percent: u32) -> Content {
+    /// The content with the trips' choice on (amended 6 December 2026:
+    /// before, a chance by will, read no more since the weighing chooses).
+    fn trips_rules() -> Content {
         let mut rules = rules();
-        rules.needs.trips = crate::content::Trips {
-            stay_percent_by_will: vec![(0, percent)],
-            go_on_percent_by_will: vec![(0, percent)],
-            sleep_out_percent: 0,
-            choice_beyond_minutes: 30,
-        };
+        rules.needs.trips = Some(crate::content::Trips::placeholders());
         rules
     }
 
     #[test]
     fn at_its_point_of_no_return_a_body_chooses_by_what_it_perceives() {
-        let rules = trips_rules(100);
+        let rules = trips_rules();
         let camp = Pos::new(5, 5);
         let mut world = field(1000, 999, Pos::new(600, 5));
         let id = world.bodies[0].id();
         let mut events = Vec::new();
-        let turn = |world: &World, rules: &Content, mind: &mut Mind, hungry: bool| {
+        let turn_with = |world: &World,
+                         rules: &Content,
+                         mind: &mut Mind,
+                         hungry: bool,
+                         home_seen: (u64, u64)| {
             let body = world.body(id).unwrap();
             let mut news = Vec::new();
             let food = food_now(world, rules);
@@ -22423,16 +26558,19 @@ mod tests {
                 rules,
                 (id, body, body.pos()),
                 mind,
-                (&food, 7, hungry),
+                (&food, hungry, home_seen),
                 (&Store::new(), &mut news),
             );
             news
         };
+        let turn = |world: &World, rules: &Content, mind: &mut Mind, hungry: bool| {
+            turn_with(world, rules, mind, hungry, (0, u64::MAX))
+        };
         // In the morning, far but with the day before it: nothing to
-        // choose yet, a tick to look again at.
+        // choose yet, its hour set (step 3 of the core refound).
         let mut mind = Mind::new(camp);
         assert_eq!(turn(&world, &rules, &mut mind, false), Vec::new());
-        let at = mind.turn_at.expect("a tick to look again");
+        let at = mind.clock.expect("its hour set").at;
         assert!(at > world.tick().0);
         // Until the walk home takes the rest of the light.
         while past_no_return(
@@ -22447,65 +26585,121 @@ mod tests {
         }
         assert!(!world.is_night(&rules));
         assert!(world.tick().0 >= at, "never earlier than it looked");
-        let chosen = |hungry: bool, mind: &mut Mind| {
-            let news = turn(&world, &rules, mind, hungry);
+        world.bodies[0].condition.hunger = Gauge::at(60);
+        let chosen = |hungry: bool, mind: &mut Mind, home_seen: (u64, u64)| {
+            let news = turn_with(&world, &rules, mind, hungry, home_seen);
             match news[..] {
                 [News::Turned { choice, when, .. }] => (choice, when),
                 ref other => panic!("{other:?}"),
             }
         };
-        // Hungry, no food in sight: home.
+        // The one weighing (5 December 2026): no dice, the best plan wins.
+        // Hungry, no food in sight, its hearth's share known: home.
         let mut mind = Mind::new(camp);
         assert_eq!(
-            chosen(true, &mut mind),
+            chosen(true, &mut mind, (5_000, u64::MAX)),
             (TripChoice::Home, TripWhen::NoReturn)
         );
         assert!(!mind.on_trip(today(&world)));
-        // Once a day.
-        assert_eq!(turn(&world, &rules, &mut mind, false), Vec::new());
-        // Not hungry, no food in sight: it goes on.
+        // Weighed once, at its hour: the next thought holds its choice.
+        assert_eq!(
+            turn_with(&world, &rules, &mut mind, true, (5_000, u64::MAX)),
+            Vec::new()
+        );
+        assert_eq!(mind.out.map(|o| o.1), Some(TripChoice::Home));
+        // Food lying in its sight, its store not met: it stays.
         let mut mind = Mind::new(camp);
-        assert_eq!(chosen(false, &mut mind).0, TripChoice::On);
+        mind.food.insert(ItemId(1), (Pos::new(605, 6), 500));
+        assert_eq!(chosen(true, &mut mind, (0, 4_000)).0, TripChoice::Stay);
         assert!(mind.on_trip(today(&world)));
-        // Food in sight: it stays, hungry or not.
+        // The same food, its store met and not hungry: nothing out is worth
+        // its night at home.
         let mut mind = Mind::new(camp);
-        mind.food.insert(ItemId(1), Pos::new(605, 6));
-        assert_eq!(chosen(true, &mut mind).0, TripChoice::Stay);
-        // The timid by the content's chance (0 here): home, food or not.
-        let never = trips_rules(0);
-        let mut mind = Mind::new(camp);
-        mind.food.insert(ItemId(1), Pos::new(605, 6));
-        let news = turn(&world, &never, &mut mind, false);
-        assert!(matches!(
-            news[..],
-            [News::Turned {
-                choice: TripChoice::Home,
-                ..
-            }]
-        ));
-        // Its way to sleep out raises the chance.
-        let mut way = never.clone();
-        way.needs.trips.sleep_out_percent = 100;
-        let mut mind = Mind::new(camp);
-        mind.ways.sleep_out = true;
-        let news = turn(&world, &way, &mut mind, false);
-        assert!(matches!(
-            news[..],
-            [News::Turned {
-                choice: TripChoice::On,
-                ..
-            }]
-        ));
+        mind.food.insert(ItemId(1), (Pos::new(605, 6), 500));
+        assert_eq!(chosen(false, &mut mind, (0, 0)).0, TripChoice::Home);
         // Off: nobody chooses.
         let mut off = rules.clone();
-        off.needs.trips = crate::content::Trips::default();
+        off.needs.trips = None;
         let mut mind = Mind::new(camp);
         assert_eq!(turn(&world, &off, &mut mind, false), Vec::new());
     }
 
     #[test]
+    fn near_its_camp_its_hour_weighs_home_or_on_never_lying_out() {
+        // Step 3 of the core refound (7 December 2026): the hour rings near
+        // the camp too; within `trips.choice_beyond_minutes` lying out is
+        // no plan.
+        let rules = trips_rules();
+        let camp = Pos::new(5, 5);
+        let chosen = |at: Pos| {
+            let world = field(1000, 999, at);
+            let id = world.bodies[0].id();
+            let body = world.body(id).unwrap();
+            let mut mind = Mind::new(camp);
+            mind.food
+                .insert(ItemId(1), (Pos::new(at.x + 2, at.y + 1), 500));
+            let mut c = clock::reckon(&world, &rules, body, &mind, at).expect("away");
+            c.at = 0;
+            mind.clock = Some(c);
+            let food = food_now(&world, &rules);
+            let mut news = Vec::new();
+            trip_turn(
+                &world,
+                &rules,
+                (id, body, at),
+                &mut mind,
+                (&food, true, (0, 4_000)),
+                (&Store::new(), &mut news),
+            );
+            let rested = mind.clock.and_then(|c| c.rested);
+            (mind.out.map(|o| o.1), rested.is_some())
+        };
+        let near = Pos::new(40, 5);
+        assert_ne!(chosen(near).0, Some(TripChoice::Stay));
+        assert!(chosen(near).0.is_some(), "it weighed");
+        assert!(chosen(near).1, "what it rested on kept");
+    }
+
+    #[test]
+    fn a_night_out_it_chose_is_weighed_again_once_on_a_gap() {
+        // Step 3 of the core refound: a « stay » rests on what it saw and
+        // felt; its hunger met since, it weighs again, once.
+        let rules = trips_rules();
+        let camp = Pos::new(5, 5);
+        let at = Pos::new(600, 5);
+        let world = field(1000, 999, at);
+        let id = world.bodies[0].id();
+        let body = world.body(id).unwrap();
+        let mut mind = Mind::new(camp);
+        let mut c = clock::reckon(&world, &rules, body, &mind, at).expect("away");
+        c.answered = true;
+        c.rested = Some((false, true, false));
+        mind.clock = Some(c);
+        mind.out = Some((today(&world), TripChoice::Stay));
+        mind.trip_from = Some(today(&world));
+        let food = food_now(&world, &rules);
+        let turn = |mind: &mut Mind, hungry: bool| {
+            let mut news = Vec::new();
+            trip_turn(
+                &world,
+                &rules,
+                (id, body, at),
+                mind,
+                (&food, hungry, (0, 4_000)),
+                (&Store::new(), &mut news),
+            );
+        };
+        // Still hungry: nothing changed, nothing weighed.
+        turn(&mut mind, true);
+        assert!(!mind.clock.unwrap().again);
+        // Its hunger met: a gap, weighed again.
+        turn(&mut mind, false);
+        assert!(mind.clock.unwrap().again);
+    }
+
+    #[test]
     fn out_on_a_trip_it_sleeps_where_it_stands_and_chooses_again_each_morning() {
-        let rules = trips_rules(100);
+        let rules = trips_rules();
         let camp = Pos::new(5, 5);
         let mut world = field(1000, 999, Pos::new(600, 5));
         let id = world.bodies[0].id();
@@ -22541,16 +26735,11 @@ mod tests {
         }
         let night = decide_alone(&world, &rules, id, &mut mind).expect("it lies down");
         assert_eq!(night.intention, Intention::Sleep { body: id });
-        // Without the trip, it walks home in the dark, as before.
-        let mut day_trip = Mind::new(camp);
+        // Without the trip, it walks home in the dark, as before, by the
+        // way it walked out (6 December 2026).
+        let mut day_trip = came_from(&world, &rules, camp, id);
         let home = decide_alone(&world, &rules, id, &mut day_trip).expect("home");
-        assert_eq!(
-            home.intention,
-            Intention::MoveTo {
-                body: id,
-                target: camp
-            }
-        );
+        assert!(homeward(&world, &home.intention, (id, camp)), "{home:?}");
         // The next morning, its first thought away: it chooses again.
         while world.is_night(&rules) {
             world.advance(50, &rules, &mut events);
@@ -22567,13 +26756,12 @@ mod tests {
             &rules,
             (id, body, body.pos()),
             &mut mind,
-            (&food, 7, false),
+            (&food, false, (0, u64::MAX)),
             (&Store::new(), &mut news),
         );
         assert!(matches!(
             news[..],
             [News::Turned {
-                choice: TripChoice::On,
                 when: TripWhen::Morning,
                 nights: 1,
                 ..
@@ -22589,7 +26777,7 @@ mod tests {
             &rules,
             (id, body, body.pos()),
             &mut mind,
-            (&food, 7, false),
+            (&food, false, (0, u64::MAX)),
             (&Store::new(), &mut news),
         );
         assert_eq!(mind.trip_from, None);
@@ -22608,8 +26796,9 @@ mod tests {
             here,
             mind,
             (7, 4, 0),
-            need,
+            (need, &|_| true),
         )
+        .expect("a leg")
         .intention
         {
             Intention::MoveTo { target, .. } => target,
@@ -22628,25 +26817,46 @@ mod tests {
             leg(&mut bare, Pos::new(300, 100), Why::Hunger),
             Pos::new(560, 100)
         );
-        // South-west of its camp: on south-west (clamped to the map).
-        assert_eq!(
-            leg(&mut mind, Pos::new(40, 160), Why::Explore),
-            Pos::new(0, 220)
-        );
-        // Not going on: the spiral round where it stands (3 December
-        // 2026, P6; before, round the camp).
+        // South-west of its camp, the map's west edge in its sight: no
+        // leg that way, beyond the land it sees end (lot C of the wakes,
+        // 6 December 2026; before, on south-west, cut at the edge, at
+        // (0, 220)); the way it knows least of those left.
+        let along = leg(&mut mind, Pos::new(40, 160), Why::Explore);
+        assert!(along.x > 0, "not cut at the edge: {along:?}");
+        // Not going on: the way it knows least from its camp, a sight
+        // beyond where it stands (O15, 4 December 2026; before, a spiral),
+        // the leg set off from where it stands (lot A, 5 December 2026:
+        // before, aimed from its camp, across the land).
+        let from = |p: Pos, h: Pos| (p.x - h.x).abs().max((p.y - h.y).abs());
+        // (Or as far as the map's edge, clamped.)
+        let edge = |p: Pos| p.x == 0 || p.y == 0 || p.x == 999 || p.y == 999;
         let mut day = Mind::new(camp);
-        let spiral = leg(&mut day, Pos::new(300, 100), Why::Hunger);
-        assert!((spiral.x - 300).abs().max((spiral.y - 100).abs()) <= 60);
-        // Back by its camp, the spiral turns round the camp again.
+        let far_on = leg(&mut day, Pos::new(300, 100), Why::Hunger);
+        assert!(
+            from(far_on, Pos::new(300, 100)) == 60 || edge(far_on),
+            "{far_on:?}"
+        );
+        let mut day = Mind::new(camp);
         let near = leg(&mut day, Pos::new(110, 100), Why::Hunger);
-        assert!((near.x - camp.x).abs().max((near.y - camp.y).abs()) <= 60);
+        assert!(
+            from(near, Pos::new(110, 100)) == 60 || edge(near),
+            "{near:?}"
+        );
+        // Known bare out to 400 tiles that way, from by its camp: beyond
+        // it, from where it stands.
+        let mut bare = Mind::new(camp);
+        bare.bare.tiles = [400; 8];
+        let beyond = leg(&mut bare, Pos::new(110, 100), Why::Hunger);
+        assert!(
+            from(beyond, Pos::new(110, 100)) == 450 || edge(beyond),
+            "{beyond:?}"
+        );
     }
 
     /// `rules` that learn the dark (1 December 2026): the light, the
     /// learning, the problems, trips that never stay out.
     fn dark_rules() -> Content {
-        let mut rules = trips_rules(0);
+        let mut rules = trips_rules();
         rules.movement.light = Some(crate::content::Light::placeholders());
         rules.needs.learning = Some(crate::content::Learning::placeholders());
         rules.needs.problems = crate::content::Problems::placeholders();
@@ -22661,8 +26871,19 @@ mod tests {
         id: BodyId,
         (suspects, strength): (Vec<memory::Clue>, u8),
     ) {
+        hold_belief(rules, (mind, memory), id, ("lost_dark", suspects, strength));
+    }
+
+    /// `mind` holds, alone, a fear of `problem` of `strength` accusing
+    /// `suspects`, its record in `memory`.
+    fn hold_belief(
+        rules: &Content,
+        (mind, memory): (&mut Mind, &mut Store),
+        id: BodyId,
+        (problem, suspects, strength): (&str, Vec<memory::Clue>, u8),
+    ) {
         let learning = rules.needs.learning.as_ref().unwrap();
-        let kind = rules.needs.problems.kind_of("lost_dark").unwrap();
+        let kind = rules.needs.problems.kind_of(problem).unwrap();
         let mut suspects: Vec<memory::Suspect> = suspects
             .into_iter()
             .map(|clue| memory::Suspect {
@@ -22693,81 +26914,6 @@ mod tests {
             strength,
             lesson: false,
         }];
-    }
-
-    #[test]
-    fn a_holder_of_the_dark_sets_off_while_its_walk_and_its_margin_fit_the_light_left() {
-        // 1 December 2026 (step 3): 100 tiles from its camp, within the
-        // half hour where nobody chooses, as the sun goes down. Holding
-        // "set off in the dark, one gets lost", it chooses home when the
-        // light left on the sky is its walk and its margin; a stronger
-        // belief earlier; one holding nothing does not choose (it walks
-        // home at nightfall, and may get lost: the ignorant's error).
-        let rules = dark_rules();
-        let camp = Pos::new(5, 5);
-        let near = Pos::new(105, 5);
-        let mut world = field(1000, 999, near);
-        let id = world.bodies[0].id();
-        let mut events = Vec::new();
-        let food = food_now(&world, &rules);
-        let first_home =
-            |world: &mut World, events: &mut Vec<Event>, held: Option<(Vec<memory::Clue>, u8)>| {
-                let mut tick = None;
-                let start = world.tick().0;
-                let mut w = world.clone();
-                while !too_dark(&w, &rules, near) {
-                    let mut mind = Mind::new(camp);
-                    let mut memory = Store::new();
-                    if let Some((suspects, strength)) = held.clone() {
-                        hold_dark(&rules, (&mut mind, &mut memory), id, (suspects, strength));
-                    }
-                    let mut news = Vec::new();
-                    let body = w.body(id).unwrap();
-                    trip_turn(
-                        &w,
-                        &rules,
-                        (id, body, near),
-                        &mut mind,
-                        (&food, 7, false),
-                        (&memory, &mut news),
-                    );
-                    if mind.out.is_some_and(|(_, c)| c == TripChoice::Home) {
-                        assert!(news.iter().any(|n| matches!(
-                            n,
-                            News::Turned {
-                                when: TripWhen::Light,
-                                ..
-                            }
-                        )));
-                        tick = Some(w.tick().0);
-                        break;
-                    }
-                    w.advance(5, &rules, events);
-                }
-                let _ = start;
-                tick
-            };
-        let dark = vec![memory::Clue::SetOffLight(3)];
-        let strong =
-            first_home(&mut world, &mut events, Some((dark.clone(), 60))).expect("it goes");
-        let weak = first_home(&mut world, &mut events, Some((dark.clone(), 30))).expect("it goes");
-        assert!(strong < weak, "{strong} {weak}");
-        assert_eq!(
-            first_home(&mut world, &mut events, None),
-            None,
-            "nothing held"
-        );
-        // Its walk and its margin fit the light left then.
-        let mut w = world.clone();
-        w.advance(weak - w.tick().0, &rules, &mut events);
-        let body = w.body(id).unwrap();
-        let left = light_left_tiles(&w, &rules, body);
-        let paced = paced_cm(&rules, body, rules.movement.walk_speed_cm_per_s);
-        assert!(left <= 100 + minutes_tiles(&w, paced, 30), "{left}");
-        // A belief whose other suspect does not hold of this walk (under
-        // the trees; this way is open grass) gives no lever.
-        let woods = vec![memory::Clue::SetOffLight(3), memory::Clue::Woods];
-        assert_eq!(first_home(&mut world, &mut events, Some((woods, 60))), None);
     }
 
     /// A grass field at midnight, its camp at (500, 500), a body at
@@ -22810,6 +26956,26 @@ mod tests {
         (decision, news)
     }
 
+    /// Whether `intention` walks `id` nearer its `camp`.
+    fn homeward(world: &World, intention: &Intention, (id, camp): (BodyId, Pos)) -> bool {
+        let here = world.body(id).expect("its body").pos();
+        matches!(intention, Intention::MoveTo { body, target }
+            if *body == id && far(*target, camp) < far(here, camp))
+    }
+
+    /// A mind whose home is `camp` and whose map knows the way it walked
+    /// out from there to where `id` stands (its day's thread, walked by
+    /// day): in the dark, a body goes home only by a way it walked (6
+    /// December 2026).
+    fn came_from(world: &World, rules: &Content, camp: Pos, id: BodyId) -> Mind {
+        let mut mind = Mind::new(camp);
+        let map = world.map().clone();
+        mind.arrive(&map, rules, (carte::Kind::Home, camp, 0));
+        let here = world.body(id).expect("its body").pos();
+        walk_mind(&map, rules, &mut mind, &line_of(camp, here));
+        mind
+    }
+
     /// The balance of the choice in the dark `news` tells.
     fn dark_balance(news: &[News]) -> Option<(TripChoice, i64)> {
         news.iter().find_map(|n| match n {
@@ -22832,57 +26998,66 @@ mod tests {
         // its ties lead it home (the ignorant's error).
         let camp = Pos::new(500, 500);
         let far_off = Pos::new(860, 520);
-        let (rules, world, id) = dark_field(far_off);
-        let mut ignorant = Mind::new(camp);
+        let (rules, mut world, id) = dark_field(far_off);
+        // Rested: a walk now costs it what it costs tomorrow.
+        world.bodies[0].condition.fatigue = Gauge::at(0);
+        // It slept with two others at its camp the last night it slept
+        // there: lying here alone lacks their company.
+        let at_home = worth::Night {
+            others: 2,
+            ..worth::Night::default()
+        };
+        let mut ignorant = came_from(&world, &rules, camp, id);
+        ignorant.home_night = Some(at_home);
         let (decision, news) =
             decide_with((&world, &rules), (id, &mut ignorant, &mut Store::new()), 7);
         let (choice, plain) = dark_balance(&news).expect("it chooses");
-        assert_eq!(choice, TripChoice::Home);
+        assert_eq!(choice, TripChoice::Home, "{plain}");
         assert!(matches!(
             decision.map(|d| (d.intention, d.why)),
             Some((Intention::MoveTo { .. }, Why::Home))
         ));
         // Holding "set off in the dark, one gets lost" of strength 60, the
-        // walk weighs 300 per mille more, as any fear (fear_tenths 50).
+        // walk weighs 300 per mille more, as any fear (fear_tenths 50), by
+        // its will's caution (the one weighing, 5 December 2026): it lies
+        // there, whatever the seed (no dice).
         let dark = vec![memory::Clue::SetOffLight(3)];
-        let mut lay = None;
-        for seed in 0..60 {
-            let mut holder = Mind::new(camp);
-            let mut memory = Store::new();
-            hold_dark(&rules, (&mut holder, &mut memory), id, (dark.clone(), 60));
-            let (decision, news) =
-                decide_with((&world, &rules), (id, &mut holder, &mut memory), seed);
-            let (choice, balance) = dark_balance(&news).expect("it chooses");
-            assert_eq!(balance, plain + 300);
-            if choice == TripChoice::Stay {
-                assert!(matches!(
-                    decision.map(|d| d.intention),
-                    Some(Intention::Sleep { .. })
-                ));
-                lay = Some((holder, memory, seed));
-                break;
-            }
-        }
-        let (mut holder, mut memory, seed) = lay.expect("some lie there");
+        let mut holder = Mind::new(camp);
+        holder.home_night = Some(at_home);
+        let mut memory = Store::new();
+        hold_dark(&rules, (&mut holder, &mut memory), id, (dark.clone(), 60));
+        let caution = weigh::caution_percent(&rules, holder.will);
+        let (decision, news) = decide_with((&world, &rules), (id, &mut holder, &mut memory), 7);
+        let (choice, balance) = dark_balance(&news).expect("it chooses");
+        assert_eq!(balance, plain + 300 * caution / 100);
+        assert!(plain <= 0 && balance > 0, "{plain} {balance}");
+        assert_eq!(choice, TripChoice::Stay);
+        assert!(matches!(
+            decision.map(|d| d.intention),
+            Some(Intention::Sleep { .. })
+        ));
         // The choice holds for the night: asked again, it lies there.
-        let (decision, news) =
-            decide_with((&world, &rules), (id, &mut holder, &mut memory), seed + 1);
+        let (decision, news) = decide_with((&world, &rules), (id, &mut holder, &mut memory), 8);
         assert_eq!(dark_balance(&news), None);
         assert!(matches!(
             decision.map(|d| d.intention),
             Some(Intention::Sleep { .. }) | None
         ));
-        // Within the half hour around its camp, one holding nothing walks
-        // home without choosing (the project lead, 25 November 2026 and 1
-        // December 2026); a holder chooses there too.
+        // Near its camp, one holding nothing weighs too, and its short
+        // walk wins: home (before, it walked home there without choosing).
         let near = Pos::new(560, 500);
-        let (rules, world, id) = dark_field(near);
+        let (rules, mut world, id) = dark_field(near);
+        world.bodies[0].condition.fatigue = Gauge::at(0);
         let (decision, news) = decide_with(
             (&world, &rules),
-            (id, &mut Mind::new(camp), &mut Store::new()),
+            (
+                id,
+                &mut came_from(&world, &rules, camp, id),
+                &mut Store::new(),
+            ),
             7,
         );
-        assert_eq!(dark_balance(&news), None);
+        assert_eq!(dark_balance(&news).map(|b| b.0), Some(TripChoice::Home));
         assert!(matches!(
             decision.map(|d| d.intention),
             Some(Intention::MoveTo { .. })
@@ -22895,6 +27070,77 @@ mod tests {
     }
 
     #[test]
+    fn a_belief_that_beasts_kill_prices_a_night_out_alone_and_far_lighter_in_company_or_near() {
+        // 5 December 2026 (the project lead: « les animaux peuvent tuer :
+        // dehors la nuit, seul, loin du camp, c'est dangereux »): a belief,
+        // never a rule. Held at strength 60 and accusing "alone" and "far",
+        // it weighs 300 per mille (fear_tenths 50) on a night lying alone
+        // far from its camp; half in company or near its camp, where half
+        // of what it accuses holds; nothing near its camp in company.
+        let camp = Pos::new(500, 500);
+        let far_off = Pos::new(860, 520);
+        let beast = vec![memory::Clue::Alone, memory::Clue::Walk(1)];
+        let risk_at = |here: Pos, company: bool| {
+            let (mut rules, mut world, id) = dark_field(here);
+            // Company: within the reach of `night_here` (the content's 12).
+            rules.needs.trials.imitate_tiles = 12;
+            if company {
+                world.spawn_body(Pos::new(here.x + 2, here.y));
+            }
+            let mut mind = Mind::new(camp);
+            let mut memory = Store::new();
+            hold_belief(
+                &rules,
+                (&mut mind, &mut memory),
+                id,
+                ("beast", beast.clone(), 60),
+            );
+            let body = world.body(id).unwrap();
+            weigh::night_out_risk(&world, &rules, (id, body, here, camp), &mind, &memory, None)
+        };
+        let near = Pos::new(515, 500);
+        assert_eq!(risk_at(far_off, false), 300);
+        assert_eq!(risk_at(far_off, true), 150);
+        assert_eq!(risk_at(near, false), 150);
+        assert_eq!(risk_at(near, true), 0);
+        // Its weight on the choice: a tired body far off, alone, lies out
+        // holding nothing (tomorrow's walk, rested, costs less); afraid of
+        // the beasts, the same body walks home in the dark. The danger is by
+        // the hour out at night: lying, the half night it has left (it saw
+        // the sky darken 360 ticks ago, its last night 720 long); walking,
+        // the 100 game minutes (100 ticks) of its walk in the dark, out all
+        // the same.
+        let (rules, mut world, id) = dark_field(far_off);
+        world.bodies[0].condition.fatigue = Gauge::at(70);
+        let sky = Sky {
+            dusk: Some(world.tick().0 - 360),
+            night: Some(720),
+            ..Sky::default()
+        };
+        let mut ignorant = Mind::new(camp);
+        ignorant.sky = sky;
+        let (_, news) = decide_with((&world, &rules), (id, &mut ignorant, &mut Store::new()), 7);
+        let (choice, plain) = dark_balance(&news).expect("it chooses");
+        assert_eq!(choice, TripChoice::Stay, "{plain}");
+        let mut afraid = came_from(&world, &rules, camp, id);
+        afraid.sky = sky;
+        let mut memory = Store::new();
+        hold_belief(&rules, (&mut afraid, &mut memory), id, ("beast", beast, 60));
+        let caution = weigh::caution_percent(&rules, afraid.will);
+        let (decision, news) = decide_with((&world, &rules), (id, &mut afraid, &mut memory), 7);
+        let (choice, balance) = dark_balance(&news).expect("it chooses");
+        // Lying weighs its half night (150 per mille by its caution); the
+        // walk home its own hours in the dark, less.
+        let fear = plain - balance;
+        assert!(fear > 0 && fear < 150 * caution / 100, "{plain} {balance}");
+        assert_eq!(choice, TripChoice::Home, "{plain} {balance}");
+        assert!(matches!(
+            decision.map(|d| d.intention),
+            Some(Intention::MoveTo { .. })
+        ));
+    }
+
+    #[test]
     fn no_line_of_the_brain_orders_a_body_home_because_it_is_night() {
         // 1 December 2026 (step 4): the walk home at nightfall is chosen,
         // never ordered: no walk home is labelled by the night.
@@ -22904,8 +27150,8 @@ mod tests {
     }
 
     #[test]
-    fn within_half_an_hour_of_home_it_does_not_choose_and_walks_home_even_at_night() {
-        let rules = trips_rules(100);
+    fn near_home_past_its_point_of_no_return_its_short_walk_wins_even_at_night() {
+        let rules = trips_rules();
         let camp = Pos::new(5, 5);
         let near = Pos::new(105, 5);
         let mut world = field(1000, 999, near);
@@ -22927,8 +27173,9 @@ mod tests {
             world.advance(5, &rules, &mut events);
         }
         assert!(!world.is_night(&rules));
-        // Past its point of no return, but near: no choice, and a trip
-        // it was on is over.
+        // Past its point of no return, near: it weighs, and its short walk
+        // home wins (the one weighing, 5 December 2026; before, within
+        // half an hour it did not choose).
         let mut mind = Mind::new(camp);
         mind.trip_from = Some(today(&world).saturating_sub(1));
         let body = world.body(id).unwrap();
@@ -22939,11 +27186,16 @@ mod tests {
             &rules,
             (id, body, near),
             &mut mind,
-            (&food, 7, false),
+            (&food, false, (0, u64::MAX)),
             (&Store::new(), &mut news),
         );
-        assert_eq!(news, Vec::new());
-        assert_eq!(mind.trip_from, None);
+        assert!(matches!(
+            news[..],
+            [News::Turned {
+                choice: TripChoice::Home,
+                ..
+            }]
+        ));
         // At night, out on a trip or by its way to sleep out, it walks
         // home in the dark from here.
         while !world.is_night(&rules) {
@@ -22952,29 +27204,18 @@ mod tests {
         for body in &mut world.bodies {
             (body.condition.thirst, body.condition.hunger) = (Gauge::at(0), Gauge::at(0));
         }
-        let home = Intention::MoveTo {
-            body: id,
-            target: camp,
-        };
-        let mut trip = Mind::new(camp);
+        // By the way it walked out (6 December 2026).
+        let mut trip = came_from(&world, &rules, camp, id);
         trip.out = Some((today(&world), TripChoice::Stay));
-        assert_eq!(
-            decide_alone(&world, &rules, id, &mut trip)
-                .unwrap()
-                .intention,
-            home
-        );
-        let mut way = Mind::new(camp);
+        let walk = decide_alone(&world, &rules, id, &mut trip).unwrap();
+        assert!(homeward(&world, &walk.intention, (id, camp)), "{walk:?}");
+        let mut way = came_from(&world, &rules, camp, id);
         way.ways.sleep_out = true;
-        assert_eq!(
-            decide_alone(&world, &rules, id, &mut way)
-                .unwrap()
-                .intention,
-            home
-        );
+        let walk = decide_alone(&world, &rules, id, &mut way).unwrap();
+        assert!(homeward(&world, &walk.intention, (id, camp)), "{walk:?}");
         // Without the trips' content, its way lays it down as before.
         let mut off = rules.clone();
-        off.needs.trips = crate::content::Trips::default();
+        off.needs.trips = None;
         let mut way = Mind::new(camp);
         way.ways.sleep_out = true;
         assert_eq!(
@@ -23119,10 +27360,11 @@ mod tests {
     }
 
     #[test]
-    fn stopped_short_of_the_water_far_from_its_camp_it_forgets_it_and_never_goes_back_for_the_way()
-    {
+    fn stopped_short_of_the_water_far_from_its_camp_it_never_goes_back_for_the_way() {
         // O5, 4 December 2026: before, stopped far from its camp, it
         // walked back to its camp to take the way it knew from there.
+        // Since lot 2 of the mental map the water is kept, not forgotten:
+        // what barred the walk is its map's obstacle.
         for at in [Pos::new(25, 5), Pos::new(5, 5)] {
             let mut world = field(64, 40, at);
             thirst(&mut world, 60);
@@ -23137,7 +27379,8 @@ mod tests {
             mind.doing = Doing::ToDrink(place);
             mind.stopped = true;
             assert_eq!(decide_alone(&world, &rules, id, &mut mind), None, "{at:?}");
-            assert_eq!(mind.drinking_places().count(), 0, "{at:?}");
+            assert_eq!(mind.doing, Doing::Nothing, "{at:?}");
+            assert_eq!(mind.drinking_places().count(), 1, "{at:?}");
         }
     }
 
@@ -23198,20 +27441,54 @@ mod tests {
 
     #[test]
     fn hemmed_in_it_waits_for_the_next_change_rather_than_ask_leg_after_leg() {
-        let mut world = field(64, 99, Pos::new(25, 5));
+        // Lot 2 of the mental map (4 December 2026): a leg barred keeps an
+        // obstacle where it stood, and the next leg goes a way it does not
+        // bar; every way barred, it waits. Before, it waited when its leg
+        // ended where it set off, whatever barred it.
+        let here = Pos::new(25, 30);
+        let mut map = Map::filled(64, 64, Terrain::Grass).with_camp(5, 5);
+        for x in 20..=30 {
+            map.set(Pos::new(x, 33), Terrain::Rock);
+        }
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        world.spawn_body(here);
         thirst(&mut world, 60);
         let rules = rules();
         let id = world.bodies[0].id();
         let mut mind = Mind::new(Pos::new(5, 5));
         let first = decide_alone(&world, &rules, id, &mut mind).expect("it goes looking");
         assert_eq!(first.why, Why::Explore);
-        // The leg ended where it set off.
-        mind.stopped = true;
+        // A leg south barred by the rock: the next leg is not one the
+        // obstacle bars.
+        mind.keep_obstacle(&world, &rules, (here, here), Blockage::Rock);
+        (mind.stopped, mind.blocked) = (true, Some(Blockage::Rock));
+        for _ in 0..8 {
+            let Some(Decision {
+                intention: Intention::MoveTo { target, .. },
+                ..
+            }) = decide_alone(&world, &rules, id, &mut mind)
+            else {
+                panic!("a leg");
+            };
+            assert!(!mind.bars(&world, (here, target)), "{target:?}");
+            (mind.stopped, mind.blocked) = (false, None);
+        }
+        // Rock all round: hemmed in, it waits.
+        let mut map = world.map().clone();
+        for (x, y) in (20..=30).flat_map(|x| [(x, 27), (x, 33)]) {
+            map.set(Pos::new(x, y), Terrain::Rock);
+        }
+        for y in 27..=33 {
+            map.set(Pos::new(20, y), Terrain::Rock);
+            map.set(Pos::new(30, y), Terrain::Rock);
+        }
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        world.spawn_body(here);
+        thirst(&mut world, 60);
+        mind.keep_obstacle(&world, &rules, (here, here), Blockage::Rock);
+        (mind.stopped, mind.blocked) = (true, Some(Blockage::Rock));
         assert_eq!(decide_alone(&world, &rules, id, &mut mind), None);
         assert_eq!(mind.doing, Doing::Nothing);
-        // The next change: it tries a leg again.
-        mind.stopped = false;
-        assert!(decide_alone(&world, &rules, id, &mut mind).is_some());
     }
 
     #[test]
@@ -23333,6 +27610,7 @@ mod tests {
                                     dark_kj: 0,
                                     return_permille: 1000,
                                     night_pace_permille: 1000,
+                                    out_kj: u64::MAX,
                                 },
                             ),
                         )),
@@ -23507,7 +27785,7 @@ mod tests {
         }
         let mut brains = piloted(&world);
         for mind in brains.minds.values_mut() {
-            mind.due = true;
+            mind.wake(Wake::Other);
             mind.wake_at = None;
         }
         (world, brains)
@@ -24395,9 +28673,13 @@ mod tests {
             brains.count_gathers(&events, world, &rules);
         };
         walk(&mut brains, &world, 5..=60);
-        let way = vec![Pos::new(21, 5), Pos::new(37, 5), Pos::new(53, 5)];
-        assert_eq!(brains.minds[&mother].trail, way);
-        assert_eq!(brains.minds[&infant].trail, way, "carried, it went her way");
+        let way = [Pos::new(21, 5), Pos::new(37, 5), Pos::new(53, 5)];
+        assert_eq!(brains.minds[&mother].carte.thread(), &way[..]);
+        assert_eq!(
+            brains.minds[&infant].carte.thread(),
+            &way[..],
+            "carried, it went her way"
+        );
         // Weaned, it walks its own: her steps are no longer its own.
         for body in &mut world.bodies {
             if body.id() == infant {
@@ -24405,8 +28687,8 @@ mod tests {
             }
         }
         walk(&mut brains, &world, 61..=80);
-        assert_eq!(brains.minds[&infant].trail, way);
-        assert_ne!(brains.minds[&mother].trail, way);
+        assert_eq!(brains.minds[&infant].carte.thread(), &way[..]);
+        assert_ne!(brains.minds[&mother].carte.thread(), &way[..]);
     }
 
     #[test]
@@ -25059,7 +29341,7 @@ mod tests {
     fn being_joined_at_the_fire_gives_its_caller_confidence() {
         let (world, mut rules, mut brains, bramble, camp) = deciding(3);
         rules.needs.temperance = Temperance::placeholders();
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         let side = place_side(&rules);
         let here = place_of(camp, side);
         let p = (here.0 + 1, here.1);
@@ -25244,7 +29526,7 @@ mod tests {
         let (world, mut rules, mut brains, bramble, camp) = deciding(3);
         rules.needs.temperance = Temperance::placeholders();
         rules.needs.reputation = crate::content::Reputation::placeholders();
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         let side = place_side(&rules);
         let here = place_of(camp, side);
         let p = (here.0 + 1, here.1);
@@ -25531,7 +29813,7 @@ mod tests {
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 50;
         brains.minds.get_mut(&BodyId(2)).unwrap().will = 30;
         let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         let news = decide_evening(
             &world,
             &rules,
@@ -25595,7 +29877,7 @@ mod tests {
             mind.will = u8::try_from(30 - i).unwrap();
         }
         let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         decide_evening(
             &world,
             &rules,
@@ -25635,7 +29917,7 @@ mod tests {
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 50;
         brains.minds.get_mut(&BodyId(5)).unwrap().will = 100;
         let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         rules.needs.pooling = crate::content::Pooling {
             by_count: true,
             ..crate::content::Pooling::placeholders()
@@ -25684,8 +29966,20 @@ mod tests {
         assert_eq!(brains.groups[&BodyId(1)].members.len(), 2);
     }
 
+    /// Nobody goes looking (O25): each has looked twice for nothing and
+    /// its habit holds it back to nothing. Before, a content's chance of 0.
+    fn no_looking(rules: &mut Content, brains: &mut Brains) {
+        rules.needs.decisions.habit_floor = 0;
+        rules.needs.decisions.habit_weight = 50;
+        for mind in brains.minds.values_mut() {
+            mind.habit = vec![Act::Looked.code(); 2];
+        }
+    }
+
     #[test]
-    fn going_looking_is_drawn_by_will_toward_the_least_known_way_and_weighed_by_habit() {
+    fn going_looking_weighs_what_it_knows_against_its_hope_toward_the_least_known_way() {
+        // O25 (4 December 2026): the best place it knows against the
+        // richest hour it believes bearing now, at its will.
         let (world, rules, mut brains, bramble, camp) = deciding(2);
         let side = place_side(&rules);
         let here = place_of(camp, side);
@@ -25695,9 +29989,8 @@ mod tests {
             mind.places
                 .insert((here.0 + 2, here.1), place_with(&food, bramble, 2));
         }
-        let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0), (100, 100)];
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 100;
+        brains.minds.get_mut(&BodyId(2)).unwrap().will = 0;
         decide_evening(&world, &rules, &mut brains, camp, &[BodyId(1), BodyId(2)]);
         let plan = brains.minds[&BodyId(1)].plan.unwrap();
         assert_eq!(plan.act, Act::Looked);
@@ -25725,6 +30018,71 @@ mod tests {
             u64::from(dec.habit_floor),
             "never under the floor"
         );
+    }
+
+    #[test]
+    fn the_hope_of_the_unknown_is_net_of_the_walk_beyond_what_it_knows_that_way() {
+        // Q5, corrected 4 December 2026: the hope is weighed as the places
+        // known are (a net rate, the walk counted), a leg beyond the edge
+        // of what it saw itself the way it would go; before, the gross
+        // hour.
+        let (world, rules, mut brains, bramble, camp) = deciding(1);
+        let side = place_side(&rules);
+        let here = place_of(camp, side);
+        let food = brains.food.clone();
+        let id = BodyId(1);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.will = 100;
+        let gross = mind.seasons.richest_now(&mind.stores) * mind.lean_to_look(&rules) / 100;
+        assert!(gross > 0);
+        let east = 0; // DIRECTIONS[0], (1, 0)
+        let bare_land = mind.hope_of_unknown(&world, &rules, (id, east));
+        assert!(
+            bare_land < i64::try_from(gross).unwrap(),
+            "net, under the gross hour"
+        );
+        // The same hour a leg beyond the farthest place it saw that way, by
+        // [`worth`].
+        let near = (here.0 + 1, here.1);
+        mind.places.insert(near, place_with(&food, bramble, 2));
+        let edge = far(camp, place_centre(near, side)).isqrt();
+        let out = i32::try_from(edge + i64::from(sight_at(&world, &rules, camp))).unwrap();
+        let hope = mind.hope_of_unknown(&world, &rules, (id, east));
+        assert_eq!(
+            hope,
+            worth(
+                (gross, HOUR_UMIN),
+                camp,
+                Pos::new(camp.x + out, camp.y),
+                mind.trip()
+            )
+        );
+        assert!(hope < bare_land, "it knows farther that way: it hopes less");
+        // One far place on another way does not touch the hope this way.
+        mind.places
+            .insert((here.0, here.1 + 40), place_with(&food, bramble, 2));
+        assert_eq!(mind.hope_of_unknown(&world, &rules, (id, east)), hope);
+        // A place only heard of that way tells nothing of the land.
+        let mut heard = place_with(&food, bramble, 2);
+        heard.access = Some(Access {
+            record: 1,
+            by: BodyId(9),
+            day: 0,
+        });
+        mind.places.insert((here.0 + 30, here.1), heard);
+        assert_eq!(mind.hope_of_unknown(&world, &rules, (id, east)), hope);
+        // Seen itself, it does.
+        let mut own = place_with(&food, bramble, 2);
+        own.access = Some(Access {
+            record: 2,
+            by: id,
+            day: 0,
+        });
+        mind.places.insert((here.0 + 30, here.1), own);
+        assert!(mind.hope_of_unknown(&world, &rules, (id, east)) < hope);
+        // A will of 0 hopes nothing but the walk's cost.
+        mind.will = 0;
+        assert!(mind.hope_of_unknown(&world, &rules, (id, east)) < 0);
     }
 
     #[test]
@@ -26554,7 +30912,7 @@ mod tests {
         // The diagnosis of 30 November 2026: a home given up went back at
         // once with no journey, and a body far away asked the same walk
         // morning after morning.
-        let rules = trips_rules(0);
+        let rules = trips_rules();
         let map = Map::filled(400, 64, Terrain::Grass).with_camp(5, 5);
         let mut world = World::empty(Calendar::new(1, 72).unwrap(), map);
         let id = world.spawn_body(Pos::new(5, 5));
@@ -26932,7 +31290,7 @@ mod tests {
         }
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 50;
         let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         decide_evening(&world, &rules, &mut brains, camp, &[BodyId(1), BodyId(2)]);
         assert_eq!(act_of(&brains, BodyId(2)).0, Act::Joined);
         let decide_now = |world: &World, brains: &mut Brains, id: BodyId| {
@@ -27005,7 +31363,7 @@ mod tests {
         }
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 50;
         let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         assert_eq!(rules.needs.decisions.behind_tiles, 24);
         decide_evening(&world, &rules, &mut brains, camp, &[BodyId(1), BodyId(2)]);
         let decide_now = |world: &World, brains: &mut Brains, id: BodyId| {
@@ -29099,14 +33457,14 @@ mod tests {
             "{news:?}"
         );
         assert!(mind.calling.is_some_and(|c| place_of(c.to, 16) == (1, 0)));
-        // The same body unpushed and with no verdict: the grade alone
-        // decides (O28, 4 December 2026: no gate on the push).
+        // The same body unpushed and with no verdict: no move felt (24
+        // November 2026, restored 4 December 2026).
         let mut quiet = better_next_door();
         quiet.push = 0;
-        assert!(matches!(
-            call_move(&world, &rules, &Store::new(), (id, 9, 0), &mut quiet)[..],
-            [News::MoveFelt { huge: true, .. }]
-        ));
+        assert_eq!(
+            call_move(&world, &rules, &Store::new(), (id, 9, 0), &mut quiet),
+            []
+        );
         // Both homes alike: given up, it stays where it lives; going back
         // would gain nothing.
         let fed = vec![drank((0, 0), 0, 1000), picked((0, 0), 0, 1000)];
@@ -29168,9 +33526,18 @@ mod tests {
             -spouse,
             "its spouse at the home it left holds it back"
         );
-        // Its spouse came to live with it: the same ties now pull it there.
+        // Its spouse came to live with it: once it sees it at its fire
+        // (C4, 6 December 2026), the same ties pull it there.
         brains.minds.get_mut(&BodyId(3)).unwrap().ways.home = to;
         brains.sync_camps(&world, &rules);
+        brains.refresh_ties(&world, &rules);
+        assert_eq!(
+            brains.minds[&BodyId(2)].joined_ties,
+            -spouse,
+            "not seen yet"
+        );
+        let fire = brains.fire_of(to);
+        brains.fire_absent(&world, &rules, &[(fire, vec![BodyId(2), BodyId(3)])]);
         brains.refresh_ties(&world, &rules);
         assert_eq!(brains.minds[&BodyId(2)].joined_ties, spouse);
         // Its spouse dead: neither.
@@ -29183,6 +33550,57 @@ mod tests {
             .vitality = Gauge::at(0);
         brains.refresh_ties(&world, &rules);
         assert_eq!(brains.minds[&BodyId(2)].joined_ties, 0);
+    }
+
+    #[test]
+    fn a_spouse_who_moved_away_while_it_was_out_is_believed_with_it_until_it_learns_it() {
+        // C4 of the inventory of whispers (6 December 2026): where a close
+        // one lives is where it last sat with it at a fire, not the
+        // campements' register: a spouse who left while it was out still
+        // pulls it home, until it sees it living elsewhere.
+        let (mut world, mut rules, mut brains, _, camp) = deciding(3);
+        rules.needs.company = crate::content::Company::placeholders();
+        rules.needs.family = crate::content::Family::placeholders();
+        wed(&mut world, BodyId(2), BodyId(3));
+        let to = Pos::new(camp.x + 40, camp.y);
+        for mind in brains.minds.values_mut() {
+            mind.sociable = 0;
+            mind.ways.home = to;
+        }
+        let joiner = brains.minds.get_mut(&BodyId(2)).unwrap();
+        let mut before = joiner.ways;
+        before.home = camp;
+        joiner.trial = Some(Trial {
+            way: Way::Home,
+            before,
+            started_day: 0,
+            before_days: Lately::default(),
+            heard: HeardDays::default(),
+            caller: Some(BodyId(1)),
+            problem: None,
+        });
+        brains.sync_camps(&world, &rules);
+        let fire = brains.fire_of(to);
+        brains.fire_absent(&world, &rules, &[(fire, vec![BodyId(2), BodyId(3)])]);
+        brains.refresh_ties(&world, &rules);
+        let spouse = i64::from(rules.needs.family.spouse_permille);
+        assert_eq!(brains.minds[&BodyId(2)].joined_ties, spouse, "with it");
+        // Its spouse goes to live elsewhere while it is out: the register
+        // knows it at once, it does not.
+        let elsewhere = Pos::new(camp.x - 60, camp.y);
+        brains.minds.get_mut(&BodyId(3)).unwrap().ways.home = elsewhere;
+        brains.sync_camps(&world, &rules);
+        assert_ne!(
+            brains.campements().of(BodyId(3)),
+            brains.campements().of(BodyId(2))
+        );
+        brains.refresh_ties(&world, &rules);
+        assert_eq!(brains.minds[&BodyId(2)].joined_ties, spouse, "not seen");
+        // It comes upon its spouse at its new fire: elsewhere, neither.
+        let theirs = brains.fire_of(elsewhere);
+        brains.fire_absent(&world, &rules, &[(theirs, vec![BodyId(2), BodyId(3)])]);
+        brains.refresh_ties(&world, &rules);
+        assert_eq!(brains.minds[&BodyId(2)].joined_ties, 0, "seen elsewhere");
     }
 
     #[test]
@@ -29861,28 +34279,58 @@ mod tests {
     }
 
     #[test]
-    fn the_push_weighs_in_the_gain_and_a_surprise_opens_no_gate() {
-        // O28, 4 December 2026: no call gated by a push or a huge
-        // surprise; the grade, the push in it, against the move's cost.
+    fn a_move_is_called_pushed_and_better_graded_the_push_not_in_the_gain() {
+        // 24 November 2026, restored 4 December 2026: a move is called
+        // only when pushed here AND a lived place grades better once the
+        // move is repaid; the push is a condition, not a term of the gain
+        // (lot 5 had added it, counting twice the recent days the home's
+        // grade holds); a huge surprise calls nothing by itself (O28).
         let rules = {
             let mut r = moving_rules();
             r.needs.doubt = None;
             r
         };
         let world = field(256, 250, Pos::new(5, 5));
-        let calls = |push: u64, surprise: u64| {
-            let mut mind = better_next_door();
+        let pushed = u64::from(rules.needs.moving.push_permille);
+        let calls_with = |mut mind: Mind, push: u64, surprise: u64| {
             mind.push = push;
             surprised_at_next_door(&mut mind, surprise);
             let best = lived_best(&world, &rules, &Store::new(), &mind).is_some();
             let news = call_move(&world, &rules, &Store::new(), (BodyId(1), 3, 0), &mut mind);
-            assert_eq!(!news.is_empty(), best, "the grade alone decides");
-            best
+            assert_eq!(
+                !news.is_empty(),
+                best && push >= pushed,
+                "pushed and better"
+            );
+            !news.is_empty()
         };
-        // The surprise itself changes nothing.
-        assert_eq!(calls(0, 0), calls(0, 4000));
-        // The push raises the gain: pushed hard enough, it calls.
-        assert!(calls(100_000, 0));
+        let calls = |push: u64, surprise: u64| calls_with(better_next_door(), push, surprise);
+        // Better graded but not pushed: no call, even with a huge surprise.
+        assert!(!calls(0, 0));
+        assert!(!calls(pushed - 1, 4000));
+        // Pushed and better graded: called.
+        assert!(calls(pushed, 0));
+        // The push is not in the gain: the grade is the same however hard.
+        let mut mind = better_next_door();
+        let gain = lived_best(&world, &rules, &Store::new(), &mind).map(|c| c.gain);
+        mind.push = 100_000;
+        assert_eq!(
+            lived_best(&world, &rules, &Store::new(), &mind).map(|c| c.gain),
+            gain
+        );
+        // A place no better than home is never called, however pushed:
+        // the push only opens the call, the grades decide it.
+        let same_next_door = || {
+            let fed = vec![drank((0, 0), 0, 1000), picked((0, 0), 0, 1000)];
+            let mut mind = Mind::new(Pos::new(5, 5));
+            let night = night_with(LONELY, 0, fed);
+            lived_at(&mut mind, (0, 0), 3, &night, 1000);
+            lived_at(&mut mind, (1, 0), 1, &night, 1000);
+            mind.will = 90;
+            mind
+        };
+        assert!(!calls_with(same_next_door(), 0, 0));
+        assert!(!calls_with(same_next_door(), 100_000, 0));
     }
 
     /// Each of `days` (id, near, gathered, at the grove (0, 0) standing at
@@ -30892,7 +35340,7 @@ mod tests {
             mind,
             &taken,
             key,
-            here,
+            (id, here),
             0,
         ) {
             taken.push(target.aim.key);
@@ -30901,11 +35349,7 @@ mod tests {
         assert!(!taken.is_empty(), "a bush to share");
         let place = &mind.places[&key];
         assert!(!place.is_spent(bramble, year), "never spent for the year");
-        assert_eq!(
-            place.not_before,
-            Some(RETRY_HOURS * hour(&world)),
-            "left for later"
-        );
+        assert!(place.closed.is_some(), "left until news");
         assert_eq!(mind.bare_today, 0, "not found bare");
     }
 
@@ -30960,7 +35404,7 @@ mod tests {
         }
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 50;
         let mut rules = rules;
-        rules.needs.decisions.look_percent_by_will = vec![(0, 0)];
+        no_looking(&mut rules, &mut brains);
         decide_evening(&world, &rules, &mut brains, camp, &[BodyId(1), BodyId(2)]);
         let decide_now = |world: &World, brains: &mut Brains, id: BodyId| {
             let mut mind = brains.minds.remove(&id).unwrap();

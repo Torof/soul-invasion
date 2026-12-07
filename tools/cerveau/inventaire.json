@@ -553,53 +553,52 @@
      "code": "brain.rs:nearest_drinking_place, brain.rs:trim_water"
     },
     {
-     "nom": "Vu, pas atteint, et les passages",
-     "dit": "Un lieu de l'autre côté d'une rivière ou d'une falaise est marqué vu mais pas atteint ; quand elle trouve un gué, elle retient le passage, marche en deux temps par lui, et le raconte.",
+     "nom": "Vu, pas atteint",
+     "dit": "Un lieu de l'autre côté d'une rivière ou d'une falaise, où sa marche a buté, est marqué vu mais pas atteint, jusqu'à ce qu'elle s'y tienne. (Les passages racontés, du 26 novembre, sont remplacés le 4 décembre par les trajets de la carte mentale ; les trajets se raconteront au lot 4.)",
      "entre": [
       "ce qui l'a bloquée",
       "le chemin qui a marché"
      ],
      "sort": [
-      "les lieux barrés",
-      "les passages connus et racontés"
+      "les lieux barrés"
      ],
-     "reglages": [
-      {
-       "nom": "un passage s'efface en",
-       "valeur": "4 saisons",
-       "code": "passages.fade_seasons"
-      },
-      {
-       "nom": "passages racontés par nuit",
-       "valeur": "2",
-       "code": "passages.told_per_night"
-      }
-     ],
+     "reglages": [],
      "etat": "construit",
-     "depuis": "24 et 26 novembre 2026",
-     "code": "brain.rs:bar, brain.rs:via_target, brain.rs:tell_passages"
+     "depuis": "24 novembre 2026",
+     "code": "brain.rs:bar, brain.rs:stand_on"
     },
     {
-     "nom": "Le chemin du retour",
-     "dit": "Elle retient le chemin par où elle est venue depuis chez elle et rentre par là, point par point. Elle sait quand elle passe le point de non-retour : plus assez de jour pour rentrer.",
+     "nom": "La carte mentale : les trajets",
+     "dit": "Elle retient les repères qu'elle a vécus (ses foyers, les eaux où elle a bu, les lieux où elle a cueilli, les gués franchis) et les trajets marchés entre eux ; le fil de sa marche devient un trajet en arrivant à un repère, refait il compte une fois de plus. Quand la ligne droite traverse de l'eau ou du roc qu'elle a vus, elle passe par sa carte (son fil, puis ses trajets), point par point. Elle sait quand elle passe le point de non-retour : plus assez de jour pour rentrer.",
      "entre": [
-      "ses pas depuis le camp",
+      "ses pas depuis le dernier repère",
+      "les repères et trajets vécus",
       "le jour qui reste"
      ],
      "sort": [
-      "le chemin du retour",
+      "le chemin du retour et vers un lieu",
       "le moment de choisir : rentrer, rester, continuer"
      ],
      "reglages": [
       {
-       "nom": "un point retenu tous les",
+       "nom": "un point du fil tous les",
        "valeur": "16 mètres, 1 024 points au plus",
-       "code": "TRAIL_STEP_TILES, TRAIL_MAX"
+       "code": "carte::TRAIL_STEP_TILES, carte::TRAIL_MAX"
+      },
+      {
+       "nom": "repères retenus au plus",
+       "valeur": "128",
+       "code": "carte.landmarks"
+      },
+      {
+       "nom": "trajets retenus au plus",
+       "valeur": "128",
+       "code": "carte.routes"
       }
      ],
      "etat": "construit",
-     "depuis": "25 novembre 2026",
-     "code": "brain.rs:past_no_return, brain.rs:Mind.trail"
+     "depuis": "25 novembre 2026 ; carte mentale 4 décembre 2026",
+     "code": "brain/carte.rs, brain.rs:map_walk, brain.rs:way_back, brain.rs:past_no_return"
     },
     {
      "nom": "Les notes des lieux où l'on a dormi",
@@ -1538,11 +1537,6 @@
        "nom": "lieux pesés",
        "valeur": "3",
        "code": "decisions.choices"
-      },
-      {
-       "nom": "chance de partir voir",
-       "valeur": "0 % (volonté 0) à 40 % (100)",
-       "code": "decisions.look_percent_by_will"
       },
       {
        "nom": "taille d'un groupe",
