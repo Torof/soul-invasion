@@ -5170,6 +5170,11 @@ pub struct Life {
     pub boys_percent: u32,
     /// The mother's chance to die giving birth, in percent.
     pub childbirth_death_percent: u32,
+    /// The days of her life a woman's milk keeps once no infant suckles
+    /// (O21, 4 December 2026): it comes with a birth and is kept by
+    /// nursing. Absent: 14.
+    #[serde(default = "Life::default_milk_dries_age_days")]
+    pub milk_dries_age_days: u32,
     /// The chance to die in an age-year by age, in thousandths: (age-years,
     /// per mille), the ages rising, straight lines between them, the last
     /// held after. Drawn every day with the age-year's chance divided by
@@ -5200,6 +5205,7 @@ impl Default for Life {
             lose_when_weak: false,
             boys_percent: 50,
             childbirth_death_percent: 0,
+            milk_dries_age_days: Self::default_milk_dries_age_days(),
             death_by_age: vec![(0, 0)],
             old_age_from_years: 0,
             mate_years: (0, 0),
@@ -5208,6 +5214,10 @@ impl Default for Life {
 }
 
 impl Life {
+    fn default_milk_dries_age_days() -> u32 {
+        14
+    }
+
     /// The chance to die within an age-year at `age_milli` thousandths of
     /// an age-year, in thousandths.
     #[must_use]
