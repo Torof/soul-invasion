@@ -7968,6 +7968,7 @@ impl Brains {
         let first = due.partition_point(|&id| id < from);
         due.rotate_left(first);
         let mut decisions = Vec::new();
+        let seed = self.seed;
         let mut land = Land {
             groups: &mut self.groups,
             bearers: &mut self.bearers,
@@ -8015,6 +8016,14 @@ impl Brains {
                 mind,
                 &mut land,
                 &mut self.cost.nanos,
+            );
+            deaths::beast_dead_in_sight(
+                &mut self.deaths,
+                world,
+                rules,
+                seed,
+                (id, body, mind),
+                (land.memory, land.news),
             );
             let deciding = Instant::now();
             self.cost.nanos.look += cost::since_until(looked, deciding);
@@ -8189,6 +8198,14 @@ impl Brains {
                     &mut self.cost.nanos,
                 );
                 self.cost.nanos.look += cost::since(looked);
+                deaths::beast_dead_in_sight(
+                    &mut self.deaths,
+                    world,
+                    rules,
+                    seed,
+                    (id, body, mind),
+                    (land.memory, land.news),
+                );
                 if !mind.unseen.is_empty() {
                     self.pending.insert(id);
                 }
@@ -16241,9 +16258,9 @@ fn group_turn(
     // Its caller's corpse seen lying ends the group for it (amended 30
     // November 2026: before, a member went on as if it lived).
     let corpse_seen = id != leader
-        && g.corpse.and_then(|c| world.item(c)).is_some_and(
-            |item| matches!(item.place(), crate::Place::Ground { pos } if in_sight(pos)),
-        );
+        && g.corpse
+            .and_then(|c| world.lying_dead(leader, c))
+            .is_some_and(in_sight);
     if full {
         g.full.insert(id);
     }
