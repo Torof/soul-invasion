@@ -87,7 +87,7 @@ use super::{
     Brains, Content, Decision, Doing, HOME_TILES, HUNGRY, Intention, Mind, News, need_kj_per_day,
 };
 use crate::content::HungerTier;
-use crate::map::Pos;
+use crate::map::{ChunkPos, Pos};
 use crate::{Body, BodyId, ItemId, World};
 
 /// The age under which a child is one of its parent's own, whose hunger
@@ -211,42 +211,130 @@ pub(super) struct Reserve {
     /// heap it matches), read by their ids, never by a scan; each once,
     /// however often taken and laid again.
     items: BTreeSet<ItemId>,
-    /// Its heaps as last read, while the world's stores did not change.
+    /// How many times its heaps or its tiles changed here (a heap put,
+    /// joined, let go; a tile let go): its own count of changes, beside
+    /// the world's of its records ([`Read::holds`]).
+    edits: u64,
+    /// Its heaps as last read, while its records did not change.
     read: Option<Read>,
 }
 
-/// A reserve's heaps as read ([`Reserve::read`]): kept while the world's
-/// records ([`World::kept_changes`]) do not change, so that knowing what
-/// a reserve holds costs nothing; the heaps that spoil meanwhile, the
-/// first of the list, are left out at each look.
+/// A reserve's heaps as read ([`Reserve::read`]): kept while its records
+/// do not change, so that knowing what a reserve holds costs nothing; the
+/// heaps that spoil meanwhile, the first of the list, are left out at
+/// each look. A change to one heap reads that heap again, in place
+/// ([`Reserve::read_again`]), not the others (lesson 4 of the price of a
+/// thought, 7 December 2026: every reserve was read whole again at every
+/// bite eaten from any of them).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Read {
-    /// [`World::kept_changes`] when read.
+    /// [`World::kept_changes`] when read, or when last found to hold.
     changes: u64,
-    /// The heaps lying in the reserve, not spoiled when read, what
-    /// spoils first first (then by id).
+    /// [`Reserve::edits`] when read.
+    edits: u64,
+    /// The chunks its heaps may lie in (on a tile of the reserve or
+    /// beside one), each with [`World::kept_changes_in`] when read.
+    chunks: Vec<(ChunkPos, u64)>,
+    /// Each heap of the reserve when read, by id, with its
+    /// [`World::kept_stamp`] then.
+    stamps: Vec<(ItemId, Option<u64>)>,
+    /// The heaps lying in the reserve, not spoiled when read, what spoils
+    /// first first (then by id).
     heaps: Vec<Heap>,
     /// Their kilojoules in all.
     kj: u64,
 }
 
+impl Read {
+    /// Whether this reading is still what `reserve` holds: nothing changed
+    /// in the reserve itself, and nothing in the world's records since, or
+    /// none in the chunks its heaps may lie in.
+    fn holds(&self, reserve: &Reserve, world: &World) -> bool {
+        self.edits == reserve.edits
+            && (self.changes == world.kept_changes()
+                || self
+                    .chunks
+                    .iter()
+                    .all(|&(chunk, changes)| world.kept_changes_in(chunk) == changes))
+    }
+}
+
 impl Reserve {
+    /// A reserve opened at `tile`, holding nothing yet.
+    fn new(tile: Pos) -> Self {
+        Self {
+            tiles: vec![tile],
+            items: BTreeSet::new(),
+            edits: 0,
+            read: None,
+        }
+    }
+
     /// Reads the heaps of the reserve from the world's records.
     fn read(&self, world: &World, rules: &Content) -> Read {
-        let mut heaps: Vec<Heap> = self
-            .items
-            .iter()
-            .filter_map(|&item| kept_heap(world, rules, item))
-            .filter(|h| {
-                h.at.is_some_and(|at| self.tiles.iter().any(|&t| near(at, t)))
-            })
-            .collect();
+        self.read_with(world, rules, None)
+    }
+
+    /// Reads the reserve again after `old`: only the heaps whose records
+    /// changed since, or that it holds anew; the others as `old` read them.
+    fn read_again(&self, world: &World, rules: &Content, old: &Read) -> Read {
+        self.read_with(world, rules, Some(old))
+    }
+
+    /// The reading of the reserve: each heap from its record, or as `old`
+    /// read it when its record did not change since (the same record, the
+    /// same heap, its spoiling told now).
+    fn read_with(&self, world: &World, rules: &Content, old: Option<&Read>) -> Read {
+        let now = world.tick().0;
+        let lies = |h: &Heap| {
+            h.at.is_some_and(|at| self.tiles.iter().any(|&t| near(at, t)))
+        };
+        let mut stamps = Vec::with_capacity(self.items.len());
+        let mut heaps = Vec::new();
+        for &item in &self.items {
+            let stamp = world.kept_stamp(item);
+            stamps.push((item, stamp));
+            let unchanged = old.and_then(|old| {
+                let i = old.stamps.binary_search_by_key(&item, |s| s.0).ok()?;
+                (old.stamps[i].1 == stamp)
+                    .then(|| old.heaps.iter().find(|h| h.item == item).copied())
+            });
+            heaps.extend(match unchanged {
+                Some(heap) => heap.filter(|h| h.ends > now),
+                None => kept_heap(world, rules, item).filter(lies),
+            });
+        }
         heaps.sort_by_key(|h| (h.ends, h.item));
         Read {
             changes: world.kept_changes(),
+            edits: self.edits,
+            chunks: self.chunks(world),
+            stamps,
             kj: heaps.iter().map(|h| h.kj).sum(),
             heaps,
         }
+    }
+
+    /// The chunks its heaps may lie in (on a tile of it or beside one),
+    /// with [`World::kept_changes_in`] now.
+    fn chunks(&self, world: &World) -> Vec<(ChunkPos, u64)> {
+        let mut chunks: Vec<ChunkPos> = self
+            .tiles
+            .iter()
+            .flat_map(|t| {
+                [-1, 1].into_iter().flat_map(move |dx| {
+                    [-1, 1]
+                        .into_iter()
+                        .map(move |dy| Pos::new(t.x + dx, t.y + dy).chunk())
+                })
+            })
+            .collect();
+        chunks.sort_unstable();
+        chunks.dedup();
+        chunks
+            .into_iter()
+            .map(|chunk| (chunk, world.kept_changes_in(chunk)))
+            .collect()
     }
 }
 
@@ -413,7 +501,7 @@ impl Reserves {
 
     /// The heaps lying in the reserve of `camp`, not spoiled, what spoils
     /// first first (then by id), and their kilojoules in all: from its
-    /// last reading while the world's records did not change
+    /// last reading while its records did not change
     /// ([`Reserves::refresh`]), else read again.
     fn heaps(&self, world: &World, rules: &Content, camp: Pos) -> (Cow<'_, [Heap]>, u64) {
         let Some(reserve) = self.by_camp.get(&camp) else {
@@ -426,12 +514,15 @@ impl Reserves {
             (gone, read.kj - lost)
         };
         match &reserve.read {
-            Some(read) if read.changes == world.kept_changes() => {
+            Some(read) if read.holds(reserve, world) => {
                 let (gone, kj) = fresh(read);
                 (Cow::Borrowed(&read.heaps[gone..]), kj)
             }
-            _ => {
-                let mut read = reserve.read(world, rules);
+            old => {
+                let mut read = match old {
+                    Some(old) => reserve.read_again(world, rules, old),
+                    None => reserve.read(world, rules),
+                };
                 let (gone, kj) = fresh(&read);
                 read.heaps.drain(..gone);
                 (Cow::Owned(read.heaps), kj)
@@ -439,15 +530,21 @@ impl Reserves {
         }
     }
 
-    /// Reads again the reserves whose reading the world's records no
-    /// longer match: once after each tick, so that every look of the
-    /// turn costs nothing.
+    /// Reads again the reserves whose reading their records no longer
+    /// match, each heap changed only: once after each tick, so that every
+    /// look of the turn costs nothing.
     fn refresh(&mut self, world: &World, rules: &Content) {
         let changes = world.kept_changes();
         for reserve in self.by_camp.values_mut() {
-            if reserve.read.as_ref().is_none_or(|r| r.changes != changes) {
-                reserve.read = Some(reserve.read(world, rules));
-            }
+            let read = match reserve.read.take() {
+                Some(mut read) if read.holds(reserve, world) => {
+                    read.changes = changes;
+                    read
+                }
+                Some(old) => reserve.read_again(world, rules, &old),
+                None => reserve.read(world, rules),
+            };
+            reserve.read = Some(read);
         }
     }
 
@@ -484,6 +581,7 @@ impl Reserves {
         let camp_of = &mut self.camp_of;
         self.by_camp.retain(|_, reserve| {
             let tiles = &reserve.tiles;
+            let (items, before) = (reserve.items.len(), tiles.len());
             let mut used = vec![false; tiles.len()];
             reserve.items.retain(|&item| {
                 let at = world.kept(item).and_then(crate::Item::pos);
@@ -501,6 +599,13 @@ impl Reserves {
                 i += 1;
                 i == 1 || used[i - 1]
             });
+            // Its tiles changed: it is read whole again.
+            if reserve.tiles.len() != before {
+                reserve.read = None;
+            }
+            if (reserve.items.len(), reserve.tiles.len()) != (items, before) {
+                reserve.edits += 1;
+            }
             !reserve.items.is_empty()
         });
     }
@@ -542,11 +647,7 @@ impl Reserves {
                 for item in &reserve.items {
                     self.camp_of.insert(*item, to);
                 }
-                let into = self.by_camp.entry(to).or_insert_with(|| Reserve {
-                    tiles: vec![to],
-                    items: BTreeSet::new(),
-                    read: None,
-                });
+                let into = self.by_camp.entry(to).or_insert_with(|| Reserve::new(to));
                 if into.tiles[0] != to {
                     into.tiles.insert(0, to);
                 }
@@ -556,6 +657,7 @@ impl Reserves {
                     }
                 }
                 into.items.extend(reserve.items);
+                into.edits += 1;
                 into.read = None;
             }
             if let Some(young) = young {
@@ -584,15 +686,12 @@ impl Reserves {
     }
 
     fn put(&mut self, camp: Pos, tile: Pos, item: ItemId) {
-        self.by_camp
+        let reserve = self
+            .by_camp
             .entry(camp)
-            .or_insert_with(|| Reserve {
-                tiles: vec![tile],
-                items: BTreeSet::new(),
-                read: None,
-            })
-            .items
-            .insert(item);
+            .or_insert_with(|| Reserve::new(tile));
+        reserve.items.insert(item);
+        reserve.edits += 1;
         self.camp_of.insert(item, camp);
     }
 
@@ -610,6 +709,7 @@ impl Reserves {
             self.camp_of.remove(&item);
         }
         if let Some(reserve) = self.by_camp.get_mut(&camp) {
+            reserve.edits += 1;
             if !taken {
                 reserve.items.remove(&item);
             }
@@ -2004,6 +2104,56 @@ mod tests {
     }
 
     #[test]
+    fn a_bite_from_a_heap_reads_that_heap_again_and_the_reserve_is_as_read_whole() {
+        // Lesson 4 of the price of a thought (7 December 2026): a reserve
+        // is read again only when its own records change, and then only
+        // the heap that changed; what it holds is what a reading of all
+        // its heaps finds.
+        let rules = pooled();
+        let at = Pos::new(5, 5);
+        let (mut world, mut brains, ids) = field(&rules, &[(at, 30)]);
+        let id = ids[0];
+        let camp = camp_of(&brains.reserves, at);
+        let heaps: Vec<ItemId> = [(50_000, at), (200, Pos::new(6, 5)), (100, Pos::new(5, 6))]
+            .into_iter()
+            .map(|(grams, tile)| {
+                let heap = world.spawn_kept("berries", grams, tile);
+                brains.reserves.put(camp, at, heap);
+                heap
+            })
+            .collect();
+        brains.reserves.refresh(&world, &rules);
+        let holds = |brains: &super::super::Brains, world: &World| {
+            let reserve = &brains.reserves.by_camp[&camp];
+            reserve
+                .read
+                .as_ref()
+                .is_some_and(|r| r.holds(reserve, world))
+        };
+        assert!(holds(&brains, &world));
+        // Food kept at another hearth, far: the world's stores changed,
+        // not this reserve's.
+        let changes = world.kept_changes();
+        world.spawn_kept("berries", 100, Pos::new(at.x + 1000, at.y));
+        assert!(world.kept_changes() > changes);
+        assert!(holds(&brains, &world), "kept elsewhere, its reading holds");
+        // A bite from its first heap.
+        hungry(&mut world, &rules, id, 70);
+        world.queue(Intention::Eat {
+            body: id,
+            item: heaps[0],
+        });
+        world.step(&rules, &mut Vec::new());
+        assert!(world.kept(heaps[0]).is_some_and(|h| h.mass_g() < 50_000));
+        assert!(!holds(&brains, &world), "eaten from, read again");
+        brains.reserves.refresh(&world, &rules);
+        let reserve = &brains.reserves.by_camp[&camp];
+        let (kept, whole) = (reserve.read.clone().unwrap(), reserve.read(&world, &rules));
+        assert_eq!(kept.heaps.len(), 3);
+        assert_eq!((kept.heaps, kept.kj), (whole.heaps, whole.kj));
+    }
+
+    #[test]
     fn hungry_at_a_heap_of_its_reserve_beyond_its_homes_it_eats_there() {
         // 7 December 2026 (seed 512): a heap of its hearth's reserve lay at
         // a fire the camp had left, beyond its homes; arrived there to eat,
@@ -2152,14 +2302,7 @@ mod tests {
         // few tiles of its home, within its sight.
         let fire = Pos::new(at.x + HOME_TILES + 2, at.y);
         let camp = camp_of(&brains.reserves, at);
-        brains.reserves.by_camp.insert(
-            camp,
-            Reserve {
-                tiles: vec![fire],
-                items: BTreeSet::new(),
-                read: None,
-            },
-        );
+        brains.reserves.by_camp.insert(camp, Reserve::new(fire));
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.stores = super::super::Stores::wanting(500).knowing(&rules);
         (mind.hearth_extra_kj, mind.hearth_carried_kj) = (1000, 1000);
@@ -2594,14 +2737,7 @@ mod tests {
         assert!(far.x < 512, "the field is wide enough");
         let camp = camp_of(&brains.reserves, Pos::new(5, 5));
         // Its campement's reserve is now laid at the fire's new place.
-        brains.reserves.by_camp.insert(
-            camp,
-            Reserve {
-                tiles: vec![far],
-                items: BTreeSet::new(),
-                read: None,
-            },
-        );
+        brains.reserves.by_camp.insert(camp, Reserve::new(far));
         let mind = brains.minds.get_mut(&id).unwrap();
         (mind.stores, mind.hearth_carried_kj) =
             (super::super::Stores::wanting(0).knowing(&rules), 750);

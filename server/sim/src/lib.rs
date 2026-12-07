@@ -2318,6 +2318,18 @@ pub struct World {
     /// `kept` is not.
     #[serde(skip)]
     kept_changes: u64,
+    /// Each record of `kept` with [`World::kept_changes`] when it last
+    /// changed (laid, joined, eaten from): a reading of a record holds
+    /// while its stamp does ([`World::kept_stamp`]). Derived from `kept`'s
+    /// changes, never persisted.
+    #[serde(skip)]
+    kept_stamps: BTreeMap<ItemId, u64>,
+    /// Each chunk with [`World::kept_changes`] when a record kept there
+    /// last changed (laid, joined, eaten from, taken away, spoiled): a
+    /// reading of the stores of a chunk holds while this does not move
+    /// ([`World::kept_changes_in`]). Derived, never persisted.
+    #[serde(skip)]
+    kept_chunks: BTreeMap<ChunkPos, u64>,
     /// How many items each record of `kept` was laid as (D58, amended
     /// 26 November 2026: « une fois 125 noisettes », a heap knows its
     /// count): a bite from a heap is one of them at most, as a bite from
@@ -2526,6 +2538,8 @@ impl<'de> serde::Deserialize<'de> for World {
             effort: BTreeMap::new(),
             kept_in: BTreeMap::new(),
             kept_changes: 0,
+            kept_stamps: BTreeMap::new(),
+            kept_chunks: BTreeMap::new(),
             kept_parts: BTreeMap::new(),
             spawns: Vec::new(),
             pending: Vec::new(),
@@ -2664,6 +2678,8 @@ impl World {
             effort: BTreeMap::new(),
             kept_in: BTreeMap::new(),
             kept_changes: 0,
+            kept_stamps: BTreeMap::new(),
+            kept_chunks: BTreeMap::new(),
             kept_parts: BTreeMap::new(),
             spawns: Vec::new(),
             pending: Vec::new(),
@@ -3421,6 +3437,35 @@ impl World {
         self.kept_changes
     }
 
+    /// [`World::kept_changes`] when a record kept in `chunk` last changed:
+    /// what a brain reads of the stores of that chunk holds while this
+    /// does not move. 0 for a chunk where nothing was ever kept.
+    #[must_use]
+    pub(crate) fn kept_changes_in(&self, chunk: ChunkPos) -> u64 {
+        self.kept_chunks.get(&chunk).copied().unwrap_or(0)
+    }
+
+    /// [`World::kept_changes`] when the record `id` kept in a store last
+    /// changed: what a brain read of it holds while this does not move.
+    /// `None` for no record kept.
+    #[must_use]
+    pub(crate) fn kept_stamp(&self, id: ItemId) -> Option<u64> {
+        self.kept_stamps.get(&id).copied()
+    }
+
+    /// A record kept at `at` changed: `record`, laid, joined or eaten
+    /// from, stamped now; `None`, a record let go. Counted in the world's
+    /// changes of its stores and in those of its chunk.
+    fn kept_changed(&mut self, at: Option<Pos>, record: Option<ItemId>) {
+        self.kept_changes += 1;
+        if let Some(at) = at {
+            self.kept_chunks.insert(at.chunk(), self.kept_changes);
+        }
+        if let Some(id) = record {
+            self.kept_stamps.insert(id, self.kept_changes);
+        }
+    }
+
     /// An item of the world, or a record kept in a store.
     fn item_or_kept(&self, id: ItemId) -> Option<&Item> {
         self.items.get(&id).or_else(|| self.kept.get(&id))
@@ -3430,7 +3475,8 @@ impl World {
     /// note of it.
     fn unkeep(&mut self, id: ItemId) -> Option<Item> {
         let record = self.kept.remove(&id)?;
-        self.kept_changes += 1;
+        self.kept_stamps.remove(&id);
+        self.kept_changed(record.pos(), None);
         self.kept_parts.remove(&id);
         if let Some(pos) = record.pos()
             && let Some(ids) = self.kept_in.get_mut(&pos.chunk())
@@ -3587,7 +3633,7 @@ impl World {
             },
         );
         self.kept_in.entry(pos.chunk()).or_default().insert(id);
-        self.kept_changes += 1;
+        self.kept_changed(Some(pos), Some(id));
         self.kept_parts.insert(id, 1);
         id
     }
@@ -5533,7 +5579,9 @@ impl World {
                     });
                     self.kept_in.entry(at.chunk()).or_default().insert(rest_id);
                 }
+                let at = rest.pos();
                 self.kept.insert(rest_id, rest);
+                self.kept_changed(at, Some(rest_id));
             }
             record.place = Place::Carried { body: id };
             self.items.insert(item, record);
@@ -5635,8 +5683,9 @@ impl World {
             return;
         }
         left.mass_g -= grams;
-        let (material, mass_g, place) = (left.material.clone(), left.mass_g, left.place);
-        self.kept_changes += 1;
+        let (material, mass_g, place, at) =
+            (left.material.clone(), left.mass_g, left.place, left.pos());
+        self.kept_changed(at, Some(item));
         if let Place::Ground { pos } = place {
             events.push(Event::Kept {
                 item,
@@ -5732,7 +5781,7 @@ impl World {
         } else if let Some(parts) = self.kept_parts.get_mut(&into) {
             *parts = parts.saturating_add(1);
         }
-        self.kept_changes += 1;
+        self.kept_changed(Some(at), Some(into));
         events.push(Event::Kept {
             item,
             into,
@@ -9153,6 +9202,40 @@ mod tests {
             at: Pos::new(1, 1),
         }));
         assert_eq!(w.kept(berries).map(Item::mass_g), Some(400 - eaten));
+    }
+
+    #[test]
+    fn a_bite_from_a_store_moves_its_record_s_stamp_and_its_chunk_s_count_only() {
+        // Lesson 4 of the price of a thought (7 December 2026): what a
+        // brain read of a store holds while its record and its chunk did
+        // not change.
+        let (mut w, berries, _, _) = kept_berries(400);
+        let far = Pos::new(1000, 1);
+        let other = w.spawn_kept("berries", 100, far);
+        let (here, there) = (Pos::new(1, 1).chunk(), far.chunk());
+        assert_ne!(here, there);
+        let before = (
+            w.kept_stamp(berries),
+            w.kept_stamp(other),
+            w.kept_changes_in(here),
+            w.kept_changes_in(there),
+        );
+        assert!(before.0.is_some() && before.1.is_some());
+        let mut events = Vec::new();
+        w.queue(Intention::Eat {
+            body: BodyId(1),
+            item: berries,
+        });
+        w.step(&rules(), &mut events);
+        assert!(w.kept(berries).is_some_and(|k| k.mass_g() < 400));
+        assert!(w.kept_stamp(berries) > before.0, "its record changed");
+        assert_eq!(w.kept_stamp(other), before.1, "the other did not");
+        assert!(w.kept_changes_in(here) > before.2);
+        assert_eq!(w.kept_changes_in(there), before.3);
+        // Eaten whole or taken away, a record has no stamp.
+        w.unkeep(other);
+        assert_eq!(w.kept_stamp(other), None);
+        assert!(w.kept_changes_in(there) > before.3);
     }
 
     /// Carried by the body of [`kept_berries`] and kept at its tile:
