@@ -215,10 +215,11 @@
     // camp's place; the nearest in age, the lower id between equals; the
     // project lead, 25 November 2026, choice A); else, as before, the
     // nearest within 64 tiles once it has slept within those 64 tiles of
-    // that body 6 dawns in a row. Spouses apart beyond those 64 tiles
-    // at 12 dawns in a row (three quarters of a season in calendar v1; an
-    // absence is counted in dawns, D09, so it stays in days) part, both
-    // free to take another; the children stay with their mother.
+    // that body 6 dawns in a row. A spouse believes the other dead when
+    // it learns the death, or assumes it after a long absence by what it
+    // learnt (the search section, 7 December 2026: before, spouses apart
+    // 12 dawns in a row parted); free again, it may take another; the
+    // children stay with their mother.
     life: (
         fertile_years: (16, 42),
         mate_within_tiles: 64,
@@ -240,7 +241,6 @@
         conceive_gain_days: 8,
         conceive_percent_by_gain: [(-10, 1), (0, 3), (10, 15), (20, 40)],
         conceive_full_percent: 95,
-        part_after_days: 12,
         together_nights: 6,
         wed_at_hearth: true,
         // second_wife: true — a woman of a hearth left unwed once its
@@ -2122,6 +2122,26 @@
     //                   most ("found alive there, she lives there", "found
     //                   dead there"); her kin who hear it take it;
     //   findings_kept:  4 — the findings it keeps to tell, the last ones.
+    // Lost long, assumed dead (7 December 2026, the project lead: « perdu
+    // pendant longtemps et assumé mort », the learnt version). Each mind
+    // counts the absences of its close ones it lived (it sat at a dawn's
+    // fire without them): came back after so many nights, by doubling
+    // lengths (1, 2, 3-4, 5-8, 9-16, 17-32, 33-64, 65+), or died while
+    // away (found, seen or told dead). An absence noticed once, each dawn
+    // it reads its hope: of those it knew out that long, did more come
+    // back than die while away? Fewer: it believes the close one dead,
+    // mourns it, a spouse is free again, it misses it no more. Told at
+    // the fire, the facts only: who lived one tells it, those who hear it
+    // count it. D30 placeholders:
+    //   starting:   what a founder of 16 and over remembers having lived
+    //               before the world began, each count drawn for it
+    //               between half and one and a half of it: returns 24
+    //               after a night, 8 after two, 4 after three or four, 2
+    //               after five to eight, 1 after nine to sixteen; 2 close
+    //               ones dead while away. Such a founder hopes through
+    //               about eight nights and despairs from nine to
+    //               seventeen. Children start empty. Absent: every founder
+    //               starts empty and hopes until it lives or hears a death.
     // The section absent: nobody notices, nobody goes.
     search: (
         from_years: 16,
@@ -2130,6 +2150,12 @@
         lives_seasons: 4,
         told_per_fire: 2,
         findings_kept: 4,
+        starting: Some((
+            from_years: 16,
+            returns: [24, 8, 4, 2, 1, 0, 0, 0],
+            dead: 2,
+            spread_permille: (500, 1500),
+        )),
     ),
     // The objective slot (D60; the project lead, 28 November 2026: "la
     // case objectif, et tout le reste rentre dedans. Et ce sont des

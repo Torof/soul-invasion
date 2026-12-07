@@ -63,6 +63,15 @@ struct Record {
     result_day: Option<u64>,
 }
 
+/// What the absent is to its kin, as the JSON says it.
+fn tie_name(tie: Tie) -> &'static str {
+    match tie {
+        Tie::Spouse => "spouse",
+        Tie::Child => "child",
+        Tie::Parent => "parent",
+    }
+}
+
 fn apart(a: Pos, b: Pos) -> u64 {
     u64::from((a.x - b.x).unsigned_abs().max((a.y - b.y).unsigned_abs()))
 }
@@ -100,6 +109,15 @@ pub struct SearchProbe {
     quiet: BTreeMap<&'static str, u32>,
     heard_alive: u32,
     by_child: u32,
+    /// Lost long, believed dead (7 December 2026): the day, who believed,
+    /// the absent, what it was to it, the nights since seen, whether a
+    /// spouse's link was undone, and whether it was dead indeed.
+    assumed: Vec<(u64, BodyId, BodyId, Tie, u32, bool, bool)>,
+    /// Believed dead, back at the fire: the day, who saw, who came back,
+    /// the nights.
+    came_back: Vec<(u64, BodyId, BodyId, u32)>,
+    /// Absences told at a fire: told, of them deaths, and the hearers.
+    tales: (u32, u32, u64),
     /// The wall seconds the brains spent in the search.
     pub seconds: f64,
 }
@@ -236,6 +254,23 @@ impl SearchProbe {
                 SearchStep::InfantSeen { after, .. } => {
                     self.infants_seen += 1;
                     self.infants_seen_after += after;
+                }
+                SearchStep::AssumedDead {
+                    tie,
+                    nights,
+                    widowed,
+                } => {
+                    let dead = world.body(*who).is_none();
+                    self.assumed
+                        .push((day, *body, *who, tie, nights, widowed, dead));
+                }
+                SearchStep::CameBack { nights } => {
+                    self.came_back.push((day, *body, *who, nights));
+                }
+                SearchStep::Tale { dead, heard, .. } => {
+                    self.tales.0 += 1;
+                    self.tales.1 += u32::from(dead);
+                    self.tales.2 += u64::from(heard);
                 }
             }
         }
@@ -406,11 +441,7 @@ impl SearchProbe {
                 "sex": known.map(|k| if k.sex == Sex::Female { "female" } else { "male" }),
             })
         };
-        let tie = match r.tie {
-            Tie::Spouse => "spouse",
-            Tie::Child => "child",
-            Tie::Parent => "parent",
-        };
+        let tie = tie_name(r.tie);
         let stayed = r.stayed.map(|s| match s {
             Stayed::Camp => "last_known_place_is_the_camp",
             Stayed::Young => "too_young",
@@ -490,6 +521,35 @@ impl SearchProbe {
                 "told_dead": quiet("told_dead"),
             },
             "records": self.records.iter().map(|r| self.record_json(r)).collect::<Vec<_>>(),
+            "assumed_dead": {
+                "count": self.assumed.len(),
+                "truly_dead": self.assumed.iter().filter(|a| a.6).count(),
+                "alive": self.assumed.iter().filter(|a| !a.6).count(),
+                "widowed": self.assumed.iter().filter(|a| a.5).count(),
+                "records": self.assumed.iter().map(|a| json!({
+                    "day": a.0,
+                    "body": a.1.0,
+                    "absent": a.2.0,
+                    "absent_is_kin_s": tie_name(a.3),
+                    "nights": a.4,
+                    "widowed": a.5,
+                    "truly_dead": a.6,
+                })).collect::<Vec<_>>(),
+            },
+            "came_back": {
+                "count": self.came_back.len(),
+                "records": self.came_back.iter().map(|c| json!({
+                    "day": c.0,
+                    "body": c.1.0,
+                    "who": c.2.0,
+                    "nights": c.3,
+                })).collect::<Vec<_>>(),
+            },
+            "tales": {
+                "told": self.tales.0,
+                "of_deaths": self.tales.1,
+                "heard": self.tales.2,
+            },
         })
     }
 }

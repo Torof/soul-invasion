@@ -1194,6 +1194,30 @@ pub struct Search {
     pub told_per_fire: u32,
     /// The findings a searcher keeps to tell, the last ones.
     pub findings_kept: u32,
+    /// The absences a founder has lived before the world began (7
+    /// December 2026): absent, a founder hopes for ever until it lives or
+    /// hears of a close one dying while away.
+    #[serde(default)]
+    pub starting: Option<StartingAbsences>,
+}
+
+/// The absences a founder remembers having lived (7 December 2026; the
+/// project lead: « perdu pendant longtemps et assumé mort », the learnt
+/// version): close ones come back after so many nights, by the doubling
+/// lengths of a mind's table (1, 2, 3 to 4, 5 to 8, 9 to 16, 17 to 32, 33
+/// to 64, 65 and more), and close ones who died while away. Each count is
+/// drawn for each founder between `spread_permille`'s two thousandths of
+/// it. D30 placeholders.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartingAbsences {
+    /// A founder holds them from this age, in years.
+    pub from_years: u32,
+    /// The returns, one count by length, eight.
+    pub returns: Vec<u32>,
+    /// The deaths while away.
+    pub dead: u32,
+    /// Each count times a factor drawn between the two, in thousandths.
+    pub spread_permille: (u32, u32),
 }
 
 impl Search {
@@ -1207,7 +1231,31 @@ impl Search {
             lives_seasons: 4,
             told_per_fire: 2,
             findings_kept: 4,
+            starting: Some(StartingAbsences {
+                from_years: 16,
+                returns: vec![24, 8, 4, 2, 1, 0, 0, 0],
+                dead: 2,
+                spread_permille: (500, 1500),
+            }),
         }
+    }
+}
+
+impl StartingAbsences {
+    fn validate(&self) -> Result<(), ContentError> {
+        if self.returns.len() != 8 {
+            return Err(ContentError::Needs(
+                "search.starting: returns holds eight counts, one by length",
+            ));
+        }
+        let (low, high) = self.spread_permille;
+        if low > high || high > 10_000 || self.dead > 1000 || self.returns.iter().any(|&n| n > 1000)
+        {
+            return Err(ContentError::Needs(
+                "search.starting: counts at most 1,000; spread_permille low to high, at most 10,000",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -5129,11 +5177,6 @@ pub struct Life {
     /// rise further. Over 100: never.
     #[serde(default = "percent_101")]
     pub conceive_full_percent: u32,
-    /// Spouses apart beyond `mate_within_tiles` at this many dawns in a
-    /// row part (D49, amended 24 November 2026): both become free to take
-    /// another, the children staying with their mother. 0: never.
-    #[serde(default)]
-    pub part_after_days: u32,
     /// Two unmarried become spouses once one has slept within
     /// `mate_within_tiles` of the other this many dawns in a row (D49,
     /// amended 24 November 2026): couples form over time, among those who
@@ -5196,7 +5239,6 @@ impl Default for Life {
             conceive_gain_days: 1,
             conceive_percent_by_gain: Vec::new(),
             conceive_full_percent: 101,
-            part_after_days: 0,
             together_nights: 0,
             wed_at_hearth: false,
             second_wife: false,
@@ -5695,6 +5737,9 @@ impl Needs {
         }
         if let Some(causes) = &self.causes {
             causes.validate()?;
+        }
+        if let Some(starting) = self.search.as_ref().and_then(|s| s.starting.as_ref()) {
+            starting.validate()?;
         }
         self.hands.validate()
     }
@@ -6487,7 +6532,6 @@ impl Content {
             ("life.mate_years", life.mate_years.1),
             ("life.old_age_from_years", life.old_age_from_years),
             ("life.pregnancy_quarters", life.pregnancy_quarters),
-            ("life.part_after_days", life.part_after_days),
             ("life.together_nights", life.together_nights),
         ] {
             at_most("needs.ron", field, value, THOUSAND)?;

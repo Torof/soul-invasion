@@ -557,6 +557,7 @@ impl Brains {
                 self.unmourned.push((id, dead, kind));
                 continue;
             }
+            super::absences::close_one_dead(mind, dead, day);
             grieve(
                 (&self.memory, &mut self.news),
                 learning,

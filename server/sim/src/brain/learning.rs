@@ -1364,8 +1364,10 @@ impl Brains {
     /// before, its strength drawn for it between the content's two, dated
     /// today; nothing to tell until a mark renews it. Never called for a
     /// body born in the world: it takes it at the fire, follows, or lives
-    /// it.
+    /// it. It remembers too the absences of the world before
+    /// (`search.starting`, 7 December 2026).
     pub fn start_beliefs(&mut self, world: &World, rules: &Content, id: BodyId) {
+        self.start_absences(world, rules, id);
         let Some(learning) = &rules.needs.learning else {
             return;
         };

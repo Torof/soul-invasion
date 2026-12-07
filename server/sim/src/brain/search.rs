@@ -86,6 +86,9 @@ pub(super) struct KinSeen {
     lives: Option<(Pos, u32)>,
     /// Its not being missed was told to the measure, this absence.
     quiet: bool,
+    /// The most nights it was missed at a dawn's fire the mind sat at,
+    /// this absence (7 December 2026): an absence lived, 0 none.
+    out: u32,
 }
 
 /// What a searcher found.
@@ -266,6 +269,30 @@ pub enum SearchStep {
         /// The ticks since it was left lying.
         after: u64,
     },
+    /// Lost long, it believes the absent dead by what it learnt (7
+    /// December 2026): it mourns it, the cause unknown.
+    AssumedDead {
+        /// What the absent was to it.
+        tie: Tie,
+        /// The nights since it last saw it.
+        nights: u32,
+        /// Its spouse: its link is undone.
+        widowed: bool,
+    },
+    /// One it believed dead sat at its fire again, alive.
+    CameBack {
+        /// The nights since it last saw it before.
+        nights: u32,
+    },
+    /// It told at the fire an absence it lived the end of.
+    Tale {
+        /// Died away (else came back).
+        dead: bool,
+        /// The nights it was out.
+        nights: u32,
+        /// How many heard it and counted it.
+        heard: u32,
+    },
 }
 
 fn alive(body: &Body) -> bool {
@@ -391,6 +418,7 @@ impl Brains {
                 self.unwidowed.push((id, dead, died));
                 continue;
             }
+            self.learnt_close_dead(world, id, dead);
             self.widowed.push(id);
             self.news.push(News::Widowed {
                 body: id,
@@ -626,6 +654,7 @@ impl Brains {
                 usual_day: day,
                 lives: None,
                 quiet: false,
+                out: 0,
             });
             if day.saturating_sub(seen.usual_day) > search.usual_seasons * season {
                 seen.usual = 0;
@@ -635,6 +664,7 @@ impl Brains {
                 seen.usual = away.min(search.usual_max_nights);
                 seen.usual_day = day;
             }
+            seen.alive_again(k, &mut mind.absences);
             (seen.tie, seen.day, seen.at, seen.going) = (tie, day, kin.pos(), going);
             (seen.settled, seen.quiet, seen.fire_day, seen.fire) = (false, false, day, *camp);
             seen.lives = elsewhere.then_some((their_home, day));
@@ -673,6 +703,7 @@ impl Brains {
                     let dead = match finding.what {
                         Found::Dead => true,
                         Found::Alive { lives } => {
+                            seen.alive_again(finding.who, &mut mind.absences);
                             if finding.day > seen.day {
                                 (seen.day, seen.at) = (finding.day, finding.at);
                             }
@@ -684,7 +715,7 @@ impl Brains {
                         }
                     };
                     if dead {
-                        mind.kin.remove(&finding.who);
+                        super::absences::close_one_dead(mind, finding.who, today_u32(world));
                         self.told_dead.push((listener, finding.who));
                     }
                     self.news.push(News::Search {
@@ -712,6 +743,7 @@ impl Brains {
         let Some(search) = &rules.needs.search else {
             return missed;
         };
+        let mut lost: Vec<super::absences::Lost> = Vec::new();
         let (day, now) = (today_u32(world), world.tick().0);
         let season = world.calendar().days_per_cycle() / 4;
         for &p in present {
@@ -731,8 +763,18 @@ impl Brains {
                     seen.lives = None;
                 }
                 // Searched already, this absence; one known to live
-                // elsewhere is said so all the same.
+                // elsewhere is said so all the same. Missed still, it
+                // reads its hope by what it learnt (7 December 2026).
                 if seen.settled && seen.lives.is_none() {
+                    let in_sight = world
+                        .body(k)
+                        .is_some_and(|b| alive(b) && within(b.pos(), here, sight));
+                    if !in_sight {
+                        seen.out = seen.out.max(nights);
+                        if !mind.absences.hopes(nights) {
+                            lost.push((p, k, seen.tie, nights, seen.day));
+                        }
+                    }
                     continue;
                 }
                 let usual = if day.saturating_sub(seen.usual_day) > search.usual_seasons * season {
@@ -744,7 +786,11 @@ impl Brains {
                     .body(k)
                     .filter(|b| alive(b) && within(b.pos(), here, sight))
                     .map(Body::pos);
+                if at_camp.is_none() && seen.lives.is_none() {
+                    seen.out = seen.out.max(nights);
+                }
                 let quiet = if let Some(at) = at_camp {
+                    seen.alive_again(k, &mut mind.absences);
                     (seen.day, seen.at) = (day, at);
                     Some(Quiet::SeenAtCamp)
                 } else if seen.lives.is_some() {
@@ -773,6 +819,7 @@ impl Brains {
                 }
             }
         }
+        self.assume_dead(world, lost);
         missed
     }
 
@@ -940,7 +987,9 @@ impl Brains {
         let (day, now) = (today_u32(world), world.tick().0);
         for (camp, present) in circles {
             self.sit_with_kin(world, rules, (camp, present));
+            self.came_back(world, present);
             self.tell_findings(world, rules, present);
+            self.tell_tales(world, present);
             for (who, mut by) in self.missed_at(world, rules, present) {
                 // The most moved first (O53): its care for a close one
                 // against its hunger today.
@@ -1097,6 +1146,21 @@ fn found(rules: &Content, mind: &mut Mind, who: BodyId, at: Pos, day: u32, what:
 }
 
 impl KinSeen {
+    /// Seen alive, sat with, found or told alive (7 December 2026): an
+    /// absence lived ends, a return as long as it was missed.
+    pub(super) fn alive_again(&mut self, who: BodyId, absences: &mut super::absences::Absences) {
+        if self.out > 0 {
+            absences.back_after(who, self.out);
+        }
+        self.out = 0;
+    }
+
+    /// An absence lived, ended today by its death: the nights since the
+    /// mind last saw it.
+    pub(super) fn out_nights(&self, day: u32) -> Option<u32> {
+        (self.out > 0).then(|| day.saturating_sub(self.day).max(1))
+    }
+
     /// Where it is known to live, if not at the mind's own hearth, and
     /// since when.
     #[cfg(test)]
@@ -1159,6 +1223,7 @@ pub(super) fn see_kin(world: &World, rules: &Content, here: Pos, mind: &mut Mind
         if seen.day != day {
             seen.going = None;
         }
+        seen.alive_again(*k, &mut mind.absences);
         (seen.day, seen.at) = (day, at);
     }
 }
@@ -1237,6 +1302,7 @@ pub(super) fn turn(
                 let lives = (fire(home) != fire(mind.ways.home)).then_some(home);
                 let day = today_u32(world);
                 if let Some(seen) = mind.kin.get_mut(&who) {
+                    seen.alive_again(who, &mut mind.absences);
                     (seen.day, seen.at) = (day, at);
                     if let Some(home) = lives {
                         seen.lives = Some((home, day));
@@ -1247,7 +1313,7 @@ pub(super) fn turn(
                 return end(mind);
             }
             Some(Sight::Dead) => {
-                mind.kin.remove(&who);
+                super::absences::close_one_dead(mind, who, today_u32(world));
                 found(rules, mind, who, here, today_u32(world), Found::Dead);
                 tell(news, SearchStep::FoundDead);
                 let sight = sight_at(world, rules, here);

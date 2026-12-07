@@ -522,7 +522,7 @@ clock, the only field no seed decides.
 | `settlements[].groups[].at` | The mean of its homes | `[x, y]` tiles |
 | `settlements[].groups[].people` | The living there | count |
 | `settlements[].groups[].by_tribe` | Of them, the first and the second tribe's | `[count, count]` |
-| `partings[]` | Each parting (24 November 2026, why couples part), with the couple's dawns before it; distances in tiles on the longer axis, as the parting rule counts | list |
+| `partings[]` | Each parting (24 November 2026, why couples part; since 7 December 2026 a spouse who believes the other dead after a long absence, or one back who finds itself so, `search.assumed_dead`), with the couple's dawns before it; distances in tiles on the longer axis | list |
 | `partings[].day` | The day it parted | day |
 | `partings[].pair` | The two, the lower id first | `[id, id]` |
 | `partings[].dawns[]` | Their dawns as spouses over the 12 days before, up to the parting's own, the oldest first | list |
@@ -856,6 +856,27 @@ clock, the only field no seed decides.
 | `search.records[].result_day` | The day of the result | day |
 | `search.records[].found_where` | Found alive, where the absent stood: `at_searcher_camp`, `at_another_camp` (its own home, another hearth), `sleeping_out` (asleep away from both), `awake_out` | name |
 | `search.records[].found_tiles_from_kin_camp` | Found alive: its distance then from the searcher's home | tiles |
+| `search.assumed_dead.count` | Lost long, believed dead (7 December 2026): close ones a mind believed dead by its own reading of a long absence (D49, amended 7 December 2026): once a mind and an absent | count |
+| `search.assumed_dead.truly_dead` | Of them, the absent was dead then: the vivarium's knowledge, no body's | count |
+| `search.assumed_dead.alive` | Of them, the absent was alive then | count |
+| `search.assumed_dead.widowed` | Of them, its spouse: the mind's link undone | count |
+| `search.assumed_dead.records[]` | One record a belief | list |
+| `search.assumed_dead.records[].day` | The day | day |
+| `search.assumed_dead.records[].body` | Who believed | id |
+| `search.assumed_dead.records[].absent` | The absent believed dead | id |
+| `search.assumed_dead.records[].absent_is_kin_s` | What the absent was to it | `spouse`, `child`, `parent` |
+| `search.assumed_dead.records[].nights` | The nights since it last saw the absent | nights |
+| `search.assumed_dead.records[].widowed` | Its spouse: its link undone | boolean |
+| `search.assumed_dead.records[].truly_dead` | Whether the absent was dead then (the vivarium's knowledge) | boolean |
+| `search.came_back.count` | Close ones believed dead who sat at their kin's fire again, alive | count |
+| `search.came_back.records[]` | One record a return | list |
+| `search.came_back.records[].day` | The day | day |
+| `search.came_back.records[].body` | Who had believed it dead | id |
+| `search.came_back.records[].who` | Who came back | id |
+| `search.came_back.records[].nights` | The nights it was out, as that mind counts them | nights |
+| `search.tales.told` | Absences ended told at a fire by who lived them (came back after so many nights, or died away), to someone who counts them | count |
+| `search.tales.of_deaths` | Of them, deaths away | count |
+| `search.tales.heard` | The hearers who counted them, summed | count |
 | `objectives.on` | The objective slot (D60, 28 November 2026), its own block, last: whether the content holds an `objective` section (`content/needs.ron`); `false`, and no other key, without it | boolean |
 | `objectives.person_days` | The living counted once a day: the block's denominator | person-days |
 | `objectives.born` | Objectives born: a decision whose want, for whom and root differ from the active one's and match none waiting | count |
