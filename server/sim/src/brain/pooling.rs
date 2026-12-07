@@ -1109,6 +1109,7 @@ pub(super) fn eat_at_hearth(
             });
         }
         reserves.counted_meal(not_the_worlds);
+        mind.slot.chooses(super::going::Going::Meal);
         return decision(Intention::Eat {
             body: id,
             item: first.item,

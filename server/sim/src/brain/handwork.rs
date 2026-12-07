@@ -1894,6 +1894,7 @@ fn go_on_after(mind: &mut Mind, decision: &Decision) {
         Intention::PickUp { .. } | Intention::Drop { .. }
     ) {
         mind.go_on = Some(super::Wake::Hands);
+        mind.slot.chooses(super::going::Going::Hands);
     }
 }
 

@@ -44,7 +44,13 @@
 //! December 2026: before, given up after `give_up_minutes_by_will` and
 //! walked behind its own seen walking away). Judged by the one judge:
 //! the thirst ceased.
+//!
+//! **The activity written, not guessed** (step 2 of the core refound, 7
+//! December 2026): the decision writes in the slot the activity it chose
+//! for its body to go on with ([`super::going::Going`]); the thought over,
+//! it is read from there ([`super::going::set_going`]).
 
+use super::going::Going;
 use super::{
     Decision, Doing, DrinkingPlace, Mind, News, Why, far, go_looking, hollow_to_drink, sight_at,
     water_by, within,
@@ -411,6 +417,14 @@ pub(super) struct Slot {
     /// What the thought under way said: the means, and for whom when not
     /// for itself.
     pub(super) said: Option<(Means, Option<BodyId>)>,
+    /// The activity the thought under way chose for its body to go on
+    /// with, piece after piece with no thought ([`super::going`]): written
+    /// by the decision that chose it, read when the thought is over
+    /// ([`super::going::set_going`]).
+    going: Option<Going>,
+    /// The point of its walk by its map ([`super::carte::Walk`]) the
+    /// thought under way chose to walk to: a leg of that walk.
+    leg: Option<Pos>,
     /// The number of its next objective.
     next: u32,
     /// The tick it fell asleep with no thought, if it did since its last
@@ -438,9 +452,42 @@ impl Slot {
         self.said = Some((means, whom));
     }
 
-    /// A thought begins: nothing said yet.
+    /// A thought begins: nothing said yet, no activity chosen.
     pub(super) fn begin(&mut self) {
         self.said = None;
+        self.going = None;
+        self.leg = None;
+    }
+
+    /// The thought under way chooses the activity `going`.
+    pub(super) fn chooses(&mut self, going: Going) {
+        self.going = Some(going);
+    }
+
+    /// The thought under way chooses to walk to `point`, the next point of
+    /// its walk by its map, or (`None`) to no point of it.
+    pub(super) fn by_map(&mut self, point: Option<Pos>) {
+        self.leg = point;
+    }
+
+    /// The thought under way lets go the activity it chose: its decision
+    /// is replaced by another that sets none going (a rest, a walk behind
+    /// its group).
+    pub(super) fn chooses_none(&mut self) {
+        self.going = None;
+        self.leg = None;
+    }
+
+    /// The activity the thought chose, `decision` the one it took: what it
+    /// chose by name, else a leg of its walk by its map when it walks to
+    /// the point it chose.
+    pub(super) fn chosen(&self, decision: &Decision) -> Option<Going> {
+        self.going.or_else(|| match decision.intention {
+            Intention::MoveTo { target, .. } if self.leg == Some(target) => {
+                Some(Going::Leg(decision.why))
+            }
+            _ => None,
+        })
     }
 
     /// The body is asleep, since `now` if not noted before.

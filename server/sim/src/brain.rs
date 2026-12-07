@@ -95,6 +95,7 @@ use crate::lru::Lru;
 use crate::map::{CHUNK_SIZE, ChunkPos, FinePos, Map, Pos, Terrain};
 use crate::memory::{self, Access, Fared, Record, RecordId, Store};
 use crate::{Blockage, Body, BodyId, Event, GATHER_REACH_MM, Intention, ItemId, World};
+use going::Going;
 
 mod acting;
 mod bed;
@@ -12836,6 +12837,16 @@ fn decide_own(
         }
         mind.doing = Doing::Nothing;
         mind.slot.say(Means::EatCarried);
+        let side = place_side(rules);
+        mind.slot.chooses(
+            if mind.corner.is_some_and(|c| c.key == place_of(here, side)) {
+                // Eating what it picked in the corner it stands in: eating
+                // there until sated, picking again when its hands are empty.
+                Going::Corner(Why::Hunger)
+            } else {
+                Going::Meal
+            },
+        );
         return decision(Intention::Eat { body: id, item }, Why::Hunger);
     }
     // A child fed by its hearth does not gather alone (D58).
@@ -12921,6 +12932,7 @@ fn decide_own(
             if (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1 {
                 mind.doing = Doing::Nothing;
                 mind.slot.say(Means::EatSeen);
+                mind.slot.chooses(Going::Meal);
                 return decision(Intention::Eat { body: id, item }, Why::Hunger);
             }
             if mind.doing == Doing::ToEat(item, pos) && mind.stopped {
@@ -14954,6 +14966,7 @@ fn by_known_way(
         walk.next += 1;
     }
     if let Some(point) = walk.point() {
+        mind.slot.by_map(Some(point));
         Decision {
             intention: Intention::MoveTo {
                 body,
@@ -14963,6 +14976,7 @@ fn by_known_way(
         }
     } else {
         mind.carte.walk = None;
+        mind.slot.by_map(None);
         decision
     }
 }
@@ -15333,6 +15347,7 @@ fn follow_or_wait(
         if near {
             g.followed.insert(id);
         }
+        mind.slot.chooses_none();
         return Some(Decision {
             intention: Intention::Follow {
                 body: id,
@@ -16698,44 +16713,6 @@ impl Corner {
     }
 }
 
-/// Its corner at `key` still held now (D53, amended 3 December 2026): the
-/// nearest plant of its kind among `picks`, with the corner's worth, or
-/// `None` and the corner forgotten, to be weighed again.
-fn corner_kept(
-    mind: &mut Mind,
-    picks: &[(Aim, Bears, u32)],
-    (key, here, now, hour): (PlaceKey, Pos, u64, u64),
-) -> Option<(Aim, Bears, i64)> {
-    let c = mind.corner.filter(|c| c.key == key)?;
-    let held: u64 = picks
-        .iter()
-        .filter(|p| p.0.kind == c.kind)
-        .map(|p| u64::from(p.2))
-        .sum();
-    let next = picks
-        .iter()
-        .filter(|p| p.0.kind == c.kind)
-        .min_by_key(|p| (far(p.0.at.tile(), here), p.0.key));
-    // The next plant pays its step and picking (lot A's zero line), or the
-    // corner is weighed again.
-    let pays_its_way = |&(aim, bears, left_g): &(Aim, Bears, u32)| {
-        let kj = kj_of_an_hour(bears.kj, bears.per_hour_g, left_g).unwrap_or(0);
-        let tiles = u64::try_from(far(aim.at.tile(), here).isqrt()).unwrap_or(u64::MAX);
-        pays(load(Some(bears), kj, mind.room_g), tiles, mind.trip_now())
-    };
-    match next {
-        Some(&(aim, bears, g))
-            if now < c.weighed + hour && held * 2 >= c.held_g && pays_its_way(&(aim, bears, g)) =>
-        {
-            Some((aim, bears, c.worth))
-        }
-        _ => {
-            mind.corner = None;
-            None
-        }
-    }
-}
-
 /// The plants of its corner's kind among `picks` kept for its hand to go
 /// on among ([`corner_plants_now`]).
 fn keep_corner_plants(mind: &mut Mind, picks: &[(Aim, Bears, u32)]) {
@@ -16836,9 +16813,8 @@ fn pick_in_place<'a>(
     } = read_place(world, rules, (food, bearers), mind, taken, (key, now, here))?;
     // Plant after plant in its corner, the hand goes on (amended 3
     // December 2026).
-    if let Some((aim, bears, worth)) = corner_kept(mind, &picks, (key, here, now, hour(world))) {
-        let gives = rules.crops[bears.crop].gives.as_str();
-        return Some((Target { aim, gives }, worth));
+    if let Some(next) = going::corner_next(rules, mind, &picks, (key, here, now, hour(world))) {
+        return Some(next);
     }
     let (own, alone) = own_and_alone(&picks);
     let by_patch = reach > 0 && alone.iter().any(Option::is_none);
@@ -17174,7 +17150,9 @@ fn map_target(
 ) -> Pos {
     let goal = carte::Goal::Place(key);
     if let Some(walk) = mind.carte.walk.as_ref().filter(|w| w.goal == goal) {
-        return walk.point().unwrap_or(stand);
+        let point = walk.point();
+        mind.slot.by_map(point);
+        return point.unwrap_or(stand);
     }
     mind.carte.walk = None;
     let MapReach::Known(mut walk) = mind.reach(world, rules, (here, stand)) else {
@@ -17205,6 +17183,7 @@ fn take_walk(mind: &mut Mind, here: Pos, mut walk: carte::Walk) -> Option<Pos> {
     }
     let first = walk.point();
     mind.carte.walk = Some(walk);
+    mind.slot.by_map(first);
     first
 }
 
@@ -17281,6 +17260,7 @@ fn map_walk(
     }
     let first = walk.point();
     mind.carte.walk = Some(walk);
+    mind.slot.by_map(first);
     first
 }
 
@@ -17301,6 +17281,7 @@ fn go_gather(
     );
     if dx * dx + dy * dy <= GATHER_REACH_MM * GATHER_REACH_MM {
         mind.doing = Doing::Gathering(aim);
+        mind.slot.chooses(Going::Corner(why));
         return Some(Decision {
             intention: Intention::Gather {
                 body: id,
@@ -17322,6 +17303,7 @@ fn go_gather(
         Source::Tree(_) => tree_stand(world, rules, tile, body.pos()),
     };
     mind.doing = Doing::ToGather(aim);
+    mind.slot.chooses(Going::Corner(why));
     Some(Decision {
         intention: Intention::MoveTo { body: id, target },
         why,
@@ -17502,6 +17484,7 @@ fn way_back(
         if let Some(p) = thread_point {
             mind.carte.let_go(p);
         }
+        mind.slot.by_map(next);
         return next;
     }
     mind.carte.walk = None;
@@ -17520,6 +17503,7 @@ fn way_back(
     });
     if search_first(world, rules, mind, (here, camp), tiles) {
         mind.carte.walk = None;
+        mind.slot.by_map(None);
         return None;
     }
     Some(first)
@@ -18276,6 +18260,7 @@ fn rest_or_walk(
             });
             mind.wake_at = Some(mind.wake_at.map_or(until, |w| w.min(until)));
             mind.doing = Doing::Nothing;
+            mind.slot.chooses_none();
             news.push(News::Rested {
                 body: id,
                 minutes: u32::try_from(minutes).unwrap_or(u32::MAX),
@@ -18987,6 +18972,10 @@ fn go_looking(
     );
     if leg.is_none() {
         mind.doing = Doing::Nothing;
+    } else if need == Why::Hunger {
+        // A search for food: leg after leg while nothing seen looks like
+        // food (lot C of the wakes).
+        mind.slot.chooses(Going::Look);
     }
     leg
 }
