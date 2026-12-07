@@ -18775,19 +18775,17 @@ fn carried_believed(world: &World, rules: &Content, id: BodyId, mind: &mut Mind)
                             && c.material
                                 .is_some_and(|m| rules.materials[m].id == item.material())
                     };
-                    match was.iter().find(same) {
-                        Some(c) => Carried { grams, ..*c },
-                        None => {
-                            let food = food_index(rules, item.material());
-                            Carried {
-                                id,
-                                made,
-                                material: rules.material_index(item.material()),
-                                food,
-                                grams,
-                                spoils: food.and_then(|_| world.spoils_at(item, rules)),
-                            }
-                        }
+                    if let Some(c) = was.iter().find(same) {
+                        return Carried { grams, ..*c };
+                    }
+                    let food = food_index(rules, item.material());
+                    Carried {
+                        id,
+                        made,
+                        material: rules.material_index(item.material()),
+                        food,
+                        grams,
+                        spoils: food.and_then(|_| world.spoils_at(item, rules)),
                     }
                 }),
         );

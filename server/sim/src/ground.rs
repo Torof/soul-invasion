@@ -755,8 +755,10 @@ impl Ground {
         held.naturals.widen(chunks);
     }
 
-    /// The things the ground drops in `chunk` ([`Held::naturals`]), drawn
-    /// now by `draw` if they are not held.
+    /// The things the ground drops in `chunk`, taken or not
+    /// ([`crate::items::natural_spots`]), drawn now by `draw` if they are
+    /// not held: drawn from the map, the seed and the content's spawn
+    /// rules, so held by chunk alone (lesson 3, 7 December 2026).
     pub fn naturals_in(
         &self,
         chunk: ChunkPos,
