@@ -1063,6 +1063,55 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_pick_forgets_the_picks_of_the_crop_years_before_last() {
+        // Keep what is read (7 December 2026): a crop of another year is
+        // whole again, so what was picked of it is read no more.
+        let (mut world, content, _, _) = valley_with("hazel");
+        let side = 256 / i32::try_from(CHUNK_SIZE).unwrap();
+        let hazels = |world: &crate::World, chunk: ChunkPos| -> Vec<Bearer> {
+            world
+                .bearers_in(chunk)
+                .iter()
+                .filter(|b| *b.kind == *"hazel")
+                .cloned()
+                .collect()
+        };
+        let chunk = (0..side * side)
+            .map(|i| ChunkPos::new(i % side, i / side))
+            .max_by_key(|&c| hazels(&world, c).len())
+            .unwrap();
+        let all = hazels(&world, chunk);
+        // Picks a gram off each other hazel of the chunk bearing now.
+        let pick_others = |world: &mut crate::World| {
+            for hazel in &all[1..] {
+                world.pick(chunk, hazel.source, "hazelnuts", 1);
+            }
+        };
+        let years = |world: &crate::World| -> Vec<u64> {
+            let mut years: Vec<u64> = world
+                .changes_in(chunk)
+                .map(|c| c.picked.values().map(|p| p.year).collect())
+                .unwrap_or_default();
+            years.sort_unstable();
+            years.dedup();
+            years
+        };
+        run_to(&mut world, &content, 30);
+        world.pick(chunk, all[0].source, "hazelnuts", 1);
+        assert_eq!(years(&world), [1]);
+        // The next autumn, the last year's pick stays: a crop across the
+        // cycle's turn may still be of it.
+        run_to(&mut world, &content, 80);
+        pick_others(&mut world);
+        assert_eq!(years(&world), [1, 2]);
+        // Two autumns on, a pick lets it go.
+        run_to(&mut world, &content, 130);
+        pick_others(&mut world);
+        let now = years(&world);
+        assert!(!now.contains(&1) && now.contains(&3), "{now:?}");
+    }
+
+    #[test]
     fn a_hazel_of_the_valley_is_picked_in_autumn_and_bears_again_the_next() {
         let (mut world, content, chunk, hazel) = valley_with("hazel");
         assert!(matches!(hazel.source, Source::Tree(_)));

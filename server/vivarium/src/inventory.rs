@@ -19,8 +19,10 @@ use sim::inventory::Inventory;
 /// per cent, over the last two cycles.
 pub const GROWING_PERCENT: u64 = 25;
 
-/// The lists named by material, and by material and age: written apart.
+/// The lists named by material (all lying, laid in a camp), and by
+/// material and age: written apart.
 const LYING: &str = "world/lying/";
+const LYING_CAMP: &str = "world/lying_camp/";
 const FOOD_LYING: &str = "world/food_lying/";
 
 /// One inventory taken.
@@ -129,11 +131,14 @@ impl InventoryProbe {
                 let pair = |total: u64| json!([total, round3(t.per_person(total))]);
                 let mut lists = serde_json::Map::new();
                 let mut lying = serde_json::Map::new();
+                let mut lying_camp = serde_json::Map::new();
                 let mut food_lying: BTreeMap<String, serde_json::Map<String, Value>> =
                     BTreeMap::new();
                 for (name, &total) in &t.lists {
                     if let Some(material) = name.strip_prefix(LYING) {
                         lying.insert(material.to_owned(), pair(total));
+                    } else if let Some(material) = name.strip_prefix(LYING_CAMP) {
+                        lying_camp.insert(material.to_owned(), pair(total));
                     } else if let Some(rest) = name.strip_prefix(FOOD_LYING) {
                         let (material, age) = rest.split_once('/').unwrap_or((rest, ""));
                         food_lying
@@ -158,6 +163,7 @@ impl InventoryProbe {
                     "alive": t.alive,
                     "lists": lists,
                     "lying": lying,
+                    "lying_camp": lying_camp,
                     "food_lying": food_lying,
                     "growing": growing,
                 })

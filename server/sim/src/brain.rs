@@ -6887,7 +6887,9 @@ pub struct Brains {
     /// for all the minds: the map never changes under a world.
     shores: Lru<ChunkPos, Vec<Shore>>,
     /// The food lying in each chunk a body looked at, read once a version
-    /// of the chunk for all the minds (lesson 2, 7 December 2026).
+    /// of the chunk for all the minds (lesson 2, 7 December 2026); a chunk
+    /// a look finds with no food lying is let go (keep what is read, 7
+    /// December 2026).
     laid_food: BTreeMap<ChunkPos, LaidFood>,
     /// The content's kinds bearing food, numbered, and what each bears now.
     food: Food,
@@ -8177,6 +8179,7 @@ impl Brains {
         let mut sleep_hour = world.sleep_hour(rules);
         // Bodies and minds both by id: one walk through each.
         let (bodies, mut at) = (world.bodies(), 0);
+        let map_cost = &mut self.cost;
         self.minds.retain(|&id, mind| {
             at += bodies[at..].partition_point(|b| b.id() < id);
             let body = bodies
@@ -8184,6 +8187,7 @@ impl Brains {
                 .filter(|b| b.id() == id && b.condition().vitality.points() > 0);
             let Some(body) = body else {
                 mind.forget_all(memory);
+                map_cost.take_map(&mind.carte.cost);
                 return false;
             };
             if body.condition().cold.is_full() {
@@ -8650,6 +8654,16 @@ impl Brains {
         due.dedup();
         self.goers = goers;
         pieces
+    }
+
+    /// Takes into its cost what every living mind's map counted since
+    /// last taken (keep what is read, 7 December 2026): the dead's are
+    /// taken as they go. A measure: before reading the maps' room and
+    /// shortest ways in [`Brains::cost`].
+    pub fn take_map_costs(&mut self) {
+        for mind in self.minds.values() {
+            self.cost.take_map(&mind.carte.cost);
+        }
     }
 
     /// What the brain cost so far (the light brain's step 0): a measure,
@@ -12547,6 +12561,11 @@ fn look_timed(
             for cx in low.x..=high.x {
                 let chunk = ChunkPos::new(cx, cy);
                 if world.food_laid_in(chunk).next().is_none() {
+                    // No food lies there now: what was read of it goes
+                    // (keep what is read, 7 December 2026: before, kept
+                    // till the memo was full, 89 % of its chunks bare by
+                    // journée 192, seed 611).
+                    land.laid_food.remove(&chunk);
                     continue;
                 }
                 let version = world.chunk_version(chunk);
@@ -12555,10 +12574,6 @@ fn look_timed(
                     .get(&chunk)
                     .is_none_or(|laid| laid.version != version)
                 {
-                    if land.laid_food.len() >= BEARER_CHUNKS {
-                        // A memo: let go all at once, read again as looked.
-                        land.laid_food.clear();
-                    }
                     land.laid_food
                         .insert(chunk, LaidFood::read(world, rules, chunk));
                 }

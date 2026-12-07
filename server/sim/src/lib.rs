@@ -2342,6 +2342,19 @@ pub struct World {
     /// every item laid is told as food lying, for the caller to sort.
     #[serde(skip)]
     food_materials: Option<BTreeSet<String>>,
+    /// Of `ground`, the items whose material is gone after some journées
+    /// lying (`gone_days`, the corpse today), by
+    /// [`World::gone_materials`] (keep what is read, 7 December 2026):
+    /// what the dawn's rot reads, where it read every item of the world
+    /// (18,850 by journée 192, seed 611) to find a corpse or two.
+    /// Derived: rebuilt with the content.
+    #[serde(skip)]
+    perishing: BTreeSet<ItemId>,
+    /// The content's materials gone after some journées lying: what
+    /// `perishing` keeps. Set with the content, never persisted; `None`
+    /// before, when the rot reads every item.
+    #[serde(skip)]
+    gone_materials: Option<BTreeSet<String>>,
     /// The food kept in the stores the brains keep (D58, a hearth's
     /// reserve as a ledger): records, by id, each where it is kept, no
     /// longer items of the world nor lying on the ground, so that no look
@@ -2595,6 +2608,8 @@ impl<'de> serde::Deserialize<'de> for World {
             ground: BTreeMap::new(),
             food_ground: BTreeMap::new(),
             food_materials: None,
+            perishing: BTreeSet::new(),
+            gone_materials: None,
             kept: BTreeMap::new(),
             effort: Efforts::default(),
             kept_in: BTreeMap::new(),
@@ -2736,6 +2751,8 @@ impl World {
             ground: BTreeMap::new(),
             food_ground: BTreeMap::new(),
             food_materials: None,
+            perishing: BTreeSet::new(),
+            gone_materials: None,
             kept: BTreeMap::new(),
             effort: Efforts::default(),
             kept_in: BTreeMap::new(),
@@ -2803,7 +2820,16 @@ impl World {
                 .map(|m| m.id.clone())
                 .collect(),
         );
+        self.gone_materials = Some(
+            content
+                .materials
+                .iter()
+                .filter(|m| m.gone_days > 0)
+                .map(|m| m.id.clone())
+                .collect(),
+        );
         self.food_ground.clear();
+        self.perishing.clear();
         let lying: Vec<(ItemId, ChunkPos)> = self
             .ground
             .iter()
@@ -2811,6 +2837,7 @@ impl World {
             .collect();
         for (id, chunk) in lying {
             self.note_food(id, chunk);
+            self.note_perishing(id);
         }
         self.crop_keys = self.crops.iter().map(crops::key_of).collect();
         for index in 0..self.bodies.len() {
@@ -3110,7 +3137,15 @@ impl World {
         if grams == 0 {
             return;
         }
+        let per_year =
+            (self.calendar.ticks_per_day() * u64::from(self.calendar.days_per_cycle())).max(1);
+        let this_year = self.tick.0 / per_year + 1;
         let changes = Arc::make_mut(self.changes.entry(chunk).or_default());
+        // The picks of a crop's year before last are read no more (keep
+        // what is read, 7 December 2026): a crop's year is the cycle's or,
+        // for a crop across the cycle's turn, the one before
+        // ([`crops::on_plant`]); an older pick is whole again.
+        changes.forget_picked_before(this_year.saturating_sub(1));
         // Looked up without making the key's text, as `left_of` reads it:
         // the key is made only for a crop picked for the first time.
         let known = changes
@@ -3593,6 +3628,7 @@ impl World {
         let pos = self.items.get(&id).and_then(Item::pos);
         self.ground.entry(chunk).or_default().insert(id, pos);
         self.note_food(id, chunk);
+        self.note_perishing(id);
         self.change(chunk, |_| {});
     }
 
@@ -3609,8 +3645,23 @@ impl World {
         }
     }
 
+    /// Notes the stored item `id`, lying, among those the dawn's rot
+    /// reads, if its material is gone after some journées
+    /// ([`World::perishing`]).
+    fn note_perishing(&mut self, id: ItemId) {
+        if let Some(gone) = &self.gone_materials
+            && self
+                .items
+                .get(&id)
+                .is_some_and(|item| gone.contains(&item.material))
+        {
+            self.perishing.insert(id);
+        }
+    }
+
     /// Notes a stored item no longer lying in a chunk; its version bumps.
     fn lift(&mut self, id: ItemId, chunk: ChunkPos) {
+        self.perishing.remove(&id);
         if let Some(ids) = self.ground.get_mut(&chunk) {
             ids.remove(&id);
             if ids.is_empty() {
@@ -3640,6 +3691,7 @@ impl World {
             // Laid as a stored item where it lay: one change, counted once.
             self.ground.entry(chunk).or_default().insert(id, pos);
             self.note_food(id, chunk);
+            self.note_perishing(id);
             self.change(chunk, |c| {
                 c.taken.insert(items::slot_of(id));
             });
@@ -5396,9 +5448,24 @@ impl World {
     fn rot_away(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let (now, per_day) = (self.tick.0, self.calendar.ticks_per_day());
         self.remains.retain(|_, (_, gone)| gone.0 > now);
-        let gone: Vec<ItemId> = self
-            .items
-            .values()
+        // The items whose material goes are those kept apart, when the
+        // content they were sorted by is these rules'; else every item.
+        let goes: BTreeSet<&str> = rules
+            .materials
+            .iter()
+            .filter(|m| m.gone_days > 0)
+            .map(|m| m.id.as_str())
+            .collect();
+        let sorted = self.gone_materials.as_ref().is_some_and(|kept| {
+            kept.len() == goes.len() && kept.iter().all(|m| goes.contains(m.as_str()))
+        });
+        let items = &self.items;
+        let lying: Box<dyn Iterator<Item = &Item>> = if sorted {
+            Box::new(self.perishing.iter().filter_map(|id| items.get(id)))
+        } else {
+            Box::new(items.values())
+        };
+        let gone: Vec<ItemId> = lying
             .filter(|item| {
                 matches!(item.place, Place::Ground { .. })
                     && rules.material(&item.material).is_some_and(|m| {
@@ -10482,6 +10549,39 @@ mod tests {
         assert!(w.item(rotting).is_none(), "gone");
         assert!(events.iter().any(|e| matches!(e,
             Event::ItemRemoved { item, at, .. } if *item == rotting && *at == Pos::new(2, 2))));
+        assert!(w.item(flint).is_some(), "a stone lasts");
+    }
+
+    #[test]
+    fn a_world_given_its_content_reads_only_what_may_rot_and_rots_it_the_same() {
+        // Keep what is read (7 December 2026): the dawn's rot reads the
+        // items kept apart as their material goes, not every item.
+        let mut rules = without_thirst();
+        rules.materials = Content::from_ron(
+            include_str!("../../../content/materials.ron"),
+            crate::content::SAMPLE_SPAWNS,
+            crate::content::SAMPLE_MOVEMENT,
+            crate::content::SAMPLE_NEEDS,
+        )
+        .unwrap()
+        .materials;
+        let mut w = fed_world();
+        w.take_content(&rules);
+        let flint = w.spawn_item("flint", 400, Pos::new(2, 3));
+        let mut events = Vec::new();
+        w.die(BodyId(1), Death::Starved, &rules, &mut events);
+        let corpse = events
+            .iter()
+            .find_map(|e| match e {
+                Event::BodyDied { corpse, .. } => Some(*corpse),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(w.perishing.iter().copied().collect::<Vec<_>>(), [corpse]);
+        let per_day = w.calendar().ticks_per_day();
+        w.advance(3 * per_day + 1, &rules, &mut Vec::new());
+        assert!(w.item(corpse).is_none(), "the flesh gone");
+        assert!(w.perishing.is_empty());
         assert!(w.item(flint).is_some(), "a stone lasts");
     }
 

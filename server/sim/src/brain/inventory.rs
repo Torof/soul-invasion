@@ -40,6 +40,20 @@ impl Brains {
                 .map(|(_, h)| h.yearly.len())
                 .sum(),
         );
+        inv.add(
+            "brains/bearers/yearly/bytes",
+            self.bearers
+                .chunks
+                .iter()
+                .map(|(_, h)| {
+                    h.yearly.capacity() * size_of::<super::Yearly>()
+                        + h.yearly
+                            .iter()
+                            .map(|y| size_of_val(&*y.grams) + size_of_val(&*y.taken))
+                            .sum::<usize>()
+                })
+                .sum(),
+        );
         inv.add("brains/pending", self.pending.len());
         inv.add("events/brains/news", self.news.len());
         inv.add("events/brains/nights", self.nights.len());
@@ -102,14 +116,23 @@ impl Mind {
         inv.add("mind/handwork/barred", hands.barred.len());
         inv.add("mind/handwork/holding", hands.holding.len());
         inv.add("mind/handwork/practised", hands.practised.len());
+        inv.add(
+            "mind/handwork/practised/bytes",
+            heap_bytes(&hands.practised),
+        );
         inv.add("mind/handwork/served", hands.served.len());
         inv.add("mind/handwork/made_kinds", hands.made_kinds.len());
         inv.add("mind/handwork/novel", hands.novel.len());
         inv.add("mind/handwork/tried_heard", hands.tried_heard.len());
+        inv.add(
+            "mind/handwork/tried_heard/bytes",
+            heap_bytes(&hands.tried_heard),
+        );
         inv.add("mind/handwork/failed", hands.failed.len());
         inv.add("mind/handwork/results", hands.results.len());
         inv.add("mind/handwork/kept", hands.kept.len());
         inv.add("mind/handwork/seen", hands.seen.len());
+        inv.add("mind/handwork/seen/bytes", heap_bytes(&hands.seen));
         inv.add("mind/handwork/trial_seen", hands.trial_seen.len());
         inv.add("mind/handwork/thread", hands.thread.len());
         inv.add("mind/handwork/eased", hands.eased.len());
@@ -124,4 +147,9 @@ impl Mind {
         self.slot.inventory(inv);
         self.bed.inventory(inv);
     }
+}
+
+/// The bytes a list holds on the heap: its room, used or not.
+fn heap_bytes<T>(list: &Vec<T>) -> usize {
+    list.capacity() * size_of::<T>()
 }

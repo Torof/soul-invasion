@@ -63,8 +63,9 @@ impl World {
     ///
     /// The items stored are told by where they are: carried, lying within
     /// [`HOME_NIGHT_TILES`] of a home a mind holds (laid in a camp) or
-    /// elsewhere on the ground; those lying by material; the food lying by
-    /// material and age class (its first journée, season, cycle, or older).
+    /// elsewhere on the ground; those lying by material, and those laid in
+    /// a camp by material too; the food lying by material and age class
+    /// (its first journée, season, cycle, or older).
     pub fn inventory(&self, inv: &mut Inventory) {
         inv.add("world/bodies", self.bodies.len());
         inv.add(
@@ -100,6 +101,9 @@ impl World {
             let at = if at_camp(pos) { "camp" } else { "away" };
             inv.add(&format!("world/items/lying_{at}"), 1);
             inv.add(&format!("world/lying/{}", item.material), 1);
+            if at == "camp" {
+                inv.add(&format!("world/lying_camp/{}", item.material), 1);
+            }
             if self
                 .food_materials
                 .as_ref()
