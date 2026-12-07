@@ -71,9 +71,29 @@ impl World {
     /// The tick of the day a body's daily draws fall on, its own, from
     /// its id: the deaths of a day are spread over it, not stacked at
     /// dawn.
+    #[cfg(test)]
     fn own_hour(&self, id: BodyId) -> u64 {
-        scatter::roll(self.life_dice(), purpose::LIFE_HOUR, &[u64::from(id.0)])
-            % self.calendar.ticks_per_day()
+        hour_of(self.life_dice(), id, self.calendar.ticks_per_day())
+    }
+
+    /// [`World::own_hour`] of the body at `index`, under the dice `dice`
+    /// and `per_day` ticks a day: drawn once for the body and kept by its
+    /// place among the bodies (lesson 5), where it was drawn again every
+    /// tick for every body. Drawn again when another body holds the place
+    /// (one died before it) or the dice or the day changed.
+    fn own_hour_at(&mut self, index: usize, dice: u64, per_day: u64) -> u64 {
+        let id = self.bodies[index].id;
+        if let Some(Some((i, d, p, hour))) = self.hours.get(index)
+            && (*i, *d, *p) == (id, dice, per_day)
+        {
+            return *hour;
+        }
+        let hour = hour_of(dice, id, per_day);
+        if self.hours.len() <= index {
+            self.hours.resize(index + 1, None);
+        }
+        self.hours[index] = Some((id, dice, per_day, hour));
+        hour
     }
 
     /// Whether `a` and `b` are kin too near to couple (D49): parent and
@@ -356,9 +376,10 @@ impl World {
         if rules.needs.illness.is_some() {
             self.hearths_for_today(rules);
         }
+        let per_day = self.calendar.ticks_per_day();
         for index in 0..self.bodies.len() {
             let id = self.bodies[index].id;
-            if self.own_hour(id) != tick_of_day {
+            if self.own_hour_at(index, seed, per_day) != tick_of_day {
                 continue;
             }
             if life.together_nights == 0 {
@@ -741,6 +762,12 @@ pub fn nightly_ppm(per_cent: u64, nights: u64) -> u64 {
         }
     }
     low
+}
+
+/// The tick of the day the body `id`'s daily draws fall on, under the
+/// life's dice and `per_day` ticks a day ([`World::own_hour`]).
+fn hour_of(dice: u64, id: BodyId, per_day: u64) -> u64 {
+    scatter::roll(dice, purpose::LIFE_HOUR, &[u64::from(id.0)]) % per_day
 }
 
 /// A woman's chance to conceive this quarter, in percent (D49, amended

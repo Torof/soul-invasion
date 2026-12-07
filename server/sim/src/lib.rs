@@ -314,6 +314,45 @@ pub struct Effort {
     pub thirst: (u64, u64),
 }
 
+/// Each body's effort since the day began, by body in id order (lesson
+/// 5): read in the bodies' own order each tick, where a tree was searched
+/// twice for every body.
+#[derive(Debug, Clone, Default)]
+struct Efforts(Vec<(BodyId, Effort)>);
+
+impl Efforts {
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    fn get(&self, id: BodyId) -> Option<&Effort> {
+        let at = self.0.binary_search_by_key(&id, |(b, _)| *b).ok()?;
+        Some(&self.0[at].1)
+    }
+
+    /// The effort of `id`, a new one if it has none yet.
+    fn entry(&mut self, id: BodyId) -> &mut Effort {
+        let mut cursor = 0;
+        self.at(&mut cursor, id)
+    }
+
+    /// [`Efforts::entry`] searched from `cursor` on, for bodies read in
+    /// id order: the cursor is left on the body's place.
+    fn at(&mut self, cursor: &mut usize, id: BodyId) -> &mut Effort {
+        let from = (*cursor).min(self.0.len());
+        let at = from
+            + match self.0[from..].binary_search_by_key(&id, |(b, _)| *b) {
+                Ok(i) => i,
+                Err(i) => {
+                    self.0.insert(from + i, (id, Effort::default()));
+                    i
+                }
+            };
+        *cursor = at;
+        &mut self.0[at].1
+    }
+}
+
 fn rested() -> Gauge {
     Gauge::at(0)
 }
@@ -2307,7 +2346,7 @@ pub struct World {
     /// cost, read by its mind at nightfall ([`World::effort_today`]).
     /// Never stored: a world loaded mid-day counts from then.
     #[serde(skip)]
-    effort: BTreeMap<BodyId, Effort>,
+    effort: Efforts,
     /// The records of `kept` by chunk, to find the heap a laid item joins
     /// (`World::keep`). Derived from `kept`.
     #[serde(skip)]
@@ -2351,6 +2390,11 @@ pub struct World {
     /// content; a load). Never persisted: a loaded world grows at once.
     #[serde(skip)]
     grow_due: bool,
+    /// Each body's own hour of the day's draws, by its place among the
+    /// bodies, with the body, dice and ticks a day it was drawn for
+    /// ([`World::own_hour_at`], lesson 5). Never persisted: drawn again.
+    #[serde(skip)]
+    hours: Vec<Option<(BodyId, u64, u64, u64)>>,
     /// The path searches waiting for their turn, orders and looks again,
     /// in two lanes ([`Searches`], D32). Never persisted, as `pending`.
     #[serde(skip)]
@@ -2535,7 +2579,7 @@ impl<'de> serde::Deserialize<'de> for World {
             food_ground: BTreeMap::new(),
             food_materials: None,
             kept: BTreeMap::new(),
-            effort: BTreeMap::new(),
+            effort: Efforts::default(),
             kept_in: BTreeMap::new(),
             kept_changes: 0,
             kept_stamps: BTreeMap::new(),
@@ -2544,6 +2588,7 @@ impl<'de> serde::Deserialize<'de> for World {
             spawns: Vec::new(),
             pending: Vec::new(),
             grow_due: true,
+            hours: Vec::new(),
             searches: Searches::default(),
             path_searches: [0; 4],
             plans: Plans::default(),
@@ -2675,7 +2720,7 @@ impl World {
             food_ground: BTreeMap::new(),
             food_materials: None,
             kept: BTreeMap::new(),
-            effort: BTreeMap::new(),
+            effort: Efforts::default(),
             kept_in: BTreeMap::new(),
             kept_changes: 0,
             kept_stamps: BTreeMap::new(),
@@ -2684,6 +2729,7 @@ impl World {
             spawns: Vec::new(),
             pending: Vec::new(),
             grow_due: true,
+            hours: Vec::new(),
             searches: Searches::default(),
             path_searches: [0; 4],
             plans: Plans::default(),
@@ -2724,6 +2770,7 @@ impl World {
         self.spawns.clone_from(&content.spawns);
         // What the ground drops, drawn again under these rules.
         self.ground_cache.forget_naturals();
+        self.fires.forget_natural();
         self.geology.clone_from(&content.geology);
         self.open_ground.clone_from(&content.open_ground);
         // The trunks may stand elsewhere: the plans made are forgotten.
@@ -3824,7 +3871,7 @@ impl World {
     /// over them, summed, in points (D61).
     #[must_use]
     pub fn effort_today(&self, id: BodyId) -> Effort {
-        self.effort.get(&id).copied().unwrap_or_default()
+        self.effort.get(id).copied().unwrap_or_default()
     }
 
     /// Is it night? The day starts at dawn; night covers its last part,
@@ -3895,7 +3942,7 @@ impl World {
     fn walk_all(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let per_second = f64::from(self.calendar.ticks_per_second());
         // The sky's light, the same for every body this tick.
-        let sky = self.sky_now(rules);
+        let sight = self.sky_sight(rules);
         for index in 0..self.bodies.len() {
             if self.bodies[index].route.is_empty() {
                 continue;
@@ -3904,7 +3951,7 @@ impl World {
             let speed = loaded_speed(&rules.movement, body.burden_g())
                 * body.condition.pace_percent(&rules.needs)
                 / 100
-                * self.dark_pace_permille_under(body.pos(), rules, sky)
+                * self.dark_pace_in(body.pos(), rules, sight.as_ref())
                 / 1000;
             let before = self.bodies[index].pos().chunk();
             let from = self.bodies[index].at;
@@ -4261,8 +4308,11 @@ impl World {
     /// spent), its cold, fatigue and sleep.
     /// Only the bodies carrying one: a handful, read by id, where every
     /// body's state was gathered each tick for them.
-    fn carriers(&self, needs: &content::Needs) -> BTreeMap<BodyId, (bool, Gauge, Gauge, bool)> {
-        let by: BTreeSet<BodyId> = self.bodies.iter().filter_map(|b| b.carried_by).collect();
+    /// In id order, each carrier once.
+    fn carriers(&self, needs: &content::Needs) -> Vec<(BodyId, (bool, Gauge, Gauge, bool))> {
+        let mut by: Vec<BodyId> = self.bodies.iter().filter_map(|b| b.carried_by).collect();
+        by.sort_unstable();
+        by.dedup();
         let (today, dries) = (self.today(), self.milk_dries_days(needs));
         by.into_iter()
             .filter_map(|id| self.body(id))
@@ -4302,33 +4352,39 @@ impl World {
         let carriers = if self.bodies.iter().any(|b| b.carried_by.is_some()) {
             self.carriers(needs)
         } else {
-            BTreeMap::new()
+            Vec::new()
         };
         // An infant at her breast keeps her milk (O21).
-        if !carriers.is_empty() {
-            let today = self.today();
-            for body in &mut self.bodies {
-                if carriers.get(&body.id).is_some_and(|c| c.0) {
-                    body.milk_day = Some(today);
-                }
+        let today = self.today();
+        for (id, _) in carriers.iter().filter(|(_, c)| c.0) {
+            if let Some(index) = self.index_of(*id) {
+                self.bodies[index].milk_day = Some(today);
             }
         }
         let mut died = Vec::new();
-        let (today, per_age_year) = (
-            self.today(),
-            u64::from(self.calendar.days_per_age_year().max(1)),
-        );
+        // An infant is one younger than the journées of its weaning age,
+        // counted once for the tick ([`content::Ages::infant_days`]).
+        let infant_days = needs
+            .ages
+            .infant_days(u64::from(self.calendar.days_per_age_year().max(1)));
+        // The gut passes on what was eaten at its steady rate: the same
+        // for every body this tick.
+        let passed = (u64::from(needs.gut_kj_per_hour) * 24_000 * tick / per_day
+            - u64::from(needs.gut_kj_per_hour) * 24_000 * tick.saturating_sub(1) / per_day)
+            .max(1);
+        let mut cursor = 0;
         for body in &mut self.bodies {
             // An infant sleeps where it is carried or laid (amended 3
             // December 2026: it lies as one lying down).
-            let infant = needs
-                .ages
-                .is_infant(u64::try_from(today - body.born_day).unwrap_or(0) * 1000 / per_age_year);
+            let infant = u64::try_from(today - body.born_day).unwrap_or(0) < infant_days;
             let lying = body.lying || infant;
             let before = body.condition.summary();
             let effort = !body.route.is_empty() || body.work.is_some();
             let toil = body.toil(rules);
-            let nursed = body.carried_by.and_then(|by| carriers.get(&by)).copied();
+            let nursed = body.carried_by.and_then(|by| {
+                let at = carriers.binary_search_by_key(&by, |(b, _)| *b).ok()?;
+                Some(carriers[at].1)
+            });
             let c = &mut body.condition;
             // What it burns this tick, in joules: whole, the remainders
             // carried over the day, so a day burns its need exactly. An
@@ -4345,9 +4401,7 @@ impl World {
             let rate = c.burn_j_per_day(needs, exertion);
             // The gut passes on what was eaten at its steady rate.
             if c.gut_j > 0 {
-                let passed = u64::from(needs.gut_kj_per_hour) * 24_000 * tick / per_day
-                    - u64::from(needs.gut_kj_per_hour) * 24_000 * tick.saturating_sub(1) / per_day;
-                c.gut_j = c.gut_j.saturating_sub(passed.max(1));
+                c.gut_j = c.gut_j.saturating_sub(passed);
             }
             let burn = rate * tick / per_day - rate * tick.saturating_sub(1) / per_day;
             let walked_j = std::mem::take(&mut c.walked_j);
@@ -4376,10 +4430,16 @@ impl World {
             if day_start {
                 c.eaten_today_j = 0;
             }
+            // Its day's effort, found once for the tick.
+            let day = self.effort.at(&mut cursor, body.id);
             if let Some(felt) = c.tire(needs, toil, per_day) {
-                let pace = c.pace_percent(needs);
+                // Its pace counts only walking or gathering.
+                let pace = if toil.walking || toil.gathering {
+                    c.pace_percent(needs)
+                } else {
+                    0
+                };
                 let slowed = toil.walking && pace < c.pace_at(needs, content::Spent::default());
-                let day = self.effort.entry(body.id).or_default();
                 day.ticks = day.ticks.saturating_add(1);
                 day.felt += u64::from(felt);
                 day.walking += u32::from(toil.walking);
@@ -4415,7 +4475,6 @@ impl World {
                 c.thirst
                     .raise(thirst_raise(needs, season, effort, per_day) * losing / 100);
             }
-            let day = self.effort.entry(body.id).or_default();
             day.burnt_j += burn + walked_j;
             day.walked_j += walked_j;
             let rise = c.thirst.0.saturating_sub(thirst_before);
@@ -4996,7 +5055,7 @@ impl World {
     fn labour(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let per_hour = (self.calendar.ticks_per_day() / 24).max(1);
         // The sky's light, the same for every body this tick.
-        let sky = self.sky_now(rules);
+        let sight = self.sky_sight(rules);
         for index in 0..self.bodies.len() {
             let body = &self.bodies[index];
             let Some(work) = &body.work else {
@@ -5011,7 +5070,7 @@ impl World {
             let kept = work.crop;
             let crop = kept.or_else(|| self.crop_of(&work.bearer.kind, &work.gives));
             // In the dark, fruit is groped for (1 December 2026).
-            let seen = self.picking_permille_under(body.pos(), rules, sky);
+            let seen = self.picking_in(body.pos(), rules, sight.as_ref());
             let body = &self.bodies[index];
             // What is dug goes at the body's strength by age too (the
             // children's lot, 3 December 2026).
@@ -5073,7 +5132,7 @@ impl World {
                 });
                 self.add_gathered(index, &gives, grams, rules, events);
                 let id = self.bodies[index].id;
-                self.effort.entry(id).or_default().gathered_g += u64::from(grams);
+                self.effort.entry(id).gathered_g += u64::from(grams);
             }
             if grams == left {
                 self.stop_work(index, WorkEnd::Bare, events);
@@ -6501,9 +6560,7 @@ impl World {
             rules.movement.light.as_ref(),
             self.seen_mm_under(pos, rules, true, sky),
         ) {
-            (Some(light), Some(mm)) => {
-                (u64::from(mm) * 1000 / u64::from(light.reach_mm.max(1))).min(1000)
-            }
+            (Some(light), Some(mm)) => picking_by_seen(light, mm),
             _ => 1000,
         }
     }
@@ -6525,13 +6582,72 @@ impl World {
             rules.movement.light.as_ref(),
             self.seen_mm_under(pos, rules, false, sky),
         ) {
-            (Some(light), Some(mm)) => {
-                let sight = u64::from(light.pace_sight_mm.max(1));
-                let slowest = u64::from(light.pace_slowest_permille.min(1000));
-                let seen = u64::from(mm).min(sight);
-                u32::try_from(slowest + (1000 - slowest) * seen / sight).unwrap_or(1000)
-            }
+            (Some(light), Some(mm)) => pace_by_seen(light, mm),
             _ => 1000,
+        }
+    }
+
+    /// The sky's light this tick as the walkers and pickers see it
+    /// (lesson 5): worked out once for the open ground and once under the
+    /// canopy, where it was worked out again for every body. `None`
+    /// without a light in the content.
+    fn sky_sight(&self, rules: &Content) -> Option<SkySight> {
+        let light = rules.movement.light.as_ref()?;
+        let sky = self.sky_now(rules)?;
+        let fires = self.lights_burn();
+        let lux = [false, true].map(|forest| sky::through_canopy(light, sky, forest));
+        let seen = |forest: usize, target: &content::Target| {
+            sky::seen_mm(light, target, sky::ground_luminance(light, lux[forest]))
+        };
+        Some(SkySight {
+            lux,
+            // What burns lights a tile only under 100 lux ([`World::lit`]).
+            fire: lux.map(|l| fires && l < 100.0),
+            pace: [0, 1].map(|f| pace_by_seen(light, seen(f, &light.body))),
+            picking: [0, 1].map(|f| picking_by_seen(light, seen(f, &light.fruit))),
+        })
+    }
+
+    /// [`World::dark_pace_permille`] under the tick's [`SkySight`]: the
+    /// same, the tile's canopy read only when it changes the answer, the
+    /// light worked out again only where a fire may add to it.
+    fn dark_pace_in(&self, pos: Pos, rules: &Content, sight: Option<&SkySight>) -> u32 {
+        let Some(s) = sight else {
+            return 1000;
+        };
+        if s.fire == [false, false] && s.pace[0] == s.pace[1] {
+            return s.pace[0];
+        }
+        let forest = usize::from(self.map.get(pos) == Some(Terrain::Forest));
+        match s.lit(self, pos, rules, forest) {
+            None => s.pace[forest],
+            Some(lux) => rules.movement.light.as_ref().map_or(1000, |light| {
+                pace_by_seen(
+                    light,
+                    sky::seen_mm(light, &light.body, sky::ground_luminance(light, lux)),
+                )
+            }),
+        }
+    }
+
+    /// [`World::picking_permille`] under the tick's [`SkySight`], as
+    /// [`World::dark_pace_in`].
+    fn picking_in(&self, pos: Pos, rules: &Content, sight: Option<&SkySight>) -> u64 {
+        let Some(s) = sight else {
+            return 1000;
+        };
+        if s.fire == [false, false] && s.picking[0] == s.picking[1] {
+            return s.picking[0];
+        }
+        let forest = usize::from(self.map.get(pos) == Some(Terrain::Forest));
+        match s.lit(self, pos, rules, forest) {
+            None => s.picking[forest],
+            Some(lux) => rules.movement.light.as_ref().map_or(1000, |light| {
+                picking_by_seen(
+                    light,
+                    sky::seen_mm(light, &light.fruit, sky::ground_luminance(light, lux)),
+                )
+            }),
         }
     }
 
@@ -6639,6 +6755,44 @@ fn loaded_speed(movement: &Movement, load_g: u32) -> u32 {
 )]
 /// Moves a walking body for one tick ([`stride`]), telling the tile it
 /// steps onto and its stop.
+/// The tick's sky as the walkers and pickers see it ([`World::sky_sight`]),
+/// for the open ground (0) and under the canopy (1): the light without
+/// fire, whether a fire may add to it, and the pace and picking shares
+/// it gives.
+struct SkySight {
+    lux: [f64; 2],
+    fire: [bool; 2],
+    pace: [u32; 2],
+    picking: [u64; 2],
+}
+
+impl SkySight {
+    /// The light on `pos` (canopy `forest`) when a fire adds to it, as
+    /// [`World::lux_under`] gives it; `None` when it is the light kept.
+    fn lit(&self, world: &World, pos: Pos, rules: &Content, forest: usize) -> Option<f64> {
+        if !self.fire[forest] {
+            return None;
+        }
+        let lux = world.lit(pos, rules, self.lux[forest]);
+        (lux.to_bits() != self.lux[forest].to_bits()).then_some(lux)
+    }
+}
+
+/// The share of its pace a body keeps seeing a body `mm` away
+/// ([`World::dark_pace_permille`]).
+fn pace_by_seen(light: &content::Light, mm: u32) -> u32 {
+    let sight = u64::from(light.pace_sight_mm.max(1));
+    let slowest = u64::from(light.pace_slowest_permille.min(1000));
+    let seen = u64::from(mm).min(sight);
+    u32::try_from(slowest + (1000 - slowest) * seen / sight).unwrap_or(1000)
+}
+
+/// The share of its picking rate a body keeps seeing fruit `mm` away
+/// ([`World::picking_permille`]).
+fn picking_by_seen(light: &content::Light, mm: u32) -> u64 {
+    (u64::from(mm) * 1000 / u64::from(light.reach_mm.max(1))).min(1000)
+}
+
 fn walk(
     body: &mut Body,
     map: &Map,
