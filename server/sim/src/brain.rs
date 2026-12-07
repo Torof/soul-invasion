@@ -136,7 +136,10 @@ pub use carte::{
     Barred as ObstacleBarred, Carte, Fade, Kind as LandmarkKind, Learnt, Size as CarteSize,
 };
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
-pub use cost::{AGES, Cost, PIECES, Parts, Wake, age_group};
+pub use cost::{
+    AGES, ARRIVED_DOING, CORNER_ENDS, CORNER_PLANTS_MAX, Cost, LOOKS, PIECES, Parts, Wake,
+    age_group,
+};
 pub use deaths::DeathLearnt;
 pub use dependence::{Bond, Count as DependenceCount, Giver};
 pub use doubt::{Checked, Doubted};
@@ -3478,7 +3481,14 @@ pub struct Mind {
     /// around from, and the state of the ground it saw in view ([`view_of`]);
     /// back there with nothing changed, it remembers what it saw instead of
     /// looking it all over again. Forgotten at nightfall.
-    looks: Vec<(Pos, u64)>,
+    looks: Vec<Looked>,
+    /// Its own pinches of fruit (step 0 of gathering by patch): a
+    /// measure, no rule reads it ([`cost::LOOKS`]).
+    own_pinches: u64,
+    /// The plants gathered in its corner's run since its last thought
+    /// (step 0 of gathering by patch), and why the run's piece refused
+    /// the next: a measure, no rule reads it ([`cost::CORNER_ENDS`]).
+    corner_run: (u32, Option<cost::CornerEnd>),
     /// The drinking places it knows, one a chunk.
     water: BTreeMap<ChunkPos, DrinkingPlace>,
     /// The food it saw, where, and the kilojoules it saw it to be (its
@@ -3979,6 +3989,8 @@ impl Mind {
             looked_from: None,
             plants_from: None,
             looks: Vec::new(),
+            own_pinches: 0,
+            corner_run: (0, None),
             water: BTreeMap::new(),
             food: BTreeMap::new(),
             places: BTreeMap::new(),
@@ -6976,6 +6988,9 @@ pub struct Brains {
     search_nanos: u64,
     /// What the brain cost (the light brain's step 0): a measure.
     cost: Cost,
+    /// The pinches of fruit by chunk, every body's (step 0 of gathering by
+    /// patch): a measure, no rule reads it ([`cost::LOOKS`]).
+    pinches: BTreeMap<ChunkPos, u64>,
 }
 
 /// A group's return, told at the next fire (D56, PR 1 ter): its caller,
@@ -7615,6 +7630,7 @@ impl Brains {
             searching: BTreeSet::new(),
             search_nanos: 0,
             cost: Cost::default(),
+            pinches: BTreeMap::new(),
         }
     }
 
@@ -8229,10 +8245,20 @@ impl Brains {
             mind.wake_at = None;
             mind.glance = None;
             mind.go_on = None;
+            // A corner's run a thought broke into (step 0 of gathering by
+            // patch: a measure).
+            if matches!(mind.going, Some(going::Going::Corner(_))) {
+                self.cost
+                    .corner_run(mind.corner_run.0, cost::CornerEnd::Woken);
+            }
+            mind.corner_run = (0, None);
             mind.going = None;
             mind.thoughts += 1;
             let why = cost::cause(std::mem::take(&mut mind.woke));
             self.cost.thoughts[why as usize][age_group(world.age_milli(body))] += 1;
+            if why == Wake::Arrived {
+                self.cost.arrived_by[doing_index(mind.doing)] += 1;
+            }
             if why == Wake::Arrived && matches!(mind.doing, Doing::Exploring(_)) {
                 self.cost.explore_arrivals += 1;
             }
@@ -8245,7 +8271,7 @@ impl Brains {
                 (id, body.pos()),
                 mind,
                 &mut land,
-                &mut self.cost.nanos,
+                (&mut self.cost, &self.pinches),
             );
             deaths::beast_dead_in_sight(
                 &mut self.deaths,
@@ -8426,7 +8452,7 @@ impl Brains {
                     (id, body.pos()),
                     mind,
                     &mut land,
-                    &mut self.cost.nanos,
+                    (&mut self.cost, &self.pinches),
                 );
                 self.cost.nanos.look += cost::since(looked);
                 deaths::beast_dead_in_sight(
@@ -8441,17 +8467,23 @@ impl Brains {
                     self.pending.insert(id);
                 }
             }
-            let (walk, doing, corner) = (mind.carte.walk.clone(), mind.doing, mind.corner);
+            let (walk, doing, held) = (mind.carte.walk.clone(), mind.doing, mind.corner);
             // As at a thought, the time it set itself is let go and set
             // anew by what it does ([`Brains::think`]: its rest weighed
             // again with the piece); its thought, it is given back.
             let timer = mind.wake_at.take();
+            let corner = matches!(going, Some(going::Going::Corner(_)));
             if let Some(decision) = going::piece(world, rules, &mut land, (id, body), mind, seed) {
                 if let Some(g) = going {
                     self.cost.pieces[g.index()] += 1;
                 }
                 if decision.why == Why::Rest {
                     mind.going = None;
+                    if corner {
+                        self.cost
+                            .corner_run(mind.corner_run.0, cost::CornerEnd::Rest);
+                        mind.corner_run = (0, None);
+                    }
                 }
                 (mind.stopped, mind.blocked) = (false, None);
                 note_busy(world, land.groups, id, mind, Some(&decision));
@@ -8459,8 +8491,13 @@ impl Brains {
                 mind.told_kind = Some(cost::OrderKind::of(&decision.intention, body.pos()));
                 pieces.push((id, decision));
             } else {
-                (mind.carte.walk, mind.doing, mind.corner) = (walk, doing, corner);
+                (mind.carte.walk, mind.doing, mind.corner) = (walk, doing, held);
                 mind.wake_at = timer;
+                if corner {
+                    let end = mind.corner_run.1.unwrap_or(cost::CornerEnd::Passes);
+                    self.cost.corner_run(mind.corner_run.0, end);
+                    mind.corner_run = (0, None);
+                }
                 mind.going = None;
                 mind.wake(wake);
                 due.push(id);
@@ -8575,13 +8612,29 @@ impl Brains {
 
     /// What each body gathered this tick goes to its day's count (D50);
     /// the nightfall is noted for [`Brains::close_day`].
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one pass over the tick's events, each arm its own"
+    )]
     fn count_gathers(&mut self, events: &[Event], world: &World, rules: &Content) {
         let side = place_side(rules);
         let grove = grove_side(rules);
         let now = world.tick().0;
         let per_day = world.calendar().ticks_per_day().max(1);
+        // A pinch just recorded, the body it went to not yet told (step 0
+        // of gathering by patch: a measure).
+        let mut pinched = false;
         for (index, event) in events.iter().enumerate() {
             match event {
+                Event::CropPicked { chunk, .. } => {
+                    *self.pinches.entry(*chunk).or_default() += 1;
+                    pinched = true;
+                }
+                Event::InventoryChanged { body, .. } if std::mem::take(&mut pinched) => {
+                    if let Some(mind) = self.minds.get_mut(body) {
+                        mind.own_pinches += 1;
+                    }
+                }
                 Event::NightFell { .. } => self.dusk = true,
                 Event::DayStarted { .. } => self.dawn = true,
                 Event::BodyMoved { body, to, .. } => self.moved(world, rules, *body, *to),
@@ -8656,6 +8709,9 @@ impl Brains {
                     if let Some(mind) = self.minds.get_mut(body)
                         && let Some(food) = food_index(rules, gives)
                     {
+                        if matches!(mind.going, Some(going::Going::Corner(_))) {
+                            mind.corner_run.0 += 1;
+                        }
                         // As it believes a kilogram of it feeds (K3).
                         let kj = mind.stores.kj_of(food, u64::from(*grams));
                         mind.gathered_today_kj += kj;
@@ -12197,10 +12253,20 @@ fn look(
     mind: &mut Mind,
     land: &mut Land<'_>,
 ) -> u64 {
-    look_timed(world, rules, (id, at), mind, land, &mut Parts::default())
+    let mut cost = Cost::default();
+    look_timed(
+        world,
+        rules,
+        (id, at),
+        mind,
+        land,
+        (&mut cost, &BTreeMap::new()),
+    )
 }
 
-/// [`look`], its parts timed into `nanos` (the light brain's measure).
+/// [`look`], its parts timed into `cost`'s nanos (the light brain's
+/// measure), what it did of the plants in view counted there with the
+/// pinches of each chunk (`pinches`, step 0 of gathering by patch).
 #[allow(
     clippy::too_many_lines,
     reason = "one straight reading, top to bottom; splitting it would scatter the rule"
@@ -12211,8 +12277,9 @@ fn look_timed(
     (id, at): (BodyId, Pos),
     mind: &mut Mind,
     land: &mut Land<'_>,
-    nanos: &mut Parts,
+    (cost, pinches): (&mut Cost, &BTreeMap<ChunkPos, u64>),
 ) -> u64 {
+    let nanos = &mut cost.nanos;
     let started = Instant::now();
     let map = world.map();
     let camp = mind.ways.home;
@@ -12383,6 +12450,9 @@ fn look_timed(
         .plants_from
         .is_none_or(|from| (from.x - at.x).abs().max((from.y - at.y).abs()) >= LOOK_STEP);
     let mut read = 0;
+    if !moved {
+        cost.looks[0] += 1;
+    }
     if moved {
         mind.plants_from = Some(at);
         mind.unseen.clear();
@@ -12394,9 +12464,47 @@ fn look_timed(
         // Back where it looked around this journée, nothing changed in
         // view: it remembers what it saw (amended 3 December 2026).
         let view = view_of(world, (low, high));
-        let remembered = mind.looks.iter().any(|&(from, v)| {
-            v == view && (from.x - at.x).abs().max((from.y - at.y).abs()) < LOOK_STEP
-        });
+        let near = |from: Pos| (from.x - at.x).abs().max((from.y - at.y).abs()) < LOOK_STEP;
+        let remembered = mind.looks.iter().any(|l| l.view == view && near(l.from));
+        let mut looked = Looked {
+            from: at,
+            view,
+            chunks: (low, high),
+            versions: 0,
+            pinches: 0,
+            own: mind.own_pinches,
+        };
+        if remembered {
+            cost.looks[1] += 1;
+        } else {
+            // Why it reads them again (step 0 of gathering by patch): a
+            // measure, no rule reads it.
+            for cy in low.y..=high.y {
+                for cx in low.x..=high.x {
+                    let chunk = ChunkPos::new(cx, cy);
+                    looked.versions += u64::from(world.chunk_version(chunk));
+                    looked.pinches += pinches.get(&chunk).copied().unwrap_or(0);
+                }
+            }
+            let why = mind
+                .looks
+                .iter()
+                .rev()
+                .find(|l| near(l.from) && l.chunks == looked.chunks)
+                .map_or(2, |l| {
+                    let changed = looked.versions.wrapping_sub(l.versions);
+                    let picked = looked.pinches.wrapping_sub(l.pinches);
+                    let own = looked.own.wrapping_sub(l.own);
+                    if changed == own && picked == own {
+                        3
+                    } else if changed == picked {
+                        4
+                    } else {
+                        5
+                    }
+                });
+            cost.looks[why] += 1;
+        }
         if !remembered {
             // The nearest chunks first: a turn may not place them all.
             let mut chunks: Vec<ChunkPos> = (low.y..=high.y)
@@ -12446,7 +12554,9 @@ fn look_timed(
                 if mind.looks.len() >= LOOKS_KEPT {
                     mind.looks.remove(0);
                 }
-                mind.looks.push((at, view));
+                mind.looks.push(looked);
+            } else {
+                cost.looks_unplaced += 1;
             }
         }
     }
@@ -12474,6 +12584,41 @@ fn look_timed(
 
 /// The looks of a journée a mind keeps ([`Mind::looks`]).
 const LOOKS_KEPT: usize = 8;
+
+/// What a mind is about, as [`cost::ARRIVED_DOING`] names it (step 0 of
+/// gathering by patch: a measure).
+fn doing_index(doing: Doing) -> usize {
+    match doing {
+        Doing::Nothing => 0,
+        Doing::ToDrink(_) => 1,
+        Doing::ToEat(..) => 2,
+        Doing::Exploring(_) => 3,
+        Doing::Home => 4,
+        Doing::ToPlace(_) => 5,
+        Doing::ToGather(_) => 6,
+        Doing::Gathering(_) => 7,
+        Doing::ToReserve(_) => 8,
+        Doing::ToHands => 9,
+        Doing::ToFeed(_) => 10,
+        Doing::Search => 11,
+        Doing::Carer(_) => 12,
+    }
+}
+
+/// A look of the journée a mind keeps ([`Mind::looks`]): where it looked
+/// around from and the state of the ground in view ([`view_of`]); and,
+/// for the measure only (step 0 of gathering by patch, no rule reads
+/// them), the chunks in view, their versions and their pinches summed,
+/// and its own pinches then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Looked {
+    from: Pos,
+    view: u64,
+    chunks: (ChunkPos, ChunkPos),
+    versions: u64,
+    pinches: u64,
+    own: u64,
+}
 
 /// The state of the ground in view over the chunks `low` to `high`: their
 /// versions, mixed. A plant picked, a tree felled, a thing laid down or

@@ -194,6 +194,105 @@ pub const PIECES: [&str; 8] = super::going::Going::KINDS;
 /// The age groups thoughts are counted by.
 pub const AGES: [&str; 4] = ["infant", "child", "adult", "elder"];
 
+/// What a look did of the trees and plants in view (the measure of
+/// gathering by patch, step 0, 7 December 2026), in [`Cost::looks`]'s
+/// order: none, the body under a step ([`super::LOOK_STEP`]) from where
+/// it last looked at them; remembered, a look of the journée from under
+/// a step away over the same ground, nothing changed in view; or read
+/// again, because no look was kept under a step away over the same
+/// chunks (it moved), because only its own pinches changed the view,
+/// because only pinches changed it (others' among them), or because
+/// something else changed it (a thing laid or taken, a tree felled).
+pub const LOOKS: [&str; 6] = [
+    "near",
+    "remembered",
+    "moved",
+    "own_pinches",
+    "pinches",
+    "changed",
+];
+
+/// Why a corner's run of plants ended (step 0 of gathering by patch), in
+/// [`Cost::corner_ends`]'s order: the piece's own reading
+/// (the brain's `going` module) refused the next plant for the first of these, or a
+/// thought was woken by something else while it gathered (`woken`).
+pub const CORNER_ENDS: [&str; 23] = [
+    "asleep_or_resting",
+    "hour_out",
+    "thirst",
+    "hunger",
+    "at_work",
+    "carer_called",
+    "dark",
+    "sleep",
+    "going_home",
+    "fed_by_hearth",
+    "no_room",
+    "store_met",
+    "aim_lost",
+    "other_doing",
+    "left_the_square",
+    "place_closed",
+    "no_plant_read",
+    "half",
+    "zero_line",
+    "no_plant",
+    "passes",
+    "rest",
+    "woken",
+];
+
+/// Why a corner's run of plants ended, [`CORNER_ENDS`]'s names in their
+/// order (step 0 of gathering by patch): a measure, no rule reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CornerEnd {
+    AsleepOrResting,
+    HourOut,
+    Thirst,
+    Hunger,
+    AtWork,
+    CarerCalled,
+    Dark,
+    Sleep,
+    GoingHome,
+    FedByHearth,
+    NoRoom,
+    StoreMet,
+    AimLost,
+    OtherDoing,
+    LeftTheSquare,
+    PlaceClosed,
+    NoPlantRead,
+    Half,
+    ZeroLine,
+    NoPlant,
+    Passes,
+    Rest,
+    Woken,
+}
+
+/// The plants of a corner's run are counted up to this, the last bin
+/// holding this many and more ([`Cost::corner_plants`]).
+pub const CORNER_PLANTS_MAX: usize = 31;
+
+/// What a thought woken by an arrival was about, in
+/// [`Cost::arrived_by`]'s order (step 0 of gathering by patch).
+pub const ARRIVED_DOING: [&str; 13] = [
+    "nothing",
+    "to_drink",
+    "to_eat",
+    "exploring",
+    "home",
+    "to_place",
+    "to_gather",
+    "gathering",
+    "to_reserve",
+    "to_hands",
+    "to_feed",
+    "search",
+    "carer",
+];
+
 /// The age group of an age in thousandths of a year: under 3, under 16,
 /// under 50, then the elders.
 #[must_use]
@@ -250,6 +349,23 @@ pub struct Cost {
     /// of the wakes, 6 December 2026): the legs of a search that were
     /// thoughts, not pieces.
     pub explore_arrivals: u64,
+    /// The looks at the trees and plants in view, by what they did
+    /// ([`LOOKS`]'s order).
+    pub looks: [u64; 6],
+    /// Of the looks read again, those not kept for a later one: a chunk
+    /// in view could not be placed that turn.
+    pub looks_unplaced: u64,
+    /// The runs of a corner's plants done with no thought, by how many
+    /// plants were gathered in them (0 to [`CORNER_PLANTS_MAX`], the last
+    /// that many and more).
+    pub corner_plants: [u64; CORNER_PLANTS_MAX + 1],
+    /// The same runs by why they ended ([`CORNER_ENDS`]'s order).
+    pub corner_ends: [u64; 23],
+    /// The plants gathered in the runs, by why the run ended.
+    pub corner_ends_plants: [u64; 23],
+    /// The thoughts woken by an arrival, by what the mind was about
+    /// ([`ARRIVED_DOING`]'s order).
+    pub arrived_by: [u64; 13],
     /// Wall time of each part, in nanoseconds.
     pub nanos: Parts,
 }
@@ -263,6 +379,8 @@ impl PartialEq for Cost {
             self.mind_ticks,
             self.pieces,
             self.explore_arrivals,
+            (self.looks, self.looks_unplaced, self.corner_plants),
+            (self.corner_ends, self.corner_ends_plants, self.arrived_by),
         ) == (
             other.thoughts,
             other.changed,
@@ -270,6 +388,12 @@ impl PartialEq for Cost {
             other.mind_ticks,
             other.pieces,
             other.explore_arrivals,
+            (other.looks, other.looks_unplaced, other.corner_plants),
+            (
+                other.corner_ends,
+                other.corner_ends_plants,
+                other.arrived_by,
+            ),
         )
     }
 }
@@ -277,6 +401,16 @@ impl PartialEq for Cost {
 impl Eq for Cost {}
 
 impl Cost {
+    /// A corner's run of `plants` ended for `end` (step 0 of gathering by
+    /// patch).
+    pub(super) fn corner_run(&mut self, plants: u32, end: CornerEnd) {
+        let i = end as usize;
+        self.corner_ends[i] += 1;
+        self.corner_ends_plants[i] += u64::from(plants);
+        let bin = usize::try_from(plants).map_or(CORNER_PLANTS_MAX, |p| p.min(CORNER_PLANTS_MAX));
+        self.corner_plants[bin] += 1;
+    }
+
     /// Every thought counted.
     #[must_use]
     pub fn total(&self) -> u64 {
@@ -306,6 +440,19 @@ mod tests {
         for (i, w) in Wake::ALL.into_iter().enumerate() {
             assert_eq!(w as usize, i);
         }
+    }
+
+    #[test]
+    fn a_corner_run_is_counted_by_its_end_and_its_plants() {
+        assert_eq!(CornerEnd::Woken as usize, CORNER_ENDS.len() - 1);
+        assert_eq!(CORNER_ENDS[CornerEnd::Half as usize], "half");
+        let mut cost = Cost::default();
+        cost.corner_run(3, CornerEnd::Half);
+        cost.corner_run(40, CornerEnd::Woken);
+        assert_eq!(cost.corner_ends[CornerEnd::Half as usize], 1);
+        assert_eq!(cost.corner_ends_plants[CornerEnd::Woken as usize], 40);
+        assert_eq!(cost.corner_plants[3], 1);
+        assert_eq!(cost.corner_plants[CORNER_PLANTS_MAX], 1);
     }
 
     #[test]
