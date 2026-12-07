@@ -5930,8 +5930,10 @@ mod tests {
             on,
             with: NOTHING,
         };
-        let mut hands = Handwork::default();
-        hands.today = 10;
+        let mut hands = Handwork {
+            today: 10,
+            ..Handwork::default()
+        };
         hands.fail(deed(1), 1024);
         hands.fail(deed(2), 1024);
         hands.see(deed(3), 1024);
