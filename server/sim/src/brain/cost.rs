@@ -376,7 +376,7 @@ pub struct Cost {
     pub nanos: Parts,
     /// The mental maps' room and shortest ways (keep what is read, 7
     /// December 2026), summed over every map, the dead's too: routes and
-    /// landmarks let go to make room ([`super::carte::MapCost`]).
+    /// landmarks let go to make room.
     pub map_evicted: u64,
     /// The shortest ways found and held that a change of the maps'
     /// landmarks or routes threw away.
