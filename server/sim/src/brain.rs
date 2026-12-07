@@ -3613,9 +3613,6 @@ pub struct Mind {
     arms: Arms,
     /// Its weighing of its places kept ([`Ranks`], lesson 3).
     ranks: Ranks,
-    /// Its ranking of the places to gather at kept ([`Gathering`], lesson
-    /// 3).
-    gathering: Gathering,
     /// When its weighing of a rest is due again (the light brain, lot 3):
     /// the tick its last weighing said to weigh again, `u64::MAX` when it
     /// named none; `None`, at the next thought or piece. An activity's
@@ -4022,7 +4019,6 @@ impl Mind {
             corner_plants: Vec::new(),
             arms: Arms::default(),
             ranks: Ranks::default(),
-            gathering: Gathering::default(),
             rest_due: None,
             clock: None,
             homeward: None,
@@ -14675,7 +14671,7 @@ fn goal<'a>(
             if place_open(world, rules, mind, (standing, side, here)) {
                 Some(standing)
             } else {
-                place_to_gather_own(world, rules, here, mind, side, None).map(|(key, worth)| {
+                place_to_gather(world, rules, here, mind, side, None).map(|(key, worth)| {
                     mind.expected = Some((key, worth));
                     key
                 })
@@ -14718,7 +14714,7 @@ fn goal<'a>(
                 if !kept
                     && !met
                     && let Some((other, better)) =
-                        place_to_gather_own(world, rules, here, mind, side, Some(key))
+                        place_to_gather(world, rules, here, mind, side, Some(key))
                     && better > worth
                 {
                     fresh = true;
@@ -14748,7 +14744,7 @@ fn goal<'a>(
             });
         }
         fresh = true;
-        place = place_to_gather_own(world, rules, here, mind, side, None).map(|(key, worth)| {
+        place = place_to_gather(world, rules, here, mind, side, None).map(|(key, worth)| {
             mind.expected = Some((key, worth));
             key
         });
@@ -15570,7 +15566,7 @@ fn planned<'a>(
         if let Some(g) = group
             && g.members[0] == id
         {
-            if let Some((next, _)) = place_to_gather_own(world, rules, here, mind, side, Some(key))
+            if let Some((next, _)) = place_to_gather(world, rules, here, mind, side, Some(key))
                 && let Some(stand) = place_stand(world, rules, next, side)
             {
                 g.place = next;
@@ -16598,7 +16594,7 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
     }
     let side = place_side(rules);
     if plan.legs > 0
-        && place_to_gather_own(world, rules, here, mind, side, None).is_some_and(|(_, worth)| {
+        && place_to_gather(world, rules, here, mind, side, None).is_some_and(|(_, worth)| {
             worth >= mind.hope_of_unknown(world, rules, (id, plan.octant))
         })
     {
@@ -16674,7 +16670,6 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
 /// whatever the dark ([`worth_bound`], its walks by its map as they are),
 /// then weighed whole (its way barred or not, its dark) from the best
 /// rank down, until no rank left can beat the best place weighed.
-#[cfg(test)]
 fn place_to_gather(
     world: &World,
     rules: &Content,
@@ -16683,64 +16678,15 @@ fn place_to_gather(
     side: i32,
     not: Option<PlaceKey>,
 ) -> Option<(PlaceKey, i64)> {
-    place_to_gather_kept(
-        world,
-        rules,
-        (here, side, not),
-        mind,
-        &mut Gathering::default(),
-    )
-}
-
-/// [`place_to_gather`] for its own mind, the ranking of its places kept
-/// ([`Gathering`], lesson 3, 7 December 2026): read again only when its
-/// places or where it stands changed.
-fn place_to_gather_own(
-    world: &World,
-    rules: &Content,
-    here: Pos,
-    mind: &mut Mind,
-    side: i32,
-    not: Option<PlaceKey>,
-) -> Option<(PlaceKey, i64)> {
-    let mut kept = std::mem::take(&mut mind.gathering);
-    let best = place_to_gather_kept(world, rules, (here, side, not), mind, &mut kept);
-    mind.gathering = kept;
-    best
-}
-
-/// What a mind keeps of its ranking of the places to gather at
-/// ([`place_to_gather`], lesson 3, 7 December 2026: its 48 places were
-/// ranked whole at every choice): where it stood and how it weighed a
-/// trip, the light aside; and of each place in its order, what it read of
-/// it (its rank's tie-break, its load and share, its centre), its walks
-/// by the straight line, the best a trip there may be worth in a whole
-/// day's light, and the light from which the light left does not cut it.
-/// Read again when where it stands, its weighing or a place changed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Gathering {
-    from: Option<(Pos, Trip)>,
-    places: Vec<(Read, (u64, u64), i64, u64)>,
-}
-
-/// A place as a ranking reads it ([`Gathering`]): its key, how many of
-/// its plants hold food, the load and share of a trip there, its centre.
-type Read = (PlaceKey, u16, (u64, u64), u64, Pos);
-
-/// [`place_to_gather`], its ranking kept in `kept` ([`Gathering`]).
-fn place_to_gather_kept(
-    world: &World,
-    rules: &Content,
-    (here, side, not): (Pos, i32, Option<PlaceKey>),
-    mind: &Mind,
-    kept: &mut Gathering,
-) -> Option<(PlaceKey, i64)> {
     // A place's rank: the best its worth may be, then the tie-breaks of
     // the choice (more plants holding food, the lesser key).
     type Rank = (i64, u16, std::cmp::Reverse<PlaceKey>);
     // With what weighing it whole asks: its load and share, its centre.
     type Ranked = (Rank, (u64, u64), u64, Pos);
-    let read: Vec<Read> = mind
+    // Its walks there and home by the straight line first (the project
+    // lead, 6 December 2026: the true walk and « barred? » only for the
+    // goals that can win).
+    let mut ranked: Vec<Ranked> = mind
         .places
         .iter()
         .filter(|(key, place)| not != Some(**key) && !place.closed_now(&mind.seasons))
@@ -16749,63 +16695,21 @@ fn place_to_gather_kept(
             let bears = mind.seasons.now(seen.kind).map(|b| mind.stores.believed(b));
             let load = load(bears, seen.best_kj, mind.room_g);
             let share = armful_permille(bears, load.0, mind.room_g);
-            Some((*key, seen.holding, load, share, place_centre(*key, side)))
-        })
-        .collect();
-    // Its walks there and home by the straight line first (the project
-    // lead, 6 December 2026: the true walk and « barred? » only for the
-    // goals that can win), and what a trip is worth at most in a whole
-    // day's light, kept while nothing of it changed.
-    let trip_now = mind.trip_now();
-    let from = Some((
-        here,
-        Trip {
-            light_umin: u64::MAX,
-            ..trip_now
-        },
-    ));
-    if kept.from != from
-        || kept.places.len() != read.len()
-        || kept.places.iter().zip(&read).any(|(k, r)| k.0 != *r)
-    {
-        kept.from = from;
-        kept.places.clear();
-        for &r in &read {
-            let (_, _, load, share, at) = r;
-            let straight = (straight_tiles(here, at), straight_tiles(at, mind.ways.home));
+            let at = place_centre(*key, side);
             let trip = Trip {
                 return_permille: share,
-                light_umin: u64::MAX,
-                ..trip_now
+                ..mind.trip_now()
             };
+            let straight = (straight_tiles(here, at), straight_tiles(at, mind.ways.home));
             let bound = worth_bound(load, straight, trip);
-            // The light left cuts the gathering only short of the walk
-            // there and the gathering ([`worth_and_bound`]).
-            let uncut = straight
-                .0
-                .saturating_mul(trip.tile_umin)
-                .saturating_add(load.1);
-            kept.places.push((r, straight, bound, uncut));
-        }
-    }
-    let mut ranked: Vec<Ranked> = kept
-        .places
-        .iter()
-        .filter_map(
-            |&((key, holding, load, share, at), straight, whole_day, uncut)| {
-                let bound = if trip_now.light_umin >= uncut {
-                    whole_day
-                } else {
-                    let trip = Trip {
-                        return_permille: share,
-                        ..trip_now
-                    };
-                    worth_bound(load, straight, trip)
-                };
-                // At most nothing: no choice, whatever its dark.
-                (bound > 0).then_some(((bound, holding, std::cmp::Reverse(key)), load, share, at))
-            },
-        )
+            // At most nothing: no choice, whatever its dark.
+            (bound > 0).then_some((
+                (bound, seen.holding, std::cmp::Reverse(*key)),
+                load,
+                share,
+                at,
+            ))
+        })
         .collect();
     ranked.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
     let mut best: Option<Rank> = None;
@@ -18764,32 +18668,38 @@ fn carried_believed(world: &World, rules: &Content, id: BodyId, mind: &mut Mind)
         // Its grams read again; what it is and when it spoils only for an
         // item new to its arms, of another date (a heap joined) or of
         // another material (a stone broken in hand).
+        // Read in the order it carries them, as they were kept: what it
+        // carried before is where it was, or after a thing let go.
         let was = std::mem::take(&mut arms.items);
-        arms.items.extend(
-            body.inventory()
-                .filter_map(|item| world.item(item))
-                .map(|item| {
-                    let (id, made, grams) = (item.id(), item.made(), item.mass_g());
-                    let same = |c: &&Carried| {
-                        c.id == id
-                            && c.made == made
-                            && c.material
-                                .is_some_and(|m| rules.materials[m].id == item.material())
-                    };
-                    if let Some(c) = was.iter().find(same) {
-                        return Carried { grams, ..*c };
-                    }
-                    let food = food_index(rules, item.material());
-                    Carried {
-                        id,
-                        made,
-                        material: rules.material_index(item.material()),
-                        food,
-                        grams,
-                        spoils: food.and_then(|_| world.spoils_at(item, rules)),
-                    }
-                }),
-        );
+        let mut next = 0;
+        for item in body.inventory().filter_map(|item| world.item(item)) {
+            let (id, made, grams) = (item.id(), item.made(), item.mass_g());
+            let same = |c: &Carried| {
+                c.id == id
+                    && c.made == made
+                    && c.material
+                        .is_some_and(|m| rules.materials[m].id == item.material())
+            };
+            let found = was
+                .get(next..)
+                .and_then(|rest| rest.iter().position(same))
+                .map(|at| next + at);
+            let carried = if let Some(at) = found {
+                next = at + 1;
+                Carried { grams, ..was[at] }
+            } else {
+                let food = food_index(rules, item.material());
+                Carried {
+                    id,
+                    made,
+                    material: rules.material_index(item.material()),
+                    food,
+                    grams,
+                    spoils: food.and_then(|_| world.spoils_at(item, rules)),
+                }
+            };
+            arms.items.push(carried);
+        }
     }
     let now = world.tick().0;
     arms.items
@@ -19126,7 +19036,7 @@ fn look_on(
         || food_to_go_for(world, rules, (here, sight), mind, None).is_some()
         || (mind.room_g > 0
             && (place_open(world, rules, mind, (place_of(here, side), side, here))
-                || place_to_gather_own(world, rules, here, mind, side, None).is_some()))
+                || place_to_gather(world, rules, here, mind, side, None).is_some()))
     {
         return false;
     }
@@ -23832,56 +23742,6 @@ mod tests {
             place_to_gather(&world, &rules, here, &mind, side, None).map(|p| p.0),
             None,
             "closed until news"
-        );
-    }
-
-    #[test]
-    fn the_ranking_kept_chooses_as_the_ranking_read_afresh() {
-        // Lesson 3 (7 December 2026): its ranking of its places kept while
-        // they and where it stands hold, the light left weighed afresh:
-        // the same choice and worth as ranking them all again.
-        let (world, rules, id, _) = by_a_ripe_bramble(0);
-        let side = place_side(&rules);
-        let own = place_of(world.body(id).unwrap().pos(), side);
-        let here = place_centre(own, side);
-        let mut mind = Mind::new(here);
-        let food = food_now(&world, &rules);
-        let bramble = food.numbers["bramble"];
-        mind_saw_seasons(&food, &mut mind);
-        let mut half = place_with(&food, bramble, 3);
-        half.kinds[0].best_kj /= 2;
-        mind.places.insert(own, half);
-        for off in 1..6 {
-            mind.places
-                .insert((own.0 + off, own.1), place_with(&food, bramble, 3));
-        }
-        let there = place_centre((own.0 + 2, own.1), side);
-        let mut choices = std::collections::BTreeSet::new();
-        for (light, at, fuller) in [
-            (u64::MAX, here, false),
-            (600, here, false),
-            (30, here, false),
-            (1, here, true),
-            (30, here, false),
-            (600, there, false),
-            (5, there, false),
-            (u64::MAX, there, true),
-        ] {
-            if fuller {
-                mind.places.get_mut(&own).unwrap().kinds[0].best_kj *= 3;
-            }
-            mind.light_umin = light.saturating_mul(1_000_000);
-            let afresh = place_to_gather(&world, &rules, at, &mind, side, None);
-            assert_eq!(
-                place_to_gather_own(&world, &rules, at, &mut mind, side, None),
-                afresh,
-                "light {light}, at {at:?}"
-            );
-            choices.insert(afresh.map(|c| c.0));
-        }
-        assert!(
-            choices.len() > 1,
-            "the light and the places changed the choice"
         );
     }
 
