@@ -85,6 +85,17 @@ impl<K: Ord + Copy, V> Lru<K, V> {
         Some(value)
     }
 
+    /// [`Lru::get`], the value to change in place (a memo kept with it):
+    /// the same use.
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        let stamp = self.next_stamp();
+        let (value, used) = self.entries.get_mut(key)?;
+        self.recency.remove(used);
+        *used = stamp;
+        self.recency.insert(stamp, *key);
+        Some(value)
+    }
+
     /// Holds `value` for `key`, the most recently used; replaces what was
     /// held for `key`, or else, in a full cache, drops the least recently
     /// used entry.
