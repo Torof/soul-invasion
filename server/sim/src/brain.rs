@@ -14052,11 +14052,16 @@ fn decide_own(
         // barring it yet). A step of a way round, or a leg to another
         // point, is not where it went (7 December 2026, seed 512, person
         // 49: lost 206 m from its fire at the end of a step round the
-        // water, on the nightfall tick).
+        // water, on the nightfall tick). Searching its way round to its
+        // camp, come to the point of its search, it came where its search
+        // went, not where its map's walk went (8 December 2026, G1a, as
+        // `lost_off_its_way`; seed 733 of map C′: 7 of 9 lost in the dark
+        // stood so, mid-search, a map walk spent before it began).
         let came_unseen = mind.carte.walk.as_ref().map_or_else(
             || mind.set_off_at.is_some_and(|(_, to)| to == camp),
             |w| w.point().is_none(),
-        ) && mind.blocked.is_none()
+        ) && mind.detour.is_none_or(|d| d.goal != camp)
+            && mind.blocked.is_none()
             && here != camp
             && too_dark(world, rules, here)
             && !home_ground(rules, here, camp)
@@ -14149,12 +14154,15 @@ fn decide_own(
         // barring the line, it walks there (as `in_the_dark`); in the
         // dark, neither seeing nor hearing it, it is lost (as
         // `came_unseen`), but not on its home ground, known by heart: there
-        // it goes on as by day (7 December 2026).
+        // it goes on as by day (7 December 2026). Searching its way round
+        // to its camp, its search says where it goes (8 December 2026, G1a,
+        // as `came_unseen`).
         let spent = mind
             .carte
             .walk
             .as_ref()
-            .is_some_and(|w| w.goal == carte::Goal::Home(camp) && w.point().is_none());
+            .is_some_and(|w| w.goal == carte::Goal::Home(camp) && w.point().is_none())
+            && mind.detour.is_none_or(|d| d.goal != camp);
         if next.is_none() && spent && mind.blocked.is_none() && here != camp {
             let sight = sight_at(world, rules, here);
             let camp_seen = within(camp, here, sight) && clear_line(world.map(), here, camp)
@@ -22406,6 +22414,60 @@ mod tests {
     ) -> (Option<Decision>, Vec<News>) {
         let mind = brains.minds.get_mut(&id).unwrap();
         decide_with((world, rules), (id, mind, &mut Store::new()), 7)
+    }
+
+    #[test]
+    fn come_to_the_point_of_its_search_home_in_the_dark_it_is_not_lost_where_its_map_walk_ended() {
+        // 8 December 2026 (G1a; map C′, seed 733: 7 of 9 lost in the dark
+        // stood at the point of their search of a way home, a walk of
+        // their map spent before the search began, and were told « came
+        // where it went, its camp unseen »). Searching, it came where its
+        // search went: it goes on. Not searching, it came where its map's
+        // walk went, and in the dark, its camp unseen, it is lost.
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        let (here, camp) = (Pos::new(20, 25), Pos::new(560, 25));
+        let mut world = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(600, 50, Terrain::Grass),
+        );
+        let id = world.spawn_body(here);
+        while !too_dark(&world, &rules, here) {
+            world.advance(10, &rules, &mut Vec::new());
+        }
+        for body in &mut world.bodies {
+            (body.condition.thirst, body.condition.hunger) = (Gauge::at(0), Gauge::at(0));
+            body.condition.fatigue = Gauge::at(0);
+        }
+        let mut mind = Mind::new(camp);
+        (mind.doing, mind.stopped, mind.blocked) = (Doing::Home, true, None);
+        mind.carte.walk = Some(carte::Walk {
+            goal: carte::Goal::Home(camp),
+            points: vec![here],
+            next: 1,
+            thread: 0,
+            tiles: 40,
+        });
+        let lost = |news: &[News]| news.iter().any(|n| matches!(n, News::LostInTheDark { .. }));
+        let mut searching = mind.clone();
+        searching.detour = Some(Detour {
+            goal: camp,
+            side: 1,
+            start: Pos::new(10, 25),
+            away: true,
+            turned: false,
+            at: here,
+            stood: Pos::new(15, 25),
+            stopped: None,
+            searched: Searched::new(searching.carte.news()),
+            walked: 10,
+            accepted_kj: 0,
+        });
+        let (_, news) = decide_with((&world, &rules), (id, &mut searching, &mut Store::new()), 7);
+        assert!(!lost(&news), "{news:?}");
+        assert!(searching.lost_dark.is_none());
+        let (_, news) = decide_with((&world, &rules), (id, &mut mind, &mut Store::new()), 7);
+        assert!(lost(&news), "{news:?}");
     }
 
     #[test]
