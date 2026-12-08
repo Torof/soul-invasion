@@ -297,8 +297,9 @@ fn within(value: i32, (lo, hi): (u8, u8)) -> u32 {
 
 /// What the ground is like at a tile, for the flora.
 struct Ground {
-    /// The places it counts as (a habitat, and maybe bank, stream...).
-    places: Vec<&'static str>,
+    /// The places it counts as (a habitat, and maybe bank, stream...): a
+    /// bit for each of [`PLACES`], by its place in the list.
+    places: u16,
     /// Soil moisture, 0 to 100.
     moisture: i32,
     /// Light, 0 to 100.
@@ -307,41 +308,40 @@ struct Ground {
     rooted: bool,
 }
 
-fn habitat_name(h: Habitat) -> Option<&'static str> {
-    Some(match h {
-        Habitat::Meadow => "meadow",
-        Habitat::Edge => "edge",
-        Habitat::Wood => "wood",
-        Habitat::Heart => "heart",
-        Habitat::Clearing => "clearing",
-        Habitat::Camp => "camp",
-        Habitat::Copse => "copse",
-        Habitat::Lone => "lone",
-        Habitat::Riverside => "riverside",
-        Habitat::CliffFoot => "cliff_foot",
-        Habitat::None => return None,
-    })
+/// The bit of habitat `h`'s place among [`PLACES`]; none for no habitat.
+fn habitat_bit(h: Habitat) -> u16 {
+    match h {
+        Habitat::Meadow => const { place_bit("meadow") },
+        Habitat::Edge => const { place_bit("edge") },
+        Habitat::Wood => const { place_bit("wood") },
+        Habitat::Heart => const { place_bit("heart") },
+        Habitat::Clearing => const { place_bit("clearing") },
+        Habitat::Camp => const { place_bit("camp") },
+        Habitat::Copse => const { place_bit("copse") },
+        Habitat::Lone => const { place_bit("lone") },
+        Habitat::Riverside => const { place_bit("riverside") },
+        Habitat::CliffFoot => const { place_bit("cliff_foot") },
+        Habitat::None => 0,
+    }
 }
 
 /// The ground at `pos`, `distance` tiles from the nearest water (0 in it,
 /// `WATER_REACH + 1` for none near).
 fn ground_at(map: &Map, seed: u64, pos: Pos, distance: i32) -> Ground {
     let terrain = map.get(pos);
-    let mut places = Vec::new();
+    let mut places = 0;
     match terrain {
-        Some(Terrain::Brook) => places.push("stream"),
-        Some(Terrain::Ford) => places.push("shallows"),
+        Some(Terrain::Brook) => places |= const { place_bit("stream") },
+        Some(Terrain::Ford) => places |= const { place_bit("shallows") },
         _ => {}
     }
-    if let Some(name) = habitat_name(map.habitat(pos)) {
-        places.push(name);
-    }
+    places |= habitat_bit(map.habitat(pos));
     let rooted = matches!(
         terrain,
         Some(Terrain::Grass | Terrain::Forest | Terrain::Brook | Terrain::Ford)
     );
     if rooted && distance > 0 && distance <= 2 {
-        places.push("bank");
+        places |= const { place_bit("bank") };
     }
     let trees = i32::from(map.trees(pos));
     let (wx, wy) = Frame::at(map.origin()).tile(pos.x, pos.y);
@@ -411,16 +411,42 @@ fn water_distances(map: &Map, lo: Pos, span: i32) -> Vec<i32> {
         .collect()
 }
 
+/// The bit of place `name` among [`PLACES`] (a [`Ground`]'s places),
+/// worked out when compiling.
+const fn place_bit(name: &str) -> u16 {
+    let mut i = 0;
+    while i < PLACES.len() {
+        if PLACES[i].len() == name.len() {
+            let (a, b) = (PLACES[i].as_bytes(), name.as_bytes());
+            let mut j = 0;
+            while j < a.len() && a[j] == b[j] {
+                j += 1;
+            }
+            if j == a.len() {
+                return 1 << i;
+            }
+        }
+        i += 1;
+    }
+    panic!("one of the places")
+}
+
+/// The weight `kind` gives each of [`PLACES`], by its place in the list (0
+/// where it does not grow): read once a chunk, not by name at every tile.
+fn weights(kind: &Kind) -> [u32; PLACES.len()] {
+    PLACES.map(|p| kind.habitats.get(p).copied().unwrap_or(0))
+}
+
 /// How well `kind` grows on `ground`, in thousandths: its best place's
-/// weight against its best weight anywhere, times its two ranges.
-fn fit(kind: &Kind, best: u32, ground: &Ground) -> u32 {
+/// weight (`weights`, its [`weights`]) against its best weight anywhere,
+/// times its two ranges.
+fn fit(kind: &Kind, weights: &[u32; PLACES.len()], best: u32, ground: &Ground) -> u32 {
     if best == 0 || !ground.rooted {
         return 0;
     }
-    let weight = ground
-        .places
-        .iter()
-        .map(|p| kind.habitats.get(*p).copied().unwrap_or(0))
+    let weight = (0..PLACES.len())
+        .filter(|i| ground.places & (1 << i) != 0)
+        .map(|i| weights[i])
         .max()
         .unwrap_or(0);
     if weight == 0 {
@@ -458,6 +484,7 @@ pub fn plants_in(
         .iter()
         .map(|k| k.habitats.values().copied().max().unwrap_or(0))
         .collect();
+    let weights: Vec<[u32; PLACES.len()]> = kinds.iter().map(weights).collect();
     // The ground of every tile read, worked out once.
     let span = size + 2 * MARGIN + 2 * (MAX_RADIUS_M as i32 + 1);
     let lo = Pos::new(origin.x - (span - size) / 2, origin.y - (span - size) / 2);
@@ -497,7 +524,7 @@ pub fn plants_in(
             let Some(ground) = ground(tree.at.tile()) else {
                 continue;
             };
-            let chance = kind.per_thousand * fit(kind, best[k], ground) / 1000;
+            let chance = kind.per_thousand * fit(kind, &weights[k], best[k], ground) / 1000;
             let (wx, wy) = frame.mm(tree.at.x, tree.at.y);
             if unit(&[seed, purpose::FLORA_TRUNK, k as u64, key(wx), key(wy)]) >= chance {
                 continue;
@@ -526,7 +553,7 @@ pub fn plants_in(
                 {
                     continue;
                 }
-                let niche = fit(kind, best[k], here);
+                let niche = fit(kind, &weights[k], best[k], here);
                 if niche == 0 {
                     continue;
                 }
@@ -572,7 +599,7 @@ pub fn plants_in(
                 // Each plant of the patch on ground where its kind grows: a
                 // carpet stops where its place ends.
                 let grows =
-                    |at: FinePos| ground(at.tile()).is_some_and(|g| fit(kind, best[k], g) > 0);
+                    |at: FinePos| ground(at.tile()).is_some_and(|g| fit(kind, &weights[k], best[k], g) > 0);
                 lay_patch(
                     kind,
                     k,
