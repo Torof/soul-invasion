@@ -167,6 +167,31 @@ pub(super) fn fed_young(world: &World, rules: &Content, reserves: &Reserves, bod
     rules.needs.pooling.fed(world.age_milli(body))
 }
 
+/// Whether `body` may give food to a young one ([`feed_young`]): not an
+/// infant, not fed by others ([`fed_young`]); with the dependence count
+/// deciding, of an age to mate besides (`life.mate_years`, the law of the
+/// body the child's leash already reads for a grown one, D69). **Provisional**
+/// (D69, amended 8 December 2026, the project lead: « en attendant pour que
+/// ça soit rapide, cette limite… ça devrait être naturel »): without it a
+/// weaned toddler that fed itself handed its elder sister 117 mouthfuls in
+/// a journée; giving is to come from the giver's care against its own
+/// hunger (the objectives plan, lot « young and kin »).
+fn may_give(world: &World, rules: &Content, reserves: &Reserves, body: &Body) -> bool {
+    if world.is_infant(body, rules) || fed_young(world, rules, reserves, body) {
+        return false;
+    }
+    !rules.needs.dependence.decides()
+        || world.age_milli(body) >= u64::from(rules.needs.life.mate_years.0) * 1000
+}
+
+/// Whether `body` is fed by others past infancy, the mark of the dawn's
+/// list of the young ([`Reserves`]'s `young`): one a grown one seeing it
+/// hungry feeds ([`feed_young`]). [`fed_young`], an infant left out (as
+/// the age-based mark always left it out).
+fn fed_by_others(world: &World, rules: &Content, reserves: &Reserves, body: &Body) -> bool {
+    !world.is_infant(body, rules) && fed_young(world, rules, reserves, body)
+}
+
 /// Whether `body`, with its own `mind`, is a dependent past infancy by
 /// its own count (D69, step 3), as it knows itself this hour; without the
 /// count, younger than `fed_until_years`.
@@ -348,7 +373,12 @@ pub(super) struct Reserves {
     /// each; kept here, beside the reserves keyed by their fires.
     pub(super) camps: crate::campement::Campements,
     /// The young of each hearth at dawn: each, and whether it is fed by
-    /// the hearth (under `fed_until_years`).
+    /// others past infancy ([`fed_young`]: by the dependence count, D69,
+    /// step 3; without it, under `fed_until_years`), one a grown one
+    /// seeing it hungry feeds ([`feed_young`]). Not whether it keeps to
+    /// its camp ([`hearth_fed`], the voice, none under the count): read
+    /// for that before 8 December 2026, no young one was ever fed by hand
+    /// under the count.
     young: BTreeMap<Pos, Vec<(BodyId, bool)>>,
     /// Whether a dawn has been seen: before it, no circle says who is of a
     /// hearth.
@@ -975,8 +1005,7 @@ pub(super) fn may_feed(
     if !rules.needs.pooling.young_seen
         || !on(rules)
         || body.condition().asleep
-        || fed_young(world, rules, reserves, body)
-        || world.is_infant(body, rules)
+        || !may_give(world, rules, reserves, body)
     {
         return false;
     }
@@ -1008,8 +1037,7 @@ pub(super) fn feed_young(
     if !pooling.young_seen
         || !on(rules)
         || body.condition().asleep
-        || fed_young(world, rules, reserves, body)
-        || world.is_infant(body, rules)
+        || !may_give(world, rules, reserves, body)
     {
         return None;
     }
@@ -1063,7 +1091,11 @@ pub(super) fn feed_young(
         }
         at
     } else {
-        if !at_camp(reserves, here, mind) {
+        // With no room for food (its load full: an infant carried, a
+        // child's small arms), it can take no handful: the world refuses
+        // a handful of nothing (fixed 8 December 2026: before, it asked
+        // the heap again at every tick, 438 times in a journée on seed 733).
+        if !at_camp(reserves, here, mind) || body.food_room_g(&rules.movement) == 0 {
             return None;
         }
         let (heaps, _) = reserves.heaps(world, rules, camp);
@@ -1552,7 +1584,7 @@ impl Brains {
                 camp,
                 young
                     .iter()
-                    .map(|(b, _)| (b.id(), hearth_fed(world, rules, &self.reserves, b)))
+                    .map(|(b, _)| (b.id(), fed_by_others(world, rules, &self.reserves, b)))
                     .collect(),
             );
             let days = u64::from(pooling.care_days);
@@ -3151,6 +3183,183 @@ mod tests {
             let after = world.body(child).unwrap().condition().hunger.points();
             assert_eq!(after < HUNGRY, seen, "young_seen {seen}: hunger {after}");
         }
+    }
+
+    #[test]
+    fn a_mother_feeds_her_hungry_child_that_keeps_to_her() {
+        // D58's feeding of the young under the dependence count (D69, step
+        // 3): the child fed by others is one a grown one seeing it hungry
+        // feeds, whether or not it keeps to its camp. Before 8 December
+        // 2026 the dawn read the voice's status (`hearth_fed`, none under
+        // the count) and no young one was ever fed by hand.
+        let mut rules = pooled();
+        rules.needs.pooling = Pooling {
+            by_count: true,
+            fed_until_years: 0,
+            young_seen: true,
+            ..Pooling::placeholders()
+        };
+        rules.needs.dependence = crate::content::Dependence {
+            days: 8,
+            near_tiles: 2,
+            people: 4,
+            keeps_to_permille: 500,
+            ..crate::content::Dependence::default()
+        };
+        assert!(rules.needs.dependence.decides());
+        let at = Pos::new(5, 5);
+        let (mut world, mut brains, ids) = field(&rules, &[(at, 30), (Pos::new(7, 6), 4)]);
+        let (mother, child) = (ids[0], ids[1]);
+        let dep = rules.needs.dependence.clone();
+        let need = need_kj_per_day(&rules, world.body(child).unwrap());
+        brains
+            .minds
+            .get_mut(&child)
+            .unwrap()
+            .dependence
+            .fed_by(&dep, need, mother, need * 4);
+        brains.see_dependent(&world, &rules);
+        let camp = camp_of(&brains.reserves, at);
+        brains.see_hearths(&world, &rules, &[(camp, ids.clone())]);
+        assert_eq!(brains.reserves.young[&camp], vec![(child, true)]);
+        let item = world.spawn_item("berries", 1000, at);
+        world.queue(Intention::PickUp { body: mother, item });
+        world.step(&rules, &mut Vec::new());
+        hungry(&mut world, &rules, child, 90);
+        brains
+            .minds
+            .get_mut(&mother)
+            .unwrap()
+            .wake(crate::brain::Wake::Other);
+        let (mut events, mut fed) = (Vec::new(), false);
+        for _ in 0..100 {
+            events.clear();
+            world.step(&rules, &mut events);
+            fed |= events.iter().any(|e| {
+                matches!(e, crate::Event::BodyAte { body, item: i, .. } if *body == child && *i == item)
+            });
+            for (_, d) in brains.think(&world, &rules, &events) {
+                world.queue(d.intention);
+            }
+        }
+        assert!(fed, "fed from her hands");
+        assert!(brains.minds[&mother].dependence.given_to(child) > 0);
+    }
+
+    #[test]
+    fn a_child_that_feeds_itself_gives_no_food_to_a_young_one_a_grown_one_does() {
+        // D69, amended 8 December 2026 (provisional): with the count, a
+        // giver is of an age to mate; a child of ten that feeds itself
+        // and carries food does not hand it to its hungry brother of four.
+        for (years, gives) in [(10, false), (30, true)] {
+            let mut rules = pooled();
+            rules.needs.pooling = Pooling {
+                by_count: true,
+                fed_until_years: 0,
+                young_seen: true,
+                ..Pooling::placeholders()
+            };
+            rules.needs.dependence = crate::content::Dependence {
+                days: 8,
+                near_tiles: 2,
+                people: 4,
+                keeps_to_permille: 500,
+                ..crate::content::Dependence::default()
+            };
+            rules.needs.life.mate_years = (16, 50);
+            let at = Pos::new(5, 5);
+            let (mut world, mut brains, ids) = field(&rules, &[(at, years), (Pos::new(6, 5), 4)]);
+            let (giver, child) = (ids[0], ids[1]);
+            let dep = rules.needs.dependence.clone();
+            let need = need_kj_per_day(&rules, world.body(child).unwrap());
+            brains
+                .minds
+                .get_mut(&child)
+                .unwrap()
+                .dependence
+                .fed_by(&dep, need, giver, need * 4);
+            brains.see_dependent(&world, &rules);
+            let camp = camp_of(&brains.reserves, at);
+            brains.see_hearths(&world, &rules, &[(camp, ids.clone())]);
+            let item = world.spawn_item("berries", 1000, at);
+            world.queue(Intention::PickUp { body: giver, item });
+            world.step(&rules, &mut Vec::new());
+            hungry(&mut world, &rules, child, 90);
+            let mind = &brains.minds[&giver];
+            let body = world.body(giver).unwrap();
+            assert_eq!(
+                may_feed(&world, &rules, &brains.reserves, (giver, body, at), mind),
+                gives,
+                "a giver of {years}"
+            );
+        }
+    }
+
+    #[test]
+    fn with_no_room_for_food_it_takes_no_handful_for_the_young() {
+        // Fixed 8 December 2026: its load full, the world refuses it a
+        // handful of the reserve; it no longer asks one at every tick.
+        let mut rules = pooled();
+        rules.needs.pooling = Pooling {
+            by_count: true,
+            fed_until_years: 0,
+            young_seen: true,
+            ..Pooling::placeholders()
+        };
+        rules.needs.dependence = crate::content::Dependence {
+            days: 8,
+            near_tiles: 2,
+            people: 4,
+            keeps_to_permille: 500,
+            ..crate::content::Dependence::default()
+        };
+        let at = Pos::new(5, 5);
+        let (mut world, mut brains, ids) = field(&rules, &[(at, 30), (Pos::new(6, 5), 4)]);
+        let (mother, child) = (ids[0], ids[1]);
+        let heap = world.spawn_item("berries", 300, at);
+        world.queue(Intention::PickUp {
+            body: mother,
+            item: heap,
+        });
+        world.step(&rules, &mut Vec::new());
+        // Home from her day, she lays it at the reserve.
+        let m = brains.minds.get_mut(&mother).unwrap();
+        m.stores = super::super::Stores::wanting(0).knowing(&rules);
+        (m.hearth_extra_kj, m.hearth_carried_kj, m.doing) = (1000, 1000, Doing::Home);
+        let keep = think(&world, &rules, &mut brains, mother)
+            .unwrap()
+            .intention;
+        assert!(matches!(keep, Intention::Keep { item, .. } if item == heap));
+        world.queue(keep);
+        world.step(&rules, &mut Vec::new());
+        assert!(world.kept(heap).is_some());
+        let dep = rules.needs.dependence.clone();
+        let need = need_kj_per_day(&rules, world.body(child).unwrap());
+        brains
+            .minds
+            .get_mut(&child)
+            .unwrap()
+            .dependence
+            .fed_by(&dep, need, mother, need * 4);
+        brains.see_dependent(&world, &rules);
+        let camp = camp_of(&brains.reserves, at);
+        brains.see_hearths(&world, &rules, &[(camp, ids.clone())]);
+        hungry(&mut world, &rules, child, 90);
+        let takes = |world: &World, brains: &mut Brains| {
+            think(world, &rules, brains, mother).is_some_and(
+                |d| matches!(d.intention, Intention::PickUp { item, .. } if item == heap),
+            )
+        };
+        assert!(takes(&world, &mut brains.clone()), "with room, a handful");
+        let room = world.body(mother).unwrap().capacity_g(&rules.movement);
+        let stone = world.spawn_item("flint", room, at);
+        world.queue(Intention::PickUp {
+            body: mother,
+            item: stone,
+        });
+        world.step(&rules, &mut Vec::new());
+        assert_eq!(world.body(mother).unwrap().food_room_g(&rules.movement), 0);
+        assert!(!takes(&world, &mut brains), "no room, no handful");
     }
 
     /// A child of five waits hungry at the camp; a grown one comes home
