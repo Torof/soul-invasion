@@ -5142,6 +5142,29 @@ fn voiced_by_other(
     world.age_milli(body) < fallback_milli
 }
 
+/// A founder not yet of an age to mate, its mother living, was raised by
+/// her (D69, step 3; a simplification of the world's start, named): its
+/// count begins as if she had fed it its whole need these last journées,
+/// and she is its attachment figure (amended 8 December 2026). Once only:
+/// a count already begun is left as it is.
+fn raised_by_mother(world: &World, rules: &Content, body: BodyId, mind: &mut Mind) {
+    let dep = &rules.needs.dependence;
+    if dep.decides()
+        && mind.dependence == DependenceCount::default()
+        && let Some(b) = world.body(body)
+        && !rules.needs.life.mates(world.age_milli(b))
+        && !world.is_infant(b, rules)
+        && let Some(m) = b.mother().filter(|&m| living(world, m))
+    {
+        let need = need_kj_per_day(rules, b);
+        mind.dependence
+            .fed_by(dep, need, m, need * u64::from(dep.days.max(1)));
+        if dep.attachment_permille > 0 {
+            mind.figure = Some(m);
+        }
+    }
+}
+
 /// The force of `body`'s attachment now, in per mille of a day of need
 /// (D69, amended 8 December 2026; the project lead: « c'est la loi de
 /// l'attachement… une loi du cerveau »): the content's full force
@@ -5185,24 +5208,26 @@ fn living(world: &World, id: BodyId) -> bool {
 /// attachment, aimed at a person, never the hearth; before, each who fed
 /// it pulled it by the food it gave, and its hearth by the share of the
 /// others going): its figure going pulls it there by its force
-/// ([`attachment_force`]), its figure present and staying holds it here;
-/// its figure elsewhere weighs nothing tonight.
-fn attachment(
-    world: &World,
-    rules: &Content,
-    (body, mind): (&Body, &Mind),
-    (present, going): (&[BodyId], &dyn Fn(BodyId) -> bool),
-) -> i64 {
+/// ([`attachment_force`]); its figure not going holds it here, at the
+/// fire or not, wherever the figure is tonight (amended the same day: a
+/// child going alone at no fire left its mother weighing nothing); one
+/// it knows to live at another hearth weighs nothing (leaving here does
+/// not leave it).
+fn attachment(world: &World, rules: &Content, (body, mind): (&Body, &Mind), going: Goes) -> i64 {
     let Some(figure) = figure_of(world, mind) else {
         return 0;
     };
     let force = attachment_force(world, rules, (body, mind));
     if going(figure) {
         force
-    } else if present.contains(&figure) {
-        -force
-    } else {
+    } else if mind
+        .kin
+        .get(&figure)
+        .is_some_and(search::KinSeen::lives_elsewhere)
+    {
         0
+    } else {
+        -force
     }
 }
 
@@ -7997,26 +8022,7 @@ impl Brains {
                 // fed it its whole need these last journées. It fades in
                 // some `days` as it feeds itself; puberty, a law of the
                 // body, only sets where the world begins.
-                let dep = &rules.needs.dependence;
-                if dep.decides()
-                    && let Some(b) = world.body(body)
-                    && !rules.needs.life.mates(world.age_milli(b))
-                    && !world.is_infant(b, rules)
-                    && let Some(m) = b.mother().filter(|&m| {
-                        world
-                            .body(m)
-                            .is_some_and(|mb| mb.condition().vitality.points() > 0)
-                    })
-                {
-                    let need = need_kj_per_day(rules, b);
-                    mind.dependence
-                        .fed_by(dep, need, m, need * u64::from(dep.days.max(1)));
-                    // Raised by her: she is its attachment figure (D69,
-                    // amended 8 December 2026).
-                    if dep.attachment_permille > 0 {
-                        mind.figure = Some(m);
-                    }
-                }
+                raised_by_mother(world, rules, body, &mut mind);
             }
             mind
         });
@@ -9198,6 +9204,19 @@ impl Brains {
                 .flatten()
                 .filter(|&f| living(f));
         }
+    }
+
+    /// The founders' start once their mothers are known (D69, step 3,
+    /// amended 8 December 2026): a world that links a founder to its
+    /// mother after adopting it (the vivarium) raises it by her here, as
+    /// adoption does when the link is already made (`raised_by_mother`).
+    /// Before, such founders began as ones that fed themselves, with no
+    /// figure.
+    pub fn founders_raised(&mut self, world: &World, rules: &Content) {
+        for (&id, mind) in &mut self.minds {
+            raised_by_mother(world, rules, id, mind);
+        }
+        self.see_dependent(world, rules);
     }
 
     /// Who depends on others, and on whom, by the dependence count (D69,
@@ -21175,7 +21194,7 @@ fn weigh_move(
     let feared = acting::move_weight(world, rules, memory, mind, to);
     let besides = lack(here) - lack(there)
         + family_left(world, rules, (id, mind, spouse), (going, follows))
-        + attachment(world, rules, (body, mind), (present, going))
+        + attachment(world, rules, (body, mind), going)
         + feared;
     let balance = gain * i64::from(trust) / 100 - cost + besides;
     let mut weighed = Weighed {
@@ -31714,19 +31733,12 @@ mod tests {
         let body = world.body(id).unwrap();
         let mind = &brains.minds[&id];
         assert_eq!(keeps_to(&world, &rules, (body, mind), false), None);
-        let present: Vec<BodyId> = (1..=6).map(BodyId).collect();
         let most = |b: BodyId| (2..=5).contains(&b.0);
         let few = |b: BodyId| b == other;
         // Its hearth never pulls it (amended 8 December 2026: attachment
         // aims at a person): no figure, no pull.
-        assert_eq!(
-            attachment(&world, &rules, (body, mind), (&present, &most)),
-            0
-        );
-        assert_eq!(
-            attachment(&world, &rules, (body, mind), (&present, &few)),
-            0
-        );
+        assert_eq!(attachment(&world, &rules, (body, mind), &most), 0);
+        assert_eq!(attachment(&world, &rules, (body, mind), &few), 0);
         brains.dependence_nights(&world, &rules);
         assert_eq!(brains.minds[&id].ways.home, own, "it holds to its hearth");
         brains
@@ -31782,22 +31794,32 @@ mod tests {
         // 8 December 2026 (the project lead: « c'est la loi de
         // l'attachement… une loi du cerveau »): raised by its mother, she
         // is its figure; her going pulls it by the full force at three,
-        // her staying holds it, her being elsewhere weighs nothing.
-        let (mut world, rules, mut brains, mother, child) = attached(3);
+        // her not going holds it, at the fire or not; known to live at
+        // another hearth, leaving here does not leave her: nothing.
+        let (mut world, mut rules, mut brains, mother, child) = attached(3);
         assert_eq!(brains.minds[&child].figure, Some(mother));
-        let present = [mother, child, BodyId(3)];
-        let pull = |world: &World, brains: &Brains, present: &[BodyId], goes: bool| {
+        let pull = |world: &World, rules: &Content, brains: &Brains, goes: bool| {
             let going = |b: BodyId| goes && b == mother;
             attachment(
                 world,
-                &rules,
+                rules,
                 (world.body(child).unwrap(), &brains.minds[&child]),
-                (present, &going),
+                &going,
             )
         };
-        assert_eq!(pull(&world, &brains, &present, true), 3000);
-        assert_eq!(pull(&world, &brains, &present, false), -3000);
-        assert_eq!(pull(&world, &brains, &[child, BodyId(3)], false), 0);
+        assert_eq!(pull(&world, &rules, &brains, true), 3000);
+        assert_eq!(pull(&world, &rules, &brains, false), -3000);
+        rules.needs.search = Some(crate::content::Search::placeholders());
+        let camp = brains.minds[&child].ways.home;
+        brains.minds.get_mut(&mother).unwrap().ways.home = Pos::new(camp.x + 90, camp.y);
+        brains.fire_absent(&world, &rules, &[(camp, vec![mother, child])]);
+        assert_eq!(
+            pull(&world, &rules, &brains, false),
+            0,
+            "she lives elsewhere"
+        );
+        brains.minds.get_mut(&mother).unwrap().ways.home = camp;
+        brains.fire_absent(&world, &rules, &[(camp, vec![mother, child])]);
         // Apart forty nights: the count fades, the bond does not.
         let dep = rules.needs.dependence.clone();
         for _ in 0..40 {
@@ -31805,11 +31827,42 @@ mod tests {
             brains.attach_figures(&world, &rules);
         }
         assert_eq!(brains.minds[&child].figure, Some(mother));
-        assert_eq!(pull(&world, &brains, &present, true), 3000);
+        assert_eq!(pull(&world, &rules, &brains, true), 3000);
         // Grown to twelve, by the curve: 30 % at eleven, 10 % at fourteen.
         let per_year = u64::from(world.calendar().days_per_age_year());
         world.set_birth(child, 12 * per_year, crate::content::Sex::Female);
-        assert_eq!(pull(&world, &brains, &present, true), 3000 * 24 / 100);
+        assert_eq!(pull(&world, &rules, &brains, true), 3000 * 24 / 100);
+    }
+
+    #[test]
+    fn a_founder_linked_to_its_mother_after_adoption_is_raised_by_her() {
+        // The vivarium links a founder to its mother after adopting it
+        // (8 December 2026): the world's start applies then, once.
+        use crate::content::Sex;
+        let (mut world, mut rules, mut brains, _, _) = deciding(3);
+        rules.needs.dependence = crate::content::Dependence {
+            days: 8,
+            near_tiles: 2,
+            people: 4,
+            attachment_percent: (100, 100),
+            alarm_percent: 0,
+            keeps_to_permille: 500,
+            attachment_permille: 3000,
+        };
+        let per_year = u64::from(world.calendar().days_per_age_year());
+        let (mother, child) = (BodyId(1), BodyId(2));
+        world.set_birth(mother, 30 * per_year, Sex::Female);
+        world.set_birth(child, 5 * per_year, Sex::Female);
+        world.set_parents(child, Some(mother), None);
+        assert_eq!(brains.minds[&child].figure, None);
+        brains.founders_raised(&world, &rules);
+        let dep = rules.needs.dependence.clone();
+        assert_eq!(brains.minds[&child].figure, Some(mother));
+        assert!(brains.minds[&child].dependence.depends(&dep));
+        assert_eq!(brains.minds[&mother].figure, None, "grown: none");
+        let count = brains.minds[&child].dependence.clone();
+        brains.founders_raised(&world, &rules);
+        assert_eq!(brains.minds[&child].dependence, count, "once only");
     }
 
     #[test]

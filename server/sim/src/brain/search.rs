@@ -1160,6 +1160,11 @@ impl KinSeen {
         self.out = 0;
     }
 
+    /// Whether it is known to live at another hearth than the mind's.
+    pub(super) fn lives_elsewhere(&self) -> bool {
+        self.lives.is_some()
+    }
+
     /// Where it is searched (amended 8 December 2026): where it is known
     /// to live, when at another hearth; else the place it said it was
     /// going to; else where it was last seen.
