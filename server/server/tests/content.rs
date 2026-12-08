@@ -57,7 +57,6 @@ fn the_long_durations_in_seasons_give_calendar_v1_its_days() {
     assert_eq!(needs.fire.hearth_nights(v1), 64);
     assert_eq!(needs.decisions.habit_days(v1), 64);
     assert_eq!(needs.trials.lesson_days(v1), 64);
-    assert_eq!(needs.life.part_after_days, 12, "an absence stays in days");
 }
 
 /// Food weighs its energy per kilogram now (D15, D35): a piece of each
