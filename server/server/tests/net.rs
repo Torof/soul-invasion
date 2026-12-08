@@ -2560,28 +2560,39 @@ async fn a_reconnection_to_the_same_world_sends_no_frame_for_the_chunks_held() {
 async fn reconnect_holding(
     server: &Server,
     held: &Holder,
-) -> (Socket, u32, Vec<(i32, i32)>, Vec<(i32, i32)>) {
-    let mut socket = server.connect().await;
-    send(
-        &mut socket,
-        &ClientMessage::Hello {
-            protocol_version: PROTOCOL_VERSION,
-            held: Some(protocol::HeldChunks {
-                world: held.world.clone(),
-                chunks: held.in_view.iter().map(|(&(x, y), &v)| (x, y, v)).collect(),
-            }),
-        },
-    )
-    .await;
-    let body = match receive(&mut socket).await {
-        Some(Got::M(ServerMessage::Welcome { body, .. })) => body.expect("pilots a body"),
-        other => panic!("expected welcome, got {other:?}"),
-    };
-    let mut holder = Holder::default();
-    let (frames, sames) = holder
-        .fill(&mut socket, home_of(standard_world(), Some(body)))
+    body: u32,
+) -> (Socket, Vec<(i32, i32)>, Vec<(i32, i32)>) {
+    // The server releases the body when the old connection ends, which may
+    // come after the new one is welcomed: until then, another body.
+    for _ in 0..50 {
+        let mut socket = server.connect().await;
+        send(
+            &mut socket,
+            &ClientMessage::Hello {
+                protocol_version: PROTOCOL_VERSION,
+                held: Some(protocol::HeldChunks {
+                    world: held.world.clone(),
+                    chunks: held.in_view.iter().map(|(&(x, y), &v)| (x, y, v)).collect(),
+                }),
+            },
+        )
         .await;
-    (socket, body, frames, sames)
+        let given = match receive(&mut socket).await {
+            Some(Got::M(ServerMessage::Welcome { body, .. })) => body.expect("pilots a body"),
+            other => panic!("expected welcome, got {other:?}"),
+        };
+        if given != body {
+            drop(socket);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            continue;
+        }
+        let mut holder = Holder::default();
+        let (frames, sames) = holder
+            .fill(&mut socket, home_of(standard_world(), Some(body)))
+            .await;
+        return (socket, frames, sames);
+    }
+    panic!("body {body} was never released");
 }
 
 /// Sets `body` down on `at` by a teleport and waits for it to stand.
@@ -2651,8 +2662,7 @@ async fn a_chunk_past_the_eyes_keeps_its_version_on_a_reconnection() {
     .await;
     // ...and learns nothing of it coming back with every frame.
     drop(a);
-    let (mut a, body, frames, sames) = reconnect_holding(&server, &held).await;
-    assert_eq!(body, a_body, "its body again");
+    let (mut a, frames, sames) = reconnect_holding(&server, &held, a_body).await;
     assert!(frames.is_empty(), "fresh frames past the eyes: {frames:?}");
     assert_eq!(sames.len(), held.in_view.len());
 
@@ -2666,7 +2676,7 @@ async fn a_chunk_past_the_eyes_keeps_its_version_on_a_reconnection() {
     })
     .await;
     drop(a);
-    let (_a, _, frames, sames) = reconnect_holding(&server, &held).await;
+    let (_a, frames, sames) = reconnect_holding(&server, &held, a_body).await;
     let near_chunk = (near_at.chunk().x, near_at.chunk().y);
     assert_eq!(frames, [near_chunk], "the chunk in sight, fresh");
     assert_eq!(sames.len(), held.in_view.len() - 1);
