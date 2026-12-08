@@ -44,7 +44,9 @@ use crate::crops::{Bearer, PlantKey, Source};
 use crate::geology::{Geology, Rock};
 use crate::land::{Refused, Taken};
 use crate::lru::Lru;
-use crate::map::{CHUNK_SIZE, ChunkPos, FinePos, Map, PATH_REACH, Pos, Terrain};
+use crate::map::{
+    CHUNK_SIZE, ChunkPos, FinePos, Footing, Map, PATH_REACH, Pos, STRAIGHT_COST, Terrain,
+};
 use crate::open_ground::OpenGround;
 use crate::trees::{self, Tree, TreeKey};
 
@@ -71,6 +73,9 @@ pub const TREE_CACHE_CHUNKS: usize = {
 #[derive(Debug)]
 pub struct Ground {
     held: Mutex<Held>,
+    /// The searches' answers lately, by tiles ([`Ways`]): a lock of their
+    /// own, the brains' looks asking them as the walks do.
+    ways: Mutex<Ways>,
 }
 
 /// What the one lock guards: both are looked up together, so that a
@@ -89,6 +94,14 @@ struct Held {
     /// How many times a felling changed `felled`: walkable pieces worked
     /// out across one are not held.
     fellings: u64,
+    /// The count of `fellings` when a tree last fell in a chunk: a way
+    /// searched over chunks none of which changed since holds (lesson 6
+    /// of the paths, [`Ways`]). Grows with what men fell, never with the
+    /// land.
+    felled_at: BTreeMap<ChunkPos, u64>,
+    /// The ground of a chunk as a walk reads it ([`Foot`]), the least
+    /// recently used out first: by chunk alone, as the trees.
+    foots: Lru<ChunkPos, Arc<Foot>>,
     /// The walkable pieces of a chunk under a set of walkable terrains
     /// ([`Links`]), the least recently used out first: read from the
     /// map's terrain and the trunks, by chunk alone as the trees.
@@ -192,6 +205,237 @@ impl Trunks {
     #[must_use]
     pub fn count(&self) -> u32 {
         self.rows.iter().map(|r| r.count_ones()).sum()
+    }
+}
+
+/// The ground of a chunk as a walk reads it (lesson 6 of the paths, 8
+/// December 2026: reading a tile was a third of a search): a byte a
+/// tile, its terrain's [`Terrain::rank`], with [`FOOT_TRUNK`] where an
+/// adult tree's trunk stands, [`FOOT_OFF`] beyond the map's edge. Made
+/// from the map's terrain and the chunk's [`Trunks`], held by the
+/// [`Ground`] with them and made again when a tree falls in the chunk;
+/// a cost rule reads it through a table ([`FootLookup`]). 1 KiB a chunk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Foot {
+    tiles: Box<[u8]>,
+}
+
+/// A [`Foot`]'s mark of a trunk, over the terrain's rank.
+pub const FOOT_TRUNK: u8 = 8;
+/// A [`Foot`]'s mark of a tile beyond the map's edge.
+pub const FOOT_OFF: u8 = 16;
+/// The codes a [`Foot`]'s byte may hold, all under this.
+const FOOT_CODES: usize = 32;
+
+impl Foot {
+    /// The ground of `chunk` on `map`, with `trunks`.
+    #[must_use]
+    pub fn of(map: &Map, chunk: ChunkPos, trunks: &Trunks) -> Self {
+        let side = CHUNK_SIZE as usize;
+        let origin = chunk.origin();
+        let mut tiles = vec![FOOT_OFF; side * side].into_boxed_slice();
+        if let Some(terrains) = map.chunk(chunk) {
+            for (i, terrain) in terrains.iter().enumerate() {
+                let pos = Pos::new(
+                    origin.x + i32::try_from(i % side).expect("in its chunk"),
+                    origin.y + i32::try_from(i / side).expect("in its chunk"),
+                );
+                let on_map = u32::try_from(pos.x).is_ok_and(|x| x < map.width())
+                    && u32::try_from(pos.y).is_ok_and(|y| y < map.height());
+                if on_map {
+                    let rank = u8::try_from(terrain.rank()).expect("six terrains");
+                    tiles[i] = if trunks.blocks(pos) {
+                        rank | FOOT_TRUNK
+                    } else {
+                        rank
+                    };
+                }
+            }
+        }
+        Self { tiles }
+    }
+
+    /// The byte of `pos`, a tile of this chunk.
+    #[must_use]
+    pub fn at(&self, pos: Pos) -> u8 {
+        let side = i32::try_from(CHUNK_SIZE).expect("small chunk side");
+        let (x, y) = (pos.x.rem_euclid(side), pos.y.rem_euclid(side));
+        self.tiles[usize::try_from(y * side + x).expect("non-negative")]
+    }
+}
+
+/// The ground read tile by tile for one walk's plan under one cost rule
+/// ([`Ground::foot_at`]): each chunk's [`Foot`] taken from the
+/// [`Ground`] once and kept for the lookup's life, its bytes read
+/// through tables made of the rule. The same answers as the map's
+/// terrain, the rule and the trunks read one by one
+/// ([`crate::map::ByTerrain`]).
+pub struct FootLookup<'a> {
+    trunks: TrunkLookup<'a>,
+    costs: [Option<u32>; FOOT_CODES],
+    /// A bit a code: terrain a body may not walk / may.
+    barred: u32,
+    stands: u32,
+    cheapest: u32,
+    rule: WayRule,
+    seen: RefCell<BTreeMap<ChunkPos, Arc<Foot>>>,
+    /// The chunk read last: a search's tiles mostly follow one another
+    /// within a chunk.
+    last: RefCell<Option<(ChunkPos, Arc<Foot>)>>,
+}
+
+impl FootLookup<'_> {
+    /// The byte of `pos` ([`Foot`]).
+    #[must_use]
+    pub fn code(&self, pos: Pos) -> u8 {
+        let chunk = pos.chunk();
+        if let Some((known, foot)) = &*self.last.borrow()
+            && *known == chunk
+        {
+            return foot.at(pos);
+        }
+        let trunks = &self.trunks;
+        if !trunks.map.has_chunk(chunk) {
+            return FOOT_OFF;
+        }
+        let seen = self.seen.borrow().get(&chunk).map(Arc::clone);
+        let foot = seen.unwrap_or_else(|| {
+            let foot =
+                trunks
+                    .ground
+                    .foot_in(trunks.map, trunks.species, trunks.open, trunks.seed, chunk);
+            self.seen.borrow_mut().insert(chunk, Arc::clone(&foot));
+            foot
+        });
+        let code = foot.at(pos);
+        *self.last.borrow_mut() = Some((chunk, foot));
+        code
+    }
+
+    /// The terrain's cost at `pos`, a trunk or not; `None` where it may
+    /// not be walked or off the map.
+    #[must_use]
+    pub fn terrain_cost(&self, pos: Pos) -> Option<u32> {
+        let code = self.code(pos);
+        self.costs[usize::from(code & !FOOT_TRUNK)].filter(|_| code & FOOT_OFF == 0)
+    }
+
+    /// Does an adult tree's trunk stand in `pos`?
+    #[must_use]
+    pub fn blocks(&self, pos: Pos) -> bool {
+        self.code(pos) & (FOOT_TRUNK | FOOT_OFF) == FOOT_TRUNK
+    }
+
+    /// [`TrunkLookup::may_join`].
+    #[must_use]
+    pub fn may_join(&self, from: Pos, to: Pos, reach: i32, mask: u8) -> bool {
+        self.trunks.may_join(from, to, reach, mask)
+    }
+
+    /// The cost rule read, terrain by terrain ([`Terrain::ALL`]).
+    #[must_use]
+    pub fn rule(&self) -> &WayRule {
+        &self.rule
+    }
+}
+
+impl Footing for FootLookup<'_> {
+    fn cost_at(&self, pos: Pos) -> Option<u32> {
+        self.costs[usize::from(self.code(pos))]
+    }
+
+    fn barred(&self, pos: Pos) -> bool {
+        self.barred >> self.code(pos) & 1 == 1
+    }
+
+    fn stands(&self, pos: Pos) -> bool {
+        self.stands >> self.code(pos) & 1 == 1
+    }
+
+    fn cheapest(&self) -> u32 {
+        self.cheapest
+    }
+}
+
+/// A cost rule, terrain by terrain ([`Terrain::ALL`]): what a kept way
+/// was searched under.
+pub type WayRule = [Option<u32>; 6];
+
+/// What a search's answer depends on besides the ground: its two ends,
+/// how far from the first it may go, and how many tiles it may expand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WayKey {
+    /// Where it starts.
+    pub from: Pos,
+    /// Where it goes.
+    pub to: Pos,
+    /// Tiles on each axis from `from` it stays within.
+    pub reach: i32,
+    /// Tiles it may expand.
+    pub budget: u32,
+}
+
+/// A search's answer: the tile path (none found) and the tiles counted.
+pub type WayAnswer = (Option<Vec<Pos>>, u32);
+
+/// Who asks the kept ways, for the measure: a walk set off, a brain's
+/// look, a carer's leash.
+pub const WAY_ASKERS: usize = 3;
+
+/// The searches' answers lately, by tiles (lesson 6 of the paths, 8
+/// December 2026: « ne plus chercher deux fois »): a search is a pure
+/// answer of its two tiles, its reach and budget, the cost rule and the
+/// ground in its square, which changes only when a tree falls. The
+/// brain's look at a way in its sight and the walk it orders then, a
+/// body going back over the same hop, two bodies on the same one, read
+/// the same answer back, the same work counted. An answer holds while no
+/// tree fell in a chunk its square touches; the rule changed, all are
+/// forgotten. Held in [`WAY_SLOTS`] slots, an answer in the slot of its
+/// key, the last asked kept.
+#[derive(Debug, Default)]
+struct Ways {
+    rule: WayRule,
+    slots: Vec<Option<(WayKey, u64, WayAnswer)>>,
+    /// By asker ([`WAY_ASKERS`]): asked, answered.
+    asked: [[u64; 2]; WAY_ASKERS],
+}
+
+/// The slots of [`Ways`].
+const WAY_SLOTS: usize = 16_384;
+
+impl Ways {
+    /// The slot of `key`: its fields mixed by multiplication, the high
+    /// bits kept.
+    fn slot(key: &WayKey) -> usize {
+        let mut h: u64 = 0;
+        for v in [
+            key.from.x.cast_unsigned(),
+            key.from.y.cast_unsigned(),
+            key.to.x.cast_unsigned(),
+            key.to.y.cast_unsigned(),
+            key.reach.cast_unsigned(),
+            key.budget,
+        ] {
+            h = (h ^ u64::from(v)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+        usize::try_from(h >> 50).unwrap_or(0) % WAY_SLOTS
+    }
+
+    /// The answer kept for `key` and the count of fellings it was
+    /// searched over.
+    fn get(&self, key: &WayKey) -> Option<(u64, &WayAnswer)> {
+        match self.slots.get(Self::slot(key)) {
+            Some(Some((k, stamp, answer))) if k == key => Some((*stamp, answer)),
+            _ => None,
+        }
+    }
+
+    fn keep(&mut self, key: WayKey, fellings: u64, answer: WayAnswer) {
+        if self.slots.is_empty() {
+            self.slots.resize_with(WAY_SLOTS, || None);
+        }
+        let slot = Self::slot(&key);
+        self.slots[slot] = Some((key, fellings, answer));
     }
 }
 
@@ -535,6 +779,8 @@ impl Ground {
                 trees: Lru::new(capacity),
                 felled: BTreeMap::new(),
                 fellings: 0,
+                felled_at: BTreeMap::new(),
+                foots: Lru::new(capacity),
                 links: Lru::new(capacity),
                 versions: BTreeMap::new(),
                 rocks: Lru::new(capacity),
@@ -543,6 +789,7 @@ impl Ground {
                 trees_placed: 0,
                 naturals: Lru::new(capacity),
             }),
+            ways: Mutex::new(Ways::default()),
         }
     }
 
@@ -582,6 +829,9 @@ impl Ground {
             held.felled.insert(chunk, felled.clone());
         }
         held.fellings += 1;
+        let fellings = held.fellings;
+        held.felled_at.insert(chunk, fellings);
+        held.foots.remove(&chunk);
         if let Some(seed) = held.trees.get(&chunk).map(|p| Arc::clone(&p.seed)) {
             let placed = Placed::new(chunk, seed, held.felled.get(&chunk));
             held.trees.insert(chunk, placed);
@@ -694,6 +944,155 @@ impl Ground {
         }
     }
 
+    /// The ground of `chunk` as a walk reads it ([`Foot`]): held, or else
+    /// made now from the map's terrain and the chunk's trunks, and held.
+    #[must_use]
+    pub fn foot_in(
+        &self,
+        map: &Map,
+        species: &[Species],
+        open: &OpenGround,
+        seed: u64,
+        chunk: ChunkPos,
+    ) -> Arc<Foot> {
+        let fellings = {
+            let mut held = self.lock();
+            if let Some(foot) = held.foots.get(&chunk) {
+                return Arc::clone(foot);
+            }
+            held.fellings
+        };
+        let trunks = self.trunks_in(map, species, open, seed, chunk);
+        let foot = Arc::new(Foot::of(map, chunk, &trunks));
+        let mut held = self.lock();
+        // A tree fell meanwhile: this may be of the trunks of before.
+        if held.fellings == fellings {
+            held.foots.insert(chunk, Arc::clone(&foot));
+        }
+        foot
+    }
+
+    /// A reading of the ground tile by tile for one walk's plan, under
+    /// the cost rule `cost` ([`FootLookup`]): the chunks' [`Foot`]s.
+    #[must_use]
+    pub fn foot_at<'a>(
+        &'a self,
+        map: &'a Map,
+        (species, open, seed): (&'a [Species], &'a OpenGround, u64),
+        cost: impl Fn(Terrain) -> Option<u32>,
+    ) -> FootLookup<'a> {
+        let mut costs = [None; FOOT_CODES];
+        let (mut barred, mut stands) = (0u32, 0u32);
+        for terrain in Terrain::ALL {
+            let walk = cost(terrain);
+            let rank = u8::try_from(terrain.rank()).expect("six terrains");
+            for code in [rank, rank | FOOT_TRUNK] {
+                let bit = 1 << code;
+                if walk.is_some() {
+                    stands |= bit;
+                } else {
+                    barred |= bit;
+                }
+                if code & FOOT_TRUNK == 0 {
+                    costs[usize::from(code)] = walk;
+                }
+            }
+        }
+        let cheapest = Terrain::ALL
+            .iter()
+            .filter_map(|t| cost(*t))
+            .min()
+            .unwrap_or(STRAIGHT_COST);
+        FootLookup {
+            trunks: self.trunks_at(map, species, open, seed),
+            costs,
+            barred,
+            stands,
+            cheapest,
+            rule: Terrain::ALL.map(cost),
+            seen: RefCell::new(BTreeMap::new()),
+            last: RefCell::new(None),
+        }
+    }
+
+    /// The answer kept of a search from `from` to `to` within `reach`
+    /// tiles and `budget` tiles expanded under the cost rule `rule`
+    /// (`Ways`), when no tree fell since in the chunks its square
+    /// touches; `asker` counts who asked ([`Ground::ways_asked`]).
+    #[must_use]
+    pub fn way_kept(&self, key: WayKey, rule: &WayRule, asker: usize) -> Option<WayAnswer> {
+        let mut ways = self.lock_ways();
+        if let Some(asked) = ways.asked.get_mut(asker) {
+            asked[0] += 1;
+        }
+        if ways.rule != *rule {
+            return None;
+        }
+        let (stamp, answer) = ways.get(&key)?;
+        let answer = answer.clone();
+        drop(ways);
+        if !self.unfelled_since(key, stamp) {
+            return None;
+        }
+        if let Some(asked) = self.lock_ways().asked.get_mut(asker) {
+            asked[1] += 1;
+        }
+        Some(answer)
+    }
+
+    /// Keeps `answer`, the search of `key` under `rule` over the ground
+    /// of `fellings` (read before the search).
+    pub fn keep_way(&self, key: WayKey, rule: &WayRule, fellings: u64, answer: WayAnswer) {
+        let mut ways = self.lock_ways();
+        if ways.rule != *rule {
+            ways.rule = *rule;
+            ways.slots.clear();
+        }
+        ways.keep(key, fellings, answer);
+    }
+
+    /// The searches asked of the kept answers and those answered, by
+    /// asker: a measure for the vivarium (lesson 6 of the paths).
+    #[must_use]
+    pub fn ways_asked(&self) -> [[u64; 2]; WAY_ASKERS] {
+        self.lock_ways().asked
+    }
+
+    /// Forgets the kept answers: the content changed.
+    pub fn forget_ways(&self) {
+        let mut ways = self.lock_ways();
+        ways.slots.clear();
+        ways.rule = [None; 6];
+    }
+
+    /// Whether no tree fell, since the count of fellings was `stamp`, in
+    /// a chunk the square of `key` touches.
+    fn unfelled_since(&self, key: WayKey, stamp: u64) -> bool {
+        let held = self.lock();
+        if held.fellings == stamp {
+            return true;
+        }
+        let side = i32::try_from(CHUNK_SIZE).expect("small chunk side");
+        let reach = key.reach.saturating_abs();
+        let span = |a: i32| {
+            a.saturating_sub(reach).div_euclid(side)..=a.saturating_add(reach).div_euclid(side)
+        };
+        span(key.from.y).all(|cy| {
+            span(key.from.x).all(|cx| {
+                held.felled_at
+                    .get(&ChunkPos::new(cx, cy))
+                    .is_none_or(|&at| at <= stamp)
+            })
+        })
+    }
+
+    fn lock_ways(&self) -> std::sync::MutexGuard<'_, Ways> {
+        // Every change here is one insert or a clearing.
+        self.ways
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// `chunk`'s trees and trunks: held, or else placed now and held.
     fn placed(
         &self,
@@ -750,6 +1149,7 @@ impl Ground {
         let mut held = self.lock();
         held.trees.widen(chunks);
         held.links.widen(chunks);
+        held.foots.widen(chunks);
         held.rocks.widen(chunks);
         held.bearers.widen(chunks);
         held.naturals.widen(chunks);
