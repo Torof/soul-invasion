@@ -71,6 +71,14 @@ pub use time::{Calendar, CalendarError, GameTime, Season, Tick};
 )]
 pub struct BodyId(pub u32);
 
+/// Bodies are numbered in order of birth: a table by number finds one
+/// directly (the tables by number, 8 December 2026).
+impl table::Numbered for BodyId {
+    fn number(self) -> Option<usize> {
+        usize::try_from(self.0).ok()
+    }
+}
+
 /// Scale of a gauge: points are kept in millionths so that a rate per
 /// day divides into whole steps per tick, deterministically.
 const GAUGE_SCALE: u64 = 1_000_000;

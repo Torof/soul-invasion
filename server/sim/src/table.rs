@@ -207,6 +207,11 @@ impl<K: Numbered, V> ById<K, V> {
         self.values.iter().map(|(_, v)| v)
     }
 
+    /// The values to change, in no order: where each is changed alone.
+    pub fn values_mut_unordered(&mut self) -> impl Iterator<Item = &mut V> {
+        self.values.iter_mut().map(|(_, v)| v)
+    }
+
     /// Keeps only the values `keep` says yes to, asked in id order.
     pub fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
         let gone: Vec<K> = self
