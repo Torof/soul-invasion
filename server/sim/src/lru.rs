@@ -10,9 +10,59 @@
 //! chained by use, oldest to latest (the tables by number, 8 December
 //! 2026: a tree of stamps cost a run 0.7 % of its instructions); a use
 //! moves an entry to the chain's end, the oldest goes from its start.
-//! Nothing depends on a hasher's order.
+//! A cache by chunk ([`ChunkLru`]) finds its entries by the chunk's number
+//! instead (lot 2, 8 December 2026: the trees of the land's memos cost a
+//! run 1.5 % of its instructions). Nothing depends on a hasher's order.
 
 use std::collections::BTreeMap;
+
+use crate::map::ChunkPos;
+use crate::table::ByChunk;
+
+/// Where a cache finds each key's entry: a tree, or a table by chunk.
+pub trait Index<K>: Default {
+    /// The place of `key`'s entry.
+    fn at(&self, key: &K) -> Option<u32>;
+    /// Sets the place of `key`'s entry.
+    fn set(&mut self, key: K, at: u32);
+    /// Forgets `key`; the place its entry had.
+    fn unset(&mut self, key: &K) -> Option<u32>;
+    /// The entries' places, in their keys' order.
+    fn in_order(&self) -> Box<dyn Iterator<Item = u32> + '_>;
+}
+
+impl<K: Ord> Index<K> for BTreeMap<K, u32> {
+    fn at(&self, key: &K) -> Option<u32> {
+        self.get(key).copied()
+    }
+    fn set(&mut self, key: K, at: u32) {
+        self.insert(key, at);
+    }
+    fn unset(&mut self, key: &K) -> Option<u32> {
+        self.remove(key)
+    }
+    fn in_order(&self) -> Box<dyn Iterator<Item = u32> + '_> {
+        Box::new(self.values().copied())
+    }
+}
+
+impl Index<ChunkPos> for ByChunk<u32> {
+    fn at(&self, key: &ChunkPos) -> Option<u32> {
+        self.get(key).copied()
+    }
+    fn set(&mut self, key: ChunkPos, at: u32) {
+        self.insert(key, at);
+    }
+    fn unset(&mut self, key: &ChunkPos) -> Option<u32> {
+        self.remove(key)
+    }
+    fn in_order(&self) -> Box<dyn Iterator<Item = u32> + '_> {
+        Box::new(self.iter().map(|(_, &at)| at))
+    }
+}
+
+/// A cache by chunk, its entries found by the chunk's number.
+pub type ChunkLru<V> = Lru<ChunkPos, V, ByChunk<u32>>;
 
 /// No entry, at either end of the chain.
 const NONE: u32 = u32::MAX;
@@ -31,11 +81,11 @@ struct Entry<K, V> {
 /// A cache of at most `capacity` entries; inserting into a full cache
 /// first drops the entry read or written longest ago.
 #[derive(Debug, Clone)]
-pub struct Lru<K, V> {
+pub struct Lru<K, V, I = BTreeMap<K, u32>> {
     /// Entries held, at most.
     capacity: usize,
     /// Where each key's entry is in `entries`.
-    index: BTreeMap<K, u32>,
+    index: I,
     /// The entries, packed.
     entries: Vec<Entry<K, V>>,
     /// The entry used longest ago, and the latest (`NONE` when empty).
@@ -43,7 +93,7 @@ pub struct Lru<K, V> {
     newest: u32,
 }
 
-impl<K: Ord + Copy, V> Lru<K, V> {
+impl<K: Ord + Copy, V, I: Index<K>> Lru<K, V, I> {
     /// An empty cache holding at most `capacity` entries.
     ///
     /// # Panics
@@ -54,7 +104,7 @@ impl<K: Ord + Copy, V> Lru<K, V> {
         assert!(capacity > 0, "a cache holds at least one entry");
         Self {
             capacity,
-            index: BTreeMap::new(),
+            index: I::default(),
             entries: Vec::new(),
             oldest: NONE,
             newest: NONE,
@@ -89,12 +139,12 @@ impl<K: Ord + Copy, V> Lru<K, V> {
     /// Is `key` held? Does not count as a use.
     #[must_use]
     pub fn contains(&self, key: &K) -> bool {
-        self.index.contains_key(key)
+        self.index.at(key).is_some()
     }
 
     /// The value held for `key`, which becomes the most recently used.
     pub fn get(&mut self, key: &K) -> Option<&V> {
-        let at = *self.index.get(key)?;
+        let at = self.index.at(key)?;
         self.make_newest(at);
         Some(&self.entries[at as usize].value)
     }
@@ -102,14 +152,14 @@ impl<K: Ord + Copy, V> Lru<K, V> {
     /// The value held for `key`, to change in place (a memo kept with
     /// it), not counted as a use: what goes first stays the same.
     pub fn peek_mut(&mut self, key: &K) -> Option<&mut V> {
-        let at = *self.index.get(key)?;
+        let at = self.index.at(key)?;
         Some(&mut self.entries[at as usize].value)
     }
 
     /// [`Lru::get`], the value to change in place (a memo kept with it):
     /// the same use.
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
-        let at = *self.index.get(key)?;
+        let at = self.index.at(key)?;
         self.make_newest(at);
         Some(&mut self.entries[at as usize].value)
     }
@@ -118,7 +168,7 @@ impl<K: Ord + Copy, V> Lru<K, V> {
     /// held for `key`, or else, in a full cache, drops the least recently
     /// used entry.
     pub fn insert(&mut self, key: K, value: V) {
-        if let Some(&at) = self.index.get(&key) {
+        if let Some(at) = self.index.at(&key) {
             self.entries[at as usize].value = value;
             self.make_newest(at);
             return;
@@ -128,10 +178,10 @@ impl<K: Ord + Copy, V> Lru<K, V> {
             let at = self.oldest;
             self.unlink(at);
             let old = &mut self.entries[at as usize];
-            self.index.remove(&old.key);
+            self.index.unset(&old.key);
             old.key = key;
             old.value = value;
-            self.index.insert(key, at);
+            self.index.set(key, at);
             self.link_newest(at);
             return;
         }
@@ -142,26 +192,29 @@ impl<K: Ord + Copy, V> Lru<K, V> {
             older: NONE,
             newer: NONE,
         });
-        self.index.insert(key, at);
+        self.index.set(key, at);
         self.link_newest(at);
     }
 
     /// The keys held, in their order (not by use).
     pub fn keys(&self) -> impl Iterator<Item = &K> {
-        self.index.keys()
+        self.index
+            .in_order()
+            .map(|at| &self.entries[at as usize].key)
     }
 
     /// The entries held, in their keys' order (not by use); reading them
     /// does not count as a use.
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.index
-            .iter()
-            .map(|(k, &at)| (k, &self.entries[at as usize].value))
+        self.index.in_order().map(|at| {
+            let e = &self.entries[at as usize];
+            (&e.key, &e.value)
+        })
     }
 
     /// Takes `key`'s entry out, if any.
     pub fn remove(&mut self, key: &K) -> Option<V> {
-        let at = self.index.remove(key)?;
+        let at = self.index.unset(key)?;
         self.unlink(at);
         let gone = self.entries.swap_remove(at as usize);
         // The last entry, moved into the hole, is told where it is.
@@ -177,7 +230,7 @@ impl<K: Ord + Copy, V> Lru<K, V> {
             } else {
                 self.entries[newer as usize].older = at;
             }
-            *self.index.get_mut(&key).expect("held") = at;
+            self.index.set(key, at);
         }
         Some(gone.value)
     }
@@ -231,7 +284,7 @@ impl<K: Ord + Copy, V> Lru<K, V> {
     }
 }
 
-impl<K: Ord + Copy, V: PartialEq> PartialEq for Lru<K, V> {
+impl<K: Ord + Copy, V: PartialEq, I: Index<K>> PartialEq for Lru<K, V, I> {
     /// The same capacity, and the same entries in the same order of use.
     fn eq(&self, other: &Self) -> bool {
         self.capacity == other.capacity
@@ -243,17 +296,45 @@ impl<K: Ord + Copy, V: PartialEq> PartialEq for Lru<K, V> {
     }
 }
 
-impl<K: Ord + Copy, V: Eq> Eq for Lru<K, V> {}
+impl<K: Ord + Copy, V: Eq, I: Index<K>> Eq for Lru<K, V, I> {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn a_cache_by_chunk_lets_go_as_one_by_tree() {
+        let mut by_chunk: ChunkLru<u64> = Lru::new(40);
+        let mut by_tree: Lru<ChunkPos, u64> = Lru::new(40);
+        let mut state = 13_u64;
+        for step in 0..30_000_u64 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let side = |bits: u64| i32::try_from((state >> bits) % 12).expect("small") - 2;
+            let chunk = ChunkPos::new(side(24), side(40));
+            match (state >> 56) % 4 {
+                0 => assert_eq!(by_chunk.remove(&chunk), by_tree.remove(&chunk)),
+                1 => assert_eq!(by_chunk.get(&chunk), by_tree.get(&chunk)),
+                _ => {
+                    by_chunk.insert(chunk, step);
+                    by_tree.insert(chunk, step);
+                }
+            }
+        }
+        assert!(by_chunk.iter().eq(by_tree.iter()), "the same, in key order");
+        let used = |e: &Entry<ChunkPos, u64>| (e.key, e.value);
+        assert!(
+            by_chunk.by_use().map(used).eq(by_tree.by_use().map(used)),
+            "the same, in order of use"
+        );
+    }
+
+    #[test]
     fn it_lets_go_as_stamps_of_use_would() {
         // The rule written plainly: each key with the stamp of its last
         // use, the smallest stamp going first.
-        let mut cache = Lru::new(50);
+        let mut cache: Lru<_, _> = Lru::new(50);
         let mut stamps: BTreeMap<u32, (u32, u64)> = BTreeMap::new();
         let mut state = 11_u64;
         for clock in 0..30_000_u64 {
@@ -295,7 +376,7 @@ mod tests {
 
     #[test]
     fn a_peek_is_no_use() {
-        let mut cache = Lru::new(2);
+        let mut cache: Lru<_, _> = Lru::new(2);
         cache.insert(1, 10);
         cache.insert(2, 20);
         *cache.peek_mut(&1).expect("held") += 1;
@@ -306,7 +387,7 @@ mod tests {
 
     #[test]
     fn the_least_recently_used_goes_first() {
-        let mut cache = Lru::new(3);
+        let mut cache: Lru<_, _> = Lru::new(3);
         for key in 1..=3 {
             cache.insert(key, key * 10);
         }
@@ -321,7 +402,7 @@ mod tests {
 
     #[test]
     fn it_never_holds_more_than_its_capacity() {
-        let mut cache = Lru::new(7);
+        let mut cache: Lru<_, _> = Lru::new(7);
         for key in 0..1000 {
             cache.insert(key, ());
             if key % 3 == 0 {
@@ -341,7 +422,7 @@ mod tests {
 
     #[test]
     fn inserting_a_held_key_replaces_it_and_drops_nothing() {
-        let mut cache = Lru::new(2);
+        let mut cache: Lru<_, _> = Lru::new(2);
         cache.insert('a', 1);
         cache.insert('b', 2);
         cache.insert('a', 3);

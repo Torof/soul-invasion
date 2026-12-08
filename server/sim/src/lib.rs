@@ -2347,9 +2347,14 @@ pub struct World {
     /// not the tiles.
     #[serde(serialize_with = "write_map")]
     map: Arc<Map>,
-    /// Every body, in id order: ids only ever grow, so a body is found by
-    /// halving, never by a scan ([`World::body`]).
+    /// Every body, in id order: ids only ever grow. A body is found by its
+    /// number ([`World::body`], `body_at`), never by a scan.
     bodies: Vec<Body>,
+    /// Where each body is in `bodies`, by its number (lot 2 of the
+    /// tables, 8 December 2026: the halving cost a run 0.4 % of its
+    /// instructions). Derived: rebuilt on load.
+    #[serde(skip)]
+    body_at: table::ById<BodyId, u32>,
     next_body: u32,
     /// The items a body has touched, made or let fall: stored, by id. The
     /// ground's own (dead wood, pebbles) are made per chunk and never
@@ -2368,7 +2373,7 @@ pub struct World {
     /// writes only the chunks whose version moved. Shared with the copy
     /// handed to the storage thread, copied only when changed.
     #[serde(skip)]
-    changes: BTreeMap<ChunkPos, Arc<changes::ChunkChanges>>,
+    changes: table::ByChunk<Arc<changes::ChunkChanges>>,
     /// The bodies standing in each chunk, ids in order: kept as bodies
     /// walk, teleport, appear and die, so the bodies of a place are a
     /// lookup, never a scan of them all (D39). Derived: rebuilt on load.
@@ -2381,13 +2386,13 @@ pub struct World {
     /// of the chunk was found again to learn where it lies). Derived:
     /// rebuilt on load.
     #[serde(skip)]
-    ground: BTreeMap<ChunkPos, BTreeMap<ItemId, Option<Pos>>>,
+    ground: table::ByChunk<BTreeMap<ItemId, Option<Pos>>>,
     /// Of `ground`, the items that are food, by chunk (lesson 2 bis, 7
     /// December 2026): a look for food reads these, never the flakes, cut
     /// pieces and hollows piling up at a camp. Kept with `ground`, by
     /// [`World::food_materials`]. Derived: rebuilt with the content.
     #[serde(skip)]
-    food_ground: BTreeMap<ChunkPos, BTreeSet<ItemId>>,
+    food_ground: table::ByChunk<BTreeSet<ItemId>>,
     /// The content's materials that are food: what `food_ground` keeps.
     /// Set with the content ([`World::take_content`]), never persisted;
     /// `None` before (a world made without content, for the tests): then
@@ -2656,14 +2661,15 @@ impl<'de> serde::Deserialize<'de> for World {
             life_seed: 0,
             map: stored.map,
             bodies: stored.bodies,
+            body_at: table::ById::new(),
             next_body: stored.next_body,
             items: stored.items.into_iter().map(|i| (i.id, i)).collect(),
             next_item: stored.next_item,
             natural: stored.natural,
-            changes: BTreeMap::new(),
+            changes: table::ByChunk::new(),
             by_chunk: BTreeMap::new(),
-            ground: BTreeMap::new(),
-            food_ground: BTreeMap::new(),
+            ground: table::ByChunk::new(),
+            food_ground: table::ByChunk::new(),
             food_materials: None,
             perishing: BTreeSet::new(),
             gone_materials: None,
@@ -2706,6 +2712,7 @@ impl<'de> serde::Deserialize<'de> for World {
             ground_cache: Arc::new(ground::Ground::default()),
             fires: burning::Fires::default(),
         };
+        world.place_bodies(0);
         let standing: Vec<_> = world
             .bodies
             .iter()
@@ -2800,14 +2807,15 @@ impl World {
             life_seed: 0,
             map: Arc::new(map),
             bodies: Vec::new(),
+            body_at: table::ById::new(),
             next_body: 1,
             items: table::ById::new(),
             next_item: 1,
             natural: false,
-            changes: BTreeMap::new(),
+            changes: table::ByChunk::new(),
             by_chunk: BTreeMap::new(),
-            ground: BTreeMap::new(),
-            food_ground: BTreeMap::new(),
+            ground: table::ByChunk::new(),
+            food_ground: table::ByChunk::new(),
             food_materials: None,
             perishing: BTreeSet::new(),
             gone_materials: None,
@@ -3201,7 +3209,7 @@ impl World {
         let per_year =
             (self.calendar.ticks_per_day() * u64::from(self.calendar.days_per_cycle())).max(1);
         let this_year = self.tick.0 / per_year + 1;
-        let changes = Arc::make_mut(self.changes.entry(chunk).or_default());
+        let changes = Arc::make_mut(self.changes.get_or_insert_with(chunk, Arc::default));
         // The picks of a crop's year before last are read no more (keep
         // what is read, 7 December 2026): a crop's year is the cycle's or,
         // for a crop across the cycle's turn, the one before
@@ -3240,7 +3248,7 @@ impl World {
     /// the chunk's version stays, as men changed nothing.
     fn forget_old_picks(&mut self, cycle: u64) {
         let before = cycle.saturating_sub(1);
-        for changes in self.changes.values_mut() {
+        for changes in self.changes.values_mut_unordered() {
             if changes.picked.values().any(|p| p.year < before) {
                 Arc::make_mut(changes).forget_picked_before(before);
             }
@@ -3438,7 +3446,21 @@ impl World {
 
     /// Where a body is in `bodies`, found by halving (they are in id order).
     fn index_of(&self, id: BodyId) -> Option<usize> {
+        let at = self.body_at.get(&id).map(|&at| at as usize);
+        if at.is_some_and(|at| self.bodies.get(at).is_some_and(|b| b.id == id)) {
+            return at;
+        }
+        // A list changed behind the table's back (a test's): found by
+        // halving, as before.
         self.bodies.binary_search_by_key(&id, |b| b.id).ok()
+    }
+
+    /// Notes where each body from `from` on is in `bodies` ([`World::index_of`]).
+    fn place_bodies(&mut self, from: usize) {
+        for (at, body) in self.bodies.iter().enumerate().skip(from) {
+            let at = u32::try_from(at).expect("fewer than 2^32 bodies");
+            self.body_at.insert(body.id, at);
+        }
     }
 
     /// The bodies standing in a chunk, in id order.
@@ -3556,7 +3578,7 @@ impl World {
     /// version grows by one.
     fn change(&mut self, chunk: ChunkPos, change: impl FnOnce(&mut changes::ChunkChanges)) {
         let today = self.day_now();
-        let changes = Arc::make_mut(self.changes.entry(chunk).or_default());
+        let changes = Arc::make_mut(self.changes.get_or_insert_with(chunk, Arc::default));
         // A chunk men change forgets its trees healed since (D57, amended
         // 28 November 2026): its own marks alone are looked at.
         changes.forget_healed(today);
@@ -3726,7 +3748,9 @@ impl World {
     /// holds, which bumps its version as an item taken does (D4).
     fn lay(&mut self, id: ItemId, chunk: ChunkPos) {
         let pos = self.items.get(&id).and_then(Item::pos);
-        self.ground.entry(chunk).or_default().insert(id, pos);
+        self.ground
+            .get_or_insert_with(chunk, BTreeMap::new)
+            .insert(id, pos);
         self.note_food(id, chunk);
         self.note_perishing(id);
         self.change(chunk, |_| {});
@@ -3741,7 +3765,9 @@ impl World {
                 .get(&id)
                 .is_some_and(|item| food.contains(&item.material))
         {
-            self.food_ground.entry(chunk).or_default().insert(id);
+            self.food_ground
+                .get_or_insert_with(chunk, BTreeSet::new)
+                .insert(id);
         }
     }
 
@@ -3789,7 +3815,9 @@ impl World {
             let pos = item.pos();
             self.items.insert(id, item);
             // Laid as a stored item where it lay: one change, counted once.
-            self.ground.entry(chunk).or_default().insert(id, pos);
+            self.ground
+                .get_or_insert_with(chunk, BTreeMap::new)
+                .insert(id, pos);
             self.note_food(id, chunk);
             self.note_perishing(id);
             self.change(chunk, |c| {
@@ -3932,6 +3960,7 @@ impl World {
             pregnant: None,
             reserve_dawns: Vec::new(),
         });
+        self.place_bodies(self.bodies.len() - 1);
         self.enter_chunk(id, pos.chunk());
         self.grow_due = true;
         id
@@ -4788,6 +4817,8 @@ impl World {
             return;
         };
         let body = self.bodies.remove(index);
+        self.body_at.remove(&id);
+        self.place_bodies(index);
         if self.fallen.len() >= FALLEN_KEPT {
             self.fallen.pop_front();
         }

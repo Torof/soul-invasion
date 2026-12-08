@@ -8,7 +8,7 @@
 use crate::content::Spawn;
 use crate::r#gen::hash;
 use crate::r#gen::scatter::purpose;
-use crate::map::{CHUNK_SIZE, ChunkPos, Map, Pos};
+use crate::map::{CHUNK_SIZE, ChunkPos, Map, Pos, Terrain};
 use crate::{Item, ItemId, Place, Tick};
 
 /// The bit that marks a natural item's id; below it, the chunk (two
@@ -95,6 +95,7 @@ pub fn natural_items(map: &Map, spawns: &[Spawn], seed: u64, chunk: ChunkPos) ->
     let mut out = Vec::new();
     let origin = chunk.origin();
     let side = i32::try_from(CHUNK_SIZE).expect("small chunk");
+    let mut near = NearChunk::new(map, spawns, origin);
     for dy in 0..side {
         for dx in 0..side {
             let tile = Pos::new(origin.x + dx, origin.y + dy);
@@ -102,7 +103,7 @@ pub fn natural_items(map: &Map, spawns: &[Spawn], seed: u64, chunk: ChunkPos) ->
                 continue;
             };
             for (rule, spawn) in spawns.iter().enumerate() {
-                if spawn.terrain != terrain || !near_enough(map, tile, spawn) {
+                if spawn.terrain != terrain || !near.holds(tile, spawn) {
                     continue;
                 }
                 if roll(seed, tile, rule) >= u64::from(spawn.per_thousand) {
@@ -130,6 +131,7 @@ pub fn natural_spots(map: &Map, spawns: &[Spawn], seed: u64, chunk: ChunkPos) ->
     let mut out = Vec::new();
     let origin = chunk.origin();
     let side = i32::try_from(CHUNK_SIZE).expect("small chunk");
+    let mut near = NearChunk::new(map, spawns, origin);
     for dy in 0..side {
         for dx in 0..side {
             let tile = Pos::new(origin.x + dx, origin.y + dy);
@@ -142,7 +144,7 @@ pub fn natural_spots(map: &Map, spawns: &[Spawn], seed: u64, chunk: ChunkPos) ->
                 {
                     continue;
                 }
-                if near_enough(map, tile, spawn)
+                if near.holds(tile, spawn)
                     && let Some(id) = natural_id(tile, rule)
                 {
                     out.push((id, tile, rule));
@@ -246,6 +248,94 @@ fn roll(seed: u64, tile: Pos, rule: usize) -> u64 {
 
 /// A rule with `near` holds within that many tiles (eight-way) of its
 /// terrain; one without always does.
+/// The tiles of a chunk near the terrains the spawn rules ask for, as
+/// [`near_enough`] tells them one by one: the chunk and the farthest
+/// reach around it read once, then, for each terrain and reach asked, the
+/// chunk's tiles with that terrain within their square (lot 2 of the
+/// tables, 8 December 2026: the square read again around each tile cost
+/// a run 0.5 % of its instructions). Read only when a tile asks.
+struct NearChunk<'a> {
+    map: &'a Map,
+    origin: Pos,
+    /// The farthest reach of the rules.
+    reach: i32,
+    /// The chunk and `reach` tiles around, rows first; read at the first ask.
+    window: Vec<Option<Terrain>>,
+    /// For each terrain and reach asked, the chunk's tiles near it, rows
+    /// first.
+    near: Vec<((Terrain, i32), Vec<bool>)>,
+}
+
+impl<'a> NearChunk<'a> {
+    fn new(map: &'a Map, spawns: &[Spawn], origin: Pos) -> Self {
+        let reach = spawns
+            .iter()
+            .filter_map(|s| s.near.as_ref())
+            .map(|n| i32::try_from(n.within).expect("a short reach"))
+            .max()
+            .unwrap_or(0);
+        Self {
+            map,
+            origin,
+            reach,
+            window: Vec::new(),
+            near: Vec::new(),
+        }
+    }
+
+    /// Whether `spawn` may drop a piece on `tile`, of this chunk, for its
+    /// `near`: [`near_enough`].
+    fn holds(&mut self, tile: Pos, spawn: &Spawn) -> bool {
+        let Some(near) = &spawn.near else {
+            return true;
+        };
+        let side = i32::try_from(CHUNK_SIZE).expect("small chunk");
+        let r = i32::try_from(near.within).expect("a short reach");
+        let key = (near.terrain, r);
+        let at = if let Some(at) = self.near.iter().position(|(k, _)| *k == key) {
+            at
+        } else {
+            let tiles = self.tiles_near(key);
+            self.near.push((key, tiles));
+            self.near.len() - 1
+        };
+        let (x, y) = (tile.x - self.origin.x, tile.y - self.origin.y);
+        self.near[at].1[usize::try_from(y * side + x).expect("in the chunk")]
+    }
+
+    /// The chunk's tiles with `terrain` within `r` tiles, rows first.
+    fn tiles_near(&mut self, (terrain, r): (Terrain, i32)) -> Vec<bool> {
+        let side = i32::try_from(CHUNK_SIZE).expect("small chunk");
+        let (reach, wide) = (self.reach, side + 2 * self.reach);
+        if self.window.is_empty() {
+            let (map, o) = (self.map, self.origin);
+            self.window = (-reach..side + reach)
+                .flat_map(|y| {
+                    (-reach..side + reach).map(move |x| map.get(Pos::new(o.x + x, o.y + y)))
+                })
+                .collect();
+        }
+        let at = |x: i32, y: i32| usize::try_from(y * wide + x).expect("in the window");
+        // Each row of the window: the chunk's columns with the terrain
+        // within `r` along the row; then down each column.
+        let mut rows = vec![false; usize::try_from(wide * side).expect("small")];
+        for y in 0..wide {
+            for x in 0..side {
+                rows[usize::try_from(y * side + x).expect("small")] = (reach + x - r
+                    ..=reach + x + r)
+                    .any(|wx| self.window[at(wx, y)] == Some(terrain));
+            }
+        }
+        (0..side)
+            .flat_map(|y| (0..side).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                (reach + y - r..=reach + y + r)
+                    .any(|wy| rows[usize::try_from(wy * side + x).expect("small")])
+            })
+            .collect()
+    }
+}
+
 fn near_enough(map: &Map, tile: Pos, spawn: &Spawn) -> bool {
     let Some(near) = &spawn.near else {
         return true;
@@ -282,6 +372,45 @@ mod tests {
                 piece_g: 600,
             },
         ]
+    }
+
+    #[test]
+    fn a_chunk_read_once_tells_the_tiles_near_as_each_tile_alone() {
+        let map = Map::valley(256, 256, 4);
+        let spawns: Vec<Spawn> = [
+            (Terrain::Grass, Terrain::Water, 4),
+            (Terrain::Grass, Terrain::Water, 1),
+            (Terrain::Forest, Terrain::Rock, 3),
+            (Terrain::Grass, Terrain::Forest, 0),
+            (Terrain::Forest, Terrain::Grass, 2),
+        ]
+        .into_iter()
+        .map(|(on, terrain, within)| Spawn {
+            material: "pebble".to_owned(),
+            terrain: on,
+            per_thousand: 1000,
+            near: Some(Near { terrain, within }),
+            piece_g: 1,
+        })
+        .collect();
+        for chunk in [(0, 0), (3, 4), (7, 7), (4, 0), (0, 5), (8, 2)] {
+            let chunk = ChunkPos::new(chunk.0, chunk.1);
+            let origin = chunk.origin();
+            let mut near = NearChunk::new(&map, &spawns, origin);
+            for y in 0..32 {
+                for x in 0..32 {
+                    let tile = Pos::new(origin.x + x, origin.y + y);
+                    for spawn in &spawns {
+                        assert_eq!(
+                            near.holds(tile, spawn),
+                            near_enough(&map, tile, spawn),
+                            "{tile:?} {:?}",
+                            spawn.near
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

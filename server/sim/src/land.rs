@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::lru::Lru;
+use crate::lru::{ChunkLru, Lru};
 use crate::map::{CHUNK_SIZE, ChunkPos, PATH_REACH, Rivers, Terrain};
 use crate::plan::window::Window;
 use crate::woods::{Habitat, Woods};
@@ -430,8 +430,8 @@ pub(crate) struct Land {
 /// What the lock guards: the chunks made lately.
 #[derive(Debug)]
 struct Held {
-    tiles: Lru<ChunkPos, Arc<ChunkTiles>>,
-    woods: Lru<ChunkPos, Arc<ChunkWoods>>,
+    tiles: ChunkLru<Arc<ChunkTiles>>,
+    woods: ChunkLru<Arc<ChunkWoods>>,
 }
 
 /// The lands made so far, numbered: the threads' recent chunks name their

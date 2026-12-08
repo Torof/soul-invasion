@@ -148,7 +148,7 @@ fn items(world: &World, holders: &BTreeMap<ItemId, BodyId>, out: &mut Vec<String
             }
         }
     }
-    for (chunk, ids) in &world.ground {
+    for (chunk, ids) in world.ground.iter() {
         for (id, laid) in ids {
             match world.items.get(id) {
                 Some(item)
