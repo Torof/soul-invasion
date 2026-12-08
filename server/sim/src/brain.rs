@@ -7468,9 +7468,9 @@ impl Held {
     ) -> u32 {
         let source = self.bearers[i].source;
         let kept = &mut self.yearly[yearly];
-        if self.kinds[i] != kept.kind {
-            return 0;
-        }
+        // Every caller reads a plant of the crop's kind: the plants of a
+        // kind are counted by kind, an aim is the plant's own kind.
+        debug_assert_eq!(self.kinds[i], kept.kind, "a plant of the crop's kind");
         let at = usize::try_from(self.of_kind[i]).expect("a chunk's bearers");
         let taken = *kept.taken[at]
             .get_or_insert_with(|| world.taken_of_crop(changes, source, kept.crop, kept.year));
@@ -22838,13 +22838,10 @@ mod tests {
                 assert_eq!(kept, told, "{bearer:?}");
                 // Only the plants of the crop's kind are kept, and a plant
                 // of another kind reads none of it (8 December 2026).
-                if let Some((year, share)) = world.crop_on_plants(bears.crop) {
+                if let Some((year, _)) = world.crop_on_plants(bears.crop) {
                     let y = held.yearly(world, changes, (kind, bears.crop, year));
                     let of_kind = held.kinds.iter().filter(|k| **k == kind).count();
                     assert_eq!(held.yearly[y].grams.len(), of_kind);
-                    if let Some(other) = held.kinds.iter().position(|k| *k != kind) {
-                        assert_eq!(held.left(world, changes, (other, y, share)), 0);
-                    }
                 }
                 if told.is_some() {
                     holding.push((bearer.source, bears.crop));
