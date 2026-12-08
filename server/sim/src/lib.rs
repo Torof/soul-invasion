@@ -2373,7 +2373,7 @@ pub struct World {
     /// writes only the chunks whose version moved. Shared with the copy
     /// handed to the storage thread, copied only when changed.
     #[serde(skip)]
-    changes: BTreeMap<ChunkPos, Arc<changes::ChunkChanges>>,
+    changes: table::ByChunk<Arc<changes::ChunkChanges>>,
     /// The bodies standing in each chunk, ids in order: kept as bodies
     /// walk, teleport, appear and die, so the bodies of a place are a
     /// lookup, never a scan of them all (D39). Derived: rebuilt on load.
@@ -2666,7 +2666,7 @@ impl<'de> serde::Deserialize<'de> for World {
             items: stored.items.into_iter().map(|i| (i.id, i)).collect(),
             next_item: stored.next_item,
             natural: stored.natural,
-            changes: BTreeMap::new(),
+            changes: table::ByChunk::new(),
             by_chunk: BTreeMap::new(),
             ground: table::ByChunk::new(),
             food_ground: table::ByChunk::new(),
@@ -2812,7 +2812,7 @@ impl World {
             items: table::ById::new(),
             next_item: 1,
             natural: false,
-            changes: BTreeMap::new(),
+            changes: table::ByChunk::new(),
             by_chunk: BTreeMap::new(),
             ground: table::ByChunk::new(),
             food_ground: table::ByChunk::new(),
@@ -3209,7 +3209,7 @@ impl World {
         let per_year =
             (self.calendar.ticks_per_day() * u64::from(self.calendar.days_per_cycle())).max(1);
         let this_year = self.tick.0 / per_year + 1;
-        let changes = Arc::make_mut(self.changes.entry(chunk).or_default());
+        let changes = Arc::make_mut(self.changes.get_or_insert_with(chunk, Arc::default));
         // The picks of a crop's year before last are read no more (keep
         // what is read, 7 December 2026): a crop's year is the cycle's or,
         // for a crop across the cycle's turn, the one before
@@ -3248,7 +3248,7 @@ impl World {
     /// the chunk's version stays, as men changed nothing.
     fn forget_old_picks(&mut self, cycle: u64) {
         let before = cycle.saturating_sub(1);
-        for changes in self.changes.values_mut() {
+        for changes in self.changes.values_mut_unordered() {
             if changes.picked.values().any(|p| p.year < before) {
                 Arc::make_mut(changes).forget_picked_before(before);
             }
@@ -3578,7 +3578,7 @@ impl World {
     /// version grows by one.
     fn change(&mut self, chunk: ChunkPos, change: impl FnOnce(&mut changes::ChunkChanges)) {
         let today = self.day_now();
-        let changes = Arc::make_mut(self.changes.entry(chunk).or_default());
+        let changes = Arc::make_mut(self.changes.get_or_insert_with(chunk, Arc::default));
         // A chunk men change forgets its trees healed since (D57, amended
         // 28 November 2026): its own marks alone are looked at.
         changes.forget_healed(today);

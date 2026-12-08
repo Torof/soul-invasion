@@ -583,6 +583,11 @@ impl<V> ByChunk<V> {
         self.table.values.iter().map(|(_, v)| v)
     }
 
+    /// The values to change, in no order: where each is changed alone.
+    pub fn values_mut_unordered(&mut self) -> impl Iterator<Item = &mut V> {
+        self.table.values_mut_unordered()
+    }
+
     /// The chunks and their values, in the chunks' order: sorted first.
     pub fn iter(&self) -> impl Iterator<Item = (&ChunkPos, &V)> {
         let mut all: Vec<(&ChunkPos, &V)> =
