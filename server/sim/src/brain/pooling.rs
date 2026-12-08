@@ -1076,7 +1076,11 @@ pub(super) fn feed_young(
         }
         at
     } else {
-        if !at_camp(reserves, here, mind) {
+        // With no room for food (its load full: an infant carried, a
+        // child's small arms), it can take no handful: the world refuses
+        // a handful of nothing (fixed 8 December 2026: before, it asked
+        // the heap again at every tick, 438 times in a journée on seed 733).
+        if !at_camp(reserves, here, mind) || body.food_room_g(&rules.movement) == 0 {
             return None;
         }
         let (heaps, _) = reserves.heaps(world, rules, camp);
@@ -3225,6 +3229,73 @@ mod tests {
         }
         assert!(fed, "fed from her hands");
         assert!(brains.minds[&mother].dependence.given_to(child) > 0);
+    }
+
+    #[test]
+    fn with_no_room_for_food_it_takes_no_handful_for_the_young() {
+        // Fixed 8 December 2026: its load full, the world refuses it a
+        // handful of the reserve; it no longer asks one at every tick.
+        let mut rules = pooled();
+        rules.needs.pooling = Pooling {
+            by_count: true,
+            fed_until_years: 0,
+            young_seen: true,
+            ..Pooling::placeholders()
+        };
+        rules.needs.dependence = crate::content::Dependence {
+            days: 8,
+            near_tiles: 2,
+            people: 4,
+            keeps_to_permille: 500,
+            ..crate::content::Dependence::default()
+        };
+        let at = Pos::new(5, 5);
+        let (mut world, mut brains, ids) = field(&rules, &[(at, 30), (Pos::new(6, 5), 4)]);
+        let (mother, child) = (ids[0], ids[1]);
+        let heap = world.spawn_item("berries", 300, at);
+        world.queue(Intention::PickUp {
+            body: mother,
+            item: heap,
+        });
+        world.step(&rules, &mut Vec::new());
+        // Home from her day, she lays it at the reserve.
+        let m = brains.minds.get_mut(&mother).unwrap();
+        m.stores = super::super::Stores::wanting(0).knowing(&rules);
+        (m.hearth_extra_kj, m.hearth_carried_kj, m.doing) = (1000, 1000, Doing::Home);
+        let keep = think(&world, &rules, &mut brains, mother)
+            .unwrap()
+            .intention;
+        assert!(matches!(keep, Intention::Keep { item, .. } if item == heap));
+        world.queue(keep);
+        world.step(&rules, &mut Vec::new());
+        assert!(world.kept(heap).is_some());
+        let dep = rules.needs.dependence.clone();
+        let need = need_kj_per_day(&rules, world.body(child).unwrap());
+        brains
+            .minds
+            .get_mut(&child)
+            .unwrap()
+            .dependence
+            .fed_by(&dep, need, mother, need * 4);
+        brains.see_dependent(&world, &rules);
+        let camp = camp_of(&brains.reserves, at);
+        brains.see_hearths(&world, &rules, &[(camp, ids.clone())]);
+        hungry(&mut world, &rules, child, 90);
+        let takes = |world: &World, brains: &mut Brains| {
+            think(world, &rules, brains, mother).is_some_and(
+                |d| matches!(d.intention, Intention::PickUp { item, .. } if item == heap),
+            )
+        };
+        assert!(takes(&world, &mut brains.clone()), "with room, a handful");
+        let room = world.body(mother).unwrap().capacity_g(&rules.movement);
+        let stone = world.spawn_item("flint", room, at);
+        world.queue(Intention::PickUp {
+            body: mother,
+            item: stone,
+        });
+        world.step(&rules, &mut Vec::new());
+        assert_eq!(world.body(mother).unwrap().food_room_g(&rules.movement), 0);
+        assert!(!takes(&world, &mut brains), "no room, no handful");
     }
 
     /// A child of five waits hungry at the camp; a grown one comes home
