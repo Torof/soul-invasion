@@ -14191,7 +14191,8 @@ fn decide_own(
         // 3c: before, only its obstacles were asked; a body whose camp had
         // moved while it was away saw the river a few tiles ahead on its
         // line home, left its search, was stopped and began a new one,
-        // 802 times, seed 503, person 23).
+        // 802 times, seed 503, person 23). Open as its search saw the water
+        // it skirts, too ([`skirted_on_line`], G1a, 8 December 2026).
         if next.is_none() {
             let at_turn = mind
                 .detour
@@ -14200,12 +14201,9 @@ fn decide_own(
                 || mind.blocked.is_some()
                 || !feet_clear(world, (id, here, camp))
                 || at_turn
-                    && seen_on_line(
-                        world.map(),
-                        (here, sight_at(world, rules, here)),
-                        (here, camp),
-                    )
-                    .is_some()
+                    && mind
+                        .detour
+                        .is_some_and(|d| skirted_on_line(world, rules, &d, (here, camp)))
             {
                 detour_step(world, rules, mind, (id, here, camp))
             } else if at_turn {
@@ -15543,6 +15541,29 @@ fn searched_on(mind: &Mind, d: &mut Detour, here: Pos) {
         d.searched = Searched::new(news);
     }
     d.searched.reach(here);
+}
+
+/// Whether the water or rock a search of a way round skirts lies on the
+/// line from `here` to its goal as its map has it (G1a, the second repair,
+/// 8 December 2026; the coordinator: « the search round the water ends
+/// when its own map no longer puts the water it skirts on the line home
+/// »): seen from where it stands or from a point the search reached
+/// ([`Searched`]), each as far as it sees there by day, never farther than
+/// it sees now, as the bank it keeps ([`Mind::keep_obstacle`]). Before,
+/// the search ended on the line open at its feet; in the dark under the
+/// trees, a metre of it.
+fn skirted_on_line(world: &World, rules: &Content, d: &Detour, (here, goal): (Pos, Pos)) -> bool {
+    let map = world.map();
+    let sight = sight_at(world, rules, here);
+    let eyes: Vec<(Pos, i32)> = std::iter::once((here, sight))
+        .chain(
+            d.searched.points[..d.searched.len]
+                .iter()
+                .map(|&p| (p, day_sight_at(map, rules, p).min(sight))),
+        )
+        .filter(|&(at, s)| carte::near_box(at, s, (here, goal)))
+        .collect();
+    !eyes.is_empty() && !seen_clear(map, &eyes, (here, goal))
 }
 
 /// What a way round to `goal` from `here` costs `id`, in kilojoules (the
@@ -18856,6 +18877,16 @@ fn set_off(
     if !matches!(reach, MapReach::Known(_) | MapReach::Seen) && mind.given_up(camp) {
         return None;
     }
+    // Searching its way round, its line home not known barred and open at
+    // its feet: the search is over only if the water or rock it skirts,
+    // as its search saw it, lies no longer on that line (G1a, the second
+    // repair, 8 December 2026). Before, open at its feet was found: under
+    // the trees in the dark, seeing a metre, it set off straight 4 m short
+    // of the arm's dead end, met the water, and began again.
+    let skirting = matches!(reach, MapReach::Unknown)
+        && mind
+            .detour
+            .is_some_and(|d| d.goal == camp && skirted_on_line(world, rules, &d, (here, camp)));
     match reach {
         MapReach::Known(mut walk) => {
             // Its known way far longer than a way round it expects, the
@@ -18879,7 +18910,7 @@ fn set_off(
         {
             None
         }
-        MapReach::Seen | MapReach::Unknown if feet => {
+        MapReach::Seen | MapReach::Unknown if feet && !skirting => {
             // The line open, a way round it searched is over: found.
             if mind.detour.is_some_and(|d| d.goal == camp) {
                 mind.detour = None;
@@ -25711,10 +25742,13 @@ mod tests {
     /// lake, all the land from y 80, to its dead end at y 20. The child
     /// keeps the water across its line home; `figure`: its mother is its
     /// figure; `side`: the side of its search, begun already (else its
-    /// own choice).
+    /// own choice); `trees`: its bank under the trees, where it sees a
+    /// metre in the dark, and the child on the bank 13 m from its home,
+    /// its line home crossing the arm steeply.
     fn a_child_across_the_arm(
         figure: bool,
         side: Option<i32>,
+        trees: bool,
     ) -> (World, Content, Brains, BodyId, Pos, Pos) {
         let mut map = Map::filled(200, 140, Terrain::Grass);
         for y in 0..140 {
@@ -25723,10 +25757,16 @@ mod tests {
                 let arm = (100..=101).contains(&x) && (20..80).contains(&y);
                 if lake || arm {
                     map.set(Pos::new(x, y), Terrain::Water);
+                } else if trees && x > 101 {
+                    map.set(Pos::new(x, y), Terrain::Forest);
                 }
             }
         }
-        let (home, here) = (Pos::new(70, 50), Pos::new(110, 50));
+        let (home, here) = if trees {
+            (Pos::new(90, 60), Pos::new(103, 60))
+        } else {
+            (Pos::new(70, 50), Pos::new(110, 50))
+        };
         let mut world = World::empty(
             Calendar::new(1, 7200).unwrap().with_cycle(50, 1).unwrap(),
             map,
@@ -25827,7 +25867,8 @@ mod tests {
         // away from her figure what the law of attachment weighs, its
         // alarm whole in the dark. The arm's dead end on the side she
         // chose, she goes round it and home.
-        let (mut world, rules, mut brains, child, _, home) = a_child_across_the_arm(true, None);
+        let (mut world, rules, mut brains, child, _, home) =
+            a_child_across_the_arm(true, None, false);
         let (came, path, steps) = child_goes_home(&mut world, &rules, &mut brains, (child, home));
         assert!(came, "{path:?} {steps:?}");
         assert!(
@@ -25848,7 +25889,8 @@ mod tests {
         // where she began she turns, and goes round the arm's dead end:
         // the walk all the way round weighs less than a night away from
         // her figure.
-        let (mut world, rules, mut brains, child, _, home) = a_child_across_the_arm(true, Some(-1));
+        let (mut world, rules, mut brains, child, _, home) =
+            a_child_across_the_arm(true, Some(-1), false);
         let (came, path, steps) = child_goes_home(&mut world, &rules, &mut brains, (child, home));
         assert!(came, "{path:?} {steps:?}");
         assert!(path.iter().any(|p| p.y >= 75), "along the shore: {path:?}");
@@ -25861,13 +25903,37 @@ mod tests {
     }
 
     #[test]
+    fn a_child_under_the_trees_ends_its_search_only_when_its_map_clears_the_water_from_its_line() {
+        // 8 December 2026 (G1a, the second repair): under the trees in the
+        // dark it sees a metre. Before, its search ended on « the line
+        // looks open » at its feet: 4 m short of the arm's dead end it
+        // set off straight, met the water, and began again on the other
+        // side. Now it ends when the water it skirted, as its search saw
+        // it, lies no longer on its line home: past the dead end.
+        let (mut world, rules, mut brains, child, _, home) =
+            a_child_across_the_arm(true, None, true);
+        let (came, path, steps) = child_goes_home(&mut world, &rules, &mut brains, (child, home));
+        assert!(came, "{path:?} {steps:?}");
+        assert!(
+            path.iter().any(|p| p.y < 20),
+            "round the dead end: {path:?}"
+        );
+        assert_eq!(
+            steps.iter().filter(|s| **s == DetourStep::Began).count(),
+            1,
+            "one search: {steps:?}"
+        );
+    }
+
+    #[test]
     fn a_child_searching_its_way_home_prices_a_night_away_from_its_figure() {
         // 8 December 2026 (the dark weighed): a child living by another's
         // voice lies not out by choice (`u64::MAX`, priced at no thought);
         // searching its way home, its night out is priced, its figure
         // lying elsewhere weighing by the law of attachment, its alarm
         // whole in the dark; its figure by it, nothing.
-        let (mut world, rules, mut brains, child, here, _) = a_child_across_the_arm(true, None);
+        let (mut world, rules, mut brains, child, here, _) =
+            a_child_across_the_arm(true, None, false);
         let price = |world: &World, brains: &Brains| {
             let body = world.body(child).unwrap();
             weigh::out_kj(
