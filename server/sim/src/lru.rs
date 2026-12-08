@@ -6,25 +6,41 @@
 //! time the next request takes. Its memory follows its capacity, never
 //! the map's size nor the land visited.
 //!
-//! Both indexes are `BTreeMap`s: every operation is a few comparisons for
-//! the few thousand entries such a cache holds, and nothing depends on a
-//! hasher's order.
+//! The keys are a `BTreeMap` to the entries, kept packed in a list and
+//! chained by use, oldest to latest (the tables by number, 8 December
+//! 2026: a tree of stamps cost a run 0.7 % of its instructions); a use
+//! moves an entry to the chain's end, the oldest goes from its start.
+//! Nothing depends on a hasher's order.
 
 use std::collections::BTreeMap;
 
+/// No entry, at either end of the chain.
+const NONE: u32 = u32::MAX;
+
+/// An entry, with its neighbours in the chain by use.
+#[derive(Debug, Clone)]
+struct Entry<K, V> {
+    key: K,
+    value: V,
+    /// The entry used just before (`NONE` for the oldest).
+    older: u32,
+    /// The entry used just after (`NONE` for the latest).
+    newer: u32,
+}
+
 /// A cache of at most `capacity` entries; inserting into a full cache
 /// first drops the entry read or written longest ago.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Lru<K, V> {
     /// Entries held, at most.
     capacity: usize,
-    /// Each entry with the stamp of its last use.
-    entries: BTreeMap<K, (V, u64)>,
-    /// The key of each entry by the stamp of its last use: the first is
-    /// the one used longest ago.
-    recency: BTreeMap<u64, K>,
-    /// The next stamp: it only grows (a `u64` does not run out).
-    clock: u64,
+    /// Where each key's entry is in `entries`.
+    index: BTreeMap<K, u32>,
+    /// The entries, packed.
+    entries: Vec<Entry<K, V>>,
+    /// The entry used longest ago, and the latest (`NONE` when empty).
+    oldest: u32,
+    newest: u32,
 }
 
 impl<K: Ord + Copy, V> Lru<K, V> {
@@ -38,9 +54,10 @@ impl<K: Ord + Copy, V> Lru<K, V> {
         assert!(capacity > 0, "a cache holds at least one entry");
         Self {
             capacity,
-            entries: BTreeMap::new(),
-            recency: BTreeMap::new(),
-            clock: 0,
+            index: BTreeMap::new(),
+            entries: Vec::new(),
+            oldest: NONE,
+            newest: NONE,
         }
     }
 
@@ -72,79 +89,198 @@ impl<K: Ord + Copy, V> Lru<K, V> {
     /// Is `key` held? Does not count as a use.
     #[must_use]
     pub fn contains(&self, key: &K) -> bool {
-        self.entries.contains_key(key)
+        self.index.contains_key(key)
     }
 
     /// The value held for `key`, which becomes the most recently used.
     pub fn get(&mut self, key: &K) -> Option<&V> {
-        let stamp = self.next_stamp();
-        let (value, used) = self.entries.get_mut(key)?;
-        self.recency.remove(used);
-        *used = stamp;
-        self.recency.insert(stamp, *key);
-        Some(value)
+        let at = *self.index.get(key)?;
+        self.to_newest(at);
+        Some(&self.entries[at as usize].value)
     }
 
     /// The value held for `key`, to change in place (a memo kept with
     /// it), not counted as a use: what goes first stays the same.
     pub fn peek_mut(&mut self, key: &K) -> Option<&mut V> {
-        self.entries.get_mut(key).map(|(value, _)| value)
+        let at = *self.index.get(key)?;
+        Some(&mut self.entries[at as usize].value)
     }
 
     /// [`Lru::get`], the value to change in place (a memo kept with it):
     /// the same use.
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
-        let stamp = self.next_stamp();
-        let (value, used) = self.entries.get_mut(key)?;
-        self.recency.remove(used);
-        *used = stamp;
-        self.recency.insert(stamp, *key);
-        Some(value)
+        let at = *self.index.get(key)?;
+        self.to_newest(at);
+        Some(&mut self.entries[at as usize].value)
     }
 
     /// Holds `value` for `key`, the most recently used; replaces what was
     /// held for `key`, or else, in a full cache, drops the least recently
     /// used entry.
     pub fn insert(&mut self, key: K, value: V) {
-        let stamp = self.next_stamp();
-        if let Some((_, used)) = self.entries.insert(key, (value, stamp)) {
-            self.recency.remove(&used);
-        } else if self.entries.len() > self.capacity
-            && let Some((_, oldest)) = self.recency.pop_first()
-        {
-            self.entries.remove(&oldest);
+        if let Some(&at) = self.index.get(&key) {
+            self.entries[at as usize].value = value;
+            self.to_newest(at);
+            return;
         }
-        self.recency.insert(stamp, key);
+        if self.entries.len() >= self.capacity && self.oldest != NONE {
+            // The oldest's place takes the new entry.
+            let at = self.oldest;
+            self.unlink(at);
+            let old = &mut self.entries[at as usize];
+            self.index.remove(&old.key);
+            old.key = key;
+            old.value = value;
+            self.index.insert(key, at);
+            self.link_newest(at);
+            return;
+        }
+        let at = u32::try_from(self.entries.len()).expect("fewer than 2^32 entries");
+        self.entries.push(Entry {
+            key,
+            value,
+            older: NONE,
+            newer: NONE,
+        });
+        self.index.insert(key, at);
+        self.link_newest(at);
     }
 
     /// The keys held, in their order (not by use).
     pub fn keys(&self) -> impl Iterator<Item = &K> {
-        self.entries.keys()
+        self.index.keys()
     }
 
     /// The entries held, in their keys' order (not by use); reading them
     /// does not count as a use.
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.entries.iter().map(|(k, (v, _))| (k, v))
+        self.index
+            .iter()
+            .map(|(k, &at)| (k, &self.entries[at as usize].value))
     }
 
     /// Takes `key`'s entry out, if any.
     pub fn remove(&mut self, key: &K) -> Option<V> {
-        let (value, used) = self.entries.remove(key)?;
-        self.recency.remove(&used);
-        Some(value)
+        let at = self.index.remove(key)?;
+        self.unlink(at);
+        let gone = self.entries.swap_remove(at as usize);
+        // The last entry, moved into the hole, is told where it is.
+        if let Some(moved) = self.entries.get(at as usize) {
+            let (older, newer, key) = (moved.older, moved.newer, moved.key);
+            if older == NONE {
+                self.oldest = at;
+            } else {
+                self.entries[older as usize].newer = at;
+            }
+            if newer == NONE {
+                self.newest = at;
+            } else {
+                self.entries[newer as usize].older = at;
+            }
+            *self.index.get_mut(&key).expect("held") = at;
+        }
+        Some(gone.value)
     }
 
-    fn next_stamp(&mut self) -> u64 {
-        let stamp = self.clock;
-        self.clock += 1;
-        stamp
+    /// The entries from the oldest used to the latest.
+    fn by_use(&self) -> impl Iterator<Item = &Entry<K, V>> {
+        std::iter::successors(
+            (self.oldest != NONE).then(|| &self.entries[self.oldest as usize]),
+            |e| (e.newer != NONE).then(|| &self.entries[e.newer as usize]),
+        )
+    }
+
+    /// Takes entry `at` out of the chain.
+    fn unlink(&mut self, at: u32) {
+        let (older, newer) = {
+            let e = &self.entries[at as usize];
+            (e.older, e.newer)
+        };
+        if older == NONE {
+            self.oldest = newer;
+        } else {
+            self.entries[older as usize].newer = newer;
+        }
+        if newer == NONE {
+            self.newest = older;
+        } else {
+            self.entries[newer as usize].older = older;
+        }
+    }
+
+    /// Puts entry `at`, out of the chain, at its end: the latest used.
+    fn link_newest(&mut self, at: u32) {
+        let last = self.newest;
+        let e = &mut self.entries[at as usize];
+        e.older = last;
+        e.newer = NONE;
+        if last == NONE {
+            self.oldest = at;
+        } else {
+            self.entries[last as usize].newer = at;
+        }
+        self.newest = at;
+    }
+
+    /// Entry `at` becomes the latest used.
+    fn to_newest(&mut self, at: u32) {
+        if self.newest != at {
+            self.unlink(at);
+            self.link_newest(at);
+        }
     }
 }
+
+impl<K: Ord + Copy, V: PartialEq> PartialEq for Lru<K, V> {
+    /// The same capacity, and the same entries in the same order of use.
+    fn eq(&self, other: &Self) -> bool {
+        self.capacity == other.capacity
+            && self.len() == other.len()
+            && self
+                .by_use()
+                .zip(other.by_use())
+                .all(|(a, b)| a.key == b.key && a.value == b.value)
+    }
+}
+
+impl<K: Ord + Copy, V: Eq> Eq for Lru<K, V> {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_lets_go_as_stamps_of_use_would() {
+        // The rule written plainly: each key with the stamp of its last
+        // use, the smallest stamp going first.
+        let mut cache = Lru::new(50);
+        let mut stamps: BTreeMap<u32, (u32, u64)> = BTreeMap::new();
+        let mut state = 11_u64;
+        for clock in 0..30_000_u64 {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let key = u32::try_from((state >> 33) % 90).expect("small");
+            match (state >> 20) % 4 {
+                0 => assert_eq!(cache.remove(&key), stamps.remove(&key).map(|(v, _)| v)),
+                1 => {
+                    let held = stamps.get_mut(&key).map(|(v, used)| {
+                        *used = clock;
+                        *v
+                    });
+                    assert_eq!(cache.get(&key).copied(), held);
+                }
+                _ => {
+                    let value = u32::try_from(clock % 1000).expect("small");
+                    if !stamps.contains_key(&key) && stamps.len() >= 50 {
+                        let oldest = *stamps.iter().min_by_key(|(_, (_, used))| *used).expect("full").0;
+                        stamps.remove(&oldest);
+                    }
+                    stamps.insert(key, (value, clock));
+                    cache.insert(key, value);
+                }
+            }
+            assert!(cache.iter().map(|(k, v)| (*k, *v)).eq(stamps.iter().map(|(k, (v, _))| (*k, *v))));
+        }
+    }
 
     #[test]
     fn a_peek_is_no_use() {
@@ -181,7 +317,8 @@ mod tests {
                 let _ = cache.get(&(key / 2));
             }
             assert!(cache.len() <= cache.capacity());
-            assert_eq!(cache.entries.len(), cache.recency.len(), "indexes agree");
+            assert_eq!(cache.entries.len(), cache.index.len(), "indexes agree");
+            assert_eq!(cache.by_use().count(), cache.len(), "the chain holds them all");
         }
         assert_eq!(cache.len(), 7);
         assert!((993..1000).all(|key| cache.contains(&key)));
@@ -194,7 +331,7 @@ mod tests {
         cache.insert('b', 2);
         cache.insert('a', 3);
         assert_eq!(cache.len(), 2);
-        assert_eq!(cache.recency.len(), 2);
+        assert_eq!(cache.index.len(), 2);
         cache.insert('c', 4);
         assert!(!cache.contains(&'b'), "'a' was written after 'b'");
         assert_eq!(cache.get(&'a'), Some(&3));
@@ -205,7 +342,7 @@ mod tests {
         let mut cache: Lru<u8, u8> = Lru::new(1);
         assert!(cache.is_empty());
         assert_eq!(cache.get(&1), None);
-        assert!(cache.is_empty() && cache.recency.is_empty());
+        assert!(cache.is_empty() && cache.index.is_empty());
     }
 
     #[test]
