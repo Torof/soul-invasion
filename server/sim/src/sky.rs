@@ -28,7 +28,8 @@
 )]
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::content::{Light, Target};
 
@@ -44,8 +45,37 @@ struct Memo {
     sky: Option<((u64, u64, u64, u64), f64)>,
     /// The tick of the dark by (ticks a day, dusk).
     dark: BTreeMap<(u64, u64, bool), u64>,
-    /// The distance seen by (luminance's bits, target's size and contrast).
-    seen: BTreeMap<(u64, u32, u32), u32>,
+    /// The distance seen by (luminance's bits, target's size and contrast):
+    /// found by a hash of its key (the tables by number, 8 December 2026:
+    /// the tree's walk was 0.7 % of a run), its order never read.
+    seen: HashMap<(u64, u32, u32), u32, BuildHasherDefault<Mix>>,
+}
+
+/// A hash of a few words, multiplied and folded in: a memo's, whose order
+/// is never read, so any spread will do (no seed, no crate).
+#[derive(Default)]
+struct Mix(u64);
+
+impl Hasher for Mix {
+    fn finish(&self) -> u64 {
+        // The high bits, best mixed, folded onto the low ones the table
+        // picks its bucket by.
+        self.0 ^ (self.0 >> 32)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(u64::from(n));
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
 }
 
 /// The entries of [`Memo::seen`] kept before it is cleared.
