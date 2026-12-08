@@ -3700,9 +3700,6 @@ pub struct Mind {
     /// search begun again for the same goal, nothing new learnt, reckons
     /// from what it walked already without finding it (6 December 2026).
     search_walked: Option<(u32, Pos, u64)>,
-    /// The journée and the goal whose search it left for want of light
-    /// ([`search_in_light`]): not begun again before the next journée.
-    no_light: Option<(u32, Pos)>,
     /// Its drowsiness and the dark, as it last felt them ([`Sensed`]).
     felt: Sensed,
     /// The journée it chose, in the dark, to lie where it stood rather
@@ -4066,7 +4063,6 @@ impl Mind {
             lost_dark: None,
             found_again: None,
             search_walked: None,
-            no_light: None,
             felt: Sensed::default(),
             lay_out: None,
             drank_at: 0,
@@ -14033,7 +14029,15 @@ fn decide_own(
         // let that point go and walked at the next, astray the same way,
         // or searched a way round by a tile's sight, 2,094 barred walks
         // home by night a run).
+        //
+        // Searching its way round to its camp (the dark weighed, 8 December
+        // 2026: in the dark it searches, its search weighed), the water
+        // that stops it is what it goes round, not its way lost: its
+        // search says where it goes next, and its weighing when it lies
+        // down (seed 733 of map C′: 57 of 84 lost in the dark were stopped
+        // so, mid-search).
         let lost_off_its_way = mind.blocked.is_some()
+            && !mind.detour.is_some_and(|d| d.goal == camp)
             && here != camp
             && too_dark(world, rules, here)
             && !home_ground(rules, here, camp)
@@ -14655,7 +14659,8 @@ struct Trip {
     /// home, in kilojoules (the one weighing, 5 December 2026,
     /// [`weigh::out_kj`]): the company and family it lacks there, the
     /// risk its beliefs put on a night out, by its caution. `u64::MAX`:
-    /// lying out is no plan of its (a child the hearth feeds).
+    /// lying out is no plan of its (a child the hearth feeds, but while
+    /// it searches its way home, [`weigh::out_kj`]).
     out_kj: u64,
 }
 
@@ -15341,23 +15346,6 @@ fn barred_food_detour(
     detour_step(world, rules, mind, (id, here, goal))
 }
 
-/// Whether the walk a way round to `goal` from `here` is expected to take
-/// `id` ([`search_tiles`], at least what it walked already) ends in the
-/// day's light left ([`light_left_umin`]), in its own walking time.
-fn search_in_light(
-    world: &World,
-    rules: &Content,
-    (id, here, goal): (BodyId, Pos, Pos),
-    mind: &Mind,
-    walked: u64,
-) -> bool {
-    let Some(body) = world.body(id) else {
-        return false;
-    };
-    let minutes = worth::walk_minutes(world, rules, body, search_tiles(mind, (here, goal), walked));
-    minutes.saturating_mul(1_000_000) <= light_left_umin(world, rules)
-}
-
 /// The tiles a body expects a way round to `goal` from `here` to take:
 /// its learnt detour times the straight line, at least the `walked`
 /// tiles of the search so far ([`search_kj`]).
@@ -15393,18 +15381,12 @@ fn detour_step(
     mind: &mut Mind,
     (id, here, goal): (BodyId, Pos, Pos),
 ) -> Option<Pos> {
-    // In the dark it sees no way round: there is nothing to search with
-    // (lot 3: the searches of lot 2b by night went a tile or two a leg,
-    // 369 legs stopped a run). On its home ground, known by heart, it
-    // goes round as by day (7 December 2026: before, the water a few tens
-    // of metres from its camp stopped it in the dark, and it lay down
-    // there « lost », 14 of the 23 lost of seed 512).
-    if too_dark(world, rules, here) && !(goal == mind.ways.home && home_ground(rules, here, goal)) {
-        if mind.detour.take().is_some() {
-            mind.detour_news.push(DetourStep::GaveUp);
-        }
-        return None;
-    }
+    // In the dark it searches as by day, seeing what its sight in the
+    // dark shows it, and the dark is a cost of the search, weighed below
+    // ([`search_kj`]: its pace in the dark, its belief of the dark by its
+    // minutes), not a cut (the dark weighed, 8 December 2026; the project
+    // lead: « encore une règle écrite… Il va falloir réfléchir à un
+    // système »). Before, the dark stopped it off its home ground.
     // Given up, and nothing new learnt since: it searches no more (lot
     // 3e of the mental map).
     if mind.given_up(goal) {
@@ -15434,11 +15416,6 @@ fn detour_step(
         walked: 0,
         accepted_kj: 0,
     });
-    let day = today_u32(world);
-    if mind.no_light == Some((day, goal)) {
-        mind.detour = None;
-        return None;
-    }
     if held.is_none() {
         d.accepted_kj = search_kj(world, rules, (id, here, goal), mind, 0, false);
         // Begun again this journée for the same goal, it knows what it
@@ -15461,26 +15438,18 @@ fn detour_step(
     // or the cost of going on against the other choices): what is left of
     // the way round, as it expects it now, is its learnt detour from here,
     // and at least what it has walked on it already without finding it.
-    // Home, it goes on while that walk's toll on its fatigue, now rather
-    // than rested tomorrow, costs less than a night out ([`Mind::out_kj`]);
-    // elsewhere, while it costs no more than the way round it was ready
-    // to walk when it chose it. Before, it gave up after 32 points
-    // reached, a number.
+    // Home, it goes on while that walk's toll, now rather than rested
+    // tomorrow (its fatigue, its pace and its belief of the dark past the
+    // light), costs less than a night out ([`Mind::out_kj`]; a child, its
+    // figure lying elsewhere); elsewhere, while it costs no more than the
+    // way round it was ready to walk when it chose it. Before, it gave up
+    // after 32 points reached, a number.
     //
-    // And while there is light left (6 December 2026; the project lead:
-    // « tant que ça vaut l'effort et qu'il reste de la lumière »): the
-    // walk it expects left, in its own walking time, must end before the
-    // dark; past that, it searches no more, and lies out, or takes
-    // another goal (a passage it knows was its way before any search,
-    // `known_way`).
-    if !search_in_light(world, rules, (id, here, goal), mind, d.walked) {
-        if held.is_some() {
-            mind.detour_news.push(DetourStep::GaveUp);
-        }
-        mind.detour = None;
-        mind.no_light = Some((day, goal));
-        return None;
-    }
+    // « Tant que ça vaut l'effort » (6 December 2026, the project lead) is
+    // this weighing; « et qu'il reste de la lumière », a cut of the search
+    // at the light's end, is lifted (8 December 2026, his word: « Ok, je
+    // suis d'accord. De toute façon, s'il y a des erreurs et des problèmes,
+    // on les fixera petit à petit »): the dark is priced in the walk left.
     if held.is_none() {
         mind.detour_news.push(DetourStep::Began);
     }
@@ -15581,7 +15550,17 @@ fn searched_on(mind: &Mind, d: &mut Detour, here: Pos) {
 /// line, at least the `walked` tiles of the search so far (having walked
 /// that much without finding it, it expects as much again), its energy
 /// and its fatigue's toll in its state ([`worth::walk_cost`]); `toll`, the
-/// toll alone, against the same walk rested.
+/// toll alone, against the same walk rested tomorrow by day.
+///
+/// The dark weighed (8 December 2026), as the walk home of
+/// [`weigh::plans`]: the part of that walk past the day's light left is
+/// walked at its pace in the dark as it learnt it
+/// ([`weigh::dark_minutes`]), so tires longer; and its belief of the dark,
+/// if it accuses that walk as it perceives it now ([`DarkFear::accuses`],
+/// as [`weigh::dark_walk_risk`]), risks its price by the share of the
+/// night that walk spends in the dark ([`weigh::dark_share`]), by its
+/// caution. No time is priced: nobody gathers in the dark, and the night
+/// it loses is its fatigue, priced already.
 fn search_kj(
     world: &World,
     rules: &Content,
@@ -15595,21 +15574,46 @@ fn search_kj(
     };
     let tiles = search_tiles(mind, (here, goal), walked);
     let minutes = worth::walk_minutes(world, rules, body, tiles);
+    let light_min = if too_dark(world, rules, here) {
+        0
+    } else {
+        light_left_umin(world, rules) / 1_000_000
+    };
+    let dark_min = weigh::dark_minutes(mind, (minutes, light_min));
+    let walk_min = minutes.min(light_min).saturating_add(dark_min);
     let c = body.condition();
     let speed = worth::m_per_hour(world, rules);
     let now = worth::walk_cost(
         rules,
         (c.fatigue.points(), c.weariness.points()),
-        minutes,
+        walk_min,
         speed,
     );
     let rested = worth::walk_cost(rules, (0, 0), minutes, speed);
     let need = i64::try_from(need_kj_per_day(rules, body)).unwrap_or(0);
     let fatigue_kj = |permille: i64| u64::try_from(permille * need / 1000).unwrap_or(0);
+    let risk_kj = match mind.dark_fear.as_ref() {
+        Some(fear)
+            if dark_min > 0
+                && fear.accuses(
+                    world,
+                    rules,
+                    (here, goal, tiles, minutes * 1_000_000 / tiles.max(1)),
+                    light_seen(world, rules, here),
+                ) =>
+        {
+            let share = u64::try_from(weigh::dark_share(world, mind, dark_min)).unwrap_or(0);
+            let caution = u64::try_from(weigh::caution_percent(rules, mind.will)).unwrap_or(0);
+            fear.risk_kj * share / 1000 * caution / 100
+        }
+        _ => 0,
+    };
     if toll {
-        return fatigue_kj(now - rested);
+        return fatigue_kj(now - rested).saturating_add(risk_kj);
     }
-    tiles.saturating_mul(mind.effort_j.0) / 1000 + fatigue_kj(now)
+    (tiles.saturating_mul(mind.effort_j.0) / 1000)
+        .saturating_add(fatigue_kj(now))
+        .saturating_add(risk_kj)
 }
 
 /// Standing at `from`, seeing `sight` tiles, toward `goal`: the end of
@@ -25626,13 +25630,13 @@ mod tests {
     }
 
     #[test]
-    fn its_search_along_the_water_ends_with_the_light_and_begins_again_from_what_it_walked() {
+    fn its_search_along_the_water_goes_on_past_the_light_and_begins_again_from_what_it_walked() {
         // 6 December 2026 (seed 503, person 11: 95 searches for her home,
         // each reckoned from nothing, 4,750 legs). The project lead: she
-        // walks along the bank while it is worth it and there is light
-        // left. A search begun again for the same goal, nothing new
-        // learnt, reckons from what it walked already.
-        let (mut world, rules, mut mind, here) = behind_a_wall();
+        // walks along the bank while it is worth it. A search begun again
+        // for the same goal, nothing new learnt, reckons from what it
+        // walked already.
+        let (mut world, mut rules, mut mind, here) = behind_a_wall();
         let id = world.bodies[0].id();
         let goal = Pos::new(40, 30);
         mind.blocked = Some(Blockage::Rock);
@@ -25651,31 +25655,258 @@ mod tests {
             None
         );
         assert_eq!(mind.detour_news, [DetourStep::Began, DetourStep::GaveUp]);
-        // Late in the day, the walk it expects is longer than the light
-        // left: it does not begin, and not again this journée.
+        // The dark weighed (8 December 2026; the project lead: « encore une
+        // règle écrite… Il va falloir réfléchir à un système »): late in
+        // the day, the walk it expects longer than the light left, it
+        // begins all the same (before, the light cut it, and not again
+        // that journée), and the part of that walk past the light, at its
+        // pace in the dark, tires it longer.
+        rules.needs.worth.tired_permille_per_hour = 60;
+        let needs: crate::content::Needs =
+            ron::from_str(include_str!("../../../content/needs.ron")).unwrap();
+        rules.needs.learning = needs.learning;
+        mind.search_walked = None;
         let other = Pos::new(40, 40);
         mind.detour_news.clear();
+        let toll = |world: &World, mind: &Mind| {
+            search_kj(world, &rules, (id, here, other), mind, 300, true)
+        };
         let ticks_per_day = world.calendar().ticks_per_day();
         let dusk = ticks_per_day
             * u64::from(rules.needs.night_from_percent.get(world.time().season))
             / 100;
         world.advance(dusk - 20, &rules, &mut Vec::new());
-        assert!(!search_in_light(
-            &world,
-            &rules,
-            (id, here, other),
-            &mind,
-            0
-        ));
-        assert_eq!(
-            detour_step(&world, &rules, &mut mind, (id, here, other)),
-            None
-        );
-        assert_eq!(mind.no_light, Some((today_u32(&world), other)));
-        assert!(mind.detour_news.is_empty(), "{:?}", mind.detour_news);
-        // The next morning, it searches again.
-        world.advance(ticks_per_day - dusk + 40, &rules, &mut Vec::new());
+        let by_day = toll(&world, &mind);
+        mind.night_pace = Some(1000);
+        assert_eq!(toll(&world, &mind), by_day, "at its pace by day");
+        mind.night_pace = Some(500);
+        assert!(toll(&world, &mind) > by_day, "half its pace in the dark");
         assert!(detour_step(&world, &rules, &mut mind, (id, here, other)).is_some());
+        assert_eq!(mind.detour_news, [DetourStep::Began, DetourStep::Walked]);
+        // Its belief of the dark, accusing that walk, prices its minutes in
+        // the dark; one that accuses only a walk set off in the dark says
+        // nothing of a walk set off in the light.
+        let walked = toll(&world, &mind);
+        let fear = |light: u8| DarkFear {
+            risk_kj: 3_000,
+            suspects: vec![memory::Suspect {
+                clue: memory::Clue::SetOffLight(light),
+                kind: 0,
+            }],
+            moon: false,
+            alone: false,
+            loaded: false,
+            season: 0,
+        };
+        mind.dark_fear = Some(fear(0));
+        assert!(toll(&world, &mind) > walked, "its belief accuses the walk");
+        mind.dark_fear = Some(fear(u8::MAX));
+        assert_eq!(toll(&world, &mind), walked, "set off in the light");
+    }
+
+    /// A dead-end arm of water off a lake, and a child of six on its far
+    /// bank in the open in the dark, 40 m from its home on the near bank
+    /// where its mother lies, out of its sight (8 December 2026, map C′,
+    /// seed 733, child 60). The arm, two tiles wide, runs north from the
+    /// lake, all the land from y 80, to its dead end at y 20. The child
+    /// keeps the water across its line home; `figure`: its mother is its
+    /// figure; `side`: the side of its search, begun already (else its
+    /// own choice).
+    fn a_child_across_the_arm(
+        figure: bool,
+        side: Option<i32>,
+    ) -> (World, Content, Brains, BodyId, Pos, Pos) {
+        let mut map = Map::filled(200, 140, Terrain::Grass);
+        for y in 0..140 {
+            for x in 0..200 {
+                let lake = y >= 80;
+                let arm = (100..=101).contains(&x) && (20..80).contains(&y);
+                if lake || arm {
+                    map.set(Pos::new(x, y), Terrain::Water);
+                }
+            }
+        }
+        let (home, here) = (Pos::new(70, 50), Pos::new(110, 50));
+        let mut world = World::empty(
+            Calendar::new(1, 7200).unwrap().with_cycle(50, 1).unwrap(),
+            map,
+        );
+        let mother = world.spawn_body(home);
+        let child = world.spawn_body(here);
+        let per_year = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(mother, 30 * per_year, crate::content::Sex::Female);
+        world.set_birth(child, 6 * per_year, crate::content::Sex::Female);
+        world.set_parents(child, Some(mother), None);
+        let mut rules = Content::sample();
+        rules.needs = ron::from_str(include_str!("../../../content/needs.ron")).unwrap();
+        rules.needs.carte = crate::content::Carte::placeholders();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        let mut brains = Brains::new(7);
+        for id in [mother, child] {
+            brains.adopt_at(&world, &rules, id, home);
+        }
+        // Fed by its mother these last journées (four fifths of its need):
+        // it lives by her voice (D69, step 3), and lies not out by choice.
+        let dep = rules.needs.dependence.clone();
+        let need = need_kj_per_day(&rules, world.body(child).unwrap());
+        let mind = brains.minds.get_mut(&child).unwrap();
+        mind.dependence = DependenceCount::default();
+        mind.dependence.fed_by(&dep, need, mother, need * 8 * 4 / 5);
+        mind.dependence.fed_self(need * 8 / 5);
+        mind.figure = figure.then_some(mother);
+        mind.attach = 100;
+        mind.keep_obstacle(&world, &rules, (here, home), Blockage::Water)
+            .expect("the arm seen");
+        if let Some(side) = side {
+            mind.detour = Some(Detour {
+                goal: home,
+                side,
+                start: here,
+                away: false,
+                turned: false,
+                at: here,
+                stood: here,
+                stopped: None,
+                searched: Searched::new(mind.carte.news()),
+                walked: 0,
+                accepted_kj: 0,
+            });
+        }
+        let ticks_per_day = world.calendar().ticks_per_day();
+        let dusk = ticks_per_day
+            * u64::from(rules.needs.night_from_percent.get(world.time().season))
+            / 100;
+        world.advance(dusk + (ticks_per_day - dusk) / 2, &rules, &mut Vec::new());
+        assert!(too_dark(&world, &rules, here));
+        (world, rules, brains, child, here, home)
+    }
+
+    /// The world of [`a_child_across_the_arm`] run with the brain piloting
+    /// both bodies until the child is within two tiles of its home or the
+    /// night is over: whether it came home, the tiles it stood on in turn,
+    /// and its search's steps.
+    fn child_goes_home(
+        world: &mut World,
+        rules: &Content,
+        brains: &mut Brains,
+        (child, home): (BodyId, Pos),
+    ) -> (bool, Vec<Pos>, Vec<DetourStep>) {
+        let (mut path, mut steps, mut events) = (Vec::new(), Vec::new(), Vec::new());
+        while too_dark(world, rules, home) {
+            events.clear();
+            world.step(rules, &mut events);
+            for body in &mut world.bodies {
+                body.condition.thirst = Gauge::at(0);
+                body.condition.hunger = Gauge::at(0);
+            }
+            for (_, decision) in brains.think(world, rules, &events) {
+                world.queue(decision.intention);
+            }
+            steps.extend(brains.news().into_iter().filter_map(|n| match n {
+                News::Detour { body, step, .. } if body == child => Some(step),
+                _ => None,
+            }));
+            let here = world.body(child).unwrap().pos();
+            if path.last() != Some(&here) {
+                path.push(here);
+            }
+            if within(here, home, 2) {
+                return (true, path, steps);
+            }
+        }
+        (false, path, steps)
+    }
+
+    #[test]
+    fn a_child_across_the_water_from_its_home_in_the_dark_goes_round_the_arm_on_its_side() {
+        // 8 December 2026 (map C′, seed 733, child 60: across a dead-end
+        // arm of water 16 to 43 m from her home in the dark, she walked
+        // the bank 50 m, turned back and lay there, 9 nights in a row: «
+        // plus de lumière, plus de recherche », a cut). The dark weighed:
+        // the walk round in the dark costs her a little fatigue, a night
+        // away from her figure what the law of attachment weighs, its
+        // alarm whole in the dark. The arm's dead end on the side she
+        // chose, she goes round it and home.
+        let (mut world, rules, mut brains, child, _, home) = a_child_across_the_arm(true, None);
+        let (came, path, steps) = child_goes_home(&mut world, &rules, &mut brains, (child, home));
+        assert!(came, "{path:?} {steps:?}");
+        assert!(
+            path.iter().any(|p| p.y < 20),
+            "round the dead end: {path:?}"
+        );
+        assert!(path.iter().all(|p| p.y < 75), "not by the lake: {path:?}");
+        assert_eq!(steps.first(), Some(&DetourStep::Began), "{steps:?}");
+        assert!(!steps.contains(&DetourStep::GaveUp), "{steps:?}");
+    }
+
+    #[test]
+    fn a_child_on_the_lake_side_of_the_arm_follows_the_shore_turns_and_goes_round() {
+        // 8 December 2026 (the audit of the gates: the side she takes is
+        // the one whose open bearing ends nearer her home, and the other
+        // leads along the lake). Her search begun on the lake's side, she
+        // follows the bank to the lake and its shore, back in sight of
+        // where she began she turns, and goes round the arm's dead end:
+        // the walk all the way round weighs less than a night away from
+        // her figure.
+        let (mut world, rules, mut brains, child, _, home) = a_child_across_the_arm(true, Some(-1));
+        let (came, path, steps) = child_goes_home(&mut world, &rules, &mut brains, (child, home));
+        assert!(came, "{path:?} {steps:?}");
+        assert!(path.iter().any(|p| p.y >= 75), "along the shore: {path:?}");
+        assert!(
+            path.iter().any(|p| p.y < 20),
+            "round the dead end: {path:?}"
+        );
+        assert!(steps.contains(&DetourStep::Turned), "{steps:?}");
+        assert!(!steps.contains(&DetourStep::GaveUp), "{steps:?}");
+    }
+
+    #[test]
+    fn a_child_searching_its_way_home_prices_a_night_away_from_its_figure() {
+        // 8 December 2026 (the dark weighed): a child living by another's
+        // voice lies not out by choice (`u64::MAX`, priced at no thought);
+        // searching its way home, its night out is priced, its figure
+        // lying elsewhere weighing by the law of attachment, its alarm
+        // whole in the dark; its figure by it, nothing.
+        let (mut world, rules, mut brains, child, here, _) = a_child_across_the_arm(true, None);
+        let price = |world: &World, brains: &Brains| {
+            let body = world.body(child).unwrap();
+            weigh::out_kj(
+                world,
+                &rules,
+                (child, body, here),
+                &brains.minds[&child],
+                &Store::new(),
+            )
+        };
+        assert_eq!(price(&world, &brains), u64::MAX, "not searching");
+        let mother = world.bodies[0].id();
+        let home = brains.minds[&child].ways.home;
+        brains.minds.get_mut(&child).unwrap().detour = Some(Detour {
+            goal: home,
+            side: 1,
+            start: here,
+            away: false,
+            turned: false,
+            at: here,
+            stood: here,
+            stopped: None,
+            searched: Searched::new(0),
+            walked: 0,
+            accepted_kj: 0,
+        });
+        let away = price(&world, &brains);
+        assert!(away < u64::MAX);
+        let body = world.body(child).unwrap();
+        let force = attachment_force_in(&world, &rules, (body, &brains.minds[&child]), true);
+        assert!(force > 1_000, "{force}");
+        brains.minds.get_mut(&child).unwrap().figure = None;
+        let none = price(&world, &brains);
+        let need = need_kj_per_day(&rules, body);
+        assert_eq!(away - none, u64::try_from(force).unwrap() * need / 1000);
+        // Its figure by it: nothing more than without one.
+        brains.minds.get_mut(&child).unwrap().figure = Some(mother);
+        world.teleport(mother, Pos::new(112, 50), &rules, &mut Vec::new());
+        assert_eq!(price(&world, &brains), none);
     }
 
     #[test]
