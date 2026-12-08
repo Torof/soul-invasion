@@ -92,9 +92,9 @@ use crate::content::{Content, Decisions, Fire, Reputation, Temperance, Trials};
 use crate::crops::{self, Bearer, Source};
 use crate::r#gen::scatter::{self, purpose};
 use crate::lru::{ChunkLru, Lru};
-use crate::table::ByChunk;
 use crate::map::{CHUNK_SIZE, ChunkPos, FinePos, Map, Pos, Terrain};
 use crate::memory::{self, Access, Fared, Record, RecordId, Store};
+use crate::table::ByChunk;
 use crate::{Blockage, Body, BodyId, Event, GATHER_REACH_MM, Intention, ItemId, World};
 use going::Going;
 

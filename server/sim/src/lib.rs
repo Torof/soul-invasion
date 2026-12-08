@@ -3748,7 +3748,9 @@ impl World {
     /// holds, which bumps its version as an item taken does (D4).
     fn lay(&mut self, id: ItemId, chunk: ChunkPos) {
         let pos = self.items.get(&id).and_then(Item::pos);
-        self.ground.get_or_insert_with(chunk, BTreeMap::new).insert(id, pos);
+        self.ground
+            .get_or_insert_with(chunk, BTreeMap::new)
+            .insert(id, pos);
         self.note_food(id, chunk);
         self.note_perishing(id);
         self.change(chunk, |_| {});
@@ -3763,7 +3765,9 @@ impl World {
                 .get(&id)
                 .is_some_and(|item| food.contains(&item.material))
         {
-            self.food_ground.get_or_insert_with(chunk, BTreeSet::new).insert(id);
+            self.food_ground
+                .get_or_insert_with(chunk, BTreeSet::new)
+                .insert(id);
         }
     }
 
@@ -3811,7 +3815,9 @@ impl World {
             let pos = item.pos();
             self.items.insert(id, item);
             // Laid as a stored item where it lay: one change, counted once.
-            self.ground.get_or_insert_with(chunk, BTreeMap::new).insert(id, pos);
+            self.ground
+                .get_or_insert_with(chunk, BTreeMap::new)
+                .insert(id, pos);
             self.note_food(id, chunk);
             self.note_perishing(id);
             self.change(chunk, |c| {

@@ -292,13 +292,12 @@ impl<'a> NearChunk<'a> {
         let side = i32::try_from(CHUNK_SIZE).expect("small chunk");
         let r = i32::try_from(near.within).expect("a short reach");
         let key = (near.terrain, r);
-        let at = match self.near.iter().position(|(k, _)| *k == key) {
-            Some(at) => at,
-            None => {
-                let tiles = self.tiles_near(key);
-                self.near.push((key, tiles));
-                self.near.len() - 1
-            }
+        let at = if let Some(at) = self.near.iter().position(|(k, _)| *k == key) {
+            at
+        } else {
+            let tiles = self.tiles_near(key);
+            self.near.push((key, tiles));
+            self.near.len() - 1
         };
         let (x, y) = (tile.x - self.origin.x, tile.y - self.origin.y);
         self.near[at].1[usize::try_from(y * side + x).expect("in the chunk")]
@@ -311,7 +310,9 @@ impl<'a> NearChunk<'a> {
         if self.window.is_empty() {
             let (map, o) = (self.map, self.origin);
             self.window = (-reach..side + reach)
-                .flat_map(|y| (-reach..side + reach).map(move |x| map.get(Pos::new(o.x + x, o.y + y))))
+                .flat_map(|y| {
+                    (-reach..side + reach).map(move |x| map.get(Pos::new(o.x + x, o.y + y)))
+                })
                 .collect();
         }
         let at = |x: i32, y: i32| usize::try_from(y * wide + x).expect("in the window");

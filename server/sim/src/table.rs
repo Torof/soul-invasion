@@ -745,7 +745,10 @@ mod tests {
             assert_eq!(table.contains_key(&chunk), tree.contains_key(&chunk));
         }
         assert_eq!(table.len(), tree.len());
-        assert!(table.iter().eq(tree.iter()), "the same, in the chunks' order");
+        assert!(
+            table.iter().eq(tree.iter()),
+            "the same, in the chunks' order"
+        );
     }
 
     #[test]
