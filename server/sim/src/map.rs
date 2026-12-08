@@ -40,6 +40,95 @@ pub(crate) const STRAIGHT_COST: u32 = 10;
 /// Walking cost of a diagonal step: √2 straight steps, rounded (D32).
 const DIAGONAL_COST: u32 = 14;
 
+/// Tiles a search expands before it asks the chunks' pieces whether a
+/// way may join its two ends at all (`Map::search_gated`, lesson 6 of
+/// the paths, 8 December 2026): most walks are short hops found sooner.
+pub const GATE_AFTER: u32 = 64;
+
+/// What a walk reads of the ground, tile by tile (D32): the cost of
+/// stepping onto a tile, the terrain a body may not enter, the cheapest
+/// terrain there is. Read from the map and a cost rule ([`ByTerrain`]),
+/// or from the chunks' grids of the ground (`ground::FootLookup`, lesson
+/// 6 of the paths): the same answers.
+pub trait Footing {
+    /// The cost of stepping onto `pos` (10 the reference); `None` where
+    /// a body may not step: terrain it may not walk, a trunk, outside
+    /// the map.
+    fn cost_at(&self, pos: Pos) -> Option<u32>;
+    /// Whether the terrain at `pos` is one a body may not walk (water,
+    /// rock), a trunk or not; never outside the map.
+    fn barred(&self, pos: Pos) -> bool;
+    /// Whether the terrain at `pos` may be walked, a trunk or not: on
+    /// the map and not [`Footing::barred`].
+    fn stands(&self, pos: Pos) -> bool;
+    /// The cheapest terrain cost there is (`STRAIGHT_COST`, 10, when none
+    /// may be walked): what scales a search's heuristic.
+    fn cheapest(&self) -> u32;
+    /// Whether a body may step onto `pos`.
+    fn open(&self, pos: Pos) -> bool {
+        self.cost_at(pos).is_some()
+    }
+}
+
+/// The ground as the map's terrain under a cost rule, with tiles
+/// `blocked` besides (the trunks of trees, D32).
+pub struct ByTerrain<'a, C, B> {
+    /// The map.
+    pub map: &'a Map,
+    /// The cost of a terrain; `None` cannot be walked.
+    pub cost: C,
+    /// Tiles a body may not step onto whatever their terrain.
+    pub blocked: B,
+}
+
+impl<C, B> Footing for ByTerrain<'_, C, B>
+where
+    C: Fn(Terrain) -> Option<u32>,
+    B: Fn(Pos) -> bool,
+{
+    fn cost_at(&self, pos: Pos) -> Option<u32> {
+        if (self.blocked)(pos) {
+            None
+        } else {
+            self.map.get(pos).and_then(&self.cost)
+        }
+    }
+
+    fn barred(&self, pos: Pos) -> bool {
+        self.map.get(pos).is_some_and(|t| (self.cost)(t).is_none())
+    }
+
+    fn stands(&self, pos: Pos) -> bool {
+        self.map.get(pos).and_then(&self.cost).is_some()
+    }
+
+    fn cheapest(&self) -> u32 {
+        Terrain::ALL
+            .iter()
+            .filter_map(|t| (self.cost)(*t))
+            .min()
+            .unwrap_or(STRAIGHT_COST)
+    }
+}
+
+impl<T: Footing> Footing for &T {
+    fn cost_at(&self, pos: Pos) -> Option<u32> {
+        (**self).cost_at(pos)
+    }
+
+    fn barred(&self, pos: Pos) -> bool {
+        (**self).barred(pos)
+    }
+
+    fn stands(&self, pos: Pos) -> bool {
+        (**self).stands(pos)
+    }
+
+    fn cheapest(&self) -> u32 {
+        (**self).cheapest()
+    }
+}
+
 /// How far [`Map::path`] may go from where it starts, in tiles on each
 /// axis: the view's 288 tiles (D08), the outer bound of any search. A
 /// target farther away, or reachable only by leaving the square, gets no
@@ -1169,16 +1258,18 @@ impl Map {
         self.search_gated(from, to, reach, budget, cost, blocked, || true)
     }
 
-    /// [`Map::search`] asked first, once its cheap refusals are past and
-    /// before it expands a tile, whether a path `may_join` the two: a
-    /// pre-test by the chunks' walkable pieces
+    /// [`Map::search`] asked, once its cheap refusals are past and after
+    /// its first [`GATE_AFTER`] tiles expanded with no way found, whether
+    /// a path `may_join` the two: a pre-test by the chunks' walkable pieces
     /// ([`crate::ground::TrunkLookup::may_join`], D32), which answers
     /// "no" only when no path exists within the square at all. On a "no"
-    /// the search answers `None` without expanding anything and counts
-    /// the whole budget as spent, as the search that reaches its budget
-    /// does (the one that exhausts a small enclosure under the budget
-    /// counted fewer; the work cap of a tick is the only reader). On a
-    /// "maybe" it runs as ever and finds the same path.
+    /// the search answers `None` and counts the whole budget as spent, as
+    /// the search that reaches its budget does (the one that exhausts a
+    /// small enclosure under the budget counted fewer; the work cap of a
+    /// tick is the only reader). On a "maybe" it runs on and finds the
+    /// same path. A way found within the first tiles needs no pre-test:
+    /// the pre-test would have said "maybe" (lesson 6 of the paths, 8
+    /// December 2026: a short hop paid the pieces of sixteen chunks).
     #[allow(
         clippy::too_many_arguments,
         reason = "the search's bounds, costs and gate, each its own"
@@ -1193,6 +1284,21 @@ impl Map {
         blocked: impl Fn(Pos) -> bool,
         may_join: impl FnOnce() -> bool,
     ) -> (Option<Vec<Pos>>, u32) {
+        let ground = ByTerrain {
+            map: self,
+            cost,
+            blocked,
+        };
+        Self::search_by(&ground, (from, to), (reach, budget), may_join)
+    }
+
+    /// [`Map::search_gated`] over any reading of the ground ([`Footing`]).
+    pub(crate) fn search_by(
+        ground: &impl Footing,
+        (from, to): (Pos, Pos),
+        (reach, budget): (i32, u32),
+        may_join: impl FnOnce() -> bool,
+    ) -> (Option<Vec<Pos>>, u32) {
         if from == to {
             return (Some(Vec::new()), 0);
         }
@@ -1202,32 +1308,19 @@ impl Map {
             pos.x.abs_diff(from.x) <= reach.unsigned_abs()
                 && pos.y.abs_diff(from.y) <= reach.unsigned_abs()
         };
-        let cost_at = |pos: Pos| {
-            if blocked(pos) {
-                None
-            } else {
-                self.get(pos).and_then(&cost)
-            }
-        };
-        if !within(to) || self.get(from).and_then(&cost).is_none() || cost_at(to).is_none() {
+        if !within(to) || !ground.stands(from) || ground.cost_at(to).is_none() {
             return (None, 0);
-        }
-        if !may_join() {
-            return (None, budget.saturating_add(1));
         }
         // The heuristic must not overestimate: scale it by the cheapest
         // terrain there is.
-        let cheapest = Terrain::ALL
-            .iter()
-            .filter_map(|t| cost(*t))
-            .min()
-            .unwrap_or(STRAIGHT_COST);
+        let cheapest = ground.cheapest();
         let estimate = |a: Pos| octile(a, to) * cheapest / STRAIGHT_COST;
         // A* with an octile heuristic. Ties break on insertion order so
         // the path is the same on every machine. The arena is the
         // thread's, taken for the search and given back after it.
+        let cost_at = |pos: Pos| ground.cost_at(pos);
         let mut arena = ARENA.with_borrow_mut(std::mem::take);
-        let out = arena.search(from, to, reach, budget, &estimate, &cost_at);
+        let out = arena.search((from, to), (reach, budget), (&estimate, &cost_at), may_join);
         ARENA.with_borrow_mut(|held| *held = arena);
         out
     }
@@ -1259,27 +1352,47 @@ impl Map {
         cost: impl Fn(Terrain) -> Option<u32>,
         blocked: impl Fn(Pos) -> bool,
     ) -> Vec<FinePos> {
-        let cost_at = |pos: Pos| {
-            if blocked(pos) {
-                None
-            } else {
-                self.get(pos).and_then(&cost)
-            }
+        let ground = ByTerrain {
+            map: self,
+            cost,
+            blocked,
         };
+        Self::pull_by(&ground, from, path)
+    }
+
+    /// [`Map::pull_around`] over any reading of the ground ([`Footing`]).
+    /// Each waypoint's farthest tile is looked for from the path's end
+    /// back (lesson 6 of the paths, 8 December 2026): the first tile a
+    /// clear line reaches is the farthest, the same one a look from the
+    /// start forward kept last, with no line drawn past it; the dearest
+    /// cost a line may cross up to each tile is the running maximum of the
+    /// path's costs from the waypoint, read once.
+    pub(crate) fn pull_by(ground: &impl Footing, from: FinePos, path: &[Pos]) -> Vec<FinePos> {
+        let costs: Vec<u32> = path
+            .iter()
+            .map(|tile| ground.cost_at(*tile).unwrap_or(u32::MAX))
+            .collect();
+        let mut dearest = Vec::with_capacity(path.len());
         let mut route = Vec::new();
         let mut current = from;
         let mut first = 0;
         while first < path.len() {
-            let mut dearest = cost_at(path[first]).unwrap_or(u32::MAX);
-            let mut chosen = first;
-            let start = current.tile();
-            for (j, tile) in path.iter().enumerate().skip(first) {
-                dearest = dearest.max(cost_at(*tile).unwrap_or(u32::MAX));
-                let allowed = |pos: Pos| pos == start || cost_at(pos).is_some_and(|c| c <= dearest);
-                if line_clear(current, tile.centre(), allowed) {
-                    chosen = j;
-                }
+            dearest.clear();
+            let mut most = 0;
+            for &c in &costs[first..] {
+                most = most.max(c);
+                dearest.push(most);
             }
+            let start = current.tile();
+            let chosen = (first..path.len())
+                .rev()
+                .find(|&j| {
+                    let dear = dearest[j - first];
+                    line_clear(current, path[j].centre(), |pos: Pos| {
+                        pos == start || ground.cost_at(pos).is_some_and(|c| c <= dear)
+                    })
+                })
+                .unwrap_or(first);
             current = path[chosen].centre();
             route.push(current);
             first = chosen + 1;
@@ -1312,7 +1425,27 @@ impl Map {
         cost: impl Fn(Terrain) -> Option<u32>,
         blocked: impl Fn(Pos) -> bool,
     ) -> Vec<FinePos> {
-        let open = |pos: Pos| !blocked(pos) && self.get(pos).and_then(&cost).is_some();
+        let ground = ByTerrain {
+            map: self,
+            cost,
+            blocked,
+        };
+        Self::walk_straight_by(&ground, from, to, sight)
+    }
+
+    /// [`Map::walk_straight`] over any reading of the ground
+    /// ([`Footing`]).
+    #[allow(
+        clippy::float_arithmetic,
+        reason = "float maths of the simulation, the same result on every run"
+    )]
+    pub(crate) fn walk_straight_by(
+        ground: &impl Footing,
+        from: FinePos,
+        to: FinePos,
+        sight: i32,
+    ) -> Vec<FinePos> {
+        let open = |pos: Pos| ground.open(pos);
         let seen = |pos: Pos| {
             pos.x.abs_diff(from.tile().x) <= sight.unsigned_abs()
                 && pos.y.abs_diff(from.tile().y) <= sight.unsigned_abs()
@@ -1337,7 +1470,7 @@ impl Map {
             if sidesteps >= SIDESTEPS || !seen(along(at, to, t).tile()) {
                 break;
             }
-            let Some((detour, rejoin)) = self.sidestep(stop, (at, to, t), &cost, &blocked) else {
+            let Some((detour, rejoin)) = Self::sidestep(ground, stop, (at, to, t)) else {
                 break;
             };
             route.extend(detour);
@@ -1426,6 +1559,27 @@ impl Map {
         cost: impl Fn(Terrain) -> Option<u32>,
         blocked: impl Fn(Pos) -> bool,
     ) -> Option<(Side, Vec<Pos>)> {
+        let ground = ByTerrain {
+            map: self,
+            cost,
+            blocked,
+        };
+        Self::skirt_by(&ground, at, toward, reach)
+    }
+
+    /// [`Map::skirt`] over any reading of the ground ([`Footing`]).
+    #[allow(
+        clippy::float_arithmetic,
+        clippy::cast_possible_truncation,
+        clippy::too_many_lines,
+        reason = "float maths of the simulation, the same result on every run; values bounded by the world size and the content ranges; one straight reading, top to bottom; splitting it would scatter the rule"
+    )]
+    pub(crate) fn skirt_by(
+        ground: &impl Footing,
+        at: FinePos,
+        toward: Pos,
+        reach: i32,
+    ) -> Option<(Side, Vec<Pos>)> {
         let start = at.tile();
         let side_len = 2 * reach + 1;
         let index = |p: Pos| -> Option<usize> {
@@ -1440,8 +1594,8 @@ impl Map {
                 start.y - reach + i / side_len,
             )
         };
-        let barred = |p: Pos| self.get(p).is_some_and(|t| cost(t).is_none());
-        let open = |p: Pos| !blocked(p) && self.get(p).and_then(&cost).is_some();
+        let barred = |p: Pos| ground.barred(p);
+        let open = |p: Pos| ground.open(p);
         // The obstacle right ahead.
         let goal = toward.centre();
         let length = at.distance_to(goal);
@@ -1522,16 +1676,14 @@ impl Map {
         reason = "float maths of the simulation, the same result on every run"
     )]
     fn sidestep(
-        &self,
+        ground: &impl Footing,
         stop: FinePos,
         (a, b, t): (FinePos, FinePos, f64),
-        cost: impl Fn(Terrain) -> Option<u32>,
-        blocked: impl Fn(Pos) -> bool,
     ) -> Option<(Vec<FinePos>, FinePos)> {
         /// How far past the obstacle the line is tried again, in
         /// millimetres: every half metre, up to 3 m.
         const BEYOND: f64 = 500.0;
-        let open = |pos: Pos| !blocked(pos) && self.get(pos).and_then(&cost).is_some();
+        let open = |pos: Pos| ground.open(pos);
         let length = a.distance_to(b);
         if length <= 0.0 {
             return None;
@@ -1553,15 +1705,14 @@ impl Map {
             if tile != stop.tile()
                 && open(tile)
                 && Self::joins_within(stop.tile(), tile, SIDESTEP_REACH, open)
-                && let Some(path) = self.path_around(
-                    stop.tile(),
-                    tile,
+                && let (Some(path), _) = Self::search_by(
+                    ground,
+                    (stop.tile(), tile),
                     (SIDESTEP_REACH, SIDESTEP_BUDGET),
-                    &cost,
-                    &blocked,
+                    || true,
                 )
             {
-                let mut detour = self.pull_around(stop, &path, &cost, &blocked);
+                let mut detour = Self::pull_by(ground, stop, &path);
                 // Back onto the line itself, not the centre of its tile,
                 // straight from the waypoint before when nothing is in
                 // the way.
@@ -2220,20 +2371,25 @@ impl Arena {
 
     /// The A* of [`Map::search_gated`], past its checks: the path and the
     /// tiles expanded. `estimate` never overestimates; `cost_at` is
-    /// `None` where a body may not step.
+    /// `None` where a body may not step. `may_join` is asked once the
+    /// first [`GATE_AFTER`] tiles are expanded with no way found, or when
+    /// the search runs out of tiles before: a "no" answers `None` with
+    /// the whole budget counted spent. The tiles expanded in order, and
+    /// the way found, are those of a search that asked it first and heard
+    /// "maybe": a "no" is sure, so a way found means "maybe".
     fn search(
         &mut self,
-        from: Pos,
-        to: Pos,
-        reach: i32,
-        budget: u32,
-        estimate: &impl Fn(Pos) -> u32,
-        cost_at: &impl Fn(Pos) -> Option<u32>,
+        (from, to): (Pos, Pos),
+        (reach, budget): (i32, u32),
+        (estimate, cost_at): (&impl Fn(Pos) -> u32, &impl Fn(Pos) -> Option<u32>),
+        may_join: impl FnOnce() -> bool,
     ) -> (Option<Vec<Pos>>, u32) {
         let within = |pos: Pos| {
             pos.x.abs_diff(from.x) <= reach.unsigned_abs()
                 && pos.y.abs_diff(from.y) <= reach.unsigned_abs()
         };
+        let mut gate = Some(may_join);
+        let refused = budget.saturating_add(1);
         self.begin(from, reach);
         let mut pushed = 0u64;
         let mut expanded = 0u32;
@@ -2251,9 +2407,16 @@ impl Arena {
                 // would change nothing.
                 continue;
             }
+            if expanded == GATE_AFTER
+                && let Some(gate) = gate.take()
+                && !gate()
+            {
+                return (None, refused);
+            }
             expanded += 1;
             if expanded > budget {
                 // The effort is spent: the body walks straight instead.
+                // (Under the gate's tiles, a "no" would count the same.)
                 return (None, expanded);
             }
             for (step, next) in (0u8..).zip(here.neighbours()) {
@@ -2281,7 +2444,14 @@ impl Arena {
                 }
             }
         }
-        (None, expanded)
+        // No way within the square: a "no" counts the whole budget.
+        if let Some(gate) = gate
+            && !gate()
+        {
+            (None, refused)
+        } else {
+            (None, expanded)
+        }
     }
 }
 

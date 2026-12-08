@@ -48,6 +48,8 @@ pub mod woods;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+use map::Footing as _;
+
 pub use content::{
     Ages, BySeason, Content, ContentError, Food, Life, Look, Material, MaterialKind, Movement,
     Needs, Sex, Spawn,
@@ -2133,6 +2135,28 @@ pub enum Thought {
     NoWay,
 }
 
+/// One walk planned, as the vivarium's measure reads it (lesson 6 of
+/// the paths, 8 December 2026; [`World::note_plans`]). Read by no rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlanNote {
+    /// Who set off.
+    pub body: BodyId,
+    /// On a new order; else looking again from where it stopped.
+    pub ordered: bool,
+    /// How the plan was had: `step` (the straight step, no search),
+    /// `kept` (read back: the same plan made lately) or `searched`.
+    pub how: &'static str,
+    /// What it set off on: `path`, `past`, `skirt`, `straight` or
+    /// `give_up`.
+    pub plan: &'static str,
+    /// The tiles its searches expanded, as counted against the cap.
+    pub work: u32,
+    /// Tiles to the target on the longer axis.
+    pub tiles: u32,
+    /// The target was in its sight.
+    pub in_sight: bool,
+}
+
 /// The walks planned lately ([`World::plan_walk`]): a plan is a pure
 /// answer of where the body stands (to the millimetre), where it is in
 /// skirting, the legs it went, its target and its sight, over a ground
@@ -2162,6 +2186,13 @@ struct PlanKey {
 /// The slots of [`Plans`].
 const PLAN_SLOTS: usize = 16_384;
 
+/// Who asks a search ([`World::way_searched`], the measure of
+/// [`ground::Ground::ways_asked`]): a walk set off, a brain's look at a
+/// way in its sight, a carer's leash ([`World::way_planned`]).
+const WAY_WALK: usize = 0;
+const WAY_LOOK: usize = 1;
+const WAY_LEASH: usize = 2;
+
 impl Plans {
     /// The slot of `key`.
     fn slot(key: &PlanKey) -> usize {
@@ -2171,13 +2202,17 @@ impl Plans {
         usize::try_from(hasher.finish() % PLAN_SLOTS as u64).unwrap_or(0)
     }
 
-    /// The plan kept for `key`, planned over the ground of `fellings`.
-    fn get(&mut self, fellings: u64, key: &PlanKey) -> Option<(Plan, u32)> {
+    /// Forgets the plans kept unless planned over the ground of
+    /// `fellings`.
+    fn settle(&mut self, fellings: u64) {
         if fellings != self.fellings {
             self.slots.clear();
             self.fellings = fellings;
-            return None;
         }
+    }
+
+    /// The plan kept for `key`, over the ground [`Plans::settle`]d on.
+    fn get(&self, key: &PlanKey) -> Option<(Plan, u32)> {
         match self.slots.get(Self::slot(key)) {
             Some(Some((k, plan, work))) if k == key => Some((plan.clone(), *work)),
             _ => None,
@@ -2424,6 +2459,11 @@ pub struct World {
     /// read by no rule. Never persisted.
     #[serde(skip)]
     path_searches: [u64; 4],
+    /// The walks planned this tick, one note each, when the vivarium
+    /// asked for them ([`World::note_plans`]): a measure, read by no rule.
+    /// Never persisted.
+    #[serde(skip)]
+    plan_notes: Option<Vec<PlanNote>>,
     /// The walks planned lately, kept while no tree falls ([`Plans`]).
     /// Never persisted: planned again, the same.
     #[serde(skip)]
@@ -2622,6 +2662,7 @@ impl<'de> serde::Deserialize<'de> for World {
             hours: Vec::new(),
             searches: Searches::default(),
             path_searches: [0; 4],
+            plan_notes: None,
             plans: Plans::default(),
             path_nanos: 0,
             piloted: BTreeSet::new(),
@@ -2765,6 +2806,7 @@ impl World {
             hours: Vec::new(),
             searches: Searches::default(),
             path_searches: [0; 4],
+            plan_notes: None,
             plans: Plans::default(),
             path_nanos: 0,
             piloted: BTreeSet::new(),
@@ -2806,8 +2848,10 @@ impl World {
         self.fires.forget_natural();
         self.geology.clone_from(&content.geology);
         self.open_ground.clone_from(&content.open_ground);
-        // The trunks may stand elsewhere: the plans made are forgotten.
+        // The trunks may stand elsewhere: the plans made are forgotten,
+        // and the searches' answers.
         self.plans = Plans::default();
+        self.ground_cache.forget_ways();
         self.flora.clone_from(&content.flora);
         self.crops.clone_from(&content.crops);
         // The food lying, sorted out again under the content's materials.
@@ -3304,6 +3348,30 @@ impl World {
     #[must_use]
     pub fn path_searches(&self) -> [u64; 4] {
         self.path_searches
+    }
+
+    /// Notes from now on each walk planned, for the vivarium's measure
+    /// (lesson 6 of the paths, 8 December 2026): read with
+    /// [`World::plan_notes`], those of a tick forgotten as the next
+    /// begins. A measure: no rule reads it.
+    pub fn note_plans(&mut self) {
+        self.plan_notes.get_or_insert_with(Vec::new);
+    }
+
+    /// The walks planned in the last tick, when noted
+    /// ([`World::note_plans`]).
+    #[must_use]
+    pub fn plan_notes(&self) -> &[PlanNote] {
+        self.plan_notes.as_deref().unwrap_or(&[])
+    }
+
+    /// The searches asked of the answers kept lately and those answered
+    /// from them ([`ground::Ground::way_kept`]), by who asked: a walk set
+    /// off, a brain's look at a way in its sight, a carer's leash. A
+    /// measure for the vivarium.
+    #[must_use]
+    pub fn ways_asked(&self) -> [[u64; 2]; 3] {
+        self.ground_cache.ways_asked()
     }
 
     /// The wall time the walks' searches took since the world was made
@@ -4095,6 +4163,9 @@ impl World {
     /// Advances the world by exactly one fixed tick under the content's
     /// rules, appending the events of that tick to `events`.
     pub fn step(&mut self, rules: &Content, events: &mut Vec<Event>) {
+        if let Some(notes) = &mut self.plan_notes {
+            notes.clear();
+        }
         let was_night = self.is_night(rules);
         self.tick.0 += 1;
         let now = self.time();
@@ -6127,7 +6198,7 @@ impl World {
         // within it.
         let tile = from.tile();
         let sight = i32::try_from(self.sight_tiles_at(tile, rules)).unwrap_or(i32::MAX);
-        let (plan, work) = self.plan_kept(index, target, sight, rules);
+        let (plan, work, how) = self.plan_kept_how(index, target, sight, rules);
         let in_sight = target.x.abs_diff(tile.x) <= sight.unsigned_abs()
             && target.y.abs_diff(tile.y) <= sight.unsigned_abs();
         let no_way = !matches!(plan, Plan::Path(_));
@@ -6136,6 +6207,23 @@ impl World {
         counts[1] += u64::from(no_way);
         counts[2] += u64::from(in_sight);
         counts[3] += u64::from(in_sight && no_way);
+        if let Some(notes) = &mut self.plan_notes {
+            notes.push(PlanNote {
+                body: id,
+                ordered,
+                how,
+                plan: match plan {
+                    Plan::Path(_) => "path",
+                    Plan::Past(_) => "past",
+                    Plan::Skirt(..) => "skirt",
+                    Plan::Straight(..) => "straight",
+                    Plan::GiveUp => "give_up",
+                },
+                work,
+                tiles: target.x.abs_diff(tile.x).max(target.y.abs_diff(tile.y)),
+                in_sight,
+            });
+        }
         let walk_speed = rules.movement.walk_speed_cm_per_s;
         let walks = |route: Vec<FinePos>| Event::BodyWalks {
             body: id,
@@ -6257,10 +6345,27 @@ impl World {
 
     /// [`World::plan_walk`], read back when the same plan was made lately
     /// over the same ground ([`Plans`]).
+    #[cfg(test)]
     fn plan_kept(&mut self, index: usize, target: Pos, sight: i32, rules: &Content) -> (Plan, u32) {
+        let (plan, work, _) = self.plan_kept_how(index, target, sight, rules);
+        (plan, work)
+    }
+
+    /// [`World::plan_kept`], with how the plan was had: by the straight
+    /// step, read back, or searched (the vivarium's measure, [`PlanNote`]).
+    fn plan_kept_how(
+        &mut self,
+        index: usize,
+        target: Pos,
+        sight: i32,
+        rules: &Content,
+    ) -> (Plan, u32, &'static str) {
+        self.plans.settle(self.ground_cache.fellings());
         let body = &self.bodies[index];
-        if let Some(step) = self.straight_step(body.at, target, sight, rules) {
-            return step;
+        let ground = self.foot(rules);
+        if let Some((plan, work)) = Self::straight_step_on(&ground, body.at, (target, sight), rules)
+        {
+            return (plan, work, "step");
         }
         let key = PlanKey {
             from: body.at,
@@ -6269,14 +6374,18 @@ impl World {
             target,
             sight,
         };
-        let fellings = self.ground_cache.fellings();
-        if let Some(kept) = self.plans.get(fellings, &key) {
-            return kept;
+        if let Some((plan, work)) = self.plans.get(&key) {
+            return (plan, work, "kept");
         }
-        let (plan, work) =
-            self.plan_searched((body.at, body.skirted, &body.went), target, sight, rules);
+        let (plan, work) = self.plan_searched_on(
+            &ground,
+            (body.at, body.skirted, &body.went),
+            (target, sight),
+            (rules, WAY_WALK),
+        );
+        drop(ground);
         self.plans.keep(key, &plan, work);
-        (plan, work)
+        (plan, work, "searched")
     }
 
     /// The way `body`, set off now on a new order toward `target`, would
@@ -6293,10 +6402,18 @@ impl World {
         };
         let from = self.bodies[index].at;
         let sight = i32::try_from(self.sight_tiles_at(from.tile(), rules)).unwrap_or(i32::MAX);
-        match self
-            .plan_from((from, Skirted::Not, &[]), target, sight, rules)
-            .0
-        {
+        let ground = self.foot(rules);
+        let plan = Self::straight_step_on(&ground, from, (target, sight), rules)
+            .unwrap_or_else(|| {
+                self.plan_searched_on(
+                    &ground,
+                    (from, Skirted::Not, &[]),
+                    (target, sight),
+                    (rules, WAY_LEASH),
+                )
+            })
+            .0;
+        match plan {
             Plan::Path(route)
             | Plan::Past(route)
             | Plan::Skirt(route, _)
@@ -6308,6 +6425,7 @@ impl World {
     /// [`World::plan_walk`] for a body at `from`, where it is in skirting
     /// and the legs it `went` for its order: the straight step when it
     /// holds ([`World::straight_step`]), else as searched.
+    #[cfg(test)]
     fn plan_from(
         &self,
         (from, skirted, went): (FinePos, Skirted, &[Pos]),
@@ -6319,7 +6437,52 @@ impl World {
             .unwrap_or_else(|| self.plan_searched((from, skirted, went), target, sight, rules))
     }
 
+    /// The ground read tile by tile for one walk's plan under `rules`
+    /// ([`ground::FootLookup`]).
+    fn foot(&self, rules: &Content) -> ground::FootLookup<'_> {
+        let movement = &rules.movement;
+        self.ground_cache.foot_at(
+            &self.map,
+            (&self.species, &self.open_ground, self.seed()),
+            |t| movement.cost(t),
+        )
+    }
+
+    /// The search of a way from `from` to `to` within `sight` tiles and
+    /// the content's budget ([`Map::search_gated`]), its answer read back
+    /// when the same search was made lately over the same ground
+    /// ([`ground::Ground::way_kept`], lesson 6 of the paths: the brain's
+    /// look and the walk it orders made the same search); `asker` counts
+    /// who asked.
+    fn way_searched(
+        &self,
+        ground: &ground::FootLookup<'_>,
+        (from, to): (Pos, Pos),
+        sight: i32,
+        (rules, asker): (&Content, usize),
+    ) -> ground::WayAnswer {
+        let budget = rules.movement.path_budget_tiles;
+        let key = ground::WayKey {
+            from,
+            to,
+            reach: sight,
+            budget,
+        };
+        if let Some(kept) = self.ground_cache.way_kept(key, ground.rule(), asker) {
+            return kept;
+        }
+        let fellings = self.ground_cache.fellings();
+        let mask = ground::walkable_mask(|t| rules.movement.cost(t));
+        let answer = Map::search_by(ground, (from, to), (sight, budget), || {
+            ground.may_join(from, to, sight, mask)
+        });
+        self.ground_cache
+            .keep_way(key, ground.rule(), fellings, answer.clone());
+        answer
+    }
+
     /// [`World::plan_from`] by the search, the straight step not tried.
+    #[cfg(test)]
     fn plan_searched(
         &self,
         (from, skirted, went): (FinePos, Skirted, &[Pos]),
@@ -6327,30 +6490,33 @@ impl World {
         sight: i32,
         rules: &Content,
     ) -> (Plan, u32) {
+        self.plan_searched_on(
+            &self.foot(rules),
+            (from, skirted, went),
+            (target, sight),
+            (rules, WAY_WALK),
+        )
+    }
+
+    /// [`World::plan_searched`] over `ground`, read for this plan;
+    /// `asker` counts who asked its searches ([`World::way_searched`]).
+    fn plan_searched_on(
+        &self,
+        ground: &ground::FootLookup<'_>,
+        (from, skirted, went): (FinePos, Skirted, &[Pos]),
+        (target, sight): (Pos, i32),
+        (rules, asker): (&Content, usize),
+    ) -> (Plan, u32) {
         let movement = &rules.movement;
-        let cost = |t: Terrain| movement.cost(t);
         let tile = from.tile();
-        let trunks = self.trunks();
-        let blocked = |p: Pos| trunks.blocks(p);
-        let budget = movement.path_budget_tiles;
-        // Before an A*, the pre-test by the chunks' pieces (D32): a
-        // target no walkable ground joins within the square is refused
-        // at once, with no tile expanded.
-        let mask = ground::walkable_mask(cost);
-        let (path, mut work) =
-            self.map
-                .search_gated(tile, target, sight, budget, cost, blocked, || {
-                    trunks.may_join(tile, target, sight, mask)
-                });
+        // Before an A*'s first tiles are past, the pre-test by the chunks'
+        // pieces (D32): a target no walkable ground joins within the
+        // square is refused, the whole budget counted.
+        let (path, mut work) = self.way_searched(ground, (tile, target), sight, (rules, asker));
         if let Some(path) = path {
-            return (
-                Plan::Path(self.map.pull_around(from, &path, cost, blocked)),
-                work,
-            );
+            return (Plan::Path(Map::pull_by(ground, from, &path)), work);
         }
-        let straight = self
-            .map
-            .walk_straight(from, target.centre(), sight, cost, blocked);
+        let straight = Map::walk_straight_by(ground, from, target.centre(), sight);
         let seen = |p: Pos| {
             p.x.abs_diff(tile.x) <= sight.unsigned_abs()
                 && p.y.abs_diff(tile.y) <= sight.unsigned_abs()
@@ -6362,24 +6528,17 @@ impl World {
             let seen_way = skirted == Skirted::Along;
             return (Plan::Straight(straight, seen_way), work);
         }
-        if seen(target) && self.map.get(target).and_then(cost).is_none() {
+        if seen(target) && !ground.stands(target) {
             return (Plan::Straight(straight, false), work);
         }
-        let open = |p: Pos| !blocked(p) && self.map.get(p).and_then(cost).is_some();
+        let open = |p: Pos| ground.open(p);
         if !seen(target)
             && let Some(past) = self.map.past_obstacle(end, target.centre(), sight, open)
         {
-            let (path, spent) =
-                self.map
-                    .search_gated(tile, past, sight, budget, cost, blocked, || {
-                        trunks.may_join(tile, past, sight, mask)
-                    });
+            let (path, spent) = self.way_searched(ground, (tile, past), sight, (rules, asker));
             work += spent;
             if let Some(path) = path.filter(|p| !p.is_empty()) {
-                return (
-                    Plan::Past(self.map.pull_around(from, &path, cost, blocked)),
-                    work,
-                );
+                return (Plan::Past(Map::pull_by(ground, from, &path)), work);
             }
         }
         // Along the obstacle: as many legs for one order as the content
@@ -6394,11 +6553,9 @@ impl World {
         if squared_mm(end, from) > near * near {
             return (Plan::Straight(straight, false), work);
         }
-        let plan = match self.map.skirt(from, target, sight, cost, blocked) {
+        let plan = match Map::skirt_by(ground, from, target, sight) {
             Some((_, path)) if path.last().is_some_and(|end| went.contains(end)) => Plan::GiveUp,
-            Some((side, path)) => {
-                Plan::Skirt(self.map.pull_around(from, &path, cost, blocked), side)
-            }
+            Some((side, path)) => Plan::Skirt(Map::pull_by(ground, from, &path), side),
             None => Plan::Straight(straight, false),
         };
         (plan, work)
@@ -6430,11 +6587,22 @@ impl World {
     /// straight line is the target, and the way pulled is the one segment.
     /// Its work counted is the tiles of the line, not the search's.
     /// Outside these bounds, the search as ever.
+    #[cfg(test)]
     fn straight_step(
         &self,
         from: FinePos,
         target: Pos,
         sight: i32,
+        rules: &Content,
+    ) -> Option<(Plan, u32)> {
+        Self::straight_step_on(&self.foot(rules), from, (target, sight), rules)
+    }
+
+    /// [`World::straight_step`] over `ground`, read for this plan.
+    fn straight_step_on(
+        ground: &ground::FootLookup<'_>,
+        from: FinePos,
+        (target, sight): (Pos, i32),
         rules: &Content,
     ) -> Option<(Plan, u32)> {
         let tile = from.tile();
@@ -6445,25 +6613,18 @@ impl World {
         if dx > sight.unsigned_abs() || dy > sight.unsigned_abs() {
             return None;
         }
-        let cost = |t: Terrain| rules.movement.cost(t);
-        let cheapest = Terrain::ALL.iter().filter_map(|t| cost(*t)).min()?;
+        let cheapest = ground.rule().iter().filter_map(|c| *c).min()?;
         if cheapest == 0 || cheapest % map::STRAIGHT_COST != 0 {
             return None;
         }
-        let dearest = self.map.get(target).and_then(cost)?;
+        let dearest = ground.terrain_cost(target)?;
         let side = u64::from(dx + dy) * u64::from(dearest) / u64::from(cheapest) + 1;
         if side * side > u64::from(rules.movement.path_budget_tiles) {
             return None;
         }
-        let trunks = self.trunks();
-        if self.map.get(tile).and_then(cost).is_none() || trunks.blocks(tile) {
-            return None;
-        }
-        let open = |p: Pos| {
-            p == tile
-                || (self.map.get(p).and_then(cost).is_some_and(|c| c <= dearest)
-                    && !trunks.blocks(p))
-        };
+        // Not from a trunk's tile nor from ground it may not walk.
+        ground.cost_at(tile)?;
+        let open = |p: Pos| p == tile || ground.cost_at(p).is_some_and(|c| c <= dearest);
         line_clear(from, target.centre(), open)
             .then(|| (Plan::Path(vec![target.centre()]), dx + dy + 1))
     }
@@ -6573,21 +6734,7 @@ impl World {
     /// ground in its view, not a walk.
     #[must_use]
     pub fn way_in_sight(&self, from: Pos, to: Pos, sight: i32, rules: &Content) -> bool {
-        let movement = &rules.movement;
-        let cost = |t: Terrain| movement.cost(t);
-        let trunks = self.trunks();
-        let blocked = |p: Pos| trunks.blocks(p);
-        let mask = ground::walkable_mask(cost);
-        self.map
-            .search_gated(
-                from,
-                to,
-                sight,
-                movement.path_budget_tiles,
-                cost,
-                blocked,
-                || trunks.may_join(from, to, sight, mask),
-            )
+        self.way_searched(&self.foot(rules), (from, to), sight, (rules, WAY_LOOK))
             .0
             .is_some()
     }
@@ -11539,6 +11686,222 @@ mod tests {
             format!("{:?}", w.plan_kept(index, target, sight, &rules)),
             straight
         );
+    }
+
+    /// The ground read through the chunks' grids (lesson 6 of the paths,
+    /// 8 December 2026) is the map's terrain under the rule and the
+    /// trunks, tile by tile, beyond the map's edge too.
+    #[test]
+    fn the_ground_read_by_the_grids_is_the_terrain_and_the_trunks() {
+        let w = wooded_world();
+        let rules = wooded_rules();
+        let cost = |t: Terrain| rules.movement.cost(t);
+        let trunks = w.trunks();
+        let one_by_one = map::ByTerrain {
+            map: w.map(),
+            cost,
+            blocked: |p: Pos| trunks.blocks(p),
+        };
+        let grid = w.foot(&rules);
+        let (wide, high) = (
+            i32::try_from(w.map().width()).expect("small"),
+            i32::try_from(w.map().height()).expect("small"),
+        );
+        let mut trunk_tiles = 0;
+        for y in -3..high + 3 {
+            for x in -3..wide + 3 {
+                let p = Pos::new(x, y);
+                assert_eq!(grid.cost_at(p), one_by_one.cost_at(p), "{p:?}");
+                assert_eq!(grid.barred(p), one_by_one.barred(p), "{p:?}");
+                assert_eq!(grid.stands(p), one_by_one.stands(p), "{p:?}");
+                assert_eq!(grid.terrain_cost(p), w.map().get(p).and_then(cost));
+                assert_eq!(grid.blocks(p), trunks.blocks(p), "{p:?}");
+                trunk_tiles += usize::from(trunks.blocks(p));
+            }
+        }
+        assert_eq!(grid.cheapest(), one_by_one.cheapest());
+        assert!(trunk_tiles > 1_000, "{trunk_tiles} trunks");
+    }
+
+    /// Random walks of the valley within a sight of 30 tiles: its way
+    /// found, the start somewhere in its tile.
+    fn random_walks(w: &World, n: usize) -> Vec<(FinePos, Pos)> {
+        let (wide, high) = (
+            i32::try_from(w.map().width()).expect("small"),
+            i32::try_from(w.map().height()).expect("small"),
+        );
+        let mut roll: u64 = 7;
+        let mut next = |n: i32| {
+            roll = roll
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            i32::try_from((roll >> 33) % u64::try_from(n).expect("positive")).expect("small")
+        };
+        (0..n)
+            .map(|_| {
+                let tile = Pos::new(next(wide), next(high));
+                let from = FinePos::new(
+                    tile.x * MM_PER_TILE + next(MM_PER_TILE),
+                    tile.y * MM_PER_TILE + next(MM_PER_TILE),
+                );
+                (
+                    from,
+                    Pos::new(tile.x + next(61) - 30, tile.y + next(61) - 30),
+                )
+            })
+            .collect()
+    }
+
+    /// A tile path pulled taut from its end back (lesson 6 of the paths)
+    /// is the one pulled from its start forward, as the pull was: each
+    /// waypoint the farthest tile a clear line reaches over ground no
+    /// dearer than the tiles it replaces.
+    #[test]
+    fn the_pull_from_the_end_is_the_pull_from_the_start() {
+        let w = wooded_world();
+        let rules = wooded_rules();
+        let grid = w.foot(&rules);
+        let forward = |from: FinePos, path: &[Pos]| {
+            let mut route = Vec::new();
+            let (mut current, mut first) = (from, 0);
+            while first < path.len() {
+                let mut dearest = grid.cost_at(path[first]).unwrap_or(u32::MAX);
+                let mut chosen = first;
+                let start = current.tile();
+                for (j, tile) in path.iter().enumerate().skip(first) {
+                    dearest = dearest.max(grid.cost_at(*tile).unwrap_or(u32::MAX));
+                    let allowed =
+                        |p: Pos| p == start || grid.cost_at(p).is_some_and(|c| c <= dearest);
+                    if line_clear(current, tile.centre(), allowed) {
+                        chosen = j;
+                    }
+                }
+                current = path[chosen].centre();
+                route.push(current);
+                first = chosen + 1;
+            }
+            route
+        };
+        let mut bent = 0;
+        for (from, target) in random_walks(&w, 20_000) {
+            let Some(path) = Map::search_by(&grid, (from.tile(), target), (30, 1_500), || true).0
+            else {
+                continue;
+            };
+            let pulled = Map::pull_by(&grid, from, &path);
+            assert_eq!(pulled, forward(from, &path), "{from:?} to {target:?}");
+            bent += usize::from(pulled.len() > 1);
+        }
+        assert!(bent > 1_000, "{bent} ways with a turn");
+    }
+
+    /// A search asks the chunks' pieces whether its ends may join only
+    /// once its first tiles are past with no way found (lesson 6 of the
+    /// paths): it answers as when it asked them first, the way and the
+    /// tiles counted, and a short way never asks.
+    #[test]
+    fn a_search_gated_after_its_first_tiles_answers_as_gated_first() {
+        let w = wooded_world();
+        let rules = wooded_rules();
+        let grid = w.foot(&rules);
+        let mask = ground::walkable_mask(|t| rules.movement.cost(t));
+        let budget = rules.movement.path_budget_tiles;
+        let asked = std::cell::Cell::new(0);
+        let (mut found, mut refused) = (0, 0);
+        for (from, target) in random_walks(&w, 20_000) {
+            let (from, reach) = (from.tile(), 30);
+            let gate = || {
+                asked.set(asked.get() + 1);
+                grid.may_join(from, target, reach, mask)
+            };
+            // As it was: its cheap refusals, then the gate, then the A*.
+            let first = match Map::search_by(&grid, (from, target), (reach, budget), || true) {
+                (None, 0) => (None, 0),
+                _ if !gate() => (None, budget + 1),
+                searched => searched,
+            };
+            let before = asked.get();
+            let after = Map::search_by(&grid, (from, target), (reach, budget), gate);
+            assert_eq!(after, first, "{from:?} to {target:?}");
+            if let Some(path) = &after.0 {
+                found += 1;
+                if after.1 <= map::GATE_AFTER {
+                    assert_eq!(asked.get(), before, "a short way asks nothing");
+                }
+                assert!(!path.is_empty() || from == target);
+            } else if after.1 == budget + 1 {
+                refused += 1;
+            }
+        }
+        assert!(
+            found > 5_000 && refused > 200,
+            "{found} found, {refused} refused"
+        );
+    }
+
+    /// A search made again is read back, the same way and the same tiles
+    /// counted, until a tree falls in a chunk its square touches (lesson
+    /// 6 of the paths): one falling elsewhere changes nothing.
+    #[test]
+    fn a_way_searched_again_is_read_back_until_a_tree_falls_in_its_square() {
+        let mut w = wooded_world();
+        let rules = wooded_rules();
+        let open = |w: &World, p: Pos| w.map().get(p) == Some(Terrain::Grass) && !w.is_trunk(p);
+        let trees: Vec<(ChunkPos, crate::trees::Tree)> = every_chunk(&w)
+            .into_iter()
+            .flat_map(|c| w.trees_in(c).iter().map(|t| (c, *t)).collect::<Vec<_>>())
+            .collect();
+        let &(chunk, lone) = trees
+            .iter()
+            .find(|(_, t)| {
+                let t = t.at.tile();
+                (-3..=3).all(|dy| {
+                    (-8..=8).all(|dx| (dx, dy) == (0, 0) || open(&w, Pos::new(t.x + dx, t.y + dy)))
+                })
+            })
+            .expect("a lone tree in the meadow");
+        let tile = lone.at.tile();
+        let (start, target, sight) = (
+            Pos::new(tile.x - 8, tile.y),
+            Pos::new(tile.x + 8, tile.y),
+            20,
+        );
+        let ask =
+            |w: &World| w.way_searched(&w.foot(&rules), (start, target), sight, (&rules, WAY_WALK));
+        let fresh = |w: &World| {
+            Map::search_by(
+                &w.foot(&rules),
+                (start, target),
+                (sight, rules.movement.path_budget_tiles),
+                || true,
+            )
+        };
+        let round = ask(&w);
+        assert_eq!(round, fresh(&w));
+        assert_eq!(ask(&w), round);
+        assert_eq!(w.ways_asked()[WAY_WALK], [2, 1]);
+        // A tree felled far from the square: still read back.
+        let fell = |w: &mut World, (chunk, tree): (ChunkPos, crate::trees::Tree)| {
+            let mut changes = crate::changes::ChunkChanges {
+                version: 3,
+                ..Default::default()
+            };
+            changes.felled.insert(tree.key);
+            w.restore_changes(chunk, changes);
+        };
+        let far = *trees
+            .iter()
+            .find(|(c, _)| (c.x - chunk.x).abs() > 3)
+            .expect("a tree far away");
+        fell(&mut w, far);
+        assert_eq!(ask(&w), round);
+        assert_eq!(w.ways_asked()[WAY_WALK], [3, 2]);
+        // The lone tree felled: searched again, straight on now.
+        fell(&mut w, (chunk, lone));
+        let straight = ask(&w);
+        assert_ne!(straight, round, "the trunk no longer stands in the way");
+        assert_eq!(straight, fresh(&w));
+        assert_eq!(w.ways_asked()[WAY_WALK], [4, 2]);
     }
 
     #[test]

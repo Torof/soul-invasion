@@ -3087,6 +3087,7 @@ pub fn run_watched(
     let mut fatigue_probe = fatigue::FatigueProbe::default();
     let mut place_probe = place::PlaceProbe::default();
     let mut walks_probe = walks::WalksProbe::new(&world, content);
+    world.note_plans();
     let mut gathering_probe = gathering::GatheringProbe::new(&world);
     walks_probe.start(&world, content);
     let mut children_probe = children::ChildrenProbe::default();

@@ -76,7 +76,27 @@ pub struct WalksProbe {
     grown_days: u64,
     grown_walked_mm: u64,
     path_searches: [u64; 4],
+    /// The walks planned, by kind of walk (lesson 6 of the paths, 8
+    /// December 2026): the why of the order it set off on, `again` for a
+    /// look again ([`PlanTally`]).
+    plans: BTreeMap<String, PlanTally>,
+    /// The searches asked of the answers kept and those answered, by
+    /// asker (`World::ways_asked`).
+    ways_asked: [[u64; 2]; 3],
 }
+
+/// The walks of one kind planned (lesson 6 of the paths), counted by
+/// [`PLAN_TALLY`]'s names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct PlanTally([u64; PLAN_TALLY.len()]);
+
+/// What a [`PlanTally`] counts: the walks planned; their target in
+/// sight; under 10 tiles away; how each was had (the straight step, read
+/// back, searched); what it set off on; the tiles the searches expanded.
+const PLAN_TALLY: [&str; 12] = [
+    "plans", "in_sight", "under_10", "step", "kept", "searched", "path", "past", "skirt",
+    "straight", "give_up", "work",
+];
 
 /// A fieldless enum's name in snake case (`GoHome` → `go_home`).
 fn snake(debug: &impl std::fmt::Debug) -> String {
@@ -235,8 +255,47 @@ impl WalksProbe {
         self.everyone(world, content, false);
     }
 
+    /// The walks the world planned in a tick, each by the kind of walk:
+    /// the why of the order it set off on (still held: its walk is told
+    /// among this tick's events), `again` for a look again.
+    fn plans(&mut self, world: &World) {
+        for note in world.plan_notes() {
+            let kind = if note.ordered {
+                let track = self.track(note.body);
+                track
+                    .order
+                    .and_then(|c| self.codes.get(usize::from(c)))
+                    .and_then(|code| code.split(':').nth(1))
+                    .unwrap_or("unnamed")
+                    .to_owned()
+            } else {
+                "again".to_owned()
+            };
+            let tally = &mut self.plans.entry(kind).or_default().0;
+            let named = |name: &str| PLAN_TALLY.iter().position(|n| *n == name);
+            for name in [
+                Some("plans"),
+                note.in_sight.then_some("in_sight"),
+                (note.tiles < 10).then_some("under_10"),
+                Some(note.how),
+                Some(note.plan),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let Some(i) = named(name) {
+                    tally[i] += 1;
+                }
+            }
+            if let Some(i) = named("work") {
+                tally[i] += u64::from(note.work);
+            }
+        }
+    }
+
     /// The world's events of a tick.
     pub fn events(&mut self, world: &World, content: &Content, events: &[Event]) {
+        self.plans(world);
         for event in events {
             match event {
                 Event::DayStarted { .. } => self.everyone(world, content, true),
@@ -358,6 +417,7 @@ impl WalksProbe {
     /// At the run's end: the world's count of the walks planned.
     pub fn finish(&mut self, world: &World) {
         self.path_searches = world.path_searches();
+        self.ways_asked = world.ways_asked();
     }
 
     /// How many turning points were kept.
@@ -396,6 +456,21 @@ impl WalksProbe {
             "walks_with_no_way": no_way,
             "path_searches_in_sight": in_sight,
             "path_searches_in_sight_failed": in_sight_no_way,
+            // Lesson 6 of the paths (8 December 2026): the walks planned
+            // by kind of walk, and the searches read back.
+            "plans_by_kind": self.plans.iter().map(|(kind, tally)| {
+                let counts: serde_json::Map<String, Value> = PLAN_TALLY
+                    .iter()
+                    .zip(tally.0)
+                    .map(|(name, n)| ((*name).to_owned(), json!(n)))
+                    .collect();
+                (kind.clone(), Value::Object(counts))
+            }).collect::<serde_json::Map<String, Value>>(),
+            "ways_asked": {
+                "walk": self.ways_asked[0],
+                "look": self.ways_asked[1],
+                "leash": self.ways_asked[2],
+            },
             "grown_days": self.grown_days,
             "grown_walked_m": self.grown_walked_mm / 1000,
             "trace_points": self.points(),
