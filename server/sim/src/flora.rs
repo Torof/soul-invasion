@@ -444,11 +444,12 @@ fn fit(kind: &Kind, weights: &[u32; PLACES.len()], best: u32, ground: &Ground) -
     if best == 0 || !ground.rooted {
         return 0;
     }
-    let weight = (0..PLACES.len())
-        .filter(|i| ground.places & (1 << i) != 0)
-        .map(|i| weights[i])
-        .max()
-        .unwrap_or(0);
+    // The best weight of its places, read bit by bit (one to three).
+    let (mut weight, mut bits) = (0, ground.places);
+    while bits != 0 {
+        weight = weight.max(weights[bits.trailing_zeros() as usize]);
+        bits &= bits - 1;
+    }
     if weight == 0 {
         return 0;
     }
