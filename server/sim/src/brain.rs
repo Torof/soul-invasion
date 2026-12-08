@@ -12851,9 +12851,20 @@ fn look_timed(
     mind.food.retain(|item, (pos, _)| {
         !in_sight(*pos) || seen.binary_search_by_key(item, |&(i, _)| i).is_ok()
     });
+    // What it saw again is changed in place, one walk along what it
+    // remembers, both in id order; only the new is inserted (lot 2 of the
+    // tables, 8 December 2026: an insert of each, a search down the tree,
+    // cost a run 0.3 % of its instructions).
+    let mut new = Vec::new();
+    let mut known = mind.food.iter_mut().peekable();
     for (item, pos) in seen {
-        mind.food.insert(item, pos);
+        while known.next_if(|(k, _)| **k < item).is_some() {}
+        match known.peek_mut() {
+            Some((k, held)) if **k == item => **held = pos,
+            _ => new.push((item, pos)),
+        }
     }
+    mind.food.extend(new);
     let plants_from = Instant::now();
     nanos.look_food += cost::since_until(food_from, plants_from);
     // Trees and plants bearing food, seen again only some steps away:

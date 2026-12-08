@@ -367,8 +367,10 @@ impl Reserve {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Reserves {
     by_camp: BTreeMap<Pos, Reserve>,
-    /// Every heap of a reserve, with its camp.
-    camp_of: BTreeMap<ItemId, Pos>,
+    /// Every heap of a reserve, with its camp: found by the heap's number
+    /// (lot 2 of the tables, 8 December 2026: a look asks it of each
+    /// piece of food it sees).
+    camp_of: crate::table::ById<ItemId, Pos>,
     /// The campements (D64): which fire each home is of, and the homes of
     /// each; kept here, beside the reserves keyed by their fires.
     pub(super) camps: crate::campement::Campements,
@@ -769,8 +771,8 @@ impl Reserves {
             if !taken {
                 reserve.items.remove(&item);
             }
-            if let std::collections::btree_map::Entry::Vacant(heap) = self.camp_of.entry(into) {
-                heap.insert(camp);
+            if !self.camp_of.contains_key(&into) {
+                self.camp_of.insert(into, camp);
                 reserve.items.insert(into);
             }
         }
