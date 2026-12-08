@@ -8328,11 +8328,16 @@ impl Brains {
         goers.clear();
         // The law of sleep at this tick's hour, read once for all.
         let mut sleep_hour = world.sleep_hour(rules);
-        // Bodies and minds both by id: one walk through each.
+        // Bodies and minds both by id: one walk through each, a step at a
+        // time (the tables by number, lot 2, 8 December 2026: a halving
+        // of the bodies left for each mind cost a run 1.3 % of its
+        // instructions; a mind's body is all but always the next one).
         let (bodies, mut at) = (world.bodies(), 0);
         let map_cost = &mut self.cost;
         self.minds.retain(|&id, mind| {
-            at += bodies[at..].partition_point(|b| b.id() < id);
+            while bodies.get(at).is_some_and(|b| b.id() < id) {
+                at += 1;
+            }
             let body = bodies
                 .get(at)
                 .filter(|b| b.id() == id && b.condition().vitality.points() > 0);
