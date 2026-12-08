@@ -3170,6 +3170,21 @@ impl World {
         changes.version += 1;
     }
 
+    /// Forgets, in every chunk, the picks of a crop's year before last,
+    /// as the cycle `cycle` starts (the year's crops kept light, 8 December
+    /// 2026): read no more, as [`World::record_pick`] forgets them where
+    /// men pick again, here where nobody does. A crop's year is the
+    /// cycle's or the one before ([`crops::on_plant`]), so no read changes:
+    /// the chunk's version stays, as men changed nothing.
+    fn forget_old_picks(&mut self, cycle: u64) {
+        let before = cycle.saturating_sub(1);
+        for changes in self.changes.values_mut() {
+            if changes.picked.values().any(|p| p.year < before) {
+                Arc::make_mut(changes).forget_picked_before(before);
+            }
+        }
+    }
+
     /// The rock under each tile of `chunk`, row by row (D42), drawn from
     /// the seed the first time it is asked for and held a while
     /// ([`ground::Ground`]); `None` on a map made by the first generator
@@ -4088,6 +4103,9 @@ impl World {
             self.spoil(rules, events);
             self.rot_away(rules, events);
             self.water_day(rules, events);
+        }
+        if now.is_day_start() && now.day_of_cycle == 1 {
+            self.forget_old_picks(now.cycle);
         }
         if now.is_season_start() {
             events.push(Event::SeasonStarted {
