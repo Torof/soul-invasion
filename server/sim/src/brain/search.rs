@@ -757,19 +757,24 @@ impl Brains {
                 if present.contains(&k) || nights == 0 {
                     continue;
                 }
-                if seen.lives.is_some_and(|(_, since)| {
-                    day.saturating_sub(since) > search.lives_seasons * season
-                }) {
-                    seen.lives = None;
-                }
+                // Known to live elsewhere, not missed for `lives_seasons`;
+                // then missed, it is searched where it lives, and kept as
+                // living there (amended 8 December 2026: before, it was
+                // forgotten, searched where last seen, and believed dead
+                // the next dawn by its silence alone).
+                let lives_fresh = seen.lives.is_some_and(|(_, since)| {
+                    day.saturating_sub(since) <= search.lives_seasons * season
+                });
                 // Searched already, this absence; one known to live
                 // elsewhere is said so all the same. Missed still, it
-                // reads its hope by what it learnt (7 December 2026).
-                if seen.settled && seen.lives.is_none() {
+                // reads its hope by what it learnt (7 December 2026); not
+                // one known to live elsewhere: its silence alone makes it
+                // believed dead by nobody (8 December 2026).
+                if seen.settled && !lives_fresh {
                     let in_sight = world
                         .body(k)
                         .is_some_and(|b| alive(b) && within(b.pos(), here, sight));
-                    if !in_sight {
+                    if !in_sight && seen.lives.is_none() {
                         seen.out = seen.out.max(nights);
                         if !mind.absences.hopes(nights) {
                             lost.push((p, k, seen.tie, nights, seen.day));
@@ -793,7 +798,7 @@ impl Brains {
                     seen.alive_again(k, &mut mind.absences);
                     (seen.day, seen.at) = (day, at);
                     Some(Quiet::SeenAtCamp)
-                } else if seen.lives.is_some() {
+                } else if lives_fresh {
                     Some(Quiet::LivesElsewhere)
                 } else if day.saturating_sub(seen.fire_day) <= usual {
                     Some(Quiet::Usual)
@@ -915,7 +920,7 @@ impl Brains {
         }
         let said = young.iter().find_map(|&child| {
             let seen = self.minds.get(&child)?.kin.get(&who)?;
-            let to = seen.going.unwrap_or(seen.at);
+            let to = seen.searched_at();
             (!within(to, camp, HOME_TILES)).then_some((child, to))
         });
         let Some((child, to)) = said else {
@@ -1034,7 +1039,7 @@ impl Brains {
                         continue;
                     };
                     seen.settled = true;
-                    let to = seen.going.unwrap_or(seen.at);
+                    let to = seen.searched_at();
                     let (said, nights) = (seen.going.is_some(), day.saturating_sub(seen.day));
                     if stays == Some(Stayed::Young) {
                         young.push(p);
@@ -1075,7 +1080,7 @@ impl Brains {
                             let (Some(seen), Some(from)) = (seen, world.body(helper)) else {
                                 continue;
                             };
-                            let to = seen.going.unwrap_or(seen.at);
+                            let to = seen.searched_at();
                             self.news.push(News::Search {
                                 body: helper,
                                 who,
@@ -1153,6 +1158,16 @@ impl KinSeen {
             absences.back_after(who, self.out);
         }
         self.out = 0;
+    }
+
+    /// Where it is searched (amended 8 December 2026): where it is known
+    /// to live, when at another hearth; else the place it said it was
+    /// going to; else where it was last seen.
+    pub(super) fn searched_at(&self) -> Pos {
+        self.lives
+            .map(|(home, _)| home)
+            .or(self.going)
+            .unwrap_or(self.at)
     }
 
     /// An absence lived, ended today by its death: the nights since the

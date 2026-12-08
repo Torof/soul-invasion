@@ -1032,3 +1032,80 @@ fn kin_at_one_circle_live_at_one_campement_though_a_bed_moved_at_dawn() {
         Some(far)
     );
 }
+
+#[test]
+fn one_known_to_live_elsewhere_is_searched_where_it_lives_never_believed_dead_by_silence() {
+    // 8 December 2026 (the project lead: « pour le délai de cru mort,
+    // oui, c'est beaucoup mieux »): a close one known to live at another
+    // hearth is not missed for `lives_seasons`; then missed, it is
+    // searched at the hearth it lives at, not where it was last seen, and
+    // its silence alone never makes it believed dead.
+    let (mut world, rules, mut brains, husband, wife) = couple();
+    brains.sync_camps(&world, &rules);
+    let far = Pos::new(150, 8);
+    brains.minds.get_mut(&wife).unwrap().ways.home = far;
+    brains.minds.get_mut(&husband).unwrap().care = 100;
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
+    assert_eq!(
+        brains.minds[&husband].kin[&wife]
+            .lives()
+            .map(|(home, _)| home),
+        Some(far)
+    );
+    steps(&mut brains);
+    // She goes home, out of his sight, and they never sit together again.
+    put(&mut world, &rules, wife, Pos::new(250, 250));
+    let season = world.calendar().days_per_cycle() / 4;
+    let lives = rules.needs.search.as_ref().unwrap().lives_seasons;
+    let mut told = Vec::new();
+    for _ in 0..=(lives * season + 3 * season) {
+        next_day(&mut world);
+        brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
+        told.extend(steps(&mut brains));
+        // He never leaves: what he would search is what is checked.
+        brains.minds.get_mut(&husband).unwrap().search = None;
+    }
+    let to: Vec<Pos> = told
+        .iter()
+        .filter_map(|t| match t.2 {
+            SearchStep::Begun { to, .. } => Some(to),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(to, [far], "searched once, where she lives: {told:?}");
+    assert!(
+        !told
+            .iter()
+            .any(|t| matches!(t.2, SearchStep::AssumedDead { .. })),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_founder_hopes_about_eight_nights_sixteen_at_most() {
+    // The founders' kit (8 December 2026; D30 placeholders): returns up
+    // to eight nights for all, one return of nine to sixteen against one
+    // to three deaths away: a quarter hope through sixteen, none longer.
+    let (world, rules, mut brains, _, _) = couple();
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    let mut world = world;
+    let (mut eight, mut sixteen, mut longer) = (0, 0, 0);
+    let ids: Vec<BodyId> = (0..200)
+        .map(|_| {
+            let id = world.spawn_body(Pos::new(7, 7));
+            world.set_birth(id, 30 * per_year, Sex::Male);
+            brains.adopt_at(&world, &rules, id, CAMP);
+            id
+        })
+        .collect();
+    for id in ids {
+        brains.start_absences(&world, &rules, id);
+        let a = &brains.minds[&id].absences;
+        eight += u32::from(a.hopes(8));
+        sixteen += u32::from(a.hopes(16));
+        longer += u32::from(a.hopes(17));
+    }
+    assert_eq!(eight, 200);
+    assert!((20..=80).contains(&sixteen), "{sixteen}");
+    assert_eq!(longer, 0);
+}

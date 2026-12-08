@@ -1247,8 +1247,8 @@ impl Search {
             findings_kept: 4,
             starting: Some(StartingAbsences {
                 from_years: 16,
-                returns: vec![24, 12, 8, 6, 4, 2, 1, 0],
-                dead: 1,
+                returns: vec![24, 12, 8, 6, 1, 0, 0, 0],
+                dead: 2,
                 spread_permille: (500, 1500),
             }),
         }
@@ -3655,7 +3655,11 @@ impl Problems {
 pub struct Family {
     /// What leaving its spouse behind costs, a day.
     pub spouse_permille: u32,
-    /// What leaving each of its young children behind costs, a day.
+    /// What leaving each of its young children behind costs, a day (a
+    /// night apart from one, D61). With the dependence count and its
+    /// attachment (D69, amended 8 December 2026), a move's weighing reads
+    /// the parent's side of attachment instead
+    /// (`dependence.attachment_permille`).
     pub child_permille: u32,
 }
 
@@ -3818,6 +3822,18 @@ pub struct Dependence {
     /// home. 0: nobody keeps to anyone by the count.
     #[serde(default)]
     pub keeps_to_permille: u32,
+    /// What attachment weighs at full force in a move's weighing, in per
+    /// mille of a day of need (D69, amended 8 December 2026; the project
+    /// lead: « c'est la loi de l'attachement… une loi du cerveau »), both
+    /// ways: a body's figure going pulls it there, staying holds it here,
+    /// by this times the attachment curve at its age
+    /// (`ages.attachment_by_age`), its innate attachment and its alarm; a
+    /// parent leaving a child of its own behind, by this times the curve
+    /// at the child's age and its own care for its children. 0:
+    /// attachment weighs nothing, and a parent weighs its children by
+    /// `family.child_permille` and what it fed them.
+    #[serde(default)]
+    pub attachment_permille: u32,
 }
 
 impl Dependence {
@@ -5117,6 +5133,15 @@ pub struct Ages {
     /// and its gathering go at it. Empty: every age at 100.
     #[serde(default)]
     pub young_pace_by_age: Vec<(u32, u32)>,
+    /// The force of attachment by the child's age, in percent of its full
+    /// force (D69, amended 8 December 2026; the project lead: « c'est la
+    /// loi de l'attachement, c'est pas quelque chose d'écrit précisément,
+    /// c'est une loi du cerveau »; Bowlby 1969): (years, percent), the
+    /// ages rising, straight lines between them, the first held before and
+    /// the last after. Both ways: the child's pull towards its figure, and
+    /// its parent's towards it. Empty: every age at 100.
+    #[serde(default)]
+    pub attachment_by_age: Vec<(u32, u32)>,
     /// The old from this age walk and gather at `slow_pace_percent` of a
     /// grown body's pace.
     pub slow_over_years: u32,
@@ -5142,6 +5167,7 @@ impl Default for Ages {
             nursing_percent: 100,
             weaned_years: 0,
             young_pace_by_age: Vec::new(),
+            attachment_by_age: Vec::new(),
             slow_over_years: u32::MAX,
             slow_pace_percent: 100,
             carrying_pace_percent: 100,
@@ -5652,6 +5678,17 @@ impl Ages {
             100
         } else {
             u32::try_from(along(&self.young_pace_by_age, age_milli, 1)).unwrap_or(100)
+        }
+    }
+
+    /// The force of attachment at `age_milli`, in percent of its full
+    /// force ([`Ages::attachment_by_age`]).
+    #[must_use]
+    pub fn attachment_percent(&self, age_milli: u64) -> u32 {
+        if self.attachment_by_age.is_empty() {
+            100
+        } else {
+            u32::try_from(along(&self.attachment_by_age, age_milli, 1)).unwrap_or(100)
         }
     }
 
@@ -6510,7 +6547,12 @@ impl Content {
         )?;
         let ages = &needs.ages;
         // The young's pace in percent as the need (the children's lot).
-        for &(years, percent) in ages.need_by_age.iter().chain(&ages.young_pace_by_age) {
+        for &(years, percent) in ages
+            .need_by_age
+            .iter()
+            .chain(&ages.young_pace_by_age)
+            .chain(&ages.attachment_by_age)
+        {
             at_most("needs.ron", "ages.need_by_age (years)", years, THOUSAND)?;
             at_most("needs.ron", "ages.need_by_age (percent)", percent, WEIGHT)?;
         }

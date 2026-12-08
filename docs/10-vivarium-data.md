@@ -405,7 +405,7 @@ clock, the only field no seed decides.
 | `move_calls[].weighed[].sick` | Its illness showed as it weighed the tale (its own signs, felt; not while it incubates): its urgency counted its fever (N9, 3 December 2026) | bool |
 | `move_calls[].kept_from` | When the caller is a spouse telling a call it kept until its spouse was present: who first called it; `null` otherwise | integer |
 | `move_calls[].caller_weighed` | When its spouse said no, how the caller weighed its own going, trusting itself (D56, amended 24 November 2026): `balance_permille`, `joined` (`false`: it stayed with its spouse and keeps the call); `null` otherwise | |
-| `move_calls[].unheard[]` | Each present grown who did not weigh it: `body`, `spouse`, `why` (`before`: it spoke before the caller, its day said; `spouse_away`: its spouse was not at the fire, it keeps the call; `trial`: under a trial; `child`: under sixteen) | |
+| `move_calls[].unheard[]` | Each present grown who did not weigh it: `body`, `spouse`, `why` (`before`: it spoke before the caller, its day said; `spouse_away`: its spouse was not at the fire, it keeps the call; `child_away`: a young child of its own living with it was not at the fire, it keeps the call (8 December 2026); `trial`: under a trial; `child`: under sixteen) | |
 | `move_calls[].caller_weighed.balance_permille`, `.joined` | The caller's own balance and whether it went (above) | |
 | `move_calls[].unheard[].body`, `.spouse`, `.why` | Who did not weigh it, its spouse, why (above) | |
 | `moving.felt[]` | Each move felt at nightfall, then called at the dawn's fire (amended 24 November 2026: a move is a consequence), in order | list |
@@ -1240,6 +1240,7 @@ clock, the only field no seed decides.
 | `children.bands[].went_with_mother` | At a mother's change of camp (dawn to dawn), her children of the band whose camp is hers after it | count |
 | `children.bands[].stayed_behind` | Those whose camp is not hers after it | count |
 | `children.mother_moves` | Mothers' changes of camp with a living child under sixteen | count |
+| `children.left[]` | Each child under sixteen that stayed when its mother changed camp (8 December 2026): `day`, `child`, `mother`, `age_milli` | |
 | `children.deaths[]` | Each death under sixteen: `body`, `day`, `age_milli`, `cause` (the `people[].died.cause` keys), `nearest_grown_tiles` (to the nearest living body of sixteen or more; null if none), `mother_tiles` (null if she is dead or unknown), `person` and `person_tiles` (its person by the dependence count and how far), `strength_permille` | list |
 | `inventory.growing_percent` | A list is flagged when its size per person alive grew by more than this over the last two cycles (25) | per cent |
 | `inventory.taken[]` | What grows (7 December 2026, the project lead: « qu'il n'y ait pas des listes qui augmentent de façon infinie »): every list of the world and the minds not bounded by construction, counted at the run's start, at each cycle's end and at the run's end (`sim::inventory`, `vivarium/src/inventory.rs`; what is not counted and why: below the table). Each list is `[total, per person alive]` | list of objects |

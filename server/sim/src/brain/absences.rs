@@ -503,7 +503,7 @@ mod tests {
                 "{i}: {n} of {count}"
             );
         }
-        assert!((1..=2).contains(&held.dead));
+        assert!((1..=3).contains(&held.dead));
         assert_eq!(brains.minds[&child].absences, Absences::default());
     }
 
