@@ -386,11 +386,6 @@ pub struct Size {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Carte {
     marks: Vec<Landmark>,
-    /// The landmarks' numbers, in their order, beside them: a landmark is
-    /// found by halving these few bytes, not the landmarks themselves (lot
-    /// 2 of the tables, 8 December 2026: the halving of the landmarks cost
-    /// a run 0.4 % of its instructions).
-    ids: Vec<u32>,
     routes: Vec<Route>,
     next_id: u32,
     /// The landmark the day's thread started from.
@@ -935,7 +930,6 @@ impl Carte {
         self.news = self.news.wrapping_add(1);
         let id = self.next_id;
         self.next_id += 1;
-        self.ids.push(id);
         self.marks.push(Landmark {
             id,
             kind,
@@ -1084,7 +1078,6 @@ impl Carte {
         }
         self.changed();
         self.marks.retain(|m| !gone.contains(&m.id));
-        self.ids.retain(|id| !gone.contains(id));
         self.faded.extend(std::iter::repeat_n(why, gone.len()));
         self.lived = self.lived.wrapping_add(1);
     }
@@ -1492,7 +1485,6 @@ impl Carte {
                 break;
             };
             let gone = self.marks.remove(i);
-            self.ids.remove(i);
             evicted += 1;
             if gone.barred.is_some() {
                 self.faded.push(Fade::Room);
@@ -1778,8 +1770,7 @@ impl Carte {
     /// The index of the landmark `id` (the landmarks are kept in the
     /// order of their numbers).
     fn index(&self, id: u32) -> Option<usize> {
-        debug_assert_eq!(self.ids.len(), self.marks.len(), "the numbers beside");
-        self.ids.binary_search(&id).ok()
+        self.marks.binary_search_by_key(&id, |m| m.id).ok()
     }
 
     /// Each landmark's routes, read once while its landmarks and routes
@@ -1895,7 +1886,6 @@ impl Carte {
     pub fn size(&self) -> Size {
         let elbows: usize = self.routes.iter().map(|r| r.elbows.len()).sum();
         let bytes = self.marks.len() * std::mem::size_of::<Landmark>()
-            + self.ids.len() * std::mem::size_of::<u32>()
             + self.routes.len() * std::mem::size_of::<Route>()
             + (elbows + self.thread.len()) * std::mem::size_of::<Pos>()
             + self
