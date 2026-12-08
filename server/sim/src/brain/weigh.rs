@@ -467,13 +467,8 @@ pub(super) fn out_kj(
     if child && !searching_home {
         return u64::MAX;
     }
-    let attached = if child {
-        figure_away(world, rules, (mind, here))
-            .then(|| {
-                super::attachment_force_in(world, rules, (body, mind), too_dark(world, rules, here))
-            })
-            .unwrap_or(0)
-            .max(0)
+    let attached = if child && figure_away(world, rules, (mind, here)) {
+        super::attachment_force_in(world, rules, (body, mind), too_dark(world, rules, here)).max(0)
     } else {
         0
     };

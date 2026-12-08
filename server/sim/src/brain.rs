@@ -14037,7 +14037,7 @@ fn decide_own(
         // down (seed 733 of map C′: 57 of 84 lost in the dark were stopped
         // so, mid-search).
         let lost_off_its_way = mind.blocked.is_some()
-            && !mind.detour.is_some_and(|d| d.goal == camp)
+            && mind.detour.is_none_or(|d| d.goal != camp)
             && here != camp
             && too_dark(world, rules, here)
             && !home_ground(rules, here, camp)
@@ -27228,8 +27228,10 @@ mod tests {
         (mind.stopped, mind.blocked) = (true, None);
         let still = decide_alone(&world, &rules, id, mind).expect("home still");
         assert_eq!(still.intention, to(mind.ways.home));
-        // At night, barred with no way it knows, it lies down there
-        // rather than stand awake till dawn.
+        // At night, barred with no way it knows, it searches a way round
+        // as by day (the dark weighed, 8 December 2026: before, the dark
+        // cut its search and it lay down at once); its search given up, it
+        // lies down there rather than stand awake till dawn.
         let mut events = Vec::new();
         while !world.is_night(&rules) {
             world.advance(50, &rules, &mut events);
@@ -27238,6 +27240,16 @@ mod tests {
             (body.condition.thirst, body.condition.hunger) = (Gauge::at(0), Gauge::at(0));
         }
         let mind = brains.minds.get_mut(&id).unwrap();
+        (mind.doing, mind.stopped) = (Doing::Home, true);
+        mind.blocked = Some(Blockage::Water);
+        let search = decide_alone(&world, &rules, id, mind).expect("it searches");
+        assert!(
+            matches!(search.intention, Intention::MoveTo { .. }),
+            "{search:?}"
+        );
+        assert!(mind.detour.is_some_and(|d| d.goal == mind.ways.home));
+        mind.detour = None;
+        mind.give_up(mind.ways.home);
         (mind.doing, mind.stopped) = (Doing::Home, true);
         mind.blocked = Some(Blockage::Water);
         let night = decide_alone(&world, &rules, id, mind).expect("it lies down");
