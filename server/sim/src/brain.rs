@@ -5276,10 +5276,25 @@ fn bound_goes(
     world.bodies().iter().any(|c| {
         (c.mother() == Some(id) || c.father() == Some(id))
             && c.condition().vitality.points() > 0
-            && follows(c.id()) != Some(id)
-            && going(c.id())
+            && keeper(c, follows) != Some(id)
+            && child_goes(c, (going, follows))
             && child_weight(world, rules, mind, c) > 0
     })
+}
+
+/// The one `child` keeps to at the fire, or its carrier when it is carried
+/// (a carried body keeps to no one: its carrier holds it, [`keeps_to`]).
+fn keeper(child: &Body, follows: Follows) -> Option<BodyId> {
+    follows(child.id()).or_else(|| child.carried_by())
+}
+
+/// Whether `child` goes tonight, as its parent sees it at the fire: its
+/// own hand up, or the one it keeps to, or its carrier, going (8 December
+/// 2026: an infant raises no hand; its parents had weighed it as left
+/// behind even in its mother's arms, and a couple with a newborn never
+/// went).
+fn child_goes(child: &Body, (going, follows): (Goes, Follows)) -> bool {
+    going(child.id()) || keeper(child, follows).is_some_and(going)
 }
 
 /// What `body` burns a day, in kilojoules: what its gathered kJ are set
@@ -21451,11 +21466,12 @@ fn family_left(
         // nothing, as it sees.
         for child in world.bodies() {
             let ours = child.mother() == Some(id) || child.father() == Some(id);
-            if !ours || !alive(child.id()) || follows(child.id()) == Some(id) {
+            if !ours || !alive(child.id()) || keeper(child, follows) == Some(id) {
                 continue;
             }
             let weight = child_weight(world, rules, mind, child);
-            pull += side(u32::try_from(weight).unwrap_or(u32::MAX), going(child.id()));
+            let goes = child_goes(child, (going, follows));
+            pull += side(u32::try_from(weight).unwrap_or(u32::MAX), goes);
         }
     } else if family.child_permille > 0 && !dep.decides() {
         for child in world.bodies() {
@@ -31930,6 +31946,29 @@ mod tests {
         // No full force: nothing.
         rules.needs.dependence.attachment_permille = 0;
         assert_eq!(left(&world, &rules, &brains, false, false), 0);
+    }
+
+    #[test]
+    fn a_carried_infant_goes_with_its_carrier_in_its_parents_weighing() {
+        // A carried infant raises no hand at the fire (8 December 2026):
+        // its carrier holds it. Its mother carrying it weighs nothing for
+        // it; its father weighs it going when she goes.
+        let (mut world, rules, brains, mother, child) = attached(0);
+        let father = BodyId(3);
+        world.set_parents(child, Some(mother), Some(father));
+        assert!(world.carry(mother, child));
+        let left = |parent: BodyId, mother_goes: bool| {
+            let going = |b: BodyId| mother_goes && b == mother;
+            family_left(
+                &world,
+                &rules,
+                (parent, &brains.minds[&parent], None),
+                (&going, &|_| None),
+            )
+        };
+        assert_eq!(left(mother, false), 0, "in her arms");
+        assert_eq!(left(father, true), 3000);
+        assert_eq!(left(father, false), -3000);
     }
 
     #[test]
