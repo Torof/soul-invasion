@@ -40,6 +40,7 @@ pub mod open_ground;
 pub mod plan;
 pub mod relief;
 pub mod sky;
+pub mod table;
 pub mod time;
 pub mod trees;
 pub mod water;
@@ -1106,6 +1107,15 @@ impl Body {
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
 pub struct ItemId(pub u64);
+
+/// A stored item is found by its number (the tables by number, 8 December
+/// 2026); a natural item taken, named by its place ([`items::NATURAL`]
+/// and above), is kept beside.
+impl table::Numbered for ItemId {
+    fn number(self) -> Option<usize> {
+        (self.0 < items::NATURAL).then(|| usize::try_from(self.0).expect("a 64-bit machine"))
+    }
+}
 
 /// Where an item is: in exactly one place at a time (D35).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -2337,7 +2347,7 @@ pub struct World {
     /// ground's own (dead wood, pebbles) are made per chunk and never
     /// stored ([`items`]). Written as the list it always was, in id order.
     #[serde(serialize_with = "write_items")]
-    items: BTreeMap<ItemId, Item>,
+    items: table::ById<ItemId, Item>,
     next_item: u64,
     /// Whether the ground drops natural items ([`items`]); false for worlds
     /// made before them, whose scattered items are all in `items`.
@@ -2595,7 +2605,7 @@ fn write_remains<S: serde::Serializer>(
 }
 
 fn write_items<S: serde::Serializer>(
-    items: &BTreeMap<ItemId, Item>,
+    items: &table::ById<ItemId, Item>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     serializer.collect_seq(items.values())
@@ -2783,7 +2793,7 @@ impl World {
             map: Arc::new(map),
             bodies: Vec::new(),
             next_body: 1,
-            items: BTreeMap::new(),
+            items: table::ById::new(),
             next_item: 1,
             natural: false,
             changes: BTreeMap::new(),
