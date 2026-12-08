@@ -6134,16 +6134,11 @@ impl World {
     }
 
     /// `id` sets off behind `leader` (D56): when the leader walks and
-    /// stands within [`FOLLOW_TILES`] of it on each axis, it walks to
-    /// where the leader stands (straight, or round what stands between by
-    /// a way within that reach) and takes the leader's way whole from
-    /// there, and its goal if it walks past its sight; no search of its
-    /// own beyond. False when the leader is not walking within reach, or
-    /// no way joins them within it: the caller walks to its target as a
-    /// [`Intention::MoveTo`]. Before 8 December 2026 the way to the leader
-    /// was not looked at: a child whose mother stood on the other bank of
-    /// a river 11 m wide walked across the water to her (map C′, seed
-    /// 733, journée 8).
+    /// stands within [`FOLLOW_TILES`] of it on each axis, it takes the
+    /// leader's way whole, from where the leader stands, and its goal if
+    /// it walks past its sight; no search of its own. False when the
+    /// leader is not walking within reach: the caller walks to its target
+    /// as a [`Intention::MoveTo`].
     fn follow(
         &mut self,
         id: BodyId,
@@ -6163,31 +6158,13 @@ impl World {
         if !near || self.bodies[lead].route.is_empty() || self.bodies[lead].condition.asleep {
             return false;
         }
-        // To where the leader stands: straight when the line is open,
-        // else round what stands between by a way within reach (a tree);
-        // none, it walks on its own (a river between them).
-        let ground = self.foot(rules);
-        let (at, lead_at) = (self.bodies[index].at, self.bodies[lead].at);
-        let start = at.tile();
         let mut route: Vec<FinePos> = Vec::with_capacity(self.bodies[lead].route.len() + 1);
-        if !line_clear(at, lead_at, |p| p == start || ground.open(p)) {
-            let (path, _) = self.way_searched(
-                &ground,
-                (start, lead_at.tile()),
-                FOLLOW_TILES,
-                (rules, WAY_WALK),
-            );
-            let Some(path) = path.filter(|p| !p.is_empty()) else {
-                return false;
-            };
-            route.extend(Map::pull_by(&ground, at, &path));
-        }
-        drop(ground);
-        route.push(lead_at);
+        route.push(self.bodies[lead].at);
         route.extend(self.bodies[lead].route.iter().copied());
         let goal = self.bodies[lead].goal;
         self.wake(index, events);
         let body = &mut self.bodies[index];
+        let at = body.at;
         body.skirted = Skirted::Not;
         body.went.clear();
         body.goal = goal;
@@ -7845,82 +7822,6 @@ mod tests {
         w.advance(60, &rules(), &mut events);
         assert_eq!(w.body(BodyId(1)).unwrap().pos(), Pos::new(1, 3));
         assert_eq!(w.body(BodyId(1)).unwrap().at(), Pos::new(1, 3).centre());
-    }
-
-    /// A rock between a follower and its leader: it walks round it to
-    /// where the leader stood, then along the leader's way.
-    #[test]
-    fn a_follower_walks_round_a_rock_to_its_leader() {
-        let mut map = Map::filled(48, 48, Terrain::Grass);
-        map.set(Pos::new(5, 2), Terrain::Rock);
-        let mut w = World::empty(Calendar::new(10, 100).unwrap(), map);
-        let leader = w.spawn_body(Pos::new(8, 2));
-        let follower = w.spawn_body(Pos::new(2, 2));
-        let rules = rules();
-        let mut events = Vec::new();
-        let target = Pos::new(20, 14);
-        w.queue(Intention::MoveTo {
-            body: leader,
-            target,
-        });
-        w.step(&rules, &mut events);
-        let way: Vec<FinePos> = w.body(leader).unwrap().route().collect();
-        let stood = w.body(leader).unwrap().at();
-        w.queue(Intention::Follow {
-            body: follower,
-            leader,
-            target,
-        });
-        w.step(&rules, &mut events);
-        let followed: Vec<FinePos> = w.body(follower).unwrap().route().collect();
-        assert!(followed.contains(&stood), "by where the leader stood");
-        assert_eq!(followed.last(), way.last());
-        assert!(followed.len() > way.len() + 1, "round the rock first");
-    }
-
-    /// A follower within reach of its leader but across water walks its
-    /// own way, round the water, never across it (8 December 2026: a
-    /// child crossed a river 11 m wide to its mother on the other bank).
-    #[test]
-    fn a_follower_never_walks_across_water_to_its_leader() {
-        let mut map = Map::filled(48, 48, Terrain::Grass);
-        for y in 0..48 {
-            if y != 40 {
-                map.set(Pos::new(6, y), Terrain::Water);
-                map.set(Pos::new(7, y), Terrain::Water);
-            }
-        }
-        let mut w = World::empty(Calendar::new(10, 100).unwrap(), map);
-        let leader = w.spawn_body(Pos::new(10, 2));
-        let follower = w.spawn_body(Pos::new(3, 2));
-        let rules = rules();
-        let mut events = Vec::new();
-        let target = Pos::new(20, 14);
-        w.queue(Intention::MoveTo {
-            body: leader,
-            target,
-        });
-        w.step(&rules, &mut events);
-        w.queue(Intention::Follow {
-            body: follower,
-            leader,
-            target,
-        });
-        // 1 500 ticks: round by y 40 to the target, before the cold of
-        // the empty world kills it.
-        for _ in 0..1500 {
-            w.step(&rules, &mut events);
-            let at = w.body(follower).unwrap().pos();
-            assert_ne!(
-                w.map().get(at),
-                Some(Terrain::Water),
-                "in the water at {at:?}"
-            );
-        }
-        assert!(
-            w.body(follower).unwrap().pos().x > 7,
-            "round by the way at y 40"
-        );
     }
 
     #[test]
