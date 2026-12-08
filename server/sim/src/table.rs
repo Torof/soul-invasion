@@ -163,14 +163,13 @@ impl<K: Numbered, V> ById<K, V> {
 
     /// The value of `key`, inserted by `make` when it holds none.
     pub fn get_or_insert_with(&mut self, key: K, make: impl FnOnce() -> V) -> &mut V {
-        let s = match self.slot(key) {
-            Some(s) => s,
-            None => {
-                self.values.push((key, make()));
-                let s = self.values.len() - 1;
-                self.set_slot(key, Some(s));
-                s
-            }
+        let s = if let Some(s) = self.slot(key) {
+            s
+        } else {
+            self.values.push((key, make()));
+            let s = self.values.len() - 1;
+            self.set_slot(key, Some(s));
+            s
         };
         &mut self.values[s].1
     }
@@ -180,7 +179,12 @@ impl<K: Numbered, V> ById<K, V> {
         self.pages
             .iter()
             .flatten()
-            .flat_map(|page| page.slots.iter().filter(|&&s| s != 0).map(|&s| s as usize - 1))
+            .flat_map(|page| {
+                page.slots
+                    .iter()
+                    .filter(|&&s| s != 0)
+                    .map(|&s| s as usize - 1)
+            })
             .chain(self.beside.values().map(|&s| s as usize))
     }
 
@@ -282,18 +286,20 @@ mod tests {
         let mut tree = BTreeMap::new();
         let mut state = 7_u64;
         for step in 0..20_000_u64 {
-            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
             let id = if state >> 60 == 0 {
                 Id(2_000_000 + (state >> 40) % 300)
             } else {
                 Id((state >> 33) % 5_000)
             };
-            if (state >> 20) % 3 == 0 {
+            if (state >> 20).is_multiple_of(3) {
                 assert_eq!(table.remove(&id), tree.remove(&id));
             } else {
                 assert_eq!(table.insert(id, step), tree.insert(id, step));
             }
-            if step % 997 == 0 {
+            if step.is_multiple_of(997) {
                 table.retain(|k, v| (k.0 + *v) % 5 != 0);
                 tree.retain(|k, v| (k.0 + *v) % 5 != 0);
             }

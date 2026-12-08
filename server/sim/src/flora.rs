@@ -598,8 +598,9 @@ pub fn plants_in(
                 }
                 // Each plant of the patch on ground where its kind grows: a
                 // carpet stops where its place ends.
-                let grows =
-                    |at: FinePos| ground(at.tile()).is_some_and(|g| fit(kind, &weights[k], best[k], g) > 0);
+                let grows = |at: FinePos| {
+                    ground(at.tile()).is_some_and(|g| fit(kind, &weights[k], best[k], g) > 0)
+                };
                 lay_patch(
                     kind,
                     k,

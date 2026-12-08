@@ -95,7 +95,7 @@ impl<K: Ord + Copy, V> Lru<K, V> {
     /// The value held for `key`, which becomes the most recently used.
     pub fn get(&mut self, key: &K) -> Option<&V> {
         let at = *self.index.get(key)?;
-        self.to_newest(at);
+        self.make_newest(at);
         Some(&self.entries[at as usize].value)
     }
 
@@ -110,7 +110,7 @@ impl<K: Ord + Copy, V> Lru<K, V> {
     /// the same use.
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         let at = *self.index.get(key)?;
-        self.to_newest(at);
+        self.make_newest(at);
         Some(&mut self.entries[at as usize].value)
     }
 
@@ -120,7 +120,7 @@ impl<K: Ord + Copy, V> Lru<K, V> {
     pub fn insert(&mut self, key: K, value: V) {
         if let Some(&at) = self.index.get(&key) {
             self.entries[at as usize].value = value;
-            self.to_newest(at);
+            self.make_newest(at);
             return;
         }
         if self.entries.len() >= self.capacity && self.oldest != NONE {
@@ -223,7 +223,7 @@ impl<K: Ord + Copy, V> Lru<K, V> {
     }
 
     /// Entry `at` becomes the latest used.
-    fn to_newest(&mut self, at: u32) {
+    fn make_newest(&mut self, at: u32) {
         if self.newest != at {
             self.unlink(at);
             self.link_newest(at);
@@ -257,7 +257,9 @@ mod tests {
         let mut stamps: BTreeMap<u32, (u32, u64)> = BTreeMap::new();
         let mut state = 11_u64;
         for clock in 0..30_000_u64 {
-            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
             let key = u32::try_from((state >> 33) % 90).expect("small");
             match (state >> 20) % 4 {
                 0 => assert_eq!(cache.remove(&key), stamps.remove(&key).map(|(v, _)| v)),
@@ -271,14 +273,23 @@ mod tests {
                 _ => {
                     let value = u32::try_from(clock % 1000).expect("small");
                     if !stamps.contains_key(&key) && stamps.len() >= 50 {
-                        let oldest = *stamps.iter().min_by_key(|(_, (_, used))| *used).expect("full").0;
+                        let oldest = *stamps
+                            .iter()
+                            .min_by_key(|(_, (_, used))| *used)
+                            .expect("full")
+                            .0;
                         stamps.remove(&oldest);
                     }
                     stamps.insert(key, (value, clock));
                     cache.insert(key, value);
                 }
             }
-            assert!(cache.iter().map(|(k, v)| (*k, *v)).eq(stamps.iter().map(|(k, (v, _))| (*k, *v))));
+            assert!(
+                cache
+                    .iter()
+                    .map(|(k, v)| (*k, *v))
+                    .eq(stamps.iter().map(|(k, (v, _))| (*k, *v)))
+            );
         }
     }
 
@@ -318,7 +329,11 @@ mod tests {
             }
             assert!(cache.len() <= cache.capacity());
             assert_eq!(cache.entries.len(), cache.index.len(), "indexes agree");
-            assert_eq!(cache.by_use().count(), cache.len(), "the chain holds them all");
+            assert_eq!(
+                cache.by_use().count(),
+                cache.len(),
+                "the chain holds them all"
+            );
         }
         assert_eq!(cache.len(), 7);
         assert!((993..1000).all(|key| cache.contains(&key)));
