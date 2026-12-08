@@ -1,20 +1,24 @@
-//! A table by number: values found by their id's number, never by a walk
+//! Tables by number: values found by their id's number, never by a walk
 //! down a tree (the tables by number, 8 December 2026: the `BTreeMap`
 //! lookups were 12 % of a run's instructions).
 //!
-//! Ids are handed in order and die (an item eaten, a body dead): the
-//! values sit packed in one list, and a page of 1,024 ids says where each
-//! of its ids' value sits, 4 bytes an id. A page goes when its last id
-//! dies, so the memory follows the ids alive, never every id ever handed.
-//! An id with no number (an item of the ground, named by its place) is
-//! kept in a small tree beside; such ids sort after every numbered one.
+//! Ids are handed in order and die (an item eaten, a body dead): a page of
+//! 1,024 ids says where each of its ids' value sits in a list, 4 bytes an
+//! id. A page goes when its last id dies, so the memory follows the ids
+//! alive, never every id ever handed. An id with no number (an item of the
+//! ground, named by its place) is kept in a small tree beside; such ids
+//! sort after every numbered one.
 //!
-//! Read in id order ([`ById::iter`]), as the tree it replaces was: a
-//! value's place in the packed list is never read by a rule.
+//! Two lists: [`ById`] packs its values in any order (a value taken out is
+//! replaced by the last), for many values often taken out (the world's
+//! items); [`InOrder`] keeps them in id order (a value taken out closes
+//! the gap), for few values seldom taken out and walked in order to change
+//! them (the minds). Both read in id order, as the tree they replace did:
+//! a value's place in the list is never read by a rule.
 
 use std::collections::BTreeMap;
 
-/// An id a [`ById`] finds by its number.
+/// An id a table finds by its number.
 pub trait Numbered: Copy + Ord {
     /// The id's number, dense and handed in order; `None` for an id kept
     /// beside, which must sort after every id with a number.
@@ -24,55 +28,34 @@ pub trait Numbered: Copy + Ord {
 /// Ids in a page.
 const PAGE: usize = 1024;
 
-/// Where each id of a page has its value: its place in the packed list,
-/// plus one (0 for none), and how many it holds.
+/// Where each id of a page has its value: its place in the list, plus one
+/// (0 for none), and how many it holds.
 #[derive(Debug, Clone)]
 struct Page {
     slots: [u32; PAGE],
     held: u32,
 }
 
-/// Values by id: see the module.
+/// Where each id's value sits in a table's list.
 #[derive(Clone)]
-pub struct ById<K, V> {
+struct Slots<K> {
     pages: Vec<Option<Box<Page>>>,
     /// The ids without a number, each with its value's place.
     beside: BTreeMap<K, u32>,
-    /// The values, packed, each with its id.
-    values: Vec<(K, V)>,
 }
 
-impl<K, V> Default for ById<K, V> {
+impl<K> Default for Slots<K> {
     fn default() -> Self {
         Self {
             pages: Vec::new(),
             beside: BTreeMap::new(),
-            values: Vec::new(),
         }
     }
 }
 
-impl<K: Numbered, V> ById<K, V> {
-    /// An empty table.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// How many values it holds.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.values.len()
-    }
-
-    /// Whether it holds none.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
-    }
-
-    /// The place of `key`'s value in the packed list.
-    fn slot(&self, key: K) -> Option<usize> {
+impl<K: Numbered> Slots<K> {
+    /// The place of `key`'s value.
+    fn get(&self, key: K) -> Option<usize> {
         match key.number() {
             Some(n) => {
                 let page = self.pages.get(n / PAGE)?.as_ref()?;
@@ -84,7 +67,7 @@ impl<K: Numbered, V> ById<K, V> {
     }
 
     /// Sets the place of `key`'s value (`None` to forget it).
-    fn set_slot(&mut self, key: K, slot: Option<usize>) {
+    fn set(&mut self, key: K, slot: Option<usize>) {
         let packed = slot.map_or(0, |s| u32::try_from(s + 1).expect("fewer than 2^32 values"));
         match key.number() {
             Some(n) => {
@@ -123,57 +106,6 @@ impl<K: Numbered, V> ById<K, V> {
         }
     }
 
-    /// Whether it holds a value for `key`.
-    #[must_use]
-    pub fn contains_key(&self, key: &K) -> bool {
-        self.slot(*key).is_some()
-    }
-
-    /// The value of `key`.
-    #[must_use]
-    pub fn get(&self, key: &K) -> Option<&V> {
-        self.slot(*key).map(|s| &self.values[s].1)
-    }
-
-    /// The value of `key`, to change.
-    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
-        self.slot(*key).map(|s| &mut self.values[s].1)
-    }
-
-    /// Sets `key`'s value; the one it held, if any.
-    pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if let Some(s) = self.slot(key) {
-            return Some(std::mem::replace(&mut self.values[s].1, value));
-        }
-        self.values.push((key, value));
-        self.set_slot(key, Some(self.values.len() - 1));
-        None
-    }
-
-    /// Takes `key`'s value out; the last value packed takes its place.
-    pub fn remove(&mut self, key: &K) -> Option<V> {
-        let s = self.slot(*key)?;
-        self.set_slot(*key, None);
-        let (_, value) = self.values.swap_remove(s);
-        if let Some(&(moved, _)) = self.values.get(s) {
-            self.set_slot(moved, Some(s));
-        }
-        Some(value)
-    }
-
-    /// The value of `key`, inserted by `make` when it holds none.
-    pub fn get_or_insert_with(&mut self, key: K, make: impl FnOnce() -> V) -> &mut V {
-        let s = if let Some(s) = self.slot(key) {
-            s
-        } else {
-            self.values.push((key, make()));
-            let s = self.values.len() - 1;
-            self.set_slot(key, Some(s));
-            s
-        };
-        &mut self.values[s].1
-    }
-
     /// The places of the values, in id order.
     fn order(&self) -> impl Iterator<Item = usize> + '_ {
         self.pages
@@ -187,10 +119,98 @@ impl<K: Numbered, V> ById<K, V> {
             })
             .chain(self.beside.values().map(|&s| s as usize))
     }
+}
+
+/// Values by id, packed in any order: see the module.
+#[derive(Clone)]
+pub struct ById<K, V> {
+    slots: Slots<K>,
+    /// The values, packed, each with its id.
+    values: Vec<(K, V)>,
+}
+
+impl<K, V> Default for ById<K, V> {
+    fn default() -> Self {
+        Self {
+            slots: Slots::default(),
+            values: Vec::new(),
+        }
+    }
+}
+
+impl<K: Numbered, V> ById<K, V> {
+    /// An empty table.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How many values it holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Whether it holds none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// Whether it holds a value for `key`.
+    #[must_use]
+    pub fn contains_key(&self, key: &K) -> bool {
+        self.slots.get(*key).is_some()
+    }
+
+    /// The value of `key`.
+    #[must_use]
+    pub fn get(&self, key: &K) -> Option<&V> {
+        self.slots.get(*key).map(|s| &self.values[s].1)
+    }
+
+    /// The value of `key`, to change.
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.slots.get(*key).map(|s| &mut self.values[s].1)
+    }
+
+    /// Sets `key`'s value; the one it held, if any.
+    pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if let Some(s) = self.slots.get(key) {
+            return Some(std::mem::replace(&mut self.values[s].1, value));
+        }
+        self.values.push((key, value));
+        self.slots.set(key, Some(self.values.len() - 1));
+        None
+    }
+
+    /// Takes `key`'s value out; the last value packed takes its place.
+    pub fn remove(&mut self, key: &K) -> Option<V> {
+        let s = self.slots.get(*key)?;
+        self.slots.set(*key, None);
+        let (_, value) = self.values.swap_remove(s);
+        if let Some(&(moved, _)) = self.values.get(s) {
+            self.slots.set(moved, Some(s));
+        }
+        Some(value)
+    }
+
+    /// The value of `key`, inserted by `make` when it holds none.
+    pub fn get_or_insert_with(&mut self, key: K, make: impl FnOnce() -> V) -> &mut V {
+        let s = if let Some(s) = self.slots.get(key) {
+            s
+        } else {
+            self.values.push((key, make()));
+            let s = self.values.len() - 1;
+            self.slots.set(key, Some(s));
+            s
+        };
+        &mut self.values[s].1
+    }
 
     /// The ids and their values, in id order.
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.order().map(|s| {
+        self.slots.order().map(|s| {
             let (k, v) = &self.values[s];
             (k, v)
         })
@@ -198,12 +218,12 @@ impl<K: Numbered, V> ById<K, V> {
 
     /// The ids, in id order.
     pub fn keys(&self) -> impl Iterator<Item = &K> {
-        self.order().map(|s| &self.values[s].0)
+        self.slots.order().map(|s| &self.values[s].0)
     }
 
     /// The values, in id order.
     pub fn values(&self) -> impl Iterator<Item = &V> {
-        self.order().map(|s| &self.values[s].1)
+        self.slots.order().map(|s| &self.values[s].1)
     }
 
     /// The values, in no order: where the order is not read (a count).
@@ -219,6 +239,7 @@ impl<K: Numbered, V> ById<K, V> {
     /// Keeps only the values `keep` says yes to, asked in id order.
     pub fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
         let gone: Vec<K> = self
+            .slots
             .order()
             .collect::<Vec<_>>()
             .into_iter()
@@ -261,6 +282,192 @@ impl<K: Numbered, V: PartialEq> PartialEq for ById<K, V> {
 impl<K: Numbered, V: Eq> Eq for ById<K, V> {}
 
 impl<K: Numbered + std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for ById<K, V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
+}
+
+/// Values by id, kept in id order: see the module.
+#[derive(Clone)]
+pub struct InOrder<K, V> {
+    slots: Slots<K>,
+    /// The values, in id order, each with its id.
+    values: Vec<(K, V)>,
+}
+
+impl<K, V> Default for InOrder<K, V> {
+    fn default() -> Self {
+        Self {
+            slots: Slots::default(),
+            values: Vec::new(),
+        }
+    }
+}
+
+impl<K: Numbered, V> InOrder<K, V> {
+    /// An empty table.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How many values it holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Whether it holds none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// Whether it holds a value for `key`.
+    #[must_use]
+    pub fn contains_key(&self, key: &K) -> bool {
+        self.slots.get(*key).is_some()
+    }
+
+    /// The value of `key`.
+    #[must_use]
+    pub fn get(&self, key: &K) -> Option<&V> {
+        self.slots.get(*key).map(|s| &self.values[s].1)
+    }
+
+    /// The value of `key`, to change.
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.slots.get(*key).map(|s| &mut self.values[s].1)
+    }
+
+    /// Tells each value from `from` on where it sits.
+    fn place_from(&mut self, from: usize) {
+        for i in from..self.values.len() {
+            let k = self.values[i].0;
+            self.slots.set(k, Some(i));
+        }
+    }
+
+    /// Sets `key`'s value; the one it held, if any. A key after every
+    /// other goes at the end, at once; one before is slid into its place.
+    pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if let Some(s) = self.slots.get(key) {
+            return Some(std::mem::replace(&mut self.values[s].1, value));
+        }
+        let at = if self.values.last().is_none_or(|(k, _)| *k < key) {
+            self.values.len()
+        } else {
+            self.values.partition_point(|(k, _)| *k < key)
+        };
+        self.values.insert(at, (key, value));
+        self.place_from(at);
+        None
+    }
+
+    /// The value of `key`, inserted by `make` when it holds none.
+    pub fn get_or_insert_with(&mut self, key: K, make: impl FnOnce() -> V) -> &mut V {
+        if self.slots.get(key).is_none() {
+            self.insert(key, make());
+        }
+        self.get_mut(&key).expect("just inserted")
+    }
+
+    /// Takes `key`'s value out; those after it close the gap.
+    pub fn remove(&mut self, key: &K) -> Option<V> {
+        let s = self.slots.get(*key)?;
+        self.slots.set(*key, None);
+        let (_, value) = self.values.remove(s);
+        self.place_from(s);
+        Some(value)
+    }
+
+    /// The ids and their values, in id order.
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.values.iter().map(|(k, v)| (k, v))
+    }
+
+    /// The ids and their values to change, in id order.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
+        self.values.iter_mut().map(|(k, v)| (&*k, v))
+    }
+
+    /// The ids, in id order.
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
+        self.values.iter().map(|(k, _)| k)
+    }
+
+    /// The values, in id order.
+    pub fn values(&self) -> impl Iterator<Item = &V> {
+        self.values.iter().map(|(_, v)| v)
+    }
+
+    /// The values to change, in id order.
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        self.values.iter_mut().map(|(_, v)| v)
+    }
+
+    /// Keeps only the values `keep` says yes to, asked in id order.
+    pub fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
+        let mut gone = Vec::new();
+        self.values.retain_mut(|(k, v)| {
+            let kept = keep(k, v);
+            if !kept {
+                gone.push(*k);
+            }
+            kept
+        });
+        if !gone.is_empty() {
+            for k in gone {
+                self.slots.set(k, None);
+            }
+            self.place_from(0);
+        }
+    }
+}
+
+impl<K: Numbered, V> FromIterator<(K, V)> for InOrder<K, V> {
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
+        let mut table = Self::new();
+        for (k, v) in iter {
+            table.insert(k, v);
+        }
+        table
+    }
+}
+
+impl<'a, K: Numbered, V> IntoIterator for &'a InOrder<K, V> {
+    type Item = (&'a K, &'a V);
+    type IntoIter = std::iter::Map<std::slice::Iter<'a, (K, V)>, fn(&'a (K, V)) -> (&'a K, &'a V)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.values.iter().map(|(k, v)| (k, v))
+    }
+}
+
+impl<'a, K: Numbered, V> IntoIterator for &'a mut InOrder<K, V> {
+    type Item = (&'a K, &'a mut V);
+    type IntoIter =
+        std::iter::Map<std::slice::IterMut<'a, (K, V)>, fn(&'a mut (K, V)) -> (&'a K, &'a mut V)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.values.iter_mut().map(|(k, v)| (&*k, v))
+    }
+}
+
+impl<K: Numbered, V> std::ops::Index<&K> for InOrder<K, V> {
+    type Output = V;
+    fn index(&self, key: &K) -> &V {
+        self.get(key).expect("an id held")
+    }
+}
+
+impl<K: Numbered, V: PartialEq> PartialEq for InOrder<K, V> {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
+}
+
+impl<K: Numbered, V: Eq> Eq for InOrder<K, V> {}
+
+impl<K: Numbered + std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for InOrder<K, V> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_map().entries(self.iter()).finish()
     }
@@ -310,16 +517,56 @@ mod tests {
     }
 
     #[test]
+    fn in_order_reads_and_walks_as_the_tree_it_replaces() {
+        let mut table = InOrder::new();
+        let mut tree = BTreeMap::new();
+        let mut state = 3_u64;
+        for step in 0..20_000_u64 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let id = if state >> 60 == 0 {
+                Id(2_000_000 + (state >> 40) % 300)
+            } else {
+                Id((state >> 33) % 3_000)
+            };
+            match (state >> 20) % 4 {
+                0 => assert_eq!(table.remove(&id), tree.remove(&id)),
+                1 => {
+                    *table.get_or_insert_with(id, || 0) += step;
+                    *tree.entry(id).or_insert(0) += step;
+                }
+                _ => assert_eq!(table.insert(id, step), tree.insert(id, step)),
+            }
+            if step.is_multiple_of(997) {
+                table.retain(|k, v| (k.0 + *v) % 5 != 0);
+                tree.retain(|k, v| (k.0 + *v) % 5 != 0);
+                for (v, w) in table.values_mut().zip(tree.values_mut()) {
+                    *v += 1;
+                    *w += 1;
+                }
+            }
+            assert_eq!(table.get(&id), tree.get(&id));
+        }
+        assert!(table.iter().eq(tree.iter()), "the same, in id order");
+        assert!(tree.keys().all(|k| table.contains_key(k)));
+    }
+
+    #[test]
     fn a_page_goes_with_its_last_id() {
         let mut table = ById::new();
         table.insert(Id(5), ());
         table.insert(Id(5_000), ());
-        assert_eq!(table.pages.len(), 5);
+        assert_eq!(table.slots.pages.len(), 5);
         table.remove(&Id(5_000));
-        assert_eq!(table.pages.len(), 1, "the empty pages at the end went");
+        assert_eq!(
+            table.slots.pages.len(),
+            1,
+            "the empty pages at the end went"
+        );
         table.insert(Id(3_000), ());
         table.remove(&Id(5));
-        assert!(table.pages[0].is_none(), "page 0 emptied");
+        assert!(table.slots.pages[0].is_none(), "page 0 emptied");
         assert_eq!(table.len(), 1);
     }
 

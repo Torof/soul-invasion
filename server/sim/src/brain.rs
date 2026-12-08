@@ -7003,7 +7003,8 @@ pub struct NightTold {
 /// The minds of the bodies the brain pilots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Brains {
-    minds: BTreeMap<BodyId, Mind>,
+    /// By body, in body order (the tables by number, 8 December 2026).
+    minds: crate::table::InOrder<BodyId, Mind>,
     seed: u64,
     /// What the bodies learnt of food's keep, counted (O11).
     stores_learnt: store::StoresLearnt,
@@ -7896,7 +7897,7 @@ impl Brains {
     /// No minds yet; `seed` chooses where they go looking.
     pub fn new(seed: u64) -> Self {
         Self {
-            minds: BTreeMap::new(),
+            minds: crate::table::InOrder::new(),
             seed,
             stores_learnt: store::StoresLearnt::default(),
             effort_learnt: 0,
@@ -8013,7 +8014,7 @@ impl Brains {
         } else {
             Vec::new()
         };
-        let mind = self.minds.entry(body).or_insert_with(|| {
+        let mind = self.minds.get_or_insert_with(body, || {
             // Its first thought too in its own tick: a tribe born at once
             // does not think all in one.
             let mut mind = Mind::new(home);
@@ -16585,7 +16586,7 @@ fn temper_today(
     world: &World,
     rules: &Content,
     day: u64,
-    (minds, reserves): (&BTreeMap<BodyId, Mind>, &pooling::Reserves),
+    (minds, reserves): (&crate::table::InOrder<BodyId, Mind>, &pooling::Reserves),
 ) -> (BTreeMap<BodyId, bool>, bool) {
     if !rules.needs.temperance.on() {
         return (BTreeMap::new(), false);
@@ -16605,7 +16606,7 @@ fn temper_today(
 fn kin_fed(
     world: &World,
     rules: &Content,
-    minds: &BTreeMap<BodyId, Mind>,
+    minds: &crate::table::InOrder<BodyId, Mind>,
     reserves: &pooling::Reserves,
 ) -> BTreeMap<BodyId, bool> {
     let young = u64::from(rules.needs.decisions.follows_mother_years) * 1000;
@@ -21057,7 +21058,7 @@ fn weigh_in_rounds(
     world: &World,
     rules: &Content,
     (memory, seed, today): (&Store, u64, u32),
-    minds: &BTreeMap<BodyId, Mind>,
+    minds: &crate::table::InOrder<BodyId, Mind>,
     (teller, gain, to, spot): (&dyn Fn(BodyId) -> BodyId, i64, Pos, Option<PlaceKey>),
     (present, listeners, there_before): (&[BodyId], &[BodyId], u64),
     always: &dyn Fn(BodyId) -> bool,
