@@ -1112,6 +1112,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_new_cycle_forgets_the_picks_of_the_crop_years_before_last_where_nobody_picks() {
+        // The year's crops kept light (8 December 2026): the rule of a
+        // pick, in every chunk at the cycle's turn; the chunk's version
+        // stays, as men changed nothing.
+        let (mut world, content, chunk, hazel) = valley_with("hazel");
+        run_to(&mut world, &content, 30);
+        assert!(world.pick(chunk, hazel.source, "hazelnuts", 1) > 0);
+        let version = world.chunk_version(chunk);
+        let years = |world: &crate::World| -> Vec<u64> {
+            world
+                .changes_in(chunk)
+                .map(|c| c.picked.values().map(|p| p.year).collect())
+                .unwrap_or_default()
+        };
+        // The next cycle keeps it: a crop across the turn may be of it.
+        run_to(&mut world, &content, 60);
+        assert_eq!(years(&world), [1]);
+        // The one after lets it go, nobody picking there.
+        run_to(&mut world, &content, 110);
+        assert_eq!(years(&world), Vec::<u64>::new());
+        assert_eq!(world.chunk_version(chunk), version);
+    }
+
+    #[test]
     fn a_hazel_of_the_valley_is_picked_in_autumn_and_bears_again_the_next() {
         let (mut world, content, chunk, hazel) = valley_with("hazel");
         assert!(matches!(hazel.source, Source::Tree(_)));
