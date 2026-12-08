@@ -5174,6 +5174,17 @@ fn raised_by_mother(world: &World, rules: &Content, body: BodyId, mind: &mut Min
 /// alarmed child clings; the dark of the fire's evening aside, every
 /// listener hearing in it). 0 without a living figure.
 fn attachment_force(world: &World, rules: &Content, (body, mind): (&Body, &Mind)) -> i64 {
+    attachment_force_in(world, rules, (body, mind), false)
+}
+
+/// [`attachment_force`], `dark` when the dark around it raises its alarm
+/// whole (the child's leash by day and night, [`carer`]).
+fn attachment_force_in(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    dark: bool,
+) -> i64 {
     let dep = &rules.needs.dependence;
     if !dep.decides() || dep.attachment_permille == 0 || mind.attach == 0 {
         return 0;
@@ -5182,7 +5193,7 @@ fn attachment_force(world: &World, rules: &Content, (body, mind): (&Body, &Mind)
         return 0;
     }
     let raise = 100
-        + u64::from(dep.alarm_percent) * alarm_permille(world, rules, (body, mind), false) / 1000;
+        + u64::from(dep.alarm_percent) * alarm_permille(world, rules, (body, mind), dark) / 1000;
     let curve = rules.needs.ages.attachment_percent(world.age_milli(body));
     let force =
         u64::from(dep.attachment_permille) * u64::from(curve) / 100 * u64::from(mind.attach) / 100

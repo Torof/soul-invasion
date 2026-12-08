@@ -945,11 +945,13 @@ impl Brains {
             .filter_map(|&p| {
                 let mind = self.minds.get(&p)?;
                 let care = u64::from(mind.care);
-                let care = if mind.kin.contains_key(&who) {
-                    (care * own / 100).min(100)
-                } else {
-                    care
-                };
+                let care = own_child_moved(world, rules, mind, p, who).unwrap_or(
+                    if mind.kin.contains_key(&who) {
+                        (care * own / 100).min(100)
+                    } else {
+                        care
+                    },
+                );
                 let hunger = u64::from(world.body(p)?.condition().hunger.points());
                 (care > hunger).then(|| (care - hunger, p))
             })
@@ -1000,8 +1002,11 @@ impl Brains {
                 // against its hunger today.
                 let moved = |brains: &Self, p: BodyId| -> (u64, u64) {
                     let care = brains.minds.get(&p).map_or(0, |m| {
-                        (u64::from(m.care) * u64::from(rules.needs.pooling.own_care_percent) / 100)
-                            .min(100)
+                        own_child_moved(world, rules, m, p, who).unwrap_or_else(|| {
+                            (u64::from(m.care) * u64::from(rules.needs.pooling.own_care_percent)
+                                / 100)
+                                .min(100)
+                        })
                     });
                     let hunger = world
                         .body(p)
@@ -1474,4 +1479,30 @@ pub(super) fn searching(mind: &Mind) -> bool {
 /// down where it stands, and goes on with the day.
 pub(super) fn halts_at_night(mind: &Mind) -> bool {
     mind.search.is_some_and(|s| s.stage == Stage::Going)
+}
+
+/// How much a parent `p`, with `mind`, is moved for its own child `who`,
+/// absent, by the law of attachment (D69, amended 8 December 2026): the
+/// same weight it gives that child when a move is weighed
+/// ([`super::child_weight`]: the full force by the curve at the child's
+/// age and its own care), in hundredths of a day of need, the unit of
+/// the hunger gauge it is set against (a gauge of 100 is a day's need).
+/// `None` for one not its own child, or without the law: its care as
+/// before. Before, a parent weighed a child of three absent by its care
+/// alone, at most a day's hunger, and often stayed (seed 611: a boy of
+/// three and a half, never searched, believed dead after 17 nights).
+fn own_child_moved(
+    world: &World,
+    rules: &Content,
+    mind: &Mind,
+    p: BodyId,
+    who: BodyId,
+) -> Option<u64> {
+    let dep = &rules.needs.dependence;
+    if !dep.decides() || dep.attachment_permille == 0 {
+        return None;
+    }
+    let child = world.body(who)?;
+    (child.mother() == Some(p) || child.father() == Some(p))
+        .then(|| super::child_weight(world, rules, mind, child) / 10)
 }

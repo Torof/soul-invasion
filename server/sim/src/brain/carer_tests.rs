@@ -46,6 +46,11 @@ fn mother_and_child(years: u64) -> (World, Content, Brains, BodyId, BodyId) {
     } else {
         count.fed_self(need * 8);
     }
+    // Its attachment (D69, amended 8 December 2026): its leash follows its
+    // figure, its mother, by the curve at its age; a fond child.
+    let mind = brains.minds.get_mut(&child).unwrap();
+    mind.figure = Some(mother);
+    mind.attach = 120;
     (world, rules, brains, mother, child)
 }
 
@@ -115,11 +120,33 @@ fn a_young_child_walks_behind_its_carer_and_keeps_within_its_sight_of_her() {
         "{decision:?}"
     );
     assert_eq!(decision.why, Why::Carer);
-    // A child its hearth feeds, at its camp, lets her go: left in camp.
+    // At its camp with nobody grown there, fed by its hearth or not, it
+    // goes behind her (D69, amended 8 December 2026).
     put(&mut world, &rules, child, CAMP);
     put(&mut world, &rules, mother, Pos::new(8, 5));
     walk(&mut world, &rules, mother, Pos::new(120, 5));
-    assert_eq!(turn(&world, &rules, &mut brains, child, true).0, None);
+    let (decided, _) = turn(&world, &rules, &mut brains, child, true);
+    assert!(
+        matches!(
+            decided,
+            Some(Some(Decision {
+                intention: Intention::Follow { .. },
+                ..
+            }))
+        ),
+        "{decided:?}"
+    );
+    // A grown one at the camp besides her: it lets her go, left in camp,
+    // and stays within its sight of the camp.
+    let elder = world.spawn_body(Pos::new(6, 6));
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    world.set_birth(elder, 50 * per_year, Sex::Female);
+    put(&mut world, &rules, child, CAMP);
+    put(&mut world, &rules, mother, Pos::new(8, 5));
+    walk(&mut world, &rules, mother, Pos::new(120, 5));
+    assert_eq!(turn(&world, &rules, &mut brains, child, false).0, None);
+    assert_eq!(brains.minds[&child].carer.leash, Some(CAMP));
+    put(&mut world, &rules, elder, Pos::new(200, 200));
     // She stands in its sight: it lives its own day, but no walk of its
     // own takes it out of its sight of her, but for thirst.
     put(&mut world, &rules, child, Pos::new(30, 30));
@@ -199,6 +226,21 @@ fn in_the_dark_it_lies_down_by_its_carer_it_sees() {
     assert_eq!(
         decided.flatten().map(|d| d.intention),
         Some(Intention::Sleep { body: child })
+    );
+    // At its camp with grown ones there, it still goes to lie by her in
+    // the dark (D69, amended 8 December 2026: left in camp is by day).
+    let elder = world.spawn_body(Pos::new(6, 6));
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    world.set_birth(elder, 50 * per_year, Sex::Female);
+    put(&mut world, &rules, child, CAMP);
+    put(&mut world, &rules, mother, Pos::new(8, 5));
+    let (decided, _) = turn(&world, &rules, &mut brains, child, true);
+    assert!(
+        matches!(
+            decided.clone().flatten().map(|d| d.intention),
+            Some(Intention::MoveTo { .. })
+        ),
+        "{decided:?}"
     );
 }
 

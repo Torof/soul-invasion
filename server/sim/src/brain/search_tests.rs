@@ -1109,3 +1109,35 @@ fn a_founder_hopes_about_eight_nights_sixteen_at_most() {
     assert!((20..=80).contains(&sixteen), "{sixteen}");
     assert_eq!(longer, 0);
 }
+
+#[test]
+fn a_parent_is_moved_for_its_own_child_by_the_attachment_curve() {
+    // D69, amended 8 December 2026: a parent weighs its own child absent
+    // as it weighs it in a move, the full force by the curve at its age
+    // and its care, against its hunger; before, its care alone.
+    let missed = |years: u64| {
+        let (mut world, rules, mut brains, husband, wife) = couple();
+        let child = kin_of(
+            &mut world,
+            &rules,
+            &mut brains,
+            (years, wife, Some(husband)),
+        );
+        says(&world, &rules, brains.minds.get_mut(&child).unwrap(), FAR);
+        brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, child])]);
+        put(&mut world, &rules, child, FAR);
+        next_day(&mut world);
+        for id in [husband, wife] {
+            brains.minds.get_mut(&id).unwrap().care = 30;
+            let index = world.index_of(id).unwrap();
+            world.bodies[index].condition.hunger = crate::Gauge::at(70);
+        }
+        brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
+        begun(&steps(&mut brains)).len()
+    };
+    // A care of 30 (60 for its own) is less than a hunger of 70; a child
+    // of three weighs 1.8 days of need, 180 hundredths: both go.
+    assert_eq!(missed(3), 2);
+    // A child of fifteen, at the floor of the curve, 18: neither goes.
+    assert_eq!(missed(15), 0);
+}
