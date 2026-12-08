@@ -7219,6 +7219,10 @@ impl Food {
 struct Held {
     bearers: Arc<[Bearer]>,
     kinds: Box<[u16]>,
+    /// Each bearer's place among the chunk's bearers of its kind, in
+    /// their order: where [`Held::yearly`] keeps it (the year's crops
+    /// kept light, 8 December 2026).
+    of_kind: Box<[u32]>,
     /// What the chunk's plants bear in a year, by crop, kept for all the
     /// minds (lesson 2, 7 December 2026): fixed for the year, drawn once,
     /// where every look drew it again for each plant in sight.
@@ -7366,17 +7370,23 @@ impl Held {
     }
 }
 
-/// What the plants of a chunk ([`Held::bearers`]) bear of one crop in
-/// one year, before anything is picked ([`World::bears_in_year`]), and
-/// what was picked off them at the chunk's version `version`
-/// ([`World::taken_of_crop`]), read as a look meets them: a plant's
-/// grams at its place among the bearers, 0 for those of another kind. A
-/// look multiplies what it bears by the crop's share on the plants now
+/// What the plants of a chunk ([`Held::bearers`]) of one kind bear of
+/// one crop in one year, before anything is picked
+/// ([`World::bears_in_year`]), and what was picked off them at the
+/// chunk's version `version` ([`World::taken_of_crop`]), read as a look
+/// meets them: a plant's grams at its place among the chunk's plants of
+/// the kind ([`Held::of_kind`]). A plant of another kind bears none of
+/// it and is not kept (the year's crops kept light, 8 December 2026:
+/// before, a slot each for every bearer of the chunk, some 170, the
+/// others' at 0: 176 MB at journée 192 on seed 611). A look multiplies
+/// what it bears by the crop's share on the plants now
 /// ([`crops::ripe_grams`]) and takes off what was picked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Yearly {
     crop: usize,
     year: u64,
+    /// The kind whose plants bear it here.
+    kind: u16,
     grams: Box<[u32]>,
     /// The chunk's version `taken` holds for.
     version: crate::ground::Version,
@@ -7404,24 +7414,20 @@ impl Held {
         let i = match found {
             Some(i) if self.yearly[i].year == year => i,
             _ => {
-                let grams = self
+                let grams: Box<[u32]> = self
                     .bearers
                     .iter()
                     .zip(&self.kinds)
-                    .map(|(bearer, &k)| {
-                        if k == kind {
-                            world.bears_in_year(crop, bearer.at, year)
-                        } else {
-                            0
-                        }
-                    })
+                    .filter(|(_, k)| **k == kind)
+                    .map(|(bearer, _)| world.bears_in_year(crop, bearer.at, year))
                     .collect();
                 let kept = Yearly {
                     crop,
                     year,
+                    kind,
+                    taken: vec![None; grams.len()].into_boxed_slice(),
                     grams,
                     version,
-                    taken: vec![None; self.bearers.len()].into_boxed_slice(),
                 };
                 // The year before is let go in its place: the places of
                 // the other crops, which a look holds, do not move.
@@ -7444,7 +7450,8 @@ impl Held {
     /// What the plant at `i` among the bearers holds now of the crop kept
     /// at `yearly` in [`Held::yearly`], `share` of its year on the plants
     /// ([`World::crop_on_plants`]): [`World::ripe_of_crop_in`]'s grams,
-    /// what was picked read once a version of the chunk.
+    /// what was picked read once a version of the chunk; none on a plant
+    /// of another kind.
     fn left(
         &mut self,
         world: &World,
@@ -7453,9 +7460,13 @@ impl Held {
     ) -> u32 {
         let source = self.bearers[i].source;
         let kept = &mut self.yearly[yearly];
-        let taken = *kept.taken[i]
+        if self.kinds[i] != kept.kind {
+            return 0;
+        }
+        let at = usize::try_from(self.of_kind[i]).expect("a chunk's bearers");
+        let taken = *kept.taken[at]
             .get_or_insert_with(|| world.taken_of_crop(changes, source, kept.crop, kept.year));
-        crops::ripe_grams(kept.grams[i], share).saturating_sub(taken)
+        crops::ripe_grams(kept.grams[at], share).saturating_sub(taken)
     }
 
     /// What the plant at `i` among the bearers, of `kind`, holds now of
@@ -7659,13 +7670,28 @@ fn is_food(rules: &Content, material: &str) -> bool {
 /// them, each with its kind's number among the kinds bearing food.
 fn food_bearers_in(world: &World, food: &Food, chunk: ChunkPos) -> Held {
     let bearers = world.bearers_in(chunk);
-    let kinds = bearers
+    let kinds: Box<[u16]> = bearers
         .iter()
         .map(|b: &Bearer| food.numbers.get(&*b.kind).copied().unwrap_or(NOT_FOOD))
+        .collect();
+    // Each bearer's place among those of its kind, counted in order.
+    let mut seen: Vec<(u16, u32)> = Vec::new();
+    let of_kind = kinds
+        .iter()
+        .map(|&kind| {
+            if let Some((_, n)) = seen.iter_mut().find(|(k, _)| *k == kind) {
+                *n += 1;
+                *n - 1
+            } else {
+                seen.push((kind, 1));
+                0
+            }
+        })
         .collect();
     Held {
         bearers,
         kinds,
+        of_kind,
         yearly: Vec::new(),
         tallies: Tallies::default(),
     }
@@ -22799,6 +22825,16 @@ mod tests {
                     (left > 0).then_some((year, left))
                 });
                 assert_eq!(kept, told, "{bearer:?}");
+                // Only the plants of the crop's kind are kept, and a plant
+                // of another kind reads none of it (8 December 2026).
+                if let Some((year, share)) = world.crop_on_plants(bears.crop) {
+                    let y = held.yearly(world, changes, (kind, bears.crop, year));
+                    let of_kind = held.kinds.iter().filter(|k| **k == kind).count();
+                    assert_eq!(held.yearly[y].grams.len(), of_kind);
+                    if let Some(other) = held.kinds.iter().position(|k| *k != kind) {
+                        assert_eq!(held.left(world, changes, (other, y, share)), 0);
+                    }
+                }
                 if told.is_some() {
                     holding.push((bearer.source, bears.crop));
                 }

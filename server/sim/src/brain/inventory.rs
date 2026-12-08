@@ -45,8 +45,11 @@ impl Brains {
             self.bearers
                 .chunks
                 .iter()
+                // With each chunk's places of its plants among their kind,
+                // which they are kept by (8 December 2026).
                 .map(|(_, h)| {
-                    h.yearly.capacity() * size_of::<super::Yearly>()
+                    size_of_val(&*h.of_kind)
+                        + h.yearly.capacity() * size_of::<super::Yearly>()
                         + h.yearly
                             .iter()
                             .map(|y| size_of_val(&*y.grams) + size_of_val(&*y.taken))
