@@ -43,7 +43,7 @@ use crate::content::Species;
 use crate::crops::{Bearer, PlantKey, Source};
 use crate::geology::{Geology, Rock};
 use crate::land::{Refused, Taken};
-use crate::lru::Lru;
+use crate::lru::{ChunkLru, Lru};
 use crate::map::{
     CHUNK_SIZE, ChunkPos, FinePos, Footing, Map, PATH_REACH, Pos, STRAIGHT_COST, Terrain,
 };
@@ -85,7 +85,7 @@ struct Held {
     /// The trees of a chunk as the seed placed them, those still standing
     /// and the tiles their trunks block, the least recently used out
     /// first: by chunk alone (see the module's doc).
-    trees: Lru<ChunkPos, Placed>,
+    trees: ChunkLru<Placed>,
     /// The trees of the seed men felled, by chunk
     /// ([`crate::changes::ChunkChanges`]'s `felled`, set as it changes):
     /// laid over the seed's trees whenever a chunk's are held. Grows with
@@ -101,7 +101,7 @@ struct Held {
     felled_at: BTreeMap<ChunkPos, u64>,
     /// The ground of a chunk as a walk reads it ([`Foot`]), the least
     /// recently used out first: by chunk alone, as the trees.
-    foots: Lru<ChunkPos, Arc<Foot>>,
+    foots: ChunkLru<Arc<Foot>>,
     /// The walkable pieces of a chunk under a set of walkable terrains
     /// ([`Links`]), the least recently used out first: read from the
     /// map's terrain and the trunks, by chunk alone as the trees.
@@ -113,13 +113,13 @@ struct Held {
     versions: BTreeMap<ChunkPos, Version>,
     /// The rock under each tile of a chunk (`geology`), on a map that has
     /// it: never changed by men, so held by the chunk alone.
-    rocks: Lru<ChunkPos, Arc<[Rock]>>,
+    rocks: ChunkLru<Arc<[Rock]>>,
     /// The trees and plants of a chunk bearing a crop (D45), placed from
     /// the map, the seed, the content and the seed's trees around: as the
     /// rocks, held by chunk alone. A felled tree stays among them and
     /// bears nothing (D57, amended 27 November 2026): what is left on a
     /// bearer is asked of the world, which knows the felled trees.
-    bearers: Lru<ChunkPos, Arc<[Bearer]>>,
+    bearers: ChunkLru<Arc<[Bearer]>>,
     /// How many times a chunk's bearers were placed into `bearers`, in
     /// all: what the placing cost, read by the vivarium's timing.
     bearers_placed: u64,
@@ -130,7 +130,7 @@ struct Held {
     /// the seed and the content's spawn rules, so held by chunk alone. A
     /// body's hands read them near it at every turn (lesson 3, 7 December
     /// 2026: each tile around it was rolled again for each rule).
-    naturals: Lru<ChunkPos, Arc<[crate::items::Spot]>>,
+    naturals: ChunkLru<Arc<[crate::items::Spot]>>,
 }
 
 /// A chunk's trees as placed, those of them standing, with the tiles
