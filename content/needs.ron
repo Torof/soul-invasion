@@ -180,6 +180,12 @@
     // of its pace (D56, the lead, 23 November 2026: a gesture of the body,
     // never "the mothers stay"). An orphan lies where its carrier died
     // until one who sees it takes it up (amended 1 December 2026).
+    // The law of attachment (D69, amended 8 December 2026; the project
+    // lead: « c'est la loi de l'attachement… une loi du cerveau, donc ça
+    // va »), a curve like the pace, both ways: whole to five (the child
+    // protests at any parting, Bowlby 1969), 60 % at eight, 30 % at
+    // eleven, a floor of 10 % from fourteen (it turns to its peers, and
+    // never quite goes: a grown one goes back to see its parents).
     ages: (
         need_by_age: [(0, 30), (2, 40), (14, 90), (18, 100), (55, 100), (56, 85)],
         woman_percent: 85,
@@ -188,6 +194,7 @@
         nursing_percent: 125,
         weaned_years: 2,
         young_pace_by_age: [(2, 65), (4, 75), (7, 85), (11, 95), (15, 100)],
+        attachment_by_age: [(5, 100), (8, 60), (11, 30), (14, 10)],
         slow_over_years: 55,
         slow_pace_percent: 70,
         carrying_pace_percent: 75,
@@ -831,6 +838,17 @@
     // person (walks with it, stays within its sight, lies down by it,
     // lives at its home) while what others give it, its alarm counted,
     // is half or more of what it eats. Placeholders (D30).
+    // Amended 8 December 2026 (the law of attachment): the pull is no
+    // longer the food given. Attachment aims at one person, its figure,
+    // never the hearth: the one that carried it, lay near it and served
+    // it most while it depended on others (Harlow 1958; Schaffer and
+    // Emerson 1964), kept for life while that one lives. Its figure going
+    // pulls it there, staying holds it here, by attachment_permille (3000:
+    // three days of need) at full force, times the curve at its age
+    // (ages.attachment_by_age), its innate attachment and its alarm: a
+    // child of four leaves its mother only for a reason weighing more.
+    // The parent's side by the same force and curve, at the child's age,
+    // times its own care for its children (family, below).
     dependence: (
         days: 8,
         near_tiles: 2,
@@ -838,6 +856,7 @@
         attachment_percent: (50, 150),
         alarm_percent: 100,
         keeps_to_permille: 500,
+        attachment_permille: 3000,
     ),
     // Company, a sense of the night's notebook (D53, D55 amended; the
     // project lead, 24 November 2026): a need of the body felt only at
@@ -935,8 +954,18 @@
     // spouse_permille:  250 — leaving its spouse behind costs a quarter of
     //                         a day of need a day;
     // child_permille:   100 — and each of its children too young to weigh
-    //                         a move (under sixteen; they go where their
-    //                         mother goes) a tenth more.
+    //                         a move a tenth more (and a night apart from
+    //                         one, D61). With the dependence count and
+    //                         attachment (dependence.attachment_permille),
+    //                         a move's weighing reads the parent's side of
+    //                         attachment instead (D69, amended 8 December
+    //                         2026; before, a tenth of a day times the
+    //                         share of its need it fed it lately): each
+    //                         child of its own at the full force times the
+    //                         curve at the child's age and its own care for
+    //                         its children (pooling's care_percent times
+    //                         own_care_percent, at most whole); one that
+    //                         keeps to it goes with it and weighs nothing.
     family: (
         spouse_permille: 250,
         child_permille: 100,
@@ -2118,6 +2147,10 @@
     //                   at another hearth (said at a shared fire, said when
     //                   found, told by who found it) is not missed for four
     //                   seasons, unless it sits at one's own fire again;
+    //                   then missed, it is searched at the hearth it lives
+    //                   at, not where it was last seen, and its silence
+    //                   alone never makes it believed dead (amended 8
+    //                   December 2026);
     //   told_per_fire:  2 — a searcher tells two of its findings a fire at
     //                   most ("found alive there, she lives there", "found
     //                   dead there"); her kin who hear it take it;
@@ -2137,11 +2170,14 @@
     //               before the world began, each count drawn for it
     //               between half and one and a half of it: returns 24
     //               after a night, 12 after two, 8 after three or four, 6
-    //               after five to eight, 4 after nine to sixteen, 2 after
-    //               17 to 32, 1 after 33 to 64; 1 close one dead while
-    //               away (foragers come back from trips of one to several
-    //               weeks, and few die away). Such a founder hopes through
-    //               about two months (64 nights) and despairs after.
+    //               after five to eight, 1 after nine to sixteen, none
+    //               longer; 2 close ones dead while away. Such a founder
+    //               hopes through about eight nights (a year of age), a
+    //               quarter of them through sixteen, and despairs after
+    //               (amended 8 December 2026, the project lead: « pour le
+    //               délai de cru mort, oui, c'est beaucoup mieux »; before,
+    //               64 nights, eight years of age: a lone human out in
+    //               the bush for weeks is in great danger).
     //               Children start empty. Absent: every founder starts
     //               empty and hopes until it lives or hears a death.
     // The section absent: nobody notices, nobody goes.
@@ -2154,8 +2190,8 @@
         findings_kept: 4,
         starting: Some((
             from_years: 16,
-            returns: [24, 12, 8, 6, 4, 2, 1, 0],
-            dead: 1,
+            returns: [24, 12, 8, 6, 1, 0, 0, 0],
+            dead: 2,
             spread_permille: (500, 1500),
         )),
     ),

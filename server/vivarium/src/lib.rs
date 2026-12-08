@@ -3026,6 +3026,12 @@ pub fn run_watched(
             people.entry(parent).or_default().children.push(id);
         }
     }
+    // The founders raised by their mothers, now that they are known (D69,
+    // step 3, amended 8 December 2026: before, the link came after the
+    // adoption and the world's start never applied).
+    if settings.brain {
+        brains.founders_raised(&world, content);
+    }
     // The band's reserves, unequal (full when fed: the reserve is never
     // drawn on then), and its women with child (the life lot).
     for (band, ids) in &bands {

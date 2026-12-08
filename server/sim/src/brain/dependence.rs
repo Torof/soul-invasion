@@ -214,6 +214,23 @@ impl Count {
             .map(|t| t.who)
     }
 
+    /// Whom it would take as its attachment figure (D69, amended 8
+    /// December 2026; Harlow 1958, Schaffer and Emerson 1964): of those it
+    /// counts, the one weighed most, what it was served, the journées it
+    /// was carried and the nights it lay near weighing alike
+    /// ([`Giver::weight`]); never its hearth. None when nobody is counted.
+    #[must_use]
+    pub fn figure(&self, need_kj: u64) -> Option<BodyId> {
+        self.by
+            .iter()
+            .max_by(|a, b| {
+                a.weight(need_kj)
+                    .cmp(&b.weight(need_kj))
+                    .then(b.who.cmp(&a.who))
+            })
+            .map(|t| t.who)
+    }
+
     /// The strength of its tie, in thousandths: the share of what it ate
     /// that others gave it. 0 when it ate nothing counted.
     #[must_use]

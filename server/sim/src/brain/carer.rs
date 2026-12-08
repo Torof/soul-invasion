@@ -20,7 +20,13 @@
 //!   alarm its body feels (the dark among it), is half or more of what it
 //!   eats (`dependence.keeps_to_permille`); a body that feeds itself keeps
 //!   to nobody. Without the count, as before: its mother while she lives,
-//!   else its father, under `decisions.follows_mother_years`.
+//!   else its father, under `decisions.follows_mother_years`. **With the
+//!   law of attachment** (D69, amended 8 December 2026): its figure, while
+//!   its attachment (the curve at its age, its innate attachment, its
+//!   alarm, the dark among it) is `keeps_to_permille` of the full force or
+//!   more, whoever feeds it ([`by_attachment`]); left in camp by day when
+//!   grown ones are there besides her, within its sight of the camp
+//!   ([`stays_in_camp`]); in the dark it lies by her.
 //! - **Seen**: within its own sight from where it stands, alive, lying or
 //!   standing, awake or asleep ([`super::sight_at`], the same eyes as a
 //!   grown body's: a simplification, named).
@@ -93,7 +99,11 @@ pub(super) fn carer_of(
     (body, mind): (&Body, &Mind),
     night: bool,
 ) -> Option<BodyId> {
-    if rules.needs.dependence.decides() {
+    let dep = &rules.needs.dependence;
+    if dep.decides() && dep.attachment_permille > 0 {
+        return by_attachment(world, rules, (body, mind), night);
+    }
+    if dep.decides() {
         return super::keeps_to(world, rules, (body, mind), night);
     }
     let young = u64::from(rules.needs.decisions.follows_mother_years) * 1000;
@@ -108,6 +118,63 @@ pub(super) fn carer_of(
         })
     };
     alive(body.mother()).or_else(|| alive(body.father()))
+}
+
+/// The carer by the law of attachment (D69, amended 8 December 2026, the
+/// study of the families on the move: the leash was the last place that
+/// still read who fed it, so a child of three who gathered for itself
+/// was held by nobody all day): its figure, alive, while its attachment
+/// ([`super::attachment_force`]: the curve at its age, its innate
+/// attachment, the alarm its body feels, the dark among it) is at least
+/// `dependence.keeps_to_permille` of the full force; never when carried
+/// (its carrier holds it). With innate attachment and no alarm, to some
+/// nine years; an anxious child longer, a bold one to five; in the dark,
+/// longer still.
+fn by_attachment(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    night: bool,
+) -> Option<BodyId> {
+    let dep = &rules.needs.dependence;
+    if body.carried_by().is_some() || dep.keeps_to_permille == 0 {
+        return None;
+    }
+    let figure = super::figure_of(world, mind)?;
+    let force = super::attachment_force_in(world, rules, (body, mind), night);
+    let needed = i64::from(dep.attachment_permille) * i64::from(dep.keeps_to_permille) / 1000;
+    (force >= needed).then_some(figure)
+}
+
+/// Whether a child at `here` with its carer `carer` stays in camp when she
+/// goes: at its camp, and, by the law of attachment, grown ones there
+/// besides her (the study of the families on the move, 8 December 2026:
+/// Hadza and !Kung children under five stay in camp with a grandmother or
+/// older ones when their mother goes far; Blurton Jones, Hawkes and
+/// O'Connell; Draper 1976); without the law, one its hearth feeds (D58,
+/// `fed`).
+fn stays_in_camp(
+    world: &World,
+    rules: &Content,
+    (id, here, camp, carer): (BodyId, Pos, Pos, BodyId),
+    fed: bool,
+) -> bool {
+    if !within(camp, here, HOME_TILES) {
+        return false;
+    }
+    if rules.needs.dependence.attachment_permille == 0 {
+        return fed;
+    }
+    let grown = u64::from(rules.needs.life.mate_years.0) * 1000;
+    world.bodies().iter().any(|b| {
+        b.id() != id
+            && b.id() != carer
+            && b.carried_by().is_none()
+            && b.condition().vitality.points() > 0
+            && world.age_milli(b) >= grown
+            && within(camp, b.pos(), HOME_TILES)
+            && !b.is_walking()
+    })
 }
 
 /// Whether one standing on `here` sees `carer`: within its sight, on its
@@ -150,7 +217,7 @@ pub(super) fn turn(
     let Some(her) = world.body(carer) else {
         return Turn::Go;
     };
-    let left_in_camp = fed && within(camp, here, HOME_TILES);
+    let left_in_camp = stays_in_camp(world, rules, (id, here, camp, carer), fed);
     if !sees(world, rules, here, her) {
         let at_camp = within(camp, here, HOME_TILES);
         return look_for(
@@ -165,6 +232,9 @@ pub(super) fn turn(
     mind.carer.seen = Some((carer, her.pos(), world.tick().0));
     if walks_away(her, here) {
         if left_in_camp {
+            if rules.needs.dependence.attachment_permille > 0 {
+                mind.carer.leash = Some(camp);
+            }
             return Turn::Go;
         }
         mind.doing = Doing::Carer(carer);
@@ -180,7 +250,10 @@ pub(super) fn turn(
             Means::BehindCarer,
         );
     }
-    if night && !left_in_camp {
+    // In the dark its attachment wants her, in camp or not (D69, amended
+    // 8 December 2026: left in camp is by day).
+    let by_attachment = rules.needs.dependence.attachment_permille > 0;
+    if night && (!left_in_camp || by_attachment) {
         // In the dark it lies down by her, or walks to her first.
         mind.carer.watch = Some((carer, Watch::Near));
         // By her: next to her, or (D70, her tile and those around taken)
@@ -212,6 +285,9 @@ pub(super) fn turn(
     if !left_in_camp {
         mind.carer.leash = Some(her.pos());
         mind.carer.watch = Some((carer, Watch::Near));
+    } else if rules.needs.dependence.attachment_permille > 0 {
+        // Left in camp, it stays within its sight of the camp.
+        mind.carer.leash = Some(camp);
     }
     Turn::Go
 }
@@ -410,7 +486,7 @@ pub(super) fn behind_again(
         .filter(|b| b.condition().vitality.points() > 0)?;
     if !sees(world, rules, here, her)
         || !walks_away(her, here)
-        || (fed && within(mind.ways.home, here, HOME_TILES))
+        || stays_in_camp(world, rules, (id, here, mind.ways.home, carer), fed)
     {
         return None;
     }

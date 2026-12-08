@@ -466,6 +466,7 @@ impl Report {
                             "why": match why {
                                 Unheard::Before => "before",
                                 Unheard::SpouseAway => "spouse_away",
+                                Unheard::ChildAway => "child_away",
                                 Unheard::Trial => "trial",
                                 Unheard::Child => "child",
                             },

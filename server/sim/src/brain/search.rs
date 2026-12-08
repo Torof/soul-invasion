@@ -757,19 +757,24 @@ impl Brains {
                 if present.contains(&k) || nights == 0 {
                     continue;
                 }
-                if seen.lives.is_some_and(|(_, since)| {
-                    day.saturating_sub(since) > search.lives_seasons * season
-                }) {
-                    seen.lives = None;
-                }
+                // Known to live elsewhere, not missed for `lives_seasons`;
+                // then missed, it is searched where it lives, and kept as
+                // living there (amended 8 December 2026: before, it was
+                // forgotten, searched where last seen, and believed dead
+                // the next dawn by its silence alone).
+                let lives_fresh = seen.lives.is_some_and(|(_, since)| {
+                    day.saturating_sub(since) <= search.lives_seasons * season
+                });
                 // Searched already, this absence; one known to live
                 // elsewhere is said so all the same. Missed still, it
-                // reads its hope by what it learnt (7 December 2026).
-                if seen.settled && seen.lives.is_none() {
+                // reads its hope by what it learnt (7 December 2026); not
+                // one known to live elsewhere: its silence alone makes it
+                // believed dead by nobody (8 December 2026).
+                if seen.settled && !lives_fresh {
                     let in_sight = world
                         .body(k)
                         .is_some_and(|b| alive(b) && within(b.pos(), here, sight));
-                    if !in_sight {
+                    if !in_sight && seen.lives.is_none() {
                         seen.out = seen.out.max(nights);
                         if !mind.absences.hopes(nights) {
                             lost.push((p, k, seen.tie, nights, seen.day));
@@ -793,7 +798,7 @@ impl Brains {
                     seen.alive_again(k, &mut mind.absences);
                     (seen.day, seen.at) = (day, at);
                     Some(Quiet::SeenAtCamp)
-                } else if seen.lives.is_some() {
+                } else if lives_fresh {
                     Some(Quiet::LivesElsewhere)
                 } else if day.saturating_sub(seen.fire_day) <= usual {
                     Some(Quiet::Usual)
@@ -915,7 +920,7 @@ impl Brains {
         }
         let said = young.iter().find_map(|&child| {
             let seen = self.minds.get(&child)?.kin.get(&who)?;
-            let to = seen.going.unwrap_or(seen.at);
+            let to = seen.searched_at();
             (!within(to, camp, HOME_TILES)).then_some((child, to))
         });
         let Some((child, to)) = said else {
@@ -940,11 +945,13 @@ impl Brains {
             .filter_map(|&p| {
                 let mind = self.minds.get(&p)?;
                 let care = u64::from(mind.care);
-                let care = if mind.kin.contains_key(&who) {
-                    (care * own / 100).min(100)
-                } else {
-                    care
-                };
+                let care = own_child_moved(world, rules, mind, p, who).unwrap_or(
+                    if mind.kin.contains_key(&who) {
+                        (care * own / 100).min(100)
+                    } else {
+                        care
+                    },
+                );
                 let hunger = u64::from(world.body(p)?.condition().hunger.points());
                 (care > hunger).then(|| (care - hunger, p))
             })
@@ -995,8 +1002,11 @@ impl Brains {
                 // against its hunger today.
                 let moved = |brains: &Self, p: BodyId| -> (u64, u64) {
                     let care = brains.minds.get(&p).map_or(0, |m| {
-                        (u64::from(m.care) * u64::from(rules.needs.pooling.own_care_percent) / 100)
-                            .min(100)
+                        own_child_moved(world, rules, m, p, who).unwrap_or_else(|| {
+                            (u64::from(m.care) * u64::from(rules.needs.pooling.own_care_percent)
+                                / 100)
+                                .min(100)
+                        })
                     });
                     let hunger = world
                         .body(p)
@@ -1034,7 +1044,7 @@ impl Brains {
                         continue;
                     };
                     seen.settled = true;
-                    let to = seen.going.unwrap_or(seen.at);
+                    let to = seen.searched_at();
                     let (said, nights) = (seen.going.is_some(), day.saturating_sub(seen.day));
                     if stays == Some(Stayed::Young) {
                         young.push(p);
@@ -1075,7 +1085,7 @@ impl Brains {
                             let (Some(seen), Some(from)) = (seen, world.body(helper)) else {
                                 continue;
                             };
-                            let to = seen.going.unwrap_or(seen.at);
+                            let to = seen.searched_at();
                             self.news.push(News::Search {
                                 body: helper,
                                 who,
@@ -1153,6 +1163,21 @@ impl KinSeen {
             absences.back_after(who, self.out);
         }
         self.out = 0;
+    }
+
+    /// Whether it is known to live at another hearth than the mind's.
+    pub(super) fn lives_elsewhere(&self) -> bool {
+        self.lives.is_some()
+    }
+
+    /// Where it is searched (amended 8 December 2026): where it is known
+    /// to live, when at another hearth; else the place it said it was
+    /// going to; else where it was last seen.
+    pub(super) fn searched_at(&self) -> Pos {
+        self.lives
+            .map(|(home, _)| home)
+            .or(self.going)
+            .unwrap_or(self.at)
     }
 
     /// An absence lived, ended today by its death: the nights since the
@@ -1454,4 +1479,30 @@ pub(super) fn searching(mind: &Mind) -> bool {
 /// down where it stands, and goes on with the day.
 pub(super) fn halts_at_night(mind: &Mind) -> bool {
     mind.search.is_some_and(|s| s.stage == Stage::Going)
+}
+
+/// How much a parent `p`, with `mind`, is moved for its own child `who`,
+/// absent, by the law of attachment (D69, amended 8 December 2026): the
+/// same weight it gives that child when a move is weighed
+/// ([`super::child_weight`]: the full force by the curve at the child's
+/// age and its own care), in hundredths of a day of need, the unit of
+/// the hunger gauge it is set against (a gauge of 100 is a day's need).
+/// `None` for one not its own child, or without the law: its care as
+/// before. Before, a parent weighed a child of three absent by its care
+/// alone, at most a day's hunger, and often stayed (seed 611: a boy of
+/// three and a half, never searched, believed dead after 17 nights).
+fn own_child_moved(
+    world: &World,
+    rules: &Content,
+    mind: &Mind,
+    p: BodyId,
+    who: BodyId,
+) -> Option<u64> {
+    let dep = &rules.needs.dependence;
+    if !dep.decides() || dep.attachment_permille == 0 {
+        return None;
+    }
+    let child = world.body(who)?;
+    (child.mother() == Some(p) || child.father() == Some(p))
+        .then(|| super::child_weight(world, rules, mind, child) / 10)
 }

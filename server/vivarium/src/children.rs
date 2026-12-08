@@ -113,6 +113,10 @@ pub struct ChildrenProbe {
     mother_moves: u64,
     went: [u64; 5],
     stayed: [u64; 5],
+    /// Each child that stayed when its mother changed camp (8 December
+    /// 2026): the journée, the child, its mother, its age in thousandths
+    /// of years.
+    left: Vec<(i64, BodyId, BodyId, u64)>,
 }
 
 fn tiles(a: Pos, b: Pos) -> i64 {
@@ -307,6 +311,8 @@ impl ChildrenProbe {
                     self.went[i] += 1;
                 } else {
                     self.stayed[i] += 1;
+                    self.left
+                        .push((world.today(), c.id(), m.id(), world.age_milli(c)));
                 }
             }
         }
@@ -365,6 +371,12 @@ impl ChildrenProbe {
             "bands": bands,
             "deaths": deaths,
             "mother_moves": self.mother_moves,
+            "left": self.left.iter().map(|&(day, child, mother, age_milli)| json!({
+                "day": day,
+                "child": child.0,
+                "mother": mother.0,
+                "age_milli": age_milli,
+            })).collect::<Vec<_>>(),
         })
     }
 }
