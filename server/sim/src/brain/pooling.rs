@@ -167,6 +167,23 @@ pub(super) fn fed_young(world: &World, rules: &Content, reserves: &Reserves, bod
     rules.needs.pooling.fed(world.age_milli(body))
 }
 
+/// Whether `body` may give food to a young one ([`feed_young`]): not an
+/// infant, not fed by others ([`fed_young`]); with the dependence count
+/// deciding, of an age to mate besides (`life.mate_years`, the law of the
+/// body the child's leash already reads for a grown one, D69). **Provisional**
+/// (D69, amended 8 December 2026, the project lead: « en attendant pour que
+/// ça soit rapide, cette limite… ça devrait être naturel »): without it a
+/// weaned toddler that fed itself handed its elder sister 117 mouthfuls in
+/// a journée; giving is to come from the giver's care against its own
+/// hunger (the objectives plan, lot « young and kin »).
+fn may_give(world: &World, rules: &Content, reserves: &Reserves, body: &Body) -> bool {
+    if world.is_infant(body, rules) || fed_young(world, rules, reserves, body) {
+        return false;
+    }
+    !rules.needs.dependence.decides()
+        || world.age_milli(body) >= u64::from(rules.needs.life.mate_years.0) * 1000
+}
+
 /// Whether `body` is fed by others past infancy, the mark of the dawn's
 /// list of the young ([`Reserves`]'s `young`): one a grown one seeing it
 /// hungry feeds ([`feed_young`]). [`fed_young`], an infant left out (as
@@ -988,8 +1005,7 @@ pub(super) fn may_feed(
     if !rules.needs.pooling.young_seen
         || !on(rules)
         || body.condition().asleep
-        || fed_young(world, rules, reserves, body)
-        || world.is_infant(body, rules)
+        || !may_give(world, rules, reserves, body)
     {
         return false;
     }
@@ -1021,8 +1037,7 @@ pub(super) fn feed_young(
     if !pooling.young_seen
         || !on(rules)
         || body.condition().asleep
-        || fed_young(world, rules, reserves, body)
-        || world.is_infant(body, rules)
+        || !may_give(world, rules, reserves, body)
     {
         return None;
     }
@@ -3229,6 +3244,55 @@ mod tests {
         }
         assert!(fed, "fed from her hands");
         assert!(brains.minds[&mother].dependence.given_to(child) > 0);
+    }
+
+    #[test]
+    fn a_child_that_feeds_itself_gives_no_food_to_a_young_one_a_grown_one_does() {
+        // D69, amended 8 December 2026 (provisional): with the count, a
+        // giver is of an age to mate; a child of ten that feeds itself
+        // and carries food does not hand it to its hungry brother of four.
+        for (years, gives) in [(10, false), (30, true)] {
+            let mut rules = pooled();
+            rules.needs.pooling = Pooling {
+                by_count: true,
+                fed_until_years: 0,
+                young_seen: true,
+                ..Pooling::placeholders()
+            };
+            rules.needs.dependence = crate::content::Dependence {
+                days: 8,
+                near_tiles: 2,
+                people: 4,
+                keeps_to_permille: 500,
+                ..crate::content::Dependence::default()
+            };
+            rules.needs.life.mate_years = (16, 50);
+            let at = Pos::new(5, 5);
+            let (mut world, mut brains, ids) = field(&rules, &[(at, years), (Pos::new(6, 5), 4)]);
+            let (giver, child) = (ids[0], ids[1]);
+            let dep = rules.needs.dependence.clone();
+            let need = need_kj_per_day(&rules, world.body(child).unwrap());
+            brains
+                .minds
+                .get_mut(&child)
+                .unwrap()
+                .dependence
+                .fed_by(&dep, need, giver, need * 4);
+            brains.see_dependent(&world, &rules);
+            let camp = camp_of(&brains.reserves, at);
+            brains.see_hearths(&world, &rules, &[(camp, ids.clone())]);
+            let item = world.spawn_item("berries", 1000, at);
+            world.queue(Intention::PickUp { body: giver, item });
+            world.step(&rules, &mut Vec::new());
+            hungry(&mut world, &rules, child, 90);
+            let mind = &brains.minds[&giver];
+            let body = world.body(giver).unwrap();
+            assert_eq!(
+                may_feed(&world, &rules, &brains.reserves, (giver, body, at), mind),
+                gives,
+                "a giver of {years}"
+            );
+        }
     }
 
     #[test]
