@@ -8,11 +8,11 @@ use crate::content::{Content, Search, Sex};
 use crate::map::{Map, Terrain};
 use crate::{BodyId, Calendar, Death, Event, Intention, Pos, World};
 
-const CAMP: Pos = Pos::new(5, 5);
+pub(super) const CAMP: Pos = Pos::new(5, 5);
 
 /// A field of grass 256 tiles a side, the camp at (5, 5); a husband and
 /// his wife of thirty at the camp, piloted; the search in the content.
-fn couple() -> (World, Content, Brains, BodyId, BodyId) {
+pub(super) fn couple() -> (World, Content, Brains, BodyId, BodyId) {
     let map = Map::filled(256, 256, Terrain::Grass).with_camp(5, 5);
     let mut world = World::empty(
         Calendar::new(1, 7200).unwrap().with_cycle(50, 1).unwrap(),
@@ -40,12 +40,12 @@ fn couple() -> (World, Content, Brains, BodyId, BodyId) {
     (world, rules, brains, husband, wife)
 }
 
-fn put(world: &mut World, rules: &Content, id: BodyId, at: Pos) {
+pub(super) fn put(world: &mut World, rules: &Content, id: BodyId, at: Pos) {
     world.teleport(id, at, rules, &mut Vec::new());
     assert_eq!(world.body(id).unwrap().pos(), at);
 }
 
-fn next_day(world: &mut World) {
+pub(super) fn next_day(world: &mut World) {
     world.tick.0 += world.calendar().ticks_per_day();
 }
 
@@ -64,7 +64,7 @@ fn says(world: &World, rules: &Content, mind: &mut Mind, to: Pos) {
     });
 }
 
-fn steps(brains: &mut Brains) -> Vec<(BodyId, BodyId, SearchStep)> {
+pub(super) fn steps(brains: &mut Brains) -> Vec<(BodyId, BodyId, SearchStep)> {
     brains
         .news()
         .into_iter()

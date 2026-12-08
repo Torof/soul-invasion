@@ -178,6 +178,7 @@ impl Brains {
                 }
                 if self.sees_body(world, rules, (id, dead), most) {
                     self.deaths.knows(dead, id);
+                    self.learnt_close_dead(world, id, dead);
                     continue;
                 }
                 let mind = &self.minds[&id];
@@ -207,6 +208,7 @@ impl Brains {
             }
             let told = self.told_dead.contains(&(id, dead));
             if told || self.sees_body(world, rules, (id, dead), most) {
+                self.learnt_close_dead(world, id, dead);
                 self.learnt_death(id, dead, (told, now.saturating_sub(died)));
             } else {
                 self.deaths.unheard.push((id, dead, died));
@@ -251,6 +253,7 @@ impl Brains {
             self.deaths
                 .unheard
                 .retain(|&(w, d, _)| !(w == id && d == dead));
+            self.learnt_close_dead(world, id, dead);
             self.learnt_death(id, dead, (true, now.saturating_sub(died)));
             // A spouse or a kin told grieves, or is widowed, at the next
             // turn (D49, D59).

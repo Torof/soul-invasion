@@ -97,6 +97,7 @@ use crate::memory::{self, Access, Fared, Record, RecordId, Store};
 use crate::{Blockage, Body, BodyId, Event, GATHER_REACH_MM, Intention, ItemId, World};
 use going::Going;
 
+mod absences;
 mod acting;
 mod bed;
 mod carer;
@@ -3835,6 +3836,9 @@ pub struct Mind {
     search: Option<search::Search>,
     /// What its searches found, to tell at its next fire.
     findings: Vec<search::Finding>,
+    /// What it learnt of absences: who came back after how long, who
+    /// died away, whom it believes dead (7 December 2026).
+    absences: absences::Absences,
     /// Its objective slot (D60): the active one, those waiting.
     slot: objective::Slot,
     /// A young child: what its eyes give of its carer (O16, amended 1
@@ -4109,6 +4113,7 @@ impl Mind {
             kin: BTreeMap::new(),
             search: None,
             findings: Vec::new(),
+            absences: absences::Absences::default(),
         }
     }
 
@@ -6985,6 +6990,9 @@ pub struct Brains {
     /// The spouses who learnt it this turn, for the world to widow
     /// ([`Brains::take_widowed`]).
     widowed: Vec<BodyId>,
+    /// The links undone this turn, for the world to undo
+    /// ([`Brains::take_unlinked`]): (who, the spouse it held).
+    unlinked: Vec<(BodyId, BodyId)>,
     /// The minds on a search.
     searching: BTreeSet<BodyId>,
     /// The wall time the search took, in nanoseconds: a measure.
@@ -7772,6 +7780,7 @@ impl Brains {
             deaths: deaths::Deaths::default(),
             left_lying: BTreeMap::new(),
             widowed: Vec::new(),
+            unlinked: Vec::new(),
             searching: BTreeSet::new(),
             search_nanos: 0,
             cost: Cost::default(),
@@ -21041,7 +21050,9 @@ fn ties_now(
     let Some(body) = world.body(id) else {
         return 0;
     };
-    let alive = |b: BodyId| deaths.believed_alive(world, id, b);
+    // Not believed dead by its own reading of a long absence either (7
+    // December 2026).
+    let alive = |b: BodyId| deaths.believed_alive(world, id, b) && !mind.absences.assumes(b);
     let spouse = body.spouse().filter(|&s| alive(s));
     let ours = camps.of(id);
     // Its campement's fire, where it sits each dawn.

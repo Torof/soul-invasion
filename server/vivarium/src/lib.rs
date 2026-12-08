@@ -3174,6 +3174,13 @@ pub fn run_watched(
             cost.day(&world);
         }
         events.clear();
+        // A spouse believed dead, or one back who finds itself so (D49,
+        // amended 7 December 2026): its link undone, told as a parting.
+        for (a, b) in brains.take_unlinked() {
+            if world.unlink(a, b) {
+                events.push(Event::Parted { a, b });
+            }
+        }
         // The homes the minds hold, told before each dawn (D49, amended
         // 24 November 2026): spouses part by their homes, not by where
         // they slept.
@@ -3575,7 +3582,7 @@ pub fn run_watched(
                     let entry = Entry {
                         tick,
                         day,
-                        what: format!("{} and {} part, apart too long", name(*a), name(*b)),
+                        what: format!("{} holds {} as a spouse no more", name(*a), name(*b)),
                     };
                     chronicle.push(entry.clone());
                     for (who, other) in [(*a, *b), (*b, *a)] {

@@ -242,6 +242,9 @@ pub(crate) mod purpose {
     /// What its effort costs, as a body believes it at birth (K13, 3
     /// December 2026): each of its three beliefs' innate factor.
     pub(crate) const LEARN_EFFORT: u64 = 0x0d13_eff0;
+    /// The absences a founder remembers (7 December 2026): the factor
+    /// each of its counts is drawn with.
+    pub(crate) const SEARCH_START: u64 = 0x0d07_ab5e;
 
     /// A tree's own share of its kind's girth (D57, amended 27 November
     /// 2026), by where it stands.
@@ -253,7 +256,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 87] = [
+    pub(crate) const ALL: [u64; 88] = [
         BEAST_NIGHT,
         LIFE_SEED,
         TREE_CELL,
@@ -341,6 +344,7 @@ pub(crate) mod purpose {
         LEARN_LENGTH,
         LEARN_WATER,
         LEARN_EFFORT,
+        SEARCH_START,
     ];
 }
 

@@ -713,10 +713,6 @@ pub struct Body {
     /// Its spouse, alive: cleared when the spouse dies (D49).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     spouse: Option<BodyId>,
-    /// The dawns in a row its spouse was beyond the content's reach (D49,
-    /// amended 24 November 2026): at `part_after_days` the couple parts.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    apart_days: u32,
     /// The unmarried body it courts and the dawns in a row it slept near
     /// it (D49, amended 24 November 2026): at `together_nights` they wed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2048,11 +2044,14 @@ pub enum Event {
         /// The nearest it could take.
         b: BodyId,
     },
-    /// Two spouses parted, apart too long (D49, amended 24 November 2026).
+    /// A spouse believes the other dead, or, back, finds the other holds
+    /// it no more (D49, amended 7 December 2026; before, two spouses apart
+    /// too long parted): its link undone ([`World::unlink`]). Sent by the
+    /// driver that undoes it, never by the world's tick.
     Parted {
-        /// The lower id.
+        /// Whose link was undone.
         a: BodyId,
-        /// The other.
+        /// The spouse it held.
         b: BodyId,
     },
     /// A body fell ill (D49, amended 26 November 2026).
@@ -2439,8 +2438,8 @@ pub struct World {
     #[serde(skip)]
     piloted: BTreeSet<BodyId>,
     /// Where each mind holds its home, as the brains last told
-    /// ([`World::set_homes`]): spouses are apart by their homes (D49,
-    /// amended 24 November 2026). Never persisted.
+    /// ([`World::set_homes`]): the soil an illness fouls (D49, amended 26
+    /// November 2026). Never persisted.
     #[serde(skip)]
     homes: BTreeMap<BodyId, Pos>,
     /// The campement of each mind's home and its fire, as the brains last
@@ -3828,7 +3827,6 @@ impl World {
             mother: None,
             father: None,
             spouse: None,
-            apart_days: 0,
             courting: None,
             pregnant: None,
             reserve_dawns: Vec::new(),
@@ -4195,8 +4193,7 @@ impl World {
 
     /// Tells the world where each mind holds its home (D49, amended 24
     /// November 2026): the brains' input, as intentions are; never
-    /// persisted. Spouses are apart by their homes when both have one,
-    /// else by where they stand: one sleeping out keeps the couple.
+    /// persisted.
     pub fn set_homes(&mut self, homes: impl IntoIterator<Item = (BodyId, Pos)>) {
         self.homes = homes.into_iter().collect();
     }

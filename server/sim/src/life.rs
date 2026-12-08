@@ -201,7 +201,7 @@ impl World {
     }
 
     /// The life rule's tick (D49), when `life` is on. At the start of a
-    /// day: spouses apart too long part, the unmarried of one hearth wed,
+    /// day: the unmarried of one hearth wed,
     /// the others court, a weak pregnant woman loses her
     /// child, a woman at her due day gives birth. At each body's own hour
     /// of the day: a body without a spouse takes one, and the body draws
@@ -217,70 +217,11 @@ impl World {
         }
         if tick_of_day == 0 {
             self.illness_dawn(rules);
-            self.part(rules, events);
             self.wed_at_hearths(rules, events);
             self.court(rules, events);
             self.lose_or_bear(rules, events);
         }
         self.couple_and_die(rules, tick_of_day, events);
-    }
-
-    /// The couples at a day's start (D49, amended 24 November 2026): a
-    /// body whose spouse's home lies beyond `mate_within_tiles` of its own
-    /// counts one more dawn apart, one back within it counts none (the
-    /// homes the brains told, [`World::set_homes`]; a body without one
-    /// counts where it stands: a spouse sleeping out is not a spouse
-    /// gone), a spouse dead and not known so counts as one who never
-    /// comes back (amended 1 December 2026); at `part_after_days`
-    /// dawns in a row the two part, both free to take another by the
-    /// daily rule. Their children stay with their mother: nothing of
-    /// theirs changes. Nothing when `part_after_days` is 0.
-    fn part(&mut self, rules: &Content, events: &mut Vec<Event>) {
-        let life = &rules.needs.life;
-        if life.part_after_days == 0 {
-            return;
-        }
-        let reach = i32::try_from(life.mate_within_tiles).unwrap_or(i32::MAX);
-        let mut parted = Vec::new();
-        for index in 0..self.bodies.len() {
-            let body = &self.bodies[index];
-            let Some(s) = body.spouse else {
-                continue;
-            };
-            // A spouse dead and not known so is a spouse who never comes
-            // back (D49, amended 1 December 2026): apart, day after day.
-            let Some(spouse) = self.body(s) else {
-                let days = &mut self.bodies[index].apart_days;
-                *days += 1;
-                if *days >= life.part_after_days {
-                    parted.push((self.bodies[index].id, s));
-                }
-                continue;
-            };
-            let home = |b: &Body| self.homes.get(&b.id).copied().unwrap_or(b.pos());
-            let apart = tiles_apart(home(spouse), home(body)) > reach;
-            let (a, b) = (body.id, spouse.id);
-            // A second wife's link is hers alone (D49, amended 25 November
-            // 2026): she counts it, he counts his first wife's.
-            let mutual = spouse.spouse == Some(a);
-            let days = &mut self.bodies[index].apart_days;
-            *days = if apart { *days + 1 } else { 0 };
-            if *days >= life.part_after_days && (a < b || !mutual) {
-                parted.push((a, b));
-            }
-        }
-        for &(a, b) in &parted {
-            for (me, other) in [(a, b), (b, a)] {
-                if let Some(index) = self.index_of(me)
-                    && self.bodies[index].spouse == Some(other)
-                {
-                    self.bodies[index].spouse = None;
-                    self.bodies[index].apart_days = 0;
-                }
-            }
-            events.push(Event::Parted { a, b });
-        }
-        self.first_wife_again(parted.iter().flat_map(|&(a, b)| [a, b]));
     }
 
     /// The pregnancies at a day's start: lost by a weak woman, when the
@@ -518,7 +459,6 @@ impl World {
             if let Some(index) = self.index_of(me) {
                 self.bodies[index].spouse = Some(other);
                 self.bodies[index].courting = None;
-                self.bodies[index].apart_days = 0;
             }
         }
         events.push(Event::Coupled { a, b });
@@ -540,25 +480,55 @@ impl World {
             return;
         }
         self.bodies[index].spouse = None;
-        self.bodies[index].apart_days = 0;
         self.first_wife_again([id]);
+    }
+
+    /// `id` believes its spouse `spouse` dead after a long absence, or,
+    /// back, finds its spouse no longer holds it (D49, amended 7 December
+    /// 2026: the learnt version of « lost long and assumed dead »): its
+    /// link is undone, and a widower whose second wife lives takes her as
+    /// his own. The other's link is its own: it may live on, far away,
+    /// holding a spouse who holds it no more. Whether `id`'s link was
+    /// undone (it held `spouse`).
+    pub fn unlink(&mut self, id: BodyId, spouse: BodyId) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.bodies[index].spouse != Some(spouse) {
+            return false;
+        }
+        // A man takes his second wife as his own; never the one he believes
+        // dead, who may hold him still.
+        let wife = (self.bodies[index].sex == Sex::Male)
+            .then(|| {
+                self.bodies
+                    .iter()
+                    .filter(|b| b.spouse == Some(id) && b.sex == Sex::Female && b.id != spouse)
+                    .map(|b| b.id)
+                    .min()
+            })
+            .flatten();
+        self.bodies[index].spouse = wife;
+        true
     }
 
     /// A man among `ids` left with no spouse while a second wife still
     /// has him (his first wife dead or parted) takes her as his own, the
-    /// lower id first (D49, amended 25 November 2026).
+    /// lower id first (D49, amended 25 November 2026). A woman never: a
+    /// man who still holds her after she believed him dead is not her
+    /// second wife (amended 7 December 2026).
     pub(crate) fn first_wife_again(&mut self, ids: impl IntoIterator<Item = BodyId>) {
         for id in ids {
             let Some(index) = self.index_of(id) else {
                 continue;
             };
-            if self.bodies[index].spouse.is_some() {
+            if self.bodies[index].spouse.is_some() || self.bodies[index].sex != Sex::Male {
                 continue;
             }
             let wife = self
                 .bodies
                 .iter()
-                .filter(|b| b.spouse == Some(id))
+                .filter(|b| b.spouse == Some(id) && b.sex == Sex::Female)
                 .map(|b| b.id)
                 .min();
             if wife.is_some() {
@@ -678,7 +648,6 @@ impl World {
                 let body = &mut self.bodies[index];
                 body.spouse = Some(man);
                 body.courting = None;
-                body.apart_days = 0;
             }
             events.push(Event::Coupled { a: wife, b: man });
         }
@@ -970,8 +939,6 @@ mod tests {
         // 2026: before, only on the season's first four dawns).
         let mut rules = fed_rules();
         certain(&mut rules);
-        // Apart long, they do not part here.
-        rules.needs.life.part_after_days = 0;
         let calendar = calendar().with_days_per_cycle(40).unwrap();
         let mut w = World::empty(calendar, Map::filled(128, 16, Terrain::Grass));
         w.set_life(true);
@@ -1484,12 +1451,12 @@ mod tests {
         let second = person(&mut w, 12, 5, 27, Sex::Female);
         wed(&mut w, husband, first);
         set(&mut w, second, |b| b.spouse = Some(husband));
-        // She lives far from him: she parts, he keeps his first wife.
+        // She lives far from him and believes him dead: she parts, he
+        // keeps his first wife.
         w.set_homes([(husband, camp), (first, camp), (second, far)]);
+        assert!(w.unlink(second, husband));
         let mut events = Vec::new();
-        for _ in 0..=rules.needs.life.part_after_days {
-            w.advance(w_day(), &rules, &mut events);
-        }
+        w.advance(w_day(), &rules, &mut events);
         assert_eq!(w.body(second).unwrap().spouse, None);
         assert_eq!(w.body(husband).unwrap().spouse, Some(first));
         assert_eq!(w.body(first).unwrap().spouse, Some(husband));
@@ -1528,99 +1495,40 @@ mod tests {
     }
 
     #[test]
-    fn spouses_apart_too_many_dawns_in_a_row_part_and_may_take_another() {
+    fn a_spouse_who_believes_the_other_dead_is_free_and_may_take_another() {
+        // Lost long and assumed dead (D49, amended 7 December 2026): her
+        // link is undone, his is his own; by the next day she has taken
+        // the man near her, at her hour.
         let mut rules = fed_rules();
-        rules.needs.life.part_after_days = 3;
         rules.needs.life.together_nights = 0;
         rules.needs.life.death_by_age = vec![(0, 0)];
         let mut w = world();
         let (wife, husband) = couple_of(&mut w);
         let suitor = person(&mut w, 14, 5, 30, Sex::Male);
-        let stand = |w: &mut World, id: BodyId, x: i32| {
-            set(w, id, |b| b.at = Pos::new(x, 5).centre());
-        };
-        let parted = |events: &[Event]| {
-            events
-                .iter()
-                .filter_map(|e| match e {
-                    Event::Parted { a, b } => Some((*a, *b)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        };
+        set(&mut w, husband, |b| b.at = Pos::new(110, 5).centre());
+        assert!(!w.unlink(wife, suitor), "not her spouse");
+        assert!(w.unlink(wife, husband));
+        assert!(!w.unlink(wife, husband), "undone once");
+        assert_eq!(w.body(wife).unwrap().spouse, None);
+        assert_eq!(w.body(husband).unwrap().spouse, Some(wife), "his own");
         let mut events = Vec::new();
-        // Two dawns a hundred tiles apart, then one back: the count starts
-        // again.
-        stand(&mut w, husband, 110);
-        w.advance(2 * w_day(), &rules, &mut events);
-        assert_eq!(w.body(wife).unwrap().apart_days, 2);
-        stand(&mut w, husband, 12);
-        w.advance(w_day(), &rules, &mut events);
-        assert_eq!(w.body(wife).unwrap().apart_days, 0);
-        stand(&mut w, husband, 110);
-        w.advance(2 * w_day(), &rules, &mut events);
-        assert!(parted(&events).is_empty(), "two dawns apart are not enough");
-        assert_eq!(w.body(wife).unwrap().spouse, Some(husband));
-        // The third dawn apart in a row: they part, and by the next day
-        // she has taken the man near her, at her hour.
-        w.advance(w_day(), &rules, &mut events);
-        assert_eq!(
-            parted(&events),
-            vec![(wife.min(husband), wife.max(husband))]
-        );
         w.advance(w_day(), &rules, &mut events);
         assert_eq!(w.body(wife).unwrap().spouse, Some(suitor));
-        assert_eq!(w.body(husband).unwrap().spouse, None, "nobody near him");
-        assert_eq!(w.body(husband).unwrap().apart_days, 0);
     }
 
     #[test]
-    fn a_spouse_dead_unknown_is_a_spouse_who_never_comes_back() {
-        // No telepathy (amended 1 December 2026): the death is not known
-        // where it happens; never learnt, the absence parts them as any.
+    fn a_widower_by_belief_takes_his_second_wife_as_his_own() {
         let mut rules = fed_rules();
-        rules.needs.life.part_after_days = 3;
-        rules.needs.life.together_nights = 0;
         rules.needs.life.death_by_age = vec![(0, 0)];
         let mut w = world();
-        let (wife, husband) = couple_of(&mut w);
-        let mut events = Vec::new();
-        w.die(husband, Death::Illness, &rules, &mut events);
-        w.advance(2 * w_day(), &rules, &mut events);
-        assert_eq!(w.body(wife).unwrap().spouse, Some(husband), "not known");
-        w.advance(w_day(), &rules, &mut events);
-        assert_eq!(w.body(wife).unwrap().spouse, None, "never back: parted");
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, Event::Parted { a, b } if *a == wife && *b == husband))
-        );
-    }
-
-    #[test]
-    fn a_spouse_sleeping_out_keeps_the_couple_but_homes_apart_part_it() {
-        let mut rules = fed_rules();
-        rules.needs.life.part_after_days = 3;
-        rules.needs.life.together_nights = 0;
-        rules.needs.life.death_by_age = vec![(0, 0)];
-        let mut w = world();
-        let (wife, husband) = couple_of(&mut w);
-        set(&mut w, husband, |b| b.at = Pos::new(110, 5).centre());
-        let mut events = Vec::new();
-        // One home for both, he sleeps a hundred tiles out: no dawn apart.
-        let home = Pos::new(5, 5);
-        w.set_homes([(wife, home), (husband, home)]);
-        w.advance(4 * w_day(), &rules, &mut events);
-        assert_eq!(w.body(wife).unwrap().apart_days, 0);
-        assert_eq!(w.body(wife).unwrap().spouse, Some(husband));
-        // He takes a home of his own out there: three dawns and they part.
-        w.set_homes([(wife, home), (husband, Pos::new(110, 5))]);
-        w.advance(3 * w_day(), &rules, &mut events);
-        assert!(
-            events.iter().any(|e| matches!(e, Event::Parted { .. })),
-            "homes apart part the couple"
-        );
-        assert_eq!(w.body(wife).unwrap().spouse, None);
+        let husband = person(&mut w, 10, 5, 30, Sex::Male);
+        let first = person(&mut w, 11, 5, 28, Sex::Female);
+        let second = person(&mut w, 12, 5, 27, Sex::Female);
+        wed(&mut w, husband, first);
+        set(&mut w, second, |b| b.spouse = Some(husband));
+        assert!(w.unlink(husband, first));
+        assert_eq!(w.body(husband).unwrap().spouse, Some(second));
+        assert_eq!(w.body(first).unwrap().spouse, Some(husband), "hers");
     }
 
     #[test]
