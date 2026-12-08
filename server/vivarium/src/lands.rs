@@ -590,8 +590,10 @@ pub fn keep_ground(
     Ok(())
 }
 
-/// The first bytes of a kept picture's terrain, with its layout's version.
-const PICTURE_MAGIC: &[u8; 8] = b"SOULPIC1";
+/// The first bytes of a kept picture's terrain, with its layout's version
+/// (2 since 8 December 2026: a point shows a ford or water when any tile
+/// under it is one, `picture_terrain`; one kept before is drawn again).
+const PICTURE_MAGIC: &[u8; 8] = b"SOULPIC2";
 
 /// A terrain's code in a kept picture: its place in [`Terrain::ALL`],
 /// `u8::MAX` off the map.
