@@ -157,6 +157,14 @@ impl Material {
         self.form == Form::Liquid
     }
 
+    /// The journées after the death that its bones lie, in a cycle of
+    /// `days_per_cycle` journées: its `bones_seasons` in whole journées; 0
+    /// when they never go.
+    #[must_use]
+    pub fn bones_days(&self, days_per_cycle: u32) -> u32 {
+        season_days(self.bones_seasons, days_per_cycle)
+    }
+
     /// The days after it was made that it tears, in a cycle of
     /// `days_per_cycle` days: its `wears_seasons` in whole days when set,
     /// else its `wears_days`; 0 when it never wears.
@@ -228,6 +236,12 @@ pub struct Material {
     /// rotted. 0: it lasts.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub gone_days: u32,
+    /// The seasons after the death that the bones a piece of it leaves
+    /// when it is gone lie before they weather away (7 December 2026, D49
+    /// amended): a corpse's, one cycle. Written in seasons, so it follows
+    /// the world's cycle (D09). 0: it leaves no bones that go.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub bones_seasons: u32,
     /// What a piece broken off it by a blow is made of (D57, amended 27
     /// November 2026), when the break changes what the eye and the hand
     /// find: a nodule of flint breaks into keen flint. None: its pieces
@@ -5618,6 +5632,16 @@ impl Ages {
         age_milli < u64::from(self.weaned_years) * 1000
     }
 
+    /// The journées of life a body is an infant for, in a world of
+    /// `days_per_age_year` journées a year of age: one is an infant while
+    /// its age in journées is below it, as [`Ages::is_infant`] tells of its
+    /// age in thousandths of years counted from journées
+    /// (`days * 1000 / days_per_age_year`).
+    #[must_use]
+    pub fn infant_days(&self, days_per_age_year: u64) -> u64 {
+        u64::from(self.weaned_years) * days_per_age_year
+    }
+
     /// Its pace from its age, in percent: the old's, else the young's
     /// curve.
     #[must_use]
@@ -6880,6 +6904,24 @@ pub const SAMPLE_SPAWNS: &str = r#"[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_infant_by_its_days_is_an_infant_by_its_age() {
+        let ages = Ages {
+            weaned_years: 3,
+            ..Ages::default()
+        };
+        for per_year in [1u64, 7, 64, 365] {
+            let days = ages.infant_days(per_year);
+            for x in 0..per_year * 5 {
+                assert_eq!(
+                    x < days,
+                    ages.is_infant(x * 1000 / per_year),
+                    "{x} of {per_year}"
+                );
+            }
+        }
+    }
 
     /// Company (D53, amended 24 November 2026): a night fully alone costs
     /// at most a day of need, for the most sociable, less as sociability

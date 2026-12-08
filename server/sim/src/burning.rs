@@ -550,14 +550,47 @@ pub struct Fires {
     /// The thousandths of the night's cold each body is spared now.
     warmth: BTreeMap<BodyId, u32>,
     /// The flammable natural items of the chunks where something burns,
-    /// as drawn for the chunk's version: drawn again only when the chunk
-    /// changed.
-    natural: BTreeMap<ChunkPos, (crate::ground::Version, Vec<Lying>)>,
+    /// as drawn for the count of the chunk's natural items taken: drawn
+    /// again only when one more was taken (lesson 5). They hang on
+    /// nothing else that moves (the map, the seed and the spawn rules
+    /// are fixed while it burns), and a taken item never comes back, so
+    /// the count tells a change, where the chunk's version moved at every
+    /// pick and drop of a camp.
+    natural: BTreeMap<ChunkPos, (usize, Vec<Lying>)>,
     /// What fire did.
     log: FireLog,
 }
 
 impl Fires {
+    /// The fires' lists that can grow, and the log's (a measure: the
+    /// vivarium's inventory, [`crate::inventory`]).
+    pub(crate) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
+        inv.add("world/fires/things", self.things.len());
+        inv.add("world/fires/ground", self.ground.len());
+        inv.add("world/fires/trees", self.trees.len());
+        inv.add("world/fires/burnt", self.burnt.len());
+        inv.add("world/fires/warmth", self.warmth.len());
+        inv.add("world/fires/natural", self.natural.len());
+        let log = &self.log;
+        inv.add("events/fire_log/fires", log.fires.len());
+        inv.add("events/fire_log/seen", log.seen.len());
+        inv.add("events/fire_log/lit_nights", log.lit_nights.len());
+        inv.add("events/fire_log/warm_nights", log.warm_nights.len());
+        inv.add("events/fire_log/at_hand", log.at_hand.len());
+        inv.add("events/fire_log/brands", log.brands.len());
+        inv.add("events/fire_log/burns", log.burns.len());
+        inv.add("events/fire_log/burnt_dead", log.burnt_dead.len());
+        inv.add("events/fire_log/lays", log.lays.len());
+        inv.add("events/fire_log/breaks", log.breaks.len());
+        inv.add("events/fire_log/left_food", log.left_food.len());
+    }
+
+    /// Forgets the natural items drawn where something burns: the spawn
+    /// rules they were drawn under changed ([`World::take_content`]).
+    pub(crate) fn forget_natural(&mut self) {
+        self.natural.clear();
+    }
+
     /// Whether nothing burns and no strike waits.
     fn quiet(&self) -> bool {
         self.things.is_empty()
@@ -749,6 +782,12 @@ impl World {
             }
         }
         seen
+    }
+
+    /// Whether anything burning lights the ground now: else
+    /// [`World::lit`] adds nothing anywhere.
+    pub(crate) fn lights_burn(&self) -> bool {
+        !self.fires.light.is_empty()
     }
 
     /// The light on `pos` now, in lux, of the sky (`sky`, as it falls
@@ -1684,22 +1723,22 @@ impl World {
         for (chunk, here) in &by_chunk {
             // The flammable things lying there: the stored ones by the
             // chunk's index, the ground's own as last drawn for the
-            // chunk's version (drawing them is the costly part).
+            // count taken there (drawing them is the costly part).
             let mut lying: Vec<Lying> = self
                 .ground
                 .get(chunk)
                 .into_iter()
-                .flatten()
+                .flat_map(BTreeMap::keys)
                 .filter_map(|id| self.items.get(id))
                 .filter(|i| rules.material(&i.material).is_some_and(|m| m.flammable))
                 .filter_map(|i| Some((i.id, i.pos()?, i.mass_g)))
                 .collect();
-            let version = self.chunk_version(*chunk);
+            let taken = self.changes.get(chunk).map_or(0, |c| c.taken.len());
             if self
                 .fires
                 .natural
                 .get(chunk)
-                .is_none_or(|(v, _)| *v != version)
+                .is_none_or(|(t, _)| *t != taken)
             {
                 let natural = self
                     .natural_in(*chunk)
@@ -1707,7 +1746,7 @@ impl World {
                     .filter(|i| rules.material(&i.material).is_some_and(|m| m.flammable))
                     .filter_map(|i| Some((i.id, i.pos()?, i.mass_g)))
                     .collect();
-                self.fires.natural.insert(*chunk, (version, natural));
+                self.fires.natural.insert(*chunk, (taken, natural));
             }
             lying.extend(self.fires.natural[chunk].1.iter().copied());
             for (id, pos, grams) in lying {

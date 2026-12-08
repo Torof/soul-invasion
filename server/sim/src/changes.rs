@@ -62,6 +62,15 @@ impl ChunkChanges {
         self.scars.retain(|_, scar| scar.whole_day > today);
         self.scars.len() != before
     }
+
+    /// Forgets what was picked of the crops of a year before `year` (keep
+    /// what is read, 7 December 2026): a crop of another year is whole
+    /// again, so such a pick is read as none (`picked`'s doc). Before, the
+    /// picks of every year since the start were kept, the world's largest
+    /// list (255,992 entries in 192 journées, seed 611).
+    pub fn forget_picked_before(&mut self, year: u64) {
+        self.picked.retain(|_, picked| picked.year >= year);
+    }
 }
 
 /// The marks men left on a standing tree's trunk (D57, amended 28

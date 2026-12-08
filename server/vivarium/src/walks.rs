@@ -388,7 +388,12 @@ impl WalksProbe {
             "seen_chunks": total,
             "seen_by_day": seen_by_day,
             "path_searches": planned,
-            "path_searches_failed": no_way,
+            // The searches made that found no way (step 0 of gathering by
+            // patch, 7 December 2026): a target out of sight is never
+            // searched for, and was counted failed before; that count is
+            // kept as the walks set off with no way found.
+            "path_searches_failed": in_sight_no_way,
+            "walks_with_no_way": no_way,
             "path_searches_in_sight": in_sight,
             "path_searches_in_sight_failed": in_sight_no_way,
             "grown_days": self.grown_days,

@@ -155,6 +155,7 @@ const NOT_LAND_SOURCES: &[&str] = &[
     "hands.rs",
     "illness.rs",
     "invariants.rs",
+    "inventory.rs",
     "items.rs",
     "life.rs",
     "lru.rs",

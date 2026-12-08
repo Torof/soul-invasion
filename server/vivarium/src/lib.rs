@@ -52,6 +52,7 @@ pub mod continents;
 pub mod cost;
 pub mod hands;
 pub mod illness;
+pub mod inventory;
 // --- learning causes (27 November 2026): their own module ---
 pub mod learning;
 // --- end of learning causes ---
@@ -65,6 +66,8 @@ pub mod fatigue;
 // --- end of gain, cost and risk ---
 // --- who is at the evening fire (2 December 2026) ---
 pub mod fire;
+// --- gathering by patch, step 0 (7 December 2026) ---
+pub mod gathering;
 // --- the campements (D64, 2 December 2026) ---
 pub mod camps;
 // --- end of the search for an absent kin ---
@@ -2320,6 +2323,10 @@ pub struct Report {
     /// points, written beside the JSON, and the map seen, the walks with
     /// no way found, the metres the grown walked.
     pub walks: walks::WalksProbe,
+    /// Gathering by patch, step 0 (7 December 2026): each body's rates
+    /// an hour out and in the hand, what the looks did, the corners' runs
+    /// and why they ended, the arrivals by what the mind was about.
+    pub gathering_measure: serde_json::Value,
     /// The reserve learnt (O11, 3 December 2026): what the living believe
     /// of food's keep and of their journée's eating at the end, and what
     /// was learnt in the run.
@@ -2337,6 +2344,9 @@ pub struct Report {
     pub search: search::SearchProbe,
     /// What the run cost, part by part (the light brain's step 0).
     pub cost: cost::CostProbe,
+    /// What grows, counted at the start, each cycle's end and the end
+    /// ([`inventory::InventoryProbe`], 7 December 2026).
+    pub inventory: inventory::InventoryProbe,
     /// The objective slot (D60).
     pub objectives: objectives::ObjectivesProbe,
     /// The goals held, in the order set (D56, amended 24 November 2026).
@@ -3077,6 +3087,7 @@ pub fn run_watched(
     let mut fatigue_probe = fatigue::FatigueProbe::default();
     let mut place_probe = place::PlaceProbe::default();
     let mut walks_probe = walks::WalksProbe::new(&world, content);
+    let mut gathering_probe = gathering::GatheringProbe::new(&world);
     walks_probe.start(&world, content);
     let mut children_probe = children::ChildrenProbe::default();
     let mut fire_probe = fire::FirePresence::default();
@@ -3148,6 +3159,11 @@ pub fn run_watched(
     // dawn's eve.
     let mut camps_told = false;
     let mut cost = cost::CostProbe::default();
+    // What grows (7 December 2026): counted at the start, at each cycle's
+    // end and at the end.
+    let days_per_cycle = u64::from(calendar.days_per_cycle());
+    let mut inventory = inventory::InventoryProbe::default();
+    inventory.take((&world, &brains), "start", (0, 0, days_per_cycle));
     // The brain's look at food and the person-journées at the last year's
     // line: that year's share, told on the next (lesson 2 bis, 7 December
     // 2026: the look's cost must stay flat as the camps grow).
@@ -3239,6 +3255,7 @@ pub fn run_watched(
         fatigue_probe.tick((&world, &brains, content), &events);
         place_probe.tick(&world, &events);
         walks_probe.events(&world, content, &events);
+        gathering_probe.tick((&world, &brains, content), &events);
         children_probe.tick((&world, &brains, content), &events);
         fire_probe.tick(&world, &events);
         // --- end of the hearth's pooling ---
@@ -3263,6 +3280,11 @@ pub fn run_watched(
                 started.elapsed().as_secs_f64(),
                 placer.as_ref().map_or(0, sim::ahead::Placer::placed),
                 world.map().land_made()[0]
+            );
+            inventory.take(
+                (&world, &brains),
+                "cycle",
+                (year, tick / ticks_per_day, days_per_cycle),
             );
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
@@ -4320,8 +4342,14 @@ pub fn run_watched(
         ),
     );
     // --- end of the hearth's pooling ---
+    inventory.take(
+        (&world, &brains),
+        "end",
+        (ticks / per_year, ticks / ticks_per_day, days_per_cycle),
+    );
     let wall_s = started.elapsed().as_secs_f64();
     cost.loop_ns = elapsed_ns(looping);
+    brains.take_map_costs();
     cost.brain = brains.cost().clone();
     cost.path_ns = world.path_nanos();
     // --- learning causes (27 November 2026) ---
@@ -4408,6 +4436,7 @@ pub fn run_watched(
         learning: learning_probe,
         search: search_probe,
         cost,
+        inventory,
         objectives: objectives_probe,
         water: water_probe,
         learnt: learnt_json(&brains, &world),
@@ -4422,6 +4451,7 @@ pub fn run_watched(
             walks_probe.finish(&world);
             walks_probe
         },
+        gathering_measure: gathering_probe.json(brains.cost()),
         campements: camps_probe,
         burning: burning::json(
             content.burning.as_ref().map(|_| world.fire_log()),
@@ -9236,6 +9266,41 @@ mod tests {
     }
 
     #[test]
+    fn the_gathering_measure_counts_the_looks_the_corners_and_the_rates() {
+        let settings = Settings { days: 3, ..small() };
+        let report = run_checked(&settings, &forced_trials());
+        let m = &report.gathering_measure;
+        let looks: u64 = sim::brain::LOOKS
+            .iter()
+            .map(|name| m["looks"][*name].as_u64().unwrap())
+            .sum();
+        assert!(looks > 0, "{m}");
+        let corners = &m["corners"];
+        let by_plants: u64 = corners["by_plants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_u64().unwrap())
+            .sum();
+        assert_eq!(by_plants, corners["runs"].as_u64().unwrap(), "{m}");
+        let seasons = m["rates"]["by_season"].as_array().unwrap();
+        assert!(!seasons.is_empty(), "{m}");
+        // The food gathered is the gatherers' own, kilojoule for kilojoule
+        // (within the rounding of each row).
+        let rows: Vec<&serde_json::Value> = seasons
+            .iter()
+            .flat_map(|s| s["bodies"].as_array().unwrap())
+            .collect();
+        let kj: u64 = rows.iter().map(|row| row[1].as_u64().unwrap()).sum();
+        let gathered: u64 = report.people.values().map(|p| p.gathered_j).sum::<u64>() / 1000;
+        let rounding = u64::try_from(rows.len()).unwrap();
+        assert!(
+            kj <= gathered && gathered <= kj + rounding,
+            "{kj} {gathered}"
+        );
+    }
+
+    #[test]
     fn the_walks_are_traced_point_by_point_with_their_reasons() {
         let settings = Settings { days: 3, ..small() };
         let report = run_checked(&settings, &forced_trials());
@@ -9247,6 +9312,12 @@ mod tests {
             json["path_searches_failed"].as_u64().unwrap(),
         );
         assert!(planned > 0 && failed <= planned, "{json}");
+        // Only the searches made can fail: those of a target in sight.
+        let (in_sight, no_way) = (
+            json["path_searches_in_sight"].as_u64().unwrap(),
+            json["walks_with_no_way"].as_u64().unwrap(),
+        );
+        assert!(failed <= in_sight && failed <= no_way, "{json}");
         assert!(json["grown_walked_m"].as_u64().unwrap() > 0, "{json}");
         let text = report.walks.lines();
         let mut lines = text.lines();

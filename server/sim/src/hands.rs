@@ -255,8 +255,17 @@ impl World {
         for y in low.y..=high.y {
             for x in low.x..=high.x {
                 let chunk = ChunkPos::new(x, y);
-                // Not the food kept in a store (D58), as `items_near`.
-                for i in self.laid_in(chunk) {
+                // Not the food kept in a store (D58), as `items_near`; by
+                // the tile each was laid on first, the item read only near
+                // (lesson 3, 7 December 2026).
+                for (id, laid) in self.laid_tiles_in(chunk) {
+                    if laid.is_some_and(|p| !near(p)) {
+                        continue;
+                    }
+                    let Some(i) = self.items.get(&id) else {
+                        continue;
+                    };
+                    debug_assert!(laid.is_none() || laid == i.pos(), "laid where it lies");
                     if let Some(p) = i.pos().filter(|&p| near(p))
                         && wanted(i.material())
                     {
@@ -274,25 +283,30 @@ impl World {
         if rules.is_empty() {
             return out;
         }
-        for y in pos.y - tiles..=pos.y + tiles {
-            for x in pos.x - tiles..=pos.x + tiles {
-                let tile = Pos::new(x, y);
-                let taken = self.changes.get(&tile.chunk()).map(|c| &c.taken);
-                for &rule in &rules {
-                    let Some(id) = items::natural_id(tile, rule) else {
-                        continue;
-                    };
-                    if taken.is_some_and(|t| t.contains(&items::slot_of(id))) {
-                        continue;
-                    }
-                    if let Some((at, spawn)) =
-                        items::natural_lies(&self.map, &self.spawns, self.seed(), id)
-                    {
-                        out.push((id, at, spawn.material.as_str()));
-                    }
-                }
+        // The things the ground drops, drawn once a chunk and kept
+        // ([`crate::ground::Ground::naturals_in`], lesson 3, 7 December
+        // 2026), in the order of their tiles, rows first, and rules.
+        let mut natural: Vec<items::Spot> = Vec::new();
+        for y in low.y..=high.y {
+            for x in low.x..=high.x {
+                let chunk = ChunkPos::new(x, y);
+                let taken = self.changes.get(&chunk).map(|c| &c.taken);
+                let spots = self.ground_cache.naturals_in(chunk, || {
+                    items::natural_spots(&self.map, &self.spawns, self.seed(), chunk)
+                });
+                natural.extend(spots.iter().filter(|&&(id, at, rule)| {
+                    near(at)
+                        && rules.contains(&rule)
+                        && !taken.is_some_and(|t| t.contains(&items::slot_of(id)))
+                }));
             }
         }
+        natural.sort_unstable_by_key(|&(_, at, rule)| (at.y, at.x, rule));
+        out.extend(
+            natural
+                .into_iter()
+                .map(|(id, at, rule)| (id, at, self.spawns[rule].material.as_str())),
+        );
         out
     }
 

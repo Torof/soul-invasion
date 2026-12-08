@@ -138,7 +138,7 @@ fn items(world: &World, holders: &BTreeMap<ItemId, BodyId>, out: &mut Vec<String
                 if !world
                     .ground
                     .get(&pos.chunk())
-                    .is_some_and(|ids| ids.contains(id))
+                    .is_some_and(|ids| ids.contains_key(id))
                 {
                     out.push(format!(
                         "item {} lies at {pos:?} and is not listed in its chunk",
@@ -149,10 +149,11 @@ fn items(world: &World, holders: &BTreeMap<ItemId, BodyId>, out: &mut Vec<String
         }
     }
     for (chunk, ids) in &world.ground {
-        for id in ids {
+        for (id, laid) in ids {
             match world.items.get(id) {
-                Some(item) if matches!(item.place, Place::Ground { pos } if pos.chunk() == *chunk) =>
-                    {}
+                Some(item)
+                    if matches!(item.place, Place::Ground { pos } if pos.chunk() == *chunk
+                        && *laid == Some(pos)) => {}
                 Some(item) => out.push(format!(
                     "chunk {chunk:?} lists item {} on its ground, whose place is {:?}",
                     id.0, item.place

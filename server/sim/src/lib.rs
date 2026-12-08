@@ -29,6 +29,7 @@ pub mod illness;
 pub(crate) mod r#gen;
 pub mod ground;
 pub mod invariants;
+pub mod inventory;
 pub mod items;
 pub mod land;
 pub mod life;
@@ -312,6 +313,52 @@ pub struct Effort {
     /// Its thirst's rise over the ticks it toiled, and over those it was
     /// awake and idle, in millionths of a point.
     pub thirst: (u64, u64),
+}
+
+/// Each body's effort since the day began, by body in id order (lesson
+/// 5): read in the bodies' own order each tick, where a tree was searched
+/// twice for every body.
+#[derive(Debug, Clone, Default)]
+struct Efforts(Vec<(BodyId, Effort)>);
+
+impl Efforts {
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    fn get(&self, id: BodyId) -> Option<&Effort> {
+        let at = self.0.binary_search_by_key(&id, |(b, _)| *b).ok()?;
+        Some(&self.0[at].1)
+    }
+
+    /// The effort of `id`, a new one if it has none yet.
+    fn entry(&mut self, id: BodyId) -> &mut Effort {
+        let mut cursor = 0;
+        self.at(&mut cursor, id)
+    }
+
+    /// [`Efforts::entry`] searched from `cursor` on, for bodies read in
+    /// id order: the cursor is left on the body's place.
+    fn at(&mut self, cursor: &mut usize, id: BodyId) -> &mut Effort {
+        let from = (*cursor).min(self.0.len());
+        // The next body's place is most often where the cursor stands
+        // or the one after it.
+        let at = if self.0.get(from).is_some_and(|(b, _)| *b == id) {
+            from
+        } else if self.0.get(from + 1).is_some_and(|(b, _)| *b == id) {
+            from + 1
+        } else {
+            from + match self.0[from..].binary_search_by_key(&id, |(b, _)| *b) {
+                Ok(i) => i,
+                Err(i) => {
+                    self.0.insert(from + i, (id, Effort::default()));
+                    i
+                }
+            }
+        };
+        *cursor = at;
+        &mut self.0[at].1
+    }
 }
 
 fn rested() -> Gauge {
@@ -617,6 +664,12 @@ pub struct Body {
     /// never stored.
     #[serde(skip)]
     stowed_g: u32,
+    /// How many times what it carries changed (an item taken or let go, a
+    /// carried item lighter or heavier), counted since the world was made
+    /// or read back: a mind counts what it carries once a change (lesson
+    /// 3, 7 December 2026). Derived, never stored.
+    #[serde(skip)]
+    arms: u64,
     /// The work it is busy at, if any (D45): gathering, a pinch at a time.
     #[serde(default)]
     work: Option<Work>,
@@ -862,6 +915,7 @@ impl Body {
     }
 
     fn let_go(&mut self, item: ItemId) {
+        self.arms = self.arms.wrapping_add(1);
         if self.held == Some(item) {
             self.held = None;
         }
@@ -911,6 +965,13 @@ impl Body {
     /// Grams the body carries in all, as last weighed.
     pub fn load_g(&self) -> u32 {
         self.load_g
+    }
+
+    /// How many times what it carries changed since the world was made or
+    /// read back ([`Body::arms`]'s count): the same number, the same items
+    /// of the same weights.
+    pub fn arms(&self) -> u64 {
+        self.arms
     }
 
     /// The day it was born, counted from the world's first.
@@ -2260,11 +2321,14 @@ pub struct World {
     /// lookup, never a scan of them all (D39). Derived: rebuilt on load.
     #[serde(skip)]
     by_chunk: BTreeMap<ChunkPos, Vec<BodyId>>,
-    /// The stored items lying in each chunk: kept as items are laid,
-    /// taken, dropped and eaten, so the items of a place are a lookup
-    /// (D39). Derived: rebuilt on load.
+    /// The stored items lying in each chunk, each with its tile: kept as
+    /// items are laid, taken, dropped and eaten, so the items of a place
+    /// are a lookup (D39), and the things near a body's hands are read by
+    /// their tile before the item (lesson 3, 7 December 2026: every item
+    /// of the chunk was found again to learn where it lies). Derived:
+    /// rebuilt on load.
     #[serde(skip)]
-    ground: BTreeMap<ChunkPos, BTreeSet<ItemId>>,
+    ground: BTreeMap<ChunkPos, BTreeMap<ItemId, Option<Pos>>>,
     /// Of `ground`, the items that are food, by chunk (lesson 2 bis, 7
     /// December 2026): a look for food reads these, never the flakes, cut
     /// pieces and hollows piling up at a camp. Kept with `ground`, by
@@ -2277,6 +2341,19 @@ pub struct World {
     /// every item laid is told as food lying, for the caller to sort.
     #[serde(skip)]
     food_materials: Option<BTreeSet<String>>,
+    /// Of `ground`, the items whose material is gone after some journées
+    /// lying (`gone_days`, the corpse today), by
+    /// [`World::gone_materials`] (keep what is read, 7 December 2026):
+    /// what the dawn's rot reads, where it read every item of the world
+    /// (18,850 by journée 192, seed 611) to find a corpse or two.
+    /// Derived: rebuilt with the content.
+    #[serde(skip)]
+    perishing: BTreeSet<ItemId>,
+    /// The content's materials gone after some journées lying: what
+    /// `perishing` keeps. Set with the content, never persisted; `None`
+    /// before, when the rot reads every item.
+    #[serde(skip)]
+    gone_materials: Option<BTreeSet<String>>,
     /// The food kept in the stores the brains keep (D58, a hearth's
     /// reserve as a ledger): records, by id, each where it is kept, no
     /// longer items of the world nor lying on the ground, so that no look
@@ -2289,7 +2366,7 @@ pub struct World {
     /// cost, read by its mind at nightfall ([`World::effort_today`]).
     /// Never stored: a world loaded mid-day counts from then.
     #[serde(skip)]
-    effort: BTreeMap<BodyId, Effort>,
+    effort: Efforts,
     /// The records of `kept` by chunk, to find the heap a laid item joins
     /// (`World::keep`). Derived from `kept`.
     #[serde(skip)]
@@ -2300,6 +2377,18 @@ pub struct World {
     /// `kept` is not.
     #[serde(skip)]
     kept_changes: u64,
+    /// Each record of `kept` with [`World::kept_changes`] when it last
+    /// changed (laid, joined, eaten from): a reading of a record holds
+    /// while its stamp does ([`World::kept_stamp`]). Derived from `kept`'s
+    /// changes, never persisted.
+    #[serde(skip)]
+    kept_stamps: BTreeMap<ItemId, u64>,
+    /// Each chunk with [`World::kept_changes`] when a record kept there
+    /// last changed (laid, joined, eaten from, taken away, spoiled): a
+    /// reading of the stores of a chunk holds while this does not move
+    /// ([`World::kept_changes_in`]). Derived, never persisted.
+    #[serde(skip)]
+    kept_chunks: BTreeMap<ChunkPos, u64>,
     /// How many items each record of `kept` was laid as (D58, amended
     /// 26 November 2026: « une fois 125 noisettes », a heap knows its
     /// count): a bite from a heap is one of them at most, as a bite from
@@ -2321,6 +2410,11 @@ pub struct World {
     /// content; a load). Never persisted: a loaded world grows at once.
     #[serde(skip)]
     grow_due: bool,
+    /// Each body's own hour of the day's draws, by its place among the
+    /// bodies, with the body, dice and ticks a day it was drawn for
+    /// ([`World::own_hour_at`], lesson 5). Never persisted: drawn again.
+    #[serde(skip)]
+    hours: Vec<Option<(BodyId, u64, u64, u64)>>,
     /// The path searches waiting for their turn, orders and looks again,
     /// in two lanes ([`Searches`], D32). Never persisted, as `pending`.
     #[serde(skip)]
@@ -2364,10 +2458,12 @@ pub struct World {
     #[serde(default)]
     corpses: BTreeMap<ItemId, BodyId>,
     /// Where the bones of each body whose corpse rotted lie (7 December
-    /// 2026): bones weather over years in the open (Behrensmeyer 1978);
-    /// one small entry a death, never expired.
-    #[serde(default)]
-    remains: BTreeMap<BodyId, Pos>,
+    /// 2026), and the tick they weather away: one cycle after the death
+    /// (the corpse's `bones_seasons`; bones in the open are gone in years,
+    /// Behrensmeyer 1978). One small entry a death, until then. Written as
+    /// it always was, the place alone ([`write_remains`]).
+    #[serde(default, serialize_with = "write_remains")]
+    remains: BTreeMap<BodyId, (Pos, Tick)>,
     /// The body-nights slept at each place, in thousandths, fading day by
     /// day (D49, amended 26 November 2026: a camp long slept at fouls).
     /// Only places worth a body-night are kept: never the whole map.
@@ -2451,6 +2547,13 @@ fn write_fouling<S: serde::Serializer>(
     serializer.collect_seq(fouling.iter().map(|(&(x, y), &f)| (x, y, f)))
 }
 
+fn write_remains<S: serde::Serializer>(
+    remains: &BTreeMap<BodyId, (Pos, Tick)>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(remains.iter().map(|(body, (at, _))| (body, at)))
+}
+
 fn write_items<S: serde::Serializer>(
     items: &BTreeMap<ItemId, Item>,
     serializer: S,
@@ -2504,14 +2607,19 @@ impl<'de> serde::Deserialize<'de> for World {
             ground: BTreeMap::new(),
             food_ground: BTreeMap::new(),
             food_materials: None,
+            perishing: BTreeSet::new(),
+            gone_materials: None,
             kept: BTreeMap::new(),
-            effort: BTreeMap::new(),
+            effort: Efforts::default(),
             kept_in: BTreeMap::new(),
             kept_changes: 0,
+            kept_stamps: BTreeMap::new(),
+            kept_chunks: BTreeMap::new(),
             kept_parts: BTreeMap::new(),
             spawns: Vec::new(),
             pending: Vec::new(),
             grow_due: true,
+            hours: Vec::new(),
             searches: Searches::default(),
             path_searches: [0; 4],
             plans: Plans::default(),
@@ -2642,14 +2750,19 @@ impl World {
             ground: BTreeMap::new(),
             food_ground: BTreeMap::new(),
             food_materials: None,
+            perishing: BTreeSet::new(),
+            gone_materials: None,
             kept: BTreeMap::new(),
-            effort: BTreeMap::new(),
+            effort: Efforts::default(),
             kept_in: BTreeMap::new(),
             kept_changes: 0,
+            kept_stamps: BTreeMap::new(),
+            kept_chunks: BTreeMap::new(),
             kept_parts: BTreeMap::new(),
             spawns: Vec::new(),
             pending: Vec::new(),
             grow_due: true,
+            hours: Vec::new(),
             searches: Searches::default(),
             path_searches: [0; 4],
             plans: Plans::default(),
@@ -2688,6 +2801,9 @@ impl World {
         }
         self.species.clone_from(&content.species);
         self.spawns.clone_from(&content.spawns);
+        // What the ground drops, drawn again under these rules.
+        self.ground_cache.forget_naturals();
+        self.fires.forget_natural();
         self.geology.clone_from(&content.geology);
         self.open_ground.clone_from(&content.open_ground);
         // The trunks may stand elsewhere: the plans made are forgotten.
@@ -2703,14 +2819,24 @@ impl World {
                 .map(|m| m.id.clone())
                 .collect(),
         );
+        self.gone_materials = Some(
+            content
+                .materials
+                .iter()
+                .filter(|m| m.gone_days > 0)
+                .map(|m| m.id.clone())
+                .collect(),
+        );
         self.food_ground.clear();
+        self.perishing.clear();
         let lying: Vec<(ItemId, ChunkPos)> = self
             .ground
             .iter()
-            .flat_map(|(&chunk, ids)| ids.iter().map(move |&id| (id, chunk)))
+            .flat_map(|(&chunk, ids)| ids.keys().map(move |&id| (id, chunk)))
             .collect();
         for (id, chunk) in lying {
             self.note_food(id, chunk);
+            self.note_perishing(id);
         }
         self.crop_keys = self.crops.iter().map(crops::key_of).collect();
         for index in 0..self.bodies.len() {
@@ -3010,7 +3136,15 @@ impl World {
         if grams == 0 {
             return;
         }
+        let per_year =
+            (self.calendar.ticks_per_day() * u64::from(self.calendar.days_per_cycle())).max(1);
+        let this_year = self.tick.0 / per_year + 1;
         let changes = Arc::make_mut(self.changes.entry(chunk).or_default());
+        // The picks of a crop's year before last are read no more (keep
+        // what is read, 7 December 2026): a crop's year is the cycle's or,
+        // for a crop across the cycle's turn, the one before
+        // ([`crops::on_plant`]); an older pick is whole again.
+        changes.forget_picked_before(this_year.saturating_sub(1));
         // Looked up without making the key's text, as `left_of` reads it:
         // the key is made only for a crop picked for the first time.
         let known = changes
@@ -3213,6 +3347,31 @@ impl World {
         })
     }
 
+    /// The bodies standing within `tiles` of `at` on each axis, in id
+    /// order: found by the chunks they stand in (D39), not by a look at
+    /// every body of the world (gathering by patch, lot 1, 7 December
+    /// 2026: a scale defect at tens of thousands of bodies).
+    pub fn bodies_within(&self, at: Pos, tiles: i32) -> Vec<&Body> {
+        let tiles = tiles.max(0);
+        let (low, high) = (
+            Pos::new(at.x.saturating_sub(tiles), at.y.saturating_sub(tiles)).chunk(),
+            Pos::new(at.x.saturating_add(tiles), at.y.saturating_add(tiles)).chunk(),
+        );
+        let mut found: Vec<&Body> = self
+            .by_chunk
+            .range(ChunkPos::new(low.x, i32::MIN)..=ChunkPos::new(high.x, i32::MAX))
+            .filter(|(chunk, _)| (low.y..=high.y).contains(&chunk.y))
+            .flat_map(|(_, ids)| ids.iter().filter_map(|id| self.body(*id)))
+            .filter(|b| {
+                let p = b.pos();
+                p.x.abs_diff(at.x) <= tiles.unsigned_abs()
+                    && p.y.abs_diff(at.y) <= tiles.unsigned_abs()
+            })
+            .collect();
+        found.sort_unstable_by_key(|b| b.id);
+        found
+    }
+
     /// Notes a body standing in a chunk.
     fn enter_chunk(&mut self, id: BodyId, chunk: ChunkPos) {
         let ids = self.by_chunk.entry(chunk).or_default();
@@ -3330,7 +3489,7 @@ impl World {
     /// order.
     pub fn items_in(&self, chunk: ChunkPos) -> Vec<Item> {
         let mut here: Vec<Item> = self.ground.get(&chunk).map_or_else(Vec::new, |ids| {
-            ids.iter()
+            ids.keys()
                 .filter_map(|id| self.items.get(id).cloned())
                 .collect()
         });
@@ -3347,8 +3506,22 @@ impl World {
         self.ground
             .get(&chunk)
             .into_iter()
-            .flatten()
+            .flat_map(BTreeMap::keys)
             .filter_map(|id| self.items.get(id))
+    }
+
+    /// The stored items lying in `chunk`, in id order, each with the tile
+    /// it lies on as it was laid ([`Self::laid_in`] without reading the
+    /// items): the things near a body's hands sorted out by their tile
+    /// first (lesson 3, 7 December 2026).
+    pub(crate) fn laid_tiles_in(
+        &self,
+        chunk: ChunkPos,
+    ) -> impl Iterator<Item = (ItemId, Option<Pos>)> + '_ {
+        self.ground
+            .get(&chunk)
+            .into_iter()
+            .flat_map(|ids| ids.iter().map(|(&id, &pos)| (id, pos)))
     }
 
     /// The stored items lying in `chunk` that are food, in id order
@@ -3358,14 +3531,12 @@ impl World {
     /// given its content yet ([`World::take_content`]) knows no food: it
     /// tells all it holds there.
     pub fn food_laid_in(&self, chunk: ChunkPos) -> impl Iterator<Item = &Item> + '_ {
-        let ids = if self.food_materials.is_some() {
-            &self.food_ground
-        } else {
-            &self.ground
-        };
-        ids.get(&chunk)
-            .into_iter()
+        let sorted = self.food_materials.is_some();
+        let food = self.food_ground.get(&chunk).filter(|_| sorted);
+        let all = self.ground.get(&chunk).filter(|_| !sorted);
+        food.into_iter()
             .flatten()
+            .chain(all.into_iter().flat_map(BTreeMap::keys))
             .filter_map(|id| self.items.get(id))
     }
 
@@ -3389,6 +3560,35 @@ impl World {
         self.kept_changes
     }
 
+    /// [`World::kept_changes`] when a record kept in `chunk` last changed:
+    /// what a brain reads of the stores of that chunk holds while this
+    /// does not move. 0 for a chunk where nothing was ever kept.
+    #[must_use]
+    pub(crate) fn kept_changes_in(&self, chunk: ChunkPos) -> u64 {
+        self.kept_chunks.get(&chunk).copied().unwrap_or(0)
+    }
+
+    /// [`World::kept_changes`] when the record `id` kept in a store last
+    /// changed: what a brain read of it holds while this does not move.
+    /// `None` for no record kept.
+    #[must_use]
+    pub(crate) fn kept_stamp(&self, id: ItemId) -> Option<u64> {
+        self.kept_stamps.get(&id).copied()
+    }
+
+    /// A record kept at `at` changed: `record`, laid, joined or eaten
+    /// from, stamped now; `None`, a record let go. Counted in the world's
+    /// changes of its stores and in those of its chunk.
+    fn kept_changed(&mut self, at: Option<Pos>, record: Option<ItemId>) {
+        self.kept_changes += 1;
+        if let Some(at) = at {
+            self.kept_chunks.insert(at.chunk(), self.kept_changes);
+        }
+        if let Some(id) = record {
+            self.kept_stamps.insert(id, self.kept_changes);
+        }
+    }
+
     /// An item of the world, or a record kept in a store.
     fn item_or_kept(&self, id: ItemId) -> Option<&Item> {
         self.items.get(&id).or_else(|| self.kept.get(&id))
@@ -3398,7 +3598,8 @@ impl World {
     /// note of it.
     fn unkeep(&mut self, id: ItemId) -> Option<Item> {
         let record = self.kept.remove(&id)?;
-        self.kept_changes += 1;
+        self.kept_stamps.remove(&id);
+        self.kept_changed(record.pos(), None);
         self.kept_parts.remove(&id);
         if let Some(pos) = record.pos()
             && let Some(ids) = self.kept_in.get_mut(&pos.chunk())
@@ -3423,8 +3624,10 @@ impl World {
     /// Notes a stored item lying in a chunk: a change to what the chunk
     /// holds, which bumps its version as an item taken does (D4).
     fn lay(&mut self, id: ItemId, chunk: ChunkPos) {
-        self.ground.entry(chunk).or_default().insert(id);
+        let pos = self.items.get(&id).and_then(Item::pos);
+        self.ground.entry(chunk).or_default().insert(id, pos);
         self.note_food(id, chunk);
+        self.note_perishing(id);
         self.change(chunk, |_| {});
     }
 
@@ -3441,8 +3644,23 @@ impl World {
         }
     }
 
+    /// Notes the stored item `id`, lying, among those the dawn's rot
+    /// reads, if its material is gone after some journées
+    /// ([`World::perishing`]).
+    fn note_perishing(&mut self, id: ItemId) {
+        if let Some(gone) = &self.gone_materials
+            && self
+                .items
+                .get(&id)
+                .is_some_and(|item| gone.contains(&item.material))
+        {
+            self.perishing.insert(id);
+        }
+    }
+
     /// Notes a stored item no longer lying in a chunk; its version bumps.
     fn lift(&mut self, id: ItemId, chunk: ChunkPos) {
+        self.perishing.remove(&id);
         if let Some(ids) = self.ground.get_mut(&chunk) {
             ids.remove(&id);
             if ids.is_empty() {
@@ -3467,10 +3685,12 @@ impl World {
         }
         if let Some(item) = items::natural_item(&self.map, &self.spawns, self.seed(), id) {
             let chunk = items::chunk_of(id);
+            let pos = item.pos();
             self.items.insert(id, item);
             // Laid as a stored item where it lay: one change, counted once.
-            self.ground.entry(chunk).or_default().insert(id);
+            self.ground.entry(chunk).or_default().insert(id, pos);
             self.note_food(id, chunk);
+            self.note_perishing(id);
             self.change(chunk, |c| {
                 c.taken.insert(items::slot_of(id));
             });
@@ -3499,6 +3719,7 @@ impl World {
         }
         let body = &mut self.bodies[index];
         (body.load_g, body.food_g, body.stowed_g) = (load, food, stowed);
+        body.arms = body.arms.wrapping_add(1);
     }
 
     /// Grams a body carries in all, its items' own (the body keeps the
@@ -3552,7 +3773,7 @@ impl World {
             },
         );
         self.kept_in.entry(pos.chunk()).or_default().insert(id);
-        self.kept_changes += 1;
+        self.kept_changed(Some(pos), Some(id));
         self.kept_parts.insert(id, 1);
         id
     }
@@ -3594,6 +3815,7 @@ impl World {
             load_g: 0,
             food_g: 0,
             stowed_g: 0,
+            arms: 0,
             work: None,
             making: None,
             lying: false,
@@ -3741,7 +3963,7 @@ impl World {
     /// over them, summed, in points (D61).
     #[must_use]
     pub fn effort_today(&self, id: BodyId) -> Effort {
-        self.effort.get(&id).copied().unwrap_or_default()
+        self.effort.get(id).copied().unwrap_or_default()
     }
 
     /// Is it night? The day starts at dawn; night covers its last part,
@@ -3812,7 +4034,7 @@ impl World {
     fn walk_all(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let per_second = f64::from(self.calendar.ticks_per_second());
         // The sky's light, the same for every body this tick.
-        let sky = self.sky_now(rules);
+        let mut sight = self.sky_sight(rules);
         for index in 0..self.bodies.len() {
             if self.bodies[index].route.is_empty() {
                 continue;
@@ -3821,7 +4043,7 @@ impl World {
             let speed = loaded_speed(&rules.movement, body.burden_g())
                 * body.condition.pace_percent(&rules.needs)
                 / 100
-                * self.dark_pace_permille_under(body.pos(), rules, sky)
+                * self.dark_pace_in(body.pos(), rules, &mut sight)
                 / 1000;
             let before = self.bodies[index].pos().chunk();
             let from = self.bodies[index].at;
@@ -4177,8 +4399,11 @@ impl World {
     /// spent), its cold, fatigue and sleep.
     /// Only the bodies carrying one: a handful, read by id, where every
     /// body's state was gathered each tick for them.
-    fn carriers(&self, needs: &content::Needs) -> BTreeMap<BodyId, (bool, Gauge, Gauge, bool)> {
-        let by: BTreeSet<BodyId> = self.bodies.iter().filter_map(|b| b.carried_by).collect();
+    /// In id order, each carrier once.
+    fn carriers(&self, needs: &content::Needs) -> Vec<(BodyId, (bool, Gauge, Gauge, bool))> {
+        let mut by: Vec<BodyId> = self.bodies.iter().filter_map(|b| b.carried_by).collect();
+        by.sort_unstable();
+        by.dedup();
         let (today, dries) = (self.today(), self.milk_dries_days(needs));
         by.into_iter()
             .filter_map(|id| self.body(id))
@@ -4218,33 +4443,39 @@ impl World {
         let carriers = if self.bodies.iter().any(|b| b.carried_by.is_some()) {
             self.carriers(needs)
         } else {
-            BTreeMap::new()
+            Vec::new()
         };
         // An infant at her breast keeps her milk (O21).
-        if !carriers.is_empty() {
-            let today = self.today();
-            for body in &mut self.bodies {
-                if carriers.get(&body.id).is_some_and(|c| c.0) {
-                    body.milk_day = Some(today);
-                }
+        let today = self.today();
+        for (id, _) in carriers.iter().filter(|(_, c)| c.0) {
+            if let Some(index) = self.index_of(*id) {
+                self.bodies[index].milk_day = Some(today);
             }
         }
         let mut died = Vec::new();
-        let (today, per_age_year) = (
-            self.today(),
-            u64::from(self.calendar.days_per_age_year().max(1)),
-        );
+        // An infant is one younger than the journées of its weaning age,
+        // counted once for the tick ([`content::Ages::infant_days`]).
+        let infant_days = needs
+            .ages
+            .infant_days(u64::from(self.calendar.days_per_age_year().max(1)));
+        // The gut passes on what was eaten at its steady rate: the same
+        // for every body this tick.
+        let passed = (u64::from(needs.gut_kj_per_hour) * 24_000 * tick / per_day
+            - u64::from(needs.gut_kj_per_hour) * 24_000 * tick.saturating_sub(1) / per_day)
+            .max(1);
+        let mut cursor = 0;
         for body in &mut self.bodies {
             // An infant sleeps where it is carried or laid (amended 3
             // December 2026: it lies as one lying down).
-            let infant = needs
-                .ages
-                .is_infant(u64::try_from(today - body.born_day).unwrap_or(0) * 1000 / per_age_year);
+            let infant = u64::try_from(today - body.born_day).unwrap_or(0) < infant_days;
             let lying = body.lying || infant;
             let before = body.condition.summary();
             let effort = !body.route.is_empty() || body.work.is_some();
             let toil = body.toil(rules);
-            let nursed = body.carried_by.and_then(|by| carriers.get(&by)).copied();
+            let nursed = body.carried_by.and_then(|by| {
+                let at = carriers.binary_search_by_key(&by, |(b, _)| *b).ok()?;
+                Some(carriers[at].1)
+            });
             let c = &mut body.condition;
             // What it burns this tick, in joules: whole, the remainders
             // carried over the day, so a day burns its need exactly. An
@@ -4261,9 +4492,7 @@ impl World {
             let rate = c.burn_j_per_day(needs, exertion);
             // The gut passes on what was eaten at its steady rate.
             if c.gut_j > 0 {
-                let passed = u64::from(needs.gut_kj_per_hour) * 24_000 * tick / per_day
-                    - u64::from(needs.gut_kj_per_hour) * 24_000 * tick.saturating_sub(1) / per_day;
-                c.gut_j = c.gut_j.saturating_sub(passed.max(1));
+                c.gut_j = c.gut_j.saturating_sub(passed);
             }
             let burn = rate * tick / per_day - rate * tick.saturating_sub(1) / per_day;
             let walked_j = std::mem::take(&mut c.walked_j);
@@ -4292,10 +4521,16 @@ impl World {
             if day_start {
                 c.eaten_today_j = 0;
             }
+            // Its day's effort, found once for the tick.
+            let day = self.effort.at(&mut cursor, body.id);
             if let Some(felt) = c.tire(needs, toil, per_day) {
-                let pace = c.pace_percent(needs);
+                // Its pace counts only walking or gathering.
+                let pace = if toil.walking || toil.gathering {
+                    c.pace_percent(needs)
+                } else {
+                    0
+                };
                 let slowed = toil.walking && pace < c.pace_at(needs, content::Spent::default());
-                let day = self.effort.entry(body.id).or_default();
                 day.ticks = day.ticks.saturating_add(1);
                 day.felt += u64::from(felt);
                 day.walking += u32::from(toil.walking);
@@ -4331,7 +4566,6 @@ impl World {
                 c.thirst
                     .raise(thirst_raise(needs, season, effort, per_day) * losing / 100);
             }
-            let day = self.effort.entry(body.id).or_default();
             day.burnt_j += burn + walked_j;
             day.walked_j += walked_j;
             let rise = c.thirst.0.saturating_sub(thirst_before);
@@ -4739,8 +4973,10 @@ impl World {
         self.inventory_told(index, rules, events);
     }
 
-    /// Tells that a body's inventory changed, its load kept already.
-    fn inventory_told(&self, index: usize, rules: &Content, events: &mut Vec<Event>) {
+    /// Tells that a body's inventory changed, its load kept already, and
+    /// counts the change ([`Body::arms`]).
+    fn inventory_told(&mut self, index: usize, rules: &Content, events: &mut Vec<Event>) {
+        self.bodies[index].arms = self.bodies[index].arms.wrapping_add(1);
         let body = &self.bodies[index];
         events.push(Event::InventoryChanged {
             body: body.id,
@@ -4910,7 +5146,7 @@ impl World {
     fn labour(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let per_hour = (self.calendar.ticks_per_day() / 24).max(1);
         // The sky's light, the same for every body this tick.
-        let sky = self.sky_now(rules);
+        let mut sight = self.sky_sight(rules);
         for index in 0..self.bodies.len() {
             let body = &self.bodies[index];
             let Some(work) = &body.work else {
@@ -4925,7 +5161,7 @@ impl World {
             let kept = work.crop;
             let crop = kept.or_else(|| self.crop_of(&work.bearer.kind, &work.gives));
             // In the dark, fruit is groped for (1 December 2026).
-            let seen = self.picking_permille_under(body.pos(), rules, sky);
+            let seen = self.picking_in(body.pos(), rules, &mut sight);
             let body = &self.bodies[index];
             // What is dug goes at the body's strength by age too (the
             // children's lot, 3 December 2026).
@@ -4987,7 +5223,7 @@ impl World {
                 });
                 self.add_gathered(index, &gives, grams, rules, events);
                 let id = self.bodies[index].id;
-                self.effort.entry(id).or_default().gathered_g += u64::from(grams);
+                self.effort.entry(id).gathered_g += u64::from(grams);
             }
             if grams == left {
                 self.stop_work(index, WorkEnd::Bare, events);
@@ -5203,13 +5439,30 @@ impl World {
     /// Takes away what lies on the ground past the journées its material
     /// lasts there (its `gone_days`, 7 December 2026): a corpse, its flesh
     /// eaten by scavengers and rotted in days (Reeves 2009); its bones stay
-    /// where it lay ([`World::remains`], Behrensmeyer 1978). Done as each
-    /// day starts.
+    /// where it lay ([`World::remains`], Behrensmeyer 1978) until they
+    /// weather away, its material's `bones_seasons` after the death. Done
+    /// as each day starts.
     fn rot_away(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let (now, per_day) = (self.tick.0, self.calendar.ticks_per_day());
-        let gone: Vec<ItemId> = self
-            .items
-            .values()
+        self.remains.retain(|_, (_, gone)| gone.0 > now);
+        // The items whose material goes are those kept apart, when the
+        // content they were sorted by is these rules'; else every item.
+        let goes: BTreeSet<&str> = rules
+            .materials
+            .iter()
+            .filter(|m| m.gone_days > 0)
+            .map(|m| m.id.as_str())
+            .collect();
+        let sorted = self.gone_materials.as_ref().is_some_and(|kept| {
+            kept.len() == goes.len() && kept.iter().all(|m| goes.contains(m.as_str()))
+        });
+        let items = &self.items;
+        let lying: Box<dyn Iterator<Item = &Item>> = if sorted {
+            Box::new(self.perishing.iter().filter_map(|id| items.get(id)))
+        } else {
+            Box::new(items.values())
+        };
+        let gone: Vec<ItemId> = lying
             .filter(|item| {
                 matches!(item.place, Place::Ground { .. })
                     && rules.material(&item.material).is_some_and(|m| {
@@ -5218,16 +5471,28 @@ impl World {
             })
             .map(|item| item.id)
             .collect();
+        let per_cycle = self.calendar.days_per_cycle();
         for id in gone {
             let Some(Item {
                 place: Place::Ground { pos },
+                material,
+                made,
                 ..
             }) = self.remove_item(id)
             else {
                 continue;
             };
             if let Some(body) = self.corpses.remove(&id) {
-                self.remains.insert(body, pos);
+                // Bones that never go when the material says none.
+                let days = rules
+                    .material(&material)
+                    .map_or(0, |m| u64::from(m.bones_days(per_cycle)));
+                let gone = if days == 0 {
+                    u64::MAX
+                } else {
+                    made.0.saturating_add(days * per_day)
+                };
+                self.remains.insert(body, (pos, Tick(gone)));
             }
             events.push(Event::ItemRemoved {
                 item: id,
@@ -5245,7 +5510,7 @@ impl World {
         match self.items.get(&corpse).map(|item| item.place) {
             Some(Place::Ground { pos }) => Some(pos),
             Some(Place::Carried { .. }) => None,
-            None => self.remains.get(&body).copied(),
+            None => self.remains.get(&body).map(|(at, _)| *at),
         }
     }
 
@@ -5493,7 +5758,9 @@ impl World {
                     });
                     self.kept_in.entry(at.chunk()).or_default().insert(rest_id);
                 }
+                let at = rest.pos();
                 self.kept.insert(rest_id, rest);
+                self.kept_changed(at, Some(rest_id));
             }
             record.place = Place::Carried { body: id };
             self.items.insert(item, record);
@@ -5595,8 +5862,9 @@ impl World {
             return;
         }
         left.mass_g -= grams;
-        let (material, mass_g, place) = (left.material.clone(), left.mass_g, left.place);
-        self.kept_changes += 1;
+        let (material, mass_g, place, at) =
+            (left.material.clone(), left.mass_g, left.place, left.pos());
+        self.kept_changed(at, Some(item));
         if let Place::Ground { pos } = place {
             events.push(Event::Kept {
                 item,
@@ -5692,7 +5960,7 @@ impl World {
         } else if let Some(parts) = self.kept_parts.get_mut(&into) {
             *parts = parts.saturating_add(1);
         }
-        self.kept_changes += 1;
+        self.kept_changed(Some(at), Some(into));
         events.push(Event::Kept {
             item,
             into,
@@ -5963,6 +6231,7 @@ impl World {
     /// straight walk, back to its line beyond it; else, having skirted
     /// once, nowhere; else straight to the obstacle when it stands short
     /// of it, and along it when it stands before it ([`Map::skirt`]).
+    #[cfg(test)]
     fn plan_walk(&self, index: usize, target: Pos, sight: i32, rules: &Content) -> (Plan, u32) {
         let body = &self.bodies[index];
         self.plan_from((body.at, body.skirted, &body.went), target, sight, rules)
@@ -5972,6 +6241,9 @@ impl World {
     /// over the same ground ([`Plans`]).
     fn plan_kept(&mut self, index: usize, target: Pos, sight: i32, rules: &Content) -> (Plan, u32) {
         let body = &self.bodies[index];
+        if let Some(step) = self.straight_step(body.at, target, sight, rules) {
+            return step;
+        }
         let key = PlanKey {
             from: body.at,
             skirted: body.skirted,
@@ -5983,7 +6255,8 @@ impl World {
         if let Some(kept) = self.plans.get(fellings, &key) {
             return kept;
         }
-        let (plan, work) = self.plan_walk(index, target, sight, rules);
+        let (plan, work) =
+            self.plan_searched((body.at, body.skirted, &body.went), target, sight, rules);
         self.plans.keep(key, &plan, work);
         (plan, work)
     }
@@ -6015,8 +6288,21 @@ impl World {
     }
 
     /// [`World::plan_walk`] for a body at `from`, where it is in skirting
-    /// and the legs it `went` for its order.
+    /// and the legs it `went` for its order: the straight step when it
+    /// holds ([`World::straight_step`]), else as searched.
     fn plan_from(
+        &self,
+        (from, skirted, went): (FinePos, Skirted, &[Pos]),
+        target: Pos,
+        sight: i32,
+        rules: &Content,
+    ) -> (Plan, u32) {
+        self.straight_step(from, target, sight, rules)
+            .unwrap_or_else(|| self.plan_searched((from, skirted, went), target, sight, rules))
+    }
+
+    /// [`World::plan_from`] by the search, the straight step not tried.
+    fn plan_searched(
         &self,
         (from, skirted, went): (FinePos, Skirted, &[Pos]),
         target: Pos,
@@ -6098,6 +6384,70 @@ impl World {
             None => Plan::Straight(straight, false),
         };
         (plan, work)
+    }
+
+    /// The straight step (gathering by patch, lot 1, 7 December 2026): a
+    /// short walk to a target in sight whose straight line from where the
+    /// body stands to the target's centre crosses only open ground no
+    /// dearer than the target's tile, with no trunk, is the one segment to
+    /// the target's centre, and no search is made: that is the way the
+    /// search and its pull ([`World::plan_searched`]) find, to the
+    /// millimetre.
+    ///
+    /// Why it is the same way. The line's tiles join the two ends by
+    /// straight steps, one a tile of the axes' distances `dx + dy` (where
+    /// the line crosses a corner, one of the two tiles beside it is open,
+    /// or the line is barred), each no dearer than the target's tile
+    /// (`c`): the search's best way costs at most `(dx + dy) c`. Its
+    /// heuristic never overestimates and, the cheapest terrain a whole
+    /// number of straight steps, never decreases along a step: it expands
+    /// each tile once at most, and only tiles whose distances (on the
+    /// longer axis, at the cheapest terrain) from both ends sum to no
+    /// more, which lie within `(dx + dy) c / cheapest` tiles on each axis.
+    /// When that square holds no more tiles than the search's budget, the
+    /// search finds a way (the pre-test by the chunks' pieces says
+    /// « maybe » where a way exists). The way it finds ends on the
+    /// target's tile, so the pull may cross any tile no dearer than it:
+    /// from where the body stands, the farthest point it reaches in a
+    /// straight line is the target, and the way pulled is the one segment.
+    /// Its work counted is the tiles of the line, not the search's.
+    /// Outside these bounds, the search as ever.
+    fn straight_step(
+        &self,
+        from: FinePos,
+        target: Pos,
+        sight: i32,
+        rules: &Content,
+    ) -> Option<(Plan, u32)> {
+        let tile = from.tile();
+        if tile == target {
+            return None;
+        }
+        let (dx, dy) = (target.x.abs_diff(tile.x), target.y.abs_diff(tile.y));
+        if dx > sight.unsigned_abs() || dy > sight.unsigned_abs() {
+            return None;
+        }
+        let cost = |t: Terrain| rules.movement.cost(t);
+        let cheapest = Terrain::ALL.iter().filter_map(|t| cost(*t)).min()?;
+        if cheapest == 0 || cheapest % map::STRAIGHT_COST != 0 {
+            return None;
+        }
+        let dearest = self.map.get(target).and_then(cost)?;
+        let side = u64::from(dx + dy) * u64::from(dearest) / u64::from(cheapest) + 1;
+        if side * side > u64::from(rules.movement.path_budget_tiles) {
+            return None;
+        }
+        let trunks = self.trunks();
+        if self.map.get(tile).and_then(cost).is_none() || trunks.blocks(tile) {
+            return None;
+        }
+        let open = |p: Pos| {
+            p == tile
+                || (self.map.get(p).and_then(cost).is_some_and(|c| c <= dearest)
+                    && !trunks.blocks(p))
+        };
+        line_clear(from, target.centre(), open)
+            .then(|| (Plan::Path(vec![target.centre()]), dx + dy + 1))
     }
 
     /// A body that walked straight for want of a way and stopped looks
@@ -6412,9 +6762,7 @@ impl World {
             rules.movement.light.as_ref(),
             self.seen_mm_under(pos, rules, true, sky),
         ) {
-            (Some(light), Some(mm)) => {
-                (u64::from(mm) * 1000 / u64::from(light.reach_mm.max(1))).min(1000)
-            }
+            (Some(light), Some(mm)) => picking_by_seen(light, mm),
             _ => 1000,
         }
     }
@@ -6436,13 +6784,80 @@ impl World {
             rules.movement.light.as_ref(),
             self.seen_mm_under(pos, rules, false, sky),
         ) {
-            (Some(light), Some(mm)) => {
-                let sight = u64::from(light.pace_sight_mm.max(1));
-                let slowest = u64::from(light.pace_slowest_permille.min(1000));
-                let seen = u64::from(mm).min(sight);
-                u32::try_from(slowest + (1000 - slowest) * seen / sight).unwrap_or(1000)
-            }
+            (Some(light), Some(mm)) => pace_by_seen(light, mm),
             _ => 1000,
+        }
+    }
+
+    /// The sky's light this tick as the walkers and pickers see it
+    /// (lesson 5): the light without fire for the open ground and under
+    /// the canopy, and the shares it gives, each worked out once for the
+    /// tick when first needed, where they were worked out again for every
+    /// body. `None` without a light in the content.
+    fn sky_sight(&self, rules: &Content) -> Option<SkySight> {
+        let light = rules.movement.light.as_ref()?;
+        let sky = self.sky_now(rules)?;
+        let fires = self.lights_burn();
+        let lux = [false, true].map(|forest| sky::through_canopy(light, sky, forest));
+        Some(SkySight {
+            lux,
+            // What burns lights a tile only under 100 lux ([`World::lit`]).
+            fire: lux.map(|l| fires && l < 100.0),
+            pace: [None; 2],
+            picking: [None; 2],
+        })
+    }
+
+    /// [`World::dark_pace_permille`] under the tick's [`SkySight`]: the
+    /// same. The tile's canopy is read only when it changes the answer,
+    /// the light worked out again only where a fire adds to it.
+    fn dark_pace_in(&self, pos: Pos, rules: &Content, sight: &mut Option<SkySight>) -> u32 {
+        let (Some(s), Some(light)) = (sight.as_mut(), rules.movement.light.as_ref()) else {
+            return 1000;
+        };
+        if let [Some(open), Some(under)] = s.pace
+            && open == under
+            && s.fire == [false, false]
+        {
+            return open;
+        }
+        let forest = usize::from(self.map.get(pos) == Some(Terrain::Forest));
+        let lux = s.lit(self, pos, rules, forest);
+        let pace = |lux: f64| {
+            pace_by_seen(
+                light,
+                sky::seen_mm(light, &light.body, sky::ground_luminance(light, lux)),
+            )
+        };
+        match lux {
+            Some(lux) => pace(lux),
+            None => *s.pace[forest].get_or_insert_with(|| pace(s.lux[forest])),
+        }
+    }
+
+    /// [`World::picking_permille`] under the tick's [`SkySight`], as
+    /// [`World::dark_pace_in`].
+    fn picking_in(&self, pos: Pos, rules: &Content, sight: &mut Option<SkySight>) -> u64 {
+        let (Some(s), Some(light)) = (sight.as_mut(), rules.movement.light.as_ref()) else {
+            return 1000;
+        };
+        if let [Some(open), Some(under)] = s.picking
+            && open == under
+            && s.fire == [false, false]
+        {
+            return open;
+        }
+        let forest = usize::from(self.map.get(pos) == Some(Terrain::Forest));
+        let lux = s.lit(self, pos, rules, forest);
+        let picking = |lux: f64| {
+            picking_by_seen(
+                light,
+                sky::seen_mm(light, &light.fruit, sky::ground_luminance(light, lux)),
+            )
+        };
+        match lux {
+            Some(lux) => picking(lux),
+            None => *s.picking[forest].get_or_insert_with(|| picking(s.lux[forest])),
         }
     }
 
@@ -6550,6 +6965,44 @@ fn loaded_speed(movement: &Movement, load_g: u32) -> u32 {
 )]
 /// Moves a walking body for one tick ([`stride`]), telling the tile it
 /// steps onto and its stop.
+/// The tick's sky as the walkers and pickers see it ([`World::sky_sight`]),
+/// for the open ground (0) and under the canopy (1): the light without
+/// fire, whether a fire may add to it, and the pace and picking shares
+/// it gives, once worked out.
+struct SkySight {
+    lux: [f64; 2],
+    fire: [bool; 2],
+    pace: [Option<u32>; 2],
+    picking: [Option<u64>; 2],
+}
+
+impl SkySight {
+    /// The light on `pos` (canopy `forest`) when a fire adds to it, as
+    /// [`World::lux_under`] gives it; `None` when it is the light kept.
+    fn lit(&self, world: &World, pos: Pos, rules: &Content, forest: usize) -> Option<f64> {
+        if !self.fire[forest] {
+            return None;
+        }
+        let lux = world.lit(pos, rules, self.lux[forest]);
+        (lux.to_bits() != self.lux[forest].to_bits()).then_some(lux)
+    }
+}
+
+/// The share of its pace a body keeps seeing a body `mm` away
+/// ([`World::dark_pace_permille`]).
+fn pace_by_seen(light: &content::Light, mm: u32) -> u32 {
+    let sight = u64::from(light.pace_sight_mm.max(1));
+    let slowest = u64::from(light.pace_slowest_permille.min(1000));
+    let seen = u64::from(mm).min(sight);
+    u32::try_from(slowest + (1000 - slowest) * seen / sight).unwrap_or(1000)
+}
+
+/// The share of its picking rate a body keeps seeing fruit `mm` away
+/// ([`World::picking_permille`]).
+fn picking_by_seen(light: &content::Light, mm: u32) -> u64 {
+    (u64::from(mm) * 1000 / u64::from(light.reach_mm.max(1))).min(1000)
+}
+
 fn walk(
     body: &mut Body,
     map: &Map,
@@ -9115,6 +9568,40 @@ mod tests {
         assert_eq!(w.kept(berries).map(Item::mass_g), Some(400 - eaten));
     }
 
+    #[test]
+    fn a_bite_from_a_store_moves_its_record_s_stamp_and_its_chunk_s_count_only() {
+        // Lesson 4 of the price of a thought (7 December 2026): what a
+        // brain read of a store holds while its record and its chunk did
+        // not change.
+        let (mut w, berries, _, _) = kept_berries(400);
+        let far = Pos::new(1000, 1);
+        let other = w.spawn_kept("berries", 100, far);
+        let (here, there) = (Pos::new(1, 1).chunk(), far.chunk());
+        assert_ne!(here, there);
+        let before = (
+            w.kept_stamp(berries),
+            w.kept_stamp(other),
+            w.kept_changes_in(here),
+            w.kept_changes_in(there),
+        );
+        assert!(before.0.is_some() && before.1.is_some());
+        let mut events = Vec::new();
+        w.queue(Intention::Eat {
+            body: BodyId(1),
+            item: berries,
+        });
+        w.step(&rules(), &mut events);
+        assert!(w.kept(berries).is_some_and(|k| k.mass_g() < 400));
+        assert!(w.kept_stamp(berries) > before.0, "its record changed");
+        assert_eq!(w.kept_stamp(other), before.1, "the other did not");
+        assert!(w.kept_changes_in(here) > before.2);
+        assert_eq!(w.kept_changes_in(there), before.3);
+        // Eaten whole or taken away, a record has no stamp.
+        w.unkeep(other);
+        assert_eq!(w.kept_stamp(other), None);
+        assert!(w.kept_changes_in(there) > before.3);
+    }
+
     /// Carried by the body of [`kept_berries`] and kept at its tile:
     /// `grams` of `material`, made at `made` (now when `None`).
     fn lay(w: &mut World, material: &str, grams: u32, made: Option<Tick>) -> (ItemId, Vec<Event>) {
@@ -10063,10 +10550,43 @@ mod tests {
     }
 
     #[test]
-    fn a_corpse_rots_in_three_journees_and_its_bones_stay_where_it_lay() {
+    fn a_world_given_its_content_reads_only_what_may_rot_and_rots_it_the_same() {
+        // Keep what is read (7 December 2026): the dawn's rot reads the
+        // items kept apart as their material goes, not every item.
+        let mut rules = without_thirst();
+        rules.materials = Content::from_ron(
+            include_str!("../../../content/materials.ron"),
+            crate::content::SAMPLE_SPAWNS,
+            crate::content::SAMPLE_MOVEMENT,
+            crate::content::SAMPLE_NEEDS,
+        )
+        .unwrap()
+        .materials;
+        let mut w = fed_world();
+        w.take_content(&rules);
+        let flint = w.spawn_item("flint", 400, Pos::new(2, 3));
+        let mut events = Vec::new();
+        w.die(BodyId(1), Death::Starved, &rules, &mut events);
+        let corpse = events
+            .iter()
+            .find_map(|e| match e {
+                Event::BodyDied { corpse, .. } => Some(*corpse),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(w.perishing.iter().copied().collect::<Vec<_>>(), [corpse]);
+        let per_day = w.calendar().ticks_per_day();
+        w.advance(3 * per_day + 1, &rules, &mut Vec::new());
+        assert!(w.item(corpse).is_none(), "the flesh gone");
+        assert!(w.perishing.is_empty());
+        assert!(w.item(flint).is_some(), "a stone lasts");
+    }
+
+    #[test]
+    fn a_corpse_rots_in_three_journees_and_its_bones_weather_away_a_cycle_after_the_death() {
         // 7 December 2026: the content's corpse lasts three journées
         // (Reeves 2009); the dead is still seen lying there, as bones
-        // (Behrensmeyer 1978).
+        // (Behrensmeyer 1978), until a cycle after the death.
         let mut w = fed_world();
         let mut rules = without_thirst();
         rules.materials = Content::from_ron(
@@ -10097,6 +10617,21 @@ mod tests {
             "its bones"
         );
         assert_eq!(w.lying_dead(BodyId(2), ItemId(999)), None);
+        let cycle = u64::from(w.calendar().days_per_cycle());
+        assert_eq!(
+            u64::from(rules.material("corpse").unwrap().bones_days(64)),
+            64,
+            "a cycle of the content's calendar"
+        );
+        w.advance((cycle - 4) * per_day, &rules, &mut Vec::new());
+        assert_eq!(
+            w.lying_dead(BodyId(1), corpse),
+            Some(Pos::new(1, 1)),
+            "still"
+        );
+        w.advance(per_day + 1, &rules, &mut Vec::new());
+        assert_eq!(w.lying_dead(BodyId(1), corpse), None, "weathered away");
+        assert!(w.remains.is_empty(), "and no entry left");
     }
 
     #[test]
@@ -10476,6 +11011,34 @@ mod tests {
     }
 
     #[test]
+    fn the_bodies_within_a_square_are_those_a_look_at_every_body_finds() {
+        let map = Map::filled(160, 160, Terrain::Grass);
+        let mut w = World::empty(Calendar::new(1, 1_000_000).unwrap(), map);
+        let mut roll: u64 = 3;
+        let mut next = |n: u64| {
+            roll = roll
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            i32::try_from((roll >> 33) % n).expect("small")
+        };
+        for _ in 0..120 {
+            let at = Pos::new(next(160), next(160));
+            w.spawn_body(at);
+        }
+        for _ in 0..400 {
+            let (at, tiles) = (Pos::new(next(200) - 20, next(200) - 20), next(70));
+            let every: Vec<BodyId> = w
+                .bodies()
+                .iter()
+                .filter(|b| (b.pos().x - at.x).abs() <= tiles && (b.pos().y - at.y).abs() <= tiles)
+                .map(Body::id)
+                .collect();
+            let found: Vec<BodyId> = w.bodies_within(at, tiles).iter().map(|b| b.id).collect();
+            assert_eq!(found, every, "{at:?} within {tiles}");
+        }
+    }
+
+    #[test]
     fn bodies_are_found_by_id_and_by_chunk() {
         // Bodies across chunks, found by id and by the chunk they stand
         // in; a walk over a chunk's edge, a teleport and a death move
@@ -10700,6 +11263,91 @@ mod tests {
             .into_iter()
             .max_by_key(|&c| w.trees_in(c).len())
             .expect("chunks")
+    }
+
+    /// The straight step (gathering by patch, lot 1, 7 December 2026) is
+    /// the way the search and its pull find, to the millimetre, wherever
+    /// it is taken: bodies standing anywhere in their tile, in the valley's
+    /// meadows, along its woods, lone trees and waters, skirting or not.
+    #[test]
+    fn the_straight_step_is_the_searched_way_to_the_millimetre() {
+        let w = wooded_world();
+        let rules = wooded_rules();
+        let cost = |t: Terrain| rules.movement.cost(t);
+        let cheapest = Terrain::ALL.iter().filter_map(|t| cost(*t)).min();
+        let (wide, high) = (
+            i32::try_from(w.map().width()).expect("small"),
+            i32::try_from(w.map().height()).expect("small"),
+        );
+        let mut roll: u64 = 11;
+        let mut next = |n: i32| {
+            roll = roll
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            i32::try_from((roll >> 33) % u64::try_from(n).expect("positive")).expect("small")
+        };
+        let lookup = w.trunks();
+        let plain = |p: Pos| w.map().get(p).and_then(cost) == cheapest && !lookup.blocks(p);
+        // The trunks standing on the cheapest ground: lone trees, the woods'
+        // edges. Half the walks set off beside one of them.
+        let lone: Vec<Pos> = every_chunk(&w)
+            .into_iter()
+            .flat_map(|c| {
+                w.trees_in(c)
+                    .iter()
+                    .map(|t| t.at.tile())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|&p| w.map().get(p).and_then(cost) == cheapest)
+            .collect();
+        assert!(lone.len() > 50, "{} lone trunks", lone.len());
+        let (mut taken, mut beside, mut dearer) = (0, 0, 0);
+        for i in 0..100_000 {
+            let tile = if i % 2 == 0 {
+                let trunk = lone[usize::try_from(next(i32::try_from(lone.len()).expect("small")))
+                    .expect("small")];
+                Pos::new(trunk.x + next(13) - 6, trunk.y + next(13) - 6)
+            } else {
+                Pos::new(next(wide), next(high))
+            };
+            let from = FinePos::new(
+                tile.x * MM_PER_TILE + next(MM_PER_TILE),
+                tile.y * MM_PER_TILE + next(MM_PER_TILE),
+            );
+            let target = Pos::new(tile.x + next(37) - 18, tile.y + next(37) - 18);
+            let sight = i32::try_from(w.sight_tiles_at(tile, &rules)).expect("small");
+            let Some((step, _)) = w.straight_step(from, target, sight, &rules) else {
+                continue;
+            };
+            taken += 1;
+            let went = [tile];
+            let (skirted, went): (Skirted, &[Pos]) = match i % 3 {
+                0 => (Skirted::Not, &[]),
+                1 => (Skirted::Along, &went),
+                _ => (Skirted::Beyond, &went),
+            };
+            let searched = w
+                .plan_searched((from, skirted, went), target, sight, &rules)
+                .0;
+            assert_eq!(
+                format!("{step:?}"),
+                format!("{searched:?}"),
+                "{from:?} to {target:?}"
+            );
+            // On dearer ground than the cheapest, or something else than
+            // plain ground beside the line's box: a search could have gone
+            // another way.
+            let (x0, x1) = (tile.x.min(target.x) - 1, tile.x.max(target.x) + 1);
+            let (y0, y1) = (tile.y.min(target.y) - 1, tile.y.max(target.y) + 1);
+            if (y0..=y1).any(|y| (x0..=x1).any(|x| !plain(Pos::new(x, y)))) {
+                beside += 1;
+            }
+            dearer += usize::from(!plain(target));
+        }
+        assert!(
+            taken > 20_000 && beside > 5_000 && dearer > 2_000,
+            "{taken} taken, {beside} beside, {dearer} on dearer ground"
+        );
     }
 
     #[test]

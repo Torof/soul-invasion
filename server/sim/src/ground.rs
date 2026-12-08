@@ -112,6 +112,12 @@ struct Held {
     bearers_placed: u64,
     /// How many times a chunk's trees were placed into `trees`, in all.
     trees_placed: u64,
+    /// The things the ground itself drops in a chunk (dead wood, pebbles:
+    /// [`crate::items::natural_spots`]), taken or not: drawn from the map,
+    /// the seed and the content's spawn rules, so held by chunk alone. A
+    /// body's hands read them near it at every turn (lesson 3, 7 December
+    /// 2026: each tile around it was rolled again for each rule).
+    naturals: Lru<ChunkPos, Arc<[crate::items::Spot]>>,
 }
 
 /// A chunk's trees as placed, those of them standing, with the tiles
@@ -535,6 +541,7 @@ impl Ground {
                 bearers: Lru::new(capacity),
                 bearers_placed: 0,
                 trees_placed: 0,
+                naturals: Lru::new(capacity),
             }),
         }
     }
@@ -745,6 +752,32 @@ impl Ground {
         held.links.widen(chunks);
         held.rocks.widen(chunks);
         held.bearers.widen(chunks);
+        held.naturals.widen(chunks);
+    }
+
+    /// The things the ground drops in `chunk`, taken or not
+    /// ([`crate::items::natural_spots`]), drawn now by `draw` if they are
+    /// not held: drawn from the map, the seed and the content's spawn
+    /// rules, so held by chunk alone (lesson 3, 7 December 2026).
+    pub fn naturals_in(
+        &self,
+        chunk: ChunkPos,
+        draw: impl FnOnce() -> Vec<crate::items::Spot>,
+    ) -> Arc<[crate::items::Spot]> {
+        if let Some(spots) = self.lock().naturals.get(&chunk) {
+            return Arc::clone(spots);
+        }
+        let spots: Arc<[crate::items::Spot]> = draw().into();
+        self.lock().naturals.insert(chunk, Arc::clone(&spots));
+        spots
+    }
+
+    /// Lets go the things the ground drops, drawn under other spawn rules
+    /// ([`World::take_content`](crate::World::take_content)).
+    pub fn forget_naturals(&self) {
+        let mut held = self.lock();
+        let capacity = held.naturals.capacity();
+        held.naturals = Lru::new(capacity);
     }
 
     /// Are `chunk`'s bearers held? Does not count as a use: a helper
@@ -930,6 +963,16 @@ impl Ground {
     pub fn ground_held(&self) -> [usize; 2] {
         let held = self.lock();
         [held.trees.len(), held.bearers.len()]
+    }
+
+    /// What grows with men's changes, never with the land visited: the
+    /// trees felled and the chunks changed (a measure: the vivarium's
+    /// inventory, [`crate::inventory`]). The rest is held by chunk, the
+    /// least recently used out first.
+    pub(crate) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
+        let held = self.lock();
+        inv.add("world/ground_cache/felled", held.felled.len());
+        inv.add("world/ground_cache/versions", held.versions.len());
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Held> {

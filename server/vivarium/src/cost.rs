@@ -114,6 +114,12 @@ impl CostProbe {
             "by_wake_changed": changed,
             "by_wake_same": same,
             "explore_arrivals": self.brain.explore_arrivals,
+            "map": {
+                "evicted": self.brain.map_evicted,
+                "thrown": self.brain.map_thrown,
+                "thrown_by_room": self.brain.map_thrown_by_room,
+                "paths": self.brain.map_paths,
+            },
             "by_age": by_age,
             "seconds": {
                 "look": s(n.look),
@@ -123,6 +129,8 @@ impl CostProbe {
                 "decide": s(n.decide),
                 "sweep": s(n.sweep),
                 "think_rest": s(n.think.saturating_sub(n.look + n.decide + n.sweep)),
+                "map_room": s(n.map_room),
+                "map_paths": s(n.map_paths),
                 "think": s(self.think_ns),
                 "world_step": s(self.step_ns),
                 "path_search": s(self.path_ns),

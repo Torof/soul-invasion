@@ -58,6 +58,7 @@
 //! December 2026): the hour the body set itself for its outing rings for
 //! all of them ([`super::clock`]).
 
+use super::cost::CornerEnd;
 use super::{
     Aim, Bears, Decision, Doing, ELBOW_TILES, Land, Mind, PlaceKey, Target, TripChoice, Why, carer,
     carried_believed, carried_food, carte, clock, far, go_gather, handwork, kj_of_an_hour, load,
@@ -202,7 +203,7 @@ pub(super) fn piece(
     let here = body.pos();
     let (thirsty, _, hungry, asleep, _) = pasts(world, rules, id, mind.past.2);
     if asleep || mind.resting.is_some() || mind.lost_dark.is_some() {
-        return None;
+        return ended(mind, CornerEnd::AsleepOrResting);
     }
     // Past the hour it set itself for its outing and not yet weighed (the
     // glance rang it asleep or in the dark), a piece of an activity out
@@ -215,7 +216,7 @@ pub(super) fn piece(
             .clock
             .is_some_and(|c| !c.answered && world.tick().0 >= c.at)
     {
-        return None;
+        return ended(mind, CornerEnd::HourOut);
     }
     // A search's leg ends elsewhere: its hour is set from there (step 3
     // of the core refound, [`clock::going_to`]); come, it thinks.
@@ -271,7 +272,20 @@ pub(super) fn piece(
             seed,
         )?,
     };
-    passes(world, rules, land, (id, body), mind, decision)
+    let passed = passes(world, rules, land, (id, body), mind, decision);
+    if passed.is_none() {
+        ended(mind, CornerEnd::Passes);
+    }
+    passed
+}
+
+/// A corner's run of plants ends for `end` (step 0 of gathering by patch:
+/// a measure, no rule reads it); `None`, its piece refused.
+fn ended(mind: &mut Mind, end: CornerEnd) -> Option<Decision> {
+    if matches!(mind.going, Some(Going::Corner(_))) {
+        mind.corner_run.1 = Some(end);
+    }
+    None
 }
 
 /// The next mouthful of its meal (lot 3; the light brain's lot 4 for the
@@ -437,6 +451,10 @@ fn passes(
 /// nor hungry, its arms not full, its store not met. Gathering to eat
 /// (`Why::Hunger`): while its hunger lasts, it eats what it picked, and
 /// picks again when its hands are empty; sated, it thinks.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one reading, top to bottom, each gate telling why the run ends"
+)]
 fn corner(
     world: &World,
     rules: &Content,
@@ -448,23 +466,35 @@ fn corner(
 ) -> Option<Decision> {
     let here = body.pos();
     let to_eat = why == Why::Hunger;
-    if thirsty
-        || hungry != to_eat
-        || body.work().is_some()
-        || body.making().is_some()
-        || mind.carer.called
-        || too_dark(world, rules, here)
-        || world.sleep_holds(body, rules) == Some(true)
-    {
-        return None;
+    // Each gate in its turn, the first closed telling why the run ended
+    // (step 0 of gathering by patch: before, one test of them all).
+    let gates = [
+        (thirsty, CornerEnd::Thirst),
+        (hungry != to_eat, CornerEnd::Hunger),
+        (
+            body.work().is_some() || body.making().is_some(),
+            CornerEnd::AtWork,
+        ),
+        (mind.carer.called, CornerEnd::CarerCalled),
+    ];
+    if let Some(&(_, end)) = gates.iter().find(|(closed, _)| *closed) {
+        return ended(mind, end);
+    }
+    if too_dark(world, rules, here) {
+        return ended(mind, CornerEnd::Dark);
+    }
+    if world.sleep_holds(body, rules) == Some(true) {
+        return ended(mind, CornerEnd::Sleep);
     }
     let day = today(world);
     if mind
         .out
         .is_some_and(|(d, c)| d == day && c == TripChoice::Home)
-        || pooling::fed_by_hearth(world, rules, land.reserves, body)
     {
-        return None;
+        return ended(mind, CornerEnd::GoingHome);
+    }
+    if pooling::fed_by_hearth(world, rules, land.reserves, body) {
+        return ended(mind, CornerEnd::FedByHearth);
     }
     if to_eat && let Some(item) = carried_food(world, rules, id) {
         if mind.hearth_carried_kj > 0 {
@@ -478,7 +508,7 @@ fn corner(
     }
     mind.room_g = body.food_room_g(&rules.movement);
     if mind.room_g == 0 {
-        return None;
+        return ended(mind, CornerEnd::NoRoom);
     }
     if !to_eat {
         // Its store met, it gathers no more (as its thought reads it).
@@ -488,11 +518,11 @@ fn corner(
         } else {
             mind.stores.wanted() + mind.hearth_owed()
         };
-        let carried = carried_believed(world, rules, id, &mind.stores);
+        let carried = carried_believed(world, rules, id, mind);
         let full = carried >= wanted
             || carried + pooling::known_share_kj(world, rules, land.reserves, mind) >= wanted;
         if full && !on_the_way(world, land.groups, id, mind) {
-            return None;
+            return ended(mind, CornerEnd::StoreMet);
         }
     }
     let now = world.tick().0;
@@ -516,24 +546,33 @@ fn corner(
                 (place_of(aim.at.tile(), side), side, here),
             )
         {
-            return None;
+            return ended(mind, CornerEnd::AimLost);
         }
-        let bears = mind.seasons.now(aim.kind)?;
+        let Some(bears) = mind.seasons.now(aim.kind) else {
+            return ended(mind, CornerEnd::AimLost);
+        };
         let gives = rules.crops[bears.crop].gives.as_str();
-        return go_gather(world, rules, id, mind, super::Target { aim, gives }, why);
+        let gather = go_gather(world, rules, id, mind, super::Target { aim, gives }, why);
+        return gather.or_else(|| ended(mind, CornerEnd::NoPlant));
     }
     if !matches!(mind.doing, Doing::Gathering(_) | Doing::Nothing) {
-        return None;
+        return ended(mind, CornerEnd::OtherDoing);
     }
     let key = place_of(here, side);
-    if mind.corner.is_none_or(|c| c.key != key)
-        || !place_open(world, rules, mind, (key, side, here))
-    {
-        return None;
+    if mind.corner.is_none_or(|c| c.key != key) {
+        return ended(mind, CornerEnd::LeftTheSquare);
     }
-    let picks = corner_picks(world, rules, land, mind, &taken, (key, now, here))?;
-    let (target, _) = corner_next(rules, mind, &picks, (key, here))?;
-    go_gather(world, rules, id, mind, target, why)
+    if !place_open(world, rules, mind, (key, side, here)) {
+        return ended(mind, CornerEnd::PlaceClosed);
+    }
+    let Some(picks) = corner_picks(world, rules, land, mind, &taken, (key, now, here)) else {
+        return ended(mind, CornerEnd::NoPlantRead);
+    };
+    let target = match corner_next_why(rules, mind, &picks, (key, here)) {
+        Ok((target, _)) => target,
+        Err(end) => return ended(mind, end),
+    };
+    go_gather(world, rules, id, mind, target, why).or_else(|| ended(mind, CornerEnd::NoPlant))
 }
 
 /// The corner rule, judged here only (D53, amended 3 December 2026, then
@@ -551,7 +590,21 @@ pub(super) fn corner_next<'a>(
     picks: &[(Aim, Bears, u32)],
     (key, here): (PlaceKey, Pos),
 ) -> Option<(Target<'a>, i64)> {
-    let c = mind.corner.filter(|c| c.key == key)?;
+    corner_next_why(rules, mind, picks, (key, here)).ok()
+}
+
+/// [`corner_next`], and when it gives none, why (step 0 of gathering by
+/// patch): the half rule, the zero line or no plant of its kind.
+fn corner_next_why<'a>(
+    rules: &'a Content,
+    mind: &mut Mind,
+    picks: &[(Aim, Bears, u32)],
+    (key, here): (PlaceKey, Pos),
+) -> Result<(Target<'a>, i64), CornerEnd> {
+    let c = mind
+        .corner
+        .filter(|c| c.key == key)
+        .ok_or(CornerEnd::LeftTheSquare)?;
     let held: u64 = picks
         .iter()
         .filter(|p| p.0.kind == c.kind)
@@ -568,16 +621,17 @@ pub(super) fn corner_next<'a>(
         let tiles = u64::try_from(far(aim.at.tile(), here).isqrt()).unwrap_or(u64::MAX);
         pays(load(Some(bears), kj, mind.room_g), tiles, mind.trip_now())
     };
-    match next {
+    let end = match next {
         Some(&(aim, bears, g)) if held * 2 >= c.held_g && pays_its_way(&(aim, bears, g)) => {
             let gives = rules.crops[bears.crop].gives.as_str();
-            Some((Target { aim, gives }, c.worth))
+            return Ok((Target { aim, gives }, c.worth));
         }
-        _ => {
-            mind.corner = None;
-            None
-        }
-    }
+        Some(_) if held * 2 < c.held_g => CornerEnd::Half,
+        Some(_) => CornerEnd::ZeroLine,
+        None => CornerEnd::NoPlant,
+    };
+    mind.corner = None;
+    Err(end)
 }
 
 /// The plants of its corner as it sees them now (lot 3): those it read
@@ -591,20 +645,21 @@ fn corner_picks(
     taken: &[(crate::map::ChunkPos, crate::crops::Source)],
     (key, now, here): (super::PlaceKey, u64, Pos),
 ) -> Option<Vec<(super::Aim, super::Bears, u32)>> {
-    if let Some(picks) = super::corner_plants_now(world, land.food, mind, taken, (key, now)) {
+    if let Some(picks) =
+        super::corner_plants_now(world, (land.food, land.bearers), mind, taken, (key, now))
+    {
         return Some(picks);
     }
-    let picks = read_place(
+    let read = read_place(
         world,
         rules,
         (land.food, land.bearers),
         mind,
         taken,
         (key, now, here),
-    )?
-    .picks;
-    super::keep_corner_plants(mind, &picks);
-    Some(picks)
+    )?;
+    super::keep_corner_plants(mind, &read.picks, &read.index);
+    Some(read.picks)
 }
 
 /// The next point of its walk by its map (lot 3): stopped at the point it
