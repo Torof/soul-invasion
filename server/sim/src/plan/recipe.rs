@@ -28,7 +28,8 @@
 //! - **pays** (an area and its exact share of forest), **rocks** (the
 //!   bedrock by area: the region's, not yet the map's geology, which still
 //!   draws its own regions, D42), **starts** (a disc per tribe), **fords**
-//!   (a point: the river's nearest point is its bar).
+//!   (a point: the river's nearest point is its bar; a ford with no
+//!   river within 400 m refuses the map).
 //!
 //! **The laws of the waters**, the generator's (checked at the end,
 //! [`Recipe::hydrology`]; a map breaking one is refused, with where):
@@ -43,7 +44,9 @@
 //!    away, down the flood's way to the edge.
 //! 3. An inflow's water runs down the same way: a river (a continent
 //!    river's course, `course::laid`), ending at the shore of the lake
-//!    it reaches; the lake's outlet carries what the lake receives.
+//!    it reaches, its water touching the lake's at the metre (the
+//!    window's, [`Recipe::window`]); the lake's outlet carries what the
+//!    lake receives.
 //! 4. A spring's water runs down as a brook; a brook of the rain alone
 //!    runs where 2 km² of tight ground drain. Permeable ground (the karst
 //!    plateau, chalk) drinks a brook and the rain: under it the water runs
@@ -1158,6 +1161,20 @@ impl Recipe {
             Some(low)
         };
         let margin_mm = i64::try_from(MARGIN_CELLS).expect("small") * cell_mm;
+        // A ford finds its river, or the map is refused: dropped without a
+        // word, the outlet's two fords left the south-east reached by the
+        // gorge's alone (8 December 2026).
+        if let Some(&(x, y)) = self.fords.iter().find(|&&p| {
+            !reaches.iter().any(|(cells, _)| {
+                cells
+                    .iter()
+                    .any(|&i| distance(Self::centre(grid, i), p) <= FORD_REACH_M)
+            })
+        }) {
+            return Err(format!(
+                "the ford at ({x}, {y}) m finds no river within {FORD_REACH_M} m"
+            ));
+        }
         let stems: Vec<Stem> = reaches
             .iter()
             .enumerate()
@@ -1739,18 +1756,21 @@ impl Recipe {
     }
 
     /// The recipe's window for `seed`: its region cut and refined at the
-    /// metre, its camp at the first start's.
+    /// metre, its rivers run on to their lakes' water as the metre draws
+    /// it, its camp at the first start's.
     ///
     /// # Errors
     ///
-    /// As [`Recipe::region`].
+    /// As [`Recipe::region`]; and a river coming into a lake or leaving
+    /// one that does not touch its water at the metre.
     pub fn window(&self, seed: u64) -> Result<Window, String> {
         let region = self.region(seed)?;
         let camp = self.camps_on(&region)[0];
-        Ok(
-            Window::cut_by(seed, &region, (MARGIN_CELLS, MARGIN_CELLS), self.side_m)
-                .with_camp(camp),
-        )
+        let window = Window::cut_by(seed, &region, (MARGIN_CELLS, MARGIN_CELLS), self.side_m)
+            .with_rivers_at_their_lakes()
+            .with_camp(camp);
+        window.rivers_touch_their_lakes()?;
+        Ok(window)
     }
 }
 
@@ -2041,8 +2061,17 @@ mod tests {
     /// channel crosses a marsh, no brook runs on in one.
     #[test]
     fn the_waters_keep_their_laws() {
-        let recipe = c_prime();
+        // C′'s fords lie on its map's outlet (seed 1); its sisters'
+        // outlets run elsewhere, up to 2 km away, and their fords would
+        // find no river (8 December 2026).
+        let mut sisters = c_prime();
+        sisters.fords.clear();
         for seed in 1..=8 {
+            let recipe = if seed == 1 {
+                c_prime()
+            } else {
+                sisters.clone()
+            };
             let region = recipe
                 .region(seed)
                 .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
@@ -2106,6 +2135,8 @@ mod tests {
         open.hollows[0].depth_m = 0;
         open.hollows[0].x = 600;
         open.hollows[0].y = 5600;
+        // No lake, no outlet: its fords would find no river.
+        open.fords.truncate(2);
         let why = open.region(1).expect_err("a basin without a lake");
         assert!(why.contains("holds no lake"), "{why}");
     }

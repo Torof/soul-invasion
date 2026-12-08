@@ -38,7 +38,8 @@
 //           flood's way, a river.
 // springs:  water coming out of the ground (L/s): a brook down from it,
 //           sinking in permeable ground and rising again below it.
-// fords:    a river's bar at its nearest point to each (within 400 m).
+// fords:    a river's bar at its nearest point to each (within 400 m, or
+//           the map is refused).
 // No marsh is placed: a lake's reeds are read where water comes in (a
 // delta at each mouth) and where it is shallow, a spring's fen where it
 // rises on flat, tight ground.
@@ -134,7 +135,7 @@
         (x: 5300, y: 4050, discharge_l_s: 35),
     ],
     // Two in the gorge, two on the outlet (the tribes cross south).
-    fords: [(5700, 1770), (5000, 2170), (2000, 4900), (2000, 5700)],
+    fords: [(5700, 1770), (5000, 2170), (1500, 4900), (1170, 5700)],
     pays: [
         (name: "le pays du lac", area: "tout", forest_per_mille: 350, woods_lattice_m: 700),
         (name: "le causse", area: "causse", forest_per_mille: 120, woods_lattice_m: 500),

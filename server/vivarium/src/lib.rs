@@ -6265,19 +6265,37 @@ fn picture_size(map: &Map) -> (u32, u32, u32) {
     )
 }
 
-/// The terrain under each point of the picture, row by row: the map's
-/// tile at the point's middle, `None` off the map. A pure function of the
-/// map, kept with its land ([`lands::keep_picture`]): read whole, it makes
-/// every chunk of the map (some 3.5 minutes on the huge world).
+/// The terrain under each point of the picture, row by row: a ford if
+/// any tile under the point is one, else water if any is, else the map's
+/// tile at the point's middle; `None` off the map. Before 8 December 2026
+/// the middle tile alone: a river 10 to 20 m wide running aslant drew as
+/// steps joined by a corner and cut through where none was (map C′, 12 m
+/// a point). A pure function of the map, kept with its land
+/// ([`lands::keep_picture`]): read whole, it makes every chunk of the map
+/// (some 3.5 minutes on the huge world).
 fn picture_terrain(map: &Map) -> Vec<Option<Terrain>> {
     let (scale, w, h) = picture_size(map);
     let mut out = Vec::with_capacity(usize::try_from(w * h).expect("a small picture"));
+    let tile = |x: u32, y: u32| {
+        map.get(Pos::new(
+            i32::try_from(x).expect("fits"),
+            i32::try_from(y).expect("fits"),
+        ))
+    };
     for py in 0..h {
         for px in 0..w {
-            out.push(map.get(Pos::new(
-                i32::try_from(px * scale + scale / 2).expect("fits"),
-                i32::try_from(py * scale + scale / 2).expect("fits"),
-            )));
+            let (x0, y0) = (px * scale, py * scale);
+            let mut wet = None;
+            for y in y0..(y0 + scale).min(map.height()) {
+                for x in x0..(x0 + scale).min(map.width()) {
+                    match tile(x, y) {
+                        Some(Terrain::Ford) => wet = Some(Terrain::Ford),
+                        Some(Terrain::Water) if wet.is_none() => wet = Some(Terrain::Water),
+                        _ => {}
+                    }
+                }
+            }
+            out.push(wet.or_else(|| tile(x0 + scale / 2, y0 + scale / 2)));
         }
     }
     out
