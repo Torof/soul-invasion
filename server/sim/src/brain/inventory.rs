@@ -29,7 +29,7 @@ impl Brains {
         inv.add("brains/laid_food", self.laid_food.len());
         inv.add(
             "brains/laid_food/food",
-            self.laid_food.values().map(|l| l.food.len()).sum(),
+            self.laid_food.values_unordered().map(|l| l.food.len()).sum(),
         );
         inv.add("brains/bearers", self.bearers.chunks.len());
         inv.add(

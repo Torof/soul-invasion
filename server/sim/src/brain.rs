@@ -91,7 +91,8 @@ use std::time::Instant;
 use crate::content::{Content, Decisions, Fire, Reputation, Temperance, Trials};
 use crate::crops::{self, Bearer, Source};
 use crate::r#gen::scatter::{self, purpose};
-use crate::lru::Lru;
+use crate::lru::{ChunkLru, Lru};
+use crate::table::ByChunk;
 use crate::map::{CHUNK_SIZE, ChunkPos, FinePos, Map, Pos, Terrain};
 use crate::memory::{self, Access, Fared, Record, RecordId, Store};
 use crate::{Blockage, Body, BodyId, Event, GATHER_REACH_MM, Intention, ItemId, World};
@@ -7020,12 +7021,12 @@ pub struct Brains {
     bearers: Placed,
     /// The places to drink at of each chunk a body looked at, found once
     /// for all the minds: the map never changes under a world.
-    shores: Lru<ChunkPos, Vec<Shore>>,
+    shores: ChunkLru<Vec<Shore>>,
     /// The food lying in each chunk a body looked at, read once a version
     /// of the chunk for all the minds (lesson 2, 7 December 2026); a chunk
     /// a look finds with no food lying is let go (keep what is read, 7
     /// December 2026).
-    laid_food: BTreeMap<ChunkPos, LaidFood>,
+    laid_food: ByChunk<LaidFood>,
     /// The content's kinds bearing food, numbered, and what each bears now.
     food: Food,
     /// The minds whose last look left chunks `unseen`, learnt at the next
@@ -7733,7 +7734,7 @@ fn shores_in(map: &Map, rules: &Content, chunk: ChunkPos) -> Vec<Shore> {
 struct Placed {
     /// Bounded, the least lately used going first: the land the minds
     /// saw grows with their wanderings.
-    chunks: Lru<ChunkPos, Held>,
+    chunks: ChunkLru<Held>,
     /// Chunks this turn may still place ([`COLD_CHUNKS_PER_SECOND`]).
     left: u64,
 }
@@ -7904,7 +7905,7 @@ impl Brains {
             camp_waters: BTreeMap::new(),
             bearers: Placed::new(),
             shores: Lru::new(BEARER_CHUNKS),
-            laid_food: BTreeMap::new(),
+            laid_food: ByChunk::new(),
             food: Food::default(),
             pending: BTreeSet::new(),
             work_per_second: THOUGHT_WORK_PER_SECOND,
@@ -12832,7 +12833,7 @@ fn look_timed(
                     land.laid_food
                         .insert(chunk, LaidFood::read(world, rules, chunk));
                 }
-                for lying in &land.laid_food[&chunk].food {
+                for lying in &land.laid_food.get(&chunk).expect("just read").food {
                     if in_sight(lying.pos)
                         && land.reserves.camp_holding(lying.item).is_none()
                         && lying.spoils.is_none_or(|at| now < at)
@@ -13335,9 +13336,9 @@ struct Land<'a> {
     /// The groups of the day (D56).
     groups: &'a mut BTreeMap<BodyId, Group>,
     bearers: &'a mut Placed,
-    shores: &'a mut Lru<ChunkPos, Vec<Shore>>,
+    shores: &'a mut ChunkLru<Vec<Shore>>,
     /// The food lying in each chunk, by its version ([`LaidFood`]).
-    laid_food: &'a mut BTreeMap<ChunkPos, LaidFood>,
+    laid_food: &'a mut ByChunk<LaidFood>,
     food: &'a mut Food,
     /// The well (D55): the accesses a look confirms or drops.
     memory: &'a mut Store,
@@ -22794,7 +22795,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -22849,7 +22850,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -22900,7 +22901,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -22946,7 +22947,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -22969,7 +22970,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -24087,7 +24088,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut all,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -26678,7 +26679,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -26749,7 +26750,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -26784,7 +26785,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -26810,7 +26811,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -27381,7 +27382,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -28136,7 +28137,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut food,
             memory,
             news: &mut news,
@@ -28954,7 +28955,7 @@ mod tests {
                 groups: &mut BTreeMap::new(),
                 bearers: &mut bearers,
                 shores: &mut shores,
-                laid_food: &mut BTreeMap::new(),
+                laid_food: &mut ByChunk::new(),
                 food: &mut food,
                 memory: &mut memory,
                 news: &mut news,
@@ -32351,7 +32352,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
@@ -32803,7 +32804,7 @@ mod tests {
                 groups: &mut brains.groups,
                 bearers: &mut brains.bearers,
                 shores: &mut brains.shores,
-                laid_food: &mut BTreeMap::new(),
+                laid_food: &mut ByChunk::new(),
                 food: &mut brains.food,
                 memory: &mut brains.memory,
                 news: &mut news,
@@ -32877,7 +32878,7 @@ mod tests {
                 groups: &mut brains.groups,
                 bearers: &mut brains.bearers,
                 shores: &mut brains.shores,
-                laid_food: &mut BTreeMap::new(),
+                laid_food: &mut ByChunk::new(),
                 food: &mut brains.food,
                 memory: &mut brains.memory,
                 news: &mut news,
@@ -36492,7 +36493,7 @@ mod tests {
             groups: &mut brains.groups,
             bearers: &mut brains.bearers,
             shores: &mut brains.shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut ByChunk::new(),
             food: &mut brains.food,
             memory: &mut brains.memory,
             news: &mut Vec::new(),
@@ -36918,7 +36919,7 @@ mod tests {
                 groups: &mut brains.groups,
                 bearers: &mut brains.bearers,
                 shores: &mut brains.shores,
-                laid_food: &mut BTreeMap::new(),
+                laid_food: &mut ByChunk::new(),
                 food: &mut brains.food,
                 memory: &mut brains.memory,
                 news: &mut news,

@@ -2381,13 +2381,13 @@ pub struct World {
     /// of the chunk was found again to learn where it lies). Derived:
     /// rebuilt on load.
     #[serde(skip)]
-    ground: BTreeMap<ChunkPos, BTreeMap<ItemId, Option<Pos>>>,
+    ground: table::ByChunk<BTreeMap<ItemId, Option<Pos>>>,
     /// Of `ground`, the items that are food, by chunk (lesson 2 bis, 7
     /// December 2026): a look for food reads these, never the flakes, cut
     /// pieces and hollows piling up at a camp. Kept with `ground`, by
     /// [`World::food_materials`]. Derived: rebuilt with the content.
     #[serde(skip)]
-    food_ground: BTreeMap<ChunkPos, BTreeSet<ItemId>>,
+    food_ground: table::ByChunk<BTreeSet<ItemId>>,
     /// The content's materials that are food: what `food_ground` keeps.
     /// Set with the content ([`World::take_content`]), never persisted;
     /// `None` before (a world made without content, for the tests): then
@@ -2662,8 +2662,8 @@ impl<'de> serde::Deserialize<'de> for World {
             natural: stored.natural,
             changes: BTreeMap::new(),
             by_chunk: BTreeMap::new(),
-            ground: BTreeMap::new(),
-            food_ground: BTreeMap::new(),
+            ground: table::ByChunk::new(),
+            food_ground: table::ByChunk::new(),
             food_materials: None,
             perishing: BTreeSet::new(),
             gone_materials: None,
@@ -2806,8 +2806,8 @@ impl World {
             natural: false,
             changes: BTreeMap::new(),
             by_chunk: BTreeMap::new(),
-            ground: BTreeMap::new(),
-            food_ground: BTreeMap::new(),
+            ground: table::ByChunk::new(),
+            food_ground: table::ByChunk::new(),
             food_materials: None,
             perishing: BTreeSet::new(),
             gone_materials: None,
@@ -3726,7 +3726,7 @@ impl World {
     /// holds, which bumps its version as an item taken does (D4).
     fn lay(&mut self, id: ItemId, chunk: ChunkPos) {
         let pos = self.items.get(&id).and_then(Item::pos);
-        self.ground.entry(chunk).or_default().insert(id, pos);
+        self.ground.get_or_insert_with(chunk, BTreeMap::new).insert(id, pos);
         self.note_food(id, chunk);
         self.note_perishing(id);
         self.change(chunk, |_| {});
@@ -3741,7 +3741,7 @@ impl World {
                 .get(&id)
                 .is_some_and(|item| food.contains(&item.material))
         {
-            self.food_ground.entry(chunk).or_default().insert(id);
+            self.food_ground.get_or_insert_with(chunk, BTreeSet::new).insert(id);
         }
     }
 
@@ -3789,7 +3789,7 @@ impl World {
             let pos = item.pos();
             self.items.insert(id, item);
             // Laid as a stored item where it lay: one change, counted once.
-            self.ground.entry(chunk).or_default().insert(id, pos);
+            self.ground.get_or_insert_with(chunk, BTreeMap::new).insert(id, pos);
             self.note_food(id, chunk);
             self.note_perishing(id);
             self.change(chunk, |c| {

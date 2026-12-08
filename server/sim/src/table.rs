@@ -15,8 +15,16 @@
 //! the gap), for few values seldom taken out and walked in order to change
 //! them (the minds). Both read in id order, as the tree they replace did:
 //! a value's place in the list is never read by a rule.
+//!
+//! Chunks have no id handed in order: [`ByChunk`] numbers each by its
+//! place on a curve through the grid (lot 2, 8 December 2026), so that a
+//! page holds a square of 32 by 32 chunks and the pages follow the land
+//! the memo holds, never the whole map. That order is not the chunks'
+//! own: a walk over a [`ByChunk`] sorts its chunks first.
 
 use std::collections::BTreeMap;
+
+use crate::map::ChunkPos;
 
 /// An id a table finds by its number.
 pub trait Numbered: Copy + Ord {
@@ -473,6 +481,137 @@ impl<K: Numbered + std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for InOr
     }
 }
 
+/// A chunk as a [`ByChunk`] numbers it: on the Z curve through the grid,
+/// its column's bits and its row's interleaved, so that the 1,024 numbers
+/// of a page are a square of 32 by 32 chunks. A chunk west or north of
+/// the first, or past the 65,536th column or row, has no number: it is
+/// kept beside. The numbers' order is not the chunks': never walked in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Chunk(ChunkPos);
+
+/// The bits of `v`, below 2^16, spread to the even bits.
+fn spread(v: u32) -> u64 {
+    let mut v = u64::from(v);
+    v = (v | (v << 8)) & 0x00ff_00ff;
+    v = (v | (v << 4)) & 0x0f0f_0f0f;
+    v = (v | (v << 2)) & 0x3333_3333;
+    (v | (v << 1)) & 0x5555_5555
+}
+
+impl Numbered for Chunk {
+    fn number(self) -> Option<usize> {
+        let side = |v: i32| u32::try_from(v).ok().filter(|&v| v < 1 << 16);
+        let (x, y) = (side(self.0.x)?, side(self.0.y)?);
+        usize::try_from(spread(x) | (spread(y) << 1)).ok()
+    }
+}
+
+/// Values by chunk, packed in any order, for the memos of the land a body
+/// saw: the chunk found by its number, never by a walk down a tree. A walk
+/// over them ([`ByChunk::iter`]) sorts the chunks, as the tree did.
+#[derive(Clone)]
+pub struct ByChunk<V> {
+    table: ById<Chunk, V>,
+}
+
+impl<V> Default for ByChunk<V> {
+    fn default() -> Self {
+        Self {
+            table: ById::default(),
+        }
+    }
+}
+
+impl<V> ByChunk<V> {
+    /// An empty table.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How many chunks it holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.table.len()
+    }
+
+    /// Whether it holds none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.table.is_empty()
+    }
+
+    /// Whether it holds a value for `chunk`.
+    #[must_use]
+    pub fn contains_key(&self, chunk: &ChunkPos) -> bool {
+        self.table.contains_key(&Chunk(*chunk))
+    }
+
+    /// The value of `chunk`.
+    #[must_use]
+    pub fn get(&self, chunk: &ChunkPos) -> Option<&V> {
+        self.table.get(&Chunk(*chunk))
+    }
+
+    /// The value of `chunk`, to change.
+    pub fn get_mut(&mut self, chunk: &ChunkPos) -> Option<&mut V> {
+        self.table.get_mut(&Chunk(*chunk))
+    }
+
+    /// Sets `chunk`'s value; the one it held, if any.
+    pub fn insert(&mut self, chunk: ChunkPos, value: V) -> Option<V> {
+        self.table.insert(Chunk(chunk), value)
+    }
+
+    /// Takes `chunk`'s value out.
+    pub fn remove(&mut self, chunk: &ChunkPos) -> Option<V> {
+        self.table.remove(&Chunk(*chunk))
+    }
+
+    /// The value of `chunk`, inserted by `make` when it holds none.
+    pub fn get_or_insert_with(&mut self, chunk: ChunkPos, make: impl FnOnce() -> V) -> &mut V {
+        self.table.get_or_insert_with(Chunk(chunk), make)
+    }
+
+    /// Forgets every chunk.
+    pub fn clear(&mut self) {
+        self.table = ById::default();
+    }
+
+    /// The values, in no order: where the order is not read (a count).
+    pub fn values_unordered(&self) -> impl Iterator<Item = &V> {
+        self.table.values.iter().map(|(_, v)| v)
+    }
+
+    /// The chunks and their values, in the chunks' order: sorted first.
+    pub fn iter(&self) -> impl Iterator<Item = (&ChunkPos, &V)> {
+        let mut all: Vec<(&ChunkPos, &V)> =
+            self.table.values.iter().map(|(k, v)| (&k.0, v)).collect();
+        all.sort_unstable_by_key(|&(k, _)| *k);
+        all.into_iter()
+    }
+}
+
+impl<V: PartialEq> PartialEq for ByChunk<V> {
+    /// The same chunks with the same values, wherever they are packed.
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len()
+            && self
+                .table
+                .values
+                .iter()
+                .all(|(k, v)| other.table.get(k) == Some(v))
+    }
+}
+
+impl<V: Eq> Eq for ByChunk<V> {}
+
+impl<V: std::fmt::Debug> std::fmt::Debug for ByChunk<V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -568,6 +707,51 @@ mod tests {
         table.remove(&Id(5));
         assert!(table.slots.pages[0].is_none(), "page 0 emptied");
         assert_eq!(table.len(), 1);
+    }
+
+    #[test]
+    fn by_chunk_reads_and_walks_as_the_tree_it_replaces() {
+        let mut table = ByChunk::new();
+        let mut tree = BTreeMap::new();
+        let mut state = 5_u64;
+        for step in 0..20_000_u64 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            // Mostly a world's chunks, some west, north or far beyond.
+            let side = |bits: u64| {
+                let v = i32::try_from((state >> bits) % 200).expect("small");
+                match (state >> (bits + 8)) % 16 {
+                    0 => -v,
+                    1 => v + 70_000,
+                    _ => v,
+                }
+            };
+            let chunk = ChunkPos::new(side(20), side(36));
+            match (state >> 52) % 4 {
+                0 => assert_eq!(table.remove(&chunk), tree.remove(&chunk)),
+                1 => {
+                    *table.get_or_insert_with(chunk, || 0) += step;
+                    *tree.entry(chunk).or_insert(0) += step;
+                }
+                _ => assert_eq!(table.insert(chunk, step), tree.insert(chunk, step)),
+            }
+            assert_eq!(table.get(&chunk), tree.get(&chunk));
+            assert_eq!(table.contains_key(&chunk), tree.contains_key(&chunk));
+        }
+        assert_eq!(table.len(), tree.len());
+        assert!(table.iter().eq(tree.iter()), "the same, in the chunks' order");
+    }
+
+    #[test]
+    fn a_chunk_page_is_a_square_of_32_by_32() {
+        let page = |x, y| Chunk(ChunkPos::new(x, y)).number().map(|n| n / PAGE);
+        assert_eq!(page(0, 0), Some(0));
+        assert_eq!(page(31, 31), Some(0));
+        assert_eq!(page(32, 0), Some(1));
+        assert_eq!(page(0, 32), Some(2));
+        assert_eq!(page(-1, 0), None);
+        assert_eq!(page(0, 65_536), None);
     }
 
     #[test]

@@ -1993,7 +1993,7 @@ mod tests {
             groups: &mut BTreeMap::new(),
             bearers: &mut bearers,
             shores: &mut shores,
-            laid_food: &mut BTreeMap::new(),
+            laid_food: &mut crate::table::ByChunk::new(),
             food: &mut food,
             memory: &mut memory,
             news: &mut news,

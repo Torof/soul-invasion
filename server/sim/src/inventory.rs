@@ -132,7 +132,7 @@ impl World {
         inv.add(
             "world/food_ground/items",
             self.food_ground
-                .values()
+                .values_unordered()
                 .map(std::collections::BTreeSet::len)
                 .sum(),
         );
