@@ -71,6 +71,19 @@ impl ChunkChanges {
     pub fn forget_picked_before(&mut self, year: u64) {
         self.picked.retain(|_, picked| picked.year >= year);
     }
+
+    /// The bytes the picks take (the world by level of detail, lot 2, 9
+    /// December 2026: counted by `--count-well`): each entry's key and
+    /// value and its material's text; the map's nodes' slack is not
+    /// counted.
+    #[must_use]
+    pub fn picked_bytes(&self) -> u64 {
+        let slot = std::mem::size_of::<(Source, String)>() + std::mem::size_of::<Picked>();
+        self.picked
+            .keys()
+            .map(|(_, gives)| u64::try_from(slot + gives.capacity()).unwrap_or(u64::MAX))
+            .sum()
+    }
 }
 
 /// The marks men left on a standing tree's trunk (D57, amended 28

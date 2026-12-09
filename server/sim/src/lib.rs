@@ -3577,6 +3577,20 @@ impl World {
         self.changes.iter().map(|(&chunk, c)| (chunk, c.as_ref()))
     }
 
+    /// The picks the world holds (D45), summed over the chunks, and the
+    /// bytes they take ([`changes::ChunkChanges::picked_bytes`]): a
+    /// measure's question (`--count-well`, the world by level of detail,
+    /// lot 2, 9 December 2026).
+    #[must_use]
+    pub fn picks_held(&self) -> (u64, u64) {
+        self.changes.values_unordered().fold((0, 0), |(n, bytes), c| {
+            (
+                n + u64::try_from(c.picked.len()).unwrap_or(u64::MAX),
+                bytes + c.picked_bytes(),
+            )
+        })
+    }
+
     /// What men changed in `chunk`, if anything.
     pub fn changes_in(&self, chunk: ChunkPos) -> Option<&changes::ChunkChanges> {
         self.changes.get(&chunk).map(AsRef::as_ref)

@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
+use sim::World;
 use sim::brain::{Brains, counted};
 
 /// One count taken at a season's end.
@@ -45,15 +46,26 @@ impl WellProbe {
     }
 
     /// The season `season` (from 1) ended at journée `day`: counted, and
-    /// the next season's reads noted from now on.
-    pub fn season_ended(&mut self, brains: &Brains, (day, alive): (u64, u64), season: u32) {
+    /// the next season's reads noted from now on. The world's picks are
+    /// counted with the brains' layer: what the world keeps of what men
+    /// picked (the world by level of detail, lot 2, 9 December 2026).
+    pub fn season_ended(
+        &mut self,
+        (world, brains): (&World, &Brains),
+        (day, alive): (u64, u64),
+        season: u32,
+    ) {
         if !self.on {
             return;
         }
+        let mut figures = brains.well_count();
+        let (picks, bytes) = world.picks_held();
+        figures.insert("world/picks".to_owned(), picks);
+        figures.insert("bytes/world/picks".to_owned(), bytes);
         self.taken.push(Taken {
             day,
             alive,
-            figures: brains.well_count(),
+            figures,
         });
         counted::season(season + 1);
     }
