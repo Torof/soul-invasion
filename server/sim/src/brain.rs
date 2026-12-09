@@ -14388,14 +14388,16 @@ fn decide_own(
     // Holding a goal, it lies down where it stands too (D56, amended 24
     // November 2026): the night interrupts the walk. And out on a trip
     // (amended 25 November 2026).
-    // Within half an hour's walk of home, it goes home even after
-    // nightfall rather than lie down out there (the project lead, 25
-    // November 2026: "s'il sait être pas trop loin du camp en termes de
-    // temps, il décide de rentrer même après la tombée de la nuit"),
-    // unless stopped short or exhausted (below, and the world).
-    let lies_out = ((mind.ways.sleep_out || mind.on_trip(day))
-        && (rules.needs.trips.is_none() || beyond_choice(world, rules, body, (here, camp))))
-        || mind.lay_out == Some(day);
+    // Near its camp as far (7 December 2026: the half hour's walk within
+    // which it went home even after nightfall, `trips.choice_beyond_minutes`,
+    // is gone; out on a trip, it is the weighing's choice). Home is what it
+    // chose this evening: that holds for the night, over its way and over
+    // the nights its trip has lasted (7 December 2026: without the half
+    // hour, one night in three lain out near the camp was a body that had
+    // chosen home).
+    let chose_home = mind.out == Some((day, TripChoice::Home));
+    let lies_out =
+        (!chose_home && (mind.ways.sleep_out || mind.on_trip(day))) || mind.lay_out == Some(day);
     if home || (night && (lies_out || mind.goal.is_some() || search::halts_at_night(mind))) {
         mind.doing = Doing::Nothing;
         if night && !c.asleep {
@@ -19876,28 +19878,6 @@ fn past_no_return_by(
     Err(world.tick().0 + ticks.max(1))
 }
 
-/// The tiles `body` walks at its pace on the reference ground in
-/// `trips.choice_beyond_minutes` game minutes (a 1,440th of the game day
-/// each): home nearer than that, it does not choose, it goes home (the
-/// project lead, 25 November 2026).
-fn choice_tiles(world: &World, rules: &Content, body: &Body) -> u64 {
-    let paced = paced_cm(rules, body, rules.movement.walk_speed_cm_per_s);
-    let minutes = rules
-        .needs
-        .trips
-        .as_ref()
-        .map_or(0, |t| t.choice_beyond_minutes);
-    minutes_tiles(world, paced, minutes)
-}
-
-/// Whether `body` at `here` is farther from its camp `home` than
-/// [`choice_tiles`] (and than [`HOME_TILES`]): far enough to choose.
-fn beyond_choice(world: &World, rules: &Content, body: &Body, (here, home): (Pos, Pos)) -> bool {
-    !within(here, home, HOME_TILES)
-        && u64::try_from(far(here, home).isqrt()).unwrap_or(u64::MAX)
-            > choice_tiles(world, rules, body)
-}
-
 /// Whether the body sees food around it (D53, amended 25 November 2026):
 /// a place it knows bearing now within its sight of plants, food lying
 /// it saw there, or food it carries: hungry, it eats what it carries,
@@ -20179,10 +20159,10 @@ fn trip_turn(
     }
     let way = mind.walk_home(rules, here);
     let sighted = sighted.unwrap_or_else(|| sees_food(world, rules, (id, here), mind, food));
-    // Within the walk of no choice around its camp
-    // (`trips.choice_beyond_minutes`), lying out is no plan: it goes home
-    // or goes on (the content's rule, a constraint of the weighing).
-    let near = !beyond_choice(world, rules, body, (here, home));
+    // Near its camp or far, the weighing chooses (7 December 2026: the
+    // walk of no choice, `trips.choice_beyond_minutes`, is gone; what
+    // carries home near the camp is weighed: the dark by its minutes, the
+    // camp known by heart, the beasts' risk asleep out).
     // A child stays not out (D69, step 3: one that lives by another's
     // voice; without the count, one its hearth feeds by age).
     let child = rules.needs.pooling.on()
@@ -20207,7 +20187,7 @@ fn trip_turn(
             home_tiles: Some(way),
         },
     );
-    let choice = turn_choice(&plans, child, near);
+    let choice = turn_choice(&plans, child);
     if let Some(c) = mind.clock.as_mut() {
         c.rested = Some((sighted, hungry, mind.past.0));
     }
@@ -20237,18 +20217,10 @@ fn trip_turn(
 }
 
 /// What a turn chooses from its `plans` ([`trip_turn`]): a `child` goes
-/// home; `near` its camp (within `trips.choice_beyond_minutes`), lying out
-/// is no plan: home or go on; else the best plan.
-fn turn_choice(plans: &weigh::Plans, child: bool, near: bool) -> TripChoice {
+/// home; else the best plan, near its camp or far (7 December 2026).
+fn turn_choice(plans: &weigh::Plans, child: bool) -> TripChoice {
     if child {
         return TripChoice::Home;
-    }
-    if near {
-        return match (plans.home, plans.on) {
-            (Some(h), Some(o)) if o > h => TripChoice::On,
-            (None, Some(_)) => TripChoice::On,
-            _ => TripChoice::Home,
-        };
     }
     match plans.best() {
         weigh::Plan::Home => TripChoice::Home,
@@ -22156,19 +22128,11 @@ fn light_walk(world: &World, rules: &Content, (body, sky): (&Body, Sky), speed_c
 
 /// How fast `body` walks at its pace on a ground of `speed_cm` per
 /// second, in centimetres a second: the brain's one clock of a walk, read
-/// as tiles in game minutes ([`minutes_tiles`]: the point of no return,
-/// the choice away from the camp) or as game minutes a tile
-/// ([`tile_umin`]: the mind's own, [`Mind::walk_milliminutes`]).
+/// as game minutes a tile ([`tile_umin`]: the mind's own,
+/// [`Mind::walk_milliminutes`]).
 fn paced_cm(rules: &Content, body: &Body, speed_cm: u32) -> u64 {
     let pace = u64::from(body.condition().pace_percent(&rules.needs));
     u64::from(speed_cm) * pace / 100
-}
-
-/// The tiles walked at `speed_cm` per second in `minutes` game minutes, a
-/// game minute being a 1,440th of the game day.
-fn minutes_tiles(world: &World, speed_cm: u64, minutes: u32) -> u64 {
-    let seconds = u64::from(minutes) * u64::from(world.calendar().seconds_per_day()) / 1_440;
-    speed_cm * seconds / 100
 }
 
 /// What a tile walked at `speed_cm` per second takes, in millionths of a
@@ -28868,39 +28832,52 @@ mod tests {
     }
 
     #[test]
-    fn near_its_camp_its_hour_weighs_home_or_on_never_lying_out() {
-        // Step 3 of the core refound (7 December 2026): the hour rings near
-        // the camp too; within `trips.choice_beyond_minutes` lying out is
-        // no plan.
+    fn food_lying_in_its_sight_is_picked_up_going_home_as_staying() {
+        // 7 December 2026: food lying in its sight was counted for staying
+        // only, and laid bodies down minutes from their camp for food they
+        // could carry home. Picked up before it leaves if the light left
+        // covers its walk home.
         let rules = trips_rules();
         let camp = Pos::new(5, 5);
-        let chosen = |at: Pos| {
-            let world = field(1000, 999, at);
-            let id = world.bodies[0].id();
-            let body = world.body(id).unwrap();
+        let at = Pos::new(40, 5);
+        let world = field(1000, 999, at);
+        let id = world.bodies[0].id();
+        let body = world.body(id).unwrap();
+        let weighed = |lying: bool, light_min: u64| {
             let mut mind = Mind::new(camp);
-            mind.food
-                .insert(ItemId(1), (Pos::new(at.x + 2, at.y + 1), 500));
-            let mut c = clock::reckon(&world, &rules, body, &mind, at).expect("away");
-            c.at = 0;
-            mind.clock = Some(c);
-            let food = food_now(&world, &rules);
-            let mut news = Vec::new();
-            trip_turn(
+            mind.light_umin = light_min * 1_000_000;
+            if lying {
+                mind.food.insert(ItemId(1), (Pos::new(42, 6), 500));
+            }
+            weigh::plans(
                 &world,
                 &rules,
-                (id, body, at),
-                &mut mind,
-                (&food, true, (0, 4_000)),
-                (&Store::new(), &mut news),
-            );
-            let rested = mind.clock.and_then(|c| c.rested);
-            (mind.out.map(|o| o.1), rested.is_some())
+                (id, body, at, camp),
+                &mind,
+                &Store::new(),
+                weigh::Seen {
+                    hungry: false,
+                    sighted: true,
+                    wanted_kj: 4_000,
+                    hearth_kj: 0,
+                    home_tiles: Some(35),
+                },
+            )
         };
-        let near = Pos::new(40, 5);
-        assert_ne!(chosen(near).0, Some(TripChoice::Stay));
-        assert!(chosen(near).0.is_some(), "it weighed");
-        assert!(chosen(near).1, "what it rested on kept");
+        let rise = |light_min: u64| {
+            let (bare, laden) = (weighed(false, light_min), weighed(true, light_min));
+            (
+                laden.home.unwrap() - bare.home.unwrap(),
+                laden.stay.unwrap() - bare.stay.unwrap(),
+            )
+        };
+        let (home, stay) = rise(60);
+        assert!(home > 0, "{home}");
+        assert_eq!(home, stay);
+        // The light gone before it would be home: only staying picks it up.
+        let (home, stay) = rise(1);
+        assert_eq!(home, 0);
+        assert!(stay > 0, "{stay}");
     }
 
     #[test]
@@ -29394,24 +29371,14 @@ mod tests {
     }
 
     #[test]
-    fn near_home_past_its_point_of_no_return_its_short_walk_wins_even_at_night() {
+    fn near_home_past_its_point_of_no_return_its_short_walk_wins_by_its_weights() {
         let rules = trips_rules();
         let camp = Pos::new(5, 5);
+        // 100 tiles: within half an hour's walk (the walk of no choice
+        // before 7 December 2026).
         let near = Pos::new(105, 5);
         let mut world = field(1000, 999, near);
         let id = world.bodies[0].id();
-        let body = world.body(id).unwrap();
-        // 100 tiles: within half an hour (30 game minutes of a 7,200 s
-        // day are 150 s, some 214 tiles at its pace); 600 tiles: beyond.
-        let tiles = choice_tiles(&world, &rules, body);
-        assert!((100..600).contains(&tiles), "{tiles}");
-        assert!(!beyond_choice(&world, &rules, body, (near, camp)));
-        assert!(beyond_choice(
-            &world,
-            &rules,
-            body,
-            (Pos::new(605, 5), camp)
-        ));
         let mut events = Vec::new();
         while past_no_return(&world, &rules, world.body(id).unwrap(), (near, camp)).is_err() {
             world.advance(5, &rules, &mut events);
@@ -29440,32 +29407,43 @@ mod tests {
                 ..
             }]
         ));
-        // At night, out on a trip or by its way to sleep out, it walks
-        // home in the dark from here.
+        // At night, out on a trip it chose or by its way to sleep out, it
+        // lies where it stands, near its camp as far (7 December 2026: the
+        // walk of no choice, that sent it home in the dark, is gone).
         while !world.is_night(&rules) {
             world.advance(50, &rules, &mut events);
         }
         for body in &mut world.bodies {
             (body.condition.thirst, body.condition.hunger) = (Gauge::at(0), Gauge::at(0));
         }
-        // By the way it walked out (6 December 2026).
         let mut trip = came_from(&world, &rules, camp, id);
         trip.out = Some((today(&world), TripChoice::Stay));
+        assert_eq!(
+            decide_alone(&world, &rules, id, &mut trip)
+                .unwrap()
+                .intention,
+            Intention::Sleep { body: id }
+        );
+        let mut way = came_from(&world, &rules, camp, id);
+        way.ways.sleep_out = true;
+        assert_eq!(
+            decide_alone(&world, &rules, id, &mut way)
+                .unwrap()
+                .intention,
+            Intention::Sleep { body: id }
+        );
+        // Home it chose this evening holds for the night, over the nights
+        // its trip has lasted and over its way (7 December 2026).
+        let mut trip = came_from(&world, &rules, camp, id);
+        trip.trip_from = Some(today(&world).saturating_sub(1));
+        trip.out = Some((today(&world), TripChoice::Home));
         let walk = decide_alone(&world, &rules, id, &mut trip).unwrap();
         assert!(homeward(&world, &walk.intention, (id, camp)), "{walk:?}");
         let mut way = came_from(&world, &rules, camp, id);
         way.ways.sleep_out = true;
+        way.out = Some((today(&world), TripChoice::Home));
         let walk = decide_alone(&world, &rules, id, &mut way).unwrap();
         assert!(homeward(&world, &walk.intention, (id, camp)), "{walk:?}");
-        // Without the trips' content, its way lays it down as before.
-        let mut off = rules.clone();
-        off.needs.trips = None;
-        let mut way = Mind::new(camp);
-        way.ways.sleep_out = true;
-        assert_eq!(
-            decide_alone(&world, &off, id, &mut way).unwrap().intention,
-            Intention::Sleep { body: id }
-        );
     }
 
     #[test]

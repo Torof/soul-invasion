@@ -221,14 +221,19 @@ pub(super) fn plans(
     // sees here it eats besides, its hunger the bound of both.
     let lie =
         tw.out.value() + meal(sight_kj + lying_kj + seen.hearth_kj) - lie_risk * caution / 100;
+    // Food lying in its sight is picked up before it leaves as before it
+    // lies down, if the light left covers its walk home (7 December 2026:
+    // counted for staying only, it laid bodies down minutes from their
+    // camp for food they could carry home).
+    let picked = pm(i64::try_from(lying_kj.min(seen.wanted_kj)).unwrap_or(i64::MAX));
     let home = seen.home_tiles.map(|_| {
+        let light_after = light_min.saturating_sub(walk_min);
+        let picked_home = if light_after > 0 { picked } else { 0 };
         tw.home.value() + meal(seen.hearth_kj) - home_risk * caution / 100
-            + gathered(rate_here, light_min.saturating_sub(walk_min))
+            + gathered(rate_here, light_after).max(picked_home)
     });
-    let stay = (seen.sighted && seen.wanted_kj > 0 && light_min > 0).then(|| {
-        let picked = pm(i64::try_from(lying_kj.min(seen.wanted_kj)).unwrap_or(i64::MAX));
-        lie + gathered(rate_here, light_min).max(picked)
-    });
+    let stay = (seen.sighted && seen.wanted_kj > 0 && light_min > 0)
+        .then(|| lie + gathered(rate_here, light_min).max(picked));
     let on = (!seen.sighted && seen.wanted_kj > 0 && light_min > 0)
         .then(|| {
             let (dx, dy) = (here.x - camp.x, here.y - camp.y);

@@ -1555,16 +1555,10 @@
     // dark, as before. The value is a D30 placeholder (6 December 2026:
     // the chances by will of 25 November, read no more since the
     // weighing chooses, are gone).
-    // choice_beyond_minutes: 30 — home nearer than half an hour of walking
-    //                        at its pace (game minutes, a 1,440th of the
-    //                        game day), a body does not choose: it goes
-    //                        home, even after nightfall, and never lies
-    //                        down out there, unless stopped (water, rock,
-    //                        no way) or exhausted. The project lead, 25
-    //                        November 2026: nobody sleeps out 30 m from
-    //                        the hearth; "s'il sait être pas trop loin du
-    //                        camp en termes de temps, il décide de rentrer
-    //                        même après la tombée de la nuit".
+    // (7 December 2026: `choice_beyond_minutes`, the half hour's walk
+    // around the camp within which a body did not choose and went home
+    // even after nightfall, is gone: near its camp or far, the weighing
+    // chooses; the project lead: « c'est une règle écrite… soufflé ».)
     // lived_overruns_minutes: [0, 1, 2, 3, 4, 6, 10, 15] — the start
     //                        kit's past (7 December 2026): by how many
     //                        game minutes a founder's last eight walks
@@ -1576,7 +1570,6 @@
     //                        estimate of a walk's time falls short by a few
     //                        minutes, sometimes by a quarter of an hour.
     trips: Some((
-        choice_beyond_minutes: 30,
         lived_overruns_minutes: [0, 1, 2, 3, 4, 6, 10, 15],
     )),
     // The tiredness from effort (D61; the project lead, 30 November and 1
