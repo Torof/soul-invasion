@@ -8306,11 +8306,11 @@ impl Placed {
         chunk: ChunkPos,
         (side, reach): (i32, i32),
     ) -> Vec<Patched> {
-        let size = i32::try_from(CHUNK_SIZE).expect("small chunk side");
+        let wide = i32::try_from(CHUNK_SIZE).expect("small chunk side");
         let origin = chunk.origin();
         let (xs, ys) = (
-            origin.x - reach..origin.x + size + reach,
-            origin.y - reach..origin.y + size + reach,
+            origin.x - reach..origin.x + wide + reach,
+            origin.y - reach..origin.y + wide + reach,
         );
         let mut out = Vec::new();
         for dy in -1..=1 {
