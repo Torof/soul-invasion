@@ -13789,6 +13789,9 @@ fn decide(
     // the walk as it will be taken ([`carer::leashed`], after the way its
     // map gives, lot 3d).
     mind.carer.leash = None;
+    // What came of its hands' last gesture, seen before any part of its
+    // head decides (D57, amended 9 December 2026: the grain seen).
+    handwork::see_what_came(world, rules, id, mind, land.news);
     decide_own(world, rules, land, id, mind, seed)
 }
 
