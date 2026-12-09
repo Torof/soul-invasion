@@ -94,7 +94,7 @@ use crate::r#gen::scatter::{self, purpose};
 use crate::lru::{ChunkLru, Lru};
 use crate::map::{CHUNK_SIZE, ChunkPos, FinePos, Map, Pos, Terrain};
 use crate::memory::{self, Access, Fared, Record, RecordId, Store};
-use crate::table::ByChunk;
+use crate::table::{ByChunk, ChunkSet};
 use crate::{Blockage, Body, BodyId, Event, GATHER_REACH_MM, Intention, ItemId, World};
 use going::Going;
 
@@ -260,6 +260,11 @@ pub const THOUGHT_WORK_PER_SECOND: u64 = 100_000;
 /// valley 9,216, a chunk's bearers some 34 bytes each, held once with the
 /// world's, S4). The same for the shores to drink from.
 pub const BEARER_CHUNKS: usize = crate::ground::TREE_CACHE_CHUNKS;
+/// How many whole seasons a chunk's trees and plants bearing food stay
+/// held while no mind reads them ([`Placed::new_day`], the well's lot 2,
+/// 9 December 2026): one. Placed again, a chunk is the same, so nothing
+/// but the work of placing it hangs on this.
+const SEASONS_UNREAD: u64 = 1;
 
 /// Why a body was asked to do something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7378,6 +7383,9 @@ struct Held {
     /// the chunk and its crops are as they were (gathering by patch, lot
     /// 1, 7 December 2026).
     tallies: Tallies,
+    /// The journée a mind last read it, from 0 ([`Placed::today`]): let go
+    /// once nobody read it for a season ([`Placed::new_day`]).
+    read: u32,
 }
 
 /// A chunk's trees and plants bearing food tallied by place and kind
@@ -7937,10 +7945,21 @@ fn shores_in(map: &Map, rules: &Content, chunk: ChunkPos) -> Vec<Shore> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Placed {
     /// Bounded, the least lately used going first: the land the minds
-    /// saw grows with their wanderings.
+    /// saw grows with their wanderings. A chunk nobody read for a season
+    /// is let go ([`Placed::new_day`]).
     chunks: ChunkLru<Held>,
+    /// Every chunk ever placed, held or let go: one let go is placed
+    /// again out of any turn's count, as it was placed before (the well's
+    /// lot 2, 9 December 2026: the gate stays the same).
+    ever: ChunkSet,
     /// Chunks this turn may still place ([`COLD_CHUNKS_PER_SECOND`]).
     left: u64,
+    /// The journée of the turn, from 0: what a read stamps ([`Held::read`]).
+    today: u32,
+    /// Chunks let go, and placed again after, since the world began (a
+    /// measure, read by no rule).
+    let_go: u64,
+    again: u64,
 }
 
 /// How many chunks the turn after the tick `now` may place: the
@@ -7960,41 +7979,89 @@ impl Placed {
     fn new() -> Self {
         Self {
             chunks: Lru::new(BEARER_CHUNKS),
+            ever: ChunkSet::new(),
             left: u64::MAX,
+            today: 0,
+            let_go: 0,
+            again: 0,
+        }
+    }
+
+    /// The turn of the tick `now`: on a new journée, the chunks nobody
+    /// read for a whole season ([`SEASONS_UNREAD`]) let go (the well's lot
+    /// 2, 9 December 2026: at journée 96 on C′ 611, half the chunks held
+    /// had not been read for two seasons, and the layer grew with the land
+    /// seen). A memo only: placed again, a chunk is the same
+    /// ([`food_bearers_in`], its year's crops and tallies drawn again from
+    /// the world at its version).
+    fn new_day(&mut self, world: &World, now: u64) {
+        let ticks_per_day = world.calendar().ticks_per_day().max(1);
+        let today = u32::try_from(now / ticks_per_day).unwrap_or(u32::MAX);
+        if today == self.today {
+            return;
+        }
+        self.today = today;
+        let season = u64::from(world.calendar().days_per_cycle() / 4).max(1);
+        let unread = u32::try_from(season * SEASONS_UNREAD).unwrap_or(u32::MAX);
+        let mut gone = 0;
+        self.chunks.retain(|_, held| {
+            let keep = today - held.read.min(today) <= unread;
+            gone += u64::from(!keep);
+            keep
+        });
+        self.let_go += gone;
+    }
+
+    /// Places `chunk` if it is not held, out of any turn's count.
+    fn place(&mut self, world: &World, food: &Food, chunk: ChunkPos) {
+        if !self.chunks.contains(&chunk) {
+            if self.ever.contains(chunk) {
+                self.again += 1;
+            } else {
+                self.ever.insert(chunk);
+            }
+            self.chunks
+                .insert(chunk, food_bearers_in(world, food, chunk));
         }
     }
 
     /// The trees and plants bearing food of `chunk`, with the memo of what
     /// they bear in the year ([`Held::yearly`]); placed now if they are not
     /// yet and the turn allows one more, else `None`.
+    /// A chunk let go is placed again out of the turn's count: it was
+    /// placed once ([`Placed::ever`]).
     fn get_mut(&mut self, world: &World, food: &Food, chunk: ChunkPos) -> Option<&mut Held> {
-        if !self.chunks.contains(&chunk) {
+        if !self.chunks.contains(&chunk) && !self.ever.contains(chunk) {
             if self.left == 0 {
                 return None;
             }
             self.left -= 1;
-            self.chunks
-                .insert(chunk, food_bearers_in(world, food, chunk));
         }
+        self.place(world, food, chunk);
         counted::read(counted::Layer::Bearers, chunk);
-        self.chunks.get_mut(&chunk)
+        let held = self.chunks.get_mut(&chunk)?;
+        held.read = self.today;
+        Some(held)
     }
 
     /// Places `chunk`'s now, out of any turn's count.
     fn warm(&mut self, world: &World, food: &Food, chunk: ChunkPos) {
-        if !self.chunks.contains(&chunk) {
-            self.chunks
-                .insert(chunk, food_bearers_in(world, food, chunk));
-        }
+        self.place(world, food, chunk);
         counted::read(counted::Layer::Bearers, chunk);
+        if let Some(held) = self.chunks.peek_mut(&chunk) {
+            held.read = self.today;
+        }
     }
 
     /// The trees and plants bearing food of `chunk`, placed now if need be
     /// out of any turn's count: a body arrived at a place it saw, whose
     /// chunk is all but always placed.
     fn held(&mut self, world: &World, food: &Food, chunk: ChunkPos) -> &mut Held {
-        self.warm(world, food, chunk);
-        self.chunks.get_mut(&chunk).expect("just placed")
+        self.place(world, food, chunk);
+        counted::read(counted::Layer::Bearers, chunk);
+        let held = self.chunks.get_mut(&chunk).expect("just placed");
+        held.read = self.today;
+        held
     }
 
     /// The trees and plants of `chunk` if they are placed, not counted a
@@ -8049,6 +8116,7 @@ fn food_bearers_in(world: &World, food: &Food, chunk: ChunkPos) -> Held {
         of_kind,
         yearly: Vec::new(),
         tallies: Tallies::default(),
+        read: 0,
     }
 }
 
@@ -8683,6 +8751,7 @@ impl Brains {
         self.watch_searches(world, rules);
         let now = world.tick().0;
         self.bearers.left = cold_chunks_at(world, now);
+        self.bearers.new_day(world, now);
         let chunks = world.map().chunks_wide() as usize * world.map().chunks_high() as usize;
         self.bearers.chunks.widen(chunks);
         self.shores.widen(chunks);
@@ -23447,6 +23516,124 @@ mod tests {
             before[1..],
             "picked bare"
         );
+    }
+
+    #[test]
+    fn a_chunk_nobody_read_for_a_season_is_let_go_and_placed_again_out_of_the_turns_count() {
+        // The well's lot 2 (9 December 2026), the gate: a chunk let go was
+        // placed once, so the turn's count of new chunks is not spent on
+        // it again; a chunk never placed still waits for the count.
+        use crate::crops::tests::valley_with;
+        let (world, rules, chunk, _) = valley_with("bramble");
+        let mut food = Food::default();
+        food.refresh(&world, &rules);
+        let other = ChunkPos::new(chunk.x + 1, chunk.y);
+        let mut placed = Placed::new();
+        placed.left = 1;
+        assert!(placed.get_mut(&world, &food, chunk).is_some());
+        assert_eq!(placed.left, 0);
+        assert!(placed.get_mut(&world, &food, other).is_none(), "none left");
+        // Unread a whole season: held on its last journée, let go after.
+        let day = world.calendar().ticks_per_day();
+        let season = u64::from(world.calendar().days_per_cycle() / 4) * SEASONS_UNREAD;
+        placed.new_day(&world, season * day);
+        assert!(placed.chunks.contains(&chunk), "a season unread, not more");
+        placed.new_day(&world, (season + 1) * day);
+        assert!(!placed.chunks.contains(&chunk), "let go");
+        assert!(placed.peek(chunk).is_none(), "the hands read the world's");
+        assert_eq!(placed.let_go, 1);
+        placed.left = 0;
+        assert!(
+            placed.get_mut(&world, &food, chunk).is_some(),
+            "out of the count"
+        );
+        assert_eq!(placed.again, 1);
+        assert!(placed.get_mut(&world, &food, other).is_none());
+        // A read keeps it: read now, it stays a season more.
+        placed.new_day(&world, (2 * season + 1) * day);
+        assert!(placed.chunks.contains(&chunk));
+        placed.new_day(&world, (2 * season + 2) * day);
+        assert!(!placed.chunks.contains(&chunk));
+    }
+
+    #[test]
+    fn a_chunk_felled_and_picked_placed_again_is_the_same_and_the_world_reads_as_it() {
+        // The well's lot 2 (9 December 2026): a chunk let go and placed
+        // again holds the same bearers, the same tallies and the same
+        // grams on each plant, a tree felled and a plant picked; and what
+        // the hands read off the world when it is let go ([`Placed::peek`]
+        // is `None`) is what they read off it held.
+        use crate::crops::Source;
+        use crate::crops::tests::{run_to, valley_with};
+        let (mut world, rules, chunk, hazel) = valley_with("hazel");
+        let Source::Tree(key) = hazel.source else {
+            panic!("a hazel is a tree");
+        };
+        run_to(&mut world, &rules, 30); // autumn
+        let mut food = Food::default();
+        food.refresh(&world, &rules);
+        let side = place_side(&rules);
+        let mut placed = Placed::new();
+        // Read once before the felling: the year's crops and tallies drawn.
+        placed.get_mut(&world, &food, chunk).expect("placed");
+        // Every plant's grams now, the tallies counted, and the world's
+        // own reading of each.
+        let read = |world: &World, placed: &mut Placed| {
+            let changes = world.changes_in(chunk);
+            let held = placed.get_mut(world, &food, chunk).expect("held");
+            held.tallies(world, &food, changes, side);
+            let mut grams = Vec::new();
+            for i in 0..held.bearers.len() {
+                let kind = held.kind(i);
+                let Some(bears) = food.now(kind).filter(|_| kind != NOT_FOOD) else {
+                    continue;
+                };
+                let bearer = held.bearers[i].clone();
+                let kept = held.ripe(world, changes, (i, kind, bears.crop));
+                let told = world
+                    .ripe_of_crop_in(changes, bearer.source, bearer.at, bears.crop)
+                    .map(|(_, g)| g);
+                assert_eq!(kept, told, "the world's reading: {bearer:?}");
+                grams.push((bearer.source, kept));
+            }
+            (held.clone(), grams)
+        };
+        let (_, first) = read(&world, &mut placed);
+        assert!(first.iter().any(|&(s, g)| s == hazel.source && g.is_some()));
+        // A bramble or hazel picked, the hazel felled.
+        let (picked, _) = *first
+            .iter()
+            .find(|&&(s, g)| s != hazel.source && g.is_some())
+            .expect("another plant bearing");
+        let kind = world
+            .bearers_in(chunk)
+            .iter()
+            .find(|b| b.source == picked)
+            .map(|b| b.kind.clone())
+            .expect("its kind");
+        let crop = (0..rules.crops.len())
+            .find(|&c| *rules.crops[c].on == *kind && world.crop_on_plants(c).is_some())
+            .expect("its crop in season");
+        let gives = rules.crops[crop].gives.clone();
+        assert!(world.pick(chunk, picked, &gives, 50) > 0);
+        let mut changes = world.changes_in(chunk).cloned().unwrap_or_default();
+        changes.version += 1;
+        changes.felled.insert(key);
+        world.restore_changes(chunk, changes);
+        let (before, grams) = read(&world, &mut placed);
+        assert!(grams.contains(&(hazel.source, None)), "the hazel felled");
+        assert_ne!(grams, first, "a plant picked");
+        // Unread a whole season and more: let go, and placed again.
+        let day = world.calendar().ticks_per_day();
+        let season = u64::from(world.calendar().days_per_cycle() / 4) * SEASONS_UNREAD;
+        placed.new_day(&world, (season + 1) * day);
+        assert!(!placed.chunks.contains(&chunk), "let go");
+        assert!(placed.peek(chunk).is_none());
+        let (mut after, again) = read(&world, &mut placed);
+        assert_eq!(placed.again, 1);
+        assert_eq!(again, grams, "the same grams on each plant");
+        after.read = before.read;
+        assert_eq!(after, before, "the same bearers, crops and tallies");
     }
 
     #[test]
