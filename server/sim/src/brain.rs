@@ -8228,6 +8228,10 @@ struct Summary {
     /// can be the fullest of a group ([`PlaceSum::most`]): what one holds
     /// at a share is [`crops::ripe_grams`] of the first less the second.
     best: Box<[(u32, u32)]>,
+    /// By chunk beside, as `versions`, what was picked off the plants of
+    /// its strip a patch reaches ([`Placed::strip_taken`]): a pick or a
+    /// tree felled there makes it again, one elsewhere in that chunk not.
+    beside: [u64; 9],
     /// The journée a look last read it, from 0.
     read: u32,
 }
@@ -8354,8 +8358,29 @@ impl Summary {
             base,
             groups: groups.into_boxed_slice(),
             best: best.into_boxed_slice(),
+            beside: [0; 9],
             read,
         }
+    }
+
+    /// Its kinds a plant of it holds food of, bearing; the others as out of
+    /// season: those whose plants beside it a patch sums
+    /// ([`Placed::strip_plants`]).
+    fn wanted(&self) -> Box<[KindState]> {
+        self.kinds
+            .iter()
+            .map(|span| {
+                let holds = self
+                    .groups
+                    .iter()
+                    .any(|g| g.kind == span.state.kind && g.holding > 0);
+                if holds {
+                    span.state
+                } else {
+                    KindState::new(span.state.kind, None)
+                }
+            })
+            .collect()
     }
 
     /// Whether it holds for what its kinds bear now: each the same crop of
@@ -8496,8 +8521,10 @@ impl Placed {
 
     /// The places of `chunk` summarised for the eyes ([`Summary`]), places
     /// of `side` tiles, patches reaching `reach`: the summary kept while it
-    /// holds ([`Summary::holds`], the plants' versions of the chunk and of
-    /// its neighbours); else made again from its plants, placed if the turn
+    /// holds ([`Summary::holds`], its plants' version) and nothing was
+    /// picked or felled in the strips beside it a patch reaches
+    /// ([`Placed::strip_taken`], read again only when a chunk beside
+    /// changed); else made again from its plants, placed if the turn
     /// allows ([`Placed::get_mut`]), and from those of the strips beside it
     /// ([`Placed::quiet`]); `None` if the turn does not allow it.
     fn summary(
@@ -8516,13 +8543,26 @@ impl Placed {
             }
         }
         let today = self.today;
-        let kept = self.summaries.get_mut(&chunk).is_some_and(|s| {
-            let holds = s.versions == versions && s.holds(world, food);
-            if holds {
+        let mut kept = self
+            .summaries
+            .get_mut(&chunk)
+            .is_some_and(|s| s.versions[4] == versions[4] && s.holds(world, food));
+        if kept {
+            // A chunk beside changed: kept if nothing changed in its strip.
+            let s = self.summaries.peek_mut(&chunk).expect("kept");
+            let moved: Vec<usize> = (0..9).filter(|&j| s.versions[j] != versions[j]).collect();
+            if !moved.is_empty() {
+                let (wanted, taken) = (s.wanted(), s.beside);
+                kept = moved.into_iter().all(|j| {
+                    self.strip_taken(world, food, (chunk, j), &wanted, (side, reach)) == taken[j]
+                });
+            }
+            if kept {
+                let s = self.summaries.peek_mut(&chunk).expect("kept");
+                s.versions = versions;
                 s.read = today;
             }
-            holds
-        });
+        }
         if !kept {
             // The gate first: a chunk never placed waits for the count.
             self.get_mut(world, food, chunk)?;
@@ -8554,57 +8594,89 @@ impl Placed {
                 &mut plants,
             );
             let own = plants.len();
-            if reach > 0 {
-                // The strips of the chunks beside, of the kinds a plant of
-                // it holds food of now: a patch reaches into them.
-                let holding: Box<[KindState]> = states
-                    .iter()
-                    .map(|s| {
-                        let holds = plants.iter().any(|p| {
-                            p.kind == s.kind
-                                && holds_from(p.grams, p.taken).is_some_and(|from| s.share >= from)
-                        });
-                        if holds {
-                            *s
-                        } else {
-                            KindState::new(s.kind, None)
-                        }
-                    })
-                    .collect();
-                if holding.iter().any(|s| s.crop != NO_CROP) {
-                    let wide = i32::try_from(CHUNK_SIZE).expect("small chunk side");
-                    let origin = chunk.origin();
-                    let strip = (
-                        origin.x - reach..origin.x + wide + reach,
-                        origin.y - reach..origin.y + wide + reach,
-                    );
-                    for dy in -1..=1 {
-                        for dx in -1..=1 {
-                            if (dx, dy) == (0, 0) {
-                                continue;
-                            }
-                            let other = ChunkPos::new(chunk.x + dx, chunk.y + dy);
-                            self.quiet(world, food, other).year_plants(
-                                world,
-                                world.changes_in(other),
-                                (&holding, side),
-                                Some(&strip),
-                                &mut plants,
-                            );
-                        }
+            // The strips of the chunks beside, of the kinds a plant of it
+            // holds food of now: a patch reaches into them.
+            let wanted: Box<[KindState]> = states
+                .iter()
+                .map(|s| {
+                    let holds = plants.iter().any(|p| {
+                        p.kind == s.kind
+                            && holds_from(p.grams, p.taken).is_some_and(|from| s.share >= from)
+                    });
+                    if holds {
+                        *s
+                    } else {
+                        KindState::new(s.kind, None)
                     }
-                }
+                })
+                .collect();
+            let mut beside = [0; 9];
+            for (j, taken) in beside.iter_mut().enumerate() {
+                let from = plants.len();
+                self.strip_plants(world, food, (chunk, j), &wanted, (side, reach), &mut plants);
+                *taken = plants[from..].iter().map(|p| u64::from(p.taken)).sum();
             }
-            let summary = Summary::new(
+            let mut summary = Summary::new(
                 (versions, &states, base),
                 &places,
                 (&plants, own),
                 reach,
                 today,
             );
+            summary.beside = beside;
             self.summaries.insert(chunk, summary);
         }
         self.summaries.peek_mut(&chunk).map(|s| &*s)
+    }
+
+    /// The plants of the kinds bearing in `wanted` of the chunk beside
+    /// `chunk` at `j` (rows of three from the north-west, 4 the chunk
+    /// itself: none) within a patch's `reach` of it, into `out`
+    /// ([`Held::year_plants`]): held for the patch alone
+    /// ([`Placed::quiet`]); none without patches or a kind wanted.
+    fn strip_plants(
+        &mut self,
+        world: &World,
+        food: &Food,
+        (chunk, j): (ChunkPos, usize),
+        wanted: &[KindState],
+        (side, reach): (i32, i32),
+        out: &mut Vec<YearPlant>,
+    ) {
+        if j == 4 || reach == 0 || wanted.iter().all(|s| s.crop == NO_CROP) {
+            return;
+        }
+        let wide = i32::try_from(CHUNK_SIZE).expect("small chunk side");
+        let origin = chunk.origin();
+        let strip = (
+            origin.x - reach..origin.x + wide + reach,
+            origin.y - reach..origin.y + wide + reach,
+        );
+        let step = |n: usize| i32::try_from(n).expect("0 to 2") - 1;
+        let other = ChunkPos::new(chunk.x + step(j % 3), chunk.y + step(j / 3));
+        self.quiet(world, food, other).year_plants(
+            world,
+            world.changes_in(other),
+            (wanted, side),
+            Some(&strip),
+            out,
+        );
+    }
+
+    /// What was picked, in all, off the plants of [`Placed::strip_plants`]
+    /// (a tree felled counting all it bears): within a crop's year it only
+    /// grows, so it changes exactly when one of them was picked or felled.
+    fn strip_taken(
+        &mut self,
+        world: &World,
+        food: &Food,
+        at: (ChunkPos, usize),
+        wanted: &[KindState],
+        sizes: (i32, i32),
+    ) -> u64 {
+        let mut plants = Vec::new();
+        self.strip_plants(world, food, at, wanted, sizes, &mut plants);
+        plants.iter().map(|p| u64::from(p.taken)).sum()
     }
 
     /// The trees and plants bearing food of `chunk`, with the memo of what
