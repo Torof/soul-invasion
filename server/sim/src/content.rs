@@ -1624,45 +1624,50 @@ pub struct Tiredness {
     pub short_percent: Vec<(u32, u32)>,
     /// Productivity in per cent by deep fatigue, as `short_percent`.
     pub deep_percent: Vec<(u32, u32)>,
-    /// The two curves read once at every thousandth of a point
-    /// ([`PartTables`]): never in the content's files.
+    /// The productivity its two curves leave at every thousandth of a
+    /// point ([`ReadOnce`]): never in the content's files.
     #[serde(skip)]
-    parts: PartTables,
+    parts: ReadOnce<u16>,
 }
 
-/// The productivity each of a [`Tiredness`]'s two curves leaves at every
-/// thousandth of a point, from 0 to [`PART_MILLI_MAX`]: read once from the
-/// curves, the first time it is asked, the same integers
-/// [`Tiredness::part_permille`] gives. The world reads it at every tick of
-/// every body and a rest is weighed by it tens of thousands of times.
-/// A copy starts unread (its curves may be changed); two tables are
-/// always equal, being of their curves.
+/// A curve read once at each of its slots, the first time it is asked:
+/// the same integers the curve gives, a lookup where the curve was a walk
+/// along its points. The world reads its curves at every tick of every
+/// body. A copy starts unread (its curves may be changed); two tables
+/// are always equal, being of their curves.
 #[derive(Default)]
-struct PartTables(std::sync::OnceLock<Box<[u16]>>);
+struct ReadOnce<T>(std::sync::OnceLock<Box<[T]>>);
 
-/// A curve's slots in [`PartTables`]: the short one's first, then the
-/// deep one's.
-const PART_SLOTS: usize = 100_001;
-
-impl Clone for PartTables {
-    fn clone(&self) -> Self {
-        Self::default()
+impl<T> ReadOnce<T> {
+    /// The table, read from `slot` at each of its `slots` the first time.
+    fn get(&self, slots: usize, slot: impl FnMut(usize) -> T) -> &[T] {
+        self.0.get_or_init(|| (0..slots).map(slot).collect())
     }
 }
 
-impl PartialEq for PartTables {
+impl<T> Clone for ReadOnce<T> {
+    fn clone(&self) -> Self {
+        Self(std::sync::OnceLock::new())
+    }
+}
+
+impl<T> PartialEq for ReadOnce<T> {
     fn eq(&self, _: &Self) -> bool {
         true
     }
 }
 
-impl Eq for PartTables {}
+impl<T> Eq for ReadOnce<T> {}
 
-impl std::fmt::Debug for PartTables {
+impl<T> std::fmt::Debug for ReadOnce<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("PartTables")
+        f.write_str("ReadOnce")
     }
 }
+
+/// A curve's slots in a [`Tiredness`]'s table, from 0 to
+/// [`PART_MILLI_MAX`]: the short one's first, then the deep one's.
+const PART_SLOTS: usize = 100_001;
 
 /// What a body does, for its tiredness (D61).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1720,7 +1725,7 @@ impl Tiredness {
             refill_fasted_kj_per_hour: 115,
             short_percent: vec![(0, 100), (25, 98), (50, 93), (75, 83), (100, 60)],
             deep_percent: vec![(0, 100), (25, 98), (50, 93), (75, 85), (100, 70)],
-            parts: PartTables::default(),
+            parts: ReadOnce::default(),
         }
     }
 
@@ -1728,14 +1733,10 @@ impl Tiredness {
     /// and working alike, before age, weakness and illness.
     #[must_use]
     pub fn permille(&self, spent: Spent) -> u64 {
-        let parts = self.parts.0.get_or_init(|| {
-            (0..PART_SLOTS * 2)
-                .map(|slot| {
-                    let milli = u64::try_from(slot % PART_SLOTS).expect("small");
-                    let part = self.part_permille(slot >= PART_SLOTS, milli);
-                    u16::try_from(part).expect("at most 1000")
-                })
-                .collect()
+        let parts = self.parts.get(PART_SLOTS * 2, |slot| {
+            let milli = u64::try_from(slot % PART_SLOTS).expect("small");
+            let part = self.part_permille(slot >= PART_SLOTS, milli);
+            u16::try_from(part).expect("at most 1000")
         });
         let part = |deep: bool, raw: u64| {
             let milli = Self::part_milli(raw);
@@ -1971,15 +1972,20 @@ pub struct Sleep {
     /// body lying down falls asleep, at the upper threshold. Exhaustion.
     #[serde(default = "upright_collapse_points")]
     pub upright_collapse_points: u32,
+    /// The need's part at each of its points, 0 to [`NEED_SLOTS`] − 1
+    /// ([`ReadOnce`]): never in the content's files.
+    #[serde(skip)]
+    needs: ReadOnce<u64>,
 }
+
+/// The needs' points read once in [`Sleep`]'s table: a need is 0 to 100
+/// points (a gauge); one higher reads its curve.
+const NEED_SLOTS: usize = 101;
 
 /// [`Sleep::upright_collapse_points`] when the content does not say it.
 fn upright_collapse_points() -> u32 {
     95
 }
-
-/// A need's part of the thresholds not yet read ([`SleepHour`]).
-const NOT_READ: u64 = u64::MAX;
 
 /// The law of sleep at one hour ([`Sleep::at_hour`]): the same thresholds
 /// as [`Sleep::onset_tenths`] and [`Sleep::wake_tenths`] at that hour.
@@ -1988,23 +1994,12 @@ pub struct SleepHour<'a> {
     sleep: &'a Sleep,
     /// The hour's part, in tenths of a point.
     hour: u64,
-    /// Each need's part, by its points, [`NOT_READ`] until read.
-    needs: [u64; 101],
 }
 
 impl SleepHour<'_> {
     /// The need's part, in tenths of a point.
-    fn need(&mut self, need: u32) -> u64 {
-        let Some(slot) = usize::try_from(need)
-            .ok()
-            .and_then(|n| self.needs.get_mut(n))
-        else {
-            return self.sleep.need_tenths(need);
-        };
-        if *slot == NOT_READ {
-            *slot = self.sleep.need_tenths(need);
-        }
-        *slot
+    fn need(&self, need: u32) -> u64 {
+        self.sleep.need_tenths(need)
     }
 
     /// [`Sleep::onset_tenths`] at this hour.
@@ -2054,6 +2049,7 @@ impl Sleep {
             toil_points: 30,
             need_points: vec![(0, 0), (50, 0), (100, 20)],
             upright_collapse_points: upright_collapse_points(),
+            needs: ReadOnce::default(),
         }
     }
 
@@ -2100,7 +2096,19 @@ impl Sleep {
     }
 
     fn need_tenths(&self, need: u32) -> u64 {
-        curve_at(&self.need_points, u64::from(need) * 1000)
+        let curve = |need: u32| curve_at(&self.need_points, u64::from(need) * 1000);
+        let Some(slot) = usize::try_from(need).ok().filter(|&n| n < NEED_SLOTS) else {
+            return curve(need);
+        };
+        let table = self.needs.get(NEED_SLOTS, |n| {
+            curve(u32::try_from(n).expect("small"))
+        });
+        debug_assert_eq!(
+            table[slot],
+            curve(need),
+            "the need's curve changed after its table was read"
+        );
+        table[slot]
     }
 
     /// The thresholds at `hour` for all the bodies of a tick
@@ -2111,7 +2119,6 @@ impl Sleep {
         SleepHour {
             sleep: self,
             hour: curve_at(&self.onset_by_hour, hour),
-            needs: [NOT_READ; 101],
         }
     }
 
@@ -7659,6 +7666,18 @@ mod bounds_tests {
         assert_eq!(heavy.permille(spent), curves(&heavy, 0, 75_000_000));
         heavy.deep_percent.clone_from(&t.deep_percent);
         assert_eq!(heavy, t, "the tables never part two laws");
+    }
+
+    #[test]
+    fn the_sleep_reads_its_need_from_a_table_as_from_its_curve() {
+        let sleep = Sleep::placeholders();
+        for need in 0..150 {
+            let curve = curve_at(&sleep.need_points, u64::from(need) * 1000);
+            assert_eq!(sleep.need_tenths(need), curve, "{need}");
+        }
+        let mut hungry = sleep.clone();
+        hungry.need_points = vec![(0, 0), (100, 50)];
+        assert_eq!(hungry.need_tenths(40), 200, "a copy reads its own curve");
     }
 
     #[test]
