@@ -252,6 +252,27 @@ impl<K: Ord + Copy, V, I: Index<K>> Lru<K, V, I> {
         Some(gone.value)
     }
 
+    /// Keeps only the entries `keep` says yes to, read in no order of
+    /// use, and none of the kept counted a use: what goes first among
+    /// them stays the same (the well's lot 2, 9 December 2026: a memo let
+    /// go when nobody read it for a season).
+    pub fn retain(&mut self, mut keep: impl FnMut(&K, &V) -> bool) {
+        let gone: Vec<K> = self
+            .entries
+            .iter()
+            .filter(|e| !keep(&e.key, &e.value))
+            .map(|e| e.key)
+            .collect();
+        for key in &gone {
+            self.remove(key);
+        }
+        // The room given back when it is mostly empty: the memory follows
+        // what is held, not the most it ever held.
+        if self.entries.capacity() / 2 > self.entries.len() {
+            self.entries.shrink_to(self.entries.len() * 3 / 2);
+        }
+    }
+
     /// The entries from the oldest used to the latest.
     fn by_use(&self) -> impl Iterator<Item = &Entry<K, V>> {
         std::iter::successors(
@@ -465,6 +486,27 @@ mod tests {
         cache.insert('c', 4);
         assert!(!cache.contains(&'b'), "'a' was written after 'b'");
         assert_eq!(cache.get(&'a'), Some(&3));
+    }
+
+    #[test]
+    fn retaining_lets_go_of_the_others_and_keeps_the_order_of_use() {
+        // The well's lot 2 (9 December 2026).
+        let mut cache: ChunkLru<u32> = Lru::new(4);
+        for x in 0..4 {
+            cache.insert(ChunkPos::new(x, 0), x.unsigned_abs());
+        }
+        let _ = cache.get(&ChunkPos::new(0, 0));
+        cache.retain(|_, v| v % 2 == 0);
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.entries.len(), cache.index.len(), "indexes agree");
+        // Used longest ago first: 2, then 0, read since.
+        let by_use: Vec<u32> = cache.by_use().map(|e| e.value).collect();
+        assert_eq!(by_use, [2, 0]);
+        cache.insert(ChunkPos::new(5, 0), 5);
+        cache.insert(ChunkPos::new(6, 0), 6);
+        cache.insert(ChunkPos::new(7, 0), 7);
+        assert!(!cache.contains(&ChunkPos::new(2, 0)), "2 went first");
+        assert_eq!(cache.get(&ChunkPos::new(0, 0)), Some(&0));
     }
 
     #[test]
