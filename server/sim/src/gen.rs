@@ -103,6 +103,56 @@ pub(crate) fn noise_by(cell: u32, x: i32, y: i32, at: impl Fn(i64, i64) -> i64) 
     u32::try_from((top * (c - fy) + bottom * fy) / (c * c)).expect("within 0..1000")
 }
 
+/// [`noise`] over a rectangle of tiles, its lattice points drawn once:
+/// the same numbers, each lattice point hashed once for the area instead
+/// of four times a tile (Minecraft's cell corners).
+pub(crate) struct NoiseArea {
+    cell: u32,
+    /// The tiles covered, both corners included.
+    lo: (i32, i32),
+    hi: (i32, i32),
+    /// The lattice point under `lo`, and the points in a row.
+    first: (i64, i64),
+    width: i64,
+    points: Vec<i64>,
+}
+
+impl NoiseArea {
+    /// `seed`'s noise on a lattice of `cell` tiles, for the tiles from
+    /// `lo` to `hi` (both included).
+    pub(crate) fn new(seed: u64, cell: u32, lo: (i32, i32), hi: (i32, i32)) -> Self {
+        let c = i64::from(cell);
+        let first = (i64::from(lo.0).div_euclid(c), i64::from(lo.1).div_euclid(c));
+        let last = (
+            i64::from(hi.0).div_euclid(c) + 1,
+            i64::from(hi.1).div_euclid(c) + 1,
+        );
+        let points = (first.1..=last.1)
+            .flat_map(|j| (first.0..=last.0).map(move |i| lattice(seed, i, j)))
+            .collect();
+        Self {
+            cell,
+            lo,
+            hi,
+            first,
+            width: last.0 - first.0 + 1,
+            points,
+        }
+    }
+
+    /// The noise at the tile `(x, y)`, which must lie in the area.
+    pub(crate) fn at(&self, x: i32, y: i32) -> u32 {
+        assert!(
+            (self.lo.0..=self.hi.0).contains(&x) && (self.lo.1..=self.hi.1).contains(&y),
+            "a tile outside the noise's area"
+        );
+        noise_by(self.cell, x, y, |i, j| {
+            self.points[usize::try_from((j - self.first.1) * self.width + i - self.first.0)
+                .expect("inside the area")]
+        })
+    }
+}
+
 /// A tiny deterministic generator (a 64-bit linear congruential stream,
 /// Knuth's MMIX constants), so world generation needs no dependency and
 /// gives the same valley on every machine.
@@ -194,7 +244,7 @@ mod tests {
     //! world has changed: put the helper back, or change the world on
     //! purpose and say so.
 
-    use super::{Groves, Lcg, hash, noise, unit};
+    use super::{Groves, Lcg, NoiseArea, hash, noise, unit};
 
     #[test]
     fn hash_is_pinned() {
@@ -242,6 +292,16 @@ mod tests {
                 n.abs_diff(noise(9, 14, x + 1, y)) < 200,
                 "neighbours are near"
             );
+        }
+    }
+
+    #[test]
+    fn a_noise_area_gives_the_noise_to_the_bit() {
+        let area = NoiseArea::new(9, 14, (-30, -3), (19, 46));
+        for y in -3..=46 {
+            for x in -30..=19 {
+                assert_eq!(area.at(x, y), noise(9, 14, x, y), "noise at ({x}, {y})");
+            }
         }
     }
 
