@@ -40,7 +40,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use crate::content::Species;
-use crate::crops::{Bearer, PlantKey, Source};
+use crate::crops::{Bearer, Bearers, PlantKey, Source};
 use crate::geology::{Geology, Rock};
 use crate::land::{Refused, Taken};
 use crate::lru::{ChunkLru, Lru};
@@ -119,7 +119,7 @@ struct Held {
     /// rocks, held by chunk alone. A felled tree stays among them and
     /// bears nothing (D57, amended 27 November 2026): what is left on a
     /// bearer is asked of the world, which knows the felled trees.
-    bearers: ChunkLru<Arc<[Bearer]>>,
+    bearers: ChunkLru<Arc<Bearers>>,
     /// How many times a chunk's bearers were placed into `bearers`, in
     /// all: what the placing cost, read by the vivarium's timing.
     bearers_placed: u64,
@@ -1116,15 +1116,11 @@ impl Ground {
     /// The trees and plants of `chunk` bearing a crop: held, or else
     /// placed now by `place` and held. A gathering asks which plant it is
     /// at each start, and a meadow holds thousands.
-    pub fn bearers_in(
-        &self,
-        chunk: ChunkPos,
-        place: impl FnOnce() -> Vec<Bearer>,
-    ) -> Arc<[Bearer]> {
+    pub fn bearers_in(&self, chunk: ChunkPos, place: impl FnOnce() -> Bearers) -> Arc<Bearers> {
         if let Some(bearers) = self.lock().bearers.get(&chunk) {
             return Arc::clone(bearers);
         }
-        let bearers: Arc<[Bearer]> = place().into();
+        let bearers = Arc::new(place());
         let mut held = self.lock();
         held.bearers.insert(chunk, Arc::clone(&bearers));
         held.bearers_placed += 1;
@@ -1243,9 +1239,9 @@ impl Ground {
         let held = self.lock();
         let mut kinds: BTreeMap<&str, u16> = BTreeMap::new();
         for bearers in held.bearers.iter().map(|(_, b)| b) {
-            for bearer in bearers.iter() {
+            for i in 0..bearers.len() {
                 let next = u16::try_from(kinds.len()).expect("few kinds");
-                kinds.entry(&bearer.kind).or_insert(next);
+                kinds.entry(&**bearers.kind(i)).or_insert(next);
             }
         }
         let mut out = GROUND_MAGIC.to_vec();
@@ -1277,8 +1273,9 @@ impl Ground {
         for (&chunk, bearers) in held.bearers.iter() {
             put_chunk(&mut out, chunk);
             put_u32(&mut out, bearers.len());
-            for bearer in bearers.iter() {
-                match bearer.source {
+            for i in 0..bearers.len() {
+                let at = bearers.at(i);
+                match bearers.source(i) {
                     Source::Tree(key) => {
                         out.push(0);
                         out.extend_from_slice(&key.bits().to_le_bytes());
@@ -1290,9 +1287,9 @@ impl Ground {
                         out.extend_from_slice(&key.y_mm.to_le_bytes());
                     }
                 }
-                out.extend_from_slice(&bearer.at.x.to_le_bytes());
-                out.extend_from_slice(&bearer.at.y.to_le_bytes());
-                out.extend_from_slice(&kinds[&*bearer.kind].to_le_bytes());
+                out.extend_from_slice(&at.x.to_le_bytes());
+                out.extend_from_slice(&at.y.to_le_bytes());
+                out.extend_from_slice(&kinds[&**bearers.kind(i)].to_le_bytes());
             }
         }
         let sum = crate::land::checksum(&out);
@@ -1336,7 +1333,7 @@ impl Ground {
         }
         for (chunk, bearers) in &bearers {
             if let Some(mine) = held.bearers.get(chunk) {
-                if **mine != **bearers {
+                if **mine != *bearers {
                     return Err(Refused::Differs(*chunk));
                 }
                 out.compared += 1;
@@ -1351,7 +1348,7 @@ impl Ground {
         }
         for (chunk, bearers) in bearers {
             if !held.bearers.contains(&chunk) {
-                held.bearers.insert(chunk, bearers.into());
+                held.bearers.insert(chunk, Arc::new(bearers));
                 out.taken[1] += 1;
             }
         }
@@ -1389,7 +1386,7 @@ impl Ground {
 const GROUND_MAGIC: &[u8; 8] = b"SOULGRD1";
 
 /// Chunks of trees and of bearers read from bytes.
-pub(crate) type GroundRead = (Vec<(ChunkPos, Vec<Tree>)>, Vec<(ChunkPos, Vec<Bearer>)>);
+pub(crate) type GroundRead = (Vec<(ChunkPos, Vec<Tree>)>, Vec<(ChunkPos, Bearers)>);
 
 /// The trees and bearers of `bytes`, read whole, or `None`.
 pub(crate) fn read_ground(bytes: &[u8], species: usize) -> Option<GroundRead> {
@@ -1440,7 +1437,9 @@ pub(crate) fn read_ground(bytes: &[u8], species: usize) -> Option<GroundRead> {
             let kind = Arc::clone(kinds.get(usize::from(r.u16()?))?);
             these.push(Bearer { source, at, kind });
         }
-        bearers.push((chunk, these));
+        // Held narrow: its trees, then its plants each at its key, as
+        // the world places them; bytes not so made are refused.
+        bearers.push((chunk, Bearers::of_list(chunk, these)?));
     }
     r.0.is_empty().then_some((trees, bearers))
 }

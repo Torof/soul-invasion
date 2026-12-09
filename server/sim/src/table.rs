@@ -153,6 +153,18 @@ impl<K: Numbered, V> ById<K, V> {
         Self::default()
     }
 
+    /// The bytes it takes on the heap, its values' own heap aside: the
+    /// pages of slots, the ids kept beside (their content, not the tree's
+    /// room) and the packed values' room (a measure, the well's lot 1, 9
+    /// December 2026).
+    #[must_use]
+    pub fn table_bytes(&self) -> usize {
+        let pages = self.slots.pages.capacity() * size_of::<Option<Box<Page>>>()
+            + self.slots.pages.iter().flatten().count() * size_of::<Page>();
+        let beside = self.slots.beside.len() * (size_of::<K>() + size_of::<u32>());
+        pages + beside + self.values.capacity() * size_of::<(K, V)>()
+    }
+
     /// How many values it holds.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -535,6 +547,13 @@ impl<V> ByChunk<V> {
         self.table.len()
     }
 
+    /// The bytes it takes on the heap, its values' own heap aside
+    /// ([`ById::table_bytes`], a measure).
+    #[must_use]
+    pub fn table_bytes(&self) -> usize {
+        self.table.table_bytes()
+    }
+
     /// Whether it holds none.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -614,6 +633,68 @@ impl<V: Eq> Eq for ByChunk<V> {}
 impl<V: std::fmt::Debug> std::fmt::Debug for ByChunk<V> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_map().entries(self.iter()).finish()
+    }
+}
+
+/// Words of bits in a page of [`ChunkSet`]: a bit for each of a page's
+/// 1,024 chunk numbers.
+const WORDS: usize = PAGE / 64;
+
+/// A set of chunks, a bit each, found by the chunk's number as
+/// [`ByChunk`] numbers it (the well's lot 2, 9 December 2026): the chunks
+/// the minds ever placed, kept when their memo is let go. A page of 128
+/// bytes comes with the first chunk of its 32 by 32, so the set follows
+/// the land touched, never the whole map; a chunk without a number is
+/// kept beside.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChunkSet {
+    pages: Vec<Option<Box<[u64; WORDS]>>>,
+    beside: std::collections::BTreeSet<ChunkPos>,
+}
+
+impl ChunkSet {
+    /// An empty set.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether it holds `chunk`.
+    #[must_use]
+    pub fn contains(&self, chunk: ChunkPos) -> bool {
+        match Chunk(chunk).number() {
+            Some(n) => self
+                .pages
+                .get(n / PAGE)
+                .and_then(Option::as_ref)
+                .is_some_and(|page| page[n % PAGE / 64] & (1 << (n % 64)) != 0),
+            None => self.beside.contains(&chunk),
+        }
+    }
+
+    /// Adds `chunk`.
+    pub fn insert(&mut self, chunk: ChunkPos) {
+        match Chunk(chunk).number() {
+            Some(n) => {
+                if self.pages.len() <= n / PAGE {
+                    self.pages.resize_with(n / PAGE + 1, || None);
+                }
+                let page = self.pages[n / PAGE].get_or_insert_with(|| Box::new([0; WORDS]));
+                page[n % PAGE / 64] |= 1 << (n % 64);
+            }
+            None => {
+                self.beside.insert(chunk);
+            }
+        }
+    }
+
+    /// The bytes it takes on the heap (a measure): its pages, and the
+    /// chunks kept beside (their content, not the tree's room).
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        self.pages.capacity() * size_of::<Option<Box<[u64; WORDS]>>>()
+            + self.pages.iter().flatten().count() * size_of::<[u64; WORDS]>()
+            + self.beside.len() * size_of::<ChunkPos>()
     }
 }
 
@@ -760,6 +841,26 @@ mod tests {
         assert_eq!(page(0, 32), Some(2));
         assert_eq!(page(-1, 0), None);
         assert_eq!(page(0, 65_536), None);
+    }
+
+    #[test]
+    fn a_chunk_set_holds_a_bit_a_chunk_and_the_chunks_without_a_number_beside() {
+        // The well's lot 2 (9 December 2026).
+        let mut set = ChunkSet::new();
+        let chunks = [(0, 0), (31, 31), (32, 0), (1000, 7), (-1, 3), (5, 70_000)]
+            .map(|(x, y)| ChunkPos::new(x, y));
+        for (i, &chunk) in chunks.iter().enumerate() {
+            assert!(!set.contains(chunk));
+            set.insert(chunk);
+            assert!(chunks[..=i].iter().all(|&c| set.contains(c)));
+            assert!(chunks[i + 1..].iter().all(|&c| !set.contains(c)));
+        }
+        assert!(!set.contains(ChunkPos::new(1, 0)), "its neighbour");
+        set.insert(ChunkPos::new(0, 0));
+        assert_eq!(set.beside.len(), 2);
+        // Pages only where a chunk is: the first, the second, and that of
+        // the chunk at (1000, 7).
+        assert_eq!(set.pages.iter().flatten().count(), 3);
     }
 
     #[test]

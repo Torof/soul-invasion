@@ -719,6 +719,11 @@ impl Report {
         // --- what grows (7 December 2026): last ---
         out.push_str(",\n  \"inventory\": ");
         layout(&value["inventory"], 1, &mut out);
+        // --- the well counted (9 December 2026): last, with --count-well ---
+        if self.well.on {
+            out.push_str(",\n  \"well\": ");
+            layout(&self.well.json(), 1, &mut out);
+        }
         out.push_str("\n}\n");
         out
     }

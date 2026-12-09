@@ -742,6 +742,172 @@ pub struct Bearer {
     pub kind: Arc<str>,
 }
 
+/// A chunk's trees and plants bearing a crop, held narrow (the plants
+/// kept narrow, 9 December 2026): its trees whole, then each plant by its
+/// key (its place in the chunk, which is also where it stands) and its
+/// kind's place among the chunk's kinds of plant, a byte. A bearer is
+/// made again when read ([`Bearers::get`]): the same as the world placed
+/// it, 5 bytes a plant held where it took 32.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bearers {
+    /// The chunk's corner, in millimetres: a plant stands there plus its
+    /// key.
+    corner: FinePos,
+    /// The chunk's trees bearing a crop, whole, first.
+    trees: Box<[Bearer]>,
+    /// The chunk's plants bearing a crop, by key, in their order.
+    keys: Box<[PlantKey]>,
+    /// Each plant's kind, its place in `names`.
+    kinds: Box<[u8]>,
+    /// The kinds of the chunk's plants, each named once, in the order
+    /// their first plant comes.
+    names: Box<[Arc<str>]>,
+}
+
+impl Bearers {
+    /// `chunk`'s bearers held narrow, from its trees (`Source::Tree`
+    /// each) and its plants as `(key, kind)`: a kind named once, its
+    /// plants sharing the name. `None` if the chunk's plants are of more
+    /// than 256 kinds.
+    pub(crate) fn from_parts(
+        chunk: ChunkPos,
+        trees: Vec<Bearer>,
+        plants: impl IntoIterator<Item = (PlantKey, Arc<str>)>,
+    ) -> Option<Self> {
+        let (mut keys, mut kinds, mut names) = (Vec::new(), Vec::new(), Vec::<Arc<str>>::new());
+        for (key, kind) in plants {
+            let i = if let Some(i) = names.iter().position(|n| *n == kind) {
+                i
+            } else {
+                names.push(kind);
+                names.len() - 1
+            };
+            keys.push(key);
+            kinds.push(u8::try_from(i).ok()?);
+        }
+        let origin = chunk.origin();
+        Some(Self {
+            corner: FinePos::new(origin.x * MM_PER_TILE, origin.y * MM_PER_TILE),
+            trees: trees.into_boxed_slice(),
+            keys: keys.into_boxed_slice(),
+            kinds: kinds.into_boxed_slice(),
+            names: names.into_boxed_slice(),
+        })
+    }
+
+    /// `chunk`'s bearers held narrow, from the list the world places:
+    /// its trees, then its plants, each standing at its key. `None` for a
+    /// list not so made.
+    pub(crate) fn of_list(chunk: ChunkPos, mut list: Vec<Bearer>) -> Option<Self> {
+        let first_plant = list
+            .iter()
+            .position(|b| matches!(b.source, Source::Plant(_)))
+            .unwrap_or(list.len());
+        let plants = list.split_off(first_plant);
+        let mut placed = Vec::with_capacity(plants.len());
+        for plant in plants {
+            let Source::Plant(key) = plant.source else {
+                return None;
+            };
+            if PlantKey::of(chunk, plant.at) != Some(key) {
+                return None;
+            }
+            placed.push((key, plant.kind));
+        }
+        Self::from_parts(chunk, list, placed)
+    }
+
+    /// How many trees and plants.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.trees.len() + self.keys.len()
+    }
+
+    /// None at all?
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The `i`th bearer's source. Panics past the end, as a slice does.
+    #[must_use]
+    #[inline]
+    pub fn source(&self, i: usize) -> Source {
+        match self.trees.get(i) {
+            Some(tree) => tree.source,
+            None => Source::Plant(self.keys[i - self.trees.len()]),
+        }
+    }
+
+    /// Where the `i`th bearer stands. Panics past the end.
+    #[must_use]
+    #[inline]
+    pub fn at(&self, i: usize) -> FinePos {
+        match self.trees.get(i) {
+            Some(tree) => tree.at,
+            None => self.plant_at(self.keys[i - self.trees.len()]),
+        }
+    }
+
+    /// The `i`th bearer's kind. Panics past the end.
+    #[must_use]
+    #[inline]
+    pub fn kind(&self, i: usize) -> &Arc<str> {
+        match self.trees.get(i) {
+            Some(tree) => &tree.kind,
+            None => &self.names[usize::from(self.kinds[i - self.trees.len()])],
+        }
+    }
+
+    /// The `i`th bearer, made again, or `None` past the end.
+    #[must_use]
+    pub fn get(&self, i: usize) -> Option<Bearer> {
+        (i < self.len()).then(|| Bearer {
+            source: self.source(i),
+            at: self.at(i),
+            kind: Arc::clone(self.kind(i)),
+        })
+    }
+
+    /// The bearer of `source`, made again, if the chunk holds it.
+    #[must_use]
+    pub fn find(&self, source: Source) -> Option<Bearer> {
+        let i = match source {
+            Source::Tree(_) => self.trees.iter().position(|t| t.source == source)?,
+            Source::Plant(key) => self.trees.len() + self.keys.iter().position(|&k| k == key)?,
+        };
+        self.get(i)
+    }
+
+    /// The bearers in their order, each made again.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = Bearer> + '_ {
+        (0..self.len()).map(|i| self.get(i).expect("within"))
+    }
+
+    /// The bytes held beside the list itself: the trees, the keys, the
+    /// kinds, and the names with their text.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        size_of_val(&*self.trees)
+            + size_of_val(&*self.keys)
+            + size_of_val(&*self.kinds)
+            + size_of_val(&*self.names)
+            + self
+                .names
+                .iter()
+                .map(|n| 2 * size_of::<usize>() + n.len())
+                .sum::<usize>()
+    }
+
+    #[inline]
+    fn plant_at(&self, key: PlantKey) -> FinePos {
+        FinePos::new(
+            self.corner.x + i32::from(key.x_mm),
+            self.corner.y + i32::from(key.y_mm),
+        )
+    }
+}
+
 /// A shared text written and read as a plain string.
 pub(crate) mod shared_text {
     use std::sync::Arc;
@@ -1042,12 +1208,7 @@ pub(crate) mod tests {
         for y in 0..side {
             for x in 0..side {
                 let chunk = ChunkPos::new(x, y);
-                if let Some(bearer) = world
-                    .bearers_in(chunk)
-                    .iter()
-                    .find(|b| *b.kind == *kind)
-                    .cloned()
-                {
+                if let Some(bearer) = world.bearers_in(chunk).iter().find(|b| *b.kind == *kind) {
                     return (world, content, chunk, bearer);
                 }
             }
@@ -1073,7 +1234,6 @@ pub(crate) mod tests {
                 .bearers_in(chunk)
                 .iter()
                 .filter(|b| *b.kind == *"hazel")
-                .cloned()
                 .collect()
         };
         let chunk = (0..side * side)
@@ -1251,7 +1411,66 @@ pub(crate) mod tests {
         let taken = picked[&(bramble.source, "blackberries".to_owned())];
         assert_eq!((taken.year, taken.grams), (1, 100));
         // The same bearers, placed again.
-        assert!(world.bearers_in(chunk).contains(&bramble));
+        assert!(world.bearers_in(chunk).iter().any(|b| b == bramble));
+    }
+
+    #[test]
+    fn the_bearers_held_narrow_read_as_the_list_the_world_places() {
+        // The plants kept narrow (9 December 2026): each bearer made
+        // again is the one placed, found by its source, and the list made
+        // again is held narrow as before.
+        let (world, _, _, _) = valley_with("bramble");
+        let side = 256 / i32::try_from(CHUNK_SIZE).unwrap();
+        let (mut trees, mut plants) = (0, 0);
+        for chunk in (0..side * side).map(|i| ChunkPos::new(i % side, i / side)) {
+            let held = world.bearers_in(chunk);
+            let list: Vec<Bearer> = held.iter().collect();
+            assert_eq!(list.len(), held.len());
+            let mut a_plant_seen = false;
+            for (i, bearer) in list.iter().enumerate() {
+                assert_eq!(bearer.source, held.source(i));
+                assert_eq!(bearer.at, held.at(i));
+                assert_eq!(bearer.kind, *held.kind(i));
+                assert_eq!(held.find(bearer.source).as_ref(), Some(bearer));
+                match bearer.source {
+                    Source::Tree(_) => {
+                        assert!(!a_plant_seen, "the trees first");
+                        trees += 1;
+                    }
+                    Source::Plant(key) => {
+                        assert_eq!(PlantKey::of(chunk, bearer.at), Some(key));
+                        a_plant_seen = true;
+                        plants += 1;
+                    }
+                }
+            }
+            assert_eq!(held.get(held.len()), None);
+            assert_eq!(Bearers::of_list(chunk, list.clone()).as_ref(), Some(&*held));
+            // A list not as the world places it is refused: a plant
+            // before a tree, a plant off its key.
+            if let (Some(tree), Some(plant)) = (
+                list.iter()
+                    .position(|b| matches!(b.source, Source::Tree(_))),
+                list.iter()
+                    .position(|b| matches!(b.source, Source::Plant(_))),
+            ) {
+                let mut swapped = list.clone();
+                swapped.swap(tree, plant);
+                assert_eq!(Bearers::of_list(chunk, swapped), None);
+            }
+            if let Some(plant) = list
+                .iter()
+                .position(|b| matches!(b.source, Source::Plant(_)))
+            {
+                let mut moved = list.clone();
+                moved[plant].at.x += 1;
+                assert_eq!(Bearers::of_list(chunk, moved), None);
+            }
+        }
+        assert!(
+            trees > 10 && plants > 1000,
+            "{trees} trees, {plants} plants"
+        );
     }
 
     #[test]

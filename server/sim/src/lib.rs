@@ -830,6 +830,24 @@ pub(crate) fn night_cold(needs: &content::Needs, season: Season) -> u32 {
     needs.cold_per_day_at_night * needs.cold_season_percent.get(season) / 100
 }
 
+/// `n / d` in 128 bits, the same quotient, worked in 64 bits when both
+/// fit: a 128-bit division is a long call, a 64-bit one an instruction,
+/// and the hot ones (tiredness, sleep, a trip's worth) almost always fit.
+pub(crate) fn div_u128(n: u128, d: u128) -> u128 {
+    match (u64::try_from(n), u64::try_from(d)) {
+        (Ok(n), Ok(d)) => u128::from(n / d),
+        _ => n / d,
+    }
+}
+
+/// [`div_u128`] signed: `n / d` rounded toward zero, the same quotient.
+pub(crate) fn div_i128(n: i128, d: i128) -> i128 {
+    match (i64::try_from(n), i64::try_from(d)) {
+        (Ok(a), Ok(b)) => a.checked_div(b).map_or_else(|| n / d, i128::from),
+        _ => n / d,
+    }
+}
+
 /// The least a body gathers at a time, in grams: a pinch.
 const PINCH_G: u32 = 10;
 
@@ -2330,6 +2348,10 @@ impl Searches {
 pub struct World {
     calendar: Calendar,
     tick: Tick,
+    /// The game time at a tick, kept as the tick moves: read thousands of
+    /// times a tick ([`World::time`]). Derived, never written.
+    #[serde(skip)]
+    now: (Tick, GameTime),
     /// Whether bodies are born, couple and die of illness and old age
     /// (lot 3 C, D49): off in the game, on in the vivarium alone. A world
     /// saved before it has it off.
@@ -2657,6 +2679,7 @@ impl<'de> serde::Deserialize<'de> for World {
         let mut world = Self {
             calendar: stored.calendar,
             tick: stored.tick,
+            now: (stored.tick, stored.calendar.time_at(stored.tick)),
             life: stored.life,
             life_seed: 0,
             map: stored.map,
@@ -2801,6 +2824,7 @@ impl World {
     /// Creates a world on a given map with no bodies.
     pub fn empty(calendar: Calendar, map: Map) -> Self {
         Self {
+            now: (Tick(0), calendar.time_at(Tick(0))),
             calendar,
             tick: Tick(0),
             life: false,
@@ -2934,8 +2958,9 @@ impl World {
     /// (D45): its trees, then its plants, in the order they are placed,
     /// the same every time. The plants are placed from the map, the seed
     /// and the trees around (a few milliseconds a chunk), and only when a
-    /// kind of the flora bears something.
-    pub fn bearers_in(&self, chunk: ChunkPos) -> Arc<[crops::Bearer]> {
+    /// kind of the flora bears something. Held narrow
+    /// ([`crops::Bearers`]): a bearer is made again when read.
+    pub fn bearers_in(&self, chunk: ChunkPos) -> Arc<crops::Bearers> {
         self.ground_cache
             .bearers_in(chunk, || self.placing().place(chunk))
     }
@@ -3177,12 +3202,7 @@ impl World {
     /// if none is there. Counted in the chunk's changes, whose version
     /// grows; the chunk's trees stay held, as picking changes no tree.
     pub fn pick(&mut self, chunk: ChunkPos, source: crops::Source, gives: &str, grams: u32) -> u32 {
-        let Some(bearer) = self
-            .bearers_in(chunk)
-            .iter()
-            .find(|b| b.source == source)
-            .cloned()
-        else {
+        let Some(bearer) = self.bearers_in(chunk).find(source) else {
             return 0;
         };
         let Some((year, left)) = self.ripe_of(chunk, source, bearer.at, &bearer.kind, gives) else {
@@ -3346,7 +3366,12 @@ impl World {
 
     /// The current game time.
     pub fn time(&self) -> GameTime {
-        self.calendar.time_at(self.tick)
+        let (at, now) = self.now;
+        if at == self.tick {
+            now
+        } else {
+            self.calendar.time_at(self.tick)
+        }
     }
 
     /// The ground.
@@ -4215,6 +4240,7 @@ impl World {
         }
         let was_night = self.is_night(rules);
         self.tick.0 += 1;
+        self.now = (self.tick, self.calendar.time_at(self.tick));
         let now = self.time();
         if now.is_day_start() {
             events.push(Event::DayStarted { day: now.day });
@@ -5229,12 +5255,7 @@ impl World {
         let Some(index) = self.index_of(id) else {
             return refuse(events, Refusal::Unknown);
         };
-        let Some(bearer) = self
-            .bearers_in(chunk)
-            .iter()
-            .find(|b| b.source == source)
-            .cloned()
-        else {
+        let Some(bearer) = self.bearers_in(chunk).find(source) else {
             return refuse(events, Refusal::Unknown);
         };
         let at = self.bodies[index].at;
@@ -7379,6 +7400,33 @@ mod tests {
 
     fn rules() -> Content {
         Content::sample()
+    }
+
+    #[test]
+    fn a_division_in_64_bits_gives_the_128_bits_quotient() {
+        let big = u128::from(u64::MAX);
+        for (n, d) in [
+            (0, 1),
+            (7, 2),
+            (big, 3),
+            (big + 1, 3),
+            (big * 5, big),
+            (3, big + 9),
+        ] {
+            assert_eq!(div_u128(n, d), n / d, "{n} / {d}");
+        }
+        let (top, low) = (i128::from(i64::MAX), i128::from(i64::MIN));
+        for (n, d) in [
+            (-7, 2),
+            (7, -2),
+            (low, -1),
+            (low, 1),
+            (top + 1, 2),
+            (-5, top + 2),
+            (low - 3, 7),
+        ] {
+            assert_eq!(div_i128(n, d), n / d, "{n} / {d}");
+        }
     }
 
     /// The sample rules as before D54: one skirt for an order, then the body
