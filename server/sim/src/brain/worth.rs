@@ -25,7 +25,7 @@
 //! around it (who lies within the fire's reach, the food in sight), and
 //! who slept at its fire the last night it slept at home.
 
-use crate::content::{Content, Exertion, PART_MILLI_MAX, SPENT_POINT, Spent, Tiredness};
+use crate::content::{Content, Exertion, SPENT_POINT, Spent, Tiredness};
 use crate::map::Pos;
 use crate::{Body, BodyId, World};
 
@@ -370,66 +370,10 @@ type Cycles = (
     std::collections::BTreeMap<CycleKey, Option<Cycle>>,
 );
 
-/// The productivity a fatigue leaves, by its two parts
-/// ([`Tiredness::part_permille`]), read once each for a law: the weighing
-/// of a cycle reads it tens of thousands of times. [`NOT_READ`] where not
-/// yet read.
-#[derive(Debug, Default)]
-struct Parts {
-    /// The curves the tables are of.
-    curves: Option<(Curve, Curve)>,
-    short: Vec<u16>,
-    deep: Vec<u16>,
-}
-
-/// A curve of the law of tiredness: (fatigue, per cent) points.
-type Curve = Vec<(u32, u32)>;
-
-/// A part of the productivity not yet read ([`Parts`]).
-const NOT_READ: u16 = u16::MAX;
-
-impl Parts {
-    /// The tables of `law`'s curves, emptied when the curves changed.
-    fn ready_for(&mut self, law: &Tiredness) {
-        let same = self
-            .curves
-            .as_ref()
-            .is_some_and(|(s, d)| *s == law.short_percent && *d == law.deep_percent);
-        if !same {
-            self.curves = Some((law.short_percent.clone(), law.deep_percent.clone()));
-            let slots = usize::try_from(PART_MILLI_MAX + 1).expect("small");
-            self.short = vec![NOT_READ; slots];
-            self.deep = vec![NOT_READ; slots];
-        }
-    }
-
-    /// [`Tiredness::permille`] of `law` at `spent`, the law the tables
-    /// are ready for.
-    fn permille(&mut self, law: &Tiredness, spent: Spent) -> u64 {
-        let mut part = |deep: bool, raw: u64| {
-            let milli = Tiredness::part_milli(raw);
-            let table = if deep {
-                &mut self.deep
-            } else {
-                &mut self.short
-            };
-            let slot = &mut table[usize::try_from(milli).expect("small")];
-            if *slot == NOT_READ {
-                *slot = u16::try_from(law.part_permille(deep, milli)).expect("at most 1000");
-            }
-            u64::from(*slot)
-        };
-        part(false, spent.short) * part(true, spent.deep) / 1000
-    }
-}
-
 /// A step's rise not yet worked out ([`Ahead::work_kept`]).
 const NOT_RISEN: (u64, u64) = (u64::MAX, u64::MAX);
 
 thread_local! {
-    /// The productivity read for the cycles' weighing ([`Parts`]).
-    static PARTS: std::cell::RefCell<Parts> = std::cell::RefCell::new(Parts::default());
-
     /// The cycles weighed (D61): a pure memo, the same answer whatever the
     /// order of the asking.
     static CYCLES: std::cell::RefCell<Cycles> =
@@ -642,15 +586,12 @@ impl Ahead<'_> {
 
     fn cycle_weighed(&self, deep: u64) -> Option<Cycle> {
         let mut rises = vec![NOT_RISEN; 1001];
-        PARTS.with_borrow_mut(|parts| {
-            parts.ready_for(self.tiredness);
-            self.cycles_by(deep, &mut rises, parts)
-        })
+        self.cycles_by(deep, &mut rises)
     }
 
     /// [`Ahead::cycle_weighed`] with its steps' rises and its
-    /// productivity read from tables ([`NOT_RISEN`], [`Parts`]).
-    fn cycles_by(&self, deep: u64, rises: &mut [(u64, u64)], parts: &mut Parts) -> Option<Cycle> {
+    /// productivity read from its tables ([`NOT_RISEN`], [`Tiredness::permille`]).
+    fn cycles_by(&self, deep: u64, rises: &mut [(u64, u64)]) -> Option<Cycle> {
         let at = |short| Spent { short, deep };
         let mut best: Option<(u64, Cycle)> = None;
         for top in (10..=95).step_by(5) {
@@ -663,7 +604,7 @@ impl Ahead<'_> {
                 // Back up to `top`, the rested minutes covered.
                 let (mut s, mut covered, mut walked) = (low, 0, 0);
                 while s.short < top && walked < FORESEEN_MINUTES {
-                    let permille = parts.permille(self.tiredness, s);
+                    let permille = self.tiredness.permille(s);
                     covered += permille * STEP_MINUTES;
                     walked += STEP_MINUTES;
                     self.work_kept(&mut s, permille, rises);

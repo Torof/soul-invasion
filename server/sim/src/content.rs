@@ -1624,6 +1624,44 @@ pub struct Tiredness {
     pub short_percent: Vec<(u32, u32)>,
     /// Productivity in per cent by deep fatigue, as `short_percent`.
     pub deep_percent: Vec<(u32, u32)>,
+    /// The two curves read once at every thousandth of a point
+    /// ([`PartTables`]): never in the content's files.
+    #[serde(skip)]
+    parts: PartTables,
+}
+
+/// The productivity each of a [`Tiredness`]'s two curves leaves at every
+/// thousandth of a point, from 0 to [`PART_MILLI_MAX`]: read once from the
+/// curves, the first time it is asked, the same integers
+/// [`Tiredness::part_permille`] gives. The world reads it at every tick of
+/// every body and a rest is weighed by it tens of thousands of times.
+/// A copy starts unread (its curves may be changed); two tables are
+/// always equal, being of their curves.
+#[derive(Default)]
+struct PartTables(std::sync::OnceLock<Box<[u16]>>);
+
+/// A curve's slots in [`PartTables`]: the short one's first, then the
+/// deep one's.
+const PART_SLOTS: usize = 100_001;
+
+impl Clone for PartTables {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for PartTables {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for PartTables {}
+
+impl std::fmt::Debug for PartTables {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PartTables")
+    }
 }
 
 /// What a body does, for its tiredness (D61).
@@ -1682,6 +1720,7 @@ impl Tiredness {
             refill_fasted_kj_per_hour: 115,
             short_percent: vec![(0, 100), (25, 98), (50, 93), (75, 83), (100, 60)],
             deep_percent: vec![(0, 100), (25, 98), (50, 93), (75, 85), (100, 70)],
+            parts: PartTables::default(),
         }
     }
 
@@ -1689,9 +1728,27 @@ impl Tiredness {
     /// and working alike, before age, weakness and illness.
     #[must_use]
     pub fn permille(&self, spent: Spent) -> u64 {
-        self.part_permille(false, Self::part_milli(spent.short))
-            * self.part_permille(true, Self::part_milli(spent.deep))
-            / 1000
+        let parts = self.parts.0.get_or_init(|| {
+            (0..PART_SLOTS * 2)
+                .map(|slot| {
+                    let milli = u64::try_from(slot % PART_SLOTS).expect("small");
+                    let part = self.part_permille(slot >= PART_SLOTS, milli);
+                    u16::try_from(part).expect("at most 1000")
+                })
+                .collect()
+        });
+        let part = |deep: bool, raw: u64| {
+            let milli = Self::part_milli(raw);
+            let slot = usize::try_from(milli).expect("small") + usize::from(deep) * PART_SLOTS;
+            let read = u64::from(parts[slot]);
+            debug_assert_eq!(
+                read,
+                self.part_permille(deep, milli),
+                "a curve changed after its table was read"
+            );
+            read
+        };
+        part(false, spent.short) * part(true, spent.deep) / 1000
     }
 
     /// Where a fatigue `raw` reads its curve ([`Tiredness::part_permille`]),
@@ -7567,6 +7624,35 @@ mod bounds_tests {
         c = Causes::placeholders();
         c.windows.push(("full".to_owned(), Window::Journees(0)));
         assert!(c.validate().is_err(), "a window lasts");
+    }
+
+    #[test]
+    fn the_tiredness_reads_its_tables_as_its_curves_and_a_copy_its_own() {
+        assert_eq!(u64::try_from(PART_SLOTS).unwrap(), PART_MILLI_MAX + 1);
+        let t = Tiredness::placeholders();
+        let curves = |t: &Tiredness, short: u64, deep: u64| {
+            t.part_permille(false, Tiredness::part_milli(short))
+                * t.part_permille(true, Tiredness::part_milli(deep))
+                / 1000
+        };
+        for milli in 0..=PART_MILLI_MAX + 2 {
+            for (short, deep) in [(milli * 1000 + 999, 37_500_000), (12_345_678, milli * 1000)] {
+                let spent = Spent { short, deep };
+                assert_eq!(t.permille(spent), curves(&t, short, deep), "{spent:?}");
+            }
+        }
+        // A copy starts unread: its own curves, changed after the
+        // original's table was read, are the ones it reads.
+        let mut heavy = t.clone();
+        heavy.deep_percent = vec![(0, 100), (50, 80), (100, 40)];
+        let spent = Spent {
+            short: 0,
+            deep: 75_000_000,
+        };
+        assert_eq!(heavy.permille(spent), 600);
+        assert_eq!(heavy.permille(spent), curves(&heavy, 0, 75_000_000));
+        heavy.deep_percent.clone_from(&t.deep_percent);
+        assert_eq!(heavy, t, "the tables never part two laws");
     }
 
     #[test]
