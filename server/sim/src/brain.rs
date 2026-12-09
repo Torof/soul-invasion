@@ -12344,7 +12344,9 @@ impl Brains {
     /// at any activity of the reputation. That one answers its best place
     /// from the camp it holds a record of and that tonight's calls have
     /// not taken whole (it heard them), a telling to one apart from the
-    /// accounts' slots, and the asker hears it at that credit. Whom it
+    /// accounts' slots, and the asker hears it at the credit it gives any
+    /// place told at the fire (D67, amended 9 December 2026: before, at its
+    /// raw reputation credit, 0 to 100, read as a credit). Whom it
     /// asked, for what, the place if it was answered one it now knows, and
     /// that place's room; `None` when it believes nobody here.
     fn ask(
@@ -12358,7 +12360,7 @@ impl Brains {
         let rep = &rules.needs.reputation;
         let mind = self.minds.get(&id)?;
         let live = activity_index("live");
-        let (activity, whom, credit) = mind
+        let (activity, whom, _) = mind
             .reputed
             .iter()
             // "Where is food?" is not asked of whom it believes knows
@@ -12380,6 +12382,23 @@ impl Brains {
         let Some((key, room, record)) = answer else {
             return Some((whom, activity, None, 0));
         };
+        // Believed as any place told at the fire (`fire_hear`).
+        let told = self.memory.get(record);
+        let credit = memory::credit_lasting(
+            self.seed,
+            (id, mind.will),
+            (
+                whom,
+                mind.trust_in(
+                    &self.memory,
+                    rules,
+                    (whom, Some(activity_index("explore"))),
+                    dawn,
+                ),
+            ),
+            (told.map_or(day, Record::day), day, dawn),
+            record_days(rules, told, &mind.seasons),
+        );
         let mind = self.minds.get_mut(&id)?;
         mind.hear(
             &rules.needs.fire,
@@ -21678,11 +21697,13 @@ type Follows<'a> = &'a dyn Fn(BodyId) -> Option<BodyId>;
 /// are the others present who do not go; there, those who already said
 /// they go, the caller first, and their children. A spouse counts as the
 /// content's `company.spouse_counts` companions (the project lead, 24
-/// November 2026): its going pulls without forcing. Its trust is its
-/// credit in the caller at living if it believes it best at it, else the
-/// credit of a teller ([`memory::credit`]) of the caller's standing with
-/// it, what it saw of it and was told of it ([`Mind::standing_of`]; no
-/// telepathy, amended 1 December 2026: before, the caller's hidden will).
+/// November 2026): its going pulls without forcing. Its trust is the
+/// credit of a teller ([`memory::credit`]) of its trust in the caller,
+/// what it saw of it and was told of it and what its own checks found
+/// ([`Mind::call_credit`]; no telepathy, amended 1 December 2026: before,
+/// the caller's hidden will; one reading, amended 9 December 2026:
+/// before, one it believed best at living was read at its raw reputation
+/// credit, a following lived well read lower than a stranger).
 /// Its family weighs apart and
 /// besides ([`family_left`]). Less what the move costs it a
 /// day from its own home ([`move_cost`]). It joins above a hundredth of

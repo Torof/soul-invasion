@@ -35,9 +35,12 @@ pub struct Trusted {
 }
 
 impl Mind {
-    /// The credit a call to move from `caller` reads today (D56, D67):
-    /// its reputation credit plus its own record when it believes
-    /// `caller` best at living, else its ordinary credit in `caller`.
+    /// The credit a call to move from `caller` reads today (D56, D67): its
+    /// ordinary credit in `caller` ([`crate::memory::credit`]) of its
+    /// trust at living, whoever it believes best at it (trust, lot 1, 9
+    /// December 2026: before, one it believed best at living was read at
+    /// its raw reputation credit plus its own record, 0 to 100 taken as a
+    /// credit, so that following a caller well made him less believed).
     pub(super) fn call_credit(
         &self,
         memory: &Store,
@@ -45,19 +48,8 @@ impl Mind {
         (seed, id, caller): (u64, BodyId, BodyId),
         today: u32,
     ) -> u8 {
-        let rep = &rules.needs.reputation;
-        let live = activity_index("live");
-        match self.believed(memory, rep, live, today) {
-            // Its own record of the caller weighs on its reputation (D67).
-            Some((who, credit)) if who == caller => u8::try_from(
-                (i16::from(credit) + self.vouched(rules, caller, Some(live), today)).clamp(1, 100),
-            )
-            .unwrap_or(1),
-            _ => {
-                let trust = self.trust_in(memory, rules, (caller, Some(live)), today);
-                crate::memory::credit(seed, (id, self.will), (caller, trust), today, today)
-            }
-        }
+        let trust = self.trust_in(memory, rules, (caller, Some(activity_index("live"))), today);
+        crate::memory::credit(seed, (id, self.will), (caller, trust), today, today)
     }
 
     /// Everyone it holds something of today ([`Trusted`]), by id.
@@ -176,6 +168,37 @@ mod tests {
             of(best).credit,
             mind.call_credit(&memory, &rules, (7, me, best), 3),
             "read as a call reads it"
+        );
+    }
+
+    #[test]
+    fn following_a_caller_well_never_lowers_trust_in_him() {
+        // Man 21 (733, journée 24): his followers believed him best at
+        // living, 19, and their own checks of his trial found him right, 9.
+        // Read at 28 before lot 1, below a stranger's 47 to 70; now the
+        // credit a stranger would get and more, and more than the day the
+        // reputation has faded and nothing is left of him.
+        let rules = rules();
+        let rep = &rules.needs.reputation;
+        let mut memory = Store::new();
+        let (me, man) = (BodyId(1), BodyId(21));
+        let live = activity_index("live");
+        let mut mind = Mind::new(Pos::new(0, 0));
+        mind.will = 20;
+        assert!(mind.believe((me, me), (live, man), 19, (&mut memory, rep, 23)));
+        mind.vouch(&rules, (man, live), 9, 23);
+        let stranger = crate::memory::credit(7, (me, 20), (man, 0), 23, 23);
+        let followed = mind.call_credit(&memory, &rules, (7, me, man), 23);
+        assert_eq!(
+            followed,
+            crate::memory::credit(7, (me, 20), (man, 28), 23, 23)
+        );
+        assert!(followed > stranger, "{followed} against {stranger}");
+        let faded = 23 + 40;
+        assert!(
+            mind.call_credit(&memory, &rules, (7, me, man), faded)
+                <= crate::memory::credit(7, (me, 20), (man, 28), faded, faded),
+            "forgetting him never raises him"
         );
     }
 }
