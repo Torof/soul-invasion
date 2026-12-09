@@ -27,7 +27,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::JoinHandle;
 
 use crate::content::{Content, Species};
-use crate::crops::{self, Bearer, Crop};
+use crate::crops::{self, Bearer, Bearers, Crop};
 use crate::flora;
 use crate::ground::Ground;
 use crate::land::{Refused, Taken};
@@ -199,15 +199,16 @@ impl Parts<'_> {
 
     /// The trees and plants of `chunk` bearing a crop, placed now: its
     /// trees, then its plants, in the order they are placed, the same
-    /// every time. Each kind's name is made once and shared by its
-    /// bearers; the trees around are read where the ground holds them.
-    pub(crate) fn place(&self, chunk: ChunkPos) -> Vec<Bearer> {
+    /// every time, held narrow ([`Bearers`]). Each kind's name is made
+    /// once and shared by its bearers; the trees around are read where the
+    /// ground holds them.
+    pub(crate) fn place(&self, chunk: ChunkPos) -> Bearers {
         let bears = |id: &str| self.crops.iter().any(|c| c.on == id);
         // A kind's shared name, `None` for one bearing nothing.
         let named = |id: &str| bears(id).then(|| Arc::<str>::from(id));
         let species: Vec<Option<Arc<str>>> =
             self.species.iter().map(|kind| named(&kind.id)).collect();
-        let mut out: Vec<Bearer> = self
+        let trees: Vec<Bearer> = self
             .trees_in(chunk)
             .iter()
             .filter_map(|tree| {
@@ -219,34 +220,30 @@ impl Parts<'_> {
             })
             .collect();
         let flora: Vec<Option<Arc<str>>> = self.flora.iter().map(|kind| named(&kind.id)).collect();
-        if flora.iter().all(Option::is_none) {
-            return out;
-        }
-        let around: Vec<Arc<[Tree]>> = (-1..=1)
-            .flat_map(|dy| (-1..=1).map(move |dx| ChunkPos::new(chunk.x + dx, chunk.y + dy)))
-            .map(|near| self.trees_in(near))
-            .collect();
-        let near: Vec<flora::TreeAt<'_>> = around
-            .iter()
-            .flat_map(|trees| trees.iter())
-            .map(|tree| flora::TreeAt {
-                at: tree.at,
-                species: self.species[tree.species].id.as_str(),
-            })
-            .collect();
-        for plant in flora::plants_in(self.map, self.flora, &near, self.seed, chunk) {
-            let Some(kind) = &flora[usize::from(plant.kind)] else {
-                continue;
-            };
-            if let Some(key) = crops::PlantKey::of(chunk, plant.at) {
-                out.push(Bearer {
-                    source: crops::Source::Plant(key),
-                    at: plant.at,
-                    kind: Arc::clone(kind),
-                });
+        let mut plants = Vec::new();
+        if flora.iter().any(Option::is_some) {
+            let around: Vec<Arc<[Tree]>> = (-1..=1)
+                .flat_map(|dy| (-1..=1).map(move |dx| ChunkPos::new(chunk.x + dx, chunk.y + dy)))
+                .map(|near| self.trees_in(near))
+                .collect();
+            let near: Vec<flora::TreeAt<'_>> = around
+                .iter()
+                .flat_map(|trees| trees.iter())
+                .map(|tree| flora::TreeAt {
+                    at: tree.at,
+                    species: self.species[tree.species].id.as_str(),
+                })
+                .collect();
+            for plant in flora::plants_in(self.map, self.flora, &near, self.seed, chunk) {
+                let Some(kind) = &flora[usize::from(plant.kind)] else {
+                    continue;
+                };
+                if let Some(key) = crops::PlantKey::of(chunk, plant.at) {
+                    plants.push((key, Arc::clone(kind)));
+                }
             }
         }
-        out
+        Bearers::from_parts(chunk, trees, plants).expect("at most 256 kinds of plant")
     }
 }
 

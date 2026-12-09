@@ -356,7 +356,10 @@ impl Brains {
         let chunks = &self.bearers.chunks;
         add("chunks/held", n(chunks.len()));
         for (chunk, h) in chunks.iter() {
-            let arc_bytes = 2 * size_of::<usize>() + size_of_val(&*h.bearers);
+            // Held narrow (the plants kept narrow, 9 December 2026): the
+            // list, its trees, its plants' keys and kinds, its kinds' names.
+            let arc_bytes =
+                2 * size_of::<usize>() + size_of_val(&*h.bearers) + h.bearers.heap_bytes();
             if Arc::strong_count(&h.bearers) == 1 {
                 add("chunks/held/bearers_sole", 1);
                 add("bytes/held/bearers_sole", n(arc_bytes));

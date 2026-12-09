@@ -6227,8 +6227,8 @@ fn bearers_map(
             }
             let mut by_season = [0_u32; 4];
             let mut by_kind: BTreeMap<usize, u32> = BTreeMap::new();
-            for bearer in here.iter() {
-                let kind: &str = &bearer.kind;
+            for i in 0..here.len() {
+                let kind: &str = here.kind(i);
                 let next = index.len();
                 let i = *index.entry(kind.to_owned()).or_insert_with(|| {
                     out.kinds.push(kind.to_owned());

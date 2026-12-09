@@ -89,7 +89,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::content::{Content, Decisions, Fire, Reputation, Temperance, Trials};
-use crate::crops::{self, Bearer, Source};
+use crate::crops::{self, Bearers, Source};
 use crate::r#gen::scatter::{self, purpose};
 use crate::lru::{ChunkLru, Lru};
 use crate::map::{CHUNK_SIZE, ChunkPos, FinePos, Map, Pos, Terrain};
@@ -7366,7 +7366,7 @@ impl Food {
 /// ([`Food::numbers`]), [`NOT_FOOD`] for one bearing no food.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Held {
-    bearers: Arc<[Bearer]>,
+    bearers: Arc<Bearers>,
     /// Each bearer's kind's number, one up, [`NOT_FOOD`] as 0
     /// ([`Held::kind`]): a byte each while the chunk's kinds are fewer than
     /// 255 (the tallies kept narrow, 9 December 2026).
@@ -7618,13 +7618,12 @@ impl Held {
     ) {
         let mut t = std::mem::take(&mut self.tallies);
         if t.side != side {
+            let bearers = &self.bearers;
             let mut order: Vec<(PlaceKey, u16, usize)> = self
-                .bearers
-                .iter()
-                .zip(self.kinds())
+                .kinds()
                 .enumerate()
-                .filter(|(_, (_, k))| *k != NOT_FOOD)
-                .map(|(i, (b, k))| (place_of(b.at.tile(), side), k, i))
+                .filter(|&(_, k)| k != NOT_FOOD)
+                .map(|(i, k)| (place_of(bearers.at(i).tile(), side), k, i))
                 .collect();
             order.sort_unstable();
             let base = (
@@ -7755,7 +7754,7 @@ impl Held {
                 let up = usize::from(kind.wrapping_add(1));
                 self.kinds.each(0..self.kinds.len(), |i, k| {
                     if k == up {
-                        grams.push(world.bears_in_year(crop, self.bearers[i].at, year));
+                        grams.push(world.bears_in_year(crop, self.bearers.at(i), year));
                     }
                 });
                 let grams = grams.into_boxed_slice();
@@ -7799,7 +7798,7 @@ impl Held {
         changes: Option<&crate::changes::ChunkChanges>,
         (i, yearly, share): (usize, usize, u64),
     ) -> u32 {
-        let source = self.bearers[i].source;
+        let source = self.bearers.source(i);
         // Every caller reads a plant of the crop's kind: the plants of a
         // kind are counted by kind, an aim is the plant's own kind.
         debug_assert_eq!(
@@ -8082,9 +8081,13 @@ fn is_food(rules: &Content, material: &str) -> bool {
 /// them, each with its kind's number among the kinds bearing food.
 fn food_bearers_in(world: &World, food: &Food, chunk: ChunkPos) -> Held {
     let bearers = world.bearers_in(chunk);
-    let kinds: Vec<u16> = bearers
-        .iter()
-        .map(|b: &Bearer| food.numbers.get(&*b.kind).copied().unwrap_or(NOT_FOOD))
+    let kinds: Vec<u16> = (0..bearers.len())
+        .map(|i| {
+            food.numbers
+                .get(&**bearers.kind(i))
+                .copied()
+                .unwrap_or(NOT_FOOD)
+        })
         .collect();
     // Each bearer's place among those of its kind, counted in order.
     let mut seen: Vec<(u16, usize)> = Vec::new();
@@ -13387,7 +13390,7 @@ fn count_plants(
         mm(at.y - sight)..mm(at.y + sight + 1),
     );
     let plant_in_sight = |i: usize| {
-        let p = bearers[i].at;
+        let p = bearers.at(i);
         xs.contains(&i64::from(p.x)) && ys.contains(&i64::from(p.y))
     };
     let short = |n: u32| u16::try_from(n).unwrap_or(u16::MAX);
@@ -13438,7 +13441,7 @@ fn count_plants(
                 let left_g = tallies.left[at];
                 if left_g > 0 && (whole || plant_in_sight(i)) {
                     patched.push(Patched {
-                        tile: bearers[i].at.tile(),
+                        tile: bearers.at(i).tile(),
                         kind: g.kind,
                         left_g,
                         alone: fills_an_hour(bears.per_hour_g, left_g),
@@ -17807,7 +17810,7 @@ fn read_place(
         if kind == NOT_FOOD {
             continue;
         }
-        let (source, at) = (held.bearers[i].source, held.bearers[i].at);
+        let (source, at) = (held.bearers.source(i), held.bearers.at(i));
         let tile = at.tile();
         let inside = within(tile);
         // Around the place, only a plant a patch of it reaches counts
@@ -17984,7 +17987,7 @@ fn corner_plants_now(
             .filter_map(|&(aim, bears, i)| {
                 let left_g = match held
                     .as_deref_mut()
-                    .filter(|h| h.bearers.get(i).is_some_and(|b| b.source == aim.key.1))
+                    .filter(|h| i < h.bearers.len() && h.bearers.source(i) == aim.key.1)
                 {
                     Some(held) => held.ripe(world, changes, (i, aim.kind, bears.crop))?,
                     None => {
@@ -18253,10 +18256,10 @@ fn patch_beside(
             // What is left read where the looks keep it (lesson 3).
             for i in 0..held.bearers.len() {
                 let kind = held.kind(i);
-                let tile = held.bearers[i].at.tile();
+                let tile = held.bearers.at(i).tile();
                 if kind == NOT_FOOD
                     || !near_place(tile, corner, side, reach)
-                    || taken.contains(&(beside, held.bearers[i].source))
+                    || taken.contains(&(beside, held.bearers.source(i)))
                 {
                     continue;
                 }
@@ -22492,8 +22495,7 @@ mod tests {
             if kind == NOT_FOOD {
                 continue;
             }
-            let bearer = &placed.bearers[i];
-            let tile = bearer.at.tile();
+            let tile = placed.bearers.at(i).tile();
             if (tile.x - at.x).abs() > sight || (tile.y - at.y).abs() > sight {
                 continue;
             }
@@ -22616,9 +22618,12 @@ mod tests {
                 if bearers.is_empty() {
                     continue;
                 }
-                let b =
-                    &bearers[usize::try_from(next(i32::try_from(bearers.len()).expect("small")))
-                        .expect("small")];
+                let b = bearers
+                    .get(
+                        usize::try_from(next(i32::try_from(bearers.len()).expect("small")))
+                            .expect("small"),
+                    )
+                    .expect("within");
                 for (crop, c) in rules.crops.iter().enumerate() {
                     if *c.on == *b.kind
                         && let Some((year, _)) = world.crop_on_plants(crop)
@@ -23484,7 +23489,7 @@ mod tests {
                 let Some(bears) = food.now(kind).filter(|_| kind != NOT_FOOD) else {
                     continue;
                 };
-                let bearer = held.bearers[i].clone();
+                let bearer = held.bearers.get(i).expect("within");
                 let told = world.ripe_of_crop_in(changes, bearer.source, bearer.at, bears.crop);
                 let kept = world.crop_on_plants(bears.crop).and_then(|(year, share)| {
                     let y = held.yearly(world, changes, (kind, bears.crop, year));
@@ -23592,7 +23597,7 @@ mod tests {
                 let Some(bears) = food.now(kind).filter(|_| kind != NOT_FOOD) else {
                     continue;
                 };
-                let bearer = held.bearers[i].clone();
+                let bearer = held.bearers.get(i).expect("within");
                 let kept = held.ripe(world, changes, (i, kind, bears.crop));
                 let told = world
                     .ripe_of_crop_in(changes, bearer.source, bearer.at, bears.crop)
@@ -23763,7 +23768,7 @@ mod tests {
                 let ripe: Vec<_> = world
                     .bearers_in(c)
                     .iter()
-                    .flat_map(|b| world.ripe_on(c, b).into_iter().map(|r| (b.source, r)))
+                    .flat_map(|b| world.ripe_on(c, &b).into_iter().map(move |r| (b.source, r)))
                     .collect();
                 for (source, r) in ripe {
                     world.record_pick(c, source, &r.gives, r.year, 1_000_000);
@@ -24260,13 +24265,7 @@ mod tests {
         let mut world = World::with_valley(calendar(), &rules, 256);
         let nettle = (0..8)
             .flat_map(|y| (0..8).map(move |x| ChunkPos::new(x, y)))
-            .find_map(|c| {
-                world
-                    .bearers_in(c)
-                    .iter()
-                    .find(|b| &*b.kind == "nettle")
-                    .cloned()
-            })
+            .find_map(|c| world.bearers_in(c).iter().find(|b| &*b.kind == "nettle"))
             .expect("a nettle in the valley");
         run_to(&mut world, &rules, 3);
         let id = body_by(&mut world, &nettle);
