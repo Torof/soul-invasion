@@ -553,6 +553,21 @@ enum Closed {
     Mates(Vec<BodyId>),
 }
 
+/// The goal a walk for `doing` was chosen for by its position, as its
+/// choices ask it ([`Mind::barred`]): the tree or plant, the place's
+/// centre, the stand of the water, the food seen. A walk home, a look out,
+/// a search of a way round and the like have none: stopped, the body
+/// searches a way round, and gives that search up ([`Mind::give_up`]).
+fn walk_goal(doing: Doing, side: i32) -> Option<Pos> {
+    match doing {
+        Doing::ToGather(aim) => Some(aim.at.tile()),
+        Doing::ToPlace(key) => Some(place_centre(key, side)),
+        Doing::ToDrink(place) => Some(place.stand),
+        Doing::ToEat(_, pos) => Some(pos),
+        _ => None,
+    }
+}
+
 /// The day of the world as a `u32`.
 fn today_u32(world: &World) -> u32 {
     u32::try_from(today(world)).unwrap_or(u32::MAX)
@@ -567,7 +582,13 @@ fn season_days(world: &World) -> u32 {
 /// `body`, barred at `at` going to `toward` by `reason` (an `Event::BodyBlocked` or
 /// `MoveRefused` it heard): its map keeps what barred it where it stands
 /// (lot 2 of the mental map, 4 December 2026), one place in the code for
-/// every walk, whatever it was for; the measures told.
+/// every walk, whatever it was for; the measures told. And the goal the
+/// walk was for, chosen by its position ([`walk_goal`]), is given up as a
+/// search of a way round is ([`Mind::drop_goal`], 9 December 2026): no
+/// choice takes it again until its map learns something new. Before, the
+/// obstacle was kept but its map answered « a way known » for the square
+/// it had just stood in, and a body walked from the place to a bush across
+/// the water in it and back, 229 times in a journée (seed 733, person 40).
 fn keep_obstacle(
     world: &World,
     rules: &Content,
@@ -576,6 +597,9 @@ fn keep_obstacle(
     news: &mut Vec<News>,
 ) {
     let kept = mind.keep_obstacle(world, rules, (at, toward), reason);
+    if let Some(goal) = walk_goal(mind.doing, place_side(rules)) {
+        mind.drop_goal(goal);
+    }
     let now = world.tick().0;
     let Some(kept) = kept else {
         news.push(News::ObstacleKept {
@@ -3686,10 +3710,12 @@ pub struct Mind {
     set_off_at: Option<(Pos, Pos)>,
     /// What its searches of a way round did since last told (a measure).
     detour_news: Vec<DetourStep>,
-    /// The goals whose search of a way round it gave up, with what its
-    /// map knew then (lot 3e of the mental map): no new search toward
-    /// them until it learns something new ([`carte::Carte::news`]); a
-    /// change of goal does not clear them. The last [`GIVEN_UP`].
+    /// The goals whose search of a way round it gave up, or whose walk
+    /// the world stopped for good (9 December 2026), with what its map
+    /// knew then (lot 3e of the mental map): no new search toward them,
+    /// no choice of them, until it learns something new
+    /// ([`carte::Carte::news`]); a change of goal does not clear them.
+    /// The last [`GIVEN_UP`].
     given_up: Vec<(Pos, u32)>,
     /// Where it stood and the target of the walk the world last refused
     /// it, water or rock at its very feet (lot 2b, [`not_again`]).
@@ -4779,10 +4805,32 @@ impl Mind {
 
     /// Whether `to` is out of reach from `here` as far as it knows (lot
     /// 3, [`Mind::reach`]'s « barred »): an obstacle it keeps bars the
-    /// line ([`Mind::bars`]) and no way it knows leads there. What every
-    /// choice of a goal by its position asks.
+    /// line ([`Mind::bars`]) and no way it knows leads there; or it gave
+    /// `to` up, a walk there stopped for good or a search of a way round
+    /// there given up, and its map learnt nothing new since
+    /// ([`Mind::gave_up`]). A way known leads to the square of `to`, not
+    /// to `to` itself (9 December 2026): a goal of that square given up
+    /// since, the way to the square no longer answers for a line its
+    /// obstacles bar ([`Mind::way_vouches`]; before, a body walked from
+    /// a place to each bush of a patch across the water in it, and back).
+    /// What every choice of a goal by its position asks.
     fn barred(&self, world: &World, rules: &Content, (here, to): (Pos, Pos)) -> bool {
-        self.bars(world, (here, to)) && !self.way_known(world, rules, (here, to))
+        self.gave_up(to)
+            || (self.bars(world, (here, to)) && !self.way_vouches(world, rules, (here, to)))
+    }
+
+    /// Whether a way it knows to the square of `to` answers for `to`
+    /// ([`Mind::way_known`]): one leads there, and no goal of that square
+    /// was given up since its map last learnt something new.
+    fn way_vouches(&self, world: &World, rules: &Content, (here, to): (Pos, Pos)) -> bool {
+        let side = place_side(rules);
+        let news = self.carte.news();
+        let square = place_of(to, side);
+        !self
+            .given_up
+            .iter()
+            .any(|&(g, n)| n == news && place_of(g, side) == square)
+            && self.way_known(world, rules, (here, to))
     }
 
     /// The same, what it sees now asked too (lot 3d of the mental map):
@@ -4813,6 +4861,13 @@ impl Mind {
     /// [`GIVEN_UP`] let go.
     fn give_up(&mut self, goal: Pos) {
         self.searches.1 = self.searches.1.saturating_add(1);
+        self.drop_goal(goal);
+    }
+
+    /// `goal` given up (lot 3e of the mental map; 9 December 2026, every
+    /// walk the world stopped for good too): kept with what its map knows
+    /// now, the oldest of [`GIVEN_UP`] let go.
+    fn drop_goal(&mut self, goal: Pos) {
         let news = self.carte.news();
         self.given_up.retain(|&(g, n)| n == news && g != goal);
         if self.given_up.len() == GIVEN_UP {
@@ -4822,9 +4877,10 @@ impl Mind {
     }
 
     fn barred_seeing(&self, world: &World, rules: &Content, (here, to): (Pos, Pos)) -> bool {
-        (self.bars(world, (here, to))
-            || seen_cut(world, rules, (here, sight_at(world, rules, here)), to))
-            && !self.way_known(world, rules, (here, to))
+        self.gave_up(to)
+            || ((self.bars(world, (here, to))
+                || seen_cut(world, rules, (here, sight_at(world, rules, here)), to))
+                && !self.way_vouches(world, rules, (here, to)))
     }
 
     /// Whether a way it knows leads from `here` to the square of `to` (lot
@@ -26018,6 +26074,82 @@ mod tests {
             }
         );
         assert_eq!(blank.carte.walk, None);
+    }
+
+    #[test]
+    fn a_walk_the_world_stopped_gives_its_goal_up_until_its_map_learns_something_new() {
+        // 9 December 2026 (seed 733, person 40, journée 13): a bush across
+        // the water in the square it gathers at. The obstacle was kept,
+        // but a way known leads to the square, where it stood: the bush
+        // read as in reach, and it walked to it from the place and back,
+        // stopped by the same water, 229 times in a journée. A walk the
+        // world stopped for good gives its goal up, as a search given up.
+        let rules = carte_rules();
+        let side = place_side(&rules);
+        assert!(side >= 6, "a square wide enough to hold the river");
+        let wx = 3 * side + side / 2;
+        let mut map = Map::filled(200, 200, Terrain::Grass);
+        for y in 0..190 {
+            map.set(Pos::new(wx, y), Terrain::Water);
+        }
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let (stand, bush) = (
+            Pos::new(wx - 2, 3 * side + 2),
+            Pos::new(wx + 2, 3 * side + 2),
+        );
+        assert_eq!(place_of(stand, side), place_of(bush, side));
+        let id = world.spawn_body(stand);
+        let mut mind = Mind::new(Pos::new(wx - 20, 5));
+        let map = world.map().clone();
+        mind.arrive(&map, &rules, (carte::Kind::Gathered, stand, 0));
+        assert!(!mind.barred(&world, &rules, (stand, bush)));
+        let at = bush.centre();
+        mind.doing = Doing::ToGather(Aim {
+            key: (
+                at.tile().chunk(),
+                Source::Plant(crops::PlantKey { x_mm: 0, y_mm: 0 }),
+            ),
+            at,
+            kind: 0,
+        });
+        let mut news = Vec::new();
+        keep_obstacle(
+            &world,
+            &rules,
+            (id, (stand, bush), Blockage::Water),
+            &mut mind,
+            &mut news,
+        );
+        // Its map bars the line, and a way known leads to the square: the
+        // square alone said « in reach ».
+        assert!(mind.bars(&world, (stand, bush)));
+        assert!(mind.way_known(&world, &rules, (stand, bush)));
+        assert!(mind.barred(&world, &rules, (stand, bush)), "given up");
+        assert!(mind.barred_seeing(&world, &rules, (stand, bush)));
+        // The next bush of the patch across the same water too: the way
+        // to the square no longer answers for a line its map bars.
+        let next = Pos::new(wx + 3, 3 * side + 3);
+        assert_eq!(place_of(next, side), place_of(bush, side));
+        assert!(mind.bars(&world, (stand, next)));
+        assert!(mind.barred(&world, &rules, (stand, next)));
+        // The rest of its side is as before.
+        assert!(!mind.barred(&world, &rules, (stand, Pos::new(wx - 4, 3 * side + 6))));
+        // Its map learns something new: the bushes are a choice again.
+        mind.arrive(&map, &rules, (carte::Kind::Gathered, Pos::new(20, 150), 1));
+        assert!(!mind.barred(&world, &rules, (stand, bush)));
+        assert!(!mind.barred(&world, &rules, (stand, next)));
+        // A walk home has no goal chosen by its position: its way round is
+        // searched, and that search given up ([`Mind::give_up`]).
+        mind.doing = Doing::Home;
+        let camp = mind.ways.home;
+        keep_obstacle(
+            &world,
+            &rules,
+            (id, (stand, camp), Blockage::Water),
+            &mut mind,
+            &mut news,
+        );
+        assert!(!mind.gave_up(camp));
     }
 
     #[test]
