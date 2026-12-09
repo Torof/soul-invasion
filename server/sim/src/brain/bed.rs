@@ -162,6 +162,26 @@ pub(super) struct Bed {
     own: Vec<BodyId>,
     /// It showed an illness at the last dawn.
     was_sick: bool,
+    /// What it saw tonight (9 December 2026): each one it saw lying or
+    /// sick, where it saw it. The ones lying do not move in the night: its
+    /// own and the sick are read from what it saw, not from the metre it
+    /// sees in the dark. One seen again is seen where it is now; forgotten
+    /// at dawn.
+    saw: Vec<Saw>,
+    /// The spot it chose tonight, whether its levers were kept there when
+    /// it chose it, and what it sought it by (its own lying, its carer
+    /// seen, the flames, its fire): kept until something new seen says
+    /// otherwise; forgotten at dawn.
+    spot: Option<(Pos, bool, Pos)>,
+}
+
+/// One it saw tonight, lying or sick, and where (9 December 2026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Saw {
+    who: BodyId,
+    at: Pos,
+    lying: bool,
+    sick: bool,
 }
 
 impl Bed {
@@ -171,6 +191,7 @@ impl Bed {
         inv.add("mind/bed/pending", self.pending.len());
         inv.add("mind/bed/mate_pending", self.mate_pending.len());
         inv.add("mind/bed/own", self.own.len());
+        inv.add("mind/bed/saw", self.saw.len());
     }
 
     /// A newborn's ways of lying, from its mother's (tradition): her
@@ -249,9 +270,9 @@ fn ring(centre: Pos, r: i32, turn: u32) -> Vec<Pos> {
     v
 }
 
-/// What a body sees around `here` as it lies down: the others lying
+/// What a body knows around `here` as it lies down: the others lying
 /// (and the tiles claimed this turn), those not its own among them, the
-/// nearest of its own lying in its sight, the sick in its sight.
+/// nearest of its own it saw lying tonight, the sick it saw tonight.
 struct Around {
     lying: Vec<Pos>,
     others: Vec<Pos>,
@@ -259,41 +280,62 @@ struct Around {
     sick: Vec<Pos>,
 }
 
+/// What it knows around `here` (9 December 2026): what it sees now, within
+/// its sight, goes into what it saw tonight (`saw`), and its own lying and
+/// the sick are read from that. Before, from its sight alone: in the dark
+/// it sees about a metre, so from one tile it saw one of its own lying, or
+/// one sick, and from the next tile not, and each tile chose the other
+/// (seed 733: 6,770 walks back and forth, a woman 993 between two tiles
+/// in one evening).
 fn around(
     world: &World,
     rules: &Content,
     (id, here, own): (BodyId, Pos, &[BodyId]),
     claimed: &BTreeSet<Pos>,
+    saw: &mut Vec<Saw>,
 ) -> Around {
     let sight = u32::try_from(sight_at(world, rules, here)).unwrap_or(0);
     let mut lying: Vec<Pos> = claimed.iter().copied().collect();
     let mut others = lying.clone();
-    let mut near_own: Option<(u32, Pos)> = None;
-    let mut sick = Vec::new();
     for b in world.bodies() {
         if b.id() == id || b.carried_by().is_some() || b.condition().vitality.points() == 0 {
             continue;
         }
         if b.is_lying() {
             lying.push(b.pos());
-            let d = tiles(b.pos(), here);
             if !own.contains(&b.id()) {
                 others.push(b.pos());
-            } else if d <= sight && near_own.is_none_or(|n| (d, b.pos()) < n) {
-                near_own = Some((d, b.pos()));
             }
         }
-        if b.condition().sick.is_some_and(|s| !s.symptoms().is_empty())
-            && tiles(b.pos(), here) <= sight
-        {
-            sick.push(b.pos());
+        if tiles(b.pos(), here) <= sight {
+            let now = Saw {
+                who: b.id(),
+                at: b.pos(),
+                lying: b.is_lying(),
+                sick: b.condition().sick.is_some_and(|s| !s.symptoms().is_empty()),
+            };
+            let known = saw.iter().position(|s| s.who == now.who);
+            match (known, now.lying || now.sick) {
+                (Some(i), true) => saw[i] = now,
+                (Some(i), false) => {
+                    saw.swap_remove(i);
+                }
+                (None, true) => saw.push(now),
+                (None, false) => {}
+            }
         }
     }
+    let own_at = saw
+        .iter()
+        .filter(|s| s.lying && own.contains(&s.who))
+        .map(|s| (tiles(s.at, here), s.at))
+        .min()
+        .map(|n| n.1);
     Around {
         lying,
         others,
-        own: near_own.map(|n| n.1),
-        sick,
+        own: own_at,
+        sick: saw.iter().filter(|s| s.sick).map(|s| s.at).collect(),
     }
 }
 
@@ -390,11 +432,46 @@ fn home_spot(
     }
 }
 
+/// The spot it chose tonight, kept while nothing new seen says otherwise
+/// (9 December 2026): still free and open to it, and, at home, within its
+/// home's reach, sought by the same (`anchor`: no one of its own seen
+/// lying since, its carer not moved), with its levers kept there if they
+/// were when it chose it (one lain on by another, or by one seen sick
+/// since, is chosen again); away, still by it. Before, chosen again at
+/// each step from what that step showed.
+fn kept_spot(
+    world: &World,
+    seen: &Around,
+    bed: &Bed,
+    (here, home, anchor): (Pos, Pos, Option<Pos>),
+    open: &dyn Fn(Pos) -> bool,
+) -> Option<Pos> {
+    let out_tiles = u32::try_from(OUT_TILES).unwrap_or(0);
+    bed.spot
+        .filter(|&(s, served, by)| {
+            open(s)
+                && seen.free(world, s)
+                && match anchor {
+                    Some(a) => {
+                        a == by
+                            && within(s, home, HOME_TILES)
+                            && (!served || seen.serves(world, s, bed))
+                    }
+                    None => tiles(s, here) <= out_tiles,
+                }
+        })
+        .map(|(s, ..)| s)
+}
+
 /// The place law and the spot, on a decision (D70): a body ordered to
 /// lie down where another lies walks first to a free tile; at home (its
 /// home within `HOME_TILES`), to the spot its levers choose around its
 /// home; the night it lies down is noted for its count. Nothing without
 /// the content's `place`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one lying down read in order: its own, what it saw, its spot, its night"
+)]
 pub(super) fn place(
     world: &World,
     rules: &Content,
@@ -439,7 +516,10 @@ pub(super) fn place(
     {
         mind.bed.own.push(s.id());
     }
-    let seen = around(world, rules, (id, here, &mind.bed.own), claimed);
+    let seen = {
+        let bed = &mut mind.bed;
+        around(world, rules, (id, here, &bed.own), claimed, &mut bed.saw)
+    };
     // A spot beyond what its map keeps barred from here is not one it
     // walks to (lot 2 of the mental map, 4 December 2026: before, refused
     // there, it asked the same spot again at each tick of the night).
@@ -458,22 +538,37 @@ pub(super) fn place(
     // The nearest of its own it sees lying, sought first (amended 3
     // December 2026).
     let by_own = seen.own.filter(|_| at_home);
-    let target = if at_home {
-        // What the spot costs is the walk (the study, § b.3): from the
-        // fire where it sits in the evening and lays its food, as it last
-        // saw it, the nearest tile of its home's reach; or the flames; or,
-        // before both, its own lying.
+    // What the spot costs is the walk (the study, § b.3): from the fire
+    // where it sits in the evening and lays its food, as it last saw it,
+    // the nearest tile of its home's reach; or the flames; or, before
+    // both, its own lying; or, before all, the carer it keeps to, seen
+    // now (9 December 2026: D69's law, the young child lies by its figure;
+    // before, sought by the fire while she stood elsewhere, it walked to
+    // her in the dark from its spot and back).
+    let anchor = at_home.then(|| {
         let reach = |p: Pos| {
             Pos::new(
                 p.x.clamp(home.x - HOME_TILES, home.x + HOME_TILES),
                 p.y.clamp(home.y - HOME_TILES, home.y + HOME_TILES),
             )
         };
+        let now = world.tick().0;
+        let carer = mind
+            .carer
+            .seen
+            .filter(|&(_, _, t)| t == now)
+            .map(|(_, at, _)| at);
         let fire = reach(mind.fire_seen.unwrap_or(home));
-        let anchor = by_own
+        carer
+            .or(by_own)
             .map(reach)
             .or(glow.filter(|_| mind.bed.warms))
-            .unwrap_or(fire);
+            .unwrap_or(fire)
+    });
+    let kept = kept_spot(world, &seen, &mind.bed, (here, home, anchor), &open);
+    let target = if kept.is_some() {
+        kept
+    } else if let Some(anchor) = anchor {
         home_spot(world, &seen, &mind.bed, (id, here, home, anchor), &open)
     } else if seen.free(world, here) {
         Some(here)
@@ -487,6 +582,10 @@ pub(super) fn place(
         return Some(d);
     };
     claimed.insert(spot);
+    if kept.is_none() {
+        let served = at_home && seen.serves(world, spot, &mind.bed);
+        mind.bed.spot = Some((spot, served, anchor.unwrap_or(here)));
+    }
     if spot != here {
         return Some(Decision {
             intention: Intention::MoveTo {
@@ -531,6 +630,9 @@ pub(super) fn dawn(
     let each_side = rules.needs.causes.as_ref().map_or(3, |c| c.each_side);
     let window = place.sick_window_nights;
     let bed = &mut mind.bed;
+    // A new day: what it saw last night, and its spot, are of last night.
+    bed.saw.clear();
+    bed.spot = None;
     let tonight = bed.tonight.take();
     let woken = bed.woken.take();
     let stirred = std::mem::take(&mut bed.stirred);
@@ -685,7 +787,13 @@ mod tests {
             .into_iter()
             .find(|&p| world.map().is_passable(p) && !world.is_trunk(p))
             .expect("open ground beside it");
-        let seen = around(&world, &rules, (BodyId(1), beside, &[]), &BTreeSet::new());
+        let seen = around(
+            &world,
+            &rules,
+            (BodyId(1), beside, &[]),
+            &BTreeSet::new(),
+            &mut Vec::new(),
+        );
         assert!(!seen.free(&world, trunk), "{trunk:?} is a trunk");
         assert!(seen.free(&world, beside));
     }
@@ -732,8 +840,10 @@ mod tests {
         assert_eq!(tiles(target, home), 2, "{target:?}");
         assert!(claimed.contains(&target));
         assert_ne!(other, me);
-        // Without a room, the nearest free tile next to its home.
+        // Without a room, the nearest free tile next to its home (another
+        // night: the spot of the last one forgotten at dawn).
         mind.bed.room = 0;
+        mind.bed.spot = None;
         let d = place(
             &w,
             &rules,
@@ -750,6 +860,7 @@ mod tests {
         // On a free tile at home with its room kept, it lies there, the
         // night noted.
         mind.bed.room = 2;
+        mind.bed.spot = None;
         let d = place(
             &w,
             &rules,
@@ -816,6 +927,102 @@ mod tests {
         mind.bed.woken_by(other, 2);
         dawn(&rules, &mut mind, (2, 0), (false, false, None), None);
         assert_eq!(mind.bed.room, 3);
+    }
+
+    #[test]
+    fn in_the_dark_it_keeps_the_spot_it_chose_by_its_own_seen_lying_till_one_lies_there() {
+        // 9 December 2026: in the dark it sees about a metre. Its spouse
+        // lying, seen from one tile and not from the next, made each tile
+        // choose the other (seed 733: a woman walked 993 times between two
+        // tiles in one evening). It remembers who it saw lie down, and
+        // where, and keeps its spot till something new is seen there.
+        let mut rules = rules();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        let home = Pos::new(10, 10);
+        let mut w = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(30, 30, Terrain::Forest),
+        );
+        let me = w.spawn_body(home);
+        let mut events = Vec::new();
+        let dusk = 24 * u64::from(rules.needs.night_from_percent.get(w.time().season));
+        w.advance(dusk, &rules, &mut events);
+        let left = w.open_light_left_ticks(&rules).unwrap();
+        w.advance(left + 60, &rules, &mut events);
+        assert!(super::super::too_dark(&w, &rules, home), "night");
+        let sight = sight_at(&w, &rules, home);
+        assert!(sight < HOME_TILES, "the dark: {sight}");
+        let at = Pos::new(home.x + sight, home.y);
+        let spouse = w.spawn_body(at);
+        w.bodies[0].spouse = Some(spouse);
+        w.bodies[1].spouse = Some(me);
+        w.bodies[1].lying = true;
+        let mut mind = Mind::new(home);
+        mind.fire_seen = Some(Pos::new(home.x - 3, home.y));
+        let sleep = || {
+            Some(Decision {
+                intention: Intention::Sleep { body: me },
+                why: Why::Night,
+            })
+        };
+        let target = |d: Option<Decision>| match d.map(|d| d.intention) {
+            Some(Intention::MoveTo { target, .. }) => Some(target),
+            _ => None,
+        };
+        // From its home it sees its spouse lying: its spot is by it.
+        place(
+            &w,
+            &rules,
+            (me, home, false),
+            &mut mind,
+            sleep(),
+            &mut BTreeSet::new(),
+        );
+        let first = mind.bed.spot.expect("a spot").0;
+        assert!(tiles(first, at) <= 1, "by its spouse: {first:?}");
+        // A step towards the fire, its spouse out of its sight: the same
+        // spot, kept.
+        let back = Pos::new(home.x - 1, home.y);
+        assert!(tiles(back, at) > u32::try_from(sight).unwrap());
+        let again = place(
+            &w,
+            &rules,
+            (me, back, false),
+            &mut mind,
+            sleep(),
+            &mut BTreeSet::new(),
+        );
+        assert_eq!(target(again), Some(first));
+        // Chosen again from there, it knows where its spouse lay.
+        mind.bed.spot = None;
+        let chosen = target(place(
+            &w,
+            &rules,
+            (me, back, false),
+            &mut mind,
+            sleep(),
+            &mut BTreeSet::new(),
+        ))
+        .expect("a walk");
+        assert!(tiles(chosen, at) <= 1, "by its spouse still: {chosen:?}");
+        // One lies on its spot: chosen again, still by its spouse.
+        let other = w.spawn_body(chosen);
+        w.bodies[2].lying = true;
+        let moved = target(place(
+            &w,
+            &rules,
+            (me, back, false),
+            &mut mind,
+            sleep(),
+            &mut BTreeSet::new(),
+        ))
+        .expect("a walk");
+        assert_ne!(moved, chosen);
+        assert!(tiles(moved, at) <= 1, "{moved:?}");
+        assert_ne!(other, me);
+        // A new day: last night is forgotten.
+        dawn(&rules, &mut mind, (1, 0), (false, false, None), None);
+        assert!(mind.bed.saw.is_empty() && mind.bed.spot.is_none());
     }
 
     #[test]

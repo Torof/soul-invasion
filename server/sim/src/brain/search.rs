@@ -143,8 +143,11 @@ enum Stage {
     Taking(BodyId),
     /// Carrying the infant home.
     Home(BodyId),
-    /// At the camp, giving the infant to a woman; whether it asked yet.
+    /// Giving the infant to a woman it sees nursing; whether it asked yet.
     Giving(BodyId, BodyId, bool),
+    /// Taking the infant to a woman it knows nursing, at the fire she
+    /// lives by (9 December 2026); there it waits for her.
+    ToNurse(BodyId, BodyId, Pos),
 }
 
 /// A search under way.
@@ -322,11 +325,19 @@ fn lone_infant(world: &World, rules: &Content, here: Pos, sight: i32) -> Option<
         .map(Body::id)
 }
 
-/// The woman at the camp around `here` seen nursing, an infant at her
+/// The woman seen nursing within `sight` of `here`, an infant at her
 /// breast, to give an infant to: the nearest (O21, 4 December 2026: only
 /// a woman who nurses has milk; before, any grown woman, one carrying
-/// none first).
-fn nurse_seen(world: &World, me: BodyId, here: Pos) -> Option<BodyId> {
+/// none first). Amended 9 December 2026: wherever it sees her, no longer
+/// within 6 m of the camp only; and nursing, an infant suckling at her
+/// breast, no longer any one carrying an infant (a man too, or a woman
+/// without milk).
+fn nurse_seen(
+    world: &World,
+    rules: &Content,
+    me: BodyId,
+    (here, sight): (Pos, i32),
+) -> Option<BodyId> {
     world
         .bodies()
         .iter()
@@ -334,14 +345,36 @@ fn nurse_seen(world: &World, me: BodyId, here: Pos) -> Option<BodyId> {
             b.id() != me
                 && alive(b)
                 && b.carried_by().is_none()
-                && within(b.pos(), here, HOME_TILES)
-                && world
-                    .bodies()
-                    .iter()
-                    .any(|i| i.carried_by() == Some(b.id()))
+                && within(b.pos(), here, sight)
+                && nursing(world, rules, b)
         })
         .min_by_key(|b| (far(b.pos(), here), b.id()))
         .map(Body::id)
+}
+
+/// Whether `woman` nurses, as one sees her: an infant at her breast,
+/// suckling (she carries one, and has milk, O21).
+fn nursing(world: &World, rules: &Content, woman: &Body) -> bool {
+    world.has_milk(woman, rules)
+        && world
+            .bodies()
+            .iter()
+            .any(|i| i.carried_by() == Some(woman.id()))
+}
+
+/// How much `p`, with `mind`, is moved for `who` (O53, O54: D61's frame),
+/// in hundredths of a day of need: by the law of attachment for its own
+/// child ([`own_child_moved`]); else its care for the young, raised by
+/// `pooling.own_care_percent` for one of its close ones, at most whole.
+fn care_for(world: &World, rules: &Content, mind: &Mind, p: BodyId, who: BodyId) -> u64 {
+    own_child_moved(world, rules, mind, p, who).unwrap_or_else(|| {
+        let care = u64::from(mind.care);
+        if mind.kin.contains_key(&who) {
+            (care * u64::from(rules.needs.pooling.own_care_percent) / 100).min(100)
+        } else {
+            care
+        }
+    })
 }
 
 impl Brains {
@@ -540,6 +573,94 @@ impl Brains {
         }
     }
 
+    /// Each one awake carrying an infant it cannot feed (no milk of its
+    /// own, O21) hears it cry while it hungers or thirsts (9 December
+    /// 2026; the project lead: « enlever le bug »; three infants died so on
+    /// seeds 733 and 611, one 6 m from a woman nursing that evening). In
+    /// every people the one who carries a hungry infant brings it to a
+    /// woman who nurses: one it sees nursing, wherever it sees her; else
+    /// one it saw nursing at its last dawn's fire, at that fire, where it
+    /// waits for her ([`Stage::ToNurse`]). Weighed by D61's frame, as a
+    /// search is (O53): its care for the infant ([`care_for`]) by the
+    /// infant's want (its hunger or thirst, a gauge of 100 a day's need)
+    /// against the walk there, as it believes a tile walked costs it; the
+    /// want grows, so it is weighed again as the infant cries on. Not on
+    /// another search; never to a place its map keeps barred from here.
+    /// Before, it asked once, coming home with an orphan, for a woman
+    /// nursing within 6 m, and none there, kept it till it died.
+    pub(super) fn watch_unfed(&mut self, world: &World, rules: &Content) {
+        if rules.needs.search.is_none() {
+            return;
+        }
+        for infant in world.bodies() {
+            let Some(carrier) = infant.carried_by().and_then(|c| world.body(c)) else {
+                continue;
+            };
+            let id = carrier.id();
+            let want = u64::from(
+                infant
+                    .condition()
+                    .hunger
+                    .points()
+                    .max(infant.condition().thirst.points()),
+            );
+            if want == 0
+                || !alive(infant)
+                || !alive(carrier)
+                || carrier.condition().asleep
+                || world.has_milk(carrier, rules)
+            {
+                continue;
+            }
+            let Some(mind) = self.minds.get_mut(&id).filter(|m| m.search.is_none()) else {
+                continue;
+            };
+            let here = carrier.pos();
+            let sight = sight_at(world, rules, here);
+            let (to, stage) = if let Some(n) = nurse_seen(world, rules, id, (here, sight)) {
+                let at = world.body(n).map_or(here, Body::pos);
+                (at, Stage::Giving(infant.id(), n, false))
+            } else if let Some(&(n, fire)) = mind
+                .nurses
+                .iter()
+                .filter(|&&(n, _)| n != id && world.body(n).is_some_and(alive))
+                .min_by_key(|&&(n, fire)| (far(fire, here), n))
+            {
+                (fire, Stage::ToNurse(infant.id(), n, fire))
+            } else {
+                continue;
+            };
+            let moved = care_for(world, rules, mind, id, infant.id()) * want / 100;
+            let walk = u64::from(tiles(here, to));
+            let cost = super::walk_permille(rules, carrier, &mind.effort, walk) / 10;
+            if moved <= cost || (to != here && mind.barred(world, rules, (here, to))) {
+                continue;
+            }
+            let plan = mind
+                .plan
+                .filter(|plan| plan.day == today_u32(world) && !plan.done);
+            mind.search = Some(Search {
+                who: infant.id(),
+                to,
+                stage,
+                seen: None,
+            });
+            mind.wake(super::Wake::Search);
+            plan_done(mind);
+            if let Some(group) = plan
+                .and_then(|plan| plan.leader)
+                .and_then(|leader| self.groups.get_mut(&leader))
+            {
+                if group.members[0] == id {
+                    group.ended.get_or_insert(GroupEnd::Night);
+                } else {
+                    group.left.insert(id);
+                }
+            }
+            self.searching.insert(id);
+        }
+    }
+
     /// What each searcher on its way sees of the one it looks for,
     /// within its own sight, as it walks: the absent alive, its corpse
     /// lying, or its infant lying alone. A perception that wakes a
@@ -547,6 +668,7 @@ impl Brains {
     /// infant lying alone goes for it ([`Brains::watch_lone_infants`]).
     pub(super) fn watch_searches(&mut self, world: &World, rules: &Content) {
         self.watch_lone_infants(world, rules);
+        self.watch_unfed(world, rules);
         if self.searching.is_empty() {
             return;
         }
@@ -993,6 +1115,18 @@ impl Brains {
         let started = Instant::now();
         let (day, now) = (today_u32(world), world.tick().0);
         for (camp, present) in circles {
+            // The women it sees nursing at this fire, where they live (9
+            // December 2026).
+            let nurses: Vec<(BodyId, Pos)> = present
+                .iter()
+                .filter(|&&p| world.body(p).is_some_and(|b| nursing(world, rules, b)))
+                .map(|&p| (p, *camp))
+                .collect();
+            for p in present {
+                if let Some(mind) = self.minds.get_mut(p) {
+                    mind.nurses.clone_from(&nurses);
+                }
+            }
             self.sit_with_kin(world, rules, (camp, present));
             self.came_back(world, present);
             self.tell_findings(world, rules, present);
@@ -1253,15 +1387,21 @@ pub(super) fn see_kin(world: &World, rules: &Content, here: Pos, mind: &mut Mind
     }
 }
 
-/// Carrying an infant found home, it goes home: its choice of the day,
+/// Carrying an infant found home, or taking an infant it cannot feed to
+/// a woman nursing at its own fire, it goes home: its choice of the day,
 /// as one out who chose to turn back ([`TripChoice::Home`]).
 pub(super) fn homeward(world: &World, here: Pos, mind: &mut Mind) {
-    if let Some(Search {
-        stage: Stage::Home(_),
-        ..
-    }) = mind.search
-        && !within(here, mind.ways.home, HOME_TILES)
-    {
+    // Taking an infant to a woman nursing at its own fire is going home
+    // (9 December 2026: on seed 611 a hungry carrier, the search set, kept
+    // gathering 3 km away three journées until the infant died).
+    let home = match mind.search.map(|s| s.stage) {
+        Some(Stage::Home(_)) => true,
+        Some(Stage::ToNurse(_, _, fire)) => {
+            !within(here, fire, HOME_TILES) && within(mind.ways.home, fire, 2 * HOME_TILES)
+        }
+        _ => false,
+    };
+    if home && !within(here, mind.ways.home, HOME_TILES) {
         mind.out = Some((today(world), TripChoice::Home));
     }
 }
@@ -1421,14 +1561,47 @@ pub(super) fn turn(
         }
         tell(news, SearchStep::InfantHome { infant });
         // Its own milk it feels (O21); another's it sees, an infant at
-        // her breast.
+        // her breast. None seen, the infant's hunger moves it from now on
+        // ([`Brains::watch_unfed`]).
+        let sight = sight_at(world, rules, here);
         let nurse = (!world.has_milk(body, rules))
-            .then(|| nurse_seen(world, id, here))
+            .then(|| nurse_seen(world, rules, id, (here, sight)))
             .flatten();
         let Some(nurse) = nurse else {
             return end(mind);
         };
         search.stage = Stage::Giving(infant, nurse, false);
+    }
+    if let Stage::ToNurse(infant, nurse, fire) = search.stage {
+        if lying(infant).and_then(Body::carried_by) != Some(id)
+            || !mind.nurses.iter().any(|&(n, f)| n == nurse && f == fire)
+        {
+            // The infant is no longer its own to carry, or the dawn's
+            // fire it sat at since did not show her nursing there.
+            return end(mind);
+        }
+        let sight = sight_at(world, rules, here);
+        if let Some(seen) = nurse_seen(world, rules, id, (here, sight)) {
+            search.stage = Stage::Giving(infant, seen, false);
+        } else if night {
+            // It lies down where it is (`halts_at_night`), by her fire
+            // when there; it sees her at dawn.
+            mind.search = Some(search);
+            return Turn::Go;
+        } else if within(here, fire, HOME_TILES) {
+            // By her fire: it waits for her.
+            mind.search = Some(search);
+            if mind.doing == Doing::Search {
+                mind.doing = Doing::Nothing;
+            }
+            return Turn::Decide(None);
+        } else {
+            if mind.barred(world, rules, (here, fire)) {
+                return end(mind);
+            }
+            mind.search = Some(search);
+            return walk(mind, fire);
+        }
     }
     if let Stage::Giving(infant, nurse, asked) = search.stage {
         match lying(infant).and_then(Body::carried_by) {
@@ -1439,11 +1612,12 @@ pub(super) fn turn(
             }
             _ => return end(mind),
         }
+        // Wherever she is (9 December 2026: before, only by its camp).
         let Some(at) = world
             .body(nurse)
             .filter(|b| alive(b) && b.carried_by().is_none())
             .map(Body::pos)
-            .filter(|at| !asked && within(*at, mind.ways.home, 2 * HOME_TILES))
+            .filter(|_| !asked)
         else {
             return end(mind);
         };
@@ -1475,10 +1649,12 @@ pub(super) fn searching(mind: &Mind) -> bool {
     mind.search.is_some()
 }
 
-/// Whether `mind` walks to the place of its search: at night it lies
-/// down where it stands, and goes on with the day.
+/// Whether `mind` walks to the place of its search, or takes an infant
+/// to a woman it knows nursing: at night it lies down where it stands,
+/// and goes on with the day.
 pub(super) fn halts_at_night(mind: &Mind) -> bool {
-    mind.search.is_some_and(|s| s.stage == Stage::Going)
+    mind.search
+        .is_some_and(|s| matches!(s.stage, Stage::Going | Stage::ToNurse(..)))
 }
 
 /// How much a parent `p`, with `mind`, is moved for its own child `who`,

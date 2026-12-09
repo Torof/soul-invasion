@@ -104,6 +104,7 @@ impl Mind {
         inv.add("mind/joined_left", self.joined_left.len());
         inv.add("mind/tried", self.tried.len());
         inv.add("mind/kin", self.kin.len());
+        inv.add("mind/nurses", self.nurses.len());
         inv.add("mind/findings", self.findings.len());
         inv.add("mind/ranks/worth", self.ranks.worth.len());
         inv.add(
