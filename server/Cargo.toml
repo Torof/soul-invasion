@@ -37,3 +37,13 @@ missing_docs = "warn"
 # 90 s more on a cold build (92 s -> 182-189 s).
 [profile.dev.package.sim]
 opt-level = 2
+
+# The real game and the vivarium are built in one piece: rustc then sees
+# the whole simulation at once and inlines across it. Measured 9 December
+# 2026, main 7ba0e8aa, map C' 611 x 96, the same binary source built both
+# ways: 821.98 -> 794.93 billion instructions (-3.3 %), the run the same to
+# the bit. Release build on two cores under load: 446 -> 426 s cold,
+# 356 -> 233 s after a change in sim (no slower; parallel codegen units
+# only help with many free cores). Tests (dev profile) and CI do not change.
+[profile.release]
+codegen-units = 1
