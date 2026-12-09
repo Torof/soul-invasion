@@ -730,6 +730,7 @@ mod tests {
             helpers: 0,
             journal: None,
             count_well: false,
+            count_trust: false,
         }
     }
 

@@ -724,6 +724,15 @@ impl Report {
             out.push_str(",\n  \"well\": ");
             layout(&self.well.json(), 1, &mut out);
         }
+        // --- trust counted (9 December 2026): last, with --count-trust ---
+        if self.trust.on {
+            out.push_str(",\n  \"trust\": ");
+            layout(
+                &self.trust.json(&self.move_calls, &self.moving.verified),
+                1,
+                &mut out,
+            );
+        }
         out.push_str("\n}\n");
         out
     }
@@ -1453,7 +1462,7 @@ fn doubted_name(d: Doubted) -> &'static str {
 }
 
 /// What a verification looked at (D67), for the data.
-fn checked_name(c: Checked) -> &'static str {
+pub(crate) fn checked_name(c: Checked) -> &'static str {
     match c {
         Checked::Passing => "passing",
         Checked::Call => "call",

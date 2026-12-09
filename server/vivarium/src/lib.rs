@@ -79,6 +79,7 @@ pub mod lands;
 pub mod place;
 // --- the walks as they were (4 December 2026) ---
 pub mod pooling;
+pub mod trust;
 pub mod walks;
 pub mod well;
 // --- end of the hearth's pooling ---
@@ -363,6 +364,12 @@ pub struct Settings {
     /// inputs, at each season's end, in the report's `well`. Off, the
     /// default: nothing is noted and the run is as it was.
     pub count_well: bool,
+    /// Trust counted (`--count-trust`, trust's lot 0, 9 December 2026,
+    /// [`trust`]): what each mind holds of the others at each season's
+    /// end, read as its decisions read it, and the calls and
+    /// verifications by outcome, in the report's `trust`. Off, the
+    /// default: nothing is read and the run is as it was.
+    pub count_trust: bool,
 }
 
 /// How a camp's people are born at the start.
@@ -449,6 +456,7 @@ impl Default for Settings {
             helpers: 1,
             journal: None,
             count_well: false,
+            count_trust: false,
         }
     }
 }
@@ -2358,6 +2366,9 @@ pub struct Report {
     /// The well counted at each season's end, with `--count-well`
     /// ([`well::WellProbe`], 9 December 2026).
     pub well: well::WellProbe,
+    /// Trust read at each season's end, with `--count-trust`
+    /// ([`trust::TrustProbe`], 9 December 2026).
+    pub trust: trust::TrustProbe,
     /// The objective slot (D60).
     pub objectives: objectives::ObjectivesProbe,
     /// The goals held, in the order set (D56, amended 24 November 2026).
@@ -3184,6 +3195,8 @@ pub fn run_watched(
     inventory.take((&world, &brains), "start", (0, 0, days_per_cycle));
     // The well, lot 1 (9 December 2026): counted at each season's end.
     let mut well_probe = well::WellProbe::new(settings.count_well);
+    // Trust, lot 0 (9 December 2026): read at each season's end.
+    let mut trust_probe = trust::TrustProbe::new(settings.count_trust);
     let ticks_per_season = ticks_per_day * (days_per_cycle / 4).max(1);
     // The brain's look at food and the person-journées at the last year's
     // line: that year's share, told on the next (lesson 2 bis, 7 December
@@ -3312,6 +3325,7 @@ pub fn run_watched(
             let alive = u64::try_from(world.bodies().len()).unwrap_or(u64::MAX);
             let season = u32::try_from(tick / ticks_per_season).unwrap_or(u32::MAX);
             well_probe.season_ended((&world, &brains), (tick / ticks_per_day, alive), season);
+            trust_probe.season_ended((&world, &brains, content), tick / ticks_per_day);
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
         let age_year = (tick - 1) / ticks_per_age_year + 1;
@@ -4464,6 +4478,7 @@ pub fn run_watched(
         cost,
         inventory,
         well: well_probe,
+        trust: trust_probe,
         objectives: objectives_probe,
         water: water_probe,
         learnt: learnt_json(&brains, &world),
@@ -7818,6 +7833,7 @@ mod tests {
             helpers: 1,
             journal: None,
             count_well: false,
+            count_trust: false,
         }
     }
 
@@ -9409,6 +9425,7 @@ mod tests {
             days: 6,
             tribes: 2,
             count_well: true,
+            count_trust: true,
             ..small()
         };
         let report = run_checked(&settings, &forced_trials());
