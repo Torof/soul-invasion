@@ -9404,9 +9404,11 @@ mod tests {
 
     #[test]
     fn the_data_holds_the_documented_keys_and_no_other() {
+        // The well's count is written only when asked (`--count-well`).
         let settings = Settings {
             days: 6,
             tribes: 2,
+            count_well: true,
             ..small()
         };
         let report = run_checked(&settings, &forced_trials());
