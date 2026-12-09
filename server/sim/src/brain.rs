@@ -8503,9 +8503,10 @@ impl Placed {
 
     /// The trees and plants of `chunk`, placed now if need be out of any
     /// turn's count and not counted placed ([`Placed::ever`]): a look, or
-    /// a hand at a place ([`patch_beside`]), sums the patches at the edge
-    /// of a chunk with the plants of the chunk beside. The first look to
-    /// read that chunk counts it placed then ([`Placed::get_mut`]).
+    /// a hand at a place the turn allows no more ([`patch_beside`]), sums
+    /// the patches at the edge of a chunk with the plants of the chunk
+    /// beside. The first look or hand to read that chunk through the gate
+    /// counts it placed then ([`Placed::get_mut`]).
     fn quiet(&mut self, world: &World, food: &Food, chunk: ChunkPos) -> &mut Held {
         if !self.chunks.contains(&chunk) {
             if self.ever.contains(chunk) {
@@ -19093,10 +19094,11 @@ fn left_unpicked(
 /// The plants bearing now of the chunks beside `chunk`, the chunk of the
 /// place whose corner is `corner`, as far as a patch of it reaches
 /// (`thought.patch_tiles`), into `patched`, those a mate is at left out:
-/// a patch read whole, as the eye sees it ([`Placed::summary`]), where
-/// before (lot 4 rebuilt, 9 December 2026) a chunk beside not yet placed
-/// was read only if the turn allowed one more, and the patch stopped at
-/// the chunk's border.
+/// a patch read whole, as the eye sees it ([`Placed::summary`]). A chunk
+/// beside not yet placed is placed if the turn allows one more, as before;
+/// if not, it is held for the patch alone ([`Placed::quiet`]), where before
+/// (lot 4 rebuilt, 9 December 2026) it was not read and the patch stopped
+/// at the chunk's border.
 fn patch_beside(
     world: &World,
     rules: &Content,
@@ -19117,9 +19119,13 @@ fn patch_beside(
             if beside == chunk {
                 continue;
             }
-            // Read whole, as the eye sums a patch ([`Placed::summary`]):
-            // held for the patch alone, out of the turn's count.
-            let held = bearers.quiet(world, food, beside);
+            // Placed as before if the turn allows, counted placed; else
+            // held for the patch alone ([`Placed::quiet`]): read whole, as
+            // the eye sums a patch ([`Placed::summary`]).
+            if bearers.get_mut(world, food, beside).is_none() {
+                bearers.quiet(world, food, beside);
+            }
+            let held = bearers.peek(beside).expect("just placed");
             let changes = world.changes_in(beside);
             // What is left read where the looks keep it (lesson 3).
             for i in 0..held.bearers.len() {
@@ -23633,25 +23639,19 @@ mod tests {
         all
     }
 
-    #[test]
-    fn a_summary_holds_while_the_fruit_ripens_and_an_item_is_laid_and_is_made_again_on_a_pick() {
-        // Lot 4 rebuilt (9 December 2026): a place's summary is kept in the
-        // year's grams, read times the share now; the share moving or an
-        // item laid leaves it as it is, a pick makes it again.
+    /// A valley, its minds' food refreshed, and a chunk of it summarised
+    /// with plants of a kind holding food (lot 4 rebuilt, 9 December 2026).
+    fn summarised() -> (Content, World, Brains, ChunkPos, u16) {
         use crate::crops::tests::{calendar, content};
         let rules = content();
         let (side, reach) = (place_side(&rules), patch_reach(&rules));
         let mut world = World::with_valley(calendar(), &rules, 256);
         let mut brains = Brains::new(7);
         let mut events = Vec::new();
-        let mut step = |world: &mut World, brains: &mut Brains, ticks: u64| {
-            world.advance(ticks, &rules, &mut events);
+        loop {
+            world.advance(37, &rules, &mut events);
             events.clear();
-            brains.food.refresh(world, &rules);
-        };
-        // A chunk with plants holding food.
-        let (chunk, kind) = loop {
-            step(&mut world, &mut brains, 37);
+            brains.food.refresh(&world, &rules);
             let found = (0..64).find_map(|n| {
                 let chunk = ChunkPos::new(n % 8, n / 8);
                 let s = brains
@@ -23660,9 +23660,24 @@ mod tests {
                 let g = s.groups.iter().find(|g| g.holding > 0)?;
                 Some((chunk, g.kind))
             });
-            if let Some(found) = found {
-                break found;
+            if let Some((chunk, kind)) = found {
+                return (rules, world, brains, chunk, kind);
             }
+        }
+    }
+
+    #[test]
+    fn a_summary_holds_while_the_fruit_ripens_and_an_item_is_laid_and_is_made_again_on_a_pick() {
+        // Lot 4 rebuilt (9 December 2026): a place's summary is kept in the
+        // year's grams, read times the share now; the share moving or an
+        // item laid leaves it as it is, a pick makes it again.
+        let (rules, mut world, mut brains, chunk, kind) = summarised();
+        let (side, reach) = (place_side(&rules), patch_reach(&rules));
+        let mut events = Vec::new();
+        let mut step = |world: &mut World, brains: &mut Brains, ticks: u64| {
+            world.advance(ticks, &rules, &mut events);
+            events.clear();
+            brains.food.refresh(world, &rules);
         };
         let share = |world: &World, brains: &Brains| state_now(world, &brains.food, kind).share;
         // The share moves, the summary stays (but when a plant starts or
@@ -23707,8 +23722,16 @@ mod tests {
             .summary(&world, &brains.food, chunk, (side, reach))
             .expect("placed");
         assert_eq!(brains.bearers.made, made + 1, "a pick");
-        // A pick in a chunk beside, out of the strip a patch reaches: kept;
-        // one of its kind in the strip: made again.
+    }
+
+    #[test]
+    fn a_summary_is_made_again_on_a_pick_beside_it_only_in_the_strip_a_patch_reaches() {
+        // Lot 4 rebuilt (9 December 2026): a pick in a chunk beside, out of
+        // the strip a patch reaches, leaves a summary as it is; one of its
+        // kind in the strip makes it again.
+        let (rules, mut world, mut brains, chunk, kind) = summarised();
+        let (side, reach) = (place_side(&rules), patch_reach(&rules));
+        let bears = brains.food.now(kind).expect("in season");
         let origin = chunk.origin();
         let wide = i32::try_from(CHUNK_SIZE).expect("small");
         let in_strip = |t: Pos| {
@@ -23732,7 +23755,7 @@ mod tests {
                     .collect::<Vec<_>>()
             })
             .collect();
-        let mut pick = |world: &mut World, strip: bool| {
+        let pick = |world: &mut World, strip: bool| {
             let &(other, source, crop, _) = beside.iter().find(|p| {
                 p.3 == strip && (!strip || rules.crops[p.2].on == rules.crops[bears.crop].on)
             })?;
