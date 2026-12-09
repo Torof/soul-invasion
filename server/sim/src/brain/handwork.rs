@@ -656,6 +656,19 @@ impl Handwork {
         self.failed(deed) || (self.saw(deed) && !self.trial_seen.contains(&deed))
     }
 
+    /// Whether the draw of a trial sets `deed` aside as a result known
+    /// (D57, amended 9 December 2026: habituation, the project lead:
+    /// « L'habituation pour les mains, c'est un vrai phénomène du
+    /// cerveau »): it [`knows`](Self::knows) it from before the trial
+    /// under way, or saw it give a thing in this very trial. What was
+    /// just seen draws no more; the rare chance (`Again`) is the same.
+    /// Only the draw reads it: the trial's end still judges what this
+    /// trial saw, and the steps the trial is after are still done.
+    #[must_use]
+    pub fn habituated(&self, deed: Deed) -> bool {
+        self.knows(deed) || self.trial_seen.contains(&deed)
+    }
+
     /// `deed` gave nothing or broke the thing: remembered, unless it
     /// remembers that it gives a thing (one result a deed: that one
     /// failed for the moment's sake). `most` is a guard, the oldest
@@ -2522,9 +2535,10 @@ pub(super) fn along(id: BodyId, mind: &mut Mind) -> impl Iterator<Item = Decisio
 /// amended 27 November 2026): the world may still answer nothing, or
 /// break the thing. A gesture whose result it knows from before this
 /// trial, nothing or a thing that brought it nothing, is set aside (the
-/// news counts them; amended 28 November 2026, third round), but for the
-/// rare chance to take it up again ([`Again`]). No suggestion of which
-/// gesture.
+/// news counts them; amended 28 November 2026, third round), and so is
+/// one it saw give a thing in this very trial (habituation, amended 9
+/// December 2026: [`Handwork::habituated`]), but for the rare chance to
+/// take it up again ([`Again`]). No suggestion of which gesture.
 fn draw(
     world: &World,
     rules: &Content,
@@ -2607,8 +2621,10 @@ fn draw(
 /// result it knows set aside (D57, amended 27 and 28 November 2026): a
 /// gesture it remembers gave nothing in its hands, or gave a thing that
 /// brought it nothing, before the trial under way ([`Handwork::knows`]),
-/// but for the rare chance to take it up again ([`Again`]). True of the
-/// six gestures alike, the taking up of a thing among them.
+/// or gave a thing in this very trial (habituation, amended 9 December
+/// 2026: [`Handwork::habituated`]), but for the rare chance to take it up
+/// again ([`Again`]). True of the six gestures alike, the taking up of a
+/// thing among them.
 #[derive(Default)]
 struct Plausible {
     /// The taking up of each thing lying near.
@@ -2661,7 +2677,7 @@ impl Plausible {
         let mut back: Vec<Deed> = Vec::new();
         let asked = RefCell::new(BTreeMap::new());
         let mut remembered = asked_once(&asked, |deed: Deed| {
-            if !mind.handwork.knows(deed) {
+            if !mind.handwork.habituated(deed) {
                 return false;
             }
             if again.takes(&mind.handwork, deed) {
@@ -6047,10 +6063,27 @@ mod tests {
         mind.handwork.see(cut, most);
         mind.handwork.see(take, most);
         mind.handwork.fail(branch, rules.needs.hands.failures_kept);
-        // Still that trial: what it has just seen is not yet judged, and
-        // may be drawn again.
+        // Still that trial: what it has just seen draws no more
+        // (habituation, the project lead, 9 December 2026: « c'est un
+        // vrai phénomène du cerveau »), though its trial's end has not
+        // judged it yet; the other things around still draw.
         let now = Plausible::seen(&world, &rules, here, mind, (&have, 4), Again::never());
-        assert!(now.cuts.iter().any(|(_, d)| *d == cut) && now.known == 0);
+        assert!(now.cuts.iter().all(|(_, d)| ![cut, branch].contains(d)));
+        assert!(now.picks.iter().all(|(_, d)| *d != take));
+        assert!(
+            !now.cuts.is_empty() || !now.picks.is_empty(),
+            "the rest stays"
+        );
+        assert_eq!((now.skipped, now.known), (1, 2));
+        assert!(!mind.handwork.knows(cut) && mind.handwork.habituated(cut));
+        // The same rare chance as a result known from before: once its
+        // memory has grown uncertain, it is taken up again.
+        let later = Again {
+            day: 1000,
+            after: Some(64),
+        };
+        let back = Plausible::seen(&world, &rules, here, mind, (&have, 4), later);
+        assert!(back.cuts.iter().any(|(_, d)| *d == cut) && back.again.contains(&cut));
         assert!(!keep_what_served(&rules, mind, None) && mind.handwork.saw(cut));
         mind.handwork.drop_aim();
         mind.trial = None;
