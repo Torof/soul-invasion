@@ -80,6 +80,7 @@ pub mod place;
 // --- the walks as they were (4 December 2026) ---
 pub mod pooling;
 pub mod walks;
+pub mod well;
 // --- end of the hearth's pooling ---
 pub mod planche;
 pub mod png;
@@ -356,6 +357,12 @@ pub struct Settings {
     /// pages are the same either way; its seconds are told in its last
     /// line, never with the settings.
     pub journal: Option<PathBuf>,
+    /// The well counted (`--count-well`, the well's lot 1, 9 December
+    /// 2026, [`well`]): the brains' layer by chunk, the chunks read each
+    /// season, the maps' bytes and the places judged again on the same
+    /// inputs, at each season's end, in the report's `well`. Off, the
+    /// default: nothing is noted and the run is as it was.
+    pub count_well: bool,
 }
 
 /// How a camp's people are born at the start.
@@ -441,6 +448,7 @@ impl Default for Settings {
             lands: Some(lands::default_dir()),
             helpers: 1,
             journal: None,
+            count_well: false,
         }
     }
 }
@@ -2347,6 +2355,9 @@ pub struct Report {
     /// What grows, counted at the start, each cycle's end and the end
     /// ([`inventory::InventoryProbe`], 7 December 2026).
     pub inventory: inventory::InventoryProbe,
+    /// The well counted at each season's end, with `--count-well`
+    /// ([`well::WellProbe`], 9 December 2026).
+    pub well: well::WellProbe,
     /// The objective slot (D60).
     pub objectives: objectives::ObjectivesProbe,
     /// The goals held, in the order set (D56, amended 24 November 2026).
@@ -3171,6 +3182,9 @@ pub fn run_watched(
     let days_per_cycle = u64::from(calendar.days_per_cycle());
     let mut inventory = inventory::InventoryProbe::default();
     inventory.take((&world, &brains), "start", (0, 0, days_per_cycle));
+    // The well, lot 1 (9 December 2026): counted at each season's end.
+    let mut well_probe = well::WellProbe::new(settings.count_well);
+    let ticks_per_season = ticks_per_day * (days_per_cycle / 4).max(1);
     // The brain's look at food and the person-journées at the last year's
     // line: that year's share, told on the next (lesson 2 bis, 7 December
     // 2026: the look's cost must stay flat as the camps grow).
@@ -3293,6 +3307,11 @@ pub fn run_watched(
                 "cycle",
                 (year, tick / ticks_per_day, days_per_cycle),
             );
+        }
+        if tick.is_multiple_of(ticks_per_season) {
+            let alive = u64::try_from(world.bodies().len()).unwrap_or(u64::MAX);
+            let season = u32::try_from(tick / ticks_per_season).unwrap_or(u32::MAX);
+            well_probe.season_ended(&brains, (tick / ticks_per_day, alive), season);
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
         let age_year = (tick - 1) / ticks_per_age_year + 1;
@@ -4444,6 +4463,7 @@ pub fn run_watched(
         search: search_probe,
         cost,
         inventory,
+        well: well_probe,
         objectives: objectives_probe,
         water: water_probe,
         learnt: learnt_json(&brains, &world),
@@ -7797,6 +7817,7 @@ mod tests {
             lands: None,
             helpers: 1,
             journal: None,
+            count_well: false,
         }
     }
 

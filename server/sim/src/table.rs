@@ -153,6 +153,18 @@ impl<K: Numbered, V> ById<K, V> {
         Self::default()
     }
 
+    /// The bytes it takes on the heap, its values' own heap aside: the
+    /// pages of slots, the ids kept beside (their content, not the tree's
+    /// room) and the packed values' room (a measure, the well's lot 1, 9
+    /// December 2026).
+    #[must_use]
+    pub fn table_bytes(&self) -> usize {
+        let pages = self.slots.pages.capacity() * size_of::<Option<Box<Page>>>()
+            + self.slots.pages.iter().flatten().count() * size_of::<Page>();
+        let beside = self.slots.beside.len() * (size_of::<K>() + size_of::<u32>());
+        pages + beside + self.values.capacity() * size_of::<(K, V)>()
+    }
+
     /// How many values it holds.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -533,6 +545,13 @@ impl<V> ByChunk<V> {
     #[must_use]
     pub fn len(&self) -> usize {
         self.table.len()
+    }
+
+    /// The bytes it takes on the heap, its values' own heap aside
+    /// ([`ById::table_bytes`], a measure).
+    #[must_use]
+    pub fn table_bytes(&self) -> usize {
+        self.table.table_bytes()
     }
 
     /// Whether it holds none.

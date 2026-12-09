@@ -1315,6 +1315,37 @@ or when it is emptied at every turn; the inventory counts every other (7 Decembe
   rocks, bearing plants and natural items, the map's tiles and woods (each a fixed capacity); the
   mental map's caches (one answer each, of its landmarks).
 
+## The well counted (`--count-well`)
+
+`well`, last in the file and only with `--count-well` (the well's lot 1, 9 December 2026; the
+project lead, 8 December: « prendre des métriques… réfléchir au fonctionnement actuel »): what the
+inventory did not count, at each season's end (`sim::brain::counted`, `vivarium/src/well.rs`).
+Without the flag nothing is noted, the run is as it was and the key is absent; with it, the run
+is the same to the bit (its notes change no mind, no memo, no order), and the noting costs some
+4.5 % of the run's instructions (611 × 96 on map C′: 2.3 % hashing the places ranked, 2.1 % the
+plants read).
+
+| Key | Meaning | Unit |
+|---|---|---|
+| `well[]` | One a season's end, the first season's first | list of objects |
+| `well[].day`, `well[].alive` | Journées elapsed by then; bodies alive | journées; count |
+| `well[].figures.season` | The season counted, from 1 | count |
+| `well[].figures.chunks/held` | Chunks whose trees and plants bearing food the brains hold (`Placed`) | count |
+| `well[].figures.chunks/held/bearers_sole` | Of them, those whose bearers' list the brains hold alone (`Arc::strong_count` 1): only those lists are the brains' memory; the others are the world's ground cache's too | count |
+| `well[].figures.chunks/held/read_this_season`, `read_last_season`, `unread_two_seasons` | Of them, last read by a mind this season, the season before, or neither | count |
+| `well[].figures.bytes/held/bearers_sole`, `bytes/held/bearers_shared` | The bearers' lists (with their `Arc` header), held alone or shared with the world | bytes |
+| `well[].figures.bytes/held/kinds`, `of_kind`, `yearly`, `tallies` | Per held chunk, summed: each bearer's kind number, its place among its kind, the year's crops (`Yearly`: room and arrays), the plants tallied by place and kind (`Tallies`: room of its four lists) | bytes |
+| `well[].figures.bytes/held/lru` | The cache itself: its packed entries' room (each with a `Held` inline and its chain) and its index by chunk; `bytes/held/lru/held_inline` is the `Held`s' part of it | bytes |
+| `well[].figures.chunks/shores`, `bytes/shores/lists`, `bytes/shores/lru` | The places to drink at: chunks held, their lists' room, the cache's entries and index | count; bytes |
+| `well[].figures.chunks/laid_food`, `bytes/laid_food/table`, `bytes/laid_food/food` | The food lying read: chunks, the table by chunk, the food lists' room | count; bytes |
+| `well[].figures.reads/season/bearers`, `reads/season/shores`, `reads/season/either` | Chunks a mind read this season: their trees and plants (a use of `Placed`, not a peek), their places to drink, either: the working set a bound by season keeps | count |
+| `well[].figures.minds` | Minds counted | count |
+| `well[].figures.bytes/map/landmarks`, `bytes/map/landmarks/bank_eyes`, `bytes/map/routes`, `bytes/map/thread`, `bytes/map/memos` | Summed over the minds, the mental maps' room: landmarks (of it, the six bank eyes every landmark carries), routes with their elbows, the day's thread and the walk, the memos of what it asked (lines barred, water known, barred by, leads, ways, ways from a landmark, lived index, neighbours) | bytes |
+| `well[].figures.map/obstacles` | Landmarks that are obstacles, the only ones whose bank eyes serve | count |
+| `well[].figures.judged/gather`, `judged/gather_here`, `judged/whole` | Since the start: places ranked at the gathering choice (`place_to_gather`) by what they are worth to the mind wherever it stands (what it saw bearing, its belief of the kind's hour, its arms' room); the same with where it stands and how it weighs a trip now; places weighed whole (walks, barred, worth) | count |
+| `well[].figures.judged/read`, `judged/read_place` | Since the start: places read standing at them (`read_place`) by every input it reads of each plant (its hour believed, spent, left alone, a mate at it, grams left, barred from where it stands); the same, what bars it aside | count |
+| `well[].figures.judged/*/again`, `judged/*/same` | Of those, the judgements of a place the mind had judged before; of them, those on the same inputs as its last judgement of it | count |
+
 ## Beside the data: the walks
 
 `NAME.walks.jsonl`, written beside `NAME.json` (4 December 2026), one JSON object a line. The
