@@ -416,6 +416,11 @@ impl Brains {
                 .unwrap_or(0)),
         );
         add("bytes/held/lru", n(chunks.heap_bytes()));
+        // The bound (the well's lot 2, 9 December 2026): the chunks ever
+        // placed, a bit each, and those let go and placed again.
+        add("bytes/held/placed_set", n(self.bearers.ever.bytes()));
+        add("chunks/let_go", self.bearers.let_go);
+        add("chunks/placed_again", self.bearers.again);
         add(
             "bytes/held/lru/held_inline",
             n(chunks.len() * size_of::<super::Held>()),
