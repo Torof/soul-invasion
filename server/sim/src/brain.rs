@@ -13900,15 +13900,18 @@ fn decide_own(
     {
         return None;
     }
+    // Its walk by its map (D53, amended 26 November 2026, then 4 December
+    // 2026): going elsewhere, it is over; stopped at a point of it, it
+    // walks the next leg. Read before a plant is given up (9 December
+    // 2026): arrived at an elbow of its walk to the plant, it has not
+    // stopped short of it, it walks on.
+    let at_elbow = point_reached(mind, here);
     if let Doing::ToGather(aim) = mind.doing
         && mind.stopped
+        && !at_elbow
     {
         stopped_short(world, id, mind, aim);
     }
-    // Its walk by its map (D53, amended 26 November 2026, then 4 December
-    // 2026): going elsewhere, it is over; stopped at a point of it, it
-    // walks the next leg.
-    let at_elbow = point_reached(mind, here);
     if let Doing::ToPlace(place) = mind.doing
         && mind.stopped
         && !at_elbow
