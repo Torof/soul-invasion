@@ -1836,6 +1836,26 @@ Each decision is recorded with its **reason** and its **consequences**. These ar
 - **Amended 3 December 2026 — the weigher's illness measured.** Each listener weighing a tale now notes whether its illness showed as it weighed (`Weighed::sick`, the vivarium's `move_calls[].weighed[].sick`), so the part of the fever in its urgency (N9) can be read apart. A measure only: nothing it decides changes.
 
 - **Amended 6 December 2026 — an obstacle crossed is still doubted by its age** (D53's amendment of that day): an obstacle is no longer let go when crossed or gone round; the passage it keeps is doubted with it, and a season unlived lets both go (`Fade::Doubt`, unchanged).
+- **Amended 9 December 2026 — one reading for the one believed best (trust, lot 1).** The project lead, 9 December 2026, on the trust synthesis (`content/ai-reserve/review/vivarium/lot-5/confiance/synthese-confiance-2026-12-09.md`): « c'est un oui pour tout… un très bon modèle de base… un seul cœur ». Two paths read a raw reputation credit (0 to 100, where 0 means nobody) as a credit (1 to 100, a belief):
+  - a call to move from one the listener believed best at living: its reputation credit plus its own record;
+  - the answer to « where is food? »: the place heard at the reputation credit of the one asked.
+
+  Every other path reads `memory::credit`: 50 + trust / 2, the jitter, less will / 4. So following a caller well made him less believed. Man 21 (733, journée 24): after 20 trials kept, his listeners read him at 28, below a stranger's 47 to 70, and 12 of 13 refused. Now:
+  - the call reads the ordinary credit of the trust at living (`Mind::call_credit`), whoever the listener believes best;
+  - the answer is heard at the credit of any place told at the fire (`credit_lasting` of the trust at exploring, its news's lasting).
+
+  Whom to ask is still whom it believes best. The reputation and the record stay as they are, folded as before (`trust_with` and `standing_in` stay; trust's lot 2 replaces the stores). Measured on map C′ × 96 journées, main 5d84b987 → this change:
+
+  | | 611 | 733 |
+  |---|---|---|
+  | listeners: accepted / refused / moot | 45 / 41 / 60 → 47 / 41 / 102 | 45 / 40 / 78 → 61 / 24 / 58 |
+  | joined | 76 → 115 | 98 → 124 |
+  | asked « where is food? » / answered | 40 / 21 → 39 / 18 | 45 / 25 → 50 / 33 |
+  | credits read below a stranger's (journée 32) | 40 of 565 → 0 | 41 of 567 → 3 |
+  | lost in the dark / nights out | 1 / 20 → 1 / 29 | 2 / 55 → 4 / 36 |
+  | alive / deaths | 75 / 19 → 75 / 19 | 67 / 21 → 74 / 18 |
+
+  On 733, man 21's 13 listeners who weigh his tale now read him at 62 to 79: 9 accept, 3 moot, 1 refuses, and 11 of 17 join, against 3. Tests: `following_a_caller_well_never_lowers_trust_in_him`, `a_mind_reads_whom_it_holds_as_a_call_reads_them`.
 
 ### D68 — Illness by its real roads: the breath within two tiles, the incubation, the clock's compression named
 
