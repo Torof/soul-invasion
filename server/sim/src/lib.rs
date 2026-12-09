@@ -2600,6 +2600,10 @@ pub struct World {
     /// know at every choice. Not stored; made again with the content.
     #[serde(skip)]
     crop_keys: Vec<u64>,
+    /// Each crop's pick number ([`crops::pick_number`]), worked out once
+    /// with the content, as `crop_keys`: what men picked is kept by it.
+    #[serde(skip)]
+    pick_numbers: Vec<u32>,
     /// The trees of the chunks asked for lately, placed once and shared
     /// ([`ground::Ground`]) with the server's threads, which take a handle
     /// as they take the map ([`World::shared_ground`]). Derived from the
@@ -2732,6 +2736,7 @@ impl<'de> serde::Deserialize<'de> for World {
             flora: Vec::new(),
             crops: Vec::new(),
             crop_keys: Vec::new(),
+            pick_numbers: Vec::new(),
             ground_cache: Arc::new(ground::Ground::default()),
             fires: burning::Fires::default(),
         };
@@ -2875,6 +2880,7 @@ impl World {
             flora: Vec::new(),
             crops: Vec::new(),
             crop_keys: Vec::new(),
+            pick_numbers: Vec::new(),
             ground_cache: Arc::new(ground::Ground::default()),
             fires: burning::Fires::default(),
         }
@@ -2933,6 +2939,9 @@ impl World {
             self.note_perishing(id);
         }
         self.crop_keys = self.crops.iter().map(crops::key_of).collect();
+        self.pick_numbers = (0..self.crops.len())
+            .map(|i| crops::pick_number(&self.crops, i))
+            .collect();
         for index in 0..self.bodies.len() {
             self.refresh_load(index, content);
         }
@@ -3097,19 +3106,27 @@ impl World {
         {
             return u32::MAX;
         }
-        let Some(crop) = self.crops.get(crop) else {
+        if crop >= self.crops.len() {
             return 0;
-        };
-        // Looked up without making the key's text: the picks of one
-        // source sit together, few of them.
-        changes
-            .picked
-            .range((source, String::new())..)
-            .take_while(|((s, _), _)| *s == source)
-            .find(|((_, g), _)| *g == crop.gives)
-            .map(|(_, p)| *p)
-            .filter(|p| p.year == year)
-            .map_or(0, |p| p.grams)
+        }
+        changes.picked.taken(source, self.pick_number(crop), year)
+    }
+
+    /// What the trees and plants bear (D45), in the content's order: a
+    /// crop's place there names it, as its pick number does what men
+    /// picked of it ([`crops::pick_number`]).
+    #[must_use]
+    pub fn crops(&self) -> &[crops::Crop] {
+        &self.crops
+    }
+
+    /// The pick number of the crop at `crop` (the content's order,
+    /// [`crops::pick_number`]): what men picked of it is kept by it.
+    fn pick_number(&self, crop: usize) -> u32 {
+        self.pick_numbers
+            .get(crop)
+            .copied()
+            .unwrap_or_else(|| crops::pick_number(&self.crops, crop))
     }
 
     /// The year whose crop `crop` (the content's order) is on its plants
@@ -3205,17 +3222,48 @@ impl World {
         let Some(bearer) = self.bearers_in(chunk).find(source) else {
             return 0;
         };
-        let Some((year, left)) = self.ripe_of(chunk, source, bearer.at, &bearer.kind, gives) else {
+        // [`World::ripe_of`], with the crop's place kept.
+        let changes = self.changes_in(chunk);
+        let Some((crop, year, left)) = self
+            .crops
+            .iter()
+            .enumerate()
+            .filter(|(_, crop)| *crop.on == *bearer.kind && crop.gives == gives)
+            .find_map(|(i, _)| {
+                let (year, left) = self.left_of(changes, source, bearer.at, i)?;
+                Some((i, year, left))
+            })
+        else {
             return 0;
         };
         let taken = grams.min(left);
-        self.record_pick(chunk, source, gives, year, taken);
+        self.record_pick(chunk, source, crop, year, taken);
         taken
     }
 
-    /// Counts `grams` picked of the crop giving `gives`, of `year`, on
-    /// `source` of `chunk` ([`World::pick`]); nothing when 0.
+    /// Counts `grams` picked of the crop at `crop` (the content's order),
+    /// of `year`, on `source` of `chunk` ([`World::pick`]); nothing when 0.
     fn record_pick(
+        &mut self,
+        chunk: ChunkPos,
+        source: crops::Source,
+        crop: usize,
+        year: u64,
+        grams: u32,
+    ) {
+        if grams == 0 {
+            return;
+        }
+        let number = self.pick_number(crop);
+        let changes = Arc::make_mut(self.changes.get_or_insert_with(chunk, Arc::default));
+        changes.picked.add(source, number, year, grams);
+        changes.version += 1;
+    }
+
+    /// [`World::record_pick`] of the crop giving `gives` on `source`'s
+    /// kind, for the tests that name it.
+    #[cfg(test)]
+    pub(crate) fn record_pick_named(
         &mut self,
         chunk: ChunkPos,
         source: crops::Source,
@@ -3223,54 +3271,43 @@ impl World {
         year: u64,
         grams: u32,
     ) {
-        if grams == 0 {
-            return;
-        }
-        let per_year =
-            (self.calendar.ticks_per_day() * u64::from(self.calendar.days_per_cycle())).max(1);
-        let this_year = self.tick.0 / per_year + 1;
-        let changes = Arc::make_mut(self.changes.get_or_insert_with(chunk, Arc::default));
-        // The picks of a crop's year before last are read no more (keep
-        // what is read, 7 December 2026): a crop's year is the cycle's or,
-        // for a crop across the cycle's turn, the one before
-        // ([`crops::on_plant`]); an older pick is whole again.
-        changes.forget_picked_before(this_year.saturating_sub(1));
-        // Looked up without making the key's text, as `left_of` reads it:
-        // the key is made only for a crop picked for the first time.
-        let known = changes
-            .picked
-            .range_mut((source, String::new())..)
-            .take_while(|((s, _), _)| *s == source)
-            .find(|((_, g), _)| *g == gives)
-            .map(|(_, p)| p);
-        match known {
-            Some(picked) => {
-                let before = if picked.year == year { picked.grams } else { 0 };
-                *picked = changes::Picked {
-                    year,
-                    grams: before + grams,
-                };
-            }
-            None => {
-                changes
-                    .picked
-                    .insert((source, gives.to_owned()), changes::Picked { year, grams });
-            }
-        }
-        changes.version += 1;
+        let crop = crops::pick_number_of(&self.crops, gives).expect("a crop gives it");
+        let crop = usize::try_from(crop).expect("a crop's place");
+        self.record_pick(chunk, source, crop, year, grams);
     }
 
-    /// Forgets, in every chunk, the picks of a crop's year before last,
-    /// as the cycle `cycle` starts (the year's crops kept light, 8 December
-    /// 2026): read no more, as [`World::record_pick`] forgets them where
-    /// men pick again, here where nobody does. A crop's year is the
-    /// cycle's or the one before ([`crops::on_plant`]), so no read changes:
-    /// the chunk's version stays, as men changed nothing.
-    fn forget_old_picks(&mut self, cycle: u64) {
-        let before = cycle.saturating_sub(1);
+    /// Lets go, in every chunk, the picks of a crop's years gone (the
+    /// world by level of detail, lot 2, 9 December 2026), at each
+    /// journée's start: a crop's picks are read only in the year whose crop
+    /// is on the plants ([`World::left_of`], [`crops::on_plant`]), and a
+    /// crop's years only move on, so the picks of a year before the one
+    /// on the plants now or, out of its season, the next to come
+    /// ([`crops::year_from`]) are read no more: a crop off its plants is
+    /// let go, and a crop burnt before its season is kept for it. Before,
+    /// they were kept until the next cycle's start but one. No read
+    /// changes: the chunk's version stays, as men changed nothing.
+    fn forget_gone_picks(&mut self) {
+        // Each pick number's earliest year still to be read: crops of
+        // other kinds may give its material.
+        let mut from: Vec<(u32, u64)> = Vec::with_capacity(self.crops.len());
+        for (i, crop) in self.crops.iter().enumerate() {
+            let (number, year) = (
+                self.pick_number(i),
+                crops::year_from(crop, &self.calendar, self.tick),
+            );
+            match from.iter_mut().find(|(n, _)| *n == number) {
+                Some((_, earliest)) => *earliest = (*earliest).min(year),
+                None => from.push((number, year)),
+            }
+        }
+        let keep = |crop: u32, year: u64| {
+            from.iter()
+                .find(|(n, _)| *n == crop)
+                .is_none_or(|&(_, earliest)| year >= earliest)
+        };
         for changes in self.changes.values_mut_unordered() {
-            if changes.picked.values().any(|p| p.year < before) {
-                Arc::make_mut(changes).forget_picked_before(before);
+            if changes.picked.any_gone(keep) {
+                Arc::make_mut(changes).picked.retain(keep);
             }
         }
     }
@@ -3578,17 +3615,19 @@ impl World {
     }
 
     /// The picks the world holds (D45), summed over the chunks, and the
-    /// bytes they take ([`changes::ChunkChanges::picked_bytes`]): a
+    /// bytes they take ([`changes::Picks::heap_bytes`]): a
     /// measure's question (`--count-well`, the world by level of detail,
     /// lot 2, 9 December 2026).
     #[must_use]
     pub fn picks_held(&self) -> (u64, u64) {
-        self.changes.values_unordered().fold((0, 0), |(n, bytes), c| {
-            (
-                n + u64::try_from(c.picked.len()).unwrap_or(u64::MAX),
-                bytes + c.picked_bytes(),
-            )
-        })
+        self.changes
+            .values_unordered()
+            .fold((0, 0), |(n, bytes), c| {
+                (
+                    n + u64::try_from(c.picked.len()).unwrap_or(u64::MAX),
+                    bytes + c.picked.heap_bytes(),
+                )
+            })
     }
 
     /// What men changed in `chunk`, if anything.
@@ -4262,8 +4301,8 @@ impl World {
             self.rot_away(rules, events);
             self.water_day(rules, events);
         }
-        if now.is_day_start() && now.day_of_cycle == 1 {
-            self.forget_old_picks(now.cycle);
+        if now.is_day_start() {
+            self.forget_gone_picks();
         }
         if now.is_season_start() {
             events.push(Event::SeasonStarted {
@@ -5381,7 +5420,8 @@ impl World {
             {
                 work.crop = crop;
             }
-            let Some((year, left)) = crop.and_then(|c| self.ripe_of_crop(chunk, source, at, c))
+            let Some((crop, (year, left))) =
+                crop.and_then(|c| Some((c, self.ripe_of_crop(chunk, source, at, c)?)))
             else {
                 self.stop_work(index, WorkEnd::Bare, events);
                 continue;
@@ -5389,7 +5429,7 @@ impl World {
             let room = self.bodies[index].food_room_g(&rules.movement);
             let grams = due.min(left).min(room);
             if grams > 0 {
-                self.record_pick(chunk, source, &gives, year, grams);
+                self.record_pick(chunk, source, crop, year, grams);
                 events.push(Event::CropPicked {
                     chunk,
                     version: self.chunk_version(chunk),

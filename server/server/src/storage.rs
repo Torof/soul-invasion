@@ -30,8 +30,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, params};
-use sim::changes::{ChunkChanges, Construction, Picked, Planted, Scar, Stage};
-use sim::crops::{PlantKey, Source};
+use sim::changes::{ChunkChanges, Construction, Planted, Scar, Stage};
+use sim::crops::{Crop, PlantKey, Source};
 use sim::ground::Version;
 use sim::plan::Continent;
 use sim::trees::TreeKey;
@@ -361,7 +361,7 @@ impl Storage for Sqlite {
         self.written.clear();
         for row in rows {
             let (chunk, version, format, data) = row?;
-            let changes = decode_changes(chunk, version, format, &data).ok_or(
+            let changes = decode_changes(chunk, version, format, &data, world.crops()).ok_or(
                 StorageError::ChunkChanges {
                     x: chunk.x,
                     y: chunk.y,
@@ -398,7 +398,7 @@ impl Storage for Sqlite {
                     version,
                     CHUNK_CHANGES_FORMAT_VERSION,
                     db_int(world.tick().0)?,
-                    encode_changes(chunk, changes),
+                    encode_changes(chunk, changes, world.crops()),
                 ],
             )?;
         }
@@ -460,12 +460,15 @@ impl Storage for Sqlite {
 /// its stage (0 to 3), its day. A construction: its kind's id, its tile
 /// in the chunk (`y × 32 + x`), its day. A crop picked: what bore it (0
 /// and a tree's key, or 1 and a plant's place in millimetres, east then
-/// south), the material's id, the crop's year, the grams taken. A marked
+/// south), the material's id, the crop's year, the grams taken; one a
+/// tree or plant and material, in that order (the world holds them by the
+/// crop's pick number, `crops` naming its material: [`sim::changes::Picks`]).
+/// A marked
 /// trunk (D57, amended 27 and 28 November 2026), in the keys' order: the
 /// tree's key, the square millimetres of its trunk's section cut
 /// through, the pieces of bark lifted, the journée of the last mark, and
 /// the journées from it to the one by which the marks have healed.
-fn encode_changes(chunk: ChunkPos, changes: &ChunkChanges) -> Vec<u8> {
+fn encode_changes(chunk: ChunkPos, changes: &ChunkChanges, crops: &[Crop]) -> Vec<u8> {
     fn varint(out: &mut Vec<u8>, mut value: u64) {
         while value >= 0x80 {
             out.push(u8::try_from(value & 0x7f).expect("seven bits") | 0x80);
@@ -514,8 +517,19 @@ fn encode_changes(chunk: ChunkPos, changes: &ChunkChanges) -> Vec<u8> {
         );
         varint(&mut out, built.day);
     }
-    varint(&mut out, changes.picked.len() as u64);
-    for ((source, gives), picked) in &changes.picked {
+    // In the order a map keyed by what bore it and the material held
+    // them, as before the picks were kept narrow (9 December 2026).
+    let mut picked: Vec<(Source, &str, u64, u32)> = changes
+        .picked
+        .iter()
+        .map(|(source, crop, year, grams)| {
+            let crop = usize::try_from(crop).expect("a crop's place");
+            (source, crops[crop].gives.as_str(), year, grams)
+        })
+        .collect();
+    picked.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    varint(&mut out, picked.len() as u64);
+    for (source, gives, year, grams) in picked {
         match source {
             Source::Tree(key) => {
                 varint(&mut out, 0);
@@ -528,8 +542,8 @@ fn encode_changes(chunk: ChunkPos, changes: &ChunkChanges) -> Vec<u8> {
             }
         }
         text(&mut out, gives);
-        varint(&mut out, picked.year);
-        varint(&mut out, u64::from(picked.grams));
+        varint(&mut out, year);
+        varint(&mut out, u64::from(grams));
     }
     varint(&mut out, changes.scars.len() as u64);
     for (key, scar) in &changes.scars {
@@ -544,7 +558,8 @@ fn encode_changes(chunk: ChunkPos, changes: &ChunkChanges) -> Vec<u8> {
 
 /// The changes [`encode_changes`] wrote for `chunk` at `version`, in
 /// `format` (1 to 3); `None` if the bytes are damaged or the format
-/// unknown. An older format has no marked trunk: none is read.
+/// unknown. An older format has no marked trunk: none is read. A pick of
+/// a material no crop of `crops` gives is read no more, and let go.
 #[allow(
     clippy::too_many_lines,
     reason = "one straight reading, top to bottom; splitting it would scatter the rule"
@@ -554,6 +569,7 @@ fn decode_changes(
     version: Version,
     format: u32,
     data: &[u8],
+    crops: &[Crop],
 ) -> Option<ChunkChanges> {
     struct Bytes<'a>(&'a [u8]);
     impl Bytes<'_> {
@@ -661,9 +677,9 @@ fn decode_changes(
             let gives = bytes.text()?;
             let year = bytes.varint()?;
             let grams = u32::try_from(bytes.varint()?).ok()?;
-            changes
-                .picked
-                .insert((source, gives), Picked { year, grams });
+            if let Some(crop) = sim::crops::pick_number_of(crops, &gives) {
+                changes.picked.set(source, crop, year, grams);
+            }
         }
     }
     if format >= 3 {
@@ -1308,7 +1324,11 @@ mod tests {
     use sim::{Calendar, Tick};
 
     fn content() -> Arc<Content> {
-        Arc::new(Content::sample())
+        // With the repository's crops: they name what the worlds' picks
+        // are of ([`sim::crops::pick_number`]).
+        let mut content = Content::sample();
+        content.crops = crops();
+        Arc::new(content)
     }
 
     fn world_at(ticks: u64) -> World {
@@ -1629,6 +1649,21 @@ mod tests {
 
     /// Changes of every kind, in a chunk east of the map and one west of
     /// it, at the far end of the cells keys name.
+    /// The repository's crops: they name the materials picked.
+    fn crops() -> Vec<sim::crops::Crop> {
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../content/crops.ron"
+        ))
+        .unwrap();
+        sim::crops::parse(&text).unwrap()
+    }
+
+    /// The pick number of the crop giving `gives` ([`sim::crops::pick_number_of`]).
+    fn number(gives: &str) -> u32 {
+        sim::crops::pick_number_of(&crops(), gives).unwrap()
+    }
+
     fn every_kind_of_change() -> Vec<(ChunkPos, ChunkChanges)> {
         let key = |bits| TreeKey::from_bits(bits).expect("a key");
         let east = ChunkPos::new(5, 3);
@@ -1676,25 +1711,16 @@ mod tests {
                 whole_day: 108,
             },
         );
-        a.picked.insert(
-            (Source::Tree(key(0x0888)), "hazelnuts".to_owned()),
-            Picked {
-                year: 3,
-                grams: 4200,
-            },
-        );
-        a.picked.insert(
-            (
-                Source::Plant(PlantKey {
-                    x_mm: 31_999,
-                    y_mm: 0,
-                }),
-                "blackberries".to_owned(),
-            ),
-            Picked {
-                year: u64::MAX,
-                grams: u32::MAX,
-            },
+        a.picked
+            .set(Source::Tree(key(0x0888)), number("hazelnuts"), 3, 4200);
+        a.picked.set(
+            Source::Plant(PlantKey {
+                x_mm: 31_999,
+                y_mm: 0,
+            }),
+            number("blackberries"),
+            u64::MAX,
+            u32::MAX,
         );
         a.built.push(Construction {
             kind: "hut".to_owned(),
@@ -1717,29 +1743,31 @@ mod tests {
     fn chunk_changes_of_format_1_are_read_with_nothing_picked() {
         // Format 1 was format 2 without its fifth list.
         for (chunk, mut changes) in every_kind_of_change() {
-            changes.picked.clear();
+            changes.picked = sim::changes::Picks::default();
             changes.scars.clear();
-            let mut bytes = encode_changes(chunk, &changes);
+            let mut bytes = encode_changes(chunk, &changes, &crops());
             assert_eq!(bytes.pop(), Some(0), "an empty sixth list");
             assert_eq!(bytes.pop(), Some(0), "an empty fifth list");
-            let back = decode_changes(chunk, changes.version, 1, &bytes);
+            let back = decode_changes(chunk, changes.version, 1, &bytes, &crops());
             assert_eq!(back.as_ref(), Some(&changes));
         }
         // A plant's place outside its chunk is damage.
         let mut far = ChunkChanges::default();
-        far.picked.insert(
-            (
-                Source::Plant(PlantKey {
-                    x_mm: 32_000,
-                    y_mm: 0,
-                }),
-                "x".to_owned(),
-            ),
-            Picked { year: 0, grams: 1 },
+        far.picked.set(
+            Source::Plant(PlantKey {
+                x_mm: 32_000,
+                y_mm: 0,
+            }),
+            number("hazelnuts"),
+            0,
+            1,
         );
-        let mut bytes = encode_changes(ChunkPos::new(0, 0), &far);
+        let mut bytes = encode_changes(ChunkPos::new(0, 0), &far, &crops());
         assert_eq!(bytes.pop(), Some(0), "an empty sixth list");
-        assert_eq!(decode_changes(ChunkPos::new(0, 0), 1, 2, &bytes), None);
+        assert_eq!(
+            decode_changes(ChunkPos::new(0, 0), 1, 2, &bytes, &crops()),
+            None
+        );
     }
 
     #[test]
@@ -1752,15 +1780,18 @@ mod tests {
                 chunk.x < 0 || !changes.scars.is_empty(),
                 "a marked trunk among the changes"
             );
-            let with = encode_changes(chunk, &changes);
+            let with = encode_changes(chunk, &changes, &crops());
             changes.scars.clear();
-            let mut bytes = encode_changes(chunk, &changes);
+            let mut bytes = encode_changes(chunk, &changes, &crops());
             assert_eq!(bytes.pop(), Some(0), "an empty sixth list");
-            let back = decode_changes(chunk, changes.version, 2, &bytes);
+            let back = decode_changes(chunk, changes.version, 2, &bytes, &crops());
             assert_eq!(back.as_ref(), Some(&changes));
             // The sixth list is not of format 2.
             if with.len() > bytes.len() + 1 {
-                assert_eq!(decode_changes(chunk, changes.version, 2, &with), None);
+                assert_eq!(
+                    decode_changes(chunk, changes.version, 2, &with, &crops()),
+                    None
+                );
             }
         }
         // A mark on a felled tree, two on one tree, or a mark of nothing
@@ -1768,24 +1799,33 @@ mod tests {
         let key = TreeKey::from_bits(0x0888).unwrap();
         let mut felled = ChunkChanges::default();
         felled.felled.insert(key);
-        let mut bytes = encode_changes(ChunkPos::new(0, 0), &felled);
+        let mut bytes = encode_changes(ChunkPos::new(0, 0), &felled, &crops());
         assert_eq!(bytes.pop(), Some(0));
         let (lo, hi) = (0x08_u8 | 0x80, 0x11_u8);
         bytes.extend([1, lo, hi, 5, 0, 3, 9]);
-        assert_eq!(decode_changes(ChunkPos::new(0, 0), 1, 3, &bytes), None);
-        let mut twice = encode_changes(ChunkPos::new(0, 0), &ChunkChanges::default());
+        assert_eq!(
+            decode_changes(ChunkPos::new(0, 0), 1, 3, &bytes, &crops()),
+            None
+        );
+        let mut twice = encode_changes(ChunkPos::new(0, 0), &ChunkChanges::default(), &crops());
         assert_eq!(twice.pop(), Some(0));
         let empty = twice.clone();
         twice.extend([2, lo, hi, 5, 0, 3, 9, lo, hi, 6, 0, 3, 9]);
-        assert_eq!(decode_changes(ChunkPos::new(0, 0), 1, 3, &twice), None);
+        assert_eq!(
+            decode_changes(ChunkPos::new(0, 0), 1, 3, &twice, &crops()),
+            None
+        );
         let mut nothing = empty.clone();
         nothing.extend([1, lo, hi, 0, 0, 3, 9]);
-        assert_eq!(decode_changes(ChunkPos::new(0, 0), 1, 3, &nothing), None);
+        assert_eq!(
+            decode_changes(ChunkPos::new(0, 0), 1, 3, &nothing, &crops()),
+            None
+        );
         // The same tree marked once is read: its notch, its bark, the
         // journée, and the journée it is whole again.
         let mut marked = empty;
         marked.extend([1, lo, hi, 5, 2, 3, 9]);
-        let read = decode_changes(ChunkPos::new(0, 0), 1, 3, &marked).expect("read");
+        let read = decode_changes(ChunkPos::new(0, 0), 1, 3, &marked, &crops()).expect("read");
         assert_eq!(
             read.scars[&key],
             Scar {
@@ -1823,8 +1863,9 @@ mod tests {
         assert_eq!(world.changes_in(chunk), Some(&kept));
         // Stored with a tree whose marks have healed by today.
         changes.scars.insert(key(0x0890), scar(today));
-        let bytes = encode_changes(chunk, &changes);
-        let read = decode_changes(chunk, 5, CHUNK_CHANGES_FORMAT_VERSION, &bytes).unwrap();
+        let bytes = encode_changes(chunk, &changes, &crops());
+        let read =
+            decode_changes(chunk, 5, CHUNK_CHANGES_FORMAT_VERSION, &bytes, &crops()).unwrap();
         assert_eq!(read.scars.len(), 2, "the bytes keep both");
         world.restore_changes(chunk, read);
         assert_eq!(world.changes_in(chunk), Some(&kept));
@@ -1847,26 +1888,36 @@ mod tests {
     fn chunk_changes_round_trip_through_sqlite() {
         // The bytes alone, every kind of change, and nothing at all.
         for (chunk, changes) in every_kind_of_change() {
-            let bytes = encode_changes(chunk, &changes);
-            let back = decode_changes(chunk, changes.version, CHUNK_CHANGES_FORMAT_VERSION, &bytes);
+            let bytes = encode_changes(chunk, &changes, &crops());
+            let back = decode_changes(
+                chunk,
+                changes.version,
+                CHUNK_CHANGES_FORMAT_VERSION,
+                &bytes,
+                &crops(),
+            );
             assert_eq!(back.as_ref(), Some(&changes));
             // Damaged bytes are refused, never misread.
             let format = CHUNK_CHANGES_FORMAT_VERSION;
             for cut in 0..bytes.len() {
                 assert_eq!(
-                    decode_changes(chunk, 1, format, &bytes[..cut]),
+                    decode_changes(chunk, 1, format, &bytes[..cut], &crops()),
                     None,
                     "cut at {cut}"
                 );
             }
             let mut longer = bytes.clone();
             longer.push(0);
-            assert_eq!(decode_changes(chunk, 1, format, &longer), None);
-            assert_eq!(decode_changes(chunk, 1, 4, &bytes), None, "unknown format");
+            assert_eq!(decode_changes(chunk, 1, format, &longer, &crops()), None);
+            assert_eq!(
+                decode_changes(chunk, 1, 4, &bytes, &crops()),
+                None,
+                "unknown format"
+            );
         }
         let none = ChunkChanges::default();
         assert_eq!(
-            encode_changes(ChunkPos::new(0, 0), &none),
+            encode_changes(ChunkPos::new(0, 0), &none, &crops()),
             [0, 0, 0, 0, 0, 0]
         );
         // Through a database file, closed and opened again.
