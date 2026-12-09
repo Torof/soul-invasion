@@ -2330,6 +2330,10 @@ impl Searches {
 pub struct World {
     calendar: Calendar,
     tick: Tick,
+    /// The game time at a tick, kept as the tick moves: read thousands of
+    /// times a tick ([`World::time`]). Derived, never written.
+    #[serde(skip)]
+    now: (Tick, GameTime),
     /// Whether bodies are born, couple and die of illness and old age
     /// (lot 3 C, D49): off in the game, on in the vivarium alone. A world
     /// saved before it has it off.
@@ -2657,6 +2661,7 @@ impl<'de> serde::Deserialize<'de> for World {
         let mut world = Self {
             calendar: stored.calendar,
             tick: stored.tick,
+            now: (stored.tick, stored.calendar.time_at(stored.tick)),
             life: stored.life,
             life_seed: 0,
             map: stored.map,
@@ -2801,6 +2806,7 @@ impl World {
     /// Creates a world on a given map with no bodies.
     pub fn empty(calendar: Calendar, map: Map) -> Self {
         Self {
+            now: (Tick(0), calendar.time_at(Tick(0))),
             calendar,
             tick: Tick(0),
             life: false,
@@ -3346,7 +3352,12 @@ impl World {
 
     /// The current game time.
     pub fn time(&self) -> GameTime {
-        self.calendar.time_at(self.tick)
+        let (at, now) = self.now;
+        if at == self.tick {
+            now
+        } else {
+            self.calendar.time_at(self.tick)
+        }
     }
 
     /// The ground.
@@ -4215,6 +4226,7 @@ impl World {
         }
         let was_night = self.is_night(rules);
         self.tick.0 += 1;
+        self.now = (self.tick, self.calendar.time_at(self.tick));
         let now = self.time();
         if now.is_day_start() {
             events.push(Event::DayStarted { day: now.day });
