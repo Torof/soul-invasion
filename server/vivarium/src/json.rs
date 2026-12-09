@@ -285,6 +285,10 @@ impl Report {
                         "away": n.away,
                         "asleep": n.asleep,
                         "in_company": n.in_company,
+                        "chose": n.chose,
+                        "chose_tiles": n.chose_tiles,
+                        "away_chose": n.away_chose,
+                        "away_chose_tiles": n.away_chose_tiles,
                     })
                 })
                 .collect(),

@@ -23707,6 +23707,53 @@ mod tests {
             .summary(&world, &brains.food, chunk, (side, reach))
             .expect("placed");
         assert_eq!(brains.bearers.made, made + 1, "a pick");
+        // A pick in a chunk beside, out of the strip a patch reaches: kept;
+        // one of its kind in the strip: made again.
+        let origin = chunk.origin();
+        let wide = i32::try_from(CHUNK_SIZE).expect("small");
+        let in_strip = |t: Pos| {
+            (origin.x - reach..origin.x + wide + reach).contains(&t.x)
+                && (origin.y - reach..origin.y + wide + reach).contains(&t.y)
+        };
+        let beside: Vec<(ChunkPos, Source, usize, bool)> = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+            .into_iter()
+            .flat_map(|(dx, dy)| {
+                let other = ChunkPos::new(chunk.x + dx, chunk.y + dy);
+                let b = world.bearers_in(other);
+                (0..b.len())
+                    .filter_map(|i| {
+                        let crop = brains
+                            .food
+                            .now(*brains.food.numbers.get(&**b.kind(i))?)?
+                            .crop;
+                        world.crop_on_plants(crop)?;
+                        Some((other, b.source(i), crop, in_strip(b.at(i).tile())))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let mut pick = |world: &mut World, strip: bool| {
+            let &(other, source, crop, _) = beside.iter().find(|p| {
+                p.3 == strip && (!strip || rules.crops[p.2].on == rules.crops[bears.crop].on)
+            })?;
+            let (year, _) = world.crop_on_plants(crop)?;
+            world.record_pick_named(other, source, &rules.crops[crop].gives, year, 5);
+            Some(())
+        };
+        let made = brains.bearers.made;
+        pick(&mut world, false).expect("a plant beside, out of the strip");
+        brains
+            .bearers
+            .summary(&world, &brains.food, chunk, (side, reach))
+            .expect("placed");
+        assert_eq!(brains.bearers.made, made, "a pick out of the strip");
+        if pick(&mut world, true).is_some() {
+            brains
+                .bearers
+                .summary(&world, &brains.food, chunk, (side, reach))
+                .expect("placed");
+            assert_eq!(brains.bearers.made, made + 1, "a pick in the strip");
+        }
     }
 
     #[test]
