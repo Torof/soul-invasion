@@ -3311,7 +3311,7 @@ pub fn run_watched(
         if tick.is_multiple_of(ticks_per_season) {
             let alive = u64::try_from(world.bodies().len()).unwrap_or(u64::MAX);
             let season = u32::try_from(tick / ticks_per_season).unwrap_or(u32::MAX);
-            well_probe.season_ended(&brains, (tick / ticks_per_day, alive), season);
+            well_probe.season_ended((&world, &brains), (tick / ticks_per_day, alive), season);
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
         let age_year = (tick - 1) / ticks_per_age_year + 1;

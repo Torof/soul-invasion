@@ -174,19 +174,15 @@ pub(super) fn plans(
     // camp read as here).
     let night_risk = night_out_risk(world, rules, (id, body, here, camp), mind, memory, None);
     let (night_left, night_whole) = night_ahead(world, mind);
-    let pace = u64::from(mind.night_pace.unwrap_or(1000).clamp(1, 1000));
-    let per_minute = (world.calendar().ticks_per_day() / 1440).max(1);
-    let walk_dark = walk_min.saturating_sub(light_min) * 1000 / pace * per_minute;
-    let share = |ticks: u64| {
-        i64::try_from(ticks.min(night_left) * 1000 / night_whole.max(1)).unwrap_or(1000)
-    };
     // Its belief of the dark prices the walk by its minutes in the dark, as
     // the night out is priced by the hours out in it (6 December 2026: a
     // flat price laid bodies down a minute from their fire, to dodge a small
     // chance of the very night out they chose; measured, the lost grow with
     // the walk: 1 in 288 under 3 minutes, 11 % beyond half an hour).
-    let home_risk = (dark_risk_walk + night_risk) * share(walk_dark) / 1000;
-    let lie_risk = night_risk * share(night_left) / 1000;
+    let walk_share = dark_share(world, mind, dark_minutes(mind, (walk_min, light_min)));
+    let home_risk = (dark_risk_walk + night_risk) * walk_share / 1000;
+    let lie_risk =
+        night_risk * i64::try_from(night_left * 1000 / night_whole.max(1)).unwrap_or(1000) / 1000;
     // Hungry, a meal tonight: at its hearth, or what it sees here; at most
     // its hunger.
     let hunger_kj = if seen.hungry {
@@ -391,6 +387,28 @@ pub(super) fn night_out_kinds(rules: &Content) -> Vec<u8> {
         .collect()
 }
 
+/// The minutes a walk of `walk_min` minutes at its day's pace walks in
+/// the dark, `light_min` minutes of light left: the part past the light,
+/// at its pace in the dark as it learnt it ([`Mind::night_pace`]; its
+/// day's pace if it never walked in the dark). The walk home of [`plans`]
+/// and a search of a way round in the dark (the dark weighed, 8 December
+/// 2026) read it alike.
+pub(super) fn dark_minutes(mind: &Mind, (walk_min, light_min): (u64, u64)) -> u64 {
+    let pace = u64::from(mind.night_pace.unwrap_or(1000).clamp(1, 1000));
+    walk_min.saturating_sub(light_min) * 1000 / pace
+}
+
+/// The share of the night ahead as `mind` knows it ([`night_ahead`]), in
+/// per mille of the whole night, that `dark_min` minutes of walking in the
+/// dark spend ([`dark_minutes`]): the measure its beliefs price a walk in
+/// the dark by, as a night out by the hours out in it (6 December 2026).
+pub(super) fn dark_share(world: &World, mind: &Mind, dark_min: u64) -> i64 {
+    let (night_left, night_whole) = night_ahead(world, mind);
+    let per_minute = (world.calendar().ticks_per_day() / 1440).max(1);
+    let ticks = dark_min * per_minute;
+    i64::try_from(ticks.min(night_left) * 1000 / night_whole.max(1)).unwrap_or(1000)
+}
+
 /// The night ahead of a body as it knows it (its [`super::Sky`], never the
 /// calendar), in ticks: what is left of it and its whole length. By day,
 /// the whole night lies ahead; in the night, the night it last lived less
@@ -415,7 +433,18 @@ fn night_ahead(world: &World, mind: &Mind) -> (u64, u64) {
 /// beliefs put on a night out here ([`night_out_risk`]), by its caution.
 /// A place it would gather at and lie at tonight is priced as here: whom
 /// it would lie with there, it does not know. `u64::MAX` (no such plan):
-/// the frame off, or a child the hearth feeds (the children's lot).
+/// the frame off.
+///
+/// A child that lives by another's voice lies not out by choice (D69,
+/// step 3): `u64::MAX` too, but while its search of a way round home goes
+/// on (the dark weighed, 8 December 2026; the project lead: « encore une
+/// règle écrite… Il va falloir réfléchir à un système »). Then its night
+/// out is priced, and what it weighs going on against: the same, and the
+/// law of attachment, its figure lying elsewhere tonight (« ma figure dort
+/// là-bas »): its force ([`super::attachment_force_in`]), the alarm whole
+/// in the dark. Before, its price was without end, and the light written
+/// cut its search instead. Computed only then: its walks by day are
+/// weighed as before.
 pub(super) fn out_kj(
     world: &World,
     rules: &Content,
@@ -434,9 +463,15 @@ pub(super) fn out_kj(
             false,
             u64::from(rules.needs.pooling.fed_until_years) * 1000,
         );
-    if child {
+    let searching_home = mind.detour.is_some_and(|d| d.goal == mind.ways.home);
+    if child && !searching_home {
         return u64::MAX;
     }
+    let attached = if child && figure_away(world, rules, (mind, here)) {
+        super::attachment_force_in(world, rules, (body, mind), too_dark(world, rules, here)).max(0)
+    } else {
+        0
+    };
     let night = worth::night_here(world, rules, (id, mind), here);
     let at_home = mind.home_night.unwrap_or(night);
     let lack = |n| i64::try_from(worth::night_ties(rules, mind.sociable, n)).unwrap_or(0);
@@ -450,6 +485,17 @@ pub(super) fn out_kj(
         Some(night),
     ) * caution_percent(rules, mind.will)
         / 100;
-    let permille = u64::try_from(ties + risk).unwrap_or(0);
+    let permille = u64::try_from(ties + risk + attached).unwrap_or(0);
     permille * need_kj_per_day(rules, body) / 1000
+}
+
+/// Whether `mind`'s attachment figure, alive, would lie elsewhere than
+/// with it tonight were it to lie at `here`: not within the fire's reach
+/// of it (`trials.imitate_tiles`, whom it would lie with,
+/// [`worth::night_here`]).
+fn figure_away(world: &World, rules: &Content, (mind, here): (&Mind, Pos)) -> bool {
+    let reach = i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
+    super::figure_of(world, mind)
+        .and_then(|f| world.body(f))
+        .is_some_and(|f| !within(f.pos(), here, reach))
 }
