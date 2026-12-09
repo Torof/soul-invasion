@@ -3998,6 +3998,22 @@ pub const STOP_NOTHING: u8 = 3;
 /// Night fell.
 pub const STOP_NIGHT: u8 = 4;
 
+/// Why it walks home now, one of the `STOP_` reasons: the night come,
+/// else carrying what it wanted, else its group ended, else nothing left
+/// it knew of. The first of a day is kept in `Mind::stop` (a measure); each
+/// is the root of its walk home ([`objective::Slot::say_home`]).
+fn home_reason(night: bool, full: bool, group_home: bool) -> u8 {
+    if night {
+        STOP_NIGHT
+    } else if full {
+        STOP_FULL
+    } else if group_home {
+        STOP_GROUP
+    } else {
+        STOP_NOTHING
+    }
+}
+
 /// What a caller's review says of a companion (D56, PR 1 ter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Review {
@@ -14400,7 +14416,7 @@ fn decide_own(
         // Stopped short of its camp, or at the point of its walk by its
         // map it walked to (D53, amended 25 November 2026, then 4 December
         // 2026): its map's way, point by point ([`way_back`]).
-        mind.slot.say(Means::GoHome);
+        mind.slot.say_home(home_reason(night, full, group_home));
         // In the dark, the world stopped it short (water or rock at its
         // feet, where its way, as it walked it by its sense of its own
         // motion, did not go), and it does not see its camp: it is off
@@ -14731,17 +14747,9 @@ fn decide_own(
         mind.carte.walk = None;
     }
     let target = aimed;
-    mind.slot.say(Means::GoHome);
+    let reason = home_reason(night, full, group_home);
+    mind.slot.say_home(reason);
     if mind.stop.is_none() {
-        let reason = if night {
-            STOP_NIGHT
-        } else if full {
-            STOP_FULL
-        } else if group_home {
-            STOP_GROUP
-        } else {
-            STOP_NOTHING
-        };
         mind.stop = Some((reason, carried_kj(world, rules, id)));
     }
     decision(Intention::MoveTo { body: id, target }, why)
@@ -19614,6 +19622,7 @@ fn rest_or_walk(
             mind.wake_at = Some(mind.wake_at.map_or(until, |w| w.min(until)));
             mind.doing = Doing::Nothing;
             mind.slot.chooses_none();
+            mind.slot.rest_serves();
             news.push(News::Rested {
                 body: id,
                 minutes: u32::try_from(minutes).unwrap_or(u32::MAX),

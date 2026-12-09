@@ -194,7 +194,7 @@ fn out_of_its_sight_it_looks_where_it_last_saw_her_and_there_it_has_lost_her() {
         "{decision:?}"
     );
     assert_eq!(
-        brains.minds[&child].slot.said.map(|s| s.0),
+        brains.minds[&child].slot.said.map(|s| s.means),
         Some(Means::LookForCarer)
     );
     // There, not seeing her: lost, and its own day again.

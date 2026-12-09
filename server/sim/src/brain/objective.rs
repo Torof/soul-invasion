@@ -29,6 +29,14 @@
 //! the label [`Origin::Written`] until it is replaced, one behaviour at
 //! a time.
 //!
+//! **Honest roots** (lot 0a of the objectives, 9 December 2026): every
+//! means wears the felt thing it serves, foreseen ones too
+//! ([`Root::HungerAhead`], [`Root::HearthHungerAhead`], [`Root::Push`],
+//! [`Root::Drowsy`]), named and not judged; the walk home takes its
+//! reason's ([`Slot::say_home`]); a means chosen by its own weighing is
+//! [`Origin::Weighed`]; and a rest on its walk serves the objective under
+//! way ([`Slot::rest_serves`]) rather than leave a hole.
+//!
 //! **Second step: thirst the new way**, behind the content's
 //! `objective.thirst` (off: the written way, bit for bit). The objective
 //! is born of the thirst felt. Its means, the cheapest door first: the
@@ -117,11 +125,31 @@ pub enum Root {
     KinAbsent,
     /// A refusal of the world it remembers as a problem.
     Refusal,
-    /// None found: the decision answers no felt thing of the moment.
+    /// None found: the decision answers no felt thing of the moment (a
+    /// trial of its hands begun from no problem: curiosity; a deed its
+    /// hands keep, whose problem the mind does not keep; nothing to do).
     NoneFound,
-    /// A young child's carer seen walking away, or out of its sight
-    /// (O16, amended 1 December 2026): perceived, never a feeling added.
+    /// The attachment alarm (D69): a young child's carer seen walking
+    /// away, or out of its sight, or seen standing, the child kept by
+    /// her (O16, amended 1 December 2026): perceived, never a feeling
+    /// added.
     CarerAway,
+    /// Hunger foreseen, its own and its hearth's (lot 0a of the
+    /// objectives, 9 December 2026): the store it believes a journée needs
+    /// not met (O11, its own counts), the food it carries home, the day's
+    /// group and look out said at the fire. Named, not judged.
+    HungerAhead,
+    /// Its hearth's hunger foreseen (D58): what it puts by at its hearth's
+    /// reserve, for its own and its young. Named, not judged.
+    HearthHungerAhead,
+    /// The lack lived here (D56's push: its recent journées here worse
+    /// than its usual ones of the season), at the root of a move. Named,
+    /// not judged.
+    Push,
+    /// Drowsy, the night come (the body's rhythm, read with the dark):
+    /// it lies down for the night, or walks home to sleep with its own.
+    /// Named, not judged: the sleep it wanted is read as reached.
+    Drowsy,
 }
 
 impl Root {
@@ -138,6 +166,12 @@ pub enum Origin {
     Reflex,
     /// Written by us in the cascade, in the person's place.
     Written,
+    /// Chosen by its own weighing (D61: gain, cost and risk read from its
+    /// own beliefs and notes), not by an order we wrote: where it gathers
+    /// (`place_to_gather`), its trip's plans (`weigh::plans`), the move
+    /// (`weigh_move`, its push), the search for its kin, the walk home
+    /// in the dark (the dark weighed, G1a).
+    Weighed,
     /// A deed its hands keep.
     KeptDeed,
     /// Seen done by another (no means comes from it yet).
@@ -253,22 +287,27 @@ impl Means {
             M::EatCarried | M::EatSeen | M::ToFoodSeen | M::LookForFood => {
                 (W::Cease, R::Hunger, S::Reflex)
             }
-            M::EatAtHearth | M::GatherHungry => (W::Cease, R::Hunger, S::Written),
-            M::SearchKin => (W::Cease, R::KinAbsent, S::Written),
-            M::BehindCarer | M::ToCarer => (W::BeAt(Spot::ByCarer), R::CarerAway, S::Reflex),
-            M::ByCarer => (W::BeAt(Spot::ByCarer), R::NoneFound, S::Reflex),
+            M::EatAtHearth => (W::Cease, R::Hunger, S::Written),
+            M::GatherHungry => (W::Cease, R::Hunger, S::Weighed),
+            M::SearchKin => (W::Cease, R::KinAbsent, S::Weighed),
+            M::BehindCarer | M::ToCarer | M::ByCarer => {
+                (W::BeAt(Spot::ByCarer), R::CarerAway, S::Reflex)
+            }
             M::LookForCarer => (W::BeAt(Spot::ByCarer), R::CarerAway, S::OwnMemory),
             M::HandsProblem => (W::Have(Thing::Made), R::Refusal, S::Trial),
             M::HandsTrial => (W::Have(Thing::Made), R::NoneFound, S::Trial),
             M::HandsKept => (W::Have(Thing::Made), R::NoneFound, S::KeptDeed),
-            M::PutDown => (W::Have(Thing::HearthFood), R::NoneFound, S::Written),
-            M::GatherStore => (W::Have(Thing::Food), R::NoneFound, S::Written),
-            M::Move => (W::BeAt(Spot::NewHome), R::NoneFound, S::Written),
-            M::Group => (W::BeAt(Spot::GroupPlace), R::NoneFound, S::Written),
-            M::LookOut | M::TripOn => (W::BeAt(Spot::Farther), R::NoneFound, S::Written),
-            M::StayOut => (W::BeAt(Spot::Here), R::NoneFound, S::Written),
-            M::Sleep => (W::BeAt(Spot::Bed), R::NoneFound, S::Written),
-            M::GoHome => (W::BeAt(Spot::Camp), R::NoneFound, S::Written),
+            M::PutDown => (W::Have(Thing::HearthFood), R::HearthHungerAhead, S::Written),
+            M::GatherStore => (W::Have(Thing::Food), R::HungerAhead, S::Weighed),
+            M::Move => (W::BeAt(Spot::NewHome), R::Push, S::Weighed),
+            M::Group => (W::BeAt(Spot::GroupPlace), R::HungerAhead, S::Written),
+            M::LookOut => (W::BeAt(Spot::Farther), R::HungerAhead, S::Written),
+            M::TripOn => (W::BeAt(Spot::Farther), R::HungerAhead, S::Weighed),
+            M::StayOut => (W::BeAt(Spot::Here), R::HungerAhead, S::Weighed),
+            M::Sleep => (W::BeAt(Spot::Bed), R::Drowsy, S::Reflex),
+            // By day; by night its root and origin are said with it
+            // ([`Slot::say_home`]).
+            M::GoHome => (W::BeAt(Spot::Camp), R::HungerAhead, S::Written),
             M::Unlabelled | M::Idle => (W::BeAt(Spot::Unnamed), R::NoneFound, S::Written),
             M::FellAsleep => (W::Cease, R::Fatigue, S::Reflex),
         }
@@ -406,6 +445,37 @@ pub(super) struct Moment {
     pub per_day: u64,
 }
 
+/// What a thought said it took: the means, for whom when not for itself,
+/// and the root and origin it read them by ([`Means::reading`], or what
+/// the branch knew of it: why it walks home, [`Slot::say_home`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Said {
+    /// The means.
+    pub(super) means: Means,
+    /// For whom, when not for itself.
+    pub(super) whom: Option<BodyId>,
+    /// The felt thing it answers.
+    root: Root,
+    /// Where the means comes from.
+    source: Origin,
+    /// The objective a rest on its walk serves, by its number
+    /// ([`Slot::rest_serves`]).
+    serves: Option<u32>,
+}
+
+impl Said {
+    fn of(means: Means, whom: Option<BodyId>) -> Self {
+        let (_, root, source) = means.reading();
+        Said {
+            means,
+            whom,
+            root,
+            source,
+            serves: None,
+        }
+    }
+}
+
 /// A mind's slot: its active objective, those waiting, and what the
 /// thought under way said.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -414,9 +484,9 @@ pub(super) struct Slot {
     active: Option<Objective>,
     /// Those waiting, the oldest first.
     waiting: Vec<Objective>,
-    /// What the thought under way said: the means, and for whom when not
-    /// for itself.
-    pub(super) said: Option<(Means, Option<BodyId>)>,
+    /// What the thought under way said: the means, for whom when not for
+    /// itself, and the root and origin it read them by.
+    pub(super) said: Option<Said>,
     /// The activity the thought under way chose for its body to go on
     /// with, piece after piece with no thought ([`super::going`]): written
     /// by the decision that chose it, read when the thought is over
@@ -451,12 +521,49 @@ impl Slot {
 
     /// The thought under way takes `means`.
     pub(super) fn say(&mut self, means: Means) {
-        self.said = Some((means, None));
+        self.say_for(means, None);
     }
 
     /// The thought under way takes `means` for `whom`.
     pub(super) fn say_for(&mut self, means: Means, whom: Option<BodyId>) {
-        self.said = Some((means, whom));
+        self.said = Some(Said::of(means, whom));
+    }
+
+    /// The thought under way walks home for `reason`, one of the brain's
+    /// `STOP_` reasons ([`super::STOP_NIGHT`]: the night come): by night
+    /// it walks home to sleep with its own, its walk in the dark weighed
+    /// (G1a); by day, the food it carries home or the hearth's share, its
+    /// hunger foreseen.
+    pub(super) fn say_home(&mut self, reason: u8) {
+        self.say(Means::GoHome);
+        if reason == super::STOP_NIGHT
+            && let Some(said) = self.said.as_mut()
+        {
+            said.root = Root::Drowsy;
+            said.source = Origin::Weighed;
+        }
+    }
+
+    /// The thought under way, having said nothing, sits to rest on its
+    /// walk (D61): the rest serves the objective under way, and takes its
+    /// means (lot 0a of the objectives, 9 December 2026: before, a hole,
+    /// `Unlabelled`, that let the objective go). With none under way, or
+    /// the one it served over at this thought (its felt thing ceased), it
+    /// serves nothing: nothing to do.
+    pub(super) fn rest_serves(&mut self) {
+        if self.said.is_some() {
+            return;
+        }
+        self.said = Some(self.active.map_or(Said::of(Means::Idle, None), |o| {
+            let (_, _, source) = o.means.reading();
+            Said {
+                means: o.means,
+                whom: Some(o.whom),
+                root: o.root,
+                source,
+                serves: Some(o.id),
+            }
+        }));
     }
 
     /// A thought begins: nothing said yet, no activity chosen.
@@ -571,7 +678,8 @@ impl Slot {
                 tell.end(o, ObjectiveEnd::Reached, when);
                 self.abed = felt.asleep;
             } else if !self.abed && self.active.is_none_or(|o| o.means != Means::FellAsleep) {
-                self.take((Means::FellAsleep, id), (when, false), cap, &mut tell);
+                let said = Said::of(Means::FellAsleep, None);
+                self.take((said, id), (when, false), cap, &mut tell);
             }
         }
         // The one judge: the felt thing at the root ceased.
@@ -590,12 +698,21 @@ impl Slot {
             holds
         });
         let said = match (self.said.take(), decided) {
-            (None, true) => Some((Means::Unlabelled, None)),
+            (None, true) => Some(Said::of(Means::Unlabelled, None)),
+            // The objective its rest served ended at this thought: its
+            // rest serves nothing.
+            (Some(said), _)
+                if said
+                    .serves
+                    .is_some_and(|n| self.active.is_none_or(|o| o.id != n)) =>
+            {
+                Some(Said::of(Means::Idle, None))
+            }
             (said, _) => said,
         };
-        if let Some((means, whom)) = said {
+        if let Some(said) = said {
             self.take(
-                (means, whom.unwrap_or(id)),
+                (said, said.whom.unwrap_or(id)),
                 (at.now, refused),
                 cap,
                 &mut tell,
@@ -616,12 +733,18 @@ impl Slot {
     /// takes the slot from waits, or ends.
     fn take(
         &mut self,
-        (means, whom): (Means, BodyId),
+        (said, whom): (Said, BodyId),
         (now, refused): (u64, bool),
         cap: usize,
         tell: &mut Teller<'_>,
     ) {
-        let (want, root, source) = means.reading();
+        let Said {
+            means,
+            root,
+            source,
+            ..
+        } = said;
+        let (want, _, _) = means.reading();
         let key = (want, whom, root);
         let idle = means == Means::Idle;
         if let Some(o) = self.active.as_mut()
@@ -1005,10 +1128,10 @@ mod tests {
                 ObjectiveStep::Born {
                     want: Want::Have(Thing::Food),
                     whom: ME,
-                    root: Root::NoneFound,
+                    root: Root::HungerAhead,
                     parent: None,
                     means: Means::GatherStore,
-                    source: Origin::Written,
+                    source: Origin::Weighed,
                 }
             )]
         );
@@ -1105,6 +1228,77 @@ mod tests {
             ]
         );
         assert!(slot.active().is_none() && slot.waiting().is_empty());
+    }
+
+    #[test]
+    fn walking_home_takes_its_reason_for_its_root() {
+        let mut slot = Slot::default();
+        let mut news = Vec::new();
+        let born = |news: &[News]| {
+            steps(news)
+                .into_iter()
+                .filter_map(|(_, s)| match s {
+                    ObjectiveStep::Born { root, source, .. } => Some((root, source)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        slot.begin();
+        slot.say_home(super::super::STOP_FULL);
+        slot.settle(ME, (Felt::default(), true), 3, at(0), &mut news);
+        // By night: another reason, another objective, its walk in the
+        // dark weighed.
+        slot.begin();
+        slot.say_home(super::super::STOP_NIGHT);
+        slot.settle(ME, (Felt::default(), true), 3, at(60), &mut news);
+        assert_eq!(
+            born(&news),
+            vec![
+                (Root::HungerAhead, Origin::Written),
+                (Root::Drowsy, Origin::Weighed)
+            ]
+        );
+        assert_eq!(slot.active().map(|o| o.means), Some(Means::GoHome));
+    }
+
+    #[test]
+    fn a_rest_on_its_walk_serves_the_objective_under_way() {
+        let mut slot = Slot::default();
+        let mut news = Vec::new();
+        slot.begin();
+        slot.say(Means::GatherStore);
+        slot.settle(ME, (Felt::default(), true), 3, at(0), &mut news);
+        // A thought that says nothing sits it down on its walk: the same
+        // objective goes on, untold, and no hole.
+        news.clear();
+        slot.begin();
+        slot.rest_serves();
+        slot.settle(ME, (Felt::default(), true), 3, at(30), &mut news);
+        assert!(news.is_empty(), "the same objective, untold");
+        assert_eq!(
+            slot.active().map(|o| (o.id, o.means)),
+            Some((0, Means::GatherStore))
+        );
+        // Its hunger ceased at the thought it sits: the rest serves
+        // nothing, and no hole either.
+        let mut slot = Slot::default();
+        let hungry = Felt {
+            hungry: true,
+            ..Felt::default()
+        };
+        slot.begin();
+        slot.say(Means::GatherHungry);
+        slot.settle(ME, (hungry, true), 3, at(0), &mut news);
+        news.clear();
+        slot.begin();
+        slot.rest_serves();
+        slot.settle(ME, (Felt::default(), true), 3, at(30), &mut news);
+        assert!(slot.active().is_none());
+        assert!(
+            !steps(&news)
+                .iter()
+                .any(|(_, s)| matches!(s, ObjectiveStep::Born { .. }))
+        );
     }
 
     #[test]
