@@ -438,7 +438,7 @@ impl Brains {
             n(self
                 .shores
                 .iter()
-                .map(|(_, s)| s.capacity() * size_of::<super::Shore>())
+                .map(|(_, s)| s.shores.capacity() * size_of::<super::Shore>())
                 .sum()),
         );
         add("bytes/shores/lru", n(self.shores.heap_bytes()));

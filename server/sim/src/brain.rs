@@ -130,6 +130,7 @@ mod search;
 #[cfg(test)]
 mod search_tests;
 mod store;
+pub mod trusted;
 #[cfg(test)]
 mod wake_tests;
 mod weigh;
@@ -260,11 +261,12 @@ pub const THOUGHT_WORK_PER_SECOND: u64 = 100_000;
 /// valley 9,216, a chunk's bearers some 34 bytes each, held once with the
 /// world's, S4). The same for the shores to drink from.
 pub const BEARER_CHUNKS: usize = crate::ground::TREE_CACHE_CHUNKS;
-/// How many whole seasons a chunk's trees and plants bearing food stay
-/// held while no mind reads them ([`Placed::new_day`], the well's lot 2,
-/// 9 December 2026): one. Placed again, a chunk is the same, so nothing
-/// but the work of placing it hangs on this.
-const SEASONS_UNREAD: u64 = 1;
+/// How many whole journées a chunk's trees and plants bearing food, and
+/// its places to drink, stay held while no mind reads them
+/// ([`Placed::new_day`]): one (the world by level of detail, lot 3, 9
+/// December 2026; a season before, the well's lot 2). Placed again, a
+/// chunk is the same, so nothing but the work of placing it hangs on this.
+const DAYS_UNREAD: u32 = 1;
 
 /// Why a body was asked to do something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4004,6 +4006,22 @@ pub const STOP_NOTHING: u8 = 3;
 /// Night fell.
 pub const STOP_NIGHT: u8 = 4;
 
+/// Why it walks home now, one of the `STOP_` reasons: the night come,
+/// else carrying what it wanted, else its group ended, else nothing left
+/// it knew of. The first of a day is kept in `Mind::stop` (a measure); each
+/// is the root of its walk home ([`objective::Slot::say_home`]).
+fn home_reason(night: bool, full: bool, group_home: bool) -> u8 {
+    if night {
+        STOP_NIGHT
+    } else if full {
+        STOP_FULL
+    } else if group_home {
+        STOP_GROUP
+    } else {
+        STOP_NOTHING
+    }
+}
+
 /// What a caller's review says of a companion (D56, PR 1 ter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Review {
@@ -7089,8 +7107,9 @@ pub struct Brains {
     /// and placing a chunk's plants costs a few milliseconds.
     bearers: Placed,
     /// The places to drink at of each chunk a body looked at, found once
-    /// for all the minds: the map never changes under a world.
-    shores: ChunkLru<Vec<Shore>>,
+    /// for all the minds: the map never changes under a world. Let go with
+    /// the plants, once nobody read them for a journée ([`DAYS_UNREAD`]).
+    shores: ChunkLru<Shores>,
     /// The food lying in each chunk a body looked at, read once a version
     /// of the chunk for all the minds (lesson 2, 7 December 2026); a chunk
     /// a look finds with no food lying is let go (keep what is read, 7
@@ -7952,6 +7971,14 @@ struct Shore {
     water: u16,
 }
 
+/// The places to drink of a chunk as the minds hold them ([`shores_in`]),
+/// and the journée a look last read them, from 0 ([`Placed::new_day`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Shores {
+    shores: Vec<Shore>,
+    read: u32,
+}
+
 /// A tile and its eight neighbours in reading order: the order in which
 /// a look over the tiles in sight meets the water around a tile.
 const READING: [(i32, i32); 9] = [
@@ -8046,21 +8073,23 @@ impl Placed {
     }
 
     /// The turn of the tick `now`: on a new journée, the chunks nobody
-    /// read for a whole season ([`SEASONS_UNREAD`]) let go (the well's lot
-    /// 2, 9 December 2026: at journée 96 on C′ 611, half the chunks held
-    /// had not been read for two seasons, and the layer grew with the land
-    /// seen). A memo only: placed again, a chunk is the same
-    /// ([`food_bearers_in`], its year's crops and tallies drawn again from
-    /// the world at its version).
-    fn new_day(&mut self, world: &World, now: u64) {
+    /// read for a whole journée ([`DAYS_UNREAD`]) let go, and so their
+    /// places to drink in `shores` (the world by level of detail, lot 3, 9
+    /// December 2026; a season before, the well's lot 2: at journée 96 on
+    /// C′ 611, half the chunks held had not been read for two seasons, and
+    /// the layer grew with the land seen). A memo only: placed again, a
+    /// chunk is the same ([`food_bearers_in`], its year's crops and tallies
+    /// drawn again from the world at its version; its shores found again
+    /// on the map).
+    fn new_day(&mut self, world: &World, now: u64, shores: &mut ChunkLru<Shores>) {
         let ticks_per_day = world.calendar().ticks_per_day().max(1);
         let today = u32::try_from(now / ticks_per_day).unwrap_or(u32::MAX);
         if today == self.today {
             return;
         }
         self.today = today;
-        let season = u64::from(world.calendar().days_per_cycle() / 4).max(1);
-        let unread = u32::try_from(season * SEASONS_UNREAD).unwrap_or(u32::MAX);
+        let unread = DAYS_UNREAD;
+        shores.retain(|_, held| today - held.read.min(today) <= unread);
         let mut gone = 0;
         self.chunks.retain(|_, held| {
             let keep = today - held.read.min(today) <= unread;
@@ -8813,7 +8842,7 @@ impl Brains {
         self.watch_searches(world, rules);
         let now = world.tick().0;
         self.bearers.left = cold_chunks_at(world, now);
-        self.bearers.new_day(world, now);
+        self.bearers.new_day(world, now, &mut self.shores);
         let chunks = world.map().chunks_wide() as usize * world.map().chunks_high() as usize;
         self.bearers.chunks.widen(chunks);
         self.shores.widen(chunks);
@@ -13069,11 +13098,14 @@ fn look_timed(
             for cx in low.x..=high.x {
                 let chunk = ChunkPos::new(cx, cy);
                 if !land.shores.contains(&chunk) {
-                    land.shores.insert(chunk, shores_in(map, rules, chunk));
+                    let shores = shores_in(map, rules, chunk);
+                    land.shores.insert(chunk, Shores { shores, read: 0 });
                 }
                 counted::read(counted::Layer::Shores, chunk);
                 let mut best: Option<((i64, i32, i32), DrinkingPlace)> = None;
-                for shore in land.shores.get(&chunk).into_iter().flatten() {
+                let held = land.shores.get_mut(&chunk).expect("just found");
+                held.read = land.bearers.today;
+                for shore in &held.shores {
                     let stand = shore.stand;
                     if !in_sight(stand) {
                         continue;
@@ -13712,7 +13744,7 @@ struct Land<'a> {
     /// The groups of the day (D56).
     groups: &'a mut BTreeMap<BodyId, Group>,
     bearers: &'a mut Placed,
-    shores: &'a mut ChunkLru<Vec<Shore>>,
+    shores: &'a mut ChunkLru<Shores>,
     /// The food lying in each chunk, by its version ([`LaidFood`]).
     laid_food: &'a mut ByChunk<LaidFood>,
     food: &'a mut Food,
@@ -14407,7 +14439,7 @@ fn decide_own(
         // Stopped short of its camp, or at the point of its walk by its
         // map it walked to (D53, amended 25 November 2026, then 4 December
         // 2026): its map's way, point by point ([`way_back`]).
-        mind.slot.say(Means::GoHome);
+        mind.slot.say_home(home_reason(night, full, group_home));
         // In the dark, the world stopped it short (water or rock at its
         // feet, where its way, as it walked it by its sense of its own
         // motion, did not go), and it does not see its camp: it is off
@@ -14738,17 +14770,9 @@ fn decide_own(
         mind.carte.walk = None;
     }
     let target = aimed;
-    mind.slot.say(Means::GoHome);
+    let reason = home_reason(night, full, group_home);
+    mind.slot.say_home(reason);
     if mind.stop.is_none() {
-        let reason = if night {
-            STOP_NIGHT
-        } else if full {
-            STOP_FULL
-        } else if group_home {
-            STOP_GROUP
-        } else {
-            STOP_NOTHING
-        };
         mind.stop = Some((reason, carried_kj(world, rules, id)));
     }
     decision(Intention::MoveTo { body: id, target }, why)
@@ -19621,6 +19645,7 @@ fn rest_or_walk(
             mind.wake_at = Some(mind.wake_at.map_or(until, |w| w.min(until)));
             mind.doing = Doing::Nothing;
             mind.slot.chooses_none();
+            mind.slot.rest_serves();
             news.push(News::Rested {
                 body: id,
                 minutes: u32::try_from(minutes).unwrap_or(u32::MAX),
@@ -21681,20 +21706,11 @@ fn weigh_move(
     ) {
         return None;
     }
-    let rep = &rules.needs.reputation;
-    let trust = match mind.believed(memory, rep, activity_index("live"), today) {
+    let trust = if caller == id {
         // The caller weighing its own going trusts itself.
-        _ if caller == id => 100,
-        // Its own record of the caller weighs on its reputation (D67).
-        Some((who, credit)) if who == caller => u8::try_from(
-            (i16::from(credit) + mind.vouched(rules, caller, Some(activity_index("live")), today))
-                .clamp(1, 100),
-        )
-        .unwrap_or(1),
-        _ => {
-            let trust = mind.trust_in(memory, rules, (caller, Some(activity_index("live"))), today);
-            memory::credit(seed, (id, mind.will), (caller, trust), today, today)
-        }
+        100
+    } else {
+        mind.call_credit(memory, rules, (seed, id, caller), today)
     };
     let company = &rules.needs.company;
     let (mut here, mut there) = (0u64, there_before);
@@ -23688,27 +23704,40 @@ mod tests {
     }
 
     #[test]
-    fn a_chunk_nobody_read_for_a_season_is_let_go_and_placed_again_out_of_the_turns_count() {
+    fn a_chunk_nobody_read_for_a_journee_is_let_go_and_placed_again_out_of_the_turns_count() {
         // The well's lot 2 (9 December 2026), the gate: a chunk let go was
         // placed once, so the turn's count of new chunks is not spent on
-        // it again; a chunk never placed still waits for the count.
+        // it again; a chunk never placed still waits for the count. Let go
+        // after a journée unread (the world by level of detail, lot 3), its
+        // places to drink with it.
         use crate::crops::tests::valley_with;
         let (world, rules, chunk, _) = valley_with("bramble");
         let mut food = Food::default();
         food.refresh(&world, &rules);
         let other = ChunkPos::new(chunk.x + 1, chunk.y);
         let mut placed = Placed::new();
+        let mut shores: ChunkLru<Shores> = Lru::new(BEARER_CHUNKS);
+        let found = shores_in(world.map(), &rules, chunk);
+        shores.insert(
+            chunk,
+            Shores {
+                shores: found,
+                read: 0,
+            },
+        );
         placed.left = 1;
         assert!(placed.get_mut(&world, &food, chunk).is_some());
         assert_eq!(placed.left, 0);
         assert!(placed.get_mut(&world, &food, other).is_none(), "none left");
-        // Unread a whole season: held on its last journée, let go after.
+        // Unread a whole journée: held on the next, let go after.
         let day = world.calendar().ticks_per_day();
-        let season = u64::from(world.calendar().days_per_cycle() / 4) * SEASONS_UNREAD;
-        placed.new_day(&world, season * day);
-        assert!(placed.chunks.contains(&chunk), "a season unread, not more");
-        placed.new_day(&world, (season + 1) * day);
+        let unread = u64::from(DAYS_UNREAD);
+        placed.new_day(&world, unread * day, &mut shores);
+        assert!(placed.chunks.contains(&chunk), "a journée unread, not more");
+        assert!(shores.contains(&chunk), "its shores too");
+        placed.new_day(&world, (unread + 1) * day, &mut shores);
         assert!(!placed.chunks.contains(&chunk), "let go");
+        assert!(!shores.contains(&chunk), "its shores too");
         assert!(placed.peek(chunk).is_none(), "the hands read the world's");
         assert_eq!(placed.let_go, 1);
         placed.left = 0;
@@ -23718,10 +23747,10 @@ mod tests {
         );
         assert_eq!(placed.again, 1);
         assert!(placed.get_mut(&world, &food, other).is_none());
-        // A read keeps it: read now, it stays a season more.
-        placed.new_day(&world, (2 * season + 1) * day);
+        // A read keeps it: read now, it stays a journée more.
+        placed.new_day(&world, (2 * unread + 1) * day, &mut shores);
         assert!(placed.chunks.contains(&chunk));
-        placed.new_day(&world, (2 * season + 2) * day);
+        placed.new_day(&world, (2 * unread + 2) * day, &mut shores);
         assert!(!placed.chunks.contains(&chunk));
     }
 
@@ -23792,10 +23821,10 @@ mod tests {
         let (before, grams) = read(&world, &mut placed);
         assert!(grams.contains(&(hazel.source, None)), "the hazel felled");
         assert_ne!(grams, first, "a plant picked");
-        // Unread a whole season and more: let go, and placed again.
+        // Unread a whole journée and more: let go, and placed again.
         let day = world.calendar().ticks_per_day();
-        let season = u64::from(world.calendar().days_per_cycle() / 4) * SEASONS_UNREAD;
-        placed.new_day(&world, (season + 1) * day);
+        let mut shores = Lru::new(BEARER_CHUNKS);
+        placed.new_day(&world, u64::from(DAYS_UNREAD + 1) * day, &mut shores);
         assert!(!placed.chunks.contains(&chunk), "let go");
         assert!(placed.peek(chunk).is_none());
         let (mut after, again) = read(&world, &mut placed);

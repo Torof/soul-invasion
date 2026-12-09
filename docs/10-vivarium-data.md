@@ -889,12 +889,12 @@ clock, the only field no seed decides.
 | `objectives.born` | Objectives born: a decision whose want, for whom and root differ from the active one's and match none waiting | count |
 | `objectives.means_taken` | Means taken: the first of each objective, and each other means it takes, once an objective (gathering, eating, gathering again: two) | count |
 | `objectives.by_source` | The means taken, by where they come from | object |
-| `objectives.by_source.*` | One source: `reflex` (a feeling present, a thing perceived, an act or two), `written` (written by us in the cascade), `kept_deed`, `trial`; with the new way of thirst, `own_memory` (a place where it lived its thirst ceasing) and `starting_memory` (a founder's, not lived yet); later `seen`, `heard`, `belief` | count |
-| `objectives.reflex_or_written_permille` | The share of the means taken that are `reflex` or `written`: **the starting figure, to bring down step by step** | per mille |
+| `objectives.by_source.*` | One source: `reflex` (a feeling present, a thing perceived, an act or two), `written` (written by us in the cascade), `weighed` (chosen by its own weighing, D61, not by an order we wrote: where it gathers, its trip's plans, the move, the search for its kin, the walk home in the dark; lot 0a of the objectives, 9 December 2026), `kept_deed`, `trial`; with the new way of thirst, `own_memory` (a place where it lived its thirst ceasing), `starting_memory` (a founder's, not lived yet) and `heard` (a water noted, seen on its way or heard of); later `seen`, `belief` | count |
+| `objectives.reflex_or_written_permille` | The share of the means taken that are `reflex` or `written`: **the starting figure, to bring down step by step** (`weighed` is out of it since lot 0a, 9 December 2026) | per mille |
 | `objectives.by_means` | The means taken, by means | object |
 | `objectives.by_means.*` | One means of the cascade, by its name (`drink_here`, `to_known_water`, `gather_store`, `go_home`, `sleep`…; with the new way of thirst, `to_noted_water`: it walks to a water it saw or heard of and never drank at (O5, 4 December 2026; `behind_own` and `camp_for_water` are gone); `unlabelled`: a decision no branch named) | count |
 | `objectives.by_root` | The objectives born, by the felt thing at their root | object |
-| `objectives.by_root.*` | One root: `thirst`, `hunger`, `fatigue` (fell asleep where it stood), `young_hungry`, `kin_absent`, `refusal` (a problem lived), `none_found` (the decision answers no felt thing of the moment) | count |
+| `objectives.by_root.*` | One root: `thirst`, `hunger`, `fatigue` (fell asleep where it stood), `young_hungry`, `kin_absent`, `refusal` (a problem lived), `carer_away` (the attachment alarm: a young child's carer walking away, out of its sight, or kept by; `by_carer` too since lot 0a), and since lot 0a (9 December 2026) `hunger_ahead` (hunger foreseen: gathering for its store, the food carried home, the day's group and look out, its trip's plans), `hearth_hunger_ahead` (its hearth's hunger foreseen: putting down at the reserve), `push` (the lack lived here, D56: the move), `drowsy` (lying down for the night, walking home by night); `none_found` (no felt thing: a trial of its hands begun from no problem, a deed its hands keep). The new roots are named, not judged: only `thirst`, `hunger` and `fatigue` are read as ceased | count |
 | `objectives.by_want` | The objectives born, by what they want | object |
 | `objectives.by_want.*` | One want: `cease`, `have_food`, `have_hearth_food`, `have_made`, `be_at_camp`, `be_at_bed`, `be_at_new_home`, `be_at_group_place`, `be_at_farther`, `be_at_here` | count |
 | `objectives.ends` | The objectives ended, by how | object |
@@ -910,7 +910,7 @@ clock, the only field no seed decides.
 | `objectives.deepest_level_by_person[]` | The people, by the deepest level any of their objectives reached | array |
 | `objectives.deepest_level_by_person[].level` | That level | integer |
 | `objectives.deepest_level_by_person[].people` | People whose deepest is that level | count |
-| `objectives.unlabelled` | Decisions no branch of the cascade named: holes in the trace, 0 expected | count |
+| `objectives.unlabelled` | Decisions no branch of the cascade named: holes in the trace, 0 expected (closed by lot 0a, 9 December 2026: a rest on its walk serves the objective under way) | count |
 | `objectives.water_memory` | The places where a thirst ceased, as the minds hold them at the run's end (D60, second step): "here my thirst ceased", written by drinking there and by nothing else, but a founding adult's start | object |
 | `objectives.water_memory.on` | Whether the run played the new way of thirst (`--objective-thirst`); `false`: every other key of the object is 0 | boolean |
 | `objectives.water_memory.living` | The living at the end, infants aside | count |
@@ -1339,8 +1339,8 @@ plants read).
 | `well[].figures.bytes/held/yearly/entries`, `grams`, `taken` | `yearly` part by part (9 December 2026): the entries' room, what each plant bears in the year, what was picked off it; `held/yearly` counts the entries, `held/yearly/plants` the plants they keep | bytes; count |
 | `well[].figures.held/bearers`, `held/bearers/most` | The bearers of the held chunks, and the most one chunk holds (past 256, its indices take two bytes) | count |
 | `well[].figures.bytes/held/lru` | The cache itself: its packed entries' room (each with a `Held` inline and its chain) and its index by chunk; `bytes/held/lru/held_inline` is the `Held`s' part of it | bytes |
-| `well[].figures.bytes/held/placed_set`, `chunks/let_go`, `chunks/placed_again` | The bound (the well's lot 2, 9 December 2026): the chunks ever placed, a bit each (`Placed::ever`, pages of 32 × 32 chunks); since the world began, the chunks let go after a whole season unread (`SEASONS_UNREAD`) and those placed again after, out of the turn's count | bytes; count |
-| `well[].figures.chunks/shores`, `bytes/shores/lists`, `bytes/shores/lru` | The places to drink at: chunks held, their lists' room, the cache's entries and index | count; bytes |
+| `well[].figures.bytes/held/placed_set`, `chunks/let_go`, `chunks/placed_again` | The bound (the well's lot 2, 9 December 2026): the chunks ever placed, a bit each (`Placed::ever`, pages of 32 × 32 chunks); since the world began, the chunks let go after a whole journée unread (`DAYS_UNREAD`, a season before 9 December 2026) and those placed again after, out of the turn's count | bytes; count |
+| `well[].figures.chunks/shores`, `bytes/shores/lists`, `bytes/shores/lru` | The places to drink at: chunks held, their lists' room, the cache's entries and index; let go with the plants after a journée unread (9 December 2026) | count; bytes |
 | `well[].figures.chunks/laid_food`, `bytes/laid_food/table`, `bytes/laid_food/food` | The food lying read: chunks, the table by chunk, the food lists' room | count; bytes |
 | `well[].figures.reads/season/bearers`, `reads/season/shores`, `reads/season/either` | Chunks a mind read this season: their trees and plants (a use of `Placed`, not a peek), their places to drink, either: the working set a bound by season keeps | count |
 | `well[].figures.world/picks`, `bytes/world/picks` | The world's picks (D45, the world by level of detail, lot 2, 9 December 2026): what men picked, kept in the chunks' changes, and the room they take (`World::picks_held`) | count; bytes |
@@ -1350,6 +1350,35 @@ plants read).
 | `well[].figures.judged/gather`, `judged/gather_here`, `judged/whole` | Since the start: places ranked at the gathering choice (`place_to_gather`) by what they are worth to the mind wherever it stands (what it saw bearing, its belief of the kind's hour, its arms' room); the same with where it stands and how it weighs a trip now; places weighed whole (walks, barred, worth) | count |
 | `well[].figures.judged/read`, `judged/read_place` | Since the start: places read standing at them (`read_place`) by every input it reads of each plant (its hour believed, spent, left alone, a mate at it, grams left, barred from where it stands); the same, what bars it aside | count |
 | `well[].figures.judged/*/again`, `judged/*/same` | Of those, the judgements of a place the mind had judged before; of them, those on the same inputs as its last judgement of it | count |
+
+## Trust counted (`--count-trust`)
+
+`trust`, last in the file and only with `--count-trust` (trust's lot 0, 9 December 2026; the
+study `lot-5/confiance`, the project lead: « c'est un oui pour tout »): what each mind holds of
+the others at each season's end, read as its decisions read it (`sim::brain::trusted`,
+`vivarium/src/trust.rs`), and the run's calls and verifications by outcome. Without the flag
+nothing is read and the key is absent; with it, the run is the same to the bit (the reading is
+a function of the minds; the credit's jitter is a stateless hash).
+
+| Key | Meaning | Unit |
+|---|---|---|
+| `trust.seasons[]` | One a season's end, the first season's first | list of objects |
+| `trust.seasons[].day` | Journées elapsed by then | journées |
+| `trust.seasons[].minds[]` | Each mind, by id | list of objects |
+| `trust.seasons[].minds[].body` | Whose mind | integer |
+| `trust.seasons[].minds[].held[]` | Each person it holds something of (a reputation or a record of its own verifications), by id; never itself | list of objects |
+| `trust.seasons[].minds[].held[].who` | Whom | integer |
+| `trust.seasons[].minds[].held[].trust` | Its trust in that one for a tale of no activity (`Mind::trust_in`): the best reputation credit plus the mean of its records; 0 is a stranger | −100 to 100 |
+| `trust.seasons[].minds[].held[].credit` | The credit a call to move from that one reads tonight, by the path the call takes (`Mind::call_credit`), the night's jitter in | 1 to 100 |
+| `trust.seasons[].minds[].held[].stranger` | A stranger's credit the same night, the same listener, the same teller's jitter (trust 0) | 1 to 100 |
+| `trust.seasons[].minds[].held[].reputed.*` | The evidence: by activity (`explore`, `gather`, `stay`, `live`), its reputation credit today when it believes that one best at it (D56), faded | 0 to 100 |
+| `trust.seasons[].minds[].held[].vouched.*` | The evidence: by activity, what its own verifications found of that one (D67), faded | −100 to 100 |
+| `trust.seasons[].minds[].below_stranger` | How many of `held` read a call's credit below a stranger's | count |
+| `trust.seasons[].minds[].spread` | `held`'s credits: `mean`, `sd` (population), `min`, `max`, rounded to whole points; `null` with nobody held | object or `null` |
+| `trust.seasons[].minds[].spread.mean`, `.sd`, `.min`, `.max` | | points |
+| `trust.calls.off`, `.own`, `.moot`, `.accepted`, `.verify`, `.refused` | The listeners of the run's calls to move (`move_calls[].weighed[]`) by how they took the tale (`doubted`): `verify` went to see | count |
+| `trust.verified.*` | The run's verifications (`moving.verified[]`) by what was looked at: `passing`, `call`, `own`, `trial` | object |
+| `trust.verified.*.confirmed`, `.refuted` | Found as told, and not | count |
 
 ## Beside the data: the walks
 

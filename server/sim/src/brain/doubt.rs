@@ -220,6 +220,21 @@ impl Mind {
     }
 }
 
+/// Each record among `vouched` on `today`, faded: (who, activity,
+/// points); none without the content's `doubt` (trust, lot 0: a
+/// measure).
+pub(super) fn records(vouched: &[Vouch], rules: &Content, today: u32) -> Vec<(BodyId, u8, i16)> {
+    let Some(doubt) = rules.needs.doubt.as_ref() else {
+        return Vec::new();
+    };
+    let mut out: Vec<(BodyId, u8, i16)> = vouched
+        .iter()
+        .map(|v| (v.who, v.activity, v.now(doubt.fade_per_day, today)))
+        .collect();
+    out.sort_unstable();
+    out
+}
+
 /// A record of `who` at `activity` among `vouched` on `today`
 /// ([`Mind::vouched`]).
 pub(super) fn vouched_in(

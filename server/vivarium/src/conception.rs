@@ -506,6 +506,7 @@ mod tests {
             helpers: 0,
             journal: None,
             count_well: false,
+            count_trust: false,
         };
         let report = run_with(&settings, &content).expect("the run runs");
         let probe = &report.conception;

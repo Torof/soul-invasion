@@ -146,6 +146,11 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            chunk in bytes, the chunks read each season, the
                            maps' bytes, the places judged again on the same
                            inputs, at each season's end, in the report's well
+  --count-trust            also read trust (its lot 0): each mind's trust in
+                           each person it holds something of, as a call
+                           reads it, with what it rests on, at each season's
+                           end, and the calls and verifications by outcome,
+                           in the report's trust
   --no-continent-cache     bear the vivarium's continent anew instead of
                            reading it from ${XDG_CACHE_HOME:-~/.cache}/soul-sim/
                            continents/ (where a run keeps it; same pages)
@@ -282,6 +287,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--no-water-trips" => settings.water_trips = false,
             "--written-judge" => settings.written_judge = true,
             "--count-well" => settings.count_well = true,
+            "--count-trust" => settings.count_trust = true,
             "--journal" => settings.journal = Some(PathBuf::from(value(&mut i, "--journal")?)),
             "--no-continent-cache" => settings.continents = None,
             "--no-land-cache" => settings.lands = None,
@@ -650,13 +656,11 @@ mod tests {
                 .settings
                 .trials
         );
-        assert!(
-            parse(&args(&["--count-well"]))
-                .unwrap()
-                .unwrap()
-                .settings
-                .count_well
-        );
+        let counted = parse(&args(&["--count-well", "--count-trust"]))
+            .unwrap()
+            .unwrap()
+            .settings;
+        assert!(counted.count_well && counted.count_trust);
         assert!(
             parse(&args(&["--no-land-cache"]))
                 .unwrap()
