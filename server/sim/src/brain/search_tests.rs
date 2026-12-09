@@ -1249,3 +1249,62 @@ fn a_nurse_is_seen_nursing_wherever_she_is_none_who_only_carries() {
     let (decision, _) = turn(&world, &rules, &mut brains, husband);
     assert_eq!(walks_to(decision.as_ref()), Some(Pos::new(110, 30)));
 }
+
+#[test]
+fn the_evening_bell_rings_for_a_searcher_who_does_not_walk_its_search() {
+    // 9 December 2026: a search open set no hour of the outing, whatever
+    // the searcher did; a hungry mother gathered far from her camp seven
+    // nights, never turned home, while her child was back at the hearth.
+    // Walking its search, it sets none; doing anything else, its bell
+    // rings and it weighs its plans as anyone.
+    let (mut world, rules, mut brains, husband, wife) = couple();
+    says(
+        &world,
+        &rules,
+        brains.minds.get_mut(&wife).unwrap(),
+        Pos::new(150, 5),
+    );
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
+    put(&mut world, &rules, wife, Pos::new(5, 200));
+    next_day(&mut world);
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
+    assert!(brains.minds[&husband].search.is_some());
+    // Far from the camp, at its point of no return.
+    let away = Pos::new(200, 200);
+    put(&mut world, &rules, husband, away);
+    let mut events = Vec::new();
+    while super::past_no_return(&world, &rules, world.body(husband).unwrap(), (away, CAMP)).is_err()
+    {
+        world.advance(10, &rules, &mut events);
+    }
+    assert!(!world.is_night(&rules));
+    let mut food = super::Food::default();
+    food.refresh(&world, &rules);
+    let weighs = |mind: &mut Mind| {
+        let body = world.body(husband).unwrap();
+        let mut news = Vec::new();
+        super::trip_turn(
+            &world,
+            &rules,
+            (husband, body, away),
+            mind,
+            (&food, true, (0, u64::MAX)),
+            (&crate::memory::Store::new(), &mut news),
+        );
+        news.iter().any(|n| matches!(n, News::Turned { .. }))
+    };
+    let mind = brains.minds.get_mut(&husband).unwrap();
+    // Walking to the place she said: no hour, no turn; the night lays it
+    // down where it stands.
+    mind.doing = super::Doing::Search;
+    assert!(!weighs(mind));
+    assert!(mind.clock.is_none());
+    assert!(super::search::halts_at_night(mind));
+    // Gone looking for food, hungry, the search still open: its bell
+    // rings and it weighs; the night lays it down no more than anyone.
+    mind.doing = super::Doing::Exploring(super::Why::Hunger);
+    assert!(weighs(mind));
+    assert!(mind.out.is_some());
+    assert!(!super::search::halts_at_night(mind));
+    assert!(mind.search.is_some(), "the search stays open");
+}

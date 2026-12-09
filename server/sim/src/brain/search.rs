@@ -1644,17 +1644,28 @@ pub(super) fn turn(
     end(mind)
 }
 
-/// Whether `mind` is on a search: it chooses no turn of a trip.
-pub(super) fn searching(mind: &Mind) -> bool {
-    mind.search.is_some()
+/// Whether `mind` walks its search (to the place, or to an infant or a
+/// woman nursing): its walk sets no hour of the outing and weighs no turn
+/// of a trip. A search open while it does something else (gathering,
+/// hungry, far from where it looks) is no walk of the search: its evening
+/// bell rings as anyone's (9 December 2026; the project lead, of a mother
+/// who gathered seven nights far from her camp while her child was back
+/// at the hearth: « que la recherche ne coupe l'heure du retour que
+/// pendant qu'elle marche vraiment vers l'enfant »).
+pub(super) fn walking(mind: &Mind) -> bool {
+    mind.search.is_some() && mind.doing == Doing::Search
 }
 
 /// Whether `mind` walks to the place of its search, or takes an infant
 /// to a woman it knows nursing: at night it lies down where it stands,
-/// and goes on with the day.
+/// and goes on with the day. A search open while it does something else
+/// lays it down no more than anyone (9 December 2026, [`walking`]).
 pub(super) fn halts_at_night(mind: &Mind) -> bool {
-    mind.search
-        .is_some_and(|s| matches!(s.stage, Stage::Going | Stage::ToNurse(..)))
+    mind.search.is_some_and(|s| match s.stage {
+        Stage::Going => mind.doing == Doing::Search,
+        Stage::ToNurse(..) => true,
+        _ => false,
+    })
 }
 
 /// How much a parent `p`, with `mind`, is moved for its own child `who`,

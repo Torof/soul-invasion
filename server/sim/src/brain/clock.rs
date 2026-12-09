@@ -120,16 +120,17 @@ pub(super) fn reckon(
 /// It goes to `to` (an activity there, step 3 of the core refound):
 /// with no hour set today, or before its hour rang and away from where
 /// it reckoned it, it reckons it from there. Its walk home chosen today,
-/// a goal or a search for its kin leading it, sets none.
+/// a goal leading it, or the walk of its search for its kin, sets none.
 pub(super) fn going_to(world: &World, rules: &Content, body: &Body, mind: &mut Mind, to: Pos) {
     let day = today(world);
     // As its turn reads it ([`super::trip_turn`]): no hour of the outing
-    // while a goal or a search for its kin leads it, nor walking home.
+    // while a goal leads it or it walks its search for its kin, nor
+    // walking home.
     if mind
         .out
         .is_some_and(|(d, c)| d == day && c == super::TripChoice::Home)
         || mind.goal.is_some()
-        || super::search::searching(mind)
+        || super::search::walking(mind)
         || within(to, mind.ways.home, HOME_TILES)
     {
         return;

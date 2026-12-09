@@ -20035,7 +20035,7 @@ fn turn_holds(world: &World, rules: &Content, here: Pos, mind: &mut Mind) -> boo
         mind.clock = None;
         return true;
     }
-    if mind.goal.is_some() || search::searching(mind) {
+    if mind.goal.is_some() || search::walking(mind) {
         mind.clock = None;
         return true;
     }
@@ -20180,7 +20180,7 @@ fn trip_turn(
     if !away {
         mind.trip_from = None;
     }
-    if mind.goal.is_some() || search::searching(mind) || !away {
+    if mind.goal.is_some() || search::walking(mind) || !away {
         mind.clock = None;
         return;
     }
