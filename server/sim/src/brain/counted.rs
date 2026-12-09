@@ -363,26 +363,39 @@ impl Brains {
             } else {
                 add("bytes/held/bearers_shared", n(arc_bytes));
             }
-            add("bytes/held/kinds", n(size_of_val(&*h.kinds)));
-            add("bytes/held/of_kind", n(size_of_val(&*h.of_kind)));
+            add("bytes/held/kinds", n(h.kinds.bytes()));
+            add("bytes/held/of_kind", n(h.of_kind.bytes()));
+            add("held/bearers", n(h.bearers.len()));
+            // The year's crops: their entries, and a plant's grams and
+            // what was picked off it in each (the tallies kept narrow, 9
+            // December 2026: part by part).
+            let entries = h.yearly.capacity() * size_of::<super::Yearly>();
+            let grams: usize = h.yearly.iter().map(|y| size_of_val(&*y.grams)).sum();
+            let taken: usize = h.yearly.iter().map(|y| size_of_val(&*y.taken)).sum();
+            add("bytes/held/yearly", n(entries + grams + taken));
+            add("bytes/held/yearly/entries", n(entries));
+            add("bytes/held/yearly/grams", n(grams));
+            add("bytes/held/yearly/taken", n(taken));
+            add("held/yearly", n(h.yearly.len()));
             add(
-                "bytes/held/yearly",
-                n(h.yearly.capacity() * size_of::<super::Yearly>()
-                    + h.yearly
-                        .iter()
-                        .map(|y| size_of_val(&*y.grams) + size_of_val(&*y.taken))
-                        .sum::<usize>()),
+                "held/yearly/plants",
+                n(h.yearly.iter().map(|y| y.grams.len()).sum()),
             );
             let t = &h.tallies;
+            let parts = [
+                ("states", size_of_val(&*t.states), t.states.len()),
+                ("groups", size_of_val(&*t.groups), t.groups.len()),
+                ("plants", t.plants.bytes(), t.plants.len()),
+                ("left", size_of_val(&*t.left), t.left.len()),
+            ];
             add(
                 "bytes/held/tallies",
-                n(
-                    t.states.capacity() * size_of::<(u16, Option<super::CropNow>)>()
-                        + t.groups.capacity() * size_of::<super::PlaceTally>()
-                        + t.plants.capacity() * size_of::<(usize, crate::map::Pos)>()
-                        + t.left.capacity() * size_of::<u32>(),
-                ),
+                n(parts.iter().map(|(_, bytes, _)| bytes).sum()),
             );
+            for (part, bytes, len) in parts {
+                add(&format!("bytes/held/tallies/{part}"), n(bytes));
+                add(&format!("held/tallies/{part}"), n(len));
+            }
             let read = TALLY.with_borrow(|t| t.bearers.get(chunk).copied().unwrap_or(0));
             if read == season {
                 add("chunks/held/read_this_season", 1);
@@ -392,6 +405,16 @@ impl Brains {
                 add("chunks/held/unread_two_seasons", 1);
             }
         }
+        // The most bearers a chunk holds: its indices take a byte each up to 256, two up to 65,536,
+        // four beyond ([`super::Narrow`]).
+        add(
+            "held/bearers/most",
+            n(chunks
+                .iter()
+                .map(|(_, h)| h.bearers.len())
+                .max()
+                .unwrap_or(0)),
+        );
         add("bytes/held/lru", n(chunks.heap_bytes()));
         add(
             "bytes/held/lru/held_inline",
