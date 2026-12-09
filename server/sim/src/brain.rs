@@ -7362,11 +7362,14 @@ impl Food {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Held {
     bearers: Arc<[Bearer]>,
-    kinds: Box<[u16]>,
+    /// Each bearer's kind's number, one up, [`NOT_FOOD`] as 0
+    /// ([`Held::kind`]): a byte each while the chunk's kinds are fewer than
+    /// 255 (the tallies kept narrow, 9 December 2026).
+    kinds: Narrow,
     /// Each bearer's place among the chunk's bearers of its kind, in
     /// their order: where [`Held::yearly`] keeps it (the year's crops
     /// kept light, 8 December 2026).
-    of_kind: Box<[u32]>,
+    of_kind: Narrow,
     /// What the chunk's plants bear in a year, by crop, kept for all the
     /// minds (lesson 2, 7 December 2026): fixed for the year, drawn once,
     /// where every look drew it again for each plant in sight.
@@ -7393,40 +7396,208 @@ struct Tallies {
     side: i32,
     /// The chunk's version the counts hold for.
     version: crate::ground::Version,
+    /// The place [`PlaceTally::place`] counts from.
+    base: PlaceKey,
     /// By kind of [`Tallies::groups`], in kind order: the crop it bears
     /// now, its year and its share on the plants
-    /// ([`World::crop_on_plants`]); `None` out of season. The counts
-    /// hold for these.
-    states: Vec<(u16, Option<CropNow>)>,
+    /// ([`World::crop_on_plants`]); none out of season. The counts hold
+    /// for these.
+    states: Box<[KindState]>,
     /// Whether the counts were made for `version` and `states`.
     counted: bool,
     /// By place and kind, in that order.
-    groups: Vec<PlaceTally>,
+    groups: Box<[PlaceTally]>,
     /// The bearers of food, by place and kind as `groups` hold them: their
-    /// index among the chunk's bearers and their tile.
-    plants: Vec<(usize, Pos)>,
+    /// index among the chunk's bearers, its tile read from the bearer (the
+    /// tallies kept narrow, 9 December 2026: an index and a tile were 16
+    /// bytes a plant, a third of the layer by chunk at journée 96).
+    plants: Narrow,
     /// What each of `plants` holds now, in grams.
-    left: Vec<u32>,
+    left: Box<[u32]>,
+}
+
+impl Tallies {
+    /// The place of `g`.
+    fn place(&self, g: &PlaceTally) -> PlaceKey {
+        (
+            self.base.0 + i32::from(g.place.0),
+            self.base.1 + i32::from(g.place.1),
+        )
+    }
+
+    /// Where the plants of the group at `k` are in [`Tallies::plants`]:
+    /// up to the next group's.
+    fn plants_of(&self, k: usize) -> std::ops::Range<usize> {
+        let from = |g: &PlaceTally| usize::try_from(g.from).expect("a chunk's bearers");
+        from(&self.groups[k])..self.groups.get(k + 1).map_or(self.plants.len(), from)
+    }
 }
 
 /// What a kind bears now on the plants ([`Tallies::states`]): its crop,
 /// the crop's year and its share on the plants.
 type CropNow = (usize, u64, u64);
 
+/// What a kind of a chunk's plants bears now ([`Tallies::states`]), kept
+/// narrow (9 December 2026): 24 bytes where a `usize` crop and an
+/// `Option` took 40.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct KindState {
+    year: u64,
+    share: u64,
+    /// The crop, [`NO_CROP`] out of season.
+    crop: u32,
+    kind: u16,
+}
+
+/// [`KindState::crop`] out of season.
+const NO_CROP: u32 = u32::MAX;
+
+impl KindState {
+    /// `kind` bearing `now`.
+    fn new(kind: u16, now: Option<CropNow>) -> Self {
+        let (crop, year, share) = now.map_or((NO_CROP, 0, 0), |(crop, year, share)| {
+            (u32::try_from(crop).expect("a crop's index"), year, share)
+        });
+        Self {
+            year,
+            share,
+            crop,
+            kind,
+        }
+    }
+
+    /// What it bears now; none out of season.
+    fn now(self) -> Option<CropNow> {
+        (self.crop != NO_CROP).then(|| {
+            (
+                usize::try_from(self.crop).expect("a crop's index"),
+                self.year,
+                self.share,
+            )
+        })
+    }
+}
+
 /// The trees and plants of one kind at one place of a chunk
-/// ([`Tallies`]): theirs in [`Tallies::plants`], and of them how many
-/// hold food and the most grams left on one.
+/// ([`Tallies`]): theirs in [`Tallies::plants`] from `from` on
+/// ([`Tallies::plants_of`]), and of them how many hold food and the most
+/// grams left on one. Its place is kept from [`Tallies::base`]: a chunk's
+/// places are a few apart (16 bytes where full places and `usize`
+/// bounds took 40).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PlaceTally {
-    place: PlaceKey,
-    kind: u16,
-    from: usize,
-    to: usize,
+    from: u32,
     holding: u32,
     most_g: u32,
+    kind: u16,
+    place: (u8, u8),
+}
+
+/// A place in [`Tallies::plants`], narrow.
+fn narrow(i: usize) -> u32 {
+    u32::try_from(i).expect("a chunk's bearers")
+}
+
+/// Small numbers, each kept in the width the largest of them needs (the
+/// tallies kept narrow, 9 December 2026): a byte each, two or four, where
+/// an index took eight. A chunk's indices among its bearers fit a byte
+/// while it holds no more than 256 bearers, two bytes up to 65,536.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Narrow {
+    /// Each below 256.
+    Bytes(Box<[u8]>),
+    /// Each below 65,536.
+    Shorts(Box<[u16]>),
+    /// Larger.
+    Words(Box<[u32]>),
+}
+
+impl Default for Narrow {
+    fn default() -> Self {
+        Self::Bytes(Box::default())
+    }
+}
+
+impl Narrow {
+    /// `numbers`, each below `bound`.
+    fn new(bound: usize, numbers: impl Iterator<Item = usize>) -> Self {
+        let fits = "below the bound";
+        if bound <= 1 << 8 {
+            Self::Bytes(numbers.map(|n| u8::try_from(n).expect(fits)).collect())
+        } else if bound <= 1 << 16 {
+            Self::Shorts(numbers.map(|n| u16::try_from(n).expect(fits)).collect())
+        } else {
+            Self::Words(numbers.map(|n| u32::try_from(n).expect(fits)).collect())
+        }
+    }
+
+    /// The number at `at`.
+    #[inline]
+    fn get(&self, at: usize) -> usize {
+        match self {
+            Self::Bytes(numbers) => usize::from(numbers[at]),
+            Self::Shorts(numbers) => usize::from(numbers[at]),
+            Self::Words(numbers) => usize::try_from(numbers[at]).expect("a small number"),
+        }
+    }
+
+    /// How many numbers it holds.
+    fn len(&self) -> usize {
+        match self {
+            Self::Bytes(numbers) => numbers.len(),
+            Self::Shorts(numbers) => numbers.len(),
+            Self::Words(numbers) => numbers.len(),
+        }
+    }
+
+    /// `f` called with each place in `range` and its number, in order: its
+    /// width read once for them all, not once a number.
+    #[inline]
+    fn each(&self, range: std::ops::Range<usize>, mut f: impl FnMut(usize, usize)) {
+        let from = range.start;
+        match self {
+            Self::Bytes(numbers) => {
+                for (k, &n) in numbers[range].iter().enumerate() {
+                    f(from + k, usize::from(n));
+                }
+            }
+            Self::Shorts(numbers) => {
+                for (k, &n) in numbers[range].iter().enumerate() {
+                    f(from + k, usize::from(n));
+                }
+            }
+            Self::Words(numbers) => {
+                for (k, &n) in numbers[range].iter().enumerate() {
+                    f(from + k, usize::try_from(n).expect("a small number"));
+                }
+            }
+        }
+    }
+
+    /// The bytes its numbers take (a measure, the well counted).
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Bytes(numbers) => size_of_val(&**numbers),
+            Self::Shorts(numbers) => size_of_val(&**numbers),
+            Self::Words(numbers) => size_of_val(&**numbers),
+        }
+    }
 }
 
 impl Held {
+    /// The kind's number of the bearer at `i` ([`Held::kinds`]).
+    #[inline]
+    fn kind(&self, i: usize) -> u16 {
+        u16::try_from(self.kinds.get(i))
+            .expect("a kind's number")
+            .wrapping_sub(1)
+    }
+
+    /// Each bearer's kind's number, in their order.
+    fn kinds(&self) -> impl Iterator<Item = u16> + '_ {
+        (0..self.kinds.len()).map(|i| self.kind(i))
+    }
+
     /// Its plants tallied by place (of `side` tiles) and kind, counted for
     /// the chunk's `changes` and what its kinds bear now ([`Tallies`]):
     /// counted again only when one of them changed.
@@ -7436,81 +7607,88 @@ impl Held {
         food: &Food,
         changes: Option<&crate::changes::ChunkChanges>,
         side: i32,
-    ) -> &Tallies {
+    ) {
         let mut t = std::mem::take(&mut self.tallies);
         if t.side != side {
             let mut order: Vec<(PlaceKey, u16, usize)> = self
                 .bearers
                 .iter()
-                .zip(&self.kinds)
+                .zip(self.kinds())
                 .enumerate()
-                .filter(|(_, (_, k))| **k != NOT_FOOD)
-                .map(|(i, (b, &k))| (place_of(b.at.tile(), side), k, i))
+                .filter(|(_, (_, k))| *k != NOT_FOOD)
+                .map(|(i, (b, k))| (place_of(b.at.tile(), side), k, i))
                 .collect();
             order.sort_unstable();
-            t = Tallies {
-                side,
-                plants: order
-                    .iter()
-                    .map(|&(_, _, i)| (i, self.bearers[i].at.tile()))
-                    .collect(),
-                left: vec![0; order.len()],
-                ..Tallies::default()
-            };
+            let base = (
+                order.iter().map(|o| o.0.0).min().unwrap_or(0),
+                order.iter().map(|o| o.0.1).min().unwrap_or(0),
+            );
+            let off = |n: i32| u8::try_from(n).expect("a chunk's places, a few apart");
+            let mut groups = Vec::new();
             let mut from = 0;
             while from < order.len() {
                 let (place, kind, _) = order[from];
                 let to = from + order[from..].partition_point(|o| (o.0, o.1) == (place, kind));
-                t.groups.push(PlaceTally {
-                    place,
-                    kind,
-                    from,
-                    to,
+                groups.push(PlaceTally {
+                    from: narrow(from),
                     holding: 0,
                     most_g: 0,
+                    kind,
+                    place: (off(place.0 - base.0), off(place.1 - base.1)),
                 });
                 from = to;
             }
-            let mut kinds: Vec<u16> = t.groups.iter().map(|g| g.kind).collect();
+            let mut kinds: Vec<u16> = groups.iter().map(|g| g.kind).collect();
             kinds.sort_unstable();
             kinds.dedup();
-            t.states = kinds.into_iter().map(|k| (k, None)).collect();
+            t = Tallies {
+                side,
+                base,
+                states: kinds.into_iter().map(|k| KindState::new(k, None)).collect(),
+                groups: groups.into_boxed_slice(),
+                plants: Narrow::new(self.bearers.len(), order.iter().map(|&(_, _, i)| i)),
+                left: vec![0; order.len()].into_boxed_slice(),
+                ..Tallies::default()
+            };
         }
         let version = changes.map_or(0, |c| c.version);
         let mut same = t.counted && t.version == version;
-        for (kind, state) in &mut t.states {
-            let now = food.now(*kind).and_then(|bears| {
+        for state in &mut t.states {
+            let now = food.now(state.kind).and_then(|bears| {
                 let (year, share) = world.crop_on_plants(bears.crop)?;
                 Some((bears.crop, year, share))
             });
+            let now = KindState::new(state.kind, now);
             same &= *state == now;
             *state = now;
         }
         if !same {
             t.version = version;
             t.counted = true;
-            for g in &mut t.groups {
+            for k in 0..t.groups.len() {
+                let (plants, kind) = (t.plants_of(k), t.groups[k].kind);
                 let state = t
                     .states
-                    .binary_search_by_key(&g.kind, |(k, _)| *k)
+                    .binary_search_by_key(&kind, |s| s.kind)
                     .ok()
-                    .and_then(|at| t.states[at].1);
-                (g.holding, g.most_g) = (0, 0);
-                let Some((crop, year, share)) = state else {
-                    t.left[g.from..g.to].fill(0);
-                    continue;
-                };
-                let yearly = self.yearly(world, changes, (g.kind, crop, year));
-                for at in g.from..g.to {
-                    let left = self.left(world, changes, (t.plants[at].0, yearly, share));
-                    t.left[at] = left;
-                    g.holding += u32::from(left > 0);
-                    g.most_g = g.most_g.max(left);
+                    .and_then(|at| t.states[at].now());
+                let (mut holding, mut most_g) = (0, 0);
+                if let Some((crop, year, share)) = state {
+                    let yearly = self.yearly(world, changes, (kind, crop, year));
+                    t.plants.each(plants, |at, i| {
+                        let left = self.left(world, changes, (i, yearly, share));
+                        t.left[at] = left;
+                        holding += u32::from(left > 0);
+                        most_g = most_g.max(left);
+                    });
+                } else {
+                    t.left[plants].fill(0);
                 }
+                let g = &mut t.groups[k];
+                (g.holding, g.most_g) = (holding, most_g);
             }
         }
         self.tallies = t;
-        &self.tallies
     }
 }
 
@@ -7534,10 +7712,16 @@ struct Yearly {
     grams: Box<[u32]>,
     /// The chunk's version `taken` holds for.
     version: crate::ground::Version,
-    /// Picked off each plant this year, once read; all of it off a tree
-    /// felled.
-    taken: Box<[Option<u32>]>,
+    /// Picked off each plant this year, once read ([`World::taken_of_crop`]);
+    /// [`UNREAD`] before. All of it off a tree felled is [`UNREAD`] too, read
+    /// again at each look: the same (the tallies kept narrow, 9 December
+    /// 2026: an `Option` took eight bytes a plant).
+    taken: Box<[u32]>,
 }
+
+/// What [`Yearly::taken`] holds for a plant not read since the chunk's
+/// version: read then, as for a tree felled, all of it picked.
+const UNREAD: u32 = u32::MAX;
 
 /// The kind's number of a bearer whose crops are not food.
 const NOT_FOOD: u16 = u16::MAX;
@@ -7558,18 +7742,20 @@ impl Held {
         let i = match found {
             Some(i) if self.yearly[i].year == year => i,
             _ => {
-                let grams: Box<[u32]> = self
-                    .bearers
-                    .iter()
-                    .zip(&self.kinds)
-                    .filter(|(_, k)| **k == kind)
-                    .map(|(bearer, _)| world.bears_in_year(crop, bearer.at, year))
-                    .collect();
+                let mut grams = Vec::new();
+                // The kinds are kept one up ([`Held::kinds`]).
+                let up = usize::from(kind.wrapping_add(1));
+                self.kinds.each(0..self.kinds.len(), |i, k| {
+                    if k == up {
+                        grams.push(world.bears_in_year(crop, self.bearers[i].at, year));
+                    }
+                });
+                let grams = grams.into_boxed_slice();
                 let kept = Yearly {
                     crop,
                     year,
                     kind,
-                    taken: vec![None; grams.len()].into_boxed_slice(),
+                    taken: vec![UNREAD; grams.len()].into_boxed_slice(),
                     grams,
                     version,
                 };
@@ -7579,13 +7765,15 @@ impl Held {
                     self.yearly[i] = kept;
                     return i;
                 }
+                // Room for it alone: a chunk's plants bear few crops.
+                self.yearly.reserve_exact(1);
                 self.yearly.push(kept);
                 return self.yearly.len() - 1;
             }
         };
         let kept = &mut self.yearly[i];
         if kept.version != version {
-            kept.taken.fill(None);
+            kept.taken.fill(UNREAD);
             kept.version = version;
         }
         i
@@ -7596,6 +7784,7 @@ impl Held {
     /// ([`World::crop_on_plants`]): [`World::ripe_of_crop_in`]'s grams,
     /// what was picked read once a version of the chunk; none on a plant
     /// of another kind.
+    #[inline]
     fn left(
         &mut self,
         world: &World,
@@ -7603,13 +7792,23 @@ impl Held {
         (i, yearly, share): (usize, usize, u64),
     ) -> u32 {
         let source = self.bearers[i].source;
-        let kept = &mut self.yearly[yearly];
         // Every caller reads a plant of the crop's kind: the plants of a
         // kind are counted by kind, an aim is the plant's own kind.
-        debug_assert_eq!(self.kinds[i], kept.kind, "a plant of the crop's kind");
-        let at = usize::try_from(self.of_kind[i]).expect("a chunk's bearers");
-        let taken = *kept.taken[at]
-            .get_or_insert_with(|| world.taken_of_crop(changes, source, kept.crop, kept.year));
+        debug_assert_eq!(
+            self.kind(i),
+            self.yearly[yearly].kind,
+            "a plant of the crop's kind"
+        );
+        let at = self.of_kind.get(i);
+        let kept = &mut self.yearly[yearly];
+        let taken = match kept.taken[at] {
+            UNREAD => {
+                let taken = world.taken_of_crop(changes, source, kept.crop, kept.year);
+                kept.taken[at] = taken;
+                taken
+            }
+            taken => taken,
+        };
         crops::ripe_grams(kept.grams[at], share).saturating_sub(taken)
     }
 
@@ -7816,13 +8015,13 @@ fn is_food(rules: &Content, material: &str) -> bool {
 /// them, each with its kind's number among the kinds bearing food.
 fn food_bearers_in(world: &World, food: &Food, chunk: ChunkPos) -> Held {
     let bearers = world.bearers_in(chunk);
-    let kinds: Box<[u16]> = bearers
+    let kinds: Vec<u16> = bearers
         .iter()
         .map(|b: &Bearer| food.numbers.get(&*b.kind).copied().unwrap_or(NOT_FOOD))
         .collect();
     // Each bearer's place among those of its kind, counted in order.
-    let mut seen: Vec<(u16, u32)> = Vec::new();
-    let of_kind = kinds
+    let mut seen: Vec<(u16, usize)> = Vec::new();
+    let of_kind: Vec<usize> = kinds
         .iter()
         .map(|&kind| {
             if let Some((_, n)) = seen.iter_mut().find(|(k, _)| *k == kind) {
@@ -7834,6 +8033,16 @@ fn food_bearers_in(world: &World, food: &Food, chunk: ChunkPos) -> Held {
             }
         })
         .collect();
+    // Kept narrow: each in the width the largest needs, the kinds one up.
+    let narrow = |numbers: &[usize]| {
+        let bound = numbers.iter().max().map_or(0, |&n| n + 1);
+        Narrow::new(bound, numbers.iter().copied())
+    };
+    let kinds: Vec<usize> = kinds
+        .iter()
+        .map(|&k| usize::from(k.wrapping_add(1)))
+        .collect();
+    let (kinds, of_kind) = (narrow(&kinds), narrow(&of_kind));
     Held {
         bearers,
         kinds,
@@ -13094,14 +13303,31 @@ fn count_plants(
     // (gathering by patch, lot 1, 7 December 2026): a place whole in
     // sight is read from its tally, one at its edge plant by plant, the
     // grams left on each read once; the same sums.
-    let tallies = placed.tallies(world, food, world.changes_in(chunk), side);
+    placed.tallies(world, food, world.changes_in(chunk), side);
+    let Held {
+        tallies, bearers, ..
+    } = &*placed;
     let in_sight = |p: Pos| (p.x - at.x).abs() <= sight && (p.y - at.y).abs() <= sight;
+    // A plant in sight, read where its bearer stands: the tiles in sight
+    // in millimetres, a tile its millimetres floored (the tallies kept
+    // narrow, 9 December 2026: a plant's tile is no longer kept, and
+    // working it out for each plant cost a run 0.7 % of its instructions).
+    let mm = |tile: i32| i64::from(tile) * i64::from(crate::map::MM_PER_TILE);
+    let (xs, ys) = (
+        mm(at.x - sight)..mm(at.x + sight + 1),
+        mm(at.y - sight)..mm(at.y + sight + 1),
+    );
+    let plant_in_sight = |i: usize| {
+        let p = bearers[i].at;
+        xs.contains(&i64::from(p.x)) && ys.contains(&i64::from(p.y))
+    };
     let short = |n: u32| u16::try_from(n).unwrap_or(u16::MAX);
-    for g in &tallies.groups {
-        let corner = Pos::new(g.place.0 * side, g.place.1 * side);
+    for (k, g) in tallies.groups.iter().enumerate() {
+        let place = tallies.place(g);
+        let corner = Pos::new(place.0 * side, place.1 * side);
         let whole =
             in_sight(corner) && in_sight(Pos::new(corner.x + side - 1, corner.y + side - 1));
-        let plants = g.from..g.to;
+        let plants = tallies.plants_of(k);
         let (count, holding, most_g) = if whole {
             (
                 u32::try_from(plants.len()).unwrap_or(u32::MAX),
@@ -13110,12 +13336,12 @@ fn count_plants(
             )
         } else {
             let mut c = (0u32, 0u32, 0u32);
-            for at in plants.clone() {
-                if in_sight(tallies.plants[at].1) {
+            tallies.plants.each(plants.clone(), |at, i| {
+                if plant_in_sight(i) {
                     let left = tallies.left[at];
                     c = (c.0 + 1, c.1 + u32::from(left > 0), c.2.max(left));
                 }
-            }
+            });
             c
         };
         if count == 0 {
@@ -13129,7 +13355,7 @@ fn count_plants(
             .and_then(|b| kj_of_an_hour(b.kj, b.per_hour_g, most_g))
             .unwrap_or(0);
         add_seen(
-            seen.entry(g.place).or_default(),
+            seen.entry(place).or_default(),
             Seen {
                 kind: g.kind,
                 plants: short(count),
@@ -13139,17 +13365,17 @@ fn count_plants(
             },
         );
         if by_patch && let Some(bears) = bears {
-            for at in plants {
-                let (left_g, tile) = (tallies.left[at], tallies.plants[at].1);
-                if left_g > 0 && (whole || in_sight(tile)) {
+            tallies.plants.each(plants, |at, i| {
+                let left_g = tallies.left[at];
+                if left_g > 0 && (whole || plant_in_sight(i)) {
                     patched.push(Patched {
-                        tile,
+                        tile: bearers[i].at.tile(),
                         kind: g.kind,
                         left_g,
                         alone: fills_an_hour(bears.per_hour_g, left_g),
                     });
                 }
-            }
+            });
         }
     }
     true
@@ -17504,7 +17730,7 @@ fn read_place(
     // What is left on each plant read where the looks keep it (lesson 3,
     // 7 December 2026), not drawn again from the world.
     for i in 0..held.bearers.len() {
-        let kind = held.kinds[i];
+        let kind = held.kind(i);
         if kind == NOT_FOOD {
             continue;
         }
@@ -17953,7 +18179,7 @@ fn patch_beside(
             let changes = world.changes_in(beside);
             // What is left read where the looks keep it (lesson 3).
             for i in 0..held.bearers.len() {
-                let kind = held.kinds[i];
+                let kind = held.kind(i);
                 let tile = held.bearers[i].at.tile();
                 if kind == NOT_FOOD
                     || !near_place(tile, corner, side, reach)
@@ -22189,7 +22415,7 @@ mod tests {
         // year (lesson 2, 7 December 2026): found once a kind, not a plant.
         let mut by_kind: Vec<(u16, Option<KindNow>)> = Vec::new();
         for i in 0..placed.bearers.len() {
-            let kind = placed.kinds[i];
+            let kind = placed.kind(i);
             if kind == NOT_FOOD {
                 continue;
             }
@@ -22250,6 +22476,33 @@ mod tests {
             }
         }
         true
+    }
+
+    /// Small numbers kept narrow read back as they were, in the width
+    /// their bound needs: a byte up to 256, two up to 65,536, four beyond
+    /// (the tallies kept narrow, 9 December 2026).
+    #[test]
+    fn small_numbers_kept_narrow_read_back_the_same() {
+        for (bound, bytes) in [
+            (0_usize, 1),
+            (256, 1),
+            (257, 2),
+            (1 << 16, 2),
+            ((1 << 16) + 1, 4),
+        ] {
+            let numbers: Vec<usize> = [0, bound / 2, bound.saturating_sub(1)].into();
+            let narrow = Narrow::new(bound, numbers.iter().copied());
+            assert_eq!(narrow.bytes(), numbers.len() * bytes, "bound {bound}");
+            let read: Vec<usize> = (0..narrow.len()).map(|at| narrow.get(at)).collect();
+            assert_eq!(read, numbers, "bound {bound}");
+            let mut each = Vec::new();
+            narrow.each(1..3, |at, n| each.push((at, n)));
+            assert_eq!(
+                each,
+                vec![(1, numbers[1]), (2, numbers[2])],
+                "bound {bound}"
+            );
+        }
     }
 
     /// The plants tallied once for all the minds are what each look
@@ -23154,7 +23407,7 @@ mod tests {
             let changes = world.changes_in(chunk);
             let mut holding = Vec::new();
             for i in 0..held.bearers.len() {
-                let kind = held.kinds[i];
+                let kind = held.kind(i);
                 let Some(bears) = food.now(kind).filter(|_| kind != NOT_FOOD) else {
                     continue;
                 };
@@ -23170,7 +23423,7 @@ mod tests {
                 // of another kind reads none of it (8 December 2026).
                 if let Some((year, _)) = world.crop_on_plants(bears.crop) {
                     let y = held.yearly(world, changes, (kind, bears.crop, year));
-                    let of_kind = held.kinds.iter().filter(|k| **k == kind).count();
+                    let of_kind = held.kinds().filter(|k| *k == kind).count();
                     assert_eq!(held.yearly[y].grams.len(), of_kind);
                 }
                 if told.is_some() {

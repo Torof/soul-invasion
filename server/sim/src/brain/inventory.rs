@@ -51,7 +51,7 @@ impl Brains {
                 // With each chunk's places of its plants among their kind,
                 // which they are kept by (8 December 2026).
                 .map(|(_, h)| {
-                    size_of_val(&*h.of_kind)
+                    h.of_kind.bytes()
                         + h.yearly.capacity() * size_of::<super::Yearly>()
                         + h.yearly
                             .iter()
