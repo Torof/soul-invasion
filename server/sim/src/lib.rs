@@ -7421,11 +7421,26 @@ mod tests {
     #[test]
     fn a_division_in_64_bits_gives_the_128_bits_quotient() {
         let big = u128::from(u64::MAX);
-        for (n, d) in [(0, 1), (7, 2), (big, 3), (big + 1, 3), (big * 5, big), (3, big + 9)] {
+        for (n, d) in [
+            (0, 1),
+            (7, 2),
+            (big, 3),
+            (big + 1, 3),
+            (big * 5, big),
+            (3, big + 9),
+        ] {
             assert_eq!(div_u128(n, d), n / d, "{n} / {d}");
         }
         let (top, low) = (i128::from(i64::MAX), i128::from(i64::MIN));
-        for (n, d) in [(-7, 2), (7, -2), (low, -1), (low, 1), (top + 1, 2), (-5, top + 2), (low - 3, 7)] {
+        for (n, d) in [
+            (-7, 2),
+            (7, -2),
+            (low, -1),
+            (low, 1),
+            (top + 1, 2),
+            (-5, top + 2),
+            (low - 3, 7),
+        ] {
             assert_eq!(div_i128(n, d), n / d, "{n} / {d}");
         }
     }

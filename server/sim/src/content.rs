@@ -2100,9 +2100,9 @@ impl Sleep {
         let Some(slot) = usize::try_from(need).ok().filter(|&n| n < NEED_SLOTS) else {
             return curve(need);
         };
-        let table = self.needs.get(NEED_SLOTS, |n| {
-            curve(u32::try_from(n).expect("small"))
-        });
+        let table = self
+            .needs
+            .get(NEED_SLOTS, |n| curve(u32::try_from(n).expect("small")));
         debug_assert_eq!(
             table[slot],
             curve(need),
