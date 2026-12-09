@@ -2958,8 +2958,9 @@ impl World {
     /// (D45): its trees, then its plants, in the order they are placed,
     /// the same every time. The plants are placed from the map, the seed
     /// and the trees around (a few milliseconds a chunk), and only when a
-    /// kind of the flora bears something.
-    pub fn bearers_in(&self, chunk: ChunkPos) -> Arc<[crops::Bearer]> {
+    /// kind of the flora bears something. Held narrow
+    /// ([`crops::Bearers`]): a bearer is made again when read.
+    pub fn bearers_in(&self, chunk: ChunkPos) -> Arc<crops::Bearers> {
         self.ground_cache
             .bearers_in(chunk, || self.placing().place(chunk))
     }
@@ -3201,12 +3202,7 @@ impl World {
     /// if none is there. Counted in the chunk's changes, whose version
     /// grows; the chunk's trees stay held, as picking changes no tree.
     pub fn pick(&mut self, chunk: ChunkPos, source: crops::Source, gives: &str, grams: u32) -> u32 {
-        let Some(bearer) = self
-            .bearers_in(chunk)
-            .iter()
-            .find(|b| b.source == source)
-            .cloned()
-        else {
+        let Some(bearer) = self.bearers_in(chunk).find(source) else {
             return 0;
         };
         let Some((year, left)) = self.ripe_of(chunk, source, bearer.at, &bearer.kind, gives) else {
@@ -5259,12 +5255,7 @@ impl World {
         let Some(index) = self.index_of(id) else {
             return refuse(events, Refusal::Unknown);
         };
-        let Some(bearer) = self
-            .bearers_in(chunk)
-            .iter()
-            .find(|b| b.source == source)
-            .cloned()
-        else {
+        let Some(bearer) = self.bearers_in(chunk).find(source) else {
             return refuse(events, Refusal::Unknown);
         };
         let at = self.bodies[index].at;
