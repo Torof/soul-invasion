@@ -1343,6 +1343,7 @@ plants read).
 | `well[].figures.chunks/shores`, `bytes/shores/lists`, `bytes/shores/lru` | The places to drink at: chunks held, their lists' room, the cache's entries and index | count; bytes |
 | `well[].figures.chunks/laid_food`, `bytes/laid_food/table`, `bytes/laid_food/food` | The food lying read: chunks, the table by chunk, the food lists' room | count; bytes |
 | `well[].figures.reads/season/bearers`, `reads/season/shores`, `reads/season/either` | Chunks a mind read this season: their trees and plants (a use of `Placed`, not a peek), their places to drink, either: the working set a bound by season keeps | count |
+| `well[].figures.world/picks`, `bytes/world/picks` | The world's picks (D45, the world by level of detail, lot 2, 9 December 2026): what men picked, kept in the chunks' changes, and the room they take (`World::picks_held`) | count; bytes |
 | `well[].figures.minds` | Minds counted | count |
 | `well[].figures.bytes/map/landmarks`, `bytes/map/landmarks/bank_eyes`, `bytes/map/routes`, `bytes/map/thread`, `bytes/map/memos` | Summed over the minds, the mental maps' room: landmarks (of it, the six bank eyes every landmark carries), routes with their elbows, the day's thread and the walk, the memos of what it asked (lines barred, water known, barred by, leads, ways, ways from a landmark, lived index, neighbours) | bytes |
 | `well[].figures.map/obstacles` | Landmarks that are obstacles, the only ones whose bank eyes serve | count |

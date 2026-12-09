@@ -22728,7 +22728,7 @@ mod tests {
                         && let Some((year, _)) = world.crop_on_plants(crop)
                     {
                         let grams = u32::try_from(next(400)).expect("small");
-                        world.record_pick(chunk, b.source, &c.gives, year, grams);
+                        world.record_pick_named(chunk, b.source, &c.gives, year, grams);
                     }
                 }
             }
@@ -23924,7 +23924,7 @@ mod tests {
                     .flat_map(|b| world.ripe_on(c, &b).into_iter().map(move |r| (b.source, r)))
                     .collect();
                 for (source, r) in ripe {
-                    world.record_pick(c, source, &r.gives, r.year, 1_000_000);
+                    world.record_pick_named(c, source, &r.gives, r.year, 1_000_000);
                 }
             }
             assert_eq!(world.ripe_on(chunk, &bramble), []);
@@ -24064,7 +24064,7 @@ mod tests {
             .unwrap();
         assert!(crops::ripening(crop, world.calendar(), world.tick()));
         let year = world.ripe_on(chunk, &bramble)[0].year;
-        world.record_pick(chunk, bramble.source, "blackberries", year, 1_000_000);
+        world.record_pick_named(chunk, bramble.source, "blackberries", year, 1_000_000);
         assert_eq!(world.ripe_on(chunk, &bramble), []);
         let id = body_by(&mut world, &bramble);
         let mut brains = Brains::new(7);
@@ -24283,7 +24283,7 @@ mod tests {
                     food.now(target.aim.kind).unwrap().crop,
                 )
                 .unwrap();
-            world.record_pick(target.aim.key.0, target.aim.key.1, target.gives, year, left);
+            world.record_pick_named(target.aim.key.0, target.aim.key.1, target.gives, year, left);
             picked.push(target.aim.key);
             assert!(picked.len() < 1000);
         }

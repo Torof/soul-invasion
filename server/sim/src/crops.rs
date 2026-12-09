@@ -24,12 +24,11 @@
 //! The draws are keyed on the world's position (`Frame`), as the plants
 //! are, so a crop is the same seen through any map.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::changes::Picked;
+use crate::changes::Picks;
 use crate::r#gen::scatter::Frame;
 use crate::r#gen::{hash, hash_of};
 use crate::map::{CHUNK_SIZE, ChunkPos, FinePos, MM_PER_TILE};
@@ -307,6 +306,25 @@ pub fn on_plant(crop: &Crop, calendar: &Calendar, tick: Tick) -> Option<(u64, u6
     Some((span.year, share_on(crop.ripen, span)))
 }
 
+/// The year of `crop`'s crop on its plants at `tick` ([`on_plant`]) or,
+/// out of its season, of the next one to come (the world by level of
+/// detail, lot 2, 9 December 2026): a crop's years only move on, so what
+/// was picked of an earlier year is never read again ([`crate::changes::Picks`]).
+/// A crop burnt before its season counts in that season's year.
+#[must_use]
+pub fn year_from(crop: &Crop, calendar: &Calendar, tick: Tick) -> u64 {
+    if let Some(span) = span_at(crop.from, crop.until, calendar, tick) {
+        return span.year;
+    }
+    // Out of season, compared as [`span_at`] does: the next span starts
+    // at `from`, later in this cycle or in the next.
+    let per_year = calendar.ticks_per_day() * u64::from(calendar.days_per_cycle());
+    let year = tick.0 / per_year + 1;
+    let at = u128::from(tick.0 % per_year) * 400;
+    let from = u128::from(point(crop.from).min(400)) * u128::from(per_year);
+    if at < from { year } else { year + 1 }
+}
+
 /// The whole days left before `crop` is gone from its plant at `tick`
 /// (its `until`), `None` out of its season: what news of it can outlive
 /// (D55, amended by lot 5a).
@@ -541,7 +559,7 @@ pub fn fruit_on(
     seed: u64,
     origin: (i32, i32),
     tree: &crate::trees::Tree,
-    picked: Option<&BTreeMap<(Source, String), Picked>>,
+    picked: Option<&Picks>,
 ) -> u8 {
     fruit_of(
         species.fruit.as_ref(),
@@ -571,7 +589,7 @@ pub fn plant_fruit_on(
     origin: (i32, i32),
     chunk: ChunkPos,
     at: FinePos,
-    picked: Option<&BTreeMap<(Source, String), Picked>>,
+    picked: Option<&Picks>,
 ) -> u8 {
     let Some(key) = PlantKey::of(chunk, at) else {
         return 0;
@@ -613,7 +631,7 @@ fn fruit_of(
     tick: Tick,
     seed: u64,
     origin: (i32, i32),
-    picked: Option<&BTreeMap<(Source, String), Picked>>,
+    picked: Option<&Picks>,
 ) -> u8 {
     let frame = Frame::at(origin);
     let Some(window) = window else {
@@ -624,13 +642,11 @@ fn fruit_of(
     };
     crops
         .iter()
-        .filter(|crop| crop.on == kind)
-        .filter_map(|crop| {
+        .enumerate()
+        .filter(|(_, crop)| crop.on == kind)
+        .filter_map(|(i, crop)| {
             let (year, grams) = there(crop, calendar, tick, seed, frame, at)?;
-            let taken = picked
-                .and_then(|p| p.get(&(source, crop.gives.clone())))
-                .filter(|p| p.year == year)
-                .map_or(0, |p| p.grams);
+            let taken = picked.map_or(0, |p| p.taken(source, pick_number(crops, i), year));
             let left = u64::from(grams.saturating_sub(taken));
             let rich = u64::from(rich_on(crop, calendar, seed, frame, at)).max(1);
             Some(if left == 0 {
@@ -687,6 +703,31 @@ pub fn fruit_phase(
         }
     }
     hash(&values)
+}
+
+/// The pick number of the crop at `crop` in `crops` (the world by level
+/// of detail, lot 2, 9 December 2026): the first crop giving its material.
+/// What men picked is kept by it ([`Picks`]), as it was by the material's
+/// name: a tree or plant bears one crop a material (the content checks
+/// it), so the number and the tree or plant name the crop. It is the
+/// crop's own place when no two kinds bear the same material.
+///
+/// # Panics
+///
+/// If there is no crop at `crop`.
+#[must_use]
+pub fn pick_number(crops: &[Crop], crop: usize) -> u32 {
+    pick_number_of(crops, &crops[crop].gives).expect("the crop itself gives it")
+}
+
+/// The pick number ([`pick_number`]) of the crops giving `gives`, `None`
+/// when no crop gives it.
+#[must_use]
+pub fn pick_number_of(crops: &[Crop], gives: &str) -> Option<u32> {
+    crops
+        .iter()
+        .position(|c| c.gives == gives)
+        .map(|i| u32::try_from(i).expect("fewer crops than a u32 counts"))
 }
 
 /// A plant's key in its chunk: its place from the chunk's corner, in
@@ -1224,75 +1265,60 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_pick_forgets_the_picks_of_the_crop_years_before_last() {
-        // Keep what is read (7 December 2026): a crop of another year is
-        // whole again, so what was picked of it is read no more.
-        let (mut world, content, _, _) = valley_with("hazel");
-        let side = 256 / i32::try_from(CHUNK_SIZE).unwrap();
-        let hazels = |world: &crate::World, chunk: ChunkPos| -> Vec<Bearer> {
-            world
-                .bearers_in(chunk)
-                .iter()
-                .filter(|b| *b.kind == *"hazel")
-                .collect()
-        };
-        let chunk = (0..side * side)
-            .map(|i| ChunkPos::new(i % side, i / side))
-            .max_by_key(|&c| hazels(&world, c).len())
-            .unwrap();
-        let all = hazels(&world, chunk);
-        // Picks a gram off each other hazel of the chunk bearing now.
-        let pick_others = |world: &mut crate::World| {
-            for hazel in &all[1..] {
-                world.pick(chunk, hazel.source, "hazelnuts", 1);
-            }
-        };
-        let years = |world: &crate::World| -> Vec<u64> {
-            let mut years: Vec<u64> = world
-                .changes_in(chunk)
-                .map(|c| c.picked.values().map(|p| p.year).collect())
-                .unwrap_or_default();
-            years.sort_unstable();
-            years.dedup();
-            years
-        };
-        run_to(&mut world, &content, 30);
-        world.pick(chunk, all[0].source, "hazelnuts", 1);
-        assert_eq!(years(&world), [1]);
-        // The next autumn, the last year's pick stays: a crop across the
-        // cycle's turn may still be of it.
-        run_to(&mut world, &content, 80);
-        pick_others(&mut world);
-        assert_eq!(years(&world), [1, 2]);
-        // Two autumns on, a pick lets it go.
-        run_to(&mut world, &content, 130);
-        pick_others(&mut world);
-        let now = years(&world);
-        assert!(!now.contains(&1) && now.contains(&3), "{now:?}");
-    }
-
-    #[test]
-    fn a_new_cycle_forgets_the_picks_of_the_crop_years_before_last_where_nobody_picks() {
-        // The year's crops kept light (8 December 2026): the rule of a
-        // pick, in every chunk at the cycle's turn; the chunk's version
-        // stays, as men changed nothing.
+    fn a_crops_picks_are_let_go_at_the_journee_after_it_is_off_the_plants() {
+        // The world by level of detail, lot 2 (9 December 2026): a crop's
+        // picks are read only in the year whose crop is on the plants, so
+        // they are let go at the journée's start after it is gone, where
+        // nobody picks; the chunk's version stays, as men changed nothing.
+        // The hazelnuts are on the hazels all autumn: journées 25 to 37.5
+        // of a cycle of 50.
         let (mut world, content, chunk, hazel) = valley_with("hazel");
+        let years = |world: &crate::World| -> Vec<u64> {
+            world
+                .changes_in(chunk)
+                .map(|c| c.picked.iter().map(|(_, _, year, _)| year).collect())
+                .unwrap_or_default()
+        };
         run_to(&mut world, &content, 30);
         assert!(world.pick(chunk, hazel.source, "hazelnuts", 1) > 0);
         let version = world.chunk_version(chunk);
-        let years = |world: &crate::World| -> Vec<u64> {
-            world
-                .changes_in(chunk)
-                .map(|c| c.picked.values().map(|p| p.year).collect())
-                .unwrap_or_default()
-        };
-        // The next cycle keeps it: a crop across the turn may be of it.
-        run_to(&mut world, &content, 60);
-        assert_eq!(years(&world), [1]);
-        // The one after lets it go, nobody picking there.
-        run_to(&mut world, &content, 110);
-        assert_eq!(years(&world), Vec::<u64>::new());
+        run_to(&mut world, &content, 37);
+        assert_eq!(years(&world), [1], "still on the hazels");
+        run_to(&mut world, &content, 38);
+        assert_eq!(years(&world), Vec::<u64>::new(), "the winter lets it go");
         assert_eq!(world.chunk_version(chunk), version);
+        // The next autumn is whole, and picked again.
+        run_to(&mut world, &content, 80);
+        let whole = world.ripe_of(chunk, hazel.source, hazel.at, "hazel", "hazelnuts");
+        assert!(world.pick(chunk, hazel.source, "hazelnuts", 1) > 0);
+        assert_eq!(years(&world), [2]);
+        assert!(whole.is_some_and(|(year, _)| year == 2));
+    }
+
+    #[test]
+    fn a_crops_year_is_the_one_on_the_plants_or_the_next_to_come() {
+        // What a crop's picks are kept for (the world by level of detail,
+        // lot 2, 9 December 2026), on a cycle of 50 journées, 12.5 a
+        // season: the hazelnuts all autumn (journées 25 to 37.5), and a
+        // crop across the cycle's turn, from mid-winter to mid-spring.
+        let hazelnuts = hazel();
+        let across = Crop {
+            from: (Season::Winter, 50),
+            until: (Season::Spring, 50),
+            ..hazel()
+        };
+        let year = |crop: &Crop, day| year_from(crop, &calendar(), midday(day));
+        assert_eq!(year(&hazelnuts, 10), 1, "before its season: this autumn");
+        assert_eq!(year(&hazelnuts, 30), 1, "in its season");
+        assert_eq!(year(&hazelnuts, 40), 2, "after it: the next autumn");
+        assert_eq!(year(&across, 2), 1, "the first spring: the first winter's");
+        assert_eq!(year(&across, 45), 1, "on in the first winter");
+        assert_eq!(year(&across, 55), 1, "still on in the second spring");
+        assert_eq!(year(&across, 60), 2, "off: the second winter's");
+        for day in [2, 45, 55] {
+            let on = on_plant(&across, &calendar(), midday(day)).map(|(y, _)| y);
+            assert!(on.is_none_or(|y| y == year(&across, day)), "{day}");
+        }
     }
 
     #[test]
@@ -1408,8 +1434,9 @@ pub(crate) mod tests {
         assert_eq!(ripe[0].gives, "blackberries");
         assert_eq!(world.pick(chunk, bramble.source, "blackberries", 100), 100);
         let picked = &world.changes_in(chunk).unwrap().picked;
-        let taken = picked[&(bramble.source, "blackberries".to_owned())];
-        assert_eq!((taken.year, taken.grams), (1, 100));
+        let number = pick_number_of(&world.crops, "blackberries").unwrap();
+        assert_eq!(picked.taken(bramble.source, number, 1), 100);
+        assert_eq!(picked.len(), 1);
         // The same bearers, placed again.
         assert!(world.bearers_in(chunk).iter().any(|b| b == bramble));
     }
@@ -1832,7 +1859,7 @@ pub(crate) mod tests {
         crops: &[Crop],
         day: u64,
         tree: &crate::trees::Tree,
-        picked: Option<&BTreeMap<(Source, String), Picked>>,
+        picked: Option<&Picks>,
     ) -> u8 {
         fruit_on(
             species,
@@ -1965,22 +1992,20 @@ pub(crate) mod tests {
         // Picked: what is left of the rich year's whole.
         let grams = bears(&rich, &calendar(), 7, Frame::ORIGIN, tree.at, 1);
         let picked = |year, grams| {
-            BTreeMap::from([(
-                (Source::Tree(tree.key), "hazelnuts".to_owned()),
-                Picked { year, grams },
-            )])
+            let mut picks = Picks::default();
+            picks.set(Source::Tree(tree.key), 0, year, grams);
+            picks
         };
         let crops = [rich];
-        let at = |p: &BTreeMap<_, _>| fruit_at(&hazel_tree, &crops, 30, &tree, Some(p));
+        let at = |p: &Picks| fruit_at(&hazel_tree, &crops, 30, &tree, Some(p));
         assert_eq!(at(&picked(1, grams / 2)), 4, "picked half, about half");
         assert_eq!(at(&picked(1, grams - 1)), 1, "a gram left still shows");
         assert_eq!(at(&picked(1, grams)), 0, "picked bare");
         // Another tree's picks, or last year's, take nothing off this one.
         assert_eq!(at(&picked(0, grams)), LEVELS);
-        let mut other = picked(1, grams);
-        let (key, value) = other.pop_first().unwrap();
+        let mut other = Picks::default();
         let elsewhere = Source::Plant(PlantKey { x_mm: 1, y_mm: 2 });
-        other.insert((elsewhere, key.1), value);
+        other.set(elsewhere, 0, 1, grams);
         assert_eq!(at(&other), LEVELS);
     }
 
@@ -2140,7 +2165,7 @@ pub(crate) mod tests {
         crops: &[Crop],
         day: u64,
         at: FinePos,
-        picked: Option<&BTreeMap<(Source, String), Picked>>,
+        picked: Option<&Picks>,
     ) -> u8 {
         let chunk = ChunkPos::new(0, 0);
         plant_fruit_on(
@@ -2216,13 +2241,13 @@ pub(crate) mod tests {
         assert_eq!(plant_fruit_at(&bramble, &rich, 25, at, None), LEVELS);
         let grams = bears(&rich[0], &calendar(), 7, Frame::ORIGIN, at, 1);
         let key = PlantKey::of(ChunkPos::new(0, 0), at).unwrap();
+        let number = pick_number_of(&rich, "blackberries").unwrap();
         let picked = |grams| {
-            BTreeMap::from([(
-                (Source::Plant(key), "blackberries".to_owned()),
-                Picked { year: 1, grams },
-            )])
+            let mut picks = Picks::default();
+            picks.set(Source::Plant(key), number, 1, grams);
+            picks
         };
-        let shows = |p: &BTreeMap<_, _>| plant_fruit_at(&bramble, &rich, 25, at, Some(p));
+        let shows = |p: &Picks| plant_fruit_at(&bramble, &rich, 25, at, Some(p));
         assert_eq!(shows(&picked(grams / 4)), 6);
         assert_eq!(shows(&picked(grams / 2)), 4, "picked half");
         assert_eq!(shows(&picked(grams)), 0, "picked bare");

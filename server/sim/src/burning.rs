@@ -2068,7 +2068,7 @@ impl World {
                 };
                 if grams > 0 {
                     burnt += u64::from(grams);
-                    self.record_pick(chunk, bearer.source, &gives, year, grams);
+                    self.record_pick(chunk, bearer.source, crop, year, grams);
                 }
                 let ripe = was_ripe && grams > 0;
                 let hard = rules
