@@ -15392,9 +15392,13 @@ fn worth_and_bound(
         let net_j = i128::from(kj.saturating_mul(1000))
             - i128::from(spent_j)
             - i128::from(loss_kj.saturating_mul(1000));
-        let rate = net_j * i128::from(HOUR_UMIN)
-            / i128::from(gathered_umin.saturating_add(walk_umin).max(1))
-            / 1000;
+        let rate = crate::div_i128(
+            crate::div_i128(
+                net_j * i128::from(HOUR_UMIN),
+                i128::from(gathered_umin.saturating_add(walk_umin).max(1)),
+            ),
+            1000,
+        );
         i64::try_from(rate).unwrap_or(if rate < 0 { i64::MIN } else { i64::MAX })
     };
     // Home tonight: the walks past the light at its pace in the dark as
