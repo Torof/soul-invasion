@@ -621,6 +621,31 @@ pub struct Handwork {
     /// The things laid at its feet it takes up as it leaves, before the
     /// step it decided: said with that decision ([`along`]).
     pub(super) along: Vec<ItemId>,
+    /// The lead of the trial under way (D57, amended 9 December 2026,
+    /// the lead: « ça va promulguer l'invention »): a gesture never tried
+    /// that its draw saw one known step away, which its hands now work
+    /// towards ([`follow_lead`]). Dropped once tried, when its way closes,
+    /// or at the trial's end.
+    pub(super) lead: Option<Lead>,
+    /// The kind of thing its last gesture of the trial under way gave
+    /// that its hands never had before (D57, amended 9 December 2026: the
+    /// newest thing first): its draw looks first at what it can do with
+    /// it. Dropped at the trial's end.
+    pub(super) newest: Option<u16>,
+}
+
+/// A gesture never tried that a trial's draw saw one known step away
+/// ([`Handwork::lead`]): the deed, and the last step it set out on for
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Lead {
+    /// The gesture never tried, on and with the kinds of thing it names.
+    pub(super) deed: Deed,
+    /// The last step it set out on for it, if any: needing to set out on
+    /// it again, the thing it went for was taken from it (by its hearth,
+    /// by another, or lost) or it was called away before it came to it,
+    /// and the way is closed.
+    pub(super) step: Option<Deed>,
 }
 
 impl Handwork {
@@ -948,6 +973,8 @@ impl Handwork {
         self.eased.clear();
         self.sought = None;
         self.clearing = None;
+        self.lead = None;
+        self.newest = None;
     }
 }
 
@@ -1989,13 +2016,7 @@ fn hands_look(
             at: now,
         });
     }
-    if let Some(tool) = resolve(world, rules, id, mind, news) {
-        news.push(News::ToolTaken {
-            body: id,
-            tool,
-            at: now,
-        });
-    }
+    see_what_came(world, rules, id, mind, news);
     let trying = mind.trial.is_some_and(|t| t.way == Way::Hands);
     let in_arms = carried(world, rules, id);
     let mut holding: Vec<ItemId> = in_arms.iter().map(|&(i, _)| i).collect();
@@ -2005,6 +2026,29 @@ fn hands_look(
     let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
     look_at_laid(world, (id, here), near, mind, news);
     (trying, in_arms)
+}
+
+/// What came of the gesture its hands were doing, seen
+/// ([`resolve`]): at the start of every thought, before any part of its
+/// head decides (D57, amended 9 December 2026, the grain seen), and when
+/// its hands look. Before, only its hands looked, late in the thought:
+/// a grain it took up was carried to its hearth's reserve by an earlier
+/// part of its thought, the taking up was never seen, and habituation
+/// never came (person 37 of seed 611 on journée 53: 270 times).
+pub(super) fn see_what_came(
+    world: &World,
+    rules: &Content,
+    id: BodyId,
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) {
+    if let Some(tool) = resolve(world, rules, id, mind, news) {
+        news.push(News::ToolTaken {
+            body: id,
+            tool,
+            at: world.tick().0,
+        });
+    }
 }
 
 /// [`hands_turn`], but for the thought it asks for after a taking up or
@@ -2065,14 +2109,15 @@ fn hands_think(
             mind,
         )
     };
-    if let Some(((HandTarget::Item(item, _), _), true)) = found {
-        mind.handwork.fetch = Some(item);
-    }
-    // A deed done for what it gives is remembered of the thing it is
-    // done on, should that thing not give it (amended 28 November 2026).
-    mind.handwork.sought = found
-        .filter(|((_, deed), _)| deed.gesture != Gesture::PickUp)
-        .map(|((target, deed), _)| (deed, target.thing()));
+    // Nothing it keeps or heard to do here: the next step of its lead,
+    // if it has one (D57, amended 9 December 2026).
+    let found = match found {
+        None if trying && !mind.handwork.owes && mind.handwork.lead.is_some() => {
+            follow_lead(world, rules, (id, here), &deeds, (&have, near), mind)
+        }
+        found => found,
+    };
+    sought_for(mind, found);
     // Its hands idle: what it laid down for a gesture stays at its feet
     // while it works here (amended 28 November 2026, fifth round; before,
     // it took everything up again after each gesture, and laid it all
@@ -2107,6 +2152,21 @@ fn hands_think(
         Some(todo) => HandsTurn::Decide(Some(go_do(world, rules, (id, here), todo, mind, news))),
         None => HandsTurn::Free,
     }
+}
+
+/// The gesture `found` its hands go to do for what it gives: the tool
+/// of a cut it takes up is fetched, and a deed done for what it gives is
+/// remembered of the thing it is done on, should that thing not give it
+/// (amended 28 November 2026). The lead itself is done for what it is,
+/// never for what it gives.
+fn sought_for(mind: &mut Mind, found: Option<((HandTarget, Deed), bool)>) {
+    if let Some(((HandTarget::Item(item, _), _), true)) = found {
+        mind.handwork.fetch = Some(item);
+    }
+    let lead = mind.handwork.lead.map(|l| l.deed);
+    mind.handwork.sought = found
+        .filter(|((_, deed), _)| deed.gesture != Gesture::PickUp && Some(*deed) != lead)
+        .map(|((target, deed), _)| (deed, target.thing()));
 }
 
 /// The gesture `id` is freeing its hands for (amended 28 November
@@ -2572,17 +2632,38 @@ fn draw(
     // the plausible: nothing says which.
     let again = Again::of(world, rules, day);
     let plausible = Plausible::seen(world, rules, here, mind, (have, near), again);
+    // And the gestures never tried one known step away (D57, amended 9
+    // December 2026: the lead).
+    let leads = leads(world, rules, here, mind, (have, &plausible), again);
+    let list = |g: Gesture| match g {
+        Gesture::PickUp => &plausible.picks,
+        Gesture::Cut => &plausible.cuts,
+        Gesture::Fold => &plausible.folds,
+        Gesture::PutIn => &plausible.puts,
+        Gesture::TakeOut => &plausible.takes,
+        Gesture::Strike => &plausible.strikes,
+        Gesture::LayOn => &plausible.lays,
+        Gesture::BreakOff => &plausible.breaks,
+    };
+    // The newest thing first (D57, amended 9 December 2026): what its
+    // last gesture gave that it never had, at hand, is looked at first,
+    // while a gesture never tried is left on it or with it.
+    let first = mind.handwork.newest.filter(|&k| {
+        have.iter().any(|&(_, h)| h == k)
+            && (leads.iter().any(|&d| involves(d, k))
+                || Gesture::ALL
+                    .into_iter()
+                    .any(|g| list(g).iter().any(|&(_, d)| involves(d, k))))
+    });
+    if first.is_none() {
+        mind.handwork.newest = None;
+    }
+    let fits = |d: Deed| first.is_none_or(|k| involves(d, k));
     let open: Vec<Gesture> = Gesture::ALL
         .into_iter()
-        .filter(|g| match g {
-            Gesture::PickUp => !plausible.picks.is_empty(),
-            Gesture::Cut => !plausible.cuts.is_empty(),
-            Gesture::Fold => !plausible.folds.is_empty(),
-            Gesture::PutIn => !plausible.puts.is_empty(),
-            Gesture::TakeOut => !plausible.takes.is_empty(),
-            Gesture::Strike => !plausible.strikes.is_empty(),
-            Gesture::LayOn => !plausible.lays.is_empty(),
-            Gesture::BreakOff => !plausible.breaks.is_empty(),
+        .filter(|&g| {
+            list(g).iter().any(|&(_, d)| fits(d))
+                || leads.iter().any(|&d| d.gesture == g && fits(d))
         })
         .collect();
     if plausible.skipped > 0 || plausible.known > 0 {
@@ -2595,26 +2676,46 @@ fn draw(
     }
     let n = u64::try_from(open.len()).ok().filter(|&n| n > 0)?;
     let gesture = open[usize::try_from(r % n).unwrap_or(0)];
-    let among = match gesture {
-        Gesture::PickUp => &plausible.picks,
-        Gesture::Cut => &plausible.cuts,
-        Gesture::Fold => &plausible.folds,
-        Gesture::PutIn => &plausible.puts,
-        Gesture::TakeOut => &plausible.takes,
-        Gesture::Strike => &plausible.strikes,
-        Gesture::LayOn => &plausible.lays,
-        Gesture::BreakOff => &plausible.breaks,
-    };
-    let drawn = among.get(pick(among.len())).copied()?;
-    if plausible.again.contains(&drawn.1) {
-        news.push(News::TakenUpAgain {
-            body: id,
-            deed: drawn.1,
-            heard: false,
-            at: world.tick().0,
+    let among: Vec<(HandTarget, Deed)> = list(gesture)
+        .iter()
+        .copied()
+        .filter(|&(_, d)| fits(d))
+        .collect();
+    let ahead: Vec<Deed> = leads
+        .iter()
+        .copied()
+        .filter(|&d| d.gesture == gesture && fits(d))
+        .collect();
+    // A gesture never tried one step away is its lead, and the first step
+    // towards it is done. One whose way the walk back finds closed here (a
+    // tree its edge would not be put to, a thing it could not reach) was
+    // not one it could do: the next of the same gesture is, in turn.
+    let total = among.len() + ahead.len();
+    let at = pick(total);
+    for i in 0..total {
+        let at = (at + i) % total;
+        if let Some(&drawn) = among.get(at) {
+            if plausible.again.contains(&drawn.1) {
+                news.push(News::TakenUpAgain {
+                    body: id,
+                    deed: drawn.1,
+                    heard: false,
+                    at: world.tick().0,
+                });
+            }
+            return Some(drawn);
+        }
+        mind.handwork.lead = Some(Lead {
+            deed: ahead[at - among.len()],
+            step: None,
         });
+        let deeds = wanted(rules, mind, true);
+        if let Some(step) = follow_lead(world, rules, (id, here), &deeds, (have, near), mind) {
+            sought_for(mind, Some(step));
+            return Some(step.0);
+        }
     }
-    Some(drawn)
+    None
 }
 
 /// The gestures a body sees as plausible where it stands, those whose
@@ -2657,6 +2758,13 @@ struct Plausible {
     known: u32,
     /// The gestures of a known result left in by the rare chance.
     again: Vec<Deed>,
+    /// The kinds of thing lying within its hands' sight that it could
+    /// reach, each once, whether their taking up is set aside or not:
+    /// what its lead may take up ([`leads`]).
+    lying: Vec<u16>,
+    /// The species of the trees standing within its hands' sight, and
+    /// their kinds as the eye sees them, each once ([`leads`]).
+    trees: (Vec<u16>, Vec<u16>),
 }
 
 impl Plausible {
@@ -2692,7 +2800,7 @@ impl Plausible {
             true
         });
         let known = |deed: Deed| asked.borrow().get(&deed).copied();
-        out.picks = picks(world, rules, (here, near), mind, (&mut remembered, &known));
+        (out.picks, out.lying) = picks(world, rules, (here, near), mind, (&mut remembered, &known));
         let tools: Vec<(ItemId, u16)> = have
             .iter()
             .copied()
@@ -2768,9 +2876,10 @@ impl Plausible {
             .extend(water_puts(world, rules, here, have, &mut remembered));
         out.strikes = strikes(world, rules, have, &mut remembered);
         out.lays = lays(world, rules, (here, have), mind, &mut remembered);
-        let (against, breaks) = at_trees(world, (here, have, near), mind, &mut remembered);
+        let (against, breaks, trees) = at_trees(world, (here, have, near), mind, &mut remembered);
         out.lays.extend(against);
         out.breaks = breaks;
+        out.trees = trees;
         out.takes = takes_out(world, have, &mut remembered);
         drop(remembered);
         let failed = aside.iter().filter(|d| mind.handwork.failed(**d)).count();
@@ -2778,6 +2887,165 @@ impl Plausible {
         out.known = u32::try_from(aside.len() - failed).unwrap_or(u32::MAX);
         out.again = back;
         out
+    }
+}
+
+/// The gestures never tried that a trial's draw sees one known step away
+/// (D57, amended 9 December 2026, the lead; report 2 of
+/// `content/ai-reserve/review/vivarium/lot-5/invention/`): those its eye
+/// allows (an edge, a sheet that gives, a hollow, a thing to hit with,
+/// the very eye of [`Plausible::seen`]) on the kinds of thing it has at
+/// hand and on two more: (b) the kinds lying within its hands' sight, as
+/// if taken up (a taking up it remembers gave nothing set aside), and (c)
+/// the kinds its own deeds, seen in its hands, make of those, as if made,
+/// each kind once. Only those that need a kind of (b) or (c): a deed
+/// whose things are all at hand is drawn as it always was. Set aside as
+/// the draw sets aside: a result known from before the trial or seen in
+/// it ([`Handwork::habituated`]), but for the rare chance ([`Again`]);
+/// and a deed its hands keep. It knows what lies there, what each thing
+/// shows, and what its own gestures gave; never what a gesture never
+/// tried will give, nor which chain leads anywhere.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one look over every gesture one step away, in order"
+)]
+fn leads(
+    world: &World,
+    rules: &Content,
+    here: Pos,
+    mind: &Mind,
+    (have, seen): (&[(ItemId, u16)], &Plausible),
+    again: Again,
+) -> Vec<Deed> {
+    let hands = &mind.handwork;
+    let mut at_hand: Vec<u16> = have.iter().map(|&(_, k)| k).collect();
+    at_hand.sort_unstable();
+    at_hand.dedup();
+    // (b) What lies within its hands' sight, as if taken up.
+    let mut far: Vec<u16> = seen
+        .lying
+        .iter()
+        .copied()
+        .filter(|k| {
+            !at_hand.contains(k)
+                && !hands.failed(Deed {
+                    gesture: Gesture::PickUp,
+                    on: k & !HOLLOW,
+                    with: NOTHING,
+                })
+        })
+        .collect();
+    // (c) What its own deeds seen in its hands make of them, as if made.
+    let (species, trees) = &seen.trees;
+    let own: Vec<Deed> = hands
+        .seen
+        .iter()
+        .chain(&hands.trial_seen)
+        .copied()
+        .chain(mind.ways.hands.iter())
+        .collect();
+    loop {
+        let mut grew = false;
+        for &deed in &own {
+            let fits = |k: u16| at_hand.contains(&k) || far.contains(&k);
+            let makes = match deed.gesture {
+                Gesture::Fold => fits(deed.on),
+                Gesture::Cut => fits(deed.with) && species.contains(&(deed.on & !BRANCH)),
+                Gesture::Strike => fits(deed.on) && fits(deed.with),
+                Gesture::BreakOff => trees.contains(&deed.on),
+                Gesture::PickUp | Gesture::PutIn | Gesture::TakeOut | Gesture::LayOn => false,
+            };
+            if let Some(made) = product(rules, deed).filter(|&p| makes && !fits(p)) {
+                far.push(made);
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    if far.is_empty() {
+        return Vec::new();
+    }
+    let all: Vec<u16> = at_hand.iter().chain(&far).copied().collect();
+    let wet = rules.water().map(|w| w.material.as_str());
+    let mut within: Vec<u16> = things_near(world, (here, 1), mind, wet)
+        .into_iter()
+        .filter_map(|(thing, _, _)| kind_of(world, rules, world.item(thing)?))
+        .collect();
+    within.sort_unstable();
+    within.dedup();
+    let water = water_at_hand(world, rules, here).map(|(on, _)| on);
+    let mut out: BTreeSet<Deed> = BTreeSet::new();
+    let mut add = |gesture: Gesture, on: u16, with: u16| {
+        out.insert(Deed { gesture, on, with });
+    };
+    for &k in &far {
+        if bends_to_the_eye(rules, k) {
+            add(Gesture::Fold, k, NOTHING);
+        }
+        if cuts_to_the_eye(rules, k) {
+            for &on in species {
+                add(Gesture::Cut, on, k);
+                add(Gesture::Cut, on | BRANCH, k);
+            }
+        }
+        for &o in all.iter().filter(|&&o| o != k) {
+            if holds_to_the_eye(rules, k) {
+                add(Gesture::PutIn, o, k);
+            }
+            if holds_to_the_eye(rules, o) {
+                add(Gesture::PutIn, k, o);
+            }
+            if hits_to_the_eye(rules, k) && !kind_hollow(o) && !loose_food(rules, o) {
+                add(Gesture::Strike, o, k);
+            }
+            if hits_to_the_eye(rules, o) && !kind_hollow(k) && !loose_food(rules, k) {
+                add(Gesture::Strike, k, o);
+            }
+        }
+        if let Some(water) = water.filter(|_| holds_to_the_eye(rules, k)) {
+            add(Gesture::PutIn, water, k);
+        }
+        for &o in within.iter().filter(|&&o| o != k) {
+            add(Gesture::LayOn, o, k);
+        }
+        for &tree in trees {
+            add(Gesture::LayOn, tree | TREE, k);
+        }
+    }
+    let direct: BTreeSet<Deed> = [
+        &seen.cuts,
+        &seen.folds,
+        &seen.puts,
+        &seen.strikes,
+        &seen.lays,
+    ]
+    .into_iter()
+    .flatten()
+    .map(|&(_, d)| d)
+    .collect();
+    out.into_iter()
+        .filter(|&d| {
+            !direct.contains(&d)
+                && !mind.ways.hands.contains(d)
+                && (!hands.habituated(d) || again.takes(hands, d))
+        })
+        .collect()
+}
+
+/// Whether `deed` is done on or with a thing of the kind `kind` (D57,
+/// amended 9 December 2026: the newest thing first): a cut by its tool,
+/// a laying by the thing laid or the thing it lies on, any other by
+/// either thing it names; a tree is no kind of thing.
+fn involves(deed: Deed, kind: u16) -> bool {
+    match deed.gesture {
+        Gesture::Cut => deed.with == kind,
+        Gesture::BreakOff => false,
+        Gesture::LayOn => deed.with == kind || (!kind_tree(deed.on) && deed.on == kind),
+        Gesture::PickUp | Gesture::Fold | Gesture::PutIn | Gesture::TakeOut | Gesture::Strike => {
+            deed.on == kind || deed.with == kind
+        }
     }
 }
 
@@ -2921,15 +3189,19 @@ fn takes_out(
 /// known result set aside (amended 28 November 2026, third round). A
 /// deed it already remembers this look (`known`) is set aside without
 /// asking whether it could reach the thing (the cost study of 6 December
-/// 2026: before, asked of every thing in sight).
+/// 2026: before, asked of every thing in sight). With them, the kinds of
+/// thing lying there it could reach, each once, whether their taking up
+/// is set aside or not (D57, amended 9 December 2026: what a lead may
+/// take up), whether it could reach one asked of a kind till one is.
 fn picks(
     world: &World,
     rules: &Content,
     (here, near): (Pos, i32),
     mind: &Mind,
     (remembered, known): (&mut impl FnMut(Deed) -> bool, &dyn Fn(Deed) -> Option<bool>),
-) -> Vec<(HandTarget, Deed)> {
+) -> (Vec<(HandTarget, Deed)>, Vec<u16>) {
     let mut out = Vec::new();
+    let mut kinds: Vec<u16> = Vec::new();
     let wet = rules.water().map(|w| w.material.as_str());
     for (thing, pos, material) in things_seen(world, (here, near), mind, wet) {
         // What it laid at its feet is at hand already: no thing to take.
@@ -2955,14 +3227,26 @@ fn picks(
             on,
             with: NOTHING,
         };
-        if known(deed) == Some(true) || mind.bars(world, (here, pos)) {
+        let kind = if world.item(thing).is_some_and(|t| t.hollow_ml() > 0) {
+            on | HOLLOW
+        } else {
+            on
+        };
+        let new_kind = !kinds.contains(&kind);
+        if known(deed) == Some(true) && !new_kind {
             continue;
         }
-        if !remembered(deed) {
+        if mind.bars(world, (here, pos)) {
+            continue;
+        }
+        if new_kind {
+            kinds.push(kind);
+        }
+        if known(deed) != Some(true) && !remembered(deed) {
             out.push((HandTarget::Item(thing, pos), deed));
         }
     }
-    out
+    (out, kinds)
 }
 
 /// The layings a body sees as plausible (2 December 2026, the fire lived;
@@ -3030,7 +3314,8 @@ fn at_trees(
     (here, have, near): (Pos, &[(ItemId, u16)], i32),
     mind: &Mind,
     remembered: &mut impl FnMut(Deed) -> bool,
-) -> (Targets, Targets) {
+) -> (Targets, Targets, (Vec<u16>, Vec<u16>)) {
+    let mut species_seen: Vec<u16> = Vec::new();
     let (mut lays, mut breaks) = (Vec::new(), Vec::new());
     let carried: Vec<(ItemId, u16)> = have
         .iter()
@@ -3043,6 +3328,11 @@ fn at_trees(
         .collect();
     let mut kinds: Vec<u16> = Vec::new();
     for (chunk, key, at, species) in trees_near(world, here, near, mind) {
+        if let Ok(species) = u16::try_from(species)
+            && !species_seen.contains(&species)
+        {
+            species_seen.push(species);
+        }
         let Some(on) = tree_kind(world, species, at.tile()) else {
             continue;
         };
@@ -3077,7 +3367,7 @@ fn at_trees(
             }
         }
     }
-    (lays, breaks)
+    (lays, breaks, (species_seen, kinds))
 }
 
 /// The nearest standing tree within its hands' sight that `deed`, a
@@ -3401,6 +3691,20 @@ fn wanted_in(rules: &Content, mind: &Mind, after: After) -> Vec<Deed> {
                 .iter()
                 .filter(|d| after.answers(rules, **d)),
         );
+        // What eased is done again (D57, amended 9 December 2026): a
+        // put-in of this trial into a thing through which a problem it
+        // lives eased, its own lived relief, never an answer the code
+        // names. Done again as a put-in kept is, its arms full
+        // ([`put_again`]).
+        out.extend(hands.thread.iter().filter_map(|m| {
+            (m.deed.gesture == Gesture::PutIn
+                && loose_food(rules, m.deed.on)
+                && m.used[1].is_some_and(|into| hands.eased.iter().any(|&(e, _)| e == into)))
+            .then_some(m.deed)
+        }));
+        // The lead, while its store does not call it (O40): the gesture
+        // never tried its steps go to (D57, amended 9 December 2026).
+        out.extend(hands.lead.filter(|_| !hands.owes).map(|l| l.deed));
     }
     if problem {
         out.extend(hands.seen.iter().filter(|d| after.answers(rules, **d)));
@@ -3577,6 +3881,55 @@ fn needed(
         }
     }
     None
+}
+
+/// The next step towards its lead (D57, amended 9 December 2026): the
+/// walk back of [`needed`] from the gesture never tried itself (is each
+/// thing it names in its hands? does one lie within its hands' sight?
+/// else which deed it saw gives it?), the steps known deeds done for
+/// their product, never drawn. The way closes, and the lead is dropped
+/// with nothing remembered, when no step is found here, or when the step
+/// is the one it last set out on for the lead: the thing it went for was
+/// taken from it (by its hearth, by another, or lost), or something
+/// called it away before it came to it (its carer, a need).
+fn follow_lead(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    deeds: &[Deed],
+    (have, near): (&[(ItemId, u16)], i32),
+    mind: &mut Mind,
+) -> Option<((HandTarget, Deed), bool)> {
+    let lead = mind.handwork.lead?;
+    let step = {
+        let mut chain = Chain {
+            world,
+            rules,
+            mind,
+            id,
+            here,
+            near,
+            deeds,
+            have,
+            held: world.body(id)?.held(),
+            lying: None,
+            visited: Vec::new(),
+        };
+        chain.deed(lead.deed)
+    };
+    match step {
+        Step::Do(todo, tool) if lead.step != Some(todo.1) => {
+            mind.handwork.lead = Some(Lead {
+                step: Some(todo.1),
+                ..lead
+            });
+            Some((todo, tool))
+        }
+        _ => {
+            mind.handwork.lead = None;
+            None
+        }
+    }
 }
 
 /// Where the walk back from a thing lacked stands ([`Chain`]).
@@ -4470,6 +4823,9 @@ fn resolve(
     };
     mind.handwork.pending = None;
     took(world, rules, mind, deed);
+    // The lead tried, whatever came of it: a thing, nothing, or the
+    // tree's answer (D57, amended 9 December 2026).
+    mind.handwork.lead = mind.handwork.lead.filter(|l| l.deed != deed);
     // A deed done for what it gives, on a thing that did not give it
     // into its hands (nothing came, something else came, or it fell at
     // its feet), is remembered of that thing (amended 28 November 2026:
@@ -4551,6 +4907,10 @@ fn resolve(
     {
         mind.handwork.made_kinds.push(made);
         mind.handwork.novel.push((deed, made, day));
+        // In a trial, the newest thing is looked at first (D57, amended
+        // 9 December 2026).
+        let trying = mind.trial.is_some_and(|t| t.way == Way::Hands);
+        mind.handwork.newest = if trying { Some(made) } else { None };
     }
     // A put-in that held, new to its hands, is a novelty as well: the
     // same things, one in the other.
@@ -4705,7 +5065,7 @@ mod tests {
         assert_eq!(kind_material(lit), usize::from(plain));
         let mind = &brains.minds[&id];
         let near = i32::try_from(rules.needs.hands.near_tiles).unwrap();
-        let seen = picks(
+        let (seen, _) = picks(
             &world,
             &rules,
             (here, near),
@@ -4816,7 +5176,7 @@ mod tests {
         let branch = material(&rules, "branch");
         let mind = &brains.minds[&id];
         let have = carried(&world, &rules, id);
-        let (lays, breaks) = at_trees(&world, (here, &have, near), mind, &mut |_| false);
+        let (lays, breaks, _) = at_trees(&world, (here, &have, near), mind, &mut |_| false);
         let (chunk, key, at, _) = trees_near(&world, here, near, mind)
             .into_iter()
             .find(|t| t.3 == usize::from(birch))
@@ -4841,7 +5201,7 @@ mod tests {
         assert_eq!(product(&rules, against(birch, branch)), None);
         world.strike_tree(at.tile(), &rules);
         let mind = &brains.minds[&id];
-        let (lays, breaks) = at_trees(&world, (here, &have, near), mind, &mut |_| false);
+        let (lays, breaks, _) = at_trees(&world, (here, &have, near), mind, &mut |_| false);
         let lit = birch | FLAMES;
         assert!(
             breaks
@@ -6087,13 +6447,17 @@ mod tests {
         assert!(!keep_what_served(&rules, mind, None) && mind.handwork.saw(cut));
         mind.handwork.drop_aim();
         mind.trial = None;
-        // A later trial: none of the three is drawn, true of the taking
-        // up as of the cuts, and the draw says what it set aside.
+        // A later trial: none of the three is drawn for itself, true of
+        // the taking up as of the cuts, and the draw says what it set
+        // aside. The taking up of the quartz comes only as the step
+        // towards a gesture never tried with it (D57, amended 9 December
+        // 2026: the lead).
         in_a_trial(mind, &[], day);
         let mut news = Vec::new();
         for seed in 0..200 {
             mind.handwork.tries = (day, 0);
             mind.handwork.owes = false;
+            mind.handwork.lead = None;
             let drawn = draw(
                 &world,
                 &rules,
@@ -6102,10 +6466,16 @@ mod tests {
                 (seed, &have, 4),
                 &mut news,
             );
+            // Done again only as the step towards a gesture never tried
+            // (the cut for the bark it gives, the quartz taken up), never
+            // what gave nothing.
+            let lead = mind.handwork.lead.map(|l| l.deed);
             assert!(
-                drawn.is_none_or(|(_, d)| ![cut, branch, take].contains(&d)),
-                "{drawn:?}"
+                drawn.is_none_or(|(_, d)| d != branch
+                    && (![cut, take].contains(&d) || lead.is_some_and(|l| l != d))),
+                "{drawn:?} {lead:?}"
             );
+            assert!(lead.is_none_or(|l| !mind.handwork.habituated(l)));
         }
         assert!(
             news.len() == 200
@@ -8859,5 +9229,445 @@ mod tests {
             with: NOTHING,
         };
         assert_eq!(gives(&rules, &Mind::new(Pos::new(5, 5)), take), Some(bark));
+    }
+
+    /// A leaf of butterbur lying `far` tiles from the body, on a tile it
+    /// can stand on, and its taking up already seen in the trial under
+    /// way: the leaf, its tile and its kind.
+    fn a_leaf_away(
+        world: &mut World,
+        rules: &Content,
+        brains: &mut Brains,
+        id: BodyId,
+        far: i32,
+    ) -> (ItemId, Pos, u16) {
+        let here = world.body(id).unwrap().pos();
+        let at = [(far, 0), (-far, 0), (0, far), (0, -far)]
+            .into_iter()
+            .map(|(dx, dy)| Pos::new(here.x + dx, here.y + dy))
+            .find(|&p| world.map().is_passable(p))
+            .expect("a tile to lay the leaf on");
+        let leaf_m = material(rules, "butterbur_leaf");
+        let leaf = world.spawn_item(
+            "butterbur_leaf",
+            rules.material("butterbur_leaf").unwrap().mass_g(),
+            at,
+        );
+        let day = today(world);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        in_a_trial(mind, &[], day);
+        let take = Deed {
+            gesture: Gesture::PickUp,
+            on: leaf_m,
+            with: NOTHING,
+        };
+        mind.handwork.see(take, u32::MAX);
+        (leaf, at, leaf_m)
+    }
+
+    /// The draws of seeds `0..n` where it stands with `have` at hand,
+    /// each from no lead: each drawn gesture with the lead it set.
+    fn draws(
+        world: &World,
+        rules: &Content,
+        brains: &mut Brains,
+        id: BodyId,
+        (have, n): (&[(ItemId, u16)], u64),
+    ) -> Vec<((HandTarget, Deed), Option<Deed>)> {
+        let here = world.body(id).unwrap().pos();
+        let day = today(world);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let mut out = Vec::new();
+        for seed in 0..n {
+            mind.handwork.tries = (day, 0);
+            mind.handwork.owes = false;
+            mind.handwork.lead = None;
+            mind.handwork.sought = None;
+            if let Some(drawn) = draw(
+                world,
+                rules,
+                (id, here),
+                mind,
+                (seed, have, 4),
+                &mut Vec::new(),
+            ) {
+                out.push((drawn, mind.handwork.lead.map(|l| l.deed)));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_gesture_never_tried_one_step_away_is_drawn_and_its_thing_fetched() {
+        // D57, amended 9 December 2026 (the lead, the project lead: « ça
+        // va promulguer l'invention »): a leaf lies 3 tiles away, its
+        // taking up already seen in this trial, nothing carried. Before,
+        // the leaf's taking up drew no more, and a fold of it was never
+        // drawn: it is folded only once in hand.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let (leaf, at, leaf_m) = a_leaf_away(&mut world, &rules, &mut brains, id, 3);
+        let fold = Deed {
+            gesture: Gesture::Fold,
+            on: leaf_m,
+            with: NOTHING,
+        };
+        let drawn = draws(&world, &rules, &mut brains, id, (&[], 200));
+        let (step, _) = drawn
+            .iter()
+            .find(|(_, lead)| *lead == Some(fold))
+            .expect("the fold of the leaf drawn as a lead");
+        // Its first step: the leaf taken up, a known deed done for what it
+        // gives, never drawn for itself.
+        assert_eq!(step.0, HandTarget::Item(leaf, at));
+        assert_eq!(step.1.gesture, Gesture::PickUp);
+        assert!(
+            drawn
+                .iter()
+                .all(|((_, d), lead)| d.on != leaf_m || lead.is_some()),
+            "a taking up seen comes only as a step"
+        );
+        // The leaf in hand (another, the same kind), its next thought
+        // folds it.
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.lead = Some(Lead {
+            deed: fold,
+            step: None,
+        });
+        let held = picked(&mut world, &rules, id, "butterbur_leaf");
+        let HandsTurn::Decide(Some(decision)) = thinks(&mut world, &rules, &mut brains, id) else {
+            panic!("its lead goes on");
+        };
+        assert_eq!(
+            decision.intention,
+            Intention::Fold {
+                body: id,
+                item: held
+            }
+        );
+    }
+
+    #[test]
+    fn a_kind_at_hand_is_never_fetched_for_a_lead() {
+        // A flint in hand, a leaf lying 3 tiles away: what a lead takes
+        // up is the leaf, never another flint.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let (_, _, leaf_m) = a_leaf_away(&mut world, &rules, &mut brains, id, 3);
+        let flint_m = material(&rules, "flint");
+        let flint = picked(&mut world, &rules, id, "flint");
+        let drawn = draws(&world, &rules, &mut brains, id, (&[(flint, flint_m)], 300));
+        let led: Vec<_> = drawn.iter().filter(|(_, lead)| lead.is_some()).collect();
+        assert!(
+            led.iter()
+                .any(|(_, lead)| lead.is_some_and(|l| involves(l, leaf_m)))
+        );
+        for ((_, step), _) in led {
+            assert!(
+                step.gesture != Gesture::PickUp || step.on == leaf_m,
+                "{step:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lead_tried_is_dropped_whatever_came_of_it() {
+        // It gave a thing: seen. It gave nothing: a failure. Either way
+        // the lead is cleared (D57, amended 9 December 2026).
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let leaf_m = material(&rules, "butterbur_leaf");
+        let day = today(&world);
+        let fold = Deed {
+            gesture: Gesture::Fold,
+            on: leaf_m,
+            with: NOTHING,
+        };
+        let leaf = picked(&mut world, &rules, id, "butterbur_leaf");
+        let mind = brains.minds.get_mut(&id).unwrap();
+        in_a_trial(mind, &[], day);
+        mind.handwork.lead = Some(Lead {
+            deed: fold,
+            step: None,
+        });
+        let HandsTurn::Decide(Some(decision)) = thinks(&mut world, &rules, &mut brains, id) else {
+            panic!("the fold of its lead");
+        };
+        assert_eq!(
+            decision.intention,
+            Intention::Fold {
+                body: id,
+                item: leaf
+            }
+        );
+        done(&mut world, &rules, &mut brains, id, &decision);
+        let mind = &brains.minds[&id];
+        assert!(mind.handwork.lead.is_none() && mind.handwork.trial_seen.contains(&fold));
+        // A pebble laid on a leaf lying at its feet, which gives nothing.
+        let pebble_m = material(&rules, "pebble");
+        let pebble = picked(&mut world, &rules, id, "pebble");
+        let lying = laid(&mut world, &rules, id, "butterbur_leaf");
+        let lay = Deed {
+            gesture: Gesture::LayOn,
+            on: leaf_m,
+            with: pebble_m,
+        };
+        assert_eq!(product(&rules, lay), None, "nothing burns");
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.owes = false;
+        mind.handwork.lead = Some(Lead {
+            deed: lay,
+            step: None,
+        });
+        let HandsTurn::Decide(Some(decision)) = thinks(&mut world, &rules, &mut brains, id) else {
+            panic!("the laying of its lead");
+        };
+        assert_eq!(
+            decision.intention,
+            Intention::LayOn {
+                body: id,
+                item: pebble,
+                on: lying
+            }
+        );
+        done(&mut world, &rules, &mut brains, id, &decision);
+        let mind = &brains.minds[&id];
+        assert!(mind.handwork.lead.is_none() && mind.handwork.failed(lay));
+    }
+
+    #[test]
+    fn a_lead_whose_way_closes_is_dropped_and_not_remembered() {
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let (leaf, at, leaf_m) = a_leaf_away(&mut world, &rules, &mut brains, id, 3);
+        let fold = Deed {
+            gesture: Gesture::Fold,
+            on: leaf_m,
+            with: NOTHING,
+        };
+        let to_fold = Lead {
+            deed: fold,
+            step: None,
+        };
+        let here = world.body(id).unwrap().pos();
+        let step = |world: &World, mind: &mut Mind, lead: Lead| {
+            mind.handwork.lead = Some(lead);
+            let deeds = wanted(&rules, mind, true);
+            follow_lead(world, &rules, (id, here), &deeds, (&[], 4), mind)
+        };
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let first = step(&world, mind, to_fold);
+        assert_eq!(
+            first.map(|((t, d), _)| (t, d.gesture)),
+            Some((HandTarget::Item(leaf, at), Gesture::PickUp))
+        );
+        // It set out to take the leaf up for this lead, and would set out
+        // on that same step again (the leaf was taken from it, or it was
+        // called away before it came to it): the way is closed.
+        let set_out = mind.handwork.lead.expect("its lead, on its way");
+        assert_eq!(set_out.step.map(|d| d.gesture), Some(Gesture::PickUp));
+        assert!(step(&world, mind, set_out).is_none() && mind.handwork.lead.is_none());
+        // Another takes the leaf before it comes to it: no way here.
+        let other = world.spawn_body(at);
+        world.queue(Intention::PickUp {
+            body: other,
+            item: leaf,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        assert!(world.body(other).unwrap().has(leaf));
+        let mind = brains.minds.get_mut(&id).unwrap();
+        assert!(step(&world, mind, to_fold).is_none());
+        // Dropped, and nothing remembered: the fold was not tried.
+        assert!(mind.handwork.lead.is_none());
+        assert!(!mind.handwork.failed(fold) && !mind.handwork.saw(fold));
+    }
+
+    #[test]
+    fn no_lead_is_drawn_or_followed_while_the_store_is_owed() {
+        // O40: a gesture's time is gathering not done.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let (_, _, leaf_m) = a_leaf_away(&mut world, &rules, &mut brains, id, 3);
+        let fold = Deed {
+            gesture: Gesture::Fold,
+            on: leaf_m,
+            with: NOTHING,
+        };
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.lead = Some(Lead {
+            deed: fold,
+            step: None,
+        });
+        mind.handwork.owes = true;
+        assert!(!wanted(&rules, mind, true).contains(&fold));
+        assert_eq!(
+            thinks(&mut world, &rules, &mut brains, id),
+            HandsTurn::Free,
+            "neither followed nor drawn"
+        );
+        let mind = &brains.minds[&id];
+        assert_eq!(
+            mind.handwork.lead.map(|l| l.deed),
+            Some(fold),
+            "kept for later"
+        );
+    }
+
+    #[test]
+    fn the_newest_thing_is_looked_at_first() {
+        // D57, amended 9 December 2026: a fold just gave a hollow it never
+        // had; while a gesture never tried is left on it or with it, the
+        // draw looks at it first.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let hollow = with_a_hollow(&mut world, &rules, id);
+        let pebble = picked(&mut world, &rules, id, "pebble");
+        let flint = picked(&mut world, &rules, id, "flint");
+        let hollow_m = material(&rules, "birch_bark") | HOLLOW;
+        let (pebble_m, flint_m) = (material(&rules, "pebble"), material(&rules, "flint"));
+        let have = [(hollow, hollow_m), (pebble, pebble_m), (flint, flint_m)];
+        let day = today(&world);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        in_a_trial(mind, &[], day);
+        let all = draws(&world, &rules, &mut brains, id, (&have, 300));
+        assert!(all.iter().any(|((_, d), _)| !involves(*d, hollow_m)));
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.newest = Some(hollow_m);
+        let here = world.body(id).unwrap().pos();
+        for seed in 0..300 {
+            mind.handwork.tries = (day, 0);
+            mind.handwork.lead = None;
+            let drawn = draw(
+                &world,
+                &rules,
+                (id, here),
+                mind,
+                (seed, &have, 4),
+                &mut Vec::new(),
+            );
+            let deed = mind
+                .handwork
+                .lead
+                .map_or(drawn.map(|(_, d)| d), |l| Some(l.deed));
+            assert!(deed.is_some_and(|d| involves(d, hollow_m)), "{deed:?}");
+        }
+        // Every gesture on it or with it tried, the die goes back to all.
+        let seen = Plausible::seen(&world, &rules, here, mind, (&have, 4), Again::never());
+        let ahead = leads(&world, &rules, here, mind, (&have, &seen), Again::never());
+        let on_it: Vec<Deed> = [&seen.puts, &seen.lays, &seen.strikes, &seen.folds]
+            .into_iter()
+            .flatten()
+            .map(|&(_, d)| d)
+            .chain(ahead)
+            .filter(|&d| involves(d, hollow_m))
+            .collect();
+        for d in on_it {
+            mind.handwork.see(d, u32::MAX);
+        }
+        let mut whole = false;
+        for seed in 0..300 {
+            mind.handwork.tries = (day, 0);
+            mind.handwork.lead = None;
+            mind.handwork.newest = Some(hollow_m);
+            if draw(
+                &world,
+                &rules,
+                (id, here),
+                mind,
+                (seed, &have, 4),
+                &mut Vec::new(),
+            )
+            .is_some_and(|(_, d)| !involves(d, hollow_m))
+            {
+                whole = true;
+            }
+        }
+        assert!(whole);
+    }
+
+    #[test]
+    fn a_put_in_that_eased_the_full_arms_is_done_again_in_the_trial() {
+        // D57, amended 9 December 2026 (what eased is done again): the
+        // person 31 of seed 733 put hazelnuts in a leaf and her full arms
+        // eased; then she lived full arms 190 times and never did it
+        // again. Its own lived relief, not an answer the code names.
+        for eased in [true, false] {
+            let (rules, mut world, mut brains, id, _) = by_a_birch();
+            let hollow = with_a_hollow(&mut world, &rules, id);
+            let arms = world.body(id).unwrap().arms_g(&rules.movement);
+            let nuts = loaded(&mut world, &rules, id, "hazelnuts", arms);
+            let (nuts_m, hollow_m) = (
+                material(&rules, "hazelnuts"),
+                material(&rules, "birch_bark") | HOLLOW,
+            );
+            let put = Deed {
+                gesture: Gesture::PutIn,
+                on: nuts_m,
+                with: hollow_m,
+            };
+            let day = today(&world);
+            let mind = brains.minds.get_mut(&id).unwrap();
+            in_a_trial_of_full_arms(&rules, mind, day, 4);
+            mind.handwork
+                .made(put, [Some(ItemId(999)), Some(hollow)], hollow);
+            if eased {
+                mind.handwork.eased_by(hollow, nuts_m);
+            }
+            let turn = again(&mut world, &rules, &mut brains, id);
+            let put_again = matches!(
+                turn,
+                HandsTurn::Decide(Some(Decision {
+                    intention: Intention::PutIn { item, into, .. },
+                    ..
+                })) if item == nuts && into == hollow
+            );
+            assert_eq!(put_again, eased, "{turn:?}");
+        }
+    }
+
+    #[test]
+    fn a_pick_up_whose_thing_left_its_hands_before_they_looked_is_seen_by_the_thought() {
+        // D57, amended 9 December 2026 (the grain seen): the person 37 of
+        // seed 611 took grains up 270 times in journée 53; her thought
+        // carried each to her hearth's reserve before her hands looked at
+        // what came of the taking up, and it was never seen. Now what
+        // came of it is seen at the start of the thought.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let here = world.body(id).unwrap().pos();
+        let grain = world.spawn_item("grain", 20, here);
+        let take = Deed {
+            gesture: Gesture::PickUp,
+            on: material(&rules, "grain"),
+            with: NOTHING,
+        };
+        let day = today(&world);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        in_a_trial(mind, &[], day);
+        begin(mind, take, grain);
+        world.queue(Intention::PickUp {
+            body: id,
+            item: grain,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        let mut food = super::super::Food::default();
+        food.refresh(&world, &rules);
+        let (mut bearers, mut shores) = (
+            super::super::Placed::new(),
+            crate::lru::Lru::new(super::super::BEARER_CHUNKS),
+        );
+        let (mut memory, mut news) = (Store::new(), Vec::new());
+        let mut land = super::super::Land {
+            groups: &mut BTreeMap::new(),
+            bearers: &mut bearers,
+            shores: &mut shores,
+            laid_food: &mut crate::table::ByChunk::new(),
+            food: &mut food,
+            memory: &mut memory,
+            news: &mut news,
+            reserves: &mut brains.reserves,
+        };
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let _ = super::super::decide(&world, &rules, &mut land, id, mind, 7);
+        assert!(mind.handwork.pending.is_none());
+        assert!(mind.handwork.trial_seen.contains(&take));
+        assert!(
+            news.iter()
+                .any(|n| matches!(n, News::DeedSeen { deed, .. } if *deed == take)),
+            "{news:?}"
+        );
     }
 }
