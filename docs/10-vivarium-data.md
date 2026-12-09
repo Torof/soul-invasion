@@ -889,12 +889,12 @@ clock, the only field no seed decides.
 | `objectives.born` | Objectives born: a decision whose want, for whom and root differ from the active one's and match none waiting | count |
 | `objectives.means_taken` | Means taken: the first of each objective, and each other means it takes, once an objective (gathering, eating, gathering again: two) | count |
 | `objectives.by_source` | The means taken, by where they come from | object |
-| `objectives.by_source.*` | One source: `reflex` (a feeling present, a thing perceived, an act or two), `written` (written by us in the cascade), `kept_deed`, `trial`; with the new way of thirst, `own_memory` (a place where it lived its thirst ceasing) and `starting_memory` (a founder's, not lived yet); later `seen`, `heard`, `belief` | count |
-| `objectives.reflex_or_written_permille` | The share of the means taken that are `reflex` or `written`: **the starting figure, to bring down step by step** | per mille |
+| `objectives.by_source.*` | One source: `reflex` (a feeling present, a thing perceived, an act or two), `written` (written by us in the cascade), `weighed` (chosen by its own weighing, D61, not by an order we wrote: where it gathers, its trip's plans, the move, the search for its kin, the walk home in the dark; lot 0a of the objectives, 9 December 2026), `kept_deed`, `trial`; with the new way of thirst, `own_memory` (a place where it lived its thirst ceasing), `starting_memory` (a founder's, not lived yet) and `heard` (a water noted, seen on its way or heard of); later `seen`, `belief` | count |
+| `objectives.reflex_or_written_permille` | The share of the means taken that are `reflex` or `written`: **the starting figure, to bring down step by step** (`weighed` is out of it since lot 0a, 9 December 2026) | per mille |
 | `objectives.by_means` | The means taken, by means | object |
 | `objectives.by_means.*` | One means of the cascade, by its name (`drink_here`, `to_known_water`, `gather_store`, `go_home`, `sleep`…; with the new way of thirst, `to_noted_water`: it walks to a water it saw or heard of and never drank at (O5, 4 December 2026; `behind_own` and `camp_for_water` are gone); `unlabelled`: a decision no branch named) | count |
 | `objectives.by_root` | The objectives born, by the felt thing at their root | object |
-| `objectives.by_root.*` | One root: `thirst`, `hunger`, `fatigue` (fell asleep where it stood), `young_hungry`, `kin_absent`, `refusal` (a problem lived), `none_found` (the decision answers no felt thing of the moment) | count |
+| `objectives.by_root.*` | One root: `thirst`, `hunger`, `fatigue` (fell asleep where it stood), `young_hungry`, `kin_absent`, `refusal` (a problem lived), `carer_away` (the attachment alarm: a young child's carer walking away, out of its sight, or kept by; `by_carer` too since lot 0a), and since lot 0a (9 December 2026) `hunger_ahead` (hunger foreseen: gathering for its store, the food carried home, the day's group and look out, its trip's plans), `hearth_hunger_ahead` (its hearth's hunger foreseen: putting down at the reserve), `push` (the lack lived here, D56: the move), `drowsy` (lying down for the night, walking home by night); `none_found` (no felt thing: a trial of its hands begun from no problem, a deed its hands keep). The new roots are named, not judged: only `thirst`, `hunger` and `fatigue` are read as ceased | count |
 | `objectives.by_want` | The objectives born, by what they want | object |
 | `objectives.by_want.*` | One want: `cease`, `have_food`, `have_hearth_food`, `have_made`, `be_at_camp`, `be_at_bed`, `be_at_new_home`, `be_at_group_place`, `be_at_farther`, `be_at_here` | count |
 | `objectives.ends` | The objectives ended, by how | object |
@@ -910,7 +910,7 @@ clock, the only field no seed decides.
 | `objectives.deepest_level_by_person[]` | The people, by the deepest level any of their objectives reached | array |
 | `objectives.deepest_level_by_person[].level` | That level | integer |
 | `objectives.deepest_level_by_person[].people` | People whose deepest is that level | count |
-| `objectives.unlabelled` | Decisions no branch of the cascade named: holes in the trace, 0 expected | count |
+| `objectives.unlabelled` | Decisions no branch of the cascade named: holes in the trace, 0 expected (closed by lot 0a, 9 December 2026: a rest on its walk serves the objective under way) | count |
 | `objectives.water_memory` | The places where a thirst ceased, as the minds hold them at the run's end (D60, second step): "here my thirst ceased", written by drinking there and by nothing else, but a founding adult's start | object |
 | `objectives.water_memory.on` | Whether the run played the new way of thirst (`--objective-thirst`); `false`: every other key of the object is 0 | boolean |
 | `objectives.water_memory.living` | The living at the end, infants aside | count |
