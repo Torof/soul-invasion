@@ -729,6 +729,7 @@ mod tests {
             continents: None,
             helpers: 0,
             journal: None,
+            count_well: false,
         }
     }
 

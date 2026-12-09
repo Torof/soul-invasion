@@ -745,6 +745,7 @@ mod tests {
             continents: None,
             helpers: 0,
             journal: None,
+            count_well: false,
         };
         let mut content = content().clone();
         content.needs.reserve_kj = 60_000;

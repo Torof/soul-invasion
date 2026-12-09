@@ -29,6 +29,8 @@ pub trait Index<K>: Default {
     fn unset(&mut self, key: &K) -> Option<u32>;
     /// The entries' places, in their keys' order.
     fn in_order(&self) -> Box<dyn Iterator<Item = u32> + '_>;
+    /// The bytes it takes on the heap (a measure).
+    fn bytes(&self) -> usize;
 }
 
 impl<K: Ord> Index<K> for BTreeMap<K, u32> {
@@ -44,6 +46,10 @@ impl<K: Ord> Index<K> for BTreeMap<K, u32> {
     fn in_order(&self) -> Box<dyn Iterator<Item = u32> + '_> {
         Box::new(self.values().copied())
     }
+    fn bytes(&self) -> usize {
+        // The keys and places held; the tree's room and nodes aside.
+        self.len() * (size_of::<K>() + size_of::<u32>())
+    }
 }
 
 impl Index<ChunkPos> for ByChunk<u32> {
@@ -58,6 +64,9 @@ impl Index<ChunkPos> for ByChunk<u32> {
     }
     fn in_order(&self) -> Box<dyn Iterator<Item = u32> + '_> {
         Box::new(self.iter().map(|(_, &at)| at))
+    }
+    fn bytes(&self) -> usize {
+        self.table_bytes()
     }
 }
 
@@ -122,6 +131,14 @@ impl<K: Ord + Copy, V, I: Index<K>> Lru<K, V, I> {
     /// narrowed; nothing is dropped.
     pub fn widen(&mut self, capacity: usize) {
         self.capacity = self.capacity.max(capacity);
+    }
+
+    /// The bytes it takes on the heap, its values' own heap aside: the
+    /// packed entries' room, each with its chain, and the index (a
+    /// measure, the well's lot 1, 9 December 2026).
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.entries.capacity() * size_of::<Entry<K, V>>() + self.index.bytes()
     }
 
     /// Entries held now.
@@ -301,6 +318,23 @@ impl<K: Ord + Copy, V: Eq, I: Index<K>> Eq for Lru<K, V, I> {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cache_counts_its_entries_and_its_index_in_bytes() {
+        // The well's lot 1 (9 December 2026): a measure.
+        let mut cache: ChunkLru<u64> = Lru::new(8);
+        assert_eq!(cache.heap_bytes(), 0);
+        for x in 0..5 {
+            cache.insert(ChunkPos::new(x, 0), 1);
+        }
+        let entries = 5 * size_of::<Entry<ChunkPos, u64>>();
+        // The entries' room, at least theirs, and a page of the index.
+        assert!(
+            cache.heap_bytes() >= entries + 4 * 1024,
+            "{}",
+            cache.heap_bytes()
+        );
+    }
 
     #[test]
     fn a_cache_by_chunk_lets_go_as_one_by_tree() {

@@ -108,6 +108,7 @@ mod carte;
 mod causes;
 mod clock;
 mod cost;
+pub mod counted;
 mod deaths;
 mod dependence;
 mod doubt;
@@ -3862,6 +3863,9 @@ pub struct Mind {
     dependence: dependence::Count,
     /// Where it lies and the counts of its spot (D70).
     bed: bed::Bed,
+    /// Its last inputs to each judgement of each place (the well's lot 1,
+    /// a measure: [`counted`]).
+    prints: counted::Prints,
 }
 
 /// A confidence moved by the four rules of temperance (D50 amended,
@@ -4124,6 +4128,7 @@ impl Mind {
             carer: carer::Carer::default(),
             dependence: dependence::Count::default(),
             bed: bed::Bed::default(),
+            prints: counted::Prints::default(),
             kin: BTreeMap::new(),
             search: None,
             findings: Vec::new(),
@@ -7772,6 +7777,7 @@ impl Placed {
             self.chunks
                 .insert(chunk, food_bearers_in(world, food, chunk));
         }
+        counted::read(counted::Layer::Bearers, chunk);
         self.chunks.get_mut(&chunk)
     }
 
@@ -7781,6 +7787,7 @@ impl Placed {
             self.chunks
                 .insert(chunk, food_bearers_in(world, food, chunk));
         }
+        counted::read(counted::Layer::Bearers, chunk);
     }
 
     /// The trees and plants bearing food of `chunk`, placed now if need be
@@ -12724,6 +12731,7 @@ fn look_timed(
                 if !land.shores.contains(&chunk) {
                     land.shores.insert(chunk, shores_in(map, rules, chunk));
                 }
+                counted::read(counted::Layer::Shores, chunk);
                 let mut best: Option<((i64, i32, i32), DrinkingPlace)> = None;
                 for shore in land.shores.get(&chunk).into_iter().flatten() {
                     let stand = shore.stand;
@@ -17239,6 +17247,8 @@ fn place_to_gather(
     type Rank = (i64, u16, std::cmp::Reverse<PlaceKey>);
     // With what weighing it whole asks: its load and share, its centre.
     type Ranked = (Rank, (u64, u64), u64, Pos);
+    // The well's lot 1 (a measure): the judgements noted.
+    let counting = counted::on();
     // Its walks there and home by the straight line first (the project
     // lead, 6 December 2026: the true walk and « barred? » only for the
     // goals that can win).
@@ -17256,6 +17266,22 @@ fn place_to_gather(
                 return_permille: share,
                 ..mind.trip_now()
             };
+            if counting {
+                let seen_input = (
+                    seen.kind,
+                    seen.plants,
+                    seen.holding,
+                    seen.best_kj,
+                    seen.looked,
+                );
+                let bears_input = bears.map(|b| (b.crop, b.year, b.kj, b.per_hour_g));
+                counted::gather(
+                    &mind.prints,
+                    *key,
+                    (seen_input, bears_input, mind.room_g),
+                    (here, &trip),
+                );
+            }
             let straight = (straight_tiles(here, at), straight_tiles(at, mind.ways.home));
             let bound = worth_bound(load, straight, trip);
             // At most nothing: no choice, whatever its dark.
@@ -17288,9 +17314,15 @@ fn place_to_gather(
             continue;
         }
         if mind.barred(world, rules, (here, at)) {
+            if counting {
+                counted::whole(&mind.prints, key.0, (there, home, true, 0_i64));
+            }
             continue;
         }
         let worth = worth_now(world, rules, mind, (load, share), (at, there, home));
+        if counting {
+            counted::whole(&mind.prints, key.0, (there, home, false, worth));
+        }
         if worth > 0 && best.is_none_or(|b| (worth, holding, key) > b) {
             best = Some((worth, holding, key));
         }
@@ -17466,6 +17498,9 @@ fn read_place(
     };
     let held = bearers.held(world, food, chunk);
     let changes = world.changes_in(chunk);
+    // The well's lot 1 (a measure): its inputs printed, all and but what
+    // bars a plant from where it stands.
+    let mut prints = counted::on().then(|| (counted::Print::new(), counted::Print::new()));
     // What is left on each plant read where the looks keep it (lesson 3,
     // 7 December 2026), not drawn again from the world.
     for i in 0..held.bearers.len() {
@@ -17484,15 +17519,23 @@ fn read_place(
         if !inside && (reach == 0 || !near_place(tile, corner, side, reach)) {
             continue;
         }
+        let mut noted = counted::PlantRead::new(prints.as_mut(), i);
         // Its hour as it believes it (N3).
-        let Some(bears) = food.now_by(kind, &mind.stores) else {
+        let believed = food.now_by(kind, &mind.stores);
+        noted.bears = believed.map(|b| (b.crop, b.year, b.kj));
+        let Some(bears) = believed else {
             continue;
         };
         let k = (chunk, source);
-        if inside && place.is_spent(kind, bears.year) {
+        let spent = inside && place.is_spent(kind, bears.year);
+        noted.spent = spent;
+        if spent {
             continue;
         }
         let left_alone = mind.left_alone.get(&k).is_some_and(|&tick| now < tick);
+        if noted.counting() {
+            noted.alone_taken = (left_alone, taken.contains(&k));
+        }
         if !inside {
             // A plant around: of a patch if nothing keeps it from it,
             // what bars the line to it asked last, of a plant holding food
@@ -17500,10 +17543,14 @@ fn read_place(
             if left_alone || taken.contains(&k) {
                 continue;
             }
-            let Some(left_g) = held.ripe(world, changes, (i, kind, bears.crop)) else {
+            let ripe = held.ripe(world, changes, (i, kind, bears.crop));
+            noted.ripe = (true, ripe);
+            let Some(left_g) = ripe else {
                 continue;
             };
-            if mind.barred(world, rules, (here, tile)) {
+            let barred = mind.barred(world, rules, (here, tile));
+            noted.barred = Some(barred);
+            if barred {
                 continue;
             }
             read.patched.push(Patched {
@@ -17516,7 +17563,11 @@ fn read_place(
         }
         // Left alone, or beyond what its map keeps barred from here
         // (lot 2 of the mental map: a bush it found no way to).
-        if left_alone || mind.barred(world, rules, (here, tile)) {
+        let barred = !left_alone && mind.barred(world, rules, (here, tile));
+        if !left_alone {
+            noted.barred = Some(barred);
+        }
+        if left_alone || barred {
             read.left_alone = true;
             continue;
         }
@@ -17532,12 +17583,17 @@ fn read_place(
         if !read.bearing.iter().any(|b| b.0 == kind) {
             read.bearing.push((kind, bears, 0, 0));
         }
-        let Some(left_g) = held.ripe(world, changes, (i, kind, bears.crop)) else {
+        let ripe = held.ripe(world, changes, (i, kind, bears.crop));
+        noted.ripe = (true, ripe);
+        let Some(left_g) = ripe else {
             continue;
         };
         let aim = Aim { key: k, at, kind };
         read.picks.push((aim, bears, left_g));
         read.index.push(i);
+    }
+    if let Some((all, place)) = &prints {
+        counted::read_place(&mind.prints, key, (all, place));
     }
     Some(read)
 }
@@ -24465,6 +24521,45 @@ mod tests {
             chosen += usize::from(place.is_some());
         }
         assert!(chosen >= 3, "{chosen}");
+    }
+
+    #[test]
+    fn the_well_counted_notes_a_place_judged_again_on_the_same_inputs_and_changes_no_choice() {
+        // The well's lot 1 (9 December 2026): a measure, read by no rule.
+        let (world, rules, id, _) = by_a_ripe_bramble(0);
+        let here = world.body(id).unwrap().pos();
+        let side = place_side(&rules);
+        let own = place_of(here, side);
+        let mut mind = Mind::new(here);
+        mind.stores = store::Stores::default().knowing(&rules);
+        let food = food_now(&world, &rules);
+        mind_saw_seasons(&food, &mut mind);
+        mind.places
+            .insert(own, place_with(&food, food.numbers["bramble"], 3));
+        let unnoted = place_to_gather(&world, &rules, here, &mind, side, None);
+        assert!(unnoted.is_some());
+        counted::count(true);
+        let figures = || Brains::new(7).well_count();
+        assert_eq!(figures()["judged/gather"], 0);
+        // Judged twice from one spot, then from another: the same choice
+        // as unnoted, the second on the same inputs, the third with the
+        // same worth to it wherever it stands only.
+        let away = Pos::new(here.x + 3, here.y);
+        for at in [here, here, away] {
+            assert_eq!(
+                place_to_gather(&world, &rules, at, &mind, side, None).map(|p| p.0),
+                unnoted.map(|p| p.0)
+            );
+        }
+        let f = figures();
+        assert_eq!(f["judged/gather"], 3);
+        assert_eq!(f["judged/gather/again"], 2);
+        assert_eq!(f["judged/gather/same"], 2);
+        assert_eq!(f["judged/gather_here/same"], 1);
+        // Off again: nothing more is noted.
+        counted::count(false);
+        place_to_gather(&world, &rules, here, &mind, side, None);
+        assert_eq!(figures()["judged/gather"], 0);
     }
 
     #[test]
