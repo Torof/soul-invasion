@@ -3579,6 +3579,10 @@ pub struct Mind {
     /// the trip's worth by its memory (the light brain, lot 3): what it
     /// sees there on arrival is judged against it.
     expected: Option<(PlaceKey, i64)>,
+    /// How the place it last chose to gather at stood from where it chose
+    /// it ([`Chosen`]): a measure of the nights out, read by no rule (lot
+    /// 4 rebuilt, 9 December 2026).
+    chosen: Option<Chosen>,
     /// The food lying at its feet it is eating mouthful after mouthful
     /// (the light brain, lot 4): seen as it eats, while it is still there.
     eating: Option<ItemId>,
@@ -4099,6 +4103,7 @@ impl Mind {
             going: None,
             go_on: None,
             expected: None,
+            chosen: None,
             eating: None,
             past: (false, false, false, false, false),
             due: true,
@@ -4285,6 +4290,13 @@ impl Mind {
     /// Its camp.
     pub fn home(&self) -> Pos {
         self.ways.home
+    }
+
+    /// How the place it last chose to gather at stood from where it chose
+    /// it ([`Chosen`]), if it chose one: a measure.
+    #[must_use]
+    pub fn chosen(&self) -> Option<Chosen> {
+        self.chosen
     }
 
     /// What walking `tiles` in a straight line takes it, in thousandths of
@@ -16253,10 +16265,8 @@ fn goal<'a>(
             if place_open(world, rules, mind, (standing, side, here)) {
                 Some(standing)
             } else {
-                place_to_gather(world, rules, here, mind, side, None).map(|(key, worth)| {
-                    mind.expected = Some((key, worth));
-                    key
-                })
+                place_to_gather(world, rules, here, mind, side, None)
+                    .map(|chose| mind.chose(world, rules, here, chose))
             }
         }
     };
@@ -16300,7 +16310,7 @@ fn goal<'a>(
                     && better > worth
                 {
                     fresh = true;
-                    mind.expected = Some((other, better));
+                    mind.chose(world, rules, here, (other, better));
                     place = Some(other);
                     continue;
                 }
@@ -16326,10 +16336,8 @@ fn goal<'a>(
             });
         }
         fresh = true;
-        place = place_to_gather(world, rules, here, mind, side, None).map(|(key, worth)| {
-            mind.expected = Some((key, worth));
-            key
-        });
+        place = place_to_gather(world, rules, here, mind, side, None)
+            .map(|chose| mind.chose(world, rules, here, chose));
     }
     (None, fresh)
 }
@@ -18634,6 +18642,55 @@ fn read_place(
         counted::read_place(&mind.prints, key, (all, place));
     }
     Some(read)
+}
+
+/// How a place chosen to gather at stood from where the body chose it
+/// (a measure of the nights out, lot 4 rebuilt, 9 December 2026, from
+/// audit A of lot 4: do the places at the edge of a look, seen whole, draw
+/// the bodies farther from home at dusk?).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chosen {
+    /// Tiles from where it chose it to its middle.
+    pub tiles: u32,
+    /// Its plant sight there took it all in.
+    pub whole_in_sight: bool,
+    /// Its middle was in sight, not all of it: seen whole at the edge of
+    /// the look (lot 4: before, the part in sight only). Neither: chosen
+    /// from memory.
+    pub edge: bool,
+}
+
+impl Mind {
+    /// It chose the place `key` from `here`, expecting `worth` of it
+    /// ([`Mind::expected`]); the place.
+    fn chose(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        here: Pos,
+        (key, worth): (PlaceKey, i64),
+    ) -> PlaceKey {
+        self.expected = Some((key, worth));
+        self.chosen = Some(Chosen::of(world, rules, here, key));
+        key
+    }
+}
+
+impl Chosen {
+    /// The place `key` chosen from `here`.
+    fn of(world: &World, rules: &Content, here: Pos, key: PlaceKey) -> Self {
+        let (side, sight) = (place_side(rules), plant_sight_at(world, rules, here));
+        let in_sight = |p: Pos| (p.x - here.x).abs() <= sight && (p.y - here.y).abs() <= sight;
+        let corner = Pos::new(key.0 * side, key.1 * side);
+        let whole_in_sight =
+            in_sight(corner) && in_sight(Pos::new(corner.x + side - 1, corner.y + side - 1));
+        let middle = place_centre(key, side);
+        Self {
+            tiles: u32::try_from(far(middle, here).isqrt()).unwrap_or(u32::MAX),
+            whole_in_sight,
+            edge: !whole_in_sight && in_sight(middle),
+        }
+    }
 }
 
 /// A corner of plants weighed whole at a place (D53, amended 3 December
@@ -23422,6 +23479,88 @@ mod tests {
         assert!(held > looked / 4, "{held} of {looked} looks saw food");
     }
 
+    /// What a look from `at` seeing `sight` tiles over the chunks
+    /// `low..=high` sees of the places whose middle is in sight, counted
+    /// plant by plant over the chunks around: their fullest plant or patch
+    /// in the year's grams times the share now (lot 4 rebuilt, 9 December
+    /// 2026), every plant holding food read alone, its patch summed by
+    /// hand.
+    fn whole_places(
+        world: &World,
+        rules: &Content,
+        (oracle, food, stores): (&mut Placed, &Food, &store::Stores),
+        (low, high, at, sight): (ChunkPos, ChunkPos, Pos, i32),
+    ) -> BTreeMap<PlaceKey, Vec<Seen>> {
+        let (side, reach) = (place_side(rules), patch_reach(rules));
+        // Every plant of the chunks around counted plant by plant, then the
+        // places whose middle is in sight kept.
+        let (mut all, mut patched) = (BTreeMap::new(), Vec::new());
+        for cy in low.y - 1..=high.y + 1 {
+            for cx in low.x - 1..=high.x + 1 {
+                count_plants_plant_by_plant(
+                    world,
+                    rules,
+                    oracle,
+                    (food, stores),
+                    (&mut all, &mut patched),
+                    (ChunkPos::new(cx, cy), at, 1_000),
+                );
+            }
+        }
+        let in_sight = |p: Pos| (p.x - at.x).abs() <= sight && (p.y - at.y).abs() <= sight;
+        all.retain(|&place, _| in_sight(place_centre(place, side)));
+        let mut plants = Vec::new();
+        for cy in low.y - 1..=high.y + 1 {
+            for cx in low.x - 1..=high.x + 1 {
+                let chunk = ChunkPos::new(cx, cy);
+                let changes = world.changes_in(chunk);
+                let held = oracle.held(world, food, chunk);
+                for i in 0..held.bearers.len() {
+                    let kind = held.kind(i);
+                    let Some(bears) = (kind != NOT_FOOD).then(|| food.now(kind)).flatten() else {
+                        continue;
+                    };
+                    let Some((year, share)) = world.crop_on_plants(bears.crop) else {
+                        continue;
+                    };
+                    let yearly = held.yearly(world, changes, (kind, bears.crop, year));
+                    let (grams, taken) = held.year_grams(world, changes, (i, yearly));
+                    if crops::ripe_grams(grams, share) > taken {
+                        let tile = held.bearers.at(i).tile();
+                        plants.push((kind, tile, grams, taken, share));
+                    }
+                }
+            }
+        }
+        for (&place, kinds) in &mut all {
+            for k in kinds.iter_mut().filter(|k| k.holding > 0) {
+                let mut grams = 0;
+                for &(kind, tile, g, t, share) in &plants {
+                    if kind != k.kind || place_of(tile, side) != place {
+                        continue;
+                    }
+                    grams = grams.max(crops::ripe_grams(g, share) - t);
+                    if reach > 0 {
+                        let (g, t) = plants
+                            .iter()
+                            .filter(|o| {
+                                o.0 == kind
+                                    && (o.1.x - tile.x).abs() <= reach
+                                    && (o.1.y - tile.y).abs() <= reach
+                            })
+                            .fold((0, 0), |(g, t), o| (g + o.2, t + o.3));
+                        grams = grams.max(crops::ripe_grams(g, share) - t);
+                    }
+                }
+                k.best_kj = food
+                    .now_by(k.kind, stores)
+                    .and_then(|b| kj_of_an_hour(b.kj, b.per_hour_g, grams))
+                    .unwrap_or(0);
+            }
+        }
+        all
+    }
+
     #[test]
     fn a_summary_holds_while_the_fruit_ripens_and_an_item_is_laid_and_is_made_again_on_a_pick() {
         // Lot 4 rebuilt (9 December 2026): a place's summary is kept in the
@@ -23576,80 +23715,13 @@ mod tests {
                         ));
                     }
                 }
-                // Every plant of the chunks around counted plant by plant,
-                // then the places whose middle is in sight kept.
-                let (mut all, mut patched) = (BTreeMap::new(), Vec::new());
-                for cy in low.y - 1..=high.y + 1 {
-                    for cx in low.x - 1..=high.x + 1 {
-                        count_plants_plant_by_plant(
-                            &world,
-                            &rules,
-                            &mut oracle,
-                            (&brains.food, &mind.stores),
-                            (&mut all, &mut patched),
-                            (ChunkPos::new(cx, cy), at, 1_000),
-                        );
-                    }
-                }
-                see_patches(&rules, (&brains.food, &mind.stores), &patched, &mut all);
+                let all = whole_places(
+                    &world,
+                    &rules,
+                    (&mut oracle, &brains.food, &mind.stores),
+                    (low, high, at, sight),
+                );
                 let in_sight = |p: Pos| (p.x - at.x).abs() <= sight && (p.y - at.y).abs() <= sight;
-                all.retain(|&place, _| in_sight(place_centre(place, side)));
-                // The fullest plant or patch of each, in the year's grams
-                // times the share now (lot 4 rebuilt): every plant holding
-                // food around read alone, its patch summed by hand.
-                let reach = patch_reach(&rules);
-                let mut plants = Vec::new();
-                for cy in low.y - 1..=high.y + 1 {
-                    for cx in low.x - 1..=high.x + 1 {
-                        let chunk = ChunkPos::new(cx, cy);
-                        let changes = world.changes_in(chunk);
-                        let held = oracle.held(&world, &brains.food, chunk);
-                        for i in 0..held.bearers.len() {
-                            let kind = held.kind(i);
-                            let Some(bears) =
-                                (kind != NOT_FOOD).then(|| brains.food.now(kind)).flatten()
-                            else {
-                                continue;
-                            };
-                            let Some((year, share)) = world.crop_on_plants(bears.crop) else {
-                                continue;
-                            };
-                            let yearly = held.yearly(&world, changes, (kind, bears.crop, year));
-                            let (grams, taken) = held.year_grams(&world, changes, (i, yearly));
-                            if crops::ripe_grams(grams, share) > taken {
-                                let tile = held.bearers.at(i).tile();
-                                plants.push((kind, tile, grams, taken, share));
-                            }
-                        }
-                    }
-                }
-                for (&place, kinds) in &mut all {
-                    for k in kinds.iter_mut().filter(|k| k.holding > 0) {
-                        let mut grams = 0;
-                        for &(kind, tile, g, t, share) in &plants {
-                            if kind != k.kind || place_of(tile, side) != place {
-                                continue;
-                            }
-                            grams = grams.max(crops::ripe_grams(g, share) - t);
-                            if reach > 0 {
-                                let (g, t) = plants
-                                    .iter()
-                                    .filter(|o| {
-                                        o.0 == kind
-                                            && (o.1.x - tile.x).abs() <= reach
-                                            && (o.1.y - tile.y).abs() <= reach
-                                    })
-                                    .fold((0, 0), |(g, t), o| (g + o.2, t + o.3));
-                                grams = grams.max(crops::ripe_grams(g, share) - t);
-                            }
-                        }
-                        k.best_kj = brains
-                            .food
-                            .now_by(k.kind, &mind.stores)
-                            .and_then(|b| kj_of_an_hour(b.kj, b.per_hour_g, grams))
-                            .unwrap_or(0);
-                    }
-                }
                 assert_eq!(seen, all, "seen from {at:?} at {sight}");
                 looked += 1;
                 held += usize::from(seen.values().flatten().any(|k| k.holding > 0));
