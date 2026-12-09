@@ -1470,6 +1470,27 @@ pub(super) fn kind_of(world: &World, rules: &Content, thing: &crate::Item) -> Op
     Some(m | hollow | fire)
 }
 
+/// The kind of the thing `id` of `material` lying on the ground, as the
+/// eye sees it ([`kind_of`]): a thing the ground grew that nobody touched
+/// yet, stored nowhere, is seen as one laid there (D57, amended 9 December
+/// 2026: a leaf nobody touched and a leaf someone laid down are the same
+/// leaf). The one eye of the draw ([`picks`]) and of the walk back
+/// ([`nearest_kinds`]).
+fn ground_kind(world: &World, rules: &Content, (id, material): (ItemId, &str)) -> Option<u16> {
+    let on = material_index(rules, material)?;
+    let hollow = if world.item(id).is_some_and(|t| t.hollow_ml() > 0) {
+        HOLLOW
+    } else {
+        0
+    };
+    let fire = match world.burning(id) {
+        Some(true) => FLAMES,
+        Some(false) => EMBERS,
+        None => 0,
+    };
+    Some(on | hollow | fire)
+}
+
 /// The things lying within `near` tiles of `here`, nearest first, but
 /// those it could not reach today: each its id, its tile and its
 /// material.
@@ -1584,7 +1605,8 @@ fn felt_too_heavy(
 /// Of the things lying within `near` tiles of `here` that it could reach
 /// today, the nearest of each of `kinds` (a material, folded into a
 /// hollow or not; the id breaking ties), looked for in one pass over the
-/// things of those materials alone.
+/// things of those materials alone. Each seen as the draw's eye sees it
+/// ([`ground_kind`]): a thing the ground grew, untouched, is found too.
 fn nearest_kinds(
     world: &World,
     rules: &Content,
@@ -1599,8 +1621,8 @@ fn nearest_kinds(
         .filter(|name| Some(*name) != wet)
         .collect();
     let mut best: Vec<(u16, (i64, ItemId), Pos)> = Vec::new();
-    for (id, p, _) in world.things_near(here, near, |m| names.contains(&m)) {
-        let Some(kind) = world.item(id).and_then(|t| kind_of(world, rules, t)) else {
+    for (id, p, material) in world.things_near(here, near, |m| names.contains(&m)) {
+        let Some(kind) = ground_kind(world, rules, (id, material)) else {
             continue;
         };
         if !kinds.contains(&kind) {
@@ -3213,24 +3235,14 @@ fn picks(
         {
             continue;
         }
-        let Some(mut on) = material_index(rules, material) else {
-            continue;
-        };
         // A thing burning shows it (D62, amended 2 December 2026).
-        on |= match world.burning(thing) {
-            Some(true) => FLAMES,
-            Some(false) => EMBERS,
-            None => 0,
+        let Some(kind) = ground_kind(world, rules, (thing, material)) else {
+            continue;
         };
         let deed = Deed {
             gesture: Gesture::PickUp,
-            on,
+            on: kind & !HOLLOW,
             with: NOTHING,
-        };
-        let kind = if world.item(thing).is_some_and(|t| t.hollow_ml() > 0) {
-            on | HOLLOW
-        } else {
-            on
         };
         let new_kind = !kinds.contains(&kind);
         if known(deed) == Some(true) && !new_kind {
@@ -9297,6 +9309,84 @@ mod tests {
         out
     }
 
+    /// A body standing `far` tiles from a leaf of butterbur the ground
+    /// grew, nobody touched (stored nowhere), on the valley of the tests,
+    /// its taking up already seen in the trial under way: as
+    /// [`by_a_birch`], with the leaf, its tile and its kind.
+    fn by_a_natural_leaf(far: i32) -> (Content, World, Brains, BodyId, (ItemId, Pos, u16)) {
+        let rules = crate::crops::tests::content();
+        let mut world = World::with_valley(Calendar::new(1, 1440).unwrap(), &rules, 768);
+        let side = i32::try_from(world.map().width()).unwrap();
+        let middle = Pos::new(side / 2, side / 2);
+        let (leaf, at, stand) = world
+            .things_near(middle, side / 2, |m| m == "butterbur_leaf")
+            .into_iter()
+            .filter(|&(id, _, _)| crate::items::is_natural(id) && world.item(id).is_none())
+            .find_map(|(id, at, _)| {
+                let stand = [(far, 0), (-far, 0), (0, far), (0, -far)]
+                    .into_iter()
+                    .map(|(dx, dy)| Pos::new(at.x + dx, at.y + dy))
+                    .find(|&p| {
+                        world.map().is_passable(p)
+                            && !world.trees_in(p.chunk()).iter().any(|t| t.at.tile() == p)
+                    })?;
+                Some((id, at, stand))
+            })
+            .expect("a leaf of butterbur the ground grew");
+        let id = world.spawn_body(stand);
+        let mut brains = Brains::new(7);
+        brains.adopt(&world, &rules, id);
+        let leaf_m = material(&rules, "butterbur_leaf");
+        let day = today(&world);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        in_a_trial(mind, &[], day);
+        mind.handwork.see(
+            Deed {
+                gesture: Gesture::PickUp,
+                on: leaf_m,
+                with: NOTHING,
+            },
+            u32::MAX,
+        );
+        (rules, world, brains, id, (leaf, at, leaf_m))
+    }
+
+    /// The draws where it stands, nothing carried: the fold of the leaf
+    /// drawn as a lead, its first step the taking up of a leaf of that
+    /// kind lying there, never drawn for itself; the leaf taken up and its
+    /// tile.
+    fn a_lead_fetches_the_leaf(
+        world: &World,
+        rules: &Content,
+        brains: &mut Brains,
+        id: BodyId,
+        leaf_m: u16,
+    ) -> (ItemId, Pos) {
+        let fold = Deed {
+            gesture: Gesture::Fold,
+            on: leaf_m,
+            with: NOTHING,
+        };
+        let drawn = draws(world, rules, brains, id, (&[], 200));
+        let (step, _) = drawn
+            .iter()
+            .find(|(_, lead)| *lead == Some(fold))
+            .expect("the fold of the leaf drawn as a lead");
+        // Its first step: the leaf taken up, a known deed done for what it
+        // gives, never drawn for itself.
+        assert_eq!(step.1.gesture, Gesture::PickUp);
+        assert!(
+            drawn
+                .iter()
+                .all(|((_, d), lead)| d.on != leaf_m || lead.is_some()),
+            "a taking up seen comes only as a step"
+        );
+        let HandTarget::Item(leaf, at) = step.0 else {
+            panic!("a thing taken up: {:?}", step.0);
+        };
+        (leaf, at)
+    }
+
     #[test]
     fn a_gesture_never_tried_one_step_away_is_drawn_and_its_thing_fetched() {
         // D57, amended 9 December 2026 (the lead, the project lead: « ça
@@ -9306,31 +9396,19 @@ mod tests {
         // drawn: it is folded only once in hand.
         let (rules, mut world, mut brains, id, _) = by_a_birch();
         let (leaf, at, leaf_m) = a_leaf_away(&mut world, &rules, &mut brains, id, 3);
-        let fold = Deed {
-            gesture: Gesture::Fold,
-            on: leaf_m,
-            with: NOTHING,
-        };
-        let drawn = draws(&world, &rules, &mut brains, id, (&[], 200));
-        let (step, _) = drawn
-            .iter()
-            .find(|(_, lead)| *lead == Some(fold))
-            .expect("the fold of the leaf drawn as a lead");
-        // Its first step: the leaf taken up, a known deed done for what it
-        // gives, never drawn for itself.
-        assert_eq!(step.0, HandTarget::Item(leaf, at));
-        assert_eq!(step.1.gesture, Gesture::PickUp);
-        assert!(
-            drawn
-                .iter()
-                .all(|((_, d), lead)| d.on != leaf_m || lead.is_some()),
-            "a taking up seen comes only as a step"
+        assert_eq!(
+            a_lead_fetches_the_leaf(&world, &rules, &mut brains, id, leaf_m),
+            (leaf, at)
         );
         // The leaf in hand (another, the same kind), its next thought
         // folds it.
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.handwork.lead = Some(Lead {
-            deed: fold,
+            deed: Deed {
+                gesture: Gesture::Fold,
+                on: leaf_m,
+                with: NOTHING,
+            },
             step: None,
         });
         let held = picked(&mut world, &rules, id, "butterbur_leaf");
@@ -9344,12 +9422,32 @@ mod tests {
                 item: held
             }
         );
+        // The same with a leaf the ground grew, nobody touched (D57,
+        // amended 9 December 2026, the study `etudes/creux`: before, the
+        // walk back found only things stored, and every lead to fold a
+        // leaf of the banks died at birth, 19 of 19 and 78 of 78).
+        let (rules, world, mut brains, id, (leaf, at, leaf_m)) = by_a_natural_leaf(3);
+        let (taken, from) = a_lead_fetches_the_leaf(&world, &rules, &mut brains, id, leaf_m);
+        assert!(crate::items::is_natural(taken) && world.item(taken).is_none());
+        let lying = world.things_near(from, 0, |m| m == "butterbur_leaf");
+        assert!(
+            lying.iter().any(|&(i, _, _)| i == taken),
+            "a leaf lies there"
+        );
+        let here = world.body(id).unwrap().pos();
+        let far = super::super::far;
+        assert!(
+            far(from, here) <= far(at, here),
+            "the nearest leaf: {leaf:?}"
+        );
     }
 
     #[test]
     fn a_kind_at_hand_is_never_fetched_for_a_lead() {
         // A flint in hand, a leaf lying 3 tiles away: what a lead takes
-        // up is the leaf, never another flint.
+        // up is the leaf, or another thing lying there (a flint nodule the
+        // ground grew, seen since the walk back sees the ground the draw
+        // sees), never another flint.
         let (rules, mut world, mut brains, id, _) = by_a_birch();
         let (_, _, leaf_m) = a_leaf_away(&mut world, &rules, &mut brains, id, 3);
         let flint_m = material(&rules, "flint");
@@ -9362,7 +9460,7 @@ mod tests {
         );
         for ((_, step), _) in led {
             assert!(
-                step.gesture != Gesture::PickUp || step.on == leaf_m,
+                step.gesture != Gesture::PickUp || step.on != flint_m,
                 "{step:?}"
             );
         }
