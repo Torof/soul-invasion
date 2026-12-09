@@ -791,13 +791,14 @@ impl Slot {
 ///
 /// The reflexes first, always: at the water it drinks; water in a hollow
 /// it carries or sees, it drinks or walks there; water in its sight, it
-/// walks there. Then the place where it lived its thirst ceasing that
-/// its map puts nearest by the walk ([`Mind::walk_cost`], lot 3c); else
-/// the water it noted (seen on its way, heard of at the fire) nearest
-/// the same way; else it walks on and looks. A water beyond an obstacle its
-/// map keeps from here is out of reach (lot 2 of the mental map, 4
-/// December 2026: before, a walk stopped short forgot the water seen or
-/// noted and left the place remembered for the day). Never given up by a
+/// walks there. Then, of the places where it lived its thirst ceasing and
+/// the waters it noted (seen on its way, heard of at the fire), the one
+/// its map puts nearest by the walk ([`Mind::walk_cost`], lot 3c), the
+/// water drunk at first at an equal walk; else it walks on and looks. A
+/// water beyond an obstacle its map keeps from here is out of reach (lot
+/// 2 of the mental map, 4 December 2026: before, a walk stopped short
+/// forgot the water seen or noted and left the place remembered for the
+/// day). Never given up by a
 /// clock, never answered by walking behind another (O50, 4 December
 /// 2026).
 pub(super) fn thirst(
@@ -868,33 +869,39 @@ pub(super) fn thirst(
             p.stand.x,
         )
     };
-    let remembered = mind
+    // The places where it lived its thirst ceasing and the waters it
+    // noted, seen on its way or heard of at the fire (O5, 4 December
+    // 2026), weighed together by that walk (D61, one weighing; 8 December
+    // 2026, seed 733, person 47: after a move, a water drunk at 2.35 km
+    // away was walked to before a water seen 90 m away, the waters drunk
+    // at always tried first; 37 % of the walks to a water drunk at more
+    // than 500 m away had a water noted at less than half the walk). At
+    // an equal walk, the water drunk at: it knows that one gives.
+    let drunk = mind
         .slot
         .quenched
         .iter()
         .filter(|q| open(&q.place))
-        .min_by_key(|q| cost(&q.place))
-        .copied();
-    if let Some(q) = remembered {
-        mind.doing = Doing::ToDrink(q.place);
-        mind.slot.say(if q.given {
-            Means::ToStartWater
-        } else {
-            Means::ToRememberedWater
+        .map(|q| {
+            let means = if q.given {
+                Means::ToStartWater
+            } else {
+                Means::ToRememberedWater
+            };
+            (q.place, means, 0)
         });
-        return walk(q.place.stand);
-    }
-    // A water it noted, seen on its way or heard of at the fire (O5, 4
-    // December 2026): its notes of waters, the nearest.
     let noted = mind
         .water
         .values()
         .filter(|p| open(p))
-        .min_by_key(|p| cost(p))
-        .copied();
-    if let Some(place) = noted {
+        .map(|p| (*p, Means::ToNotedWater, 1));
+    let known = drunk.chain(noted).min_by_key(|&(p, _, rank)| {
+        let (walk, y, x) = cost(&p);
+        (walk, rank, y, x)
+    });
+    if let Some((place, means, _)) = known {
         mind.doing = Doing::ToDrink(place);
-        mind.slot.say(Means::ToNotedWater);
+        mind.slot.say(means);
         return walk(place.stand);
     }
     // Every water it knows lies beyond an obstacle it keeps (lot 2b of
