@@ -433,12 +433,15 @@ impl Brains {
         // and their kinds and groups.
         let summaries = &self.bearers.summaries;
         add("chunks/summaries", n(summaries.len()));
+        add("chunks/summaries_made", self.bearers.made);
         add("bytes/summaries/lru", n(summaries.heap_bytes()));
         add(
             "bytes/summaries/parts",
             n(summaries
                 .iter()
-                .map(|(_, s)| size_of_val(&*s.states) + size_of_val(&*s.groups))
+                .map(|(_, s)| {
+                    size_of_val(&*s.kinds) + size_of_val(&*s.groups) + size_of_val(&*s.best)
+                })
                 .sum()),
         );
     }

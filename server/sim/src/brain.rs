@@ -7720,48 +7720,8 @@ impl Held {
         changes: Option<&crate::changes::ChunkChanges>,
         side: i32,
     ) {
+        self.grouped(side);
         let mut t = std::mem::take(&mut self.tallies);
-        if t.side != side {
-            let bearers = &self.bearers;
-            let mut order: Vec<(PlaceKey, u16, usize)> = self
-                .kinds()
-                .enumerate()
-                .filter(|&(_, k)| k != NOT_FOOD)
-                .map(|(i, k)| (place_of(bearers.at(i).tile(), side), k, i))
-                .collect();
-            order.sort_unstable();
-            let base = (
-                order.iter().map(|o| o.0.0).min().unwrap_or(0),
-                order.iter().map(|o| o.0.1).min().unwrap_or(0),
-            );
-            let off = |n: i32| u8::try_from(n).expect("a chunk's places, a few apart");
-            let mut groups = Vec::new();
-            let mut from = 0;
-            while from < order.len() {
-                let (place, kind, _) = order[from];
-                let to = from + order[from..].partition_point(|o| (o.0, o.1) == (place, kind));
-                groups.push(PlaceTally {
-                    from: narrow(from),
-                    holding: 0,
-                    most_g: 0,
-                    kind,
-                    place: (off(place.0 - base.0), off(place.1 - base.1)),
-                });
-                from = to;
-            }
-            let mut kinds: Vec<u16> = groups.iter().map(|g| g.kind).collect();
-            kinds.sort_unstable();
-            kinds.dedup();
-            t = Tallies {
-                side,
-                base,
-                states: kinds.into_iter().map(|k| KindState::new(k, None)).collect(),
-                groups: groups.into_boxed_slice(),
-                plants: Narrow::new(self.bearers.len(), order.iter().map(|&(_, _, i)| i)),
-                left: vec![0; order.len()].into_boxed_slice(),
-                ..Tallies::default()
-            };
-        }
         let version = changes.map_or(0, |c| c.version);
         let mut same = t.counted && t.version == version;
         for state in &mut t.states {
@@ -7798,68 +7758,139 @@ impl Held {
         self.tallies = t;
     }
 
-    /// Its places summarised for the eyes ([`Summary`]), its tallies
-    /// counted for now ([`Held::tallies`]): each place's patches summed
-    /// with the plants `beside` it of the chunks around, within `reach`
-    /// tiles (0: no patches), as [`see_patches`] sums them.
-    fn summary(
-        &self,
-        versions: [crate::ground::Version; 9],
-        beside: Vec<Patched>,
-        reach: i32,
-        read: u32,
-    ) -> Summary {
-        let t = &self.tallies;
-        let mut groups: Vec<PlaceSum> = t
-            .groups
-            .iter()
-            .enumerate()
-            .map(|(k, g)| PlaceSum {
-                plants: narrow(t.plants_of(k).len()),
-                holding: g.holding,
-                most_g: g.most_g,
-                patch_g: 0,
-                kind: g.kind,
-                place: g.place,
-            })
-            .collect();
-        if reach > 0 && t.groups.iter().any(|g| g.holding > 0) {
-            // Its plants holding food, each with its group, then those
-            // beside it: summed with them, not summed for.
-            let (mut patched, mut whose) = (Vec::new(), Vec::new());
-            for (k, g) in t.groups.iter().enumerate() {
-                if g.holding == 0 {
-                    continue;
-                }
-                t.plants.each(t.plants_of(k), |at, i| {
-                    let left_g = t.left[at];
-                    if left_g > 0 {
-                        patched.push(Patched {
-                            tile: self.bearers.at(i).tile(),
-                            kind: g.kind,
-                            left_g,
-                            alone: false,
-                        });
-                        whose.push(k);
-                    }
+    /// Its plants grouped by place (of `side` tiles) and kind
+    /// ([`Tallies::groups`]), not counted: drawn once, as the places and
+    /// kinds do not move.
+    fn grouped(&mut self, side: i32) {
+        if self.tallies.side != side {
+            let bearers = &self.bearers;
+            let mut order: Vec<(PlaceKey, u16, usize)> = self
+                .kinds()
+                .enumerate()
+                .filter(|&(_, k)| k != NOT_FOOD)
+                .map(|(i, k)| (place_of(bearers.at(i).tile(), side), k, i))
+                .collect();
+            order.sort_unstable();
+            let base = (
+                order.iter().map(|o| o.0.0).min().unwrap_or(0),
+                order.iter().map(|o| o.0.1).min().unwrap_or(0),
+            );
+            let off = |n: i32| u8::try_from(n).expect("a chunk's places, a few apart");
+            let mut groups = Vec::new();
+            let mut from = 0;
+            while from < order.len() {
+                let (place, kind, _) = order[from];
+                let to = from + order[from..].partition_point(|o| (o.0, o.1) == (place, kind));
+                groups.push(PlaceTally {
+                    from: narrow(from),
+                    holding: 0,
+                    most_g: 0,
+                    kind,
+                    place: (off(place.0 - base.0), off(place.1 - base.1)),
                 });
+                from = to;
             }
-            let own = patched.len();
-            patched.extend(beside);
-            for (k, grams) in whose.into_iter().zip(patch_grams(&patched, reach)) {
-                let g = &mut groups[k];
-                g.patch_g = g.patch_g.max(grams);
-            }
-            debug_assert!(own <= patched.len());
-        }
-        Summary {
-            versions,
-            states: t.states.clone(),
-            base: t.base,
-            groups: groups.into_boxed_slice(),
-            read,
+            let mut kinds: Vec<u16> = groups.iter().map(|g| g.kind).collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            self.tallies = Tallies {
+                side,
+                base,
+                states: kinds.into_iter().map(|k| KindState::new(k, None)).collect(),
+                groups: groups.into_boxed_slice(),
+                plants: Narrow::new(self.bearers.len(), order.iter().map(|&(_, _, i)| i)),
+                left: vec![0; order.len()].into_boxed_slice(),
+                ..Tallies::default()
+            };
         }
     }
+
+    /// Its plants of the kinds bearing now in `states` (by kind, as
+    /// [`Tallies::states`]), as a summary sums them ([`Placed::summary`]),
+    /// into `out`: each with its group among its places (of `side` tiles)
+    /// and kinds ([`Held::grouped`]), what it bears in the crop's year and
+    /// what was picked off it ([`Held::year_grams`]); within `strip` only
+    /// when given (a chunk beside: as far as a patch reaches into it).
+    fn year_plants(
+        &mut self,
+        world: &World,
+        changes: Option<&crate::changes::ChunkChanges>,
+        (states, side): (&[KindState], i32),
+        strip: Option<&(std::ops::Range<i32>, std::ops::Range<i32>)>,
+        out: &mut Vec<YearPlant>,
+    ) {
+        self.grouped(side);
+        let t = std::mem::take(&mut self.tallies);
+        for (k, g) in t.groups.iter().enumerate() {
+            let Some((crop, year, _)) = states
+                .binary_search_by_key(&g.kind, |s| s.kind)
+                .ok()
+                .and_then(|at| states[at].now())
+            else {
+                continue;
+            };
+            if let Some((xs, ys)) = strip {
+                let (x0, y0) = (t.place(g).0 * side, t.place(g).1 * side);
+                if x0 + side <= xs.start || x0 >= xs.end || y0 + side <= ys.start || y0 >= ys.end {
+                    continue;
+                }
+            }
+            let yearly = self.yearly(world, changes, (g.kind, crop, year));
+            t.plants.each(t.plants_of(k), |_, i| {
+                let tile = self.bearers.at(i).tile();
+                if strip.is_some_and(|(xs, ys)| !xs.contains(&tile.x) || !ys.contains(&tile.y)) {
+                    return;
+                }
+                let (grams, taken) = self.year_grams(world, changes, (i, yearly));
+                out.push(YearPlant {
+                    group: narrow(k),
+                    tile,
+                    kind: g.kind,
+                    grams,
+                    taken,
+                });
+            });
+        }
+        self.tallies = t;
+    }
+}
+
+/// A plant as a place's summary sums it ([`Held::year_plants`]): its
+/// group among its chunk's places and kinds, where it stands, its kind,
+/// what it bears in the crop's year and what was picked off it that year.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct YearPlant {
+    group: u32,
+    tile: Pos,
+    kind: u16,
+    grams: u32,
+    taken: u32,
+}
+
+/// The least share of its crop's year on the plants ([`crops::WHOLE`]ths)
+/// at which a plant bearing `grams` in the year, `taken` of them picked,
+/// holds a gram ([`crops::ripe_grams`]); `None` at none (a tree felled,
+/// a plant picked of all it bears).
+fn holds_from(grams: u32, taken: u32) -> Option<u64> {
+    if grams == 0 || taken == u32::MAX {
+        return None;
+    }
+    let from = ((u64::from(taken) + 1) * crops::WHOLE).div_ceil(u64::from(grams));
+    (from <= crops::WHOLE).then_some(from)
+}
+
+/// Of `candidates` (grams in the year, grams taken), those that can hold
+/// the most at some share: one bearing more and having lost no more
+/// holds more at every share ([`Summary::best`]).
+fn front(mut candidates: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    candidates.sort_unstable_by_key(|&(grams, taken)| (std::cmp::Reverse(grams), taken));
+    let mut least = u32::MAX;
+    candidates.retain(|&(_, taken)| {
+        let keep = taken < least;
+        least = least.min(taken);
+        keep
+    });
+    candidates
 }
 
 /// What the plants of a chunk ([`Held::bearers`]) of one kind bear of
@@ -7961,6 +7992,22 @@ impl Held {
         changes: Option<&crate::changes::ChunkChanges>,
         (i, yearly, share): (usize, usize, u64),
     ) -> u32 {
+        let (grams, taken) = self.year_grams(world, changes, (i, yearly));
+        crops::ripe_grams(grams, share).saturating_sub(taken)
+    }
+
+    /// What the plant at `i` among the bearers bears in the year of the
+    /// crop kept at `yearly` in [`Held::yearly`], and what was picked off
+    /// it that year (`u32::MAX` off a tree felled): what it holds at a
+    /// share is [`crops::ripe_grams`] of the one less the other
+    /// ([`Held::left`]).
+    #[inline]
+    fn year_grams(
+        &mut self,
+        world: &World,
+        changes: Option<&crate::changes::ChunkChanges>,
+        (i, yearly): (usize, usize),
+    ) -> (u32, u32) {
         let source = self.bearers.source(i);
         // Every caller reads a plant of the crop's kind: the plants of a
         // kind are counted by kind, an aim is the plant's own kind.
@@ -7979,7 +8026,7 @@ impl Held {
             }
             taken => taken,
         };
-        crops::ripe_grams(kept.grams[at], share).saturating_sub(taken)
+        (kept.grams[at], taken)
     }
 
     /// What the plant at `i` among the bearers, of `kind`, holds now of
@@ -8130,6 +8177,8 @@ struct Placed {
     /// measure, read by no rule).
     let_go: u64,
     again: u64,
+    /// Summaries made, since the world began (a measure, read by no rule).
+    made: u64,
     /// Each chunk's places summarised for the eyes ([`Summary`], the world
     /// by level of detail, lot 4, 9 December 2026): kept apart from its
     /// plants, let go after [`SUMMARY_DAYS_UNREAD`] journées unread.
@@ -8137,43 +8186,199 @@ struct Placed {
 }
 
 /// A chunk's places summarised for the eyes (the world by level of detail,
-/// lot 4, 9 December 2026): by place and kind, what a look over the whole
-/// place sees, the same for every mind but what an hour of a kind is worth
-/// to it ([`Food::now_by`]). Made from the chunk's plants ([`Held`], drawn
-/// from the seed and the picks) and kept apart from them, for the
-/// versions of the chunk and of its eight neighbours (a patch reaches into
-/// them) and what its kinds bear now; made again when one changed. A look
-/// reads some 180 of these where it read some 1,400 plants.
+/// lot 4, 9 December 2026, rebuilt the same day): by place and kind, what
+/// a look over the whole place sees, the same for every mind but what an
+/// hour of a kind is worth to it ([`Food::now_by`]). Kept in **the grams
+/// the plants bear in the crop's year** ([`World::bears_in_year`]) and
+/// read times the crop's share on the plants now
+/// ([`World::crop_on_plants`], one share for the whole map): the fruit
+/// ripening and falling does not make it again. Made again only when a
+/// kind's crop or year changes, when a plant of it or of the strips beside
+/// it is picked or felled ([`World::plants_version`]: an item laid or
+/// lifted does not move it), or when the share passes the point where one
+/// of its plants starts or stops holding a gram ([`KindSpan`]). Before
+/// (lot 4), it was kept in the grams of the moment and made again at
+/// almost every look.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Summary {
-    /// The versions of the chunk and its neighbours, rows of three from
-    /// the north-west, the chunk in the middle.
-    versions: [crate::ground::Version; 9],
-    /// What its kinds bear now ([`Tallies::states`]).
-    states: Box<[KindState]>,
+    /// The plants' versions of the chunk and its neighbours
+    /// ([`World::plants_version`]), rows of three from the north-west, the
+    /// chunk in the middle.
+    versions: [u32; 9],
+    /// By kind of the chunk, in kind order: what it bears and the shares
+    /// it holds for.
+    kinds: Box<[KindSpan]>,
     /// The place [`PlaceSum::place`] counts from.
     base: PlaceKey,
     /// By place and kind, in that order.
     groups: Box<[PlaceSum]>,
+    /// The year's grams and the grams taken of the plants and patches that
+    /// can be the fullest of a group ([`PlaceSum::most`]): what one holds
+    /// at a share is [`crops::ripe_grams`] of the first less the second.
+    best: Box<[(u32, u32)]>,
     /// The journée a look last read it, from 0.
     read: u32,
 }
 
+/// What a kind of a summarised chunk bears ([`Summary::kinds`]): its crop
+/// and the crop's year, and the shares on the plants (`from..to`) over
+/// which no plant of it, in the chunk or in the strips beside it, starts
+/// or stops holding a gram; `state.share` is the share a look last read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct KindSpan {
+    state: KindState,
+    from: u64,
+    to: u64,
+}
+
 /// The trees and plants of one kind at one place ([`Summary`]): how many,
-/// how many hold food, the most grams left on one, and the grams left on
-/// its fullest patch.
+/// how many hold food; and where its candidates for the fullest plant
+/// (`most..patch`) and for the fullest patch (`patch..` the next group's
+/// `most`) stand in [`Summary::best`]. A patch is every plant of its kind
+/// holding food within the patch's reach of one of its plants, in this
+/// chunk or the next, seen or not (a patch is seen whole).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PlaceSum {
     plants: u32,
     holding: u32,
-    most_g: u32,
-    /// The grams left on the fullest patch of one of its plants
-    /// ([`patch_grams`]): every plant of its kind within the patch's reach
-    /// summed, in this chunk or the next, seen or not (a patch is seen
-    /// whole); 0 without patches or none holding food.
-    patch_g: u32,
+    most: u32,
+    patch: u32,
     kind: u16,
     place: (u8, u8),
+}
+
+impl Summary {
+    /// The summary of a chunk whose plants' versions are `versions`, its
+    /// kinds bearing as `states`, its places from `base`, each group's
+    /// kind, place and number of plants in `places`, from its `plants`
+    /// (its own first, `own` of them, then those of the strips beside),
+    /// patches reaching `reach` tiles (0: none), read the journée `read`.
+    fn new(
+        (versions, states, base): ([u32; 9], &[KindState], PlaceKey),
+        places: &[(u32, u16, (u8, u8))],
+        (plants, own): (&[YearPlant], usize),
+        reach: i32,
+        read: u32,
+    ) -> Self {
+        let mut kinds: Box<[KindSpan]> = states
+            .iter()
+            .map(|&state| KindSpan {
+                state,
+                from: 0,
+                to: u64::MAX,
+            })
+            .collect();
+        // Which plants hold a gram at the share now, and how far the share
+        // may go before one starts or stops.
+        let holding: Vec<bool> = plants
+            .iter()
+            .map(|p| {
+                let Ok(at) = kinds.binary_search_by_key(&p.kind, |s| s.state.kind) else {
+                    return false;
+                };
+                let span = &mut kinds[at];
+                let Some(from) = holds_from(p.grams, p.taken) else {
+                    return false;
+                };
+                if span.state.share >= from {
+                    span.from = span.from.max(from);
+                    true
+                } else {
+                    span.to = span.to.min(from);
+                    false
+                }
+            })
+            .collect();
+        // Each holding plant's patch: what its plants bear in the year,
+        // and what was picked off them.
+        let held: Vec<usize> = (0..plants.len()).filter(|&j| holding[j]).collect();
+        let (mut sums, mut takens) = (Vec::new(), Vec::new());
+        if reach > 0 && held.first().is_some_and(|&j| j < own) {
+            let patched = |grams: fn(&YearPlant) -> u32| -> Vec<Patched> {
+                held.iter()
+                    .map(|&j| Patched {
+                        tile: plants[j].tile,
+                        kind: plants[j].kind,
+                        left_g: grams(&plants[j]),
+                        alone: j >= own,
+                    })
+                    .collect()
+            };
+            sums = patch_grams(&patched(|p| p.grams), reach);
+            if held.iter().any(|&j| plants[j].taken > 0) {
+                takens = patch_grams(&patched(|p| p.taken), reach);
+            }
+        }
+        let mut groups = Vec::with_capacity(places.len());
+        let mut best = Vec::new();
+        let mut at = 0;
+        for (k, &(count, kind, place)) in places.iter().enumerate() {
+            let (mut most, mut patch, mut n) = (Vec::new(), Vec::new(), 0);
+            while at < held.len() && held[at] < own && plants[held[at]].group == narrow(k) {
+                let p = &plants[held[at]];
+                most.push((p.grams, p.taken));
+                if let Some(&grams) = sums.get(at) {
+                    patch.push((grams, takens.get(at).copied().unwrap_or(0)));
+                }
+                n += 1;
+                at += 1;
+            }
+            let most_at = narrow(best.len());
+            best.extend(front(most));
+            let patch_at = narrow(best.len());
+            best.extend(front(patch));
+            groups.push(PlaceSum {
+                plants: count,
+                holding: n,
+                most: most_at,
+                patch: patch_at,
+                kind,
+                place,
+            });
+        }
+        Self {
+            versions,
+            kinds,
+            base,
+            groups: groups.into_boxed_slice(),
+            best: best.into_boxed_slice(),
+            read,
+        }
+    }
+
+    /// Whether it holds for what its kinds bear now: each the same crop of
+    /// the same year, its share where no plant starts or stops holding a
+    /// gram; the shares read kept for the look.
+    fn holds(&mut self, world: &World, food: &Food) -> bool {
+        self.kinds.iter_mut().all(|span| {
+            let now = state_now(world, food, span.state.kind);
+            span.state.share = now.share;
+            (now.crop, now.year) == (span.state.crop, span.state.year)
+                && (span.from..span.to).contains(&now.share)
+        })
+    }
+
+    /// The grams on the fullest plant and on the fullest patch of the
+    /// group at `k`, at the share its kind bears now.
+    fn best(&self, k: usize) -> (u32, u32) {
+        let g = &self.groups[k];
+        let share = self
+            .kinds
+            .binary_search_by_key(&g.kind, |s| s.state.kind)
+            .map_or(0, |at| self.kinds[at].state.share);
+        let end = self
+            .groups
+            .get(k + 1)
+            .map_or(self.best.len(), |next| next.most as usize);
+        let at = |range: std::ops::Range<u32>| {
+            self.best[range.start as usize..range.end as usize]
+                .iter()
+                .map(|&(grams, taken)| crops::ripe_grams(grams, share).saturating_sub(taken))
+                .max()
+                .unwrap_or(0)
+        };
+        (at(g.most..g.patch), at(g.patch..narrow(end)))
+    }
 }
 
 /// What `kind` bears now on the plants ([`KindState`]): the crop it bears
@@ -8208,6 +8413,7 @@ impl Placed {
             today: 0,
             let_go: 0,
             again: 0,
+            made: 0,
             summaries: Lru::new(BEARER_CHUNKS),
         }
     }
@@ -8259,10 +8465,10 @@ impl Placed {
     }
 
     /// The trees and plants of `chunk`, placed now if need be out of any
-    /// turn's count and not counted placed ([`Placed::ever`]): a look sums
-    /// the patches at the edge of a chunk it sees with the plants of the
-    /// chunk beside, which it does not see. The first look or hand to read
-    /// that chunk counts it placed then ([`Placed::get_mut`]), as before.
+    /// turn's count and not counted placed ([`Placed::ever`]): a look, or
+    /// a hand at a place ([`patch_beside`]), sums the patches at the edge
+    /// of a chunk with the plants of the chunk beside. The first look to
+    /// read that chunk counts it placed then ([`Placed::get_mut`]).
     fn quiet(&mut self, world: &World, food: &Food, chunk: ChunkPos) -> &mut Held {
         if !self.chunks.contains(&chunk) {
             if self.ever.contains(chunk) {
@@ -8278,9 +8484,10 @@ impl Placed {
 
     /// The places of `chunk` summarised for the eyes ([`Summary`]), places
     /// of `side` tiles, patches reaching `reach`: the summary kept while it
-    /// holds for the versions of the chunk and of its neighbours and for
-    /// what its kinds bear now; else made again from its plants, placed if
-    /// the turn allows ([`Placed::get_mut`]); `None` if it does not.
+    /// holds ([`Summary::holds`], the plants' versions of the chunk and of
+    /// its neighbours); else made again from its plants, placed if the turn
+    /// allows ([`Placed::get_mut`]), and from those of the strips beside it
+    /// ([`Placed::quiet`]); `None` if the turn does not allow it.
     fn summary(
         &mut self,
         world: &World,
@@ -8292,95 +8499,100 @@ impl Placed {
         let mut at = 0;
         for dy in -1..=1 {
             for dx in -1..=1 {
-                versions[at] = world.chunk_version(ChunkPos::new(chunk.x + dx, chunk.y + dy));
+                versions[at] = world.plants_version(ChunkPos::new(chunk.x + dx, chunk.y + dy));
                 at += 1;
             }
         }
         let today = self.today;
-        let kept = match self.summaries.get_mut(&chunk) {
-            Some(s)
-                if s.versions == versions
-                    && s.states
-                        .iter()
-                        .all(|st| *st == state_now(world, food, st.kind)) =>
-            {
+        let kept = self.summaries.get_mut(&chunk).is_some_and(|s| {
+            let holds = s.versions == versions && s.holds(world, food);
+            if holds {
                 s.read = today;
-                true
             }
-            _ => false,
-        };
+            holds
+        });
         if !kept {
             // The gate first: a chunk never placed waits for the count.
             self.get_mut(world, food, chunk)?;
-            let beside = if reach > 0 {
-                self.beside(world, food, chunk, (side, reach))
-            } else {
-                Vec::new()
-            };
+            self.made += 1;
             let held = self.chunks.get_mut(&chunk).expect("just placed");
-            held.tallies(world, food, world.changes_in(chunk), side);
-            let summary = held.summary(versions, beside, reach, today);
+            held.grouped(side);
+            let t = &held.tallies;
+            let states: Box<[KindState]> = t
+                .states
+                .iter()
+                .map(|s| state_now(world, food, s.kind))
+                .collect();
+            let base = t.base;
+            let places: Vec<(u32, u16, (u8, u8))> = (0..t.groups.len())
+                .map(|k| {
+                    (
+                        narrow(t.plants_of(k).len()),
+                        t.groups[k].kind,
+                        t.groups[k].place,
+                    )
+                })
+                .collect();
+            let mut plants = Vec::new();
+            held.year_plants(
+                world,
+                world.changes_in(chunk),
+                (&states, side),
+                None,
+                &mut plants,
+            );
+            let own = plants.len();
+            if reach > 0 {
+                // The strips of the chunks beside, of the kinds a plant of
+                // it holds food of now: a patch reaches into them.
+                let holding: Box<[KindState]> = states
+                    .iter()
+                    .map(|s| {
+                        let holds = plants.iter().any(|p| {
+                            p.kind == s.kind
+                                && holds_from(p.grams, p.taken).is_some_and(|from| s.share >= from)
+                        });
+                        if holds {
+                            *s
+                        } else {
+                            KindState::new(s.kind, None)
+                        }
+                    })
+                    .collect();
+                if holding.iter().any(|s| s.crop != NO_CROP) {
+                    let wide = i32::try_from(CHUNK_SIZE).expect("small chunk side");
+                    let origin = chunk.origin();
+                    let strip = (
+                        origin.x - reach..origin.x + wide + reach,
+                        origin.y - reach..origin.y + wide + reach,
+                    );
+                    for dy in -1..=1 {
+                        for dx in -1..=1 {
+                            if (dx, dy) == (0, 0) {
+                                continue;
+                            }
+                            let other = ChunkPos::new(chunk.x + dx, chunk.y + dy);
+                            self.quiet(world, food, other).year_plants(
+                                world,
+                                world.changes_in(other),
+                                (&holding, side),
+                                Some(&strip),
+                                &mut plants,
+                            );
+                        }
+                    }
+                }
+            }
+            let summary = Summary::new(
+                (versions, &states, base),
+                &places,
+                (&plants, own),
+                reach,
+                today,
+            );
             self.summaries.insert(chunk, summary);
         }
         self.summaries.peek_mut(&chunk).map(|s| &*s)
-    }
-
-    /// The plants bearing now of the chunks beside `chunk` within a
-    /// patch's `reach` of it, for its patches ([`Placed::quiet`]): read
-    /// where the looks keep them, their tallies counted for now.
-    fn beside(
-        &mut self,
-        world: &World,
-        food: &Food,
-        chunk: ChunkPos,
-        (side, reach): (i32, i32),
-    ) -> Vec<Patched> {
-        let size = i32::try_from(CHUNK_SIZE).expect("small chunk side");
-        let origin = chunk.origin();
-        let (xs, ys) = (
-            origin.x - reach..origin.x + size + reach,
-            origin.y - reach..origin.y + size + reach,
-        );
-        let mut out = Vec::new();
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                if (dx, dy) == (0, 0) {
-                    continue;
-                }
-                let other = ChunkPos::new(chunk.x + dx, chunk.y + dy);
-                let held = self.quiet(world, food, other);
-                held.tallies(world, food, world.changes_in(other), side);
-                let Held {
-                    tallies: t,
-                    bearers,
-                    ..
-                } = &*held;
-                for (k, g) in t.groups.iter().enumerate() {
-                    let (x0, y0) = (t.place(g).0 * side, t.place(g).1 * side);
-                    if g.holding == 0
-                        || x0 + side <= xs.start
-                        || x0 >= xs.end
-                        || y0 + side <= ys.start
-                        || y0 >= ys.end
-                    {
-                        continue;
-                    }
-                    t.plants.each(t.plants_of(k), |at, i| {
-                        let left_g = t.left[at];
-                        let tile = bearers.at(i).tile();
-                        if left_g > 0 && xs.contains(&tile.x) && ys.contains(&tile.y) {
-                            out.push(Patched {
-                                tile,
-                                kind: g.kind,
-                                left_g,
-                                alone: true,
-                            });
-                        }
-                    });
-                }
-            }
-        }
-        out
     }
 
     /// The trees and plants bearing food of `chunk`, with the memo of what
@@ -13782,8 +13994,9 @@ fn view_of(world: &World, (low, high): (ChunkPos, ChunkPos)) -> u64 {
 /// ([`Placed::summary`], the world by level of detail, lot 4, 9 December
 /// 2026): a place whose middle is in sight is seen whole, its plants, those
 /// holding food and an hour of its fullest plant or patch (`reach` tiles,
-/// 0 without patches), its patches whole; a place whose middle is out of
-/// sight is not seen. `false` if the chunk could not be placed this turn.
+/// 0 without patches), its patches whole, their year's grams times the
+/// share on the plants now; a place whose middle is out of sight is not
+/// seen. `false` if the chunk could not be placed this turn.
 /// One sees a place, not each of its bushes (D53): before, a place at the
 /// edge of sight was counted plant by plant, the part of it in sight.
 fn see_places(
@@ -13799,7 +14012,7 @@ fn see_places(
     };
     let in_sight = |p: Pos| (p.x - at.x).abs() <= sight && (p.y - at.y).abs() <= sight;
     let short = |n: u32| u16::try_from(n).unwrap_or(u16::MAX);
-    for g in &summary.groups {
+    for (k, g) in summary.groups.iter().enumerate() {
         let place = (
             summary.base.0 + i32::from(g.place.0),
             summary.base.1 + i32::from(g.place.1),
@@ -13814,10 +14027,15 @@ fn see_places(
         let bears = (g.holding > 0)
             .then(|| food.now_by(g.kind, beliefs))
             .flatten();
-        let grams = if reach > 0 {
-            g.patch_g.max(g.most_g)
+        let (most_g, patch_g) = if bears.is_some() {
+            summary.best(k)
         } else {
-            g.most_g
+            (0, 0)
+        };
+        let grams = if reach > 0 {
+            patch_g.max(most_g)
+        } else {
+            most_g
         };
         let best_kj = bears
             .and_then(|b| kj_of_an_hour(b.kj, b.per_hour_g, grams))
@@ -18745,8 +18963,11 @@ fn left_unpicked(
 
 /// The plants bearing now of the chunks beside `chunk`, the chunk of the
 /// place whose corner is `corner`, as far as a patch of it reaches
-/// (`thought.patch_tiles`), into `patched`: read only if already placed
-/// or the turn allows it, those a mate is at left out.
+/// (`thought.patch_tiles`), into `patched`, those a mate is at left out:
+/// a patch read whole, as the eye sees it ([`Placed::summary`]), where
+/// before (lot 4 rebuilt, 9 December 2026) a chunk beside not yet placed
+/// was read only if the turn allowed one more, and the patch stopped at
+/// the chunk's border.
 fn patch_beside(
     world: &World,
     rules: &Content,
@@ -18767,9 +18988,9 @@ fn patch_beside(
             if beside == chunk {
                 continue;
             }
-            let Some(held) = bearers.get_mut(world, food, beside) else {
-                continue;
-            };
+            // Read whole, as the eye sums a patch ([`Placed::summary`]):
+            // held for the patch alone, out of the turn's count.
+            let held = bearers.quiet(world, food, beside);
             let changes = world.changes_in(beside);
             // What is left read where the looks keep it (lesson 3).
             for i in 0..held.bearers.len() {
@@ -23202,12 +23423,90 @@ mod tests {
     }
 
     #[test]
+    fn a_summary_holds_while_the_fruit_ripens_and_an_item_is_laid_and_is_made_again_on_a_pick() {
+        // Lot 4 rebuilt (9 December 2026): a place's summary is kept in the
+        // year's grams, read times the share now; the share moving or an
+        // item laid leaves it as it is, a pick makes it again.
+        use crate::crops::tests::{calendar, content};
+        let rules = content();
+        let (side, reach) = (place_side(&rules), patch_reach(&rules));
+        let mut world = World::with_valley(calendar(), &rules, 256);
+        let mut brains = Brains::new(7);
+        let mut events = Vec::new();
+        let mut step = |world: &mut World, brains: &mut Brains, ticks: u64| {
+            world.advance(ticks, &rules, &mut events);
+            events.clear();
+            brains.food.refresh(world, &rules);
+        };
+        // A chunk with plants holding food.
+        let (chunk, kind) = loop {
+            step(&mut world, &mut brains, 37);
+            let found = (0..64).find_map(|n| {
+                let chunk = ChunkPos::new(n % 8, n / 8);
+                let s = brains
+                    .bearers
+                    .summary(&world, &brains.food, chunk, (side, reach))?;
+                let g = s.groups.iter().find(|g| g.holding > 0)?;
+                Some((chunk, g.kind))
+            });
+            if let Some(found) = found {
+                break found;
+            }
+        };
+        let share = |world: &World, brains: &Brains| state_now(world, &brains.food, kind).share;
+        // The share moves, the summary stays (but when a plant starts or
+        // stops holding a gram).
+        let (mut moved, mut kept) = (0, 0);
+        for _ in 0..200 {
+            let (before, made) = (share(&world, &brains), brains.bearers.made);
+            step(&mut world, &mut brains, 1);
+            brains
+                .bearers
+                .summary(&world, &brains.food, chunk, (side, reach))
+                .expect("placed");
+            if share(&world, &brains) != before {
+                moved += 1;
+                kept += usize::from(brains.bearers.made == made);
+            }
+        }
+        assert!(kept > moved / 2 && kept > 0, "kept {kept} of {moved}");
+        // An item laid there: the chunk's version moves, not its plants'.
+        let made = brains.bearers.made;
+        let (version, plants) = (world.chunk_version(chunk), world.plants_version(chunk));
+        let at = Pos::new(chunk.origin().x + 3, chunk.origin().y + 3);
+        world.spawn_item("stone", 300, at);
+        assert!(world.chunk_version(chunk) > version);
+        assert_eq!(world.plants_version(chunk), plants);
+        brains
+            .bearers
+            .summary(&world, &brains.food, chunk, (side, reach))
+            .expect("placed");
+        assert_eq!(brains.bearers.made, made, "an item laid");
+        // A pick: made again.
+        let b = world.bearers_in(chunk);
+        let i = (0..b.len())
+            .find(|&i| brains.food.numbers.get(&**b.kind(i)) == Some(&kind))
+            .expect("a plant of the kind");
+        let bears = brains.food.now(kind).expect("in season");
+        let (year, _) = world.crop_on_plants(bears.crop).expect("on the plants");
+        world.record_pick_named(chunk, b.source(i), &rules.crops[bears.crop].gives, year, 5);
+        assert!(world.plants_version(chunk) > plants);
+        brains
+            .bearers
+            .summary(&world, &brains.food, chunk, (side, reach))
+            .expect("placed");
+        assert_eq!(brains.bearers.made, made + 1, "a pick");
+    }
+
+    #[test]
     fn a_place_is_seen_whole_when_its_middle_is_in_sight_and_not_at_all_otherwise() {
         // The world by level of detail, lot 4 (9 December 2026): a look
         // reads each chunk's summary; what it sees is what a count plant by
         // plant over the whole places whose middle is in sight sees, their
         // patches whole, over 140 steps of a valley picked here and there
-        // (each step changes the summaries: they are made again).
+        // (each step changes the summaries: they are made again). Rebuilt
+        // the same day: the fullest plant and patch in the year's grams
+        // times the share now, a patch's grams summed before the share.
         use crate::crops::tests::{calendar, content};
         let rules = content();
         let side = place_side(&rules);
@@ -23295,6 +23594,62 @@ mod tests {
                 see_patches(&rules, (&brains.food, &mind.stores), &patched, &mut all);
                 let in_sight = |p: Pos| (p.x - at.x).abs() <= sight && (p.y - at.y).abs() <= sight;
                 all.retain(|&place, _| in_sight(place_centre(place, side)));
+                // The fullest plant or patch of each, in the year's grams
+                // times the share now (lot 4 rebuilt): every plant holding
+                // food around read alone, its patch summed by hand.
+                let reach = patch_reach(&rules);
+                let mut plants = Vec::new();
+                for cy in low.y - 1..=high.y + 1 {
+                    for cx in low.x - 1..=high.x + 1 {
+                        let chunk = ChunkPos::new(cx, cy);
+                        let changes = world.changes_in(chunk);
+                        let held = oracle.held(&world, &brains.food, chunk);
+                        for i in 0..held.bearers.len() {
+                            let kind = held.kind(i);
+                            let Some(bears) =
+                                (kind != NOT_FOOD).then(|| brains.food.now(kind)).flatten()
+                            else {
+                                continue;
+                            };
+                            let Some((year, share)) = world.crop_on_plants(bears.crop) else {
+                                continue;
+                            };
+                            let yearly = held.yearly(&world, changes, (kind, bears.crop, year));
+                            let (grams, taken) = held.year_grams(&world, changes, (i, yearly));
+                            if crops::ripe_grams(grams, share) > taken {
+                                let tile = held.bearers.at(i).tile();
+                                plants.push((kind, tile, grams, taken, share));
+                            }
+                        }
+                    }
+                }
+                for (&place, kinds) in &mut all {
+                    for k in kinds.iter_mut().filter(|k| k.holding > 0) {
+                        let mut grams = 0;
+                        for &(kind, tile, g, t, share) in &plants {
+                            if kind != k.kind || place_of(tile, side) != place {
+                                continue;
+                            }
+                            grams = grams.max(crops::ripe_grams(g, share) - t);
+                            if reach > 0 {
+                                let (g, t) = plants
+                                    .iter()
+                                    .filter(|o| {
+                                        o.0 == kind
+                                            && (o.1.x - tile.x).abs() <= reach
+                                            && (o.1.y - tile.y).abs() <= reach
+                                    })
+                                    .fold((0, 0), |(g, t), o| (g + o.2, t + o.3));
+                                grams = grams.max(crops::ripe_grams(g, share) - t);
+                            }
+                        }
+                        k.best_kj = brains
+                            .food
+                            .now_by(k.kind, &mind.stores)
+                            .and_then(|b| kj_of_an_hour(b.kj, b.per_hour_g, grams))
+                            .unwrap_or(0);
+                    }
+                }
                 assert_eq!(seen, all, "seen from {at:?} at {sight}");
                 looked += 1;
                 held += usize::from(seen.values().flatten().any(|k| k.holding > 0));
