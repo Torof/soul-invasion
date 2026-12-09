@@ -375,10 +375,51 @@ fn a_thirsty_child_with_no_memory_looks_for_water_itself_its_mother_or_not() {
 }
 
 #[test]
-fn a_water_noted_never_drunk_at_is_walked_to_after_the_places_lived() {
+fn a_water_noted_and_a_water_drunk_at_are_weighed_by_the_walk() {
+    // 8 December 2026 (seed 733, person 47, after a move): a water drunk
+    // at 2.35 km away was walked to before a water seen 90 m away, the
+    // waters drunk at always tried first. Both are weighed by the walk:
+    // the nearer wins, whichever it is.
+    let rules = rules(true);
+    let place = |x: i32| DrinkingPlace {
+        stand: Pos::new(x - 1, 5),
+        water: Pos::new(x, 5),
+    };
+    let (near, far) = (place(96), place(2406));
+    for (noted, drunk, means) in [
+        (near, far, Means::ToNotedWater),
+        (far, near, Means::ToRememberedWater),
+    ] {
+        // A pond a few tiles long by each, out of sight of (5, 5).
+        let mut map = Map::filled(2420, 20, Terrain::Grass).with_camp(5, 5);
+        for x in [near.water.x, far.water.x] {
+            for y in 3..8 {
+                map.set(Pos::new(x, y), Terrain::Water);
+            }
+        }
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        world.spawn_body(Pos::new(5, 5));
+        thirst(&mut world, 0, 60);
+        let mut brains = piloted(&world, &rules);
+        let id = world.bodies()[0].id();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.water.insert(noted.stand.chunk(), noted);
+        lived(&mut brains, id, drunk);
+        let ran = run(&mut world, &rules, &mut brains, 5);
+        assert_eq!(ran.thirsts(id).first().map(|t| t.1), Some(means));
+        let walked = ran.decided.iter().find_map(|(_, d)| match d.intention {
+            Intention::MoveTo { target, .. } if d.why == Why::Thirst => Some(target),
+            _ => None,
+        });
+        assert_eq!(walked, Some(near.stand), "{means:?}");
+    }
+}
+
+#[test]
+fn a_water_noted_never_drunk_at_is_walked_to_and_a_place_lived_wins_at_an_equal_walk() {
     // The river of column 150, out of sight: heard of at the fire (noted),
-    // never drunk at, it is walked to (O5, 4 December 2026); a place lived
-    // comes first.
+    // never drunk at, it is walked to (O5, 4 December 2026); lived there
+    // too, at the same walk, the place lived wins.
     let rules = rules(true);
     let mut world = field(200, 150, Pos::new(5, 5));
     thirst(&mut world, 0, 60);
