@@ -1141,3 +1141,111 @@ fn a_parent_is_moved_for_its_own_child_by_the_attachment_curve() {
     // A child of fifteen, at the floor of the curve, 18: neither goes.
     assert_eq!(missed(15), 0);
 }
+
+/// 9 December 2026 (the project lead: « enlever le bug »): an infant its
+/// carrier cannot feed cries while it thirsts; the carrier takes it to a
+/// woman it sees nursing, wherever she is; seeing none, to one it saw
+/// nursing at its dawn's fire, at that fire, and waits for her there;
+/// weighed by its care against the walk, never asked once only.
+#[test]
+fn an_infant_it_cannot_feed_is_taken_to_a_woman_it_sees_nursing_else_to_her_fire() {
+    let (mut world, rules, mut brains, husband, wife) = couple();
+    let aunt = world.spawn_body(CAMP);
+    let own = world.spawn_body(CAMP);
+    let orphan = world.spawn_body(Pos::new(6, 6));
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    world.set_birth(aunt, 40 * per_year, Sex::Female);
+    world.set_birth(own, 20, Sex::Male);
+    world.set_birth(orphan, 20, Sex::Female);
+    world.set_parents(orphan, Some(wife), Some(husband));
+    assert!(world.carry(aunt, own));
+    world.nursing(aunt);
+    brains.adopt_at(&world, &rules, aunt, CAMP);
+    // At the dawn's fire he sees her nursing.
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, aunt])]);
+    assert_eq!(brains.minds[&husband].nurses, [(aunt, CAMP)]);
+    // Far from the camp, the orphan in his arms: nothing while it wants
+    // nothing.
+    put(&mut world, &rules, husband, Pos::new(150, 5));
+    assert!(world.carry(husband, orphan));
+    let index = world.index_of(orphan).unwrap();
+    world.bodies[index].condition.thirst = crate::Gauge::at(0);
+    world.bodies[index].condition.hunger = crate::Gauge::at(0);
+    brains.watch_searches(&world, &rules);
+    assert!(brains.minds[&husband].search.is_none());
+    // It thirsts: one who cares nothing for the young is not moved.
+    world.bodies[index].condition.thirst = crate::Gauge::at(40);
+    brains.minds.get_mut(&husband).unwrap().care = 0;
+    brains.watch_searches(&world, &rules);
+    assert!(brains.minds[&husband].search.is_none());
+    // Moved, he sees no woman nursing: he takes it to her fire.
+    brains.minds.get_mut(&husband).unwrap().care = 50;
+    brains.watch_searches(&world, &rules);
+    let (decision, _) = turn(&world, &rules, &mut brains, husband);
+    assert_eq!(walks_to(decision.as_ref()), Some(CAMP));
+    // By her fire, she away: he waits there.
+    put(&mut world, &rules, aunt, Pos::new(5, 200));
+    put(&mut world, &rules, husband, Pos::new(7, 5));
+    let (decision, told) = turn(&world, &rules, &mut brains, husband);
+    assert!(decision.is_none() && told.is_empty());
+    assert!(brains.minds[&husband].search.is_some());
+    // She comes within his sight: he walks to her and gives it.
+    put(&mut world, &rules, aunt, Pos::new(5, 40));
+    let (decision, _) = turn(&world, &rules, &mut brains, husband);
+    assert_eq!(walks_to(decision.as_ref()), Some(Pos::new(5, 40)));
+    put(&mut world, &rules, husband, Pos::new(5, 39));
+    let (decision, _) = turn(&world, &rules, &mut brains, husband);
+    let give = decision.unwrap().intention;
+    assert_eq!(
+        give,
+        Intention::Carry {
+            body: husband,
+            infant: orphan,
+            carrier: aunt
+        }
+    );
+    ask(&mut world, &rules, give);
+    assert_eq!(world.body(orphan).unwrap().carried_by(), Some(aunt));
+    let (_, told) = turn(&world, &rules, &mut brains, husband);
+    assert_eq!(
+        told,
+        [SearchStep::InfantGiven {
+            infant: orphan,
+            to: aunt
+        }]
+    );
+    assert!(brains.minds[&husband].search.is_none());
+}
+
+/// 9 December 2026: a man carrying an infant is no nurse, nor a woman
+/// whose milk is gone; a woman seen nursing is one, far from any camp.
+#[test]
+fn a_nurse_is_seen_nursing_wherever_she_is_none_who_only_carries() {
+    let (mut world, rules, mut brains, husband, wife) = couple();
+    let orphan = world.spawn_body(Pos::new(6, 6));
+    let other = world.spawn_body(Pos::new(6, 6));
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    world.set_birth(orphan, 20, Sex::Female);
+    world.set_birth(other, 20, Sex::Male);
+    let man = world.spawn_body(Pos::new(100, 20));
+    world.set_birth(man, 30 * per_year, Sex::Male);
+    brains.adopt_at(&world, &rules, man, CAMP);
+    assert!(world.carry(man, other));
+    put(&mut world, &rules, husband, Pos::new(100, 5));
+    assert!(world.carry(husband, orphan));
+    let index = world.index_of(orphan).unwrap();
+    world.bodies[index].condition.thirst = crate::Gauge::at(40);
+    brains.minds.get_mut(&husband).unwrap().care = 50;
+    // A man carrying an infant: none to give it to.
+    brains.watch_searches(&world, &rules);
+    assert!(brains.minds[&husband].search.is_none());
+    // His wife, far from the camp, nursing: he walks to her.
+    put(&mut world, &rules, wife, Pos::new(110, 30));
+    let hers = world.spawn_body(Pos::new(110, 30));
+    world.set_birth(hers, 20, Sex::Male);
+    assert!(world.carry(wife, hers));
+    world.nursing(wife);
+    brains.watch_searches(&world, &rules);
+    let (decision, _) = turn(&world, &rules, &mut brains, husband);
+    assert_eq!(walks_to(decision.as_ref()), Some(Pos::new(110, 30)));
+}

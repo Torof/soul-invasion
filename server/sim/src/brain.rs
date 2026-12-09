@@ -3738,6 +3738,12 @@ pub struct Mind {
     /// The journée it chose, in the dark, to lie where it stood rather
     /// than walk home (1 December 2026).
     lay_out: Option<u64>,
+    /// The women it saw nursing at its last dawn's fire, an infant at the
+    /// breast, and that fire, where they live (9 December 2026): where it
+    /// takes an infant it carries and cannot feed when it sees none
+    /// nursing ([`Brains::watch_unfed`]). Each dawn's fire it sits at
+    /// tells it again.
+    nurses: Vec<(BodyId, Pos)>,
     /// The dated facts it keeps on its companions as a caller (D56, PR 1
     /// ter), the oldest first: at most the content's
     /// `decisions.facts_kept`.
@@ -4101,6 +4107,7 @@ impl Mind {
             search_walked: None,
             felt: Sensed::default(),
             lay_out: None,
+            nurses: Vec::new(),
             drank_at: 0,
             walked_today: 0,
             from_home: 0,
