@@ -428,6 +428,19 @@ impl Brains {
             "bytes/held/lru/held_inline",
             n(chunks.len() * size_of::<super::Held>()),
         );
+        // The places summarised for the eyes (the world by level of detail,
+        // lot 4, 9 December 2026): the cache's room, its summaries inline,
+        // and their kinds and groups.
+        let summaries = &self.bearers.summaries;
+        add("chunks/summaries", n(summaries.len()));
+        add("bytes/summaries/lru", n(summaries.heap_bytes()));
+        add(
+            "bytes/summaries/parts",
+            n(summaries
+                .iter()
+                .map(|(_, s)| size_of_val(&*s.states) + size_of_val(&*s.groups))
+                .sum()),
+        );
     }
 
     /// The places to drink at and the food lying, into `add`.
