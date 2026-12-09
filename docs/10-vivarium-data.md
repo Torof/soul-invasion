@@ -1351,6 +1351,35 @@ plants read).
 | `well[].figures.judged/read`, `judged/read_place` | Since the start: places read standing at them (`read_place`) by every input it reads of each plant (its hour believed, spent, left alone, a mate at it, grams left, barred from where it stands); the same, what bars it aside | count |
 | `well[].figures.judged/*/again`, `judged/*/same` | Of those, the judgements of a place the mind had judged before; of them, those on the same inputs as its last judgement of it | count |
 
+## Trust counted (`--count-trust`)
+
+`trust`, last in the file and only with `--count-trust` (trust's lot 0, 9 December 2026; the
+study `lot-5/confiance`, the project lead: « c'est un oui pour tout »): what each mind holds of
+the others at each season's end, read as its decisions read it (`sim::brain::trusted`,
+`vivarium/src/trust.rs`), and the run's calls and verifications by outcome. Without the flag
+nothing is read and the key is absent; with it, the run is the same to the bit (the reading is
+a function of the minds; the credit's jitter is a stateless hash).
+
+| Key | Meaning | Unit |
+|---|---|---|
+| `trust.seasons[]` | One a season's end, the first season's first | list of objects |
+| `trust.seasons[].day` | Journées elapsed by then | journées |
+| `trust.seasons[].minds[]` | Each mind, by id | list of objects |
+| `trust.seasons[].minds[].body` | Whose mind | integer |
+| `trust.seasons[].minds[].held[]` | Each person it holds something of (a reputation or a record of its own verifications), by id; never itself | list of objects |
+| `trust.seasons[].minds[].held[].who` | Whom | integer |
+| `trust.seasons[].minds[].held[].trust` | Its trust in that one for a tale of no activity (`Mind::trust_in`): the best reputation credit plus the mean of its records; 0 is a stranger | −100 to 100 |
+| `trust.seasons[].minds[].held[].credit` | The credit a call to move from that one reads tonight, by the path the call takes (`Mind::call_credit`), the night's jitter in | 1 to 100 |
+| `trust.seasons[].minds[].held[].stranger` | A stranger's credit the same night, the same listener, the same teller's jitter (trust 0) | 1 to 100 |
+| `trust.seasons[].minds[].held[].reputed.*` | The evidence: by activity (`explore`, `gather`, `stay`, `live`), its reputation credit today when it believes that one best at it (D56), faded | 0 to 100 |
+| `trust.seasons[].minds[].held[].vouched.*` | The evidence: by activity, what its own verifications found of that one (D67), faded | −100 to 100 |
+| `trust.seasons[].minds[].below_stranger` | How many of `held` read a call's credit below a stranger's | count |
+| `trust.seasons[].minds[].spread` | `held`'s credits: `mean`, `sd` (population), `min`, `max`, rounded to whole points; `null` with nobody held | object or `null` |
+| `trust.seasons[].minds[].spread.mean`, `.sd`, `.min`, `.max` | | points |
+| `trust.calls.off`, `.own`, `.moot`, `.accepted`, `.verify`, `.refused` | The listeners of the run's calls to move (`move_calls[].weighed[]`) by how they took the tale (`doubted`): `verify` went to see | count |
+| `trust.verified.*` | The run's verifications (`moving.verified[]`) by what was looked at: `passing`, `call`, `own`, `trial` | object |
+| `trust.verified.*.confirmed`, `.refuted` | Found as told, and not | count |
+
 ## Beside the data: the walks
 
 `NAME.walks.jsonl`, written beside `NAME.json` (4 December 2026), one JSON object a line. The

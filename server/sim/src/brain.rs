@@ -130,6 +130,7 @@ mod search;
 #[cfg(test)]
 mod search_tests;
 mod store;
+pub mod trusted;
 #[cfg(test)]
 mod wake_tests;
 mod weigh;
@@ -21683,20 +21684,11 @@ fn weigh_move(
     ) {
         return None;
     }
-    let rep = &rules.needs.reputation;
-    let trust = match mind.believed(memory, rep, activity_index("live"), today) {
+    let trust = if caller == id {
         // The caller weighing its own going trusts itself.
-        _ if caller == id => 100,
-        // Its own record of the caller weighs on its reputation (D67).
-        Some((who, credit)) if who == caller => u8::try_from(
-            (i16::from(credit) + mind.vouched(rules, caller, Some(activity_index("live")), today))
-                .clamp(1, 100),
-        )
-        .unwrap_or(1),
-        _ => {
-            let trust = mind.trust_in(memory, rules, (caller, Some(activity_index("live"))), today);
-            memory::credit(seed, (id, mind.will), (caller, trust), today, today)
-        }
+        100
+    } else {
+        mind.call_credit(memory, rules, (seed, id, caller), today)
     };
     let company = &rules.needs.company;
     let (mut here, mut there) = (0u64, there_before);
