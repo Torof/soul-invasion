@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::lru::Lru;
+use crate::lru::{ChunkLru, Lru};
 use crate::map::{CHUNK_SIZE, ChunkPos, PATH_REACH, Rivers, Terrain};
 use crate::plan::window::Window;
 use crate::woods::{Habitat, Woods};
@@ -430,8 +430,8 @@ pub(crate) struct Land {
 /// What the lock guards: the chunks made lately.
 #[derive(Debug)]
 struct Held {
-    tiles: Lru<ChunkPos, Arc<ChunkTiles>>,
-    woods: Lru<ChunkPos, Arc<ChunkWoods>>,
+    tiles: ChunkLru<Arc<ChunkTiles>>,
+    woods: ChunkLru<Arc<ChunkWoods>>,
 }
 
 /// The lands made so far, numbered: the threads' recent chunks name their
@@ -455,7 +455,6 @@ const RECENT_SIDE: usize = 16;
 /// still right. Before 22 November 2026 this was a list of four, searched
 /// and reordered at each read, the chunk cloned out (`Arc`): the tiles
 /// read by the path searches were a quarter of a vivarium run (D51).
-#[derive(Default)]
 struct Recent {
     tiles: RecentTable<ChunkTiles>,
     woods: RecentTable<ChunkWoods>,
@@ -467,7 +466,27 @@ struct Recent {
 type RecentTable<T> = Vec<Option<(u64, ChunkPos, Arc<T>)>>;
 
 thread_local! {
-    static RECENT: RefCell<Recent> = RefCell::new(Recent::default());
+    // Made empty when the program is built, not at a thread's first read.
+    static RECENT: RefCell<Recent> = const {
+        RefCell::new(Recent {
+            tiles: Vec::new(),
+            woods: Vec::new(),
+            wet: Vec::new(),
+        })
+    };
+}
+
+/// `f` of the thread's recent chunks. Through `try_with`, made in every
+/// unit of code that reads it and so inlined there: `with` is made once,
+/// in a unit of its own, and where that unit is not the land's, every
+/// read of a tile is a call (the plants kept narrow, 9 December 2026: so
+/// it went when the crate changed, `Land::terrain` 62 billion
+/// instructions dearer on a C′ run).
+#[inline]
+fn with_recent<R>(f: impl FnOnce(&mut Recent) -> R) -> R {
+    RECENT
+        .try_with(|cell| f(&mut cell.borrow_mut()))
+        .expect("a thread's recent chunks, while it runs")
 }
 
 /// The slot of `chunk` among a thread's recent chunks.
@@ -492,7 +511,7 @@ fn recent<T, R>(
     read: impl Fn(&T) -> R,
 ) -> R {
     let slot = slot_of(chunk);
-    let held = RECENT.with_borrow_mut(|r| {
+    let held = with_recent(|r| {
         let table = pick(r);
         match table.get(slot) {
             Some(Some((l, c, value))) if *l == land && *c == chunk => Some(read(value)),
@@ -504,7 +523,7 @@ fn recent<T, R>(
     }
     let value = fetch();
     let out = read(&value);
-    RECENT.with_borrow_mut(|r| {
+    with_recent(|r| {
         let table = pick(r);
         if table.is_empty() {
             table.resize_with(RECENT_SLOTS, || None);

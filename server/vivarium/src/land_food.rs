@@ -173,16 +173,17 @@ impl Measure {
     }
 
     /// Counts the chunk at column `cx`, row `cy`, with its bearers.
-    pub fn add(&mut self, world: &World, (cx, cy): (u32, u32), bearers: &[sim::crops::Bearer]) {
+    pub fn add(&mut self, world: &World, (cx, cy): (u32, u32), bearers: &sim::crops::Bearers) {
         let mut here = Grams::new();
-        for bearer in bearers {
-            let Some(crops) = self.of_kind.get(&*bearer.kind) else {
+        for i in 0..bearers.len() {
+            let Some(crops) = self.of_kind.get(&**bearers.kind(i)) else {
                 continue;
             };
+            let bearer = bearers.get(i).expect("within");
             for &crop in crops {
                 self.out.plants[crop] += 1;
                 for year in 1..=self.years {
-                    let g = u64::from(world.bears_of_crop(bearer, crop, year).unwrap_or(0));
+                    let g = u64::from(world.bears_of_crop(&bearer, crop, year).unwrap_or(0));
                     *here.entry((crop, year)).or_insert(0) += g;
                     self.out.bears_g[crop][usize::try_from(year - 1).unwrap_or(0)] += g;
                 }

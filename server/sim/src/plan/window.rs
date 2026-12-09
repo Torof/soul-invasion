@@ -538,6 +538,26 @@ impl Stretch {
     }
 }
 
+/// Each stretch filed under the chunks of a window `side` tiles a side
+/// its bank reaches, chunk by chunk, row by row.
+fn filed(stretches: &[Stretch], side: u32) -> Vec<Vec<u32>> {
+    let chunks = i64::from(side / CHUNK_SIZE);
+    let chunk_mm = i64::from(CHUNK_SIZE) * 1000;
+    let mut by_chunk = vec![Vec::new(); usize::try_from(chunks * chunks).expect("small")];
+    for (k, s) in stretches.iter().enumerate() {
+        let reach = s.widest() + s.bank;
+        let lo = |a: i64, b: i64| ((a.min(b) - reach).div_euclid(chunk_mm)).max(0);
+        let hi = |a: i64, b: i64| ((a.max(b) + reach).div_euclid(chunk_mm)).min(chunks - 1);
+        for cy in lo(s.a.1, s.b.1)..=hi(s.a.1, s.b.1) {
+            for cx in lo(s.a.0, s.b.0)..=hi(s.a.0, s.b.0) {
+                by_chunk[usize::try_from(cy * chunks + cx).expect("inside")]
+                    .push(u32::try_from(k).expect("few stretches"));
+            }
+        }
+    }
+    by_chunk
+}
+
 /// The heading of a current running along `(dx, dy)`: the nearest of the
 /// sixteen, `h` pointing along (sin(h × 22.5°), cos(h × 22.5°)).
 fn heading(dx: i64, dy: i64) -> u8 {
@@ -1187,18 +1207,7 @@ impl Window {
             s.kind == Kind::Brook
                 || (lo(s.a.0, s.b.0) <= hi(s.a.0, s.b.0) && lo(s.a.1, s.b.1) <= hi(s.a.1, s.b.1))
         });
-        let mut by_chunk = vec![Vec::new(); usize::try_from(chunks * chunks).expect("small")];
-        for (k, s) in stretches.iter().enumerate() {
-            let reach = s.widest() + s.bank;
-            let lo = |a: i64, b: i64| ((a.min(b) - reach).div_euclid(chunk_mm)).max(0);
-            let hi = |a: i64, b: i64| ((a.max(b) + reach).div_euclid(chunk_mm)).min(chunks - 1);
-            for cy in lo(s.a.1, s.b.1)..=hi(s.a.1, s.b.1) {
-                for cx in lo(s.a.0, s.b.0)..=hi(s.a.0, s.b.0) {
-                    by_chunk[usize::try_from(cy * chunks + cx).expect("inside")]
-                        .push(u32::try_from(k).expect("few stretches"));
-                }
-            }
-        }
+        let by_chunk = filed(&stretches, side);
         let mut window = Self {
             seed,
             side,
@@ -1284,6 +1293,152 @@ impl Window {
         }
         self.camp = at;
         self
+    }
+
+    /// The rivers run on to the lakes they come into and leave, at the
+    /// metre: a river's end in a lake's cell but short of its water, as
+    /// the shore is drawn at the metre ([`Window::lake_at`], between the
+    /// cells and ragged), runs on to the nearest of its water, falling to
+    /// the lake's level (an outlet rising from it). A recipe's rivers end
+    /// at the region's shore, a 64 m cell; before 8 December 2026 the
+    /// gorge's river of C′ stopped 15 m short of the lake, a strip of dry
+    /// land the tribes crossed by instead of the fords.
+    #[must_use]
+    pub(crate) fn with_rivers_at_their_lakes(mut self) -> Self {
+        for (k, into) in self.river_ends_in_lakes() {
+            let s = self.stretches[k];
+            let e = if into { s.b } else { s.a };
+            let Some((q, lake)) = self.nearest_lake_water(e) else {
+                continue;
+            };
+            let pick = |v: (i64, i64)| if into { v.1 } else { v.0 };
+            let half = if into { s.half.1 } else { s.half.0 };
+            let level = pick(s.level);
+            let (a, b, levels) = if into {
+                (e, q, (level, level.min(lake)))
+            } else {
+                (q, e, (level.max(lake), level))
+            };
+            self.stretches.push(Stretch {
+                a,
+                b,
+                level: levels,
+                half: (half, half),
+                width: (pick(s.width), pick(s.width)),
+                depth: (pick(s.depth), pick(s.depth)),
+                bank: s.bank,
+                kind: Kind::River,
+                ford: false,
+                heading: heading(b.0 - a.0, b.1 - a.1),
+            });
+        }
+        self.by_chunk = filed(&self.stretches, self.side);
+        self
+    }
+
+    /// Checks every river coming into a lake or leaving one touches its
+    /// water at the metre: a path of river's or lake's water, tile to
+    /// tile by their sides, from its end to the lake.
+    ///
+    /// # Errors
+    ///
+    /// The river stopping short, with where.
+    pub(crate) fn rivers_touch_their_lakes(&self) -> Result<(), String> {
+        for (k, into) in self.river_ends_in_lakes() {
+            let s = &self.stretches[k];
+            let e = if into { s.b } else { s.a };
+            let start = (e.0.div_euclid(1000), e.1.div_euclid(1000));
+            let side = i64::from(self.side);
+            let near = |t: (i64, i64)| {
+                (t.0 - start.0).abs() <= 2 * CELL
+                    && (t.1 - start.1).abs() <= 2 * CELL
+                    && (0..side).contains(&t.0)
+                    && (0..side).contains(&t.1)
+            };
+            let mut seen = std::collections::BTreeSet::from([start]);
+            let mut todo = vec![start];
+            let mut touches = false;
+            while let Some(t) = todo.pop() {
+                if self.lake_at(t.0, t.1).0 > 500 {
+                    touches = true;
+                    break;
+                }
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let n = (t.0 + dx, t.1 + dy);
+                    if near(n)
+                        && !seen.contains(&n)
+                        && self
+                            .wet(n.0, n.1)
+                            .is_some_and(|w| matches!(w.terrain, Terrain::Water | Terrain::Ford))
+                    {
+                        seen.insert(n);
+                        todo.push(n);
+                    }
+                }
+            }
+            if !touches {
+                return Err(format!(
+                    "the river {} the lake at ({}, {}) m stops short of its water",
+                    if into { "coming into" } else { "leaving" },
+                    start.0,
+                    start.1
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The rivers' ends by a lake: `(stretch, into)`, the stretch's end
+    /// (`b` where a river comes `into` a lake, else `a`) in a lake's cell
+    /// or within reach of its water, no river stretch going on from it.
+    fn river_ends_in_lakes(&self) -> Vec<(usize, bool)> {
+        let rivers = || {
+            self.stretches
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.kind == Kind::River)
+        };
+        let starts: std::collections::BTreeSet<(i64, i64)> = rivers().map(|(_, s)| s.a).collect();
+        let ends: std::collections::BTreeSet<(i64, i64)> = rivers().map(|(_, s)| s.b).collect();
+        let by_lake = |p: (i64, i64)| {
+            let (x, y) = (p.0.div_euclid(1000), p.1.div_euclid(1000));
+            self.cell(&self.lake, x.div_euclid(CELL), y.div_euclid(CELL)) != NO_LAKE
+                || self.lake_at(x, y).0 > 0
+        };
+        let mut found = Vec::new();
+        for (k, s) in rivers() {
+            if !starts.contains(&s.b) && by_lake(s.b) {
+                found.push((k, true));
+            }
+            if !ends.contains(&s.a) && by_lake(s.a) {
+                found.push((k, false));
+            }
+        }
+        found
+    }
+
+    /// The lake's water nearest to `p` (window mm) within two cells, if
+    /// `p`'s tile is not on it already: the middle of its tile (mm), and
+    /// the lake's level there (cm).
+    fn nearest_lake_water(&self, p: (i64, i64)) -> Option<((i64, i64), i64)> {
+        let (x, y) = (p.0.div_euclid(1000), p.1.div_euclid(1000));
+        if self.lake_at(x, y).0 > 500 {
+            return None;
+        }
+        let mut best: Option<(i64, (i64, i64), i64)> = None;
+        for dy in -2 * CELL..=2 * CELL {
+            for dx in -2 * CELL..=2 * CELL {
+                let d2 = dx * dx + dy * dy;
+                if best.is_some_and(|b| b.0 <= d2) {
+                    continue;
+                }
+                let (share, level) = self.lake_at(x + dx, y + dy);
+                if share > 500 {
+                    best = Some((d2, (x + dx, y + dy), level));
+                }
+            }
+        }
+        best.map(|(_, t, level)| ((t.0 * 1000 + 500, t.1 * 1000 + 500), level))
     }
 
     /// The value of a cell grid at cell `(i, j)` of the window (0 is the
@@ -2094,5 +2249,33 @@ mod tests {
             geology.rocks_in(c.seed, cb, mb.origin()),
             "the rocks of the chunk"
         );
+    }
+
+    /// A recipe's rivers touch their lakes' water at the metre: cut as
+    /// the region lays them, the gorge's river of C′ stopped short of its
+    /// lake (8 December 2026) and the check refuses it; run on, it reaches
+    /// the water, on C′'s map and on its sisters.
+    #[test]
+    fn a_recipes_rivers_touch_their_lakes() {
+        let recipe =
+            crate::plan::Recipe::parse(include_str!("../../../../content/maps/c-prime.ron"))
+                .expect("a recipe");
+        let region = recipe.region(1).expect("the waters hold");
+        let cut = Window::cut_by(1, &region, (2, 2), recipe.side());
+        let why = cut
+            .rivers_touch_their_lakes()
+            .expect_err("short of the lake");
+        assert!(why.contains("coming into"), "{why}");
+        cut.with_rivers_at_their_lakes()
+            .rivers_touch_their_lakes()
+            .expect("at the water");
+        // The sisters' outlets run elsewhere, away from C′'s fords.
+        let mut sisters = recipe.clone();
+        sisters.fords.clear();
+        for seed in 2..=8 {
+            sisters
+                .window(seed)
+                .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        }
     }
 }

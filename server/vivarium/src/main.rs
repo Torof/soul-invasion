@@ -142,6 +142,10 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            off)
   --journal FILE           also write the journal: every news of the brains and the
                            world's events of things and lives, a JSON line each
+  --count-well             also count the well (its lot 1): the brains' layer by
+                           chunk in bytes, the chunks read each season, the
+                           maps' bytes, the places judged again on the same
+                           inputs, at each season's end, in the report's well
   --no-continent-cache     bear the vivarium's continent anew instead of
                            reading it from ${XDG_CACHE_HOME:-~/.cache}/soul-sim/
                            continents/ (where a run keeps it; same pages)
@@ -277,6 +281,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--no-thirst-problem" => settings.thirst_problem = false,
             "--no-water-trips" => settings.water_trips = false,
             "--written-judge" => settings.written_judge = true,
+            "--count-well" => settings.count_well = true,
             "--journal" => settings.journal = Some(PathBuf::from(value(&mut i, "--journal")?)),
             "--no-continent-cache" => settings.continents = None,
             "--no-land-cache" => settings.lands = None,
@@ -644,6 +649,13 @@ mod tests {
                 .unwrap()
                 .settings
                 .trials
+        );
+        assert!(
+            parse(&args(&["--count-well"]))
+                .unwrap()
+                .unwrap()
+                .settings
+                .count_well
         );
         assert!(
             parse(&args(&["--no-land-cache"]))

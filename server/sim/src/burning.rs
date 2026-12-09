@@ -2047,12 +2047,11 @@ impl World {
             .map_or(0, |f| f.roasted_percent.min(100));
         let chunk = pos.chunk();
         let cycle = self.time().cycle;
-        let bearers: Vec<crops::Bearer> = self
-            .bearers_in(chunk)
-            .iter()
-            .filter(|b| b.at.tile() == pos)
-            .filter(|b| matches!(b.source, crops::Source::Plant(_)) || tree)
-            .cloned()
+        let here = self.bearers_in(chunk);
+        let bearers: Vec<crops::Bearer> = (0..here.len())
+            .filter(|&i| here.at(i).tile() == pos)
+            .filter(|&i| matches!(here.source(i), crops::Source::Plant(_)) || tree)
+            .filter_map(|i| here.get(i))
             .collect();
         let mut burnt = 0_u64;
         for bearer in bearers {

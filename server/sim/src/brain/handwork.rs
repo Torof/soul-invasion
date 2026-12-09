@@ -3222,12 +3222,26 @@ pub(super) fn something_new(
 /// hollow a put-in among them fills with another kind of thing (amended
 /// 1 December 2026, O39: before, only a put-in of food, named).
 fn feeds(rules: &Content, mind: &Mind, wanted: &[Deed], deed: Deed) -> bool {
+    feeds_giving(wanted, deed, giving(rules, mind, deed))
+}
+
+/// What `deed` gives as [`feeds`] reads it: nothing asked of a take-out.
+fn giving(rules: &Content, mind: &Mind, deed: Deed) -> Option<u16> {
+    if deed.gesture == Gesture::TakeOut {
+        None
+    } else {
+        gives(rules, mind, deed)
+    }
+}
+
+/// [`feeds`], what `deed` gives known ([`giving`]).
+fn feeds_giving(wanted: &[Deed], deed: Deed, given: Option<u16>) -> bool {
     if deed.gesture == Gesture::TakeOut {
         return wanted
             .iter()
             .any(|k| k.gesture == Gesture::PutIn && k.with == deed.with && k.on != deed.on);
     }
-    gives(rules, mind, deed).is_some_and(|p| {
+    given.is_some_and(|p| {
         wanted.iter().any(|k| {
             k.with == p
                 || (matches!(
@@ -3378,10 +3392,29 @@ fn wanted_in(rules: &Content, mind: &Mind, after: After) -> Vec<Deed> {
     left.retain(|d| !out.contains(d));
     out.sort_unstable();
     out.dedup();
-    while let Some(i) = left.iter().position(|&d| feeds(rules, mind, &out, d)) {
-        let deed = left.remove(i);
-        if !out.contains(&deed) {
-            out.push(deed);
+    // The deeds left that feed one wanted, until none does: a pass over
+    // them all at a time, what each gives read once (lot 2 of the tables,
+    // 8 December 2026: the first found, then the list read again from its
+    // start, cost a run 0.7 % of its instructions). The same deeds: one
+    // that feeds feeds still as more are wanted.
+    let mut left: Vec<(Deed, Option<u16>)> = left
+        .into_iter()
+        .map(|deed| (deed, giving(rules, mind, deed)))
+        .collect();
+    loop {
+        let mut grew = false;
+        left.retain(|&(deed, given)| {
+            if !feeds_giving(&out, deed, given) {
+                return true;
+            }
+            if !out.contains(&deed) {
+                out.push(deed);
+            }
+            grew = true;
+            false
+        });
+        if !grew {
+            break;
         }
     }
     out.sort_unstable();
