@@ -33,12 +33,13 @@
 // when the generator is rewritten: the patch shapes of `lay_patch` and a
 // host's reach in metres.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::r#gen::scatter::{Frame, key, purpose};
-use crate::r#gen::{hash, noise, unit};
+use crate::r#gen::{NoiseArea, hash, unit};
 use crate::map::{CHUNK_SIZE, ChunkPos, FinePos, Map, Pos, Terrain};
 use crate::woods::Habitat;
 
@@ -326,8 +327,8 @@ fn habitat_bit(h: Habitat) -> u16 {
 }
 
 /// The ground at `pos`, `distance` tiles from the nearest water (0 in it,
-/// `WATER_REACH + 1` for none near).
-fn ground_at(map: &Map, seed: u64, pos: Pos, distance: i32) -> Ground {
+/// `WATER_REACH + 1` for none near), on the background wetness `wet`.
+fn ground_at(map: &Map, wet: &NoiseArea, pos: Pos, distance: i32) -> Ground {
     let terrain = map.get(pos);
     let mut places = 0;
     match terrain {
@@ -345,9 +346,7 @@ fn ground_at(map: &Map, seed: u64, pos: Pos, distance: i32) -> Ground {
     }
     let trees = i32::from(map.trees(pos));
     let (wx, wy) = Frame::at(map.origin()).tile(pos.x, pos.y);
-    let background = 20
-        + i32::try_from(noise(seed ^ purpose::WETNESS, WET_CELL, wx, wy)).expect("small") / 20
-        + trees / 6;
+    let background = 20 + i32::try_from(wet.at(wx, wy)).expect("small") / 20 + trees / 6;
     let near_water = if distance == 0 {
         100
     } else {
@@ -490,10 +489,17 @@ pub fn plants_in(
     let span = size + 2 * MARGIN + 2 * (MAX_RADIUS_M as i32 + 1);
     let lo = Pos::new(origin.x - (span - size) / 2, origin.y - (span - size) / 2);
     let distances = water_distances(map, lo, span);
+    // The noises' lattice points under the tiles read, drawn once.
+    let wet = NoiseArea::new(
+        seed ^ purpose::WETNESS,
+        WET_CELL,
+        frame.tile(lo.x, lo.y),
+        frame.tile(lo.x + span - 1, lo.y + span - 1),
+    );
     let grounds: Vec<Ground> = (0..span * span)
         .map(|i| {
             let d = distances[usize::try_from(i).expect("inside")];
-            ground_at(map, seed, Pos::new(lo.x + i % span, lo.y + i / span), d)
+            ground_at(map, &wet, Pos::new(lo.x + i % span, lo.y + i / span), d)
         })
         .collect();
     let ground = |pos: Pos| -> Option<&Ground> {
@@ -536,6 +542,14 @@ pub fn plants_in(
             });
         }
     }
+    // The breath, and each kind's stands (drawn when first needed), on
+    // the tiles the patches start from.
+    let (from, to) = (
+        frame.tile(origin.x - MARGIN, origin.y - MARGIN),
+        frame.tile(origin.x + size + MARGIN - 1, origin.y + size + MARGIN - 1),
+    );
+    let breaths = NoiseArea::new(seed ^ purpose::FLORA_BREATH, BREATH_CELL, from, to);
+    let stands: Vec<OnceCell<NoiseArea>> = kinds.iter().map(|_| OnceCell::new()).collect();
     // Then the patches, in a fixed order: tile by tile, kind by kind.
     for ty in origin.y - MARGIN..origin.y + size + MARGIN {
         for tx in origin.x - MARGIN..origin.x + size + MARGIN {
@@ -546,7 +560,7 @@ pub fn plants_in(
             }
             let (wx, wy) = frame.tile(tx, ty);
             let (kx, ky) = frame.keys(tx, ty);
-            let breath = 300 + noise(seed ^ purpose::FLORA_BREATH, BREATH_CELL, wx, wy) * 14 / 10;
+            let breath = 300 + breaths.at(wx, wy) * 14 / 10;
             for (k, kind) in kinds.iter().enumerate() {
                 if kind.family == Family::Tree
                     || kind.on == GrowsOn::Trunk
@@ -559,12 +573,15 @@ pub fn plants_in(
                     continue;
                 }
                 // The stand squared, in thousandths, about 1000 on average.
-                let stand = u64::from(noise(
-                    seed ^ hash(&[purpose::FLORA_STAND, k as u64]),
-                    STAND_CELL,
-                    wx,
-                    wy,
-                )) + 50;
+                let stand = stands[k].get_or_init(|| {
+                    NoiseArea::new(
+                        seed ^ hash(&[purpose::FLORA_STAND, k as u64]),
+                        STAND_CELL,
+                        from,
+                        to,
+                    )
+                });
+                let stand = u64::from(stand.at(wx, wy)) + 50;
                 let stand = stand * stand * 2860 / 1_102_500;
                 // A chance in a million: the density, times the niche, the
                 // stand and the breath (each in thousandths).
