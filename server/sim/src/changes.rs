@@ -18,9 +18,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::crops::Source;
+use crate::crops::{PlantKey, Source};
 use crate::ground::Version;
-use crate::map::Pos;
+use crate::map::{CHUNK_SIZE, MM_PER_TILE, Pos};
 use crate::trees::TreeKey;
 
 /// The changes of one chunk. See the module's doc.
@@ -47,10 +47,11 @@ pub struct ChunkChanges {
     /// What men built in the chunk.
     pub built: Vec<Construction>,
     /// What men picked of the crops of its trees and plants (D45): by
-    /// what bore it and the material, the crop's year and the grams
-    /// taken. A crop of another year is whole again: what was picked last
-    /// autumn does not lessen this one.
-    pub picked: BTreeMap<(Source, String), Picked>,
+    /// what bore it, the crop and the crop's year, the grams taken. A crop
+    /// of another year is whole again: what was picked last autumn does
+    /// not lessen this one. Held narrow and let go once its crop is off
+    /// the plants ([`Picks`]).
+    pub picked: Picks,
 }
 
 impl ChunkChanges {
@@ -61,15 +62,6 @@ impl ChunkChanges {
         let before = self.scars.len();
         self.scars.retain(|_, scar| scar.whole_day > today);
         self.scars.len() != before
-    }
-
-    /// Forgets what was picked of the crops of a year before `year` (keep
-    /// what is read, 7 December 2026): a crop of another year is whole
-    /// again, so such a pick is read as none (`picked`'s doc). Before, the
-    /// picks of every year since the start were kept, the world's largest
-    /// list (255,992 entries in 192 journées, seed 611).
-    pub fn forget_picked_before(&mut self, year: u64) {
-        self.picked.retain(|_, picked| picked.year >= year);
     }
 }
 
@@ -91,15 +83,6 @@ pub struct Scar {
     /// alone: worked out when the mark was made, so that a healed tree
     /// is forgotten without its trunk being measured again.
     pub whole_day: u64,
-}
-
-/// What men picked of one crop of one tree or plant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Picked {
-    /// The year whose crop it was.
-    pub year: u64,
-    /// The grams taken from it.
-    pub grams: u32,
 }
 
 /// A tree men planted.
@@ -141,4 +124,204 @@ pub struct Construction {
     pub at: Pos,
     /// The game day it was built.
     pub day: u64,
+}
+
+/// What men picked in one chunk (D45), held narrow (the world by level of
+/// detail, lot 2, 9 December 2026): by crop and year, each tree or plant
+/// as a number and its grams, 8 bytes a pick where a map's entry took
+/// some 96 (its key held the material's text). A crop is named by its
+/// pick number ([`crate::crops::pick_number`]): the first crop of the
+/// content giving its material, which is the crop's own place in the
+/// content when no two kinds bear the same material, as today.
+///
+/// A tree or plant has one pick a crop at most, of one year, as when a
+/// map keyed by them held the picks: a pick of another year replaces it.
+/// A crop's picks are read only in the year whose crop is on the plants
+/// now, so the world lets a year's picks go as soon as its crop is off
+/// them ([`Picks::retain`]), at the next journée's start: before, they were
+/// kept a cycle more. Nothing read changes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Picks {
+    /// By pick number, then year.
+    groups: Vec<PickGroup>,
+}
+
+/// The picks of one crop in one year, in a chunk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PickGroup {
+    /// The crop's pick number.
+    crop: u32,
+    /// The year whose crop it was.
+    year: u64,
+    /// Each tree or plant picked ([`pack`]) and the grams taken from it,
+    /// by the first; room for them alone.
+    picks: Vec<(u32, u32)>,
+}
+
+/// The bit telling a plant's number from a tree's ([`pack`]).
+const PLANT: u32 = 1 << 31;
+
+// A plant's place in its chunk, in millimetres, takes 15 bits an axis.
+const _: () = assert!(CHUNK_SIZE as u64 * MM_PER_TILE as u64 <= 1 << 15);
+
+/// A tree or plant as a number, in [`Source`]'s order: a tree, its key's
+/// bits; a plant, [`PLANT`] and its place in the chunk, east then south,
+/// 15 bits each. `None` for a plant standing outside any chunk, which
+/// nobody can pick ([`PlantKey::of`]).
+fn pack(source: Source) -> Option<u32> {
+    match source {
+        Source::Tree(key) => Some(u32::from(key.bits())),
+        Source::Plant(PlantKey { x_mm, y_mm }) => (x_mm < 1 << 15 && y_mm < 1 << 15)
+            .then(|| PLANT | u32::from(x_mm) << 15 | u32::from(y_mm)),
+    }
+}
+
+/// The tree or plant [`pack`] numbered `at`.
+fn unpack(at: u32) -> Source {
+    if at & PLANT == 0 {
+        Source::Tree(
+            crate::trees::TreeKey::from_bits(u16::try_from(at).expect("a tree's bits"))
+                .expect("a tree's bits"),
+        )
+    } else {
+        Source::Plant(PlantKey {
+            x_mm: u16::try_from(at >> 15 & 0x7fff).expect("15 bits"),
+            y_mm: u16::try_from(at & 0x7fff).expect("15 bits"),
+        })
+    }
+}
+
+impl Picks {
+    /// Whether nothing is picked.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+
+    /// The trees and plants picked, a crop and a year each.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.groups.iter().map(|g| g.picks.len()).sum()
+    }
+
+    /// The grams picked of the crop numbered `crop` ([`crate::crops::pick_number`])
+    /// in its year `year` off `source`; 0 when none.
+    #[must_use]
+    pub fn taken(&self, source: Source, crop: u32, year: u64) -> u32 {
+        let (Some(at), Ok(g)) = (pack(source), self.find(crop, year)) else {
+            return 0;
+        };
+        let picks = &self.groups[g].picks;
+        picks
+            .binary_search_by_key(&at, |&(a, _)| a)
+            .map_or(0, |i| picks[i].1)
+    }
+
+    /// Counts `grams` more picked of the crop numbered `crop` in its year
+    /// `year` off `source`.
+    pub fn add(&mut self, source: Source, crop: u32, year: u64, grams: u32) {
+        self.with(source, crop, year, |taken| *taken += grams);
+    }
+
+    /// Sets what was picked of the crop numbered `crop` in its year
+    /// `year` off `source` to `grams`, as read back from storage.
+    pub fn set(&mut self, source: Source, crop: u32, year: u64, grams: u32) {
+        self.with(source, crop, year, |taken| *taken = grams);
+    }
+
+    /// Changes, as `change` does, the grams picked of the crop numbered
+    /// `crop` in `year` off `source`, from 0 if none was.
+    fn with(&mut self, source: Source, crop: u32, year: u64, change: impl FnOnce(&mut u32)) {
+        let Some(at) = pack(source) else {
+            debug_assert!(false, "a plant picked stands in its chunk");
+            return;
+        };
+        // One pick a tree or plant and crop, as when a map keyed by them
+        // held the picks: a pick of another year of the crop is replaced,
+        // read as none from now on.
+        let before = self.groups.len();
+        self.groups.retain_mut(|g| {
+            if g.crop == crop
+                && g.year != year
+                && let Ok(i) = g.picks.binary_search_by_key(&at, |&(a, _)| a)
+            {
+                g.picks.remove(i);
+                g.picks.shrink_to_fit();
+            }
+            !g.picks.is_empty()
+        });
+        if self.groups.len() != before {
+            self.groups.shrink_to_fit();
+        }
+        let g = self.find(crop, year).unwrap_or_else(|g| {
+            // Room for it alone, as for a pick.
+            self.groups.reserve_exact(1);
+            self.groups.insert(
+                g,
+                PickGroup {
+                    crop,
+                    year,
+                    picks: Vec::new(),
+                },
+            );
+            g
+        });
+        let picks = &mut self.groups[g].picks;
+        let i = picks
+            .binary_search_by_key(&at, |&(a, _)| a)
+            .unwrap_or_else(|i| {
+                // Room for it alone: a chunk's picks are kept narrow.
+                picks.reserve_exact(1);
+                picks.insert(i, (at, 0));
+                i
+            });
+        change(&mut picks[i].1);
+    }
+
+    /// Where the picks of the crop numbered `crop` in `year` are among
+    /// the groups, or where they would go.
+    fn find(&self, crop: u32, year: u64) -> Result<usize, usize> {
+        self.groups
+            .binary_search_by_key(&(crop, year), |g| (g.crop, g.year))
+    }
+
+    /// Keeps only the picks of the crops and years `keep` says yes to,
+    /// with the crop's pick number and its year: whether any was let go.
+    pub fn retain(&mut self, mut keep: impl FnMut(u32, u64) -> bool) -> bool {
+        let before = self.groups.len();
+        self.groups.retain(|g| keep(g.crop, g.year));
+        // A chunk whose crops are all gone holds no room for them.
+        self.groups.shrink_to_fit();
+        self.groups.len() != before
+    }
+
+    /// Whether `keep` says no to the picks of some crop and year: what
+    /// [`Picks::retain`] would let go.
+    pub fn any_gone(&self, mut keep: impl FnMut(u32, u64) -> bool) -> bool {
+        self.groups.iter().any(|g| !keep(g.crop, g.year))
+    }
+
+    /// Every pick: what bore it, the crop's pick number, the year and the
+    /// grams, by crop and year, then by what bore it. A tree or plant has
+    /// one pick a crop at most ([`Picks::add`]).
+    pub fn iter(&self) -> impl Iterator<Item = (Source, u32, u64, u32)> + '_ {
+        self.groups.iter().flat_map(|g| {
+            g.picks
+                .iter()
+                .map(move |&(at, grams)| (unpack(at), g.crop, g.year, grams))
+        })
+    }
+
+    /// The bytes the picks take: the groups' room and each group's
+    /// (counted by `--count-well`).
+    #[must_use]
+    pub fn heap_bytes(&self) -> u64 {
+        let groups = self.groups.capacity() * std::mem::size_of::<PickGroup>();
+        let picks: usize = self
+            .groups
+            .iter()
+            .map(|g| g.picks.capacity() * std::mem::size_of::<(u32, u32)>())
+            .sum();
+        u64::try_from(groups + picks).unwrap_or(u64::MAX)
+    }
 }

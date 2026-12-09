@@ -49,8 +49,8 @@ use protocol::{
     Refusal, Season, ServerMessage, Side, SpeciesView, Standing, StandingTree, StoredItem, Terrain,
     Thought, decode, encode, encode_chunk, encode_far_view,
 };
-use sim::changes::Picked;
-use sim::crops::{Crop, Source};
+use sim::changes::Picks;
+use sim::crops::Crop;
 use sim::ground::{Ground, Version};
 use sim::lru::Lru;
 use sim::{
@@ -715,10 +715,6 @@ struct Items {
 
 // The fruit's levels on the wire are the simulation's (D48).
 const _: () = assert!(protocol::FRUIT_LEVELS == sim::crops::LEVELS);
-
-/// What men picked of a chunk's crops ([`sim::changes::ChunkChanges`]'s
-/// `picked`).
-type Picks = BTreeMap<(Source, String), Picked>;
 
 impl Items {
     /// Notes `chunk`'s version after a change.
@@ -4819,8 +4815,8 @@ mod tests {
         // A hidden body changes the items of both chunks. Reconnecting
         // with every frame: the chunk in sight comes fresh, the one past
         // the eyes as the client holds it.
-        shared.crop_picked(far, &BTreeMap::new(), 1);
-        shared.crop_picked(near, &BTreeMap::new(), 1);
+        shared.crop_picked(far, &Picks::default(), 1);
+        shared.crop_picked(near, &Picks::default(), 1);
         let (mut again, mut results) = link(&shared, &pool, Some(body.0));
         again.held(&held);
         let out = arrive(&mut again, &mut results, home);
@@ -4836,7 +4832,7 @@ mod tests {
         assert_eq!(again.sent[&far].known, 0, "what the client knows");
 
         // Walking away (the chunk leaves the view) and back: the same.
-        shared.crop_picked(far, &BTreeMap::new(), 2);
+        shared.crop_picked(far, &Picks::default(), 2);
         let away = ChunkPos::new(home.x - 3 * dir, home.y);
         arrive(&mut again, &mut results, away);
         assert!(!again.sent.contains_key(&far), "out of view");
@@ -4862,7 +4858,7 @@ mod tests {
 
         // Out of range again and changed since: the dawn refreshes it.
         arrive(&mut again, &mut results, home);
-        shared.crop_picked(far, &BTreeMap::new(), 3);
+        shared.crop_picked(far, &Picks::default(), 3);
         again.refresh();
         settle(&mut again, &mut results);
         assert_eq!(frames_of(&drain(&mut again)), [(far.x, far.y)], "at dawn");
@@ -5137,7 +5133,7 @@ mod tests {
         );
         // The chunk changes before the warm ground leaves: it is to be
         // built again, whole, and then framed at its new version.
-        shared.crop_picked(chunk, &BTreeMap::new(), 1);
+        shared.crop_picked(chunk, &Picks::default(), 1);
         assert!(send(warm).is_none(), "its frame is not held any more");
         let changed = shared.chunk_ground_cached(chunk).expect("on the map");
         assert!(changed.made.is_some(), "a new version: made whole");
@@ -5158,7 +5154,7 @@ mod tests {
         // The pool found its frame held; the chunk changed before it left.
         let held = shared.chunk_ground_cached(home).expect("on the map");
         assert!(held.made.is_none());
-        shared.crop_picked(home, &BTreeMap::new(), 1);
+        shared.crop_picked(home, &Picks::default(), 1);
         link.ground.push_back(Outgoing::Chunk(held));
         assert!(
             link.next_output().expect("encodable").is_none(),
@@ -5468,13 +5464,14 @@ mod tests {
             .find(|t| t.species == hazel)
             .unwrap()
             .key;
-        let picks = BTreeMap::from([(
-            (Source::Tree(picked_tree), "hazelnuts".to_owned()),
-            Picked {
-                year: 1,
-                grams: u32::MAX,
-            },
-        )]);
+        let mut picks = Picks::default();
+        let hazelnuts = sim::crops::pick_number_of(world.crops(), "hazelnuts").unwrap();
+        picks.set(
+            sim::crops::Source::Tree(picked_tree),
+            hazelnuts,
+            1,
+            u32::MAX,
+        );
         shared.crop_picked(chunk, &picks, 1);
         let after = shared.chunk_message(chunk).unwrap();
         assert_eq!(after.version, 1);
@@ -5542,13 +5539,9 @@ mod tests {
             x_mm: first.dx,
             y_mm: first.dy,
         };
-        let picks = BTreeMap::from([(
-            (Source::Plant(key), "blackberries".to_owned()),
-            Picked {
-                year: 1,
-                grams: u32::MAX,
-            },
-        )]);
+        let mut picks = Picks::default();
+        let blackberries = sim::crops::pick_number_of(world.crops(), "blackberries").unwrap();
+        picks.set(sim::crops::Source::Plant(key), blackberries, 1, u32::MAX);
         shared.crop_picked(brambles, &picks, 1);
         let now = fruit(brambles, bramble);
         assert_eq!(now[0], protocol::FRUIT_NONE, "picked bare: lower");
@@ -5734,7 +5727,7 @@ mod tests {
         assert_eq!(out.len(), dawns(&out), "the dawn alone");
         // A crop picked moves the chunk's version, which no event told the
         // client: its chunk alone is sent again at the next dawn.
-        shared.crop_picked(home, &BTreeMap::new(), 1);
+        shared.crop_picked(home, &Picks::default(), 1);
         dawn(&mut link, 28);
         assert_eq!(link.awaiting.iter().copied().collect::<Vec<_>>(), [home]);
         settle(&mut link, &mut results);
