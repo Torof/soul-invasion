@@ -3995,16 +3995,9 @@ impl World {
         id
     }
 
-    /// The world's day now, counted from its first: read from the time
-    /// kept as the tick moves ([`World::time`]), the same day.
+    /// The world's day now, counted from its first.
     pub fn today(&self) -> i64 {
-        let (at, now) = self.now;
-        let days = if at == self.tick {
-            now.day - 1
-        } else {
-            self.tick.0 / self.calendar.ticks_per_day().max(1)
-        };
-        i64::try_from(days).unwrap_or(i64::MAX)
+        i64::try_from(self.tick.0 / self.calendar.ticks_per_day().max(1)).unwrap_or(i64::MAX)
     }
 
     /// [`World::today`], never negative: the journée the changes of the
