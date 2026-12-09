@@ -1850,8 +1850,11 @@ impl Tiredness {
         let per_day = per_day.max(1);
         let (short, deep) = self.per_hour(needs, exertion)?;
         let up = |rate: u64| {
-            u64::try_from(u128::from(rate) * u128::from(ticks) * 24 / u128::from(per_day))
-                .unwrap_or(u64::MAX)
+            u64::try_from(crate::div_u128(
+                u128::from(rate) * u128::from(ticks) * 24,
+                u128::from(per_day),
+            ))
+            .unwrap_or(u64::MAX)
         };
         Some((up(short), up(deep)))
     }
@@ -1878,8 +1881,10 @@ impl Tiredness {
         }
         let fed = matches!(exertion, Exertion::Rest { fed: true, .. });
         // The share lost: `ticks` of `minutes`, a minute a 1,440th of a day.
-        let lost = u128::from(spent.short) * u128::from(ticks) * 1_440
-            / (u128::from(self.short_rest_minutes.max(1)) * u128::from(per_day));
+        let lost = crate::div_u128(
+            u128::from(spent.short) * u128::from(ticks) * 1_440,
+            u128::from(self.short_rest_minutes.max(1)) * u128::from(per_day),
+        );
         spent.short = spent
             .short
             .saturating_sub(u64::try_from(lost).unwrap_or(u64::MAX));
@@ -1889,9 +1894,10 @@ impl Tiredness {
         } else {
             self.refill_fasted_kj_per_hour
         };
-        let made =
-            u128::from(u64::from(refill)) * 100 * u128::from(SPENT_POINT) * u128::from(ticks) * 24
-                / (u128::from(self.store_kj.max(1)) * u128::from(per_day));
+        let made = crate::div_u128(
+            u128::from(u64::from(refill)) * 100 * u128::from(SPENT_POINT) * u128::from(ticks) * 24,
+            u128::from(self.store_kj.max(1)) * u128::from(per_day),
+        );
         spent.deep = spent
             .deep
             .saturating_sub(u64::try_from(made).unwrap_or(u64::MAX));
@@ -2116,7 +2122,7 @@ impl Sleep {
     pub fn pressure(&self, raw: u64, full: u64, asleep: bool, ticks: u64, per_day: u64) -> u64 {
         let step = |of: u64, tenths: u32| {
             let span = u128::from(per_day.max(1)) * u128::from(tenths.max(1));
-            let moved = u128::from(of) * u128::from(ticks) * 240 / span;
+            let moved = crate::div_u128(u128::from(of) * u128::from(ticks) * 240, span);
             u64::try_from(moved)
                 .unwrap_or(u64::MAX)
                 .max(u64::from(of > 0))

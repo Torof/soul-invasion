@@ -830,6 +830,24 @@ pub(crate) fn night_cold(needs: &content::Needs, season: Season) -> u32 {
     needs.cold_per_day_at_night * needs.cold_season_percent.get(season) / 100
 }
 
+/// `n / d` in 128 bits, the same quotient, worked in 64 bits when both
+/// fit: a 128-bit division is a long call, a 64-bit one an instruction,
+/// and the hot ones (tiredness, sleep, a trip's worth) almost always fit.
+pub(crate) fn div_u128(n: u128, d: u128) -> u128 {
+    match (u64::try_from(n), u64::try_from(d)) {
+        (Ok(n), Ok(d)) => u128::from(n / d),
+        _ => n / d,
+    }
+}
+
+/// [`div_u128`] signed: `n / d` rounded toward zero, the same quotient.
+pub(crate) fn div_i128(n: i128, d: i128) -> i128 {
+    match (i64::try_from(n), i64::try_from(d)) {
+        (Ok(a), Ok(b)) => a.checked_div(b).map_or_else(|| n / d, i128::from),
+        _ => n / d,
+    }
+}
+
 /// The least a body gathers at a time, in grams: a pinch.
 const PINCH_G: u32 = 10;
 
@@ -7391,6 +7409,18 @@ mod tests {
 
     fn rules() -> Content {
         Content::sample()
+    }
+
+    #[test]
+    fn a_division_in_64_bits_gives_the_128_bits_quotient() {
+        let big = u128::from(u64::MAX);
+        for (n, d) in [(0, 1), (7, 2), (big, 3), (big + 1, 3), (big * 5, big), (3, big + 9)] {
+            assert_eq!(div_u128(n, d), n / d, "{n} / {d}");
+        }
+        let (top, low) = (i128::from(i64::MAX), i128::from(i64::MIN));
+        for (n, d) in [(-7, 2), (7, -2), (low, -1), (low, 1), (top + 1, 2), (-5, top + 2), (low - 3, 7)] {
+            assert_eq!(div_i128(n, d), n / d, "{n} / {d}");
+        }
     }
 
     /// The sample rules as before D54: one skirt for an order, then the body
