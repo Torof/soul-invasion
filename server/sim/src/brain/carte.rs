@@ -361,6 +361,24 @@ pub struct Learnt {
     pub route: Option<bool>,
 }
 
+/// The bytes a map takes on the heap, part by part ([`Carte::bytes`], a
+/// measure).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct MapBytes {
+    /// Its landmarks' room, bank eyes included.
+    pub landmarks: u64,
+    /// Of them, the bank eyes every landmark carries, an obstacle's or not.
+    pub bank: u64,
+    /// The landmarks that are obstacles, whose bank eyes serve (a count).
+    pub obstacles: u64,
+    /// Its routes with their elbows.
+    pub routes: u64,
+    /// The day's thread and the walk it walks.
+    pub thread: u64,
+    /// The memos of what it asked.
+    pub memos: u64,
+}
+
 /// What a map holds, for the measures.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Size {
@@ -694,6 +712,13 @@ impl<T, const SETS: usize> PartialEq for Memo<T, SETS> {
 
 impl<T, const SETS: usize> Eq for Memo<T, SETS> {}
 
+impl<T, const SETS: usize> Memo<T, SETS> {
+    /// The bytes its answers take (a measure).
+    fn bytes(&self) -> usize {
+        self.0.borrow().capacity() * size_of::<Option<Answer<T>>>()
+    }
+}
+
 impl<T: Copy, const SETS: usize> Memo<T, SETS> {
     /// The first slot of the line's set.
     fn set((a, b): (Pos, Pos)) -> usize {
@@ -739,6 +764,66 @@ impl<T: Copy, const SETS: usize> Memo<T, SETS> {
 impl Carte {
     /// Its lists that can grow, summed into `inv` (a measure: the
     /// vivarium's inventory, [`crate::inventory`]).
+    /// The bytes it takes on the heap, part by part (a measure, the
+    /// well's lot 1, 9 December 2026): its landmarks (of them, the bank
+    /// eyes every landmark carries), its routes with their elbows, the
+    /// day's thread and the walk, and the memos it keeps of what it asked
+    /// ([`Carte::bars`], [`Carte::knows_water`], [`Carte::barred_by`],
+    /// the leads, the ways, the ways from a landmark, the lived index and
+    /// the neighbours).
+    pub(super) fn bytes(&self) -> MapBytes {
+        let pos = size_of::<Pos>();
+        let landmarks = self.marks.capacity() * size_of::<Landmark>();
+        let bank = self.marks.capacity() * size_of::<[Option<(Pos, i32)>; BANK_EYES]>();
+        let routes = self.routes.capacity() * size_of::<Route>()
+            + self
+                .routes
+                .iter()
+                .map(|r| r.elbows.capacity() * pos)
+                .sum::<usize>();
+        let thread = self.thread.capacity() * pos
+            + self.walk.as_ref().map_or(0, |w| w.points.capacity() * pos);
+        let arc = 2 * size_of::<usize>();
+        let memos = self.memo.bytes()
+            + self.memo_water.bytes()
+            + self.memo_by.bytes()
+            + self
+                .leads
+                .0
+                .borrow()
+                .as_ref()
+                .map_or(0, |led| led.3.capacity())
+            + self.ways.0.borrow().as_ref().map_or(0, |r| {
+                arc + size_of::<Reached>()
+                    + r.onto.capacity() * size_of::<(usize, u64, (usize, usize, bool))>()
+                    + r.cost.capacity() * size_of::<u64>()
+                    + r.via.capacity() * size_of::<Option<(usize, usize)>>()
+                    + r.by_thread.capacity()
+            })
+            + self.from_mark.0.borrow().0.as_ref().map_or(0, |(_, v)| {
+                arc + size_of::<Vec<u64>>() + v.capacity() * size_of::<u64>()
+            })
+            + self.lived_index.0.borrow().as_ref().map_or(0, |l| {
+                arc + size_of::<Lived>() + l.capacity() * size_of::<(PlaceKey, Kind, u32)>()
+            })
+            + self.neighbours.0.borrow().as_ref().map_or(0, |(_, r)| {
+                arc + size_of::<Routes>()
+                    + r.capacity() * size_of::<Vec<(usize, usize)>>()
+                    + r.iter()
+                        .map(|n| n.capacity() * size_of::<(usize, usize)>())
+                        .sum::<usize>()
+            });
+        let n = |b: usize| u64::try_from(b).unwrap_or(u64::MAX);
+        MapBytes {
+            landmarks: n(landmarks),
+            bank: n(bank),
+            obstacles: n(self.marks.iter().filter(|m| m.barred.is_some()).count()),
+            routes: n(routes),
+            thread: n(thread),
+            memos: n(memos),
+        }
+    }
+
     pub(super) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
         let obstacles = self
             .marks

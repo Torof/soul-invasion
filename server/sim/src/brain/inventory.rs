@@ -29,7 +29,10 @@ impl Brains {
         inv.add("brains/laid_food", self.laid_food.len());
         inv.add(
             "brains/laid_food/food",
-            self.laid_food.values().map(|l| l.food.len()).sum(),
+            self.laid_food
+                .values_unordered()
+                .map(|l| l.food.len())
+                .sum(),
         );
         inv.add("brains/bearers", self.bearers.chunks.len());
         inv.add(
@@ -48,7 +51,7 @@ impl Brains {
                 // With each chunk's places of its plants among their kind,
                 // which they are kept by (8 December 2026).
                 .map(|(_, h)| {
-                    size_of_val(&*h.of_kind)
+                    h.of_kind.bytes()
                         + h.yearly.capacity() * size_of::<super::Yearly>()
                         + h.yearly
                             .iter()

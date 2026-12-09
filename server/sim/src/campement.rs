@@ -278,9 +278,19 @@ impl Campements {
     /// resident's home. What changed, for the minds to take the hearths
     /// their fires.
     pub fn sync(&mut self, rules: &Camps, homes: &[Home], day: u32) -> Option<Synced> {
-        if homes.len() == self.homes.len()
-            && homes.iter().all(|h| self.homes.get(&h.body) == Some(&h.at))
-        {
+        let same = homes.len() == self.homes.len()
+            && if homes.is_sorted_by(|a, b| a.body < b.body) {
+                // As the minds tell them, in body order: read beside the
+                // homes held, in step, never looked up one by one (the
+                // tables by number, 8 December 2026: 0.6 % of a run).
+                homes
+                    .iter()
+                    .zip(&self.homes)
+                    .all(|(h, (body, at))| h.body == *body && h.at == *at)
+            } else {
+                homes.iter().all(|h| self.homes.get(&h.body) == Some(&h.at))
+            };
+        if same {
             return None;
         }
         self.rebuilds += 1;
@@ -538,6 +548,18 @@ mod tests {
 
     fn sync(c: &mut Campements, homes: &[Home], day: u32) -> Option<Synced> {
         c.sync(&Camps::default(), homes, day)
+    }
+
+    #[test]
+    fn homes_unmoved_change_nothing_in_any_order() {
+        let mut c = Campements::default();
+        let homes = [home(0, 10, 10), home(1, 35, 10), home(2, 100, 10)];
+        sync(&mut c, &homes, 1).unwrap();
+        assert!(sync(&mut c, &homes, 2).is_none(), "in body order");
+        let shuffled = [homes[2], homes[0], homes[1]];
+        assert!(sync(&mut c, &shuffled, 2).is_none(), "in another order");
+        assert!(sync(&mut c, &[homes[0], homes[1], home(2, 99, 10)], 3).is_some());
+        assert_eq!(c.rebuilds(), 2);
     }
 
     #[test]

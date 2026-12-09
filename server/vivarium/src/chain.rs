@@ -232,7 +232,7 @@ pub struct Chain {
     /// What the bodies chose away from home (25 November 2026): at the
     /// point of no return, then on a morning away; each home, stay, on.
     pub turns: [[u32; 3]; 2],
-    tracks: BTreeMap<BodyId, Track>,
+    tracks: sim::table::ById<BodyId, Track>,
     /// The tick of the last dawn.
     last_dawn: u64,
     ticks_per_hour: u64,
@@ -327,7 +327,7 @@ impl Chain {
             if c.vitality.points() == 0 {
                 continue;
             }
-            let t = self.tracks.entry(id).or_insert_with(|| Track {
+            let t = self.tracks.get_or_insert_with(id, || Track {
                 tribe: people.get(&id).map_or(0, |p| p.tribe),
                 at: b.at(),
                 asleep: c.asleep,
@@ -529,7 +529,7 @@ impl Chain {
         self.away[year].add(&why);
         let living: BTreeSet<BodyId> = world.bodies().iter().map(sim::Body::id).collect();
         self.tracks.retain(|id, _| living.contains(id));
-        for t in self.tracks.values_mut() {
+        for t in self.tracks.values_mut_unordered() {
             t.told = Told::default();
         }
     }
@@ -729,6 +729,7 @@ mod tests {
             continents: None,
             helpers: 0,
             journal: None,
+            count_well: false,
         }
     }
 

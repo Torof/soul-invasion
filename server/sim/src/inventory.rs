@@ -132,7 +132,7 @@ impl World {
         inv.add(
             "world/food_ground/items",
             self.food_ground
-                .values()
+                .values_unordered()
                 .map(std::collections::BTreeSet::len)
                 .sum(),
         );
@@ -141,7 +141,7 @@ impl World {
         for what in ["taken", "felled", "scars", "planted", "built", "picked"] {
             inv.add(&format!("world/changes/{what}"), 0);
         }
-        for c in self.changes.values() {
+        for c in self.changes.values_unordered() {
             inv.add("world/changes/taken", c.taken.len());
             inv.add("world/changes/felled", c.felled.len());
             inv.add("world/changes/scars", c.scars.len());
