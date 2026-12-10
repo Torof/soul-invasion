@@ -3483,6 +3483,17 @@ pub fn run_watched(
                     );
                     let entry = Entry { tick, day, what };
                     chronicle.push(entry.clone());
+                    // A death at work stops it without a `WorkStopped`: what
+                    // it had picked lies on the ground as the dead's, so it
+                    // is counted gathered now, or the books would end with
+                    // food that never came in (N1, 10 December 2026).
+                    if let Some((gives, grams)) =
+                        picked_by_the_dead(&world, *body, &mut picked_ahead)
+                    {
+                        food.entry((tribe_of(&people, *body), year))
+                            .or_default()
+                            .gathered(content, &gives, grams);
+                    }
                     let person = people.entry(*body).or_default();
                     person.death = Some((tick, *cause, *at));
                     person.entries.push(entry);
@@ -5974,6 +5985,20 @@ fn held(
 }
 
 /// The food each tribe's living carry, spoiled or not, in joules.
+/// What a body dead at its work had picked and the books have not
+/// counted yet: its work's grams past those counted ahead at a cycle's
+/// end (N1, 10 December 2026). A death stops the work without a
+/// `WorkStopped` and lays what it picked on the ground as the dead's.
+fn picked_by_the_dead(
+    world: &World,
+    body: BodyId,
+    picked_ahead: &mut BTreeMap<BodyId, u32>,
+) -> Option<(String, u32)> {
+    let ahead = picked_ahead.remove(&body).unwrap_or(0);
+    let work = world.fallen(body)?.work()?;
+    Some((work.gives.to_string(), work.done_g.saturating_sub(ahead)))
+}
+
 fn reserves(world: &World, content: &Content, people: &BTreeMap<BodyId, Person>) -> [u64; 2] {
     let mut out = [0; 2];
     for body in world.bodies() {
@@ -7922,6 +7947,93 @@ mod tests {
         assert_eq!(balance.lost_j(), 0, "{balance:?}");
     }
 
+    /// A body dead at its picking (N1, 10 December 2026): the death stops
+    /// the work without a `WorkStopped` and lays what it picked on the
+    /// ground as the dead's, so the books count it gathered at the death,
+    /// or they end with food that never came in (−863 kJ on 611, −690 kJ
+    /// on 733, each the grams of one body dead at its work).
+    #[test]
+    fn a_body_dead_at_its_picking_leaves_the_books_closed() {
+        let mut content = content().clone();
+        content.movement.hands_g = content.movement.carry_capacity_g;
+        content.needs.tiredness = None;
+        // A slow picking of a big crop: the work outlasts the day.
+        for crop in &mut content.crops {
+            crop.per_hour_g = 5;
+        }
+        let mut world = World::with_valley(sim::Calendar::default(), &content, 256);
+        let side = 256 / i32::try_from(sim::map::CHUNK_SIZE).unwrap();
+        let (chunk, bearer, gives, at) = (0..side)
+            .flat_map(|y| (0..side).map(move |x| sim::map::ChunkPos::new(x, y)))
+            .find_map(|chunk| {
+                world.bearers_in(chunk).iter().find_map(|bearer| {
+                    let ripe = world
+                        .ripe_on(chunk, &bearer)
+                        .into_iter()
+                        .find(|r| r.grams >= 500)?;
+                    let t = bearer.at.tile();
+                    let at = (-2..=2)
+                        .flat_map(|dy| (-2..=2).map(move |dx| Pos::new(t.x + dx, t.y + dy)))
+                        .filter(|&p| world.map().is_passable(p))
+                        .min_by_key(|p| (p.x - t.x).pow(2) + (p.y - t.y).pow(2))?;
+                    Some((chunk, bearer, ripe.gives, at))
+                })
+            })
+            .expect("something ripe in the valley");
+        let body = world.spawn_body(at);
+        world.queue(sim::Intention::Gather {
+            body,
+            chunk,
+            source: bearer.source,
+            gives: gives.clone(),
+        });
+        let mut events = Vec::new();
+        world.advance(1, &content, &mut events);
+        assert!(
+            events.contains(&Event::WorkStarted {
+                body,
+                gives: gives.clone()
+            }),
+            "{events:?}"
+        );
+        // From now on a body dies of old age at its hour of the day.
+        content.needs.life.death_by_age = vec![(0, 1_000_000)];
+        content.needs.life.old_age_from_years = 0;
+        world.set_life(true);
+        let mut lying = books::Lying::default();
+        let mut picked_ahead = BTreeMap::new();
+        let mut balance = Balance::default();
+        let mut died = false;
+        for _ in 0..2 * world.calendar().ticks_per_day() {
+            events.clear();
+            world.advance(1, &content, &mut events);
+            let flows = lying.tick(&events, (&world, &content), |_| 0);
+            assert_eq!(flows, [], "nothing taken nor given");
+            assert!(
+                !events
+                    .iter()
+                    .any(|e| matches!(e, Event::WorkStopped { body: b, .. } if *b == body)),
+                "the work outlasts the body"
+            );
+            if events
+                .iter()
+                .any(|e| matches!(e, Event::BodyDied { body: b, .. } if *b == body))
+            {
+                died = true;
+                break;
+            }
+        }
+        assert!(died, "the body dies within two days");
+        let (material, grams) =
+            picked_by_the_dead(&world, body, &mut picked_ahead).expect("dead at its work");
+        assert_eq!(material, gives);
+        assert!(grams > 0, "it had picked");
+        balance.gathered(&content, &material, grams);
+        balance.end_j = lying.held()[0];
+        assert!(balance.end_j > 0, "what it picked lies as the dead's");
+        assert_eq!(balance.lost_j(), 0, "{balance:?}");
+    }
+
     /// On the patch in spring little grows, and since lot 3 a body
     /// without food dies when its fat reserve is spent: its page must
     /// still say what it thought, read before its mind goes with it. The
@@ -9027,6 +9139,8 @@ mod tests {
         // the same day): the first of twelve seeds from 35 is taken. N1
         // (10 December 2026, the hearth a place, whose a thing is a
         // belief): none of 35 to 47 moves, seed 48 does; twelve from 37.
+        // The handful taken back (N1, 10 December 2026): none of 1 to 12
+        // moves, seed 13 does; twelve from 2.
         let mut rules = content().clone();
         rules.needs.doubt = None;
         if let Some(learning) = rules.needs.learning.as_mut() {
@@ -9034,7 +9148,7 @@ mod tests {
                 .clues
                 .retain(|(name, _)| name != "near_cough" && name != "drank_kept");
         }
-        let report = (37..=48)
+        let report = (2..=13)
             .map(|seed| {
                 let settings = Settings {
                     days: 40,
