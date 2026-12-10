@@ -414,6 +414,8 @@ pub enum Published {
         item: ItemState,
         /// Its chunk's version right after it.
         version: Version,
+        /// The body that laid it, if any (N1).
+        by: Option<u32>,
     },
     /// An item vanished from the ground.
     ItemRemoved {
@@ -423,6 +425,8 @@ pub enum Published {
         at: Pos,
         /// Its chunk's version right after it.
         version: Version,
+        /// The body that took or ate it, if any (N1).
+        by: Option<u32>,
     },
     /// A body changed what it holds in hand.
     BodyHolds {
@@ -3431,20 +3435,26 @@ impl Link {
             // What men do to the ground is told within the eyes' range,
             // as the bodies are (F6); the chunk goes again when it comes
             // within range or at dawn (`move_range`, `refresh`).
-            Published::ItemAdded { item, version } => {
+            Published::ItemAdded { item, version, by } => {
                 let at = Pos::new(item.x, item.y);
                 if self.sees_ground(at) {
                     self.item_changed(at.chunk(), version);
-                    self.event(&ServerMessage::ItemAdded { item });
+                    self.event(&ServerMessage::ItemAdded { item, by });
                 }
             }
-            Published::ItemRemoved { item, at, version } => {
+            Published::ItemRemoved {
+                item,
+                at,
+                version,
+                by,
+            } => {
                 if self.sees_ground(at) {
                     self.item_changed(at.chunk(), version);
                     self.event(&ServerMessage::ItemRemoved {
                         item,
                         x: at.x,
                         y: at.y,
+                        by,
                     });
                 }
             }
@@ -4900,6 +4910,7 @@ mod tests {
                 item,
                 at,
                 version: 1,
+                by: None,
             });
             removed(&drain(pilot))
         };
@@ -5668,12 +5679,14 @@ mod tests {
             item: 7,
             at,
             version: 1,
+            by: None,
         });
         assert!(removed(&drain(&mut witness)), "within the eyes: told");
         witness.forward(Published::ItemRemoved {
             item: 8,
             at: far,
             version: 1,
+            by: None,
         });
         assert!(!removed(&drain(&mut witness)), "past the eyes: nothing");
     }

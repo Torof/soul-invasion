@@ -3098,11 +3098,12 @@ pub struct Hands {
     /// when one more comes. 0: none remembered.
     #[serde(default = "Hands::default_amiss_kept")]
     pub amiss_kept: u32,
-    /// The things it laid at its feet to free its hands that a body
-    /// remembers, at most (D57, amended 28 November 2026): the oldest
-    /// goes when one more comes.
-    #[serde(default = "Hands::default_laid_kept")]
-    pub laid_kept: u32,
+    /// The journées a body remembers a thing it laid, or saw another lay,
+    /// once out of its sight (N1, 10 December 2026: nothing forgotten
+    /// silently; before, the 32 things laid last, the oldest going
+    /// without a word). A D30 placeholder.
+    #[serde(default = "Hands::default_laid_days")]
+    pub laid_days: u32,
     /// What a body sees (the project lead, 25 November 2026: "on ne coupe
     /// pas avec une baie"): the edge from which a thing looks like it
     /// could cut.
@@ -3423,7 +3424,7 @@ impl Hands {
             failures_fade_seasons: 0,
             seen_kept: Self::default_seen_kept(),
             amiss_kept: Self::default_amiss_kept(),
-            laid_kept: Self::default_laid_kept(),
+            laid_days: Self::default_laid_days(),
             edge_seen: Self::default_edge_seen(),
             supple_seen: Self::default_supple_seen(),
             trees: None,
@@ -3459,8 +3460,8 @@ impl Hands {
         32
     }
 
-    fn default_laid_kept() -> u32 {
-        32
+    fn default_laid_days() -> u32 {
+        4
     }
 
     fn default_edge_seen() -> u8 {
@@ -3498,10 +3499,10 @@ impl Hands {
             || self.failures_fade_seasons > 400
             || self.seen_kept > 4096
             || self.amiss_kept > 64
-            || self.laid_kept > 64
+            || !(1..=64).contains(&self.laid_days)
         {
             return Err(ContentError::Needs(
-                "hands: fold_suppleness, edge_seen and supple_seen 0 to 10, loose_g_per_litre 1 to 2000, failures_kept and seen_kept at most 4096, failures_fade_seasons at most 400, amiss_kept and laid_kept at most 64",
+                "hands: fold_suppleness, edge_seen and supple_seen 0 to 10, loose_g_per_litre 1 to 2000, failures_kept and seen_kept at most 4096, failures_fade_seasons at most 400, amiss_kept at most 64, laid_days 1 to 64",
             ));
         }
         if let Some(trees) = &self.trees {

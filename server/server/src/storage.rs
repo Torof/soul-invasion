@@ -39,7 +39,7 @@ use sim::{CHUNK_SIZE, ChunkPos, Content, Pos, World};
 
 /// Version of the serialized `World` inside a snapshot. Bump on any change
 /// to `World`'s shape, and add a migration in `decode_world`.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 24;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 25;
 
 /// Version of a chunk's changes as stored (`encode_changes`). Bump on any
 /// change to their bytes, and read the old ones in `decode_changes`.
@@ -935,6 +935,7 @@ fn decode_world(format_version: u32, data: &str, content: &Content) -> Result<Wo
             21 => migrate_v21_to_v22(data),
             22 => migrate_v22_to_v23(data),
             23 => migrate_v23_to_v24(data),
+            24 => migrate_v24_to_v25(data),
             _ => return Err(unsupported()),
         };
         version += 1;
@@ -1264,6 +1265,14 @@ fn migrate_v22_to_v23(data: String) -> String {
 /// December 2026): a body's `apart_days` is gone. A world saved before
 /// may hold it; it is read and ignored: the data is the same.
 fn migrate_v23_to_v24(data: String) -> String {
+    data
+}
+
+/// v25: who holds it (N1, 10 December 2026): an item may carry the body
+/// that last laid it on the ground (`laid_by`), left out when none. A
+/// world saved before laid nothing anyone remembers: its items have none.
+/// The data is the same.
+fn migrate_v24_to_v25(data: String) -> String {
     data
 }
 
@@ -2319,6 +2328,43 @@ mod tests {
             .unwrap();
         let back = storage.latest_world().unwrap().unwrap();
         assert_eq!(back.item(item).expect("the item kept").within(), None);
+    }
+
+    #[test]
+    fn a_v24_world_has_nothing_laid_by_anyone_and_who_laid_it_round_trips() {
+        let content = content();
+        let mut world = World::with_valley(Calendar::new(2, 3).unwrap(), &content, 256);
+        let material = content.materials[0].id.clone();
+        let at = (0..256)
+            .flat_map(|y| (0..256).map(move |x| sim::Pos::new(x, y)))
+            .find(|&p| world.map().is_passable(p))
+            .expect("open ground");
+        let item = world.spawn_item(&material, 200, at);
+        let old = serde_json::to_string(&world).unwrap();
+        assert!(!old.contains("laid_by"), "absent when no one laid it");
+        let mut storage = Sqlite::in_memory(content.clone()).unwrap();
+        storage
+            .conn
+            .execute(
+                "INSERT INTO snapshots (tick, format_version, data) VALUES (0, 24, ?1)",
+                [old],
+            )
+            .unwrap();
+        let back = storage.latest_world().unwrap().unwrap();
+        assert_eq!(back.item(item).expect("the item kept").laid_by(), None);
+
+        // A thing a body took up and laid again is laid by it, saved and
+        // read back so.
+        let body = world.spawn_body(at);
+        let mut events = Vec::new();
+        world.queue(sim::Intention::PickUp { body, item });
+        world.step(&content, &mut events);
+        world.queue(sim::Intention::Drop { body, item });
+        world.step(&content, &mut events);
+        assert_eq!(world.item(item).unwrap().laid_by(), Some(body));
+        storage.save_world(&world).unwrap();
+        let back = storage.latest_world().unwrap().unwrap();
+        assert_eq!(back.item(item).unwrap().laid_by(), Some(body));
     }
 
     #[test]

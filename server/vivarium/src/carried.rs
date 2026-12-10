@@ -366,6 +366,7 @@ impl CarryProbe {
             self.parents_day = day;
         }
         let now = world.tick().0;
+        let lay = crate::lay_of(events);
         for event in events {
             match event {
                 Event::BodyAte {
@@ -377,7 +378,10 @@ impl CarryProbe {
                     self.last_meal.insert(*body, now);
                     let e = self.eaten_today.entry(*body).or_default();
                     e.0 += u64::from(*energy_kj);
-                    if brains.hearth_holding(*item).is_some() {
+                    if lay
+                        .get(item)
+                        .is_some_and(|&at| brains.hearth_at(at).is_some())
+                    {
                         e.1 += u64::from(*energy_kj);
                     }
                 }
@@ -584,16 +588,18 @@ impl CarryProbe {
                     let place = world.item(item).map(sim::Item::place);
                     if place == Some(Place::Carried { body: *body }) {
                         &mut c.ate_own
-                    } else if brains.hearth_holding(item).is_some() {
+                    } else if world
+                        .item(item)
+                        .and_then(sim::Item::pos)
+                        .is_some_and(|at| brains.hearth_at(at).is_some())
+                    {
                         &mut c.ate_hearth
                     } else {
                         &mut c.ate_lying
                     }
                 }
                 _ if hunger < HUNGRY => continue,
-                Intention::Drop { .. } | Intention::Keep { .. } if put > 0 => {
-                    &mut c.hungry_putting_down
-                }
+                Intention::Drop { .. } if put > 0 => &mut c.hungry_putting_down,
                 _ if carried <= held => &mut c.hungry_blocked,
                 _ => &mut c.hungry_own_left,
             };

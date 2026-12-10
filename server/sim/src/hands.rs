@@ -758,6 +758,7 @@ impl World {
         let laid = self.items.get_mut(&item)?;
         laid.place = Place::Ground { pos: at };
         laid.within = None;
+        laid.laid_by = Some(id);
         let material = laid.material.clone();
         let mass_g = laid.mass_g;
         self.lay(item, at.chunk());
@@ -767,6 +768,7 @@ impl World {
             mass_g,
             at,
             version: self.chunk_version(at.chunk()),
+            by: Some(id),
         });
         self.inventory_changed(index, rules, events);
         if was_held {
@@ -1217,6 +1219,7 @@ impl World {
                     item: thing,
                     at: pos,
                     version: self.chunk_version(pos.chunk()),
+                    by: Some(body),
                 });
             }
         }
@@ -1277,6 +1280,8 @@ impl World {
                 fallen.within = None;
             }
             fallen.place = Place::Ground { pos: at };
+            let by = self.bodies[index].id;
+            fallen.laid_by = Some(by);
             let (material, mass_g) = (fallen.material.clone(), fallen.mass_g);
             self.lay(item, at.chunk());
             events.push(Event::ItemAdded {
@@ -1285,6 +1290,7 @@ impl World {
                 mass_g,
                 at,
                 version: self.chunk_version(at.chunk()),
+                by: Some(by),
             });
         }
     }
@@ -1470,12 +1476,16 @@ impl World {
         let (id, pos) = (body.id, body.pos());
         if body.load_g.saturating_add(mass_g) > body.capacity_g(&rules.movement) {
             let item = self.spawn_item(material, mass_g, pos);
+            if let Some(laid) = self.items.get_mut(&item) {
+                laid.laid_by = Some(id);
+            }
             events.push(Event::ItemAdded {
                 item,
                 material: material.to_owned(),
                 mass_g,
                 at: pos,
                 version: self.chunk_version(pos.chunk()),
+                by: Some(id),
             });
             return item;
         }
@@ -1491,6 +1501,7 @@ impl World {
                 place: Place::Carried { body: id },
                 hollow_ml: 0,
                 within: None,
+                laid_by: None,
             },
         );
         self.bodies[index].carried.push(item);
@@ -1500,28 +1511,43 @@ impl World {
 
     /// `mass_g` grams of the loose `material` fall on the ground at
     /// `pos` (D57, amended 27 November 2026): they join the pile of it
-    /// lying there, told as the pile gone and there again, heavier; else
-    /// they are a new pile. The pile.
-    fn falls(&mut self, material: &str, mass_g: u32, pos: Pos, events: &mut Vec<Event>) -> ItemId {
+    /// lying there that `by` let fall, told as the pile gone and there
+    /// again, heavier; else they are a new pile, laid by `by` (N1). The
+    /// pile.
+    fn falls(
+        &mut self,
+        (material, mass_g): (&str, u32),
+        (pos, by): (Pos, BodyId),
+        events: &mut Vec<Event>,
+    ) -> ItemId {
         let pile = self
             .laid_in(pos.chunk())
-            .find(|i| i.pos() == Some(pos) && i.material == material && i.hollow_ml == 0)
+            .find(|i| {
+                i.pos() == Some(pos)
+                    && i.material == material
+                    && i.hollow_ml == 0
+                    && i.laid_by == Some(by)
+            })
             .map(|i| i.id);
-        let item = match pile {
-            Some(pile) => {
-                self.change(pos.chunk(), |_| {});
-                events.push(Event::ItemRemoved {
-                    item: pile,
-                    at: pos,
-                    version: self.chunk_version(pos.chunk()),
-                });
-                if let Some(thing) = self.items.get_mut(&pile) {
-                    thing.mass_g = thing.mass_g.saturating_add(mass_g);
-                }
-                self.change(pos.chunk(), |_| {});
-                pile
+        let item = if let Some(pile) = pile {
+            self.change(pos.chunk(), |_| {});
+            events.push(Event::ItemRemoved {
+                item: pile,
+                at: pos,
+                version: self.chunk_version(pos.chunk()),
+                by: Some(by),
+            });
+            if let Some(thing) = self.items.get_mut(&pile) {
+                thing.mass_g = thing.mass_g.saturating_add(mass_g);
             }
-            None => self.spawn_item(material, mass_g, pos),
+            self.change(pos.chunk(), |_| {});
+            pile
+        } else {
+            let pile = self.spawn_item(material, mass_g, pos);
+            if let Some(laid) = self.items.get_mut(&pile) {
+                laid.laid_by = Some(by);
+            }
+            pile
         };
         events.push(Event::ItemAdded {
             item,
@@ -1529,6 +1555,7 @@ impl World {
             mass_g: self.item(item).map_or(mass_g, |i| i.mass_g),
             at: pos,
             version: self.chunk_version(pos.chunk()),
+            by: Some(by),
         });
         item
     }
@@ -1677,7 +1704,13 @@ impl World {
         self.mark(chunk, tree.key, Trunk { notch_mm2, ..trunk }, rules);
         let chips_g = parts.chips_g(cut);
         let feet = self.bodies[index].pos();
-        let chips = (chips_g > 0).then(|| self.falls(&parts.chips, chips_g, feet, events));
+        let chips = (chips_g > 0).then(|| {
+            self.falls(
+                (&parts.chips, chips_g),
+                (feet, self.bodies[index].id),
+                events,
+            )
+        });
         events.push(Event::TreeBitten {
             body: self.bodies[index].id,
             chunk,
@@ -1741,6 +1774,7 @@ impl World {
                 mass_g,
                 at,
                 version: self.chunk_version(at.chunk()),
+                by: None,
             });
         }
         events.push(Event::TreeFell {
@@ -2256,8 +2290,21 @@ mod tests {
     fn the_arms_hold_a_kilogram_of_loose_food_whole_things_the_whole_load() {
         let rules = rules();
         let (mut world, id, ..) = by_a_birch(&rules);
+        // 1.5 kg of berries: too much; a handful of what the arms hold is
+        // taken, the heap lies on, lighter (N1).
         let heavy = picked(&mut world, &rules, id, "berries", 1500);
-        assert!(!body(&world, id).has(heavy), "1.5 kg of berries: too much");
+        assert!(!body(&world, id).has(heavy));
+        assert_eq!(world.item(heavy).map(Item::mass_g), Some(500));
+        assert_eq!(body(&world, id).food_room_g(&rules.movement), 0);
+        let handful = body(&world, id).inventory().next().unwrap();
+        world.queue(Intention::Drop {
+            body: id,
+            item: handful,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        // Laid by it, apart from a heap nobody laid.
+        assert_eq!(world.item(handful).map(Item::mass_g), Some(1000));
+        assert_eq!(world.item(handful).and_then(Item::laid_by), Some(id));
         let berries = picked(&mut world, &rules, id, "berries", 800);
         assert!(body(&world, id).has(berries));
         assert_eq!(body(&world, id).food_room_g(&rules.movement), 200);

@@ -1,5 +1,5 @@
-{"type":"welcome","protocol_version":30,"tick":7,"body":1}
-{"type":"welcome","protocol_version":30,"tick":7,"body":null}
+{"type":"welcome","protocol_version":31,"tick":7,"body":1}
+{"type":"welcome","protocol_version":31,"tick":7,"body":null}
 {"type":"world_state","width":256,"height":256,"chunk_size":32,"materials":[{"id":"flint","name":"Flint","description":"A hard stone.","colour":"#5e5a52","edible":false,"mass_g":400}],"species":[{"id":"oak","name":"Oak","height_cm":400}],"flora":[{"id":"bramble","name":"Bramble","family":"shrub","height_cm":90}],"night":true,"clock":{"tick":3600,"ticks_per_second":10,"ticks_per_day":72000,"days_per_year":50,"time_scale_permille":1000},"world":"0123456789abcdef"}
 {"type":"chunk_bodies","x":5,"y":-1,"bodies":[{"id":1,"at":{"x":160500,"y":500},"route":[{"x":170500,"y":500}],"arrivals":[80],"speed_cm_per_s":143,"asleep":false,"holds":{"id":5,"material":"flint","mass_g":400}}]}
 {"type":"chunk_same","x":5,"y":-4,"version":3}
@@ -21,7 +21,9 @@
 {"type":"body_assigned","body":2}
 {"type":"body_assigned","body":null}
 {"type":"item_added","item":{"id":77,"x":1,"y":2,"material":"corpse","mass_g":60000}}
+{"type":"item_added","item":{"id":78,"x":1,"y":2,"material":"berries","mass_g":900},"by":4}
 {"type":"item_removed","item":12,"x":1,"y":2}
+{"type":"item_removed","item":78,"x":1,"y":2,"by":5}
 {"type":"act_refused","body":1,"act":"pick_up","item":12,"reason":"too_heavy"}
 {"type":"inventory","body":1,"held":{"id":5,"material":"flint","mass_g":400},"carried":[{"id":6,"material":"berries","mass_g":100}],"load_g":500,"capacity_g":20000}
 {"type":"body_holds","body":1,"item":null}

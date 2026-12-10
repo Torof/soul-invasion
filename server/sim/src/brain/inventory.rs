@@ -94,6 +94,7 @@ impl Mind {
         inv.add("mind/water", self.water.len());
         inv.add("mind/water_found", self.water_found.len());
         inv.add("mind/food", self.food.len());
+        inv.add("mind/whose/seen", self.whose.len());
         inv.add("mind/places", self.places.len());
         inv.add("mind/denials", self.denials.len());
         inv.add("mind/looks", self.looks.len());
@@ -121,6 +122,7 @@ impl Mind {
         inv.add("mind/dependence/gave", self.dependence.gave.len());
         let hands = &self.handwork;
         inv.add("mind/handwork/barred", hands.barred.len());
+        inv.add("mind/handwork/laid", hands.laid.len());
         inv.add("mind/handwork/holding", hands.holding.len());
         inv.add("mind/handwork/practised", hands.practised.len());
         inv.add(

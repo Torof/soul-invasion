@@ -10,7 +10,7 @@ extends RefCounted
 ## (`binary_kind`): a chunk frame decodes into packed arrays
 ## (`decode_chunk`), the far view into its letters (`decode_far_view`).
 
-const PROTOCOL_VERSION := 30
+const PROTOCOL_VERSION := 31
 ## Chunk frames kept after they left the view (FrameCache), as the
 ## server's mirror of them.
 const CHUNK_CACHE_CHUNKS := 1500
@@ -141,7 +141,7 @@ static func binary_kind(bytes: PackedByteArray) -> int:
 
 
 ## Decodes a chunk's binary frame (the layout in the Rust `ChunkFrame`'s
-## doc, protocol v30: tiles as a palette and runs, kinds through a
+## doc, protocol v30 and on: tiles as a palette and runs, kinds through a
 ## palette). `materials`: the content ids of `world_state`'s materials, in
 ## order. Returns an empty dictionary if the bytes are not a whole frame;
 ## else:

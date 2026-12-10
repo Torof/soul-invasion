@@ -227,6 +227,7 @@ impl Item {
             place: Place::Ground { pos: tile },
             hollow_ml: 0,
             within: None,
+            laid_by: None,
         }
     }
 }

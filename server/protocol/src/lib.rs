@@ -113,7 +113,12 @@ use serde::{Deserialize, Serialize};
 ///   species), their fruit byte keeps its high four bits for a growth
 ///   stage (0 today), and the length of its ground is in its head; the
 ///   far view is a binary message of runs ([`FarView`]) instead of JSON.
-pub const PROTOCOL_VERSION: u32 = 30;
+/// - v31: who holds it (N1, 10 December 2026): `item_added` and
+///   `item_removed` name the body that laid, took or ate the thing
+///   (`by`), left out when it was the world's own (a fire, rot); a thing
+///   lying that grew or lightened (a heap joined, a bite, a handful) is
+///   told as removed and added again, as before.
+pub const PROTOCOL_VERSION: u32 = 31;
 
 /// Chunks whose frames a client keeps after they left its view, the
 /// least recently hidden forgotten first (D4): about 3 MB of frames. The
@@ -651,6 +656,10 @@ pub enum ServerMessage {
     ItemAdded {
         /// The item.
         item: ItemState,
+        /// The body that laid it there, or left it lying, if any (v31).
+        /// The field is left out, not sent null, when none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<u32>,
     },
     /// An item vanished from a chunk the client holds.
     ItemRemoved {
@@ -660,6 +669,10 @@ pub enum ServerMessage {
         x: i32,
         /// Row it was on.
         y: i32,
+        /// The body that took or ate it, if any (v31). The field is left
+        /// out, not sent null, when none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<u32>,
     },
     /// An act on an item was refused. Sent to the pilot who asked.
     ActRefused {
@@ -1615,7 +1628,7 @@ mod tests {
     use super::*;
 
     /// One of each client message, with its fields filled: the round
-    /// trip's list and the client's golden (`client_messages_v30.jsonl`).
+    /// trip's list and the client's golden (`client_messages_v31.jsonl`).
     fn every_client_message() -> Vec<ClientMessage> {
         vec![
             ClientMessage::Hello {
@@ -1819,7 +1832,7 @@ mod tests {
     }
 
     /// The JSON the server writes for one of each message, kept for the
-    /// client's tests (`client/tests/fixtures/*_messages_v30.jsonl`, a
+    /// client's tests (`client/tests/fixtures/*_messages_v31.jsonl`, a
     /// message a line): the client decodes every server message and reads
     /// its fields back, and builds every client message the same. A key
     /// renamed on one side only breaks this test or the client's. Written
@@ -1838,8 +1851,8 @@ mod tests {
             .map(|m| encode(m).unwrap())
             .collect();
         for (name, lines) in [
-            ("server_messages_v30.jsonl", server),
-            ("client_messages_v30.jsonl", client),
+            ("server_messages_v31.jsonl", server),
+            ("client_messages_v31.jsonl", client),
         ] {
             let path = fixtures.join(name);
             let text = lines.join("\n") + "\n";
@@ -1852,7 +1865,7 @@ mod tests {
     }
 
     /// One of each server message, with its fields filled: the round
-    /// trip's list and the client's golden (`server_messages_v30.jsonl`).
+    /// trip's list and the client's golden (`server_messages_v31.jsonl`).
     #[allow(
         clippy::too_many_lines,
         reason = "one straight reading, top to bottom; splitting it would scatter the rule"
@@ -2005,11 +2018,29 @@ mod tests {
                     material: "corpse".into(),
                     mass_g: 60_000,
                 },
+                by: None,
+            },
+            ServerMessage::ItemAdded {
+                item: ItemState {
+                    id: 78,
+                    x: 1,
+                    y: 2,
+                    material: "berries".into(),
+                    mass_g: 900,
+                },
+                by: Some(4),
             },
             ServerMessage::ItemRemoved {
                 item: 12,
                 x: 1,
                 y: 2,
+                by: None,
+            },
+            ServerMessage::ItemRemoved {
+                item: 78,
+                x: 1,
+                y: 2,
+                by: Some(5),
             },
             ServerMessage::ActRefused {
                 body: 1,
@@ -2517,12 +2548,12 @@ mod tests {
     }
 
     /// The far view the client's tests decode
-    /// (`client/tests/fixtures/far_v30.bin`), written again as the golden
+    /// (`client/tests/fixtures/far_v31.bin`), written again as the golden
     /// chunk is (`SOUL_WRITE_GOLDEN=1`).
     #[test]
     fn the_golden_far_view_is_the_clients() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../client/tests/fixtures/far_v30.bin");
+            .join("../../client/tests/fixtures/far_v31.bin");
         let mut cells = b"..gggg".to_vec();
         cells.extend(std::iter::repeat_n(b'f', 130));
         cells.extend(b"wobr");
@@ -2547,14 +2578,14 @@ mod tests {
     }
 
     /// The golden bytes the client's tests decode
-    /// (`client/tests/fixtures/chunk_v30.bin`): a change of the layout on
+    /// (`client/tests/fixtures/chunk_v31.bin`): a change of the layout on
     /// this side breaks this test until the file is written again
     /// (`SOUL_WRITE_GOLDEN=1`), and then the client's test until the
     /// client reads the new layout.
     #[test]
     fn the_golden_chunk_is_the_clients() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../client/tests/fixtures/chunk_v30.bin");
+            .join("../../client/tests/fixtures/chunk_v31.bin");
         let bytes = encode_chunk(&reference_chunk()).unwrap();
         if std::env::var_os("SOUL_WRITE_GOLDEN").is_some() {
             std::fs::write(&path, &bytes).unwrap();

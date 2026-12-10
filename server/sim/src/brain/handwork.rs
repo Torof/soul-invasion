@@ -418,8 +418,8 @@ pub(super) struct Heavy {
     food: bool,
 }
 
-/// A thing a body laid at its feet to free its hands (D57, amended 28
-/// November 2026).
+/// A thing a body laid (D57, amended 28 November 2026; N1, 10 December
+/// 2026: one memory of what it laid, at its feet or at the fire).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Laid {
     /// The thing.
@@ -428,6 +428,12 @@ pub struct Laid {
     pub at: Pos,
     /// It went beyond its hands' sight of it since.
     pub left: bool,
+    /// Laid to stay there (at its hearth's fire), not to free its hands:
+    /// never taken back by its hands.
+    pub stays: bool,
+    /// The tick it last had it in its hands' sight: forgotten, with a
+    /// word, `hands.laid_days` journées after.
+    pub seen: u64,
 }
 
 /// A gesture of the trial under way that gave a thing (D57, amended 28
@@ -603,11 +609,12 @@ pub struct Handwork {
     /// The deed it set out to do and the tick it decided it (D66): what
     /// a deed took it, from setting out to the gesture's end.
     pub(super) set_out: Option<(Deed, u64)>,
-    /// The things it laid at its feet to free its hands and has not taken
-    /// up again (D57, amended 28 November 2026), the oldest first, at
-    /// most the content's `laid_kept`: its own memory of where it put
-    /// them. Nothing makes it walk back to them from beyond its hands'
-    /// sight.
+    /// The things it laid and has not taken up again (D57, amended 28
+    /// November 2026; N1, 10 December 2026: at its feet to free its hands,
+    /// or at the fire to stay), the oldest first: its own memory of where
+    /// it put them, each leaving it only with a word (taken back, let be,
+    /// seen gone, forgotten `hands.laid_days` journées out of sight).
+    /// Nothing makes it walk back to them from beyond its hands' sight.
     pub laid: Vec<Laid>,
     /// The gesture it is freeing its hands for, and where it stood.
     pub(super) clearing: Option<(HandTarget, Deed, Pos)>,
@@ -848,20 +855,58 @@ impl Handwork {
         last
     }
 
-    /// It lays `item` at `at` to free its hands: remembered, the oldest
-    /// forgotten beyond `most`.
-    fn lay(&mut self, item: ItemId, at: Pos, most: u32) {
+    /// It lays `item` at `at`, to free its hands or to stay (`stays`),
+    /// at tick `now`: remembered.
+    pub(super) fn lay(&mut self, item: ItemId, at: Pos, (stays, now): (bool, u64)) {
         self.laid.retain(|l| l.item != item);
         self.laid.push(Laid {
             item,
             at,
             left: false,
+            stays,
+            seen: now,
         });
-        let most = usize::try_from(most).unwrap_or(usize::MAX).max(1);
-        if self.laid.len() > most {
-            let over = self.laid.len() - most;
-            self.laid.drain(..over);
+    }
+
+    /// The thing `gone` it laid joined the heap `into` it laid there
+    /// before (N1): it remembers the heap.
+    pub(super) fn joined(&mut self, gone: ItemId, into: ItemId) {
+        let Some(i) = self.laid.iter().position(|l| l.item == gone) else {
+            return;
+        };
+        // One heap, one keeping: what lies at a fire to stay draws what
+        // joins it (N1: food at a hearth's fire is the hearth's; before,
+        // a heap laid at the feet there drew the hearth's food back into
+        // the arms, laid down again, again and again).
+        let stays = self.laid[i].stays;
+        if let Some(heap) = self.laid.iter().position(|l| l.item == into) {
+            self.laid[heap].stays |= stays;
+            self.laid.remove(i);
+        } else {
+            self.laid[i].item = into;
         }
+    }
+
+    /// What it laid and has not had in its hands' sight for `span` ticks
+    /// is forgotten, told (N1: never silently): at dawn, whether its hands
+    /// thought or not.
+    pub(super) fn forget_laid(
+        &mut self,
+        (id, now, span): (BodyId, u64, u64),
+        news: &mut Vec<News>,
+    ) {
+        self.laid.retain(|laid| {
+            let keep = now.saturating_sub(laid.seen) < span;
+            if !keep {
+                news.push(News::LaidForgotten {
+                    body: id,
+                    item: laid.item,
+                    stays: laid.stays,
+                    at: now,
+                });
+            }
+            keep
+        });
     }
 
     /// A problem it lived eased through `thing`, `held` (a kind) lying in
@@ -1456,8 +1501,11 @@ fn things_seen<'w>(
     let mut out: Vec<(ItemId, Pos, &str)> = world
         .things_near(here, near, |m| Some(m) != wet)
         .into_iter()
-        .filter(|&(id, _, _)| {
-            !mind.handwork.barred(world, Barred::Item(id)) && !heavy(world, mind, id)
+        .filter(|&(id, at, material)| {
+            !mind.handwork.barred(world, Barred::Item(id))
+                && !heavy(world, mind, id)
+                // Not what it believes another's or a hearth's food (N1).
+                && !mind.whose.another_s(id, at, world.is_food(material))
         })
         .collect();
     out.sort_by_key(|&(id, p, _)| (super::far(p, here), id));
@@ -1559,10 +1607,15 @@ fn nearest_kinds(
         .filter(|name| Some(*name) != wet)
         .collect();
     let mut best: Vec<(u16, (i64, ItemId), Pos)> = Vec::new();
-    for (id, p, _) in world.things_near(here, near, |m| names.contains(&m)) {
+    for (id, p, material) in world.things_near(here, near, |m| names.contains(&m)) {
         let Some(kind) = world.item(id).and_then(|t| kind_of(world, rules, t)) else {
             continue;
         };
+        // Not what it believes another's or a hearth's food (N1), as
+        // [`things_seen`].
+        if mind.whose.another_s(id, p, world.is_food(material)) {
+            continue;
+        }
         if !kinds.contains(&kind) {
             continue;
         }
@@ -2031,7 +2084,7 @@ fn hands_think(
         // stands (lot 2 of the mental map, 4 December 2026; before, the
         // thing was left alone today).
         if let Some((target, deed)) = mind.handwork.to.take()
-            && let Some(decision) = act_on(world, rules, (id, here), (target, deed), mind, news)
+            && let Some(decision) = act_on(world, (id, here), (target, deed), mind, news)
         {
             return HandsTurn::Decide(Some(decision));
         }
@@ -2111,7 +2164,7 @@ fn clear_on(
         // The tool taken up from its feet, it steps to the tree.
         return Some(go_do(world, rules, (id, here), (target, deed), mind, news));
     }
-    act_on(world, rules, (id, here), (target, deed), mind, news)
+    act_on(world, (id, here), (target, deed), mind, news)
 }
 
 /// A thing of a gesture's own (`things`) that `id` laid at its feet here
@@ -2133,7 +2186,7 @@ fn fetch(
                 .handwork
                 .laid
                 .iter()
-                .any(|l| l.item == thing && in_reach(l.at, here))
+                .any(|l| l.item == thing && !l.stays && in_reach(l.at, here))
     })?;
     mind.handwork.taking.push(item);
     mind.handwork.clearing = Some((target, deed, here));
@@ -2184,13 +2237,15 @@ fn in_sight(a: Pos, b: Pos, near: i32) -> bool {
     (a.x - b.x).abs() <= near && (a.y - b.y).abs() <= near
 }
 
-/// What became of the things `id` laid at its feet (D57, amended 28
-/// November 2026), looked at when its hands think and only while it
-/// remembers some: taken up again; taken by another, eaten or gone,
-/// and then forgotten; or left, the first time its hands think beyond
-/// their sight of it. A thing left stays remembered: nothing makes it
-/// walk back, but its hands take it up again if a later thought finds it
-/// within their sight, still lying there.
+/// What became of the things `id` laid (D57, amended 28 November 2026),
+/// looked at when its hands think and only while it remembers some: in
+/// its hands' sight, taken up again, taken by another (seen carried by one
+/// standing there), eaten or gone, and then forgotten; or left, the first
+/// time its hands think beyond their sight of it. Beyond their sight it
+/// learns nothing of it (N1, 10 December 2026: the whisper W2 gone; before,
+/// it read where each lay wherever it stood). A thing left stays
+/// remembered: nothing makes it walk back, but its hands take it up again
+/// if a later thought finds it within their sight, still lying there.
 fn look_at_laid(
     world: &World,
     (id, here): (BodyId, Pos),
@@ -2206,16 +2261,24 @@ fn look_at_laid(
     let at = world.tick().0;
     hands.laid.retain_mut(|laid| {
         let item = laid.item;
+        // What it carries itself it knows wherever it stands.
+        let in_arms = world
+            .item(item)
+            .is_some_and(|i| i.place == crate::Place::Carried { body: id });
+        if !in_arms && !in_sight(laid.at, here, near) {
+            if !laid.left && !laid.stays {
+                laid.left = true;
+                news.push(News::LaidLeft { body: id, item, at });
+            }
+            return true;
+        }
+        laid.seen = at;
         match world.item(item).map(|i| i.place) {
             Some(crate::Place::Ground { pos }) if pos == laid.at => {
                 if taking.contains(&item) {
                     // It could not take it up after all: it lets it be.
                     news.push(News::LaidLetBe { body: id, item, at });
                     return false;
-                }
-                if !laid.left && !in_sight(laid.at, here, near) {
-                    laid.left = true;
-                    news.push(News::LaidLeft { body: id, item, at });
                 }
                 true
             }
@@ -2228,26 +2291,37 @@ fn look_at_laid(
                 });
                 false
             }
-            Some(crate::Place::Carried { body }) => {
+            place => {
+                // Gone from where it lay: carried by one it sees there, or
+                // eaten, spoiled, taken out of its sight.
+                let by = match place {
+                    Some(crate::Place::Carried { body }) => world
+                        .body(body)
+                        .filter(|b| in_sight(b.pos(), here, near))
+                        .map(|_| body),
+                    _ => None,
+                };
                 news.push(News::LaidLost {
                     body: id,
                     item,
-                    by: Some(body),
-                    at,
-                });
-                false
-            }
-            _ => {
-                news.push(News::LaidLost {
-                    body: id,
-                    item,
-                    by: None,
+                    by,
+                    stays: laid.stays,
                     at,
                 });
                 false
             }
         }
     });
+}
+
+/// Whether `item` laid at `here` is laid to stay: food laid at a hearth's
+/// fire is the hearth's, its own layer's belief too (N1: one belief);
+/// elsewhere a thing lies a while.
+fn to_stay(world: &World, mind: &Mind, item: ItemId, here: Pos) -> bool {
+    world
+        .item(item)
+        .is_some_and(|i| world.is_food(i.material()))
+        && mind.whose.at_hearth(here)
 }
 
 /// Whether a thing at `at` is within reach of the hands of a body at
@@ -2268,7 +2342,10 @@ fn at_hand(
     mut in_arms: Vec<(ItemId, u16)>,
 ) -> Vec<(ItemId, u16)> {
     for laid in &mind.handwork.laid {
-        if !in_reach(laid.at, here) || mind.handwork.barred(world, Barred::Item(laid.item)) {
+        if laid.stays
+            || !in_reach(laid.at, here)
+            || mind.handwork.barred(world, Barred::Item(laid.item))
+        {
             continue;
         }
         if let Some(thing) = world.item(laid.item)
@@ -2359,7 +2436,7 @@ fn laid_choice(
     // (its rank, its turn), the thing, whether food, its whole mass.
     let mut wanted: Vec<((u8, usize), Laid, bool, u32)> = Vec::new();
     for (n, &laid) in mind.handwork.laid.iter().enumerate() {
-        if !in_sight(laid.at, here, near) {
+        if laid.stays || !in_sight(laid.at, here, near) {
             continue;
         }
         let Some((thing, kind)) = world
@@ -2427,7 +2504,9 @@ fn let_be(id: BodyId, mind: &mut Mind, let_be: &[ItemId], now: u64, news: &mut V
             at: now,
         });
     }
-    mind.handwork.laid.retain(|l| !let_be.contains(&l.item));
+    mind.handwork
+        .laid
+        .retain(|l| l.stays || !let_be.contains(&l.item));
 }
 
 /// Its hands idle, `id` goes back to a thing it laid down a few steps
@@ -2921,7 +3000,7 @@ fn picks(
             .handwork
             .laid
             .iter()
-            .any(|l| l.item == thing && in_reach(l.at, here))
+            .any(|l| l.item == thing && !l.stays && in_reach(l.at, here))
         {
             continue;
         }
@@ -3842,7 +3921,7 @@ fn go_do(
     news: &mut Vec<News>,
 ) -> Decision {
     mind.handwork.set_out = Some((deed, world.tick().0));
-    if let Some(decision) = act_on(world, rules, (id, here), (target, deed), mind, news) {
+    if let Some(decision) = act_on(world, (id, here), (target, deed), mind, news) {
         return decision;
     }
     let to = match target {
@@ -3896,7 +3975,6 @@ fn go_do(
 /// arms, as before.
 fn act_on(
     world: &World,
-    rules: &Content,
     (id, here): (BodyId, Pos),
     (target, deed): (HandTarget, Deed),
     mind: &mut Mind,
@@ -3981,7 +4059,8 @@ fn act_on(
     }
     if let Some(rest) = world.in_the_way(id, &things) {
         let now = world.tick().0;
-        mind.handwork.lay(rest, here, rules.needs.hands.laid_kept);
+        let stays = to_stay(world, mind, rest, here);
+        mind.handwork.lay(rest, here, (stays, now));
         mind.handwork.clearing = Some((target, deed, here));
         news.push(News::Laid {
             body: id,
@@ -5214,7 +5293,7 @@ mod tests {
         assert_eq!(none.puts, []);
         // The gesture is the world's put-in of water.
         let mut news = Vec::new();
-        let decision = act_on(&world, &rules, (id, here), (target, fill), mind, &mut news).unwrap();
+        let decision = act_on(&world, (id, here), (target, fill), mind, &mut news).unwrap();
         assert_eq!(
             decision.intention,
             Intention::PutWater {
@@ -8242,6 +8321,11 @@ mod tests {
         });
         world.advance(1, &rules, &mut Vec::new());
         assert!(world.body(other).unwrap().has(berries));
+        // Out of its sight, it learns nothing of it (N1: no outcome read
+        // from the world's truth where it does not look).
+        let mind = brains.minds.get_mut(&id).unwrap();
+        hands_turn(&world, &rules, (id, there), mind, (7, &mut news));
+        assert_eq!(count(&news, |n| matches!(n, News::LaidLost { .. })), 0);
         // Back beside them, its hands idle: the nuts are at its feet, and
         // leaving it takes them along.
         world.queue(Intention::Teleport {

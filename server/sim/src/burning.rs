@@ -1511,6 +1511,7 @@ impl World {
                     item: id,
                     at: pos,
                     version: self.chunk_version(pos.chunk()),
+                    by: None,
                 });
             }
             Place::Carried { body } => {

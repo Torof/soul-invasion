@@ -333,6 +333,7 @@ mod tests {
             item: 5,
             at: Pos::new(70, 70),
             version: 1,
+            by: None,
         });
         assert_eq!(got(&mut near).len(), 1);
         assert!(got(&mut far).is_empty(), "in view, past the eyes");

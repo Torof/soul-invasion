@@ -286,6 +286,7 @@ impl World {
                     place,
                     hollow_ml: 0,
                     within: Some(into),
+                    laid_by: None,
                 },
             );
             match place {
@@ -298,6 +299,7 @@ impl World {
                         mass_g: goes,
                         at: pos,
                         version: self.chunk_version(pos.chunk()),
+                        by: Some(self.bodies[index].id),
                     });
                 }
             }
@@ -416,6 +418,7 @@ impl World {
                     item,
                     at: pos,
                     version: self.chunk_version(pos.chunk()),
+                    by: None,
                 });
             }
             events.push(Event::WaterLost { ml, why });
@@ -504,6 +507,7 @@ impl World {
                 place,
                 hollow_ml: 0,
                 within: Some(hollow),
+                laid_by: None,
             },
         );
         match place {
