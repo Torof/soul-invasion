@@ -620,6 +620,9 @@ pub struct Handwork {
     pub(super) clearing: Option<(HandTarget, Deed, Pos)>,
     /// The things laid it set out to take up again at its last thought.
     pub(super) taking: Vec<ItemId>,
+    /// Of them, the heap of food it set out to take a handful of, its
+    /// arms holding less than the heap (N1: food is taken by the handful).
+    pub(super) handful: Option<ItemId>,
     /// At its last thought its hands had nothing to do (amended 28
     /// November 2026, fifth round): should what it decides next take it
     /// away from where it stands, it takes its things along first
@@ -2255,6 +2258,7 @@ fn look_at_laid(
 ) {
     let hands = &mut mind.handwork;
     let taking = std::mem::take(&mut hands.taking);
+    let handful = hands.handful.take();
     if hands.laid.is_empty() {
         return;
     }
@@ -2275,6 +2279,17 @@ fn look_at_laid(
         laid.seen = at;
         match world.item(item).map(|i| i.place) {
             Some(crate::Place::Ground { pos }) if pos == laid.at => {
+                if taking.contains(&item) && handful == Some(item) {
+                    // A handful of it taken: back in its arms in part,
+                    // the rest laid still, remembered.
+                    news.push(News::LaidBack {
+                        body: id,
+                        item,
+                        late: laid.left,
+                        at,
+                    });
+                    return true;
+                }
                 if taking.contains(&item) {
                     // It could not take it up after all: it lets it be.
                     news.push(News::LaidLetBe { body: id, item, at });
@@ -2404,6 +2419,9 @@ struct LaidChoice {
     far: Option<Laid>,
     /// Wanted no more, or more than it can carry with the rest.
     let_be: Vec<ItemId>,
+    /// The heap of loose food of `take` it takes a handful of, its arms
+    /// holding less than the heap.
+    handful: Option<ItemId>,
 }
 
 /// What `id` would take along of the things it laid down (D57, amended
@@ -2482,7 +2500,18 @@ fn laid_choice(
         }
         let room = if food { food_room } else { load_room };
         if mass > room {
-            out.let_be.push(laid.item);
+            // Loose food is taken by the handful, as anywhere (N1, the
+            // world's `pick_up`): what its arms still hold of it; before,
+            // a heap its later layings had joined was taken whole or let
+            // be.
+            if food && room > 0 && inside_none(world, laid) && out.handful.is_none() {
+                food_room = 0;
+                load_room = load_room.saturating_sub(room);
+                out.handful = Some(laid.item);
+                out.take.push(laid.item);
+            } else {
+                out.let_be.push(laid.item);
+            }
             continue;
         }
         if food {
@@ -2492,6 +2521,12 @@ fn laid_choice(
         out.take.push(laid.item);
     }
     out
+}
+
+/// Whether nothing lies in the thing `laid` where it lies: a heap of loose
+/// food, no hollow holding anything.
+fn inside_none(world: &World, laid: Laid) -> bool {
+    world.inside_on_ground(laid.item, laid.at).is_empty()
 }
 
 /// The things of `let_be` are let be by `id`: forgotten as its own, as
@@ -2531,6 +2566,7 @@ fn back_to_laid(
     let now = world.tick().0;
     let_be(id, mind, &choice.let_be, now, news);
     mind.handwork.taking.clone_from(&choice.take);
+    mind.handwork.handful = choice.handful;
     mind.handwork.along = choice.take;
     mind.wake_later(now, now + 1, super::Wake::Hands);
     mind.doing = Doing::ToHands;
@@ -2579,6 +2615,7 @@ pub(super) fn leave_with(
     let choice = laid_choice(world, rules, (id, here), mind, (trying, near));
     let_be(id, mind, &choice.let_be, world.tick().0, news);
     mind.handwork.taking.clone_from(&choice.take);
+    mind.handwork.handful = choice.handful;
     mind.handwork.along = choice.take;
 }
 
@@ -6667,6 +6704,47 @@ mod tests {
         let mind = brains.minds.get_mut(&id).unwrap();
         look_at_laid(world, (id, here), near, mind, news);
         taken
+    }
+
+    #[test]
+    fn a_heap_it_laid_bigger_than_its_arms_hold_now_is_taken_back_by_the_handful() {
+        // N1 (10 December 2026, the couples study's finding): a heap its
+        // later layings joined was taken back whole or let be; loose food
+        // is taken by the handful, here as anywhere.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let here = world.body(id).unwrap().pos();
+        let berries = loaded(&mut world, &rules, id, "berries", 700);
+        world.queue(Intention::Drop {
+            body: id,
+            item: berries,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        let now = world.tick().0;
+        brains
+            .minds
+            .get_mut(&id)
+            .unwrap()
+            .handwork
+            .lay(berries, here, (false, now));
+        // Its arms take 600 g of nuts since: room for 400 g of food.
+        loaded(&mut world, &rules, id, "hazelnuts", 600);
+        assert_eq!(world.body(id).unwrap().food_room_g(&rules.movement), 400);
+        let mut news = Vec::new();
+        assert_eq!(
+            leaving(&mut world, &rules, &mut brains, id, &mut news),
+            [berries]
+        );
+        // A handful of it in its arms, the rest lying, still its own.
+        assert_eq!(world.item(berries).map(crate::Item::mass_g), Some(300));
+        assert_eq!(world.body(id).unwrap().food_room_g(&rules.movement), 0);
+        assert_eq!(count(&news, |n| matches!(n, News::LaidLetBe { .. })), 0);
+        assert_eq!(count(&news, |n| matches!(n, News::LaidBack { .. })), 1);
+        let mind = &brains.minds[&id];
+        assert!(mind.handwork.laid.iter().any(|l| l.item == berries));
+        // Its arms full, the rest is let be as it leaves again.
+        let mut news = Vec::new();
+        assert_eq!(leaving(&mut world, &rules, &mut brains, id, &mut news), []);
+        assert_eq!(count(&news, |n| matches!(n, News::LaidLetBe { .. })), 1);
     }
 
     #[test]
