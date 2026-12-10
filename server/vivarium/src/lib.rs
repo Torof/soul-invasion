@@ -8623,7 +8623,10 @@ mod tests {
         let html = report.fixed();
         assert!(
             html.contains("<h2>The families</h2>")
-                && html.contains("<b>The family of person 1</b>")
+                && html.contains(&format!(
+                    "<b>The family of {}</b>",
+                    name(&report.people, BodyId(1))
+                ))
         );
         assert!(html.contains("is the child of") && html.contains("become spouses"));
         assert!(html.contains("<h2>The tribes, year by year</h2>"));
@@ -8732,11 +8735,10 @@ mod tests {
             "a line in the old family"
         );
         let words: Vec<&str> = hers.lines.iter().map(|e| e.what.as_str()).collect();
-        assert!(
-            words
-                .iter()
-                .any(|w| w.starts_with("person 100, a boy, is born to person 1 and"))
-        );
+        assert!(words.iter().any(|w| w.starts_with(&format!(
+            "person 100, a boy, is born to {} and",
+            name(&report.people, BodyId(1))
+        ))));
         assert!(
             words
                 .iter()
@@ -9129,9 +9131,10 @@ mod tests {
         let html = report.fixed();
         assert!(html.contains("<h2>The map</h2>") && html.contains("data:image/png;base64,"));
         assert!(html.contains("<polyline") && html.contains("<h2>The chronicle</h2>"));
-        assert!(html.contains(
-            "<details><summary>person 1 (tribe A, a woman of 18 at the start) — died on day"
-        ));
+        assert!(html.contains(&format!(
+            "<details><summary>{} (tribe A, a woman of 18 at the start) — died on day",
+            name(&report.people, BodyId(1))
+        )));
         assert!(html.contains("none (the control run)"));
         assert!(
             html.contains("thirst a day 100"),
