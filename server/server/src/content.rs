@@ -62,12 +62,23 @@ pub fn load(dir: &Path) -> Result<Content, LoadError> {
     let geology = read("geology.ron")?;
     let open_ground = read("open_ground.ron")?;
     let crops = read("crops.ron")?;
+    // The sounds of the peoples (D72): read when the directory has them;
+    // without, nobody is named.
+    let names = dir
+        .join("names.ron")
+        .is_file()
+        .then(|| read("names.ron"))
+        .transpose()?;
     Content::from_ron(&materials, &spawns, &movement, &needs)
         .and_then(|content| content.with_species(&species))
         .and_then(|content| content.with_flora(&flora))
         .and_then(|content| content.with_crops(&crops))
         .and_then(|content| content.with_geology(&geology))
         .and_then(|content| content.with_open_ground(&open_ground))
+        .and_then(|content| match &names {
+            Some(text) => content.with_names(text),
+            None => Ok(content),
+        })
         .map_err(|source| LoadError::Invalid {
             dir: dir.to_path_buf(),
             source: Box::new(source),

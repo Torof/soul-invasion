@@ -526,6 +526,13 @@ pub fn load_content(dir: &Path) -> Result<Content, RunError> {
         .is_file()
         .then(|| read("burning.ron"))
         .transpose()?;
+    // The sounds of the peoples (D72): read when the directory has them,
+    // so that a run of a content before them names nobody.
+    let names = dir
+        .join("names.ron")
+        .is_file()
+        .then(|| read("names.ron"))
+        .transpose()?;
     Content::from_ron(&materials, &spawns, &movement, &needs)
         .and_then(|content| content.with_species(&species))
         .and_then(|content| content.with_flora(&flora))
@@ -534,6 +541,10 @@ pub fn load_content(dir: &Path) -> Result<Content, RunError> {
         .and_then(|content| content.with_open_ground(&open_ground))
         .and_then(|content| match &burning {
             Some(text) => content.with_burning(text),
+            None => Ok(content),
+        })
+        .and_then(|content| match &names {
+            Some(text) => content.with_names(text),
             None => Ok(content),
         })
         .map_err(|source| RunError::Content(Box::new(source)))
@@ -593,6 +604,9 @@ pub type Gauges = (u64, u32, u32, u32, u32, u32);
 /// One person's page.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Person {
+    /// Its name spelled (D72), given at its birth or by the world to a
+    /// founder; empty when it has none.
+    pub name: String,
     /// Its tribe: 0 for A, 1 for B.
     pub tribe: u8,
     /// Woman or man; its birth day, from the world's first (lot 3 B).
@@ -2866,6 +2880,9 @@ pub fn run_watched(
                 continue;
             };
             world.set_birth(id, age_days, sex);
+            // A founder's name and its parents', from the world (D72).
+            world.name_founder(id, u32::from(tribe), content);
+            people.entry(id).or_default().name = spelled(&world, content, id);
             if let Some(k) = member {
                 ids[k] = Some(id);
             }
@@ -2915,15 +2932,15 @@ pub fn run_watched(
             let what = match carrier {
                 Some(nurse) => format!(
                     "{} of tribe {}, {who}, is born at ({}, {}), carried by {}",
-                    name(id),
+                    name(&people, id),
                     tribe_name(tribe),
                     at.x,
                     at.y,
-                    name(nurse)
+                    name(&people, nurse)
                 ),
                 None => format!(
                     "{} of tribe {}, {who}, is born at ({}, {}), by its camp",
-                    name(id),
+                    name(&people, id),
                     tribe_name(tribe),
                     at.x,
                     at.y
@@ -2973,7 +2990,11 @@ pub fn run_watched(
             let entry = Entry {
                 tick: 0,
                 day: 1,
-                what: format!("{} and {} become spouses", name(*a), name(*b)),
+                what: format!(
+                    "{} and {} become spouses",
+                    name(&people, *a),
+                    name(&people, *b)
+                ),
             };
             chronicle.push(entry.clone());
             for (who, other) in [(*a, *b), (*b, *a)] {
@@ -3033,11 +3054,15 @@ pub fn run_watched(
             what: match father {
                 Some(father) => format!(
                     "{} is the child of {} and {}",
-                    name(id),
-                    name(mother),
-                    name(father)
+                    name(&people, id),
+                    name(&people, mother),
+                    name(&people, father)
                 ),
-                None => format!("{} is the child of {}", name(id), name(mother)),
+                None => format!(
+                    "{} is the child of {}",
+                    name(&people, id),
+                    name(&people, mother)
+                ),
             },
         };
         chronicle.push(entry.clone());
@@ -3072,8 +3097,8 @@ pub fn run_watched(
                     day: 1,
                     what: format!(
                         "{} is with child by {}, {days} days into it",
-                        name(id),
-                        name(father)
+                        name(&people, id),
+                        name(&people, father)
                     ),
                 };
                 chronicle.push(entry.clone());
@@ -3476,7 +3501,7 @@ pub fn run_watched(
                 } => {
                     let what = format!(
                         "{} dies {} at ({}, {})",
-                        name(*body),
+                        name(&people, *body),
                         cause_words(*cause),
                         at.x,
                         at.y
@@ -3555,15 +3580,17 @@ pub fn run_watched(
                 } => {
                     let tribe = tribe_of(&people, *mother);
                     let sex = world.body(*body).map_or(Sex::Female, sim::Body::sex);
+                    // Named by its parents (D72).
+                    people.entry(*body).or_default().name = spelled(&world, content, *body);
                     let entry = Entry {
                         tick,
                         day,
                         what: format!(
                             "{}, {}, is born to {} and {} at ({}, {})",
-                            name(*body),
+                            name(&people, *body),
                             if sex == Sex::Male { "a boy" } else { "a girl" },
-                            name(*mother),
-                            name(*father),
+                            name(&people, *mother),
+                            name(&people, *father),
                             at.x,
                             at.y
                         ),
@@ -3594,7 +3621,7 @@ pub fn run_watched(
                         day,
                         what: format!(
                             "{}, grown weak, loses the child she carried at ({}, {})",
-                            name(*mother),
+                            name(&people, *mother),
                             at.x,
                             at.y
                         ),
@@ -3608,7 +3635,11 @@ pub fn run_watched(
                     let entry = Entry {
                         tick,
                         day,
-                        what: format!("{} and {} become spouses", name(*a), name(*b)),
+                        what: format!(
+                            "{} and {} become spouses",
+                            name(&people, *a),
+                            name(&people, *b)
+                        ),
                     };
                     chronicle.push(entry.clone());
                     for (who, other) in [(*a, *b), (*b, *a)] {
@@ -3622,7 +3653,11 @@ pub fn run_watched(
                     let entry = Entry {
                         tick,
                         day,
-                        what: format!("{} holds {} as a spouse no more", name(*a), name(*b)),
+                        what: format!(
+                            "{} holds {} as a spouse no more",
+                            name(&people, *a),
+                            name(&people, *b)
+                        ),
                     };
                     chronicle.push(entry.clone());
                     for (who, other) in [(*a, *b), (*b, *a)] {
@@ -3992,7 +4027,7 @@ pub fn run_watched(
                     });
                     (
                         *body,
-                        format!("{} tries a way: {step}", name(*body)),
+                        format!("{} tries a way: {step}", name(&people, *body)),
                         Told::Trying,
                         *way,
                         kind,
@@ -4026,7 +4061,7 @@ pub fn run_watched(
                     };
                     (
                         *body,
-                        format!("{} {verdict}: {step}", name(*body)),
+                        format!("{} {verdict}: {step}", name(&people, *body)),
                         Told::Tried(*kept),
                         *way,
                         kind,
@@ -4113,8 +4148,8 @@ pub fn run_watched(
                     person.copied += 1;
                     let what = format!(
                         "{} copies {}: {}",
-                        name(*body),
-                        name(*from),
+                        name(&people, *body),
+                        name(&people, *from),
                         way_words(*way, after)
                     );
                     (
@@ -4258,6 +4293,7 @@ pub fn run_watched(
             }
         }
         if tick % ticks_per_sample == 0 {
+            let mut carried = Vec::new();
             for (id, person) in &mut people {
                 if person.will_start.is_none()
                     && let Some(mind) = brains.mind(*id)
@@ -4269,15 +4305,22 @@ pub fn run_watched(
                 };
                 let now = body.carried_by();
                 if now != person.carrier {
-                    let what = match now {
-                        Some(nurse) => format!("{} is taken by {}", name(*id), name(nurse)),
-                        None if world.is_infant(body, content) => {
-                            format!("{} is left alone, nobody to carry it", name(*id))
-                        }
-                        None => format!("{} is weaned: it walks", name(*id)),
-                    };
-                    let entry = Entry { tick, day, what };
-                    chronicle.push(entry.clone());
+                    carried.push((*id, now, world.is_infant(body, content)));
+                }
+            }
+            for (id, now, infant) in carried {
+                let what = match now {
+                    Some(nurse) => {
+                        format!("{} is taken by {}", name(&people, id), name(&people, nurse))
+                    }
+                    None if infant => {
+                        format!("{} is left alone, nobody to carry it", name(&people, id))
+                    }
+                    None => format!("{} is weaned: it walks", name(&people, id)),
+                };
+                let entry = Entry { tick, day, what };
+                chronicle.push(entry.clone());
+                if let Some(person) = people.get_mut(&id) {
                     person.entries.push(entry);
                     person.carrier = now;
                 }
@@ -5075,13 +5118,17 @@ struct FireScene<'a> {
 }
 
 /// "person 7, person 9 and person 22 believed it", or "nobody believed it".
-fn believed_words(who: &[BodyId]) -> String {
+fn believed_words(people: &BTreeMap<BodyId, Person>, who: &[BodyId]) -> String {
     match who {
         [] => String::from("nobody believed it"),
-        [one] => format!("{} believed it", name(*one)),
+        [one] => format!("{} believed it", name(people, *one)),
         [rest @ .., last] => {
-            let heads: Vec<String> = rest.iter().map(|b| name(*b)).collect();
-            format!("{} and {} believed it", heads.join(", "), name(*last))
+            let heads: Vec<String> = rest.iter().map(|b| name(people, *b)).collect();
+            format!(
+                "{} and {} believed it",
+                heads.join(", "),
+                name(people, *last)
+            )
         }
     }
 }
@@ -5571,7 +5618,7 @@ fn decision_news(
                         *body,
                         format!(
                             "at the fire, {} calls the others to ({x}, {y})",
-                            name(*body)
+                            name(people, *body)
                         ),
                     );
                 }
@@ -5579,7 +5626,7 @@ fn decision_news(
                     line(
                         people,
                         *body,
-                        format!("at the fire, {} says it goes looking", name(*body)),
+                        format!("at the fire, {} says it goes looking", name(people, *body)),
                     );
                 }
                 _ => {}
@@ -5626,7 +5673,10 @@ fn decision_news(
             line(
                 people,
                 *leader,
-                format!("{}'s group of {members} to ({x}, {y}) {how}", name(*leader)),
+                format!(
+                    "{}'s group of {members} to ({x}, {y}) {how}",
+                    name(people, *leader)
+                ),
             );
             true
         }
@@ -5672,8 +5722,8 @@ fn review_news(
                 *body,
                 format!(
                     "at the fire, {} tells {}: not with us tomorrow",
-                    name(*leader),
-                    name(*body)
+                    name(people, *leader),
+                    name(people, *body)
                 ),
             );
             true
@@ -5693,8 +5743,8 @@ fn review_news(
                 *body,
                 format!(
                     "at the fire, {} asks {} where food is{answer}",
-                    name(*body),
-                    name(*of)
+                    name(people, *body),
+                    name(people, *of)
                 ),
             );
             true
@@ -5790,14 +5840,14 @@ fn fire_news(
                     .map_or(&[][..], Vec::as_slice);
                 let what = format!(
                     "at the fire, {} says its {} {}; {}",
-                    name(*body),
+                    name(people, *body),
                     way_words(*way, after),
                     if *kept {
                         "did it good"
                     } else {
                         "did it no good"
                     },
-                    believed_words(who)
+                    believed_words(people, who)
                 );
                 line(people, *body, what);
             }
@@ -5833,8 +5883,8 @@ fn fire_news(
             });
             let what = format!(
                 "{} finds nothing where {} had said: the place is bare",
-                name(*body),
-                name(*from)
+                name(people, *body),
+                name(people, *from)
             );
             line(people, *body, what);
             true
@@ -6077,9 +6127,21 @@ fn describe(sex: Sex, age_milli: u64) -> String {
     }
 }
 
-/// "person 3".
-fn name(id: BodyId) -> String {
-    format!("person {}", id.0)
+/// "Kana (3)": a person's name and its number (D72); "person 3" when it
+/// has none (a content without the peoples' sounds).
+fn name(people: &BTreeMap<BodyId, Person>, id: BodyId) -> String {
+    match people.get(&id).map(|p| p.name.as_str()) {
+        Some(name) if !name.is_empty() => format!("{name} ({})", id.0),
+        _ => format!("person {}", id.0),
+    }
+}
+
+/// A body's own name spelled (D72), empty when it has none.
+fn spelled(world: &World, content: &Content, id: BodyId) -> String {
+    world
+        .body(id)
+        .and_then(|b| content.names.spell(b.names().own))
+        .unwrap_or_default()
 }
 
 /// The people now, and each one's gauges into its page.
@@ -6738,7 +6800,7 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
             let Some(person) = self.people.get(&m.who) else {
                 continue;
             };
-            let who = name(m.who);
+            let who = name(&self.people, m.who);
             let what = match m.arrived {
                 Arrival::Start => format!(
                     "{who}, {}, at the start",
@@ -6752,12 +6814,21 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
                         Some(Sex::Male) => "a boy",
                         _ => "a girl",
                     },
-                    person.mother.map_or_else(|| "nobody".to_owned(), name),
-                    person.father.map_or_else(|| "nobody".to_owned(), name)
+                    person
+                        .mother
+                        .map_or_else(|| "nobody".to_owned(), |m| name(&self.people, m)),
+                    person
+                        .father
+                        .map_or_else(|| "nobody".to_owned(), |f| name(&self.people, f))
                 ),
                 Arrival::Grown => format!("{who} turns 16 and founds this family"),
-                Arrival::Married(s) if s == head => format!("{who} marries {} and joins", name(s)),
-                Arrival::Married(s) => format!("{who} marries {} and heads this family", name(s)),
+                Arrival::Married(s) if s == head => {
+                    format!("{who} marries {} and joins", name(&self.people, s))
+                }
+                Arrival::Married(s) => format!(
+                    "{who} marries {} and heads this family",
+                    name(&self.people, s)
+                ),
             };
             lines.push(line(m.from_day, what));
             let until = m.until.map_or(self.last_day(), |(day, _)| day);
@@ -6788,8 +6859,8 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
                         day,
                         format!(
                             "{who} marries {} and leaves for the family of {}",
-                            name(s),
-                            name(s)
+                            name(&self.people, s),
+                            name(&self.people, s)
                         ),
                     ));
                 }
@@ -7092,7 +7163,7 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
         let _ = write!(
             h,
             "<details><summary>{} (tribe {}{who}) — {fate}; {} meals ({} g), drank {} times, thought {} times, gathered {} kJ{}</summary>",
-            name(id),
+            name(&self.people, id),
             tribe_name(person.tribe),
             person.meals.0,
             person.meals.1,
@@ -7206,7 +7277,7 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
             let _ = write!(
                 h,
                 "<details class=\"family\"><summary><b>The family of {}</b> (tribe {}): {} in it at the end, {} born into it, {} died in it</summary>",
-                name(*head),
+                name(&self.people, *head),
                 tribe_name(family.tribe),
                 in_at_end.len(),
                 births,
@@ -7293,7 +7364,11 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
                 format!("from day {} to day {day}, left at 16", m.from_day)
             }
             Some((day, Leaving::Married(s))) => {
-                format!("from day {} to day {day}, married {}", m.from_day, name(s))
+                format!(
+                    "from day {} to day {day}, married {}",
+                    m.from_day,
+                    name(&self.people, s)
+                )
             }
             Some((day, Leaving::Died)) => format!(
                 "from day {} to day {day}, died {}",
@@ -7307,7 +7382,7 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
                 state.push("pregnant".to_owned());
             }
             for infant in &person.nursing {
-                state.push(format!("nursing {}", name(*infant)));
+                state.push(format!("nursing {}", name(&self.people, *infant)));
             }
             if person.carrier.is_some() {
                 state.push("carried".to_owned());
@@ -7322,7 +7397,7 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
         let _ = write!(
             h,
             "<tr><td>{}</td><td>{who}</td><td>{span}</td><td>{}</td><td>{}.{}</td><td>{}.{}</td><td>{}</td></tr>",
-            name(m.who),
+            name(&self.people, m.who),
             state.join(", "),
             thin / 10,
             thin % 10,
@@ -7918,7 +7993,7 @@ mod tests {
                 person.death.map(|(tick, cause, _)| {
                     format!(
                         "{}, day {}, {cause:?}",
-                        name(*id),
+                        name(&report.people, *id),
                         tick / report.ticks_per_day().max(1) + 1
                     )
                 })

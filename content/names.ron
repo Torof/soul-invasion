@@ -1,0 +1,39 @@
+// The sounds of the peoples (D72, 10 December 2026; the study
+// content/ai-reserve/review/vivarium/lot-5/noms/rapport-noms.md).
+// Lore, not a hidden rule (D30 does not apply): public content.
+//
+// Each founding people's names are made of its syllables. The world names
+// the founders, and their two parents, from their people's syllables
+// (drawn from the seed and their id, two or three syllables each); the
+// people name every later child: after a grandparent of its sex, or with
+// a new name made of its family's syllables. So each tribe sounds its own,
+// and its sounds drift over the generations without a word written.
+//
+// The vivarium's tribe A founds from the first people, tribe B from the
+// second (more tribes than peoples go round); the game's bodies and a
+// world saved before names, from the first. A syllable is one to six
+// lowercase letters; at most 255 syllables for all the peoples together
+// (a name holds each as one byte). The order is the syllables' numbers in
+// the stored names: add new syllables at the end of the last people, never
+// in the middle, or the names already given would read otherwise.
+//
+// These sounds are invented, a soft one and a hard one, for the peoples
+// to sound apart; their real sounds are the lore's to write.
+(
+    peoples: [
+        (
+            id: "first_people",
+            syllables: [
+                "ka", "na", "tsa", "mo", "ri", "ku", "se", "la", "to", "mi",
+                "he", "nu", "ta", "ko", "sa", "wi", "ra", "ne", "du", "ho",
+            ],
+        ),
+        (
+            id: "second_people",
+            syllables: [
+                "bor", "an", "del", "ush", "gra", "vel", "om", "tor", "ith", "ar",
+                "ken", "dru", "ul", "ma", "rek", "es", "gan", "lo", "fen", "ir",
+            ],
+        ),
+    ],
+)

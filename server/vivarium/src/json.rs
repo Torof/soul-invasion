@@ -1116,7 +1116,7 @@ impl Report {
             .collect();
         let mut row = json!({
             "id": id(body),
-            "name": name(body),
+            "name": name(&self.people, body),
             "tribe": tribe_name(person.tribe).to_string(),
             "sex": person.sex.map(|sex| match sex {
                 Sex::Female => "woman",

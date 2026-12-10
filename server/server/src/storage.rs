@@ -39,7 +39,7 @@ use sim::{CHUNK_SIZE, ChunkPos, Content, Pos, World};
 
 /// Version of the serialized `World` inside a snapshot. Bump on any change
 /// to `World`'s shape, and add a migration in `decode_world`.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 25;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 26;
 
 /// Version of a chunk's changes as stored (`encode_changes`). Bump on any
 /// change to their bytes, and read the old ones in `decode_changes`.
@@ -936,6 +936,7 @@ fn decode_world(format_version: u32, data: &str, content: &Content) -> Result<Wo
             22 => migrate_v22_to_v23(data),
             23 => migrate_v23_to_v24(data),
             24 => migrate_v24_to_v25(data),
+            25 => migrate_v25_to_v26(data),
             _ => return Err(unsupported()),
         };
         version += 1;
@@ -945,6 +946,9 @@ fn decode_world(format_version: u32, data: &str, content: &Content) -> Result<Wo
         // chunk, with the content's kinds.
         let mut world: World = serde_json::from_str(&data)?;
         world.take_content(content);
+        if format_version < 26 {
+            world.name_the_nameless(content);
+        }
         Ok(world)
     } else {
         Err(unsupported())
@@ -1273,6 +1277,16 @@ fn migrate_v23_to_v24(data: String) -> String {
 /// world saved before laid nothing anyone remembers: its items have none.
 /// The data is the same.
 fn migrate_v24_to_v25(data: String) -> String {
+    data
+}
+
+/// v26: the names of the people (D72, 10 December 2026): a body may hold
+/// its name and its parents' (`names`) and its people's habit of side
+/// (`name_side`), each left out when none. A world saved before named
+/// nobody: the data is the same, and once read its people are named as
+/// founders of the content's first people, from the seed and their ids
+/// ([`World::name_the_nameless`]).
+fn migrate_v25_to_v26(data: String) -> String {
     data
 }
 
@@ -2328,6 +2342,53 @@ mod tests {
             .unwrap();
         let back = storage.latest_world().unwrap().unwrap();
         assert_eq!(back.item(item).expect("the item kept").within(), None);
+    }
+
+    #[test]
+    fn a_v25_world_is_named_when_read_back_and_names_round_trip() {
+        let mut content = (*content()).clone();
+        content = content
+            .with_names(include_str!("../../../content/names.ron"))
+            .unwrap();
+        let content = Arc::new(content);
+        let mut world = World::with_valley(Calendar::new(2, 3).unwrap(), &content, 256);
+        let first = world.spawn_at_camp().expect("a body at the camp");
+        let second = world.spawn_at_camp().expect("a body at the camp");
+        let old = serde_json::to_string(&world).unwrap();
+        assert!(!old.contains("names"), "nobody named before v26");
+        let mut storage = Sqlite::in_memory(Arc::clone(&content)).unwrap();
+        storage
+            .conn
+            .execute(
+                "INSERT INTO snapshots (tick, format_version, data) VALUES (0, 25, ?1)",
+                [old],
+            )
+            .unwrap();
+        let back = storage.latest_world().unwrap().unwrap();
+        let names_of = |w: &World, id| w.body(id).expect("kept").names();
+        for id in [first, second] {
+            let names = names_of(&back, id);
+            assert!(!names.own.is_none() && !names.mother.is_none() && !names.father.is_none());
+            assert!(content.names.spell(names.own).is_some());
+        }
+        // The same as a founder of the first people named now: from the
+        // seed and the id.
+        world.name_founder(first, 0, &content);
+        assert_eq!(names_of(&back, first), names_of(&world, first));
+        assert_ne!(names_of(&back, first).own, names_of(&back, second).own);
+
+        // A name given is saved and read back as it is, never drawn again.
+        let mut world = back;
+        world.set_parents(second, Some(first), None);
+        storage.save_world(&world).unwrap();
+        let again = storage.latest_world().unwrap().unwrap();
+        assert_eq!(names_of(&again, second).mother, names_of(&world, first).own);
+        assert_eq!(names_of(&again, first), names_of(&world, first));
+        assert_eq!(names_of(&again, second), names_of(&world, second));
+        assert_eq!(
+            again.body(first).unwrap().name_side(),
+            world.body(first).unwrap().name_side()
+        );
     }
 
     #[test]

@@ -248,8 +248,8 @@ clock, the only field no seed decides.
 | `found[].by_will[].to` | Its highest | 0 to 100 |
 | `found[].by_will[].tried` | Trials started by bodies of that will | count |
 | `found[].by_will[].kept` | Of them, judged and kept | count |
-| `people[].id` | The person's number, the page's "person N" | integer |
-| `people[].name` | As the page names it | `"person N"` |
+| `people[].id` | The person's number, the N of the page's "Kana (N)" | integer |
+| `people[].name` | As the page names it: its name and its number, `"Kana (21)"` (D72, 10 December 2026); `"person N"` before, and in a run whose content has no `names.ron` | `"Kana (21)"` or `"person N"` |
 | `people[].tribe` | Its tribe | `"A"` or `"B"` |
 | `people[].sex` | `"woman"`, `"man"`, or `null` on a world without life | string |
 | `people[].born` | `"start"` for those born at the departure, else its birth day | `"start"` or day |

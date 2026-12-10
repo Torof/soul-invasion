@@ -161,6 +161,13 @@ pub(crate) mod purpose {
     pub(crate) const ILLNESS_INCUBATION: u64 = 0x11fe_1bca;
     /// A sleeper woken by a neighbour lying down or getting up (D70).
     pub(crate) const WOKEN_BY_NEIGHBOUR: u64 = 0x11fe_ab1e;
+    /// The names (D72): a tribe's habit of side at its founding, a
+    /// founder's names, a newborn's name made of its family's syllables.
+    pub(crate) const NAME_SIDE: u64 = 0x0d72_51de;
+    /// See `NAME_SIDE`.
+    pub(crate) const NAME_FOUNDER: u64 = 0x0d72_f0de;
+    /// See `NAME_SIDE`.
+    pub(crate) const NAME_MINT: u64 = 0x0d72_3147;
 
     /// The brains' trials (D50), salted apart too: a body's will at
     /// adoption, whether it starts a trial today, which way it moves and
@@ -256,7 +263,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 88] = [
+    pub(crate) const ALL: [u64; 91] = [
         BEAST_NIGHT,
         LIFE_SEED,
         TREE_CELL,
@@ -320,6 +327,9 @@ pub(crate) mod purpose {
         LIFE_SEX,
         LIFE_CHILDBIRTH,
         LIFE_DEATH,
+        NAME_SIDE,
+        NAME_FOUNDER,
+        NAME_MINT,
         TRIAL_WILL,
         TRIAL_TRY,
         TRIAL_WAY,

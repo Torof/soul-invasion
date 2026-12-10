@@ -5945,6 +5945,10 @@ pub struct Content {
     /// flame).
     #[serde(default)]
     pub burning: Option<crate::burning::Burning>,
+    /// The sounds of the peoples (`names.ron`, D72): the syllables their
+    /// names are made of. Absent, nobody is named.
+    #[serde(default)]
+    pub names: crate::names::Sounds,
 }
 
 /// A kind of tree.
@@ -6115,6 +6119,9 @@ pub enum ContentError {
     /// The laws of fire are senseless (`burning.ron`).
     #[error("burning: {0}")]
     Burning(&'static str),
+    /// The sounds of the peoples are senseless (`names.ron`).
+    #[error("names: {0}")]
+    Names(&'static str),
     /// A spawn rule is senseless.
     #[error("spawn rule {index}: {what}")]
     Spawn {
@@ -6160,6 +6167,7 @@ impl Content {
             open_ground: crate::open_ground::OpenGround::default(),
             crops: Vec::new(),
             burning: None,
+            names: crate::names::Sounds::default(),
         };
         content.validate()?;
         content.validate_bounds()?;
@@ -6226,6 +6234,19 @@ impl Content {
             })?;
         law.check(&self).map_err(ContentError::Burning)?;
         self.burning = Some(law);
+        Ok(self)
+    }
+
+    /// The same content with the sounds of the peoples of `names` (the
+    /// text of `names.ron`, D72).
+    pub fn with_names(mut self, names: &str) -> Result<Self, ContentError> {
+        let sounds: crate::names::Sounds =
+            ron::from_str(names).map_err(|source| ContentError::Parse {
+                file: "names.ron",
+                source,
+            })?;
+        sounds.check().map_err(ContentError::Names)?;
+        self.names = sounds;
         Ok(self)
     }
 

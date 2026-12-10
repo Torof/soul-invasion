@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::content::{Content, Sex};
 use crate::r#gen::scatter::{self, purpose};
-use crate::{Body, BodyId, Death, Event, Pos, World};
+use crate::{Body, BodyId, Death, Event, Names, Pos, World};
 
 /// The child a woman carries unborn (D49).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +28,12 @@ pub struct Pregnancy {
     pub since_day: i64,
     /// Her spouse that day: the child's father.
     pub father: BodyId,
+    /// His names that day, his own and his parents' (D72): she knows them
+    /// and names the child after his line even if he dies before the
+    /// birth. Absent from a snapshot when none (a pregnancy saved before
+    /// names: his body's at the birth, if he lives).
+    #[serde(default, skip_serializing_if = "Names::is_empty")]
+    pub father_names: Names,
 }
 
 /// Tiles between two positions, the longer way (as a square reach).
@@ -152,14 +158,15 @@ impl World {
             if scatter::roll(seed, purpose::LIFE_CONCEIVE, &[u64::from(woman.id.0), day]) % MILLION
                 < ppm
             {
-                conceived.push((woman.id, spouse.id));
+                conceived.push((woman.id, spouse.id, spouse.names));
             }
         }
-        for (mother, father) in conceived {
+        for (mother, father, father_names) in conceived {
             if let Some(index) = self.index_of(mother) {
                 self.bodies[index].pregnant = Some(Pregnancy {
                     since_day: today,
                     father,
+                    father_names,
                 });
                 self.grow_due = true;
             }
@@ -288,6 +295,16 @@ impl World {
             self.bodies[m].milk_day = Some(today);
         }
         self.carry(mother, child);
+        // Its parents name it (D72): his names as she knew them, or his
+        // body's for a pregnancy saved before names.
+        let father_names = if pregnancy.father_names.is_empty() {
+            self.body(pregnancy.father)
+                .map(|f| f.names)
+                .unwrap_or_default()
+        } else {
+            pregnancy.father_names
+        };
+        self.name_newborn(child, mother, pregnancy.father, father_names);
         events.push(Event::BodyBorn {
             body: child,
             mother,
@@ -398,9 +415,9 @@ impl World {
     /// first days. False, nothing done, when she is unknown, not a woman,
     /// already with child, or the father is unknown.
     pub fn set_pregnant(&mut self, woman: BodyId, since_day: i64, father: BodyId) -> bool {
-        if self.body(father).is_none() {
+        let Some(father_names) = self.body(father).map(|f| f.names) else {
             return false;
-        }
+        };
         let Some(index) = self.index_of(woman) else {
             return false;
         };
@@ -408,7 +425,11 @@ impl World {
         if body.sex != Sex::Female || body.pregnant.is_some() {
             return false;
         }
-        body.pregnant = Some(Pregnancy { since_day, father });
+        body.pregnant = Some(Pregnancy {
+            since_day,
+            father,
+            father_names,
+        });
         self.grow_due = true;
         true
     }
@@ -912,6 +933,7 @@ mod tests {
             Some(Pregnancy {
                 since_day: conceived,
                 father: husband,
+                father_names: Names::default(),
             })
         );
         assert_eq!(pregnancy(&w, husband), None, "a man does not");
@@ -1229,6 +1251,7 @@ mod tests {
             b.pregnant = Some(Pregnancy {
                 since_day: 0,
                 father: husband,
+                father_names: Names::default(),
             });
         });
         w.step(&rules, &mut events);
@@ -1256,6 +1279,7 @@ mod tests {
                 b.pregnant = Some(Pregnancy {
                     since_day: 0,
                     father: husband,
+                    father_names: Names::default(),
                 });
                 b.condition.deficit_j = reserve * 85 / 100;
             });
@@ -1545,6 +1569,7 @@ mod tests {
             b.pregnant = Some(Pregnancy {
                 since_day: today,
                 father: husband,
+                father_names: Names::default(),
             });
         });
         // Three seasons of two days: six days; nothing before.
@@ -1587,6 +1612,7 @@ mod tests {
                     b.pregnant = Some(Pregnancy {
                         since_day: 0,
                         father,
+                        father_names: Names::default(),
                     });
                 });
             }
@@ -1618,6 +1644,7 @@ mod tests {
             b.pregnant = Some(Pregnancy {
                 since_day: 0,
                 father: husband,
+                father_names: Names::default(),
             });
         });
         let mut events = Vec::new();
@@ -1804,6 +1831,7 @@ mod tests {
         let since = Pregnancy {
             since_day: 0,
             father: husband,
+            father_names: Names::default(),
         };
         set(&mut w, wife, |b| b.pregnant = Some(since));
         let bachelor = person(&mut w, 20, 5, 30, Sex::Male);
@@ -1849,6 +1877,7 @@ mod tests {
             b.pregnant = Some(Pregnancy {
                 since_day: 2,
                 father: husband,
+                father_names: Names::default(),
             });
         });
         let json = serde_json::to_string(&w).unwrap();
