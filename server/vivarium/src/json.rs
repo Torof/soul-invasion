@@ -983,23 +983,7 @@ impl Report {
                 for (i, cause) in DEATHS.iter().enumerate() {
                     deaths.insert(cause_key(*cause).to_owned(), json!(y.deaths[i]));
                 }
-                let food = self.food.get(&(y.tribe, y.year)).map(|b| {
-                    json!({
-                        "start_kj": b.start_j / 1000,
-                        "gathered_kj": b.gathered_j / 1000,
-                        "eaten_kj": b.eaten_j / 1000,
-                        "spoiled_kj": b.spoiled_j / 1000,
-                        "end_kj": b.end_j / 1000,
-                        "lost_kj": b.lost_j() / 1000,
-                        "thin_hours": b.thin_samples,
-                        "weak_hours": b.weak_samples,
-                        "stored_kj": {
-                            "noon_mean": b.noon_mean_j().map(|j| j / 1000),
-                            "noon_min": b.noon_min_j.map(|j| j / 1000),
-                            "end": b.end_j / 1000,
-                        },
-                    })
-                });
+                let food = self.food.get(&(y.tribe, y.year)).map(food_json);
                 let fire = self.fire.get(&(y.tribe, y.year)).copied().unwrap_or_default();
                 let dec = self.decisions.get(&(y.tribe, y.year)).copied().unwrap_or_default();
                 let knowledge = self.knowledge.get(&(y.tribe, y.year)).copied();
@@ -1486,6 +1470,28 @@ fn record_json(r: &crate::RecordRow) -> Value {
         "up": r.up,
         "kept": r.kept,
         "will": r.will,
+    })
+}
+
+/// A tribe's food books of a year (N1: lying food counted from the named
+/// events; `lost_kj` what they do not explain).
+fn food_json(b: &crate::Balance) -> Value {
+    json!({
+        "start_kj": b.start_j / 1000,
+        "gathered_kj": b.gathered_j / 1000,
+        "eaten_kj": b.eaten_j / 1000,
+        "spoiled_kj": b.spoiled_j / 1000,
+        "end_kj": b.end_j / 1000,
+        "taken_kj": b.taken_j / 1000,
+        "given_kj": b.given_j / 1000,
+        "lost_kj": b.lost_j() / 1000,
+        "thin_hours": b.thin_samples,
+        "weak_hours": b.weak_samples,
+        "stored_kj": {
+            "noon_mean": b.noon_mean_j().map(|j| j / 1000),
+            "noon_min": b.noon_min_j.map(|j| j / 1000),
+            "end": b.end_j / 1000,
+        },
     })
 }
 

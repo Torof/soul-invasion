@@ -1295,17 +1295,11 @@ mod tests {
         filled_again(&mut world, &rules, &mut brains, id);
         assert_eq!(steps(&brains.news()), [ProblemStep::Lived]);
         assert_eq!(brains.minds[&id].problems[0].count, 1);
-        // Eating or gathering leaves the armful the same; laying, keeping,
-        // giving, stowing or putting in makes the next one new.
+        // Eating or gathering leaves the armful the same; laying, giving, stowing or putting in makes the next one new.
         let item = crate::ItemId(1);
         let body = id;
         assert!(!super::super::lightens_arms(&Intention::Eat { body, item }));
-        for lays in [
-            Intention::Drop { body, item },
-            Intention::Keep { body, item },
-        ] {
-            assert!(super::super::lightens_arms(&lays));
-        }
+        assert!(super::super::lightens_arms(&Intention::Drop { body, item }));
         stopped(&mut world, &rules, &mut brains, id);
         assert_eq!(steps(&brains.news()), [ProblemStep::Lived]);
         assert_eq!(brains.minds[&id].problems[0].count, 2);

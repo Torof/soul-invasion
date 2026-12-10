@@ -28,12 +28,13 @@ use sim::content::{Content, Decisions, Fire, Moving, Trials};
 use sim::map::{Map, Pos, Terrain};
 use sim::memory::{Access, Record, RecordId};
 use sim::time::Calendar;
-use sim::{Blockage, BodyId, Death, Event, Intention, ItemId, Sex, World};
+use sim::{Blockage, BodyId, Death, Event, Intention, Sex, World};
 
 // --- the food carried home (25 November 2026): its own module ---
 pub mod carried;
 // --- end of the food carried home ---
 // --- the scarcity chain (24 November 2026): its own module ---
+mod books;
 pub mod burning;
 pub mod chain;
 // --- end of the scarcity chain ---
@@ -3083,9 +3084,9 @@ pub fn run_watched(
     let tribes = camps.len();
     let per_year = calendar.ticks_per_day() * u64::from(calendar.days_per_cycle());
     let mut food: BTreeMap<(u8, u64), Balance> = BTreeMap::new();
-    // The heaps put down at a hearth (D58), each with its putter's tribe,
-    // until the world lays it there.
-    let mut hearth_put: BTreeMap<ItemId, u8> = BTreeMap::new();
+    // The food lying, in the stock of whom laid it (N1, 10 December 2026:
+    // counted from the named events).
+    let mut lying = books::Lying::default();
     // Meals of the food a burn left (piece 3 of fire): who, the journée,
     // the grams.
     let mut burn_meals: Vec<(BodyId, u64, u32)> = Vec::new();
@@ -3158,7 +3159,7 @@ pub fn run_watched(
     // The homes under trial, (before, after), to tell where a given-up
     // home goes back to.
     let mut home_trials: BTreeMap<BodyId, (Pos, Pos)> = BTreeMap::new();
-    let first = reserves(&world, content, &people);
+    let first = held(&world, content, &people, &lying);
     for (tribe, &j) in first.iter().enumerate().take(tribes) {
         food.entry((u8::try_from(tribe).expect("two"), 1))
             .or_default()
@@ -3281,6 +3282,18 @@ pub fn run_watched(
         // The year whose ticks are elapsing, as the calendar counts (from
         // 1): the tick that starts a year still closes the one before.
         let year = (tick - 1) / per_year + 1;
+        // The food lying and what passes between the stocks (N1).
+        let flows = lying.tick(&events, (&world, content), |b| tribe_of(&people, b));
+        for flow in flows {
+            let (books::Flow::Given(t, _) | books::Flow::Taken(t, _) | books::Flow::Spoiled(t, _)) =
+                flow;
+            let balance = food.entry((t, year)).or_default();
+            match flow {
+                books::Flow::Given(_, j) => balance.given_j += j,
+                books::Flow::Taken(_, j) => balance.taken_j += j,
+                books::Flow::Spoiled(_, j) => balance.spoiled_j += j,
+            }
+        }
         // --- the hearth's pooling (25 November 2026) ---
         pooling.tick((&world, &brains, content), &events, day);
         problems_probe.tick(&world);
@@ -3470,6 +3483,17 @@ pub fn run_watched(
                     );
                     let entry = Entry { tick, day, what };
                     chronicle.push(entry.clone());
+                    // A death at work stops it without a `WorkStopped`: what
+                    // it had picked lies on the ground as the dead's, so it
+                    // is counted gathered now, or the books would end with
+                    // food that never came in (N1, 10 December 2026).
+                    if let Some((gives, grams)) =
+                        picked_by_the_dead(&world, *body, &mut picked_ahead)
+                    {
+                        food.entry((tribe_of(&people, *body), year))
+                            .or_default()
+                            .gathered(content, &gives, grams);
+                    }
                     let person = people.entry(*body).or_default();
                     person.death = Some((tick, *cause, *at));
                     person.entries.push(entry);
@@ -3483,25 +3507,6 @@ pub fn run_watched(
                         person.stock_kj = mind.stores().wanted();
                     }
                 }
-                // --- the hearth's pooling (25 November 2026) ---
-                Event::Kept {
-                    item,
-                    material,
-                    mass_g,
-                    ..
-                }
-                | Event::ItemAdded {
-                    item,
-                    material,
-                    mass_g,
-                    ..
-                } => {
-                    if let Some(tribe) = hearth_put.remove(item) {
-                        food.entry((tribe, year)).or_default().hearth_in_j +=
-                            joules(content, material, *mass_g);
-                    }
-                }
-                // --- end of the hearth's pooling ---
                 Event::BodyAte {
                     body,
                     item,
@@ -3512,11 +3517,6 @@ pub fn run_watched(
                     let tribe = tribe_of(&people, *body);
                     let balance = food.entry((tribe, year)).or_default();
                     balance.eaten(content, material, *grams);
-                    // --- the hearth's pooling (25 November 2026) ---
-                    if brains.hearth_holding(*item).is_some() {
-                        balance.hearth_out_j += joules(content, material, *grams);
-                    }
-                    // --- end of the hearth's pooling ---
                     if world.fire_log().left_food.contains_key(item) {
                         burn_meals.push((*body, day, *grams));
                     }
@@ -3700,9 +3700,6 @@ pub fn run_watched(
         // --- the hearth's pooling (25 November 2026) ---
         for news in &batch {
             pooling.news(news, &world, day);
-            if let News::PutDown { body, item, .. } = news {
-                hearth_put.insert(*item, tribe_of(&people, *body));
-            }
         }
         // --- end of the hearth's pooling ---
         hands.news(&brains, (&world, content), &people, &batch, (day, age_year));
@@ -4090,6 +4087,7 @@ pub fn run_watched(
                 | News::LaidLeft { .. }
                 | News::LaidLost { .. }
                 | News::LaidLetBe { .. }
+                | News::LaidForgotten { .. }
                 | News::Skipped { .. }
                 | News::ToolTaken { .. }
                 | News::Problem { .. }
@@ -4321,7 +4319,7 @@ pub fn run_watched(
                     *ahead = work.done_g;
                 }
             }
-            let carried = reserves(&world, content, &people);
+            let carried = held(&world, content, &people, &lying);
             for (tribe, &j) in carried.iter().enumerate().take(tribes) {
                 let t = u8::try_from(tribe).expect("two");
                 food.entry((t, year)).or_default().end_j = j;
@@ -4702,15 +4700,6 @@ fn thought(intention: &Intention, why: Why) -> String {
         Intention::MoveTo { target, .. } => format!("walks to ({}, {})", target.x, target.y),
         Intention::Drink { at, .. } => format!("drinks at ({}, {})", at.x, at.y),
         Intention::Eat { item, .. } => format!("eats item {}", item.0),
-        // Laid at its hearth's reserve (D58): said as the drop it was
-        // before the reserve became a ledger, so that pages compare.
-        Intention::Keep { body, item } => format!(
-            "{:?}",
-            Intention::Drop {
-                body: *body,
-                item: *item
-            }
-        ),
         Intention::Sleep { .. } => "lies down to sleep".to_owned(),
         Intention::Wake { .. } => "gets up".to_owned(),
         Intention::Gather { gives, .. } => format!("gathers {gives}"),
@@ -5855,28 +5844,32 @@ fn fire_news(
 }
 
 /// A tribe's food over a year (lot 2, D45), in joules: what came in,
-/// what went out, and what it carried at the year's start and end.
+/// what went out, and what it held at the year's start and end: what its
+/// living carry and what its people laid that still lies (N1, 10 December
+/// 2026: every move names the person, so the stock follows the food
+/// wherever it is laid, at a hearth as anywhere).
 /// Joules, not kilojoules: a gather of a few grams rounded down to the
 /// kilojoule, eaten later as one stack rounded down once, left the
 /// balance short, and "lost" went negative (audit of 20 November 2026,
 /// F5); counted whole, the flows add up exactly.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Balance {
-    /// Carried by its living at the year's start.
+    /// Held at the year's start: carried by its living, and lying where
+    /// its people laid it.
     pub start_j: u64,
     /// Gathered.
     pub gathered_j: u64,
     /// Eaten.
     pub eaten_j: u64,
-    /// Spoiled while carried.
+    /// Spoiled while carried, or where its people laid it.
     pub spoiled_j: u64,
-    /// Carried by its living at the year's end (or the run's).
+    /// Held at the year's end (or the run's), as at its start.
     pub end_j: u64,
-    /// Put down from the packs at a hearth's reserve (D58): it leaves the
-    /// packs without being lost.
-    pub hearth_in_j: u64,
-    /// Eaten from a hearth's reserve (D58): eaten, but from no pack.
-    pub hearth_out_j: u64,
+    /// Taken or eaten from another tribe's food lying, or from food nobody
+    /// laid (N1).
+    pub taken_j: u64,
+    /// Its people's food lying, taken or eaten by another tribe (N1).
+    pub given_j: u64,
     /// Samples (24 a day) of a living person thin: a person-day is 24.
     pub thin_samples: u64,
     /// Samples of a living person weak.
@@ -5919,16 +5912,15 @@ impl Balance {
         self.spoiled_j += joules(content, material, grams);
     }
 
-    /// What is not told by the flows, in joules: lost with the dead (what
-    /// they carried is left on the ground). Never negative: nothing
-    /// enters a pack outside the flows.
+    /// What is not told by the flows, in joules: 0 when every move of food
+    /// is told (N1, 10 December 2026); what remains is a defect to trace.
     pub fn lost_j(&self) -> i64 {
-        let flows = i128::from(self.start_j) + i128::from(self.gathered_j)
-            - i128::from(self.eaten_j)
-            - i128::from(self.spoiled_j)
-            - i128::from(self.end_j)
-            - i128::from(self.hearth_in_j)
-            + i128::from(self.hearth_out_j);
+        let flows =
+            i128::from(self.start_j) + i128::from(self.gathered_j) + i128::from(self.taken_j)
+                - i128::from(self.eaten_j)
+                - i128::from(self.spoiled_j)
+                - i128::from(self.given_j)
+                - i128::from(self.end_j);
         i64::try_from(flows).unwrap_or(i64::MAX)
     }
 }
@@ -5954,7 +5946,59 @@ fn joules(content: &Content, material: &str, grams: u32) -> u64 {
         })
 }
 
+/// Where each thing lay that a body took or ate this tick, by the world's
+/// own events (N1: the thing may be gone).
+pub(crate) fn lay_of(events: &[Event]) -> BTreeMap<sim::ItemId, Pos> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::ItemRemoved {
+                item,
+                at,
+                by: Some(_),
+                ..
+            }
+            | Event::ItemChanged {
+                item,
+                at,
+                by: Some(_),
+                ..
+            } => Some((*item, *at)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The food each tribe holds, spoiled or not, in joules: what its living
+/// carry ([`reserves`]) and what its people laid that still lies (N1).
+fn held(
+    world: &World,
+    content: &Content,
+    people: &BTreeMap<BodyId, Person>,
+    lying: &books::Lying,
+) -> [u64; 2] {
+    let mut out = reserves(world, content, people);
+    for (tribe, j) in lying.held().into_iter().enumerate() {
+        out[tribe] += j;
+    }
+    out
+}
+
 /// The food each tribe's living carry, spoiled or not, in joules.
+/// What a body dead at its work had picked and the books have not
+/// counted yet: its work's grams past those counted ahead at a cycle's
+/// end (N1, 10 December 2026). A death stops the work without a
+/// `WorkStopped` and lays what it picked on the ground as the dead's.
+fn picked_by_the_dead(
+    world: &World,
+    body: BodyId,
+    picked_ahead: &mut BTreeMap<BodyId, u32>,
+) -> Option<(String, u32)> {
+    let ahead = picked_ahead.remove(&body).unwrap_or(0);
+    let work = world.fallen(body)?.work()?;
+    Some((work.gives.to_string(), work.done_g.saturating_sub(ahead)))
+}
+
 fn reserves(world: &World, content: &Content, people: &BTreeMap<BodyId, Person>) -> [u64; 2] {
     let mut out = [0; 2];
     for body in world.bodies() {
@@ -7903,6 +7947,93 @@ mod tests {
         assert_eq!(balance.lost_j(), 0, "{balance:?}");
     }
 
+    /// A body dead at its picking (N1, 10 December 2026): the death stops
+    /// the work without a `WorkStopped` and lays what it picked on the
+    /// ground as the dead's, so the books count it gathered at the death,
+    /// or they end with food that never came in (−863 kJ on 611, −690 kJ
+    /// on 733, each the grams of one body dead at its work).
+    #[test]
+    fn a_body_dead_at_its_picking_leaves_the_books_closed() {
+        let mut content = content().clone();
+        content.movement.hands_g = content.movement.carry_capacity_g;
+        content.needs.tiredness = None;
+        // A slow picking of a big crop: the work outlasts the day.
+        for crop in &mut content.crops {
+            crop.per_hour_g = 5;
+        }
+        let mut world = World::with_valley(sim::Calendar::default(), &content, 256);
+        let side = 256 / i32::try_from(sim::map::CHUNK_SIZE).unwrap();
+        let (chunk, bearer, gives, at) = (0..side)
+            .flat_map(|y| (0..side).map(move |x| sim::map::ChunkPos::new(x, y)))
+            .find_map(|chunk| {
+                world.bearers_in(chunk).iter().find_map(|bearer| {
+                    let ripe = world
+                        .ripe_on(chunk, &bearer)
+                        .into_iter()
+                        .find(|r| r.grams >= 500)?;
+                    let t = bearer.at.tile();
+                    let at = (-2..=2)
+                        .flat_map(|dy| (-2..=2).map(move |dx| Pos::new(t.x + dx, t.y + dy)))
+                        .filter(|&p| world.map().is_passable(p))
+                        .min_by_key(|p| (p.x - t.x).pow(2) + (p.y - t.y).pow(2))?;
+                    Some((chunk, bearer, ripe.gives, at))
+                })
+            })
+            .expect("something ripe in the valley");
+        let body = world.spawn_body(at);
+        world.queue(sim::Intention::Gather {
+            body,
+            chunk,
+            source: bearer.source,
+            gives: gives.clone(),
+        });
+        let mut events = Vec::new();
+        world.advance(1, &content, &mut events);
+        assert!(
+            events.contains(&Event::WorkStarted {
+                body,
+                gives: gives.clone()
+            }),
+            "{events:?}"
+        );
+        // From now on a body dies of old age at its hour of the day.
+        content.needs.life.death_by_age = vec![(0, 1_000_000)];
+        content.needs.life.old_age_from_years = 0;
+        world.set_life(true);
+        let mut lying = books::Lying::default();
+        let mut picked_ahead = BTreeMap::new();
+        let mut balance = Balance::default();
+        let mut died = false;
+        for _ in 0..2 * world.calendar().ticks_per_day() {
+            events.clear();
+            world.advance(1, &content, &mut events);
+            let flows = lying.tick(&events, (&world, &content), |_| 0);
+            assert_eq!(flows, [], "nothing taken nor given");
+            assert!(
+                !events
+                    .iter()
+                    .any(|e| matches!(e, Event::WorkStopped { body: b, .. } if *b == body)),
+                "the work outlasts the body"
+            );
+            if events
+                .iter()
+                .any(|e| matches!(e, Event::BodyDied { body: b, .. } if *b == body))
+            {
+                died = true;
+                break;
+            }
+        }
+        assert!(died, "the body dies within two days");
+        let (material, grams) =
+            picked_by_the_dead(&world, body, &mut picked_ahead).expect("dead at its work");
+        assert_eq!(material, gives);
+        assert!(grams > 0, "it had picked");
+        balance.gathered(&content, &material, grams);
+        balance.end_j = lying.held()[0];
+        assert!(balance.end_j > 0, "what it picked lies as the dead's");
+        assert_eq!(balance.lost_j(), 0, "{balance:?}");
+    }
+
     /// On the patch in spring little grows, and since lot 3 a body
     /// without food dies when its fat reserve is spent: its page must
     /// still say what it thought, read before its mind goes with it. The
@@ -9005,7 +9136,11 @@ mod tests {
         // first of twelve seeds from 22 that moves is taken. With the ways
         // round searched (lot 2b of the mental map, 4 December 2026) none
         // of seeds 22 to 34 moves within forty days; seed 35 does (tried
-        // the same day): the first of twelve seeds from 35 is taken.
+        // the same day): the first of twelve seeds from 35 is taken. N1
+        // (10 December 2026, the hearth a place, whose a thing is a
+        // belief): none of 35 to 47 moves, seed 48 does; twelve from 37.
+        // The handful taken back (N1, 10 December 2026): none of 1 to 12
+        // moves, seed 13 does; twelve from 2.
         let mut rules = content().clone();
         rules.needs.doubt = None;
         if let Some(learning) = rules.needs.learning.as_mut() {
@@ -9013,7 +9148,7 @@ mod tests {
                 .clues
                 .retain(|(name, _)| name != "near_cough" && name != "drank_kept");
         }
-        let report = (35..=46)
+        let report = (2..=13)
             .map(|seed| {
                 let settings = Settings {
                     days: 40,

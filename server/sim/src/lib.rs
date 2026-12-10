@@ -1183,9 +1183,22 @@ pub struct Item {
     /// the ground, in a store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     within: Option<ItemId>,
+    /// The body that last laid it on the ground (N1, 10 December 2026: who
+    /// holds it): a drop, a death (the dead's own things), a hollow torn
+    /// or a thing burnt let fall, a gesture's product fallen at the feet.
+    /// A fact of the world, like where it lies, kept while it is carried
+    /// again (its holder is then its place). `None`: the ground's own, or
+    /// a fire's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    laid_by: Option<BodyId>,
 }
 
 impl Item {
+    /// The body that last laid it on the ground, if any (N1).
+    pub fn laid_by(&self) -> Option<BodyId> {
+        self.laid_by
+    }
+
     /// The hollow it was folded into, in millilitres; 0: none.
     pub fn hollow_ml(&self) -> u32 {
         self.hollow_ml
@@ -1247,6 +1260,7 @@ impl Item {
             place: self.place,
             hollow_ml: 0,
             within: self.within,
+            laid_by: self.laid_by,
         })
     }
 
@@ -1365,17 +1379,6 @@ pub enum Intention {
     },
     /// Lay a carried item on the body's tile.
     Drop {
-        /// Who.
-        body: BodyId,
-        /// What.
-        item: ItemId,
-    },
-    /// Lay a carried item in a store a brain keeps at the body's tile: a
-    /// hearth's reserve (D58, the ledger). It leaves the ground and the
-    /// world's items for a record no look reads ([`World::kept`]): eaten
-    /// from there, it feeds the body with no item made; taken away, it is
-    /// an item again. Refused as a drop is.
-    Keep {
         /// Who.
         body: BodyId,
         /// What.
@@ -1602,9 +1605,7 @@ impl Intention {
                 Some((ItemAct::Eat, item))
             }
             Intention::PickUp { item, .. } => Some((ItemAct::PickUp, item)),
-            Intention::Drop { item, .. } | Intention::Keep { item, .. } => {
-                Some((ItemAct::Drop, item))
-            }
+            Intention::Drop { item, .. } => Some((ItemAct::Drop, item)),
             Intention::Hold { item, .. } => Some((ItemAct::Hold, item)),
             Intention::Stow { item, .. } => Some((ItemAct::Stow, item)),
             _ => None,
@@ -1620,7 +1621,6 @@ impl Intention {
             | Intention::Carry { body, .. }
             | Intention::PickUp { body, .. }
             | Intention::Drop { body, .. }
-            | Intention::Keep { body, .. }
             | Intention::Hold { body, .. }
             | Intention::Stow { body, .. }
             | Intention::Drink { body, .. }
@@ -2000,7 +2000,8 @@ pub enum Event {
         /// The item in hand now, if any.
         item: Option<ItemId>,
     },
-    /// An item appeared on the ground.
+    /// An item appeared on the ground: laid, left by a death, spilt from
+    /// a torn hollow, the rest of a heap a handful was taken from.
     ItemAdded {
         /// Which.
         item: ItemId,
@@ -2012,24 +2013,49 @@ pub enum Event {
         at: Pos,
         /// Its chunk's version right after it ([`World::chunk_version`]).
         version: ground::Version,
+        /// The body it left or that moved it (N1, 10 December 2026: every
+        /// move names the person); `None`: the world's own.
+        by: Option<BodyId>,
     },
-    /// Food laid in a store a brain keeps ([`Intention::Keep`], D58), or
-    /// what is left of it after a meal from it: off the ground, no chunk
-    /// changes.
-    Kept {
-        /// Which.
+    /// Food laid on a tile joined the heap lying there of the same food,
+    /// laid by the same body and going spoiled the same journée (N1, 10
+    /// December 2026: one way of setting a thing down; D58's heaps, at the
+    /// hearth as anywhere): the item laid is no more.
+    Joined {
+        /// The item laid.
         item: ItemId,
-        /// The record that holds it now: itself, or the heap of the same
-        /// food spoiling the same day at that tile that it joined (D58,
-        /// amended 26 November 2026: the ledger keeps heaps).
+        /// The heap that took it in.
         into: ItemId,
         /// Content id of its material.
         material: String,
-        /// Its mass, in grams: what was laid, or what is left after a
-        /// meal.
+        /// The grams laid.
+        laid_g: u32,
+        /// The heap's grams now.
         mass_g: u32,
-        /// The tile it is kept at.
+        /// The tile.
         at: Pos,
+        /// Its chunk's version right after it ([`World::chunk_version`]).
+        version: ground::Version,
+        /// Who laid it.
+        by: BodyId,
+    },
+    /// A thing lying is lighter where it lies (N1, 10 December 2026): a
+    /// bite eaten from it, a handful taken from a heap.
+    ItemChanged {
+        /// Which.
+        item: ItemId,
+        /// Content id of its material.
+        material: String,
+        /// Its grams now.
+        mass_g: u32,
+        /// The grams it lost.
+        lost_g: u32,
+        /// Where it lies.
+        at: Pos,
+        /// Its chunk's version right after it ([`World::chunk_version`]).
+        version: ground::Version,
+        /// Who ate or took.
+        by: Option<BodyId>,
     },
     /// A body was burnt this minute (the burn, D62 amended 2 December
     /// 2026): standing where something burns, or holding a thing burnt
@@ -2048,7 +2074,8 @@ pub enum Event {
         /// It was asleep: the pain woke it.
         asleep: bool,
     },
-    /// An item is gone from the ground.
+    /// An item is gone from the ground: picked up, eaten whole, spoiled,
+    /// burnt.
     ItemRemoved {
         /// Which.
         item: ItemId,
@@ -2056,6 +2083,8 @@ pub enum Event {
         at: Pos,
         /// Its chunk's version right after it ([`World::chunk_version`]).
         version: ground::Version,
+        /// Who took or ate it (N1); `None`: the world's own.
+        by: Option<BodyId>,
     },
     /// A child was born where its mother stood, carried by her (D49).
     BodyBorn {
@@ -2434,47 +2463,12 @@ pub struct World {
     /// before, when the rot reads every item.
     #[serde(skip)]
     gone_materials: Option<BTreeSet<String>>,
-    /// The food kept in the stores the brains keep (D58, a hearth's
-    /// reserve as a ledger): records, by id, each where it is kept, no
-    /// longer items of the world nor lying on the ground, so that no look
-    /// reads them. Only the vivarium's brains keep food (D50): never
-    /// persisted, as the minds are not; the server's worlds hold none.
-    #[serde(skip)]
-    kept: BTreeMap<ItemId, Item>,
     /// Each body's ticks of toil since the day began and the fatigue it
     /// felt over them, summed, in points (D61): what the day's effort
     /// cost, read by its mind at nightfall ([`World::effort_today`]).
     /// Never stored: a world loaded mid-day counts from then.
     #[serde(skip)]
     effort: Efforts,
-    /// The records of `kept` by chunk, to find the heap a laid item joins
-    /// (`World::keep`). Derived from `kept`.
-    #[serde(skip)]
-    kept_in: BTreeMap<ChunkPos, BTreeSet<ItemId>>,
-    /// How many times `kept` changed (a record laid, joined, eaten from,
-    /// taken away, spoiled): a brain's reading of its stores holds while
-    /// this does not move ([`World::kept_changes`]). Never persisted, as
-    /// `kept` is not.
-    #[serde(skip)]
-    kept_changes: u64,
-    /// Each record of `kept` with [`World::kept_changes`] when it last
-    /// changed (laid, joined, eaten from): a reading of a record holds
-    /// while its stamp does ([`World::kept_stamp`]). Derived from `kept`'s
-    /// changes, never persisted.
-    #[serde(skip)]
-    kept_stamps: BTreeMap<ItemId, u64>,
-    /// Each chunk with [`World::kept_changes`] when a record kept there
-    /// last changed (laid, joined, eaten from, taken away, spoiled): a
-    /// reading of the stores of a chunk holds while this does not move
-    /// ([`World::kept_changes_in`]). Derived, never persisted.
-    #[serde(skip)]
-    kept_chunks: BTreeMap<ChunkPos, u64>,
-    /// How many items each record of `kept` was laid as (D58, amended
-    /// 26 November 2026: « une fois 125 noisettes », a heap knows its
-    /// count): a bite from a heap is one of them at most, as a bite from
-    /// the item laid was. Derived from `kept`'s changes, never persisted.
-    #[serde(skip)]
-    kept_parts: BTreeMap<ItemId, u32>,
     /// The content's spawn rules the natural items follow, set with the
     /// kinds of tree ([`World::take_content`]). Never persisted.
     #[serde(skip)]
@@ -2700,13 +2694,7 @@ impl<'de> serde::Deserialize<'de> for World {
             food_materials: None,
             perishing: BTreeSet::new(),
             gone_materials: None,
-            kept: BTreeMap::new(),
             effort: Efforts::default(),
-            kept_in: BTreeMap::new(),
-            kept_changes: 0,
-            kept_stamps: BTreeMap::new(),
-            kept_chunks: BTreeMap::new(),
-            kept_parts: BTreeMap::new(),
             spawns: Vec::new(),
             pending: Vec::new(),
             grow_due: true,
@@ -2848,13 +2836,7 @@ impl World {
             food_materials: None,
             perishing: BTreeSet::new(),
             gone_materials: None,
-            kept: BTreeMap::new(),
             effort: Efforts::default(),
-            kept_in: BTreeMap::new(),
-            kept_changes: 0,
-            kept_stamps: BTreeMap::new(),
-            kept_chunks: BTreeMap::new(),
-            kept_parts: BTreeMap::new(),
             spawns: Vec::new(),
             pending: Vec::new(),
             grow_due: true,
@@ -3725,6 +3707,15 @@ impl World {
             .flat_map(|ids| ids.iter().map(|(&id, &pos)| (id, pos)))
     }
 
+    /// Whether `material` is food, as the content this world was given
+    /// says ([`World::take_content`]); a world not given it knows no food.
+    #[must_use]
+    pub fn is_food(&self, material: &str) -> bool {
+        self.food_materials
+            .as_ref()
+            .is_some_and(|food| food.contains(material))
+    }
+
     /// The stored items lying in `chunk` that are food, in id order
     /// (lesson 2 bis, 7 December 2026): of [`Self::laid_in`], what a look
     /// for food wants, sorted out once as each is laid, so that a look
@@ -3744,82 +3735,6 @@ impl World {
     /// A stored item by id (natural items are stored once taken).
     pub fn item(&self, id: ItemId) -> Option<&Item> {
         self.items.get(&id)
-    }
-
-    /// The record of food kept in a store by id ([`Intention::Keep`],
-    /// D58): its material, grams, the tick it was made and where it is
-    /// kept. Not an item of the world: [`World::item`] does not find it.
-    pub fn kept(&self, id: ItemId) -> Option<&Item> {
-        self.kept.get(&id)
-    }
-
-    /// How many times the records kept in stores changed since the world
-    /// was made or read back (D58): what a brain reads of its stores holds
-    /// while this does not move, but for the food that spoils meanwhile.
-    #[must_use]
-    pub fn kept_changes(&self) -> u64 {
-        self.kept_changes
-    }
-
-    /// [`World::kept_changes`] when a record kept in `chunk` last changed:
-    /// what a brain reads of the stores of that chunk holds while this
-    /// does not move. 0 for a chunk where nothing was ever kept.
-    #[must_use]
-    pub(crate) fn kept_changes_in(&self, chunk: ChunkPos) -> u64 {
-        self.kept_chunks.get(&chunk).copied().unwrap_or(0)
-    }
-
-    /// [`World::kept_changes`] when the record `id` kept in a store last
-    /// changed: what a brain read of it holds while this does not move.
-    /// `None` for no record kept.
-    #[must_use]
-    pub(crate) fn kept_stamp(&self, id: ItemId) -> Option<u64> {
-        self.kept_stamps.get(&id).copied()
-    }
-
-    /// A record kept at `at` changed: `record`, laid, joined or eaten
-    /// from, stamped now; `None`, a record let go. Counted in the world's
-    /// changes of its stores and in those of its chunk.
-    fn kept_changed(&mut self, at: Option<Pos>, record: Option<ItemId>) {
-        self.kept_changes += 1;
-        if let Some(at) = at {
-            self.kept_chunks.insert(at.chunk(), self.kept_changes);
-        }
-        if let Some(id) = record {
-            self.kept_stamps.insert(id, self.kept_changes);
-        }
-    }
-
-    /// An item of the world, or a record kept in a store.
-    fn item_or_kept(&self, id: ItemId) -> Option<&Item> {
-        self.items.get(&id).or_else(|| self.kept.get(&id))
-    }
-
-    /// Lets go of the record `id` kept in a store, and of its chunk's
-    /// note of it.
-    fn unkeep(&mut self, id: ItemId) -> Option<Item> {
-        let record = self.kept.remove(&id)?;
-        self.kept_stamps.remove(&id);
-        self.kept_changed(record.pos(), None);
-        self.kept_parts.remove(&id);
-        if let Some(pos) = record.pos()
-            && let Some(ids) = self.kept_in.get_mut(&pos.chunk())
-        {
-            ids.remove(&id);
-            if ids.is_empty() {
-                self.kept_in.remove(&pos.chunk());
-            }
-        }
-        Some(record)
-    }
-
-    /// The records kept in stores in `chunk`, in no order.
-    pub(crate) fn kept_in(&self, chunk: ChunkPos) -> impl Iterator<Item = &Item> + '_ {
-        self.kept_in
-            .get(&chunk)
-            .into_iter()
-            .flatten()
-            .filter_map(|id| self.kept.get(id))
     }
 
     /// Notes a stored item lying in a chunk: a change to what the chunk
@@ -3954,34 +3869,10 @@ impl World {
                 place: Place::Ground { pos },
                 hollow_ml: 0,
                 within: None,
+                laid_by: None,
             },
         );
         self.lay(id, pos.chunk());
-        id
-    }
-
-    /// A record of `mass_g` grams of `material` kept in a store at `pos`,
-    /// as a body lays one ([`Intention::Keep`], D58), made now: for the
-    /// tests.
-    #[cfg(test)]
-    pub(crate) fn spawn_kept(&mut self, material: &str, mass_g: u32, pos: Pos) -> ItemId {
-        let id = ItemId(self.next_item);
-        self.next_item += 1;
-        self.kept.insert(
-            id,
-            Item {
-                id,
-                material: material.to_owned(),
-                mass_g: mass_g.max(1),
-                made: self.tick,
-                place: Place::Ground { pos },
-                hollow_ml: 0,
-                within: None,
-            },
-        );
-        self.kept_in.entry(pos.chunk()).or_default().insert(id);
-        self.kept_changed(Some(pos), Some(id));
-        self.kept_parts.insert(id, 1);
         id
     }
 
@@ -4927,6 +4818,8 @@ impl World {
             };
             dropped.place = Place::Ground { pos: at };
             dropped.within = None;
+            // Its things lie as its own (N1): laid by the dead.
+            dropped.laid_by = Some(id);
             let material = dropped.material.clone();
             let mass_g = dropped.mass_g;
             self.lay(item, at.chunk());
@@ -4937,6 +4830,7 @@ impl World {
                 mass_g,
                 at,
                 version,
+                by: Some(id),
             });
         }
         let corpse_g = rules.material("corpse").map_or(1, Material::mass_g);
@@ -4948,6 +4842,7 @@ impl World {
             mass_g: corpse_g,
             at,
             version: self.chunk_version(at.chunk()),
+            by: None,
         });
         events.push(Event::BodyDied {
             body: id,
@@ -5027,7 +4922,6 @@ impl World {
             } => self.hand_infant(id, infant, carrier, rules),
             Intention::PickUp { body: id, item } => self.pick_up(id, item, rules, events),
             Intention::Drop { body: id, item } => self.drop(id, item, rules, events),
-            Intention::Keep { body: id, item } => self.keep(id, item, rules, events),
             Intention::Hold { body: id, item } => self.hold(id, item, rules, events),
             Intention::Stow { body: id, item } => self.stow(id, item, rules, events),
             Intention::Drink { body: id, at } => self.drink(id, at, events),
@@ -5135,10 +5029,6 @@ impl World {
                 (self.bodies[carrier].pos(), Refusal::NotCarried)
             }
             Some(Place::Ground { pos }) => (pos, Refusal::OutOfReach),
-            None if self.kept.contains_key(&item) => match self.kept.get(&item).map(|k| k.place) {
-                Some(Place::Ground { pos }) => (pos, Refusal::OutOfReach),
-                _ => return Err(Refusal::Unknown),
-            },
             None => match items::tile_of(item) {
                 Some(tile) => (tile, Refusal::OutOfReach),
                 None => return Err(Refusal::Unknown),
@@ -5161,7 +5051,7 @@ impl World {
     /// carried by it, or neither ([`World::sight`] says why not).
     fn reach(&self, index: usize, item: ItemId) -> Result<Place, Refusal> {
         self.sight(index, item)?;
-        self.item_or_kept(item)
+        self.item(item)
             .map(|found| found.place)
             .ok_or(Refusal::Unknown)
     }
@@ -5488,6 +5378,7 @@ impl World {
                     place: Place::Carried { body: id },
                     hollow_ml: 0,
                     within: None,
+                    laid_by: None,
                 },
             );
             let body = &mut self.bodies[index];
@@ -5529,8 +5420,7 @@ impl World {
     /// Has the item `id` spoiled (D16, D45)? False when there is no such
     /// item.
     pub fn is_spoiled(&self, id: ItemId, rules: &Content) -> bool {
-        self.item_or_kept(id)
-            .is_some_and(|item| self.spoiled(item, rules))
+        self.item(id).is_some_and(|item| self.spoiled(item, rules))
     }
 
     /// Has `item` spoiled (D16, D45)? Food does, its content's keeping
@@ -5543,22 +5433,12 @@ impl World {
     }
 
     /// The tick from which `item` is spoiled (D16, D45), `None` for what
-    /// never spoils nor wears. A record kept in a store spoils by the
-    /// journée (D58, amended 26 November 2026): good until the start of
-    /// the journée its heap goes (by the content's `heap_days`), all of it
-    /// then.
+    /// never spoils nor wears: its keeping (or wear) after it was made,
+    /// wherever it lies or is carried, a heap as old as its oldest part
+    /// (N1, 10 December 2026: one law; the ledger's "by the journée" is
+    /// gone with the ledger).
     #[must_use]
     pub fn spoils_at(&self, item: &Item, rules: &Content) -> Option<u64> {
-        if self.kept.contains_key(&item.id) {
-            let day = self.heap_goes_on(item, rules)?;
-            return Some(day * self.calendar.ticks_per_day());
-        }
-        self.spoils_loose_at(item, rules)
-    }
-
-    /// The tick from which `item` is spoiled, kept or not: its keeping
-    /// (or wear) after it was made.
-    fn spoils_loose_at(&self, item: &Item, rules: &Content) -> Option<u64> {
         let material = rules.material(&item.material)?;
         let per_cycle = self.calendar.days_per_cycle();
         let days = match material.food {
@@ -5577,34 +5457,13 @@ impl World {
     /// ground, carried. Done as each day starts; till then, spoiled food
     /// is refused to who would eat it.
     fn spoil(&mut self, rules: &Content, events: &mut Vec<Event>) {
-        let mut gone: Vec<ItemId> = self
+        let gone: Vec<ItemId> = self
             .items
             .values()
             .filter(|item| self.spoiled(item, rules))
             .map(|item| item.id)
             .collect();
-        // Food kept in a store spoils there as anywhere (D58): told in the
-        // order of the ids, as if it lay among the items.
-        let kept_from = gone.len();
-        gone.extend(
-            self.kept
-                .values()
-                .filter(|item| self.spoiled(item, rules))
-                .map(|item| item.id),
-        );
-        if gone.len() > kept_from {
-            gone.sort_unstable();
-        }
         for id in gone {
-            if let Some(record) = self.unkeep(id) {
-                events.push(Event::Spoiled {
-                    item: id,
-                    material: record.material,
-                    grams: record.mass_g,
-                    holder: None,
-                });
-                continue;
-            }
             let Some(item) = self.remove_item(id) else {
                 continue;
             };
@@ -5620,6 +5479,7 @@ impl World {
                         item: id,
                         at: pos,
                         version: self.chunk_version(pos.chunk()),
+                        by: None,
                     });
                 }
                 Place::Carried { body } => {
@@ -5711,6 +5571,7 @@ impl World {
                 item: id,
                 at: pos,
                 version: self.chunk_version(pos.chunk()),
+                by: None,
             });
         }
     }
@@ -5802,7 +5663,8 @@ impl World {
     ) {
         let id = self.bodies[index].id;
         let Some((material, mass_g)) = self
-            .item_or_kept(item)
+            .items
+            .get(&item)
             .map(|i| (i.material.clone(), i.mass_g))
         else {
             return Self::refuse(events, id, ItemAct::Eat, item, Refusal::Unknown);
@@ -5811,7 +5673,8 @@ impl World {
             return Self::refuse(events, id, ItemAct::Eat, item, Refusal::NotFood);
         };
         if self
-            .item_or_kept(item)
+            .items
+            .get(&item)
             .is_some_and(|i| self.spoiled(i, rules))
         {
             return Self::refuse(events, id, ItemAct::Eat, item, Refusal::Spoiled);
@@ -5823,8 +5686,7 @@ impl World {
             self.bodies[eater].condition.room_j(needs) / u64::from(food.energy_kj_per_kg).max(1);
         let grams = mass_g
             .min(needs.meal_g)
-            .min(u32::try_from(room_g).unwrap_or(u32::MAX))
-            .min(self.part_g(item));
+            .min(u32::try_from(room_g).unwrap_or(u32::MAX));
         if grams == 0 {
             return Self::refuse(events, id, ItemAct::Eat, item, Refusal::Sated);
         }
@@ -5838,38 +5700,20 @@ impl World {
             c.gut_j += eaten_j;
         }
         c.set_appetite(needs);
+        let by = Some(self.bodies[eater].id);
         match place {
-            Place::Ground { .. } if self.kept.contains_key(&item) => {
-                self.eaten_kept(item, grams, events);
-            }
             Place::Ground { pos } if whole => {
                 self.remove_item(item);
                 events.push(Event::ItemRemoved {
                     item,
                     at: pos,
                     version: self.chunk_version(pos.chunk()),
+                    by,
                 });
             }
             Place::Ground { pos } => {
-                // Told as the item gone and laid again, lighter: the
-                // chunk changes twice, its holders follow both.
-                self.lift(item, pos.chunk());
-                events.push(Event::ItemRemoved {
-                    item,
-                    at: pos,
-                    version: self.chunk_version(pos.chunk()),
-                });
-                if let Some(left) = self.items.get_mut(&item) {
-                    left.mass_g -= grams;
-                }
-                self.lay(item, pos.chunk());
-                events.push(Event::ItemAdded {
-                    item,
-                    material: material.clone(),
-                    mass_g: mass_g - grams,
-                    at: pos,
-                    version: self.chunk_version(pos.chunk()),
-                });
+                // Lighter where it lies (N1: one event, the eater named).
+                self.lighter(item, pos, grams, by, events);
             }
             Place::Carried { .. } if whole => {
                 self.remove_item(item);
@@ -5923,12 +5767,11 @@ impl World {
             .iter()
             .filter_map(|i| self.item(*i))
             .fold(0_u32, |sum, i| sum.saturating_add(i.mass_g));
-        let mass = self
-            .item_or_kept(item)
-            .map_or(0, Item::mass_g)
-            .saturating_add(within_g);
+        let own_g = self.items.get(&item).map_or(0, Item::mass_g);
+        let mass = own_g.saturating_add(within_g);
         let food = self
-            .item_or_kept(item)
+            .items
+            .get(&item)
             .and_then(|i| rules.material(&i.material))
             .is_some_and(|m| m.food.is_some());
         let body = &self.bodies[index];
@@ -5937,9 +5780,10 @@ impl World {
         } else {
             body.capacity_g(&rules.movement).saturating_sub(body.load_g)
         };
-        // A heap of a store is taken by the handful (D58, amended 26
-        // November 2026): what the arms and the load allow, the rest left.
-        let take = if self.kept.contains_key(&item) {
+        // A heap of food is taken by the handful (D58, amended 26 November
+        // 2026; N1, 10 December 2026: anywhere, one law): what the arms
+        // and the load allow, the rest left lying.
+        let take = if food && inside.is_empty() {
             mass.min(room)
         } else {
             mass
@@ -5948,65 +5792,63 @@ impl World {
             return Self::refuse(events, id, ItemAct::PickUp, item, Refusal::TooHeavy);
         }
         self.wake(index, events);
-        // Taken away from a store (D58): the record is an item again, the
-        // same, carried; nothing lay on the ground. Taken in part, the
-        // part taken is the item, and the rest stays kept, a record of its
-        // own (`Event::Kept` names it).
-        let parts = self.kept_parts.get(&item).copied();
-        let from_store = if let Some(mut record) = self.unkeep(item) {
-            let rest_id = ItemId(self.next_item);
-            if let Some(rest) = record.split(rest_id, mass - take) {
-                // The rest keeps its share of the heap's count.
-                let left = u64::from(parts.unwrap_or(1)) * u64::from(rest.mass_g) / u64::from(mass);
-                self.kept_parts
-                    .insert(rest_id, u32::try_from(left).unwrap_or(u32::MAX).max(1));
-                self.next_item += 1;
-                if let Place::Ground { pos: at } = rest.place {
-                    events.push(Event::Kept {
-                        item,
-                        into: rest_id,
-                        material: rest.material.clone(),
-                        mass_g: rest.mass_g,
-                        at,
-                    });
-                    self.kept_in.entry(at.chunk()).or_default().insert(rest_id);
-                }
-                let at = rest.pos();
-                self.kept.insert(rest_id, rest);
-                self.kept_changed(at, Some(rest_id));
+        // Taken in part (N1, 10 December 2026): the heap stays where it
+        // lies, lighter, laid by whom it was; the handful is a thing of its
+        // own, carried.
+        let taken = if take < own_g {
+            let part = ItemId(self.next_item);
+            let Some(handful) = self.items.get_mut(&item).and_then(|h| h.split(part, take)) else {
+                return Self::refuse(events, id, ItemAct::PickUp, item, Refusal::TooHeavy);
+            };
+            self.next_item += 1;
+            self.items.insert(part, handful);
+            if let Some(taken) = self.items.get_mut(&part) {
+                taken.place = Place::Carried { body: id };
+                taken.within = None;
             }
-            record.place = Place::Carried { body: id };
-            self.items.insert(item, record);
-            true
+            let (material, mass_g) = self
+                .items
+                .get(&item)
+                .map_or((String::new(), 0), |h| (h.material.clone(), h.mass_g));
+            self.change(pos.chunk(), |_| {});
+            events.push(Event::ItemChanged {
+                item,
+                material,
+                mass_g,
+                lost_g: take,
+                at: pos,
+                version: self.chunk_version(pos.chunk()),
+                by: Some(id),
+            });
+            part
         } else {
             if let Some(taken) = self.items.get_mut(&item) {
                 taken.place = Place::Carried { body: id };
                 // Taken out of the hollow it lay in, if any.
                 taken.within = None;
-                self.lift(item, pos.chunk());
             }
+            self.lift(item, pos.chunk());
             self.take_inside(index, (&inside, pos), events);
-            false
-        };
-        let body = &mut self.bodies[index];
-        let in_hand = body.held.is_none();
-        if in_hand {
-            body.held = Some(item);
-        } else {
-            body.carried.push(item);
-        }
-        if !from_store {
             events.push(Event::ItemRemoved {
                 item,
                 at: pos,
                 version: self.chunk_version(pos.chunk()),
+                by: Some(id),
             });
+            item
+        };
+        let body = &mut self.bodies[index];
+        let in_hand = body.held.is_none();
+        if in_hand {
+            body.held = Some(taken);
+        } else {
+            body.carried.push(taken);
         }
         self.inventory_changed(index, rules, events);
         if in_hand {
             events.push(Event::BodyHolds {
                 body: id,
-                item: Some(item),
+                item: Some(taken),
             });
         }
     }
@@ -6039,16 +5881,52 @@ impl World {
         };
         dropped.place = Place::Ground { pos: at };
         dropped.within = None;
+        dropped.laid_by = Some(id);
         let material = dropped.material.clone();
         let mass_g = dropped.mass_g;
-        self.lay(item, at.chunk());
-        events.push(Event::ItemAdded {
-            item,
-            material,
-            mass_g,
-            at,
-            version: self.chunk_version(at.chunk()),
+        // One way of setting a thing down (N1, 10 December 2026): food
+        // laid where a heap of it lies, laid by the same body and going
+        // spoiled the same journée, joins it, at a hearth as anywhere
+        // (D58's heaps, the project lead, 26 November 2026: « 125
+        // noisettes, ce n'est pas 125 fois une noisette mais une fois 125
+        // noisettes »).
+        let joined = self.heap_for(item, at, rules).and_then(|heap| {
+            let laid = self.items.remove(&item)?;
+            let Some(into) = self.items.get_mut(&heap) else {
+                self.items.insert(item, laid);
+                return None;
+            };
+            match into.merge(laid) {
+                Ok(()) => Some(heap),
+                Err(laid) => {
+                    self.items.insert(item, laid);
+                    None
+                }
+            }
         });
+        if let Some(into) = joined {
+            self.change(at.chunk(), |_| {});
+            events.push(Event::Joined {
+                item,
+                into,
+                material,
+                laid_g: mass_g,
+                mass_g: self.items.get(&into).map_or(mass_g, Item::mass_g),
+                at,
+                version: self.chunk_version(at.chunk()),
+                by: id,
+            });
+        } else {
+            self.lay(item, at.chunk());
+            events.push(Event::ItemAdded {
+                item,
+                material,
+                mass_g,
+                at,
+                version: self.chunk_version(at.chunk()),
+                by: Some(id),
+            });
+        }
         self.inventory_changed(index, rules, events);
         if was_held {
             events.push(Event::BodyHolds {
@@ -6058,136 +5936,68 @@ impl World {
         }
     }
 
-    /// What is left of the record `item` kept in a store once `grams` of
-    /// it are eaten (D58): lighter, or gone; nothing lay on the ground, no
-    /// chunk changes.
-    fn eaten_kept(&mut self, item: ItemId, grams: u32, events: &mut Vec<Event>) {
-        if grams >= self.part_g(item)
-            && let Some(parts) = self.kept_parts.get_mut(&item)
-        {
-            *parts = parts.saturating_sub(1).max(1);
-        }
-        let Some(left) = self.kept.get_mut(&item) else {
+    /// The thing lying `item` at `pos` is `grams` lighter where it lies
+    /// (N1, 10 December 2026): a bite eaten from it, told once, `by` who
+    /// ate.
+    fn lighter(
+        &mut self,
+        item: ItemId,
+        pos: Pos,
+        grams: u32,
+        by: Option<BodyId>,
+        events: &mut Vec<Event>,
+    ) {
+        let Some(left) = self.items.get_mut(&item) else {
             return;
         };
-        if left.mass_g <= grams {
-            self.unkeep(item);
-            return;
-        }
         left.mass_g -= grams;
-        let (material, mass_g, place, at) =
-            (left.material.clone(), left.mass_g, left.place, left.pos());
-        self.kept_changed(at, Some(item));
-        if let Place::Ground { pos } = place {
-            events.push(Event::Kept {
-                item,
-                into: item,
-                material,
-                mass_g,
-                at: pos,
-            });
-        }
+        let (material, mass_g) = (left.material.clone(), left.mass_g);
+        self.change(pos.chunk(), |_| {});
+        events.push(Event::ItemChanged {
+            item,
+            material,
+            mass_g,
+            lost_g: grams,
+            at: pos,
+            version: self.chunk_version(pos.chunk()),
+            by,
+        });
     }
 
-    /// What one of the items a record kept in a store was laid as weighs,
-    /// on average, rounded up (D58, amended 26 November 2026): a bite
-    /// from it is that at most. Anything else: no bound.
-    fn part_g(&self, item: ItemId) -> u32 {
-        match (self.kept.get(&item), self.kept_parts.get(&item)) {
-            (Some(record), Some(&parts)) => record.mass_g.div_ceil(parts.max(1)),
-            _ => u32::MAX,
-        }
-    }
-
-    /// The journée at whose start a heap kept in a store holding `item`
-    /// goes spoiled, by its number (D58, amended 26 November 2026): the
-    /// journée whose start would take `item` away loose (D45: spoiled food
-    /// goes as each journée starts), brought down to the first of its
-    /// band of the content's `heap_days` journées (1: that very journée).
-    /// `None` for what never spoils nor wears.
+    /// The journée at whose start a heap holding `item` goes spoiled, by
+    /// its number (D58, amended 26 November 2026): the journée whose start
+    /// takes `item` away (D45: spoiled food goes as each journée starts),
+    /// brought down to the first of its band of the content's `heap_days`
+    /// journées (1: that very journée). `None` for what never spoils nor
+    /// wears.
     fn heap_goes_on(&self, item: &Item, rules: &Content) -> Option<u64> {
         let per_day = self.calendar.ticks_per_day().max(1);
-        let day = self.spoils_loose_at(item, rules)?.div_ceil(per_day);
+        let day = self.spoils_at(item, rules)?.div_ceil(per_day);
         let band = u64::from(rules.needs.pooling.heap_days.max(1));
         Some(day / band * band)
     }
 
-    /// The record kept at `at` that `record` would join (D58, amended 26
-    /// November 2026): of the same food, its heap going spoiled at the
-    /// start of the same journée.
-    fn heap_for(&self, record: &Item, at: Pos, rules: &Content) -> Option<ItemId> {
-        let day = self.heap_goes_on(record, rules)?;
-        self.kept_in(at.chunk())
-            .filter(|heap| heap.pos() == Some(at) && heap.material == record.material)
+    /// The heap lying at `at` that the food `item`, laid there, joins (N1,
+    /// 10 December 2026; D58, amended 26 November 2026): of the same food,
+    /// loose, laid by the same body, its heap going spoiled at the start
+    /// of the same journée.
+    fn heap_for(&self, item: ItemId, at: Pos, rules: &Content) -> Option<ItemId> {
+        let laid = self.items.get(&item)?;
+        if laid.hollow_ml > 0 || rules.material(&laid.material)?.food.is_none() {
+            return None;
+        }
+        let day = self.heap_goes_on(laid, rules)?;
+        self.food_laid_in(at.chunk())
+            .filter(|heap| {
+                heap.id != item
+                    && heap.pos() == Some(at)
+                    && heap.within.is_none()
+                    && heap.hollow_ml == 0
+                    && heap.material == laid.material
+                    && heap.laid_by == laid.laid_by
+            })
             .find(|heap| self.heap_goes_on(heap, rules) == Some(day))
             .map(Item::id)
-    }
-
-    /// Lays a carried item in a store a brain keeps ([`Intention::Keep`],
-    /// D58): refused as a drop is; the item leaves the world's items for a
-    /// record kept at the body's tile, off the ground. **Heaps** (the
-    /// project lead, 26 November 2026: « 125 noisettes, ce n'est pas 125
-    /// fois une noisette mais une fois 125 noisettes »): a record of the
-    /// same food whose heap goes spoiled at the start of the same journée
-    /// ([`World::heap_goes_on`]) kept at that tile takes it in, dated as
-    /// the older of the two ([`Item::merge`]); the item laid is no more.
-    fn keep(&mut self, id: BodyId, item: ItemId, rules: &Content, events: &mut Vec<Event>) {
-        let Some(index) = self.index_of(id) else {
-            return Self::refuse(events, id, ItemAct::Drop, item, Refusal::Unknown);
-        };
-        if !self.bodies[index].has(item) {
-            let reason = self.not_had(item);
-            return Self::refuse(events, id, ItemAct::Drop, item, reason);
-        }
-        if self.is_liquid(item, rules) {
-            return Self::refuse(events, id, ItemAct::Drop, item, Refusal::Unknown);
-        }
-        self.wake(index, events);
-        let at = self.bodies[index].pos();
-        let was_held = self.bodies[index].held == Some(item);
-        self.bodies[index].let_go(item);
-        let Some(mut record) = self.items.remove(&item) else {
-            return;
-        };
-        record.place = Place::Ground { pos: at };
-        record.within = None;
-        let (material, mass_g) = (record.material.clone(), record.mass_g);
-        let mut into = item;
-        let heap = self
-            .heap_for(&record, at, rules)
-            .and_then(|heap| Some((heap, self.kept.get_mut(&heap)?)));
-        let left = match heap {
-            Some((heap, held)) => match held.merge(record) {
-                Ok(()) => {
-                    into = heap;
-                    None
-                }
-                Err(record) => Some(record),
-            },
-            None => Some(record),
-        };
-        if let Some(record) = left {
-            self.kept.insert(item, record);
-            self.kept_in.entry(at.chunk()).or_default().insert(item);
-            self.kept_parts.insert(item, 1);
-        } else if let Some(parts) = self.kept_parts.get_mut(&into) {
-            *parts = parts.saturating_add(1);
-        }
-        self.kept_changed(Some(at), Some(into));
-        events.push(Event::Kept {
-            item,
-            into,
-            material,
-            mass_g,
-            at,
-        });
-        self.inventory_changed(index, rules, events);
-        if was_held {
-            events.push(Event::BodyHolds {
-                body: id,
-                item: None,
-            });
-        }
     }
 
     fn hold(&mut self, id: BodyId, item: ItemId, rules: &Content, events: &mut Vec<Event>) {
@@ -9768,73 +9578,64 @@ mod tests {
         assert_eq!(w.items().count(), 2);
     }
 
-    /// A fed world whose body carries `grams` of berries, kept in a store
-    /// at its tile ([`Intention::Keep`], D58), and the events of the keep.
-    fn kept_berries(grams: u32) -> (World, ItemId, Vec<Event>, ground::Version) {
+    /// A fed world whose body carries `grams` of berries and lays them at
+    /// its tile (N1: one way of laying a thing down), and the events of
+    /// the laying.
+    fn laid_berries(grams: u32) -> (World, ItemId, Vec<Event>) {
         let mut w = fed_world();
         let mut events = Vec::new();
         w.advance(500, &rules(), &mut events); // hunger 16
-        let berries = w.spawn_item("berries", grams, Pos::new(1, 1));
+        let (berries, events) = lay(&mut w, "berries", grams, None);
+        (w, berries, events)
+    }
+
+    /// Carried by the body of [`fed_world`] and laid at its tile: `grams`
+    /// of `material`, made at `made` (now when `None`).
+    fn lay(w: &mut World, material: &str, grams: u32, made: Option<Tick>) -> (ItemId, Vec<Event>) {
+        let item = w.spawn_item(material, grams, Pos::new(1, 1));
+        if let Some(made) = made {
+            w.items.get_mut(&item).unwrap().made = made;
+        }
+        let mut events = Vec::new();
         w.queue(Intention::PickUp {
             body: BodyId(1),
-            item: berries,
+            item,
         });
         w.step(&rules(), &mut events);
         events.clear();
-        let version = w.chunk_version(ChunkPos::new(0, 0));
-        w.queue(Intention::Keep {
+        w.queue(Intention::Drop {
             body: BodyId(1),
-            item: berries,
+            item,
         });
         w.step(&rules(), &mut events);
-        (w, berries, events, version)
+        (item, events)
     }
 
     #[test]
-    fn food_kept_in_a_store_leaves_the_world_and_feeds_the_body_directly() {
-        let (mut w, berries, events, version) = kept_berries(100);
-        assert!(events.contains(&Event::Kept {
-            item: berries,
-            into: berries,
-            material: "berries".to_owned(),
-            mass_g: 100,
-            at: Pos::new(1, 1),
-        }));
-        assert!(
-            !events
-                .iter()
-                .any(|e| matches!(e, Event::ItemAdded { .. } | Event::ItemRemoved { .. })),
-            "nothing lies on the ground"
+    fn food_laid_lies_seen_named_after_its_layer_and_is_eaten_where_it_lies() {
+        let (mut w, berries, events) = laid_berries(100);
+        // Told with the one who laid it, and lying: every look sees it.
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::ItemAdded { item, mass_g: 100, at, by: Some(BodyId(1)), .. }
+                if *item == berries && *at == Pos::new(1, 1)
+        )));
+        let item = w.item(berries).unwrap();
+        assert_eq!(
+            item.place(),
+            Place::Ground {
+                pos: Pos::new(1, 1)
+            }
         );
-        // A record, not an item: no look reads it, nor the hands (D58,
-        // amended 26 November 2026: a store is not picked up from).
-        assert!(w.item(berries).is_none());
-        assert!(!w.body(BodyId(1)).unwrap().has(berries));
-        assert_eq!(w.kept(berries).map(Item::pos), Some(Some(Pos::new(1, 1))));
-        assert_eq!(w.items_in(ChunkPos::new(0, 0)).len(), 0);
-        assert_eq!(w.laid_in(ChunkPos::new(0, 0)).count(), 0);
+        assert_eq!(item.laid_by(), Some(BodyId(1)));
         assert!(
-            !w.items_near(Pos::new(1, 1), 2)
+            w.items_near(Pos::new(1, 1), 2)
                 .iter()
                 .any(|i| i.id() == berries)
         );
-        assert_eq!(w.chunk_version(ChunkPos::new(0, 0)), version);
-        // Kept again: refused as a drop of what it does not have.
+        assert_eq!(w.food_laid_in(ChunkPos::new(0, 0)).count(), 1);
+        // Eaten whole where it lies: gone, told with the eater.
         let mut events = Vec::new();
-        w.queue(Intention::Keep {
-            body: BodyId(1),
-            item: berries,
-        });
-        w.step(&rules(), &mut events);
-        assert!(events.contains(&Event::ActRefused {
-            body: BodyId(1),
-            act: ItemAct::Drop,
-            item: berries,
-            reason: Refusal::Unknown,
-        }));
-        // Eaten from the store: the body is fed, the record gone, no item
-        // made, nothing on the ground told.
-        events.clear();
         w.queue(Intention::Eat {
             body: BodyId(1),
             item: berries,
@@ -9847,19 +9648,17 @@ mod tests {
             grams: 100,
             energy_kj: 250,
         }));
-        assert_eq!(condition(&w).hunger.points(), 6);
-        assert!(w.kept(berries).is_none());
-        assert!(w.item(berries).is_none());
-        assert!(!events.iter().any(|e| matches!(
+        assert!(events.iter().any(|e| matches!(
             e,
-            Event::ItemAdded { .. } | Event::ItemRemoved { .. } | Event::Kept { .. }
+            Event::ItemRemoved { item, by: Some(BodyId(1)), .. } if *item == berries
         )));
+        assert!(w.item(berries).is_none());
     }
 
     #[test]
-    fn a_meal_from_a_store_leaves_the_rest_kept_lighter() {
-        let (mut w, berries, _, _) = kept_berries(400);
-        assert!(w.kept(berries).is_some());
+    fn a_bite_from_a_heap_leaves_it_lighter_told_with_the_eater() {
+        // N1: a bite is a meal everywhere, no part of a heap's own.
+        let (mut w, berries, _) = laid_berries(400);
         let mut events = Vec::new();
         w.queue(Intention::Eat {
             body: BodyId(1),
@@ -9874,147 +9673,77 @@ mod tests {
             })
             .unwrap();
         assert!(eaten > 0 && eaten < 400);
-        assert!(events.contains(&Event::Kept {
-            item: berries,
-            into: berries,
-            material: "berries".to_owned(),
-            mass_g: 400 - eaten,
-            at: Pos::new(1, 1),
-        }));
-        assert_eq!(w.kept(berries).map(Item::mass_g), Some(400 - eaten));
-    }
-
-    #[test]
-    fn a_bite_from_a_store_moves_its_record_s_stamp_and_its_chunk_s_count_only() {
-        // Lesson 4 of the price of a thought (7 December 2026): what a
-        // brain read of a store holds while its record and its chunk did
-        // not change.
-        let (mut w, berries, _, _) = kept_berries(400);
-        let far = Pos::new(1000, 1);
-        let other = w.spawn_kept("berries", 100, far);
-        let (here, there) = (Pos::new(1, 1).chunk(), far.chunk());
-        assert_ne!(here, there);
-        let before = (
-            w.kept_stamp(berries),
-            w.kept_stamp(other),
-            w.kept_changes_in(here),
-            w.kept_changes_in(there),
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::ItemChanged { item, mass_g, lost_g, by: Some(BodyId(1)), .. }
+                if *item == berries && *mass_g == 400 - eaten && *lost_g == eaten
+        )));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::ItemAdded { .. } | Event::ItemRemoved { .. })),
+            "the same heap, lighter: nothing removed and added again"
         );
-        assert!(before.0.is_some() && before.1.is_some());
-        let mut events = Vec::new();
-        w.queue(Intention::Eat {
-            body: BodyId(1),
-            item: berries,
-        });
-        w.step(&rules(), &mut events);
-        assert!(w.kept(berries).is_some_and(|k| k.mass_g() < 400));
-        assert!(w.kept_stamp(berries) > before.0, "its record changed");
-        assert_eq!(w.kept_stamp(other), before.1, "the other did not");
-        assert!(w.kept_changes_in(here) > before.2);
-        assert_eq!(w.kept_changes_in(there), before.3);
-        // Eaten whole or taken away, a record has no stamp.
-        w.unkeep(other);
-        assert_eq!(w.kept_stamp(other), None);
-        assert!(w.kept_changes_in(there) > before.3);
-    }
-
-    /// Carried by the body of [`kept_berries`] and kept at its tile:
-    /// `grams` of `material`, made at `made` (now when `None`).
-    fn lay(w: &mut World, material: &str, grams: u32, made: Option<Tick>) -> (ItemId, Vec<Event>) {
-        let item = w.spawn_item(material, grams, Pos::new(1, 1));
-        if let Some(made) = made {
-            w.items.get_mut(&item).unwrap().made = made;
-        }
-        let mut events = Vec::new();
-        w.queue(Intention::PickUp {
-            body: BodyId(1),
-            item,
-        });
-        w.step(&rules(), &mut events);
-        events.clear();
-        w.queue(Intention::Keep {
-            body: BodyId(1),
-            item,
-        });
-        w.step(&rules(), &mut events);
-        (item, events)
+        assert_eq!(w.item(berries).map(Item::mass_g), Some(400 - eaten));
     }
 
     #[test]
-    fn food_laid_in_a_store_joins_the_heap_of_the_same_food_spoiling_the_same_day() {
-        // Berries made at tick ~500 keep three days: taken away spoiled
-        // as day 4 starts (tick 4000).
-        let (mut w, berries, _, _) = kept_berries(100);
-        let made = w.kept(berries).unwrap().made();
-        // More of the same day: one heap of both, dated as the older.
+    fn food_laid_joins_its_own_layer_s_heap_of_the_same_food_spoiling_the_same_journee() {
+        let (mut w, berries, _) = laid_berries(100);
+        let made = w.item(berries).unwrap().made();
+        // More of the same journée, by the same hands: one heap of both,
+        // dated as the older, told with its layer.
         let (more, events) = lay(&mut w, "berries", 50, None);
-        assert!(events.contains(&Event::Kept {
-            item: more,
-            into: berries,
-            material: "berries".to_owned(),
-            mass_g: 50,
-            at: Pos::new(1, 1),
-        }));
-        assert!(w.kept(more).is_none() && w.item(more).is_none());
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Joined { item, into, laid_g: 50, mass_g: 150, by: BodyId(1), .. }
+                if *item == more && *into == berries
+        )));
+        assert!(w.item(more).is_none());
         assert_eq!(
-            w.kept(berries).map(|h| (h.mass_g(), h.made())),
+            w.item(berries).map(|h| (h.mass_g(), h.made())),
             Some((150, made))
         );
-        // Made at the start of day 0, taken away as day 3 starts: a heap
-        // of its own. A stone never spoils: never joined either.
+        // Made at the start of journée 0: a heap of its own.
         let (older, events) = lay(&mut w, "berries", 20, Some(Tick(0)));
         assert!(events.iter().any(|e| matches!(
             e,
-            Event::Kept { item, into, .. } if *item == older && *into == older
+            Event::ItemAdded { item, .. } if *item == older
         )));
+        // Another's berries on the same tile: never joined (N1: heaps join
+        // per layer).
+        let theirs = w.spawn_item("berries", 30, Pos::new(1, 1));
+        w.items.get_mut(&theirs).unwrap().laid_by = Some(BodyId(2));
+        let (mine, events) = lay(&mut w, "berries", 10, Some(Tick(0)));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Joined { item, into, .. } if *item == mine && *into == older
+        )));
+        assert_eq!(w.item(theirs).map(Item::mass_g), Some(30));
+        // A stone never spoils: never joined either.
         let (stone, _) = lay(&mut w, "flint", 400, None);
         let (stone2, _) = lay(&mut w, "flint", 400, None);
-        assert!(w.kept(stone).is_some() && w.kept(stone2).is_some());
-        assert!(w.kept(stone).is_some() && w.kept(stone2).is_some());
-        // Each goes as it would have apart.
+        assert!(w.item(stone).is_some() && w.item(stone2).is_some());
+        // One law of spoiling, lying anywhere: told with nobody, gone.
         let mut events = Vec::new();
-        let left = 3001 - w.tick().0;
-        w.advance(left, &rules(), &mut events);
-        assert!(w.kept(older).is_none() && w.kept(berries).is_some());
-        // Kept, a heap spoils by the journée: good until its journée's
-        // start, where loose berries made at ~500 spoil at ~3500.
-        w.advance(3990 - w.tick().0, &rules(), &mut events);
-        assert!(!w.is_spoiled(berries, &rules()));
-        w.advance(1000, &rules(), &mut events);
+        w.advance(5000, &rules(), &mut events);
         assert!(events.contains(&Event::Spoiled {
             item: berries,
             material: "berries".to_owned(),
             grams: 150,
             holder: None,
         }));
-        assert!(w.kept(berries).is_none());
-    }
-
-    #[test]
-    fn a_bite_from_a_heap_is_one_of_the_items_it_was_laid_as_at_most() {
-        // 100 g and 50 g laid: one heap of two, a bite 75 g at most.
-        let (mut w, berries, _, _) = kept_berries(100);
-        lay(&mut w, "berries", 50, None);
-        assert_eq!(w.part_g(berries), 75);
-        let mut events = Vec::new();
-        w.queue(Intention::Eat {
-            body: BodyId(1),
-            item: berries,
-        });
-        w.step(&rules(), &mut events);
         assert!(events.iter().any(|e| matches!(
             e,
-            Event::BodyAte { item, grams: 75, .. } if *item == berries
+            Event::ItemRemoved { item, by: None, .. } if *item == berries
         )));
-        // One item eaten: the rest is one.
-        assert_eq!(w.part_g(berries), 75);
-        assert_eq!(w.kept_parts.get(&berries), Some(&1));
+        assert!(w.item(berries).is_none());
     }
 
     #[test]
-    fn a_heap_too_heavy_for_the_arms_is_taken_by_the_handful() {
+    fn a_heap_too_heavy_for_the_arms_is_taken_by_the_handful_and_keeps_its_name() {
         let mut w = fed_world();
-        let heap = w.spawn_kept("berries", 50_000, Pos::new(1, 1));
+        let heap = w.spawn_item("berries", 50_000, Pos::new(1, 1));
         let room = w.body(BodyId(1)).unwrap().food_room_g(&rules().movement);
         assert!(room > 0 && room < 50_000);
         let mut events = Vec::new();
@@ -10023,90 +9752,37 @@ mod tests {
             item: heap,
         });
         w.step(&rules(), &mut events);
-        // The part taken is the item, carried; the rest stays kept.
-        let taken = w.item(heap).unwrap();
-        assert_eq!(taken.place(), Place::Carried { body: BodyId(1) });
-        assert_eq!(taken.mass_g(), room);
-        let rest = events
-            .iter()
-            .find_map(|e| match e {
-                Event::Kept {
-                    item, into, mass_g, ..
-                } if *item == heap => Some((*into, *mass_g)),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(rest.1, 50_000 - room);
-        assert_eq!(w.kept(rest.0).map(Item::mass_g), Some(50_000 - room));
-        assert!(w.kept(heap).is_none());
+        // The heap lies on, lighter, told with the taker; the handful is
+        // a new thing, carried.
+        assert_eq!(w.item(heap).map(Item::mass_g), Some(50_000 - room));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::ItemChanged { item, lost_g, by: Some(BodyId(1)), .. }
+                if *item == heap && *lost_g == room
+        )));
+        let body = w.body(BodyId(1)).unwrap();
+        let handful = body.inventory().find(|&i| i != heap).unwrap();
+        assert_eq!(w.item(handful).map(Item::mass_g), Some(room));
+        assert!(!body.has(heap));
         // Its arms full, nothing more: refused.
         events.clear();
         w.queue(Intention::PickUp {
             body: BodyId(1),
-            item: rest.0,
+            item: heap,
         });
         w.step(&rules(), &mut events);
         assert!(events.contains(&Event::ActRefused {
             body: BodyId(1),
             act: ItemAct::PickUp,
-            item: rest.0,
+            item: heap,
             reason: Refusal::TooHeavy,
         }));
     }
 
     #[test]
-    fn food_kept_spoils_and_taken_away_is_an_item_again() {
-        let (mut w, berries, _, _) = kept_berries(100);
-        let made = w.kept(berries).unwrap().made();
-        // Taken away: the same item again, carried, as heavy and as old.
-        let mut events = Vec::new();
-        w.queue(Intention::PickUp {
-            body: BodyId(1),
-            item: berries,
-        });
-        w.step(&rules(), &mut events);
-        assert!(w.kept(berries).is_none());
-        let item = w.item(berries).unwrap();
-        assert_eq!(item.place(), Place::Carried { body: BodyId(1) });
-        assert_eq!((item.mass_g(), item.made()), (100, made));
-        assert!(w.body(BodyId(1)).unwrap().has(berries));
-        assert!(
-            !events
-                .iter()
-                .any(|e| matches!(e, Event::ItemRemoved { .. }))
-        );
-        // Kept again, it spoils in the store as anywhere (berries keep
-        // three days), told with no holder and nothing on the ground.
-        w.queue(Intention::Keep {
-            body: BodyId(1),
-            item: berries,
-        });
-        w.step(&rules(), &mut events);
-        events.clear();
-        w.advance(4000, &rules(), &mut events);
-        assert!(events.contains(&Event::Spoiled {
-            item: berries,
-            material: "berries".to_owned(),
-            grams: 100,
-            holder: None,
-        }));
-        assert!(
-            !events
-                .iter()
-                .any(|e| matches!(e, Event::ItemRemoved { .. }))
-        );
-        assert!(w.kept(berries).is_none());
-        assert!(
-            w.items_near(Pos::new(1, 1), 2)
-                .iter()
-                .all(|i| i.id() != berries)
-        );
-    }
-
-    #[test]
-    fn a_store_is_deterministic() {
+    fn laying_and_eating_where_it_lies_is_deterministic() {
         let run = || {
-            let (mut w, berries, mut events, _) = kept_berries(400);
+            let (mut w, berries, mut events) = laid_berries(400);
             for _ in 0..3 {
                 w.queue(Intention::Eat {
                     body: BodyId(1),
@@ -10114,7 +9790,7 @@ mod tests {
                 });
                 w.step(&rules(), &mut events);
             }
-            (events, w.kept(berries).cloned())
+            (events, w.item(berries).cloned())
         };
         assert_eq!(run(), run());
     }
@@ -10247,7 +9923,7 @@ mod tests {
         let meal = rules().needs.meal_g;
         assert_eq!(meal, 300);
         // A heap on the ground: a meal off it, the rest stays, told as
-        // gone and laid again, lighter.
+        // the same heap, lighter (N1).
         let heap = w.spawn_item("berries", 350, Pos::new(2, 2));
         let before = condition(&w).deficit_j;
         events.clear();
@@ -10267,13 +9943,14 @@ mod tests {
             grams: 300,
             energy_kj: 750,
         }));
-        let removed = events
-            .iter()
-            .position(|e| matches!(e, Event::ItemRemoved { item, .. } if *item == heap));
-        let added = events
-            .iter()
-            .position(|e| matches!(e, Event::ItemAdded { item, mass_g: 50, .. } if *item == heap));
-        assert!(removed < added && removed.is_some(), "{events:?}");
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                Event::ItemChanged { item, mass_g: 50, lost_g: 300, by: Some(BodyId(1)), .. }
+                    if *item == heap
+            )),
+            "{events:?}"
+        );
         assert_eq!(w.items_in(ChunkPos::new(0, 0)).len(), 1);
         // The rest is less than a meal: eaten whole, gone.
         w.queue(Intention::Eat {
@@ -11044,6 +10721,7 @@ mod tests {
             item: flint,
             at: Pos::new(2, 2),
             version: taken,
+            by: Some(BodyId(1)),
         }));
         events.clear();
         w.queue(Intention::Drop {
@@ -11060,6 +10738,7 @@ mod tests {
                 mass_g: 400,
                 at,
                 version: dropped,
+                by: Some(BodyId(1)),
             }),
             "{events:?}"
         );

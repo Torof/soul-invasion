@@ -2169,7 +2169,7 @@ async fn picking_up_tells_the_pilot_its_inventory_and_everyone_what_is_in_hand()
     )
     .await;
     wait_for(&mut watcher, |m| match m {
-        ServerMessage::ItemAdded { item } if item.id == nearest.id().0 => Some(()),
+        ServerMessage::ItemAdded { item, .. } if item.id == nearest.id().0 => Some(()),
         _ => None,
     })
     .await;
@@ -2351,7 +2351,7 @@ async fn wait_item(socket: &mut Socket, holder: &mut Holder, item: u64, added: b
         loop {
             let got = receive_any(socket).await.expect("still connected");
             match &got {
-                Got::M(ServerMessage::ItemAdded { item: i }) if added && i.id == item => break,
+                Got::M(ServerMessage::ItemAdded { item: i, .. }) if added && i.id == item => break,
                 Got::M(ServerMessage::ItemRemoved { item: i, .. }) if !added && *i == item => break,
                 _ => {
                     holder.take(&got);
@@ -2959,7 +2959,7 @@ async fn a_client_far_from_a_walker_hears_nothing_of_it() {
             Some(())
         }
         m if about(m).is_some_and(|b| b != far_body) => panic!("{m:?} leaked to a far client"),
-        ServerMessage::ItemAdded { item } if outside(item.x, item.y) => {
+        ServerMessage::ItemAdded { item, .. } if outside(item.x, item.y) => {
             panic!("{m:?} out of the view leaked")
         }
         ServerMessage::ItemRemoved { x, y, .. } if outside(*x, *y) => {

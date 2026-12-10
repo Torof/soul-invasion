@@ -48,7 +48,8 @@ fn told(event: &Event) -> bool {
             | Event::ActRefused { .. }
             | Event::ItemAdded { .. }
             | Event::ItemRemoved { .. }
-            | Event::Kept { .. }
+            | Event::Joined { .. }
+            | Event::ItemChanged { .. }
             | Event::Spoiled { .. }
             | Event::BodyBorn { .. }
             | Event::BodyDied { .. }

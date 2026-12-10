@@ -39,8 +39,8 @@ signal body_condition(body: int, condition: Dictionary)
 signal body_sleeps(body: int, asleep: bool)
 signal body_died(body: int, cause: String)
 signal body_assigned(body: int)
-signal item_added(item: Dictionary)
-signal item_removed(item: int, x: int, y: int)
+signal item_added(item: Dictionary, by: int)
+signal item_removed(item: int, x: int, y: int, by: int)
 ## act: pick_up | drop | hold | stow | eat; reason: unknown | out_of_reach |
 ## not_carried | too_heavy | not_food | not_water.
 signal act_refused(body: int, act: String, item: int, reason: String)
@@ -407,11 +407,16 @@ func _handle(message: Dictionary) -> void:
 			var assigned: Variant = message.get("body")
 			body = int(assigned) if assigned != null else -1
 			body_assigned.emit(body)
+		# `by`: the body that laid, took or ate it (v31); -1 when the
+		# world's own (left out on the wire).
 		"item_added":
-			item_added.emit(message.get("item", {}))
+			item_added.emit(message.get("item", {}), int(message.get("by", -1)))
 		"item_removed":
 			item_removed.emit(
-				int(message.get("item", -1)), int(message.get("x", 0)), int(message.get("y", 0))
+				int(message.get("item", -1)),
+				int(message.get("x", 0)),
+				int(message.get("y", 0)),
+				int(message.get("by", -1))
 			)
 		"act_refused":
 			act_refused.emit(

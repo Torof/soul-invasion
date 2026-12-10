@@ -134,6 +134,7 @@ pub mod trusted;
 #[cfg(test)]
 mod wake_tests;
 mod weigh;
+mod whose;
 mod worth;
 #[cfg(test)]
 mod worth_tests;
@@ -3043,8 +3044,10 @@ pub enum News {
         body: BodyId,
         /// The thing.
         item: ItemId,
-        /// Who carries it now, if anyone.
+        /// Who carries it now, if anyone, seen there.
         by: Option<BodyId>,
+        /// Laid to stay, at the fire (N1), not at its feet.
+        stays: bool,
         /// The tick.
         at: u64,
     },
@@ -3055,6 +3058,19 @@ pub enum News {
         body: BodyId,
         /// The thing.
         item: ItemId,
+        /// The tick.
+        at: u64,
+    },
+    /// `body` forgot `item` it had laid (N1, 10 December 2026): out of its
+    /// hands' sight `hands.laid_days` journées, told, never silently;
+    /// `stays`: laid at the fire to stay, not at its feet.
+    LaidForgotten {
+        /// Who.
+        body: BodyId,
+        /// The thing.
+        item: ItemId,
+        /// Laid to stay.
+        stays: bool,
         /// The tick.
         at: u64,
     },
@@ -3536,6 +3552,10 @@ pub struct Mind {
     /// kind and size, at sight; lot A of the search for food, 5 December
     /// 2026: a walk to it is weighed as a trip).
     food: BTreeMap<ItemId, (Pos, u64)>,
+    /// Whose it believes the things lying around it are (N1, 10 December
+    /// 2026): those it saw another lay, and the fires where a hearth's food
+    /// lies.
+    whose: whose::Whose,
     /// The places where it saw trees and plants bearing food (D53).
     places: BTreeMap<PlaceKey, Place>,
     /// The trees and plants whose gather the world refused, and the tick
@@ -4067,6 +4087,7 @@ impl Mind {
             corner_run: (0, None),
             water: BTreeMap::new(),
             food: BTreeMap::new(),
+            whose: whose::Whose::default(),
             places: BTreeMap::new(),
             left_alone: BTreeMap::new(),
             doing: Doing::Nothing,
@@ -8828,6 +8849,7 @@ impl Brains {
         self.notice(events, world, rules);
         self.note_place(events);
         self.hearth_events(events, world, rules);
+        self.see_laid(events, world, rules);
         self.count_gathers(events, world, rules);
         self.count_effort(events, world.tick().0, rules);
         self.stores_events(events, world, rules);
@@ -13179,9 +13201,12 @@ fn look_timed(
     // (the light brain, 5 December 2026: before, a reserve's was asked
     // first and its material found three times, for each pebble and
     // branch in sight; the same answers).
+    let whose = &mind.whose;
     let food_of = |item: &crate::Item| -> Option<u64> {
         let food = rules.material(item.material())?.food.as_ref()?;
-        if land.reserves.camp_holding(item.id()).is_some()
+        if item
+            .pos()
+            .is_some_and(|at| whose.another_s(item.id(), at, true))
             || world.spoils_at(item, rules).is_some_and(|at| now >= at)
         {
             return None;
@@ -13234,7 +13259,7 @@ fn look_timed(
                 }
                 for lying in &land.laid_food.get(&chunk).expect("just read").food {
                     if in_sight(lying.pos)
-                        && land.reserves.camp_holding(lying.item).is_none()
+                        && !whose.another_s(lying.item, lying.pos, true)
                         && lying.spoils.is_none_or(|at| now < at)
                     {
                         seen.push((lying.item, (lying.pos, lying.kj)));
@@ -19699,13 +19724,13 @@ fn rest_or_walk(
 }
 
 /// Whether `intention` takes something out of the arms by another way
-/// than the mouth (D50, amended 30 November 2026): laid down, kept at a
-/// reserve, given to a young one, stowed or put in a thing.
+/// than the mouth (D50, amended 30 November 2026): laid down (at a
+/// reserve as anywhere, N1), given to a young one, stowed or put in a
+/// thing.
 fn lightens_arms(intention: &Intention) -> bool {
     matches!(
         intention,
         Intention::Drop { .. }
-            | Intention::Keep { .. }
             | Intention::Feed { .. }
             | Intention::Stow { .. }
             | Intention::PutIn { .. }

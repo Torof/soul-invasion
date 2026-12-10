@@ -1024,12 +1024,12 @@ func _golden_messages(name: String) -> Array[Dictionary]:
 
 ## One of each server message, as the server writes it (its test
 ## `the_golden_messages_are_the_clients` keeps
-## tests/fixtures/server_messages_v30.jsonl), handled by the client as a
+## tests/fixtures/server_messages_v31.jsonl), handled by the client as a
 ## message from the socket: every signal fires with the fields read back.
 ## A key renamed on one side only breaks this test or the server's.
 func _test_the_golden_server_messages_are_handled() -> void:
-	var messages := _golden_messages("server_messages_v30.jsonl")
-	_check(messages.size() == 35, "35 golden server messages: %d" % messages.size())
+	var messages := _golden_messages("server_messages_v31.jsonl")
+	_check(messages.size() == 37, "37 golden server messages: %d" % messages.size())
 	var ClientScript: GDScript = load("res://net/client.gd")
 	var net: Node = ClientScript.new()
 	var got: Array = []
@@ -1102,7 +1102,8 @@ func _test_the_golden_server_messages_are_handled() -> void:
 	_check(has.call(["body_died", 2, ""]), "body_died without a cause (the lead's secret, lot B): an empty cause")
 	_check(has.call(["body_assigned", 2]), "body_assigned: body")
 	_check(has.call(["body_assigned", -1]), "body_assigned without a body: -1")
-	_check(has.call(["item_removed", 12, 1, 2]), "item_removed: item, x, y")
+	_check(has.call(["item_removed", 12, 1, 2, -1]), "item_removed: item, x, y, no one (-1)")
+	_check(has.call(["item_removed", 78, 1, 2, 5]), "item_removed: by the body that took it (v31)")
 	_check(has.call(["act_refused", 1, "pick_up", 12, "too_heavy"]), "act_refused: body, act, item, reason")
 	_check(has.call(["drink_refused", 1, 3, -4, "not_water"]), "drink_refused: body, x, y, reason")
 	_check(has.call(["body_holds", 1, {}]), "body_holds without an item: {}")
@@ -1134,7 +1135,9 @@ func _test_the_golden_server_messages_are_handled() -> void:
 	var condition: Array = found.call("body_condition")
 	_check(condition.size() > 2 and condition[1] == 1 and condition[2] is Dictionary and [int(condition[2].get("vitality")), int(condition[2].get("hunger")), int(condition[2].get("thirst")), int(condition[2].get("cold")), int(condition[2].get("fatigue")), condition[2].get("asleep")] == [88, 40, 75, 0, 65, false], "body_condition: the six gauges")
 	var added: Array = found.call("item_added")
-	_check(added.size() > 1 and added[1] is Dictionary and int(added[1].get("id")) == 77 and [int(added[1].get("x")), int(added[1].get("y"))] == [1, 2] and str(added[1].get("material")) == "corpse" and int(added[1].get("mass_g")) == 60000, "item_added: the item, its place, material and mass")
+	_check(added.size() > 2 and added[1] is Dictionary and int(added[1].get("id")) == 77 and [int(added[1].get("x")), int(added[1].get("y"))] == [1, 2] and str(added[1].get("material")) == "corpse" and int(added[1].get("mass_g")) == 60000 and added[2] == -1, "item_added: the item, its place, material and mass, no one (-1)")
+	var laid := got.filter(func(g: Array) -> bool: return g[0] == "item_added" and g[1] is Dictionary and int(g[1].get("id")) == 78)
+	_check(laid.size() == 1 and laid[0][2] == 4, "item_added: by the body that laid it (v31)")
 	var inventory: Array = found.call("inventory")
 	_check(inventory.size() > 5 and inventory[1] == 1 and inventory[2] is Dictionary and int(inventory[2].get("id")) == 5 and inventory[3] is Array and inventory[3].size() == 1 and str(inventory[3][0].get("material")) == "berries" and inventory[4] == 500 and inventory[5] == 20000, "inventory: body, held, carried, load, capacity")
 	net.free()
@@ -1142,10 +1145,10 @@ func _test_the_golden_server_messages_are_handled() -> void:
 
 ## One of each client message, as the server expects it (its test
 ## `the_golden_messages_are_the_clients` keeps
-## tests/fixtures/client_messages_v30.jsonl): the client builds the same
+## tests/fixtures/client_messages_v31.jsonl): the client builds the same
 ## from the same values, `stow` and `chunk_missing` included.
 func _test_the_golden_client_messages_are_built_the_same() -> void:
-	var messages := _golden_messages("client_messages_v30.jsonl")
+	var messages := _golden_messages("client_messages_v31.jsonl")
 	_check(messages.size() == 14, "14 golden client messages: %d" % messages.size())
 	var kinds := {}
 	for golden in messages:
@@ -1187,11 +1190,11 @@ func _test_the_golden_client_messages_are_built_the_same() -> void:
 
 
 ## The chunk frame the server's protocol writes (its test
-## `the_golden_chunk_is_the_clients` keeps tests/fixtures/chunk_v30.bin):
+## `the_golden_chunk_is_the_clients` keeps tests/fixtures/chunk_v31.bin):
 ## every field read back. A change of the layout on one side only breaks
 ## this test or the server's.
 func _test_the_golden_chunk_decodes() -> void:
-	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v30.bin")
+	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v31.bin")
 	_check(bytes.size() == 157, "the golden chunk is there: %d bytes" % bytes.size())
 	_check(Protocol.binary_kind(bytes) == Protocol.BINARY_CHUNK, "a chunk frame")
 	var c := Protocol.decode_chunk(bytes, PackedStringArray(["m0", "m1", "m2", "m3", "m4"]))
@@ -1225,18 +1228,18 @@ func _test_the_golden_chunk_decodes() -> void:
 
 
 ## The far view the server's protocol writes (its test
-## `the_golden_far_view_is_the_clients` keeps tests/fixtures/far_v30.bin,
+## `the_golden_far_view_is_the_clients` keeps tests/fixtures/far_v31.bin,
 ## protocol v30): its runs read back as the letters the JSON far view
 ## carried, and the net tells them as before.
 func _test_the_golden_far_view_decodes() -> void:
-	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/far_v30.bin")
+	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/far_v31.bin")
 	_check(Protocol.binary_kind(bytes) == Protocol.BINARY_FAR_VIEW, "a far view")
 	var far := Protocol.decode_far_view(bytes)
 	var cells := "..gggg" + "f".repeat(130) + "wobr"
 	_check(far == {"cell": 8, "x": -3, "y": 40, "width": 20, "height": 7, "cells": cells}, "every field read back: %s" % [far])
 	_check(Protocol.decode_far_view(bytes.slice(0, bytes.size() - 1)).is_empty(), "a far view cut short is refused")
 	_check(Protocol.decode_chunk(bytes, PackedStringArray()).is_empty(), "a far view is no chunk")
-	_check(Protocol.decode_far_view(FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v30.bin")).is_empty(), "a chunk is no far view")
+	_check(Protocol.decode_far_view(FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v31.bin")).is_empty(), "a chunk is no far view")
 	var net: Node = load("res://net/client.gd").new()
 	var told: Array = []
 	net.far_view.connect(func(cell: int, x: int, y: int, width: int, height: int, letters: String) -> void: told.append([cell, x, y, width, height, letters]))
@@ -1304,7 +1307,7 @@ func _test_a_chunks_fruit_alone_comes_into_its_frame() -> void:
 	_check(levels["ok"] and levels["levels"] == PackedByteArray([0, 8, 1, 2]), "digits read as levels: %s" % [levels])
 	_check(not Protocol.fruit_levels("19")["ok"] and not Protocol.fruit_levels("1a")["ok"], "past the top level, or no digit: refused")
 	_check(Protocol.fruit_levels("")["ok"], "no tree: no level")
-	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v30.bin")
+	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v31.bin")
 	var with := Protocol.with_fruit(bytes, PackedByteArray([1, 3]), PackedByteArray([7, 0]))
 	var before := Protocol.decode_chunk(bytes, PackedStringArray())
 	var after := Protocol.decode_chunk(with, PackedStringArray())
@@ -3119,7 +3122,7 @@ func _test_the_net_knows_when_the_window_came() -> void:
 	_check(not net.window_received(), "no window told yet: not received")
 	net._handle({"type": "view", "x": 3, "y": -2, "width": 2, "height": 1})
 	_check(not net.window_received(), "the window told, nothing came")
-	net._handle_chunk(FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v30.bin"))
+	net._handle_chunk(FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v31.bin"))
 	_check(not net.window_received(), "one of two came")
 	net.frames.received(Vector2i(4, -2), _frame_header(4, -2, 0))
 	net._handle({"type": "chunk_same", "x": 4, "y": -2, "version": 0})

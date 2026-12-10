@@ -23,7 +23,8 @@ use server::persist::{CHECKPOINT_EVERY, Persister};
 use server::pool::{ChunkPool, chunk_threads};
 use server::storage::ContinentStore;
 use server::{Lineage, Options, Sqlite, Storage, run_headless, run_paced};
-use sim::{Content, Event, World};
+use sim::ground::Version;
+use sim::{BodyId, Content, Event, ItemId, Pos, World};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -561,9 +562,6 @@ fn publish(shared: &Shared, world: &World, rules: &Content, event: &Event) {
         | Event::WorkStopped { .. }
         | Event::GatherRefused { .. }
         | Event::Spoiled { .. }
-        // Food kept in a store is the vivarium's brains' alone (D58): the
-        // server's worlds keep none.
-        | Event::Kept { .. }
         // Births, lost pregnancies and couples are the vivarium's (D49):
         // the life rule is off in the game and the protocol says nothing.
         | Event::BodyBorn { .. }
@@ -659,27 +657,40 @@ fn publish(shared: &Shared, world: &World, rules: &Content, event: &Event) {
             mass_g,
             at,
             version,
+            by,
+        } => item_added(shared, (*item, material, *mass_g), (*at, *version), *by),
+        Event::ItemRemoved {
+            item,
+            at,
+            version,
+            by,
+        } => item_removed(shared, *item, (*at, *version), *by),
+        // A thing lying that grew (a heap joined) or lightened (a bite, a
+        // handful) goes as removed and added again, heavier or lighter
+        // (N1: the protocol's way for a thing that changed where it lies).
+        Event::Joined {
+            into: item,
+            material,
+            mass_g,
+            at,
+            version,
+            by,
+            ..
         } => {
-            let state = protocol::ItemState {
-                id: item.0,
-                x: at.x,
-                y: at.y,
-                material: material.clone(),
-                mass_g: *mass_g,
-            };
-            shared.item_added(state.clone(), *version);
-            shared.publish(&Published::ItemAdded {
-                item: state,
-                version: *version,
-            });
+            item_removed(shared, *item, (*at, *version), Some(*by));
+            item_added(shared, (*item, material, *mass_g), (*at, *version), Some(*by));
         }
-        Event::ItemRemoved { item, at, version } => {
-            shared.item_removed(*item, *at, *version);
-            shared.publish(&Published::ItemRemoved {
-                item: item.0,
-                at: *at,
-                version: *version,
-            });
+        Event::ItemChanged {
+            item,
+            material,
+            mass_g,
+            at,
+            version,
+            by,
+            ..
+        } => {
+            item_removed(shared, *item, (*at, *version), *by);
+            item_added(shared, (*item, material, *mass_g), (*at, *version), *by);
         }
         Event::BodyDied {
             body, cause, at, ..
@@ -711,4 +722,37 @@ fn publish(shared: &Shared, world: &World, rules: &Content, event: &Event) {
             shared.tell_pilot(*body, thinks_view(*body, *thought, *at));
         }
     }
+}
+
+/// An item lying in `at` now, told by the world (`by`: who laid it, N1).
+fn item_added(
+    shared: &Shared,
+    (item, material, mass_g): (ItemId, &str, u32),
+    (at, version): (Pos, Version),
+    by: Option<BodyId>,
+) {
+    let state = protocol::ItemState {
+        id: item.0,
+        x: at.x,
+        y: at.y,
+        material: material.to_owned(),
+        mass_g,
+    };
+    shared.item_added(state.clone(), version);
+    shared.publish(&Published::ItemAdded {
+        item: state,
+        version,
+        by: by.map(|b| b.0),
+    });
+}
+
+/// An item gone from `at`, told by the world (`by`: who took or ate it).
+fn item_removed(shared: &Shared, item: ItemId, (at, version): (Pos, Version), by: Option<BodyId>) {
+    shared.item_removed(item, at, version);
+    shared.publish(&Published::ItemRemoved {
+        item: item.0,
+        at,
+        version,
+        by: by.map(|b| b.0),
+    });
 }

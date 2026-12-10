@@ -310,6 +310,15 @@ pub struct FreeHands {
     /// Let be: not wanted any more, or not carried with what was
     /// preferred.
     pub let_be: u32,
+    /// Forgotten, told, out of the body's sight `hands.laid_days`
+    /// journées (N1, 10 December 2026: before, the oldest beyond 32 went
+    /// without a word).
+    pub forgotten: u32,
+    /// Laid at the fire to stay (N1, one memory with the feet), seen gone
+    /// since: eaten, taken, spoiled.
+    pub at_fire_gone: u32,
+    /// Laid at the fire to stay, forgotten out of sight.
+    pub at_fire_forgotten: u32,
 }
 
 /// A gesture ended, as the round's figures need it.
@@ -469,9 +478,12 @@ impl HandsProbe {
                 self.free_hands.taken_back_late += u32::from(*late);
             }
             News::LaidLeft { .. } => self.free_hands.left += 1,
+            News::LaidLost { stays: true, .. } => self.free_hands.at_fire_gone += 1,
             News::LaidLost { by: Some(_), .. } => self.free_hands.taken_by_another += 1,
             News::LaidLost { by: None, .. } => self.free_hands.gone += 1,
             News::LaidLetBe { .. } => self.free_hands.let_be += 1,
+            News::LaidForgotten { stays: true, .. } => self.free_hands.at_fire_forgotten += 1,
+            News::LaidForgotten { stays: false, .. } => self.free_hands.forgotten += 1,
             News::DeedSeen { .. } => self.deeds_seen += 1,
             News::DeedKept { own: true, .. } => self.deeds_kept_own += 1,
             News::DeedKept { own: false, .. } => self.deeds_kept_left += 1,
@@ -533,6 +545,9 @@ impl HandsProbe {
                 "taken_by_another": self.free_hands.taken_by_another,
                 "gone": self.free_hands.gone,
                 "let_be": self.free_hands.let_be,
+                "forgotten": self.free_hands.forgotten,
+                "at_fire_gone": self.free_hands.at_fire_gone,
+                "at_fire_forgotten": self.free_hands.at_fire_forgotten,
             },
         })
     }
@@ -1663,6 +1678,9 @@ mod tests {
             taken_by_another: 1,
             gone: 1,
             let_be: 1,
+            forgotten: 2,
+            at_fire_gone: 3,
+            at_fire_forgotten: 1,
         };
         assert_eq!(
             probe.json(&[], 4, 1)["work"],
@@ -1686,6 +1704,9 @@ mod tests {
                     "taken_by_another": 1,
                     "gone": 1,
                     "let_be": 1,
+                    "forgotten": 2,
+                    "at_fire_gone": 3,
+                    "at_fire_forgotten": 1,
                 },
             })
         );

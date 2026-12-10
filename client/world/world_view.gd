@@ -565,7 +565,7 @@ func _on_chunk_bodies(_x: int, _y: int, bodies: Array) -> void:
 	queue_redraw()
 
 
-func _on_item_added(item: Dictionary) -> void:
+func _on_item_added(item: Dictionary, _by: int) -> void:
 	var key := Iso.chunk_of(Vector2i(int(item.get("x", 0)), int(item.get("y", 0))), _chunk_size)
 	if _items.has(key):
 		_items[key].append(item)
@@ -573,7 +573,7 @@ func _on_item_added(item: Dictionary) -> void:
 		_show_items(key)
 
 
-func _on_item_removed(id: int, x: int, y: int) -> void:
+func _on_item_removed(id: int, x: int, y: int, _by: int) -> void:
 	var key := Iso.chunk_of(Vector2i(x, y), _chunk_size)
 	if _items.has(key):
 		var kept: Array = []

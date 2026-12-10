@@ -332,7 +332,10 @@ fn meal(
     let item = mind.eating.filter(|&item| {
         lying_at_feet(world, here, item).is_some()
             && !world.is_spoiled(item, rules)
-            && land.reserves.camp_holding(item).is_none()
+            && world
+                .item(item)
+                .and_then(crate::Item::pos)
+                .is_some_and(|at| !mind.whose.another_s(item, at, true))
     })?;
     mind.doing = Doing::Nothing;
     Some(eat(item))

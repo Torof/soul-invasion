@@ -1194,8 +1194,10 @@
     // Free hands (28 November 2026): a gesture other than a taking up
     // needs the arms free of all but its own things; the rest is laid at
     // its feet, a thing a tick, and taken up again afterwards.
-    // laid_kept:       32 — the things laid so that a body remembers, with
-    //                       where, the oldest going when one more comes.
+    // laid_days:        4 — the journées a body remembers a thing it laid
+    //                       (at its feet or at the fire), or saw another
+    //                       lay, once out of its sight (N1, 10 December
+    //                       2026: forgotten with a word, never silently).
     // What a body sees before it tries (the project lead, 25 November
     // 2026: "on ne coupe pas avec une baie"); it may still be wrong:
     // edge_seen:        3 — a thing with at least this edge looks like it
@@ -1214,7 +1216,7 @@
         failures_fade_seasons: 4,
         seen_kept: 1024,
         amiss_kept: 32,
-        laid_kept: 32,
+        laid_days: 4,
         edge_seen: 3,
         supple_seen: 5,
         // Water held in a hollow (D57, amended 29 November 2026; the

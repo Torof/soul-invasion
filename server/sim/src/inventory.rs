@@ -116,17 +116,6 @@ impl World {
         }
         inv.add("world/corpses", self.corpses.len());
         inv.add("world/remains", self.remains.len());
-        inv.add("world/kept", self.kept.len());
-        inv.add(
-            "world/kept_in",
-            self.kept_in
-                .values()
-                .map(std::collections::BTreeSet::len)
-                .sum(),
-        );
-        inv.add("world/kept_stamps", self.kept_stamps.len());
-        inv.add("world/kept_chunks", self.kept_chunks.len());
-        inv.add("world/kept_parts", self.kept_parts.len());
         inv.add("world/ground/chunks", self.ground.len());
         inv.add("world/food_ground/chunks", self.food_ground.len());
         inv.add(
