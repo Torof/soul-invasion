@@ -36,6 +36,7 @@ pub mod life;
 pub mod lru;
 pub mod map;
 pub mod memory;
+pub mod names;
 pub mod open_ground;
 pub mod plan;
 pub mod relief;
@@ -61,6 +62,7 @@ pub use life::Pregnancy;
 pub use map::{
     CHUNK_SIZE, ChunkPos, FinePos, MM_PER_TILE, Map, MapSpec, Pos, Side, Terrain, line_clear,
 };
+pub use names::{Name, NameSide, Names, Sounds};
 pub use open_ground::OpenGround;
 pub use time::{Calendar, CalendarError, GameTime, Season, Tick};
 
@@ -738,6 +740,16 @@ pub struct Body {
     /// reads her gain flat until dawns pass again.
     #[serde(skip)]
     reserve_dawns: Vec<u64>,
+    /// Its name and its parents' (D72): given at birth by its parents, or
+    /// by the world to a founder. Read by no rule. Absent from a snapshot
+    /// when none (a world saved before names: named when read back).
+    #[serde(default, skip_serializing_if = "Names::is_empty")]
+    names: Names,
+    /// Which grandparent its people name a newborn after first (D72): its
+    /// tribe's habit, from its mother. Absent from a snapshot when the
+    /// father's.
+    #[serde(default, skip_serializing_if = "NameSide::is_father")]
+    name_side: NameSide,
 }
 
 /// A body of before ages, read from a world saved before them: twenty-five
@@ -1033,6 +1045,17 @@ impl Body {
     /// Its father, when it was born in the world (D49).
     pub fn father(&self) -> Option<BodyId> {
         self.father
+    }
+
+    /// Its name and its parents' (D72): none in a world without sounds.
+    pub fn names(&self) -> Names {
+        self.names
+    }
+
+    /// Its people's habit of which grandparent a newborn is named after
+    /// first (D72).
+    pub fn name_side(&self) -> NameSide {
+        self.name_side
     }
 
     /// Its living spouse, if any (D49).
@@ -3928,6 +3951,8 @@ impl World {
             courting: None,
             pregnant: None,
             reserve_dawns: Vec::new(),
+            names: Names::default(),
+            name_side: NameSide::Father,
         });
         self.place_bodies(self.bodies.len() - 1);
         self.enter_chunk(id, pos.chunk());
@@ -3967,12 +3992,28 @@ impl World {
     /// Sets a body's parents (D49) when it was not born in the world: the
     /// vivarium's departure gives its children and infants a mother and a
     /// father among the camp's couples (lot 3 C). Nothing for an unknown
-    /// body; a body is never its own parent.
+    /// body; a body is never its own parent. The child holds its parents'
+    /// own names (D72), when they have one.
     pub fn set_parents(&mut self, id: BodyId, mother: Option<BodyId>, father: Option<BodyId>) {
+        let mother = mother.filter(|&m| m != id);
+        let father = father.filter(|&f| f != id);
+        let name_of = |parent: Option<BodyId>| {
+            parent
+                .and_then(|p| self.body(p))
+                .map(|p| p.names.own)
+                .filter(|n| !n.is_none())
+        };
+        let (her_name, his_name) = (name_of(mother), name_of(father));
         if let Some(index) = self.index_of(id) {
             let body = &mut self.bodies[index];
-            body.mother = mother.filter(|&m| m != id);
-            body.father = father.filter(|&f| f != id);
+            body.mother = mother;
+            body.father = father;
+            if let Some(name) = her_name {
+                body.names.mother = name;
+            }
+            if let Some(name) = his_name {
+                body.names.father = name;
+            }
         }
     }
 

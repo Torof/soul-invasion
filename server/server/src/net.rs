@@ -1630,6 +1630,9 @@ impl Shared {
                 eprintln!("no free grass on the map: no body born");
                 continue;
             };
+            // Born of no one in the world: a founder of the first people
+            // (D72). Its name stays on the body; nothing sends it yet.
+            world.name_founder(body, 0, content);
             let state = body_state_of(world, world.body(body).expect("just born"), content);
             self.body_born(birth, state);
         }

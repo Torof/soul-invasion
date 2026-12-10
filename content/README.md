@@ -33,6 +33,9 @@ real values live in a private repository (D30). Files here hold placeholders.
   biomes of the atlas (grassland, wooded steppe, steppe, marsh): how many
   of each a square kilometre, how large a grove. Worlds cut from the
   atlas only (versions 3 on); the valley's meadows have their own.
+- `names.ron` — the sounds of the peoples (D72): the syllables each
+  founding people's names are made of. Lore, public. Optional: without
+  it nobody is named.
 - `maps/` — the vivarium's maps made from a recipe (D71): `c-prime.ron`,
   map C′ « le causse et le lac », and `carre-essai.ron`, its test square.
   Read by the vivarium only (`--world recette:<name>[:<seed>]`); the
