@@ -355,21 +355,26 @@ impl Report {
     }
 
     /// Moving as a consequence (amended 24 November 2026): the moves felt
-    /// (pushed, or by a huge surprise), the surprises lived, the days gone
+    /// (proposed, lot D1: with the proposer's weighing), the surprises lived, the days gone
     /// to see, and each move's utility (the mover's hungry nights over the
     /// season after, against the stayers' over the same nights).
     fn moving_json(&self) -> Value {
         let m = &self.moving;
         let utility = self.move_utility();
         json!({
-            "felt": m.felt.iter().map(|&(day, body, tribe, gain, push, surprise, huge)| json!({
-                "day": day,
-                "body": id(body),
-                "tribe": tribe_name(tribe).to_string(),
-                "gain_permille": gain,
-                "push_permille": push,
-                "surprise_permille": surprise,
-                "huge": huge,
+            "felt": m.felt.iter().map(|f| json!({
+                "day": f.day,
+                "body": id(f.body),
+                "tribe": tribe_name(f.tribe).to_string(),
+                "gain_permille": f.gain,
+                "push_permille": f.push,
+                "surprise_permille": f.surprise,
+                "worth_permille": f.worth,
+                "cost_permille": f.cost,
+                "tiles": f.tiles,
+                "reach_tiles": f.reach,
+                "fear_permille": f.fear,
+                "water_permille": f.water,
             })).collect::<Vec<_>>(),
             "surprised": m.surprised.iter().map(|&(day, body, tribe, gain, stayers, gathered, spouse)| json!({
                 "day": day,
@@ -455,18 +460,27 @@ impl Report {
                             "doubt": w.doubt,
                             "doubted": doubted_name(w.doubted),
                             "sick": w.sick,
+                            "gain_permille": w.gain,
+                            "push_permille": w.push,
+                            "cost_permille": w.cost,
+                            "ties_permille": w.ties,
+                            "belief": w.belief.is_some(),
                         })).collect::<Vec<_>>(),
                         "caller_weighed": c.own.map(|w| json!({
                             "balance_permille": w.balance,
                             "joined": w.joined,
+                            "worth_permille": w.worth,
+                            "gain_permille": w.gain,
+                            "push_permille": w.push,
+                            "cost_permille": w.cost,
+                            "ties_permille": w.ties,
+                            "belief": w.belief.is_some(),
                         })),
                         "unheard": c.unheard.iter().map(|(b, why, spouse)| json!({
                             "body": id(*b),
                             "spouse": spouse.map(id),
                             "why": match why {
                                 Unheard::Before => "before",
-                                Unheard::SpouseAway => "spouse_away",
-                                Unheard::ChildAway => "child_away",
                                 Unheard::Trial => "trial",
                                 Unheard::Child => "child",
                             },

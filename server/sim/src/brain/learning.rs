@@ -263,28 +263,18 @@ pub enum LearnStep {
         /// The problem.
         kind: u8,
     },
-    /// Its belief agreeing with a mark, its will made it mean to try its
-    /// lever (D59, amended 27 November 2026).
-    Minded {
-        /// The problem.
-        kind: u8,
-    },
     /// Its belief agreeing with a mark gives a lever not built yet: where
     /// it would apply (D59, amended 27 November 2026).
     Would {
         /// The lever, its index in `content::LEVERS`.
         lever: u8,
     },
-    /// It called a move from its belief, for the dawn's fire (or went
-    /// alone without one).
+    /// It goes with its belief's fear weighing the most in its hand (lot
+    /// D1 of the moves, 11 December 2026: before, a call drawn by its
+    /// will): its move is the belief's trial.
     Called {
         /// The belief.
         record: RecordId,
-    },
-    /// It meant to leave and knew no place to go: it waits.
-    Waited {
-        /// The problem.
-        kind: u8,
     },
     /// Its call from a belief was dropped: it stayed.
     Stayed {

@@ -179,6 +179,7 @@ impl Brains {
                 if self.sees_body(world, rules, (id, dead), most) {
                     self.deaths.knows(dead, id);
                     self.learnt_close_dead(world, id, dead);
+                    self.saw_own_dead(world, rules, (id, dead));
                     continue;
                 }
                 let mind = &self.minds[&id];
@@ -207,7 +208,11 @@ impl Brains {
                 continue;
             }
             let told = self.told_dead.contains(&(id, dead));
-            if told || self.sees_body(world, rules, (id, dead), most) {
+            let seen = !told && self.sees_body(world, rules, (id, dead), most);
+            if seen {
+                self.saw_own_dead(world, rules, (id, dead));
+            }
+            if told || seen {
                 self.learnt_close_dead(world, id, dead);
                 self.learnt_death(id, dead, (told, now.saturating_sub(died)));
             } else {
@@ -263,6 +268,31 @@ impl Brains {
             }
         }
         self.deaths.keep_waited();
+    }
+
+    /// `id` saw the body of `dead` lying (lot D1 of the moves, law 3): one
+    /// of its own, its place kept with what the tie weighed, once
+    /// ([`super::own_tie`]); a told death has no place.
+    fn saw_own_dead(&mut self, world: &World, rules: &Content, (id, dead): (BodyId, BodyId)) {
+        let Some(at) = self
+            .corpses
+            .get(&dead)
+            .and_then(|c| world.lying_dead(dead, *c))
+        else {
+            return;
+        };
+        let Some(mind) = self.minds.get_mut(&id) else {
+            return;
+        };
+        let weight = super::own_tie(world, rules, (id, mind), dead);
+        if weight == 0 {
+            return;
+        }
+        if mind.deaths_seen.len() >= super::place::DEATHS_KEPT {
+            mind.deaths_seen.remove(0);
+        }
+        mind.deaths_seen
+            .push(super::place::DeathSeen { at, weight });
     }
 
     /// `id` learnt `dead` died, `told` or seen, `after` ticks after.

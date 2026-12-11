@@ -45,9 +45,9 @@
 //! check twenty-four; nothing runs by tick.
 
 use super::{
-    Brains, Content, Mind, News, PlaceKey, Pos, Said, Store, Walk, Weighed, activity_index, far,
-    grove_side, lived_best, own_gain_since, place_centre, place_of, place_side, weigh_in_rounds,
-    weigh_moving,
+    Brains, Content, Mind, News, PlaceKey, Pos, Said, Store, Walk, Weighed, activity_index,
+    call_move, far, grove_side, lived_best, own_gain_since, place_centre, place_of, place_side,
+    weigh_in_rounds,
 };
 use crate::BodyId;
 use crate::World;
@@ -455,7 +455,7 @@ impl Brains {
 
     /// The checks that are due at this fire (D67): each present back from
     /// its day at a place it went to see. Its own memory checked: it
-    /// weighs its move again on its notes now ([`weigh_moving`]), and may
+    /// weighs its move again on its notes now ([`call_move`]), and may
     /// call it at this fire. A call checked: its own day there against the
     /// gain told moves its record of the caller: found as told when what
     /// it saw there makes the move worth it to it (amended 3 December
@@ -499,7 +499,7 @@ impl Brains {
                 let called = if said.contains_key(&id) || mind.calling.is_some() {
                     Vec::new()
                 } else {
-                    weigh_moving(world, rules, &self.memory, (id, day, now), mind, true)
+                    call_move(world, rules, &self.memory, (id, day, now), mind)
                 };
                 let to = mind.calling.map(|k| k.to);
                 news.push(News::Verified {
@@ -537,10 +537,8 @@ impl Brains {
             };
             // Found as told when the place, as it saw it, is worth the
             // move to it: what the tale was about.
-            let worth = found
-                - super::move_cost(world, rules, mind, (mind.ways.home, c.to))
-                - super::acting::there_weight(world, rules, &self.memory, mind, c.to);
-            let confirmed = worth > super::MARGIN_PERMILLE;
+            let worth = super::place::frame(world, rules, &self.memory, mind, c.to).worth(found);
+            let confirmed = worth > 0;
             let delta = if confirmed {
                 i16::try_from(doubt.confirmed_points).unwrap_or(0)
             } else {
@@ -584,7 +582,7 @@ impl Brains {
                 &self.minds,
                 (&teller, c.gain, c.to, None),
                 (present, &listeners, 0),
-                &there,
+                (&there, &|_| 0),
                 &|_| None,
             );
             let mut first: Option<BodyId> = None;
