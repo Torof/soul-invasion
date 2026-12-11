@@ -32381,7 +32381,8 @@ mod tests {
     fn a_move_called_at_the_fire_is_joined_by_some_and_not_by_others_each_at_its_balance() {
         let (world, mut rules, mut brains, _, camp) = deciding(8);
         rules.needs.company = crate::content::Company::placeholders();
-        // The move's cost aside here: its own test weighs it.
+        // The walk aside here (an idle day worth nothing): its own test
+        // weighs it; settling still costs a journée.
         rules.needs.trials.idle_day_permille = 0;
         let to = Pos::new(camp.x + 40, camp.y);
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 90;
@@ -32557,7 +32558,7 @@ mod tests {
             mind.will = if id == BodyId(1) { 90 } else { 10 };
         }
         let to = Pos::new(camp.x + 40, camp.y);
-        calling_at(&world, &mut brains, BodyId(1), to, 200);
+        calling_at(&world, &mut brains, BodyId(1), to, 500);
         busy(&mut brains, 4..=6);
         let frames = [2, 3].map(|b| frame_at(&world, &rules, &brains, BodyId(b), to));
         let present: Vec<BodyId> = (1..=6).map(BodyId).collect();
@@ -32588,8 +32589,8 @@ mod tests {
         let third = |count: u32, gain: i64, spouses: bool| {
             let (mut world, mut rules, mut brains, _, camp) = deciding(count);
             rules.needs.company = crate::content::Company::placeholders();
-            // The move's cost and the family aside here: their own tests
-            // weigh them.
+            // The walk and the family aside here (settling still a journée):
+            // their own tests weigh them.
             rules.needs.trials.idle_day_permille = 0;
             rules.needs.family = crate::content::Family::default();
             for mind in brains.minds.values_mut() {
@@ -32629,12 +32630,12 @@ mod tests {
         // Balanced: three would stay here, two go there. A mate stays; a
         // spouse, its spouse gone, would lack it as three companions and
         // joins.
-        let (mate, spouse) = (third(6, 100, false), third(6, 100, true));
+        let (mate, spouse) = (third(6, 400, false), third(6, 400, true));
         assert!(!mate.joined, "{mate:?}");
         assert!(spouse.joined, "{spouse:?}");
         // Strongly against it, seven staying here and little told: the
         // spouse feels the pull and still stays.
-        let (mate, spouse) = (third(10, 30, false), third(10, 30, true));
+        let (mate, spouse) = (third(10, 250, false), third(10, 250, true));
         assert!(spouse.balance > mate.balance);
         assert!(!spouse.joined, "{spouse:?}");
     }
@@ -32681,7 +32682,7 @@ mod tests {
                 &mut brains,
                 BodyId(1),
                 Pos::new(camp.x + 40, camp.y),
-                100,
+                400,
             );
             let present: Vec<BodyId> = (1..=6 + children).map(BodyId).collect();
             let news = decide_evening(&world, &rules, &mut brains, camp, &present);
@@ -33581,7 +33582,7 @@ mod tests {
             mind.will = if id == BodyId(1) { 90 } else { 10 };
         }
         // A little told: its spouse away holds it; a great deal: it goes.
-        for (gain, goes) in [(100, false), (1000, true)] {
+        for (gain, goes) in [(100, false), (1200, true)] {
             let mut brains = brains.clone();
             calling_at(&world, &mut brains, BodyId(1), to, gain);
             let news = decide_evening(
@@ -33603,7 +33604,7 @@ mod tests {
         }
         // The caller's spouse away: it weighs its own going as anyone.
         wed(&mut world, BodyId(1), BodyId(3));
-        calling_at(&world, &mut brains, BodyId(1), to, 100);
+        calling_at(&world, &mut brains, BodyId(1), to, 300);
         let news = decide_evening(&world, &rules, &mut brains, camp, &[BodyId(1), BodyId(2)]);
         let own = news
             .iter()
@@ -36414,7 +36415,7 @@ mod tests {
         let walk = mind.walk(&rules);
         assert_eq!(
             frame.cost,
-            i64::try_from(walk.round_trip(frame.tiles) / 2 + walk.day_worth).unwrap()
+            i64::try_from(walk.round_trip(frame.tiles) / 2 + place::SETTLING_PERMILLE).unwrap()
         );
         assert_eq!(frame.once, -2 * frame.cost);
         assert_eq!(frame.worth(0), frame.once);
@@ -36824,11 +36825,15 @@ mod tests {
         let rules = {
             let mut r = moving_rules();
             r.needs.doubt = None;
-            // Its idle day worth a day and a half of need: the settling
-            // journée dear enough that the gain a calm mind sees next
-            // door does not repay it.
-            r.needs.trials.idle_day_permille = 1500;
             r
+        };
+        // Its walk dear enough (8 thousandths of a day a tile) that the
+        // gain a calm mind sees next door does not repay settling and the
+        // walk.
+        let better_next_door = || {
+            let mut mind = better_next_door();
+            mind.walk_kilotile = 8000;
+            mind
         };
         let world = field(256, 250, Pos::new(5, 5));
         let frame = |push: u64| {

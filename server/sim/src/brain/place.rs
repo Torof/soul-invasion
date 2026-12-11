@@ -16,9 +16,9 @@
 //!   is that loss going on; a better place makes up for it.
 //! - **Law 2, now before later, a loss before a gain**: the departure's
 //!   cost is sure and at once: the walk by the way its map knows
-//!   ([`Mind::walk_cost`]: its routes, past the water it crossed) and a
-//!   journée lost to settling (D56, kept provisional until the packing of
-//!   the objectives, lot 1b), counted once, as a loss. The gain is read in
+//!   (its routes, past the water it crossed) and a whole journée of need
+//!   lost to settling ([`SETTLING_PERMILLE`]; kept provisional until the
+//!   packing of the objectives, lot 1b), counted once, as a loss. The gain is read in
 //!   its own notes at the low end of what they tell
 //!   (`moving.known_days`).
 //! - **Law 3, the place lived**: the nights it slept at a place hold it
@@ -111,6 +111,13 @@ fn discounted(stay: u64, half_days: u64) -> i64 {
     };
     i64::try_from(sum).unwrap_or(i64::MAX)
 }
+
+/// A journée lost to settling, in per mille of a day of need: a whole
+/// journée of need (the design's « une journée environ »; lot D1, round 2,
+/// the project lead, 11 December 2026). Before, a day of the body's own
+/// gathering, as main's `move_cost` counted it: some 190 ‰ at the median,
+/// so a calm mind proposed for a gain of 20 to 35 ‰ a journée.
+pub(super) const SETTLING_PERMILLE: u64 = 1000;
 
 /// What a value felt at `d` tiles from where it lies keeps of itself, in
 /// per mille, at the scale `reach` (Shepard 1987: `e^(-d / reach)`): at a
@@ -286,7 +293,7 @@ pub(super) fn frame(world: &World, rules: &Content, memory: &Store, mind: &Mind,
     // ([`Mind::walk_cost`]), which enters its map from what it sees, a
     // landmark across a river at the straight line.
     let tiles = mind.walk_home(rules, to);
-    let cost = i64::try_from((walk.round_trip(tiles) / 2).saturating_add(walk.day_worth))
+    let cost = i64::try_from((walk.round_trip(tiles) / 2).saturating_add(SETTLING_PERMILLE))
         .unwrap_or(i64::MAX);
     let fears = super::acting::fears(world, rules, memory, mind, to);
     let loss = i64::from(moving.loss_percent.max(100));
