@@ -1764,12 +1764,42 @@ pub struct Verification {
     pub trust: (i16, i16),
 }
 
+/// A move proposed at nightfall (lot D1 of the moves, 11 December 2026):
+/// who, where to, and the proposer's own weighing of the place alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Felt {
+    /// The journée.
+    pub day: u64,
+    /// Who.
+    pub body: BodyId,
+    /// Its tribe.
+    pub tribe: u8,
+    /// The gain a journée there by its notes, at their low end, per mille
+    /// of a day of need.
+    pub gain: i64,
+    /// The push it felt.
+    pub push: u64,
+    /// Its greatest surprise there.
+    pub surprise: u64,
+    /// What the place alone is worth to it against staying, over its stay.
+    pub worth: i64,
+    /// The departure's cost once.
+    pub cost: i64,
+    /// The walk there by its map, in tiles.
+    pub tiles: u64,
+    /// Its reach, in tiles.
+    pub reach: u64,
+    /// The fear of here less there it weighed, once.
+    pub fear: i64,
+    /// What the water there saves it a journée against home.
+    pub water: i64,
+}
+
 /// Moving as a consequence, for the data (amended 24 November 2026).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MovingProbe {
-    /// Each move felt at nightfall: (day, body, tribe, gain, push,
-    /// surprise, huge).
-    pub felt: Vec<(u64, BodyId, u8, i64, u64, u64, bool)>,
+    /// Each move proposed at nightfall.
+    pub felt: Vec<Felt>,
     /// Each surprise lived: (day, body, tribe, gain, stayers, what they
     /// gathered, spouse took the day).
     pub surprised: Vec<(u64, BodyId, u8, u64, u32, u64, bool)>,
@@ -3915,17 +3945,27 @@ pub fn run_watched(
                     gain,
                     push,
                     surprise,
-                    huge,
+                    worth,
+                    cost,
+                    tiles,
+                    reach,
+                    fear,
+                    water,
                     ..
-                } => moving.felt.push((
+                } => moving.felt.push(Felt {
                     day,
-                    *body,
-                    tribe_of(&people, *body),
-                    *gain,
-                    *push,
-                    *surprise,
-                    *huge,
-                )),
+                    body: *body,
+                    tribe: tribe_of(&people, *body),
+                    gain: *gain,
+                    push: *push,
+                    surprise: *surprise,
+                    worth: *worth,
+                    cost: *cost,
+                    tiles: *tiles,
+                    reach: *reach,
+                    fear: *fear,
+                    water: *water,
+                }),
                 News::Surprised {
                     body,
                     gain,
@@ -9218,7 +9258,9 @@ mod tests {
         // (10 December 2026, the hearth a place, whose a thing is a
         // belief): none of 35 to 47 moves, seed 48 does; twelve from 37.
         // The handful taken back (N1, 10 December 2026): none of 1 to 12
-        // moves, seed 13 does; twelve from 2.
+        // moves, seed 13 does; twelve from 2. The place weighed (D1, 11
+        // December 2026, settling a whole journée): none of 2 to 40 moves,
+        // seed 41 does; twelve from 30.
         let mut rules = content().clone();
         rules.needs.doubt = None;
         if let Some(learning) = rules.needs.learning.as_mut() {
@@ -9226,7 +9268,7 @@ mod tests {
                 .clues
                 .retain(|(name, _)| name != "near_cough" && name != "drank_kept");
         }
-        let report = (2..=13)
+        let report = (30..=41)
             .map(|seed| {
                 let settings = Settings {
                     days: 40,

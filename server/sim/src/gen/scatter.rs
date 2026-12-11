@@ -233,9 +233,6 @@ pub(crate) mod purpose {
     pub(crate) const LEARN_NOTICE: u64 = 0x0d59_0071;
     /// See `LEARN_NOTICE`.
     pub(crate) const LEARN_SUSPECT: u64 = 0x0d59_5005;
-    /// Learning causes, acting (D59, amended 27 November 2026): whether a
-    /// body whose belief agrees with its mark means to act on it.
-    pub(crate) const LEARN_ACT: u64 = 0x0d59_ac75;
     /// The starting memory (1 December 2026): the strength each founder
     /// holds a starting belief with.
     pub(crate) const LEARN_START: u64 = 0x0d59_57a7;
@@ -265,7 +262,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 92] = [
+    pub(crate) const ALL: [u64; 91] = [
         BEAST_NIGHT,
         LIFE_SEED,
         TREE_CELL,
@@ -352,7 +349,6 @@ pub(crate) mod purpose {
         PROBLEM_TRY,
         LEARN_NOTICE,
         LEARN_SUSPECT,
-        LEARN_ACT,
         LEARN_START,
         LEARN_LENGTH,
         LEARN_WATER,

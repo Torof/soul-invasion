@@ -2712,9 +2712,6 @@ pub struct Acting {
     pub fear_tenths: u32,
     /// …and for a reward.
     pub reward_tenths: u32,
-    /// The place a body leaves for may be worse for food, by its own
-    /// notes, by this much at most, per mille of a day of need.
-    pub worse_permille: u32,
     /// A trial is kept when the ills perceived in its season are at most
     /// this share of those of the season before, in percent.
     pub keep_percent: u32,
@@ -2737,7 +2734,6 @@ impl Acting {
             heard_percent: 50,
             fear_tenths: 50,
             reward_tenths: 25,
-            worse_permille: 100,
             keep_percent: 50,
             judge_nights: 8,
             levers: [
@@ -3770,7 +3766,9 @@ pub struct Moving {
     /// need, to be a surprise. 0: nobody is ever surprised, nobody moves.
     pub surprise_permille: u32,
     /// How much worse its recent days must be than its usual days of the
-    /// season, in per mille of a day of need, for a body to feel pushed.
+    /// season, in per mille of a day of need, for the vivarium to count a
+    /// body pushed: a measure only since lot D1 of the moves (11 December
+    /// 2026), the push a frame of every weighing, never a gate.
     pub push_permille: u32,
     /// What its recent days keep from one day to the next, per mille: a
     /// short memory.
@@ -3785,6 +3783,33 @@ pub struct Moving {
     /// opened a bank drunk at as a home; any place lived now may be.)
     #[serde(default)]
     pub water_trips: bool,
+    /// The place weighed (lot D1 of the moves, 11 December 2026): a loss
+    /// against one's usual life weighs this share of a gain of the same
+    /// size, in percent (Kahneman and Tversky: about twice). 100: losses
+    /// and gains alike.
+    #[serde(default = "Moving::default_loss_percent")]
+    pub loss_percent: u32,
+    /// A better journée `d` journées ahead is worth `1 / (1 + d / H)` of
+    /// one now, `H` these seasons in journées (the preference for now,
+    /// Ainslie and Mazur: half at a season). 0: no discount.
+    #[serde(default = "one")]
+    pub half_value_seasons: u32,
+    /// What a place one slept at holds one to a journée, at most, in per
+    /// mille of a day of need, times one's innate attachment (D69): full
+    /// once its nights reach what its notes keep at most (the place
+    /// lived, Lewicka 2011). 0: no attachment to a place.
+    #[serde(default = "Moving::default_place_attach_permille")]
+    pub place_attach_permille: u32,
+    /// A gain read in one's own notes of a place is taken at the low end of
+    /// what they tell: times `n / (n + known_days)`, `n` the journées
+    /// lived there (a note of two journées says less than one of twenty).
+    /// 0: every note taken whole.
+    #[serde(default = "Moving::default_known_days")]
+    pub known_days: u32,
+    /// What one's usual stay at a campement keeps of the stays before at
+    /// each change of campement, per mille: a faded mean.
+    #[serde(default = "Moving::default_stay_keep_permille")]
+    pub stay_keep_permille: u32,
 }
 
 impl Default for Moving {
@@ -3796,6 +3821,11 @@ impl Default for Moving {
             recent_keep_permille: 700,
             usual_keep_permille: 950,
             water_trips: false,
+            loss_percent: 100,
+            half_value_seasons: 0,
+            place_attach_permille: 0,
+            known_days: 0,
+            stay_keep_permille: 0,
         }
     }
 }
@@ -3810,7 +3840,28 @@ impl Moving {
             recent_keep_permille: 700,
             usual_keep_permille: 950,
             water_trips: true,
+            loss_percent: Self::default_loss_percent(),
+            half_value_seasons: 1,
+            place_attach_permille: Self::default_place_attach_permille(),
+            known_days: Self::default_known_days(),
+            stay_keep_permille: Self::default_stay_keep_permille(),
         }
+    }
+
+    fn default_loss_percent() -> u32 {
+        200
+    }
+
+    fn default_place_attach_permille() -> u32 {
+        50
+    }
+
+    fn default_known_days() -> u32 {
+        4
+    }
+
+    fn default_stay_keep_permille() -> u32 {
+        667
     }
 
     /// Whether anybody can be surprised, and so move home.
@@ -3823,6 +3874,11 @@ impl Moving {
         if self.recent_keep_permille > 1000 || self.usual_keep_permille > 1000 {
             return Err(ContentError::Needs(
                 "moving: recent_keep_permille and usual_keep_permille at most 1000",
+            ));
+        }
+        if self.stay_keep_permille > 1000 || self.loss_percent < 100 || self.loss_percent > 1000 {
+            return Err(ContentError::Needs(
+                "moving: stay_keep_permille at most 1000, loss_percent 100 to 1000",
             ));
         }
         Ok(())
@@ -4935,13 +4991,6 @@ pub struct Trials {
     /// November 2026).
     #[serde(default)]
     pub horizon_seasons: Vec<(String, u32)>,
-    /// The seasons over which a move must repay its cost (D56, amended 24
-    /// November 2026, the project lead: "il faut vraiment que le
-    /// déménagement apporte quelque chose"): a move is worth it only if
-    /// its gain a day passes the margin plus the walk there and a day of
-    /// settling, spread over these seasons. One when absent.
-    #[serde(default = "one")]
-    pub move_repay_seasons: u32,
     /// A deed heard is tried more readily than an invention (D57, the
     /// project lead, 25 November 2026: hearing makes one think of it more
     /// often): a body holding a heard deed of the hands it does not know
@@ -4986,7 +5035,6 @@ impl Default for Trials {
             lesson_floor: 100,
             lesson_heed_by_will: Vec::new(),
             horizon_seasons: Vec::new(),
-            move_repay_seasons: 1,
             heard_factor_by_tellers: Vec::new(),
             try_floor_permille: 0,
         }
@@ -5138,12 +5186,6 @@ impl Trials {
     #[must_use]
     pub fn lesson_days(&self, days_per_cycle: u32) -> u32 {
         season_days(self.lesson_seasons, days_per_cycle)
-    }
-
-    /// The days over which a move must repay its cost, at least one.
-    #[must_use]
-    pub fn move_repay_days(&self, days_per_year: u32) -> u32 {
-        season_days(self.move_repay_seasons, days_per_year).max(1)
     }
 
     /// The nights a body of `will` must have slept at a place before a

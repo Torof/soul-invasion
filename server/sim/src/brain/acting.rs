@@ -15,24 +15,24 @@
 //! avoid, drink elsewhere, do otherwise) are recorded where they would
 //! apply ([`super::LearnStep::Would`]).
 //!
-//! **Leaving.** A mark that agrees with a belief of a place makes its
-//! holder mean to leave by its will (the chance a distressed body tries,
-//! [`super::handwork`]); at its next free nightfall it calls a move as
-//! any caller does, to the best place its own notes know that its belief
-//! does not accuse, no worse for food than `worse_permille` of a day of
-//! need. **The weight**: every holder of a belief of a place, its own,
-//! heard or of the tradition, weighs strength × `fear_tenths` / 10 per
-//! mille of a day of need on any move weighed at the fire: for leaving a
-//! place it fears as it is now, against going to a place it fears (a
-//! reward the other way, `reward_tenths`). Everyone else decides as
-//! before, and family still pulls. A place feared and told down the
-//! generations keeps its weight on who never lived it: nothing blocks a
-//! taboo.
+//! **Leaving** (amended by lot D1 of the moves, 11 December 2026). Every
+//! holder of a belief of a place, its own, heard or of the tradition,
+//! weighs strength × `fear_tenths` / 10 per mille of a day of need, once,
+//! on any move it weighs ([`super::place`]): for leaving a place it fears
+//! as it is now, against going to a place it fears (a reward the other
+//! way, `reward_tenths`), around the place accused as well, less and less
+//! with the distance at its own reach. When that fear weighs the most in
+//! the hand it raises, its move is the belief's trial ([`moves_by_belief`]).
+//! Before, a mark that agreed with a belief made its holder mean to leave
+//! by its will, and it called a move of its own at its next free
+//! nightfall, to the best place not feared, up to `worse_permille` worse
+//! for food. A place feared and told down the generations keeps its
+//! weight on who never lived it: nothing blocks a taboo.
 //!
 //! **The judge** is the problem as the body perceives it: its own ills,
 //! its kin's, the sick seen at its fire, each episode once, never the
 //! sim's count. A move away begins a trial of a season, from its belief's
-//! call or by chance (a move for another reason while carrying the
+//! fear or by chance (a move for another reason while carrying the
 //! problem). Judged at its end: with `judge_nights` nights away at least
 //! and ills before, kept when those perceived are at most `keep_percent`
 //! of those of the season before (its belief renewed and told as a
@@ -48,23 +48,18 @@ use super::learning::{
     Ctx, GRAVE_DEATH, GRAVE_OWN, GRAVE_SEEN, Held, carries_fresh, hold_own, perceive,
     suspects_before,
 };
-use super::{
-    Brains, Calling, HeardDays, LearnStep, Mind, News, Trial, TrialEnd, Way, grove_side, move_cost,
-    place_centre, place_of, place_side, ring, season_grades, season_view, today,
-};
+use super::place::{Fears, falls};
+use super::{Brains, LearnStep, Mind, News, TrialEnd, place_centre, place_of, place_side, today};
 use crate::content::{Acting, Content, LEVERS, Learning};
-use crate::r#gen::scatter::{self, purpose};
 use crate::memory::{Clue, PlaceKey, Record, RecordId, Sign, Store, Suspect};
 use crate::{BodyId, Pos, World};
 
 /// What a body's acting keeps (D59, amended 27 November 2026).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Doing {
-    /// The problem whose belief it means to act on at its next free
-    /// nightfall.
-    minded: Option<u8>,
-    /// Its call from a belief: the belief, its problem, the place left
-    /// and the home called.
+    /// Its move from a belief (lot D1 of the moves: the fear of the belief
+    /// weighed the most in the hand it raised): the belief, its problem,
+    /// the place left and the new home.
     call: Option<(RecordId, u8, PlaceKey, Pos)>,
     /// The place of its home at the last dawn, and its camp then (the
     /// place and its nights in a row).
@@ -184,18 +179,11 @@ fn of_place(acting: &Acting, suspects: &[Suspect]) -> bool {
     levers_of(acting, suspects).contains(&leave())
 }
 
-/// The camps a belief accusing `suspects` names.
-fn camps_of(suspects: &[Suspect]) -> impl Iterator<Item = PlaceKey> + '_ {
-    suspects.iter().filter_map(|s| match s.clue {
-        Clue::Camp(key) => Some(key),
-        _ => None,
-    })
-}
-
 /// `id` lived a mark of `kind` whose episode perceived `clues` (D59,
 /// amended 27 November 2026): when the belief it holds of the problem
-/// accuses only what was there, its lever. Of a place, its will may make
-/// it mean to leave; the others are recorded where they would apply.
+/// accuses only what was there, its lever. Of a place, it weighs in every
+/// move weighed (lot D1 of the moves); the others are recorded where they
+/// would apply.
 pub(super) fn after_mark(
     ctx: &Ctx,
     (id, mind): (BodyId, &mut Mind),
@@ -228,59 +216,14 @@ pub(super) fn after_mark(
         if lever == set_off_early() {
             continue;
         }
+        // Leaving weighs in every move its holder weighs (lot D1 of the
+        // moves, 11 December 2026: before, its will drew a call of its own
+        // here, to the best place not feared, up to `worse_permille`
+        // worse for food).
         if lever != leave() {
             news.push(step(LearnStep::Would { lever }));
-            continue;
-        }
-        let trials = &ctx.rules.needs.trials;
-        let chance = (trials.try_percent(will) * 10).max(u64::from(trials.try_floor_permille));
-        let roll = scatter::roll(
-            ctx.seed,
-            purpose::LEARN_ACT,
-            &[u64::from(id.0), ctx.day, u64::from(kind)],
-        ) % 1000;
-        if roll < chance {
-            mind.learner.act.minded = Some(kind);
-            news.push(step(LearnStep::Minded { kind }));
         }
     }
-}
-
-/// What `mind`'s beliefs weigh on its going to `to` (D59, amended 27
-/// November 2026), in per mille of a day of need: each belief of a place
-/// its strength times its sign's factor, for leaving here when here is as
-/// it accuses, against going there when it remembers there as it accuses
-/// ([`there_weight`]; amended 30 November 2026: before, only when the
-/// belief named that very camp). 0 without acting.
-pub(super) fn move_weight(
-    world: &World,
-    rules: &Content,
-    memory: &Store,
-    mind: &Mind,
-    to: Pos,
-) -> i64 {
-    let (here, there) = weights(world, rules, memory, mind, to);
-    here - there
-}
-
-/// What `mind`'s beliefs of a place weigh against going to `to` (D59,
-/// amended 30 November 2026), in per mille of a day of need, a fear
-/// positive and a reward negative: each belief whose suspects `to` holds
-/// as the body remembers it. The camp it names is `to` itself; its other
-/// circumstances of a place (the camp's age, the crowd at its fire) are
-/// those of the body's own latest episode at `to`, lived there, never
-/// told (no telepathy: "j'y ai dormi, le camp y était vieux"); with none,
-/// it remembers nothing there to fear. Its circumstances not of a place
-/// (the season, what it ate) go with it: as it perceives them now. 0
-/// without acting.
-pub(super) fn there_weight(
-    world: &World,
-    rules: &Content,
-    memory: &Store,
-    mind: &Mind,
-    to: Pos,
-) -> i64 {
-    weights(world, rules, memory, mind, to).1
 }
 
 /// The clues of `mind`'s own latest episode at the camp `there`: what it
@@ -306,24 +249,45 @@ fn remembered_at(memory: &Store, mind: &Mind, there: PlaceKey) -> Vec<Clue> {
         .unwrap_or_default()
 }
 
-/// What `mind`'s beliefs of a place weigh here and at `to`, each a fear
-/// positive: here as it perceives now, `to` as it remembers it
-/// ([`there_weight`]).
-fn weights(world: &World, rules: &Content, memory: &Store, mind: &Mind, to: Pos) -> (i64, i64) {
+/// What `mind`'s beliefs of a place weigh here and at `to` (D59, amended
+/// by lot D1 of the moves, 11 December 2026), in per mille of a day of
+/// need, a fear positive and a reward negative: each belief its strength
+/// times its sign's factor, here as it perceives now, at `to` as it
+/// remembers it; with the belief that weighs the most for going. The camp
+/// a belief accuses is feared around it too, less and less with the
+/// distance at its own reach (Shepard 1987: before, the square of 16 m
+/// alone, and 23 people fled an illness 19 m, seed 733); its other
+/// circumstances of a place (the camp's age, the crowd at its fire) are
+/// those of its own latest episode at `to`, lived there, never told (no
+/// telepathy: "j'y ai dormi, le camp y était vieux"), and with none there,
+/// those of the camp the belief accuses, generalised around it (a belief
+/// naming no camp, nothing remembered there: nothing feared). Its circumstances
+/// not of a place (the season, what it ate) go with it: as it perceives
+/// them now. Nothing without acting.
+pub(super) fn fears(world: &World, rules: &Content, memory: &Store, mind: &Mind, to: Pos) -> Fears {
+    let mut fears = Fears::default();
     let Some((learning, acting)) = acting(rules) else {
-        return (0, 0);
+        return fears;
     };
     if mind.learner.beliefs.is_empty() {
-        return (0, 0);
+        return fears;
     }
     let day = today(world);
     let day32 = u32::try_from(day).unwrap_or(u32::MAX);
     let cycle = world.calendar().days_per_cycle();
     let side = place_side(rules);
-    let there = place_of(to, side);
+    let reach = mind.reach_tiles(rules);
+    // A camp is a place: its fear is whole anywhere in it, and falls with
+    // the distance between places, centre to centre.
+    let falls_from = |p: Pos, key: PlaceKey| {
+        let centre = place_centre(place_of(p, side), side);
+        let d =
+            u64::try_from(super::far(centre, place_centre(key, side)).isqrt()).unwrap_or(u64::MAX);
+        i64::try_from(falls(d, reach)).unwrap_or(0)
+    };
     let mut now: Option<Vec<Clue>> = None;
     let mut remembered: Option<Vec<Clue>> = None;
-    let (mut here_sum, mut there_sum) = (0_i64, 0_i64);
+    let mut most = 0_i64;
     for held in &mind.learner.beliefs {
         let Some(Record::Belief { sign, suspects, .. }) = memory.get(held.access.record) else {
             continue;
@@ -341,148 +305,52 @@ fn weights(world: &World, rules: &Content, memory: &Store, mind: &Mind, to: Pos)
             Sign::Reward => -w,
         };
         let clues = now.get_or_insert_with(|| perceive(world, rules, learning, mind, day));
-        if suspects.iter().all(|s| clues.contains(&s.clue)) {
-            here_sum += w;
+        let at = remembered.get_or_insert_with(|| remembered_at(memory, mind, place_of(to, side)));
+        // Each suspect's share, per mille: a camp by the distance, any
+        // other circumstance held or not.
+        let named = suspects.iter().any(|s| matches!(s.clue, Clue::Camp(_)));
+        let (mut here, mut there) = (1000_i64, 1000_i64);
+        for s in suspects {
+            let (h, t) = match s.clue {
+                Clue::Camp(key) => (falls_from(mind.home_at_dusk, key), falls_from(to, key)),
+                clue if acting.lever_of(s.kind) == Some(leave()) => (
+                    if clues.contains(&clue) { 1000 } else { 0 },
+                    if (at.is_empty() && named) || at.contains(&clue) {
+                        1000
+                    } else {
+                        0
+                    },
+                ),
+                clue => {
+                    let held = if clues.contains(&clue) { 1000 } else { 0 };
+                    (held, held)
+                }
+            };
+            here = here * h / 1000;
+            there = there * t / 1000;
         }
-        let at = remembered.get_or_insert_with(|| remembered_at(memory, mind, there));
-        let holds = |s: &Suspect| match s.clue {
-            Clue::Camp(key) => key == there,
-            clue if acting.lever_of(s.kind) == Some(leave()) => at.contains(&clue),
-            clue => clues.contains(&clue),
-        };
-        if suspects.iter().all(holds) {
-            there_sum += w;
+        let (here, there) = (w * here / 1000, w * there / 1000);
+        fears.here += here;
+        fears.there += there;
+        if here - there > most {
+            most = here - there;
+            fears.top = Some((held.access.record, held.kind));
         }
     }
-    (here_sum, there_sum)
+    fears
 }
 
-/// `id`, free at nightfall on `day`, acts on the belief it means to act
-/// on (D59, amended 27 November 2026): it calls a move to the best place
-/// its own notes know that its belief does not accuse, no worse for food
-/// than `worse_permille` of a day of need, as a caller does (or goes,
-/// without a fire); it waits when it knows none. Its news, empty when it
-/// meant nothing.
-pub(super) fn belief_call(
-    world: &World,
-    rules: &Content,
-    memory: &Store,
-    (id, day, now): (BodyId, u64, u64),
+/// `mind` goes from `from` to `to` with a belief's fear weighing the most
+/// in its hand (lot D1 of the moves; audit B: before, a call of its own
+/// drawn by its will): its move is the belief's trial, begun at the next
+/// dawn ([`Brains::act_at_dawn`]). The step.
+pub(super) fn moves_by_belief(
     mind: &mut Mind,
-) -> Vec<News> {
-    let Some((_, acting)) = acting(rules) else {
-        return Vec::new();
-    };
-    let Some(kind) = mind.learner.act.minded.take() else {
-        return Vec::new();
-    };
-    let will = mind.will;
-    let step = |step: LearnStep| News::Learning {
-        body: id,
-        will,
-        step,
-        at: now,
-    };
-    let Some(record) = mind
-        .learner
-        .beliefs
-        .iter()
-        .find(|h| h.kind == kind)
-        .map(|h| h.access.record)
-    else {
-        return Vec::new();
-    };
-    let feared: Vec<PlaceKey> = match memory.get(record) {
-        Some(Record::Belief { suspects, .. }) => camps_of(suspects).collect(),
-        _ => Vec::new(),
-    };
-    let Some((to, gain)) = elsewhere(world, rules, mind, (&feared, acting.worse_permille)) else {
-        return vec![step(LearnStep::Waited { kind })];
-    };
-    let side = place_side(rules);
-    mind.learner.act.call = Some((record, kind, place_of(mind.ways.home, side), to));
-    let per_year = world.calendar().days_per_cycle();
-    let trial = Trial {
-        way: Way::Home,
-        before: mind.ways,
-        started_day: day,
-        before_days: mind.lately(rules.needs.trials.days_for(Way::Home.key(), per_year)),
-        heard: HeardDays::default(),
-        caller: None,
-        problem: None,
-    };
-    let mut news = vec![step(LearnStep::Called { record })];
-    if rules.needs.fire.on() && rules.needs.decisions.on() {
-        mind.calling = Some(Calling { to, gain, trial });
-    } else {
-        mind.ways.home = to;
-        mind.trial = Some(trial);
-        news.push(News::Trying {
-            body: id,
-            way: Way::Home,
-            before: trial.before,
-            after: mind.ways,
-            heard: false,
-            at: now,
-        });
-    }
-    news
-}
-
-/// The best place `mind`'s own notes know away from its home and from
-/// the places `feared`, no worse for food by them than `worse` per mille
-/// of a day of need, net of the move's cost: a passable tile there and
-/// the gain told. Only a place or grove it lived a day in.
-fn elsewhere(
-    world: &World,
-    rules: &Content,
-    mind: &Mind,
-    (feared, worse): (&[PlaceKey], u32),
-) -> Option<(Pos, i64)> {
-    let sides = (place_side(rules), grove_side(rules));
-    let home = place_of(mind.ways.home, sides.0);
-    let walk = mind.walk(rules);
-    let floor = -i64::from(worse);
-    // Its notes as it knows the land now, as every choice of a home
-    // (amended 30 November 2026).
-    let known = mind.known(rules);
-    let merged = season_view(&known, None);
-    let (_, gain, centre) = merged
-        .iter()
-        .filter(|l| l.lived() >= 1000)
-        .filter_map(|l| {
-            let side = if l.grove { sides.1 } else { sides.0 };
-            // Where it slept, drank or gathered there (D64), else the
-            // place's middle.
-            let there = l
-                .stand
-                .filter(|&at| world.map().is_passable(at))
-                .unwrap_or_else(|| place_centre(l.place, side));
-            let key = place_of(there, sides.0);
-            if key == home || feared.contains(&key) {
-                return None;
-            }
-            let (old, new) = season_grades(&known, (l.place, l.grove), home, sides, walk)?;
-            let gain = new - old;
-            (gain >= floor).then(|| {
-                let net = gain - move_cost(world, rules, mind, (mind.ways.home, there));
-                (
-                    net,
-                    gain,
-                    there,
-                    !l.grove,
-                    l.lived(),
-                    std::cmp::Reverse(l.place),
-                )
-            })
-        })
-        .max_by_key(|&(net, _, _, place, lived, rev)| (net, place, lived, rev))
-        .map(|(net, gain, there, ..)| (net, gain, there))?;
-    let map = world.map();
-    (0..=sides.0 / 2)
-        .flat_map(|r| ring(centre, r))
-        .find(|&at| map.is_passable(at))
-        .map(|at| (at, gain))
+    (record, kind): (RecordId, u8),
+    (from, to): (PlaceKey, Pos),
+) -> LearnStep {
+    mind.learner.act.call = Some((record, kind, from, to));
+    LearnStep::Called { record }
 }
 
 impl Brains {
@@ -929,7 +797,8 @@ mod tests {
 
     fn weight(world: &World, rules: &Content, brains: &Brains, id: BodyId, to: PlaceKey) -> i64 {
         let to = place_centre(to, place_side(rules));
-        move_weight(world, rules, &brains.memory, &brains.minds[&id], to)
+        let f = fears(world, rules, &brains.memory, &brains.minds[&id], to);
+        f.here - f.there
     }
 
     #[test]
@@ -978,10 +847,17 @@ mod tests {
         let id = ids[0];
         let kind = gut(&rules);
         let home = here(&rules, &brains, id);
-        let (other, third) = ((home.0 + 1, home.1), (home.0, home.1 + 1));
+        // Far enough apart that nothing of a fear reaches from one to the
+        // other (lot D1: a fear falls with the distance at its reach).
+        let (other, third) = ((home.0 + 40, home.1), (home.0, home.1 + 40));
         believe(&mut brains, id, (kind, Sign::Fear), &[Clue::Camp(home)], 60);
         assert_eq!(weight(&world, &rules, &brains, id, other), 300, "60 × 5");
         assert_eq!(weight(&world, &rules, &brains, id, home), 0, "here to here");
+        // Next door, most of the fear goes along (Shepard 1987): a move of
+        // a square leaves little of it behind (before, all of it: 23
+        // people fled an illness 19 m, seed 733).
+        let next = weight(&world, &rules, &brains, id, (home.0 + 1, home.1));
+        assert!(next > 0 && next < 100, "{next}");
         brains.minds.get_mut(&id).unwrap().learner.beliefs.clear();
         believe(
             &mut brains,
@@ -1071,7 +947,7 @@ mod tests {
         let at = |to: PlaceKey| place_centre(to, place_side(&rules));
         let mind = &brains.minds[&id];
         assert_eq!(
-            there_weight(&world, &rules, &brains.memory, mind, at(old)),
+            fears(&world, &rules, &brains.memory, mind, at(old)).there,
             300
         );
         // A place it remembers nothing of: nothing to fear there.
@@ -1105,13 +981,13 @@ mod tests {
         let kind = gut(&rules);
         let home = here(&rules, &brains, id);
         let (old, clean) = ((home.0 + 1, home.1), (home.0, home.1 + 1));
-        // Two places lived three days each, walking dear enough that each
+        // Two places lived thirty days each, walking dear enough that each
         // counts only its own food, both under a day's need: the old camp
-        // gives more.
+        // gives more, and either is worth its walk (lot D1: well known).
         let lived = |place: PlaceKey, food: u64| Lived {
             place,
-            days: 3000,
-            gains: [food * 3000, 0, 0, 0],
+            days: 30_000,
+            gains: [food * 30_000, 0, 0, 0],
             ..Lived::default()
         };
         {
@@ -1145,7 +1021,9 @@ mod tests {
     }
 
     #[test]
-    fn an_agreeing_mark_makes_the_willing_mean_to_leave_and_other_levers_are_recorded() {
+    fn an_agreeing_mark_records_the_other_levers_and_draws_no_call_of_its_own() {
+        // Lot D1 of the moves (11 December 2026): leaving weighs in every
+        // move weighed; a mark no longer draws a call by the will.
         let (mut rules, mut world, mut brains, ids) = valley(2);
         let kind = gut(&rules);
         learning_mut(&mut rules).notice_percent_by_will = vec![(0, 0)];
@@ -1170,71 +1048,35 @@ mod tests {
         ill(&mut world, &mut brains, &rules, ids[0], 1);
         ill(&mut world, &mut brains, &rules, ids[1], 1);
         let news = steps(&mut brains);
-        assert!(news.contains(&LearnStep::Minded { kind }));
-        assert_eq!(brains.minds[&ids[0]].learner.act.minded, Some(kind));
         let prepare = u8::try_from(LEVERS.iter().position(|&l| l == "prepare").unwrap()).unwrap();
         assert!(news.contains(&LearnStep::Would { lever: prepare }));
-        assert_eq!(brains.minds[&ids[1]].learner.act.minded, None);
-        // The timid never: a will of 0 tries at the floor.
-        let (mut rules, mut world, mut brains, ids) = valley(1);
-        rules.needs.trials.try_percent_by_will = vec![(0, 0)];
-        rules.needs.trials.try_floor_permille = 0;
-        learning_mut(&mut rules).notice_percent_by_will = vec![(0, 0)];
-        let home = here(&rules, &brains, ids[0]);
-        believe(
-            &mut brains,
-            ids[0],
-            (kind, Sign::Fear),
-            &[Clue::Camp(home)],
-            60,
-        );
-        ill(&mut world, &mut brains, &rules, ids[0], 1);
-        assert_eq!(brains.minds[&ids[0]].learner.act.minded, None);
+        assert!(!news.iter().any(|s| matches!(s, LearnStep::Called { .. })));
+        assert!(brains.minds[&ids[0]].calling.is_none());
+        assert!(brains.minds[&ids[0]].learner.act.call.is_none());
     }
 
     #[test]
-    fn one_minded_calls_a_move_to_a_place_it_knows_and_not_to_one_it_fears() {
+    fn a_fear_that_weighs_the_most_in_a_hand_makes_its_move_the_beliefs_trial() {
+        // Audit B of the moves' design (D59 amended by lot D1): the trial
+        // of a belief by the act is born of the weighing, never drawn.
         let (rules, world, mut brains, ids) = valley(1);
         let id = ids[0];
         let kind = gut(&rules);
         let home = here(&rules, &brains, id);
-        let (known, feared) = ((home.0 + 1, home.1), (home.0, home.1 + 1));
-        let record = believe(
-            &mut brains,
-            id,
-            (kind, Sign::Fear),
-            &[Clue::Camp(home), Clue::Camp(feared)],
-            60,
-        );
-        let lived = |place: PlaceKey| Lived {
-            place,
-            days: 1000,
-            ..Lived::default()
-        };
-        let side = place_side(&rules);
-        let call = |brains: &mut Brains| {
-            let mind = brains.minds.get_mut(&id).unwrap();
-            mind.learner.act.minded = Some(kind);
-            let news = belief_call(&world, &rules, &brains.memory, (id, 1, 0), mind);
-            let steps: Vec<LearnStep> = news
-                .into_iter()
-                .filter_map(|n| match n {
-                    News::Learning { step, .. } => Some(step),
-                    _ => None,
-                })
-                .collect();
-            (steps, mind.calling.map(|c| place_of(c.to, side)))
-        };
-        brains.minds.get_mut(&id).unwrap().lived = vec![lived(feared)];
-        assert_eq!(call(&mut brains), (vec![LearnStep::Waited { kind }], None));
-        brains.minds.get_mut(&id).unwrap().lived = vec![lived(feared), lived(known)];
-        assert_eq!(
-            call(&mut brains),
-            (vec![LearnStep::Called { record }], Some(known))
-        );
+        let far = place_centre((home.0 + 40, home.1), place_side(&rules));
+        let record = believe(&mut brains, id, (kind, Sign::Fear), &[Clue::Camp(home)], 60);
         let mind = &brains.minds[&id];
-        assert_eq!(mind.learner.act.minded, None);
-        assert_eq!(mind.learner.act.call.map(|c| c.2), Some(home));
+        let frame = super::super::place::frame(&world, &rules, &brains.memory, mind, far);
+        assert_eq!(frame.fear, 300, "all the fear left behind, 60 × 5");
+        // Nothing better there: the fear is its reason to go.
+        assert_eq!(frame.feared_most(0, 0), Some((record, kind)));
+        // A place much better: the food is.
+        assert_eq!(frame.feared_most(100, 0), None);
+        // Its going makes the move the belief's trial, from its home.
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let step = moves_by_belief(mind, (record, kind), (home, far));
+        assert_eq!(step, LearnStep::Called { record });
+        assert_eq!(mind.learner.act.call, Some((record, kind, home, far)));
     }
 
     /// `id`'s home moved from `from` to `to` after twenty nights at

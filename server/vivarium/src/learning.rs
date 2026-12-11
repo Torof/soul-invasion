@@ -291,11 +291,9 @@ pub struct LearningProbe {
     beast: Option<u8>,
     /// Beliefs held from the starting memory.
     started: u32,
-    minded: u32,
     /// The levers that would apply, by index.
     would: BTreeMap<u8, u32>,
     called: u32,
-    waited: u32,
     stayed: u32,
     lessons: u32,
     mourned: u32,
@@ -551,10 +549,8 @@ impl LearningProbe {
     fn act_step(&mut self, step: LearnStep, season: u64) {
         match step {
             LearnStep::Mourned { .. } => self.mourned += 1,
-            LearnStep::Minded { .. } => self.minded += 1,
             LearnStep::Would { lever } => *self.would.entry(lever).or_default() += 1,
             LearnStep::Called { .. } => self.called += 1,
-            LearnStep::Waited { .. } => self.waited += 1,
             LearnStep::Stayed { .. } => self.stayed += 1,
             LearnStep::Moved { belief, nights } => {
                 let s = self.act_seasons.entry(season).or_default();
@@ -764,10 +760,8 @@ impl LearningProbe {
             .collect();
         json!({
             "on": self.acting,
-            "minded": self.minded,
             "would": would,
             "called": self.called,
-            "waited": self.waited,
             "stayed": self.stayed,
             "lessons_told": self.lessons,
             "mourned": self.mourned,

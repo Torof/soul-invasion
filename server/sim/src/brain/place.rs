@@ -1,0 +1,366 @@
+//! The place weighed (lot D1 of the moves, 11 December 2026; the project
+//! lead, 8 December: « je suis d'accord avec toutes tes suggestions…
+//! beaucoup plus réaliste »; the design
+//! `content/ai-reserve/review/vivarium/lot-5/demenagements/3-une-conception-legere.md`
+//! and its two audits, laws 1 to 3).
+//!
+//! Everyone, caller or listener, weighs a move alike, on its own accounts:
+//! **going and staying, each against its usual life**; what is below it
+//! counts `moving.loss_percent` of what is above (Kahneman and Tversky);
+//! what lasts is summed over the stay it expects, each journée discounted
+//! (`moving.half_value_seasons`, Ainslie and Mazur); what happens once
+//! counts once.
+//!
+//! - **Law 1, the push**: its recent days worse than its usual days of the
+//!   season ([`super::push_of`]), felt by every body each nightfall: staying
+//!   is that loss going on; a better place makes up for it.
+//! - **Law 2, now before later, a loss before a gain**: the departure's
+//!   cost is sure and at once: the walk by the way its map knows
+//!   (its routes, past the water it crossed) and a whole journée of need
+//!   lost to settling ([`SETTLING_PERMILLE`]; kept provisional until the
+//!   packing of the objectives, lot 1b), counted once, as a loss. The gain is read in
+//!   its own notes at the low end of what they tell
+//!   (`moving.known_days`).
+//! - **Law 3, the place lived**: the nights it slept at a place hold it
+//!   there (`moving.place_attach_permille` times its innate attachment);
+//!   a death of one of its own it saw, and the illness its beliefs place
+//!   there, push it away; all of it around the place too, less and less
+//!   with the distance (Shepard 1987), at the scale of its own reach (the
+//!   distance it usually gathers at from home, [`Mind::reach_tiles`]).
+//!
+//! The expected stay is its usual stay at a campement, a faded mean
+//! (`moving.stay_keep_permille`), the stay under way counted; a founder
+//! expects a season (a simplification, named). Nothing here is read in a
+//! thought: at nightfall and at the fire only.
+
+use super::{Mind, PlaceKey, far, place_centre, place_of, place_side};
+use crate::content::Content;
+use crate::memory::{RecordId, Store};
+use crate::{Pos, World};
+
+/// Where a mind lives, and how long it usually stays (lot D1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Stay {
+    /// Its home when this stay began.
+    at: Pos,
+    /// The journée this stay began.
+    since: u32,
+    /// Its usual stay, in thousandths of a journée, faded; `None` before
+    /// its first change of campement.
+    usual: Option<u64>,
+}
+
+impl Stay {
+    /// A stay begun at `home` at the world's start.
+    pub(super) fn new(home: Pos) -> Self {
+        Self {
+            at: home,
+            since: 0,
+            usual: None,
+        }
+    }
+
+    /// At nightfall on `today`: a home farther than `chain` tiles from
+    /// where this stay began is a new campement (D64): the stay ends,
+    /// folded into its usual stay at `keep` per mille, a founder's prior a
+    /// season (`season` journées).
+    pub(super) fn night(&mut self, home: Pos, today: u32, (chain, keep, season): (u32, u32, u32)) {
+        if far(home, self.at) <= i64::from(chain).pow(2) {
+            return;
+        }
+        let lived = u64::from(today.saturating_sub(self.since)) * 1000;
+        let prior = self.usual.unwrap_or(u64::from(season) * 1000);
+        let keep = u64::from(keep.min(1000));
+        self.usual = Some((prior * keep + lived * (1000 - keep)) / 1000);
+        self.at = home;
+        self.since = today;
+    }
+
+    /// The journées it expects to stay at a new campement on `today`: its
+    /// usual stay, or the stay under way when it is longer (audit A: a
+    /// camp lived sixty journées does not expect a season); at least one.
+    pub(super) fn expected(&self, today: u32, season: u32) -> u64 {
+        let usual = self.usual.unwrap_or(u64::from(season) * 1000);
+        let now = u64::from(today.saturating_sub(self.since)) * 1000;
+        (usual.max(now) / 1000).max(1)
+    }
+}
+
+/// A death of one of its own it saw (lot D1, law 3): where the body lay,
+/// and what the tie weighed, in per mille of a day of need, faded as its
+/// notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct DeathSeen {
+    /// Where the body lay.
+    pub(super) at: Pos,
+    /// What the tie weighed, faded.
+    pub(super) weight: u64,
+}
+
+/// The deaths a mind keeps, the oldest forgotten first.
+pub(super) const DEATHS_KEPT: usize = 8;
+
+/// The sum of `stay` journées, each `d` journées ahead worth
+/// `H / (H + d)` of one now (`H` the content's `half_value_seasons` in
+/// journées; 0: no discount), in thousandths of a journée.
+fn discounted(stay: u64, half_days: u64) -> i64 {
+    let sum = if half_days == 0 {
+        stay * 1000
+    } else {
+        (1..=stay).map(|d| half_days * 1000 / (half_days + d)).sum()
+    };
+    i64::try_from(sum).unwrap_or(i64::MAX)
+}
+
+/// A journée lost to settling, in per mille of a day of need: a whole
+/// journée of need (the design's « une journée environ »; lot D1, round 2,
+/// the project lead, 11 December 2026). Before, a day of the body's own
+/// gathering, as main's `move_cost` counted it: some 190 ‰ at the median,
+/// so a calm mind proposed for a gain of 20 to 35 ‰ a journée.
+pub(super) const SETTLING_PERMILLE: u64 = 1000;
+
+/// What a value felt at `d` tiles from where it lies keeps of itself, in
+/// per mille, at the scale `reach` (Shepard 1987: `e^(-d / reach)`): at a
+/// tenth of its reach, 905; at its reach, 368; at four reaches, 18.
+pub(super) fn falls(d: u64, reach: u64) -> u64 {
+    // 2^-k/8, k = 0 to 8, in millionths.
+    const EIGHTHS: [u64; 9] = [
+        1_000_000, 917_004, 840_896, 771_105, 707_107, 648_420, 594_604, 545_254, 500_000,
+    ];
+    if reach == 0 {
+        return if d == 0 { 1000 } else { 0 };
+    }
+    // e^-x = 2^-(x log2 e), in thousandths of halvings.
+    let halvings = d.saturating_mul(1000) / reach * 1443 / 1000;
+    let (whole, part) = (halvings / 1000, halvings % 1000);
+    if whole >= 20 {
+        return 0;
+    }
+    let i = usize::try_from(part / 125).unwrap_or(7).min(7);
+    let r = part % 125;
+    let v = EIGHTHS[i] - (EIGHTHS[i] - EIGHTHS[i + 1]) * r / 125;
+    (v >> whole) / 1000
+}
+
+/// What a fear of a place weighs here and at a place weighed, and the
+/// belief that weighs the most for going ([`super::acting::fears`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Fears {
+    /// Here, as it perceives now, per mille of a day of need.
+    pub(super) here: i64,
+    /// There, as it remembers it.
+    pub(super) there: i64,
+    /// The belief whose fear of here less there weighs the most, and its
+    /// problem.
+    pub(super) top: Option<(RecordId, u8)>,
+}
+
+/// One body's frame for weighing a move from its home to `to` (lot D1):
+/// all but the gain a journée there, which the weighing gives
+/// ([`Frame::worth`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Frame {
+    /// The journées it expects to stay, discounted, in thousandths.
+    stay: i64,
+    /// The push it feels, a journée.
+    pub(super) push: i64,
+    /// What the place lived holds it to a journée there less here.
+    pub(super) attach: i64,
+    /// What happens once, staying against going, each against its usual
+    /// life (the walk, settling, the fears, the deaths).
+    pub(super) once: i64,
+    /// A loss's weight, in percent.
+    loss: i64,
+    /// The departure's cost, once, unweighed: the walk and settling.
+    pub(super) cost: i64,
+    /// The walk by the way its map knows, in tiles.
+    pub(super) tiles: u64,
+    /// The fear of here less there, once, unweighed.
+    pub(super) fear: i64,
+    /// The belief that weighs the most for going.
+    pub(super) belief: Option<(RecordId, u8)>,
+}
+
+impl Frame {
+    /// What going to the place is worth against staying, `delta` the
+    /// gain a journée there over home it believes: the place alone, in
+    /// per mille of a day of need over its stay.
+    pub(super) fn worth(&self, delta: i64) -> i64 {
+        let v = |x: i64| if x >= 0 { x } else { x * self.loss / 100 };
+        let go = delta - self.push + self.attach;
+        let stay = -self.push;
+        (v(go) - v(stay)).saturating_mul(self.stay) / 1000 + self.once
+    }
+
+    /// What its ties weigh over its stay, `per_day` what they weigh a
+    /// journée for going (company, family, attachment): each side is a
+    /// loss against its usual life with them (audit A: one formula for
+    /// every loss).
+    pub(super) fn ties(&self, per_day: i64) -> i64 {
+        (per_day * self.loss / 100).saturating_mul(self.stay) / 1000
+    }
+
+    /// Whether the fear of a belief weighs the most of its reasons to go,
+    /// its place `worth` at `delta` and its ties `ties` (audit B: the
+    /// trial of a belief by the act, D59, born of the weighing).
+    pub(super) fn feared_most(&self, delta: i64, ties: i64) -> Option<(RecordId, u8)> {
+        let fear = self.fear * self.loss / 100;
+        let place = self.worth(delta) - self.once;
+        (fear > 0 && fear >= place && fear >= ties)
+            .then_some(self.belief)
+            .flatten()
+    }
+}
+
+impl Mind {
+    /// Its reach: the distance from home it usually gathers at, in tiles
+    /// (lot D1; audit B: read in its own days, never the vivarium's
+    /// measure), faded as its notes; a grove's side before its first
+    /// gathering.
+    pub(super) fn reach_tiles(&self, rules: &Content) -> u64 {
+        let (sum, weight) = self.reach;
+        if weight == 0 {
+            return u64::from(rules.needs.trials.grove_tiles.max(1));
+        }
+        (sum / weight).max(1)
+    }
+
+    /// What the places it slept at hold it to at `p`, a journée, in per
+    /// mille of a day of need (law 3): each place's nights over what its
+    /// notes keep at most, times `moving.place_attach_permille` and its
+    /// innate attachment, falling with the distance at its reach.
+    pub(super) fn attached_at(&self, rules: &Content, p: Pos, reach: u64) -> i64 {
+        let moving = &rules.needs.moving;
+        if moving.place_attach_permille == 0 {
+            return 0;
+        }
+        let keep = u64::from(rules.needs.trials.lived_keep_permille.min(999));
+        // The nights a note holds at most, faded each night it is lived.
+        let full = 1_000_000 / (1000 - keep);
+        let side = place_side(rules);
+        let most = u64::from(moving.place_attach_permille) * u64::from(self.attach) / 100;
+        let mut by_place: Vec<(PlaceKey, u64)> = Vec::new();
+        for l in self.lived.iter().filter(|l| !l.grove && l.nights > 0) {
+            match by_place.iter_mut().find(|(k, _)| *k == l.place) {
+                Some((_, n)) => *n += l.nights,
+                None => by_place.push((l.place, l.nights)),
+            }
+        }
+        // Place to place, centre to centre: whole anywhere in a place.
+        let at = place_centre(place_of(p, side), side);
+        let sum: u64 = by_place
+            .iter()
+            .map(|&(key, nights)| {
+                let d = u64::try_from(far(at, place_centre(key, side)).isqrt()).unwrap_or(u64::MAX);
+                most * nights.min(full) / full * falls(d, reach) / 1000
+            })
+            .sum();
+        i64::try_from(sum).unwrap_or(i64::MAX)
+    }
+
+    /// What the deaths of its own it saw weigh at `p`, once (law 3).
+    fn deaths_near(&self, p: Pos, reach: u64) -> i64 {
+        let sum: u64 = self
+            .deaths_seen
+            .iter()
+            .map(|d| {
+                let tiles = u64::try_from(far(p, d.at).isqrt()).unwrap_or(u64::MAX);
+                d.weight * falls(tiles, reach) / 1000
+            })
+            .sum();
+        i64::try_from(sum).unwrap_or(i64::MAX)
+    }
+}
+
+/// `mind`'s frame for a move from its home to `to` (lot D1): the push it
+/// feels, its expected stay discounted, the place lived here and there,
+/// the walk by its map and settling, its fears and its dead, here and
+/// there.
+pub(super) fn frame(world: &World, rules: &Content, memory: &Store, mind: &Mind, to: Pos) -> Frame {
+    let moving = &rules.needs.moving;
+    let home = mind.ways.home;
+    let today = u32::try_from(super::today(world)).unwrap_or(u32::MAX);
+    let season = (world.calendar().days_per_cycle() / 4).max(1);
+    let stay = mind.stay.expected(today, season);
+    let stay = discounted(stay, u64::from(moving.half_value_seasons * season));
+    let reach = mind.reach_tiles(rules);
+    let walk = mind.walk(rules);
+    // The walk by the way its map knows between its home and the place,
+    // its routes walked either way, else the straight line times its
+    // learnt detour (law 2; the case of 11 December 2026: a move of 3,330
+    // tiles across a river priced as the crow flies and spread over
+    // sixteen journées). Not the way of a choice by day
+    // ([`Mind::walk_cost`]), which enters its map from what it sees, a
+    // landmark across a river at the straight line.
+    let tiles = mind.walk_home(rules, to);
+    let cost = i64::try_from((walk.round_trip(tiles) / 2).saturating_add(SETTLING_PERMILLE))
+        .unwrap_or(i64::MAX);
+    let fears = super::acting::fears(world, rules, memory, mind, to);
+    let loss = i64::from(moving.loss_percent.max(100));
+    let v = |x: i64| if x >= 0 { x } else { x * loss / 100 };
+    let stay_once = -(fears.here + mind.deaths_near(home, reach));
+    let go_once = -(cost + fears.there + mind.deaths_near(to, reach));
+    Frame {
+        stay,
+        push: i64::try_from(mind.push).unwrap_or(i64::MAX),
+        attach: mind.attached_at(rules, to, reach) - mind.attached_at(rules, home, reach),
+        once: v(go_once) - v(stay_once),
+        loss,
+        cost,
+        tiles,
+        fear: fears.here - fears.there,
+        belief: fears.top,
+    }
+}
+
+/// A gain read in its own notes, `lived` thousandths of a journée there,
+/// at the low end of what they tell (law 2): times `n / (n + known_days)`;
+/// a loss taken whole.
+pub(super) fn known_low(rules: &Content, gain: i64, lived: u64) -> i64 {
+    let k = u64::from(rules.needs.moving.known_days) * 1000;
+    if gain <= 0 || k == 0 {
+        return gain;
+    }
+    let share = i64::try_from(lived * 1000 / (lived + k)).unwrap_or(1000);
+    gain * share / 1000
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_falls_with_the_distance_at_the_scale_of_the_reach() {
+        // Shepard's law at a reach of 250 tiles: the design's 93 % at 19
+        // m, 60 % at 120 m, nearly nothing at 1 km.
+        assert_eq!(falls(0, 250), 1000);
+        let at = |d| falls(d, 250);
+        assert!((925..=929).contains(&at(19)), "{}", at(19));
+        assert!((615..=622).contains(&at(120)), "{}", at(120));
+        assert!(at(1000) < 20, "{}", at(1000));
+        assert!(at(250) > 360 && at(250) < 372, "{}", at(250));
+    }
+
+    #[test]
+    fn a_season_ahead_is_worth_half_and_a_season_sums_to_eleven_journees() {
+        // The design's sum: a season of sixteen journées, half at a
+        // season, 10.85 full journées.
+        let s = discounted(16, 16);
+        assert!((10_800..=10_900).contains(&s), "{s}");
+        assert_eq!(discounted(16, 0), 16_000);
+    }
+
+    #[test]
+    fn the_stay_under_way_counts_and_a_change_of_campement_folds_it() {
+        let mut stay = Stay::new(Pos::new(0, 0));
+        // A founder expects a season, until the stay under way is longer.
+        assert_eq!(stay.expected(10, 16), 16);
+        assert_eq!(stay.expected(60, 16), 60);
+        // A home moved a few tiles is the same campement.
+        stay.night(Pos::new(10, 0), 30, (30, 667, 16));
+        assert_eq!(stay.expected(30, 16), 30);
+        // Moved away after 40 journées: its usual stay leans to 40.
+        stay.night(Pos::new(500, 0), 40, (30, 667, 16));
+        assert_eq!(stay.expected(41, 16), 23);
+    }
+}
