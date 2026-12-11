@@ -2621,6 +2621,11 @@ pub struct World {
     /// with the content, as `crop_keys`: what men picked is kept by it.
     #[serde(skip)]
     pick_numbers: Vec<u32>,
+    /// Each chunk's plants' version ([`World::plants_version`]): how many
+    /// times what its trees and plants hold changed (a pick, a tree
+    /// felled). Not stored: read only by the minds, made again with them.
+    #[serde(skip)]
+    plants_changed: table::ByChunk<u32>,
     /// The trees of the chunks asked for lately, placed once and shared
     /// ([`ground::Ground`]) with the server's threads, which take a handle
     /// as they take the map ([`World::shared_ground`]). Derived from the
@@ -2748,6 +2753,7 @@ impl<'de> serde::Deserialize<'de> for World {
             crops: Vec::new(),
             crop_keys: Vec::new(),
             pick_numbers: Vec::new(),
+            plants_changed: table::ByChunk::new(),
             ground_cache: Arc::new(ground::Ground::default()),
             fires: burning::Fires::default(),
         };
@@ -2886,6 +2892,7 @@ impl World {
             crops: Vec::new(),
             crop_keys: Vec::new(),
             pick_numbers: Vec::new(),
+            plants_changed: table::ByChunk::new(),
             ground_cache: Arc::new(ground::Ground::default()),
             fires: burning::Fires::default(),
         }
@@ -3263,6 +3270,13 @@ impl World {
         let changes = Arc::make_mut(self.changes.get_or_insert_with(chunk, Arc::default));
         changes.picked.add(source, number, year, grams);
         changes.version += 1;
+        self.plants_change(chunk);
+    }
+
+    /// Counts a change of what `chunk`'s trees and plants hold
+    /// ([`World::plants_version`]).
+    pub(crate) fn plants_change(&mut self, chunk: ChunkPos) {
+        *self.plants_changed.get_or_insert_with(chunk, || 0) += 1;
     }
 
     /// [`World::record_pick`] of the crop giving `gives` on `source`'s
@@ -3640,6 +3654,16 @@ impl World {
         self.changes.get(&chunk).map(AsRef::as_ref)
     }
 
+    /// `chunk`'s plants' version: how many times what its trees and plants
+    /// hold changed since the world was made or read back, a pick or a
+    /// tree felled; an item laid, lifted or fallen does not move it, as it
+    /// moves [`World::chunk_version`] (the world by level of detail, lot 4
+    /// rebuilt, 9 December 2026: what the eyes summarise of a chunk is
+    /// kept for it).
+    pub fn plants_version(&self, chunk: ChunkPos) -> u32 {
+        self.plants_changed.get(&chunk).copied().unwrap_or(0)
+    }
+
     /// `chunk`'s version: how many times men changed it, 0 while it is as
     /// the seed made it.
     pub fn chunk_version(&self, chunk: ChunkPos) -> ground::Version {
@@ -3655,6 +3679,7 @@ impl World {
         self.ground_cache.set_version(chunk, changes.version);
         self.ground_cache.set_felled(chunk, &changes.felled);
         self.changes.insert(chunk, Arc::new(changes));
+        self.plants_change(chunk);
     }
 
     /// Changes `chunk` as `change` does, and counts it: the chunk's

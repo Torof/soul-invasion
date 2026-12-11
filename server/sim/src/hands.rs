@@ -1750,6 +1750,7 @@ impl World {
             c.scars.remove(&tree.key);
             c.felled.insert(tree.key);
         });
+        self.plants_change(chunk);
         if let Some(felled) = self.changes_in(chunk).map(|c| c.felled.clone()) {
             self.ground_cache.set_felled(chunk, &felled);
         }

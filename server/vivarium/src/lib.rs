@@ -1409,6 +1409,18 @@ pub struct NightsOut {
     /// Of them, with two or more other grown bodies away from their own
     /// homes lying within the fire's reach: a group's night out.
     pub in_company: u32,
+    /// Of the dawns, by how the place each body last chose to gather at
+    /// stood from where it chose it ([`sim::brain::Chosen`], lot 4 rebuilt,
+    /// 9 December 2026): all of it in sight, its middle in sight and not
+    /// all of it (seen whole at the edge of the look), out of sight (from
+    /// memory). None chosen: not counted.
+    pub chose: [u32; 3],
+    /// The tiles from where each chose that place to it, summed.
+    pub chose_tiles: u64,
+    /// [`NightsOut::chose`] of those away.
+    pub away_chose: [u32; 3],
+    /// [`NightsOut::chose_tiles`] of those away.
+    pub away_chose_tiles: u64,
 }
 
 impl NightsApart {
@@ -1568,15 +1580,34 @@ impl WhyProbe {
     ) {
         let reach = content.needs.trials.imitate_tiles;
         let mut night = NightsOut::default();
+        let class = |c: sim::brain::Chosen| {
+            if c.whole_in_sight {
+                0
+            } else if c.edge {
+                1
+            } else {
+                2
+            }
+        };
         let away: Vec<(Pos, bool)> = world
             .bodies()
             .iter()
             .filter(|b| b.condition().vitality.points() > 0 && world.age_milli(b) >= 16_000)
             .filter_map(|b| {
                 night.dawns += 1;
+                let chosen = brains.mind(b.id()).and_then(sim::brain::Mind::chosen);
+                if let Some(c) = chosen {
+                    night.chose[class(c)] += 1;
+                    night.chose_tiles += u64::from(c.tiles);
+                }
                 let home = home_of(world, brains, b.id())?;
                 let at = chain.night_place(b);
-                (tiles_apart(at, home) > reach).then_some((at, b.condition().asleep))
+                let out = tiles_apart(at, home) > reach;
+                if out && let Some(c) = chosen {
+                    night.away_chose[class(c)] += 1;
+                    night.away_chose_tiles += u64::from(c.tiles);
+                }
+                out.then_some((at, b.condition().asleep))
             })
             .collect();
         for (i, &(at, asleep)) in away.iter().enumerate() {
@@ -1598,6 +1629,12 @@ impl WhyProbe {
         n.away += night.away;
         n.asleep += night.asleep;
         n.in_company += night.in_company;
+        for k in 0..3 {
+            n.chose[k] += night.chose[k];
+            n.away_chose[k] += night.away_chose[k];
+        }
+        n.chose_tiles += night.chose_tiles;
+        n.away_chose_tiles += night.away_chose_tiles;
     }
 
     /// At a dawn: each couple's dawn, then the grown bodies whose home
