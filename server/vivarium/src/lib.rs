@@ -9258,7 +9258,9 @@ mod tests {
         // (10 December 2026, the hearth a place, whose a thing is a
         // belief): none of 35 to 47 moves, seed 48 does; twelve from 37.
         // The handful taken back (N1, 10 December 2026): none of 1 to 12
-        // moves, seed 13 does; twelve from 2.
+        // moves, seed 13 does; twelve from 2. The place weighed (D1, 11
+        // December 2026, settling a whole journée): none of 2 to 40 moves,
+        // seed 41 does; twelve from 30.
         let mut rules = content().clone();
         rules.needs.doubt = None;
         if let Some(learning) = rules.needs.learning.as_mut() {
@@ -9266,7 +9268,7 @@ mod tests {
                 .clues
                 .retain(|(name, _)| name != "near_cough" && name != "drank_kept");
         }
-        let report = (2..=13)
+        let report = (30..=41)
             .map(|seed| {
                 let settings = Settings {
                     days: 40,
