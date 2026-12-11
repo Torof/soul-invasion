@@ -168,6 +168,8 @@ pub(crate) mod purpose {
     pub(crate) const NAME_FOUNDER: u64 = 0x0d72_f0de;
     /// See `NAME_SIDE`.
     pub(crate) const NAME_MINT: u64 = 0x0d72_3147;
+    /// See `NAME_SIDE`: which grandparent a newborn is named after.
+    pub(crate) const NAME_PICK: u64 = 0x0d72_91c4;
 
     /// The brains' trials (D50), salted apart too: a body's will at
     /// adoption, whether it starts a trial today, which way it moves and
@@ -263,7 +265,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 91] = [
+    pub(crate) const ALL: [u64; 92] = [
         BEAST_NIGHT,
         LIFE_SEED,
         TREE_CELL,
@@ -330,6 +332,7 @@ pub(crate) mod purpose {
         NAME_SIDE,
         NAME_FOUNDER,
         NAME_MINT,
+        NAME_PICK,
         TRIAL_WILL,
         TRIAL_TRY,
         TRIAL_WAY,
