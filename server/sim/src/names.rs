@@ -4,11 +4,13 @@
 //!
 //! **The law.** A newborn takes the name of a grandparent of its sex,
 //! unless a living sibling already carries it; otherwise a new name made
-//! of syllables of its family's names. Which grandparent comes first, the
-//! father's parent or the mother's, is a habit of each tribe
-//! ([`NameSide`]): drawn at its founding from the seed, passed down from
-//! mother to child, so tribes differ by custom instead of one side written
-//! for all.
+//! of syllables of its family's names. Which grandparent is asked first,
+//! the father's parent or the mother's, is drawn for each child, leaning
+//! to the habit of its tribe ([`NameSide`], three times in four): the
+//! habit is drawn at the tribe's founding from the seed and passed down
+//! from mother to child, so tribes differ by custom, and families still
+//! spread their names over both sides, as real peoples do (the
+//! Ju/'hoansi name a first child on one side, the next on the other).
 //!
 //! **The founders** get their name and their two parents' names from the
 //! world: drawn from the seed and their id among their people's sounds
@@ -247,6 +249,10 @@ fn drawn(pool: &[u8], roll: u64) -> Name {
     }))
 }
 
+/// How often, per thousand, a newborn is named first after a grandparent
+/// on the side of its tribe's habit (D72): a leaning, not a rule.
+const HABIT_FIRST_PER_MILLE: u32 = 750;
+
 /// How many times a new name is drawn again while a living sibling
 /// carries it.
 const MINT_TRIES: u64 = 8;
@@ -305,7 +311,8 @@ impl World {
     /// The parents name their newborn (D72), `child` of `mother` and
     /// `father`, whose names are `father_names` (his own and his parents',
     /// known to her even if he died before the birth). The grandparent of
-    /// the child's sex on the side of the mother's habit, then the other,
+    /// the child's sex on one side, then the other — the side of the
+    /// mother's habit first three times in four, drawn for each child —
     /// the first that no living sibling carries; otherwise a name drawn of
     /// the family's syllables (the six names the parents hold), again
     /// while a living sibling carries it. The child keeps its parents'
@@ -332,9 +339,15 @@ impl World {
             .map(|b| b.names.own)
             .collect();
         let free = |name: Name| !name.is_none() && !siblings.contains(&name);
-        let (first, second) = match side {
-            NameSide::Father => (father_names, mother_names),
-            NameSide::Mother => (mother_names, father_names),
+        let habit_first = scatter::chance(
+            HABIT_FIRST_PER_MILLE,
+            self.life_dice(),
+            purpose::NAME_PICK,
+            &[u64::from(child.0)],
+        );
+        let (first, second) = match (side, habit_first) {
+            (NameSide::Father, true) | (NameSide::Mother, false) => (father_names, mother_names),
+            (NameSide::Mother, true) | (NameSide::Father, false) => (mother_names, father_names),
         };
         let own = [first.parent(sex), second.parent(sex)]
             .into_iter()
@@ -443,37 +456,45 @@ mod tests {
     }
 
     #[test]
-    fn a_newborn_takes_the_name_of_the_grandparent_of_its_sex_on_its_tribes_side() {
-        let mut w = world();
-        let (wife, husband) = family(&mut w, NameSide::Father);
-        let boy = born(&mut w, wife, husband, Sex::Male);
-        let girl = born(&mut w, wife, husband, Sex::Female);
-        assert_eq!(
-            w.body(boy).unwrap().names.own,
-            name(&[1, 2]),
-            "his father's father"
-        );
-        assert_eq!(
-            w.body(girl).unwrap().names.own,
-            name(&[3, 4]),
-            "his father's mother"
-        );
-        let mut w = world();
-        let (wife, husband) = family(&mut w, NameSide::Mother);
-        let boy = born(&mut w, wife, husband, Sex::Male);
-        let girl = born(&mut w, wife, husband, Sex::Female);
-        assert_eq!(w.body(boy).unwrap().names.own, name(&[5, 6]), "her father");
-        assert_eq!(w.body(girl).unwrap().names.own, name(&[7, 8]), "her mother");
-        let names = w.body(girl).unwrap().names;
-        assert_eq!(
-            (names.mother, names.father),
-            (name(&[11, 12]), name(&[9, 10]))
-        );
-        assert_eq!(
-            w.body(girl).unwrap().name_side,
-            NameSide::Mother,
-            "her habit, passed down"
-        );
+    fn a_newborn_takes_the_name_of_a_grandparent_of_its_sex_leaning_to_its_tribes_side() {
+        for side in [NameSide::Father, NameSide::Mother] {
+            let mut w = world();
+            let (mut habit, mut births) = (0, 0);
+            for k in 0..400 {
+                let (wife, husband) = family(&mut w, side);
+                let sex = if k % 2 == 0 { Sex::Male } else { Sex::Female };
+                let child = born(&mut w, wife, husband, sex);
+                let names = w.body(child).unwrap().names;
+                let (his_side, her_side) = match sex {
+                    Sex::Male => (name(&[1, 2]), name(&[5, 6])),
+                    Sex::Female => (name(&[3, 4]), name(&[7, 8])),
+                };
+                assert!(
+                    names.own == his_side || names.own == her_side,
+                    "a grandparent of its sex: {names:?}"
+                );
+                let on_habit = match side {
+                    NameSide::Father => his_side,
+                    NameSide::Mother => her_side,
+                };
+                habit += usize::from(names.own == on_habit);
+                births += 1;
+                assert_eq!(
+                    (names.mother, names.father),
+                    (name(&[11, 12]), name(&[9, 10]))
+                );
+                assert_eq!(
+                    w.body(child).unwrap().name_side,
+                    side,
+                    "her habit, passed down"
+                );
+            }
+            let share = habit * 1000 / births;
+            assert!(
+                (680..=820).contains(&share),
+                "the habit's side about three times in four, both sides used: {share}"
+            );
+        }
     }
 
     #[test]
@@ -482,17 +503,20 @@ mod tests {
         let (wife, husband) = family(&mut w, NameSide::Father);
         let first = born(&mut w, wife, husband, Sex::Male);
         let second = born(&mut w, wife, husband, Sex::Male);
-        assert_eq!(w.body(first).unwrap().names.own, name(&[1, 2]));
-        assert_eq!(
+        let (one, other) = (
+            w.body(first).unwrap().names.own,
             w.body(second).unwrap().names.own,
-            name(&[5, 6]),
+        );
+        assert!([name(&[1, 2]), name(&[5, 6])].contains(&one), "{one:?}");
+        assert!(
+            [name(&[1, 2]), name(&[5, 6])].contains(&other) && other != one,
             "his brother carries the first: the other grandfather"
         );
         w.die(first, crate::Death::Illness, &rules(), &mut Vec::new());
         let third = born(&mut w, wife, husband, Sex::Male);
         assert_eq!(
             w.body(third).unwrap().names.own,
-            name(&[1, 2]),
+            one,
             "the dead brother's name comes back"
         );
     }
@@ -607,6 +631,7 @@ mod tests {
         let mut w = world();
         let (wife, husband) = family(&mut w, NameSide::Father);
         let his = w.body(husband).unwrap().names;
+        let names_of_her = w.body(wife).unwrap().names;
         assert!(w.set_pregnant(wife, 0, husband));
         assert_eq!(w.body(wife).unwrap().pregnant.unwrap().father_names, his);
         w.die(husband, crate::Death::Illness, &rules, &mut Vec::new());
@@ -626,10 +651,12 @@ mod tests {
             name(&[9, 10]),
             "her dead husband's name"
         );
-        assert_eq!(
-            child.names.own,
-            his.parent(child.sex),
-            "her habit is his side: his parent of the child's sex"
+        assert!(
+            !his.parent(child.sex).is_none()
+                && (child.names.own == his.parent(child.sex)
+                    || child.names.own == names_of_her.parent(child.sex)),
+            "a grandparent of its sex, his line still known: {:?}",
+            child.names
         );
     }
 
