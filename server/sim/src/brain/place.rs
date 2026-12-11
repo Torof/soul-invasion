@@ -179,6 +179,8 @@ pub(super) struct Frame {
     pub(super) fear: i64,
     /// The belief that weighs the most for going.
     pub(super) belief: Option<(RecordId, u8)>,
+    /// Its reach, in tiles ([`Mind::reach_tiles`]).
+    pub(super) reach: u64,
 }
 
 impl Frame {
@@ -310,6 +312,7 @@ pub(super) fn frame(world: &World, rules: &Content, memory: &Store, mind: &Mind,
         tiles,
         fear: fears.here - fears.there,
         belief: fears.top,
+        reach,
     }
 }
 

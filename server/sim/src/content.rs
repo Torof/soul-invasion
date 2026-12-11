@@ -3810,6 +3810,28 @@ pub struct Moving {
     /// each change of campement, per mille: a faded mean.
     #[serde(default = "Moving::default_stay_keep_permille")]
     pub stay_keep_permille: u32,
+    /// The circle of one's own (lot D2, law 4): how many of the people
+    /// one lived with the most lately count in a move's weighing, kin
+    /// beside them (a limit of memory: the « sympathy group », Buys and
+    /// Larson 1979, Dunbar and Spoors 1995). 0: no circle.
+    #[serde(default = "Moving::default_circle_size")]
+    pub circle_size: u32,
+    /// What a circle's count keeps of itself each dawn, per mille (kin
+    /// never fade).
+    #[serde(default = "Moving::default_circle_keep_permille")]
+    pub circle_keep_permille: u32,
+    /// The points of a night lying within `circle_near_tiles` of another.
+    #[serde(default = "Moving::default_circle_near_points")]
+    pub circle_near_points: u32,
+    /// The tiles within which two lying are near.
+    #[serde(default = "Moving::default_circle_near_tiles")]
+    pub circle_near_tiles: u32,
+    /// The points of a day walked in one group (D56).
+    #[serde(default = "Moving::default_circle_walk_points")]
+    pub circle_walk_points: u32,
+    /// The points of a dawn's fire shared.
+    #[serde(default = "Moving::default_circle_fire_points")]
+    pub circle_fire_points: u32,
 }
 
 impl Default for Moving {
@@ -3826,6 +3848,12 @@ impl Default for Moving {
             place_attach_permille: 0,
             known_days: 0,
             stay_keep_permille: 0,
+            circle_size: 0,
+            circle_keep_permille: 0,
+            circle_near_points: 0,
+            circle_near_tiles: 0,
+            circle_walk_points: 0,
+            circle_fire_points: 0,
         }
     }
 }
@@ -3845,6 +3873,12 @@ impl Moving {
             place_attach_permille: Self::default_place_attach_permille(),
             known_days: Self::default_known_days(),
             stay_keep_permille: Self::default_stay_keep_permille(),
+            circle_size: Self::default_circle_size(),
+            circle_keep_permille: Self::default_circle_keep_permille(),
+            circle_near_points: Self::default_circle_near_points(),
+            circle_near_tiles: Self::default_circle_near_tiles(),
+            circle_walk_points: Self::default_circle_walk_points(),
+            circle_fire_points: Self::default_circle_fire_points(),
         }
     }
 
@@ -3864,6 +3898,30 @@ impl Moving {
         667
     }
 
+    fn default_circle_size() -> u32 {
+        12
+    }
+
+    fn default_circle_keep_permille() -> u32 {
+        958
+    }
+
+    fn default_circle_near_points() -> u32 {
+        10
+    }
+
+    fn default_circle_near_tiles() -> u32 {
+        4
+    }
+
+    fn default_circle_walk_points() -> u32 {
+        5
+    }
+
+    fn default_circle_fire_points() -> u32 {
+        1
+    }
+
     /// Whether anybody can be surprised, and so move home.
     #[must_use]
     pub fn on(&self) -> bool {
@@ -3879,6 +3937,11 @@ impl Moving {
         if self.stay_keep_permille > 1000 || self.loss_percent < 100 || self.loss_percent > 1000 {
             return Err(ContentError::Needs(
                 "moving: stay_keep_permille at most 1000, loss_percent 100 to 1000",
+            ));
+        }
+        if self.circle_keep_permille > 1000 || self.circle_size > 1000 {
+            return Err(ContentError::Needs(
+                "moving: circle_keep_permille and circle_size at most 1000",
             ));
         }
         Ok(())

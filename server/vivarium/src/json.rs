@@ -375,6 +375,7 @@ impl Report {
                 "reach_tiles": f.reach,
                 "fear_permille": f.fear,
                 "water_permille": f.water,
+                "mine_permille": f.mine,
             })).collect::<Vec<_>>(),
             "surprised": m.surprised.iter().map(|&(day, body, tribe, gain, stayers, gathered, spouse)| json!({
                 "day": day,
@@ -464,6 +465,8 @@ impl Report {
                             "push_permille": w.push,
                             "cost_permille": w.cost,
                             "ties_permille": w.ties,
+                            "mine_permille": w.mine,
+                            "food_share_permille": w.food_share,
                             "belief": w.belief.is_some(),
                         })).collect::<Vec<_>>(),
                         "caller_weighed": c.own.map(|w| json!({
@@ -474,6 +477,8 @@ impl Report {
                             "push_permille": w.push,
                             "cost_permille": w.cost,
                             "ties_permille": w.ties,
+                            "mine_permille": w.mine,
+                            "food_share_permille": w.food_share,
                             "belief": w.belief.is_some(),
                         })),
                         "unheard": c.unheard.iter().map(|(b, why, spouse)| json!({

@@ -1793,6 +1793,9 @@ pub struct Felt {
     pub fear: i64,
     /// What the water there saves it a journée against home.
     pub water: i64,
+    /// The share of its own near there less near home, a journée, when
+    /// its own are its reason (lot D2); 0 otherwise.
+    pub mine: i64,
 }
 
 /// Moving as a consequence, for the data (amended 24 November 2026).
@@ -3951,6 +3954,7 @@ pub fn run_watched(
                     reach,
                     fear,
                     water,
+                    mine,
                     ..
                 } => moving.felt.push(Felt {
                     day,
@@ -3965,6 +3969,7 @@ pub fn run_watched(
                     reach: *reach,
                     fear: *fear,
                     water: *water,
+                    mine: *mine,
                 }),
                 News::Surprised {
                     body,
@@ -9260,7 +9265,10 @@ mod tests {
         // The handful taken back (N1, 10 December 2026): none of 1 to 12
         // moves, seed 13 does; twelve from 2. The place weighed (D1, 11
         // December 2026, settling a whole journée): none of 2 to 40 moves,
-        // seed 41 does; twelve from 30.
+        // seed 41 does; twelve from 30. The share of one's own (D2, 11
+        // December 2026: a small camp holds together): none of 30 to 41
+        // moves within forty journées, with ten nor with twenty; with ten
+        // over eighty journées, seed 41 does (tried the same day).
         let mut rules = content().clone();
         rules.needs.doubt = None;
         if let Some(learning) = rules.needs.learning.as_mut() {
@@ -9271,7 +9279,7 @@ mod tests {
         let report = (30..=41)
             .map(|seed| {
                 let settings = Settings {
-                    days: 40,
+                    days: 80,
                     seed,
                     people: 10,
                     ..small()
@@ -9279,7 +9287,7 @@ mod tests {
                 run_checked(&settings, &rules)
             })
             .find(|report| !report.home_changes.is_empty())
-            .expect("somebody moved in forty days on one of twelve seeds");
+            .expect("somebody moved in eighty journées on one of twelve seeds");
         for c in &report.home_changes {
             assert!(c.camp_to.is_some(), "a new home is of a campement: {c:?}");
             if c.day > 1 {

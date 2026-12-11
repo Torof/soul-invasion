@@ -957,6 +957,25 @@
     // stay_keep_permille: 667 — one's usual stay keeps two thirds of the
     //                    stays before at each change of campement (a
     //                    founder expects a season).
+    // The share of one's own (lot D2 of the moves, law 4, 11 December
+    // 2026): each keeps the people it lived with the most lately, kin
+    // never fading, and feels in a move the share of them that goes, by
+    // their weight, near a place less and less with the distance at its
+    // reach; being far from all of them weighs a day of need a journée at
+    // most (company.alone_permille), by its sociability, beside the
+    // company of D53.
+    // circle_size:        12 — the heaviest others that count, kin beside
+    //                    (a limit of memory, the « sympathy group » of
+    //                    10 to 15, Buys and Larson 1979, Dunbar and Spoors
+    //                    1995); twice as many are kept;
+    // circle_keep_permille: 958 — a count keeps that much each dawn: half
+    //                    in a season of sixteen journées;
+    // circle_near_points: 10 — a night lying within circle_near_tiles (4)
+    //                    of another;
+    // circle_walk_points:  5 — a day walked in one group;
+    // circle_fire_points:  1 — a dawn's fire shared (the fire weighs
+    //                    little, or the circle of a camp of 25 would be
+    //                    chosen by the people's numbers: audit B).
     moving: (
         surprise_permille: 250,
         push_permille: 100,
@@ -968,6 +987,12 @@
         place_attach_permille: 50,
         known_days: 4,
         stay_keep_permille: 667,
+        circle_size: 12,
+        circle_keep_permille: 958,
+        circle_near_points: 10,
+        circle_near_tiles: 4,
+        circle_walk_points: 5,
+        circle_fire_points: 1,
     ),
     // The family when a move is called at the fire (D56, amended 24
     // November 2026; the project lead: "un poids de la famille à part de
