@@ -1,0 +1,1555 @@
+//! The skeleton of the one weighing (study N3, § 3 and § 4, 12 December
+//! 2026): what a body decides, read from proposers instead of one cascade.
+//!
+//! The 19 steps of the old `decide_own` are 19 proposers ([`Step`]); each
+//! reads what the body sees and knows, and offers what it would do
+//! ([`Offer`]), or nothing. Today they are read in the old order, the
+//! [`RANK`], marked [`Origin::Written`]: it is written by us, not weighed.
+//! Later lots take each act out of the rank into the valued weighing, one
+//! act a lot (block 4 of the plan); nothing here changes what a body does.
+//!
+//! The study's three conditions:
+//! 1. the proposers are read in the rank's order, and the first that
+//!    answers is taken ([`decide_own`]);
+//! 2. choosing and acting are split: a proposer offers, [`act`] writes the
+//!    offer's last writes to the mind (what it is doing, what it says, the
+//!    way it goes, a wake), in the order the cascade wrote them. What a
+//!    proposer writes while it reads (a walk found barred, a goal ended,
+//!    the trip weighed) stays where it was read, since the proposers after
+//!    it read it;
+//! 3. no new judge, wake or random draw.
+
+use std::collections::BTreeMap;
+
+use super::{
+    Body, BodyId, Content, DarkFear, Decision, Doing, Food, Goal, Going, Group, HOME_TILES,
+    Intention, Land, Means, Mind, News, Origin, Placed, Pos, RouteStep, Store, TripChoice,
+    TripWhen, Turn, Wake, Way, Why, World, at_place, barred_food_detour, carer, carried_believed,
+    carried_food, carried_kj, carte, clear_line, dark_turn, detour_step, end_goal, far, feet_clear,
+    follow_or_wait, food_to_go_for, found_again, go_back, go_for, go_looking, goal, goal_ends,
+    group_turn, handwork, hears_camp, holds_dark, hollow_to_drink, home_ground, home_reason,
+    home_walk_stopped, in_the_dark, keep_obstacle, knows_camp, lies_rather, light_left_umin,
+    look_out, lost_in_the_dark, move_turn, need_kj_per_day, nothing_home, objective, on_the_way,
+    pasts, place_of, place_side, planned, point_reached, pooling, problems, ripe_known, search,
+    see_mates_gone, seen_on_line, set_off, setting_off, sight_at, skirted_on_line, stand_on,
+    stopped_short, store, today, too_dark, trip_turn, water_by, way_back, way_remembered, weigh,
+    within,
+};
+use crate::Condition;
+
+/// A proposer: one step of the old cascade, named for what it reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Step {
+    /// Away from its camp, past its point of no return or on a morning
+    /// away, it weighs its plans ([`trip_turn`]); it offers nothing itself,
+    /// the steps after it read the plan it chose.
+    Trip,
+    /// What it already does goes on: the work, the gesture; a walk to a
+    /// plant or a place stopped short is ended.
+    Continue,
+    /// Asleep, it sleeps on unless parched (a law of the body).
+    Asleep,
+    /// A goal held ends, got there or its body saying stop; it offers
+    /// nothing itself.
+    GoalHeld,
+    /// Thirst.
+    Thirst,
+    /// A young one of its hearth seen hungry near it.
+    FeedYoung,
+    /// Hungry at its camp: its hearth's reserve.
+    EatAtHearth,
+    /// Hungry: what it carries.
+    EatCarried,
+    /// At its camp: what it lays at its hearth's reserve.
+    PutDown,
+    /// A young child keeps to its carer.
+    Carer,
+    /// Hungry: food seen, a place to gather, looking.
+    Hunger,
+    /// Its search for an absent kin.
+    SearchKin,
+    /// Its problems and its hands.
+    Hands,
+    /// The day's plan said at the fire: the move, a group's turn, a look
+    /// out.
+    FirePlan,
+    /// Gathering for its store.
+    GatherStore,
+    /// Nothing worth a step, or out by its choice: it stays.
+    NothingWorth,
+    /// At home, or lying out by night where it stands.
+    LieDown,
+    /// Its walk home held, lost on it in the dark, lost already, the dark
+    /// weighed.
+    WayHome,
+    /// Home by day: the fall of the cascade.
+    HomeByDay,
+}
+
+/// The order the proposers are read in: the old cascade's, written by us,
+/// not weighed (study N3, § 4). It shrinks as each act leaves it for the
+/// valued weighing, and goes with the last one.
+pub(super) const RANK: [Step; 19] = [
+    Step::Trip,
+    Step::Continue,
+    Step::Asleep,
+    Step::GoalHeld,
+    Step::Thirst,
+    Step::FeedYoung,
+    Step::EatAtHearth,
+    Step::EatCarried,
+    Step::PutDown,
+    Step::Carer,
+    Step::Hunger,
+    Step::SearchKin,
+    Step::Hands,
+    Step::FirePlan,
+    Step::GatherStore,
+    Step::NothingWorth,
+    Step::LieDown,
+    Step::WayHome,
+    Step::HomeByDay,
+];
+
+/// Where the rank comes from: written by us (study N3, § 4).
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the label of the rank, read by the shadow weighing to come"
+    )
+)]
+pub(super) const RANK_ORIGIN: Origin = Origin::Written;
+
+/// What a proposer offers: the decision, and the mind's writes that do it.
+#[derive(Debug)]
+pub(super) struct Offer {
+    /// The proposer it came from.
+    pub from: Step,
+    pub decision: Option<Decision>,
+    pub act: Act,
+}
+
+/// The writes an offer taken makes to the mind, in the cascade's order.
+#[derive(Debug, Default)]
+pub(super) struct Act {
+    doing: Option<Doing>,
+    said: Option<Said>,
+    going: Option<Going>,
+    wake: Option<Wake>,
+}
+
+/// What an offer taken says in the mind's objective slot (D60).
+#[derive(Debug, Clone, Copy)]
+enum Said {
+    Means(Means),
+    For(Means, Option<BodyId>),
+    Home(u8),
+    Asleep(u64),
+    /// Said only when a decision is taken ([`Mind::says`]).
+    IfDecided(Means),
+}
+
+impl Offer {
+    /// An offer of `decision`, its proposer stamped when it is read.
+    fn of(decision: impl Into<Option<Decision>>) -> Self {
+        Self {
+            from: Step::Trip,
+            decision: decision.into(),
+            act: Act::default(),
+        }
+    }
+
+    fn doing(mut self, doing: Doing) -> Self {
+        self.act.doing = Some(doing);
+        self
+    }
+
+    fn say(mut self, means: Means) -> Self {
+        self.act.said = Some(Said::Means(means));
+        self
+    }
+
+    fn said(mut self, said: Said) -> Self {
+        self.act.said = Some(said);
+        self
+    }
+
+    /// Said only when it decides something ([`Mind::says`]).
+    fn says(mut self, means: Means) -> Self {
+        self.act.said = Some(Said::IfDecided(means));
+        self
+    }
+
+    fn going(mut self, going: Going) -> Self {
+        self.act.going = Some(going);
+        self
+    }
+
+    fn wake(mut self, why: Wake) -> Self {
+        self.act.wake = Some(why);
+        self
+    }
+}
+
+/// The offer taken, done: its writes to the mind, in the cascade's order.
+fn act(offer: Offer, mind: &mut Mind) -> Option<Decision> {
+    let Act {
+        doing,
+        said,
+        going,
+        wake,
+    } = offer.act;
+    if let Some(doing) = doing {
+        mind.doing = doing;
+    }
+    match said {
+        Some(Said::Means(means)) => mind.slot.say(means),
+        Some(Said::For(means, whom)) => mind.slot.say_for(means, whom),
+        Some(Said::Home(reason)) => mind.slot.say_home(reason),
+        Some(Said::Asleep(now)) => mind.slot.asleep(now),
+        Some(Said::IfDecided(means)) if offer.decision.is_some() => mind.slot.say(means),
+        Some(Said::IfDecided(_)) | None => {}
+    }
+    if let Some(going) = going {
+        mind.slot.chooses(going);
+    }
+    if let Some(why) = wake {
+        mind.wake(why);
+    }
+    offer.decision
+}
+
+fn decided(intention: Intention, why: Why) -> Decision {
+    Decision { intention, why }
+}
+
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "what the body sees, each read once and kept for the proposers after"
+)]
+/// A thought: the shared land, the body, what it sees and knows, and what
+/// the proposers read before have found.
+pub(super) struct Thought<'t> {
+    world: &'t World,
+    rules: &'t Content,
+    food: &'t Food,
+    bearers: &'t mut Placed,
+    groups: &'t mut BTreeMap<BodyId, Group>,
+    memory: &'t mut Store,
+    news: &'t mut Vec<News>,
+    reserves: &'t mut pooling::Reserves,
+    id: BodyId,
+    body: &'t Body,
+    c: &'t Condition,
+    seed: u64,
+    here: Pos,
+    thirsty: bool,
+    parched: bool,
+    hungry: bool,
+    asleep: bool,
+    collapsed: bool,
+    night: bool,
+    can_carry: bool,
+    now: u64,
+    /// What home holds for it and what it still wants today.
+    home_seen: (u64, u64),
+    /// Read by [`Step::Trip`].
+    day: u64,
+    out_today: Option<TripChoice>,
+    going_home: bool,
+    /// Read by [`Step::Continue`].
+    held_home: bool,
+    at_elbow: bool,
+    /// Read by [`Step::GoalHeld`]: its camp, the goal ended.
+    camp: Pos,
+    /// Read by [`Step::PutDown`].
+    fed: bool,
+    /// Read by [`Step::Hands`].
+    full: bool,
+    /// Read by [`Step::FirePlan`].
+    gathers: bool,
+    group_home: bool,
+    /// What to gather, chosen once a thought: hunger and the day's
+    /// gathering ask the same question of the same memory.
+    chosen: Option<(Option<Goal<'t>>, bool)>,
+}
+
+impl<'t> Thought<'t> {
+    /// What to gather, chosen once a thought. And once an hour (D53,
+    /// [`goal`]): what it is going to is kept while it holds, with whether
+    /// the choice is fresh.
+    fn what_to_gather(&mut self, mind: &mut Mind) -> (Option<Goal<'t>>, bool) {
+        if let Some(chosen) = self.chosen {
+            return chosen;
+        }
+        let (world, rules, food, id, here, now) = (
+            self.world, self.rules, self.food, self.id, self.here, self.now,
+        );
+        let chosen = planned(
+            world,
+            rules,
+            food,
+            self.bearers,
+            self.groups,
+            (id, here),
+            mind,
+            now,
+        )
+        .unwrap_or_else(|| goal(world, rules, food, self.bearers, (id, here), mind, now));
+        self.chosen = Some(chosen);
+        chosen
+    }
+}
+
+/// What `id` decides by its own rules: it looks, then its proposers are
+/// read in the [`RANK`], the first that answers taken.
+pub(super) fn decide_own(
+    world: &World,
+    rules: &Content,
+    land: &mut Land<'_>,
+    id: BodyId,
+    mind: &mut Mind,
+    seed: u64,
+) -> Option<Decision> {
+    let Land {
+        bearers,
+        food,
+        groups,
+        memory,
+        news,
+        reserves,
+        ..
+    } = land;
+    let food: &Food = food;
+    let body = world.body(id)?;
+    // An infant thinks nothing yet: it is carried and nursed (lot 3 B). A
+    // law of the body read before it looks, not a proposer: it does not
+    // look.
+    if world.is_infant(body, rules) {
+        return None;
+    }
+    let c = body.condition();
+    let here = body.pos();
+    stand_on(world, rules, (id, here), mind, news);
+    let (thirsty, parched, hungry, asleep, collapsed) = pasts(world, rules, id, mind.past.2);
+    if !asleep {
+        // Awake at its camp, it sees its hearth's reserve (step 4).
+        pooling::see_reserve(world, rules, reserves, here, mind);
+    }
+    // The world refuses a gather to a body whose arms and containers are
+    // full (D57).
+    mind.room_g = body.food_room_g(&rules.movement);
+    mind.light_umin = light_left_umin(world, rules);
+    let held = holds_dark(rules, mind).copied();
+    DarkFear::refresh(
+        &mut mind.dark_fear,
+        world,
+        rules,
+        (body, here),
+        (held.as_ref(), memory),
+    );
+    mind.out_kj = weigh::out_kj(world, rules, (id, body, here), mind, memory);
+    let can_carry = mind.room_g > 0;
+    // Night is the dark it perceives, not an hour (1 December 2026): too
+    // dark to see fruit within a hand's reach. Drowsy, it is its body's
+    // night too (amended 3 December 2026): it falls asleep only lying
+    // down, so it chooses where to lie, at home or here, as in the dark.
+    let drowsy = !asleep && world.sleep_holds(body, rules) == Some(true);
+    let night = too_dark(world, rules, here) || drowsy;
+    if !night {
+        // In the light it knows where it is again.
+        mind.astray = None;
+    }
+    let now = world.tick().0;
+    // The close ones it sees, and the infant it carries home (D56,
+    // amended 27 November 2026).
+    if !asleep {
+        search::see_kin(world, rules, here, mind);
+        search::homeward(world, here, mind);
+        see_mates_gone(world, rules, here, mind);
+    }
+    // What home holds for it and what it still wants today, as it knows
+    // them (its hearth's share it saw, its store less what it carries and
+    // that share): the one weighing reads both (5 December 2026).
+    let home_seen = {
+        let share = pooling::known_share_kj(world, rules, reserves, mind);
+        let store = if mind.stores.need_how().is_none() {
+            need_kj_per_day(rules, body)
+        } else {
+            mind.stores.wanted() + mind.hearth_owed()
+        };
+        let carried = carried_believed(world, rules, id, mind);
+        (share, store.saturating_sub(carried.saturating_add(share)))
+    };
+    let mut t = Thought {
+        world,
+        rules,
+        food,
+        bearers,
+        groups,
+        memory,
+        news,
+        reserves,
+        id,
+        body,
+        c,
+        seed,
+        here,
+        thirsty,
+        parched,
+        hungry,
+        asleep,
+        collapsed,
+        night,
+        can_carry,
+        now,
+        home_seen,
+        day: 0,
+        out_today: None,
+        going_home: false,
+        held_home: false,
+        at_elbow: false,
+        camp: here,
+        fed: false,
+        full: false,
+        gathers: false,
+        group_home: false,
+        chosen: None,
+    };
+    for step in RANK {
+        #[cfg(test)]
+        trace::read(step);
+        if let Some(mut offer) = propose(step, &mut t, mind) {
+            offer.from = step;
+            #[cfg(test)]
+            trace::answered(offer.from);
+            return act(offer, mind);
+        }
+    }
+    None
+}
+
+/// The proposer of `step`.
+fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    match step {
+        Step::Trip => trip(t, mind),
+        Step::Continue => go_on(t, mind),
+        Step::Asleep => sleep_on(t, mind),
+        Step::GoalHeld => goal_held(t, mind),
+        Step::Thirst => thirst(t, mind),
+        Step::FeedYoung => feed_young(t, mind),
+        Step::EatAtHearth => eat_at_hearth(t, mind),
+        Step::EatCarried => eat_carried(t, mind),
+        Step::PutDown => put_down(t, mind),
+        Step::Carer => keep_to_carer(t, mind),
+        Step::Hunger => hunger(t, mind),
+        Step::SearchKin => search_kin(t, mind),
+        Step::Hands => hands(t, mind),
+        Step::FirePlan => fire_plan(t, mind),
+        Step::GatherStore => gather_store(t, mind),
+        Step::NothingWorth => nothing_worth(t, mind),
+        Step::LieDown => lie_down(t, mind),
+        Step::WayHome => way_home(t, mind),
+        Step::HomeByDay => home_by_day(t, mind),
+    }
+}
+
+/// Away from its camp, past its point of no return or on a morning away,
+/// it weighs its plans: home, stay, go on or lie here (amended 25 November
+/// 2026, then 5 December 2026: the one weighing).
+fn trip(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    if !t.asleep {
+        trip_turn(
+            t.world,
+            t.rules,
+            (t.id, t.body, t.here),
+            mind,
+            (t.food, t.hungry, t.home_seen),
+            (&mut *t.memory, &mut *t.news),
+        );
+    }
+    t.day = today(t.world);
+    let day = t.day;
+    t.out_today = mind.out.filter(|&(d, _)| d == day).map(|(_, c)| c);
+    t.going_home = t.out_today == Some(TripChoice::Home);
+    None
+}
+
+/// What it already does goes on.
+fn go_on(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let (world, rules, id, here, body) = (t.world, t.rules, t.id, t.here, t.body);
+    let (thirsty, hungry, night, going_home) = (t.thirsty, t.hungry, t.night, t.going_home);
+    // A walk home it chose is held (corrected 4 December 2026): a stop on
+    // the way is no news, and what it knew when it chose (its places,
+    // the day's plans, its hands' things) does not make it choose again;
+    // what it lives (thirst, hunger, the night, a walk barred, its kin,
+    // its carer) and what it sees now (food lying, the plants of a place
+    // it stands on) do. Before, it chose again at each point of its way:
+    // a place it knew, home, the place again, some twenty times in an
+    // evening where the trees darken before the open ground.
+    t.held_home = mind.doing == Doing::Home;
+    if let Doing::Gathering(_) = mind.doing {
+        if body.work().is_some() {
+            // At work: it goes on unless thirst, hunger, night, its
+            // choice to go home or its carer (O16) calls.
+            if !thirsty && !hungry && !night && !going_home && !mind.carer.called {
+                return Some(Offer::of(None));
+            }
+        } else {
+            // The work ended, or was refused: the place is read again at
+            // the next choice, a plant picked bare skipped then.
+            mind.doing = Doing::Nothing;
+        }
+    }
+    // At a gesture (D57): it goes on unless thirst, hunger, night or its
+    // choice to go home calls.
+    if body.making().is_some() && !thirsty && !hungry && !night && !going_home && !mind.carer.called
+    {
+        return Some(Offer::of(None));
+    }
+    // Its walk by its map (D53, amended 26 November 2026, then 4 December
+    // 2026): going elsewhere, it is over; stopped at a point of it, it
+    // walks the next leg. Read before a plant is given up (9 December
+    // 2026): arrived at an elbow of its walk to the plant, it has not
+    // stopped short of it, it walks on.
+    t.at_elbow = point_reached(mind, here);
+    if let Doing::ToGather(aim) = mind.doing
+        && mind.stopped
+        && !t.at_elbow
+    {
+        stopped_short(world, id, mind, aim);
+    }
+    if let Doing::ToPlace(place) = mind.doing
+        && mind.stopped
+        && !t.at_elbow
+        && !at_place(here, place, place_side(rules))
+    {
+        // Stopped short of the place: what barred it is kept by its map
+        // where it stands (lot 2, 4 December 2026), and every place whose
+        // line crosses it from here is out of reach; the route it walked
+        // stays (before: the place left for the day, marked seen, not
+        // reached, and the route forgotten).
+        mind.doing = Doing::Nothing;
+        if mind
+            .carte
+            .walk
+            .take()
+            .is_some_and(|w| w.goal == carte::Goal::Place(place))
+        {
+            t.news.push(News::Route {
+                body: id,
+                place,
+                step: RouteStep::Failed,
+                at: world.tick().0,
+            });
+        }
+    }
+    None
+}
+
+/// Asleep, it sleeps on unless parched (D45: a parched body does not
+/// sleep), and even parched while it lies collapsed of fatigue: a walk
+/// would wake it for a tick and lay it down again.
+fn sleep_on(t: &mut Thought<'_>, _mind: &mut Mind) -> Option<Offer> {
+    (t.asleep && (!t.parched || t.collapsed)).then(|| {
+        Offer::of(None)
+            .doing(Doing::Nothing)
+            .said(Said::Asleep(t.now))
+    })
+}
+
+/// A goal held (D56, amended 24 November 2026): got there, or the body
+/// says stop, before it drinks or eats.
+fn goal_held(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let (world, rules, id, now) = (t.world, t.rules, t.id, t.now);
+    if let Some(end) = goal_ends(
+        world,
+        rules,
+        (id, t.body, t.here),
+        mind,
+        (t.thirsty, t.hungry),
+    ) {
+        let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
+        let home = mind.ways.home;
+        end_goal(
+            rules,
+            (id, now, day),
+            mind,
+            end,
+            (&mut *t.memory, &mut *t.news),
+        );
+        // Its move given up beyond a day: the way back is a journey too
+        // (amended 30 November 2026).
+        if mind.ways.home != home
+            && let Some(set) = go_back(world, rules, id, mind)
+        {
+            t.news.push(set);
+        }
+    }
+    t.camp = mind.ways.home;
+    None
+}
+
+/// Thirst.
+fn thirst(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    if !t.thirsty {
+        return None;
+    }
+    let (world, rules, id, here, seed) = (t.world, t.rules, t.id, t.here, t.seed);
+    // Thirst the new way (D60, second step), behind the content's
+    // `objective.thirst`.
+    let new_thirst = rules.needs.objective.as_ref().is_some_and(|o| o.thirst);
+    if new_thirst {
+        let comings = mind.seasons.comings;
+        return Some(Offer::of(objective::thirst(
+            world,
+            rules,
+            (id, here),
+            mind,
+            (seed, comings),
+        )));
+    }
+    // At a drinking place: drink.
+    if let Some(water) = water_by(world.map(), here) {
+        return Some(
+            Offer::of(decided(
+                Intention::Drink {
+                    body: id,
+                    at: water,
+                },
+                Why::Thirst,
+            ))
+            .doing(Doing::Nothing)
+            .say(Means::DrinkHere),
+        );
+    }
+    let nearest = mind
+        .water
+        .values()
+        .filter(|place| !mind.barred(world, rules, (here, place.stand)))
+        .min_by_key(|place| (far(place.stand, here), place.stand.y, place.stand.x))
+        .copied();
+    // Water in a hollow is water (D57, amended 29 November 2026): in
+    // one it carries, it drinks; in one lying in its sight, nearer
+    // than the drinking place it knows, it walks to it and drinks.
+    if let Some(intention) = hollow_to_drink(world, rules, (id, here), nearest) {
+        return Some(Offer::of(decided(intention, Why::Thirst)).doing(Doing::Nothing));
+    }
+    if let Some(place) = nearest {
+        if mind.doing == Doing::ToDrink(place) && mind.stopped {
+            // Stopped short of it: what barred it is kept by its map
+            // (lot 2); it looks again (O5, 4 December 2026).
+            return Some(Offer::of(None).doing(Doing::Nothing).wake(Wake::Again));
+        }
+        // In its sight, the walk is a reflex; out of it, the place is
+        // one it knows (D60).
+        let sight = sight_at(world, rules, here);
+        let means = if within(place.stand, here, sight) && within(place.water, here, sight) {
+            Means::ToSeenWater
+        } else {
+            Means::ToKnownWater
+        };
+        return Some(
+            Offer::of(decided(
+                Intention::MoveTo {
+                    body: id,
+                    target: place.stand,
+                },
+                Why::Thirst,
+            ))
+            .doing(Doing::ToDrink(place))
+            .say(means),
+        );
+    }
+    // Every water it knows barred (lot 2b): a way round to the
+    // nearest, as to its home.
+    let barred = mind
+        .water
+        .values()
+        .min_by_key(|place| (far(place.stand, here), place.stand.y, place.stand.x))
+        .copied();
+    if let Some(place) = barred
+        && let Some(step) = detour_step(world, rules, mind, (id, here, place.stand))
+    {
+        return Some(
+            Offer::of(decided(
+                Intention::MoveTo {
+                    body: id,
+                    target: step,
+                },
+                Why::Thirst,
+            ))
+            .doing(Doing::ToDrink(place))
+            .say(Means::ToKnownWater),
+        );
+    }
+    let comings = mind.seasons.comings;
+    let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Thirst);
+    Some(Offer::of(looks).says(Means::LookForWater))
+}
+
+/// A young one of its hearth seen hungry near it: it feeds it (D58, the
+/// audit of wakes, step 5).
+fn feed_young(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let decision = pooling::feed_young(t.world, t.rules, t.reserves, (t.id, t.body, t.here), mind)?;
+    let said = match (&decision.intention, mind.doing) {
+        (Intention::Feed { young, .. }, _) => Said::For(Means::FeedYoung, Some(*young)),
+        (_, Doing::ToFeed(young)) => Said::For(Means::ToFeedYoung, Some(young)),
+        _ => Said::Means(Means::ToFeedYoung),
+    };
+    Some(Offer::of(Some(decision)).said(said))
+}
+
+/// Hungry at its camp, it eats from its hearth's reserve before its own,
+/// the young first (D58).
+fn eat_at_hearth(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    if !t.hungry {
+        return None;
+    }
+    let decision = pooling::eat_at_hearth(
+        t.world,
+        t.rules,
+        (&mut *t.reserves, &mut *t.news),
+        (t.id, t.body, t.here),
+        mind,
+    )?;
+    Some(Offer::of(Some(decision)).say(Means::EatAtHearth))
+}
+
+/// Hungry, it eats from what it carries before it lays anything down, its
+/// hearth's share too, a mouthful a thought while its hunger lasts (D58,
+/// amended 29 November 2026; the project lead: "en général, on met dans
+/// son ventre avant de mettre dans la réserve"). The rest goes to its
+/// hearth; what it ate of its hearth's it owes again.
+fn eat_carried(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    if !t.hungry {
+        return None;
+    }
+    let item = carried_food(t.world, t.rules, t.id)?;
+    if mind.hearth_carried_kj > 0 {
+        mind.hearth_meal = Some(t.now);
+    }
+    let side = place_side(t.rules);
+    let going = if mind.corner.is_some_and(|c| c.key == place_of(t.here, side)) {
+        // Eating what it picked in the corner it stands in: eating there
+        // until sated, picking again when its hands are empty.
+        Going::Corner(Why::Hunger)
+    } else {
+        Going::Meal
+    };
+    Some(
+        Offer::of(decided(Intention::Eat { body: t.id, item }, Why::Hunger))
+            .doing(Doing::Nothing)
+            .say(Means::EatCarried)
+            .going(going),
+    )
+}
+
+/// Back at its camp (home from the day, or at night), its hunger met first,
+/// it puts down at its hearth's reserve what it carries beyond what it
+/// keeps (D58).
+fn put_down(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let (world, rules, id, body, here, night, camp) =
+        (t.world, t.rules, t.id, t.body, t.here, t.night, t.camp);
+    // A child fed by its hearth does not gather alone (D58).
+    t.fed = pooling::fed_by_hearth(world, rules, t.reserves, body);
+    // At the reserve it walked to from its camp, it is at its camp too
+    // (amended 3 December 2026): the hearth's reserve lies at the fire,
+    // which may stand beyond the few tiles of its own home; before, it
+    // walked there, was no longer home, walked home, and walked to the
+    // reserve again, every few seconds, never laying anything.
+    let at_home = (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES
+        || pooling::at_reserve_walked_to(here, mind);
+    let laying = pooling::at_reserve_walked_to(here, mind);
+    if at_home
+        && (night
+            || mind.doing == Doing::Home
+            || laying
+            || mind.hearth_carried_kj > 0
+            || pooling::store_short(world, rules, t.reserves, (id, body), mind))
+        && let Some(decision) =
+            pooling::put_down(world, rules, t.reserves, (id, body, night), mind, t.news)
+    {
+        return Some(Offer::of(Some(decision)).say(Means::PutDown));
+    }
+    if laying {
+        // Laid what it lays: done at the reserve.
+        mind.doing = Doing::Nothing;
+    }
+    None
+}
+
+/// A young child keeps to its carer it sees, or looks for her where it
+/// last saw her (O16, amended 1 December 2026).
+fn keep_to_carer(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    match carer::turn(
+        t.world,
+        t.rules,
+        (t.id, t.body, t.here, t.camp),
+        mind,
+        t.fed,
+        t.news,
+    ) {
+        Turn::Decide(decision) => Some(Offer::of(decision)),
+        Turn::Go | Turn::Home => None,
+    }
+}
+
+/// Hungry by night, it sleeps on it unless its reserve is weak: the
+/// night's gathering gave crumbs and cost the sleep.
+fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let (world, rules, id, here, night, seed) = (t.world, t.rules, t.id, t.here, t.night, t.seed);
+    let (fed, going_home) = (t.fed, t.going_home);
+    if !(t.hungry && (!night || t.c.is_weak(&rules.needs))) {
+        return None;
+    }
+    // Food lying beyond an obstacle it keeps is out of reach from here
+    // (lot 2 of the mental map, 4 December 2026; before, the day's leaving
+    // of its place, since #480; before that, it walked again at each
+    // thought to the food seen across the water, 2,157 h on seed 503). So
+    // is food beyond water or rock it sees now on its line, with no way
+    // round it sees, unless a way it knows leads there
+    // ([`Mind::barred_seeing`], lot 3d: before, only its obstacles were
+    // asked; a few tiles from where the water stopped it, the obstacle it
+    // kept no longer covered its line, and it walked at the same water
+    // again, 176 times in a journée, seed 503, person 61). The nearest
+    // first, the others asked only if it is out of reach.
+    let sight = sight_at(world, rules, here);
+    // Stopped short of the food it walked to straight (not at a point of
+    // its map's way there), the world telling nothing of what stopped it
+    // (its straight walk ended at the water's edge), water or rock it sees
+    // now across its line: what barred it is kept where it stands, as when
+    // the world tells it (lot 2; lot 3d: before, from a few tiles back it
+    // no longer saw that water, walked at the food again and was stopped
+    // at the same edge, 602 times in a journée, seed 503, person 1).
+    if let Doing::ToEat(_, pos) = mind.doing
+        && mind.stopped
+        && mind.blocked.is_none()
+        && !mind
+            .carte
+            .walk
+            .as_ref()
+            .is_some_and(|w| w.goal == carte::Goal::Spot(pos))
+        && let Some(cause) = seen_on_line(world.map(), (here, sight), (here, pos))
+    {
+        keep_obstacle(world, rules, (id, (here, pos), cause), mind, t.news);
+    }
+    let nearest = food_to_go_for(
+        world,
+        rules,
+        (here, sight),
+        mind,
+        going_home.then_some(t.home_seen.0),
+    );
+    if let Some((item, pos)) = nearest {
+        if (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1 {
+            return Some(
+                Offer::of(decided(Intention::Eat { body: id, item }, Why::Hunger))
+                    .doing(Doing::Nothing)
+                    .say(Means::EatSeen)
+                    .going(Going::Meal),
+            );
+        }
+        if mind.doing == Doing::ToEat(item, pos) && mind.stopped {
+            // Stopped short of it: what barred it is kept where it
+            // stands (lot 2); it thinks again.
+            return Some(Offer::of(None).doing(Doing::Nothing).wake(Wake::Again));
+        }
+        return Some(
+            Offer::of(decided(
+                Intention::MoveTo {
+                    body: id,
+                    target: pos,
+                },
+                Why::Hunger,
+            ))
+            .doing(Doing::ToEat(item, pos))
+            .say(Means::ToFoodSeen),
+        );
+    }
+    // Going home by its choice, it gathers nor looks no more.
+    if t.can_carry
+        && !fed
+        && !going_home
+        && let (Some(goal), _) = t.what_to_gather(mind)
+    {
+        let decision = go_for(
+            world,
+            rules,
+            (id, here),
+            mind,
+            goal,
+            (Why::Hunger, &mut *t.news),
+        );
+        let decision = follow_or_wait(world, rules, t.groups, id, mind, decision, t.now);
+        return Some(Offer::of(decision).says(Means::GatherHungry));
+    }
+    // It knows the seasons: it goes looking by day, and only when
+    // something is ripe somewhere. Out of season it bears its hunger by
+    // its camp. The seasons it knows are those of the kinds in its notes
+    // (amended 29 November 2026: before, every kind of the calendar, seen
+    // or not); knowing none, nothing tells it to wait.
+    let ripe_somewhere = ripe_known(mind);
+    // Every place it knows bearing now lies beyond an obstacle it keeps
+    // (lot 2b of the mental map): still hungry, it searches a way round
+    // to the nearest, as to its home.
+    if !night
+        && !fed
+        && !going_home
+        && let Some(step) = barred_food_detour(world, rules, (id, here), mind)
+    {
+        return Some(
+            Offer::of(decided(
+                Intention::MoveTo {
+                    body: id,
+                    target: step,
+                },
+                Why::Hunger,
+            ))
+            .doing(Doing::Exploring(Why::Hunger))
+            .say(Means::GatherHungry),
+        );
+    }
+    if !night && !fed && !going_home && ripe_somewhere {
+        let comings = mind.seasons.comings;
+        let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Hunger);
+        return Some(Offer::of(looks).says(Means::LookForFood));
+    }
+    None
+}
+
+/// Its search for an absent kin (D56, amended 27 November 2026).
+fn search_kin(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    match search::turn(
+        t.world,
+        t.rules,
+        (t.id, t.body, t.here),
+        mind,
+        t.night,
+        t.news,
+    ) {
+        Turn::Decide(decision) => Some(Offer::of(decision).says(Means::SearchKin)),
+        Turn::Go | Turn::Home => None,
+    }
+}
+
+/// Its problems and its hands.
+fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let (world, rules, id, here, seed) = (t.world, t.rules, t.id, t.here, t.seed);
+    // A calm thought its hands reach is a free moment for its things to
+    // think about (D50, amended 26 November 2026): read only when not
+    // empty.
+    if !t.night && !t.going_home && !mind.problems.is_empty() {
+        let now = world.tick().0;
+        let day = today(world);
+        t.news.extend(problems::free_moment(
+            world,
+            rules,
+            (&mut *t.memory, seed),
+            (id, here, day, now),
+            mind,
+        ));
+    }
+    // Its hands (D57): a deed it knows and lacks what it gives, or a
+    // gesture of a trial of its hands, on what lies around it.
+    // Where its hands' means comes from (D60): a trial, begun from a
+    // problem it lived or not, or a deed it keeps.
+    let hands_means = match mind.trial.filter(|t| t.way == Way::Hands) {
+        Some(trial) if trial.problem.is_some() => Means::HandsProblem,
+        Some(_) => Means::HandsTrial,
+        None => Means::HandsKept,
+    };
+    // Its store, and what it saw its hearth needs of it (D58).
+    // Its store counts what is laid at home (D58, amended 25 November
+    // 2026): what it carries and its share of its hearth's reserve.
+    // The reserve it wants, by what it believes (O11).
+    store::refresh_store(world, rules, id, mind);
+    // Knowing nothing yet of what it eats in a journée (no start kit, no
+    // journée lived), it has nothing to count by: it gathers what its
+    // arms hold.
+    let store = if mind.stores.need_how().is_none() {
+        u64::MAX
+    } else {
+        mind.stores.wanted() + mind.hearth_owed()
+    };
+    let carried = carried_believed(world, rules, id, mind);
+    t.full = !t.can_carry
+        || carried >= store
+        || carried + pooling::known_share_kj(world, rules, t.reserves, mind) >= store;
+    // A gesture's time is gathering not done (O40, 4 December 2026): its
+    // store not met, it draws none.
+    mind.handwork.owes = !t.full;
+    if !t.night
+        && !t.going_home
+        && !t.held_home
+        && let handwork::HandsTurn::Decide(decision) =
+            handwork::hands_turn(world, rules, (id, here), mind, (seed, t.news))
+    {
+        return Some(Offer::of(decision).says(hands_means));
+    }
+    None
+}
+
+/// The day's plan said at the fire (D56): the move, a group's turn, a
+/// look out.
+fn fire_plan(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let (world, rules, id, here, now, night) = (t.world, t.rules, t.id, t.here, t.now, t.night);
+    let (fed, going_home, held_home) = (t.fed, t.going_home, t.held_home);
+    t.gathers = !night && !fed && !going_home && (!t.full || on_the_way(world, t.groups, id, mind));
+    t.group_home = false;
+    if night {
+        return None;
+    }
+    if let Turn::Decide(decision) = move_turn(
+        world,
+        rules,
+        t.groups,
+        (id, here, t.at_elbow),
+        mind,
+        (now, &mut *t.news),
+    ) {
+        return Some(Offer::of(decision).says(Means::Move));
+    }
+    if !fed && !going_home && !held_home {
+        match group_turn(world, rules, t.groups, (id, here), mind, t.full, now) {
+            Turn::Go => {}
+            Turn::Home => {
+                t.gathers = false;
+                t.group_home = true;
+            }
+            Turn::Decide(decision) => return Some(Offer::of(decision).says(Means::Group)),
+        }
+    }
+    if t.gathers
+        && !held_home
+        && let Turn::Decide(decision) = look_out(world, rules, id, here, mind)
+    {
+        return Some(Offer::of(decision).says(Means::LookOut));
+    }
+    None
+}
+
+/// Gathering for its store.
+fn gather_store(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let gather = if t.gathers {
+        match t.what_to_gather(mind) {
+            // A place it knew when it chose home: no news.
+            (Some(Goal::Place(..)), _) if t.held_home => {
+                mind.set_off = None;
+                (None, false)
+            }
+            chosen => chosen,
+        }
+    } else {
+        (None, false)
+    };
+    let (Some(goal), _) = gather else {
+        return None;
+    };
+    let (world, rules, id, here) = (t.world, t.rules, t.id, t.here);
+    let decision = go_for(
+        world,
+        rules,
+        (id, here),
+        mind,
+        goal,
+        (Why::Gather, &mut *t.news),
+    );
+    let decision = follow_or_wait(world, rules, t.groups, id, mind, decision, t.now);
+    Some(Offer::of(decision).says(Means::GatherStore))
+}
+
+/// It stays where it stands: by day, its store not met, it stops and
+/// moves on; stopped where it stands.
+fn stop_here(t: &Thought<'_>) -> Option<Decision> {
+    if t.body.is_walking() || t.body.is_pausing() {
+        // Walking (home, or to a place gone): it stops where it is.
+        return Some(decided(
+            Intention::MoveTo {
+                body: t.id,
+                target: t.here,
+            },
+            Why::Gather,
+        ));
+    }
+    None
+}
+
+/// Nothing worth a step, or out by its choice: it stays.
+fn nothing_worth(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let (world, rules, id, here, camp, night) = (t.world, t.rules, t.id, t.here, t.camp, t.night);
+    let home = (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES;
+    // Nothing worth a step by day, its store not met (O3, amended 2
+    // December 2026: before, it walked home, the order "nothing to do,
+    // home"): it goes home only when home brings it something it weighs.
+    // A walk home it set off on for its reason goes on.
+    if t.gathers
+        && !t.full
+        && !home
+        && mind.doing != Doing::Home
+        && !nothing_home(world, rules, t.reserves, (id, t.hungry), mind)
+    {
+        return Some(
+            Offer::of(stop_here(t))
+                .doing(Doing::Nothing)
+                .say(Means::Idle),
+        );
+    }
+    // Out by its choice by day (amended 25 November 2026), it does not
+    // walk home: going on, it looks farther; staying, or with nothing to
+    // go on to, it stays where it stands until the night.
+    if !night && !home && matches!(t.out_today, Some(TripChoice::Stay | TripChoice::On)) {
+        if t.out_today == Some(TripChoice::On) && !t.full {
+            if mind.doing == Doing::Exploring(Why::Explore) && !mind.stopped {
+                return Some(Offer::of(None));
+            }
+            let comings = mind.seasons.comings;
+            if let Some(decision) = go_looking(
+                world,
+                rules,
+                id,
+                here,
+                mind,
+                (t.seed, comings),
+                Why::Explore,
+            ) {
+                return Some(Offer::of(Some(decision)).say(Means::TripOn));
+            }
+        }
+        return Some(
+            Offer::of(stop_here(t))
+                .doing(Doing::Nothing)
+                .say(Means::StayOut),
+        );
+    }
+    None
+}
+
+/// Lying down at night, or idle, writes: by night it sleeps, by day it
+/// stays.
+fn sleep_or_idle(t: &Thought<'_>, offer: Offer) -> Offer {
+    if t.night && !t.c.asleep {
+        return Offer {
+            decision: Some(decided(Intention::Sleep { body: t.id }, Why::Night)),
+            ..offer.say(Means::Sleep)
+        };
+    }
+    // Nothing to do: by night it sleeps on, by day it stays there.
+    if t.c.asleep {
+        offer
+    } else {
+        offer.say(Means::Idle)
+    }
+}
+
+/// Lying down in the dark: it sleeps, unless asleep already.
+fn sleep_here(t: &Thought<'_>, offer: Offer) -> Offer {
+    if t.c.asleep {
+        offer
+    } else {
+        Offer {
+            decision: Some(decided(Intention::Sleep { body: t.id }, Why::Night)),
+            ..offer.say(Means::Sleep)
+        }
+    }
+}
+
+/// At home, or lying out by night where it stands.
+fn lie_down(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let (here, camp) = (t.here, t.camp);
+    let home = (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES;
+    // Its way is to sleep out (D50): at night it lies down where it
+    // stands, as if the camp were under its feet.
+    // Holding a goal, it lies down where it stands too (D56, amended 24
+    // November 2026): the night interrupts the walk. And out on a trip
+    // (amended 25 November 2026).
+    // No walk of no choice around home (J5, the whisper audit, 12
+    // December 2026; the project lead on 7 December: « c'est une règle
+    // écrite… soufflé »): its trip's weighing at the hour decides
+    // ([`trip_turn`]), a short walk home winning by itself.
+    let lies_out = mind.ways.sleep_out || mind.on_trip(t.day) || mind.lay_out == Some(t.day);
+    if home || (t.night && (lies_out || mind.goal.is_some() || search::halts_at_night(mind))) {
+        return Some(sleep_or_idle(t, Offer::of(None).doing(Doing::Nothing)));
+    }
+    None
+}
+
+/// On its way home, in the dark, or lost in it.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one straight reading of the walk home held, top to bottom"
+)]
+fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let (world, rules, id, body, here, camp, seed) =
+        (t.world, t.rules, t.id, t.body, t.here, t.camp, t.seed);
+    let (night, hungry, full, group_home) = (t.night, t.hungry, t.full, t.group_home);
+    let why = Why::Home;
+    if mind.doing == Doing::Home {
+        // On its way (something else made it think): it goes on.
+        if !mind.stopped {
+            return Some(Offer::of(None));
+        }
+        // Stopped short of its camp, or at the point of its walk by its
+        // map it walked to (D53, amended 25 November 2026, then 4 December
+        // 2026): its map's way, point by point ([`way_back`]).
+        mind.slot.say_home(home_reason(night, full, group_home));
+        // In the dark, the world stopped it short (water or rock at its
+        // feet, where its way, as it walked it by its sense of its own
+        // motion, did not go), and it does not see its camp: it is off
+        // its way and sees nothing to find it again by; lost, it lies
+        // down there till the light (lot 3 of the mental map: before, it
+        // let that point go and walked at the next, astray the same way,
+        // or searched a way round by a tile's sight, 2,094 barred walks
+        // home by night a run).
+        //
+        // Searching its way round to its camp (the dark weighed, 8 December
+        // 2026: in the dark it searches, its search weighed), the water
+        // that stops it is what it goes round, not its way lost: its
+        // search says where it goes next, and its weighing when it lies
+        // down (seed 733 of map C′: 57 of 84 lost in the dark were stopped
+        // so, mid-search).
+        let lost_off_its_way = mind.blocked.is_some()
+            && mind.detour.is_none_or(|d| d.goal != camp)
+            && here != camp
+            && too_dark(world, rules, here)
+            && !home_ground(rules, here, camp)
+            && !within(camp, here, sight_at(world, rules, here))
+            && !knows_camp(world, rules, (here, camp));
+        // Its walk was for its camp itself (no point of its map's walk
+        // left, or no map walk and it set off for its camp), it came where
+        // it went, and in the dark it does not see its camp there: lost
+        // (the brain audit of 1 December 2026, B2), not stopped for want
+        // of a way; not on its home ground, known by heart (7 December
+        // 2026, seed 503: lost 166 m from its camp across water, nothing
+        // barring it yet). A step of a way round, or a leg to another
+        // point, is not where it went (7 December 2026, seed 512, person
+        // 49: lost 206 m from its fire at the end of a step round the
+        // water, on the nightfall tick). Searching its way round to its
+        // camp, come to the point of its search, it came where its search
+        // went, not where its map's walk went (8 December 2026, G1a, as
+        // `lost_off_its_way`; seed 733 of map C′: 7 of 9 lost in the dark
+        // stood so, mid-search, a map walk spent before it began).
+        let came_unseen = mind.carte.walk.as_ref().map_or_else(
+            || mind.set_off_at.is_some_and(|(_, to)| to == camp),
+            |w| w.point().is_none(),
+        ) && mind.detour.is_none_or(|d| d.goal != camp)
+            && mind.blocked.is_none()
+            && here != camp
+            && too_dark(world, rules, here)
+            && !home_ground(rules, here, camp)
+            && !within(camp, here, sight_at(world, rules, here))
+            && !knows_camp(world, rules, (here, camp))
+            && !hears_camp(world, rules, (id, here, camp));
+        // Lost, it has no way home to weigh (the one weighing, 5 December
+        // 2026): where it thought it was going, it neither sees nor hears
+        // its camp, and in the dark it sees no way round to search; lying
+        // here is the one plan left. The mark it lives teaches it.
+        if (lost_off_its_way || came_unseen)
+            && let Some(target) = found_again(world, rules, (id, here, camp), mind, t.news)
+        {
+            return Some(Offer::of(decided(
+                Intention::MoveTo {
+                    body: id,
+                    target: in_the_dark(world, rules, (id, here, camp, target), mind),
+                },
+                why,
+            )));
+        }
+        if lost_off_its_way || came_unseen {
+            lost_in_the_dark(
+                world,
+                rules,
+                (id, here, camp, seed),
+                mind,
+                (&mut *t.memory, &mut *t.news),
+            );
+            return Some(sleep_here(t, Offer::of(None)));
+        }
+        // A point of its walk under its feet is reached, not where it
+        // got lost: it walks on to the next (B6, amended 2 December 2026:
+        // before, it was counted lost there, by day too).
+        let mut next = way_back(world, rules, mind, (here, camp, t.at_elbow));
+        while let Some(target) = next
+            && target == here
+            && target != camp
+        {
+            next = way_back(world, rules, mind, (here, camp, false));
+        }
+        // Stopped in the dark, nothing barring it: the dark stopped it at
+        // the edge of what it sees. It weighs again (the one weighing, 5
+        // December 2026, [`weigh::plans`]): the rest of its walk home, at
+        // its pace in the dark as it learnt it, in the state it is in, with
+        // the risk its beliefs put on it, against lying here till the
+        // light. Too long, too tired or too afraid, it lies down here, by
+        // its choice, not lost: it still knows where it goes. Before (lot
+        // 3f of the mental map), seeing neither its point nor its camp and
+        // not hearing its camp, it was lost for the night by a written
+        // law, whatever it held.
+        if next.is_some()
+            && mind.blocked.is_none()
+            && here != camp
+            && too_dark(world, rules, here)
+            && lies_rather(
+                world,
+                rules,
+                (id, body, here, camp),
+                mind,
+                t.memory,
+                (hungry, t.home_seen),
+            )
+        {
+            mind.lay_out = Some(today(world));
+            t.news.push(News::Turned {
+                body: id,
+                choice: TripChoice::Stay,
+                when: TripWhen::Dark,
+                hungry,
+                sees_food: false,
+                tiles: u32::try_from(mind.walk_home(rules, here)).unwrap_or(u32::MAX),
+                nights: 0,
+                balance: 0,
+                felt: 0,
+                chance: 100,
+                at: world.tick().0,
+            });
+            return Some(sleep_here(t, Offer::of(None).doing(Doing::Nothing)));
+        }
+        // Its way spent short of its camp, nothing barring it: it came
+        // where its way went (lot 3d of the mental map, 4 December 2026:
+        // before, this was asked before its step was taken, while its
+        // last point was still ahead, and it lay down "with no way" 13
+        // tiles from its camp in the dark, 56 times on seed 503). Seeing
+        // its camp on a clear line or hearing it, and nothing it knows
+        // barring the line, it walks there (as `in_the_dark`); in the
+        // dark, neither seeing nor hearing it, it is lost (as
+        // `came_unseen`), but not on its home ground, known by heart: there
+        // it goes on as by day (7 December 2026). Searching its way round
+        // to its camp, its search says where it goes (8 December 2026, G1a,
+        // as `came_unseen`).
+        let spent = mind
+            .carte
+            .walk
+            .as_ref()
+            .is_some_and(|w| w.goal == carte::Goal::Home(camp) && w.point().is_none())
+            && mind.detour.is_none_or(|d| d.goal != camp);
+        if next.is_none() && spent && mind.blocked.is_none() && here != camp {
+            let sight = sight_at(world, rules, here);
+            let camp_seen = within(camp, here, sight) && clear_line(world.map(), here, camp)
+                || knows_camp(world, rules, (here, camp));
+            let heard = hears_camp(world, rules, (id, here, camp));
+            let barred = mind.bars(world, (here, camp)) || !feet_clear(world, (id, here, camp));
+            if !barred && (camp_seen || heard) {
+                next = Some(camp);
+            } else if too_dark(world, rules, here)
+                && !home_ground(rules, here, camp)
+                && !within(camp, here, sight)
+                && !camp_seen
+                && !heard
+                && let Some(target) = found_again(world, rules, (id, here, camp), mind, t.news)
+            {
+                next = Some(target);
+            } else if too_dark(world, rules, here)
+                && !home_ground(rules, here, camp)
+                && !within(camp, here, sight)
+                && !camp_seen
+                && !heard
+            {
+                lost_in_the_dark(
+                    world,
+                    rules,
+                    (id, here, camp, seed),
+                    mind,
+                    (&mut *t.memory, &mut *t.news),
+                );
+                return Some(sleep_here(t, Offer::of(None)));
+            }
+        }
+        // No way its map knows (lot 2b): the line barred by an obstacle it
+        // keeps, it searches on round it; come to the point of its search
+        // and the line open, home straight. Open as it sees it too (lot
+        // 3c: before, only its obstacles were asked; a body whose camp had
+        // moved while it was away saw the river a few tiles ahead on its
+        // line home, left its search, was stopped and began a new one,
+        // 802 times, seed 503, person 23). Open as its search saw the water
+        // it skirts, too ([`skirted_on_line`], G1a, 8 December 2026).
+        if next.is_none() {
+            let at_turn = mind
+                .detour
+                .is_some_and(|d| d.goal == camp && within(here, d.at, 1));
+            next = if mind.bars(world, (here, camp))
+                || mind.blocked.is_some()
+                || !feet_clear(world, (id, here, camp))
+                || at_turn
+                    && mind
+                        .detour
+                        .is_some_and(|d| skirted_on_line(world, rules, &d, (here, camp)))
+            {
+                detour_step(world, rules, mind, (id, here, camp))
+            } else if at_turn {
+                if mind.detour.take().is_some() {
+                    mind.searches.0 = mind.searches.0.saturating_add(1);
+                }
+                Some(camp)
+            } else {
+                None
+            };
+            // Its search given up, the way its map knows is left to it
+            // (the light brain, lot 3, [`search_first`]).
+            if next.is_none() && mind.gave_up(camp) {
+                next = way_back(world, rules, mind, (here, camp, false));
+            }
+        }
+        if let Some(target) = next {
+            let aim = in_the_dark(world, rules, (id, here, camp, target), mind);
+            if aim == camp && target != camp {
+                // It walks to its camp, not to that point of its walk.
+                mind.carte.walk = None;
+            }
+            if aim != here {
+                return Some(Offer::of(decided(
+                    Intention::MoveTo {
+                        body: id,
+                        target: aim,
+                    },
+                    why,
+                )));
+            }
+            // Where it thought its camp was, it does not see it: lost, it
+            // lies down there till the light; unless it sees a landmark or
+            // a point of a way it knows (6 December 2026).
+            if let Some(target) = found_again(world, rules, (id, here, camp), mind, t.news) {
+                let aim = in_the_dark(world, rules, (id, here, camp, target), mind);
+                if aim != here {
+                    return Some(Offer::of(decided(
+                        Intention::MoveTo {
+                            body: id,
+                            target: aim,
+                        },
+                        why,
+                    )));
+                }
+            }
+            lost_in_the_dark(
+                world,
+                rules,
+                (id, here, camp, seed),
+                mind,
+                (&mut *t.memory, &mut *t.news),
+            );
+            return Some(sleep_here(t, Offer::of(None)));
+        }
+        // No way left it knows: it stays there, and tries again at the
+        // next change rather than asking the same walk at once; at night
+        // it lies down there rather than stand awake till dawn.
+        home_walk_stopped(world, (id, here, camp), mind, t.news);
+        return Some(sleep_or_idle(t, Offer::of(None).doing(Doing::Nothing)));
+    }
+    // Lost already in this dark, it knows it: woken, it lies down again
+    // where it is, unless it now sees or hears its camp (B7, amended 2
+    // December 2026: before, it walked again to the point it stood on
+    // and was counted lost a second time).
+    if mind.lost_dark.is_some()
+        && too_dark(world, rules, here)
+        && !within(camp, here, sight_at(world, rules, here))
+        && !knows_camp(world, rules, (here, camp))
+        && !hears_camp(world, rules, (id, here, camp))
+    {
+        return Some(sleep_or_idle(t, Offer::of(None).doing(Doing::Nothing)));
+    }
+    // In the dark, it chooses: walk home in the dark, or lie where it
+    // stands (1 December 2026: the order to walk home at nightfall
+    // replaced by this choice, D61's frame and its risk).
+    if night
+        && !t.c.asleep
+        && dark_turn(
+            world,
+            rules,
+            (id, body, here, camp),
+            mind,
+            (t.food, hungry, t.home_seen),
+            (&mut *t.memory, &mut *t.news),
+        )
+    {
+        return Some(
+            Offer::of(decided(Intention::Sleep { body: id }, Why::Night))
+                .doing(Doing::Nothing)
+                .say(Means::Sleep),
+        );
+    }
+    None
+}
+
+/// Home by day: the fall of the cascade. By its map when the line home
+/// crosses water or rock it saw and it knows a way (4 December 2026), else
+/// straight; the line barred by an obstacle it keeps and no way round it
+/// knows, it does not set off (lot 2): it stays where it stands, by night
+/// it lies down there.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "every proposer offers the same way; the fall of the cascade always answers"
+)]
+fn home_by_day(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let (world, rules, id, here, camp) = (t.world, t.rules, t.id, t.here, t.camp);
+    let Some((target, by_way)) = set_off(world, rules, mind, (id, here, camp)) else {
+        t.news.push(News::HomeWalkStopped {
+            body: id,
+            tiles: u32::try_from(far(here, camp).isqrt()).unwrap_or(u32::MAX),
+            cause: mind.barred_by(world, (here, camp)),
+            remembered: false,
+            at: world.tick().0,
+        });
+        return Some(sleep_or_idle(t, Offer::of(None).doing(Doing::Nothing)));
+    };
+    setting_off(world, rules, (id, here, camp), mind, t.news);
+    if by_way {
+        way_remembered(world, (id, here, camp), t.news);
+    }
+    let aimed = in_the_dark(world, rules, (id, here, camp, target), mind);
+    if aimed == camp && target != camp {
+        // It walks to its camp, not to that point of its walk.
+        mind.carte.walk = None;
+    }
+    let target = aimed;
+    let reason = home_reason(t.night, t.full, t.group_home);
+    if mind.stop.is_none() {
+        mind.stop = Some((reason, carried_kj(world, rules, id)));
+    }
+    Some(
+        Offer::of(decided(Intention::MoveTo { body: id, target }, Why::Home))
+            .doing(Doing::Home)
+            .said(Said::Home(reason)),
+    )
+}
+
+/// What the proposers of the thoughts on this thread were read and
+/// answered, for the tests.
+#[cfg(test)]
+pub(super) mod trace {
+    use super::Step;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static TRACE: RefCell<Vec<(Step, bool)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn read(step: Step) {
+        TRACE.with(|t| t.borrow_mut().push((step, false)));
+    }
+
+    pub(super) fn answered(step: Step) {
+        TRACE.with(|t| {
+            let mut t = t.borrow_mut();
+            debug_assert_eq!(t.last().map(|r| r.0), Some(step));
+            if let Some(last) = t.last_mut() {
+                last.1 = true;
+            }
+        });
+    }
+
+    /// The proposers read since the last call, each with whether it
+    /// answered.
+    pub(crate) fn take() -> Vec<(Step, bool)> {
+        TRACE.with(|t| std::mem::take(&mut *t.borrow_mut()))
+    }
+}
