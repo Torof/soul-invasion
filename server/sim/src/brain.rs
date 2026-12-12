@@ -10361,14 +10361,33 @@ impl Brains {
                 }
             }
             // The night side by side, its waking hour; against it, an act
-            // of help seen.
+            // of help seen, by the direction of attachment (Bowlby 1969:
+            // the one attached seeks its figure's closeness, the figure
+            // gives it): a child of its own still attached by the curve
+            // (D69) lying against it fills the child's need, not its own
+            // (food per mouth and belonging, trial 3, 12 December 2026).
+            let dependants: Vec<BodyId> = self.minds.get(&id).map_or_else(Vec::new, |m| {
+                m.own
+                    .iter()
+                    .filter(|c| {
+                        c.child
+                            && world.body(c.who).is_some_and(|o| {
+                                rules.needs.ages.attachment_percent(world.age_milli(o)) > 0
+                            })
+                    })
+                    .map(|c| c.who)
+                    .collect()
+            });
             let near_ones: Vec<&&Body> = lying
                 .iter()
                 .filter(|o| o.id() != id && within(o.pos(), b.pos(), near))
                 .collect();
             let hour = shared_of(moving.circle_near_points, near_ones.len());
             for o in near_ones {
-                let help = if against > 0 && within(o.pos(), b.pos(), against) {
+                let help = if against > 0
+                    && within(o.pos(), b.pos(), against)
+                    && !dependants.contains(&o.id())
+                {
                     1000
                 } else {
                     0
@@ -22310,6 +22329,9 @@ struct AtFire<'a> {
     present: &'a [BodyId],
     up: &'a BTreeSet<BodyId>,
     said: &'a BTreeMap<BodyId, BodyId>,
+    /// Who kept its hand down weighed with the one it said « je viens si
+    /// tu viens » to already up: `(speaker, hearer)`.
+    refused: &'a BTreeSet<(BodyId, BodyId)>,
     there: &'a dyn Fn(BodyId) -> bool,
     follows: Follows<'a>,
 }
@@ -22339,12 +22361,16 @@ impl AtFire<'_> {
                 // It comes if it comes; its hand up, it goes whatever (the
                 // groups held in minds, lot 1: before, believed with it
                 // staying too, and left behind). Its word said, its hand
-                // still down while the mind's is up: it does not come, the
-                // world the word was said in is gone (food per mouth and
-                // belonging, 12 December 2026, the kept word gone).
+                // kept down once it weighed the mind's hand up: it does not
+                // come, the world the word was said in is gone (food per
+                // mouth and belonging, 12 December 2026, the kept word
+                // gone); not weighed so yet, it comes if the mind comes.
                 return Some(if self.up.contains(&x) {
                     Lives::At(self.to)
-                } else if word == Some(me) && self.up.contains(&me) {
+                } else if word == Some(me)
+                    && self.up.contains(&me)
+                    && self.refused.contains(&(x, me))
+                {
                     Lives::At(home)
                 } else {
                     Lives::With
@@ -22409,42 +22435,51 @@ fn weigh_in_rounds(
     mother_of: &dyn Fn(BodyId) -> Option<BodyId>,
 ) -> Vec<Weighed> {
     let follows = |b: BodyId| mother_of(b).or_else(|| world.body(b).and_then(Body::carried_by));
-    let (none, nobody) = (BTreeSet::new(), BTreeMap::new());
+    let (none, nobody, no_refusal) = (BTreeSet::new(), BTreeMap::new(), BTreeSet::new());
     let base = AtFire {
         to,
         present,
         up: &none,
         said: &nobody,
+        refused: &no_refusal,
         there,
         follows: &follows,
     };
-    let weigh = |id: BodyId,
-                 (up, said): (&BTreeSet<BodyId>, &BTreeMap<BodyId, BodyId>),
-                 pin: Option<(BodyId, Lives)>,
-                 bound: bool| {
-        let mind = minds.get(&id)?;
-        let fire = AtFire { up, said, ..base };
-        let home = mind.ways.home;
-        weigh_move(
-            world,
-            rules,
-            (memory, seed, today),
-            (id, mind),
-            (teller(id), told, to, spot),
-            (present, &|b| fire.lives(id, home, pin, b)),
-            bound || said.contains_key(&id),
-        )
-    };
+    let weigh =
+        |id: BodyId, (up, said, refused): Hands<'_>, pin: Option<(BodyId, Lives)>, bound: bool| {
+            let mind = minds.get(&id)?;
+            let fire = AtFire {
+                up,
+                said,
+                refused,
+                ..base
+            };
+            let home = mind.ways.home;
+            weigh_move(
+                world,
+                rules,
+                (memory, seed, today),
+                (id, mind),
+                (teller(id), told, to, spot),
+                (present, &|b| fire.lives(id, home, pin, b)),
+                bound || said.contains_key(&id),
+            )
+        };
     let joins = |w: &Weighed| w.joined && w.balance > outside(w.body);
     // « Je viens si tu viens »: to the first of its two heaviest ties
     // whose going makes it go and whose staying makes it stay; never to
     // one already with it in both worlds (one who keeps to it, or said it
     // to it with its hand down). Two who each say it to the other go
     // together, or stay.
-    let says = |id: BodyId, (up, said): (&BTreeSet<BodyId>, &BTreeMap<BodyId, BodyId>)| {
+    let says = |id: BodyId, (up, said, refused): Hands<'_>| {
         let (body, mind) = (world.body(id)?, minds.get(&id)?);
         let home = mind.ways.home;
-        let fire = AtFire { up, said, ..base };
+        let fire = AtFire {
+            up,
+            said,
+            refused,
+            ..base
+        };
         let candidates: Vec<BodyId> = present
             .iter()
             .copied()
@@ -22453,18 +22488,42 @@ fn weigh_in_rounds(
         worlds::heaviest(world, rules, (body, mind), &candidates)
             .into_iter()
             .find(|&x| {
-                let goes = weigh(id, (up, said), Some((x, Lives::At(to))), true);
-                let stays = weigh(id, (up, said), Some((x, Lives::At(home))), true);
+                let goes = weigh(id, (up, said, refused), Some((x, Lives::At(to))), true);
+                let stays = weigh(id, (up, said, refused), Some((x, Lives::At(home))), true);
                 goes.is_some_and(|w| joins(&w)) && stays.is_some_and(|w| !joins(&w))
             })
     };
     let mut said: BTreeMap<BodyId, BodyId> = BTreeMap::new();
+    let mut refused: BTreeSet<(BodyId, BodyId)> = BTreeSet::new();
     let mut up: BTreeSet<BodyId> = listeners
         .iter()
         .copied()
-        .filter(|&id| weigh(id, (&none, &said), None, false).is_some_and(|w| w.worth > outside(id)))
+        .filter(|&id| {
+            weigh(id, (&none, &said, &refused), None, false).is_some_and(|w| w.worth > outside(id))
+        })
         .collect();
-    loop {
+    // Hands lowered: each gone set is smaller, so it ends. Each hand
+    // follows its own balance in every round, weighed with the hands it
+    // sees (food per mouth and belonging, 12 December 2026: the kept word
+    // is gone; « je viens si tu viens » is information).
+    let lower = |up: &mut BTreeSet<BodyId>,
+                 said: &BTreeMap<BodyId, BodyId>,
+                 refused: &BTreeSet<(BodyId, BodyId)>| loop {
+        let still: BTreeSet<BodyId> = up
+            .iter()
+            .copied()
+            .filter(|&id| weigh(id, (up, said, refused), None, false).is_some_and(|w| joins(&w)))
+            .collect();
+        if still == *up {
+            break;
+        }
+        *up = still;
+    };
+    // Lowering and raising may answer each other (one more mouth going
+    // makes the place poorer): bounded, then a last lowering, so no hand
+    // ends up against its own balance.
+    let rounds = 2 * listeners.len() + 8;
+    for _ in 0..rounds {
         // The sentences, in the listeners' order: each hears those said
         // before it.
         let mut new = false;
@@ -22472,51 +22531,54 @@ fn weigh_in_rounds(
             if said.contains_key(&id) {
                 continue;
             }
-            if let Some(x) = says(id, (&up, &said)) {
+            if let Some(x) = says(id, (&up, &said, &refused)) {
                 said.insert(id, x);
                 new = true;
             }
         }
-        // Hands lowered: each gone set is smaller, so it ends. Each hand
-        // follows its own balance in every round, weighed with the hands
-        // it sees (food per mouth and belonging, 12 December 2026: the
-        // kept word is gone; « je viens si tu viens » is information, the
-        // one who said it counted with the one it said it to, while that
-        // one's hand is down; up, it lives at the place).
-        loop {
-            let still: BTreeSet<BodyId> = up
-                .iter()
-                .copied()
-                .filter(|&id| weigh(id, (&up, &said), None, false).is_some_and(|w| joins(&w)))
-                .collect();
-            if still == up {
-                break;
-            }
-            up = still;
-        }
-        // Hands raised: each gone set is larger, so it ends.
+        lower(&mut up, &said, &refused);
+        // Hands raised: each gone set is larger, so it ends. A hand is
+        // weighed raised, the world it would be raised in: the mind among
+        // those going (trial 2 of food per mouth and belonging, 611,
+        // journée 33: weighed down, two hands rose into a world that
+        // turned against them once up).
+        let mut raised = false;
         loop {
             let more: Vec<BodyId> = listeners
                 .iter()
                 .copied()
-                .filter(|id| {
-                    !up.contains(id)
-                        && weigh(*id, (&up, &said), None, false).is_some_and(|w| joins(&w))
+                .filter(|&id| {
+                    if up.contains(&id) {
+                        return false;
+                    }
+                    let mut with = up.clone();
+                    with.insert(id);
+                    weigh(id, (&with, &said, &refused), None, false).is_some_and(|w| joins(&w))
                 })
                 .collect();
             if more.is_empty() {
                 break;
             }
             up.extend(more);
+            raised = true;
         }
-        // Each listener says it once at most, so it ends.
-        if !new {
+        // Who kept its hand down weighed with the one it said the word to
+        // up: its word no longer binds it (the world it was said in is
+        // gone).
+        let before = refused.len();
+        for &b in listeners.iter().filter(|b| !up.contains(b)) {
+            if let Some(&x) = said.get(&b).filter(|x| up.contains(x)) {
+                refused.insert((b, x));
+            }
+        }
+        if !(new || raised || refused.len() > before) {
             break;
         }
     }
+    lower(&mut up, &said, &refused);
     listeners
         .iter()
-        .filter_map(|&id| weigh(id, (&up, &said), None, false))
+        .filter_map(|&id| weigh(id, (&up, &said, &refused), None, false))
         .map(|w| Weighed {
             joined: up.contains(&w.body),
             with: said.get(&w.body).copied(),
@@ -22548,6 +22610,14 @@ fn hears(
 
 /// Whom each other keeps to at the fire, if anyone (D69).
 type Follows<'a> = &'a dyn Fn(BodyId) -> Option<BodyId>;
+
+/// The hands seen at the fire: those up, the words said (speaker to
+/// hearer), and the words that no longer bind (`AtFire::refused`).
+type Hands<'a> = (
+    &'a BTreeSet<BodyId>,
+    &'a BTreeMap<BodyId, BodyId>,
+    &'a BTreeSet<(BodyId, BodyId)>,
+);
 
 /// The plants `mind` knows bearing now within its reach of `at` (O14):
 /// the land known around a place, the places found bare left out
@@ -22813,11 +22883,16 @@ fn weigh_move(
     };
     let frame = place::frame(world, rules, memory, mind, to);
     // A listener who lived there itself trusts its own notes, not the
-    // tale (amended 24 November 2026).
+    // tale (amended 24 November 2026); but a note of another season says
+    // nothing of this one's food, and a tale of what the place holds,
+    // told this evening, beats it (food per mouth and belonging, trial 3:
+    // on 611, journée 33, Ithtor read a place told a full day as
+    // nothing, by his notes of another season; [`own_food_now`]).
     let own = own_told(rules, mind, to).filter(|_| caller != id);
+    let stale = told.holds.is_some() && own_food_now(rules, mind, to).is_none();
     let (told, trust) = match own {
-        Some(own) => (own, 100),
-        None => (told, trust),
+        Some(own) if !stale => (own, 100),
+        _ => (told, trust),
     };
     let ties = worlds::ties(
         world,
@@ -23065,6 +23140,23 @@ fn own_gain_walk(
 /// this season (else any season), per mille of a day of need: the food
 /// part of its grade there ([`fare_detail`]); `None` with no note of it.
 fn own_food(rules: &Content, mind: &Mind, to: Pos) -> Option<i64> {
+    own_food_in(rules, mind, to, true)
+}
+
+/// What its own notes of this season say it would gather at `to` a
+/// journée ([`own_food`] without the other seasons' notes): the plants
+/// bear by season, so a note of another season says nothing of this
+/// one's food, and a tale told at this evening's fire does (food per
+/// mouth and belonging, trial 3, 12 December 2026; D55: a season is
+/// known by seeing or being told; Lee 1979: the !Kung tell at camp each
+/// evening what the land bears now).
+fn own_food_now(rules: &Content, mind: &Mind, to: Pos) -> Option<i64> {
+    own_food_in(rules, mind, to, false)
+}
+
+/// [`own_food`], its notes of any season when `any` and this season's
+/// hold none of `to`.
+fn own_food_in(rules: &Content, mind: &Mind, to: Pos, any: bool) -> Option<i64> {
     let sides = (place_side(rules), grove_side(rules));
     let notes = mind.known(rules);
     // All it gathers there: what feeds other mouths too (food per mouth).
@@ -23080,7 +23172,7 @@ fn own_food(rules: &Content, mind: &Mind, to: Pos) -> Option<i64> {
     .find_map(|(key, grove)| {
         let has = |v: &[Lived]| v.iter().any(|l| l.place == key && l.grove == grove);
         let mut view = season_view(&notes, Some(mind.season));
-        if !has(&view) {
+        if !has(&view) && any {
             view = season_view(&notes, None);
         }
         let l = *view.iter().find(|l| l.place == key && l.grove == grove)?;
@@ -23231,7 +23323,9 @@ fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Op
         food_cap: None,
         ..walk
     };
-    let holds = own_food(rules, mind, at).unwrap_or_else(|| {
+    // What it tells the place holds: its notes of this season first
+    // ([`own_food_now`]), else what its weighing read.
+    let holds = own_food_now(rules, mind, at).unwrap_or_else(|| {
         i64::try_from(fare_detail(best, &merged, sides, home_note, all).2).unwrap_or(0)
     });
     Some(Candidate {
@@ -38223,31 +38317,64 @@ mod tests {
     fn no_hand_is_locked_by_a_word() {
         // Raka (food per mouth and belonging, 12 December 2026: the kept
         // word gone): « je viens si tu viens » is information. Said to
-        // her, she counts him with her while her hand is down; her hand
-        // up and his still down, the world he said it in is gone: he
-        // stays home. His hand up, he goes.
+        // her, she counts him with her, her hand down or weighed raised;
+        // once he kept his hand down weighing hers up, the world he said
+        // it in is gone: he stays home. His hand up, he goes.
         let (she, he, other) = (BodyId(1), BodyId(2), BodyId(3));
         let (home, to) = (Pos::new(0, 0), Pos::new(400, 0));
         let present = [she, he, other];
         let said: BTreeMap<BodyId, BodyId> = [(he, she)].into_iter().collect();
+        let refusal: BTreeSet<(BodyId, BodyId)> = [(he, she)].into_iter().collect();
         let nobody = |_: BodyId| false;
         let alone = |_: BodyId| None;
-        let lives = |up: &[BodyId]| {
+        let lives = |up: &[BodyId], refused: &BTreeSet<(BodyId, BodyId)>| {
             let up: BTreeSet<BodyId> = up.iter().copied().collect();
             let fire = AtFire {
                 to,
                 present: &present,
                 up: &up,
                 said: &said,
+                refused,
                 there: &nobody,
                 follows: &alone,
             };
             fire.lives(she, home, None, he)
         };
-        assert_eq!(lives(&[]), Some(Lives::With));
-        assert_eq!(lives(&[she]), Some(Lives::At(home)), "the word dissolved");
-        assert_eq!(lives(&[she, he]), Some(Lives::At(to)));
-        assert_eq!(lives(&[he]), Some(Lives::At(to)));
+        let none = BTreeSet::new();
+        assert_eq!(lives(&[], &none), Some(Lives::With));
+        assert_eq!(lives(&[she], &none), Some(Lives::With), "weighed raised");
+        assert_eq!(
+            lives(&[she], &refusal),
+            Some(Lives::At(home)),
+            "the word dissolved"
+        );
+        assert_eq!(lives(&[she, he], &refusal), Some(Lives::At(to)));
+        assert_eq!(lives(&[he], &none), Some(Lives::At(to)));
+    }
+
+    #[test]
+    fn help_seen_follows_the_direction_of_attachment() {
+        // Food per mouth and belonging, trial 3 (12 December 2026; Bowlby
+        // 1969): her child of six lying against her fills its need of her,
+        // not hers of it; a neighbour lying against the child is help
+        // seen by each.
+        let (world, mut rules, mut brains, mother, child) = attached(6);
+        rules.needs.moving = crate::content::Moving::placeholders();
+        let other = BodyId(3);
+        let help =
+            |brains: &Brains, a: BodyId, b: BodyId| brains.minds[&a].close(b).map_or(0, |c| c.help);
+        let pairs = [
+            (child, mother),
+            (mother, child),
+            (child, other),
+            (other, child),
+        ];
+        let before = pairs.map(|(a, b)| help(&brains, a, b));
+        brains.feel_own(&world, &rules, &[]);
+        let seen = |k: usize| help(&brains, pairs[k].0, pairs[k].1) - before[k];
+        assert_eq!(seen(0), 1000, "its figure against it");
+        assert_eq!(seen(1), 0, "her dependant: hers to give");
+        assert_eq!((seen(2), seen(3)), (1000, 1000), "neighbours, each");
     }
 
     #[test]
