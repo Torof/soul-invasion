@@ -8476,17 +8476,34 @@ mod tests {
                 .values()
                 .all(|p| p.trials.is_empty() && p.copied == 0)
         );
-        // Its home where it lay (D70), within its campement's reach
-        // (`camps.chain_tiles`, D64): a home moving inside its campement
-        // is no move. It held within `HOME_TILES` only through J5's walk
-        // of no choice, removed (12 December 2026): a body may now lie out
-        // at its home's edge, and its home follows its bed night after
-        // night, never out of its campement.
-        let chain = i32::try_from(content().needs.camps.chain_tiles).unwrap();
+        // Its home where it lay (D70), in its own campement by the chain
+        // (D64: homes within `camps.chain_tiles` of one another, from the
+        // camp's fire): a home moving inside its campement is no move. It
+        // held within `HOME_TILES` of the camp only through J5's walk of no
+        // choice, removed (12 December 2026): a body may now lie out at its
+        // home's edge, and its home follows its bed night after night,
+        // never out of its campement.
+        let chain = i64::from(content().needs.camps.chain_tiles);
+        let homes: Vec<Pos> = control
+            .people
+            .values()
+            .filter_map(|p| p.ways.map(|w| w.home))
+            .collect();
+        let near = |a: Pos, b: Pos| {
+            let (dx, dy) = (i64::from(a.x - b.x), i64::from(a.y - b.y));
+            dx * dx + dy * dy <= chain * chain
+        };
+        let mut camp = vec![control.camps[0]];
+        while let Some(&h) = homes
+            .iter()
+            .find(|h| !camp.contains(h) && camp.iter().any(|&c| near(**h, c)))
+        {
+            camp.push(h);
+        }
+        assert!(homes.iter().all(|h| camp.contains(h)), "{homes:?}");
         assert!(control.people.values().all(|p| p.ways.is_some_and(|w| {
-            let (h, c) = (w.home, control.camps[0]);
-            (h.x - c.x).abs().max((h.y - c.y).abs()) <= chain
-                && Ways { home: c, ..w } == Ways::at(c)
+            let c = control.camps[0];
+            Ways { home: c, ..w } == Ways::at(c)
         })));
         let html = control.fixed();
         assert!(!html.contains(" tries a way: "));
