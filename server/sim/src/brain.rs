@@ -10040,7 +10040,8 @@ impl Brains {
 
     /// Each mind's dawn of its spot (D70, [`bed::dawn`]): the night
     /// counted, its levers moved, and its home where it lay, if it lay
-    /// within its home's reach: nothing else places a home. A carried
+    /// within [`HOME_TILES`] of its camp's fire as it knows it
+    /// (`Mind::fire_seen`, D64; its home before it ever sat at one). A carried
     /// infant's home follows its carrier's ([`Brains::children_follow`]).
     fn bed_at_dawn(&mut self, world: &World, rules: &Content) {
         if rules.needs.place.is_none() {
@@ -10058,8 +10059,13 @@ impl Brains {
             };
             let cold = b.condition().cold.points() >= line;
             let showing = b.condition().sick.is_some_and(|s| !s.symptoms().is_empty());
-            let lay =
-                (b.is_lying() && within(b.pos(), mind.ways.home, HOME_TILES)).then(|| b.pos());
+            // Anchored to the fire, never to its current home (the dawn
+            // hop, 12 December 2026): against its home, two nights lying
+            // out at its edge carried a home 8 tiles from its camp, J5's
+            // walk of no choice gone. PROVISIONAL: the family fire (the
+            // next plan's block 2) will be the anchor.
+            let fire = mind.fire_seen.unwrap_or(mind.ways.home);
+            let lay = (b.is_lying() && within(b.pos(), fire, HOME_TILES)).then(|| b.pos());
             // Its spouse's presence, felt or missed (D70, amended 4
             // December 2026): lying within the felt reach of it; apart, a
             // night missed at the chance of its innate bond.
