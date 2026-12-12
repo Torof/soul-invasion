@@ -124,7 +124,7 @@ pub(super) fn carer_of(
 /// study of the families on the move: the leash was the last place that
 /// still read who fed it, so a child of three who gathered for itself
 /// was held by nobody all day): its figure, alive, while its attachment
-/// ([`super::attachment_force`]: the curve at its age, its innate
+/// ([`super::attachment_force_in`]: the curve at its age, its innate
 /// attachment, the alarm its body feels, the dark among it) is at least
 /// `dependence.keeps_to_permille` of the full force; never when carried
 /// (its carrier holds it). With innate attachment and no alarm, to some
@@ -166,6 +166,9 @@ fn stays_in_camp(
         return fed;
     }
     let grown = u64::from(rules.needs.life.mate_years.0) * 1000;
+    // The grown ones it sees there (E4, 12 December 2026: within its
+    // sight, never read on everybody).
+    let sight = sight_at(world, rules, here);
     world.bodies().iter().any(|b| {
         b.id() != id
             && b.id() != carer
@@ -173,6 +176,7 @@ fn stays_in_camp(
             && b.condition().vitality.points() > 0
             && world.age_milli(b) >= grown
             && within(camp, b.pos(), HOME_TILES)
+            && within(here, b.pos(), sight)
             && !b.is_walking()
     })
 }

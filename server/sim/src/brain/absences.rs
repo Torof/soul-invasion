@@ -219,6 +219,10 @@ impl Brains {
     pub(super) fn learnt_close_dead(&mut self, world: &World, id: BodyId, dead: BodyId) {
         if let Some(mind) = self.minds.get_mut(&id) {
             close_one_dead(mind, dead, today_u32(world));
+            // Its figure dead, learnt: let go (E4, 12 December 2026).
+            if mind.figure == Some(dead) {
+                (mind.figure, mind.figure_seen) = (None, None);
+            }
         }
     }
 
@@ -277,7 +281,7 @@ impl Brains {
                 .absences
                 .assumed
                 .iter()
-                .partition(|a| present.contains(&a.who));
+                .partition(|a| self.ears.hears(p, a.who));
             if back.is_empty() {
                 continue;
             }
@@ -329,7 +333,7 @@ impl Brains {
                 .iter()
                 .copied()
                 .filter(|&l| {
-                    l != teller
+                    self.ears.hears(l, teller)
                         && l != tale.who
                         && self.minds.contains_key(&l)
                         && !close(world, l, tale.who)
@@ -392,10 +396,12 @@ mod tests {
     #[test]
     fn one_who_never_lived_a_death_away_hopes_one_who_did_believes_the_long_absent_dead() {
         let (mut world, rules, mut brains, husband, wife) = couple();
+        brains.sit_among(&[(CAMP, vec![husband, wife])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
         put(&mut world, &rules, wife, Pos::new(200, 200));
         for _ in 0..20 {
             next_day(&mut world);
+            brains.sit_among(&[(CAMP, vec![husband])]);
             brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
         }
         assert_eq!(assumed(&mut brains), [], "no death lived: he hopes");
@@ -403,6 +409,7 @@ mod tests {
         // He lived one close one dying away: none came back from as long.
         brains.minds.get_mut(&husband).unwrap().absences.dead = 1;
         next_day(&mut world);
+        brains.sit_among(&[(CAMP, vec![husband])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
         assert_eq!(
             assumed(&mut brains),
@@ -423,12 +430,14 @@ mod tests {
         assert!(world.unlink(husband, wife));
         // Believed dead: no longer missed.
         next_day(&mut world);
+        brains.sit_among(&[(CAMP, vec![husband])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
         assert_eq!(steps(&mut brains), []);
         // Back alive at his fire: a return as long, and she finds herself
         // his spouse no more.
         put(&mut world, &rules, wife, Pos::new(6, 5));
         next_day(&mut world);
+        brains.sit_among(&[(CAMP, vec![husband, wife])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
         assert_eq!(
             assumed(&mut brains),
@@ -447,15 +456,18 @@ mod tests {
         let per_year = u64::from(world.calendar().days_per_age_year());
         world.set_birth(stranger, 30 * per_year, Sex::Male);
         brains.adopt_at(&world, &rules, stranger, CAMP);
+        brains.sit_among(&[(CAMP, vec![husband, wife, stranger])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, stranger])]);
         put(&mut world, &rules, wife, Pos::new(200, 200));
         for _ in 0..3 {
             next_day(&mut world);
+            brains.sit_among(&[(CAMP, vec![husband, stranger])]);
             brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, stranger])]);
         }
         steps(&mut brains);
         put(&mut world, &rules, wife, Pos::new(6, 5));
         next_day(&mut world);
+        brains.sit_among(&[(CAMP, vec![husband, wife, stranger])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, stranger])]);
         let tales: Vec<_> = steps(&mut brains)
             .into_iter()

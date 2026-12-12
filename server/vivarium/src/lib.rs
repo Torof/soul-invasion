@@ -1793,6 +1793,9 @@ pub struct Felt {
     pub fear: i64,
     /// What the water there saves it a journée against home.
     pub water: i64,
+    /// The share of its own near there less near home, a journée, when
+    /// its own are its reason (lot D2); 0 otherwise.
+    pub mine: i64,
 }
 
 /// Moving as a consequence, for the data (amended 24 November 2026).
@@ -1820,6 +1823,10 @@ pub struct MovingProbe {
     /// By (tribe, year): the grown bodies' dawns, and those of them
     /// pushed (the push at the last nightfall at its threshold or more).
     pub pushed: BTreeMap<(u8, u64), (u32, u32)>,
+    /// Each grown one's last day as its push felt it, at each dawn (lot 1
+    /// of the moves): the day closed, who, the food gathered (per mille of
+    /// a day of need), the tiles walked less the walks to drink, the push.
+    pub days: Vec<[u64; 5]>,
     /// The tiles from home each grown body had walked when it first drank,
     /// by body and day, the days it drank (24 November 2026, the movers'
     /// water).
@@ -2050,6 +2057,9 @@ pub struct MoveCall {
     pub own: Option<Weighed>,
     /// Each present who did not weigh it, why, and its spouse.
     pub unheard: Vec<(BodyId, Unheard, Option<BodyId>)>,
+    /// Weighed alone at no fire (`go_alone`): the caller's own weighing
+    /// in `own`, nobody heard it.
+    pub alone: bool,
 }
 
 /// A goal held over several days (D56, amended 24 November 2026), for
@@ -2414,6 +2424,11 @@ pub struct Report {
     /// Trust read at each season's end, with `--count-trust`
     /// ([`trust::TrustProbe`], 9 December 2026).
     pub trust: trust::TrustProbe,
+    /// Each mind's own read at each season's end (lot 0 of the groups
+    /// held in minds, 12 December 2026): the journée, then each mind with
+    /// who, the count of the life shared and kin
+    /// ([`sim::brain::Brains::circles_held`]).
+    pub circles: Vec<(u64, sim::brain::CirclesHeld)>,
     /// The objective slot (D60).
     pub objectives: objectives::ObjectivesProbe,
     /// The goals held, in the order set (D56, amended 24 November 2026).
@@ -3253,6 +3268,7 @@ pub fn run_watched(
     let mut well_probe = well::WellProbe::new(settings.count_well);
     // Trust, lot 0 (9 December 2026): read at each season's end.
     let mut trust_probe = trust::TrustProbe::new(settings.count_trust);
+    let mut circles = Vec::new();
     let ticks_per_season = ticks_per_day * (days_per_cycle / 4).max(1);
     // The brain's look at food and the person-journées at the last year's
     // line: that year's share, told on the next (lesson 2 bis, 7 December
@@ -3394,6 +3410,7 @@ pub fn run_watched(
             let season = u32::try_from(tick / ticks_per_season).unwrap_or(u32::MAX);
             well_probe.season_ended((&world, &brains), (tick / ticks_per_day, alive), season);
             trust_probe.season_ended((&world, &brains, content), tick / ticks_per_day);
+            circles.push((tick / ticks_per_day, brains.circles_held(&world, content)));
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
         let age_year = (tick - 1) / ticks_per_age_year + 1;
@@ -3511,6 +3528,14 @@ pub fn run_watched(
                                 .or_default();
                             e.0 += 1;
                             e.1 += u32::from(mind.push() >= threshold);
+                            let (gathered, tiles) = mind.day_felt();
+                            moving.days.push([
+                                day.saturating_sub(1),
+                                u64::from(b.id().0),
+                                gathered,
+                                tiles,
+                                mind.push(),
+                            ]);
                             if let Some(tiles) = mind.drank_from_home() {
                                 moving
                                     .drink
@@ -3919,6 +3944,7 @@ pub fn run_watched(
                     unheard,
                     from,
                     own,
+                    alone,
                     ..
                 } => {
                     let spouse = |b: BodyId| world.body(b).and_then(sim::Body::spouse);
@@ -3938,6 +3964,7 @@ pub fn run_watched(
                             .iter()
                             .map(|&(b, why)| (b, why, spouse(b)))
                             .collect(),
+                        alone: *alone,
                     });
                 }
                 News::MoveFelt {
@@ -3951,6 +3978,7 @@ pub fn run_watched(
                     reach,
                     fear,
                     water,
+                    mine,
                     ..
                 } => moving.felt.push(Felt {
                     day,
@@ -3965,6 +3993,7 @@ pub fn run_watched(
                     reach: *reach,
                     fear: *fear,
                     water: *water,
+                    mine: *mine,
                 }),
                 News::Surprised {
                     body,
@@ -4560,6 +4589,7 @@ pub fn run_watched(
         inventory,
         well: well_probe,
         trust: trust_probe,
+        circles,
         objectives: objectives_probe,
         water: water_probe,
         learnt: learnt_json(&brains, &world),
@@ -8446,11 +8476,34 @@ mod tests {
                 .values()
                 .all(|p| p.trials.is_empty() && p.copied == 0)
         );
-        // Its home where it lay (D70), within its camp's reach.
+        // Its home where it lay (D70), in its own campement by the chain
+        // (D64: homes within `camps.chain_tiles` of one another, from the
+        // camp's fire): a home moving inside its campement is no move. It
+        // held within `HOME_TILES` of the camp only through J5's walk of no
+        // choice, removed (12 December 2026): a body may now lie out at its
+        // home's edge, and its home follows its bed night after night,
+        // never out of its campement.
+        let chain = i64::from(content().needs.camps.chain_tiles);
+        let homes: Vec<Pos> = control
+            .people
+            .values()
+            .filter_map(|p| p.ways.map(|w| w.home))
+            .collect();
+        let near = |a: Pos, b: Pos| {
+            let (dx, dy) = (i64::from(a.x - b.x), i64::from(a.y - b.y));
+            dx * dx + dy * dy <= chain * chain
+        };
+        let mut camp = vec![control.camps[0]];
+        while let Some(&h) = homes
+            .iter()
+            .find(|h| !camp.contains(h) && camp.iter().any(|&c| near(**h, c)))
+        {
+            camp.push(h);
+        }
+        assert!(homes.iter().all(|h| camp.contains(h)), "{homes:?}");
         assert!(control.people.values().all(|p| p.ways.is_some_and(|w| {
-            let (h, c) = (w.home, control.camps[0]);
-            (h.x - c.x).abs().max((h.y - c.y).abs()) <= sim::brain::HOME_TILES
-                && Ways { home: c, ..w } == Ways::at(c)
+            let c = control.camps[0];
+            Ways { home: c, ..w } == Ways::at(c)
         })));
         let html = control.fixed();
         assert!(!html.contains(" tries a way: "));
@@ -9260,7 +9313,12 @@ mod tests {
         // The handful taken back (N1, 10 December 2026): none of 1 to 12
         // moves, seed 13 does; twelve from 2. The place weighed (D1, 11
         // December 2026, settling a whole journée): none of 2 to 40 moves,
-        // seed 41 does; twelve from 30.
+        // seed 41 does; twelve from 30. The share of one's own (D2, 11
+        // December 2026: a small camp holds together): none of 30 to 41
+        // moves within forty journées, with ten nor with twenty; with ten
+        // over eighty journées, seed 41 does (tried the same day). The
+        // worlds weighed (lot 1, 11 December 2026): none of 1 to 51 moves
+        // within eighty journées, seed 52 does; twelve from 41.
         let mut rules = content().clone();
         rules.needs.doubt = None;
         if let Some(learning) = rules.needs.learning.as_mut() {
@@ -9268,10 +9326,10 @@ mod tests {
                 .clues
                 .retain(|(name, _)| name != "near_cough" && name != "drank_kept");
         }
-        let report = (30..=41)
+        let report = (41..=52)
             .map(|seed| {
                 let settings = Settings {
-                    days: 40,
+                    days: 80,
                     seed,
                     people: 10,
                     ..small()
@@ -9279,7 +9337,7 @@ mod tests {
                 run_checked(&settings, &rules)
             })
             .find(|report| !report.home_changes.is_empty())
-            .expect("somebody moved in forty days on one of twelve seeds");
+            .expect("somebody moved in eighty journées on one of twelve seeds");
         for c in &report.home_changes {
             assert!(c.camp_to.is_some(), "a new home is of a campement: {c:?}");
             if c.day > 1 {

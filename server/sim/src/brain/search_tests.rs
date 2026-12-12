@@ -87,14 +87,7 @@ fn turn(
     let body = world.body(id).unwrap();
     let mind = brains.minds.get_mut(&id).unwrap();
     let mut news = Vec::new();
-    let turn = super::search::turn(
-        world,
-        rules,
-        (id, body, body.pos()),
-        mind,
-        false,
-        (&mut news, &brains.reserves.camps),
-    );
+    let turn = super::search::turn(world, rules, (id, body, body.pos()), mind, false, &mut news);
     let told = news
         .into_iter()
         .filter_map(|n| match n {
@@ -127,8 +120,10 @@ fn ask(world: &mut World, rules: &Content, intention: Intention) -> Vec<Event> {
 fn without_the_content_s_section_nobody_notes_nor_notices() {
     let (mut world, mut rules, mut brains, husband, wife) = couple();
     rules.needs.search = None;
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
     assert!(brains.minds[&husband].kin.is_empty());
     assert!(brains.minds[&husband].search.is_none());
@@ -140,12 +135,14 @@ fn it_goes_where_she_said_she_went_not_where_she_is() {
     let (mut world, rules, mut brains, husband, wife) = couple();
     let said = Pos::new(150, 5);
     says(&world, &rules, brains.minds.get_mut(&wife).unwrap(), said);
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     assert_eq!(steps(&mut brains), [], "both at the fire");
     // She is somewhere else altogether, out of anyone's sight.
     let truly = Pos::new(5, 200);
     put(&mut world, &rules, wife, truly);
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
     let told = steps(&mut brains);
     assert!(matches!(
@@ -160,6 +157,7 @@ fn it_goes_where_she_said_she_went_not_where_she_is() {
     assert_ne!(walks_to(decision.as_ref()), Some(truly));
     // One search an absence: the next dawn begins none.
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
     assert_eq!(steps(&mut brains), []);
 }
@@ -167,6 +165,7 @@ fn it_goes_where_she_said_she_went_not_where_she_is() {
 #[test]
 fn with_no_place_said_it_goes_to_the_last_place_it_saw_her_not_where_she_is() {
     let (mut world, rules, mut brains, husband, wife) = couple();
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     // By day he sees her within his sight, there.
     let seen = Pos::new(50, 5);
@@ -178,6 +177,7 @@ fn with_no_place_said_it_goes_to_the_last_place_it_saw_her_not_where_she_is() {
     put(&mut world, &rules, wife, truly);
     super::search::see_kin(&world, &rules, CAMP, mind);
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
     let (decision, _) = turn(&world, &rules, &mut brains, husband);
     assert_eq!(walks_to(decision.as_ref()), Some(seen), "where he saw her");
@@ -193,9 +193,11 @@ fn with_no_place_said_it_goes_to_the_last_place_it_saw_her_not_where_she_is() {
 #[test]
 fn one_last_seen_at_the_camp_with_no_place_said_is_noticed_but_not_searched() {
     let (mut world, rules, mut brains, husband, wife) = couple();
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     put(&mut world, &rules, wife, Pos::new(200, 200));
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
     let told = steps(&mut brains);
     assert_eq!(
@@ -224,9 +226,11 @@ fn seeing_her_alive_on_its_way_ends_the_search_with_nothing_more() {
         brains.minds.get_mut(&wife).unwrap(),
         Pos::new(150, 5),
     );
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     put(&mut world, &rules, wife, Pos::new(100, 5));
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
     brains.watch_searches(&world, &rules);
     assert!(
@@ -256,6 +260,7 @@ fn by_her_body_it_takes_up_her_infant_carries_it_home_and_gives_it_to_a_nursing_
     brains.adopt_at(&world, &rules, aunt, CAMP);
     let said = Pos::new(150, 5);
     says(&world, &rules, brains.minds.get_mut(&wife).unwrap(), said);
+    brains.sit_among(&[(CAMP, vec![husband, wife, aunt])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, aunt])]);
     // She dies short of the place she said, her infant on her: too far
     // from any woman, it is left there.
@@ -267,6 +272,7 @@ fn by_her_body_it_takes_up_her_infant_carries_it_home_and_gives_it_to_a_nursing_
     brains.search_events(&events, &rules);
     assert_eq!(world.body(infant).unwrap().carried_by(), None);
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband, aunt])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, aunt])]);
     let told = steps(&mut brains);
     assert_eq!(
@@ -354,6 +360,7 @@ fn she_died_out_there() -> (World, Content, Brains, BodyId, BodyId, BodyId) {
         brains.minds.get_mut(&wife).unwrap(),
         Pos::new(150, 5),
     );
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     put(&mut world, &rules, wife, Pos::new(120, 8));
     world.step(&rules, &mut Vec::new());
@@ -362,6 +369,7 @@ fn she_died_out_there() -> (World, Content, Brains, BodyId, BodyId, BodyId) {
     brains.search_events(&events, &rules);
     brains.widows(&events, &world, &rules);
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
     assert!(brains.minds[&husband].search.is_some());
     steps(&mut brains);
@@ -426,6 +434,7 @@ fn a_woman_who_finds_it_keeps_and_nurses_it() {
         brains.minds.get_mut(&husband).unwrap(),
         said,
     );
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     put(&mut world, &rules, husband, Pos::new(150, 6));
     world.step(&rules, &mut Vec::new());
@@ -435,6 +444,7 @@ fn a_woman_who_finds_it_keeps_and_nurses_it() {
     // Out of the content's reach of adoption, the infant lies alone.
     assert_eq!(world.body(infant).unwrap().carried_by(), None);
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![wife])]);
     put(&mut world, &rules, wife, Pos::new(149, 6));
     brains.watch_searches(&world, &rules);
@@ -515,11 +525,13 @@ const FAR: Pos = Pos::new(200, 200);
 #[test]
 fn one_known_to_stay_out_long_is_missed_only_past_her_longest_absence() {
     let (mut world, rules, mut brains, husband, wife) = couple();
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     // Three nights away, then back at the fire: she stays out that long.
     put(&mut world, &rules, wife, FAR);
     for _ in 0..3 {
         next_day(&mut world);
+        brains.sit_among(&[(CAMP, vec![husband])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
     }
     assert_eq!(
@@ -532,10 +544,12 @@ fn one_known_to_stay_out_long_is_missed_only_past_her_longest_absence() {
     );
     put(&mut world, &rules, wife, Pos::new(6, 5));
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     put(&mut world, &rules, wife, FAR);
     for _ in 0..3 {
         next_day(&mut world);
+        brains.sit_among(&[(CAMP, vec![husband])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
     }
     let told = steps(&mut brains);
@@ -549,6 +563,7 @@ fn one_known_to_stay_out_long_is_missed_only_past_her_longest_absence() {
     ));
     // A fourth night: longer than she ever stayed out.
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
     let told = steps(&mut brains);
     assert!(matches!(told[0].2, SearchStep::Noticed { nights: 4, .. }));
@@ -557,10 +572,12 @@ fn one_known_to_stay_out_long_is_missed_only_past_her_longest_absence() {
 #[test]
 fn one_seen_from_the_fire_is_at_the_camp_and_not_missed() {
     let (mut world, rules, mut brains, husband, wife) = couple();
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     // She lies a little way off, at no fire of his: he sees her.
     put(&mut world, &rules, wife, Pos::new(25, 5));
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
     let told = steps(&mut brains);
     assert_eq!(told.len(), 1);
@@ -583,12 +600,14 @@ fn found_alive_at_another_hearth_she_lives_there_and_her_kin_hear_it_at_the_fire
     let said = Pos::new(150, 5);
     says(&world, &rules, brains.minds.get_mut(&wife).unwrap(), said);
     let all = [(CAMP, vec![husband, wife, daughter])];
+    brains.sit_among(&all);
     brains.fire_absent(&world, &rules, &all);
     // She takes a home out there, and tells nobody.
     put(&mut world, &rules, wife, Pos::new(150, 8));
     brains.minds.get_mut(&wife).unwrap().ways.home = Pos::new(150, 8);
     next_day(&mut world);
     let left = [(CAMP, vec![husband, daughter])];
+    brains.sit_among(&left);
     brains.fire_absent(&world, &rules, &left);
     steps(&mut brains);
     put(&mut world, &rules, husband, Pos::new(120, 5));
@@ -598,6 +617,7 @@ fn found_alive_at_another_hearth_she_lives_there_and_her_kin_hear_it_at_the_fire
     // Home, he tells the fire: their daughter hears it.
     put(&mut world, &rules, husband, CAMP);
     next_day(&mut world);
+    brains.sit_among(&left);
     brains.fire_absent(&world, &rules, &left);
     let told = steps(&mut brains);
     assert_eq!(
@@ -615,6 +635,7 @@ fn found_alive_at_another_hearth_she_lives_there_and_her_kin_hear_it_at_the_fire
     // once by each, a measure, and nobody goes.
     for _ in 0..5 {
         next_day(&mut world);
+        brains.sit_among(&left);
         brains.fire_absent(&world, &rules, &left);
     }
     let quiet: Vec<_> = told[1..]
@@ -645,6 +666,7 @@ fn missed_by(
     let (mut world, rules, mut brains, husband, wife) = couple();
     let daughter = kin_of(&mut world, &rules, &mut brains, (20, wife, Some(husband)));
     says(&world, &rules, brains.minds.get_mut(&wife).unwrap(), FAR);
+    brains.sit_among(&[(CAMP, vec![husband, wife, daughter])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, daughter])]);
     put(&mut world, &rules, wife, FAR);
     next_day(&mut world);
@@ -653,6 +675,7 @@ fn missed_by(
         let index = world.index_of(id).unwrap();
         world.bodies[index].condition.hunger = crate::Gauge::at(hunger[i].into());
     }
+    brains.sit_among(&[(CAMP, vec![husband, daughter])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, daughter])]);
     (steps(&mut brains), husband, daughter)
 }
@@ -704,6 +727,7 @@ fn a_death_told_at_the_fire_ends_the_waiting_of_her_kin_who_hear_it() {
     let daughter = kin_of(&mut world, &rules, &mut brains, (20, wife, Some(husband)));
     let said = Pos::new(150, 5);
     says(&world, &rules, brains.minds.get_mut(&wife).unwrap(), said);
+    brains.sit_among(&[(CAMP, vec![husband, wife, daughter])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, daughter])]);
     put(&mut world, &rules, wife, Pos::new(150, 8));
     let mut events = Vec::new();
@@ -711,6 +735,7 @@ fn a_death_told_at_the_fire_ends_the_waiting_of_her_kin_who_hear_it() {
     brains.search_events(&events, &rules);
     next_day(&mut world);
     let left = [(CAMP, vec![husband, daughter])];
+    brains.sit_among(&left);
     brains.fire_absent(&world, &rules, &left);
     steps(&mut brains);
     put(&mut world, &rules, husband, Pos::new(120, 5));
@@ -723,6 +748,7 @@ fn a_death_told_at_the_fire_ends_the_waiting_of_her_kin_who_hear_it() {
     );
     put(&mut world, &rules, husband, CAMP);
     next_day(&mut world);
+    brains.sit_among(&left);
     brains.fire_absent(&world, &rules, &left);
     assert_eq!(
         steps(&mut brains),
@@ -747,9 +773,11 @@ fn a_child_tells_the_fire_and_a_grown_one_who_knows_nothing_of_her_goes() {
     let said = Pos::new(150, 5);
     says(&world, &rules, brains.minds.get_mut(&mother).unwrap(), said);
     // The grown one never sat at a fire with her: it holds nothing of her.
+    brains.sit_among(&[(CAMP, vec![mother, child])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![mother, child])]);
     put(&mut world, &rules, mother, FAR);
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![stranger, child])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![stranger, child])]);
     let told = steps(&mut brains);
     assert!(
@@ -767,10 +795,12 @@ fn a_child_tells_the_fire_and_a_grown_one_who_knows_nothing_of_her_goes() {
 #[test]
 fn a_child_tells_the_fire_and_a_grown_kin_who_knows_she_stays_out_says_so() {
     let (mut world, rules, mut brains, husband, wife) = couple();
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     put(&mut world, &rules, wife, FAR);
     for _ in 0..3 {
         next_day(&mut world);
+        brains.sit_among(&[(CAMP, vec![husband])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
     }
     // Back: he knows she stays out three nights. Their child sits with
@@ -778,11 +808,13 @@ fn a_child_tells_the_fire_and_a_grown_kin_who_knows_she_stays_out_says_so() {
     put(&mut world, &rules, wife, Pos::new(6, 5));
     let child = kin_of(&mut world, &rules, &mut brains, (10, wife, Some(husband)));
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband, wife, child])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, child])]);
     steps(&mut brains);
     put(&mut world, &rules, wife, FAR);
     next_day(&mut world);
     let left = [(CAMP, vec![husband, child])];
+    brains.sit_among(&left);
     brains.fire_absent(&world, &rules, &left);
     let told = steps(&mut brains);
     assert!(
@@ -796,10 +828,12 @@ fn a_child_tells_the_fire_and_a_grown_kin_who_knows_she_stays_out_says_so() {
     // The child knows it now: the next absence of three nights is none.
     put(&mut world, &rules, wife, Pos::new(6, 5));
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband, wife, child])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, child])]);
     put(&mut world, &rules, wife, FAR);
     steps(&mut brains);
     next_day(&mut world);
+    brains.sit_among(&left);
     brains.fire_absent(&world, &rules, &left);
     let told = steps(&mut brains);
     assert!(
@@ -827,6 +861,7 @@ fn a_grown_kin_who_misses_her_too_but_holds_a_goal_stops_nobody() {
         brains.minds.get_mut(&wife).unwrap(),
         Pos::new(150, 5),
     );
+    brains.sit_among(&[(CAMP, vec![husband, wife, child])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, child])]);
     put(&mut world, &rules, wife, FAR);
     next_day(&mut world);
@@ -836,6 +871,7 @@ fn a_grown_kin_who_misses_her_too_but_holds_a_goal_stops_nobody() {
         load_kj: 0,
         tiles: 0,
     });
+    brains.sit_among(&[(CAMP, vec![husband, stranger, child])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, stranger, child])]);
     let told = steps(&mut brains);
     assert!(
@@ -863,9 +899,11 @@ fn a_child_tells_the_fire_and_a_grown_one_answers_by_its_own_care() {
         brains.minds.get_mut(&mother).unwrap(),
         Pos::new(150, 5),
     );
+    brains.sit_among(&[(CAMP, vec![mother, child])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![mother, child])]);
     put(&mut world, &rules, mother, FAR);
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![stranger, child])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![stranger, child])]);
     let told = steps(&mut brains);
     assert!(
@@ -1018,12 +1056,14 @@ fn kin_at_one_circle_live_at_one_campement_though_a_bed_moved_at_dawn() {
     let (world, rules, mut brains, husband, wife) = couple();
     brains.sync_camps(&world, &rules);
     brains.minds.get_mut(&wife).unwrap().ways.home = Pos::new(8, 5);
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     assert_eq!(brains.minds[&husband].kin[&wife].lives(), None);
     assert_eq!(brains.minds[&wife].kin[&husband].lives(), None);
     // A home set beyond every home of the campement: it lives there.
     let far = Pos::new(100, 5);
     brains.minds.get_mut(&wife).unwrap().ways.home = far;
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     assert_eq!(
         brains.minds[&husband].kin[&wife]
@@ -1045,6 +1085,7 @@ fn one_known_to_live_elsewhere_is_searched_where_it_lives_never_believed_dead_by
     let far = Pos::new(150, 8);
     brains.minds.get_mut(&wife).unwrap().ways.home = far;
     brains.minds.get_mut(&husband).unwrap().care = 100;
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     assert_eq!(
         brains.minds[&husband].kin[&wife]
@@ -1060,6 +1101,7 @@ fn one_known_to_live_elsewhere_is_searched_where_it_lives_never_believed_dead_by
     let mut told = Vec::new();
     for _ in 0..=(lives * season + 3 * season) {
         next_day(&mut world);
+        brains.sit_among(&[(CAMP, vec![husband])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
         told.extend(steps(&mut brains));
         // He never leaves: what he would search is what is checked.
@@ -1124,6 +1166,7 @@ fn a_parent_is_moved_for_its_own_child_by_the_attachment_curve() {
             (years, wife, Some(husband)),
         );
         says(&world, &rules, brains.minds.get_mut(&child).unwrap(), FAR);
+        brains.sit_among(&[(CAMP, vec![husband, wife, child])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, child])]);
         put(&mut world, &rules, child, FAR);
         next_day(&mut world);
@@ -1132,6 +1175,7 @@ fn a_parent_is_moved_for_its_own_child_by_the_attachment_curve() {
             let index = world.index_of(id).unwrap();
             world.bodies[index].condition.hunger = crate::Gauge::at(70);
         }
+        brains.sit_among(&[(CAMP, vec![husband, wife])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
         begun(&steps(&mut brains)).len()
     };
@@ -1162,6 +1206,7 @@ fn an_infant_it_cannot_feed_is_taken_to_a_woman_it_sees_nursing_else_to_her_fire
     world.nursing(aunt);
     brains.adopt_at(&world, &rules, aunt, CAMP);
     // At the dawn's fire he sees her nursing.
+    brains.sit_among(&[(CAMP, vec![husband, aunt])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, aunt])]);
     assert_eq!(brains.minds[&husband].nurses, [(aunt, CAMP)]);
     // Far from the camp, the orphan in his arms: nothing while it wants
@@ -1264,9 +1309,11 @@ fn the_evening_bell_rings_for_a_searcher_who_does_not_walk_its_search() {
         brains.minds.get_mut(&wife).unwrap(),
         Pos::new(150, 5),
     );
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
     put(&mut world, &rules, wife, Pos::new(5, 200));
     next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
     assert!(brains.minds[&husband].search.is_some());
     // Far from the camp, at its point of no return.
@@ -1307,4 +1354,21 @@ fn the_evening_bell_rings_for_a_searcher_who_does_not_walk_its_search() {
     assert!(mind.out.is_some());
     assert!(!super::search::halts_at_night(mind));
     assert!(mind.search.is_some(), "the search stays open");
+}
+
+#[test]
+fn lives_elsewhere_is_the_home_said_out_of_a_voice_s_reach_never_the_campements() {
+    // F5 (12 December 2026): from what the kin said of its home and the
+    // distance the mind knows; no campement's chain is read.
+    let mut rules = Content::sample();
+    rules.needs.trials.imitate_tiles = 12;
+    let mine = Pos::new(100, 100);
+    assert!(!super::search::lives_apart(
+        &rules,
+        mine,
+        Pos::new(108, 104)
+    ));
+    assert!(super::search::lives_apart(&rules, mine, Pos::new(125, 100)));
+    let source = include_str!("search.rs");
+    assert!(!source.contains(concat!("camps.fire", "_by_chain")));
 }

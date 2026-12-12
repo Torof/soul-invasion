@@ -1,0 +1,525 @@
+//! The notebook of one's own (the groups held in minds, lot 1, 12 December
+//! 2026; the projection audit
+//! `content/ai-reserve/review/vivarium/lot-5/demenagements/audit-projection/audit-2026-12-12.md`
+//! § 1 to 3, the project lead: « je suis d'accord avec absolument tout »;
+//! before, lot D2's circle of one's own, 11 December 2026).
+//!
+//! Each mind keeps **one weight per person** it knows well, learnt from
+//! the life shared: the nights lying near (`moving.circle_near_tiles`),
+//! the walks of a group of the day (D56), the fire shared, each its points
+//! (`moving.circle_*_points`, each point an hour shared), faded only on a
+//! dawn apart (`moving.circle_keep_permille`, about half in a season
+//! apart). It is a **limit of memory, weighted**, never a cut:
+//! `moving.circle_size` count, the heaviest; twice as many are kept, so a
+//! newcomer's count can grow past the weakest. **Kin never fade** (Roberts
+//! and Dunbar 2011: closeness to kin holds without contact, to friends it
+//! decays), nor leave the memory; but kin are not whole at once: a sister
+//! weighs what was lived with her. Who is kin is **known by what was
+//! lived** ([`Kinship`], D6 amended 12 December 2026): its own marriage, a
+//! birth or a newborn in its mother's arms seen, a pregnancy of its spouse
+//! seen, or being told at the evening talk; never read in the world. The
+//! weight may go negative; nothing makes it so yet (anger, disputes,
+//! later).
+//!
+//! What a person is to a mind (food per mouth and belonging, 12
+//! December 2026; the synthesis
+//! `content/ai-reserve/review/vivarium/lot-5/appartenance/synthese-2026-12-12.md`
+//! § 5 and 6, the project lead: « Ok, parfait, vas-y »): two numbers
+//! learnt, never a label. **Its hours**, the hours awake within earshot
+//! held in memory: a night side by side counts for its waking hour, an
+//! hour among more than a conversation holds (`moving.talk_size`, about
+//! four: Dunbar, Duncan and Nettle 1995) is shared, and the stock keeps
+//! `moving.circle_keep_permille` of itself at every dawn, so it holds the
+//! recent hours, about a season's (Roberts and Dunbar 2011; B, C). Its
+//! **strength** is `h / (h + moving.friend_points)` (Hall 2019, the
+//! lead's curve towards 100 %). **Its help seen**: the nights it lay
+//! against the mind, the food it handed it, the time it found it when
+//! lost; the **refuge** is `a / (a + moving.help_half)` (Bowlby 1969;
+//! Hazan and Zeifman 1994: a season of nights against makes half of one).
+//! Both fade alike; **kin never fall below the highest they reached**
+//! (Roberts and Dunbar 2011). One with an hour held or more is « us »
+//! ([`Close::us`]). Nothing here weighs a move: the four lacks of
+//! [`super::worlds::ties`] read these numbers. Nobody is read in
+//! another's mind, nor in the world: who lives where, alive or not, is
+//! what the mind saw or was told.
+
+use super::{Brains, Mind, care_permille, figure_permille};
+use crate::content::Content;
+use crate::{Body, BodyId, Pos, World};
+
+/// One of its own, as its notebook keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Close {
+    /// Who.
+    pub(super) who: BodyId,
+    /// The hours awake within earshot held in memory, in thousandths of
+    /// an hour, faded at each dawn; may go negative.
+    pub(super) weight: i32,
+    /// Kin: the most hours it ever held of it (it never falls below).
+    pub(super) peak: i32,
+    /// The acts of help it saw from it, in thousandths, faded at each
+    /// dawn (slept against, fed, found).
+    pub(super) help: i32,
+    /// Kin: the most help it ever held of it.
+    pub(super) help_peak: i32,
+    /// Kin: its spouse, a parent, a child, a brother or a sister.
+    pub(super) kin: bool,
+    /// A child of its own (kin), cared for by the curve at its age.
+    pub(super) child: bool,
+    /// The day it was born, as the mind saw its age.
+    pub(super) born: i64,
+    /// Where it lives, as the mind last knew: where it lay near, the fire
+    /// they sat at, or the place it said at a fire it goes to live at.
+    /// `None`: never seen living anywhere (met on a walk only).
+    pub(super) at: Option<Pos>,
+}
+
+impl Close {
+    /// One newly in its notebook: `hours` and `help` lived, nothing else.
+    fn new(who: BodyId, (hours, help): (i32, i32), (kin, child): (bool, bool), born: i64) -> Self {
+        Self {
+            who,
+            weight: hours,
+            peak: if kin { hours } else { 0 },
+            help,
+            help_peak: if kin { help } else { 0 },
+            kin,
+            child,
+            born,
+            at: None,
+        }
+    }
+
+    /// The hours it holds of it, in thousandths: kin never under their
+    /// highest.
+    pub(super) fn hours(&self) -> i64 {
+        i64::from(if self.kin {
+            self.weight.max(self.peak)
+        } else {
+            self.weight
+        })
+    }
+
+    /// The acts of help it holds of it, in thousandths: kin never under
+    /// their highest.
+    fn helped(&self) -> i64 {
+        i64::from(if self.kin {
+            self.help.max(self.help_peak)
+        } else {
+            self.help
+        })
+    }
+
+    /// The strength of the tie, per mille: `h / (h + moving.friend_points)`
+    /// over its hours held (Hall 2019); negative hours, the same pushing
+    /// away.
+    pub(super) fn strength(&self, rules: &Content) -> i64 {
+        let half = i64::from(rules.needs.moving.friend_points.max(1)) * 1000;
+        let h = self.hours();
+        let s = h.abs() * 1000 / (h.abs() + half);
+        if h < 0 { -s } else { s }
+    }
+
+    /// Its refuge, per mille: `a / (a + moving.help_half)` over the help
+    /// seen from it (B: Bowlby 1969, Hazan and Zeifman 1994).
+    pub(super) fn refuge(&self, rules: &Content) -> i64 {
+        let half = i64::from(rules.needs.moving.help_half.max(1)) * 1000;
+        let a = self.helped().max(0);
+        a * 1000 / (a + half)
+    }
+
+    /// Held as « us » (the synthesis § 2.2; D, C): an hour or more shared
+    /// and not forgotten.
+    pub(super) fn us(&self) -> bool {
+        self.hours() >= 1000
+    }
+}
+
+/// What one dawn gave a mind of another: the hours, the help seen, where
+/// the other lives as it sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Shared {
+    pub(super) who: BodyId,
+    /// Hours awake within earshot, in thousandths.
+    pub(super) points: u32,
+    /// Acts of help seen, in thousandths.
+    pub(super) help: u32,
+    /// Where it saw it live, if it did.
+    pub(super) at: Option<Pos>,
+    /// The day it was born, as seen.
+    pub(super) born: i64,
+}
+
+/// How one is kin to a mind, as it learnt it (D6, amended 12 December
+/// 2026): by what it lived or was told, never by the world's register.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kinship {
+    /// Its spouse: its own wedding, lived.
+    Spouse,
+    /// One of its parents: born of her, or told by the parent.
+    Parent,
+    /// A child of its own: borne, seen newborn in its mother's arms when
+    /// it saw her with child as its spouse, or told.
+    Child,
+    /// A brother or a sister: seen newborn in its own parent's arms, or
+    /// told by that parent.
+    Sibling,
+    /// A child of its child: told by its child. Not of the notebook's kin
+    /// (its spouse, parents, children, brothers and sisters).
+    Grandchild,
+}
+
+impl Mind {
+    /// The dawn of its notebook: the life shared last night and yesterday
+    /// adds (`lived`, each other once); every count of one it lived
+    /// nothing with keeps `moving.circle_keep_permille` of itself (the
+    /// recent hours: forgotten apart, never while lived together, decision
+    /// 1 of the whisper audit), kin never under the most they reached. The memory keeps its kin and the
+    /// heaviest others, twice `moving.circle_size` at most; `alive` says
+    /// who it believes alive (N8: a death not learnt is not known).
+    pub(super) fn circle_dawn(
+        &mut self,
+        rules: &Content,
+        lived: &[Shared],
+        alive: &dyn Fn(BodyId) -> bool,
+    ) {
+        let moving = &rules.needs.moving;
+        let size = usize::try_from(moving.circle_size).unwrap_or(usize::MAX);
+        if size == 0 {
+            self.own.clear();
+            return;
+        }
+        let keep = i64::from(moving.circle_keep_permille.min(1000));
+        let fade = |x: i32| i32::try_from(i64::from(x) * keep / 1000).unwrap_or(x);
+        self.own.retain(|c| alive(c.who));
+        self.expecting.retain(|&(m, _)| alive(m));
+        for c in self
+            .own
+            .iter_mut()
+            .filter(|c| lived.iter().all(|s| s.who != c.who))
+        {
+            c.weight = fade(c.weight);
+            c.help = fade(c.help);
+        }
+        let points = |p: u32| i32::try_from(p).unwrap_or(i32::MAX);
+        for s in lived {
+            if let Some(c) = self.own.iter_mut().find(|c| c.who == s.who) {
+                c.weight = c.weight.saturating_add(points(s.points));
+                c.help = c.help.saturating_add(points(s.help));
+                if s.at.is_some() {
+                    c.at = s.at;
+                }
+            } else {
+                let kin = self
+                    .known_kin
+                    .iter()
+                    .any(|k| k.0 == s.who && k.1 != Kinship::Grandchild);
+                let child = self
+                    .known_kin
+                    .iter()
+                    .any(|k| k.0 == s.who && k.1 == Kinship::Child);
+                let mut c = Close::new(
+                    s.who,
+                    (points(s.points), points(s.help)),
+                    (kin, child),
+                    s.born,
+                );
+                c.at = s.at;
+                self.own.push(c);
+            }
+        }
+        for c in self.own.iter_mut().filter(|c| c.kin) {
+            c.peak = c.peak.max(c.weight);
+            c.help_peak = c.help_peak.max(c.help);
+        }
+        self.own.retain(|c| c.kin || c.weight != 0 || c.help != 0);
+        // Kin first, then the heaviest, the lower number at a tie.
+        self.own.sort_unstable_by(|a, b| {
+            b.kin
+                .cmp(&a.kin)
+                .then(b.weight.cmp(&a.weight))
+                .then(a.who.cmp(&b.who))
+        });
+        let kin = self.own.iter().filter(|c| c.kin).count();
+        self.own
+            .truncate(kin.saturating_add(size.saturating_mul(2)));
+    }
+
+    /// The members of its notebook that count: all its kin and the
+    /// `moving.circle_size` heaviest others.
+    pub(super) fn circle<'a>(&'a self, rules: &Content) -> impl Iterator<Item = &'a Close> + 'a {
+        let size = usize::try_from(rules.needs.moving.circle_size).unwrap_or(usize::MAX);
+        let mut others = 0;
+        self.own.iter().filter(move |c| {
+            if c.kin {
+                return true;
+            }
+            others += 1;
+            others <= size
+        })
+    }
+
+    /// What one dawn showed it of its kin (D6, amended 12 December 2026:
+    /// known by what was lived, never read in the world): its spouse, its
+    /// own wedding lived (`spouse`); a pregnancy of its spouse seen as she
+    /// lay near it or sat at its talk (her belly, a simplification named),
+    /// the child to come its own; a newborn it lay near in the arms of one
+    /// it knows its parent, a brother or a sister; in the arms of the wife
+    /// it saw with child, its own child, and the expecting forgotten.
+    pub(super) fn note_kin(&mut self, world: &World, spouse: Option<BodyId>, lived: &[Shared]) {
+        if let Some(s) = spouse {
+            self.learn_kin(s, Kinship::Spouse, world.body(s).map_or(0, Body::born_day));
+        }
+        for s in lived {
+            let Some(other) = world.body(s.who) else {
+                continue;
+            };
+            if spouse == Some(s.who)
+                && let Some(p) = other.pregnant()
+                && !self.expecting.iter().any(|e| e.0 == s.who)
+            {
+                self.expecting.push((s.who, p.since_day));
+            }
+            // A newborn seen in the arms of who carries it.
+            let Some(carrier) = other.carried_by() else {
+                continue;
+            };
+            let born = other.born_day();
+            if self.knows_kin(carrier, Kinship::Parent) {
+                self.learn_kin(s.who, Kinship::Sibling, born);
+            }
+            if let Some(at) = self
+                .expecting
+                .iter()
+                .position(|&(m, since)| m == carrier && born >= since)
+            {
+                self.expecting.remove(at);
+                self.learn_kin(s.who, Kinship::Child, born);
+            }
+        }
+    }
+
+    /// Whether it knows `who` as its `kinship`.
+    pub(super) fn knows_kin(&self, who: BodyId, kinship: Kinship) -> bool {
+        self.known_kin.contains(&(who, kinship))
+    }
+
+    /// It learns `who`, born on `born`, is its `kinship` (D6): known from
+    /// now on, in its notebook as kin (never faded nor forgotten), with
+    /// what they lived, nothing more.
+    pub(super) fn learn_kin(&mut self, who: BodyId, kinship: Kinship, born: i64) {
+        if self.known_kin.iter().any(|k| k.0 == who) {
+            return;
+        }
+        self.known_kin.push((who, kinship));
+        if kinship == Kinship::Grandchild {
+            return;
+        }
+        let child = kinship == Kinship::Child;
+        match self.own.iter_mut().find(|c| c.who == who) {
+            Some(c) => {
+                (c.kin, c.child) = (true, child);
+                (c.peak, c.help_peak) = (c.weight, c.help);
+            }
+            None => self.own.push(Close::new(who, (0, 0), (true, child), born)),
+        }
+    }
+
+    /// One of its own said at a fire it goes to live at `to` (lot D2):
+    /// the mind knows it lives there now.
+    pub(super) fn own_lives_at(&mut self, who: BodyId, to: Pos) {
+        if let Some(c) = self.own.iter_mut().find(|c| c.who == who) {
+            c.at = Some(to);
+        }
+    }
+
+    /// What `c`, one of its own, fills alone of `body`'s needs a
+    /// journée, in per mille of a day of need (food per mouth and
+    /// belonging, 12 December 2026): its refuge (or, its figure, the
+    /// attachment by the curve, D69) of the intimate need, its strength
+    /// over the scale of the relational one, both by the sociability; a
+    /// child of its own, its own needs whole (a day of food, its three
+    /// needs) at its care by the curve at its age (D69). What it would
+    /// lose with it alone if nobody else filled them: the measure of a
+    /// person, for « je viens si tu viens » and a death seen. A move
+    /// weighs the needs whole ([`super::worlds::ties`]), never these sums.
+    pub(super) fn tie_of(&self, world: &World, rules: &Content, body: &Body, c: &Close) -> i64 {
+        let m = &rules.needs.moving;
+        let social = i64::from(self.sociable.min(100));
+        let mut refuge = c.refuge(rules);
+        let mut attached = social;
+        if self.figure == Some(c.who) {
+            let figure = figure_permille(world, rules, (body, self));
+            refuge = refuge.max(figure);
+            // The attachment, a law of the brain (D69): whole by the curve
+            // whatever its sociability ([`super::worlds::ties`]).
+            attached = attached.max(figure / 10);
+        }
+        let scale = i64::from(m.relational_scale.max(1));
+        let mut tie = i64::from(m.intimate_permille) * refuge / 1000 * attached / 100
+            + i64::from(m.relational_permille) * c.strength(rules) / scale / 1000 * social / 100;
+        if c.child {
+            let days = u64::try_from(world.today() - c.born).unwrap_or(0);
+            let age = days * 1000 / u64::from(world.calendar().days_per_age_year().max(1));
+            let whole = 1000
+                + i64::from(m.intimate_permille)
+                + i64::from(m.relational_permille)
+                + i64::from(m.collective_permille);
+            tie += whole * i64::try_from(care_permille(rules, self, age)).unwrap_or(0) / 1000;
+        }
+        tie
+    }
+
+    /// One of its own by who it is, as its notebook keeps it.
+    pub(super) fn close(&self, who: BodyId) -> Option<&Close> {
+        self.own.iter().find(|c| c.who == who)
+    }
+}
+
+/// One of a mind's own as read for the measures: who, the hours held (in
+/// thousandths), kin, what it fills alone a journée (`Mind::tie_of`), and
+/// the help seen from it (in thousandths).
+pub type OwnHeld = (BodyId, i32, bool, i64, i32);
+
+/// Each mind with its own as read for the measures.
+pub type CirclesHeld = Vec<(BodyId, Vec<OwnHeld>)>;
+
+impl Brains {
+    /// Each mind's own as it keeps them, kin first then the heaviest:
+    /// who, the count of the life shared, kin, its weight a journée (the
+    /// groups held in minds, lots 0 and 1, 12 December 2026). A reading
+    /// for the vivarium's measures, never the source of a decision.
+    #[must_use]
+    pub fn circles_held(&self, world: &World, rules: &Content) -> CirclesHeld {
+        self.minds
+            .iter()
+            .filter_map(|(&id, mind)| {
+                let body = world.body(id)?;
+                let own = mind
+                    .own
+                    .iter()
+                    .map(|c| {
+                        let help = if c.kin {
+                            c.help.max(c.help_peak)
+                        } else {
+                            c.help
+                        };
+                        (
+                            c.who,
+                            c.weight,
+                            c.kin,
+                            mind.tie_of(world, rules, body, c),
+                            help,
+                        )
+                    })
+                    .collect();
+                Some((id, own))
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(who: u32, hours: i32, kin: bool) -> Close {
+        Close::new(BodyId(who), (hours * 1000, 0), (kin, false), 0)
+    }
+
+    fn rules() -> Content {
+        let mut rules = Content::sample();
+        rules.needs.moving = crate::content::Moving::placeholders();
+        rules
+    }
+
+    fn shared(who: u32, hours: u32, help: u32) -> Shared {
+        Shared {
+            who: BodyId(who),
+            points: hours * 1000,
+            help: help * 1000,
+            at: None,
+            born: 0,
+        }
+    }
+
+    #[test]
+    fn a_tie_follows_the_curve_of_its_hours_towards_whole_never_reaching_it() {
+        let rules = rules();
+        // Hall 2019: 50 hours make half; 200 hours four fifths.
+        assert_eq!(close(1, 50, false).strength(&rules), 500);
+        assert_eq!(close(1, 200, false).strength(&rules), 800);
+        assert!(close(1, 5000, false).strength(&rules) < 1000);
+        assert_eq!(close(1, 0, true).strength(&rules), 0);
+    }
+
+    #[test]
+    fn recent_hours_fade_apart_and_kin_hold_their_highest() {
+        let rules = rules();
+        let mut mind = Mind::new(Pos::new(0, 0));
+        mind.learn_kin(BodyId(2), Kinship::Sibling, 0);
+        let lived = [shared(1, 100, 0), shared(2, 100, 0)];
+        mind.circle_dawn(&rules, &lived, &|_| true);
+        let before = mind.close(BodyId(1)).unwrap().strength(&rules);
+        // A season of dawns apart: the friend fades to about half its
+        // hours, the sister holds the most she reached.
+        for _ in 0..16 {
+            mind.circle_dawn(&rules, &[], &|_| true);
+        }
+        let friend = mind.close(BodyId(1)).unwrap();
+        let sister = mind.close(BodyId(2)).unwrap();
+        assert!(
+            (45_000..=55_000).contains(&friend.hours()),
+            "{}",
+            friend.hours()
+        );
+        assert!(friend.strength(&rules) < before);
+        assert_eq!(sister.hours(), 100_000);
+        assert_eq!(sister.strength(&rules), before);
+        // Lived with, nothing fades (decision 1 of the whisper audit): an
+        // hour each journée for ten cycles, the tie near whole, never
+        // whole.
+        let mut mind = Mind::new(Pos::new(0, 0));
+        for _ in 0..640 {
+            mind.circle_dawn(&rules, &[shared(1, 1, 0)], &|_| true);
+        }
+        let c = mind.close(BodyId(1)).unwrap();
+        assert_eq!(c.hours(), 640_000);
+        assert!(
+            (900..1000).contains(&c.strength(&rules)),
+            "{}",
+            c.strength(&rules)
+        );
+    }
+
+    #[test]
+    fn the_help_seen_makes_a_refuge_and_an_hour_held_makes_us() {
+        let rules = rules();
+        let mut mind = Mind::new(Pos::new(0, 0));
+        // Sixteen nights against: half a refuge (Hazan and Zeifman).
+        mind.circle_dawn(&rules, &[shared(1, 0, 16)], &|_| true);
+        assert_eq!(mind.close(BodyId(1)).unwrap().refuge(&rules), 500);
+        // Hours alone make no refuge.
+        mind.circle_dawn(&rules, &[shared(3, 500, 0)], &|_| true);
+        assert_eq!(mind.close(BodyId(3)).unwrap().refuge(&rules), 0);
+        assert!(mind.close(BodyId(3)).unwrap().us());
+        assert!(!close(4, 0, false).us());
+    }
+
+    #[test]
+    fn kin_are_known_by_what_was_lived_never_read_in_the_world() {
+        let mut mind = Mind::new(Pos::new(0, 0));
+        mind.learn_kin(BodyId(4), Kinship::Parent, 0);
+        assert!(mind.knows_kin(BodyId(4), Kinship::Parent));
+        let c = mind.close(BodyId(4)).copied().unwrap();
+        assert!(c.kin && !c.child && c.weight == 0);
+        // Learnt once: told again, nothing changes.
+        mind.learn_kin(BodyId(4), Kinship::Sibling, 0);
+        assert!(!mind.knows_kin(BodyId(4), Kinship::Sibling));
+        // A kin it lived nothing with stays in its memory, unfaded.
+        let mut rules = Content::sample();
+        rules.needs.moving = crate::content::Moving::placeholders();
+        mind.circle_dawn(&rules, &[], &|_| true);
+        assert!(mind.close(BodyId(4)).is_some());
+    }
+}

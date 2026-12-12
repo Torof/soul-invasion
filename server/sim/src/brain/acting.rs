@@ -817,6 +817,7 @@ mod tests {
         assert_eq!(own.strength, 60, "its own illness");
         on_day(&mut world, 3);
         let learning = rules.needs.learning.clone().unwrap();
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         let heard = brains.minds[&carrier]
             .learner

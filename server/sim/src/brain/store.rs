@@ -752,7 +752,7 @@ impl Brains {
             }
         }
         for (teller, days) in leans {
-            for id in present.iter().filter(|&&p| p != teller) {
+            for id in present.iter().filter(|&&p| self.ears.hears(p, teller)) {
                 if let Some(mind) = self.minds.get_mut(id)
                     && mind.stores.heard_lean(days)
                 {
@@ -761,7 +761,7 @@ impl Brains {
             }
         }
         for (teller, keep) in told {
-            for id in present.iter().filter(|&&p| p != teller) {
+            for id in present.iter().filter(|&&p| self.ears.hears(p, teller)) {
                 if let Some(mind) = self.minds.get_mut(id)
                     && mind.stores.heard(keep)
                 {
@@ -792,7 +792,7 @@ impl Brains {
             }
         }
         for (teller, crop, grams) in hours {
-            for id in present.iter().filter(|&&p| p != teller) {
+            for id in present.iter().filter(|&&p| self.ears.hears(p, teller)) {
                 if let Some(mind) = self.minds.get_mut(id)
                     && mind.stores.heard_yield(crop, grams)
                 {
@@ -801,7 +801,7 @@ impl Brains {
             }
         }
         for (teller, material, kj) in kilos {
-            for id in present.iter().filter(|&&p| p != teller) {
+            for id in present.iter().filter(|&&p| self.ears.hears(p, teller)) {
                 if let Some(mind) = self.minds.get_mut(id)
                     && mind.stores.heard_energy(material, kj)
                 {
@@ -1128,6 +1128,7 @@ mod tests {
             stores.set_yield(food, grams, how);
             stores.set_energy(food.1, 2000, How::Kit);
         }
+        brains.sit_among_ids(&[liver]);
         brains.stores_told(&[liver]);
         // 500 g in an hour of 300 ticks: 500 g, worth 1,000 kJ at the
         // 2,000 kJ a kilogram it believes.
@@ -1147,12 +1148,14 @@ mod tests {
         );
         // Stopped with nothing begun: nothing learnt.
         assert!(!stores.stopped_work(100, 1400, 300));
+        brains.sit_among_ids(&ids);
         brains.stores_told(&ids);
         let heard = brains.mind(listener).unwrap().stores().yields()[0];
         assert_eq!((heard.grams, heard.how), (300, How::Told));
         let own = brains.mind(liver).unwrap().stores().yields()[0];
         assert_eq!((own.grams, own.how), (400, How::Lived));
         assert_eq!(brains.stores_learnt().yields_told, 1);
+        brains.sit_among_ids(&ids);
         brains.stores_told(&ids);
         assert_eq!(brains.stores_learnt().yields_told, 1, "told once");
     }
@@ -1178,6 +1181,7 @@ mod tests {
         assert_eq!(stores.kj_of(material, 250), 500);
         // Nothing eaten, nothing learnt.
         assert!(!stores.ate(material, 0, 100));
+        brains.sit_among_ids(&ids);
         brains.stores_told(&ids);
         let heard = *brains
             .mind(listener)
@@ -1217,6 +1221,7 @@ mod tests {
             .stores
             .set(material, truth * 2, How::Lived);
         // Lived and told before: nothing new to tell tonight.
+        brains.sit_among_ids(&[liver]);
         brains.stores_told(&[liver]);
         let item = world.spawn_item("berries", 300, CAMP);
         world.queue(Intention::PickUp {
@@ -1257,6 +1262,7 @@ mod tests {
         assert_eq!(brains.stores_learnt().rotted, 1);
         // Told at the fire: the listener takes it, who lived its own does
         // not; told once.
+        brains.sit_among_ids(&ids);
         brains.stores_told(&ids);
         let heard = *brains
             .mind(listener)
@@ -1267,6 +1273,7 @@ mod tests {
         assert_eq!((heard.days, heard.how), (k.days, How::Told));
         let own = *brains.mind(liver).unwrap().stores().keep(material).unwrap();
         assert_eq!((own.days, own.how), (truth * 2, How::Lived));
+        brains.sit_among_ids(&ids);
         brains.stores_told(&ids);
         assert_eq!(brains.stores_learnt().told, 1);
     }
@@ -1347,10 +1354,12 @@ mod tests {
         // Three hungry journées running, then a meal: three known.
         assert_eq!(s.lean_days(), Some(3));
         assert_eq!(brains.mind(listener).unwrap().stores().lean_days(), None);
+        brains.sit_among_ids(&[liver, listener]);
         brains.stores_told(&[liver, listener]);
         assert_eq!(brains.mind(listener).unwrap().stores().lean_days(), Some(3));
         assert_eq!(brains.stores_learnt().lean_told, 1);
         // Told once: nothing new at the next fire.
+        brains.sit_among_ids(&[liver, listener]);
         brains.stores_told(&[liver, listener]);
         assert_eq!(brains.stores_learnt().lean_told, 1);
     }

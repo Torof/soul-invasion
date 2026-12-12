@@ -45,7 +45,10 @@
 //! below). Played only when the content holds a `learning` section;
 //! absent, nothing here runs, bit for bit as before.
 
-use std::collections::BTreeMap;
+/// The evening's gatherings, each with its key and its people.
+type Circles<'a> = &'a [(crate::Pos, Vec<BodyId>)];
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use super::acting::{self, Doing};
@@ -1445,12 +1448,15 @@ impl Brains {
         &mut self,
         world: &World,
         rules: &Content,
-        circles: &[(crate::Pos, Vec<BodyId>)],
+        (circles, camps): (Circles<'_>, Circles<'_>),
     ) {
         let Some(learning) = &rules.needs.learning else {
             return;
         };
         let started = Instant::now();
+        // Who slept at its camp tonight (the fake fire's presence, D64,
+        // provisional): the nights counted at home and the trials judged.
+        let at_camp: BTreeSet<BodyId> = camps.iter().flat_map(|(_, p)| p.iter().copied()).collect();
         let cycle = world.calendar().days_per_cycle();
         let dawn = today(world);
         let dawn32 = u32::try_from(dawn).unwrap_or(u32::MAX);
@@ -1500,17 +1506,21 @@ impl Brains {
         }
         let side = place_side(rules);
         for (_, present) in circles {
-            let crowd = u32::try_from(present.len()).unwrap_or(u32::MAX);
             for id in present {
+                // The crowd it lay among: itself and whom it heard (F1).
+                let crowd = u32::try_from(self.ears.of(*id).len() + 1).unwrap_or(u32::MAX);
+                let at_home = at_camp.contains(id);
                 if let Some(mind) = self.minds.get_mut(id) {
-                    // Its camp as it knows it: the place of its own home
-                    // (D64: the circle's key is its campement's fire).
+                    // Its camp as it knows it: the place of its own home,
+                    // when it slept at its camp.
                     let key = place_of(mind.home_at_dusk, side);
                     let l = &mut mind.learner;
-                    l.camp = Some(match l.camp {
-                        Some((k, n)) if k == key => (k, n.saturating_add(1)),
-                        _ => (key, 1),
-                    });
+                    if at_home {
+                        l.camp = Some(match l.camp {
+                            Some((k, n)) if k == key => (k, n.saturating_add(1)),
+                            _ => (key, 1),
+                        });
+                    }
                     l.fire_size = crowd;
                 }
             }
@@ -1523,7 +1533,7 @@ impl Brains {
             self.tell_children_by(world, rules, learning, circles);
         }
         self.hear_coughs(world, learning, dawn32);
-        self.act_at_dawn(world, rules, learning, circles);
+        self.act_at_dawn(world, rules, learning, camps);
         self.learning_nanos += elapsed_nanos(started);
     }
 
@@ -1843,7 +1853,9 @@ impl Brains {
         let mut recalled: Vec<RecordId> = Vec::new();
         let mut retold: Vec<(u8, Vec<Suspect>)> = Vec::new();
         for &id in present {
-            if parent.is_some_and(|p| p != id) {
+            // At the talk, one with nobody within earshot tells nothing
+            // (F1); a parent tells its children by it.
+            if parent.is_some_and(|p| p != id) || parent.is_none() && self.ears.of(id).is_empty() {
                 continue;
             }
             let Some(mind) = self.minds.get_mut(&id) else {
@@ -1883,8 +1895,13 @@ impl Brains {
                 tellings.push((id, will, held, true));
             }
         }
-        let listeners = u32::try_from(present.len() - 1).unwrap_or(u32::MAX);
         for (teller, teller_will, told, again) in tellings {
+            let hearers: Vec<BodyId> = present
+                .iter()
+                .copied()
+                .filter(|&id| id != teller && (parent.is_some() || self.ears.hears(id, teller)))
+                .collect();
+            let listeners = u32::try_from(hearers.len()).unwrap_or(u32::MAX);
             let record = told.access.record;
             let Some(Record::Belief { suspects, .. }) = self.memory.get(record) else {
                 continue;
@@ -1903,8 +1920,8 @@ impl Brains {
                 at: now,
             });
             let half = dawn32.saturating_sub(told.renewed) >= whole;
-            for &id in present {
-                if id != teller {
+            for &id in &hearers {
+                {
                     self.hear_belief(
                         world,
                         (rules, learning),
@@ -2391,6 +2408,7 @@ pub(super) mod tests {
         brains.raised(&world, &rules, child, Some(teller));
         on_day(&mut world, 3);
         let learning = rules.needs.learning.clone().unwrap();
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         let news = steps(&mut brains);
         assert!(news.contains(&LearnStep::Told {
@@ -2419,6 +2437,7 @@ pub(super) mod tests {
         assert_eq!(brains.memory.refs(record), 3);
         // Told once: the teller's is no longer fresh; the copies are, and
         // hearing them back is no news to it (amended 1 December 2026).
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         let news = steps(&mut brains);
         let told = news
@@ -2426,6 +2445,7 @@ pub(super) mod tests {
             .filter(|s| matches!(s, LearnStep::Told { .. }))
             .count();
         assert_eq!(told, 2, "the carrier and the child tell it");
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         assert_eq!(steps(&mut brains), [], "nothing fresh: silence");
     }
@@ -2502,6 +2522,7 @@ pub(super) mod tests {
         let _ = brains.news();
         let learning = rules.needs.learning.clone().unwrap();
         assert_eq!(learning.copy_credit, 50);
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         assert!(steps(&mut brains).contains(&LearnStep::Copied {
             record,
@@ -2587,11 +2608,13 @@ pub(super) mod tests {
         on_day(&mut world, 41);
         let learning = rules.needs.learning.clone().unwrap();
         // A calm night: nothing fresh, nothing told.
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         assert_eq!(steps(&mut brains), []);
         // A sick one of the gut at the fire: told again, once.
         let at = world.index_of(sick).unwrap();
         world.bodies[at].condition.sick = Some(crate::Sickness::showing(Ailment::Gut, 43));
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         let news = steps(&mut brains);
         let told: Vec<&LearnStep> = news
@@ -2648,6 +2671,7 @@ pub(super) mod tests {
         let _ = brains.news();
         let learning = rules.needs.learning.clone().unwrap();
         // Its copier tells it back: nothing newer than its own.
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         let news = steps(&mut brains);
         assert!(news.iter().any(|s| matches!(s, LearnStep::Told { .. })));
@@ -2667,6 +2691,7 @@ pub(super) mod tests {
         }
         on_day(&mut world, 21);
         carry(&world, &rules, &mut brains, first, (kind, 21));
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         assert!(steps(&mut brains).contains(&LearnStep::Renewed {
             record,
@@ -2682,6 +2707,7 @@ pub(super) mod tests {
         }
         on_day(&mut world, 31);
         carry(&world, &rules, &mut brains, first, (kind, 31));
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         assert_eq!(brains.minds[&first].learner.beliefs[0].renewed, 20);
     }
@@ -2704,10 +2730,12 @@ pub(super) mod tests {
             .unwrap()
             .belief_days(world.calendar().days_per_cycle());
         on_day(&mut world, 2 + u64::from(total) - 1);
-        brains.learn_at_dawn(&world, &rules, &[]);
+        brains.sit_among(&[]);
+        brains.learn_at_dawn(&world, &rules, (&[], &[]));
         assert_eq!(brains.beliefs().len(), 1);
         on_day(&mut world, 2 + u64::from(total));
-        brains.learn_at_dawn(&world, &rules, &[]);
+        brains.sit_among(&[]);
+        brains.learn_at_dawn(&world, &rules, (&[], &[]));
         assert!(steps(&mut brains).contains(&LearnStep::Forgotten {
             record,
             why: Forgot::Faded
@@ -3116,6 +3144,7 @@ pub(super) mod tests {
         brains.raised(&world, &rules, child, Some(teller));
         on_day(&mut world, 3);
         let learning = rules.needs.learning.clone().unwrap();
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         let held: Vec<BodyId> = brains.beliefs().iter().map(|b| b.body).collect();
         assert_eq!(held, [teller, child], "the grown believes it too little");
@@ -3152,6 +3181,7 @@ pub(super) mod tests {
         hold(&mut brains, teller, (kind, record, teller), (2, true));
         on_day(&mut world, 3);
         let learning = rules.needs.learning.clone().unwrap();
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         assert!(steps(&mut brains).contains(&LearnStep::Copied {
             record,
@@ -3192,6 +3222,7 @@ pub(super) mod tests {
         steps(&mut brains);
         on_day(&mut world, 3);
         let learning = rules.needs.learning.clone().unwrap();
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         let told: Vec<LearnStep> = steps(&mut brains)
             .into_iter()
@@ -3221,6 +3252,7 @@ pub(super) mod tests {
         on_day(&mut world, 4);
         let learning = rules.needs.learning.clone().unwrap();
         steps(&mut brains);
+        brains.sit_among_ids(&ids);
         brains.tell_beliefs(&world, &rules, &learning, &ids);
         assert!(
             !steps(&mut brains)
@@ -3310,7 +3342,15 @@ pub(super) mod tests {
         rules.needs.learning = None;
         let before = brains.minds[&ids[0]].clone();
         ill(&mut world, &mut brains, &rules, ids[0], 1);
-        brains.learn_at_dawn(&world, &rules, &[(Pos::new(0, 0), ids.clone())]);
+        brains.sit_among(&[(Pos::new(0, 0), ids.clone())]);
+        brains.learn_at_dawn(
+            &world,
+            &rules,
+            (
+                &[(Pos::new(0, 0), ids.clone())],
+                &[(Pos::new(0, 0), ids.clone())],
+            ),
+        );
         assert_eq!(brains.minds[&ids[0]], before);
         assert_eq!(brains.news(), []);
         assert_eq!(brains.learning_nanos(), 0);
@@ -3337,7 +3377,15 @@ pub(super) mod tests {
                 ill(&mut world, &mut brains, &rules, ids[0], day);
             }
             on_day(&mut world, 3);
-            brains.learn_at_dawn(&world, &rules, &[(Pos::new(0, 0), ids.clone())]);
+            brains.sit_among(&[(Pos::new(0, 0), ids.clone())]);
+            brains.learn_at_dawn(
+                &world,
+                &rules,
+                (
+                    &[(Pos::new(0, 0), ids.clone())],
+                    &[(Pos::new(0, 0), ids.clone())],
+                ),
+            );
             let records: Vec<Record> = brains
                 .memory
                 .records()

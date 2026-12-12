@@ -495,7 +495,14 @@ pub(super) fn out_kj(
 /// [`worth::night_here`]).
 fn figure_away(world: &World, rules: &Content, (mind, here): (&Mind, Pos)) -> bool {
     let reach = i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
+    // Where it sees it, else where it last saw it (E4, 12 December 2026).
     super::figure_of(world, mind)
         .and_then(|f| world.body(f))
-        .is_some_and(|f| !within(f.pos(), here, reach))
+        .filter(|f| {
+            f.condition().vitality.points() > 0
+                && within(f.pos(), here, super::sight_at(world, rules, here))
+        })
+        .map(crate::Body::pos)
+        .or(mind.figure_seen)
+        .is_some_and(|at| !within(at, here, reach))
 }

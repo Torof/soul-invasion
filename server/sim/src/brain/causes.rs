@@ -639,7 +639,7 @@ impl Brains {
                 let counts = &mut mind.counts;
                 let mut told = 0;
                 for c in std::mem::take(&mut counts.fallen) {
-                    if told < most && present.len() >= 2 {
+                    if told < most && !self.ears.of(id).is_empty() {
                         tellings.push(Telling {
                             teller: id,
                             deed: c.deed(),
@@ -659,7 +659,7 @@ impl Brains {
                 for i in fresh {
                     let c = &mut counts.held[i];
                     c.fresh = false;
-                    if told < most && present.len() >= 2 {
+                    if told < most && !self.ears.of(id).is_empty() {
                         tellings.push(Telling {
                             teller: id,
                             deed: c.deed(),
@@ -673,8 +673,8 @@ impl Brains {
                     }
                 }
             }
-            let listeners = u32::try_from(present.len().saturating_sub(1)).unwrap_or(u32::MAX);
             for told in tellings {
+                let listeners = u32::try_from(self.ears.of(told.teller).len()).unwrap_or(u32::MAX);
                 self.news.push(news(
                     told.teller,
                     told.deed,
@@ -686,7 +686,7 @@ impl Brains {
                     now,
                 ));
                 for &id in present {
-                    if id != told.teller {
+                    if self.ears.hears(id, told.teller) {
                         self.hear_count(world, rules, causes, id, told);
                     }
                 }
@@ -935,12 +935,14 @@ mod tests {
         dawn(&mut world, &rules, &mut brains, a, (false, 0, false));
         let circle = [(Pos::new(0, 0), vec![a, b])];
         // One who does not keep it hears nothing of it.
+        brains.sit_among(&circle);
         brains.tell_counts(&world, &rules, &circle);
         assert_eq!(brains.minds[&b].counts.held.len(), 0);
         assert!(!brains.minds[&a].counts.held[0].fresh, "told");
         // Kept, it hears the next count told.
         keeps(&world, &rules, &mut brains, b, deed);
         dawn(&mut world, &rules, &mut brains, a, (false, 0, false));
+        brains.sit_among(&circle);
         brains.tell_counts(&world, &rules, &circle);
         let heard = brains.minds[&b].counts.of(deed).unwrap();
         let credit = u64::from(heard.credit);
@@ -954,6 +956,7 @@ mod tests {
         // Told again with nothing newer: no news (no echo).
         brains.minds.get_mut(&a).unwrap().counts.held[0].fresh = true;
         let _ = brains.news();
+        brains.sit_among(&circle);
         brains.tell_counts(&world, &rules, &circle);
         assert!(!brains.news().iter().any(|n| matches!(
             n,
@@ -972,6 +975,7 @@ mod tests {
         keeps(&world, &rules, &mut brains, b, deed);
         as_often_without(&mut world, &rules, &mut brains, a, 30);
         assert!(!brains.minds[&a].ways.hands.contains(deed));
+        brains.sit_among(&[(Pos::new(0, 0), vec![a, b])]);
         brains.tell_counts(&world, &rules, &[(Pos::new(0, 0), vec![a, b])]);
         let c = brains.minds[&b].counts.of(deed).unwrap();
         assert_eq!(c.tally.heard[DONE_GOOD], 0, "it does not work");

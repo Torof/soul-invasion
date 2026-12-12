@@ -8017,7 +8017,7 @@ mod tests {
             3,
             &said,
             (&moves, &followed),
-            (&BTreeMap::new(), &[]),
+            (&BTreeMap::new(), &[], &BTreeMap::new()),
         );
         let mind = &idle.minds[&id];
         assert!(mind.trial.is_some_and(|t| t.way == Way::Home), "it follows");
@@ -8043,7 +8043,7 @@ mod tests {
             3,
             &said,
             (&moves, &followed),
-            (&BTreeMap::new(), &[]),
+            (&BTreeMap::new(), &[], &BTreeMap::new()),
         );
         let mind = &brains.minds[&id];
         assert!(mind.trial.is_some_and(|t| t.way == Way::Home), "it follows");

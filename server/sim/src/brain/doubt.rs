@@ -87,6 +87,8 @@ impl Vouch {
 pub(super) struct Checking {
     pub(super) to: Pos,
     pub(super) gain: i64,
+    /// What the teller told of the place (food per mouth).
+    pub(super) told: super::Told,
     pub(super) caller: BodyId,
     pub(super) day: u32,
     pub(super) spot: PlaceKey,
@@ -406,7 +408,7 @@ impl Brains {
         (world, rules): (&World, &Content),
         (camp, day): (Pos, u32),
         (teller, holder): (&dyn Fn(BodyId) -> BodyId, BodyId),
-        (to, gain, spot): (Pos, i64, Option<PlaceKey>),
+        (to, (gain, told), spot): (Pos, (i64, super::Told), Option<PlaceKey>),
         weighed: &[Weighed],
     ) {
         let today = day.saturating_add(1);
@@ -446,6 +448,7 @@ impl Brains {
             mind.checking = Some(Checking {
                 to,
                 gain,
+                told,
                 caller,
                 day: today,
                 spot: at,
@@ -565,7 +568,11 @@ impl Brains {
             // the caller is here and has not spoken: those living there
             // already count as gone.
             let mut listeners = vec![id];
-            if c.caller != id && present.contains(&c.caller) && !said.contains_key(&c.caller) {
+            if c.caller != id
+                && present.contains(&c.caller)
+                && self.ears.hears(id, c.caller)
+                && !said.contains_key(&c.caller)
+            {
                 listeners.push(c.caller);
             }
             let there = |b: BodyId| {
@@ -580,7 +587,7 @@ impl Brains {
                 rules,
                 (&self.memory, seed, today),
                 &self.minds,
-                (&teller, c.gain, c.to, None),
+                (&teller, c.told, c.to, None),
                 (present, &listeners, 0),
                 (&there, &|_| 0),
                 &|_| None,
@@ -608,6 +615,7 @@ impl Brains {
                 weighed,
                 unheard: Vec::new(),
                 from: Some(c.caller),
+                alone: false,
                 own: None,
                 at: now,
             });
