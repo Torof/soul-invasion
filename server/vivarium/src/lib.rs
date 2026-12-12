@@ -8476,10 +8476,16 @@ mod tests {
                 .values()
                 .all(|p| p.trials.is_empty() && p.copied == 0)
         );
-        // Its home where it lay (D70), within its camp's reach.
+        // Its home where it lay (D70), within its campement's reach
+        // (`camps.chain_tiles`, D64): a home moving inside its campement
+        // is no move. It held within `HOME_TILES` only through J5's walk
+        // of no choice, removed (12 December 2026): a body may now lie out
+        // at its home's edge, and its home follows its bed night after
+        // night, never out of its campement.
+        let chain = i32::try_from(content().needs.camps.chain_tiles).unwrap();
         assert!(control.people.values().all(|p| p.ways.is_some_and(|w| {
             let (h, c) = (w.home, control.camps[0]);
-            (h.x - c.x).abs().max((h.y - c.y).abs()) <= sim::brain::HOME_TILES
+            (h.x - c.x).abs().max((h.y - c.y).abs()) <= chain
                 && Ways { home: c, ..w } == Ways::at(c)
         })));
         let html = control.fixed();

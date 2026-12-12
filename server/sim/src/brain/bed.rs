@@ -617,7 +617,7 @@ pub(super) fn place(
 /// What a dawn tells a mind of its spot (D70): the night counted, the
 /// levers moved, the home where it lay. `cold`: its dawn cold as it felt
 /// it; `showing`: an illness shows on it; `lay`: where it lay, if it lay
-/// within [`HOME_TILES`] of its camp's fire as it knows it; `mate`: its
+/// within its home's reach and its campement's; `mate`: its
 /// living spouse's presence, felt or missed. The new home, if it moved.
 pub(super) fn dawn(
     rules: &Content,
