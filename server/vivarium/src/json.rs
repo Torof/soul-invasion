@@ -212,7 +212,8 @@ fn layout_lines(value: &Value, depth: usize, out: &mut String) {
 
 impl Report {
     /// Each mind's own at each season's end (12 December 2026): one item a
-    /// season, its minds as `[body, [[who, count, kin], ...]]`.
+    /// season, its minds as `[body, [[who, count, kin, tie], ...]]` (the
+    /// tie a journée since lot 1 of the groups held in minds).
     fn circles_json(&self) -> Value {
         Value::Array(
             self.circles
@@ -223,7 +224,9 @@ impl Report {
                         .map(|(body, own)| {
                             let own: Vec<Value> = own
                                 .iter()
-                                .map(|(who, count, kin)| json!([who.0, count, u8::from(*kin)]))
+                                .map(|(who, count, kin, tie)| {
+                                    json!([who.0, count, u8::from(*kin), tie])
+                                })
                                 .collect();
                             json!([body.0, own])
                         })
@@ -489,6 +492,7 @@ impl Report {
                             "push_permille": w.push,
                             "cost_permille": w.cost,
                             "ties_permille": w.ties,
+                            "safety_permille": w.safety,
                             "mine_permille": w.mine,
                             "food_share_permille": w.food_share,
                             "belief": w.belief.is_some(),
@@ -502,6 +506,7 @@ impl Report {
                             "push_permille": w.push,
                             "cost_permille": w.cost,
                             "ties_permille": w.ties,
+                            "safety_permille": w.safety,
                             "mine_permille": w.mine,
                             "food_share_permille": w.food_share,
                             "belief": w.belief.is_some(),

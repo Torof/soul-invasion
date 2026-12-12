@@ -96,14 +96,6 @@ impl Deaths {
             || self.unheard.iter().any(|&(w, d, _)| w == who && d == b)
     }
 
-    /// The dead whose death `who` has not learnt.
-    pub(super) fn unheard_by(&self, who: BodyId) -> impl Iterator<Item = BodyId> + '_ {
-        self.unheard
-            .iter()
-            .filter(move |&&(w, ..)| w == who)
-            .map(|&(_, d, _)| d)
-    }
-
     fn knows(&mut self, dead: BodyId, who: BodyId) {
         self.known.entry(dead).or_default().insert(who);
     }

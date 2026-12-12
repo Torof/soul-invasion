@@ -201,11 +201,12 @@ impl Frame {
     }
 
     /// What its ties weigh over its stay, `per_day` what they weigh a
-    /// journée for going (company, family, attachment): each side is a
-    /// loss against its usual life with them (audit A: one formula for
-    /// every loss).
+    /// journée for going, already weighed account by account, a gain once
+    /// and a loss `loss` ([`super::worlds::ties`]; the groups held in
+    /// minds, lot 1, 12 December 2026: one currency with the land's).
+    /// Before, every tie counted as a loss, gained or lost.
     pub(super) fn ties(&self, per_day: i64) -> i64 {
-        (per_day * self.loss / 100).saturating_mul(self.stay) / 1000
+        per_day.saturating_mul(self.stay) / 1000
     }
 
     /// Whether the fear of a belief weighs the most of its reasons to go,
@@ -266,14 +267,20 @@ impl Mind {
         i64::try_from(sum).unwrap_or(i64::MAX)
     }
 
-    /// What the deaths of its own it saw weigh at `p`, once (law 3).
-    fn deaths_near(&self, p: Pos, reach: u64) -> i64 {
+    /// What the deaths of its own it saw weigh at `p`, once (law 3): each
+    /// its tie a journée over the time of mourning (the groups held in
+    /// minds, lot 1, 12 December 2026: the journées its memory of the
+    /// death still holds, faded as its notes, `trials.lived_keep_permille`;
+    /// before, the tie of a single journée).
+    fn deaths_near(&self, rules: &Content, p: Pos, reach: u64) -> i64 {
+        let keep = u64::from(rules.needs.trials.lived_keep_permille.min(999));
+        let mourning = 1_000_000 / (1000 - keep);
         let sum: u64 = self
             .deaths_seen
             .iter()
             .map(|d| {
                 let tiles = u64::try_from(far(p, d.at).isqrt()).unwrap_or(u64::MAX);
-                d.weight * falls(tiles, reach) / 1000
+                d.weight.saturating_mul(mourning) / 1000 * falls(tiles, reach) / 1000
             })
             .sum();
         i64::try_from(sum).unwrap_or(i64::MAX)
@@ -301,13 +308,15 @@ pub(super) fn frame(world: &World, rules: &Content, memory: &Store, mind: &Mind,
     // ([`Mind::walk_cost`]), which enters its map from what it sees, a
     // landmark across a river at the straight line.
     let tiles = mind.walk_home(rules, to);
-    let cost = i64::try_from((walk.round_trip(tiles) / 2).saturating_add(SETTLING_PERMILLE))
-        .unwrap_or(i64::MAX);
+    // The walk paid at need, as settling (the groups held in minds, lot
+    // 1: before, its time at what the body gathers in a day).
+    let cost =
+        i64::try_from(walk.at_need(tiles).saturating_add(SETTLING_PERMILLE)).unwrap_or(i64::MAX);
     let fears = super::acting::fears(world, rules, memory, mind, to);
     let loss = i64::from(moving.loss_percent.max(100));
     let v = |x: i64| if x >= 0 { x } else { x * loss / 100 };
-    let stay_once = -(fears.here + mind.deaths_near(home, reach));
-    let go_once = -(cost + fears.there + mind.deaths_near(to, reach));
+    let stay_once = -(fears.here + mind.deaths_near(rules, home, reach));
+    let go_once = -(cost + fears.there + mind.deaths_near(rules, to, reach));
     Frame {
         stay,
         push: i64::try_from(mind.push).unwrap_or(i64::MAX),

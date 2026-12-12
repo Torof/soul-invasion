@@ -184,8 +184,11 @@
     // lead: « c'est la loi de l'attachement… une loi du cerveau, donc ça
     // va »), a curve like the pace, both ways: whole to five (the child
     // protests at any parting, Bowlby 1969), 60 % at eight, 30 % at
-    // eleven, a floor of 10 % from fourteen (it turns to its peers, and
-    // never quite goes: a grown one goes back to see its parents).
+    // eleven, 10 % at fourteen, nothing from sixteen (it turns to its
+    // peers; amended 12 December 2026, the groups held in minds, lot 1:
+    // the floor of 10 % for life is gone, a grown one and its parents are
+    // tied by what they live, in each one's notebook below, and the
+    // parent's innate care for its child stops on the same curve).
     ages: (
         need_by_age: [(0, 30), (2, 40), (14, 90), (18, 100), (55, 100), (56, 85)],
         woman_percent: 85,
@@ -194,7 +197,7 @@
         nursing_percent: 125,
         weaned_years: 2,
         young_pace_by_age: [(2, 65), (4, 75), (7, 85), (11, 95), (15, 100)],
-        attachment_by_age: [(5, 100), (8, 60), (11, 30), (14, 10)],
+        attachment_by_age: [(5, 100), (8, 60), (11, 30), (14, 10), (16, 0)],
         slow_over_years: 55,
         slow_pace_percent: 70,
         carrying_pace_percent: 75,
@@ -964,17 +967,19 @@
     // stay_keep_permille: 667 — one's usual stay keeps two thirds of the
     //                    stays before at each change of campement (a
     //                    founder expects a season).
-    // The share of one's own (lot D2 of the moves, law 4, 11 December
-    // 2026): each keeps the people it lived with the most lately, kin
-    // never fading, and feels in a move the share of them that goes, by
-    // their weight, near a place less and less with the distance at its
-    // reach; being far from all of them weighs a day of need a journée at
-    // most (company.alone_permille), by its sociability, beside the
-    // company of D53.
-    // circle_size:        12 — the heaviest others that count, kin beside
-    //                    (a limit of memory, the « sympathy group » of
-    //                    10 to 15, Buys and Larson 1979, Dunbar and Spoors
-    //                    1995); twice as many are kept;
+    // The notebook of one's own (lot D2 of the moves, law 4, 11 December
+    // 2026; the groups held in minds, lot 1, 12 December 2026): each keeps
+    // the people it lived with the most lately, kin entering strong and
+    // never fading, one weight per person; in a move each weighs once,
+    // near a place less and less with the distance at its reach, a loss
+    // twice a gain (loss_percent). The safety of the nights (company) is
+    // one account of a world, by how many will sleep near it.
+    // circle_size:        40 — the heaviest others that count, kin beside
+    //                    (a limit of memory: the layers of 5, 15 and 40
+    //                    people one knows, Dunbar 1995, Hill and Dunbar
+    //                    2003, Hamilton et al. 2007; before, 12, the
+    //                    « sympathy group », so the fire's layer did not
+    //                    fit); twice as many are kept;
     // circle_keep_permille: 958 — a count keeps that much each dawn: half
     //                    in a season of sixteen journées;
     // circle_near_points: 10 — a night lying within circle_near_tiles (4)
@@ -982,7 +987,14 @@
     // circle_walk_points:  5 — a day walked in one group;
     // circle_fire_points:  1 — a dawn's fire shared (the fire weighs
     //                    little, or the circle of a camp of 25 would be
-    //                    chosen by the people's numbers: audit B).
+    //                    chosen by the people's numbers: audit B);
+    // tie_permille:     100 — a whole tie a journée (kin at once, another
+    //                    after a season of nights lying near, a
+    //                    fire-mate's season of fires a tenth): a tenth of
+    //                    a day of need, set on lot 0's notebooks (a median
+    //                    of 10.5 whole ties, 4 kin and 6.3 others), so a
+    //                    whole notebook weighs about a day of need, the
+    //                    bound of D2 (company.alone_permille).
     moving: (
         surprise_permille: 250,
         push_permille: 100,
@@ -994,12 +1006,13 @@
         place_attach_permille: 50,
         known_days: 4,
         stay_keep_permille: 667,
-        circle_size: 12,
+        circle_size: 40,
         circle_keep_permille: 958,
         circle_near_points: 10,
         circle_near_tiles: 4,
         circle_walk_points: 5,
         circle_fire_points: 1,
+        tie_permille: 100,
     ),
     // The family when a move is called at the fire (D56, amended 24
     // November 2026; the project lead: "un poids de la famille à part de
@@ -1008,6 +1021,10 @@
     // stands, costs it a share of a day of need, whatever its sociability
     // and however many others are around. Its company still counts its
     // spouse as `company.spouse_counts`: a sociable body feels both.
+    // Since the groups held in minds, lot 1 (12 December 2026), a move
+    // weighs each person once, in its notebook (moving.tie_permille, the
+    // care for its child and the attachment by the curve): these two weigh
+    // a night apart only (D61).
     // spouse_permille:  250 — leaving its spouse behind costs a quarter of
     //                         a day of need a day;
     // child_permille:   100 — and each of its children too young to weigh

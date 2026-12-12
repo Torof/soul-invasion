@@ -1161,12 +1161,16 @@ pub struct Weighed {
     /// The departure's cost once, unweighed: the walk by its map and
     /// settling.
     pub cost: i64,
-    /// What its ties weighed a journée for going (company, family,
-    /// attachment), per mille of a day of need: its home trial is judged
-    /// with them.
+    /// What its ties weighed a journée for going, per mille of a day of
+    /// need, account by account, a loss weighing `moving.loss_percent` of
+    /// a gain (the groups held in minds, lot 1): the safety of the nights
+    /// and each person of its notebook once.
     pub ties: i64,
-    /// Of `ties`, the share of its own (lot D2, law 4): its circle near
-    /// the place less near home, a journée, per mille of a day of need.
+    /// Of `ties`, the safety of the nights as weighed, a journée (D53's
+    /// company, once, by the number who will sleep near it).
+    pub safety: i64,
+    /// Its notebook near the place less near home, a journée, per mille
+    /// of a day of need, unweighed: each person once, where it will live.
     pub mine: i64,
     /// Its share of the food there, per mille, among the hands raised for
     /// the place and those it knows live there (O14, lot D2): 1000 while
@@ -1938,9 +1942,13 @@ impl Sense {
     /// the cold does not, while nothing gives warmth (no fire, no shelter):
     /// it is the same everywhere and would only bring the season into the
     /// grade (the project lead: "kif-kif"). A sense given by a gesture
-    /// later (fire, shelter) comes back by its line here.
+    /// later (fire, shelter) comes back by its line here. The company does
+    /// not (the groups held in minds, lot 1, 12 December 2026): the safety
+    /// of the nights is one account of a world, counted once from how
+    /// many will sleep near it ([`worlds::ties`]), never also in the
+    /// notes of the nights it lived there.
     fn graded(self) -> bool {
-        !matches!(self, Sense::Warmth)
+        !matches!(self, Sense::Warmth | Sense::Company)
     }
 
     /// How what it gives by day reaches a place one lives at; `None`: it is
@@ -2180,6 +2188,19 @@ impl Walk {
         let energy = both.saturating_mul(self.kilotile) / 1000;
         let time = both
             .saturating_mul(self.day_worth)
+            .checked_div(self.day_tiles)
+            .unwrap_or(0);
+        energy.saturating_add(time)
+    }
+
+    /// What walking `tiles` one way costs, in per mille of a day of need,
+    /// its time paid at need (the groups held in minds, lot 1, 12
+    /// December 2026; the projection audit's I5: as settling, a day of
+    /// light walked a day of need): a move's walk.
+    fn at_need(self, tiles: u64) -> u64 {
+        let energy = tiles.saturating_mul(self.kilotile) / 1000;
+        let time = tiles
+            .saturating_mul(1000)
             .checked_div(self.day_tiles)
             .unwrap_or(0);
         energy.saturating_add(time)
@@ -3940,6 +3961,13 @@ pub struct Mind {
     /// hand down for it. What its projection of a world there believes of
     /// them ([`projected`]) until that place is discussed again.
     hands_seen: Vec<(Pos, Vec<BodyId>)>,
+    /// The children of its own it knows are coming or born and has not
+    /// seen yet (the groups held in minds, lot 1, 12 December 2026): each
+    /// mother it saw with child by it, and the day she conceived. Such a
+    /// child lives with its mother in its notebook ([`worlds::ties`]),
+    /// never « at its home »; forgotten when it sees the child, or learns
+    /// the mother dead.
+    expecting: Vec<(BodyId, i64)>,
     /// The homes it tried and gave up, and what living there cost it a
     /// day more than at the home it left (amended 2 December 2026): a
     /// lived memory its choice of a home weighs ([`TriedHome`]).
@@ -4275,6 +4303,7 @@ impl Mind {
             joined_left: Vec::new(),
             joined_with: Vec::new(),
             hands_seen: Vec::new(),
+            expecting: Vec::new(),
             tried: Vec::new(),
             leg: None,
             out: None,
@@ -5376,19 +5405,28 @@ fn raised_by_mother(world: &World, rules: &Content, body: BodyId, mind: &mut Min
 
 /// The force of `body`'s attachment now, in per mille of a day of need
 /// (D69, amended 8 December 2026; the project lead: « c'est la loi de
-/// l'attachement… une loi du cerveau »): the content's full force
-/// (`dependence.attachment_permille`), times the curve at its age
-/// (`ages.attachment_by_age`: it fades as it grows, never with absence),
-/// its innate attachment, and the alarm its body feels (Bowlby 1969: an
-/// alarmed child clings; the dark of the fire's evening aside, every
-/// listener hearing in it). 0 without a living figure.
-fn attachment_force(world: &World, rules: &Content, (body, mind): (&Body, &Mind)) -> i64 {
-    attachment_force_in(world, rules, (body, mind), false)
+/// l'attachement… une loi du cerveau »): its living figure's
+/// [`attachment_strength`], `dark` when the dark around it raises its
+/// alarm whole (the child's leash by day and night, [`carer`]). 0 without
+/// a living figure.
+fn attachment_force_in(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    dark: bool,
+) -> i64 {
+    if figure_of(world, mind).is_none() {
+        return 0;
+    }
+    attachment_strength(world, rules, (body, mind), dark)
 }
 
-/// [`attachment_force`], `dark` when the dark around it raises its alarm
-/// whole (the child's leash by day and night, [`carer`]).
-fn attachment_force_in(
+/// The force of `body`'s attachment to its figure, whoever it believes
+/// that one is and wherever (D69; the groups held in minds, lot 1: what
+/// its notebook weighs its figure, [`Mind::tie_of`]): the content's full
+/// force times the curve at its age, which stops, its innate attachment
+/// and its alarm, `dark` raising it whole. 0 without the law.
+fn attachment_strength(
     world: &World,
     rules: &Content,
     (body, mind): (&Body, &Mind),
@@ -5396,9 +5434,6 @@ fn attachment_force_in(
 ) -> i64 {
     let dep = &rules.needs.dependence;
     if !dep.decides() || dep.attachment_permille == 0 || mind.attach == 0 {
-        return 0;
-    }
-    if figure_of(world, mind).is_none() {
         return 0;
     }
     let raise = 100
@@ -5425,32 +5460,14 @@ fn living(world: &World, id: BodyId) -> bool {
 
 /// What the tie of `id`, with `mind`, to `dead` weighed a journée, in per
 /// mille of a day of need (lot D1 of the moves, law 3: the death of one of
-/// its own, counted once where it saw the body): its spouse
-/// `family.spouse_permille`; a child of its own by the curve at its age and
-/// its care ([`child_weight`]); its figure by the attachment's full force
-/// at its own age and its innate attachment. 0 for anyone else.
+/// its own, counted once where it saw the body; the groups held in minds,
+/// lot 1: its notebook's weight, [`Mind::tie_of`]). 0 for one it did not
+/// keep.
 fn own_tie(world: &World, rules: &Content, (id, mind): (BodyId, &Mind), dead: BodyId) -> u64 {
-    let Some(body) = world.body(id) else {
+    let (Some(body), Some(c)) = (world.body(id), mind.close(dead)) else {
         return 0;
     };
-    let Some(gone) = world.fallen(dead).or_else(|| world.body(dead)) else {
-        return 0;
-    };
-    let dep = &rules.needs.dependence;
-    let mut weight = 0;
-    if body.spouse() == Some(dead) {
-        weight += u64::from(rules.needs.family.spouse_permille);
-    }
-    if gone.mother() == Some(id) || gone.father() == Some(id) {
-        weight += child_weight(world, rules, mind, gone);
-    }
-    if mind.figure == Some(dead) && dep.decides() {
-        let curve = rules.needs.ages.attachment_percent(world.age_milli(body));
-        weight += u64::from(dep.attachment_permille) * u64::from(curve) / 100
-            * u64::from(mind.attach)
-            / 100;
-    }
-    weight
+    u64::try_from(mind.tie_of(world, rules, body, c)).unwrap_or(0)
 }
 
 /// What `mind` weighs for leaving `child` behind, in per mille of a day
@@ -5460,9 +5477,15 @@ fn own_tie(world: &World, rules: &Content, (id, mind): (BodyId, &Mind), dead: Bo
 /// children (its care times `pooling.own_care_percent`, at most whole)
 /// and the attachment curve at the child's age.
 fn child_weight(world: &World, rules: &Content, mind: &Mind, child: &Body) -> u64 {
+    child_care(rules, mind, world.age_milli(child))
+}
+
+/// [`child_weight`] for a child of `age` thousandths of a year (the
+/// groups held in minds, lot 1: its age as the mind saw it).
+fn child_care(rules: &Content, mind: &Mind, age: u64) -> u64 {
     let care =
         (u64::from(mind.care) * u64::from(rules.needs.pooling.own_care_percent) / 100).min(100);
-    let curve = rules.needs.ages.attachment_percent(world.age_milli(child));
+    let curve = rules.needs.ages.attachment_percent(age);
     u64::from(rules.needs.dependence.attachment_permille) * care / 100 * u64::from(curve) / 100
 }
 
@@ -10130,11 +10153,15 @@ impl Brains {
                         s.at = Some(at);
                     }
                 } else {
+                    let other = world.body(who);
                     shared.push(circle::Shared {
                         who,
                         points,
                         at,
                         kin: kin(b, who),
+                        child: other
+                            .is_some_and(|o| o.mother() == Some(id) || o.father() == Some(id)),
+                        born: other.map_or(0, Body::born_day),
                     });
                 }
             };
@@ -10164,9 +10191,9 @@ impl Brains {
             let Some(mind) = self.minds.get_mut(&id) else {
                 continue;
             };
-            let home = mind.ways.home;
             let alive = |b: BodyId| deaths.believed_alive(world, id, b);
-            mind.circle_dawn(rules, &shared, home, &alive);
+            mind.note_expecting(world, id, &shared);
+            mind.circle_dawn(rules, &shared, &alive);
         }
         // What it heard at the fire last evening is newer than the night
         // they still lay near it (lot 1 of the moves).
@@ -21600,9 +21627,9 @@ fn own_best(
     let home = mind.ways.home;
     let chain = i32::try_from(rules.needs.camps.chain_tiles).unwrap_or(i32::MAX);
     let mut places: Vec<Pos> = Vec::new();
-    for c in mind.circle(rules) {
-        if !within(c.at, home, chain) && !places.iter().any(|&p| within(p, c.at, chain)) {
-            places.push(c.at);
+    for at in mind.circle(rules).filter_map(|c| c.at) {
+        if !within(at, home, chain) && !places.iter().any(|&p| within(p, at, chain)) {
+            places.push(at);
         }
     }
     places
@@ -21852,7 +21879,14 @@ impl AtFire<'_> {
             }
             let leads = self.said.get(&x).copied().or_else(|| (self.follows)(x));
             if leads == Some(me) {
-                return Some(Lives::With);
+                // It comes if it comes; its hand up, it goes whatever (the
+                // groups held in minds, lot 1: before, believed with it
+                // staying too, and left behind).
+                return Some(if self.up.contains(&x) {
+                    Lives::At(self.to)
+                } else {
+                    Lives::With
+                });
             }
             if self.up.contains(&x) || (self.there)(x) {
                 return Some(Lives::At(self.to));
@@ -21898,7 +21932,9 @@ impl AtFire<'_> {
 /// `teller`: whom each listener heard it from.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the fire's call and its listeners"
+    clippy::too_many_lines,
+    reason = "the fire's call and its listeners, the rounds read in order: hands, sentences, \
+              hands lowered, hands raised"
 )]
 fn weigh_in_rounds(
     world: &World,
@@ -21940,7 +21976,9 @@ fn weigh_in_rounds(
     let joins = |w: &Weighed| w.joined && w.balance > outside(w.body);
     // « Je viens si tu viens »: to the first of its two heaviest ties
     // whose going makes it go and whose staying makes it stay; never to
-    // one who already comes if it comes.
+    // one already with it in both worlds (one who keeps to it, or said it
+    // to it with its hand down). Two who each say it to the other go
+    // together, or stay.
     let says = |id: BodyId, (up, said): (&BTreeSet<BodyId>, &BTreeMap<BodyId, BodyId>)| {
         let (body, mind) = (world.body(id)?, minds.get(&id)?);
         let home = mind.ways.home;
@@ -21957,6 +21995,13 @@ fn weigh_in_rounds(
                 let stays = weigh(id, (up, said), Some((x, Lives::At(home))), true);
                 goes.is_some_and(|w| joins(&w)) && stays.is_some_and(|w| !joins(&w))
             })
+    };
+    // Its word, if it said the sentence: it comes if that one comes; that
+    // one staying, it weighs its going itself.
+    let kept_word = |id: BodyId, up: &BTreeSet<BodyId>, said: &BTreeMap<BodyId, BodyId>| {
+        said.get(&id)
+            .is_some_and(|x| up.contains(x))
+            .then_some(true)
     };
     let mut said: BTreeMap<BodyId, BodyId> = BTreeMap::new();
     let mut up: BTreeSet<BodyId> = listeners
@@ -21977,12 +22022,21 @@ fn weigh_in_rounds(
                 new = true;
             }
         }
-        // Hands lowered: each gone set is smaller, so it ends.
+        // Hands lowered: each gone set is smaller, so it ends. One who said
+        // the sentence keeps its word: its hand is up while the one it said
+        // it to has its hand up (the groups held in minds, lot 1: before,
+        // its own balance turned after the hands moved, and that one went
+        // believing it came; 733, journée 11, two spouses gone to two
+        // places).
         loop {
             let still: BTreeSet<BodyId> = up
                 .iter()
                 .copied()
-                .filter(|&id| weigh(id, (&up, &said), None, false).is_some_and(|w| joins(&w)))
+                .filter(|&id| {
+                    kept_word(id, &up, &said).unwrap_or_else(|| {
+                        weigh(id, (&up, &said), None, false).is_some_and(|w| joins(&w))
+                    })
+                })
                 .collect();
             if still == up {
                 break;
@@ -21996,7 +22050,9 @@ fn weigh_in_rounds(
                 .copied()
                 .filter(|id| {
                     !up.contains(id)
-                        && weigh(*id, (&up, &said), None, false).is_some_and(|w| joins(&w))
+                        && kept_word(*id, &up, &said).unwrap_or_else(|| {
+                            weigh(*id, (&up, &said), None, false).is_some_and(|w| joins(&w))
+                        })
                 })
                 .collect();
             if more.is_empty() {
@@ -22097,14 +22153,13 @@ fn projected(
         if seen.contains(&b) {
             return Some(Lives::With);
         }
-        let at = mind.own.iter().find(|c| c.who == b)?.at;
+        let at = mind.close(b)?.at?;
         Some(if within(at, home, chain) {
             Lives::With
         } else {
             Lives::At(at)
         })
     };
-    let alive = |b: BodyId| living(world, b);
     let ties = worlds::ties(
         world,
         rules,
@@ -22114,9 +22169,7 @@ fn projected(
             to,
             seen,
             lives: &lives,
-            alive: &alive,
-            others_alive: &|_| true,
-            unheard: &[],
+            alive: &|_| true,
         },
     );
     (worth.saturating_add(frame.ties(ties.per_day)), ties.mine)
@@ -22176,7 +22229,9 @@ fn weigh_move(
     bound: bool,
 ) -> Option<Weighed> {
     let body = world.body(id)?;
-    let spouse = body.spouse().filter(|&s| living(world, s));
+    // Its spouse as its notebook keeps it, believed alive (the groups
+    // held in minds, lot 1: nothing read from the world).
+    let spouse = body.spouse().filter(|&s| mind.close(s).is_some());
     if !hears(world, rules, (body, mind), (caller, spouse), bound) {
         return None;
     }
@@ -22194,7 +22249,6 @@ fn weigh_move(
         Some(own) => (own, 100),
         None => (gain, trust),
     };
-    let alive = |b: BodyId| living(world, b);
     let ties = worlds::ties(
         world,
         rules,
@@ -22204,9 +22258,7 @@ fn weigh_move(
             to,
             seen: present,
             lives,
-            alive: &alive,
-            others_alive: &|_| true,
-            unheard: &[],
+            alive: &|_| true,
         },
     );
     let (gain, food_share) = crowded(rules, mind, (gain, to), ties.heads);
@@ -22231,6 +22283,7 @@ fn weigh_move(
         push: frame.push,
         cost: frame.cost,
         ties: ties.per_day,
+        safety: ties.safety_held,
         mine: ties.mine,
         food_share,
         belief: frame.feared_most(believed, held),
@@ -22241,9 +22294,11 @@ fn weigh_move(
         // It follows its figure who goes (amended 8 December 2026): it
         // does not go to see first; the tale's truth does not decide for
         // it.
-        let follows_figure = figure_of(world, mind)
+        let follows_figure = mind
+            .figure
+            .filter(|&f| mind.close(f).is_some())
             .is_some_and(|f| matches!(lives(f), Some(Lives::At(p)) if within(p, to, chain)))
-            && attachment_force(world, rules, (body, mind)) > 0;
+            && attachment_strength(world, rules, (body, mind), false) > 0;
         weighed.doubted = if caller == id || own.is_some() {
             Doubted::Own
         } else if follows_figure {
@@ -22314,10 +22369,6 @@ fn ties_now(
             .map(Lives::At)
             .or_else(|| mind.joined_left.contains(&b).then_some(Lives::At(left)))
     };
-    let unheard: Vec<&Body> = deaths
-        .unheard_by(id)
-        .filter_map(|d| world.fallen(d))
-        .collect();
     worlds::ties(
         world,
         rules,
@@ -22328,8 +22379,6 @@ fn ties_now(
             seen: &mind.joined_left,
             lives: &lives,
             alive: &alive,
-            others_alive: &alive,
-            unheard: &unheard,
         },
     )
     .per_day
@@ -23053,8 +23102,6 @@ mod tests {
             seen: &[],
             lives,
             alive,
-            others_alive: &|_| true,
-            unheard: &[],
         }
     }
 
@@ -31887,6 +31934,17 @@ mod tests {
         present: &[BodyId],
     ) -> Vec<News> {
         brains.food.refresh(world, rules);
+        // Each knows its kin as living together gives it (the groups held
+        // in minds, lot 1: the notebook, never the world, says who they
+        // are and where they live).
+        knows_kin(brains, world);
+        // A mind that never walked yet has its « near » at the place
+        // itself (one tile), so a place some tiles off is another world,
+        // as these tests were written; the slope at a real walk's scale
+        // is weighed by the tests of the worlds.
+        for mind in brains.minds.values_mut().filter(|m| m.reach.1 == 0) {
+            mind.reach = (1, 1);
+        }
         let day = u32::try_from(today(world)).unwrap();
         brains.fire_decide(world, rules, (camp, day - 1, world.tick().0), present, true);
         brains.news()
@@ -33093,77 +33151,47 @@ mod tests {
         // In D2 each went because the other went (the circular count). Lot
         // 1 of the moves: the first says « je viens si tu viens », the
         // other weighs the place for both, once, and they go together.
-        let spouse = i64::from(rules.needs.family.spouse_permille);
-        let (speaker, other) = if w(2).with.is_some() { (2, 3) } else { (3, 2) };
-        assert_eq!(w(speaker).with, Some(BodyId(other)), "{weighed:?}");
-        assert_eq!(w(other).with, None);
+        // Its spouse a whole tie of its notebook, kin (the groups held in
+        // minds, lot 1), left behind a loss counted twice.
+        // The other, hearing it while its own hand is up, may say it back
+        // (the groups held in minds, lot 1: one whose hand is up goes
+        // whatever, so it is no longer « with it » in both worlds): two who
+        // each come if the other comes go together.
+        let spouse = i64::from(rules.needs.moving.tie_permille);
+        assert!(w(2).with.is_some() || w(3).with.is_some(), "{weighed:?}");
         for (b, frame) in [2, 3].into_iter().zip(frames) {
             let w = w(b);
-            assert!(w.worth > 0 && w.worth + frame.ties(-spouse) <= 0, "{w:?}");
+            assert!(w.with.is_none_or(|x| x == BodyId(5 - b)), "{w:?}");
+            assert!(
+                w.worth > 0 && w.worth + frame.ties(-2 * spouse) <= 0,
+                "{w:?}"
+            );
             assert!(w.joined, "{w:?}");
             assert_eq!(brains.minds[&BodyId(b)].ways.home, to);
-            if b == speaker {
-                assert_eq!(w.ties, spouse, "its spouse goes: it pulls");
-            } else {
-                assert_eq!(w.ties, 0, "with it either way: the place alone");
-                assert_eq!(w.balance, w.worth);
-                // Its trial is judged with it beside it either way.
-                assert_eq!(brains.minds[&BodyId(b)].joined_with, vec![BodyId(speaker)]);
-            }
+            assert!(
+                w.ties >= 0 && w.ties <= spouse,
+                "its spouse goes: it pulls, once"
+            );
         }
     }
 
     #[test]
     fn a_spouse_counts_one_companion_in_a_move_its_pull_is_the_familys() {
-        // `count` at the fire, the caller bold, the second a loner who
-        // joins, the third of sociability 60, its spouse or not.
-        let third = |count: u32, gain: i64, spouses: bool| {
-            let (mut world, mut rules, mut brains, _, camp) = deciding(count);
-            rules.needs.company = crate::content::Company::placeholders();
-            // The walk and the family aside here (settling still a
-            // journée): their own tests weigh them.
-            rules.needs.trials.idle_day_permille = 0;
-            rules.needs.family = crate::content::Family::default();
-            for mind in brains.minds.values_mut() {
-                mind.sociable = 60;
-            }
-            brains.minds.get_mut(&BodyId(1)).unwrap().will = 90;
-            // The caller and the second loners: they go (lot D1: the
-            // caller weighs its going as anyone).
-            brains.minds.get_mut(&BodyId(1)).unwrap().sociable = 0;
-            brains.minds.get_mut(&BodyId(2)).unwrap().sociable = 0;
-            if spouses {
-                for (a, b) in [(2, 3), (3, 2)] {
-                    let body = world
-                        .bodies
-                        .iter_mut()
-                        .find(|x| x.id() == BodyId(a))
-                        .unwrap();
-                    body.spouse = Some(BodyId(b));
-                }
-            }
-            calling_at(
-                &world,
-                &mut brains,
-                BodyId(1),
-                Pos::new(camp.x + 40, camp.y),
-                gain,
-            );
-            // The others stay, each busy with a trial of its own.
-            busy(&mut brains, 4..=count);
-            let present: Vec<BodyId> = (1..=count).map(BodyId).collect();
-            let news = decide_evening(&world, &rules, &mut brains, camp, &present);
-            let weighed = weighed_of(&news);
-            assert!(weighed[0].joined, "the loner goes");
-            weighed[1]
-        };
         // Lot D2 of the moves: in a move, a spouse is one companion like a
         // mate (before, three: the same tie counted again beside the
-        // family's `spouse_permille`, which pulls it, tested apart).
-        for (count, gain) in [(6, 400), (10, 250)] {
-            let (mate, spouse) = (third(count, gain, false), third(count, gain, true));
-            assert_eq!(mate.ties, spouse.ties, "{mate:?} {spouse:?}");
-        }
+        // family's `spouse_permille`). The groups held in minds, lot 1: in
+        // the safety of the nights, one by the number, spouse or mate; as
+        // a person, its notebook's weight: a spouse whole, a mate met
+        // yesterday nothing yet.
+        let (world, rules, mut brains, _, to) = notebook_camp();
+        let goes = |_: BodyId| Some(Lives::At(to));
+        let spouse = ties_of((&world, &rules, &brains), to, &[BodyId(2)], &goes);
+        brains.minds.get_mut(&BodyId(1)).unwrap().own[0].kin = false;
+        let mate = ties_of((&world, &rules, &brains), to, &[BodyId(2)], &goes);
+        assert_eq!(mate.safety, spouse.safety, "{mate:?} {spouse:?}");
+        assert!(spouse.safety > 0, "{spouse:?}");
+        let tie = i64::from(rules.needs.moving.tie_permille);
+        assert_eq!((spouse.mine, mate.mine), (tie, 0));
     }
 
     #[test]
@@ -33220,20 +33248,17 @@ mod tests {
                 .find(|w| w.body == BodyId(2))
                 .unwrap()
         };
-        // A loner: its spouse who goes pulls it by the family alone.
+        // The groups held in minds, lot 1: the family section no longer
+        // weighs a move (it weighs a night apart, D61); each of them is a
+        // person of its notebook, kin, once. A loner: its spouse who goes
+        // pulls it; a stranger to the caller feels nothing; its two young
+        // children going with their mother pull it more.
         let (alone, wed) = (second(false, true, 0), second(true, true, 0));
-        assert_eq!(wed.ties - alone.ties, 250);
-        // A stranger to the caller feels no family.
-        assert_eq!(
-            second(true, false, 0).balance,
-            second(false, false, 0).balance
-        );
-        // Its two young children go with their mother: more weight still.
+        assert_eq!(wed.ties, alone.ties, "the family section aside");
+        let stranger = second(true, false, 0);
+        assert!(wed.ties > 0 && stranger.ties == 0, "{wed:?} {stranger:?}");
         let with_children = second(true, true, 2);
-        assert_eq!(
-            with_children.ties - second(false, true, 2).ties,
-            250 + 2 * 100
-        );
+        assert!(with_children.ties > wed.ties, "{with_children:?} {wed:?}");
     }
 
     #[test]
@@ -33389,7 +33414,8 @@ mod tests {
         for going in [&most as &dyn Fn(BodyId) -> bool, &few] {
             let lives = going_to(&world, id, (own, far_off), &[], (going, &|_| None));
             let w = worlds_to(&world, (id, mind), far_off, &lives, &alive);
-            assert_eq!(worlds::attachment(&world, &rules, (body, mind), &w), 0);
+            assert_eq!(mind.figure, None);
+            assert_eq!(worlds::one(&world, &rules, (body, mind), &w, other), 0);
         }
         brains.dependence_nights(&world, &rules);
         assert_eq!(brains.minds[&id].ways.home, own, "it holds to its hearth");
@@ -33411,9 +33437,47 @@ mod tests {
         }
     }
 
+    /// Each mind's notebook holds its kin, whole, where each lives (the
+    /// tests: what living together gives at the dawns, [`Brains::feel_own`]).
+    fn knows_kin(brains: &mut Brains, world: &World) {
+        let homes: BTreeMap<BodyId, Pos> = brains
+            .minds
+            .iter()
+            .map(|(&id, m)| (id, m.ways.home))
+            .collect();
+        for (&id, mind) in &mut brains.minds {
+            let Some(a) = world.body(id) else {
+                continue;
+            };
+            for o in world.bodies() {
+                let b = o.id();
+                let child = o.mother() == Some(id) || o.father() == Some(id);
+                let sibling = a.mother().is_some() && a.mother() == o.mother();
+                let kin = child
+                    || sibling
+                    || a.mother() == Some(b)
+                    || a.father() == Some(b)
+                    || a.spouse() == Some(b)
+                    || o.spouse() == Some(id);
+                if b == id || !kin || mind.close(b).is_some() {
+                    continue;
+                }
+                mind.own.push(circle::Close {
+                    who: b,
+                    weight: 0,
+                    kin: true,
+                    child,
+                    born: o.born_day(),
+                    at: Some(homes.get(&b).copied().unwrap_or(o.pos())),
+                });
+            }
+        }
+    }
+
     /// The law of attachment's rules (8 December 2026): a mother (1) of
     /// thirty, her child (2) of `years` raised by her, a third (3); the
-    /// curve and the full forces of the content, no alarm.
+    /// curve and the full forces of the content, no alarm; each knows its
+    /// kin.
     fn attached(years: u64) -> (World, Content, Brains, BodyId, BodyId) {
         use crate::content::Sex;
         let (mut world, mut rules, mut brains, _, _) = deciding(3);
@@ -33438,6 +33502,7 @@ mod tests {
             mind.attach = 100;
             mind.care = 100;
         }
+        knows_kin(&mut brains, &world);
         (world, rules, brains, mother, child)
     }
 
@@ -33450,28 +33515,40 @@ mod tests {
         // another hearth, leaving here does not leave her: nothing.
         let (mut world, mut rules, mut brains, mother, child) = attached(3);
         assert_eq!(brains.minds[&child].figure, Some(mother));
+        // Her tie in its notebook: kin, whole (the groups held in minds,
+        // lot 1), and the attachment by the curve; the place far beyond
+        // its reach.
+        let kin = i64::from(rules.needs.moving.tie_permille);
         let pull = |world: &World, rules: &Content, brains: &Brains, goes: bool| {
             let going = |b: BodyId| goes && b == mother;
             let mind = &brains.minds[&child];
-            let to = Pos::new(mind.ways.home.x + 200, mind.ways.home.y);
+            let to = Pos::new(mind.ways.home.x + 5000, mind.ways.home.y);
             let lives = going_to(world, child, (mind.ways.home, to), &[], (&going, &|_| None));
             let alive = |b: BodyId| living(world, b);
             let w = worlds_to(world, (child, mind), to, &lives, &alive);
-            worlds::attachment(world, rules, (world.body(child).unwrap(), mind), &w)
+            worlds::one(world, rules, (world.body(child).unwrap(), mind), &w, mother)
         };
-        assert_eq!(pull(&world, &rules, &brains, true), 3000);
-        assert_eq!(pull(&world, &rules, &brains, false), -3000);
-        rules.needs.search = Some(crate::content::Search::placeholders());
+        assert_eq!(pull(&world, &rules, &brains, true), kin + 3000);
+        assert_eq!(pull(&world, &rules, &brains, false), -kin - 3000);
+        // Known to live at a hearth far from both: leaving here does not
+        // leave her.
         let camp = brains.minds[&child].ways.home;
-        brains.minds.get_mut(&mother).unwrap().ways.home = Pos::new(camp.x + 90, camp.y);
-        brains.fire_absent(&world, &rules, &[(camp, vec![mother, child])]);
+        let far = Pos::new(camp.x, camp.y + 5000);
+        brains
+            .minds
+            .get_mut(&child)
+            .unwrap()
+            .own_lives_at(mother, far);
         assert_eq!(
             pull(&world, &rules, &brains, false),
             0,
             "she lives elsewhere"
         );
-        brains.minds.get_mut(&mother).unwrap().ways.home = camp;
-        brains.fire_absent(&world, &rules, &[(camp, vec![mother, child])]);
+        brains
+            .minds
+            .get_mut(&child)
+            .unwrap()
+            .own_lives_at(mother, camp);
         // Apart forty nights: the count fades, the bond does not.
         let dep = rules.needs.dependence.clone();
         for _ in 0..40 {
@@ -33479,11 +33556,16 @@ mod tests {
             brains.attach_figures(&world, &rules);
         }
         assert_eq!(brains.minds[&child].figure, Some(mother));
-        assert_eq!(pull(&world, &rules, &brains, true), 3000);
+        assert_eq!(pull(&world, &rules, &brains, true), kin + 3000);
         // Grown to twelve, by the curve: 30 % at eleven, 10 % at fourteen.
         let per_year = u64::from(world.calendar().days_per_age_year());
         world.set_birth(child, 12 * per_year, crate::content::Sex::Female);
-        assert_eq!(pull(&world, &rules, &brains, true), 3000 * 24 / 100);
+        assert_eq!(pull(&world, &rules, &brains, true), kin + 3000 * 24 / 100);
+        // Grown, the curve stops (the groups held in minds, lot 1: no
+        // floor for life): its mother weighs what they live, kin.
+        rules.needs.ages.attachment_by_age = vec![(5, 100), (8, 60), (11, 30), (14, 10), (16, 0)];
+        world.set_birth(child, 20 * per_year, crate::content::Sex::Female);
+        assert_eq!(pull(&world, &rules, &brains, true), kin);
     }
 
     #[test]
@@ -33554,18 +33636,19 @@ mod tests {
         // The parent's side by the same curve (8 December 2026; before,
         // the share of its need it fed it lately), times its own care.
         let (mut world, mut rules, mut brains, mother, child) = attached(3);
+        let kin = i64::from(rules.needs.moving.tie_permille);
         let left = |world: &World, rules: &Content, brains: &Brains, goes: bool, follows: bool| {
             let going = |b: BodyId| goes && b == child;
             let follow = |b: BodyId| (follows && b == child).then_some(mother);
             let mind = &brains.minds[&mother];
-            let to = Pos::new(mind.ways.home.x + 200, mind.ways.home.y);
+            let to = Pos::new(mind.ways.home.x + 5000, mind.ways.home.y);
             let lives = going_to(world, mother, (mind.ways.home, to), &[], (&going, &follow));
             let alive = |b: BodyId| living(world, b);
             let w = worlds_to(world, (mother, mind), to, &lives, &alive);
-            worlds::family(world, rules, (world.body(mother).unwrap(), mind), &w)
+            worlds::one(world, rules, (world.body(mother).unwrap(), mind), &w, child)
         };
-        assert_eq!(left(&world, &rules, &brains, false, false), -3000);
-        assert_eq!(left(&world, &rules, &brains, true, false), 3000);
+        assert_eq!(left(&world, &rules, &brains, false, false), -kin - 3000);
+        assert_eq!(left(&world, &rules, &brains, true, false), kin + 3000);
         assert_eq!(
             left(&world, &rules, &brains, false, true),
             0,
@@ -33573,15 +33656,22 @@ mod tests {
         );
         // Her care at a quarter: her own children at half.
         brains.minds.get_mut(&mother).unwrap().care = 25;
-        assert_eq!(left(&world, &rules, &brains, false, false), -1500);
+        assert_eq!(left(&world, &rules, &brains, false, false), -kin - 1500);
         brains.minds.get_mut(&mother).unwrap().care = 100;
-        // Her son of fifteen: the floor.
+        // Her son of fifteen: the end of the curve; grown, what they live.
         let per_year = u64::from(world.calendar().days_per_age_year());
         world.set_birth(child, 15 * per_year, crate::content::Sex::Male);
-        assert_eq!(left(&world, &rules, &brains, false, false), -300);
-        // No full force: nothing.
+        brains
+            .minds
+            .get_mut(&mother)
+            .unwrap()
+            .own
+            .iter_mut()
+            .for_each(|c| c.born = world.body(child).unwrap().born_day());
+        assert_eq!(left(&world, &rules, &brains, false, false), -kin - 300);
+        // No full force: kin only.
         rules.needs.dependence.attachment_permille = 0;
-        assert_eq!(left(&world, &rules, &brains, false, false), 0);
+        assert_eq!(left(&world, &rules, &brains, false, false), -kin);
     }
 
     #[test]
@@ -33589,14 +33679,16 @@ mod tests {
         // A carried infant raises no hand at the fire (8 December 2026):
         // its carrier holds it. Its mother carrying it weighs nothing for
         // it; its father weighs it going when she goes.
-        let (mut world, rules, brains, mother, child) = attached(0);
+        let (mut world, rules, mut brains, mother, child) = attached(0);
         let father = BodyId(3);
         world.set_parents(child, Some(mother), Some(father));
         assert!(world.carry(mother, child));
+        knows_kin(&mut brains, &world);
+        let kin = i64::from(rules.needs.moving.tie_permille);
         let left = |parent: BodyId, mother_goes: bool| {
             let going = |b: BodyId| mother_goes && b == mother;
             let mind = &brains.minds[&parent];
-            let to = Pos::new(mind.ways.home.x + 200, mind.ways.home.y);
+            let to = Pos::new(mind.ways.home.x + 5000, mind.ways.home.y);
             let lives = going_to(
                 &world,
                 parent,
@@ -33606,11 +33698,17 @@ mod tests {
             );
             let alive = |b: BodyId| living(&world, b);
             let w = worlds_to(&world, (parent, mind), to, &lives, &alive);
-            worlds::family(&world, &rules, (world.body(parent).unwrap(), mind), &w)
+            worlds::one(
+                &world,
+                &rules,
+                (world.body(parent).unwrap(), mind),
+                &w,
+                child,
+            )
         };
         assert_eq!(left(mother, false), 0, "in her arms");
-        assert_eq!(left(father, true), 3000);
-        assert_eq!(left(father, false), -3000);
+        assert_eq!(left(father, true), kin + 3000);
+        assert_eq!(left(father, false), -kin - 3000);
     }
 
     #[test]
@@ -33716,17 +33814,14 @@ mod tests {
         // Eight at the fire, nobody sociable: company weighs nothing. 1,
         // the boldest, calls east for too little for anyone; 2 holds its
         // own call west, worth 200 to it, and is the father of two young
-        // children whose mother 3 stays, busy with a trial of her own.
-        let second = |family: bool| {
+        // children whose mother 3 stays, busy with a trial of her own, or
+        // of none.
+        let second = |children: bool| {
             let (mut world, mut rules, mut brains, _, camp) = deciding(8);
             rules.needs.company = crate::content::Company::placeholders();
-            // The family by age, without the dependence count (D69).
+            // The care by age, without the dependence count (D69).
             rules.needs.dependence = crate::content::Dependence::default();
-            rules.needs.family = if family {
-                crate::content::Family::placeholders()
-            } else {
-                crate::content::Family::default()
-            };
+            rules.needs.family = crate::content::Family::placeholders();
             rules.needs.trials.idle_day_permille = 0;
             for (&id, mind) in &mut brains.minds {
                 mind.sociable = 0;
@@ -33740,7 +33835,9 @@ mod tests {
             for k in 0..2 {
                 let child = BodyId(7 + k);
                 world.set_birth(child, 5 * 50, crate::Sex::Female);
-                world.set_parents(child, Some(BodyId(3)), Some(BodyId(2)));
+                if children {
+                    world.set_parents(child, Some(BodyId(3)), Some(BodyId(2)));
+                }
             }
             let west = Pos::new(camp.x - 40, camp.y);
             calling_at(
@@ -33762,12 +33859,14 @@ mod tests {
                 west,
             )
         };
-        // No family weighing: it goes alone to its own place, as before.
+        // No children: it goes alone to its own place.
         let (home, calling, trial, _, west) = second(false);
         assert_eq!((home, calling, trial), (west, false, true));
-        // Its two children stay with their mother: 2 × 100 hold it here
-        // against its 200 (amended 30 November 2026: before, it went
-        // whatever). It stays and forgets its call.
+        // Its two children stay with their mother: two whole ties of its
+        // notebook, left a loss twice, hold it here against its 200
+        // (amended 30 November 2026: before, it went whatever; the groups
+        // held in minds, lot 1: before, the family's weight). It stays and
+        // forgets its call.
         let (home, calling, trial, camp, _) = second(true);
         assert_eq!((home, calling, trial), (camp, false, false));
     }
@@ -34143,8 +34242,10 @@ mod tests {
                 .iter()
                 .find(|w| w.body == BodyId(2))
                 .expect("it weighs it tonight");
-            let spouse = i64::from(rules.needs.family.spouse_permille);
-            assert_eq!(w.ties, -spouse, "{w:?}");
+            // Its spouse whole, left at home: a loss, twice (the groups
+            // held in minds, lot 1).
+            let spouse = i64::from(rules.needs.moving.tie_permille);
+            assert_eq!((w.mine, w.ties), (-spouse, -2 * spouse), "{w:?}");
             assert_eq!(w.joined, goes, "{w:?}");
             assert_eq!(brains.minds[&BodyId(2)].ways.home == to, goes);
             assert!(brains.minds.values().all(|m| m.calling.is_none()));
@@ -34186,7 +34287,9 @@ mod tests {
                     _ => (10, 60),
                 };
             }
-            calling_at(&world, &mut brains, BodyId(1), to, 300);
+            // Worth leaving its spouse to a loner (the groups held in
+            // minds, lot 1: its spouse a whole tie, left a loss twice).
+            calling_at(&world, &mut brains, BodyId(1), to, 600);
             // The seven others stay, each busy with a trial of its own.
             busy(&mut brains, 4..=10);
             let present: Vec<BodyId> = (1..=10).map(BodyId).collect();
@@ -36131,10 +36234,10 @@ mod tests {
             .unwrap();
         let grade = fare(&home, &mind.lived, sides, Some(&home), mind.walk(&rules));
         // The groves around, adding up to a day's need (amended 30
-        // November 2026: no further), the water at home, less the company
-        // of its nights; the cold does not count (amended 24 November
-        // 2026).
-        assert_eq!(grade, 1800);
+        // November 2026: no further), the water at home; the cold does not
+        // count (amended 24 November 2026), nor the company of its nights
+        // (the groups held in minds, lot 1).
+        assert_eq!(grade, 2000);
         assert_eq!(home_fare(&rules, &mind), Some(grade));
     }
 
@@ -36184,10 +36287,13 @@ mod tests {
     }
 
     #[test]
-    fn food_beyond_a_days_need_adds_nothing_and_company_decides() {
+    fn food_beyond_a_days_need_adds_nothing_and_company_is_not_in_the_notes() {
         // Two places far apart (each counts only its own food): one gives
         // three and a half days of need of food a day and lonely nights,
-        // the other two days and nights in company; water alike.
+        // the other two days and nights in company; water alike. The
+        // groups held in minds, lot 1: the lonely nights are no longer in
+        // a place's grade; the safety of the nights is one account of a
+        // world, counted once ([`worlds::ties`]).
         let place = |place: PlaceKey, food: u64, losses: [u64; SENSES]| Lived {
             place,
             nights: 1000,
@@ -36208,12 +36314,12 @@ mod tests {
             food_cap,
         };
         let grade = |l: &Lived, cap| fare(l, &notes, (16, 64), None, walk(cap));
-        // No ceiling: the surplus outweighs the company.
-        assert_eq!((grade(&rich, None), grade(&together, None)), (3500, 3000));
+        // No ceiling: the surplus counts.
+        assert_eq!((grade(&rich, None), grade(&together, None)), (4500, 3000));
         // Up to a day's need (amended 30 November 2026): both feed it
-        // fully, the surplus counts nothing, company decides.
+        // fully, the surplus counts nothing.
         let cap = Some(FOOD_CAP_PERMILLE);
-        assert_eq!((grade(&rich, cap), grade(&together, cap)), (1000, 2000));
+        assert_eq!((grade(&rich, cap), grade(&together, cap)), (2000, 2000));
         // Under the need, scarcity counts whole.
         let poor = place((0, 0), 600, [0; SENSES]);
         assert_eq!(fare(&poor, &[poor], (16, 64), None, walk(cap)), 1600);
@@ -36430,7 +36536,7 @@ mod tests {
         let id = BodyId(1);
         let per_year = world.calendar().days_per_cycle();
         let left = place_centre((1, 0), 16);
-        // It lived lonely at (0, 0), its home tried, and better at (1, 0),
+        // It lived thirsty at (0, 0), its home tried, and better at (1, 0),
         // the home it left.
         let judged = |mind: &mut Mind| {
             mind.push = 0;
@@ -36487,10 +36593,16 @@ mod tests {
             &mut alike,
             (0, 0),
             3,
-            &night_with(LONELY, 0, fed.clone()),
+            &night_with([0; SENSES], 0, fed.clone()),
             1000,
         );
-        lived_at(&mut alike, (1, 0), 3, &night_with(LONELY, 0, fed), 1000);
+        lived_at(
+            &mut alike,
+            (1, 0),
+            3,
+            &night_with([0; SENSES], 0, fed),
+            1000,
+        );
         alike.will = 90;
         let news = judged(&mut alike);
         assert!(
@@ -36532,28 +36644,30 @@ mod tests {
         });
         joiner.joined_left = vec![BodyId(3)];
         joiner.joined_ties = 999;
+        knows_kin(&mut brains, &world);
         brains.sync_camps(&world, &rules);
         brains.refresh_ties(&world, &rules);
-        let spouse = i64::from(rules.needs.family.spouse_permille);
-        assert_eq!(
-            brains.minds[&BodyId(2)].joined_ties,
-            -spouse,
-            "its spouse at the home it left holds it back"
+        // The groups held in minds, lot 1: its spouse weighs by the slope
+        // of « near » and a loss twice; the signs tell.
+        let held = brains.minds[&BodyId(2)].joined_ties;
+        assert!(
+            held < 0,
+            "its spouse at the home it left holds it back: {held}"
         );
         // Its spouse came to live with it: once it sees it at its fire
         // (C4, 6 December 2026), the same ties pull it there.
         brains.minds.get_mut(&BodyId(3)).unwrap().ways.home = to;
         brains.sync_camps(&world, &rules);
         brains.refresh_ties(&world, &rules);
-        assert_eq!(
-            brains.minds[&BodyId(2)].joined_ties,
-            -spouse,
-            "not seen yet"
-        );
+        assert_eq!(brains.minds[&BodyId(2)].joined_ties, held, "not seen yet");
         let fire = brains.fire_of(to);
         brains.fire_absent(&world, &rules, &[(fire, vec![BodyId(2), BodyId(3)])]);
+        // The dawn after, its notebook holds where they sat (the groups
+        // held in minds, lot 1: [`Brains::feel_own`], written here).
+        let mind = brains.minds.get_mut(&BodyId(2)).unwrap();
+        mind.own_lives_at(BodyId(3), to);
         brains.refresh_ties(&world, &rules);
-        assert_eq!(brains.minds[&BodyId(2)].joined_ties, spouse);
+        assert!(brains.minds[&BodyId(2)].joined_ties > 0);
         // Its spouse dead: neither.
         world
             .bodies
@@ -36593,12 +36707,17 @@ mod tests {
             caller: Some(BodyId(1)),
             problem: None,
         });
+        knows_kin(&mut brains, &world);
         brains.sync_camps(&world, &rules);
         let fire = brains.fire_of(to);
         brains.fire_absent(&world, &rules, &[(fire, vec![BodyId(2), BodyId(3)])]);
+        // The dawn after, its notebook holds where they sat (the groups
+        // held in minds, lot 1: [`Brains::feel_own`], written here).
+        let mind = brains.minds.get_mut(&BodyId(2)).unwrap();
+        mind.own_lives_at(BodyId(3), to);
         brains.refresh_ties(&world, &rules);
-        let spouse = i64::from(rules.needs.family.spouse_permille);
-        assert_eq!(brains.minds[&BodyId(2)].joined_ties, spouse, "with it");
+        let with = brains.minds[&BodyId(2)].joined_ties;
+        assert!(with > 0, "with it: {with}");
         // Its spouse goes to live elsewhere while it is out: the register
         // knows it at once, it does not.
         let elsewhere = Pos::new(camp.x - 60, camp.y);
@@ -36609,12 +36728,16 @@ mod tests {
             brains.campements().of(BodyId(2))
         );
         brains.refresh_ties(&world, &rules);
-        assert_eq!(brains.minds[&BodyId(2)].joined_ties, spouse, "not seen");
-        // It comes upon its spouse at its new fire: elsewhere, neither.
+        assert_eq!(brains.minds[&BodyId(2)].joined_ties, with, "not seen");
+        // It comes upon its spouse at its new fire, nearer the home it
+        // left than its new one (the groups held in minds, lot 1: by the
+        // slope of « near »): it holds it back.
         let theirs = brains.fire_of(elsewhere);
         brains.fire_absent(&world, &rules, &[(theirs, vec![BodyId(2), BodyId(3)])]);
+        let mind = brains.minds.get_mut(&BodyId(2)).unwrap();
+        mind.own_lives_at(BodyId(3), elsewhere);
         brains.refresh_ties(&world, &rules);
-        assert_eq!(brains.minds[&BodyId(2)].joined_ties, 0, "seen elsewhere");
+        assert!(brains.minds[&BodyId(2)].joined_ties < 0, "seen elsewhere");
     }
 
     #[test]
@@ -36805,24 +36928,16 @@ mod tests {
             &night_with([0; SENSES], 0, fed.clone()),
             1000,
         );
-        // The days lived its will asks (amended 30 November 2026: before,
-        // days of surprise): one for the bold, three for the timid.
+        // The groups held in minds, lot 1 (12 December 2026): its lonely
+        // nights are no longer in the place's notes (the safety of the
+        // nights is one account of a world, counted once): (1, 0) fares
+        // no better, bold or timid. The days its will asks are tested by
+        // `no_move_happens_to_a_place_lived_on_fewer_days_than_its_will_asks`.
         let at = |mind: &Mind| {
             lived_best(&world, &rules, &Store::new(), mind).map(|c| place_of(c.at, 16))
         };
-        mind.will = 0;
-        assert_eq!(at(&mind), None, "one night: not enough");
         mind.will = 90;
-        assert_eq!(at(&mind), Some((1, 0)));
-        lived_at(
-            &mut mind,
-            (1, 0),
-            2,
-            &night_with([0; SENSES], 0, fed.clone()),
-            1000,
-        );
-        mind.will = 0;
-        assert_eq!(at(&mind), Some((1, 0)), "three nights");
+        assert_eq!(at(&mind), None, "the nights' company is not in the notes");
         // The water far away: free to walk, home and water tie: no move.
         let mut mind = Mind::new(Pos::new(5, 5));
         let day = vec![picked((0, 0), 0, 1000), drank((8, 8), 0, 1000)];
@@ -36850,17 +36965,7 @@ mod tests {
         let mut rules = rules();
         rules.needs.trials.home_nights_by_will = vec![(0, 3), (70, 1)];
         let world = field(256, 250, Pos::new(5, 5));
-        let fed = vec![drank((0, 0), 0, 1000), picked((0, 0), 0, 1000)];
-        let mut mind = Mind::new(Pos::new(5, 5));
-        mind.will = 90;
-        lived_at(
-            &mut mind,
-            (0, 0),
-            3,
-            &night_with(LONELY, 0, fed.clone()),
-            1000,
-        );
-        lived_at(&mut mind, (1, 0), 1, &night_with([0; SENSES], 0, fed), 1000);
+        let mut mind = better_next_door();
         // The dawn notes the tile it lay on there.
         for l in mind.lived.iter_mut().filter(|l| l.place == (1, 0)) {
             l.stand = Some(Pos::new(19, 3));
@@ -36884,24 +36989,29 @@ mod tests {
         rules.needs.trials.horizon_seasons = vec![("home".to_owned(), 1)];
         assert_eq!(rules.needs.trials.days_for("home", 50), 12, "a season");
         let side = place_side(&rules);
-        // The old home (0, 0): fed and watered, lonely nights. The new one
-        // (8, 8), lived since the move: fed and watered, in company.
-        let fed =
-            |grove: PlaceKey, water: PlaceKey| vec![picked(grove, 0, 1000), drank(water, 0, 1000)];
-        let lived = |new_nights: [u64; SENSES]| {
+        // The old home (0, 0): fed, half its water. The new one (8, 8),
+        // lived since the move: fed, `new_water` (the groups held in
+        // minds, lot 1: before, lonely nights at the old home, no longer
+        // in a place's notes). Its walk dear enough (8 thousandths of a
+        // day a tile) that neither home reaches the other's water.
+        let fed = |grove: PlaceKey, (water, drunk): (PlaceKey, u64)| {
+            vec![picked(grove, 0, 1000), drank(water, 0, drunk)]
+        };
+        let lived = |new_water: u64| {
             let mut mind = Mind::new(Pos::new(5, 5));
+            mind.walk_kilotile = 8000;
             lived_at(
                 &mut mind,
                 (0, 0),
                 5,
-                &night_with(LONELY, 0, fed((0, 0), (0, 0))),
+                &night_with([0; SENSES], 0, fed((0, 0), ((0, 0), 500))),
                 950,
             );
             lived_at(
                 &mut mind,
                 (8, 8),
                 10,
-                &night_with(new_nights, 0, fed((2, 2), (8, 8))),
+                &night_with([0; SENSES], 0, fed((2, 2), ((8, 8), new_water))),
                 950,
             );
             let before = mind.ways;
@@ -36929,13 +37039,13 @@ mod tests {
             };
             (mind, trial)
         };
-        let (mind, trial) = lived([0; SENSES]);
+        let (mind, trial) = lived(1000);
         let (kept, judged) = judge(&rules, 50, &mind, &trial);
         // The old judge would give it up; the grade keeps it.
         assert!(!judged.during.better_than(&trial.before_days));
         assert!(kept, "graded better than the old home by the margin");
-        // As lonely there as at the old home: no better, given up.
-        let (mind, trial) = lived(LONELY);
+        // As short of water there as at the old home: no better, given up.
+        let (mind, trial) = lived(500);
         assert!(!judge(&rules, 50, &mind, &trial).0);
     }
 
@@ -37032,41 +37142,33 @@ mod tests {
         let calendar = Calendar::new(1, 7200).unwrap().with_cycle(50, 1).unwrap();
         let mut world = World::empty(calendar, map);
         world.spawn_body(Pos::new(5, 5));
-        // Its home (0, 0) lacks a tenth of a day of company each night; a
-        // place near, (1, 0), or some 200 tiles off, (12, 0), lacks none:
-        // each a tenth of a day better. A day's light walks 600 tiles, a
-        // day gathers a day of need.
+        // Its home (0, 0) gives a tenth of a day of water short; a place
+        // near, (2, 0), or some 200 tiles off, (12, 0), a day's: each a
+        // tenth of a day better, the near one's water too far to fetch
+        // from home for less (the groups held in minds, lot 1: before,
+        // lonely nights at home, no longer in a place's notes). A day's
+        // light walks 600 tiles, a day gathers a day of need.
         let with = |place: PlaceKey, lack: u64| {
             let mut mind = Mind::new(Pos::new(5, 5));
             (mind.walk_kilotile, mind.day_tiles) = (13, 600);
             mind.gathered = (1000 * 1000, 1000);
-            lived_at(
-                &mut mind,
-                (0, 0),
-                3,
-                &night_with([0, 0, 0, lack], 0, vec![]),
-                1000,
-            );
-            lived_at(
-                &mut mind,
-                place,
-                1,
-                &night_with([0; SENSES], 0, vec![]),
-                1000,
-            );
+            let home = night_with([0; SENSES], 0, vec![drank((0, 0), 0, 1000 - lack)]);
+            lived_at(&mut mind, (0, 0), 3, &home, 1000);
+            let there = night_with([0; SENSES], 0, vec![drank(place, 0, 1000)]);
+            lived_at(&mut mind, place, 1, &there, 1000);
             mind
         };
         let frame = |mind: &Mind, place: PlaceKey| {
             place::frame(&world, &rules, &Store::new(), mind, place_centre(place, 16))
         };
-        let (near, far_off) = (with((1, 0), 100), with((12, 0), 100));
+        let (near, far_off) = (with((2, 0), 100), with((12, 0), 100));
         // Each move: the walk there, and a day of settling, once (lot D1;
         // before, spread over a season); the gain over the stay expected.
-        assert!(frame(&near, (1, 0)).cost >= 1000);
-        assert!(frame(&far_off, (12, 0)).cost > frame(&near, (1, 0)).cost + 250);
-        assert!(frame(&near, (1, 0)).worth(100) > 0);
+        assert!(frame(&near, (2, 0)).cost >= 1000);
+        assert!(frame(&far_off, (12, 0)).cost > frame(&near, (2, 0)).cost + 250);
+        assert!(frame(&near, (2, 0)).worth(100) > 0);
         assert!(frame(&far_off, (12, 0)).worth(100) <= 0);
-        assert_eq!(goes(&world, &rules, &near).map(|g| g.0), Some((1, 0)));
+        assert_eq!(goes(&world, &rules, &near).map(|g| g.0), Some((2, 0)));
         assert_eq!(goes(&world, &rules, &far_off), None, "not worth the move");
         // Clearly better, the far place repays its cost.
         let far_better = with((12, 0), 300);
@@ -37285,19 +37387,19 @@ mod tests {
         rules
     }
 
-    /// A mind at home (0, 0), alone every night there, and in company
-    /// one night at (1, 0), fed and watered alike: (1, 0) grades better.
+    /// A mind at home (0, 0) that drinks only next door, at (1, 0), its
+    /// walk so dear (40 thousandths of a day a tile) that the water there
+    /// is out of its reach from home: (1, 0)
+    /// grades a day better (the groups held in minds, lot 1: before,
+    /// lonely nights at home, now the safety of the nights, no longer in
+    /// a place's notes).
     fn better_next_door() -> Mind {
-        let fed = vec![drank((0, 0), 0, 1000), picked((0, 0), 0, 1000)];
+        let fed = vec![drank((1, 0), 0, 1000)];
         let mut mind = Mind::new(Pos::new(5, 5));
-        lived_at(
-            &mut mind,
-            (0, 0),
-            3,
-            &night_with(LONELY, 0, fed.clone()),
-            1000,
-        );
-        lived_at(&mut mind, (1, 0), 1, &night_with([0; SENSES], 0, fed), 1000);
+        mind.walk_kilotile = 40_000;
+        let night = night_with([0; SENSES], 0, fed);
+        lived_at(&mut mind, (0, 0), 3, &night, 1000);
+        lived_at(&mut mind, (1, 0), 1, &night, 1000);
         mind.will = 90;
         mind
     }
@@ -37316,14 +37418,16 @@ mod tests {
         let rules = {
             let mut r = moving_rules();
             r.needs.doubt = None;
+            r.needs.trials.home_nights_by_will = vec![(0, 5), (70, 1)];
             r
         };
         let world = field(256, 250, Pos::new(5, 5));
         let mut mind = better_next_door();
         mind.push = 1000;
-        // Better graded, pushed hard, but lived a night where the timid
-        // ask three: no move (amended 30 November 2026: before, a
-        // surprise was asked whatever the days).
+        // Better graded, pushed hard, but lived four days (a night and
+        // three days drinking there) where the timid ask five: no move
+        // (amended 30 November 2026: before, a surprise was asked whatever
+        // the days).
         mind.will = 0;
         assert_eq!(
             call_move(&world, &rules, &Store::new(), (BodyId(1), 3, 0), &mut mind),
@@ -37375,14 +37479,6 @@ mod tests {
             r.needs.doubt = None;
             r
         };
-        // Its walk dear enough (8 thousandths of a day a tile) that the
-        // gain a calm mind sees next door does not repay settling and the
-        // walk.
-        let better_next_door = || {
-            let mut mind = better_next_door();
-            mind.walk_kilotile = 8000;
-            mind
-        };
         let world = field(256, 250, Pos::new(5, 5));
         let frame = |push: u64| {
             let mut mind = better_next_door();
@@ -37415,8 +37511,14 @@ mod tests {
             assert_eq!(!news.is_empty(), best, "called when worth its cost");
             !news.is_empty()
         };
-        let calls = |push: u64, surprise: u64| calls_with(better_next_door(), push, surprise);
-        // Next door a day of company better: worth it pushed, not calm,
+        // Its walk so dear (150 thousandths of a day a tile) that the gain
+        // a calm mind sees next door does not repay settling and the walk.
+        let calls = |push: u64, surprise: u64| {
+            let mut mind = better_next_door();
+            mind.walk_kilotile = 150_000;
+            calls_with(mind, push, surprise)
+        };
+        // Next door a day of water better: worth it pushed, not calm,
         // even with a huge surprise.
         assert!(!calls(0, 0));
         assert!(!calls(0, 4000));
@@ -37435,7 +37537,7 @@ mod tests {
         let same_next_door = || {
             let fed = vec![drank((0, 0), 0, 1000), picked((0, 0), 0, 1000)];
             let mut mind = Mind::new(Pos::new(5, 5));
-            let night = night_with(LONELY, 0, fed);
+            let night = night_with([0; SENSES], 0, fed);
             lived_at(&mut mind, (0, 0), 3, &night, 1000);
             lived_at(&mut mind, (1, 0), 1, &night, 1000);
             mind.will = 90;
@@ -38756,7 +38858,7 @@ mod tests {
     /// Lot D2 of the moves (law 4): a body at the fire with nine others of
     /// its own, `weights` theirs (the first a sister when `kin`), all at
     /// home; a stranger proposes a place 40 tiles off.
-    fn own_at_fire(weights: [u32; 9], kin: bool) -> (World, Content, Mind) {
+    fn own_at_fire(weights: [i32; 9], kin: bool) -> (World, Content, Mind) {
         let mut rules = rules();
         rules.needs.moving = crate::content::Moving::placeholders();
         rules.needs.company = crate::content::Company::placeholders();
@@ -38771,10 +38873,12 @@ mod tests {
         mind.own = (2..=10)
             .zip(weights)
             .map(|(b, weight)| circle::Close {
+                child: false,
+                born: 0,
                 who: BodyId(b),
                 weight,
                 kin: kin && b == 2,
-                at: Pos::new(5, 5),
+                at: Some(Pos::new(5, 5)),
             })
             .collect();
         (world, rules, mind)
@@ -38820,26 +38924,31 @@ mod tests {
         let most = weighed_own((&world, &rules, &mind), 400, &|b| b.0 <= 8);
         assert!(alone.mine < 0 && most.mine > 0, "{alone:?} {most:?}");
         assert!(!alone.joined && most.joined, "{alone:?} {most:?}");
-        // Beside it the company of D53, saturated past six: going alone
-        // it lacks a whole day of it.
-        assert_eq!(alone.ties - alone.mine, -1000, "{alone:?}");
+        // Beside it the safety of the nights (D53's company, the groups
+        // held in minds, lot 1), saturated past six: going alone it lacks
+        // nearly a whole day of it, a loss counted twice, as each of its
+        // own left.
+        assert!(alone.safety < -1900, "{alone:?}");
+        assert_eq!(alone.ties, 2 * alone.mine + alone.safety, "{alone:?}");
     }
 
     #[test]
     fn a_family_going_alone_is_held_by_the_share_of_its_own_left() {
         // Lot D2 of the moves, law 4 (the synthesis: « une famille peut
         // partir, mais rejoint des siens plutôt que vivre seule »): its
-        // spouse and two children lie by it each night (heavy counts),
-        // six campmates share its fire. One of its own is one of its own:
-        // its family going with it, two thirds of its own stay, and hold
-        // it; the whole camp going, they pull.
-        let (world, rules, mut mind) = own_at_fire([900, 900, 900, 24, 24, 24, 24, 24, 24], false);
+        // spouse and two children lie by it each night, six campmates
+        // have shared its fire a season. One of its own is one of its
+        // own, whole at most (the groups held in minds, lot 1): its family
+        // going with it, two thirds of its own stay, and hold it; the
+        // whole camp going, they pull.
+        let (world, rules, mut mind) =
+            own_at_fire([900, 900, 900, 400, 400, 400, 400, 400, 400], false);
         for c in mind.own.iter_mut().take(3) {
             c.kin = true;
         }
         let family = weighed_own((&world, &rules, &mind), 100, &|b| b.0 <= 4);
         let camp = weighed_own((&world, &rules, &mind), 100, &|b| b.0 <= 10);
-        assert!(family.mine < -300 && camp.mine > 300, "{family:?} {camp:?}");
+        assert!(family.mine < -250 && camp.mine > 250, "{family:?} {camp:?}");
         assert!(!family.joined && camp.joined, "{family:?} {camp:?}");
     }
 
@@ -38854,12 +38963,208 @@ mod tests {
         assert!(own_best(&world, &rules, &memory, (BodyId(1), &mind)).is_none());
         let there = Pos::new(45, 5);
         for c in mind.own.iter_mut().filter(|c| !c.kin) {
-            c.at = there;
+            c.at = Some(there);
         }
         let (c, ours, balance) =
             own_best(&world, &rules, &memory, (BodyId(1), &mind)).expect("where its own live");
         assert_eq!(c.at, there);
         assert!(ours > 0 && balance > 0, "{ours} {balance}");
+    }
+
+    /// The groups held in minds, lot 1 (12 December 2026): a camp of four,
+    /// 1 and 2 wed, 3 their newborn, 4 a campmate; the placeholders'
+    /// moving and company and the law of attachment; 1 sociable, its
+    /// reach ten tiles, its notebook holding its spouse at the camp. The
+    /// place 5,000 tiles off.
+    fn notebook_camp() -> (World, Content, Brains, Pos, Pos) {
+        let (mut world, mut rules, mut brains, _, camp) = deciding(4);
+        rules.needs.moving = crate::content::Moving::placeholders();
+        rules.needs.company = crate::content::Company::placeholders();
+        rules.needs.dependence = crate::content::Dependence {
+            days: 8,
+            near_tiles: 2,
+            people: 4,
+            attachment_percent: (100, 100),
+            alarm_percent: 0,
+            keeps_to_permille: 500,
+            attachment_permille: 3000,
+        };
+        wed(&mut world, BodyId(1), BodyId(2));
+        world.set_parents(BodyId(3), Some(BodyId(2)), Some(BodyId(1)));
+        let m = brains.minds.get_mut(&BodyId(1)).unwrap();
+        m.sociable = 100;
+        m.care = 100;
+        m.reach = (10_000, 1000);
+        m.own = vec![circle::Close {
+            who: BodyId(2),
+            weight: 0,
+            kin: true,
+            child: false,
+            born: 0,
+            at: Some(camp),
+        }];
+        (world, rules, brains, camp, Pos::new(camp.x + 5000, camp.y))
+    }
+
+    /// 1's ties going to `to`, those `seen` at its fire, each living where
+    /// `lives` says (else where its notebook keeps it).
+    fn ties_of(
+        (world, rules, brains): (&World, &Content, &Brains),
+        to: Pos,
+        seen: &[BodyId],
+        lives: &dyn Fn(BodyId) -> Option<Lives>,
+    ) -> worlds::Ties {
+        let mind = &brains.minds[&BodyId(1)];
+        worlds::ties(
+            world,
+            rules,
+            (world.body(BodyId(1)).unwrap(), mind),
+            &Worlds {
+                from: mind.ways.home,
+                to,
+                seen,
+                lives,
+                alive: &|_| true,
+            },
+        )
+    }
+
+    #[test]
+    fn each_person_counts_once_a_gain_once_a_loss_twice() {
+        // The projection audit, § 3.1 (I1, I3): its spouse weighs once,
+        // where it will live, whether also seen at the fire or not; going
+        // to it is a gain counted once, leaving it a loss counted twice.
+        let (world, rules, brains, camp, to) = notebook_camp();
+        let tie = i64::from(rules.needs.moving.tie_permille);
+        let all = (&world, &rules, &brains);
+        let stays = |_: BodyId| Some(Lives::At(camp));
+        let goes = |_: BodyId| Some(Lives::At(to));
+        let unseen = ties_of(all, to, &[], &stays);
+        let seen = ties_of(all, to, &[BodyId(2)], &stays);
+        assert_eq!(unseen.mine, -tie);
+        assert_eq!(
+            (seen.mine, seen.safety),
+            (unseen.mine, unseen.safety),
+            "once"
+        );
+        assert_eq!(seen.per_day - seen.safety_held, -2 * tie, "a loss twice");
+        let there = ties_of(all, to, &[BodyId(2)], &goes);
+        assert_eq!(there.mine, tie);
+        assert_eq!(there.per_day - there.safety_held, tie, "a gain once");
+        // The safety too: alone there, a loss twice; joining them, a gain
+        // once.
+        assert!(
+            seen.safety < 0 && seen.safety_held == 2 * seen.safety,
+            "{seen:?}"
+        );
+        assert!(
+            there.safety > 0 && there.safety_held == there.safety,
+            "{there:?}"
+        );
+    }
+
+    #[test]
+    fn the_safety_is_counted_once_from_the_number_who_sleep_near() {
+        // D53's company becomes one account of a world (lot 1): what it
+        // lacks with those who will sleep near it, by their number; the
+        // same whether they are in its notebook or only seen at the fire,
+        // never one tie each.
+        let (world, rules, mut brains, camp, to) = notebook_camp();
+        let all: Vec<BodyId> = (2..=4).map(BodyId).collect();
+        let stay = |_: BodyId| Some(Lives::At(camp));
+        let lack = |others: u64| {
+            i64::try_from(rules.needs.company.lacking_hundredths(100, others * 100)).unwrap()
+        };
+        let seen = ties_of((&world, &rules, &brains), to, &all, &stay);
+        assert_eq!(seen.safety, lack(3) - lack(0));
+        brains
+            .minds
+            .get_mut(&BodyId(1))
+            .unwrap()
+            .own
+            .extend([3, 4].map(|b| circle::Close {
+                who: BodyId(b),
+                weight: 100,
+                kin: false,
+                child: false,
+                born: 0,
+                at: Some(camp),
+            }));
+        let known = ties_of((&world, &rules, &brains), to, &all, &stay);
+        assert_eq!(known.safety, seen.safety, "the number, not the ties");
+        assert!(known.mine < seen.mine, "the two campmates weigh as persons");
+    }
+
+    #[test]
+    fn a_child_never_seen_weighs_as_with_its_mother() {
+        // Fenush (the projection audit, I7): his newborn, never seen, was
+        // believed « at his home » and held him there. A child it knows is
+        // coming (its mother seen with child by it) lives with its mother.
+        let (world, rules, mut brains, camp, to) = notebook_camp();
+        let tie = i64::from(rules.needs.moving.tie_permille);
+        brains
+            .minds
+            .get_mut(&BodyId(1))
+            .unwrap()
+            .own_lives_at(BodyId(2), to);
+        let all = (&world, &rules, &brains);
+        let none = |_: BodyId| None;
+        let without = ties_of(all, to, &[], &none);
+        assert_eq!(without.mine, tie, "the child in the world is not read");
+        brains.minds.get_mut(&BodyId(1)).unwrap().expecting = vec![(BodyId(2), 0)];
+        let with = ties_of((&world, &rules, &brains), to, &[], &none);
+        let born = tie + i64::try_from(child_care(&rules, &brains.minds[&BodyId(1)], 0)).unwrap();
+        assert_eq!(with.mine, tie + born, "with its mother, there");
+        // She back at the camp, it holds him here.
+        brains
+            .minds
+            .get_mut(&BodyId(1))
+            .unwrap()
+            .own_lives_at(BodyId(2), camp);
+        let held = ties_of((&world, &rules, &brains), to, &[], &none);
+        assert_eq!(held.mine, -tie - born);
+    }
+
+    #[test]
+    fn one_not_seen_leaving_lives_where_last_seen_never_at_home_by_default() {
+        // The projection audit, Q8: where its notebook last saw it live;
+        // never seen living anywhere, nowhere (it weighs nothing), never
+        // « at its home ».
+        let (world, rules, mut brains, camp, to) = notebook_camp();
+        let tie = i64::from(rules.needs.moving.tie_permille);
+        let none = |_: BodyId| None;
+        // Its spouse in the world at the camp, last seen by it at the
+        // place: she lives there as far as it knows.
+        brains
+            .minds
+            .get_mut(&BodyId(1))
+            .unwrap()
+            .own_lives_at(BodyId(2), to);
+        let t = ties_of((&world, &rules, &brains), to, &[], &none);
+        assert_eq!(t.mine, tie, "where it last saw her, not where she is");
+        brains.minds.get_mut(&BodyId(1)).unwrap().own[0].at = None;
+        let t = ties_of((&world, &rules, &brains), to, &[], &none);
+        assert_eq!(
+            t.mine, 0,
+            "never seen living anywhere: nowhere, not at its home"
+        );
+        let _ = camp;
+    }
+
+    #[test]
+    fn nothing_is_read_from_the_world_a_death_not_learnt_still_weighs() {
+        // The projection audit, I7: alive or not and where, only the
+        // notebook. Its spouse dead in the world, unheard: she weighs as
+        // before; its child in the world, never seen nor expected:
+        // nothing.
+        let (mut world, rules, brains, _, to) = notebook_camp();
+        let tie = i64::from(rules.needs.moving.tie_permille);
+        let none = |_: BodyId| None;
+        let before = ties_of((&world, &rules, &brains), to, &[], &none);
+        world.die(BodyId(2), crate::Death::Dehydrated, &rules, &mut Vec::new());
+        let after = ties_of((&world, &rules, &brains), to, &[], &none);
+        assert_eq!(after.mine, before.mine);
+        assert_eq!(after.mine, -tie, "the child of the world is not read");
     }
 
     #[test]
@@ -38876,16 +39181,16 @@ mod tests {
             points,
             at: None,
             kin,
+            child: false,
+            born: 0,
         };
-        let home = Pos::new(5, 5);
         mind.circle_dawn(
             &rules,
             &[shared(2, 1000, true), shared(3, 1000, false)],
-            home,
             &|_| true,
         );
         for _ in 0..16 {
-            mind.circle_dawn(&rules, &[shared(4, 30, false)], home, &|_| true);
+            mind.circle_dawn(&rules, &[shared(4, 30, false)], &|_| true);
         }
         let weight = |mind: &Mind, b: u32| {
             mind.own
@@ -38900,15 +39205,17 @@ mod tests {
             weight(&mind, 4).unwrap() > 300,
             "the newcomer lived with each night"
         );
-        // Thirty others, one night each: the memory keeps twice the
-        // circle, the circle counts its size and its kin.
-        let many: Vec<circle::Shared> = (10..40).map(|b| shared(b, 5, false)).collect();
-        mind.circle_dawn(&rules, &many, home, &|_| true);
+        // More others than twice the circle, one night each: the memory
+        // keeps twice the circle, the circle counts its size and its kin.
         let size = usize::try_from(rules.needs.moving.circle_size).unwrap();
+        let many: Vec<circle::Shared> = (10..u32::try_from(12 + 2 * size).unwrap())
+            .map(|b| shared(b, 5, false))
+            .collect();
+        mind.circle_dawn(&rules, &many, &|_| true);
         assert_eq!(mind.own.len(), 1 + 2 * size);
         assert_eq!(mind.circle(&rules).count(), 1 + size);
         // One believed dead leaves it.
-        mind.circle_dawn(&rules, &[], home, &|b| b != BodyId(3));
+        mind.circle_dawn(&rules, &[], &|b| b != BodyId(3));
         assert_eq!(weight(&mind, 3), None);
     }
 
@@ -38983,10 +39290,12 @@ mod tests {
         let to = Pos::new(camp.x + 40, camp.y);
         brains.minds.get_mut(&BodyId(1)).unwrap().own = (2..=6)
             .map(|k| circle::Close {
+                child: false,
+                born: 0,
                 who: BodyId(k),
                 weight: 500,
                 kin: false,
-                at: camp,
+                at: Some(camp),
             })
             .collect();
         let worth_of = |brains: &Brains| {
@@ -39019,26 +39328,32 @@ mod tests {
         for b in [2, 3] {
             let mind = brains.minds.get_mut(&BodyId(b)).unwrap();
             mind.reach = (10_000, 1000);
-            // Her own there; his only through her.
-            let hers = if b == 2 { 20..26 } else { 20..20 };
-            mind.own = hers
+            // Her own there; his in-laws known a little, through her.
+            let (weight, kin) = if b == 2 { (900, true) } else { (2, false) };
+            mind.own = (20..26)
                 .map(|k| circle::Close {
+                    child: false,
+                    born: 0,
                     who: BodyId(k),
-                    weight: 900,
-                    kin: true,
-                    at: to,
+                    weight,
+                    kin,
+                    at: Some(to),
                 })
                 .chain(std::iter::once(circle::Close {
+                    child: false,
+                    born: 0,
                     who: BodyId(5 - b),
                     weight: 900,
                     kin: true,
-                    at: camp,
+                    at: Some(camp),
                 }))
                 .chain(others.iter().map(|&o| circle::Close {
+                    child: false,
+                    born: 0,
                     who: o,
                     weight: 2,
                     kin: false,
-                    at: camp,
+                    at: Some(camp),
                 }))
                 .collect();
         }
@@ -39113,10 +39428,12 @@ mod tests {
         let caller = brains.minds.get_mut(&BodyId(1)).unwrap();
         (caller.push, caller.sociable, caller.will) = (1000, 0, 90);
         brains.minds.get_mut(&BodyId(2)).unwrap().own = vec![circle::Close {
+            child: false,
+            born: 0,
             who: BodyId(1),
             weight: 900,
             kin: true,
-            at: camp,
+            at: Some(camp),
         }];
         calling_at(&world, &mut brains, BodyId(1), to, 150);
         let present: Vec<BodyId> = (1..=6).map(BodyId).collect();
@@ -39127,7 +39444,7 @@ mod tests {
                 .own
                 .iter()
                 .find(|c| c.who == BodyId(1))
-                .map(|c| c.at)
+                .and_then(|c| c.at)
         };
         assert_eq!(at(&brains), Some(to));
         brains.feel_own(&world, &rules, &[(camp, present.clone())]);
@@ -39266,10 +39583,12 @@ mod tests {
         let joiner = brains.minds.get_mut(&BodyId(1)).unwrap();
         joiner.own = (2..=4)
             .map(|b| circle::Close {
+                child: false,
+                born: 0,
                 who: BodyId(b),
                 weight: 30,
                 kin: false,
-                at: to,
+                at: Some(to),
             })
             .collect();
         brains.refresh_ties(&world, &rules);

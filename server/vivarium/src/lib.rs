@@ -3407,7 +3407,7 @@ pub fn run_watched(
             let season = u32::try_from(tick / ticks_per_season).unwrap_or(u32::MAX);
             well_probe.season_ended((&world, &brains), (tick / ticks_per_day, alive), season);
             trust_probe.season_ended((&world, &brains, content), tick / ticks_per_day);
-            circles.push((tick / ticks_per_day, brains.circles_held()));
+            circles.push((tick / ticks_per_day, brains.circles_held(&world, content)));
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
         let age_year = (tick - 1) / ticks_per_age_year + 1;

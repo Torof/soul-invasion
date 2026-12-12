@@ -3832,6 +3832,12 @@ pub struct Moving {
     /// The points of a dawn's fire shared.
     #[serde(default = "Moving::default_circle_fire_points")]
     pub circle_fire_points: u32,
+    /// What a whole tie of the notebook weighs a journée, in per mille of
+    /// a day of need (the groups held in minds, lot 1, 12 December 2026):
+    /// kin at once, another by the life shared up to a season of nights
+    /// lying near. 0: the learnt ties weigh nothing.
+    #[serde(default = "Moving::default_tie_permille")]
+    pub tie_permille: u32,
 }
 
 impl Default for Moving {
@@ -3854,6 +3860,7 @@ impl Default for Moving {
             circle_near_tiles: 0,
             circle_walk_points: 0,
             circle_fire_points: 0,
+            tie_permille: 0,
         }
     }
 }
@@ -3879,6 +3886,7 @@ impl Moving {
             circle_near_tiles: Self::default_circle_near_tiles(),
             circle_walk_points: Self::default_circle_walk_points(),
             circle_fire_points: Self::default_circle_fire_points(),
+            tie_permille: Self::default_tie_permille(),
         }
     }
 
@@ -3899,7 +3907,7 @@ impl Moving {
     }
 
     fn default_circle_size() -> u32 {
-        12
+        40
     }
 
     fn default_circle_keep_permille() -> u32 {
@@ -3922,6 +3930,10 @@ impl Moving {
         1
     }
 
+    fn default_tie_permille() -> u32 {
+        100
+    }
+
     /// Whether anybody can be surprised, and so move home.
     #[must_use]
     pub fn on(&self) -> bool {
@@ -3939,9 +3951,10 @@ impl Moving {
                 "moving: stay_keep_permille at most 1000, loss_percent 100 to 1000",
             ));
         }
-        if self.circle_keep_permille > 1000 || self.circle_size > 1000 {
+        if self.circle_keep_permille > 1000 || self.circle_size > 1000 || self.tie_permille > 10_000
+        {
             return Err(ContentError::Needs(
-                "moving: circle_keep_permille and circle_size at most 1000",
+                "moving: circle_keep_permille and circle_size at most 1000, tie_permille 10000",
             ));
         }
         Ok(())

@@ -124,7 +124,7 @@ pub(super) fn carer_of(
 /// study of the families on the move: the leash was the last place that
 /// still read who fed it, so a child of three who gathered for itself
 /// was held by nobody all day): its figure, alive, while its attachment
-/// ([`super::attachment_force`]: the curve at its age, its innate
+/// ([`super::attachment_force_in`]: the curve at its age, its innate
 /// attachment, the alarm its body feels, the dark among it) is at least
 /// `dependence.keeps_to_permille` of the full force; never when carried
 /// (its carrier holds it). With innate attachment and no alarm, to some
