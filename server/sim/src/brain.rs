@@ -22619,17 +22619,34 @@ type Hands<'a> = (
     &'a BTreeSet<(BodyId, BodyId)>,
 );
 
-/// The plants `mind` knows bearing now within its reach of `at` (O14):
-/// the land known around a place, the places found bare left out
-/// ([`Place::bearing_count`], D55).
-fn plants_near(rules: &Content, mind: &Mind, at: Pos) -> u64 {
+/// What `mind` saw missing around `at`, per mille (the destination cap,
+/// 12 December 2026): of the plants it knows within its reach of `at`,
+/// their kind believed in season, the share it found bare (D55). Only
+/// what it saw missing lowers a place, never the count of plants it
+/// knows: a plant it never saw is not a plant missing, and knowing one
+/// plant there or ten, none found bare, is nothing missing (trial 3,
+/// seeds 611 and 733: a place known by a few plants was capped hard, one
+/// known by none not at all).
+fn missing_near(rules: &Content, mind: &Mind, at: Pos) -> u64 {
     let side = place_side(rules);
     let reach = i64::try_from(mind.reach_tiles(rules)).unwrap_or(i64::MAX);
-    mind.places
-        .iter()
-        .filter(|(key, _)| far(place_centre(**key, side), at) <= reach.saturating_mul(reach))
-        .map(|(_, place)| u64::from(place.bearing_count(&mind.seasons)))
-        .sum()
+    let (mut known, mut bare) = (0_u64, 0_u64);
+    for (key, place) in &mind.places {
+        if far(place_centre(*key, side), at) > reach.saturating_mul(reach) {
+            continue;
+        }
+        for seen in &place.kinds {
+            let Some(bears) = mind.seasons.now(seen.kind) else {
+                continue;
+            };
+            let plants = u64::from(seen.plants.max(1));
+            known += plants;
+            if place.is_spent(seen.kind, bears.year) {
+                bare += plants;
+            }
+        }
+    }
+    (bare * 1000).checked_div(known).unwrap_or(0)
 }
 
 /// `hours` lived among `others`, in thousandths of an hour with each
@@ -22651,24 +22668,20 @@ fn shared_hours(talk: u32, hours: u32, others: usize) -> u32 {
 
 /// What a mouth gets a journée at a place, per mille of its need (food
 /// per mouth, 12 December 2026; the projection audit § 3.2, the project
-/// lead: « la nourriture vaut ce qu'elle nourrit »): the least of what
-/// its gatherers bring back shared among its mouths (`returns`, what one
-/// gathers there a journée, the young gathering nothing), of the land
-/// known around shared among them (`plants` bearing: a plant each while
-/// there are enough, O14, the minds knowing no plant's load; none known,
-/// nothing to share), and of its need: food beyond every mouth's need
-/// counts nothing (nothing is kept yet).
-fn mouth_share(returns: i64, (heads, young): (u64, u64), plants: u64) -> i64 {
+/// lead: « la nourriture vaut ce qu'elle nourrit »): what its gatherers
+/// bring back shared among its mouths (`returns`, what one gathers there
+/// a journée, the young gathering nothing), less the share of the land
+/// around it saw missing there (`missing`, per mille: [`missing_near`],
+/// the plants found bare, D55), up to its need: food beyond every
+/// mouth's need counts nothing (nothing is kept yet). The count of
+/// plants it knows caps nothing (the destination cap, 12 December 2026).
+fn mouth_share(returns: i64, (heads, young): (u64, u64), missing: u64) -> i64 {
     let heads = heads.max(1);
     let gatherers = heads - young.min(heads - 1);
     let fed =
         returns.max(0) * i64::try_from(gatherers).unwrap_or(1) / i64::try_from(heads).unwrap_or(1);
-    let land = if plants == 0 {
-        1000
-    } else {
-        i64::try_from(plants.min(heads) * 1000 / heads).unwrap_or(1000)
-    };
-    fed.min(land).min(1000)
+    let left = i64::try_from(1000 - missing.min(1000)).unwrap_or(0);
+    (fed * left / 1000).min(1000)
 }
 
 /// What a mouth gets at `mind`'s home in the world « I stay », as it will
@@ -22676,10 +22689,10 @@ fn mouth_share(returns: i64, (heads, young): (u64, u64), plants: u64) -> i64 {
 /// world), per mille of its need: what a mouth got there lately, as it
 /// heard the light returns at its fire each journée
 /// ([`Mind::home_share`]). Nothing heard there yet: its own notes of its
-/// home, no more than the land known around it shares among the `mouths`
-/// there (the places found bare left out). What was heard is not capped
-/// by the land it knows: the returns heard are the land feeding those
-/// mouths, and a plant it never saw is not a plant missing (trial 1 of
+/// home shared among the `mouths` there, less what it saw missing
+/// around it ([`mouth_share`], the destination's one law). What was
+/// heard is not lowered again: the returns heard are the land feeding
+/// those mouths, and a plant it never saw is not a plant missing (trial 1 of
 /// 12 December 2026, seed 611: Anken, at a fire of 22 where a mouth got a
 /// full day, knew a handful of plants around it and believed home fed
 /// her a fifth of a day; she left her husband for it).
@@ -22688,12 +22701,8 @@ fn stay_share(rules: &Content, mind: &Mind, mouths: (u64, u64)) -> i64 {
     match mind.home_share {
         (sum, weight, at) if weight > 0 && at == home => i64::try_from(sum / weight).unwrap_or(0),
         _ => {
-            let fed = own_food(rules, mind, home).map_or(1000, |f| mouth_share(f, mouths, 0));
-            fed.min(mouth_share(
-                1000,
-                (mouths.0, 0),
-                plants_near(rules, mind, home),
-            ))
+            let missing = missing_near(rules, mind, home);
+            own_food(rules, mind, home).map_or(1000, |f| mouth_share(f, mouths, missing))
         }
     }
 }
@@ -22721,7 +22730,7 @@ fn place_delta(
     let there = mouth_share(
         holds,
         (ties.heads, ties.young),
-        plants_near(rules, mind, to),
+        missing_near(rules, mind, to),
     );
     let d = there - stay;
     let raise = 1000 + urgency(world, rules, body.id());
@@ -38296,21 +38305,50 @@ mod tests {
     fn food_per_mouth_reaches_up_to_need_and_no_further() {
         // The projection audit § 3.2 (the project lead: « la nourriture
         // vaut ce qu'elle nourrit »): what its gatherers bring back shared
-        // among its mouths, the young gathering nothing, the land known
-        // shared among them; beyond every mouth's need, nothing more.
+        // among its mouths, the young gathering nothing, less what was
+        // seen missing there; beyond every mouth's need, nothing more.
         assert_eq!(mouth_share(600, (1, 0), 0), 600);
         assert_eq!(mouth_share(1500, (1, 0), 0), 1000, "up to its need");
         assert_eq!(mouth_share(3000, (4, 0), 0), 1000);
         assert_eq!(mouth_share(1200, (4, 2), 0), 600, "two gather for four");
-        assert_eq!(
-            mouth_share(1000, (10, 0), 4),
-            400,
-            "four plants, ten mouths"
-        );
-        assert_eq!(mouth_share(1000, (3, 0), 40), 1000);
+        assert_eq!(mouth_share(1000, (10, 0), 600), 400, "six tenths bare");
+        assert_eq!(mouth_share(1000, (3, 0), 1000), 0, "all found bare");
         assert_eq!(mouth_share(-5, (3, 0), 0), 0);
         // A lone child still eats what is brought back to it.
         assert_eq!(mouth_share(800, (1, 1), 0), 800);
+    }
+
+    #[test]
+    fn a_place_is_lowered_only_by_what_was_seen_missing_there() {
+        // The destination cap (12 December 2026): knowing no plant at a
+        // place, one or ten, none found bare, its worth is the same; the
+        // plants found bare there lower it, by their share.
+        let (world, rules, id, _) = by_a_ripe_bramble(0);
+        let here = world.body(id).unwrap().pos();
+        let side = place_side(&rules);
+        let own = place_of(here, side);
+        let to = place_centre(own, side);
+        let food = food_now(&world, &rules);
+        let bramble = food.numbers["bramble"];
+        let year = food.now(bramble).unwrap().year;
+        let worth = |bearing: u16, bare: u16| {
+            let mut mind = Mind::new(here);
+            mind_saw_seasons(&food, &mut mind);
+            if bearing > 0 {
+                mind.places.insert(own, place_with(&food, bramble, bearing));
+            }
+            if bare > 0 {
+                let mut place = place_with(&food, bramble, bare);
+                place.spend(bramble, year);
+                mind.places.insert((own.0 + 1, own.1), place);
+            }
+            mouth_share(800, (4, 0), missing_near(&rules, &mind, to))
+        };
+        assert_eq!(worth(0, 0), 800, "no plant known: nothing missing");
+        assert_eq!(worth(1, 0), 800, "one plant known");
+        assert_eq!(worth(10, 0), 800, "ten plants known");
+        assert_eq!(worth(10, 10), 400, "half the plants found bare");
+        assert_eq!(worth(0, 10), 0, "all found bare");
     }
 
     #[test]
