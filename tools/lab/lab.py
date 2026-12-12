@@ -1076,7 +1076,9 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 s, r = found
                 year = (q.get("an") or [""])[0]
-                body = plain.run_body(s, r, self.lab.store.load(s["name"], r["name"]), store=self.lab.store,
+                d = self.lab.store.load(s["name"], r["name"])
+                reading.use_names(d)
+                body = plain.run_body(s, r, d, store=self.lab.store,
                                       year=int(year) if year.isdigit() else None)
                 self._page(page(f"Run {r['name']}", body, "lire", self.port))
         elif url.path.startswith("/trajets/"):
@@ -1085,7 +1087,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._page(not_found(self.port, "Run introuvable"), 404)
             else:
                 s, r = found
-                body = plain.all_walks_body(s, r, self.lab.store.load(s["name"], r["name"]), self.lab.store)
+                d = self.lab.store.load(s["name"], r["name"])
+                reading.use_names(d)
+                body = plain.all_walks_body(s, r, d, self.lab.store)
                 self._page(page(f"Tous les trajets — {r['name']}", body, "lire", self.port))
         elif url.path.startswith("/fiche/") or url.path.startswith("/chronique/") or url.path.startswith("/morceau/"):
             kind, _, spec = url.path[1:].partition("/")
@@ -1101,6 +1105,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, text, "application/json; charset=utf-8")
                 return
             d = None if err or found[1] is None else self.lab.store.load(found[0]["name"], found[1]["name"])
+            reading.use_names(d)
             arg = (q.get({"fiche": "id", "chronique": "an"}.get(kind, "quoi")) or [""])[0]
             an = (q.get("an") or [""])[0]
             panel = panels.piece(d, arg, int(an) if an.isdigit() else None) if d is not None and kind == "morceau" else None
